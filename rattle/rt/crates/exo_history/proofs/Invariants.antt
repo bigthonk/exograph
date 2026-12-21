@@ -26,7 +26,9 @@ from Rattle.exo_history_rt.crate.given use
     query-changes_matching-given, query-known_at-given, query-add_author-given, query-tally_at-given,
     query-activity-given, query-by_path-given,
     notes-find_signal-given, notes-find_path-given, notes-find_in_sorted-given, notes-sorted_distinct-given,
-    notes-parse_u32-given, notes-note_ranges-given
+    notes-parse_u32-given, notes-note_ranges-given,
+    rows-impl-Pool-search-given, rows-impl-KeyTable-search-given, rows-by_path-given, rows-by_key-given,
+    rows-merge_symkeys-given, rows-note_at-given
 from Rattle.exo_history_rt.specs.Codec use fnv, fnv_from
 from Rattle.exo_history_rt.specs.Notes use Inside
 from Rattle.std.contracts use string-String-read-Hidden
@@ -585,5 +587,50 @@ query-by_path = record {
   each = λ now. now.i ≤ length now.changes.now;
   each-measure = λ now. length now.changes - now.i;
   halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-impl-Pool-search {𝓁} : rows-impl-Pool-search-given {𝓁, _}
+rows-impl-Pool-search = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.order);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-impl-KeyTable-search {𝓁} : rows-impl-KeyTable-search-given {𝓁, _}
+rows-impl-KeyTable-search = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.order);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-by_path {𝓁} : rows-by_path-given {𝓁, _}
+rows-by_path = record {
+  each = λ now. now.i ≤ length now.changes;
+  each-measure = λ now. length now.changes - now.i;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-by_key {𝓁} : rows-by_key-given {𝓁, _}
+rows-by_key = record {
+  each = λ now. now.i ≤ length now.touched.now;
+  each-measure = λ now. length now.touched - now.i;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-merge_symkeys {𝓁} : rows-merge_symkeys-given {𝓁, _}
+rows-merge_symkeys = record {
+  fresh = λ now. now.fresh-end ≡ length now.index.now.symkeys;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.fresh) × (now.fresh-end ≡ length now.index.now.symkeys);
+  halve-measure = λ now. now.hi - now.lo;
+  merge = λ now. (now.i ≤ length now.sorted.now) × (now.j ≤ length now.fresh);
+  merge-measure = λ now. (length now.sorted - now.i) + (length now.fresh - now.j);
+  rest = λ now. now.j ≤ length now.fresh;
+  rest-measure = λ now. length now.fresh - now.j;
+}
+
+abbrev pub rows-note_at {𝓁} : rows-note_at-given {𝓁, _}
+rows-note_at = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.notes.now);
   halve-measure = λ now. now.hi - now.lo;
 }

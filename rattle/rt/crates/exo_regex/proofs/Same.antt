@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Same ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌≡◌
+from std.Path use refl
+from Rattle.exo_regex_rt.specs use ast_list_eq, asts_eq, hir_list_eq, hirs_eq, item_list_eq, items_eq
+from Rattle.exo_regex_rt.types use
+    ast-Ast, ast-Ast-list-back, ast-ClassSetItem, ast-ClassSetItem-list-back, hir-Hir, hir-Hir-list-back
+
+-- A slice of nodes compares as the list of nodes the tree holds.
+pub hir_list_eq-back : (xs ys : List hir-Hir)
+    → hirs_eq (hir-Hir-list-back xs) (hir-Hir-list-back ys) ≡ hir_list_eq xs ys
+hir_list_eq-back [] [] = refl
+hir_list_eq-back (x ∷ xs) (y ∷ ys) = grind (hir_list_eq-back xs ys)
+hir_list_eq-back xs [] = refl
+hir_list_eq-back xs (y ∷ ys) = refl
+
+pub ast_list_eq-back : (xs ys : List ast-Ast)
+    → asts_eq (ast-Ast-list-back xs) (ast-Ast-list-back ys) ≡ ast_list_eq xs ys
+ast_list_eq-back [] [] = refl
+ast_list_eq-back (x ∷ xs) (y ∷ ys) = grind (ast_list_eq-back xs ys)
+ast_list_eq-back xs [] = refl
+ast_list_eq-back xs (y ∷ ys) = refl
+
+pub item_list_eq-back : (xs ys : List ast-ClassSetItem)
+    → items_eq (ast-ClassSetItem-list-back xs) (ast-ClassSetItem-list-back ys) ≡ item_list_eq xs ys
+item_list_eq-back [] [] = refl
+item_list_eq-back (x ∷ xs) (y ∷ ys) = grind (item_list_eq-back xs ys)
+item_list_eq-back xs [] = refl
+item_list_eq-back xs (y ∷ ys) = refl

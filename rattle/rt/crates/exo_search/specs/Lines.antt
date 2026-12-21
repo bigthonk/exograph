@@ -3,11 +3,13 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌≡◌, ◌≤◌, ◌∷◌
-from native.List use get_elem?
+    Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from native.List use get_elem?, get_or
 from Rattle.exo_regex_rt.types use compile-Program
+from Rattle.exo_search_rt.types use matcher-Term
 pub from Rattle.core.specs.Text.Str use IsBoundary
 pub from Rattle.exo_regex_rt.specs use Accepts
+pub from Rattle.core.specs.Text.Str use between
 
 -- The line feeds (byte 10) in `bytes`.
 abbrev pub lf_count : List ℕ → ℕ
@@ -22,8 +24,9 @@ line_of text p = min (lf_count (take p text) + 1) 4294967295
 -- A `(line, bit)` pair that a pass adds for the term whose bit is `bit`: it carries
 -- that bit, and its line is the line of `text` that holds some position `p` of which
 -- `At p` holds. `whole_pass` passes "a boundary where the regex's compiled program
--- accepts a match starting" (`StartsMatch`), `needle_pass` only `p ≤ length text`
--- (`Needle::find` has bounds, not a spec of what it finds).
+-- accepts a match starting" (`StartsMatch`), `line_pass` and `required_pass` "`p`
+-- starts a line the term accepts" (`LineHolds (TermHolds …)`), and `needle_pass` only
+-- `p ≤ length text` (`Needle::find` has bounds, not a spec of what it finds).
 abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
 FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
 
@@ -38,7 +41,90 @@ abbrev pub AllPositive : List ℕ → Type 0
 AllPositive xs = (i x : ℕ) → get_elem? xs i ≡ Some x → 1 ≤ x
 
 -- `p` is a character boundary of `text` where the compiled program `program` accepts
--- a match, from `p` to some `e`: what `exo_regex_rt`'s `find_at_with` proves of the
--- start of a match it returns (`IsBoundary`, `Accepts`).
+-- a match, from `p` to some `e` in the text: what `exo_regex_rt`'s `find_at_with`
+-- proves of the start of a match it returns (`IsBoundary`, `offsets`, `Accepts`).
 abbrev pub StartsMatch : compile-Program → List ℕ → ℕ → Type 0
-StartsMatch program text p = IsBoundary text p × ((e : ℕ) × Accepts program text p e)
+StartsMatch program text p =
+    IsBoundary text p × ((e : ℕ) × (p ≤ e) × (e ≤ length text) × Accepts program text p e)
+
+-- No line feed in `text` from byte `start` to before byte `end`.
+abbrev pub NoLf : List ℕ → ℕ → ℕ → Type 0
+NoLf text start end = (k : ℕ) → start ≤ k → k < end → get_or text k 0 ≢ 10
+
+-- `start` begins a line of `text`: it is in the text, and it is 0 or just after a line
+-- feed.
+abbrev pub LineStart : List ℕ → ℕ → Type 0
+LineStart text start = (start ≤ length text) × (0 < start → get_or text (start - 1) 0 ≡ 10)
+
+-- `end` ends the line of `text` that starts at `start`, as `str::lines` cuts it: the
+-- line starts inside the text, there is no line feed before `end`, and `end` is the end
+-- of the text, a line feed with no carriage return just before it in the line, or a
+-- carriage return just before a line feed. At most one `end` fits a `start`.
+abbrev pub LineEnd : List ℕ → ℕ → ℕ → Type 0
+LineEnd text start end =
+    (start < length text) × (start ≤ end) × (end ≤ length text) × NoLf text start end
+    × ((end ≡ length text)
+       ⊎ (((get_or text end 0 ≡ 10) × ((end ≡ start) ⊎ (get_or text (end - 1) 0 ≢ 13)))
+          ⊎ ((get_or text end 0 ≡ 13) × (get_or text (end + 1) 0 ≡ 10))))
+
+-- Where the line after the one at `start` begins, when it is inside the text: just
+-- after a line feed, with exactly one line feed more before it.
+abbrev pub LineNext : List ℕ → ℕ → ℕ → Type 0
+LineNext text start next =
+    next < length text
+    → (get_or text (next - 1) 0 ≡ 10) × (lf_count (take next text) ≡ lf_count (take start text) + 1)
+
+-- The compiled program `program` accepts some match inside `line`, from `s` to `e`:
+-- what `find_at_with` proves of a match it returns (`offsets`, `Accepts`).
+abbrev pub LineAccepts : compile-Program → List ℕ → Type 0
+LineAccepts program line = (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length line) × Accepts program line s e
+
+-- What a term's test proves of a line it accepts: a regular expression (no needle) has
+-- a match the compiled program accepts in the line; a literal's needle has bounds, not
+-- a spec of what it finds, so nothing.
+abbrev pub TermHolds : {A : Type 0} → Option A → compile-Program → List ℕ → Type 0
+TermHolds None program line = LineAccepts program line
+TermHolds (Some _) program line = ⊤
+
+-- `p` starts a line of `text` (`LineStart`), and that line, up to its end as
+-- `next_line` cuts it (`LineEnd`, which also puts `p` inside the text), is one of which
+-- `Holds`.
+abbrev pub LineHolds : (List ℕ → Type 0) → List ℕ → ℕ → Type 0
+LineHolds Holds text p = LineStart text p × ((end : ℕ) × LineEnd text p end × Holds (between text p end))
+
+-- Every position of `xs` starts a line of `text`.
+abbrev pub AllLineStarts : List ℕ → List ℕ → Type 0
+AllLineStarts text xs = (i x : ℕ) → get_elem? xs i ≡ Some x → LineStart text x
+
+-- Every element of `xs` is one of `ys`.
+abbrev pub Within : List ℕ → List ℕ → Type 0
+Within xs ys = (i x : ℕ) → get_elem? xs i ≡ Some x → (j : ℕ) × (get_elem? ys j ≡ Some x)
+
+-- What a pass proves of the position `p` behind a line it reports for a term with this
+-- needle and program: for a regular expression, a match of the program starts at `p`
+-- (`whole_pass`), or `p` starts a line in which the program accepts a match
+-- (`line_pass`, `required_pass`); for a literal, only that `p` is in the text.
+abbrev pub AtFor : {A : Type 0} → Option A → compile-Program → List ℕ → ℕ → Type 0
+AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
+AtFor (Some _) program text p = p ≤ length text
+
+abbrev pub TermAt : matcher-Term → List ℕ → ℕ → Type 0
+TermAt term text p = AtFor term.needle term.regex.program text p
+
+-- Every element of `xs` has a line (`key`) that a term of `terms` reported: the line of
+-- a position `p` of `text` of which `TermAt term text p` holds.
+abbrev pub Reported : {T : Type 0} → (T → ℕ) → List matcher-Term → List ℕ → List T → Type 0
+Reported {T = T} key terms text xs =
+    (k : ℕ) (x : T) → get_elem? xs k ≡ Some x
+    → (i : ℕ) × (term : matcher-Term) × (get_elem? terms i ≡ Some term)
+      × ((p : ℕ) × TermAt term text p × (key x ≡ line_of text p))
+
+-- The lines (`key`) of `xs` strictly ascend.
+abbrev pub Rising : {T : Type 0} → (T → ℕ) → List T → Type 0
+Rising {T = T} key xs =
+    (i j : ℕ) (a b : T) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → key a < key b
+
+-- The lines (`key`) of `xs` ascend, not necessarily strictly.
+abbrev pub Climbing : {T : Type 0} → (T → ℕ) → List T → Type 0
+Climbing {T = T} key xs =
+    (i j : ℕ) (a b : T) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → key a ≤ key b

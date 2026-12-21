@@ -7,10 +7,10 @@
 //! command line could not be read. The decisions of `init` are total, and the proved
 //! `root_step` chooses to write an `exograph.toml` only when the root has none; the
 //! unconfined `init` that acts on it is tested, not proved. The matching and the answer
-//! of `status`, the texts of the tool seam and the servers, and the caller decision,
-//! credential JSON and lines of the commands are total. The commands, the servers, and
-//! the IO of `init` and `status` still call crates whose roots are `.rs` files, so those
-//! functions are unconfined.
+//! of `status`, the texts of the tool seam and the servers, the caller decision,
+//! credential JSON and lines of the commands, and every message are total. The
+//! commands, the servers, and the IO of `init` and `status` still call crates whose
+//! roots are `.rs` files, so those functions are unconfined.
 
 #![targets("x86_64-linux")]
 #![total(derives)]

@@ -7,10 +7,13 @@ from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
     ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, eqb, length, not
-from native.List use drop, take
+from native.List use drop, get_elem?, take
 from std.List use Nodup, map
 from Rattle.exo_fetch_rt.types use choose-Listed, choose-Wanted
 from Rattle.exo_smart_rt.types use protocol-RemoteRef
+from Rattle.exo_hash_rt.specs.Sha1 use sha1
+from Rattle.exo_pack_rt.types use Entry as pack-Entry
+from RattleGenerated.Prelude use ◌⊎◌
 
 -- ---- Text
 
@@ -300,3 +303,36 @@ abbrev pub listed_of : List protocol-RemoteRef → List choose-Listed
 listed_of [] = []
 listed_of (r ∷ rest) =
   record { name = r.name; oid = r.oid; symref_target = r.symref_target } ∷ listed_of rest
+
+-- ---- Packs
+
+-- A pack's last 20 bytes are the SHA-1 (FIPS 180-4, `exo_hash_rt`'s spec) of the
+-- bytes before them.
+abbrev pub Sealed : List ℕ → Type 0
+Sealed pack =
+  (20 ≤ length pack) × (drop (length pack - 20) pack ≡ sha1 (take (length pack - 20) pack))
+
+-- ---- The connectivity walk
+
+-- Entry `k` of the new pack's index has the id whose bytes are `key`.
+abbrev pub entry_has : List pack-Entry → ℕ → List ℕ → Type 0
+entry_has entries k key = (e : pack-Entry) × (get_elem? entries k ≡ Some e) × (e.oid.bytes ≡ key)
+
+-- `j` is in the list.
+abbrev pub In : ℕ → List ℕ → Type 0
+In j xs = (i : ℕ) × (get_elem? xs i ≡ Some j)
+
+-- Every position on the stack is below `n`.
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below n xs = (i x : ℕ) → get_elem? xs i ≡ Some x → x < n
+
+-- Every new object queued has been read (`done`) or is still on the stack, which
+-- holds positions of the index only.
+abbrev pub Pending : List Bool → List Bool → List ℕ → Type 0
+Pending queued done stack =
+  Below (length queued) stack
+  × ((j : ℕ) → get_elem? queued j ≡ Some true → (get_elem? done j ≡ Some true) ⊎ In j stack)
+
+-- Every new object queued has been read.
+abbrev pub AllRead : List Bool → List Bool → Type 0
+AllRead queued done = (j : ℕ) → get_elem? queued j ≡ Some true → get_elem? done j ≡ Some true

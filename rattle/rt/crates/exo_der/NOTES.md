@@ -74,9 +74,27 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   years that are not leap years), `20000229120000Z`, years 1 and 9999, and year 0
   (`00000101000000Z`, -62167219200: 366 days before year 1, since 0 is divisible by 400).
   `19000229000000Z` and a 13-byte value under the GeneralizedTime tag are refused.
+- **The day count steps like the Gregorian calendar, for every year.** Fixed points check
+  only the dates listed, so `proofs/Calendar.antt` ties `shifted_days` to the calendar
+  itself. `days_in_month` and `is_leap` are the textbook rules as written in specs/;
+  `common-months` and `leap-months` spot-check the month lengths of 2023 and 2024, and
+  `leap-years` spot-checks the leap rule (1900 and 2100 are not leap years, 0, 2000 and
+  2400 are). `february` restates February's length. Then, for every year: `next-day` (the
+  next day is one day later), `next-month` (the first of each month after January is one
+  day after day `days_in_month` of the month before; one lemma per month, `jan-feb` to
+  `nov-dec`) and `new-year` (1 January is one day after 31 December of the year before).
+  `feb-mar` is where the leap rule meets Hinnant's eras of 400 years. `epoch-day` anchors
+  the count: 1970-01-01 is day 865565, and `unix_seconds` subtracts 865565 × 86400
+  seconds. By induction over dates from the epoch, these give every date's count as 865565
+  plus the signed number of days from 1970-01-01; that induction is argued here, not
+  stated as a theorem (see Not proved). A leap rule without the century exception, planted
+  in `specs.is_leap`, fails `feb-mar`.
 
 ## Not proved
 
+- **The closed form of the day count**, 865565 plus the signed number of days from
+  1970-01-01, is argued from the lemmas of `proofs/Calendar.antt` by induction over dates,
+  not stated as a theorem.
 - **The tag constants** have no contract beyond their values; `context_constructed` and
   `context_primitive` are checked against the twin for every byte.
 - **RFC 5280's choice of form by year** (UTCTime through 2049, GeneralizedTime from 2050)
@@ -142,6 +160,9 @@ All of these give the same results on the same inputs; the differential tests ch
   (`two-bytes`, `header-short`, `header-long`, `read-step`).
 - `proofs/RoundTrip.antt`: the spec theorems `decodes` and `canonical`, by cases on the
   length form.
+- `proofs/Calendar.antt`: the Gregorian month lengths and leap rule, and the successor
+  and rollover lemmas of `shifted_days` (`next-day`, `next-month` and the month lemmas,
+  `new-year`, `epoch-day`).
 - `proofs/Time.antt`: fixed points of `specs.time` (the epoch, the UTCTime pivot, the first
   of every month in a common and a leap year, February's end in century years, years 0, 1
   and 9999), closed by `refl`.

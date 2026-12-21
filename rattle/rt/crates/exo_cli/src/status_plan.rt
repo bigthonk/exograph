@@ -362,3 +362,26 @@ pub fn status_args(args: &Map) -> (Option<Vec<String>>, bool) {
     };
     (patterns, detailed)
 }
+
+/// The refusal of a `repo` entry without a `*` that names no repository.
+#[total]
+pub fn no_such_repository(pattern: &str) -> String {
+    let mut out = String::from("no such repository: ");
+    out.push_str(pattern);
+    out
+}
+
+/// The vaults a caller may read, in the order `status` lists them: sorted.
+#[total]
+pub fn readable_order(vaults: Vec<String>) -> Vec<String> {
+    let mut vaults = vaults;
+    vaults.sort();
+    vaults
+}
+
+/// Whether the error code of `session_author` means that the session has no author
+/// to show, rather than that `status` fails: `refused`.
+#[total]
+pub fn refused_means_no_author(code: &str) -> bool {
+    code == "refused"
+}

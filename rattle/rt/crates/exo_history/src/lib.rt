@@ -28,6 +28,7 @@ pub mod order;
 pub mod owners;
 pub mod postings;
 pub mod query;
+pub mod rows;
 pub mod repository;
 pub mod source;
 pub mod text;
@@ -56,3 +57,5 @@ mod differential_codec;
 mod differential_notes;
 #[cfg(test)]
 mod differential_queries;
+#[cfg(test)]
+mod differential_rows;

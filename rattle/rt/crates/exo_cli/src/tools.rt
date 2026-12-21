@@ -224,7 +224,7 @@ impl<S: ToolSet> SessionTools<S> {
         if let Some(outcome) = set.call(name, args, caller, context, &session) {
             return outcome;
         }
-        if name != "status" {
+        if !crate::seam::answered_here(name) {
             return Err(not_built(name));
         }
         let client = match context.client {

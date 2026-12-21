@@ -59,7 +59,7 @@ pub fn expand_repos(config: &Config, patterns: Option<&[String]>) -> Result<Vec<
     };
     match status_plan::expand_repos(&repo_ids(config), &patterns) {
         Ok(selected) => Ok(selected),
-        Err(pattern) => Err(ToolError::not_found(&format!("no such repository: {pattern}"))),
+        Err(pattern) => Err(ToolError::not_found(&status_plan::no_such_repository(&pattern))),
     }
 }
 
@@ -81,11 +81,7 @@ pub fn readable_vaults(config: &Config, caller: Option<&Caller>) -> Vec<String> 
         None => return Vec::new(),
     };
     match reach(&config.org, &caller.chain) {
-        Ok(reach) => {
-            let mut vaults = names(reach.read());
-            vaults.sort();
-            vaults
-        }
+        Ok(reach) => status_plan::readable_order(names(reach.read())),
         Err(_) => Vec::new(),
     }
 }
@@ -114,7 +110,7 @@ fn author_facts(config: &Config, session: &Session<'_>) -> Result<Option<AuthorF
     let author = match exo_write::authors::session_author(&write_config, session.caller, None, session.client) {
         Ok(author) => author,
         Err(e) => {
-            if e.code() == "refused" {
+            if status_plan::refused_means_no_author(e.code()) {
                 return Ok(None);
             }
             return Err(ToolError::new(e.code(), &e.to_string()));

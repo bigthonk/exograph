@@ -1,0 +1,869 @@
+//! Differential tests of the index build (`rows.rt`) against the twin's `ingest.rs`.
+//!
+//! Both build from the same repository: the twin from its `MemRepo` (or `RepoSource` on
+//! disk), this crate through `Twin` (or `GitRepository`). The twin encodes its index and
+//! this crate encodes its own: the bytes must be the same, every row, string and key in
+//! the same place, or both must fail alike. Symbols come from the twin's
+//! `SyntaxExtractor` on both sides (`TwinSyntax` hands it to this crate as an
+//! `Extractor`), and from `NoSymbols`.
+
+#![dialect(Rust)]
+
+use crate::codec::encode;
+use crate::delta::{Extractor, NoSymbols, SymbolSpan};
+use crate::differential_codec::{note_for, note_path, random_repo, story};
+use crate::differential_queries::{Twin, ours_oid, same_error, write_commit_as, write_commit_by};
+use crate::model::{DEFAULT_MAX_TEXT_BYTES, Index};
+use crate::repository::GitRepository;
+use crate::rows::{RefStats, build, extend, refresh_notes};
+use crate::source::Result;
+use crate::tests::Rng;
+
+use exo_history::source::Source as TwinSource;
+use exo_history::testkit::MemRepo;
+
+/// The twin's `SyntaxExtractor` as this crate's `Extractor`.
+struct TwinSyntax;
+
+impl Extractor for TwinSyntax {
+    #[unconfined]
+    #[partial]
+    fn tag(&self) -> u32 {
+        exo_history::Extractor::tag(&exo_history::SyntaxExtractor)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn symbols(&mut self, path: &str, bytes: &[u8]) -> Vec<SymbolSpan> {
+        let mut out = Vec::new();
+        for s in exo_history::Extractor::symbols(&mut exo_history::SyntaxExtractor, path, bytes) {
+            out.push(SymbolSpan { qname: s.qname, kind: s.kind, start_line: s.start_line, end_line: s.end_line });
+        }
+        out
+    }
+}
+
+/// What a build says: the index's bytes and its stats, or the error.
+#[derive(Debug, PartialEq)]
+enum Built {
+    Index(Vec<u8>, u64, bool, u64),
+    Refused(String, String),
+}
+
+#[unconfined]
+#[partial]
+fn ours_said(r: &Result<(Index, RefStats)>) -> Built {
+    match r {
+        Ok((index, stats)) => Built::Index(encode(index).unwrap(), stats.commits, stats.rewritten, stats.skipped),
+        Err(e) => Built::Refused(String::from(e.code()), String::from(e.message())),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn theirs_said(r: &exo_history::Result<(exo_history::Index, exo_history::RefStats)>) -> Built {
+    match r {
+        Ok((index, stats)) => Built::Index(exo_history::encode(index).unwrap(), stats.commits, stats.rewritten, stats.skipped),
+        Err(e) => Built::Refused(String::from(e.code()), String::from(e.message())),
+    }
+}
+
+/// Builds `head` on both sides, with symbols or without.
+#[unconfined]
+#[partial]
+fn both_build(
+    repo: &MemRepo,
+    head: &exo_git::Oid,
+    max_text: u64,
+    symbols: bool,
+) -> (Result<(Index, RefStats)>, exo_history::Result<(exo_history::Index, exo_history::RefStats)>) {
+    let mut mem = repo.clone();
+    let mut twin = Twin { mem: &mut mem, shuffle: Rng(0x726f_7773) };
+    let ours = if symbols {
+        build(&mut twin, &mut TwinSyntax, &ours_oid(head), max_text)
+    } else {
+        build(&mut twin, &mut NoSymbols, &ours_oid(head), max_text)
+    };
+    let mut mem = repo.clone();
+    let theirs = if symbols {
+        exo_history::build(&mut mem, &mut exo_history::SyntaxExtractor, head, max_text)
+    } else {
+        exo_history::build(&mut mem, &mut exo_history::NoSymbols, head, max_text)
+    };
+    (ours, theirs)
+}
+
+/// Faults planted in a repository, the same on both sides.
+#[derive(Clone)]
+struct Faults {
+    /// Commits whose read fails (`Internal`).
+    commit: Vec<exo_git::Oid>,
+    /// Commits whose diff against their first parent fails (`Internal`).
+    diff: Vec<exo_git::Oid>,
+    /// Blobs whose reads fail (`Internal`).
+    blob: Vec<exo_git::Oid>,
+    /// Blobs the repository lacks (`NotFound`).
+    missing: Vec<exo_git::Oid>,
+    /// Blobs whose size reads but whose content is gone (`NotFound`).
+    gone: Vec<exo_git::Oid>,
+    /// Blobs whose size reads but whose content read fails (`Internal`).
+    broken: Vec<exo_git::Oid>,
+    /// Commits whose first read works and every later one fails (`Internal`).
+    reread: Vec<exo_git::Oid>,
+    /// Every commit read answers with another id (`nowhere`) in its `CommitInfo`.
+    relabel: bool,
+    /// Commits whose listing fails (`Internal`).
+    list: Vec<exo_git::Oid>,
+    /// Each diff names every path a second time, after them all, as a deletion.
+    twice: bool,
+}
+
+#[unconfined]
+#[partial]
+fn no_faults() -> Faults {
+    Faults { commit: Vec::new(), diff: Vec::new(), blob: Vec::new(), missing: Vec::new(), gone: Vec::new(), broken: Vec::new(), reread: Vec::new(), relabel: false, list: Vec::new(), twice: false }
+}
+
+/// A twin `Source` over `MemRepo` with planted faults, logging the commits read. This
+/// crate reads it through `Twin` with `Rng(0)`, whose shuffle depends only on a diff's
+/// length (the state stays 0); the twin reads it with `permute`, the same shuffle, so
+/// that both see each diff in one order (which of two changes of one path comes first
+/// is then the same on both sides).
+struct Faulty<'a> {
+    mem: &'a mut MemRepo,
+    faults: Faults,
+    permute: bool,
+    /// The commits read, the blobs whose content was read, and the trees listed.
+    reads: Vec<exo_git::Oid>,
+    blobs: Vec<exo_git::Oid>,
+    lists: usize,
+}
+
+#[unconfined]
+#[partial]
+fn faulty_over<'a>(mem: &'a mut MemRepo, faults: &Faults, permute: bool) -> Faulty<'a> {
+    Faulty { mem, faults: faults.clone(), permute, reads: Vec::new(), blobs: Vec::new(), lists: 0 }
+}
+
+/// Whether every id of `ours` is among `theirs`.
+#[unconfined]
+#[partial]
+fn among(ours: &[exo_git::Oid], theirs: &[exo_git::Oid]) -> bool {
+    ours.iter().all(|o| theirs.contains(o))
+}
+
+#[unconfined]
+#[partial]
+fn planted(what: &str, id: &exo_git::Oid) -> exo_history::Error {
+    exo_history::Error::Internal(format!("planted fault: {what} {id}"))
+}
+
+impl TwinSource for Faulty<'_> {
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, id: &exo_git::Oid) -> exo_history::Result<exo_history::source::CommitInfo> {
+        let again = self.reads.contains(id);
+        self.reads.push(*id);
+        if self.faults.commit.contains(id) || (again && self.faults.reread.contains(id)) {
+            return Err(planted("commit", id));
+        }
+        let mut info = TwinSource::commit(self.mem, id)?;
+        if self.faults.relabel {
+            info.oid = exo_git::Oid::from_hex("00000000000000000000000000000000000000aa").unwrap();
+        }
+        Ok(info)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn has_commit(&mut self, id: &exo_git::Oid) -> bool {
+        TwinSource::has_commit(self.mem, id)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn diff_commits(&mut self, old: Option<&exo_git::Oid>, new: &exo_git::Oid) -> exo_history::Result<Vec<exo_history::source::Change>> {
+        if self.faults.diff.contains(new) {
+            return Err(planted("diff", new));
+        }
+        let mut out = TwinSource::diff_commits(self.mem, old, new)?;
+        if self.faults.twice {
+            let n = out.len();
+            for i in 0..n {
+                let c = out[i].clone();
+                out.push(exo_history::source::Change {
+                    path: c.path.clone(),
+                    status: exo_git::ChangeStatus::Deleted,
+                    old: c.old.or(c.new),
+                    new: None,
+                    old_mode: c.old_mode.or(c.new_mode),
+                    new_mode: None,
+                });
+            }
+        }
+        if self.permute {
+            let mut rng = Rng(0);
+            for i in (1..out.len()).rev() {
+                let j = rng.below(i + 1);
+                out.swap(i, j);
+            }
+        }
+        Ok(out)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob_size(&mut self, id: &exo_git::Oid) -> exo_history::Result<u64> {
+        if self.faults.blob.contains(id) {
+            return Err(planted("blob size", id));
+        }
+        if self.faults.missing.contains(id) {
+            return Err(exo_history::Error::NotFound(format!("no blob {id}")));
+        }
+        TwinSource::blob_size(self.mem, id)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob(&mut self, id: &exo_git::Oid) -> exo_history::Result<Vec<u8>> {
+        if self.faults.blob.contains(id) {
+            return Err(planted("blob", id));
+        }
+        if self.faults.missing.contains(id) || self.faults.gone.contains(id) {
+            return Err(exo_history::Error::NotFound(format!("no blob {id}")));
+        }
+        if self.faults.broken.contains(id) {
+            return Err(planted("blob content", id));
+        }
+        self.blobs.push(*id);
+        TwinSource::blob(self.mem, id)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn file_at(&mut self, commit: &exo_git::Oid, path: &str) -> exo_history::Result<Option<exo_history::source::FileRef>> {
+        TwinSource::file_at(self.mem, commit, path)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn list_files(&mut self, commit: &exo_git::Oid) -> exo_history::Result<Vec<(String, exo_git::Oid)>> {
+        if self.faults.list.contains(commit) {
+            return Err(planted("list", commit));
+        }
+        self.lists += 1;
+        TwinSource::list_files(self.mem, commit)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_ref(&mut self, name: &str) -> Option<exo_git::Oid> {
+        TwinSource::resolve_ref(self.mem, name)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_rev(&mut self, text: &str) -> exo_history::Result<exo_git::Oid> {
+        TwinSource::resolve_rev(self.mem, text)
+    }
+}
+
+/// Builds `head` with symbols on both sides, each over its own `Faulty` copy of `repo`.
+#[unconfined]
+#[partial]
+fn faulty_builds(repo: &MemRepo, head: &exo_git::Oid, faults: &Faults) -> (Built, Built) {
+    let mut mem = repo.clone();
+    let mut ours_repo = faulty_over(&mut mem, faults, false);
+    let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(head), DEFAULT_MAX_TEXT_BYTES);
+    let mut mem = repo.clone();
+    let mut theirs_repo = faulty_over(&mut mem, faults, true);
+    let theirs = exo_history::build(&mut theirs_repo, &mut exo_history::SyntaxExtractor, head, DEFAULT_MAX_TEXT_BYTES);
+    // A build reads each commit twice here (to number it, then for its rows); the twin
+    // reads each at least twice.
+    if ours.is_ok() && theirs.is_ok() {
+        assert!(ours_repo.reads.len() <= theirs_repo.reads.len(), "build {head}: more commit reads than the twin's");
+    }
+    (ours_said(&ours), theirs_said(&theirs))
+}
+
+/// Builds `from` on both sides, then extends each to `to` over its own `Faulty` copy of
+/// `repo`; `None` when the build fails.
+#[unconfined]
+#[partial]
+fn faulty_extends(repo: &MemRepo, from: &exo_git::Oid, to: &exo_git::Oid, faults: &Faults) -> Option<(Built, Built)> {
+    let (ours, theirs) = both_build(repo, from, DEFAULT_MAX_TEXT_BYTES, true);
+    let (ours, theirs) = match (ours, theirs) {
+        (Ok((ours, _)), Ok((theirs, _))) => (ours, theirs),
+        _ => return None,
+    };
+    let mut mem = repo.clone();
+    let mut ours_repo = faulty_over(&mut mem, faults, false);
+    let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(to));
+    let mut mem = repo.clone();
+    let mut theirs_repo = faulty_over(&mut mem, faults, true);
+    let theirs = exo_history::extend(theirs, &mut theirs_repo, &mut exo_history::SyntaxExtractor, to);
+    Some((ours_said(&ours), theirs_said(&theirs)))
+}
+
+/// The repositories of the build tests, with every commit of each.
+#[unconfined]
+#[partial]
+fn repos() -> Vec<(String, MemRepo, Vec<exo_git::Oid>)> {
+    let mut out = Vec::new();
+    let (repo, _, commits) = story();
+    out.push((String::from("story"), repo, commits));
+    for seed in 1..25u64 {
+        let (mut repo, head) = random_repo(seed);
+        // Every commit the head reaches, by the twin's walk.
+        let reached = exo_history::source::ancestors(&mut repo, &head).unwrap_or_default();
+        let mut commits: Vec<exo_git::Oid> = reached.into_iter().collect();
+        commits.sort();
+        commits.retain(|c| *c != head);
+        commits.push(head);
+        out.push((format!("random {seed}"), repo, commits));
+    }
+    // A merge whose second parent is lost, and a root whose parent is lost.
+    let (mut repo, _, commits) = story();
+    repo.forget_commit(&commits[3]);
+    out.push((String::from("story without b2"), repo, commits.clone()));
+    let (mut repo, _, commits) = story();
+    repo.forget_commit(&commits[0]);
+    out.push((String::from("story without c1"), repo, commits));
+    out
+}
+
+// ---- Tests
+
+#[test]
+#[partial]
+#[unconfined]
+fn builds_are_the_twins() {
+    let mut built = 0;
+    let mut refused = 0;
+    let mut with_touches = 0;
+    let mut with_notes = 0;
+    let mut skipped = 0;
+    for (label, repo, commits) in repos() {
+        for head in &commits {
+            for (symbols, max_text) in [(true, DEFAULT_MAX_TEXT_BYTES), (false, DEFAULT_MAX_TEXT_BYTES), (true, 16)] {
+                let (ours, theirs) = both_build(&repo, head, max_text, symbols);
+                assert_eq!(ours_said(&ours), theirs_said(&theirs), "{label}: build {head} symbols {symbols} max {max_text}");
+                match &theirs {
+                    Ok((index, stats)) => {
+                        built += 1;
+                        if !index.touches.is_empty() {
+                            with_touches += 1;
+                        }
+                        if !index.notes.contribs.is_empty() {
+                            with_notes += 1;
+                        }
+                        if stats.skipped > 0 {
+                            skipped += 1;
+                        }
+                    }
+                    Err(_) => refused += 1,
+                }
+            }
+        }
+    }
+    assert!(built > 300 && with_touches > 100 && with_notes > 20 && skipped > 20, "{built} {with_touches} {with_notes} {skipped}");
+    assert!(refused > 0, "a head the repository lost: {refused}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn extends_are_the_twins_and_builds() {
+    let mut rng = Rng(0x6578_7465);
+    let mut extended = 0;
+    let mut rewritten = 0;
+    for (label, repo, commits) in repos() {
+        // Every pair in the story, and 12 random pairs of each other history.
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        if label.starts_with("story") {
+            for a in 0..commits.len() {
+                for b in 0..commits.len() {
+                    pairs.push((a, b));
+                }
+            }
+        } else {
+            for _ in 0..12 {
+                pairs.push((rng.below(commits.len()), rng.below(commits.len())));
+            }
+        }
+        for (a, b) in pairs {
+            let (from, to) = (commits[a], commits[b]);
+            let symbols = rng.below(2) == 0;
+            let (ours, theirs) = both_build(&repo, &from, DEFAULT_MAX_TEXT_BYTES, symbols);
+            let (ours, theirs) = match (ours, theirs) {
+                (Ok((ours, _)), Ok((theirs, _))) => (ours, theirs),
+                (ours, theirs) => {
+                    assert_eq!(ours_said(&ours), theirs_said(&theirs), "{label}: build {from}");
+                    continue;
+                }
+            };
+            let mut mem = repo.clone();
+            let mut twin = Twin { mem: &mut mem, shuffle: Rng(0x6578_7465) };
+            let ours = if symbols {
+                extend(ours, &mut twin, &mut TwinSyntax, &ours_oid(&to))
+            } else {
+                extend(ours, &mut twin, &mut NoSymbols, &ours_oid(&to))
+            };
+            let mut mem = repo.clone();
+            let theirs = if symbols {
+                exo_history::extend(theirs, &mut mem, &mut exo_history::SyntaxExtractor, &to)
+            } else {
+                exo_history::extend(theirs, &mut mem, &mut exo_history::NoSymbols, &to)
+            };
+            let said = ours_said(&ours);
+            assert_eq!(said, theirs_said(&theirs), "{label}: extend {from} to {to} symbols {symbols}");
+            // And the index a build from nothing gives.
+            if let Built::Index(bytes, _, was_rewritten, _) = &said {
+                extended += 1;
+                if *was_rewritten {
+                    rewritten += 1;
+                }
+                let (fresh, _) = both_build(&repo, &to, DEFAULT_MAX_TEXT_BYTES, symbols);
+                match ours_said(&fresh) {
+                    Built::Index(fresh_bytes, ..) => assert_eq!(bytes, &fresh_bytes, "{label}: extend {from} to {to} is not the build"),
+                    other => panic!("{label}: build {to}: {other:?}"),
+                }
+            }
+        }
+    }
+    assert!(extended > 300 && rewritten > 50, "{extended} {rewritten}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn note_refreshes_are_the_twins() {
+    let (mut repo, head, commits) = story();
+    let (ours, theirs) = both_build(&repo, &head, DEFAULT_MAX_TEXT_BYTES, true);
+    let (mut ours, _) = ours.unwrap();
+    let (mut theirs, _) = theirs.unwrap();
+    // Unmoved, moved to other notes (one path written twice, a note too large, one that
+    // is not JSON), a notes tree past the budget, and gone.
+    let mut big = note_for("claude", "src/lib.rs", "m-1");
+    big.resize(4 * 1024 * 1024 + 1, b' ');
+    // A note of exactly `NOTE_MAX_BYTES` is read.
+    let mut exact = note_for("cursor", "src/net.rs", "m-4");
+    exact.resize(4 * 1024 * 1024, b' ');
+    let rewrites: Vec<Vec<(String, Vec<u8>)>> = vec![
+        vec![],
+        vec![
+            (note_path(&commits[0], true), note_for("codex", "README.md", "gpt-5")),
+            (note_path(&commits[0], false), note_for("claude", "src/lib.rs", "m-2")),
+            (note_path(&commits[4], false), big),
+            (note_path(&commits[5], true), b"not json".to_vec()),
+            (note_path(&commits[6], false), note_for("cursor", "logo.bin", "m-3")),
+            (note_path(&commits[1], false), exact),
+        ],
+        vec![(note_path(&commits[2], false), note_for("claude", "src/net.rs", "m-1"))],
+    ];
+    let mut steps = 0;
+    for (n, files) in rewrites.iter().enumerate() {
+        if n > 0 {
+            let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+            let notes = repo.commit_tree(&refs, &format!("notes {n}"));
+            repo.set_ref("refs/notes/ai", &notes);
+            // First a refresh whose listing fails (the old rows and head are kept), then
+            // one whose note reads fail (the rows are dropped, with the notes head, so
+            // the refresh below reads them all again): the same error each time, and the
+            // same index after it.
+            let mut unlisted = no_faults();
+            unlisted.list.push(notes);
+            let mut broken = no_faults();
+            for (_, blob) in TwinSource::list_files(&mut repo, &notes).unwrap() {
+                broken.broken.push(blob);
+            }
+            for (what, faults) in [("listing", &unlisted), ("note reads", &broken)] {
+                let mut mem = repo.clone();
+                let mut ours_repo = faulty_over(&mut mem, faults, false);
+                let a = refresh_notes(&mut ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) });
+                let mut mem = repo.clone();
+                let mut theirs_repo = faulty_over(&mut mem, faults, true);
+                let b = exo_history::refresh_notes(&mut theirs, &mut theirs_repo);
+                match (&a, &b) {
+                    (Err(x), Err(y)) => same_error(x, y, &format!("refresh {n}, {what} failing")),
+                    _ => panic!("refresh {n}, {what} failing: {:?} against {:?}", a.as_ref().map(|_| ()), b.as_ref().map(|_| ())),
+                }
+                assert_eq!(encode(&ours).unwrap(), exo_history::encode(&theirs).unwrap(), "after refresh {n}, {what} failing");
+            }
+        }
+        // Each side logs its reads: no more listings or blobs than the twin's (none
+        // while the ref has not moved).
+        let none = no_faults();
+        let mut mem = repo.clone();
+        let mut ours_repo = faulty_over(&mut mem, &none, false);
+        let a = refresh_notes(&mut ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) });
+        let mut mem = repo.clone();
+        let mut theirs_repo = faulty_over(&mut mem, &none, true);
+        let b = exo_history::refresh_notes(&mut theirs, &mut theirs_repo);
+        match (&a, &b) {
+            (Ok(x), Ok(y)) => assert_eq!(x, y, "refresh {n}"),
+            (Err(x), Err(y)) => same_error(x, y, &format!("refresh {n}")),
+            _ => panic!("refresh {n}: {:?} against {:?}", a.as_ref().map(|_| ()), b.as_ref().map(|_| ())),
+        }
+        assert_eq!(encode(&ours).unwrap(), exo_history::encode(&theirs).unwrap(), "after refresh {n}");
+        assert!(ours_repo.lists <= theirs_repo.lists, "refresh {n}: listed more");
+        assert!(ours_repo.blobs.len() <= theirs_repo.blobs.len() && among(&ours_repo.blobs, &theirs_repo.blobs), "refresh {n}: read more blobs");
+        if n == 0 {
+            assert_eq!(ours_repo.lists + ours_repo.blobs.len(), 0, "refresh {n}: the ref has not moved");
+        }
+        if n == 1 {
+            let seq = ours.commit_seq(&ours_oid(&commits[1])).unwrap();
+            assert!(ours.notes.contribs.iter().any(|c| c.commit == seq), "a note of exactly 4 MiB is read");
+        }
+        steps += 1;
+    }
+    // A notes tree past the budget, then no notes ref.
+    let notes = repo.commit_tree(&[("x", b"y")], "bomb");
+    repo.make_bomb(&notes);
+    repo.set_ref("refs/notes/ai", &notes);
+    for n in 0..2 {
+        if n == 1 {
+            repo.remove_ref("refs/notes/ai");
+        }
+        let mut mem = repo.clone();
+        let a = refresh_notes(&mut ours, &mut Twin { mem: &mut mem, shuffle: Rng(1) }).unwrap();
+        let mut mem = repo.clone();
+        let b = exo_history::refresh_notes(&mut theirs, &mut mem).unwrap();
+        assert_eq!(a, b, "refresh past the budget {n}");
+        assert_eq!(encode(&ours).unwrap(), exo_history::encode(&theirs).unwrap(), "after refresh past the budget {n}");
+        steps += 1;
+    }
+    assert_eq!(steps, 5);
+    // An extend after the notes ref moved: every note row is written again, the old
+    // commits' too.
+    let (mut repo, head, commits) = story();
+    let mut along = 0;
+    for from in commits.clone() {
+        if from == head {
+            continue;
+        }
+        let (ours, theirs) = both_build(&repo, &from, DEFAULT_MAX_TEXT_BYTES, true);
+        let (ours, _) = ours.unwrap();
+        let (theirs, _) = theirs.unwrap();
+        let notes = repo.commit_tree(
+            &[
+                (note_path(&commits[0], false).as_str(), note_for("codex", "README.md", "gpt-5").as_slice()),
+                (note_path(&head, true).as_str(), note_for("claude", "src/net.rs", "m-5").as_slice()),
+            ],
+            &format!("notes after {from}"),
+        );
+        repo.set_ref("refs/notes/ai", &notes);
+        let mut mem = repo.clone();
+        let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&head));
+        let mut mem = repo.clone();
+        let b = exo_history::extend(theirs, &mut mem, &mut exo_history::SyntaxExtractor, &head);
+        let said = ours_said(&a);
+        assert_eq!(said, theirs_said(&b), "extend {from} after the notes moved");
+        if let Built::Index(_, added, false, _) = said {
+            if added > 0 {
+                along += 1;
+            }
+        }
+    }
+    assert!(along >= 3, "{along}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn refusals_are_the_twins() {
+    let (repo, head, commits) = story();
+    // Another extractor than the index's.
+    let (ours, theirs) = both_build(&repo, &commits[2], DEFAULT_MAX_TEXT_BYTES, false);
+    let (ours, _) = ours.unwrap();
+    let (theirs, _) = theirs.unwrap();
+    let mut mem = repo.clone();
+    let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(1) }, &mut TwinSyntax, &ours_oid(&head));
+    let mut mem = repo.clone();
+    let b = exo_history::extend(theirs, &mut mem, &mut exo_history::SyntaxExtractor, &head);
+    assert_eq!(ours_said(&a), theirs_said(&b));
+    assert!(matches!(ours_said(&a), Built::Refused(..)));
+    // A head no repository holds.
+    let nowhere = exo_git::Oid::from_hex("00000000000000000000000000000000000000aa").unwrap();
+    let (a, b) = both_build(&repo, &nowhere, DEFAULT_MAX_TEXT_BYTES, true);
+    assert_eq!(ours_said(&a), theirs_said(&b));
+    assert!(matches!(ours_said(&a), Built::Refused(..)));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn builds_from_git_on_disk_are_the_twins() {
+    let dir = std::env::temp_dir().join(format!("exo_history_rt-rows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("objects/pack")).unwrap();
+    std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
+    std::fs::create_dir_all(dir.join("refs/notes")).unwrap();
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    const F: u32 = 0o100644;
+    let ada = ("Ada", "ada@example.test");
+    let bob = ("Bob", "bob@old.test");
+    let lib1: &[u8] = b"fn price() -> u32 {\n    1\n}\n";
+    let lib2: &[u8] = b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n";
+    let net: &[u8] = b"fn fetch() {\n}\n";
+    let c1 = write_commit_by(&dir, &[("src/lib.rs", F, lib1), ("README.md", F, b"# Shop\n")], &[], ada, 1_700_000_000, "Initial import\n");
+    // Committed by another than the author: their strings are numbered in the twin's
+    // order (author, committer, subject).
+    let hub = ("GitHub", "noreply@github.com");
+    let c2 = write_commit_as(
+        &dir,
+        &[("src/lib.rs", F, lib2), ("README.md", F, b"# Shop\n")],
+        &[c1],
+        ada,
+        hub,
+        1_700_000_060,
+        "Add rounding\n\nCo-authored-by: Claude <noreply@anthropic.com>\n",
+    );
+    // An author and a committer both new: the author's strings come first.
+    let dee = ("Dee", "dee@ci.test");
+    let b1 = write_commit_as(
+        &dir,
+        &[("src/lib.rs", F, lib1), ("README.md", F, b"# Shop\n"), ("src/net.rs", F, net)],
+        &[c1],
+        bob,
+        dee,
+        1_700_000_030,
+        "Add the fetcher\n",
+    );
+    let c3 = write_commit_as(
+        &dir,
+        &[("src/lib.rs", 0o100755, lib2), ("src/net.rs", 0o120000, b"lib.rs"), ("logo.bin", F, b"\x89PNG\x00\x01")],
+        &[c2, b1],
+        bob,
+        hub,
+        1_700_000_300,
+        "Merge branch 'net'\n\nAssisted-by: Copilot:gpt-4o\n",
+    );
+    let note1 = note_for("claude", "src/lib.rs", "m-1");
+    let note2 = note_for("codex", "src/net.rs", "gpt-5");
+    let p1 = note_path(&c2, true);
+    let p2 = note_path(&b1, false);
+    let notes = write_commit_by(&dir, &[(p1.as_str(), F, note1.as_slice()), (p2.as_str(), F, note2.as_slice())], &[], ada, 1_700_000_400, "notes\n");
+    std::fs::write(dir.join("refs/heads/main"), format!("{c3}\n")).unwrap();
+    std::fs::write(dir.join("refs/notes/ai"), format!("{notes}\n")).unwrap();
+    let mut repo = exo_git::Repo::open(&dir).unwrap();
+    let mut ours_repo = exo_git_rt::Repo::open(&dir).unwrap();
+    let mut index_count = 0;
+    for head in [c1, c2, b1, c3] {
+        for symbols in [true, false] {
+            let ours = {
+                let mut git = GitRepository::new(&mut ours_repo);
+                if symbols {
+                    build(&mut git, &mut TwinSyntax, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES)
+                } else {
+                    build(&mut git, &mut NoSymbols, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES)
+                }
+            };
+            let theirs = {
+                let mut source = exo_history::RepoSource::new(&mut repo);
+                if symbols {
+                    exo_history::build(&mut source, &mut exo_history::SyntaxExtractor, &head, DEFAULT_MAX_TEXT_BYTES)
+                } else {
+                    exo_history::build(&mut source, &mut exo_history::NoSymbols, &head, DEFAULT_MAX_TEXT_BYTES)
+                }
+            };
+            assert_eq!(ours_said(&ours), theirs_said(&theirs), "disk: build {head} symbols {symbols}");
+            if let Ok((index, _)) = &theirs {
+                if !index.notes.contribs.is_empty() && (!symbols || !index.touches.is_empty()) {
+                    index_count += 1;
+                }
+            }
+        }
+        // Extended from c1 on disk too.
+        let ours = {
+            let mut git = GitRepository::new(&mut ours_repo);
+            let (from, _) = build(&mut git, &mut TwinSyntax, &ours_oid(&c1), DEFAULT_MAX_TEXT_BYTES).unwrap();
+            extend(from, &mut git, &mut TwinSyntax, &ours_oid(&head))
+        };
+        let theirs = {
+            let mut source = exo_history::RepoSource::new(&mut repo);
+            let (from, _) = exo_history::build(&mut source, &mut exo_history::SyntaxExtractor, &c1, DEFAULT_MAX_TEXT_BYTES).unwrap();
+            exo_history::extend(from, &mut source, &mut exo_history::SyntaxExtractor, &head)
+        };
+        assert_eq!(ours_said(&ours), theirs_said(&theirs), "disk: extend c1 to {head}");
+    }
+    // A head the repository does not hold.
+    let nowhere = exo_git::Oid::from_hex("00000000000000000000000000000000000000aa").unwrap();
+    let ours = build(&mut GitRepository::new(&mut ours_repo), &mut NoSymbols, &ours_oid(&nowhere), DEFAULT_MAX_TEXT_BYTES);
+    let theirs = exo_history::build(&mut exo_history::RepoSource::new(&mut repo), &mut exo_history::NoSymbols, &nowhere, DEFAULT_MAX_TEXT_BYTES);
+    assert_eq!(ours_said(&ours), theirs_said(&theirs), "disk: build a head that is not there");
+    assert!(matches!(ours_said(&ours), Built::Refused(..)));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(index_count >= 4, "{index_count}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn planted_faults_are_the_twins() {
+    let mut planted_refusals = 0;
+    let mut unread_notes = 0;
+    let mut twice = 0;
+    let mut relabelled = 0;
+    let mut extends_refused = 0;
+    // The story and eight random histories.
+    for (label, repo, commits) in repos().into_iter().take(9) {
+        let head = *commits.last().unwrap();
+        let mut probe = repo.clone();
+        let mut plans: Vec<(String, Faults)> = Vec::new();
+        let mut f = no_faults();
+        f.twice = true;
+        plans.push((String::from("each path twice"), f));
+        for c in &commits {
+            let mut f = no_faults();
+            f.commit.push(*c);
+            plans.push((format!("commit {c} unreadable"), f));
+            let mut f = no_faults();
+            f.diff.push(*c);
+            plans.push((format!("diff of {c} fails"), f));
+            let mut f = no_faults();
+            f.reread.push(*c);
+            plans.push((format!("commit {c} unreadable after its first read"), f));
+        }
+        // The notes: the listing, and each note's blob failing or missing.
+        let mut note_blobs: Vec<exo_git::Oid> = Vec::new();
+        if let Some(notes) = TwinSource::resolve_ref(&mut probe, "refs/notes/ai") {
+            let mut f = no_faults();
+            f.list.push(notes);
+            plans.push((String::from("notes listing fails"), f));
+            if let Ok(files) = TwinSource::list_files(&mut probe, &notes) {
+                for (path, blob) in files {
+                    if exo_history::notes::annotated_commit(&path).is_some() {
+                        note_blobs.push(blob);
+                    }
+                }
+            }
+        }
+        // And some of the head's files.
+        let mut file_blobs: Vec<exo_git::Oid> = Vec::new();
+        if let Ok(files) = TwinSource::list_files(&mut probe, &head) {
+            for (_, blob) in files.into_iter().take(6) {
+                file_blobs.push(blob);
+            }
+        }
+        for blob in note_blobs.iter().chain(file_blobs.iter()) {
+            let mut f = no_faults();
+            f.blob.push(*blob);
+            plans.push((format!("blob {blob} unreadable"), f));
+            let mut f = no_faults();
+            f.missing.push(*blob);
+            plans.push((format!("blob {blob} missing"), f));
+            let mut f = no_faults();
+            f.gone.push(*blob);
+            plans.push((format!("blob {blob} gone"), f));
+            let mut f = no_faults();
+            f.broken.push(*blob);
+            plans.push((format!("blob {blob} broken"), f));
+        }
+        // The same faults in an extend to the head from every commit of the story.
+        if label == "story" {
+            for from in &commits {
+                for (what, faults) in &plans {
+                    if let Some((ours, theirs)) = faulty_extends(&repo, from, &head, faults) {
+                        assert_eq!(ours, theirs, "{label}: extend {from}: {what}");
+                        if let Built::Refused(_, message) = &theirs {
+                            if message.starts_with("planted fault") {
+                                extends_refused += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (what, faults) in &plans {
+            let (ours, theirs) = faulty_builds(&repo, &head, faults);
+            assert_eq!(ours, theirs, "{label}: {what}");
+            match &theirs {
+                Built::Refused(_, message) => {
+                    if message.starts_with("planted fault") {
+                        planted_refusals += 1;
+                    }
+                }
+                Built::Index(..) => {
+                    if faults.twice {
+                        twice += 1;
+                    }
+                    let lost = faults.missing.iter().chain(faults.gone.iter());
+                    if lost.into_iter().any(|b| note_blobs.contains(b)) {
+                        unread_notes += 1;
+                    }
+                }
+            }
+        }
+        // Commit reads that answer with another id: the rows are the numbered ids'
+        // (the graph's), so the index is the twin's over a repository that answers true.
+        let mut f = no_faults();
+        f.relabel = true;
+        let mut mem = repo.clone();
+        let mut ours_repo = faulty_over(&mut mem, &f, false);
+        let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES);
+        let (_, theirs) = faulty_builds(&repo, &head, &no_faults());
+        assert_eq!(ours_said(&ours), theirs, "{label}: reads answered with another id");
+        if let Built::Index(..) = theirs {
+            relabelled += 1;
+        }
+    }
+    assert!(planted_refusals > 150 && unread_notes > 10 && twice == 9 && relabelled == 9, "{planted_refusals} {unread_notes} {twice} {relabelled}");
+    assert!(extends_refused > 50, "{extends_refused}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn extends_read_no_more_than_the_twins() {
+    let mut rng = Rng(0x7265_6164);
+    let mut partial = 0;
+    for (label, repo, commits) in repos() {
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        if label.starts_with("story") {
+            for a in 0..commits.len() {
+                for b in 0..commits.len() {
+                    pairs.push((a, b));
+                }
+            }
+        } else {
+            for _ in 0..12 {
+                pairs.push((rng.below(commits.len()), rng.below(commits.len())));
+            }
+        }
+        for (a, b) in pairs {
+            let (from, to) = (commits[a], commits[b]);
+            let (ours, theirs) = both_build(&repo, &from, DEFAULT_MAX_TEXT_BYTES, true);
+            let (ours, theirs) = match (ours, theirs) {
+                (Ok((ours, _)), Ok((theirs, _))) => (ours, theirs),
+                _ => continue,
+            };
+            let none = no_faults();
+            let mut mem = repo.clone();
+            let mut ours_repo = faulty_over(&mut mem, &none, false);
+            let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&to));
+            let mut mem = repo.clone();
+            let mut theirs_repo = faulty_over(&mut mem, &none, true);
+            let theirs = exo_history::extend(theirs, &mut theirs_repo, &mut exo_history::SyntaxExtractor, &to);
+            let said = ours_said(&ours);
+            assert_eq!(said, theirs_said(&theirs), "{label}: extend {from} to {to}");
+            // Every commit and blob read here is one the twin reads too, and no more trees
+            // are listed: an extend along the chain reads only the commits the index
+            // lacks, and the notes of those commits only.
+            assert!(among(&ours_repo.reads, &theirs_repo.reads), "{label}: extend {from} to {to} read a commit the twin does not");
+            assert!(among(&ours_repo.blobs, &theirs_repo.blobs), "{label}: extend {from} to {to} read a blob the twin does not");
+            assert!(ours_repo.lists <= theirs_repo.lists, "{label}: extend {from} to {to} listed more trees");
+            // Along the chain each new commit is read twice, as by the twin (a rebuild
+            // reads the new ones a third time here; see NOTES).
+            if let Built::Index(_, _, false, _) = said {
+                assert!(ours_repo.reads.len() <= theirs_repo.reads.len(), "{label}: extend {from} to {to}: more commit reads");
+            }
+            if let Built::Index(_, added, false, _) = said {
+                if added > 0 && from != to {
+                    partial += 1;
+                }
+            }
+        }
+    }
+    assert!(partial > 100, "{partial}");
+}

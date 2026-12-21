@@ -17,6 +17,8 @@ rattle_library(
         # Objects, packs and the smart protocol come from the native crates, which
         # confined total code can call.
         "//rt/crates/exo_git:exo_git_rt",
+        # The pack trailer is checked against exo_hash_rt's SHA-1 contract.
+        "//rt/crates/exo_hash:exo_hash_rt",
         "//rt/crates/exo_pack:exo_pack_rt",
         "//rt/crates/exo_smart:exo_smart_rt",
     ],
