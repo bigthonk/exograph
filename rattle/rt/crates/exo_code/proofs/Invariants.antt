@@ -27,9 +27,7 @@ from Rattle.exo_code_rt.crate.given use
     detect-contains_byte-given,
     detect-extension-given,
     detect-extension_lang-given,
-    detect-last_segment-given,
     detect-next_word-given,
-    detect-parent_dir-given,
     detect-shebang_interpreter-given,
     detect-shebang_lang-given,
     detect-word_basename-given,
@@ -70,7 +68,19 @@ from Rattle.exo_code_rt.crate.given use
     xedge-push_apis-given,
     xedge-push_deps-given,
     xedge-push_refs-given,
-    xedge-segments-given
+    xedge-segments-given,
+    xlink-put-given,
+    xlink-find_group-given,
+    xlink-has_own-given,
+    xlink-contains_usize-given,
+    xlink-sort_repos-given,
+    xlink-package_edges-given,
+    xlink-matching_routes-given,
+    xlink-client_edges-given,
+    xlink-interface_edges-given,
+    xlink-services_of-given,
+    xlink-import_edges-given,
+    xlink-derive-given
 from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go
 from RattleGenerated.Prelude use cond, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
 
@@ -382,18 +392,6 @@ record-copy_apis = record {
   loop-i-measure = λ now. length now.rows - now.i;
 }
 
-abbrev pub detect-last_segment {𝓁} : detect-last_segment-given {𝓁, _}
-detect-last_segment = record {
-  loop-i = λ now. now.i ≤ length now.path.now;
-  loop-i-measure = λ now. now.i;
-}
-
-abbrev pub detect-parent_dir {𝓁} : detect-parent_dir-given {𝓁, _}
-detect-parent_dir = record {
-  loop-i = λ now. now.i ≤ length now.path.now;
-  loop-i-measure = λ now. now.i;
-}
-
 abbrev pub index-bytes_cmp {𝓁} : index-bytes_cmp-given {𝓁, _}
 index-bytes_cmp = record {
   loop-i = λ now. now.i ≤ length now.a.now;
@@ -560,4 +558,108 @@ abbrev pub xedge-segments {𝓁} : xedge-segments-given {𝓁, _}
 xedge-segments = record {
   loop-rest = λ now. ⊤;
   loop-rest-measure = λ now. length now.rest.now;
+}
+
+-- xlink.rt: every loop walks forward over a list, or is a `for` over a list it owns.
+
+abbrev pub xlink-put {𝓁} : xlink-put-given {𝓁, _}
+xlink-put = record {
+  rows = λ now. ⊤;
+  rows-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub xlink-find_group {𝓁} : xlink-find_group-given {𝓁, _}
+xlink-find_group = record {
+  groups = λ now. ⊤;
+  groups-measure = λ now. length now.groups - now.p;
+}
+
+abbrev pub xlink-has_own {𝓁} : xlink-has_own-given {𝓁, _}
+xlink-has_own = record {
+  providers = λ now. ⊤;
+  providers-measure = λ now. length now.list - now.q;
+}
+
+abbrev pub xlink-contains_usize {𝓁} : xlink-contains_usize-given {𝓁, _}
+xlink-contains_usize = record {
+  items = λ now. ⊤;
+  items-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub xlink-sort_repos {𝓁} : xlink-sort_repos-given {𝓁, _}
+xlink-sort_repos = record {
+  repos = λ now. ⊤;
+  repos-measure = λ now. length now.repos - now.i;
+}
+
+abbrev pub xlink-package_edges {𝓁} : xlink-package_edges-given {𝓁, _}
+xlink-package_edges = record {
+  provide = λ now. ⊤;
+  provide-measure = λ now. length now.order - now.index;
+  deps = λ now. ⊤;
+  deps-measure = λ now. length now.repo.deps - now.d;
+  require = λ now. ⊤;
+  require-measure = λ now. length now.order - now.index;
+  wants = λ now. ⊤;
+  wants-measure = λ now. length now.repo.deps - now.d;
+  providers = λ now. ⊤;
+  providers-measure = λ now. length now.providers - now.q;
+}
+
+abbrev pub xlink-matching_routes {𝓁} : xlink-matching_routes-given {𝓁, _}
+xlink-matching_routes = record {
+  groups = λ now. ⊤;
+  groups-measure = λ now. length now.groups - now.r;
+  providers = λ now. ⊤;
+  providers-measure = λ now. length now.group.list - now.p;
+}
+
+abbrev pub xlink-client_edges {𝓁} : xlink-client_edges-given {𝓁, _}
+xlink-client_edges = record {
+  providers = λ now. ⊤;
+  providers-measure = λ now. length now.providers - now.q;
+  cap = λ now. ⊤;
+  cap-measure = λ now. length now.matches - now.m;
+  matches = λ now. ⊤;
+  matches-measure = λ now. length now.matches - now.m;
+}
+
+abbrev pub xlink-interface_edges {𝓁} : xlink-interface_edges-given {𝓁, _}
+xlink-interface_edges = record {
+  provide = λ now. ⊤;
+  provide-measure = λ now. length now.order - now.index;
+  apis = λ now. ⊤;
+  apis-measure = λ now. length now.repo.apis - now.a;
+  consume = λ now. ⊤;
+  consume-measure = λ now. length now.order - now.index;
+  urls = λ now. ⊤;
+  urls-measure = λ now. length now.repo.client_urls - now.c;
+}
+
+abbrev pub xlink-services_of {𝓁} : xlink-services_of-given {𝓁, _}
+xlink-services_of = record {
+  apis = λ now. ⊤;
+  apis-measure = λ now. length now.other.apis - now.a;
+  known = λ now. ⊤;
+  known-measure = λ now. length now.services - now.s;
+}
+
+abbrev pub xlink-import_edges {𝓁} : xlink-import_edges-given {𝓁, _}
+xlink-import_edges = record {
+  local = λ now. ⊤;
+  local-measure = λ now. length now.repo.proto_files - now.f;
+  providers = λ now. ⊤;
+  providers-measure = λ now. length now.order - now.provider;
+  files = λ now. ⊤;
+  files-measure = λ now. length now.other.proto_files - now.f;
+  services = λ now. ⊤;
+}
+
+abbrev pub xlink-derive {𝓁} : xlink-derive-given {𝓁, _}
+xlink-derive = record {
+  imports = λ now. ⊤;
+  imports-measure = λ now. length now.order - now.index;
+  import = λ now. ⊤;
+  import-measure = λ now. length now.repo.proto_imports - now.im;
+  rows = λ now. ⊤;
 }

@@ -9,8 +9,10 @@ rattle_library(
         # The native ports: object ids, trees and repositories; the facts and the graph.
         "//rt/crates/exo_git:exo_git_rt",
         "//rt/crates/exo_graph:exo_graph_rt",
-        # exo_syntax_rt is still in flight, so extraction and the route helpers call the
-        # Rust twin (NOTES.md).
+        # The native exo_syntax: the route helpers, interfaces and manifests.
+        "//rt/crates/exo_syntax:exo_syntax_rt",
+        # `extract` stays on the Rust twin until exo_syntax_rt has the JavaScript and
+        # TypeScript scanners (NOTES.md).
         "//rust/crates/exo_syntax",
     ],
     # Differential tests (src/differential.rt) run the twin pipeline on the same inputs;

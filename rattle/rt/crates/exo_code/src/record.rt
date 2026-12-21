@@ -567,7 +567,7 @@ fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
 
 #[unconfined]
 #[partial]
-fn ref_fact(reference: exo_syntax::Ref) -> RefFact {
+fn twin_ref_fact(reference: exo_syntax::Ref) -> RefFact {
     RefFact {
         local_id: reference.local_id,
         kind: String::from(reference.kind.as_str()),
@@ -584,7 +584,7 @@ const MAX_IFACE_BYTES: usize = 4 * 1024 * 1024;
 
 #[unconfined]
 #[partial]
-fn api_fact(api: exo_syntax::Api) -> ApiFact {
+fn twin_api_fact(api: exo_syntax::Api) -> ApiFact {
     ApiFact {
         local_id: api.local_id,
         kind: String::from(api.kind),
@@ -600,9 +600,38 @@ fn api_fact(api: exo_syntax::Api) -> ApiFact {
     }
 }
 
-#[unconfined]
-#[partial]
-fn dep_fact(dep: exo_syntax::Dep) -> DepFact {
+#[total]
+fn ref_fact(reference: exo_syntax_rt::Ref) -> RefFact {
+    RefFact {
+        local_id: reference.local_id,
+        kind: String::from(reference.kind.as_str()),
+        name: reference.name,
+        enclosing: reference.enclosing,
+        line: reference.line,
+        start_byte: reference.start_byte,
+        end_byte: reference.end_byte,
+    }
+}
+
+#[total]
+fn api_fact(api: exo_syntax_rt::Api) -> ApiFact {
+    ApiFact {
+        local_id: api.local_id,
+        kind: String::from(api.kind),
+        role: String::from(api.role),
+        name: api.name,
+        method: match api.method {
+            Some(method) => Some(String::from(method)),
+            None => None,
+        },
+        source: String::from(api.source),
+        sym: api.sym,
+        line: api.line,
+    }
+}
+
+#[total]
+fn dep_fact(dep: exo_syntax_rt::Dep) -> DepFact {
     DepFact {
         local_id: dep.local_id,
         ecosystem: dep.ecosystem,
@@ -658,12 +687,12 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
                 }
                 let mut i = 0;
                 while i < extracted.refs.len() {
-                    record.refs.push(ref_fact(extracted.refs[i].clone()));
+                    record.refs.push(twin_ref_fact(extracted.refs[i].clone()));
                     i += 1;
                 }
                 let mut i = 0;
                 while i < extracted.apis.len() {
-                    record.apis.push(api_fact(extracted.apis[i].clone()));
+                    record.apis.push(twin_api_fact(extracted.apis[i].clone()));
                     i += 1;
                 }
             }
@@ -676,39 +705,57 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
             Err(exo_syntax::Error::NotUtf8) => record.meta.parse = Parse::FailedNotUtf8,
         }
     }
-    // The reference reads OpenAPI documents and `.proto` files of up to 4 MiB, after
-    // the language walk; their imports follow the walk's references.
-    if bytes.len() <= MAX_IFACE_BYTES {
-        let (apis, refs) = exo_syntax::iface(path, bytes);
-        let mut i = 0;
-        while i < apis.len() {
-            let mut api = apis[i].clone();
-            let Ok(id) = u32::try_from(record.apis.len()) else { break };
-            api.local_id = id;
-            record.apis.push(api_fact(api));
-            i += 1;
-        }
-        let mut i = 0;
-        while i < refs.len() {
-            let mut reference = refs[i].clone();
-            let Ok(id) = u32::try_from(record.refs.len()) else { break };
-            reference.local_id = id;
-            record.refs.push(ref_fact(reference));
-            i += 1;
-        }
-    }
+    interface_rows(path, bytes, &mut record);
     if how.manifest.is_some() {
-        match exo_syntax::manifest(path, bytes) {
-            Ok(deps) => {
-                record.meta.manifest_read = true;
-                let mut i = 0;
-                while i < deps.len() {
-                    record.deps.push(dep_fact(deps[i].clone()));
-                    i += 1;
-                }
-            }
-            Err(_) => {}
-        }
+        manifest_rows(path, bytes, &mut record);
     }
     record
+}
+
+/// The reference reads OpenAPI documents and `.proto` files of up to 4 MiB, after the
+/// language walk; their imports follow the walk's references, numbered on from them.
+/// A count past `u32::MAX` ends the list (the twin writes `as u32`; no content of
+/// 4 MiB has that many rows).
+#[total]
+fn interface_rows(path: &str, bytes: &[u8], record: &mut Record)
+    ensures size { record.new.meta.size ≡ record.old.meta.size }
+{
+    if bytes.len() > MAX_IFACE_BYTES {
+        return;
+    }
+    let (apis, refs) = exo_syntax_rt::iface(path, bytes);
+    'apis: for api in apis {
+        let id = match u32::try_from(record.apis.len()) {
+            Ok(id) => id,
+            Err(_) => break 'apis,
+        };
+        let mut api = api;
+        api.local_id = id;
+        record.apis.push(api_fact(api));
+    }
+    'refs: for reference in refs {
+        let id = match u32::try_from(record.refs.len()) {
+            Ok(id) => id,
+            Err(_) => break 'refs,
+        };
+        let mut reference = reference;
+        reference.local_id = id;
+        record.refs.push(ref_fact(reference));
+    }
+}
+
+/// The `dep` rows of a manifest; `manifest_read` when it was read.
+#[total]
+fn manifest_rows(path: &str, bytes: &[u8], record: &mut Record)
+    ensures size { record.new.meta.size ≡ record.old.meta.size }
+{
+    match exo_syntax_rt::manifest(path, bytes) {
+        Ok(deps) => {
+            record.meta.manifest_read = true;
+            'deps: for dep in deps {
+                record.deps.push(dep_fact(dep));
+            }
+        }
+        Err(_) => {}
+    }
 }
