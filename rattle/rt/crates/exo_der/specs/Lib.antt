@@ -4,8 +4,8 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
-    length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌,
-    ◌≢◌, ◌≤◌, refl
+    length, ltb, not, pos, take, true, ℕ, ℤ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌,
+    ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
 from native.List use get_elem?, get_or
 
 -- ---- Reading
@@ -146,3 +146,156 @@ abbrev pub oid : List ℕ → Option (List ℕ)
 oid value =
   cond (eqb (length value) 0 || leb 128 (get_or value (length value - 1) 0)) None
     (cond (arcs_ok true value) (Some value) None)
+
+-- ---- Where the reader stands after a failed read
+--
+-- Each byte read before the error is consumed, as in the twin. These functions give
+-- the bytes that remain.
+
+-- Two length bytes: a leading zero consumes only the first.
+abbrev pub long2 : List ℕ → List ℕ
+long2 [] = []
+long2 (b ∷ []) = []
+long2 (b ∷ c ∷ more) = cond (eqb b 0) (c ∷ more) more
+
+abbrev pub long3 : List ℕ → List ℕ
+long3 [] = []
+long3 (b ∷ []) = []
+long3 (b ∷ c ∷ []) = cond (eqb b 0) (c ∷ []) []
+long3 (b ∷ c ∷ d ∷ more) = cond (eqb b 0) (c ∷ d ∷ more) more
+
+abbrev pub long4 : List ℕ → List ℕ
+long4 [] = []
+long4 (b ∷ []) = []
+long4 (b ∷ c ∷ []) = cond (eqb b 0) (c ∷ []) []
+long4 (b ∷ c ∷ d ∷ []) = cond (eqb b 0) (c ∷ d ∷ []) []
+long4 (b ∷ c ∷ d ∷ e ∷ more) = cond (eqb b 0) (c ∷ d ∷ e ∷ more) more
+
+-- What is left after `long_length count`. Count 0 or more than 4 consumes nothing.
+abbrev pub long_left : ℕ → List ℕ → List ℕ
+long_left count rest =
+  cond (eqb count 0 || ltb 4 count) rest
+    (cond (eqb count 1) (drop 1 rest)
+      (cond (eqb count 2) (long2 rest)
+        (cond (eqb count 3) (long3 rest) (long4 rest))))
+
+-- After a successful header, the contents either fit or the header is consumed.
+abbrev pub after_contents : ℕ → List ℕ → List ℕ
+after_contents n rest = cond (leb n (length rest)) (drop n rest) rest
+
+abbrev pub after_long_of : Option (ℕ × List ℕ) → ℕ → List ℕ → List ℕ
+after_long_of None count rest = long_left count rest
+after_long_of (Some found) _ _ = after_contents found.0 found.1
+
+abbrev pub after_long : ℕ → List ℕ → List ℕ
+after_long count rest =
+  after_long_of (long_length count rest) count rest
+
+-- What is left after attempting to read the value at the front of `input`.
+abbrev pub read_left : List ℕ → List ℕ
+read_left [] = []
+read_left (t ∷ []) = []
+read_left (t ∷ f ∷ rest) =
+  cond (eqb (bit_and t 31) 31) (f ∷ rest)
+    (cond (ltb f 128) (after_contents f rest) (after_long (f - 128) rest))
+
+abbrev pub expect_left_of : Option (ℕ × List ℕ × List ℕ × List ℕ) → List ℕ → List ℕ
+expect_left_of None input = read_left input
+expect_left_of (Some r) _ = r.3
+
+-- After `expect`: a failed read leaves `read_left`; a tag mismatch still consumes the value.
+abbrev pub expect_left : ℕ → List ℕ → List ℕ
+expect_left _ input = expect_left_of (read input) input
+
+abbrev pub optional_left_of : Option ℕ → ℕ → List ℕ → List ℕ
+optional_left_of None _ input = input
+optional_left_of (Some t) want input = cond (eqb t want) (read_left input) input
+
+-- After `optional`: a different tag leaves the input; a matching tag is a `read`.
+abbrev pub optional_left : ℕ → List ℕ → List ℕ
+optional_left want input = optional_left_of (first input) want input
+
+-- ---- UTCTime and GeneralizedTime (X.690, RFC 5280 4.1.2.5)
+--
+-- RFC 5280 allows `YYMMDDHHMMSSZ` and `YYYYMMDDHHMMSSZ` only: seconds present, Zulu,
+-- no fractions, no offsets, no leap seconds. UTCTime years 50 to 99 are 19xx and 00 to
+-- 49 are 20xx. The reader accepts either form at any year; which form a certificate
+-- must use (through 2049, from 2050) is a rule of the certificate, not of this parser.
+
+abbrev pub of_digit : Option ℕ → Option ℕ
+of_digit None = None
+of_digit (Some c) = cond (leb 48 c && leb c 57) (Some (c - 48)) None
+
+abbrev pub digit : List ℕ → ℕ → Option ℕ
+digit bytes at = of_digit (get_elem? bytes at)
+
+abbrev pub two_digits_of : Option ℕ → Option ℕ → Option ℕ
+two_digits_of None _ = None
+two_digits_of (Some _) None = None
+two_digits_of (Some h) (Some l) = Some (h * 10 + l)
+
+abbrev pub two_digits : List ℕ → ℕ → Option ℕ
+two_digits bytes at = two_digits_of (digit bytes at) (digit bytes (at + 1))
+
+abbrev pub is_leap : ℕ → Bool
+is_leap year = (eqb (year % 4) 0 && not (eqb (year % 100) 0)) || eqb (year % 400) 0
+
+abbrev pub days_in_month : ℕ → ℕ → ℕ
+days_in_month year month =
+  cond (eqb month 1 || eqb month 3 || eqb month 5 || eqb month 7 || eqb month 8 || eqb month 10 || eqb month 12) 31
+    (cond (eqb month 4 || eqb month 6 || eqb month 9 || eqb month 11) 30
+      (cond (eqb month 2) (cond (is_leap year) 29 28) 0))
+
+-- The crate's `shifted_days`: Hinnant's `days_from_civil` plus 865565, kept unsigned.
+abbrev pub shifted_days : ℕ → ℕ → ℕ → ℕ
+shifted_days year month day =
+  let y = cond (leb month 2) (year + 399) (year + 400) in
+  let era = y / 400 in
+  let yoe = y % 400 in
+  let m = cond (ltb 2 month) (month - 3) (month + 9) in
+  let doy = (153 * m + 2) / 5 + day - 1 in
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy in
+  era * 146097 + doe
+
+-- Seconds since 1970-01-01T00:00:00Z. 865565 days are 74784816000 seconds.
+abbrev pub unix_seconds : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℤ
+unix_seconds year month day hour minute second =
+  pos (shifted_days year month day * 86400 + hour * 3600 + minute * 60 + second) -ℤ pos 74784816000
+
+abbrev pub clock_of : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option ℕ → ℕ → Option ℤ
+clock_of (Some month) (Some day) (Some hour) (Some minute) (Some second) year =
+  cond (ltb month 1 || ltb 12 month || ltb day 1 || ltb (days_in_month year month) day
+        || ltb 23 hour || ltb 59 minute || ltb 59 second) None
+    (Some (unix_seconds year month day hour minute second))
+clock_of _ _ _ _ _ _ = None
+
+-- The rest of a time after its year: last byte Z, then month, day, hour, minute, second.
+abbrev pub clock : List ℕ → ℕ → ℕ → Option ℤ
+clock value year rest =
+  cond (eqb (length value) 0 || not (eqb (get_or value (length value - 1) 0) 90)) None
+    (clock_of (two_digits value rest) (two_digits value (rest + 2)) (two_digits value (rest + 4))
+      (two_digits value (rest + 6)) (two_digits value (rest + 8)) year)
+
+abbrev pub utc_year : ℕ → ℕ
+utc_year yy = cond (leb 50 yy) (1900 + yy) (2000 + yy)
+
+abbrev pub utc_time_of : Option ℕ → List ℕ → Option ℤ
+utc_time_of None _ = None
+utc_time_of (Some yy) value = clock value (utc_year yy) 2
+
+abbrev pub utc_time : List ℕ → Option ℤ
+utc_time value = utc_time_of (two_digits value 0) value
+
+abbrev pub generalized_of : Option ℕ → Option ℕ → List ℕ → Option ℤ
+generalized_of None _ _ = None
+generalized_of (Some _) None _ = None
+generalized_of (Some century) (Some yy) value = clock value (century * 100 + yy) 4
+
+abbrev pub generalized_time : List ℕ → Option ℤ
+generalized_time value = generalized_of (two_digits value 0) (two_digits value 2) value
+
+-- A UTCTime (tag 0x17, 13 bytes) or GeneralizedTime (tag 0x18, 15 bytes).
+abbrev pub time : ℕ → List ℕ → Option ℤ
+time tlv_tag value =
+  cond (eqb tlv_tag 23 && eqb (length value) 13) (utc_time value)
+    (cond (eqb tlv_tag 24 && eqb (length value) 15) (generalized_time value) None)

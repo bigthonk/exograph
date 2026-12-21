@@ -5,6 +5,10 @@ The native Rattle rewrite of `//rust/crates/exo_der` (issue #10): a strict DER r
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_der_rt`, so that its differential tests can link the Rust twin beside it.
 
+This follow-up keeps the crate total and adds the two contracts that PR 35 left open: a
+functional contract for `time`, and the reader position after an error. Signatures are
+unchanged.
+
 ## What is proved
 
 `bazel build //rt/crates/exo_der:exo_der_rt` proves all of the following. No goal is left
@@ -24,6 +28,14 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   is the DER rule written as a function on lists: one-byte tags under 31, the short form
   under 128, one to four length bytes with no leading zero and a length of 128 or more,
   and contents that fit in what is left. The reader's bytes never change.
+- **Where the reader stands after an error.** The `err` clauses of `read`, `expect`,
+  `optional` and `long_length` now say where `pos` is: the bytes left are
+  `specs.read_left`, `specs.expect_left`, `specs.optional_left` and `specs.long_left` of
+  the unread bytes. Each byte read before the error is consumed, as in the twin. A high
+  tag number consumes the tag; a missing length byte leaves nothing; a leading zero in a
+  long length consumes only that zero; a length that does not fit consumes the header;
+  `expect` of the wrong tag still consumes the value; `optional` of a different tag
+  consumes nothing. `byte`'s `err` clause already said the reader is unchanged.
 - **Canonical form: what `read` accepts is what `encode` writes.** `read`'s `canonical`
   clause says `t.raw ≡ specs.encode t.tag t.value`: a value that the reader accepts has
   exactly one encoding, the one `encode` writes. It also says that the unread bytes were
@@ -34,7 +46,8 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   `specs.Encodable` (a tag number of 31, or 2^32 or more bytes). Its `round_trip` clause
   says that for any bytes `rest`, `specs.read (out ++ rest) ≡ Some (tag, value, out, rest)`
   (spec theorem `decodes`). With `canonical`, `read` and `encode` are inverse bijections
-  between DER values and the pairs `(tag, contents)` that `Encodable` allows.
+  between DER values and the pairs `(tag, contents)` that `Encodable` allows. The unit
+  test `encode_then_read_gives_the_value_back` reads `encode`'s output with `Reader`.
 - **`expect`, `optional`, `finish`, `peek_tag`, `is_empty`** each have a functional
   contract in terms of `specs.read`, `specs.expect` and `specs.first`. `optional` leaves
   the reader unchanged when the tag differs.
@@ -44,22 +57,24 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   `boolean`, `bit_string_bytes`, `bit_string_flags` (the unused low bits of the last byte
   are clear, through the code's own mask) and `oid` (`specs.arcs_ok`: no arc starts with
   0x80, and the last byte ends an arc).
+- **`time` is exactly `specs.time`.** On success the `i64` is the Unix second that
+  `specs.time` gives; on failure `specs.time` refuses the input. `specs.time` is the
+  RFC 5280 4.1.2.5 form of X.690 UTCTime and GeneralizedTime: tag 0x17 with 13 bytes
+  `YYMMDDHHMMSSZ` (years 50 to 99 are 19xx, 00 to 49 are 20xx) or tag 0x18 with 15 bytes
+  `YYYYMMDDHHMMSSZ`; seconds present; last byte `Z`; no fractions, no offsets, no leap
+  seconds; month 1 to 12; day in range for the month, with the Gregorian leap-year rule;
+  hour 0 to 23, minute 0 to 59, second 0 to 59. The Unix second is Hinnant's
+  `days_from_civil` of that date, times 86400, plus the clock. Helpers `digit`,
+  `two_digits`, `clock`, `is_leap`, `days_in_month` and `shifted_days` match their specs
+  too.
 
 ## Not proved
 
-- **Where the reader stands after an error.** The `err` clauses of `read`, `expect`,
-  `optional` and `long_length` say that the bytes are unchanged and that the spec refuses
-  them, but not where `pos` is. As in the twin, each byte read before the error is
-  consumed; the differential tests check this against the twin by reading on after every
-  error (see Tests).
-- **`time` has no functional contract.** It is proved total and free of overflow, and the
-  differential tests check it against the twin on every UTCTime date from 00 to 99 (months
-  00 to 13, days 00 to 32, at midnight and at a clock that moves with the date, past the
-  top of each field), leap-year edges with the clock at its edges, and 100,000 random
-  strings. A calendar spec
-  (Howard Hinnant's `days_from_civil` in AnTT) would be the next step.
 - **The tag constants** have no contract beyond their values; `context_constructed` and
   `context_primitive` are checked against the twin for every byte.
+- **RFC 5280's choice of form by year** (UTCTime through 2049, GeneralizedTime from 2050)
+  is a rule of the certificate, not of this parser. The twin accepts either form at any
+  year, and so does `specs.time`. `exo_x509` is where that choice would be stated.
 - **The differential tests are proved safe only.** They call the twin, whose crate root is
   a `.rs` file and so is unconfined, so `src/differential.rt` is in the Rust dialect and its
   functions are `#[partial]` and `#[unconfined]`: their counters check at run time.
@@ -79,7 +94,8 @@ All of these give the same results on the same inputs; the differential tests ch
 - The reader's state after an error is the twin's: each byte read before the error is
   consumed. Neither reader shows its position, so the differential tests check it by what
   the readers do next: after every error, and after every `expect` and `optional`, both
-  read on to the end, comparing `is_empty`, `peek_tag`, `finish` and each read.
+  read on to the end, comparing `is_empty`, `peek_tag`, `finish` and each read. The
+  contracts now also state that position.
 - New: `encode`, for the round trip. Missing: `Tlv` derives only `Clone` and `Copy`
   (the twin's also derives `Debug`, `PartialEq`, `Eq`), `Reader` is `Clone + Copy` (the
   twin's is `Clone + Debug`), and `DerError` has no `Display` or `Error` impl. Nothing in
@@ -90,8 +106,8 @@ All of these give the same results on the same inputs; the differential tests ch
 `bazel test //rt/crates/exo_der:exo_der_rt_test` runs:
 
 - `src/tests.rt`: the twin's 10 unit tests, ported case for case (with `assert!`, since a
-  confined crate's `assert_eq!` shows no values), and one for `encode`. They are in plain
-  Rattle and proved.
+  confined crate's `assert_eq!` shows no values), one for `encode`, and one that reads
+  `encode`'s output back with `Reader`. They are in plain Rattle and proved.
 - `src/differential.rt`: the same inputs through this crate and through
   `//rust/crates/exo_der` (`test_deps`), comparing every result and every error, and
   reading on to the end after each one, so that the readers' positions are compared too:
@@ -107,8 +123,10 @@ All of these give the same results on the same inputs; the differential tests ch
 ## Proof layout
 
 - `specs/Lib.antt`: the twins of the functions (`read`, `header`, `long_length`,
-  `contents`, `expect`, `encode`, `encode_length`, `Encodable`, the decoders), and
-  `Bytes` (every element below 256) and `cap` (256 ^ k, by clauses).
+  `contents`, `expect`, `encode`, `encode_length`, `Encodable`, the decoders, `time` and
+  the calendar), the bytes left after a failed read (`read_left`, `long_left`,
+  `expect_left`, `optional_left`), and `Bytes` (every element below 256) and `cap`
+  (256 ^ k, by clauses).
 - `proofs/Invariants.antt`: the loops of `long_length`, `small_unsigned`, `oid` and
   `encode`.
 - `proofs/Lemmas.antt`: list and number lemmas for the default tactic (`be-snoc`,
@@ -116,8 +134,11 @@ All of these give the same results on the same inputs; the differential tests ch
   (`two-bytes`, `header-short`, `header-long`, `read-step`).
 - `proofs/RoundTrip.antt`: the spec theorems `decodes` and `canonical`, by cases on the
   length form.
-- `proofs/Lib.antt`: the default tactic, and the three answers that it leaves: `read`'s
-  `ok` and `canonical` clauses and `encode`'s `round_trip` clause.
+- `proofs/Position.antt`: a leading zero in a long length makes `specs.long_length` refuse
+  and `specs.long_left` drop only that byte.
+- `proofs/Lib.antt`: the default tactic, and the answers that it leaves: `read`'s
+  `ok` and `canonical` clauses, `encode`'s `round_trip` clause, and `long_length`'s
+  leading-zero `err` clause.
 
 ## Library gaps and surprises
 
@@ -135,6 +156,11 @@ All of these give the same results on the same inputs; the differential tests ch
   default tactic does not split the `if` that picks the short or the long form, and the
   slice ranges come back as `drop start (take end bytes)`, which `read-step` turns into the
   spec's `take len (drop start bytes)`.
+- AnTT sees a declaration only if it stands above the use, so `after_long_of`,
+  `utc_time_of` and `generalized_of` are written before the functions that call them.
+- A leading zero in a long length of three or four bytes can leave one or two unread
+  length bytes. `long3` and `long4` return those bytes; treating every short list as
+  empty made the leading-zero proof fail.
 
 ## Build
 

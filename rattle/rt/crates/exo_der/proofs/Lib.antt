@@ -2,11 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Lemmas
+pub mod Position
 pub mod RoundTrip
 
 use Rattle.exo_der_rt.crate.needs as needs
 from Prim.Native.Nat use suc, zero
-from Rattle.exo_der_rt.specs use Encodable, encode, header, long_length, read
+from Rattle.exo_der_rt.specs use Encodable, encode, header, long_left, long_length, read
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
     length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌,
@@ -20,6 +21,8 @@ from native.List use drop-drop, length-drop
 from std.List use append-nil, append_assoc
 from Rattle.exo_der_rt.crate.proofs.RoundTrip use canonical, decodes
 from Rattle.exo_der_rt.crate.proofs.Lemmas use bytes-drop, get-or-of, two-bytes, header-short, header-long, read-step, be-snoc, cap-step, cap-bound, cap-le, cap-le-7, take-snoc
+from Rattle.exo_der_rt.crate.proofs.Position use long-left-zero, long-none-zero
+from native.List use get_or
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, get-or-of, drop_next, drop-drop, length-drop, be-snoc, cap-step, cap-bound, cap-le, cap-le-7, take-snoc)
 
@@ -90,3 +93,36 @@ encode-encode-returns-clause-round_trip known out found rest =
   let ok : Encodable known.args.tag (length known.args.value.now) =
     (known.ranges.tag, known.if-tag-eq31.is, omega (known.if-len-gt4294967295.is, known.len-len.ensures.value)) in
   rw (eo) (decodes known.args.tag known.args.value.now rest ok)
+
+pub reader-impl-Reader-a-long_length-returns-then-b-eq0-clause-err {𝓁} :
+    needs.reader-impl-Reader-a-long_length-returns-then-b-eq0-clause-err-goal {𝓁}
+reader-impl-Reader-a-long_length-returns-then-b-eq0-clause-err known e found =
+  let inv = known.loop-i.invariant in
+  let i0 : known.loop-i.i ≡ 0 = known.if-i-eq0.is in
+  let b0 : known.in_ok-b.field-0 ≡ 0 = known.if-b-eq0.is in
+  let bok = known.byte-b.ensures.ok known.in_ok-b.field-0 known.in_ok-b.is in
+  let pos0 : known.loop-i.self.pos ≡ known.args.self.old.pos = omega (inv.1, i0) in
+  let bytes0 : known.loop-i.self.bytes ≡ known.args.self.old.bytes = inv.0 in
+  let rest : drop known.args.self.old.pos known.args.self.old.bytes.now
+      ≡ known.in_ok-b.field-0 ∷ drop known.borrow-byte.new.pos known.borrow-byte.new.bytes.now =
+    ap (λ p. drop p known.args.self.old.bytes.now) (sym pos0)
+      ∙ ap (drop known.loop-i.self.pos) (ap (λ r. r.now) (sym bytes0))
+      ∙ bok.2 in
+  let newb : known.args.self.new.bytes ≡ known.args.self.old.bytes =
+    ap (λ s. s.bytes) known.end-self ∙ bok.0 ∙ bytes0 in
+  let newp : known.args.self.new.pos ≡ known.borrow-byte.new.pos = ap (λ s. s.pos) known.end-self in
+  let left : drop known.args.self.new.pos known.args.self.new.bytes.now
+      ≡ drop known.borrow-byte.new.pos known.borrow-byte.new.bytes.now =
+    ap (λ p. drop p known.args.self.new.bytes.now) newp
+      ∙ ap (drop known.borrow-byte.new.pos) (ap (λ s. s.bytes.now) known.end-self) in
+  let first0 : get_or (drop known.args.self.old.pos known.args.self.old.bytes.now) 0 0 ≡ 0 =
+    grind (rest, b0) in
+  let pos4 : 0 < known.args.count = omega (known.if-count-eq0.is) in
+  let le4 : known.args.count ≤ 4 = known.if-count-gt4.is in
+  let unread = drop known.args.self.old.pos known.args.self.old.bytes.now in
+  ( newb
+  , long-none-zero known.args.count unread pos4 le4 first0
+  , left
+      ∙ sym (long-left-zero known.args.count known.in_ok-b.field-0
+          (drop known.borrow-byte.new.pos known.borrow-byte.new.bytes.now) pos4 le4 b0)
+      ∙ ap (long_left known.args.count) (sym rest) )
