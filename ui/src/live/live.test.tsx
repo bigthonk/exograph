@@ -444,12 +444,17 @@ describe('the live trace drawer', () => {
           handlers?.onEvent(event);
         });
       };
+      const sendMany = (list: readonly LiveEvent[]) => {
+        act(() => {
+          for (const event of list) handlers?.onEvent(event);
+        });
+      };
       const reset = () => {
         act(() => {
           handlers?.onReset();
         });
       };
-      return { source, send, reset };
+      return { source, send, sendMany, reset };
     }
 
     async function openDrawer(source: LiveSource) {
@@ -466,7 +471,7 @@ describe('the live trace drawer', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent);
 
-    it('lists the sessions by agent, most recent first, and follows the latest by default', async () => {
+    it('lists the sessions by agent and start, newest first, and follows the latest by default', async () => {
       const { log, chooser } = await openDrawer(liveSource().source);
       expect(chooser).toHaveValue('');
       expect(
@@ -475,8 +480,8 @@ describe('the live trace drawer', () => {
           .map((o) => o.textContent),
       ).toEqual([
         'Follow the latest',
-        expect.stringMatching(/^claude-bo · .+ · 1 step$/),
-        expect.stringMatching(/^cursor-ada · .+ · 1 step$/),
+        expect.stringMatching(/^claude-bo · from \d\d:\d\d:\d\d$/),
+        expect.stringMatching(/^cursor-ada · from \d\d:\d\d:\d\d$/),
       ]);
       // Following, the drawer shows the latest call's session.
       expect(steps(log)).toEqual([expect.stringContaining('bo 2')]);
@@ -538,17 +543,128 @@ describe('the live trace drawer', () => {
         expect(published).toEqual([boCall]);
         const log = screen.getByRole('log', { name: 'Live trace' });
         expect(steps(log)).toEqual([expect.stringContaining('bo 1')]);
-        expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('');
+        expect(screen.getByRole('combobox', { name: 'Session' })).toHaveDisplayValue(
+          'Follow the latest',
+        );
       } finally {
         unsubscribe();
       }
     });
 
     it('ends a replay when another session is chosen', async () => {
-      const { user, chooser } = await openDrawer(liveSource().source);
-      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
-      expect(screen.getByRole('button', { name: 'Stop replay' })).toBeInTheDocument();
+      const published: LiveEvent[] = [];
+      const unsubscribe = subscribeLiveEvents((event) => {
+        published.push(event);
+      });
+      try {
+        const { source, send } = liveSource();
+        const { user, chooser } = await openDrawer(source);
+        // Five steps of bo's session: a replay of it runs for about two seconds.
+        for (let seq = 3; seq <= 6; seq += 1) send(bo(seq, `2026-12-21T10:00:0${String(seq)}Z`));
+        await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+        expect(screen.getByRole('button', { name: 'Stop replay' })).toBeInTheDocument();
+        await user.selectOptions(chooser, 'sess-ada');
+        expect(screen.getByRole('button', { name: 'Replay this session' })).toBeInTheDocument();
+        const after = published.length;
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+        });
+        expect(published).toHaveLength(after);
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('counts as waiting, while paused, only the chosen session’s calls, and announces only them', async () => {
+      const { source, send } = liveSource();
+      const { user, chooser } = await openDrawer(source);
       await user.selectOptions(chooser, 'sess-ada');
+      await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+      send(bo(3, '2026-12-21T10:00:02Z'));
+      send(bo(4, '2026-12-21T10:00:03Z'));
+      expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+      send(ada(5, '2026-12-21T10:00:04Z'));
+      expect(screen.getByText(/1 waiting/)).toBeInTheDocument();
+      const polite = document.querySelector('[aria-live="polite"]');
+      expect(polite).toHaveTextContent('ada 5');
+      expect(polite).not.toHaveTextContent('bo ');
+    });
+
+    it('follows the latest again when the chosen session leaves the list', async () => {
+      const mine = finishedCall({
+        seq: 7,
+        t: '2026-12-21T10:00:02Z',
+        session: 'sess-me',
+        tool: 'search',
+        args_summary: 'mine',
+        via: 'ui',
+        chain: ['person:alice'],
+        client: 'exograph-ui',
+      });
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onEvent(
+            finishedCall({
+              seq: 1,
+              t: '2026-12-21T10:00:00Z',
+              session: 'sess-ada',
+              tool: 'search',
+              args_summary: 'ada 1',
+            }),
+          );
+          handlers.onEvent(mine);
+          handlers.onOpen();
+        },
+      };
+      const { user, chooser } = await openDrawer(source);
+      await user.click(screen.getByRole('checkbox', { name: 'Show my own calls' }));
+      await user.selectOptions(chooser, 'sess-me');
+      expect(steps(screen.getByRole('log', { name: 'Live trace' }))).toEqual([
+        expect.stringContaining('mine'),
+      ]);
+      // Hiding own calls takes sess-me out of the list: the drawer follows the latest.
+      await user.click(screen.getByRole('checkbox', { name: 'Show my own calls' }));
+      await waitFor(() => {
+        expect(screen.getByRole('combobox', { name: 'Session' })).toHaveDisplayValue(
+          'Follow the latest',
+        );
+      });
+      expect(steps(screen.getByRole('log', { name: 'Live trace' }))).toEqual([
+        expect.stringContaining('ada 1'),
+      ]);
+    });
+
+    it('follows the latest again once the chosen session’s steps are pruned', async () => {
+      const { source, sendMany } = liveSource();
+      const { user, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      // The trace keeps the newest 1,000 calls: bo's push ada's only step out.
+      const busy = Array.from({ length: 1000 }, (_, i) =>
+        bo(10 + i, new Date(Date.UTC(2026, 11, 21, 10, 1, 0, i)).toISOString()),
+      );
+      sendMany(busy);
+      const now = screen.getByRole('combobox', { name: 'Session' });
+      // The first option is selected (a value matching no option would also read '').
+      expect(now).toHaveDisplayValue('Follow the latest');
+      expect(screen.queryByText('No steps in this session.')).not.toBeInTheDocument();
+      expect(
+        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+      ).toHaveLength(1000);
+      expect(
+        within(screen.getByRole('combobox', { name: 'Session' }))
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['Follow the latest', expect.stringMatching(/^claude-bo · from /)]);
+    });
+
+    it('ends a replay when the trace starts over', async () => {
+      const { source, send, reset } = liveSource();
+      const { user } = await openDrawer(source);
+      for (let seq = 3; seq <= 6; seq += 1) send(bo(seq, `2026-12-21T10:00:0${String(seq)}Z`));
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      expect(screen.getByText('Replaying')).toBeInTheDocument();
+      reset();
+      expect(screen.queryByText('Replaying')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Replay this session' })).toBeInTheDocument();
     });
   });

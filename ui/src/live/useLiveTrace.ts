@@ -12,12 +12,11 @@ const REPLAY_MS = 400;
 const REPLAY_WRITE_MS = 800;
 const MAX_EVENTS = 1000;
 
-/** A session the drawer can show: its agent, its latest step and how many steps it has. */
+/** A session the drawer can show: its agent and when its first step kept was. */
 export interface TraceSession {
   id: string;
   agent: string;
-  latest: string;
-  steps: number;
+  started: string;
 }
 
 export interface LiveTrace {
@@ -33,7 +32,7 @@ export interface LiveTrace {
   session: string | null;
   /** True once the person chose a session; null follows the latest again. */
   sessionChosen: boolean;
-  /** The sessions present, most recently active first. */
+  /** The sessions present, newest start first. */
   sessions: readonly TraceSession[];
   announcement: string;
   assertive: string;
@@ -56,28 +55,24 @@ function visibleOf(events: readonly LiveEvent[], showOwn: boolean, session: stri
   });
 }
 
+/**
+ * The sessions in `events` (oldest first), newest start first. A session's label and
+ * place come from its first step, so neither moves while calls arrive and a keyboard
+ * walk through the options lands where it aimed.
+ */
 function sessionsOf(events: readonly LiveEvent[]): TraceSession[] {
   const byId = new Map<string, TraceSession>();
   for (const event of events) {
-    const known = byId.get(event.session);
-    if (known) {
-      known.steps += 1;
-      if (event.t >= known.latest) {
-        known.latest = event.t;
-        known.agent = agentName(event);
-      }
-    } else {
-      byId.set(event.session, {
-        id: event.session,
-        agent: agentName(event),
-        latest: event.t,
-        steps: 1,
-      });
+    if (!byId.has(event.session)) {
+      byId.set(event.session, { id: event.session, agent: agentName(event), started: event.t });
     }
   }
-  return [...byId.values()].sort((a, b) =>
-    a.latest === b.latest ? 0 : a.latest < b.latest ? 1 : -1,
-  );
+  return [...byId.values()].reverse();
+}
+
+/** Whether `events` still hold a step of `session` the drawer can list. */
+function holds(events: readonly LiveEvent[], session: string | null, showOwn: boolean): boolean {
+  return events.some((event) => event.session === session && (showOwn || event.via !== 'ui'));
 }
 
 function replayDelay(event: LiveEvent): number {
@@ -105,6 +100,17 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const [sessionChosen, setSessionChosen] = useState(false);
   // The chosen session, read by the stream's handler: the atlas paints only its calls.
   const chosenSession = useRef<string | null>(null);
+  const stopReplayRef = useRef<() => void>(() => undefined);
+  const eventsRef = useRef<LiveEvent[]>([]);
+
+  /** Follows the latest session of `list` again, as before any choice. */
+  const follow = useCallback((list: readonly LiveEvent[], own: boolean) => {
+    sessionLocked.current = false;
+    chosenSession.current = null;
+    setSessionChosen(false);
+    const latestEvent = [...list].reverse().find((event) => own || event.via !== 'ui');
+    setSession(latestEvent ? latestEvent.session : null);
+  }, []);
   const opened = useRef(false);
   const seen = useRef(new Set<string>());
   const lastSpoken = useRef(0);
@@ -141,24 +147,30 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           if (seen.current.size > MAX_EVENTS * 2) {
             seen.current = new Set([...seen.current].slice(seen.current.size - MAX_EVENTS));
           }
-          setEvents((prev) => {
-            const next = [...prev, event].sort((a, b) => {
-              if (a.t !== b.t) return a.t < b.t ? -1 : 1;
-              return a.seq - b.seq;
-            });
-            return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
+          const sorted = [...eventsRef.current, event].sort((a, b) => {
+            if (a.t !== b.t) return a.t < b.t ? -1 : 1;
+            return a.seq - b.seq;
           });
+          const next =
+            sorted.length > MAX_EVENTS ? sorted.slice(sorted.length - MAX_EVENTS) : sorted;
+          eventsRef.current = next;
+          setEvents(next);
+          // The chosen session's last steps pruned: it left the list, so follow the latest.
+          if (sessionLocked.current && !holds(next, chosenSession.current, showOwnRef.current)) {
+            follow(next, showOwnRef.current);
+          }
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
           if (!hiddenOwn) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
               setSession(event.session);
             }
-            if (opened.current && pausedRef.current) setHeld((n) => n + 1);
-            // The atlas paints live calls, not the history loaded before the stream opened,
-            // and once the person chose a session in the drawer, only that session's.
+            // Once the person chose a session in the drawer, only its calls are steps of
+            // the list: counted while paused, painted on the atlas and announced.
             const shown = !sessionLocked.current || event.session === chosenSession.current;
+            if (opened.current && pausedRef.current && shown) setHeld((n) => n + 1);
+            // The atlas paints live calls, not the history loaded before the stream opened.
             if (opened.current && shown) publishLiveEvent(event);
-            if (opened.current) {
+            if (opened.current && shown) {
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {
                 lastSpoken.current = now;
@@ -170,7 +182,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         onReset: () => {
           if (cancelled) return;
           seen.current = new Set();
-          // The file was made anew: the chosen session is gone, so follow the latest again.
+          eventsRef.current = [];
+          // The file was made anew: a replay of it ends, and the chosen session is gone,
+          // so follow the latest again.
+          stopReplayRef.current();
           sessionLocked.current = false;
           chosenSession.current = null;
           setSessionChosen(false);
@@ -201,7 +216,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       cancelled = true;
       controller.abort();
     };
-  }, [injected, generation, showOwn]);
+  }, [injected, generation, showOwn, follow]);
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(
@@ -225,18 +240,28 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
 
   const chooseSession = useCallback(
     (next: string | null) => {
-      sessionLocked.current = next !== null;
-      chosenSession.current = next;
-      setSessionChosen(next !== null);
-      if (next !== null) {
-        setSession(next);
+      if (next === null) {
+        // Following again: show the latest session at once, as a new step would.
+        follow(eventsRef.current, showOwnRef.current);
         return;
       }
-      // Following again: show the latest session at once, as a new step would.
-      const latestEvent = [...events].reverse().find((event) => showOwn || event.via !== 'ui');
-      setSession(latestEvent ? latestEvent.session : null);
+      sessionLocked.current = true;
+      chosenSession.current = next;
+      setSessionChosen(true);
+      setSession(next);
     },
-    [events, showOwn],
+    [follow],
+  );
+
+  const changeShowOwn = useCallback(
+    (on: boolean) => {
+      setShowOwn(on);
+      // A chosen session of the viewer's own calls only leaves the list once they hide.
+      if (!on && sessionLocked.current && !holds(eventsRef.current, chosenSession.current, false)) {
+        follow(eventsRef.current, false);
+      }
+    },
+    [follow],
   );
   const sessions = useMemo(() => sessionsOf(visibleOf(events, showOwn, null)), [events, showOwn]);
 
@@ -281,6 +306,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     setGeneration((n) => n + 1);
   }, []);
 
+  useEffect(() => {
+    stopReplayRef.current = stopReplay;
+  }, [stopReplay]);
   useEffect(() => () => stopReplay(), [stopReplay]);
 
   return {
@@ -301,7 +329,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     deniedToken,
     gap,
     setPaused,
-    setShowOwn,
+    setShowOwn: changeShowOwn,
     setSession: chooseSession,
     replay,
     stopReplay,

@@ -11,10 +11,9 @@ import { agentName, agentTone, eventSummary, eventTime, handleLine } from './for
 import type { LiveEvent } from './types';
 import type { LiveTrace, TraceSession } from './useLiveTrace';
 
-/** A session in the chooser: its agent, its latest step's time, and its size. */
+/** A session in the chooser: its agent and when it started, both fixed once listed. */
 function sessionLabel(session: TraceSession): string {
-  const steps = session.steps === 1 ? '1 step' : `${String(session.steps)} steps`;
-  return `${session.agent} · ${eventTime(session.latest)} · ${steps}`;
+  return `${session.agent} · from ${eventTime(session.started)}`;
 }
 
 function LostState({ message, onRetry }: { message: string; onRetry: () => void }) {
