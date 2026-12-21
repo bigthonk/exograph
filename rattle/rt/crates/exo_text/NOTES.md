@@ -16,8 +16,8 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `current` | plain Rattle | `#[total]`, the `CURRENT` file round trip, its canonical form, and the run file digits and their order |
 | `found` | plain Rattle | `#[total]`, how the index combines `And` and `Or` |
 | `digits` | plain Rattle | `#[total]`, the regex reader's repetition counts exactly |
-| `trigram` | plain Rattle | no overflow or bad index; the readers (`terms`, `is_well_formed`, `accepts`, …) `#[total]` |
-| `plan` | plain Rattle | no overflow or bad index; the parser's steps and `query_words` `#[total]` |
+| `trigram` | plain Rattle | no overflow or bad index; the readers (`terms`, `is_well_formed`, `accepts`, …) `#[total]`; the constructors never lose what holds |
+| `plan` | plain Rattle | no overflow or bad index; the parser's steps and `query_words` `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
 | `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order |
 | `index` | plain Rattle | no overflow or bad index |
@@ -40,10 +40,10 @@ twin crate, which is unconfined.
 
 ## What is proved
 
-Specs are in `specs/` (`Ids`, `Run`, `Text`, `Store`, `Found`, `Digits`), loop invariants
-and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`, `proofs/Run.antt`,
-`proofs/Names.antt` and `proofs/Current.antt`, and the hand-written answers in
-`proofs/Lib.antt`.
+Specs are in `specs/` (`Ids`, `Run`, `Text`, `Store`, `Found`, `Digits`, `Plan`), loop
+invariants and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`,
+`proofs/Run.antt`, `proofs/Names.antt` and `proofs/Current.antt`, the hand-written answers
+in `proofs/Lib.antt`, and the planner's lemmas and answers in `proofs/Plan.antt`.
 
 ### The round trips
 
@@ -176,6 +176,76 @@ the rest with one bit flipped), 2,000 pairs of run file names compared with the 
 and in byte order, and the regex reader on
 unclosed groups, nesting past the depth limit and broken `\p{`).
 
+### The planner never under-selects
+
+A plan never demands a trigram that a matching line lacks: the index may over-select
+candidates, but it never under-selects, and `verify` makes the final decision. This is
+proved for literal and words mode. Regex mode is conditional: see the open goals.
+
+The semantics is `holds text q` in `specs/Plan.antt`: the folded text `text` (UTF-8 bytes)
+has what `q` demands. `All` demands nothing, `Tri t` asks that the bytes `t` occur in
+`text` (`Occurs text t`: `text ≡ before ++ t ++ after`), an `And` asks every part and an
+`Or` one part. `TrigramQuery` is recursive, so its logic type is a ring
+(`trigram-TrigramQuery`, `-list`, …); `holds`, `holds_all` and `holds_any` are one
+`abbrev mutual` over it, and `every`/`some_of` say the same over the list a `Vec` holds.
+`every_back`/`some_back` (`proofs/Plan.antt`) go between the two through `-list-view-back`.
+
+The six steps, each a contract the build checks:
+
+1. `holds` itself, as above.
+2. `accepts_at` (and `accepts_folded`): `holds folded self → result ≡ true`. The depth
+   limit only answers `true`. A `Tri` goes through `str::contains`'s `IsFirstMatch`
+   contract (`contains_true`: a needle that occurs is found); the loops over the parts of
+   an `And` and an `Or` carry `holds_all`/`holds_any` of what is left.
+3. `and`, `or` and `from_set`. `from_set`: when every member of the set holds (`and`) or
+   one does (`or`), the result holds, for an empty set (`All`), a single member (returned
+   unwrapped) and the `And`/`Or` of them; its loop keeps `parts ++ left ≡ members flat`.
+   `and`: `every text parts → holds text result`. `or`: `some_of text parts → holds text
+   result`. Both go through the flattening into a `BTreeSet`: `BTreeSet::insert`'s
+   `Alters` says that the set after is the set before with the key put in, or kept when
+   an equal key was already there (`insert_every`, `insert_some`). An equal key is equal
+   by the derived `Ord`, and the step that carries `holds` across it is the
+   derived-equality lemma `same_query`: `cmp p q ≡ Equal → p ≡ q` for `TrigramQuery`. The
+   library has no such lemma (see the library gaps), so the crate proves it, by mutual
+   induction with `same_parts` over the ring, from the compiler's unfolding of the derived
+   `cmp` (`trigram-TrigramQuery-impl-Ord-cmp-steps.unfolds`): `And`/`And` and `Or`/`Or`
+   compare the lists of parts, `Tri`/`Tri` the bytes, and different constructors are
+   never `Equal`.
+4. `literal`: `fold_str` has a contract now (`Folds text result` in `specs/Text.antt`: the
+   text and the result are the UTF-8 of two lists of characters of the same length, and
+   each ASCII character folds by `fold_ascii`). `literal(s)` is
+   `literal_folded(&fold_str(s))`, and `literal_folded(f)` ensures `Occurs text f → holds
+   text result`: each window of three characters of `f`, as UTF-8, occurs wherever `f`
+   does (`occurs_window`), and `and` of the windows holds. `literal` ensures that there is
+   a `folded` with `Folds s folded` and `Occurs text folded → holds text result`.
+5. `limited`: `holds text self → holds text result`. The kept parts of an `And` are some
+   of its parts (the trigrams picked evenly, then the other parts, in the order `sort_by`
+   leaves them, which is a `Permᴰ` of them, while they fit), so each holds and so does
+   the `And` of them; `All` always holds.
+6. `plan`, from 2–5. Literal mode: there is a `folded` with `Folds query folded`, and
+   every text in which `folded` occurs satisfies the plan. Words mode: for the characters
+   `chars` of the query (`Spells chars query`), there are folds, one per word of
+   `words_from [] chars` (`FoldEach`, each word `Folds` to its fold), such that every text
+   in which every fold occurs (`OccursAll`) satisfies the plan. The words are exactly
+   `query_words`'s: `query_words` ensures `map now result ≡ words_from [] chars`, where
+   `words_from` splits at `is_break` (whitespace and control characters, which is
+   `is_word_break`'s contract). Its loop over `char_indices` carries `WordsSoFar`: the
+   words found so far, and the start of the word being read as a UTF-8 boundary.
+
+Every one of these contracts was checked to be non-vacuous: a false `ensures` planted
+next to each (`accepts_at`, `and`, `or`, `limited`, `literal_folded`, `literal`, both
+clauses of `plan`) fails. The differential test `folded_literals_and_words_agree` checks
+the new pieces against the twin: `literal_folded(fold_str(s))` equals `literal(s)` and
+the twin's, `fold_str` keeps the number of characters and folds ASCII as `fold_char` does,
+and `query_words` equals a reference splitter and the twin's, on strings with non-ASCII,
+whitespace and control characters.
+
+Two limits. `Folds` says nothing about a character beyond ASCII (the library's case
+tables have no contract there; see the library gaps), so the property is stated over the
+fold that `fold_str` computes, whatever it is, which is also what the index stores.
+And `accepts` (on unfolded text) has no contract, because it folds first and the fold has
+no full spec; `accepts_folded` has one.
+
 ### `fold`, `keys`, `verify`
 
 - `fold_char`: for `c < 128`, the result is `fold_ascii c` (ASCII lower case) and is
@@ -199,50 +269,24 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 16 differential against it), but a test only samples inputs.
+(66 ported from the twin, 17 differential against it), but a test only samples inputs.
 
-- **The planner never under-selects**: a plan never demands a trigram that a matching
-  line lacks (the index may over-select candidates but never under-select). This is the
-  property the design rests on, because `verify` makes the final decision. It is not
-  proved. Stated over a semantics `holds q F` ("the folded text `F` has every trigram the
-  query demands"), it needs, in order:
-  1. `holds` itself. `TrigramQuery` is recursive, so its logic type is a ring
-     (`trigram-TrigramQuery`, `-list`, `-list-cons`, `-list-view`); a spec can recurse
-     over it (`abbrev mutual`, as in `tests/prover/derives/rings`), and every loop over
-     `parts` then needs invariants that go between the `Vec`'s list and the ring's list
-     (`-list-view`, `-list-view-back`).
-  2. `accepts_at`: `holds q F → result ≡ true`. Its depth limit only answers `true`, so
-     this is the direction that holds. `str::contains` has a contract (`IsFirstMatch`).
-  3. `and` and `or` through their `BTreeSet`, with their flattening and `from_set`
-     (an empty set gives `All`, a single member is returned unwrapped). For `and`: the
-     flattened set holds the given parts that are neither `All` nor an `And`, and the
-     members of each given `And` (from `BTreeSet::insert`'s `Alters`: "the stored key
-     stays"); when every given part holds, every element of the set holds, and so does
-     `All`, the one element, or the `And` of them. For `or`: a given `All` returns `All`.
-     Otherwise, when some given part holds, either it is not an `Or` or one of its
-     members holds (possibly an `All` inside it); that query has an element of the
-     flattened set equal to it by the derived `Ord`, and the result is that one element
-     or an `Or` containing it. Carrying `holds` across that equality needs the derived
-     `PartialEq`/`Ord` of `TrigramQuery` to mean `≡` (or `holds` to respect them). The
-     derive specs (`library/core/specs/Derive.antt`) give an equivalence
-     (`IsPartialEquivalence`), not `≡`, and I found no lemma that a derived equality
-     over fields with lawful equality is `≡`.
-  4. `literal`: each window `[f i, f (i+1), f (i+2)]` of the folded characters, as
-     UTF-8, lies in any text whose folded form contains the folded literal. `fold_str`
-     needs a contract first (`encode_all (map fold_char (chars text))`); today
-     `fold_char` has one only on ASCII, and `fold_str` none.
-  5. `limited`: the kept parts are parts of the original `And` (or the result is `All`).
-  6. `plan` for `Literal` and `Words` from 2–5, and `needs_query` from a matching
-     semantics for `Needs`. `Regex` mode needs a semantics of the regex syntax the
-     reader accepts, which is a project of its own.
-  The tests that check it are `a_planned_requirement_accepts_a_text_built_to_match`
-  (texts from a small generator) and
-  `literal_plans_accept_every_text_that_contains_the_literal`. `noise_is_read_without_panic`
-  checks only that plans of random patterns are well formed and within the term limit.
-  The differential tests check agreement with the twin, not acceptance:
-  `queries_and_plans_agree` compares `plan`, `expressions`, `regex_query`, `literal`,
-  `accepts` and `limited`; `combined_queries_and_needs_agree` compares query trees,
-  `accepts`, `limited` and `needs_query`; `plain_ports_agree` compares `regex_query`.
+- **The planner in regex mode, and `needs_query`**: literal and words mode are proved
+  (see "The planner never under-selects" above). Regex mode is conditional on a
+  semantics of the regex syntax that `regex_query` reads: the property would say that
+  every text with a match satisfies the plan, and "a match" needs that semantics.
+  `exo_regex_rt` (in flight) is to provide one; until then `regex_query`, and `plan` in
+  regex mode, have no soundness contract. `needs_query` waits on the same thing: a
+  semantics of `Needs` (what a matcher knows every match contains) is only meaningful
+  against a matcher's semantics. `and`, `or`, `literal` and `limited`, which both are
+  built from, are proved, so what is left is the step from the regex syntax (or `Needs`)
+  to those calls.
+  The tests that check them are `a_planned_requirement_accepts_a_text_built_to_match`
+  (texts from a small generator) and `noise_is_read_without_panic` (plans of random
+  patterns are well formed and within the term limit). The differential tests
+  `queries_and_plans_agree`, `combined_queries_and_needs_agree` and `plain_ports_agree`
+  compare `regex_query` and `needs_query` with the twin.
+- **`accepts` on unfolded text**: see the limits of the planner above.
 - **`index`**: a tombstoned document never comes back, and a merge keeps the latest
   posting. `found` gives the combination step of `eval`; the lookups and the recursion
   are not proved.
@@ -280,8 +324,12 @@ These are properties the build does not check yet. The tests run each of these p
   so a crate cannot cite it. `proofs/Current.antt` proves it again (`le-back`) for
   `parse_current`'s `canonical` clause.
 - The derived `PartialEq`, `Eq` and `Ord` of a type give laws (an equivalence, a total
-  order) but no lemma that their equality is `≡` when the fields' equalities are. That
-  is step 3 of the planner property above.
+  order) but no lemma that their equality is `≡` when the fields' equalities are
+  (`library/core/specs/Derive.antt` gives `IsPartialEquivalence`). Step 3 of the planner
+  needs it for `TrigramQuery`, so `proofs/Plan.antt` proves it for that type
+  (`same_query`), from the `Unfolded` record the compiler emits for a derived `Ord`
+  (`trigram-TrigramQuery-impl-Ord-cmp-steps`). A general lemma in the library (for every
+  derived `Ord` over fields whose `cmp` is `Equal` only on `≡`) would replace it.
 - The derived `Ord` and `PartialEq` of a recursive enum give no `total_if` facts, so a
   function that puts `TrigramQuery` in a `BTreeSet` or sorts it cannot be `#[total]`.
 - No other gap was hit. The `bytes_lt` helper in `run` compares byte strings by hand,
@@ -291,12 +339,12 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 3,939 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,697 |
-| Specs (`specs/*.antt`) | 355 |
-| Proofs (`proofs/*.antt`) | 3,536 (of which about 1,400 are the `parse_run` answers) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 3,998 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,745 |
+| Specs (`specs/*.antt`) | 457 |
+| Proofs (`proofs/*.antt`) | 4,489 (of which about 1,400 are the `parse_run` answers and 883 the planner's, in `proofs/Plan.antt`) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 64 s (from a clean output base) on
+A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (from a clean output base) on
 the build machine with a warm disk cache for the dependencies.
 
 ## Checking
