@@ -24,7 +24,7 @@ function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
 | `src/connect.rt` | the connectivity check | IO; `in_indexed` and `missing` total |
-| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `to_listed`, `parse_oid` and `missing_object` total |
+| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `choose_native`, `to_listed`, `parse_oid` and `missing_object` total |
 | `specs/Lib.antt` | the twins the contracts use | |
 | `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`) | |
 
@@ -65,7 +65,9 @@ order of steps.
   (`IsSorted by_name`, from `Rattle.core.specs.Traits.Cmp`). A sorted list is
   `specs.ordered` (`sorted-ordered`; `sort_by_name`'s clause `ordered`). The sort
   is O(n log n), so a remote that lists up to `exo_smart_rt`'s `MAX_REFS` out of order
-  cannot make the choice quadratic.
+  cannot make the choice quadratic. The twin sorts the same way (a stable `sort_by` on
+  the name, the same byte order with a prefix first), so the order is the twin's; the
+  differential tests compare the chosen refs.
 - `choose_listed`, `unique`: on `Ok`, `specs.distinct w.refs`. Ordered neighbours whose
   names differ rise strictly, and a strictly rising list has distinct names
   (`ordered-apart-distinct`).
@@ -98,7 +100,8 @@ order of steps.
   id from the server's peeled id instead makes the build fail (checked).
 - `choose` (total): on `Ok w`,
   `Perm (specs.wanted tracked (specs.listed_of listed)) w.refs`, `choose_listed`'s
-  clause over what `exo_smart_rt` listed.
+  clause over what `exo_smart_rt` listed. `choose_native` (total), which `update`
+  calls, states it over the `Listed` refs.
 - `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
   contract. The other error builders format a `Path` or an `io::Error`, which may fail
   (`format-allowed` goals), so they stay partial.
@@ -179,9 +182,6 @@ the build fail.
   that `choose_listed` can be total. The `.lock` rule is "no part ends in `.lock`", read
   as a scan instead of `split('/')`; the differential tests compare it with
   `exo_git::is_safe_ref_name` on every string of up to four pieces.
-- Refs are sorted by name with `sort_by`, as the twin sorts them. The order is the
-  same byte order, a prefix first. The differential tests compare the chosen refs
-  with the twin.
 - HEAD's text is checked on its bytes (`head_is_sound`), with Unicode's White_Space
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
