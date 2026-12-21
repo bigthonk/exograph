@@ -6,8 +6,9 @@
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
 //! (`manifest.rt`); and the scanning: [`extract`], what every language shares
-//! (`out.rt`) and, so far, the Python scanner. The other scanners, `iface` and the
-//! manifest readers are not ported yet (`NOTES.md`).
+//! (`out.rt`) and, so far, the Python and Go scanners, with what the languages with
+//! brackets share (`brace.rt`). The other scanners, `iface` and the manifest readers
+//! are not ported yet (`NOTES.md`).
 //!
 //! | File | Holds |
 //! |---|---|
@@ -19,9 +20,14 @@
 //! | `manifest.rt` | [`manifest_kind`] |
 //! | `out.rt` | scopes, qualified names, docs, caps and the order of the rows |
 //! | `py_lex.rt`, `py_scan.rt`, `py_stmt.rt` | Python |
+//! | `brace.rt` | tokens, bracket pairs and comment lookups for the brace languages |
+//! | `go_lex.rt`, `go_scan.rt` | Go |
 
 #![targets("x86_64-linux")]
 
+mod brace;
+mod go_lex;
+mod go_scan;
 mod manifest;
 mod model;
 mod out;
@@ -62,7 +68,7 @@ pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascr
 
 /// The languages this crate extracts today. The twin has all eleven; the others are
 /// not ported yet and give [`Error::Unsupported`] here.
-pub const SUPPORTED: [&str; 1] = ["python"];
+pub const SUPPORTED: [&str; 2] = ["go", "python"];
 
 /// Extracts the definitions and references of one file content.
 ///
@@ -111,7 +117,12 @@ pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: 
     let mut out = out::Out::new(source);
     out.max_syms = if max_syms < MAX_SYMS_PER_FILE { max_syms } else { MAX_SYMS_PER_FILE };
     out.max_refs = if max_refs < MAX_REFS_PER_FILE { max_refs } else { MAX_REFS_PER_FILE };
-    py_scan::scan(&mut out);
+    let out = if lang == "go" {
+        go_scan::scan(out)
+    } else {
+        py_scan::scan(&mut out);
+        out
+    };
     Ok(out.finish())
 }
 

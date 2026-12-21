@@ -14,21 +14,24 @@
 use crate::cases::CASES;
 use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BYTES};
 
-/// The Python fixtures of the twin's tests, copied from its `src/tests/fixtures`.
-const PY_FIXTURES: [&str; 6] = [
+/// The fixtures of the twin's tests for the ported languages, copied from its
+/// `src/tests/fixtures`. Each is read as a file of every ported language.
+const FIXTURES: [&str; 8] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
     include_str!("fixtures/more.py"),
     include_str!("fixtures/splat.py"),
     include_str!("fixtures/typestmt.py"),
+    include_str!("fixtures/sample.go"),
+    include_str!("fixtures/edge.go"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 1] = ["python"];
+const PORTED: [&str; 2] = ["go", "python"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 10] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 9] = ["c", "c_sharp", "cpp", "java", "javascript", "ruby", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -301,7 +304,7 @@ impl Rng {
 }
 
 /// Pieces of Python, and of what is not Python, for token soup.
-const PIECES: [&str; 96] = [
+const PY_PIECES: &[&str] = &[
     "def ", "class ", "async ", "await ", "import ", "from ", " as ", "lambda", "lambda x: ", ":", "(", ")", "[", "]",
     "{", "}", ",", ".", "=", "->", "@", "*", "**", "\n", "\n    ", "\n\t", "    ", "  ", "\\\n", "#c\n", "# c", "'",
     "\"", "'''", "\"\"\"", "f'", "f\"{", "rb'", "F'{x!r:{w}}'", "x", "foo", "Bar", "self", "app", "route", "get",
@@ -313,10 +316,25 @@ const PIECES: [&str; 96] = [
     "'''doc'''\n", "\"doc\"; x = 1\n", "f(x)(y)[z].w(", "a.b.c.d.e(", "\t\t", "\n\n", "\\", "\"\\\"\"",
 ];
 
-fn soup(rng: &mut Rng, pieces: usize) -> Vec<u8> {
+/// Pieces of Go, and of what is not Go, for token soup.
+const GO_PIECES: &[&str] = &[
+    "package ", "package main\n", "import ", "import (\n\t\"fmt\"\n\tm \"net/http\"\n\t_ \"embed\"\n)\n", "func ",
+    "func (c *Client) ", "func (p Pair[K, V]) ", "func main() {\n", "type ", "type T struct {\n", "type (\n", "struct",
+    "interface", "interface {\n\tM(x int) error\n}", "map[string]int", "chan ", "<-", "[]", "[]T{", "[N]byte",
+    "[len(a.b) + 1]int", "const ", "const (\n", "var ", "var (\n", "x", "y", "T", "K", "V", "pkg.Name", "fmt.Println(",
+    "http.HandleFunc(\"/v1/x\", h)", "mux.Get(\"GET /a/{id}\", api.H)", "r.Post(\"/b\", c.h) // c\n", "new(", "make(",
+    ".(", ".(type)", "switch ", "case ", "default:", "if ", "for ", "range ", "select ", "go ", "defer ", "return ", ":=",
+    "=", ",", ";", ":", "(", ")", "[", "]", "{", "}", "\n", "\n\t", "\t", " ", "//c\n", "// Doc.\n", "/* c */", "/*",
+    "*/", "\"", "'", "`", "`raw\n`", "\"s\\\"\"", "'x'", "1", "0x1p-2", "1e+5", ".5", "...", "*", "&", "~", "|", "+",
+    "++", "--", "-", "Pair[K, V]", "List[T](x)", "f[int](y)", "(*T[int])(z)", "\"/pkg.Svc/Method\"",
+    "http.Get(\"https://a.test/b\")", "é", "\r\n", "\u{feff}", "any", "error", "label:", "goto ", "fallthrough", "break",
+    "x.y.z.w(", "embed.FS", "`json:\"a\"`", "A, B int", "func(a int) (b, c string)", "a.b[c].d(", "T{a: 1}",
+];
+
+fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
-    for _ in 0..pieces {
-        out.extend_from_slice(PIECES[rng.below(PIECES.len())].as_bytes());
+    for _ in 0..count {
+        out.extend_from_slice(pieces[rng.below(pieces.len())].as_bytes());
     }
     out
 }
@@ -325,7 +343,7 @@ fn soup(rng: &mut Rng, pieces: usize) -> Vec<u8> {
 #[unconfined]
 fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
     let mut t = Tally::new();
-    for source in PY_FIXTURES {
+    for source in FIXTURES {
         t.all(source.as_bytes());
         for (max_syms, max_refs) in [(0, 0), (1, 1), (2, 5), (5, 2), (10, 40), (3, 0), (0, 3)] {
             for language in PORTED {
@@ -343,6 +361,14 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         nested.push_str(source);
         nested.push_str("\n");
         t.all(nested.as_bytes());
+        let mut go_wrapped = String::from("package p\n\nfunc before() {}\n");
+        go_wrapped.push_str(source);
+        go_wrapped.push_str("\nfunc after() {}\n");
+        t.all(go_wrapped.as_bytes());
+        let mut go_nested = String::from("package p\n\n// T is a type.\ntype T struct{}\n\nfunc (t *T) m() {\n\t");
+        go_nested.push_str(source);
+        go_nested.push_str("\n}\n");
+        t.all(go_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.rows > 10000);
@@ -352,7 +378,7 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
 #[unconfined]
 fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
     let mut t = Tally::new();
-    for source in PY_FIXTURES {
+    for source in FIXTURES {
         let bytes = source.as_bytes();
         let step = if bytes.len() > 4000 { 5 } else { 1 };
         let mut end = 0;
@@ -371,7 +397,8 @@ fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
 fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
     let mut t = Tally::new();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    for source in PY_FIXTURES {
+    for (index, source) in FIXTURES.iter().enumerate() {
+        let pieces = if index >= 6 { GO_PIECES } else { PY_PIECES };
         let bytes = source.as_bytes();
         for _ in 0..300 {
             let a = rng.below(bytes.len() + 1);
@@ -384,7 +411,7 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
             t.all(&twice);
             let mut put = bytes[..a].to_vec();
             let count = 1 + rng.below(4);
-            put.extend_from_slice(&soup(&mut rng, count));
+            put.extend_from_slice(&soup(&mut rng, pieces, count));
             put.extend_from_slice(&bytes[a..]);
             t.all(&put);
         }
@@ -399,10 +426,15 @@ fn same_rows_as_the_twin_on_token_soup() {
     let mut t = Tally::new();
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     for round in 0..6000 {
-        let source = soup(&mut rng, round % 80);
+        let source = soup(&mut rng, PY_PIECES, round % 80);
         t.all(&source);
         if round % 10 == 0 {
             t.same("python", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, GO_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("go", &source, rng.below(4), rng.below(8));
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
@@ -545,6 +577,45 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         }
         t.all(source.as_bytes());
     }
+    // The same caps in Go: names, imports, fields, methods on a receiver, calls, a
+    // route and a client URL of `n` bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("package p\n\nimport \"");
+        source.push_str(&name);
+        source.push_str("\"\nimport ");
+        source.push_str(&name);
+        source.push_str(" \"b\"\n\ntype ");
+        source.push_str(&name);
+        source.push_str(" struct {\n\t");
+        source.push_str(&name);
+        source.push_str(" int\n}\n\nconst ");
+        source.push_str(&name);
+        source.push_str(" = 1\n\nfunc (r *");
+        source.push_str(&name);
+        source.push_str(") ");
+        source.push_str(&name);
+        source.push_str("() {\n\t");
+        source.push_str(&name);
+        source.push_str("()\n\tx.");
+        source.push_str(&name);
+        source.push_str("()\n\thttp.HandleFunc(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\", h)\n\thttp.Get(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\")\n}\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [("a, ", [130usize, 131, 132, 133, 134, 135]), ("é, ", [96, 97, 98, 99, 100, 101])] {
+        for n in counts {
+            let mut source = String::from("package p\n\nfunc f(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x int) {}\n\ntype K interface {\n\tM(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x int)\n}\n");
+            t.all(source.as_bytes());
+        }
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 46 && t.rows > t.cases);
+    assert!(t.cases >= 124 && t.rows > t.cases);
 }

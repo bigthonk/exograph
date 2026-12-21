@@ -9,8 +9,9 @@ beside it.
 Status (2026-12-21): the pure core (limits, text helpers, routes, gRPC names,
 signatures, kinds) and, since the first follow-up, the rows (`Sym`, `Ref`, `Api`,
 `Extracted`, `Error`), `out.rs` (`Out`: scopes, caps, docs, row order), `extract`,
-`extract_capped` and the Python scanner are ported. The other ten scanners, `iface.rs`
-and the manifest readers are not (see "Not ported"): `extract` gives
+`extract_capped` and the Python scanner are ported, and since the second follow-up
+`brace.rs` (what the languages with brackets share) and the Go scanner. The other nine
+scanners, `iface.rs` and the manifest readers are not (see "Not ported"): `extract` gives
 `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
@@ -27,7 +28,7 @@ pub struct Sym { .. }   pub struct Ref { .. }   pub struct Api { .. }   // the t
 pub enum Error { UnknownLanguage, Unsupported(&'static str), NotUtf8, TooLarge,
                  NestsTooDeep, LongLines }
 pub const LANGUAGES: [&str; 11];   // the reference's parser names
-pub const SUPPORTED: [&str; 1];    // "python" (the twin: all eleven)
+pub const SUPPORTED: [&str; 2];    // "go", "python" (the twin: all eleven)
 pub const MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE;
 pub fn nests_too_deep(src: &[u8]) -> bool;
 pub fn has_very_long_lines(src: &[u8]) -> bool;
@@ -64,10 +65,13 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/py_lex.rt` | the Python lexer: tokens, logical lines, comments | `py_lex.rs` |
 | `src/py_scan.rt` | the Python scanner: blocks, definitions, extents, docs | `py_scan.rs` |
 | `src/py_stmt.rt` | Python statements: imports, calls, annotations, f-strings, routes | `py_stmt.rs` |
+| `src/brace.rt` | the brace languages' token, bracket pairing, comments, `Toks` lookups | `brace.rs` |
+| `src/go_lex.rt` | the Go lexer: tokens, comments, the statement ends at line ends | `go_lex.rs` |
+| `src/go_scan.rt` | the Go scanner: frames per bracket, declarations, the type reader | `go_scan.rs` |
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
-| `src/cases.rt` | every string literal of five of the twin's test files (Rust dialect) | |
-| `src/fixtures/*.py` | the twin's six Python fixtures | `src/tests/fixtures` |
+| `src/cases.rt` | every string literal of six of the twin's test files (Rust dialect) | |
+| `src/fixtures/*.py`, `*.go` | the twin's six Python and two Go fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -96,10 +100,37 @@ that does not fit. That is the scanner's claim of bounded scanning:
   the result is at most the bound, and not before the start. The callers' measures
   rest on them.
 
-The paths of `Out` that only other languages take (`push_virtual_scope`, a handler
-named in a registration, `enclose_refs`) are proved total but not yet compared with
-the twin: the Python scanner does not call them. Their tests come with the scanners
-that do.
+### The Go scanner and `brace.rt`
+
+Every function of `brace.rt`, `go_lex.rt` and `go_scan.rt` is `#[total]` as well, by
+the same means:
+
+- The lexer's main loop goes to `forward(i, next)`, one turn per byte at most; its
+  inner loops (names, quoted and raw strings, numbers, comments) measure the bytes left.
+- The scanner's main loop (`run`) goes forward on every token, and leaves a frame
+  only by popping it (`step`, measure: the number of frames). Every inner loop walks a
+  token range up to a closer that `mate_of` found (`close - p`), which `mate_of`'s
+  `ensures` keeps within the token list. `entry_end` has a contract (the result is at
+  most `close`, and not before `p`), on which every loop of the form
+  `p = entry_end(p, ..) + 1` rests.
+- The type reader recurses: `ty`, `signature`, `parameters`, `type_arguments`,
+  `fields`, `field` and `interface` call each other, as do `type_end` and
+  `bracket_shape`. Each passes on `depth + 1` and only after checking
+  `depth ≤ MAX_DEPTH` (40), so the sizes `8 * (41 - depth) + k` (and
+  `2 * (41 - depth) + k` for the second pair) go down on every call; `fields` calls
+  `field` at the same depth with a size one smaller.
+- `brace.rt`'s lookups answer "no" or the end past the last token, so no index is out
+  of bounds; `mate_of` and `after_group` promise a result past `i`, which is what the
+  callers' measures need.
+
+The Go scanner is the first to take the paths of `Out` that Python does not: a method's
+receiver is a virtual scope (`push_virtual_scope`), a handler named in a route
+registration is looked up at the end (`Handler::Named`), and `enclose_refs` moves the
+references of a signature into its function. The differential tests compare them.
+
+`brace.rt` is ported whole, so two lookups wait for the scanners that use them and are
+proved total but not yet compared: `trailing_comment` (JavaScript and TypeScript) and
+`is_close`.
 
 What is not claimed: a bound linear in the input. A scanner calls `find_op` from each
 statement, so a line of many statements is read more than once, as in the twin. Nor
@@ -180,7 +211,7 @@ claimed:
 ## Deliberate differences from the twin
 
 None in behaviour but `SUPPORTED`: the twin extracts eleven languages, and this crate
-the ones whose scanners are ported, so far `python`; `extract` gives
+the ones whose scanners are ported, so far `go` and `python`; `extract` gives
 `Error::Unsupported(name)` for the others, which the tests check. The differential
 tests check the rest. In the code of the scanners:
 
@@ -214,6 +245,20 @@ tests check the rest. In the code of the scanners:
   `splat_first` also ask `first >= 2` before `first - 2`, `route_decorator` asks
   `open >= 2` before `open - 2` (the twin's caller passes `from >= 1`, so `open >= 2`),
   and `fields` stops its field at an unclosed quote instead of stepping past `to`.
+- The Go scanner owns the `Out` while it runs (`go_scan::scan` takes it and gives it
+  back) where the twin holds `&mut Out`. Its frame kinds are `u8` constants, like the
+  token kinds, and `top` returns a copy of the innermost frame that `set_top` writes
+  back, where the twin hands out `&mut Frame`. `step` and `run` pop frames directly,
+  so that the measure (the number of frames) is plain.
+- The type reader's depth checks are written where the recursion needs them, each
+  without a change in behaviour: `bracket_shape` answers `None` at once from
+  `MAX_DEPTH` on (its entries' `type_end` would be `None` there), `type_arguments` and
+  `type_parameters` return at once past it (their `ty` would read nothing), and
+  `signature` and `field` skip the calls that would read nothing.
+- More small guards that never fire: `first_argument` asks `b > 0` before
+  `comment_between(b - 1, ..)` (an argument's end is past its start), `length_calls`
+  asks `q > 0` before `q - 1`, and `function` writes `p.max(1) - 1` as an `if`. Counts
+  of type names in a `Shape` saturate where the twin adds.
 
 ### The core
 
@@ -238,47 +283,55 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 27,000 of the twin's 32,600 library lines: ten language scanners (`rust_*`,
-`go_*`, `js_*`, `ts_scan`, `java_*`, `cs_*`, `c_*`, `cpp_scan`, `rb_*`, `brace.rs`),
+About 24,600 of the twin's 32,600 library lines: nine language scanners (`rust_*`,
+`js_*`, `ts_scan`, `java_*`, `cs_*`, `c_*`, `cpp_scan`, `rb_*`),
 `iface.rs` (`.proto` and OpenAPI), the manifest readers (`manifest.rs` with its TOML
 reader, `npm.rs`, `gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), `Dep`, so `manifest`
 and `iface`, and `Error`'s `Display`.
 
-They come next, in this order, each in its own pull request: the other scanners (the
-languages with brackets share `brace.rs`), then `iface.rs`, then the manifest readers.
+They come next, in this order, each in its own pull request: the other scanners (on
+`brace.rt`, which is ported), then `iface.rs`, then the manifest readers.
 The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
-proved build reproves the whole crate after any edit: about 35 s for the 3,900 lines of
+proved build reproves the whole crate after any edit: about 70 s for the 6,500 lines of
 code here, with the standard library cached).
 
 ## Differential tests
 
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
-inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. A
-planted bug (an all-capitals name made a `var`) failed three of them.
+inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
+input is read as a file of every ported language (Python and Go), about 92,000
+comparisons and 4.1 million rows in all. A planted bug (an all-capitals name made a
+`var`) failed three of them; another (a Go `const` made a `var`) failed five.
 
-- `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python fixtures
-  (copied to `src/fixtures/`), each also with seven pairs of low caps; and each of the
-  1,085 string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`, `iface.rs` and
-  `mod.rs` (sources, names and expected rows alike, in `src/cases.rt`, written by a
-  script with a small Rust lexer; byte strings are left out), alone, between two
-  definitions, and inside a decorated method.
+- `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python and two Go
+  fixtures (copied to `src/fixtures/`), each also with seven pairs of low caps; and each
+  of the 1,251 string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`,
+  `iface.rs`, `mod.rs` and `go.rs` (sources, names and expected rows alike, in
+  `src/cases.rt`, written by a script with a small Rust lexer; byte strings are left
+  out), alone, between two definitions and inside a decorated method (Python), and
+  between two functions and inside a method on a receiver (Go).
 - `same_rows_as_the_twin_at_the_name_and_signature_caps`: names of 199 to 202 bytes in
   every place a name is a row (functions, classes, fields, methods, calls, imports,
   aliases, client URLs, routes), signatures whose collapsed text runs from just under to
   just over the 400-byte cut with one- to four-byte characters at the cut, and classes
-  nested until their qualified names reach and pass 1,000 bytes.
+  nested until their qualified names reach and pass 1,000 bytes; and the same in Go
+  (imports and aliases, a struct, its field, a constant, a method on a receiver, calls,
+  a route and a client URL, and signatures of functions and interface methods around
+  the cut).
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
-  suffix of each fixture (every fifth for the one over 4,000 bytes): 15,708 inputs,
-  1.2 million rows.
+  suffix of each fixture (every fifth for the one over 4,000 bytes): 19,950 inputs,
+  each read as Python and as Go, 2.4 million rows.
 - `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
-  insertions of token soup per fixture.
+  insertions of token soup (of the fixture's language) per fixture.
 - `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences, of 0 to 79 pieces
   each, drawn from 96 pieces of Python and of what breaks it (unclosed strings and brackets, f-strings with conversions and
-  formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), a tenth
-  of them with random low caps.
+  formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), and
+  6,000 from 110 pieces of Go (generics, conversions, composite literals, type
+  switches, routes with methods, raw strings, unclosed comments), a tenth of them with
+  random low caps.
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
   and over the limits, contents of 4 MiB and one byte more, and language names: the
   ported ones agree, the others give `Unsupported` here and rows in the twin, and any
@@ -375,11 +428,12 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 3,890 |
-| of which the scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,202 |
+| Code (`src/*.rt` but tests) | 6,455 |
+| of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
+| of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,439 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 589 |
+| Proofs (`proofs/*.antt`) | 862 |
 
-A proved build and test run of the crate takes about 35 s once the Rattle standard
+A proved build and test run of the crate takes about 70 s once the Rattle standard
 library is in the cache, and `exo_syntax_rt.dev` about 10 s.

@@ -1,0 +1,1802 @@
+//! The Go scanner, from `go_scan.rs` of the Rust twin: declarations into symbols;
+//! imports, calls and type names into references.
+//!
+//! As in the reference (`lang_go.rs`): the `package` clause is a `module` symbol that
+//! encloses nothing; a method is `Receiver.Name`, with the receiver's type found after
+//! the scan; `type` declarations give `struct`, `interface` or `type`, with fields and
+//! interface methods; `const` and `var` outside function bodies give `const` and `var`.
+//! Imports are their paths (`path as alias` when renamed). Every type name is a `type`
+//! reference but the predeclared ones.
+//!
+//! The scanner is a loop over the tokens with one frame per open bracket (no recursion
+//! on nesting). Types are read by functions that call each other to a fixed depth
+//! ([`MAX_DEPTH`]); deeper types are left to the loop, which then reads their names as
+//! expressions. Every function is total: the main loop moves forward on every turn,
+//! every inner loop has a measure, and the type readers recurse on a depth that grows
+//! to [`MAX_DEPTH`].
+//!
+//! Go needs to know where a type stands to tell a type name from a value. The places:
+//! declarations, signatures, composite literals (`T{`, `[]T{`, `map[K]V{`), conversions
+//! written with a type (`[]T(x)`, `Name[T](x)`), `x.(T)`, the cases of a type switch,
+//! and the first argument of `new` and `make`.
+//!
+//! The twin keeps `&mut Out` in its scanner; here the scanner owns the [`Out`] while it
+//! runs and gives it back. Where the twin's arithmetic on token indices could overflow
+//! only past 2^32 tokens (a file of at most 4 MiB has fewer), this port saturates.
+
+use crate::brace::{Toks, CHAR, CLOSE, IDENT, NUM, OPEN, PUNCT, SEMI, STR, TAG};
+use crate::go_lex::{is_keyword, lex};
+use crate::model::{RefKind, SymKind};
+use crate::out::{u32_of, Decl, Handler, Out, ScopeKind, MAX_NAME_BYTES};
+use crate::py_lex::forward;
+use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
+use crate::text::{at, push_bytes, push_compact, string_literal, sub};
+
+/// Types nest at most this deep in the type reader.
+pub(crate) const MAX_DEPTH: u32 = 40;
+
+/// No token.
+const NO: u32 = 4294967295;
+
+/// Frame kinds. The twin's `FrameKind` enum, as numbers.
+/// Statements.
+const BLOCK: u8 = 0;
+/// The specs of `const ( .. )` or `var ( .. )`.
+const SPECS: u8 = 1;
+/// `( .. )`: arguments or a parenthesised expression.
+const PAREN: u8 = 2;
+/// `[ .. ]` after an operand.
+const INDEX: u8 = 3;
+/// The elements of a composite literal.
+const LITERAL: u8 = 4;
+
+#[total]
+pub(crate) fn scan<'a>(out: Out<'a>) -> Out<'a> {
+    let src = out.src;
+    let lexed = lex(src);
+    let broken = lexed.broken;
+    let mut go = Go { out, t: Toks::new(src, lexed), frames: Vec::new(), first_now: false };
+    if broken {
+        go.out.partial = true;
+    }
+    go.run();
+    let Go { out, t: _, frames: _, first_now: _ } = go;
+    out
+}
+
+#[total]
+fn is_predeclared(word: &[u8]) -> bool {
+    match word {
+        b"any" | b"bool" | b"byte" | b"comparable" | b"complex128" | b"complex64" | b"error" | b"float32"
+        | b"float64" | b"int" | b"int16" | b"int32" | b"int64" | b"int8" | b"rune" | b"string" | b"uint"
+        | b"uint16" | b"uint32" | b"uint64" | b"uint8" | b"uintptr" => true,
+        _ => false,
+    }
+}
+
+/// True when the operand that ends at token `end` stands right before token `i`.
+#[total]
+fn follows(end: u32, i: usize) -> bool {
+    (end as usize).saturating_add(1) == i
+}
+
+#[total]
+fn larger(a: usize, b: usize) -> usize {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// True when `found` is `Some(end)`.
+#[total]
+fn ends_at(found: Option<usize>, end: usize) -> bool {
+    match found {
+        Some(at_end) => at_end == end,
+        None => false,
+    }
+}
+
+#[total]
+fn pop_scopes(out: &mut Out<'_>, pops: u8) {
+    'scopes: for _ in 0..pops {
+        out.pop_scope();
+    }
+}
+
+/// True when `path` is a route the reference keeps: something path-like is left of
+/// it, within the name cap.
+#[total]
+fn is_route(path: &[u8]) -> bool {
+    match normalize_route(path) {
+        Some(name) => name.len() <= MAX_NAME_BYTES && path.len() <= MAX_NAME_BYTES,
+        None => false,
+    }
+}
+
+/// What a bracketed list of types holds.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// It can be nothing but types: `[]T`, `map[K]V`, or two entries and more.
+    sure: bool,
+    /// How many `Name[..]` stand inside.
+    generics: u32,
+    /// How many `pkg.Name` stand inside.
+    qualified: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    /// The token where the group ends.
+    close: u32,
+    kind: u8,
+    /// How many scopes end with the frame.
+    pops: u8,
+    /// A statement or a spec may start here.
+    at_start: bool,
+    /// In the header of `if`, `for`, `switch` or `select`: the next `{` is its body.
+    header: bool,
+    /// The header had `.(type)`.
+    type_switch: bool,
+    /// The body of a type switch: what follows `case` is types.
+    cases_are_types: bool,
+    /// For [`SPECS`]: `const` rather than `var`.
+    constant: bool,
+    /// For [`SPECS`]: the span of the whole declaration, when its symbols take it.
+    decl_span: Option<(u32, u32)>,
+    /// A doc comment above the declaration that its first symbol may take.
+    carry: Option<(u32, u32)>,
+    /// An operand was read: what follows is an operator, a call or an index.
+    operand: bool,
+    /// The operand is `a`, `a.b`, ...: the token it starts at, how many names it has
+    /// (0 when it is not of that shape) and its last token.
+    chain_start: u32,
+    chain_parts: u8,
+    chain_end: u32,
+    /// The operand ended with `.name`: the token of the name.
+    last_field: u32,
+    /// The operand was read as a type: a `{` after it is a composite literal.
+    typed: bool,
+    /// The `(` at this token calls the operand though type arguments stand between.
+    call_at: u32,
+    /// No statement of this block, or of this `case`, has started: comments here
+    /// belong to the block and document nothing.
+    first: bool,
+    /// After `case` or `default`, before its `:`.
+    in_case: bool,
+}
+
+#[total]
+fn new_frame(kind: u8, close: u32, pops: u8, first: bool) -> Frame {
+    Frame {
+        close,
+        kind,
+        pops,
+        at_start: kind == BLOCK || kind == SPECS,
+        header: false,
+        type_switch: false,
+        cases_are_types: false,
+        constant: false,
+        decl_span: None,
+        carry: None,
+        operand: false,
+        chain_start: NO,
+        chain_parts: 0,
+        chain_end: NO,
+        last_field: NO,
+        typed: false,
+        call_at: NO,
+        first,
+        in_case: false,
+    }
+}
+
+#[derive(Drop)]
+struct Go<'a> {
+    out: Out<'a>,
+    t: Toks<'a>,
+    frames: Vec<Frame>,
+    /// The token in hand starts the first statement of its block or case.
+    first_now: bool,
+}
+
+impl<'a> Go<'a> {
+    // -----------------------------------------------------------------------
+    // Frames
+    // -----------------------------------------------------------------------
+
+    #[total]
+    fn push_frame(&mut self, kind: u8, open: usize, pops: u8) {
+        let n = self.t.n();
+        let close = if open < n { self.t.mate_of(open) } else { n };
+        let first = kind == BLOCK && !self.frames.is_empty();
+        self.frames.push(new_frame(kind, u32_of(close), pops, first));
+    }
+
+    /// The innermost frame. The twin hands out `&mut Frame`; here it is a copy that
+    /// [`Go::set_top`] writes back.
+    #[total]
+    fn top(&mut self) -> Frame {
+        if self.frames.is_empty() {
+            let n = self.t.n();
+            self.push_frame(BLOCK, n, 0);
+        }
+        let len = self.frames.len();
+        if len > 0 {
+            self.frames[len - 1]
+        } else {
+            new_frame(BLOCK, u32_of(self.t.n()), 0, false)
+        }
+    }
+
+    #[total]
+    fn set_top(&mut self, frame: Frame) {
+        let len = self.frames.len();
+        if len > 0 {
+            self.frames[len - 1] = frame;
+        }
+    }
+
+    /// Nothing was read: an operator, a keyword or a separator came.
+    #[total]
+    fn operator(&mut self) {
+        let mut top = self.top();
+        top.operand = false;
+        top.chain_parts = 0;
+        top.chain_start = NO;
+        top.chain_end = NO;
+        top.last_field = NO;
+        top.typed = false;
+        top.call_at = NO;
+        top.at_start = false;
+        self.set_top(top);
+    }
+
+    /// An operand that is no name was read.
+    #[total]
+    fn operand(&mut self) {
+        self.operator();
+        let mut top = self.top();
+        top.operand = true;
+        self.set_top(top);
+    }
+
+    #[total]
+    fn set_typed(&mut self) {
+        let mut top = self.top();
+        top.typed = true;
+        self.set_top(top);
+    }
+
+    #[total]
+    fn run(&mut self) {
+        let n = self.t.n();
+        self.push_frame(BLOCK, n, 0);
+        let mut i: usize = 0;
+        while i < n {
+            let next = self.step(i);
+            i = forward(i, next);
+        }
+        'pop: while let Some(frame) = self.frames.pop() {
+            pop_scopes(&mut self.out, frame.pops);
+        }
+    }
+
+    #[total]
+    fn step(&mut self, i: usize) -> usize {
+        // Leave the groups that end here, or that a declaration read past.
+        let mut closed = false;
+        'leave: while self.frames.len() > 1 {
+            let len = self.frames.len();
+            let frame = self.frames[len - 1];
+            let close = frame.close as usize;
+            if close > i {
+                break 'leave;
+            }
+            if close == i {
+                closed = true;
+            }
+            let _ = self.frames.pop();
+            pop_scopes(&mut self.out, frame.pops);
+        }
+        let next = i.saturating_add(1);
+        if closed {
+            self.operand();
+            return next;
+        }
+        let kind = self.t.kind(i);
+        let semi = kind == SEMI;
+        let mut top = self.top();
+        let first = top.first;
+        if !semi {
+            top.first = false;
+            self.set_top(top);
+        }
+        self.first_now = first;
+        if kind == SEMI {
+            self.operator();
+            let mut top = self.top();
+            top.at_start = true;
+            self.set_top(top);
+            next
+        } else if kind == IDENT {
+            self.ident(i)
+        } else if kind == STR {
+            self.see_string(i);
+            self.operand();
+            next
+        } else if kind == NUM || kind == CHAR || kind == TAG {
+            self.operand();
+            next
+        } else if kind == OPEN {
+            self.open(i)
+        } else if kind == PUNCT {
+            self.punct(i)
+        } else {
+            next
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Expressions
+    // -----------------------------------------------------------------------
+
+    #[total]
+    fn punct(&mut self, i: usize) -> usize {
+        let byte = self.t.byte(i);
+        let next = i.saturating_add(1);
+        if byte == b'.' {
+            let operand = self.top().operand;
+            if self.t.is_open(next, b'(') && operand {
+                // `x.(T)`, or `x.(type)` in the header of a type switch.
+                let open = next;
+                let close = self.t.mate_of(open);
+                let inner = open.saturating_add(1);
+                if self.t.is_word(inner, b"type") {
+                    let mut top = self.top();
+                    top.type_switch = true;
+                    self.set_top(top);
+                } else {
+                    let _ = self.ty(inner, 0);
+                }
+                self.operand();
+                let floor = if close < inner { close } else { inner };
+                return larger(self.t.after_group(open), floor);
+            }
+            if self.t.is_ident(next) && operand {
+                let mut top = self.top();
+                if top.chain_parts > 0 && follows(top.chain_end, i) && top.chain_parts < 200 {
+                    top.chain_parts += 1;
+                    top.chain_end = u32_of(next);
+                } else {
+                    top.chain_parts = 0;
+                }
+                top.last_field = u32_of(next);
+                // `pkg.Name` may name a type.
+                top.typed = top.chain_parts == 2;
+                self.set_top(top);
+                return i.saturating_add(2);
+            }
+            self.operator();
+            return next;
+        }
+        if byte == b':' && !self.t.is_pair(i, b':', b'=') {
+            // After a label or a `case`, a statement starts.
+            let block = self.top().kind == BLOCK;
+            self.operator();
+            if block {
+                let mut top = self.top();
+                top.at_start = true;
+                if top.in_case {
+                    top.in_case = false;
+                    top.first = true;
+                }
+                self.set_top(top);
+            }
+            return next;
+        }
+        self.operator();
+        next
+    }
+
+    #[total]
+    fn ident(&mut self, i: usize) -> usize {
+        let word = self.t.text(i);
+        let top = self.top();
+        let at_start = top.at_start;
+        let kind = top.kind;
+        if at_start && kind == SPECS {
+            return self.spec(i);
+        }
+        let next = i.saturating_add(1);
+        if !is_keyword(word) {
+            // A name: an operand that a `.`, `(`, `[` or `{` may go on from.
+            self.operator();
+            let mut top = self.top();
+            top.operand = true;
+            top.chain_start = u32_of(i);
+            top.chain_parts = 1;
+            top.chain_end = u32_of(i);
+            top.typed = true;
+            self.set_top(top);
+            return next;
+        }
+        if at_start && kind == BLOCK {
+            if word == b"package" && self.t.is_ident(next) && !self.t.nl(next) {
+                let doc = self.t.doc_for(&self.out, i);
+                let decl = Decl {
+                    kind: SymKind::Module,
+                    name: self.t.text(next),
+                    start: self.t.start(i),
+                    end: self.t.end(next),
+                    sig_start: self.t.start(i),
+                    sig_end: self.t.end(next),
+                    doc,
+                    scope: None,
+                };
+                let _ = self.out.add_sym(decl);
+                self.operator();
+                let after = next.saturating_add(1);
+                if !self.t.is_semi(after) {
+                    // `package a.b/c`.
+                    self.out.partial = true;
+                }
+                return after;
+            }
+            if word == b"import" {
+                self.operator();
+                return self.import(i);
+            }
+            if word == b"type" {
+                self.operator();
+                return self.type_declaration(i);
+            }
+            if word == b"const" || word == b"var" {
+                self.operator();
+                return self.value_declaration(i, word == b"const");
+            }
+            if word == b"func" && self.frames.len() == 1 {
+                let named = self.t.is_ident(next) || (self.t.is_open(next, b'(') && self.t.is_ident(self.t.after_group(next)));
+                if named {
+                    self.operator();
+                    return self.function(i);
+                }
+            }
+        }
+        if word == b"func" {
+            // A function literal, or a function type before a conversion.
+            let after = self.signature(next, 0);
+            self.operand();
+            if self.t.is_open(after, b'{') {
+                self.push_frame(BLOCK, after, 0);
+                return after.saturating_add(1);
+            }
+            self.set_typed();
+            return after;
+        }
+        if word == b"struct" || word == b"interface" || word == b"map" || word == b"chan" {
+            let after = self.ty(i, 0);
+            self.operand();
+            self.set_typed();
+            return after;
+        }
+        if word == b"if" || word == b"for" || word == b"switch" || word == b"select" {
+            self.operator();
+            let mut top = self.top();
+            if top.kind == BLOCK {
+                top.header = true;
+                top.type_switch = false;
+                self.set_top(top);
+            }
+            return next;
+        }
+        if (word == b"case" || word == b"default") && self.top().kind == BLOCK {
+            let mut top = self.top();
+            top.in_case = true;
+            self.set_top(top);
+        }
+        if word == b"case" && self.top().cases_are_types {
+            self.operator();
+            // The types of the case, up to its `:`.
+            let close = self.top().close as usize;
+            let mut p = next;
+            'types: while p < close && !self.t.is_punct(p, b':') && !self.t.is_semi(p) {
+                let after = self.ty(p, 0);
+                p = forward(p, after);
+            }
+            return p;
+        }
+        self.operator();
+        next
+    }
+
+    #[total]
+    fn open(&mut self, i: usize) -> usize {
+        let byte = self.t.byte(i);
+        let operand = self.top().operand;
+        let next = i.saturating_add(1);
+        if byte == b'(' {
+            let mut name = String::new();
+            if operand {
+                self.call_name(i, &mut name);
+            }
+            self.operand();
+            self.push_frame(PAREN, i, 0);
+            if !name.is_empty() {
+                self.first_argument(i, name.as_bytes());
+                if name.as_bytes() == b"new" || name.as_bytes() == b"make" {
+                    // The first argument is a type.
+                    return larger(self.ty(next, 0), next);
+                }
+            }
+            return next;
+        }
+        if byte == b'[' {
+            if !operand {
+                // `[]T`, `[n]T`: a type that a literal or a conversion follows.
+                let after = self.ty(i, 0);
+                self.operand();
+                self.set_typed();
+                return larger(after, next);
+            }
+            if let Some(after) = self.generic(i) {
+                return after;
+            }
+            self.operand();
+            self.push_frame(INDEX, i, 0);
+            return next;
+        }
+        // `{`.
+        let top = self.top();
+        let named = top.chain_parts >= 1;
+        if top.header && top.kind == BLOCK && (named || !(top.operand && top.typed)) {
+            let types = top.type_switch;
+            let mut header = top;
+            header.header = false;
+            header.type_switch = false;
+            self.set_top(header);
+            self.operator();
+            self.push_frame(BLOCK, i, 0);
+            let mut body = self.top();
+            body.cases_are_types = types;
+            self.set_top(body);
+            return next;
+        }
+        if top.operand && top.typed {
+            if top.chain_parts >= 1 && follows(top.chain_end, i) {
+                self.type_name(top.chain_start as usize, top.chain_end as usize);
+            }
+            self.operand();
+            self.push_frame(LITERAL, i, 0);
+            return next;
+        }
+        let inner = if top.kind == LITERAL && !top.operand { LITERAL } else { BLOCK };
+        self.operand();
+        self.push_frame(inner, i, 0);
+        next
+    }
+
+    /// The brackets at `open` after an operand, when the reference grammar reads them
+    /// as type arguments and not as an index: the token to go on from. Its readings,
+    /// found by probing it:
+    ///
+    /// * `N[T](x)` with one argument is a conversion to the type `N[T]`;
+    /// * `N[A, B](..)` otherwise is a call of `N` with type arguments;
+    /// * `N[T]{..}` is a composite literal;
+    /// * `N[A, B]`, `N[[]T]`, `N[p.A][p.B]`, `N[A][[]T]` are generic types.
+    ///
+    /// `N` is a name or `pkg.Name`; `T` has the shape of a type.
+    #[total]
+    fn generic(&mut self, open: usize) -> Option<usize> {
+        let after = self.t.after_group(open);
+        if after <= open.saturating_add(2) {
+            return None;
+        }
+        let top = self.top();
+        let at_name = follows(top.chain_end, open);
+        let named = top.chain_parts >= 1 && top.chain_parts <= 2 && at_name;
+        let start = top.chain_start as usize;
+        let end = top.chain_end as usize;
+        let header = top.header;
+        let callable = (top.chain_parts >= 1 && at_name) || (top.last_field != NO && follows(top.last_field, open));
+        if top.chain_parts == 1 {
+            let word = self.t.text(start);
+            if word == b"new" || word == b"make" {
+                return None;
+            }
+        }
+        let shape = match self.bracket_shape(open, 0) {
+            Some(shape) => shape,
+            None => return None,
+        };
+        let weight = shape.generics.saturating_add(shape.qualified);
+        if self.t.is_open(after, b'(') && !self.t.nl(after) {
+            if named && self.one_argument(after) {
+                self.type_name(start, end);
+                self.type_arguments(open, 0);
+                self.operand();
+                return Some(after);
+            }
+            if (shape.sure || weight >= 1) && callable {
+                self.type_arguments(open, 0);
+                let mut top = self.top();
+                top.call_at = u32_of(after);
+                self.set_top(top);
+                return Some(after);
+            }
+            return None;
+        }
+        if !named {
+            return None;
+        }
+        if self.t.is_open(after, b'{') && !header {
+            self.type_name(start, end);
+            self.type_arguments(open, 0);
+            self.operand();
+            self.set_typed();
+            return Some(after);
+        }
+        if self.t.is_open(after, b'[') && !self.t.nl(after) {
+            let second = match self.bracket_shape(after, 0) {
+                Some(second) => second,
+                None => return None,
+            };
+            let generics = shape.generics.saturating_add(second.generics).saturating_add(1);
+            let qualified = shape.qualified.saturating_add(second.qualified);
+            let generic = shape.sure || second.sure || generics >= 2 || qualified >= 2;
+            let last = self.t.after_group(after);
+            if generic && (shape.sure || !self.t.is_open(last, b'(')) {
+                self.type_name(start, end);
+                self.type_arguments(open, 0);
+                self.type_arguments(after, 0);
+                self.operand();
+                return Some(last);
+            }
+            return None;
+        }
+        let alone = shape.sure || shape.generics >= 2 || (shape.generics >= 1 && shape.qualified >= 2);
+        if alone || self.parenthesised_conversion(start, after) {
+            self.type_name(start, end);
+            self.type_arguments(open, 0);
+            self.operand();
+            return Some(after);
+        }
+        None
+    }
+
+    /// `(*Name[T])(x)`: the parentheses that close at `close` hold only stars and a
+    /// name that starts at `start`, and one argument follows.
+    #[total]
+    fn parenthesised_conversion(&mut self, start: usize, close: usize) -> bool {
+        let top = self.top();
+        if top.kind != PAREN || top.close as usize != close {
+            return false;
+        }
+        let mut p = start;
+        'stars: while p > 0 && self.t.is_punct(p - 1, b'*') {
+            p -= 1;
+        }
+        if p == 0 || !self.t.is_open(p - 1, b'(') || self.t.mate_of(p - 1) != close {
+            return false;
+        }
+        if p >= 2 {
+            // The parentheses are not the arguments of a call.
+            let kind = self.t.kind(p - 2);
+            if kind == IDENT {
+                if !is_keyword(self.t.text(p - 2)) {
+                    return false;
+                }
+            } else if kind == CLOSE || kind == NUM || kind == STR || kind == CHAR {
+                return false;
+            }
+        }
+        let next = close.saturating_add(1);
+        self.t.is_open(next, b'(') && self.one_argument(next)
+    }
+
+    /// True when the parentheses at `open` hold one argument and no `...`.
+    #[total]
+    fn one_argument(&self, open: usize) -> bool {
+        let close = self.t.mate_of(open);
+        let first = open.saturating_add(1);
+        if close <= first {
+            return false;
+        }
+        let end = self.entry_end(first, close, Some(b','));
+        if end < close && end + 1 < close {
+            return false;
+        }
+        let last = if end < close { end } else { close };
+        !(last >= 3 && self.t.is_punct(last - 1, b'.') && self.t.is_punct(last - 2, b'.'))
+    }
+
+    /// What the brackets at `open` hold, when every entry has the shape of a type.
+    /// Past [`MAX_DEPTH`] no entry has that shape, as [`Go::type_end`] says, so there
+    /// is nothing to look at.
+    #[total]
+    fn bracket_shape(&self, open: usize, depth: u32) -> Option<Shape> {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        let close = self.t.mate_of(open);
+        let mut shape = Shape { sure: false, generics: 0, qualified: 0 };
+        let mut count: u32 = 0;
+        let mut p = open.saturating_add(1);
+        'entries: while p < close {
+            let end = self.entry_end(p, close, Some(b','));
+            if end == p || !ends_at(self.type_end(p, depth + 1, &mut shape), end) {
+                return None;
+            }
+            count = count.saturating_add(1);
+            let word = self.t.text(p);
+            if self.t.is_open(p, b'[')
+                || word == b"map"
+                || word == b"chan"
+                || word == b"func"
+                || word == b"struct"
+                || word == b"interface"
+            {
+                shape.sure = true;
+            }
+            p = end + 1;
+        }
+        if count == 0 {
+            return None;
+        }
+        if count >= 2 {
+            shape.sure = true;
+        }
+        Some(shape)
+    }
+
+    /// Where the type that starts at `p` ends, when the tokens there have the shape of
+    /// a type. Nothing is recorded but the counts in `shape`.
+    #[total]
+    fn type_end(&self, p: usize, depth: u32, shape: &mut Shape) -> Option<usize> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let deeper = depth + 1;
+        let kind = self.t.kind(p);
+        let next = p.saturating_add(1);
+        if kind == PUNCT {
+            if self.t.byte(p) == b'*' {
+                return self.type_end(next, deeper, shape);
+            }
+            if self.t.is_pair(p, b'<', b'-') && self.t.is_word(p.saturating_add(2), b"chan") {
+                return self.type_end(p.saturating_add(3), deeper, shape);
+            }
+            return None;
+        }
+        if kind == OPEN {
+            let byte = self.t.byte(p);
+            let after = self.t.after_group(p);
+            if byte == b'[' {
+                return self.type_end(after, deeper, shape);
+            }
+            if byte == b'(' {
+                let inner = self.type_end(next, deeper, shape);
+                if ends_at(inner, self.t.mate_of(p)) {
+                    return Some(after);
+                }
+            }
+            return None;
+        }
+        if kind != IDENT {
+            return None;
+        }
+        let word = self.t.text(p);
+        if word == b"map" {
+            if !self.t.is_open(next, b'[') {
+                return None;
+            }
+            let after = self.t.after_group(next);
+            return self.type_end(after, deeper, shape);
+        }
+        if word == b"chan" {
+            let mut q = next;
+            if self.t.is_pair(q, b'<', b'-') {
+                q = q.saturating_add(2);
+            }
+            return self.type_end(q, deeper, shape);
+        }
+        if word == b"func" {
+            if !self.t.is_open(next, b'(') {
+                return None;
+            }
+            let q = self.t.after_group(next);
+            if self.t.is_open(q, b'(') {
+                return Some(self.t.after_group(q));
+            }
+            return match self.type_end(q, deeper, shape) {
+                Some(end) => Some(end),
+                None => Some(q),
+            };
+        }
+        if word == b"struct" || word == b"interface" {
+            if !self.t.is_open(next, b'{') {
+                return None;
+            }
+            return Some(self.t.after_group(next));
+        }
+        if is_keyword(word) {
+            return None;
+        }
+        let mut q = next;
+        let name = q.saturating_add(1);
+        if self.t.is_punct(q, b'.') && self.t.is_ident(name) && !is_keyword(self.t.text(name)) {
+            q = q.saturating_add(2);
+            shape.qualified = shape.qualified.saturating_add(1);
+        }
+        if self.t.is_open(q, b'[') {
+            if let Some(inner) = self.bracket_shape(q, deeper) {
+                shape.generics = shape.generics.saturating_add(1).saturating_add(inner.generics);
+                shape.qualified = shape.qualified.saturating_add(inner.qualified);
+                q = self.t.after_group(q);
+            }
+        }
+        Some(q)
+    }
+
+    /// The type reference of a name read as an operand: `Name` or `pkg.Name`.
+    #[total]
+    fn type_name(&mut self, start: usize, end: usize) {
+        if start == end {
+            let word = self.t.text(start);
+            if !is_predeclared(word) {
+                let (from, to) = (self.t.start(start), self.t.end(start));
+                self.out.add_ref(RefKind::Type, word, from, to);
+            }
+            return;
+        }
+        let (from, to) = (self.t.start(start), self.t.end(end));
+        let mut name = String::new();
+        push_compact(&mut name, self.out.text(from, to));
+        self.out.add_ref(RefKind::Type, name.as_bytes(), from, to);
+    }
+
+    /// The call that the `(` at `open` makes of the operand before it: `f`, `a.b.c` up
+    /// to four names, `.name` for a method of anything else.
+    #[total]
+    fn call_name(&mut self, open: usize, name: &mut String) {
+        let top = self.top();
+        let parts = top.chain_parts;
+        let start = top.chain_start as usize;
+        let end = top.chain_end as usize;
+        let field = top.last_field as usize;
+        let direct = follows(top.chain_end, open) || top.call_at as usize == open;
+        let after_field = follows(top.last_field, open) || top.call_at as usize == open;
+        if parts >= 1 && parts <= 4 && direct {
+            let (from, to) = (self.t.start(start), self.t.end(end));
+            push_compact(name, self.out.text(from, to));
+            self.out.add_ref(RefKind::Call, name.as_bytes(), from, to);
+        } else if top.last_field != NO && after_field {
+            name.push_str(".");
+            push_compact(name, self.t.text(field));
+            let (from, to) = (self.t.start(field), self.t.end(field));
+            self.out.add_ref(RefKind::Call, name.as_bytes(), from, to);
+        }
+    }
+
+    /// A string as the first argument of a call: a route registered with a router, or
+    /// the URL of an HTTP client call.
+    #[total]
+    fn first_argument(&mut self, open: usize, name: &[u8]) {
+        let first = open.saturating_add(1);
+        if self.t.kind(first) != STR {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let second = first.saturating_add(1);
+        let comma = self.t.is_punct(second, b',');
+        if !comma && second != close {
+            return;
+        }
+        let literal = match string_literal(self.t.text(first)) {
+            Some(literal) => literal,
+            None => return,
+        };
+        let mut last = name.len();
+        'verb: while last > 0 && name[last - 1] != b'.' {
+            last -= 1;
+        }
+        let verb = sub(name, last, name.len());
+        let registers = verb == b"HandleFunc" || verb == b"Handle" || http_method(verb).is_some();
+        let two = comma && first.saturating_add(2) < close;
+        let (from, to) = (self.t.start(first), self.t.end(first));
+        if registers && two && last > 0 {
+            // Go 1.22 patterns may start with the method.
+            let bytes = literal.as_bytes();
+            let mut path = bytes;
+            let mut space: usize = 0;
+            'space: while space < bytes.len() && bytes[space] != b' ' {
+                space += 1;
+            }
+            let mut method = http_method(verb);
+            if space < bytes.len() && http_method(sub(bytes, 0, space)).is_some() {
+                path = sub(bytes, space + 1, bytes.len());
+                method = http_method(sub(bytes, 0, space));
+            }
+            if at(path, 0) == b'/' {
+                if is_route(path) {
+                    self.out.add_ref(RefKind::Route, bytes, from, to);
+                }
+                // A comment after the last argument is the reference's last argument.
+                let handler = match self.t.last_argument(open) {
+                    Some((a, b)) => {
+                        if b > 0 && !self.t.comment_between(b - 1, close) {
+                            self.dotted_last(a, b)
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                };
+                let handler = match handler {
+                    Some(named) => Handler::Named(named),
+                    None => Handler::None,
+                };
+                self.out.add_route(path, method, from, handler);
+                return;
+            }
+        }
+        if is_client_call(name, literal.as_bytes()) {
+            self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), from, to);
+        }
+    }
+
+    /// The last name of `a`, `a.b`, up to `a.b.c.d`, when that is all of tokens
+    /// `p..end`.
+    #[total]
+    fn dotted_last(&self, p: usize, end: usize) -> Option<&'a [u8]> {
+        let mut q = p;
+        let mut parts: u32 = 0;
+        'parts: while q < end {
+            if !self.t.is_ident(q) {
+                return None;
+            }
+            parts = parts.saturating_add(1);
+            if parts > 4 {
+                return None;
+            }
+            let next = q + 1;
+            if next == end {
+                return Some(self.t.text(q));
+            }
+            if !self.t.is_punct(next, b'.') {
+                return None;
+            }
+            q = q.saturating_add(2);
+        }
+        None
+    }
+
+    /// A string that is a full gRPC method name is a call of that service wherever it
+    /// stands.
+    #[total]
+    fn see_string(&mut self, i: usize) {
+        let text = self.t.text(i);
+        if text.len() < 8 || text.len() > MAX_NAME_BYTES {
+            return;
+        }
+        if let Some(literal) = string_literal(text) {
+            if is_grpc_method(literal.as_bytes()) {
+                let (from, to) = (self.t.start(i), self.t.end(i));
+                self.out.add_ref(RefKind::ClientUrl, literal.as_bytes(), from, to);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Types
+    // -----------------------------------------------------------------------
+
+    /// A token that a type can start with.
+    #[total]
+    fn starts_type(&self, i: usize) -> bool {
+        let kind = self.t.kind(i);
+        if kind == IDENT {
+            let word = self.t.text(i);
+            !is_keyword(word)
+                || word == b"func"
+                || word == b"map"
+                || word == b"chan"
+                || word == b"struct"
+                || word == b"interface"
+        } else if kind == OPEN {
+            self.t.byte(i) != b'{'
+        } else if kind == PUNCT {
+            let byte = self.t.byte(i);
+            byte == b'*' || byte == b'~' || self.t.is_pair(i, b'<', b'-')
+        } else {
+            false
+        }
+    }
+
+    /// Reads the type that starts at token `i`: the token after it, or `i` when no type
+    /// stands there.
+    #[total]
+    fn ty(&mut self, i: usize, depth: u32) -> usize {
+        if depth > MAX_DEPTH {
+            return i;
+        }
+        let deeper = depth + 1;
+        let kind = self.t.kind(i);
+        let next = i.saturating_add(1);
+        if kind == PUNCT {
+            let byte = self.t.byte(i);
+            if byte == b'*' || byte == b'~' {
+                return larger(self.ty(next, deeper), next);
+            }
+            let third = i.saturating_add(3);
+            if self.t.is_pair(i, b'<', b'-') && self.t.is_word(i.saturating_add(2), b"chan") {
+                return larger(self.ty(third, deeper), third);
+            }
+            return i;
+        }
+        if kind == OPEN {
+            let byte = self.t.byte(i);
+            let after = self.t.after_group(i);
+            if byte == b'(' {
+                let _ = self.ty(next, deeper);
+                return after;
+            }
+            if byte == b'[' {
+                // A slice, or an array whose length is an expression.
+                self.length_calls(i);
+                return larger(self.ty(after, deeper), after);
+            }
+            return i;
+        }
+        if kind != IDENT {
+            return i;
+        }
+        let word = self.t.text(i);
+        if word == b"map" {
+            if !self.t.is_open(next, b'[') {
+                return next;
+            }
+            let _ = self.ty(i.saturating_add(2), deeper);
+            let after = self.t.after_group(next);
+            return larger(self.ty(after, deeper), after);
+        }
+        if word == b"chan" {
+            let mut p = next;
+            if self.t.is_pair(p, b'<', b'-') {
+                p = p.saturating_add(2);
+            }
+            return larger(self.ty(p, deeper), p);
+        }
+        if word == b"func" {
+            return self.signature(next, deeper);
+        }
+        if word == b"struct" {
+            if !self.t.is_open(next, b'{') {
+                return next;
+            }
+            self.fields(next, deeper);
+            return self.t.after_group(next);
+        }
+        if word == b"interface" {
+            if !self.t.is_open(next, b'{') {
+                return next;
+            }
+            self.interface(next, deeper);
+            return self.t.after_group(next);
+        }
+        if is_keyword(word) {
+            return i;
+        }
+        let mut p = next;
+        let name = p.saturating_add(1);
+        if self.t.is_punct(p, b'.')
+            && self.t.is_ident(name)
+            && !self.t.is_punct(p.saturating_add(2), b'.')
+            && !is_keyword(self.t.text(name))
+        {
+            self.type_name(i, name);
+            p = p.saturating_add(2);
+        } else {
+            self.type_name(i, i);
+        }
+        if self.t.is_open(p, b'[') && !self.t.nl(p) {
+            self.type_arguments(p, deeper);
+            p = self.t.after_group(p);
+        }
+        p
+    }
+
+    /// The calls in the length of an array type, between the brackets at `open`:
+    /// `[len(prefix) + 1]byte`.
+    #[total]
+    fn length_calls(&mut self, open: usize) {
+        let close = self.t.mate_of(open);
+        let floor = open.saturating_add(3);
+        let mut q = open.saturating_add(2);
+        'calls: while q < close {
+            if self.t.is_open(q, b'(') && q > 0 && self.t.is_ident(q - 1) && !is_keyword(self.t.text(q - 1)) {
+                let mut first = q - 1;
+                let mut parts: u32 = 1;
+                'names: while first >= floor && self.t.is_punct(first - 1, b'.') && self.t.is_ident(first - 2) && parts < 5 {
+                    first -= 2;
+                    parts += 1;
+                }
+                if parts <= 4 && (first == 0 || !self.t.is_punct(first - 1, b'.')) {
+                    let (from, to) = (self.t.start(first), self.t.end(q - 1));
+                    let mut name = String::new();
+                    push_compact(&mut name, self.out.text(from, to));
+                    self.out.add_ref(RefKind::Call, name.as_bytes(), from, to);
+                }
+            }
+            q += 1;
+        }
+    }
+
+    /// The types between the brackets at `open`, separated by `,` or `|`. Past
+    /// [`MAX_DEPTH`] no type is read.
+    #[total]
+    fn type_arguments(&mut self, open: usize, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let mut p = open.saturating_add(1);
+        'arguments: while p < close {
+            let after = self.ty(p, depth + 1);
+            p = forward(p, after);
+        }
+    }
+
+    /// A signature from the `(` of its parameters at `open`: the token after its
+    /// result. Past [`MAX_DEPTH`] the parameters and the result are not read, only
+    /// stepped over.
+    #[total]
+    fn signature(&mut self, open: usize, depth: u32) -> usize {
+        if !self.t.is_open(open, b'(') {
+            return open;
+        }
+        let deep = depth <= MAX_DEPTH;
+        if deep {
+            self.parameters(open, depth + 1);
+        }
+        let p = self.t.after_group(open);
+        if self.t.is_open(p, b'(') {
+            if deep {
+                self.parameters(p, depth + 1);
+            }
+            return self.t.after_group(p);
+        }
+        if self.starts_type(p) && !self.t.nl(p) {
+            if deep {
+                return larger(self.ty(p, depth + 1), p);
+            }
+            return p;
+        }
+        p
+    }
+
+    /// Where the entry that starts at `p` ends: the next `,` of this group, or `close`.
+    #[total]
+    fn entry_end(&self, p: usize, close: usize, separator: Option<u8>) -> usize
+        ensures { result ≤ close }
+        ensures { p ≤ close → p ≤ result }
+    {
+        let mut q = p;
+        'entry: while q < close {
+            let kind = self.t.kind(q);
+            if kind == OPEN {
+                let after = self.t.after_group(q);
+                q = forward(q, after);
+                continue 'entry;
+            }
+            if kind == SEMI {
+                if separator.is_none() {
+                    return q;
+                }
+            } else if kind == PUNCT {
+                if let Some(byte) = separator {
+                    if self.t.byte(q) == byte {
+                        return q;
+                    }
+                }
+            }
+            q += 1;
+        }
+        if q > close {
+            close
+        } else {
+            q
+        }
+    }
+
+    /// True when the entry `p..end` is a name and then a type: `a T`, `a ...T`,
+    /// `a []T`. `a`, `a.B` and `A[T]` are types alone.
+    #[total]
+    fn names_then_type(&self, p: usize, end: usize) -> bool {
+        let q = p.saturating_add(1);
+        if !self.t.is_ident(p) || is_keyword(self.t.text(p)) || q >= end {
+            return false;
+        }
+        if self.t.is_punct(q, b'.') {
+            // `...T`, not `pkg.T`.
+            return self.t.is_punct(q.saturating_add(1), b'.');
+        }
+        if self.t.is_open(q, b'[') {
+            // An array or slice type has its element after the bracket.
+            let after = self.t.after_group(q);
+            return after < end && self.starts_type(after);
+        }
+        self.starts_type(q)
+    }
+
+    /// A parameter list: names are not references, types are. Either every entry has a
+    /// name or none has.
+    #[total]
+    fn parameters(&mut self, open: usize, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let mut named = false;
+        let first = open.saturating_add(1);
+        let mut p = first;
+        'names: while p < close {
+            let end = self.entry_end(p, close, Some(b','));
+            if self.names_then_type(p, end) {
+                named = true;
+            }
+            p = end + 1;
+        }
+        p = first;
+        'types: while p < close {
+            let end = self.entry_end(p, close, Some(b','));
+            let mut q = p;
+            if named && self.t.is_ident(q) && !is_keyword(self.t.text(q)) {
+                if q.saturating_add(1) >= end {
+                    // A name whose type comes with a later one.
+                    p = end + 1;
+                    continue 'types;
+                }
+                if self.names_then_type(q, end) {
+                    q += 1;
+                }
+            }
+            'dots: while self.t.is_punct(q, b'.') && q < end {
+                q += 1;
+            }
+            if q < end {
+                let _ = self.ty(q, depth + 1);
+            }
+            p = end + 1;
+        }
+    }
+
+    /// Type parameters: `[T any, K comparable, V A | B]`.
+    #[total]
+    fn type_parameters(&mut self, open: usize, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let mut p = open.saturating_add(1);
+        'parameters: while p < close {
+            let end = self.entry_end(p, close, Some(b','));
+            let mut q = p + 1;
+            'types: while q < end {
+                let after = self.ty(q, depth + 1);
+                q = forward(q, after);
+            }
+            p = end + 1;
+        }
+    }
+
+    /// True when the brackets at `open`, after the name of a type declaration, hold
+    /// type parameters and not the length of an array.
+    #[total]
+    fn is_type_parameters(&self, open: usize) -> bool {
+        let first = open.saturating_add(1);
+        if !self.t.is_ident(first) || is_keyword(self.t.text(first)) {
+            return false;
+        }
+        let second = first.saturating_add(1);
+        if self.t.is_punct(second, b',') {
+            return true;
+        }
+        if self.t.is_punct(second, b'*') || self.t.is_punct(second, b'.') {
+            return false;
+        }
+        second < self.t.mate_of(open) && self.starts_type(second)
+    }
+
+    /// The fields of a struct, between the braces at `open`.
+    #[total]
+    fn fields(&mut self, open: usize, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let mut p = open.saturating_add(1);
+        'fields: while p < close {
+            let end = self.entry_end(p, close, None);
+            if end == p {
+                p += 1;
+                continue 'fields;
+            }
+            self.field(p, end, depth);
+            let mut s = p;
+            'strings: while s < end {
+                if self.t.kind(s) == STR {
+                    self.see_string(s);
+                }
+                s += 1;
+            }
+            p = end;
+        }
+    }
+
+    /// One field, tokens `p..end`. Only [`Go::fields`] calls it, within [`MAX_DEPTH`].
+    #[total]
+    fn field(&mut self, p: usize, end: usize, depth: u32) {
+        // The names: `a, b T`, or none for an embedded type.
+        let mut names_end = p;
+        let next = p.saturating_add(1);
+        if self.t.is_ident(p) && !is_keyword(self.t.text(p)) {
+            if self.t.is_punct(next, b',') {
+                let mut q = p;
+                'names: while q < end && self.t.is_ident(q) && self.t.is_punct(q + 1, b',') && q.saturating_add(2) < end {
+                    q += 2;
+                }
+                names_end = q.saturating_add(1);
+            } else if self.names_then_type(p, end) && self.t.kind(next) != STR {
+                names_end = next;
+            }
+        }
+        if names_end > p && self.out.in_type() {
+            let mut doc = self.t.doc_for(&self.out, p);
+            let start = self.t.start(p);
+            let stop = self.t.end(end.saturating_sub(1));
+            let mut q = p;
+            'syms: while q < names_end {
+                if self.t.is_ident(q) {
+                    let decl = Decl {
+                        kind: SymKind::Field,
+                        name: self.t.text(q),
+                        start,
+                        end: stop,
+                        sig_start: start,
+                        sig_end: stop,
+                        doc,
+                        scope: None,
+                    };
+                    let _ = self.out.add_sym(decl);
+                    doc = None;
+                }
+                q += 1;
+            }
+        }
+        if names_end < end && depth <= MAX_DEPTH {
+            let _ = self.ty(names_end, depth + 1);
+        }
+    }
+
+    /// The elements of an interface, between the braces at `open`: methods and types.
+    #[total]
+    fn interface(&mut self, open: usize, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let close = self.t.mate_of(open);
+        let mut p = open.saturating_add(1);
+        'elements: while p < close {
+            let end = self.entry_end(p, close, None);
+            if end == p {
+                p += 1;
+                continue 'elements;
+            }
+            let next = p + 1;
+            if self.t.is_ident(p) && self.t.is_open(next, b'(') && !is_keyword(self.t.text(p)) {
+                if self.out.in_type() {
+                    let doc = self.t.doc_for(&self.out, p);
+                    let start = self.t.start(p);
+                    let stop = self.t.end(end - 1);
+                    let decl = Decl {
+                        kind: SymKind::Method,
+                        name: self.t.text(p),
+                        start,
+                        end: stop,
+                        sig_start: start,
+                        sig_end: stop,
+                        doc,
+                        scope: None,
+                    };
+                    let _ = self.out.add_sym(decl);
+                }
+                let _ = self.signature(next, depth + 1);
+            } else {
+                let mut q = p;
+                'types: while q < end {
+                    let after = self.ty(q, depth + 1);
+                    q = forward(q, after);
+                }
+            }
+            p = end;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Declarations
+    // -----------------------------------------------------------------------
+
+    /// Where the statement that starts at `p` ends: its `;` or line end, or the end of
+    /// the frame.
+    #[total]
+    fn statement_end(&mut self, p: usize) -> usize {
+        let close = self.top().close as usize;
+        self.entry_end(p, close, None)
+    }
+
+    /// `import "path"`, `import alias "path"`, and the same in a group.
+    #[total]
+    fn import(&mut self, i: usize) -> usize {
+        let next = i.saturating_add(1);
+        if self.t.is_open(next, b'(') {
+            let close = self.t.mate_of(next);
+            let mut p = next.saturating_add(1);
+            'specs: while p < close {
+                let end = self.entry_end(p, close, None);
+                self.import_spec(p, end);
+                p = end + 1;
+            }
+            return self.t.after_group(next);
+        }
+        let end = self.statement_end(next);
+        self.import_spec(next, end);
+        end
+    }
+
+    #[total]
+    fn import_spec(&mut self, p: usize, end: usize) {
+        if p >= end {
+            return;
+        }
+        let mut path = p;
+        if self.t.kind(p) != STR {
+            path = p + 1;
+        }
+        if path >= end || self.t.kind(path) != STR {
+            return;
+        }
+        let mut name = match string_literal(self.t.text(path)) {
+            Some(literal) => literal,
+            None => return,
+        };
+        if path > p {
+            name.push_str(" as ");
+            push_bytes(&mut name, self.t.text(p));
+        }
+        let (from, to) = (self.t.start(p), self.t.end(path));
+        self.out.add_ref(RefKind::Import, name.as_bytes(), from, to);
+    }
+
+    /// The doc comment of the declaration at `i`. The comments before the first
+    /// statement of a block are the block's, not the statement's.
+    #[total]
+    fn declaration_doc(&self, i: usize) -> Option<(u32, u32)> {
+        if self.first_now {
+            return None;
+        }
+        self.t.doc_for(&self.out, i)
+    }
+
+    /// True when a comment stands directly in the group opened at `open`, not in a
+    /// group inside it.
+    #[total]
+    fn group_comment(&self, open: usize) -> bool {
+        let close = self.t.mate_of(open);
+        let mut p = open.saturating_add(1);
+        'tokens: while p <= close {
+            if self.t.comment_before(p) {
+                return true;
+            }
+            if p < close && self.t.kind(p) == OPEN {
+                let after = self.t.after_group(p);
+                p = forward(p, after);
+            } else {
+                p += 1;
+            }
+        }
+        false
+    }
+
+    /// How many specs the group opened at `open` holds.
+    #[total]
+    fn spec_count(&self, open: usize) -> u32 {
+        let close = self.t.mate_of(open);
+        let mut specs: u32 = 0;
+        let mut p = open.saturating_add(1);
+        'specs: while p < close {
+            let end = self.entry_end(p, close, None);
+            if end > p {
+                specs = specs.saturating_add(1);
+            }
+            p = end + 1;
+        }
+        specs
+    }
+
+    /// `type Name ...`, alone or in a group.
+    #[total]
+    fn type_declaration(&mut self, i: usize) -> usize {
+        let carry = self.declaration_doc(i);
+        let open = i.saturating_add(1);
+        if self.t.is_open(open, b'(') {
+            let close = self.t.mate_of(open);
+            // The declaration's span is its symbol's when it holds one thing only.
+            let single = self.spec_count(open) == 1 && !self.group_comment(open);
+            let span = if single { Some((self.t.start(i), self.t.group_end(open))) } else { None };
+            let mut carry = carry;
+            let mut p = open.saturating_add(1);
+            'specs: while p < close {
+                let end = self.entry_end(p, close, None);
+                if end > p {
+                    self.type_spec(p, end, span, &mut carry);
+                }
+                p = end + 1;
+            }
+            return self.t.after_group(open);
+        }
+        let end = self.statement_end(open);
+        if end <= open {
+            return open;
+        }
+        let span = Some((self.t.start(i), self.t.end(end - 1)));
+        let mut carry = carry;
+        self.type_spec(open, end, span, &mut carry);
+        end
+    }
+
+    /// The doc of a symbol in a declaration: the comments directly above it, or else
+    /// those above the declaration, which only its first symbol takes.
+    #[total]
+    fn spec_doc(&self, p: usize, carry: &mut Option<(u32, u32)>) -> Option<(u32, u32)> {
+        let own = self.t.doc_for(&self.out, p);
+        let carried = *carry;
+        *carry = None;
+        if own.is_some() {
+            own
+        } else {
+            carried
+        }
+    }
+
+    #[total]
+    fn type_spec(&mut self, p: usize, end: usize, decl: Option<(u32, u32)>, carry: &mut Option<(u32, u32)>) {
+        if !self.t.is_ident(p) {
+            return;
+        }
+        let (start, stop) = match decl {
+            Some(span) => span,
+            None => (self.t.start(p), self.t.end(end.saturating_sub(1))),
+        };
+        let mut q = p.saturating_add(1);
+        let mut parameters: Option<usize> = None;
+        if self.t.is_open(q, b'[') && self.is_type_parameters(q) {
+            parameters = Some(q);
+            q = self.t.after_group(q);
+        }
+        if self.t.is_punct(q, b'=') {
+            q = q.saturating_add(1);
+        }
+        let word = self.t.text(q);
+        let body = self.t.is_ident(q) && self.t.is_open(q.saturating_add(1), b'{');
+        let mut kind = SymKind::Type;
+        let mut sig_end = stop;
+        let mut scope: Option<ScopeKind> = None;
+        if body && word == b"struct" {
+            kind = SymKind::Struct;
+            sig_end = self.t.start(q.saturating_add(1));
+            scope = Some(ScopeKind::Type);
+        } else if self.t.is_word(q, b"interface") {
+            kind = SymKind::Interface;
+            sig_end = self.t.start(q).saturating_add(9);
+            scope = Some(ScopeKind::Type);
+        }
+        let doc = self.spec_doc(p, carry);
+        let decl = Decl { kind, name: self.t.text(p), start, end: stop, sig_start: start, sig_end, doc, scope };
+        let id = self.out.add_sym(decl);
+        if let Some(open) = parameters {
+            self.type_parameters(open, 0);
+        }
+        if q < end {
+            let _ = self.ty(q, 0);
+        }
+        if id.is_some() && scope.is_some() {
+            self.out.pop_scope();
+        }
+    }
+
+    /// `const` or `var`, alone or in a group: the names here, the values by the loop.
+    #[total]
+    fn value_declaration(&mut self, i: usize, constant: bool) -> usize {
+        let carry = self.declaration_doc(i);
+        let open = i.saturating_add(1);
+        if self.t.is_open(open, b'(') {
+            let close = self.t.mate_of(open);
+            let mut span: Option<(u32, u32)> = None;
+            if constant && self.spec_count(open) == 1 && !self.group_comment(open) {
+                span = Some((self.t.start(i), self.t.group_end(open)));
+            }
+            self.push_frame(SPECS, open, 0);
+            let mut top = self.top();
+            top.constant = constant;
+            top.decl_span = span;
+            top.carry = carry;
+            self.set_top(top);
+            return open.saturating_add(1);
+        }
+        let end = self.statement_end(open);
+        if end <= open {
+            return open;
+        }
+        let span = Some((self.t.start(i), self.t.end(end - 1)));
+        let mut carry = carry;
+        self.value_spec(open, end, constant, span, &mut carry)
+    }
+
+    /// A spec at the start of a line of a `const` or `var` group.
+    #[total]
+    fn spec(&mut self, i: usize) -> usize {
+        let top = self.top();
+        let end = self.entry_end(i, top.close as usize, None);
+        let mut carry = top.carry;
+        let after = self.value_spec(i, end, top.constant, top.decl_span, &mut carry);
+        let mut top = self.top();
+        top.carry = carry;
+        self.set_top(top);
+        after
+    }
+
+    /// `a, b T = x, y`: symbols for the names outside function bodies, the type, and
+    /// the token the values start at.
+    #[total]
+    fn value_spec(&mut self, p: usize, end: usize, constant: bool, decl: Option<(u32, u32)>, carry: &mut Option<(u32, u32)>) -> usize {
+        self.operator();
+        if !self.t.is_ident(p) || is_keyword(self.t.text(p)) {
+            return p;
+        }
+        let after_name = p.saturating_add(1);
+        let mut names_end = after_name;
+        'names: while names_end < end && self.t.is_punct(names_end, b',') {
+            let name = names_end + 1;
+            if !(self.t.is_ident(name) && name < end) {
+                break 'names;
+            }
+            names_end += 2;
+        }
+        if !self.out.in_func() {
+            let (start, stop) = match decl {
+                Some(span) => span,
+                None => (self.t.start(p), self.t.end(larger(end, after_name).saturating_sub(1))),
+            };
+            let mut doc = self.spec_doc(p, carry);
+            let kind = if constant { SymKind::Const } else { SymKind::Var };
+            let mut q = p;
+            'syms: while q < names_end {
+                if self.t.is_ident(q) {
+                    let decl = Decl { kind, name: self.t.text(q), start, end: stop, sig_start: start, sig_end: stop, doc, scope: None };
+                    let _ = self.out.add_sym(decl);
+                    doc = None;
+                }
+                q += 1;
+            }
+        }
+        let mut q = names_end;
+        if q < end && !self.t.is_punct(q, b'=') {
+            q = larger(self.ty(q, 0), q);
+        }
+        q
+    }
+
+    /// The name of a method's receiver type: `Client` for `c *Client`, `Client` and
+    /// `p Pair[K, V]`.
+    #[total]
+    fn receiver_type(&self, open: usize) -> Option<usize> {
+        let close = self.t.mate_of(open);
+        let first = open.saturating_add(1);
+        let end = self.entry_end(first, close, Some(b','));
+        let mut q = first;
+        if self.names_then_type(q, end) {
+            q = q.saturating_add(1);
+        }
+        'turns: for _ in 0..6 {
+            if q >= end {
+                return None;
+            }
+            if self.t.is_punct(q, b'*') || self.t.is_open(q, b'(') {
+                q += 1;
+                continue 'turns;
+            }
+            if self.t.is_ident(q) && !is_keyword(self.t.text(q)) {
+                if self.t.is_punct(q + 1, b'.') {
+                    return None;
+                }
+                return Some(q);
+            }
+            return None;
+        }
+        None
+    }
+
+    /// True when a `func` stands at the start of a line after token `p`: the file goes
+    /// on with other declarations.
+    #[total]
+    fn later_function(&self, p: usize) -> bool {
+        let n = self.t.n();
+        let mut q = p.saturating_add(1);
+        'tokens: while q < n {
+            if self.t.is_word(q, b"func") {
+                let start = self.t.start(q) as usize;
+                if start > 0 && at(self.out.src, start - 1) == b'\n' {
+                    return true;
+                }
+            }
+            q += 1;
+        }
+        false
+    }
+
+    /// `func Name(..) ..` and `func (r T) Name(..) ..` at the top of the file.
+    #[total]
+    fn function(&mut self, i: usize) -> usize {
+        let mark = self.out.refs.len();
+        let mut p = i.saturating_add(1);
+        let mut receiver: Option<usize> = None;
+        if self.t.is_open(p, b'(') {
+            receiver = Some(p);
+            self.parameters(p, 0);
+            p = self.t.after_group(p);
+        }
+        let name = p;
+        p = p.saturating_add(1);
+        if self.t.is_open(p, b'[') {
+            self.type_parameters(p, 0);
+            p = self.t.after_group(p);
+        }
+        p = larger(self.signature(p, 0), p);
+        // A body that is never closed, in a file that ends within it, is no body to
+        // the reference grammar: the function ends with its signature, and what
+        // follows stands outside it.
+        let unclosed = self.t.is_open(p, b'{') && !self.t.is_closed(p) && !self.later_function(p);
+        let body = self.t.is_open(p, b'{') && !unclosed;
+        let end = if body { self.t.group_end(p) } else { self.t.end(if p > 1 { p - 1 } else { 0 }) };
+        let mut pops: u8 = 0;
+        if let Some(open) = receiver {
+            if let Some(ty) = self.receiver_type(open) {
+                let type_name = self.t.text(ty);
+                if self.out.push_virtual_scope(ScopeKind::Type, type_name) {
+                    pops = pops.saturating_add(1);
+                }
+            }
+        }
+        let doc = self.t.doc_for(&self.out, i);
+        let kind = if receiver.is_some() { SymKind::Method } else { SymKind::Function };
+        let start = self.t.start(i);
+        let sig_end = if body { self.t.start(p) } else { end };
+        let decl = Decl { kind, name: self.t.text(name), start, end, sig_start: start, sig_end, doc, scope: Some(ScopeKind::Func) };
+        if let Some(id) = self.out.add_sym(decl) {
+            self.out.enclose_refs(mark, id);
+            pops = pops.saturating_add(1);
+        }
+        if body {
+            self.push_frame(BLOCK, p, pops);
+            return p.saturating_add(1);
+        }
+        pop_scopes(&mut self.out, pops);
+        if unclosed {
+            self.push_frame(BLOCK, p, 0);
+            return p.saturating_add(1);
+        }
+        p
+    }
+}
