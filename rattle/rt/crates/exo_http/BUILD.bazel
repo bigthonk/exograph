@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_http (issue #10). The crate is called
+# exo_http_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_http_rt",
+    # Server tests hold `Duration::from_secs` in a constant, which needs const_eval.
+    const_eval = True,
+    deps = ["@rattle//library/std"],
+    # The differential tests in src/differential.rt call the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_http"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_http_rt_test",
+    size = "medium",
+    crate = ":exo_http_rt",
+    # Server tests open loopback sockets (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
+)

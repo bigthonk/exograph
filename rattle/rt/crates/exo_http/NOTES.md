@@ -1,0 +1,94 @@
+# exo_http_rt
+
+Native Rattle rewrite of `//rust/crates/exo_http`. The crate name is `exo_http_rt` so the
+differential tests can link the Rust-dialect twin beside it.
+
+## What is proved
+
+`bazel build //rt/crates/exo_http:exo_http_rt` proves the crate, and the same build proves
+the `#[test]` functions.
+
+- Every function in `parse`, `response` and `policy` is `#[total]`, including
+  `NoStream::next`: it does not panic, it ends, and it does no IO. `#![total(derives)]`
+  makes the standard derives total.
+- The parser is bounded. `Parser` has the ghost invariant `pos ≤ length buf`. `rest` and
+  `buffered` say how that cursor relates to the buffer. A finished line advances `pos`.
+- `parse_request` promises `used ≤ length input` when it returns a whole request. The
+  count is `input.len() - parser.buffered()`, with no saturating subtraction. `Parser::new`
+  starts with an empty buffer and cursor 0. One `feed` of `input` leaves the buffer the
+  same length as `input` and the cursor at 0. `poll_head` and `poll_body` leave the buffer
+  unchanged and never move the cursor backward, and the head and body loops keep that
+  frame from the state the loop started in. `buffered` is then the unconsumed suffix, so
+  `used` is the prefix the parser consumed, and the subtraction is in range. That this
+  count agrees with the twin, including when bytes remain for the next request, is checked
+  by the differential tests.
+- `ParseError::status` promises that the status is one of 400, 413, 414 and 431.
+- Loop invariants and measures are in `proofs/Invariants.antt`. The head loop decreases
+  `length buf - pos`. The body loop decreases `(length buf - pos) * 8` plus a rank of the
+  body state, because some body steps change state without consuming a byte.
+- The head and body loop invariants name `now.self.old.pos` and `now.self.old.buf`. In a
+  `&mut self` loop the invariant's `self` is a `MutValue`, and `old` is the parser at the
+  current iteration. The measure names the plain value, `now.self.pos`. Writing
+  `now.self.pos` in the invariant does not elaborate.
+- The server does IO. Its IO functions are `#[partial]` and `#[unconfined]`. `Server` is
+  `#[partial]` because dropping a `TcpListener` may block. `Stopper` has no `Debug`,
+  because `Atomic::fmt` may panic.
+
+## Agreement with the twin
+
+`src/differential.rt` compares this crate with `//rust/crates/exo_http` on the same
+inputs: whole requests, pipelined requests, unfinished requests, the twin's refusal
+table, small head limits, request-line and header pieces, and both parsers fed in one
+piece, in two pieces, and one byte at a time. Each head those feeds produce is compared
+in full: method, target, path, query, authority, version, framing, keep-alive, expect,
+and every header. Response bytes cover version, keep-alive, each delimiter and a date,
+plus chunk encoding and event lines. Event comparisons cover an `event` name, and an
+`event` or `id` that holds CR, LF or NUL, which the encoder leaves out. Policy checks
+cover allowed hosts, the bearer token and its refusals, `hosts_served` for loopback, the
+unspecified address, the IPv6 bound addresses `2001:db8::1` and `fe80::1:0:0:1`, and a
+repeated `--allowed-host`,
+`AllowedHost::authority`, a host allowed on one port only, the host and origin refusals,
+and sources.
+
+The unit tests in `src/tests/` are the twin's tests, written without `unwrap`. The
+server tests start the server on `127.0.0.1:0` and speak to it over a loopback socket.
+
+## Differences from the twin
+
+- `Handler`, `Ticket` and `Stream` require `Drop`, because a native type is linear unless
+  it can be dropped. The twin's dialect drops every type.
+- `scan_line` clamps a `scanned` count that is past the end of the slice, so the prover
+  can see the loop index stays in range. The twin starts at `scanned` and its loop stops
+  at the end of the slice, so both give the same answer for every count.
+
+## Open goals
+
+- There is no AnTT grammar of HTTP. Totality, the cursor bound, and the status set are
+  proved. That a parse equals the twin is checked by the differential tests, not by a
+  functional contract.
+
+## Split
+
+The crate is past the thousand-line guide, and `src/parse.rt` alone is over that. This
+stream may touch only this folder, so the split is left for a later change: `Headers` and
+`Head` apart from `Parser`, then `parse`, `response` and `policy` as one pure crate, and
+`server` as a crate that depends on the pure one. `TOOLCHAIN.md` already lists the twin's
+tests among those that open loopback sockets. Adding `exo_http_rt` to that list is outside
+this folder.
+
+## Library gaps
+
+Searched `/home/ubuntu/rattle/rattle/library` for the std APIs this port uses
+(`TcpListener`, `TcpStream`, `to_ascii_lowercase`, `eq_ignore_ascii_case`,
+`extend_from_slice`, `drain`, `from_utf8`, `from_str_radix`, `connect_timeout`). Those
+APIs are present. The gaps that changed the port are proof gaps, not missing functions:
+
+- A caller sees only a callee's contract, so `take_line`, `take_head_line`, `take_data`,
+  `consume`, `rest` and `buffered` state how `pos` and `buf` change. Without those
+  clauses the head and body loop measures do not prove.
+- `IpAddr` implements `Display`, which `AllowedHost::ip` uses. `Source::name` writes the
+  address itself.
+- Derived `Debug` on `TcpListener` and `AtomicBool` is not total, so `Server` and
+  `Stopper` do not derive it.
+- A constant that calls `Duration::from_secs` needs `const_eval = True` on the library
+  rule.

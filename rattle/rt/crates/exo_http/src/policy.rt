@@ -1,0 +1,342 @@
+//! The header checks of contract 7.4 that need no state: the bearer token, the `Host`
+//! and `Origin` rule, and the source a connection is counted under. Pure functions.
+
+use std::net::IpAddr;
+
+use crate::parse::{Head, One, ascii_text};
+
+/// The token of `Authorization: Bearer <token>`. `None` when there is no such header,
+/// more than one, or it is not a bearer token.
+#[total]
+pub fn bearer(head: &Head) -> Option<&str> {
+    let value = match head.headers.one("authorization") {
+        One::Single(value) => match ascii_text(value) {
+            Some(text) => text,
+            None => return None,
+        },
+        _ => return None,
+    };
+    let space = value.find(' ')?;
+    let scheme = value.get(..space)?;
+    let token = value.get(space.saturating_add(1)..)?.trim();
+    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() { Some(token) } else { None }
+}
+
+/// The loopback names every hosted server answers to, whatever its flags.
+const LOOPBACK_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+
+/// A name the `Host` of a request may give: a host name or IP address, lower-case, an
+/// IPv6 address without its brackets, and the one port it must come with, or `None` for
+/// any port or none.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct AllowedHost {
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl AllowedHost {
+    /// The value of one `--allowed-host`: `name` (any port) or `name:port` (that port
+    /// only), where the name is a host name, an IPv4 address or a bracketed IPv6
+    /// address. `None` for anything else, such as a path, a scheme, user information or
+    /// a wildcard.
+    #[total]
+    pub fn parse(value: &str) -> Option<AllowedHost> {
+        split_authority(value.trim())
+    }
+
+    /// `ip`, on any port.
+    #[total]
+    pub fn ip(ip: IpAddr) -> AllowedHost {
+        AllowedHost { host: ip.to_string(), port: None }
+    }
+
+    /// As a `Host` header would write it: an IPv6 address in brackets, then the port.
+    #[total]
+    pub fn authority(&self) -> String {
+        let mut out = String::new();
+        if self.host.contains(':') {
+            out.push('[');
+            out.push_str(&self.host);
+            out.push(']');
+        } else {
+            out.push_str(&self.host);
+        }
+        if let Some(port) = self.port {
+            out.push(':');
+            out.push_str(&port.to_string());
+        }
+        out
+    }
+}
+
+/// `authority` (`name`, `name:port`, `[ipv6]` or `[ipv6]:port`) as an [`AllowedHost`]:
+/// the name lower-cased, an IPv6 address without its brackets. `None` for anything
+/// else: an empty name or port, a port that is not a number up to 65535, user
+/// information, a path, or any character a host name or IP address does not hold.
+#[total]
+pub fn split_authority(authority: &str) -> Option<AllowedHost> {
+    let bracketed = authority.starts_with('[');
+    let (host, port) = if bracketed {
+        let rest = authority.get(1..)?;
+        let close = rest.find(']')?;
+        let host = rest.get(..close)?;
+        let after = rest.get(close.saturating_add(1)..)?;
+        if host.is_empty() || !host.contains(':') || !all_ipv6(host) {
+            return None;
+        }
+        if after.is_empty() {
+            (host, None)
+        } else if after.starts_with(':') {
+            (host, Some(after.get(1..)?))
+        } else {
+            return None;
+        }
+    } else {
+        match authority.find(':') {
+            Some(colon) => (authority.get(..colon)?, Some(authority.get(colon.saturating_add(1)..)?)),
+            None => (authority, None),
+        }
+    };
+    if host.is_empty() || !all_host(host) {
+        return None;
+    }
+    if host.contains(':') && !bracketed {
+        return None;
+    }
+    let port = match port {
+        None => None,
+        Some(digits) => Some(parse_port(digits)?),
+    };
+    Some(AllowedHost { host: host.to_ascii_lowercase(), port })
+}
+
+#[total]
+fn all_ipv6(text: &str) -> bool {
+    for &b in text.as_bytes() {
+        if !(b.is_ascii_hexdigit() || b == b':' || b == b'.') {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn all_host(text: &str) -> bool {
+    for &b in text.as_bytes() {
+        if !(b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b':') {
+            return false;
+        }
+    }
+    true
+}
+
+/// One or more ASCII digits as a port, leading zeros allowed, at most 65535. A leading
+/// `+` is refused.
+#[total]
+fn parse_port(digits: &str) -> Option<u16> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut n = 0u32;
+    for &b in digits.as_bytes() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        let digit = match b.checked_sub(b'0') {
+            Some(d) => d as u32,
+            None => return None,
+        };
+        n = match n.checked_mul(10) {
+            Some(scaled) => match scaled.checked_add(digit) {
+                Some(next) => next,
+                None => return None,
+            },
+            None => return None,
+        };
+        if n > 65535 {
+            return None;
+        }
+    }
+    Some(n as u16)
+}
+
+/// The names a hosted server bound to `local` answers to: the loopback names, the
+/// address it is bound to unless that is the wildcard address, and `extra`, the
+/// `--allowed-host` values.
+#[total]
+pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
+    let mut hosts: Vec<AllowedHost> = Vec::new();
+    for name in LOOPBACK_NAMES {
+        hosts.push(AllowedHost { host: name.to_string(), port: None });
+    }
+    let bound = AllowedHost::ip(local);
+    if !local.is_unspecified() && !hosts.contains(&bound) {
+        hosts.push(bound);
+    }
+    for host in extra {
+        if !hosts.contains(host) {
+            hosts.push(host.clone());
+        }
+    }
+    hosts
+}
+
+/// Whether `authority` (a `Host` value, or the authority of an absolute-form target)
+/// names one of `hosts`.
+#[total]
+pub fn names_allowed_host(authority: &str, hosts: &[AllowedHost]) -> bool {
+    let named = match split_authority(authority) {
+        Some(named) => named,
+        None => return false,
+    };
+    for allowed in hosts {
+        if allowed.host == named.host {
+            match allowed.port {
+                None => return true,
+                Some(port) => {
+                    if named.port == Some(port) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Why a request with a good token is still refused with `403`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Refusal {
+    Origin,
+    Host,
+}
+
+impl Refusal {
+    /// The message of the reference's `403` body (contract 3.3, code `refused`).
+    #[total]
+    pub fn message(self) -> &'static str {
+        match self {
+            Refusal::Origin => {
+                "a request with an Origin header is not served: no browser client is supported"
+            }
+            Refusal::Host => {
+                "the Host of this request is not a name this server answers to; \
+                 the operator adds names with --allowed-host"
+            }
+        }
+    }
+}
+
+/// The refusal of a request that carries an `Origin` header, or that names a host the
+/// server does not answer to; `None` when it may go on to its route. The request must
+/// carry exactly one `Host` header, and it and the authority of an absolute-form
+/// target, if there is one, must each name one of `hosts`.
+#[total]
+pub fn refused_host_or_origin(head: &Head, hosts: &[AllowedHost]) -> Option<Refusal> {
+    if head.headers.count("origin") > 0 {
+        return Some(Refusal::Origin);
+    }
+    let host_ok = match head.headers.one("host") {
+        One::Single(value) => match ascii_text(value) {
+            Some(host) => names_allowed_host(host, hosts),
+            None => false,
+        },
+        _ => false,
+    };
+    let target_ok = match head.authority() {
+        Some(authority) => names_allowed_host(authority, hosts),
+        None => true,
+    };
+    if host_ok && target_ok { None } else { Some(Refusal::Host) }
+}
+
+/// Where a connection comes from, as the limits count it: the peer's address, an
+/// IPv4-mapped IPv6 address as IPv4, and any other IPv6 address as its /64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Source {
+    V4([u8; 4]),
+    V6([u16; 4]),
+}
+
+#[total]
+pub fn source_of(peer: IpAddr) -> Source {
+    match peer {
+        IpAddr::V4(v4) => Source::V4(v4.octets()),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => Source::V4(v4.octets()),
+            None => {
+                let s = v6.segments();
+                Source::V6([s[0], s[1], s[2], s[3]])
+            }
+        },
+    }
+}
+
+impl Source {
+    /// As the reference names a source: `192.0.2.7`, or `2001:db8:0:1::/64`.
+    #[total]
+    pub fn name(&self) -> String {
+        match self {
+            Source::V4(o) => {
+                let mut out = String::new();
+                push_dec_u8(o[0], &mut out);
+                out.push('.');
+                push_dec_u8(o[1], &mut out);
+                out.push('.');
+                push_dec_u8(o[2], &mut out);
+                out.push('.');
+                push_dec_u8(o[3], &mut out);
+                out
+            }
+            Source::V6(s) => {
+                let mut out = String::new();
+                push_hex_u16(s[0], &mut out);
+                out.push(':');
+                push_hex_u16(s[1], &mut out);
+                out.push(':');
+                push_hex_u16(s[2], &mut out);
+                out.push(':');
+                push_hex_u16(s[3], &mut out);
+                out.push_str("::/64");
+                out
+            }
+        }
+    }
+}
+
+#[total]
+fn push_dec_u8(n: u8, out: &mut String) {
+    let mut digits = Vec::new();
+    crate::response::push_decimal(n as u64, &mut digits);
+    for &b in &digits {
+        out.push(b as char);
+    }
+}
+
+#[total]
+fn push_hex_u16(n: u16, out: &mut String) {
+    let mut digits = [0u8; 4];
+    let mut at = digits.len();
+    let mut rest = n;
+    loop {
+        if at == 0 {
+            break;
+        }
+        at -= 1;
+        let digit = (rest % 16) as u8;
+        if let Some(slot) = digits.get_mut(at) {
+            *slot = if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) };
+        }
+        rest /= 16;
+        if rest == 0 {
+            break;
+        }
+    }
+    let part = match digits.get(at..) {
+        Some(part) => part,
+        None => &[],
+    };
+    for &b in part {
+        out.push(b as char);
+    }
+}

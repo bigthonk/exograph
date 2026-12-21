@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond, ◌||◌
+from RattleGenerated.Prelude use true, false, Bool
+
+-- The status that answers a parse error is one of 400, 413, 414 and 431.
+abbrev pub status_ok : ℕ → Bool
+status_ok s = eqb s 400 || eqb s 413 || eqb s 414 || eqb s 431

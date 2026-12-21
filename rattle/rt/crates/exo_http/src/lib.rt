@@ -1,0 +1,21 @@
+//! exo_http_rt: the native Rattle rewrite of `//rust/crates/exo_http`.
+//!
+//! A small HTTP/1.1 server for the hosted MCP transport. Transport only: no JSON, no MCP,
+//! no TLS. The pure modules (`parse`, `response`, `policy`) are total. The server does IO.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod parse;
+pub mod policy;
+pub mod response;
+pub mod server;
+
+pub use parse::{Framing, Head, Headers, Limits, One, ParseError, Parser, Phase, Request, Version};
+pub use response::{Body, Event, EventStream, Next, NoStream, Response};
+pub use server::{Admission, Config, Handler, Notice, Server, Stopper};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod differential;
