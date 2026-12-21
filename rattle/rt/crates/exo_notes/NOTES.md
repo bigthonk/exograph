@@ -267,7 +267,10 @@ differential tests against `//rust/crates/exo_notes`:
   `ignored_writes`. The test asserts that the twin's tables have a shadow, a
   closed `valid_to`, a found line, and ignored writes before it compares them.
   `TooManyShadows` is not reached: that refusal needs 256 different authors under
-  one id, and a vault names one record per id.
+  one id, and a vault names one record per id. A second read line repeats one
+  note at the same place, names an `at` past `i64::MAX`, and names `at` equal to
+  `i64::MAX`, so the duplicate is dropped, the past-the-end place is skipped, and
+  the ordinal is clamped.
 
 ## Open goals
 
@@ -302,9 +305,10 @@ a part not ported yet. No goal is closed by weakening a contract.
    so this message appears only if that build has a bug.
 7. **Not ported yet:** the gate (exo_access stream), the queries (`names`, `lines`,
    `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), search, and
-   `load` (IO). Queries need the gate, which this stream does not touch. Search
-   reads the word index and the gate. `build` and `World` are ported and tested
-   against the twin; they have no contract that the index equals the twin's.
+   `load_root` in `load.rs` (filesystem IO). `build::load` is ported. Queries need
+   the gate, which this stream does not touch. Search reads the word index and the
+   gate. `build` and `World` are ported and tested against the twin; they have no
+   contract that the index equals the twin's.
 8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
    adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
    in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
