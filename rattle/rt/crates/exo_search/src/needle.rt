@@ -1,0 +1,310 @@
+//! Substring search for literal expressions: the fast path beside the regex VM.
+//!
+//! The reference hands a literal to the regex engine escaped, with the search's case
+//! flag. Escaped, every character matches itself; case-insensitively, it matches
+//! every character that Unicode *simple case folding* equates with it (`k`, `K` and
+//! the Kelvin sign; `s`, `S` and `ſ`; not `ß` and `ss`). A [`Needle`] is that, spelled
+//! out: per character of the literal, the UTF-8 spellings that match it. A match is one
+//! spelling per position, in sequence, which is exactly what the engine accepts; the
+//! differential tests check it against the twin and against `exo_regex`.
+//!
+//! No two spellings at one position are a prefix of one another (they are different
+//! characters in UTF-8), so matching at an offset never backtracks.
+//!
+//! Everything but [`Needle::new`] is total, and every index is proved in bounds.
+//! `new` asks `exo_regex` for the case folding partners, and that crate's root is a
+//! `.rs` file, so `new` is unconfined; the needle itself is built by the total
+//! [`Needle::of_spellings`].
+
+/// A literal, compiled for searching.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Needle {
+    /// The spellings, concatenated.
+    bytes: Vec<u8>,
+    /// Per spelling, where it ends in `bytes` (it starts where the one before ends).
+    spell_ends: Vec<usize>,
+    /// Per character of the literal, the index after its last spelling.
+    position_ends: Vec<usize>,
+    /// Which position is looked for first, and how many bytes lie before it in every
+    /// match.
+    anchor: usize,
+    anchor_offset: usize,
+    /// The first bytes of the anchor's spellings.
+    anchor_first: Vec<bool>,
+    /// When the anchor has one spelling of one byte: that byte.
+    anchor_byte: Option<u8>,
+    /// True when the literal holds a line feed or a carriage return.
+    breaks: bool,
+}
+
+/// How common a byte is in source text, roughly; the anchor is the rarest position.
+fn byte_weight(b: u8) -> u32
+    ensures { result ≤ 200 }
+{
+    match b {
+        b' ' => 200,
+        b'e' | b't' | b'a' | b'o' | b'i' | b'n' | b's' | b'r' => 90,
+        b'l' | b'c' | b'd' | b'u' | b'p' | b'm' | b'f' | b'h' => 50,
+        b'\n' | b'_' | b'(' | b')' | b',' | b'.' | b':' | b';' | b'"' => 40,
+        b'a'..=b'z' => 20,
+        b'0'..=b'9' => 15,
+        b'A'..=b'Z' => 8,
+        0x80..=0xFF => 2,
+        _ => 10,
+    }
+}
+
+/// The `index`th element of `list`, or `default`.
+fn at_or(list: &[usize], index: usize, default: usize) -> usize {
+    match list.get(index) {
+        Some(value) => *value,
+        None => default,
+    }
+}
+
+impl Needle {
+    /// Compiles `literal`. With `case_sensitive` false, every character also matches
+    /// its simple case folding partners (`exo_regex::case_fold_partners`).
+    #[unconfined]
+    #[partial]
+    pub fn new(literal: &str, case_sensitive: bool) -> Needle {
+        let mut positions: Vec<Vec<char>> = Vec::new();
+        for c in literal.chars() {
+            let mut spellings: Vec<char> = Vec::new();
+            spellings.push(c);
+            if !case_sensitive {
+                let partners = exo_regex::case_fold_partners(c);
+                let mut k = 0;
+                while k < partners.len() {
+                    spellings.push(partners[k]);
+                    k += 1;
+                }
+            }
+            positions.push(spellings);
+        }
+        Needle::of_spellings(&positions)
+    }
+
+    /// The needle that matches, at each position, any one of that position's
+    /// characters (the first of them the literal's own).
+    pub fn of_spellings(positions: &[Vec<char>]) -> Needle {
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut spell_ends: Vec<usize> = Vec::new();
+        let mut position_ends: Vec<usize> = Vec::new();
+        let mut breaks = false;
+        for spellings in positions {
+            for c in spellings {
+                if *c == '\n' || *c == '\r' {
+                    breaks = true;
+                }
+                let mut buffer = [0u8; 4];
+                let encoded = c.encode_utf8(&mut buffer);
+                for b in encoded.as_bytes() {
+                    bytes.push(*b);
+                }
+                spell_ends.push(bytes.len());
+            }
+            position_ends.push(spell_ends.len());
+        }
+        let mut needle = Needle {
+            bytes,
+            spell_ends,
+            position_ends,
+            anchor: 0,
+            anchor_offset: 0,
+            anchor_first: Vec::new(),
+            anchor_byte: None,
+            breaks,
+        };
+        needle.choose_anchor();
+        needle
+    }
+
+    /// The number of characters of the literal.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.position_ends }
+    {
+        self.position_ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.position_ends) 0 }
+    {
+        self.position_ends.is_empty()
+    }
+
+    /// True when the literal holds a line feed or a carriage return, so that a search
+    /// over a whole text could match across a line end.
+    pub fn has_line_break(&self) -> bool {
+        self.breaks
+    }
+
+    /// The range of spelling indices of `position`.
+    fn spellings(&self, position: usize) -> (usize, usize) {
+        let start = if position == 0 { 0 } else { at_or(&self.position_ends, position - 1, 0) };
+        let end = at_or(&self.position_ends, position, start);
+        (start, end)
+    }
+
+    /// The bytes of spelling `index`.
+    fn spelling(&self, index: usize) -> &[u8] {
+        let start = if index == 0 { 0 } else { at_or(&self.spell_ends, index - 1, 0) };
+        let end = at_or(&self.spell_ends, index, start);
+        match self.bytes.get(start..end) {
+            Some(bytes) => bytes,
+            None => &[],
+        }
+    }
+
+    /// The width in bytes that every spelling of `position` has, if they agree.
+    fn width(&self, position: usize) -> Option<usize> {
+        let (start, end) = self.spellings(position);
+        let mut width: Option<usize> = None;
+        for index in start..end {
+            let len = self.spelling(index).len();
+            match width {
+                Some(known) => {
+                    if known != len {
+                        return None;
+                    }
+                }
+                None => width = Some(len),
+            }
+        }
+        width
+    }
+
+    /// The anchor is the position with the rarest first bytes among those whose
+    /// offset from the start of a match is the same in every match.
+    fn choose_anchor(&mut self) {
+        let mut found = false;
+        let mut best_weight: u32 = 0;
+        let mut best_position: usize = 0;
+        let mut best_offset: usize = 0;
+        let mut offset: usize = 0;
+        'positions: for position in 0..self.len() {
+            let (start, end) = self.spellings(position);
+            let mut weight: u32 = 0;
+            for index in start..end {
+                match self.spelling(index).first() {
+                    Some(first) => weight = weight.saturating_add(byte_weight(*first)),
+                    None => {}
+                }
+            }
+            if !found || weight < best_weight {
+                found = true;
+                best_weight = weight;
+                best_position = position;
+                best_offset = offset;
+            }
+            match self.width(position) {
+                Some(width) => offset = offset.saturating_add(width),
+                None => break 'positions,
+            }
+        }
+        let mut first_bytes: Vec<bool> = Vec::new();
+        for _ in 0..256 {
+            first_bytes.push(false);
+        }
+        if found {
+            self.anchor = best_position;
+            self.anchor_offset = best_offset;
+            let (start, end) = self.spellings(best_position);
+            for index in start..end {
+                match self.spelling(index).first() {
+                    Some(first) => {
+                        let at = *first as usize;
+                        if at < first_bytes.len() {
+                            first_bytes[at] = true;
+                        }
+                    }
+                    None => {}
+                }
+            }
+            if end > start && end - start == 1 && self.spelling(start).len() == 1 {
+                self.anchor_byte = match self.spelling(start).first() {
+                    Some(byte) => Some(*byte),
+                    None => None,
+                };
+            }
+        }
+        self.anchor_first = first_bytes;
+    }
+
+    /// Whether the anchor's first bytes hold `b`.
+    fn anchor_first_has(&self, b: u8) -> bool {
+        match self.anchor_first.get(b as usize) {
+            Some(has) => *has,
+            None => false,
+        }
+    }
+
+    /// Whether a match starts at byte `at` of `hay`.
+    pub fn matches_at(&self, hay: &[u8], at: usize) -> bool {
+        if at > hay.len() {
+            return false;
+        }
+        let mut pos = at;
+        let mut spell: usize = 0;
+        let mut spell_start: usize = 0;
+        for position_end in &self.position_ends {
+            let mut advanced = false;
+            'spellings: while spell < *position_end {
+                let spell_end = at_or(&self.spell_ends, spell, spell_start);
+                if !advanced {
+                    match self.bytes.get(spell_start..spell_end) {
+                        Some(want) => {
+                            if want.len() <= hay.len() - pos && &hay[pos..pos + want.len()] == want {
+                                pos += want.len();
+                                advanced = true;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                spell_start = spell_end;
+                spell += 1;
+            }
+            if !advanced {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The byte offset of the first match that starts at or after `from`.
+    pub fn find(&self, hay: &[u8], from: usize) -> Option<usize>
+        ensures { (p : ℕ) → result ≡ Some p → (from ≤ p) × (p ≤ length hay.now) }
+    {
+        if self.is_empty() {
+            return if from <= hay.len() { Some(from) } else { None };
+        }
+        let mut i = match from.checked_add(self.anchor_offset) {
+            Some(i) => i,
+            None => return None,
+        };
+        'scan: while i < hay.len() {
+            let b = hay[i];
+            let candidate = match self.anchor_byte {
+                Some(byte) => b == byte,
+                None => self.anchor_first_has(b),
+            };
+            if candidate {
+                let at = i - self.anchor_offset;
+                if self.matches_at(hay, at) {
+                    return Some(at);
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Whether the literal occurs in `hay`.
+    pub fn is_match(&self, hay: &str) -> bool {
+        match self.find(hay.as_bytes(), 0) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+}

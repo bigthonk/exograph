@@ -1,0 +1,103 @@
+//! Lines of a text, and the whole-text pass of a literal: the parts of the matcher that
+//! need no regex engine. All total, every index proved in bounds.
+
+use crate::needle::Needle;
+
+/// The bit of term `index` in a line's term mask: terms past 31 share the last bit.
+pub fn term_bit(index: usize) -> u32 {
+    let shift = if index < 31 { index } else { 31 };
+    1u32 << shift
+}
+
+/// `n`, or `u32::MAX` when it does not fit.
+pub fn saturating_u32(n: usize) -> u32
+    ensures { result ≡ min n 4294967295 }
+{
+    if n > 4294967295 {
+        4294967295
+    } else {
+        n as u32
+    }
+}
+
+/// The next line of a text from byte `start`: where the line ends (without its line
+/// feed and without a carriage return just before it) and where the next one starts.
+/// `None` at the end of the text. The rule is `str::lines`'.
+pub fn next_line(bytes: &[u8], start: usize) -> Option<(usize, usize)>
+    ensures none { result ≡ None → length bytes.now ≤ start }
+    ensures some {
+        (end next : ℕ) → result ≡ Some (end, next)
+        → (start ≤ end) × (end ≤ next) × (start < next) × (next ≤ length bytes.now)
+    }
+{
+    if start >= bytes.len() {
+        return None;
+    }
+    let mut i = start;
+    'scan: while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut end = i;
+            if end > start && bytes[end - 1] == b'\r' {
+                end -= 1;
+            }
+            return Some((end, i + 1));
+        }
+        i += 1;
+    }
+    Some((bytes.len(), bytes.len()))
+}
+
+/// The number of line feeds in `bytes`.
+pub fn count_line_feeds(bytes: &[u8]) -> usize
+    ensures { result ≤ length bytes.now }
+{
+    let mut n: usize = 0;
+    for b in bytes {
+        if *b == b'\n' {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Where the line that holds byte `at` starts: just after the line feed before it, or 0.
+pub fn line_start(bytes: &[u8], at: usize) -> usize
+    ensures { result ≤ at }
+{
+    let mut start = if at < bytes.len() { at } else { bytes.len() };
+    'back: while start > 0 && bytes[start - 1] != b'\n' {
+        start -= 1;
+    }
+    if start <= at { start } else { at }
+}
+
+/// The lines of `text` that hold the literal of `needle`, each as `(line number, bit)`,
+/// added to `found` in ascending order: one pass over the whole text, jumping from each
+/// match to the start of the next line. This is the twin's `whole_pass` for a literal,
+/// which may only be used when the literal holds no line break.
+pub fn needle_pass(needle: &Needle, text: &[u8], bit: u32, found: &mut Vec<(u32, u32)>)
+    ensures { length found.old ≤ length found.new }
+{
+    // `at` bytes of the text lie before the current position, holding `line` line
+    // feeds.
+    let mut at: usize = 0;
+    let mut line: usize = 0;
+    'matches: while at <= text.len() {
+        let start = match needle.find(text, at) {
+            Some(start) => start,
+            None => break 'matches,
+        };
+        line += count_line_feeds(&text[at..start]);
+        found.push((saturating_u32(line + 1), bit));
+        // Continue after this line: more matches on it change nothing.
+        let mut k = start;
+        'eol: while k < text.len() && text[k] != b'\n' {
+            k += 1;
+        }
+        if k >= text.len() {
+            break 'matches;
+        }
+        at = k + 1;
+        line += 1;
+    }
+}

@@ -1,0 +1,174 @@
+//! The lookups of `collect.rs`, `index.rs` and `hits.rs` that need no index: which
+//! symbol a line belongs to, where a symbol is among those kept, whether an id is in a
+//! list, and the (repository, path) order of files. All total; each result that is
+//! used as an index later carries a contract that it is in bounds.
+
+ghost { from native.List use get_elem?, get_or };
+
+/// How many lines from the start of a symbol are looked at for its name, to find the
+/// line that defines it (a decorator or an attribute may come first).
+pub const DEFINITION_SCAN_LINES: u32 = 6;
+
+/// The line of a symbol that defines it: the first of its opening lines (from
+/// `start_line`, at most `DEFINITION_SCAN_LINES`, not past `end_line`) that holds its
+/// name, else its first line.
+pub fn definition_line_of(start_line: u32, end_line: u32, name: &str, lines: &[&str]) -> u32
+    ensures { (start_line ≤ result) × (result ≤ max start_line end_line) }
+{
+    // `DEFINITION_SCAN_LINES - 1`.
+    let scan_end = start_line.saturating_add(5);
+    let last = if end_line < scan_end { end_line } else { scan_end };
+    if name.is_empty() {
+        return start_line;
+    }
+    let mut n = start_line;
+    'scan: while n <= last {
+        if n >= 1 {
+            match lines.get((n - 1) as usize) {
+                Some(line) => {
+                    if line.contains(name) {
+                        return n;
+                    }
+                }
+                None => {}
+            }
+        }
+        if n == 4294967295 {
+            break 'scan;
+        }
+        n += 1;
+    }
+    start_line
+}
+
+/// The innermost of the symbols spanning `(start_line, end_line)` around `line`: the one
+/// that starts last, the later in file order on a tie.
+pub fn symbol_around(spans: &[(u32, u32)], line: u32) -> Option<usize>
+    ensures {
+        (i : ℕ) → result ≡ Some i
+        → (i < length spans.now) × ((get_or spans.now i (0, 0)).0 ≤ line) × (line ≤ (get_or spans.now i (0, 0)).1)
+    }
+{
+    let mut found = false;
+    let mut best_start: u32 = 0;
+    let mut best: usize = 0;
+    'spans: for i in 0..spans.len() {
+        let (start, end) = spans[i];
+        if start <= line && line <= end {
+            if !found || start >= best_start {
+                found = true;
+                best_start = start;
+                best = i;
+            }
+        }
+    }
+    if found { Some(best) } else { None }
+}
+
+/// The place of symbol `i` among the symbols still referred to (`used`, ascending).
+pub fn position(used: &[usize], i: Option<usize>) -> Option<u32>
+    ensures { (p : ℕ) → result ≡ Some p → p < length used.now }
+{
+    let i = match i {
+        Some(i) => i,
+        None => return None,
+    };
+    match used.binary_search(&i) {
+        Ok(place) => {
+            if place <= 4294967295 {
+                Some(place as u32)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// Whether the list `ids` holds `id`. A binary search, so `ids` must ascend.
+pub fn holds(ids: &[u64], id: u64) -> bool {
+    match ids.binary_search(&id) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// Whether `wanted` holds `name`.
+pub fn is_among(wanted: &[String], name: &str) -> bool {
+    for w in wanted {
+        if w.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a file of language `lang` passes the `language` filter `langs` (empty: every
+/// language passes, and a file with no language passes only then).
+pub fn lang_passes(langs: &[String], lang: Option<&str>) -> bool {
+    if langs.is_empty() {
+        return true;
+    }
+    match lang {
+        Some(lang) => is_among(langs, lang),
+        None => false,
+    }
+}
+
+/// The last segment of a path: what follows its last `/`.
+pub fn file_name(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut k = bytes.len();
+    'back: while k > 0 && bytes[k - 1] != b'/' {
+        k -= 1;
+    }
+    match path.get(k..bytes.len()) {
+        Some(name) => name,
+        None => path,
+    }
+}
+
+/// For each `(repository, path)` of `keys`, how many different ones are before it in
+/// byte order: equal keys get equal numbers, and the numbers compare as the keys do.
+pub fn dense_ranks(keys: &[(&str, &str)]) -> Vec<usize>
+    ensures { length result ≡ length keys.now }
+{
+    let mut sorted: Vec<(Vec<u8>, Vec<u8>, usize)> = Vec::new();
+    'copy: for k in 0..keys.len() {
+        let (repo, path) = keys[k];
+        sorted.push((repo.as_bytes().to_vec(), path.as_bytes().to_vec(), k));
+    }
+    sorted.sort_unstable();
+    let mut ranks: Vec<usize> = Vec::new();
+    'fill: for k in 0..keys.len() {
+        ranks.push(0);
+    }
+    let mut rank: usize = 0;
+    'walk: for i in 0..sorted.len() {
+        if i > 0 && (sorted[i].0 != sorted[i - 1].0 || sorted[i].1 != sorted[i - 1].1) {
+            rank += 1;
+        }
+        let at = sorted[i].2;
+        if at < ranks.len() {
+            ranks[at] = rank;
+        }
+    }
+    ranks
+}
+
+/// The order of `paths` in byte order: the indices of `paths`, sorted by their paths
+/// (equal paths by index).
+pub fn path_order(paths: &[&str]) -> Vec<usize>
+    ensures { length result ≡ length paths.now }
+{
+    let mut sorted: Vec<(Vec<u8>, usize)> = Vec::new();
+    'copy: for k in 0..paths.len() {
+        sorted.push((paths[k].as_bytes().to_vec(), k));
+    }
+    sorted.sort_unstable();
+    let mut out: Vec<usize> = Vec::new();
+    'take: for i in 0..sorted.len() {
+        out.push(sorted[i].1);
+    }
+    out
+}

@@ -1,0 +1,60 @@
+-- What the contracts of src/ say, as functions on lists and numbers. A clause names
+-- these as `specs.NAME`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.exo_search_rt.types use order-RankKey
+from Rattle.core.crate.declarations use str-RefStr-Value
+
+-- ---- Path globs
+
+-- A segment of a path or a pattern: not empty, and not `.`.
+abbrev pub Segment : List ℕ → Type 0
+Segment s = (s ≢ []) × (s ≢ [ 46 ])
+
+abbrev pub Segments : List str-RefStr-Value → Type 0
+Segments list = (i : ℕ) (s : str-RefStr-Value) → get_elem? list i ≡ Some s → Segment s.now
+
+-- The number of characters of UTF-8 text: its bytes that do not continue one.
+abbrev pub char_count : List ℕ → ℕ
+char_count [] = 0
+char_count (b ∷ bs) = cond (ltb b 128 || leb 192 b) 1 0 + char_count bs
+
+-- ---- Pages
+
+-- Where a page of `limit` items from `offset` starts and ends, in a list of `len`.
+abbrev pub page_start : ℕ → ℕ → ℕ
+page_start len offset = min offset len
+
+abbrev pub page_end : ℕ → ℕ → ℕ → ℕ
+page_end len offset limit = min (page_start len offset + limit) len
+
+abbrev pub page : {A : Type 0} → List A → ℕ → ℕ → List A
+page items offset limit =
+  drop (page_start (length items) offset) (take (page_end (length items) offset limit) items)
+
+-- ---- The served order
+
+-- `total_key x` of src/order.rt, on the bits of `x`.
+abbrev pub total_key : ℕ → ℕ
+total_key bits = cond (leb 9223372036854775808 bits) (18446744073709551615 - bits) (bits + 9223372036854775808)
+
+-- Key `a` comes before key `b`, or is `b`: by `worse`, then `place`, `line` and `raw`.
+abbrev pub key_leb : order-RankKey → order-RankKey → Bool
+key_leb a b =
+  ltb a.worse b.worse
+  || (eqb a.worse b.worse && (ltb a.place b.place
+  || (eqb a.place b.place && (ltb a.line b.line
+  || (eqb a.line b.line && leb a.raw b.raw)))))
+
+abbrev pub key_le : order-RankKey → order-RankKey → Type 0
+key_le a b = key_leb a b ≡ true
+
+-- Each key is at most each later one.
+abbrev pub KeysSorted : List order-RankKey → Type 0
+KeysSorted keys =
+  (i j : ℕ) (a b : order-RankKey) → i < j → get_elem? keys i ≡ Some a → get_elem? keys j ≡ Some b → key_le a b

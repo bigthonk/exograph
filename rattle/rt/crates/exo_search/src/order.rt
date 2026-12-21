@@ -1,0 +1,108 @@
+//! Paging, and the order a `search` call serves: the parts of `hits.rs` that need no
+//! index. All total, every index proved in bounds.
+//!
+//! The served order is: share of the best score descending (by the IEEE 754 total
+//! order, as the twin's `total_cmp`), then repository, path and line ascending, then the
+//! raw rank order. Here each hit becomes a [`RankKey`] and the keys are sorted by their
+//! derived order. The keys of one call are pairwise different (the last field is the
+//! hit's place in the raw order), so the sorted list is the only sorted permutation of
+//! the keys: the result does not depend on how the sort works (`specs.unique_sorted`).
+
+ghost { from std.List use Perm };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
+
+/// The slice of `items` that starts at `offset` and holds at most `limit`, and whether
+/// more follow it.
+pub fn page<T>(items: &[T], offset: usize, limit: usize) -> (&[T], bool)
+    ensures {
+        (result.0.now ≡ specs.page items.now offset limit)
+        × (result.1 ≡ ltb (specs.page_end (length items.now) offset limit) (length items.now))
+    }
+{
+    let len = items.len();
+    let start = if offset < len { offset } else { len };
+    let end = match start.checked_add(limit) {
+        Some(end) => {
+            if end < len {
+                end
+            } else {
+                len
+            }
+        }
+        None => len,
+    };
+    (&items[start..end], end < len)
+}
+
+/// Where the IEEE 754 total order puts `x`, as an unsigned number: `a` is before `b` in
+/// that order exactly when `total_key(a) < total_key(b)`. The twin's `total_cmp` flips
+/// the magnitude bits of a negative number and compares as signed; this flips all bits
+/// of a negative number and sets the sign bit of a positive one, and compares as
+/// unsigned, which is the same order.
+pub fn total_key(x: f64) -> u64
+    ensures { result ≡ specs.total_key (to_bits x) }
+{
+    let bits = x.to_bits();
+    if bits >= 0x8000_0000_0000_0000 {
+        0xFFFF_FFFF_FFFF_FFFF - bits
+    } else {
+        bits + 0x8000_0000_0000_0000
+    }
+}
+
+/// One hit, for sorting: the fields compare in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RankKey {
+    /// `u64::MAX - total_key(share)`: a better share is a smaller number.
+    pub worse: u64,
+    /// The hit's file among all files of the call, in (repository, path) order.
+    pub place: usize,
+    /// The line number.
+    pub line: u32,
+    /// The hit's place in the raw rank order.
+    pub raw: usize,
+}
+
+/// The key of the hit at `raw` in the raw order, with served score `share`, in the file
+/// at `place` in (repository, path) order, at line `line`.
+pub fn rank_key(share: f64, place: usize, line: u32, raw: usize) -> RankKey
+    ensures {
+        (result.worse ≡ 18446744073709551615 - specs.total_key (to_bits share))
+        × (result.place ≡ place) × (result.line ≡ line) × (result.raw ≡ raw)
+    }
+{
+    RankKey { worse: 0xFFFF_FFFF_FFFF_FFFF - total_key(share), place, line, raw }
+}
+
+/// Sorts the keys into the served order. The order is a total order on the keys, so
+/// the result is the only sorted rearrangement of them: ranking is deterministic.
+pub fn sort_keys(keys: &mut Vec<RankKey>)
+    ensures permutes { Perm keys.old keys.new }
+    ensures sorted { specs.KeysSorted keys.new }
+    ensures determined {
+        (other : List types.order-RankKey) → Perm keys.old other → specs.KeysSorted other → other ≡ keys.new
+    }
+{
+    keys.sort_unstable();
+}
+
+/// The order in which groups are served: count descending, then key ascending (by
+/// bytes), then index. The indices of `counts` and `keys`, which are equally long.
+pub fn group_order(counts: &[u64], keys: &[&str]) -> Vec<usize>
+    ensures { length result ≤ length keys.now }
+{
+    let mut sorted: Vec<(u64, Vec<u8>, usize)> = Vec::new();
+    'copy: for k in 0..keys.len() {
+        let count = match counts.get(k) {
+            Some(count) => *count,
+            None => 0,
+        };
+        sorted.push((0xFFFF_FFFF_FFFF_FFFF - count, keys[k].as_bytes().to_vec(), k));
+    }
+    sorted.sort_unstable();
+    let mut out: Vec<usize> = Vec::new();
+    'take: for i in 0..sorted.len() {
+        out.push(sorted[i].2);
+    }
+    out
+}
