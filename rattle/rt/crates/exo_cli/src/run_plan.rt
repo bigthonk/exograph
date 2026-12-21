@@ -93,6 +93,14 @@ pub fn agent_identity(name: &str) -> String {
     out
 }
 
+/// `person:<name>`.
+#[total]
+pub fn person_identity(name: &str) -> String {
+    let mut out = String::from("person:");
+    out.push_str(name);
+    out
+}
+
 /// A command line that could not be read: the message, then the usage.
 #[total]
 pub fn usage_error(message: &str) -> String {

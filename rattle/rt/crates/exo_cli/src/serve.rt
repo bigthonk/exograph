@@ -45,7 +45,7 @@ pub fn now_unix() -> i64 {
 pub fn contract_catalog() -> Result<Arc<Catalog>> {
     match Catalog::contract() {
         Ok(catalog) => Ok(Arc::new(catalog)),
-        Err(e) => Err(Error::internal(format!("the tool schemas could not be read: {}", e.message))),
+        Err(e) => Err(Error::internal(crate::seam::schemas_unreadable(&e.message))),
     }
 }
 
@@ -113,7 +113,7 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     match ended {
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
-        End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
+        End::Io(e) => Err(Error::internal(crate::seam::service_stopped(&e.to_string()))),
     }
 }
 
@@ -350,7 +350,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
                     Some(e) => e,
                     None => std::io::Error::other("no address"),
                 };
-                return Err(Error::io(format!("listen on {addr}"), e));
+                return Err(Error::io(crate::seam::listen_on(addr), e));
             }
         };
         let host = CliHost::new(root_dir, catalog, source, log);
@@ -358,7 +358,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let hosted = Arc::new(Hosted::new(host, settings));
         let removed = hosted.prune();
         if removed > 0 {
-            hosted.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+            hosted.host().log.line(&crate::seam::removed_line(removed));
         }
         Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), config: config.clone() })
     }
@@ -388,17 +388,14 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         let source = &hosted.host().source;
         source.start_serving(&root_dir, &config);
         let role = source.open(&root_dir, &config).role();
-        hosted.host().log.line(&format!(
-            "serving {} as {role} over HTTP at http://{local}/mcp",
-            root_dir.display(),
-        ));
+        hosted.host().log.line(&crate::seam::http_serving_line(&root_dir.display().to_string(), role, &local.to_string()));
         let over = Arc::new(Over { done: Mutex::new(false), changed: Condvar::new() });
 
         let waiting = HttpStopper { hosted: hosted.clone(), stopper: server.stopper() };
         let mut shutdown = shutdown;
         std::thread::spawn(move || {
             if let Some(name) = shutdown.wait() {
-                waiting.hosted.host().log.line(&format!("{name}: stopping"));
+                waiting.hosted.host().log.line(&crate::seam::stopping_line(&name));
                 waiting.stop();
             }
         });
@@ -409,7 +406,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             while !wait_over(&timer_over, PRUNE_EVERY) {
                 let removed = pruned.prune();
                 if removed > 0 {
-                    pruned.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+                    pruned.host().log.line(&crate::seam::removed_line(removed));
                 }
             }
         });

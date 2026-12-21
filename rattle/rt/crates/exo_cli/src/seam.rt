@@ -196,3 +196,57 @@ pub fn not_a_host(value: &str) -> String {
     out.push_str(" is not a host name, IP address or host:port");
     out
 }
+
+/// The tool schemas of the contract could not be read.
+#[total]
+pub fn schemas_unreadable(why: &str) -> String {
+    let mut out = String::from("the tool schemas could not be read: ");
+    out.push_str(why);
+    out
+}
+
+/// The stdio service stopped on a read or write error.
+#[total]
+pub fn service_stopped(why: &str) -> String {
+    let mut out = String::from("the MCP service stopped: ");
+    out.push_str(why);
+    out
+}
+
+/// What failed when no address of `--http` could be bound.
+#[total]
+pub fn listen_on(addr: &str) -> String {
+    let mut out = String::from("listen on ");
+    out.push_str(addr);
+    out
+}
+
+/// The log line after `removed` expired exchanged credentials were removed.
+#[total]
+pub fn removed_line(removed: usize) -> String {
+    let mut out = String::from("removed ");
+    push_decimal(&mut out, removed);
+    out.push_str(" expired exchanged credentials");
+    out
+}
+
+/// The first line the HTTP server logs. `local` is the bound address.
+#[total]
+pub fn http_serving_line(root: &str, role: &str, local: &str) -> String {
+    let mut out = String::from("serving ");
+    out.push_str(root);
+    out.push_str(" as ");
+    out.push_str(role);
+    out.push_str(" over HTTP at http://");
+    out.push_str(local);
+    out.push_str("/mcp");
+    out
+}
+
+/// The log line when the signal `name` stops the HTTP server.
+#[total]
+pub fn stopping_line(name: &str) -> String {
+    let mut out = String::from(name);
+    out.push_str(": stopping");
+    out
+}

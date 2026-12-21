@@ -362,3 +362,11 @@ pub fn status_args(args: &Map) -> (Option<Vec<String>>, bool) {
     };
     (patterns, detailed)
 }
+
+/// The refusal of a `repo` entry without a `*` that names no repository.
+#[total]
+pub fn no_such_repository(pattern: &str) -> String {
+    let mut out = String::from("no such repository: ");
+    out.push_str(pattern);
+    out
+}

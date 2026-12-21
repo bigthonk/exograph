@@ -21,7 +21,8 @@ use exo_config::Config;
 use exo_config::init::NewRoot;
 
 use crate::clients::{self, Client, Env, Launch, Outcome, Runner};
-use crate::init_plan::{ClientRow, InitReport, NoPerson, RootStep, choose_person, people_names, report, root_step, selected_clients};
+use crate::init_plan::{self, ClientRow, InitReport, NoPerson, RootStep, choose_person, report, root_step, selected_clients};
+use crate::run_plan::{agent_identity, person_identity};
 
 /// What `init` was asked for: the flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,10 +84,7 @@ impl OpenRoot {
 #[unconfined]
 pub fn open_root(dir: &Path) -> Result<OpenRoot> {
     if !dir.join(exo_config::FILE_NAME).exists() {
-        return Err(Error::config(format!(
-            "{} has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
-            dir.display()
-        )));
+        return Err(Error::config(init_plan::no_root_message(&dir.display().to_string())));
     }
     let config = Config::load(dir)?;
     // The write crate makes the directory absolute, as the reference's `Root::open`.
@@ -115,18 +113,12 @@ pub fn new_person(name: Option<&str>, env: &InitEnv) -> Result<String> {
             if exo_config::is_agent_name(name) {
                 Ok(name.to_string())
             } else {
-                Err(Error::invalid(
-                    "name",
-                    format!("{name:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"),
-                ))
+                Err(Error::invalid("name", init_plan::not_a_name(name)))
             }
         }
         None => match login_person(env) {
             Some(person) => Ok(person),
-            None => Err(Error::invalid(
-                "name",
-                "no name could be made from your login name; give --name <name>".to_string(),
-            )),
+            None => Err(Error::invalid("name", init_plan::NO_LOGIN_NAME.to_string())),
         },
     }
 }
@@ -147,11 +139,11 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
         Ok(person) => Ok(person),
         Err(NoPerson::NotListed) => Err(Error::invalid(
             "name",
-            format!("{} has no [people.{}]", root.config_path().display(), wanted.clone().unwrap_or_default()),
+            init_plan::not_listed(&root.config_path().display().to_string(), &wanted.clone().unwrap_or_default()),
         )),
         Err(NoPerson::Unclear) => Err(Error::invalid(
             "name",
-            format!("say which person you are with --name: {} names {}", root.config_path().display(), people_names(&people)),
+            init_plan::say_which_person(&root.config_path().display().to_string(), &people),
         )),
     }
 }
@@ -181,17 +173,14 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
             let new_root = NewRoot { organisation, person: name.clone(), agents, repos };
             let text = match new_root.config_text() {
                 Ok(text) => text,
-                Err(e) => return Err(Error::invalid("name", format!("{e}; give another --name"))),
+                Err(e) => return Err(Error::invalid("name", init_plan::give_another_name(&e.to_string()))),
             };
             // The only write under the root.
             exo_config::init::write_config(&options.root, &text)?;
             person = Some(name);
         }
         RootStep::Refuse => {
-            return Err(Error::refused(format!(
-                "{} exists already, and --org and --repo only shape a new root: edit the file instead",
-                config_path.display()
-            )));
+            return Err(Error::refused(init_plan::exists_already(&config_path.display().to_string())));
         }
         RootStep::Keep => {}
     }
@@ -217,10 +206,8 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
         let mut outcome = Outcome::NotFound;
         if let Some(found) = &env.clients {
             if clients::installed(client, found) {
-                outcome = match caller_from_flags(&root.config.org, &format!("agent:{agent}"), Some(&format!("person:{person}"))) {
-                    Err(e) => Outcome::Failed(format!(
-                        "exograph.toml does not let agent:{agent} act for person:{person} ({e}); add\n      [agents.{agent}]\n      owner = \"person:{person}\""
-                    )),
+                outcome = match caller_from_flags(&root.config.org, &agent_identity(agent), Some(&person_identity(&person))) {
+                    Err(e) => Outcome::Failed(init_plan::may_not_act(agent, &person, &e.to_string())),
                     Ok(_) => clients::register(client, &launch, found, runner),
                 };
             }

@@ -2,14 +2,18 @@
 //! `exograph init`. Native twin of `rust/crates/exo_cli/src/clients.rs`.
 //!
 //! The parser uses `Client`. `add_server` and `Launch::json_entry` are total and use
-//! `exo_json_rt`. The rest of this module talks to the file system, so those functions
-//! are `#[unconfined]`.
+//! `exo_json_rt`. The launch line, the arguments of `<command> mcp add`, what its
+//! answer means, where a client keeps its JSON config, and the failure texts are total
+//! too. The rest of this module looks at the process, the file system, or other
+//! programs, or names `exo_json`'s error, so those functions are `#[unconfined]`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use exo_json_rt::{Map, Value};
+
+use crate::run_plan::{agent_identity, person_identity};
 
 /// The name each client knows the server by.
 pub const SERVER_NAME: &str = "exograph";
@@ -86,30 +90,35 @@ pub struct Launch {
     pub args: Vec<String>,
 }
 
+/// The arguments of `serve` for `agent` acting for `person` on the root at `root`:
+/// `serve --root <root> --as agent:<agent> --for person:<person>`.
+#[total]
+pub fn serve_args(root: &str, agent: &str, person: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    args.push(String::from("serve"));
+    args.push(String::from("--root"));
+    args.push(String::from(root));
+    args.push(String::from("--as"));
+    args.push(agent_identity(agent));
+    args.push(String::from("--for"));
+    args.push(person_identity(person));
+    args
+}
+
 impl Launch {
     /// `<exe> serve --root <root> --as agent:<agent> --for person:<person>`.
-    #[unconfined]
+    #[total]
     pub fn serve(exe: &Path, root: &Path, agent: &str, person: &str) -> Launch {
-        let mut args = Vec::new();
-        args.push("serve".to_string());
-        args.push("--root".to_string());
-        args.push(root.to_string_lossy().into_owned());
-        args.push("--as".to_string());
-        args.push(format!("agent:{agent}"));
-        args.push("--for".to_string());
-        args.push(format!("person:{person}"));
-        Launch { command: exe.to_path_buf(), args }
+        Launch { command: exe.to_path_buf(), args: serve_args(&root.to_string_lossy(), agent, person) }
     }
 
     /// The command line as one shell line, each word quoted when it needs to be.
-    #[unconfined]
+    #[total]
     pub fn shell_line(&self) -> String {
         let mut line = shell_quote(&self.command.to_string_lossy());
-        let mut i = 0;
-        while i < self.args.len() {
+        for arg in &self.args {
             line.push(' ');
-            line.push_str(&shell_quote(&self.args[i]));
-            i += 1;
+            line.push_str(&shell_quote(arg));
         }
         line
     }
@@ -322,37 +331,65 @@ pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &
 }
 
 /// The arguments of `<command> mcp add`: `args`, then the launch line word by word.
-#[unconfined]
+#[total]
 pub fn command_args(args: &[&str], launch: &Launch) -> Vec<String> {
     let mut all = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        all.push(args[i].to_string());
-        i += 1;
+    for arg in args {
+        all.push(String::from(*arg));
     }
     all.push(launch.command.to_string_lossy().into_owned());
-    let mut j = 0;
-    while j < launch.args.len() {
-        all.push(launch.args[j].clone());
-        j += 1;
+    for arg in &launch.args {
+        all.push(arg.clone());
     }
     all
 }
 
+/// `<command> mcp add` failed, and said `said`.
+#[total]
+pub fn command_failed(command: &str, said: &str) -> String {
+    let mut out = String::from("`");
+    out.push_str(command);
+    out.push_str(" mcp add` failed: ");
+    out.push_str(said);
+    out
+}
+
+/// `could not <verb> <what>: <why>`, for a program that could not run or a client's
+/// config that could not be read or written.
+#[total]
+pub fn could_not(verb: &str, what: &str, why: &str) -> String {
+    let mut out = String::from("could not ");
+    out.push_str(verb);
+    out.push(' ');
+    out.push_str(what);
+    out.push_str(": ");
+    out.push_str(why);
+    out
+}
+
+/// A client's config that [`add_server`] refused: its place, then why.
+#[total]
+pub fn refused_at(shown: &str, why: &str) -> String {
+    let mut out = String::from(shown);
+    out.push_str(": ");
+    out.push_str(why);
+    out
+}
+
 /// What a finished `<command> mcp add` means.
-#[unconfined]
+#[total]
 pub fn command_outcome(command: &str, output: &RunOutput, where_: &str) -> Outcome {
     if output.success {
-        return Outcome::Registered(where_.to_string());
+        return Outcome::Registered(String::from(where_));
     }
-    let mut said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut said = String::from(String::from_utf8_lossy(&output.stderr).trim());
     if said.is_empty() {
-        said = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        said = String::from(String::from_utf8_lossy(&output.stdout).trim());
     }
     if said.to_lowercase().contains("already exists") {
-        Outcome::AlreadyThere(where_.to_string())
+        Outcome::AlreadyThere(String::from(where_))
     } else {
-        Outcome::Failed(format!("`{command} mcp add` failed: {said}"))
+        Outcome::Failed(command_failed(command, &said))
     }
 }
 
@@ -370,13 +407,13 @@ fn register_by_command<R: Runner>(
         None => return Outcome::NotFound,
     };
     match runner.run(&program, &command_args(args, launch)) {
-        Err(e) => Outcome::Failed(format!("could not run {}: {e}", program.display())),
+        Err(e) => Outcome::Failed(could_not("run", &program.display().to_string(), &e)),
         Ok(output) => command_outcome(command, &output, where_),
     }
 }
 
 /// The directory and file a client keeps its servers in, for the system called `os`.
-#[unconfined]
+#[total]
 pub fn json_config_place(client: Client, home: &Path, os: &str) -> Option<(PathBuf, &'static str)> {
     match client {
         Client::Cursor => Some((home.join(".cursor"), "mcp.json")),
@@ -415,18 +452,18 @@ fn register_in_json(path: &Path, launch: &Launch) -> Outcome {
             if e.kind() == std::io::ErrorKind::NotFound {
                 None
             } else {
-                return Outcome::Failed(format!("could not read {shown}: {e}"));
+                return Outcome::Failed(could_not("read", &shown, &e.to_string()));
             }
         }
     };
     let merged = match add_server(text.as_deref(), launch) {
         Ok(Some(merged)) => merged,
         Ok(None) => return Outcome::AlreadyThere(shown),
-        Err(why) => return Outcome::Failed(format!("{shown}: {why}")),
+        Err(why) => return Outcome::Failed(refused_at(&shown, &why)),
     };
     match write_replacing(path, &merged) {
         Ok(()) => Outcome::Registered(shown),
-        Err(e) => Outcome::Failed(format!("could not write {shown}: {e}")),
+        Err(e) => Outcome::Failed(could_not("write", &shown, &e.to_string())),
     }
 }
 

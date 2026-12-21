@@ -10,7 +10,7 @@
 //! - [`report`] writes the text `init` prints, and says whether a client named with
 //!   `--client` could not be registered.
 
-use crate::args::{client_names, contains_name};
+use crate::args::{client_names, contains_name, quote_debug};
 use crate::clients::{Client, Outcome};
 
 /// What `init` does with the root it was given.
@@ -314,4 +314,78 @@ pub fn report(
         out.push_str(" in the background; `exograph sync` does it now.\n");
     }
     InitReport { text: out, failed: rows_fail(rows, named) }
+}
+
+/// `--root` names a directory without an `exograph.toml`. `dir` is the directory as
+/// the twin displays it.
+#[total]
+pub fn no_root_message(dir: &str) -> String {
+    let mut out = String::from(dir);
+    out.push_str(" has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>");
+    out
+}
+
+/// `--name` that is not a name.
+#[total]
+pub fn not_a_name(name: &str) -> String {
+    let mut out = quote_debug(name);
+    out.push_str(" is not a name: a lowercase letter or digit, then letters, digits or '-'");
+    out
+}
+
+/// No `--name`, and no name could be made from the login name.
+pub const NO_LOGIN_NAME: &str = "no name could be made from your login name; give --name <name>";
+
+/// `--name` names a person the root does not list. `config` is the root's
+/// `exograph.toml` as the twin displays it.
+#[total]
+pub fn not_listed(config: &str, name: &str) -> String {
+    let mut out = String::from(config);
+    out.push_str(" has no [people.");
+    out.push_str(name);
+    out.push(']');
+    out
+}
+
+/// No `--name`, and the root does not say which of its people runs `init`.
+#[total]
+pub fn say_which_person(config: &str, people: &[String]) -> String {
+    let mut out = String::from("say which person you are with --name: ");
+    out.push_str(config);
+    out.push_str(" names ");
+    out.push_str(&people_names(people));
+    out
+}
+
+/// A new root's text could not be written for the person named.
+#[total]
+pub fn give_another_name(why: &str) -> String {
+    let mut out = String::from(why);
+    out.push_str("; give another --name");
+    out
+}
+
+/// `--org` or `--repo` on a root that exists.
+#[total]
+pub fn exists_already(config: &str) -> String {
+    let mut out = String::from(config);
+    out.push_str(" exists already, and --org and --repo only shape a new root: edit the file instead");
+    out
+}
+
+/// The root does not let `agent` act for `person`, so the client is not registered.
+#[total]
+pub fn may_not_act(agent: &str, person: &str, why: &str) -> String {
+    let mut out = String::from("exograph.toml does not let agent:");
+    out.push_str(agent);
+    out.push_str(" act for person:");
+    out.push_str(person);
+    out.push_str(" (");
+    out.push_str(why);
+    out.push_str("); add\n      [agents.");
+    out.push_str(agent);
+    out.push_str("]\n      owner = \"person:");
+    out.push_str(person);
+    out.push('"');
+    out
 }

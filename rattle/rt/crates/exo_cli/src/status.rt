@@ -59,7 +59,7 @@ pub fn expand_repos(config: &Config, patterns: Option<&[String]>) -> Result<Vec<
     };
     match status_plan::expand_repos(&repo_ids(config), &patterns) {
         Ok(selected) => Ok(selected),
-        Err(pattern) => Err(ToolError::not_found(&format!("no such repository: {pattern}"))),
+        Err(pattern) => Err(ToolError::not_found(&status_plan::no_such_repository(&pattern))),
     }
 }
 

@@ -1231,3 +1231,50 @@ fn the_run_lines_are_the_twins() {
     assert!(caller_flags(&who) == CallerFlags::Agent("x".to_string()));
     assert!(caller_flags(&crate::Who::default()) == CallerFlags::Nobody);
 }
+
+/// The messages of `init`, the servers, `status` and the client registration, against
+/// the twin's `format!`s, copied here from `rust/crates/exo_cli/src/{init,serve,status,clients}.rs`:
+/// a change to the twin's wording would not fail this. The texts include quotes,
+/// escapes, a newline and non-ASCII, and `not_a_name` quotes as `{:?}` does.
+#[test]
+#[partial]
+#[unconfined]
+fn the_shell_messages_are_the_twins() {
+    use crate::init_plan::*;
+    use crate::seam::*;
+    let texts = ["", "bob", "/home/a b/exograph.toml", "Bob \"B\"\t\\", "é\n\u{7f}", "agent:x > person:y"];
+    for a in texts {
+        assert!(no_root_message(a) == format!("{a} has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>"));
+        assert!(not_a_name(a) == format!("{a:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"));
+        assert!(give_another_name(a) == format!("{a}; give another --name"));
+        assert!(exists_already(a) == format!("{a} exists already, and --org and --repo only shape a new root: edit the file instead"));
+        assert!(schemas_unreadable(a) == format!("the tool schemas could not be read: {a}"));
+        assert!(service_stopped(a) == format!("the MCP service stopped: {a}"));
+        assert!(listen_on(a) == format!("listen on {a}"));
+        assert!(stopping_line(a) == format!("{a}: stopping"));
+        assert!(crate::status_plan::no_such_repository(a) == format!("no such repository: {a}"));
+        assert!(crate::run_plan::person_identity(a) == format!("person:{a}"));
+        for b in texts {
+            assert!(not_listed(a, b) == format!("{a} has no [people.{b}]"));
+            assert!(crate::clients::command_failed(a, b) == format!("`{a} mcp add` failed: {b}"));
+            assert!(crate::clients::refused_at(a, b) == format!("{a}: {b}"));
+            assert!(http_serving_line(a, "reader", b) == format!("serving {a} as reader over HTTP at http://{b}/mcp"));
+            for c in ["", "no such agent"] {
+                assert!(may_not_act(a, b, c) == format!(
+                    "exograph.toml does not let agent:{a} act for person:{b} ({c}); add\n      [agents.{a}]\n      owner = \"person:{b}\""
+                ));
+            }
+            for verb in ["run", "read", "write"] {
+                assert!(crate::clients::could_not(verb, a, b) == format!("could not {verb} {a}: {b}"));
+            }
+            let args = crate::clients::serve_args(a, b, a);
+            assert!(args == owned_list(&["serve", "--root", a, "--as", format!("agent:{b}").as_str(), "--for", format!("person:{a}").as_str()]));
+        }
+    }
+    let people = owned_list(&["alice", "bob"]);
+    assert!(say_which_person("/r/exograph.toml", &people) == format!("say which person you are with --name: /r/exograph.toml names {}", people_names(&people)));
+    assert!(NO_LOGIN_NAME == "no name could be made from your login name; give --name <name>");
+    for n in [1usize, 9, 10, 12_345, usize::MAX] {
+        assert!(removed_line(n) == format!("removed {n} expired exchanged credentials"));
+    }
+}
