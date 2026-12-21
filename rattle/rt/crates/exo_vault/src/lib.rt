@@ -59,9 +59,15 @@ pub const PARSER_SET: &str = "vault/4";
 
 /// Parses one `code://` anchor from the start of `text` (contract 4.3). `repo_ids` are
 /// the configured repository ids. `None` when `text` does not start with a well-formed
-/// anchor. `anchor::parse` states what a parsed anchor promises.
+/// anchor. It promises what `anchor::parse` promises.
 #[total]
-pub fn parse_anchor(text: &str, repo_ids: &[&str]) -> Option<Anchor> {
+pub fn parse_anchor(text: &str, repo_ids: &[&str]) -> Option<Anchor>
+    ensures { (a : _) → result ≡ Some a → (7 ≤ length a.commit) × (length a.commit ≤ 64) }
+    ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
+    ensures commit { (a : _) → result ≡ Some a → specs.is_lower_hex a.commit ≡ true }
+    ensures span { (a : _) (first last : ℕ) → result ≡ Some a → a.fragment ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.parse_anchor (λ s. s.now) repo_ids.now text.now }
+{
     anchor::parse(text, repo_ids)
 }
 

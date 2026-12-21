@@ -32,21 +32,38 @@ const MAX_COMMIT_DIGITS: usize = 64;
 #[total]
 fn upper_digit(n: u8) -> char
     requires { n < 16 }
+    ensures { result ≡ specs.upper_hex n }
 {
     if n < 10 { (n + 48) as char } else { (n + 55) as char }
 }
 
+/// Appends each byte as `%` and two uppercase hex digits.
 #[total]
-fn encode_into(text: &str, encode_hash: bool, out: &mut String) {
+fn push_escaped(out: &mut String, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.escape_all bytes.now }
+{
+    let mut k = 0;
+    while k < bytes.len() {
+        let byte = bytes[k];
+        out.push('%');
+        out.push(upper_digit(byte / 16));
+        out.push(upper_digit(byte % 16));
+        k += 1;
+    }
+}
+
+/// Appends `text` percent-encoded: whitespace, `%` and, with `encode_hash`, `#`, each
+/// as its UTF-8 bytes escaped; every other character as itself.
+#[total]
+fn encode_into(text: &str, encode_hash: bool, out: &mut String)
+    ensures { out.new ≡ out.old ++ specs.encoded encode_hash text.now }
+    ensures utf8 { specs.is_utf8 text.now ≡ true }
+{
     for ch in text.chars() {
         if ch.is_whitespace() || ch == '%' || (encode_hash && ch == '#') {
             let mut buffer = [0u8; 4];
             let encoded = ch.encode_utf8(&mut buffer);
-            for &byte in encoded.as_bytes() {
-                out.push('%');
-                out.push(upper_digit(byte / 16));
-                out.push(upper_digit(byte % 16));
-            }
+            push_escaped(out, encoded.as_bytes());
         } else {
             out.push(ch);
         }
@@ -273,7 +290,10 @@ fn write_lines(first: u32, last: u32, out: &mut String)
 }
 
 #[total]
-fn write_fragment(fragment: &Fragment, out: &mut String) {
+fn write_fragment(fragment: &Fragment, out: &mut String)
+    ensures { out.new ≡ out.old ++ (35 ∷ specs.fragment_raw fragment.now) }
+    ensures utf8 { specs.NameUtf8 fragment.now }
+{
     out.push('#');
     match fragment {
         Fragment::Lines(first, last) => write_lines(*first, *last, out),
@@ -316,25 +336,67 @@ impl Fragment {
     /// Reads the stored form back: a usable line span is a line span, anything else is
     /// a symbol name. (A symbol that is itself named like a line span, such as `L10`,
     /// therefore reads back as that span: the column has no way to tell them apart.)
+    ///
+    /// It equals `specs.fragment_from`, and it gives back any fragment that is stored
+    /// (`specs.Stored`) from its `as_text` (`back`).
     #[total]
-    pub fn from_text(text: &str) -> Fragment {
-        match line_span(text) {
-            Some((first, last)) => {
-                if first >= 1 && first <= last {
-                    return Fragment::Lines(first, last);
-                }
-            }
-            None => {}
-        }
-        Fragment::Symbol(String::from(text))
+    pub fn from_text(text: &str) -> Fragment
+        ensures { result ≡ specs.fragment_from text.now }
+        ensures back { (f : _) → specs.Stored f → text.now ≡ specs.fragment_text f → result ≡ f }
+    {
+        read_fragment(text)
     }
+}
+
+/// [`Fragment::from_text`].
+#[total]
+fn read_fragment(text: &str) -> Fragment
+    ensures { result ≡ specs.fragment_from text.now }
+{
+    match line_span(text) {
+        Some((first, last)) => {
+            if first >= 1 && first <= last {
+                return Fragment::Lines(first, last);
+            }
+        }
+        None => {}
+    }
+    Fragment::Symbol(String::from(text))
 }
 
 /// The canonical anchor from its parts, with the commit as text (it may be an
 /// abbreviation someone wrote). An empty `path` gives a whole-commit anchor, which has
 /// no fragment.
+///
+/// What it writes is `specs.body_raw` between `code://` and `@commit` (`written`), and
+/// [`parse`] reads it back as these parts whenever they can be read back (`reads_back`,
+/// `specs.Readable`): the place has no empty segment and `parse` cuts it into `repo` and
+/// `path`, the fragment comes after a path and is a symbol with a name or a line span
+/// from 1 with its first line at most its last, and the commit is 7 to 64 lowercase hex
+/// digits.
 #[total]
-pub fn format_parts(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &str) -> String {
+pub fn format_parts(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &str) -> String
+    ensures written {
+        result ≡ specs.scheme ++ (specs.body_raw repo.now path.now (elim fragment [ Some f ↦ Some f.now | None ↦ None ]) ++ (64 ∷ commit.now))
+    }
+    ensures reads_back {
+        (ids : List (List ℕ)) (known : Bool)
+          → specs.Readable (λ s. s) ids repo.now path.now known (elim fragment [ Some f ↦ Some f.now | None ↦ None ]) commit.now
+          → specs.parse_anchor (λ s. s) ids result
+            ≡ Some (specs.written result repo.now path.now known (elim fragment [ Some f ↦ Some f.now | None ↦ None ]) commit.now)
+    }
+{
+    write_parts(repo, path, fragment, commit)
+}
+
+/// [`format_parts`], with what it learns of its parts: they are UTF-8.
+#[total]
+fn write_parts(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &str) -> String
+    ensures written {
+        result ≡ specs.scheme ++ (specs.body_raw repo.now path.now (elim fragment [ Some f ↦ Some f.now | None ↦ None ]) ++ (64 ∷ commit.now))
+    }
+    ensures utf8 { specs.PartsUtf8 repo.now path.now (elim fragment [ Some f ↦ Some f.now | None ↦ None ]) }
+{
     let mut out = String::from(SCHEME);
     encode_into(repo, true, &mut out);
     if !path.is_empty() {
@@ -352,13 +414,28 @@ pub fn format_parts(repo: &str, path: &str, fragment: Option<&Fragment>, commit:
 
 /// The canonical anchor of a file, a symbol or a line span at a commit.
 #[total]
-pub fn format_code(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &Oid) -> String {
+pub fn format_code(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &Oid) -> String
+    ensures reads_back {
+        (ids : List (List ℕ)) (known : Bool)
+          → specs.PlaceOk (λ s. s) ids repo.now path.now known (elim fragment [ Some f ↦ Some f.now | None ↦ None ])
+          → specs.parse_anchor (λ s. s) ids result
+            ≡ Some (specs.written result repo.now path.now known (elim fragment [ Some f ↦ Some f.now | None ↦ None ])
+                (specs.hex (specs.oid_bytes commit.now.len commit.now.bytes)))
+    }
+{
     format_parts(repo, path, fragment, &commit.to_hex())
 }
 
 /// The canonical anchor of a whole commit: `code://<repository id>@<commit>`.
 #[total]
-pub fn format_commit(repo: &str, commit: &Oid) -> String {
+pub fn format_commit(repo: &str, commit: &Oid) -> String
+    ensures reads_back {
+        (ids : List (List ℕ)) (known : Bool)
+          → specs.PlaceOk (λ s. s) ids repo.now [] known None
+          → specs.parse_anchor (λ s. s) ids result
+            ≡ Some (specs.written result repo.now [] known None (specs.hex (specs.oid_bytes commit.now.len commit.now.bytes)))
+    }
+{
     format_parts(repo, "", None, &commit.to_hex())
 }
 
@@ -366,7 +443,15 @@ pub fn format_commit(repo: &str, commit: &Oid) -> String {
 /// (contract 5.2): the symbol when the location names one, else the line span when it
 /// has one, else the file.
 #[total]
-pub fn format_loc(loc: &CodeLoc) -> String {
+pub fn format_loc(loc: &CodeLoc) -> String
+    ensures reads_back {
+        (ids : List (List ℕ)) (known : Bool)
+          → specs.PlaceOk (λ s. s) ids loc.now.repo loc.now.path known (specs.loc_fragment loc.now.lines loc.now.symbol)
+          → specs.parse_anchor (λ s. s) ids result
+            ≡ Some (specs.written result loc.now.repo loc.now.path known (specs.loc_fragment loc.now.lines loc.now.symbol)
+                (specs.hex (specs.oid_bytes loc.now.commit.len loc.now.commit.bytes)))
+    }
+{
     let mut fragment = None;
     match loc.lines {
         Some([first, last]) => fragment = Some(Fragment::Lines(first, last)),
@@ -385,7 +470,14 @@ pub fn format_loc(loc: &CodeLoc) -> String {
 
 /// The canonical text of a parsed anchor, with the commit as it was written.
 #[total]
-pub fn format_anchor(anchor: &Anchor) -> String {
+pub fn format_anchor(anchor: &Anchor) -> String
+    ensures reads_back {
+        (ids : List (List ℕ)) (known : Bool)
+          → specs.Readable (λ s. s) ids anchor.now.repo anchor.now.path known anchor.now.fragment anchor.now.commit
+          → specs.parse_anchor (λ s. s) ids result
+            ≡ Some (specs.written result anchor.now.repo anchor.now.path known anchor.now.fragment anchor.now.commit)
+    }
+{
     format_parts(
         &anchor.repo,
         &anchor.path,

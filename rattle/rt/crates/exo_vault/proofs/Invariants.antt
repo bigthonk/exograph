@@ -15,6 +15,8 @@ from RattleGenerated.Prelude use
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take, ◌∷◌, []
 from Rattle.exo_vault_rt.specs use width, decimal, padded, strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
     is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
+from Rattle.exo_vault_rt.specs use escape_all, encoded
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-split_lines-given, text-push_padded-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
     word-is_word_char-given, ids-impl-Oid-from_bytes-given,
@@ -26,6 +28,7 @@ from Rattle.exo_vault_rt.crate.given use
     frontmatter-numeric_escape-given, frontmatter-double_quoted-given,
     frontmatter-single_quoted-given, frontmatter-skip_blanks-given,
     frontmatter-separator_from-given, frontmatter-flow_list-given,
+    anchor-push_escaped-given, anchor-encode_into-given,
     anchor-decode_bytes-given, anchor-decode_with_hashes-given, anchor-commit_marker-given,
     anchor-third_segment_end-given, anchor-has_empty_segment-given, anchor-slashes_end-given,
     anchor-longest_id-given, anchor-starts_with_bytes-given, anchor-all_digits-given, anchor-number-given,
@@ -260,6 +263,20 @@ frontmatter-flow_list = record {
 }
 
 -- anchor.rt
+
+abbrev pub anchor-push_escaped {𝓁} : anchor-push_escaped-given {𝓁, _}
+anchor-push_escaped = record {
+  loop-k = λ now. (now.k ≤ length now.bytes.now)
+    × (now.out.old ≡ now.args.out.old ++ escape_all (take now.k now.bytes.now));
+  loop-k-measure = λ now. length now.bytes - now.k;
+}
+
+-- `encode_into`: what is written and what is left to encode make the whole text, encoded.
+abbrev pub anchor-encode_into {𝓁} : anchor-encode_into-given {𝓁, _}
+anchor-encode_into = record {
+  loop-ch = λ now. IsUtf8 now.ch-iterator
+    × (now.out.old ++ encoded now.encode_hash now.ch-iterator ≡ now.args.out.old ++ encoded now.encode_hash now.text.now);
+}
 
 abbrev pub anchor-decode_bytes {𝓁} : anchor-decode_bytes-given {𝓁, _}
 anchor-decode_bytes = record {

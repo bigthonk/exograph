@@ -1,0 +1,172 @@
+-- What the anchor writers write (`anchor::format_parts` and the functions built on it),
+-- and when what they write reads back as what was written.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, ℕ, false, true, cond, eqb, ltb, leb, length, [], ◌∷◌, ◌++◌, ◌&&◌, ◌||◌,
+    ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ⊤
+from native.List use drop
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_hash_rt.specs.Hex use is_lower_hex
+from Rattle.exo_vault_rt.specs.Anchors use looks_like_span, empty_segment, place_in, scheme, lines_of, line_span
+from Rattle.exo_vault_rt.specs.Write use lines_text
+from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment, Lines, Symbol
+
+-- ---- Percent-encoding (`anchor::encode_into`)
+
+-- The uppercase hex digit of a nibble.
+abbrev pub upper_hex : ℕ → ℕ
+upper_hex n = cond (ltb n 10) (n + 48) (n + 55)
+
+-- Each byte as `%` and two uppercase hex digits.
+abbrev pub escape_all : List ℕ → List ℕ
+escape_all [] = []
+escape_all (b ∷ rest) = 37 ∷ upper_hex (b / 16) ∷ upper_hex (b % 16) ∷ escape_all rest
+
+-- The characters that are encoded: whitespace, `%`, and with `hash` `#`.
+abbrev pub escaped : Bool → ℕ → Bool
+escaped hash c = (is_whitespace c || eqb c 37) || (hash && eqb c 35)
+
+-- One character as written: its UTF-8 bytes, each escaped when the character is.
+abbrev pub encode_char : Bool → ℕ → List ℕ
+encode_char hash c = cond (escaped hash c) (escape_all (encode c)) (encode c)
+
+abbrev pub encode_chars : Bool → List ℕ → List ℕ
+encode_chars hash [] = []
+encode_chars hash (c ∷ rest) = encode_char hash c ++ encode_chars hash rest
+
+-- `text`, encoded: its characters, each written as above.
+abbrev pub encoded : Bool → List ℕ → List ℕ
+encoded hash text = encode_chars hash (characters_of text)
+
+-- ---- The fragment (`anchor::write_fragment`, after its `#`)
+
+-- A symbol's encoded name, with its `L` written `%4C` when it reads as a line span.
+abbrev pub symbol_raw : List ℕ → List ℕ
+symbol_raw e = cond (looks_like_span e) (37 ∷ 52 ∷ 67 ∷ drop 1 e) e
+
+abbrev pub fragment_raw : Fragment → List ℕ
+fragment_raw (Lines first last) = lines_text first last
+fragment_raw (Symbol name) = symbol_raw (encoded false name)
+
+-- The names in a fragment are UTF-8.
+abbrev pub NameUtf8 : Fragment → Type 0
+NameUtf8 (Lines first last) = ⊤
+NameUtf8 (Symbol name) = is_utf8 name ≡ true
+
+-- ---- The anchor (`anchor::format_parts`, before its `@`)
+
+-- `#` and the fragment, when there is one.
+abbrev pub tail_raw : Option Fragment → List ℕ
+tail_raw None = []
+tail_raw (Some f) = 35 ∷ fragment_raw f
+
+-- The repository id; with a path, `/`, the path and the fragment.
+abbrev pub body_raw : List ℕ → List ℕ → Option Fragment → List ℕ
+body_raw repo [] fragment = encoded true repo
+body_raw repo (p ∷ ps) fragment = encoded true repo ++ (47 ∷ encoded true (p ∷ ps) ++ tail_raw fragment)
+
+-- ---- Reading it back
+
+-- The place as `anchor::parse` decodes it: the repository id, and `/` and the path when
+-- there is one.
+abbrev pub place_text : List ℕ → List ℕ → List ℕ
+place_text repo [] = repo
+place_text repo (p ∷ ps) = repo ++ (47 ∷ p ∷ ps)
+
+-- A fragment that can be written after the path: none, a symbol with a name, or a line
+-- span from 1 with its first line at most its last, and only after a path.
+abbrev pub FragmentOk : List ℕ → Option Fragment → Type 0
+FragmentOk path None = ⊤
+FragmentOk path (Some (Lines first last)) = (1 ≤ length path) × (1 ≤ first) × (first ≤ last) × (last < 4294967296)
+FragmentOk path (Some (Symbol name)) = (1 ≤ length path) × (1 ≤ length name)
+
+-- When what `format_parts` writes reads back as its parts, with the configured ids
+-- `ids`: the place has no empty segment and `parse` takes it apart as `repo` and
+-- `path` (`known` says whether `repo` is a configured id), the fragment can be written,
+-- and the commit is 7 to 64 lowercase hex digits.
+abbrev pub Readable : {S : Type 0} → (S → List ℕ) → List S → List ℕ → List ℕ → Bool → Option Fragment → List ℕ → Type 0
+Readable txt ids repo path known fragment commit =
+    (empty_segment true (place_text repo path) ≡ false)
+  × (place_in txt ids (place_text repo path) ≡ Some (repo, known, path))
+  × FragmentOk path fragment
+  × (7 ≤ length commit) × (length commit ≤ 64) × (is_lower_hex commit ≡ true)
+
+-- The parts of `Readable` that are not the commit.
+abbrev pub PlaceOk : {S : Type 0} → (S → List ℕ) → List S → List ℕ → List ℕ → Bool → Option Fragment → Type 0
+PlaceOk txt ids repo path known fragment =
+    (empty_segment true (place_text repo path) ≡ false)
+  × (place_in txt ids (place_text repo path) ≡ Some (repo, known, path))
+  × FragmentOk path fragment
+
+-- The anchor that `parse` reads from the text `raw` that `format_parts` wrote.
+abbrev pub written : List ℕ → List ℕ → List ℕ → Bool → Option Fragment → List ℕ → Anchor
+written raw repo path known fragment commit = record {
+    raw = raw;
+    repo = repo;
+    repo_known = known;
+    path = path;
+    fragment = fragment;
+    commit = commit;
+  }
+
+-- ---- For the proofs
+
+-- `p` fails at every suffix of `xs ++ rest` that starts inside `xs`.
+abbrev pub misses : (List ℕ → Bool) → List ℕ → List ℕ → Bool
+misses p [] rest = true
+misses p (x ∷ xs) rest = cond (p (x ∷ (xs ++ rest))) false (misses p xs rest)
+
+-- Every byte is below 256.
+abbrev pub small : List ℕ → Bool
+small [] = true
+small (b ∷ bs) = ltb b 256 && small bs
+
+-- No byte is `%`.
+abbrev pub no_percent : List ℕ → Bool
+no_percent [] = true
+no_percent (b ∷ bs) = cond (eqb b 37) false (no_percent bs)
+
+-- Every byte is printable ASCII, so no whitespace starts at any of them.
+abbrev pub quiet : List ℕ → Bool
+quiet [] = true
+quiet (b ∷ bs) = (leb 33 b && ltb b 127) && quiet bs
+
+-- What `format_parts` learns of its parts as it encodes them: they are UTF-8.
+abbrev pub PartsUtf8 : List ℕ → List ℕ → Option Fragment → Type 0
+PartsUtf8 repo [] fragment = is_utf8 repo ≡ true
+PartsUtf8 repo (p ∷ ps) None = (is_utf8 repo ≡ true) × (is_utf8 (p ∷ ps) ≡ true)
+PartsUtf8 repo (p ∷ ps) (Some f) = (is_utf8 repo ≡ true) × (is_utf8 (p ∷ ps) ≡ true) × NameUtf8 f
+
+-- ---- `format_loc`
+
+-- A served line span `[first, last]` as a fragment.
+abbrev pub lines_fragment : Option (List ℕ) → Option Fragment
+lines_fragment None = None
+lines_fragment (Some []) = None
+lines_fragment (Some (first ∷ [])) = None
+lines_fragment (Some (first ∷ last ∷ rest)) = Some (Lines first last)
+
+-- The fragment `format_loc` writes: the symbol when it has a name, else the line span
+-- when there is one, else none.
+abbrev pub loc_fragment : Option (List ℕ) → Option (List ℕ) → Option Fragment
+loc_fragment lines None = lines_fragment lines
+loc_fragment lines (Some name) = cond (eqb (length name) 0) (lines_fragment lines) (Some (Symbol name))
+
+-- ---- `Fragment::from_text`
+
+abbrev pub or_symbol : List ℕ → Option Fragment → Fragment
+or_symbol t None = Symbol t
+or_symbol t (Some f) = f
+
+-- `Fragment::from_text`: a usable line span is a line span, anything else a symbol.
+abbrev pub fragment_from : List ℕ → Fragment
+fragment_from t = or_symbol t (lines_of (line_span t))
+
+-- The fragments that `from_text` reads back from `as_text`: a line span from 1 with its
+-- first line at most its last, and a symbol whose name is no usable line span.
+abbrev pub Stored : Fragment → Type 0
+Stored (Lines first last) = (1 ≤ first) × (first ≤ last) × (last < 4294967296)
+Stored (Symbol name) = lines_of (line_span name) ≡ None
