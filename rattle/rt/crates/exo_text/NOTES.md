@@ -242,8 +242,8 @@ are `#[total]` now, with everything they call. The public API is unchanged.
     `Debug` under a total type is refused, so each has its `Debug` written out and
     `#[total]`, with the derived text (`debug_struct` and `debug_tuple` over fields whose
     `Debug` is total). `StoreError::Io` keeps the `{:?}` text of the `std::io::Error`
-    instead of the error, whose `Debug` is not total; under `{:#?}` that text stays on
-    one line. The differential test `written_out_debugs_agree` compares `{:?}` and
+    instead of the error, whose `Debug` is not total; under `{:#?}` or with width or sign
+    flags that text is still the plain `{:?}` text, on one line. The differential test `written_out_debugs_agree` compares `{:?}` and
     `{:#?}` of every variant and of 200 random searches with the twin's derived text.
     With these, `exo_search_rt`'s `CodeQuery`, `Found`, `Request` and `SearchResult`
     check as total without their `#[partial]` (tried locally; that crate is left as
@@ -495,8 +495,8 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,559 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,996 |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,560 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,997 |
 | Specs (`specs/*.antt`) | 1,372 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, and 579 `specs/Index.antt`, the completeness lemmas) |
 | Proofs (`proofs/*.antt`) | 4,875 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, and 136 the index's, in `proofs/Index.antt`) |
 

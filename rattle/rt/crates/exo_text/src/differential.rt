@@ -487,6 +487,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                 let name = format!("sym{s}");
                 let start_line = 1 + 10 * s;
                 let end_line = start_line + rng.below(12) as u32;
+                let signature = [None, Some("fn sym()".to_string()), Some("a \"q\"\n".to_string())][rng.below(3)].clone();
                 symbols_ours.push(crate::rank::SymSpan {
                     local_id: s,
                     kind: kind.clone(),
@@ -494,7 +495,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                     qname: name.clone(),
                     start_line,
                     end_line,
-                    signature: None,
+                    signature: signature.clone(),
                 });
                 symbols_theirs.push(twin::rank::SymSpan {
                     local_id: s,
@@ -503,7 +504,7 @@ fn random_searches(rng: &mut Rng) -> (Vec<crate::rank::CodeSearch>, Vec<twin::ra
                     qname: name,
                     start_line,
                     end_line,
-                    signature: None,
+                    signature,
                 });
             }
             let symbol_count = symbols_ours.len();

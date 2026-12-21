@@ -61,7 +61,8 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-// The derived text for `{:?}`. Under `{:#?}` the text of an `Io` error stays on one line.
+// The derived text for plain `{:?}`. Under `{:#?}`, or with width or sign flags, the text
+// of an `Io` error is still its plain `{:?}` text, formatted when the error was converted.
 impl fmt::Debug for StoreError {
     #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
