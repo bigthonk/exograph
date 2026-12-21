@@ -30,8 +30,7 @@ function isAnchored(hit: Hit): boolean {
 /** Whether one hit survives the client filters. Non-note hits drop when a line filter is on. */
 export function hitMatches(hit: Hit, state: SearchState): boolean {
   if (!hasClientFilter(state)) return true;
-  if (!isNoteHit(hit) || !hit.line) {
-    // Provenance, drift, defect, superseded and anchored are note-line facts.
+  if (!isNoteHit(hit)) {
     return !(
       state.prov.length > 0 ||
       state.drift ||
@@ -39,6 +38,11 @@ export function hitMatches(hit: Hit, state: SearchState): boolean {
       state.superseded ||
       state.anchored
     );
+  }
+  if (!hit.line) {
+    // A note hit can carry superseded_by without a line. Other client filters need the line.
+    if (state.prov.length > 0 || state.drift || state.defect || state.anchored) return false;
+    return !state.superseded || isSuperseded(hit);
   }
   if (state.prov.length > 0) {
     const tag = hit.line.provenance;

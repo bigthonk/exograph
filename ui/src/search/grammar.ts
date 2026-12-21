@@ -268,11 +268,22 @@ export function parseTypedQuery(text: string, base: SearchState = EMPTY_STATE): 
     cat: [...base.cat],
     scope: [...base.scope],
   };
-  const words: string[] = [];
-  for (const token of text.trim().split(/\s+/).filter(Boolean)) {
-    if (!takeToken(token, next)) words.push(token);
+  if (base.mode === 'words') {
+    const words: string[] = [];
+    for (const token of text.trim().split(/\s+/).filter(Boolean)) {
+      if (!takeToken(token, next)) words.push(token);
+    }
+    next.q = words.join(' ');
+    return next;
   }
-  next.q = words.join(' ');
+  // Literal and regex keep the typed spacing. Only recognised facet tokens are removed.
+  let rest = text;
+  for (const token of text.trim().split(/\s+/).filter(Boolean)) {
+    if (!takeToken(token, next)) continue;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    rest = rest.replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$)`), '$1');
+  }
+  next.q = rest.replace(/^\s+|\s+$/g, '');
   return next;
 }
 
@@ -352,5 +363,6 @@ export function paletteSearchArgs(query: string): SearchArgs | null {
   if (parsed.path) args.path = parsed.path;
   if (Object.keys(parsed.author).length > 0) args.author = { ...parsed.author };
   if (parsed.cat.length > 0) args.kind = [...parsed.cat];
+  if (parsed.as_of) args.as_of = parsed.as_of;
   return args;
 }

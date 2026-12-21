@@ -20,6 +20,7 @@ import type { Hit } from '../api/generated';
 import { Dialog } from '../components/Dialog';
 import { ArrowRightIcon, SearchIcon } from '../components/icons';
 import { Kbd } from '../components/Kbd';
+import { parseTypedQuery } from '../search/grammar';
 import { hitPlace, hitTitle, inspectHref, isNoteLoc } from '../search/loc';
 import { WHOLE_MATCH, rankScored } from './match';
 import { inspectNoteHref, recentNotes, rememberNote, subscribeRecent } from './recent';
@@ -135,8 +136,9 @@ function PaletteDialog({
       return [...recents, ...commands];
     }
     const ranked = rankScored(commands, query);
+    const asOf = parseTypedQuery(query).as_of;
     const hits = live.hits
-      .map((hit, index) => noteCommand(hit, '', index))
+      .map((hit, index) => noteCommand(hit, asOf, index))
       .filter((command): command is Command => command !== null);
     const errorRow: Command[] = live.error
       ? [

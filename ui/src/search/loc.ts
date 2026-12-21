@@ -34,7 +34,8 @@ export function inspectHref(hit: Hit, asOf: string): string | null {
   if (!isNoteLoc(hit.loc)) return null;
   const params = new URLSearchParams({ vault: hit.loc.vault, note: hit.loc.note });
   if (hit.loc.line_id) params.set('line', hit.loc.line_id);
-  if (asOf) params.set('as_of', asOf);
+  // Inspector accepts a date or an RFC 3339 time. A Search ref or commit stays off the link.
+  if (/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(asOf)) params.set('as_of', asOf);
   return `/inspect?${params.toString()}`;
 }
 

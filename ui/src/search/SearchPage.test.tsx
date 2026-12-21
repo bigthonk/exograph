@@ -380,6 +380,16 @@ describe('the Search view', () => {
     expect(field).toHaveValue('refund is:drifted');
   });
 
+  it('does not send a Search ref as the Inspector as_of', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search?q=refund&as_of=main');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    await user.click(within(results).getByRole('link', { name: /refund/i }));
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).not.toContain('as_of=');
+  });
+
   it('writes the category facet into the URL', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });

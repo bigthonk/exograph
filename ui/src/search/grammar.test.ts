@@ -102,4 +102,10 @@ describe('search URL grammar', () => {
     expect(parseTypedQuery(formatTypedQuery(state))).toEqual(state);
     expect(parseTypedQuery('refund as_of:2026-11-30').as_of).toBe('2026-11-30');
   });
+
+  it('keeps literal spacing and does not treat a ref as an Inspector time', () => {
+    const state = parseTypedQuery('fn  main path:src/**', { ...EMPTY_STATE, mode: 'literal' });
+    expect(state.q).toBe('fn  main');
+    expect(state.path).toBe('src/**');
+  });
 });

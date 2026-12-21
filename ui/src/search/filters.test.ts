@@ -76,6 +76,28 @@ describe('client filters', () => {
     expect(hitMatches(hit(), { ...EMPTY_STATE, q: 'refund', defect: true })).toBe(false);
   });
 
+  it('keeps a superseded note hit that has no line', () => {
+    const bare: Hit = {
+      loc: {
+        vault: 'eng',
+        note: 'refund.md',
+        checksum: 'sha256:' + 'a'.repeat(64),
+      },
+      scope: 'notes',
+      score: 1,
+      superseded_by: [
+        {
+          vault: 'eng',
+          note: 'refund.md',
+          checksum: 'sha256:' + 'b'.repeat(64),
+          line_id: 'bbbbbbbbbbbb',
+        },
+      ],
+    };
+    expect(hitMatches(bare, { ...EMPTY_STATE, q: 'refund', superseded: true })).toBe(true);
+    expect(hitMatches(hit(), { ...EMPTY_STATE, q: 'refund', superseded: true })).toBe(false);
+  });
+
   it('drops code hits when a note-line filter is on', () => {
     const code: Hit = {
       loc: { repo: 'payments', path: 'refund.rs', commit: 'abc' },
