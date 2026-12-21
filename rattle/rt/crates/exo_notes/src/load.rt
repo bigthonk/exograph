@@ -46,6 +46,18 @@ pub enum Listed {
     Vault(VaultId),
 }
 
+/// `n + by`, or `Overflow` where the twin's `+=` panics.
+#[total]
+fn add_count(n: u64, by: u64, what: &str) -> Result<u64, LoadError>
+    ensures { n + by < 18446744073709551616 → result ≡ Ok (n + by) }
+    ensures full { 18446744073709551616 ≤ n + by → (why : _) × result ≡ Err why }
+{
+    match n.checked_add(by) {
+        Some(m) => Ok(m),
+        None => Err(LoadError::Build(BuildError::Overflow(String::from(what)))),
+    }
+}
+
 /// What an entry named `name` under `vaults/<kind>/` is. `None` is a name that is not
 /// UTF-8.
 #[total]
@@ -90,22 +102,27 @@ pub struct VaultFiles {
 /// the edge could not read besides the log's own files; `skipped` counts the links and
 /// names the walk left out.
 #[total]
-pub fn vault_log(log: Log, records: Records, unreadable: u64, skipped: u64) -> VaultLog
-    ensures { result.rejected_authors ≡ length records.rejected }
-    ensures damaged { result.damaged ≡ log.damaged }
-    ensures skipped { result.skipped ≡ skipped }
-    ensures unreadable { unreadable + log.unreadable < 18446744073709551616 → result.unreadable ≡ unreadable + log.unreadable }
+pub fn vault_log(log: Log, records: Records, unreadable: u64, skipped: u64) -> Result<VaultLog, LoadError>
+    ensures {
+        (got : _) → result ≡ Ok got
+        → (got.rejected_authors ≡ length records.rejected)
+            × (got.damaged ≡ log.damaged)
+            × (got.skipped ≡ skipped)
+            × (got.unreadable ≡ unreadable + log.unreadable)
+    }
+    ensures fits { unreadable + log.unreadable < 18446744073709551616 → (got : _) × result ≡ Ok got }
 {
     let rejected = records.rejected.len() as u64;
-    VaultLog {
+    let unreadable = add_count(unreadable, log.unreadable, "the unreadable files of a vault")?;
+    Ok(VaultLog {
         entries: log.entries,
         reads: log.reads,
         records: records.valid,
         rejected_authors: rejected,
         damaged: log.damaged,
-        unreadable: unreadable.saturating_add(log.unreadable),
+        unreadable,
         skipped,
-    }
+    })
 }
 
 /// Puts what was read of vault `name` into `world`: the vault, each note (or its
@@ -125,55 +142,86 @@ pub fn put_vault(world: &mut World<'_>, name: &str, files: VaultFiles) -> Result
 
 /// Every vault the root holds on disk, by id in text order, the number of entries
 /// under `vaults/` that are not a vault, and the number of kinds whose directory cannot
-/// be listed.
+/// be listed: one of three, so at most 3.
 #[unconfined]
-pub fn vaults_on_disk(root: &Root<'_>) -> (Vec<(VaultId, PathBuf)>, u64, u64) {
+pub fn vaults_on_disk(root: &Root<'_>) -> Result<(Vec<(VaultId, PathBuf)>, u64, u64), LoadError>
+    ensures { (listed : _) → result ≡ Ok listed → listed.2 ≤ 3 }
+{
     let base = root.vaults_dir();
     let mut found: Vec<(String, VaultId, PathBuf)> = Vec::new();
-    let mut skipped: u64 = 0;
-    let mut unlistable: u64 = 0;
     let org = base.join("org");
     if is_plain_dir(&org) {
         found.push((String::from("org"), VaultId::org(), org));
     }
-    for kind in [VaultKind::Team, VaultKind::Person, VaultKind::Agent] {
-        let dir = base.join(kind.as_str());
-        let entries = match read_dir_entered(&dir) {
-            Ok(entries) => entries,
-            Err(e) => {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    unlistable = unlistable.saturating_add(1);
-                }
-                continue;
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => continue,
-            };
-            let path = entry.path();
-            let name = entry.file_name();
-            match vault_entry(kind, name.to_str()) {
-                Listed::Hidden => {}
-                Listed::Skipped => skipped = skipped.saturating_add(1),
-                Listed::Vault(id) => {
-                    if is_plain_dir(&path) {
-                        found.push((id.text(), id, path));
-                    } else {
-                        skipped = skipped.saturating_add(1);
-                    }
-                }
-            }
-        }
-    }
+    let (skipped, team) = list_kind(&base, VaultKind::Team, &mut found, 0)?;
+    let (skipped, person) = list_kind(&base, VaultKind::Person, &mut found, skipped)?;
+    let (skipped, agent) = list_kind(&base, VaultKind::Agent, &mut found, skipped)?;
     found.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out: Vec<(VaultId, PathBuf)> = Vec::with_capacity(found.len());
     for (_, id, path) in found {
         out.push((id, path));
     }
-    (out, skipped, unlistable)
+    Ok((out, skipped, count_true(team, person, agent)))
 }
+
+/// How many of the three are true.
+#[total]
+fn count_true(a: bool, b: bool, c: bool) -> u64
+    ensures { result ≤ 3 }
+{
+    let mut n: u64 = 0;
+    if a {
+        n += 1;
+    }
+    if b {
+        n += 1;
+    }
+    if c {
+        n += 1;
+    }
+    n
+}
+
+/// Lists `vaults/<kind>/` under `base`: pushes each vault onto `found`, and gives
+/// `skipped` plus the entries that are not a vault, and whether the directory could not
+/// be listed (a missing directory is listed as empty).
+#[unconfined]
+fn list_kind(
+    base: &Path,
+    kind: VaultKind,
+    found: &mut Vec<(String, VaultId, PathBuf)>,
+    skipped: u64,
+) -> Result<(u64, bool), LoadError> {
+    let mut skipped = skipped;
+    let dir = base.join(kind.as_str());
+    let entries = match read_dir_entered(&dir) {
+        Ok(entries) => entries,
+        Err(e) => return Ok((skipped, e.kind() != std::io::ErrorKind::NotFound)),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let name = entry.file_name();
+        match vault_entry(kind, name.to_str()) {
+            Listed::Hidden => {}
+            Listed::Skipped => skipped = add_count(skipped, 1, SKIPPED)?,
+            Listed::Vault(id) => {
+                if is_plain_dir(&path) {
+                    found.push((id.text(), id, path));
+                } else {
+                    skipped = add_count(skipped, 1, SKIPPED)?;
+                }
+            }
+        }
+    }
+    Ok((skipped, false))
+}
+
+/// What an overflow of the skipped entries under `vaults/` names.
+const SKIPPED: &str = "the skipped vaults";
 
 /// Whether listing `dir` fails in a way that is not "there is no such directory".
 #[unconfined]
@@ -183,6 +231,9 @@ fn unlistable(dir: &Path) -> bool {
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
 }
+
+/// What an overflow of a vault's unreadable count names.
+const UNREADABLE: &str = "the unreadable files of a vault";
 
 /// Reads vault `id`, whose directory is `dir`: its write log (charged to `budget`),
 /// its author records, and its note files. `None` when the root cannot be narrowed to
@@ -216,17 +267,17 @@ pub fn read_vault(
             records = match read_records(&narrowed) {
                 Ok(records) => records,
                 Err(WriteError::Io { .. }) => {
-                    unreadable = unreadable.saturating_add(1);
+                    unreadable = add_count(unreadable, 1, UNREADABLE)?;
                     Records::default()
                 }
                 Err(e) => return Err(LoadError::Write(format!("{e:?}"))),
             };
         } else {
-            unreadable = unreadable.saturating_add(1);
+            unreadable = add_count(unreadable, 1, UNREADABLE)?;
         }
     }
     let walk = walk_notes(dir);
-    unreadable = unreadable.saturating_add(walk.unreadable);
+    unreadable = add_count(unreadable, walk.unreadable, UNREADABLE)?;
     let mut notes: Vec<(String, FileRead)> = Vec::with_capacity(walk.files.len());
     for file in &walk.files {
         match std::fs::metadata(&file.abs) {
@@ -238,7 +289,7 @@ pub fn read_vault(
             }
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    unreadable = unreadable.saturating_add(1);
+                    unreadable = add_count(unreadable, 1, UNREADABLE)?;
                 }
                 continue;
             }
@@ -247,22 +298,24 @@ pub fn read_vault(
             Ok(bytes) => notes.push((file.rel.clone(), FileRead::Bytes(bytes))),
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    unreadable = unreadable.saturating_add(1);
+                    unreadable = add_count(unreadable, 1, UNREADABLE)?;
                 }
             }
         }
     }
     Ok(Some(VaultFiles {
         notes,
-        log: vault_log(log, records, unreadable, walk.skipped),
+        log: vault_log(log, records, unreadable, walk.skipped)?,
     }))
 }
 
 /// Reads every vault of a root into `world`: notes, write logs and author records. A
 /// note or a directory that cannot be read is left out and counted.
 #[unconfined]
-pub fn load_root(root: &Root<'_>, world: &mut World<'_>) -> Result<LoadReport, LoadError> {
-    let (vaults, skipped_vaults, unlistable_kinds) = vaults_on_disk(root);
+pub fn load_root(root: &Root<'_>, world: &mut World<'_>) -> Result<LoadReport, LoadError>
+    ensures { (report : _) → result ≡ Ok report → report.unlistable_kinds ≤ 3 }
+{
+    let (vaults, skipped_vaults, unlistable_kinds) = vaults_on_disk(root)?;
     let mut budget = ReadBudget {
         left: MAX_LOG_READ_CHARGE,
     };

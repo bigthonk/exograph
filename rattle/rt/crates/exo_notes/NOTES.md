@@ -34,7 +34,7 @@ index and the run codec it stores.
 | `src/resolve.rt` | `Resolver`: a wiki-link target to a note of one vault, by path, title, or file name | `resolve.rs` |
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
-| `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables`; total copies of `exo_write`'s `implicit_author`, `same_fields` and `in_write_order` | `build.rs`, `exo_write::authors`, `exo_write::logline` |
+| `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs`, `exo_write::authors`, `exo_write::logline` |
 | `src/load.rt` | the file-system edge (`vaults_on_disk`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`) | `load.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
@@ -56,13 +56,10 @@ build the twin's inputs and convert them field by field (`native_log`,
 `native_author`, `native_entry`). No access check is ported: `build` asks
 `VaultId::parse` only whether a vault id is canonical.
 
-`exo_write_rt` leaves `implicit_author`, `same_fields` and `in_write_order` without
-`#[total]` (its NOTES lists them as open goals), and a total function may not call
-them. `build.rt` has its own total copies, with the twin's behaviour.
-`same_fields` and `same_author` compare field by field, through `bytes_eq` and a
-rank of each enum. A derived `==` on another crate's types is not total.
-`in_write_order` merges the two sorted runs in a `for` loop of as many turns as
-entries. The visibility gate, the
+`build.rt` calls `exo_write_rt`'s total `implicit_author`, `same_fields`,
+`same_author` and `in_write_order`. Its own comparisons (`same_text`,
+`same_opt_text`, `same_texts`, `same_opt_bytes`) go through `bytes_eq`: a derived
+`==` on another crate's types is not total. The visibility gate, the
 queries, and search belong to `exo_notes_gate_rt`. This crate does not touch
 `exo_notes_gate`.
 
@@ -154,22 +151,61 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `BadSum` and `BadIds` also name a section; this crate's errors do not, and the
   test compares the kind only.
 - **Build.** `build`, `load`, every `World` function, the vault pass
-  (`link_vault`, `possible_writes`, `Authors::place`), and the author and order
-  helpers are `#[total]`: they end, and no index, cast or arithmetic step can
-  panic. Indexes into the pass's per-note lists use `get`. Counters saturate
-  (`ignored_writes`, read-set `ord`, a note's offset into the whole index); none
-  can reach its limit before memory runs out. A count cast to `u32` goes through
-  `to_u32`, which is the count when it fits (`ensures`) and `u32::MAX` when it
-  does not. `line_no` is `k + 1`, and `shadow_no` is `i + 1` below 254 and is
-  never 0. `read_line_ord` is `2^32 + at` when that is at most `i64::MAX`, and
-  never more than `i64::MAX`. `same_text`, `same_opt_text` and `same_opt_bytes`
-  are equality.
-- **Load.** `vault_entry`, `vault_log` and `put_vault` are `#[total]`.
-  `vault_entry` says `Skipped` for a name that is not UTF-8. `vault_log` keeps the
-  log's damaged count and the walk's skipped count, counts the rejected records,
-  and adds the log's unreadable count to the edge's. `vaults_on_disk`, `read_vault`,
-  `load_root` and `unlistable` are `#[unconfined]`, with no contract: they list
-  directories, read metadata and read files.
+  (`link_vault`, `vault_pass`, `possible_writes`, `Authors::place`), and the author
+  helpers are `#[total]`: they end, and no index, cast or arithmetic step
+  can panic. Indexes into the pass's per-note lists use `get`.
+- **The vault pass's contract.** `specs/Build.antt` models the pass as AnTT
+  functions of the vault's notes in path order (`NoteRef`: a path and what the world
+  holds of the note). `link_vault` lists the notes and the oversize paths of a
+  `VaultState` and calls `vault_pass`. When `vault_pass` returns rows:
+  - `notes` is exactly `note_rows vault notes`: one row per note, in order, with
+    the path, the parsed fields, the layer's code, and `front` at most `lines`.
+  - `oversize` is exactly `oversize_rows vault oversize`.
+  - `links` is `link_rows 0 notes` up to `link_shape`: one row per anchor, note by
+    note, numbered by the note's place, with every field except the fragment's
+    text. For the fragment the contract says only whether there is one, because
+    `exo_vault_rt`'s `Fragment::as_text` has no contract.
+  - `obs` is `obs_rows 0 notes` up to `obs_shape`: one row per observation, note by
+    note, with the note number, line, line id, category, provenance code, the
+    unsourced text and `has_evidence`, and whether there is a stamp date and an
+    observation date. It leaves out the author and shadow from `Authors::place`,
+    the dates' text, `valid_from`, `valid_to` and `write_id`.
+  - `rels` is `rel_rows 0 notes` up to `rel_shape`: one row per pointer, with every
+    field except the resolution (`to_note`, `line_found`), which the `Resolver`
+    decides without a contract.
+  Each of these is proved by a loop invariant of the form
+  `out ++ rows (drop i xs) ≡ rows xs` (`proofs/Invariants/Build.antt`), with
+  answers in `proofs/Build.antt`.
+- **Counts and numbers.** No counter saturates (goal 14). Where the twin's
+  `+= 1` would panic (overflow checks are on in every profile), this crate returns
+  `BuildError::Overflow` at the same step: `ignored_writes` and the read-set `ord`
+  go through `bump`, which is `Ok (n + 1)` below `u64::MAX`. A note number goes
+  through `note_no`, which is `Ok i` below `NONE` and otherwise the error
+  `Index::seal` gives for a table of `NONE` rows or more ("a table has too many
+  rows"), which is the twin's outcome for that many notes. `shift_note` (a vault's
+  first note added to its rows' note numbers) gives the same error past `u32`.
+  `held_lines` numbers lines in a `u32` with no check: a `NoteDoc` holds at most
+  `MAX_NOTE_BYTES` bytes (a ghost invariant of the struct, set by `set_note`),
+  `held_lines` requires that, and its loop invariant keeps the line count at most
+  the byte position. It cuts the bytes at line feeds and reads each line with
+  `from_utf8_lossy` then `trim_end`. That gives the twin's lines because a line
+  feed is one byte and is never inside a sequence that `from_utf8_lossy`
+  replaces. `shadow_no` is `Ok (i + 1)` below 255. `Authors::place` keeps at most
+  255 shadows of an id, so the `TooManyShadows` it returns past that is not
+  reached. `to_u32` remains only where the twin clamps too (`n_lines`) or the value
+  is at most a `u32` (`front`). `read_line_ord` is `2^32 + at` when that is at most
+  `i64::MAX`, and never more than `i64::MAX`. `same_text`, `same_opt_text` and
+  `same_opt_bytes` are equality.
+- **Load.** `vault_entry`, `vault_log`, `put_vault`, `add_count` and `count_true`
+  are `#[total]`. `vault_entry` says `Skipped` for a name that is not UTF-8.
+  `vault_log` keeps the log's damaged count and the walk's skipped count, counts the
+  rejected records, and adds the log's unreadable count to the edge's. Every count
+  of the edge goes through `add_count`, which is `Ok (n + by)` when that fits a
+  `u64` and `BuildError::Overflow` (in `LoadError::Build`) where the twin's `+=`
+  panics. `vaults_on_disk`, `list_kind`, `read_vault`, `load_root` and
+  `unlistable` are `#[unconfined]`: they list directories, read metadata and read
+  files. `vaults_on_disk` states that at most 3 kinds are unlistable (one flag per
+  kind through `count_true`), and `load_root` states the same of its report.
 - There is no contract that `build` equals the twin. The differential test checks
   that `build` and a `World` edited note by note encode to the twin's bytes, and
   that the tables, documents, titles and note bytes match. A seal error from
@@ -385,29 +421,40 @@ a part not ported yet. No goal is closed by weakening a contract.
    There is no contract `decode (encode i) ≡ Some i`, and no contract that
    `parse_run (encode_run d)` returns `d`.
 
-10. **What the vault pass computes.** `build.rt` is total, but its contracts stop
-    at the helpers. No clause says that `possible_writes` returns one flag per
-    entry, that `in_write_order` returns a permutation of its entries, or what
-    rows `link_vault` makes from a vault. The differential tests check the rows
-    against the twin.
-11. **The file-system edge.** `vaults_on_disk`, `read_vault`, `load_root` and
-    `unlistable` are `#[unconfined]` with no contract. Rattle's `std::fs` contracts do not tie a
-    directory listing or a read to the files on disk, so no clause could say what
-    they read. Their decisions are made in the total `vault_entry`, `vault_log`
-    and `put_vault`.
+10. **What the vault pass computes, beyond the row shapes.** `vault_pass` states
+    its `note`, `oversize`, `link`, `obs` and `rel` rows against
+    `specs/Build.antt` (see What is proved). These are not stated yet:
+    - which writes land: `possible_writes` (groups by note and `before`, the
+      witnessed `after`, the retried writes) and the checks after it that count
+      `ignored_writes`;
+    - the `author` and `write` rows, and the author, shadow and `write_id` of an
+      `obs` row;
+    - the `read` rows;
+    - the dates' text and `valid_from`/`valid_to`;
+    - the `Resolver`'s choice of `to_note` and `line_found`;
+    - the text of a link's fragment.
+    The pass keeps these in `BTreeMap`s and `BTreeSet`s; a contract for them needs
+    the maps' specs carried through the loops. The differential tests check every
+    row against the twin. `link_vault`'s listing of a `VaultState`'s maps into the
+    note list is not stated either.
+11. **What the file-system edge reads.** `vaults_on_disk` and `load_root` state a
+    bound on their reports. They do not state what they read: Rattle's `std::fs`
+    contracts do not tie a directory listing or a read to the files on disk. Nor do
+    they state that `vaults_on_disk` returns the vaults in text order: that needs
+    the `sort_by` contract (`Sorts` under `GoesBy`) for the closure on the id's
+    text. The decisions are in the total `vault_entry`, `vault_log`, `put_vault`,
+    `add_count` and `count_true`.
 12. **`LoadError::Write`'s text.** It is `exo_write_rt::Error`'s `Debug`, where the
     twin's is `exo_write::Error`'s. The two differ for an IO error, because the
     twin keeps the `std::io::Error` and `exo_write_rt` keeps its message. No test
     reaches this error: it needs a write log that fails past what the reader
     counts and goes on from.
-13. **The copies of `exo_write` functions.** `implicit_author`, `same_fields` and
-    `in_write_order` are copied into `build.rt` because `exo_write_rt`'s are not
-    `#[total]`. When they become total, `build.rt` should call them instead.
-14. **Counters past their type.** The twin adds `1` to `ignored_writes`, adds a
-    vault's first note id to its rows' note ids, and casts a line index to `u32`.
-    A debug build of the twin panics when one of these overflows. This crate
-    saturates. Neither can happen before memory runs out (2^32 notes, 2^64
-    writes).
+13. **The copies of `exo_write` functions.** Closed: `build.rt` calls
+    `exo_write_rt`'s `implicit_author`, `same_fields`, `same_author` and
+    `in_write_order`, which are total there.
+14. **Counters past their type.** Closed: no counter of the pass or the edge
+    saturates. Each is a proved bound, or an `Overflow`/`Rows` error at the step
+    where the twin panics or `seal` refuses (see What is proved).
 
 ## Split
 

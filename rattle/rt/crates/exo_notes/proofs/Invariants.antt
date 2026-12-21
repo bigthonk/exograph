@@ -1,5 +1,6 @@
 -- Loop invariants and measures. Each file of proofs/Invariants/ has one source file's.
 
+pub mod Build
 pub mod Bytes
 pub mod Codec
 pub mod Drift
@@ -10,6 +11,7 @@ pub mod Run
 pub mod Strings
 pub mod Tables
 pub mod Text
+pub from Build use *
 pub from Bytes use *
 pub from Codec use *
 pub from Drift use *
