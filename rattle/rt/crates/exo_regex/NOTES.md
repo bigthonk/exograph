@@ -57,25 +57,34 @@ Changes from the twin's code, none of them visible from outside:
    `Regex::is_match`, `is_match_with`, `find`, `find_at`, `find_at_with`,
    `Match::as_str`, `escape` and `is_meta_character` are `#[total]` too. A search cannot
    hang or abort, whatever the pattern.
-2. **No catastrophic backtracking.** There is no backtracking to bound: the measures in
-   `proofs/Invariants.antt` are the linear-time argument.
+2. **No catastrophic backtracking.** There is no backtracking to bound. The measures in
+   `proofs/Invariants.antt` prove the two halves of the linear-time argument:
    - `add_thread` (the closure over empty moves): measure
      `2 × unmarked + length stack`, where `unmarked` counts the instructions not yet in
      the thread list. Each turn pops the stack, and either finds the instruction present
      (the measure drops by 1) or marks it (drops by 2) and pushes at most two. So one
      closure takes at most `2 × marks + 1` turns, `marks` being the size of the largest
-     program the scratch has served, and all closures of one step share the marks, so a
-     step costs `O(instructions)`.
+     program the scratch has served.
    - `search`: the outer loop's measure is `length bytes - at`; each time round the
      position moves forward by at least one byte (the skip loop never moves back). So at
      most `length text + 1` steps.
    - `decode_before`: at most three steps back; the binary searches: `hi - lo`.
+
+   That all closures of one step together cost `O(instructions)` (at most one thread
+   per instruction) is the argument, not a theorem: it rests on `clear` making every
+   mark stale, which is tested (also across the wrap of the generation counter) and not
+   proved. So the proved statement is termination with these bounds per loop, not a
+   total work count; see "Open goals".
 3. **Match offsets.** `vm::search` ensures that a result `(s, e)` has
    `start ≤ s ≤ e ≤ length text`; `find_at` and `find_at_with` ensure the same of the
-   returned `Match`, and `find` that `start ≤ end ≤ length text`. Callers slice with
-   these. The proof carries `AllIn start at` over both thread lists through the outer
-   loop and `AllIn start next_at` through the inner one (`add_thread` ensures that it
-   only adds threads that start at its `start`).
+   returned `Match`, and `find` that `start ≤ end ≤ length text`. That `s` and `e` fall
+   on character boundaries is not stated (see "Open goals"); `Match::as_str` returns
+   `""` rather than panic if they did not. The proof carries `AllIn start at` over both
+   thread lists through the outer loop and `AllIn start next_at` through the inner one.
+   `add_thread` ensures that every start in the list after the call lies in any range
+   that held every start before the call and its own `start`, and that it only appends
+   (the old list is a prefix of the new one). `reset` and `clear` ensure both lists are
+   empty.
 4. **UTF-8 bounds.** `decode` ensures a width of 1 to 4 that stays inside the bytes;
    `next_boundary` ensures it moves forward and stays within the text.
 5. **Memory safety of the rest.** The dialect files are proved free of undefined
@@ -86,26 +95,37 @@ swapping the pair in `matched = Some((thread_start, at))`, and a loop that never
 the dialect function `escape`, all fail the build at the expected goals. A planted change
 of behaviour (`$` under `m` before `\r` instead of `\n`) fails the differential tests.
 
+Not total: `Matches::next` (`find_iter`). It is dialect code, and a trait method takes
+its clauses from the trait, so it can't say `#[total]`. Each call is a total search, and
+`next_boundary` is proved to move forward, but that the iterator ends is not proved.
+
 ## Agreement with the Rust twin
 
 `src/tests/differential.rt` runs this crate and `//rust/crates/exo_regex` on the same
 inputs (`test_deps` in `BUILD.bazel`). Compiling must agree (both accept, or both refuse
 with the same message, kind, span and text), and every match must be the same:
 `find_iter`, `is_match`, `is_match_with`, and `find_at` / `find_at_with` at every offset
-of every text, including offsets inside a character and past the end.
+of every text, including offsets inside a character and past the end. One `Scratch` is
+reused across all the patterns of a test, large and small, as the server reuses it.
 
 - every distinct pattern of the generated table (`cases.rs`, computed by the `regex`
-  crate) under all four combinations of `i` and `m`, on all 47 table texts;
+  crate) under all four combinations of `i` and `m`, on all 26 table texts;
 - every error pattern of the table, under two flag sets;
 - 1,500 random expressions from the syntax's pieces (groups, flags, classes, Unicode
   properties, assertions, repetitions) on random texts;
+- 2,500 random expressions under random builder options (`unicode`, `crlf`,
+  `dot_matches_new_line`, `swap_greed`, `ignore_whitespace`, `i`, `m`) and, for half of
+  them, small nest, pattern and program limits;
 - 4,000 random strings of syntax characters;
+- every table pattern on every table text with a scratch started a few steps short of
+  the wrap of its generation counter, so that the searches cross the wrap;
 - the syntax tree (`parse`) and lowered form (`lower`) of every table pattern, compared
   by their `Debug` text; `escape`, and that an escaped text matches itself whole;
 - `is_word`, `is_word_ascii`, `is_alphabetic`, `is_alphanumeric`, `is_whitespace`,
-  `general_category`, `is_meta_character`, `is_escapeable_character` on every code point
-  up to U+FFFF and every seventh above, and `case_fold_partners` on a sample;
-- pathological patterns (`(a+)+b`, `(a*)*b`, `(?:a?){30}a{30}`, ...) on a 3,001-byte text.
+  `general_category`, `is_meta_character`, `is_escapeable_character` on every code
+  point, and `case_fold_partners` on every 61st;
+- pathological patterns (`(a+)+b`, `(a*)*b`, `(?:a?){30}a{30}`, ...) on a 3,001-byte text,
+  with `find_iter`, `is_match` and `find_at_with` at every 37th offset and the last 40.
 
 The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchanged.
 
@@ -122,6 +142,11 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 - **The thread set as a set.** That `contains` after `clear` is false for every
   instruction (every mark is below the new generation) is tested, not proved; it decides
   which threads run, not whether the search ends.
+- **Character boundaries.** That match offsets fall on character boundaries of the text
+  needs `IsUtf8` reasoning about the text through `decode` and the skip loop (the
+  library has `specs.str.IsBoundary` and `specs.utf8`), and is not stated. The twin's
+  tests and the differential tests check `as_str` against slicing.
+- **`find_iter` ends.** See above: `Matches::next` is not total.
 - **The compiled program.** Nothing proves that `compile` keeps jump targets in range or
   stays within `program_limit`; the matcher does not need it, since it checks every read.
 - **The parser, lowering and compiler** are dialect code: memory-safe, no contracts.
@@ -152,16 +177,24 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle with contracts: `vm` 400, `utf8` 106, `ranges` 45, `word` 70 | 621 |
+| plain Rattle with contracts: `vm` 420, `utf8` 106, `ranges` 45, `word` 70 | 641 |
 | dialect code: `lib` and the twin's eight files | 5,117 |
 | of which the generated tables | 1,226 |
-| tests: the twin's 3,233 (1,723 generated) and `differential.rt` 285 | 3,518 |
+| tests: the twin's 3,233 (1,723 generated) and `differential.rt` 376 | 3,609 |
 | specs (`specs/Lib.antt`) | 15 |
-| proofs (`proofs/Invariants.antt` 58, `proofs/Lib.antt` 71) | 129 |
+| proofs (`proofs/Invariants.antt` 62, `proofs/Lib.antt` 78) | 140 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about two minutes on four cores; a `.dev` recheck about 30 seconds. The tests run
 in about three seconds.
+
+## Where to split
+
+Over the thousand-line guide, as the twin is. The cut the twin's notes give fits here
+too, and it puts the verified code in the smallest crate: `exo_unicode` (`tables`,
+`unicode`, `class`, `ranges`, `word`), `exo_regex_syntax` (`ast`, `parse`, `error`), and
+`exo_regex` (`hir`, `compile`, `vm`, `utf8`, `lib`). Until the rest has contracts, a
+split would only shorten rebuilds, which take about two minutes now.
 
 ## Commands
 

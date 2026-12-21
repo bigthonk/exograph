@@ -6,6 +6,7 @@ from Rattle.exo_regex_rt.crate.given use
     utf8-next_boundary-given, vm-add_thread-given, vm-search-given
 from Rattle.exo_regex_rt.specs use AllIn, unmarked
 from Prim.Native.Nat use suc, zero
+from native.List use take
 from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
 
 abbrev pub ranges-in_ranges {𝓁} : ranges-in_ranges-given {𝓁, _}
@@ -36,8 +37,11 @@ utf8-next_boundary = record {
 -- two) or pushes nothing: the closure ends after at most 2 × instructions + 1 turns.
 abbrev pub vm-add_thread {𝓁} : vm-add_thread-given {𝓁, _}
 vm-add_thread = record {
-  walk = λ now. (lo hi : ℕ) → AllIn lo hi now.args.threads.old.starts → lo ≤ now.start
-      → now.start ≤ hi → AllIn lo hi now.threads.old.starts;
+  walk = λ now. ((lo hi : ℕ) → AllIn lo hi now.args.threads.old.starts → lo ≤ now.start
+      → now.start ≤ hi → AllIn lo hi now.threads.old.starts)
+    × (length now.args.threads.old.starts ≤ length now.threads.old.starts)
+    × (take (length now.args.threads.old.starts) now.threads.old.starts
+        ≡ now.args.threads.old.starts);
   walk-measure = λ now. 2 * unmarked now.threads.generation now.threads.marks + length now.stack;
 }
 

@@ -14,10 +14,12 @@
 //!
 //! Plain Rattle. Every function here is `#[total]`: no panic and no index out of range
 //! on any program and any text, and every loop ends. The measures in
-//! `proofs/Invariants.antt` are the linear-time argument: the closure of one thread
-//! (`add_thread`) takes at most `2 × instructions + 1` turns, because each turn either
+//! `proofs/Invariants.antt` prove the two halves of the linear-time argument: one
+//! closure (`add_thread`) takes at most `2 × marks + 1` turns, because each turn either
 //! pops the stack or marks one more instruction as present, and the outer loop moves
-//! forward by at least one byte each time round.
+//! forward by at least one byte each time round. That a step then costs
+//! `O(instructions)` in all (one thread per instruction) rests on `clear` making every
+//! mark stale, which is tested and not proved (NOTES.md, "Open goals").
 
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
@@ -42,6 +44,20 @@ impl Scratch {
             next: Threads::new(),
             stack: Vec::new(),
         }
+    }
+
+    /// A scratch whose generations are a few clears short of wrapping past `u32::MAX`,
+    /// with stale marks just below them, as a long run of searches leaves it: for the
+    /// test of the wrap.
+    #[cfg(test)]
+    #[total]
+    pub(crate) fn near_wrap() -> Scratch {
+        let mut scratch = Scratch::new();
+        scratch.current.marks.resize(64, u32::MAX - 4);
+        scratch.next.marks.resize(64, u32::MAX - 5);
+        scratch.current.generation = u32::MAX - 3;
+        scratch.next.generation = u32::MAX - 3;
+        scratch
     }
 }
 
@@ -78,7 +94,7 @@ impl Threads {
     /// Empties the set: the next generation, and every mark below it after a wrap.
     #[total]
     fn advance(&mut self)
-        ensures keeps { self.new.starts ≡ self.old.starts }
+        ensures keeps { (self.new.pcs ≡ self.old.pcs) × (self.new.starts ≡ self.old.starts) }
     {
         if self.generation == u32::MAX {
             let size = self.marks.len();
@@ -93,7 +109,7 @@ impl Threads {
     /// Empties the set and makes room for `size` instructions.
     #[total]
     fn reset(&mut self, size: usize)
-        ensures empty { self.new.starts ≡ [] }
+        ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
     {
         self.pcs.clear();
         self.starts.clear();
@@ -105,7 +121,7 @@ impl Threads {
 
     #[total]
     fn clear(&mut self)
-        ensures empty { self.new.starts ≡ [] }
+        ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
     {
         self.pcs.clear();
         self.starts.clear();
@@ -199,6 +215,10 @@ fn add_thread(
     ensures starts {
         (lo hi : ℕ) → specs.AllIn lo hi threads.old.starts → lo ≤ start → start ≤ hi
         → specs.AllIn lo hi threads.new.starts
+    }
+    ensures keeps {
+        (length threads.old.starts ≤ length threads.new.starts)
+        × (take (length threads.old.starts) threads.new.starts ≡ threads.old.starts)
     }
 {
     stack.push(pc);

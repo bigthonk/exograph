@@ -4,10 +4,12 @@
 //!
 //! The corpus: every pattern of the generated table (`cases.rs`, computed by the
 //! `regex` crate) under all four combinations of the server's flags, every error
-//! pattern, random expressions built from the syntax's pieces, random noise, and the
-//! public functions over code points. Compiling must agree (both accept, or both refuse
-//! with the same text, kind and span), and on every text the matches of `find_iter`,
-//! `is_match` and `find_at` at every offset must be the same.
+//! pattern, random expressions built from the syntax's pieces under every builder
+//! option and limit, random noise, and the public functions over every code point.
+//! Compiling must agree (both accept, or both refuse with the same text, kind and
+//! span), and on every text the matches of `find_iter`, `is_match` and `find_at` at
+//! every offset must be the same. Working memory (`Scratch`) is shared across patterns
+//! of different sizes, and once taken past the wrap of its generation counter.
 
 use super::Rng;
 use super::cases;
@@ -42,34 +44,43 @@ fn twin_spans(regex: &exo_regex::Regex, text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Compiles `pattern` both ways and compares everything on `texts`. Returns whether it
-/// compiled.
-fn agree(pattern: &str, i: bool, m: bool, texts: &[&str]) -> bool {
-    let (a, b) = match (ours(pattern, i, m), twin(pattern, i, m)) {
+/// Compiles `pattern` both ways and compares everything on `texts`, with `scratch`
+/// reused from earlier calls. Returns whether it compiled.
+fn agree(pattern: &str, i: bool, m: bool, texts: &[&str], scratch: &mut crate::Scratch) -> bool {
+    agree_built(pattern, ours(pattern, i, m), twin(pattern, i, m), texts, scratch)
+}
+
+fn agree_built(
+    pattern: &str,
+    a: Result<crate::Regex, crate::Error>,
+    b: Result<exo_regex::Regex, exo_regex::Error>,
+    texts: &[&str],
+    scratch: &mut crate::Scratch,
+) -> bool {
+    let (a, b) = match (a, b) {
         (Err(a), Err(b)) => {
-            assert_eq!(a.to_string(), b.to_string(), "{pattern:?} i={i} m={m}");
+            assert_eq!(a.to_string(), b.to_string(), "{pattern:?}");
             assert_eq!(format!("{:?}", a.kind()), format!("{:?}", b.kind()), "{pattern:?}");
             assert_eq!(a.span(), b.span(), "{pattern:?}");
             assert_eq!(a.message(), b.message(), "{pattern:?}");
             return false;
         }
         (Ok(a), Ok(b)) => (a, b),
-        (Ok(_), Err(e)) => panic!("{pattern:?} i={i} m={m}: only the twin refuses it: {e}"),
-        (Err(e), Ok(_)) => panic!("{pattern:?} i={i} m={m}: only this crate refuses it: {e}"),
+        (Ok(_), Err(e)) => panic!("{pattern:?}: only the twin refuses it: {e}"),
+        (Err(e), Ok(_)) => panic!("{pattern:?}: only this crate refuses it: {e}"),
     };
     assert_eq!(a.as_str(), b.as_str());
     assert_eq!(a.program_len(), b.program_len(), "{pattern:?}");
-    let mut scratch = crate::Scratch::new();
     for text in texts {
-        assert_eq!(our_spans(&a, text), twin_spans(&b, text), "{pattern:?} i={i} m={m} on {text:?}");
+        assert_eq!(our_spans(&a, text), twin_spans(&b, text), "{pattern:?} on {text:?}");
         assert_eq!(a.is_match(text), b.is_match(text), "{pattern:?} on {text:?}");
-        assert_eq!(a.is_match_with(&mut scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
+        assert_eq!(a.is_match_with(scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
         // Every offset, also inside a character and one past the end.
         for at in 0..text.len() + 2 {
             let x = a.find_at(text, at).map(|m| (m.start(), m.end()));
             let y = b.find_at(text, at).map(|m| (m.start(), m.end()));
-            assert_eq!(x, y, "{pattern:?} i={i} m={m} on {text:?} at {at}");
-            let z = a.find_at_with(&mut scratch, text, at).map(|m| (m.start(), m.end()));
+            assert_eq!(x, y, "{pattern:?} on {text:?} at {at}");
+            let z = a.find_at_with(scratch, text, at).map(|m| (m.start(), m.end()));
             assert_eq!(z, y, "{pattern:?} with reused memory on {text:?} at {at}");
         }
     }
@@ -80,6 +91,8 @@ fn agree(pattern: &str, i: bool, m: bool, texts: &[&str]) -> bool {
 fn the_table_patterns_agree_with_the_twin() {
     let mut compiled = 0usize;
     let mut last: &str = "";
+    // One scratch for every pattern, large and small, as a server reuses it.
+    let mut scratch = crate::Scratch::new();
     for (pattern, _, _, _) in cases::CASES {
         // The table repeats a pattern once per text; each is checked on all texts.
         if *pattern == last {
@@ -87,7 +100,7 @@ fn the_table_patterns_agree_with_the_twin() {
         }
         last = pattern;
         for (i, m) in [(false, false), (true, false), (false, true), (true, true)] {
-            if agree(pattern, i, m, cases::HAYS) {
+            if agree(pattern, i, m, cases::HAYS, &mut scratch) {
                 compiled += 1;
             }
         }
@@ -97,9 +110,10 @@ fn the_table_patterns_agree_with_the_twin() {
 
 #[test]
 fn the_error_patterns_agree_with_the_twin() {
+    let mut scratch = crate::Scratch::new();
     for (pattern, _) in cases::ERRORS {
         for (i, m) in [(false, false), (true, true)] {
-            assert!(!agree(pattern, i, m, &[]), "{pattern:?} compiled");
+            assert!(!agree(pattern, i, m, &[], &mut scratch), "{pattern:?} compiled");
         }
     }
 }
@@ -171,6 +185,7 @@ fn random_expressions_agree_with_the_twin() {
         lines.push(line);
     }
     let mut compiled = 0usize;
+    let mut scratch = crate::Scratch::new();
     for _ in 0..1500 {
         let mut pattern = String::new();
         gen_alt(&mut rng, 0, &mut pattern);
@@ -180,7 +195,7 @@ fn random_expressions_agree_with_the_twin() {
         for _ in 0..6 {
             texts.push(lines[rng.below(lines.len())].as_str());
         }
-        if agree(&pattern, i, m, &texts) {
+        if agree(&pattern, i, m, &texts, &mut scratch) {
             compiled += 1;
         }
     }
@@ -197,6 +212,7 @@ fn random_noise_agrees_with_the_twin() {
     ];
     let mut rng = Rng(0x0DDB_A11C_AFE5_EED5);
     let mut both = (0usize, 0usize);
+    let mut scratch = crate::Scratch::new();
     for _ in 0..4000 {
         let mut pattern = String::new();
         for _ in 0..1 + rng.below(10) {
@@ -204,7 +220,7 @@ fn random_noise_agrees_with_the_twin() {
         }
         let i = rng.below(2) == 0;
         let m = rng.below(2) == 0;
-        if agree(&pattern, i, m, &texts) {
+        if agree(&pattern, i, m, &texts, &mut scratch) {
             both.0 += 1;
         } else {
             both.1 += 1;
@@ -241,8 +257,7 @@ fn syntax_trees_and_helpers_agree_with_the_twin() {
     assert_eq!(crate::DEFAULT_PROGRAM_LIMIT, exo_regex::DEFAULT_PROGRAM_LIMIT);
 }
 
-/// The plain-Rattle word test (`word.rt`) and the table lookups, on every code point
-/// up to U+FFFF and every 7th one above.
+/// The plain-Rattle word test (`word.rt`) and the table lookups, on every code point.
 #[test]
 fn character_properties_agree_with_the_twin() {
     let mut code = 0u32;
@@ -263,7 +278,7 @@ fn character_properties_agree_with_the_twin() {
                 assert_eq!(crate::case_fold_partners(c), exo_regex::case_fold_partners(c));
             }
         }
-        code += if code < 0x10000 { 1 } else { 7 };
+        code += 1;
     }
 }
 
@@ -281,5 +296,81 @@ fn long_texts_agree_with_the_twin() {
         let b = twin(pattern, false, true).unwrap();
         assert_eq!(our_spans(&a, &text), twin_spans(&b, &text), "{pattern:?}");
         assert_eq!(a.is_match(&text), b.is_match(&text));
+        let mut scratch = crate::Scratch::new();
+        let mut at = 0;
+        while at <= text.len() + 1 {
+            let x = a.find_at_with(&mut scratch, &text, at).map(|m| (m.start(), m.end()));
+            let y = b.find_at(&text, at).map(|m| (m.start(), m.end()));
+            assert_eq!(x, y, "{pattern:?} at {at}");
+            at += if at + 40 > text.len() { 1 } else { 37 };
+        }
     }
+}
+
+/// Every builder option and limit, on random expressions: `unicode`, `crlf`,
+/// `dot_matches_new_line`, `swap_greed`, `ignore_whitespace`, and small nest, pattern
+/// and program limits, with one scratch for them all.
+#[test]
+fn builder_options_agree_with_the_twin() {
+    let mut rng = Rng(0x5EED_0F_B011_DE25);
+    let texts = [
+        "", "abc", "a\r\nb\rc\n", "x\ry\n\nz", "Hello World_42", "größe σοφός ſ K", "a b\tc",
+        "fn price() {}\r\n", "é\u{301} 語 😀", "aaaa bbbb", "\r", "\n\r",
+    ];
+    let mut scratch = crate::Scratch::new();
+    let mut compiled = 0usize;
+    for _ in 0..2500 {
+        let mut pattern = String::new();
+        gen_alt(&mut rng, 0, &mut pattern);
+        let flags = rng.below(256);
+        let nest = [1u32, 2, 3, 5, 250][rng.below(5)];
+        let program = [1usize, 4, 16, 100, 20_000][rng.below(5)];
+        let length = [1usize, 8, 32, 65_536][rng.below(4)];
+        let mut x = crate::RegexBuilder::new(&pattern);
+        let mut y = exo_regex::RegexBuilder::new(&pattern);
+        x.case_insensitive(flags & 1 != 0).multi_line(flags & 2 != 0);
+        y.case_insensitive(flags & 1 != 0).multi_line(flags & 2 != 0);
+        x.unicode(flags & 4 == 0).crlf(flags & 8 != 0).dot_matches_new_line(flags & 16 != 0);
+        y.unicode(flags & 4 == 0).crlf(flags & 8 != 0).dot_matches_new_line(flags & 16 != 0);
+        x.swap_greed(flags & 32 != 0).ignore_whitespace(flags & 64 != 0);
+        y.swap_greed(flags & 32 != 0).ignore_whitespace(flags & 64 != 0);
+        if flags & 128 != 0 {
+            x.nest_limit(nest).program_limit(program).pattern_limit(length);
+            y.nest_limit(nest).program_limit(program).pattern_limit(length);
+        }
+        if agree_built(&pattern, x.build(), y.build(), &texts, &mut scratch) {
+            compiled += 1;
+        }
+    }
+    assert!(compiled > 400, "{compiled}");
+}
+
+/// The generation counter of the thread sets wraps past `u32::MAX` after about four
+/// billion steps. Start a scratch a few steps short of it, and check that searches
+/// across the wrap still agree with the twin.
+#[test]
+fn searches_across_the_generation_wrap_agree_with_the_twin() {
+    let mut last: &str = "";
+    let mut checked = 0usize;
+    for (pattern, _, _, _) in cases::CASES {
+        if *pattern == last {
+            continue;
+        }
+        last = pattern;
+        let (a, b) = match (ours(pattern, true, true), twin(pattern, true, true)) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => continue,
+        };
+        for text in cases::HAYS {
+            // A fresh scratch for each text, so that each search crosses the wrap.
+            let mut scratch = crate::vm::Scratch::near_wrap();
+            for at in 0..text.len() + 1 {
+                let x = a.find_at_with(&mut scratch, text, at).map(|m| (m.start(), m.end()));
+                let y = b.find_at(text, at).map(|m| (m.start(), m.end()));
+                assert_eq!(x, y, "{pattern:?} on {text:?} at {at} across the wrap");
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 100, "{checked}");
 }
