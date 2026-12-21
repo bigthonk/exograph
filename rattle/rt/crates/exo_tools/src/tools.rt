@@ -1,0 +1,249 @@
+#![dialect(Rust)]
+
+//! The native dispatch of the eight tools: what the twin's `Tools::run` does, over
+//! `exo_json_rt` values, with one module per tool under `tools/`.
+//!
+//! [`run`] picks the tool's module, then [`crate::answer::finish`] sorts and cuts the
+//! answer, then the session's read set ([`crate::readset`]) takes what was served after
+//! the cut. Each tool module has a `run(ctx, call)` over the native [`Ctx`] and
+//! [`Call`]; today every one of them hands the call to the twin's module of the same
+//! name through [`delegate`], which is the only place the twin's per-call state is
+//! put together. A tool ported to the native crates replaces its module's body and
+//! leaves [`delegate`].
+//!
+//! The twin's per-session state ([`Twin`]: its repository views, notes, drift cache
+//! and write-log state) lives here until the last tool that reads it is native. The
+//! read set, the session id, its start and its write count are native already.
+//!
+//! Dialect only because of the twin: `#[unconfined]` and `#[partial]` throughout.
+
+pub mod history;
+pub mod links;
+pub mod map;
+pub mod note_append;
+pub mod read;
+pub mod search;
+pub mod status;
+pub mod symbol;
+
+use std::path::Path;
+
+use exo_json_rt::Value;
+use exo_mcp_rt::ToolError;
+
+pub use crate::call::Call;
+use crate::readset::SessionReads;
+use crate::twin::{map_from_rt, read_set_from_rt, tool_error_to_rt, value_to_rt};
+
+/// The twin's state of a session: what its tools keep between calls.
+pub struct Twin {
+    views: exo_tools::store::Views,
+    notes: exo_tools::notes::NotesState,
+    drift: exo_tools::drift::DriftCache,
+    root_state: exo_write::store::RootState,
+}
+
+impl Twin {
+    #[unconfined]
+    #[partial]
+    pub fn new() -> Twin {
+        Twin {
+            views: exo_tools::store::Views::new(),
+            notes: exo_tools::notes::NotesState::new(),
+            drift: exo_tools::drift::DriftCache::new(),
+            root_state: exo_write::store::RootState::new(),
+        }
+    }
+}
+
+impl Drop for Twin {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// What a session keeps between calls.
+pub struct State {
+    /// What the session was served so far.
+    pub reads: SessionReads,
+    /// Twelve hex digits chosen when the session opened.
+    pub session: String,
+    /// When it opened, in Unix seconds.
+    pub session_started: i64,
+    /// Writes of this session that landed.
+    pub writes: u32,
+    pub twin: Twin,
+}
+
+impl State {
+    /// A session opened now, as the twin's `Tools::new` opens one.
+    #[unconfined]
+    #[partial]
+    pub fn new() -> State {
+        State {
+            reads: SessionReads::new(),
+            session: session_id(),
+            session_started: now_unix(),
+            writes: 0,
+            twin: Twin::new(),
+        }
+    }
+}
+
+impl Drop for State {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// Twelve random hex digits, as the twin's `session_id`: when there is no random
+/// source, a digest of the clock and the process id still tells sessions apart.
+#[unconfined]
+#[partial]
+pub fn session_id() -> String {
+    let mut random = exo_access_rt::OsRandom;
+    match exo_write_rt::fsio::random_hex(&mut random, 6) {
+        Ok(hex) => hex,
+        Err(_) => {
+            let nanos = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => d.as_nanos(),
+                Err(_) => 0,
+            };
+            let mut seed = nanos.to_le_bytes().to_vec();
+            seed.extend_from_slice(&std::process::id().to_le_bytes());
+            exo_hash_rt::sha256_hex_prefix(&seed, 12)
+        }
+    }
+}
+
+/// Unix time now; 0 when the clock is before 1970, as the twin's `store::now_unix`.
+#[unconfined]
+#[partial]
+pub fn now_unix() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        Err(_) => 0,
+    }
+}
+
+/// What a tool runs with: the session, the root and its config, the caller.
+pub struct Ctx<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a exo_config_rt::Config,
+    pub caller: Option<&'a exo_access_rt::Caller>,
+    /// The client's reported name and version, when it gave one.
+    pub client: Option<String>,
+    /// `indexer` or `reader`.
+    pub role: &'static str,
+    /// What the session was served before this call.
+    pub reads: &'a SessionReads,
+    pub session: &'a str,
+    pub session_started: i64,
+    /// Writes of this session that landed.
+    pub writes: &'a mut u32,
+    /// The twin's state and its copies of the config and the caller, for the tools
+    /// that still hand their call to the twin.
+    pub twin: &'a mut Twin,
+    pub twin_config: &'a exo_config::Config,
+    pub twin_caller: Option<&'a exo_access::Caller>,
+}
+
+/// What [`run`] needs of a call besides the session's state: the root, the config in
+/// both crates' values, the caller in both, the client and the role.
+pub struct Given<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a exo_config_rt::Config,
+    pub twin_config: &'a exo_config::Config,
+    pub caller: Option<&'a exo_access_rt::Caller>,
+    pub twin_caller: Option<&'a exo_access::Caller>,
+    pub client: Option<String>,
+    pub role: &'static str,
+}
+
+/// Runs one validated call: the tool, then the sort and the cut, then the read set,
+/// which records what was served after the cut. `None` for a tool that is not one of
+/// the eight.
+#[unconfined]
+#[partial]
+pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Result<Value, ToolError>> {
+    let result = {
+        let mut ctx = Ctx {
+            root_dir: given.root_dir,
+            config: given.config,
+            caller: given.caller,
+            client: given.client,
+            role: given.role,
+            reads: &state.reads,
+            session: state.session.as_str(),
+            session_started: state.session_started,
+            writes: &mut state.writes,
+            twin: &mut state.twin,
+            twin_config: given.twin_config,
+            twin_caller: given.twin_caller,
+        };
+        match call.tool {
+            "status" => status::run(&mut ctx, call),
+            "read" => read::run(&mut ctx, call),
+            "symbol" => symbol::run(&mut ctx, call),
+            "map" => map::run(&mut ctx, call),
+            "history" => history::run(&mut ctx, call),
+            "links" => links::run(&mut ctx, call),
+            "search" => search::run(&mut ctx, call),
+            "note_append" => note_append::run(&mut ctx, call),
+            _ => return None,
+        }
+    };
+    let mut answer = match result {
+        Ok(answer) => answer,
+        Err(e) => return Some(Err(e)),
+    };
+    match crate::answer::finish(&mut answer) {
+        Ok(()) => {}
+        Err(e) => return Some(Err(e)),
+    }
+    state.reads.record(call.tool, &answer);
+    Some(Ok(answer))
+}
+
+/// Hands a call to the twin's module of the tool: the twin's context, made of `ctx`
+/// and the twin's state, and the call, converted, then the answer or the error back.
+/// The twin's answer is neither sorted nor cut here; [`run`] does that.
+#[unconfined]
+#[partial]
+pub fn delegate(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
+    let args = map_from_rt(call.args);
+    let given = map_from_rt(call.given);
+    let twin_call = exo_tools::call::Call { tool: call.tool, args: &args, given: &given };
+    let mut reads = exo_tools::readset::SessionReads::new();
+    reads.read_set = read_set_from_rt(&ctx.reads.read_set);
+    let mut twin = exo_tools::Ctx {
+        root_dir: ctx.root_dir,
+        config: ctx.twin_config,
+        caller: ctx.twin_caller,
+        client: ctx.client.clone(),
+        role: ctx.role,
+        views: &mut ctx.twin.views,
+        notes: &mut ctx.twin.notes,
+        drift: &mut ctx.twin.drift,
+        reads: &reads,
+        session: ctx.session,
+        session_started: ctx.session_started,
+        writes: &mut *ctx.writes,
+        root_state: &ctx.twin.root_state,
+    };
+    let result = match call.tool {
+        "status" => exo_tools::status::run(&mut twin, &twin_call),
+        "read" => exo_tools::read::run(&mut twin, &twin_call),
+        "symbol" => exo_tools::symbol::run(&mut twin, &twin_call),
+        "map" => exo_tools::map::run(&mut twin, &twin_call),
+        "history" => exo_tools::history::run(&mut twin, &twin_call),
+        "links" => exo_tools::links::run(&mut twin, &twin_call),
+        "search" => exo_tools::search::run(&mut twin, &twin_call),
+        "note_append" => exo_tools::note_append::run(&mut twin, &twin_call),
+        _ => return Err(ToolError::new("internal", "no twin tool has this name")),
+    };
+    match result {
+        Ok(answer) => Ok(value_to_rt(&answer)),
+        Err(e) => Err(tool_error_to_rt(&e)),
+    }
+}

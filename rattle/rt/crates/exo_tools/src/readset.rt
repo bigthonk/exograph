@@ -1,0 +1,249 @@
+//! The read set of a session (contract 5.2): what the tools served, taken from each
+//! answer after it was cut, at the granularity it was served. A port of the twin's
+//! `readset.rs` (the reference's `src/mcp/readset.rs`) over `exo_json_rt` values,
+//! into `exo_write_rt`'s `ReadSet`, which a write records.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use exo_json_rt::{Map, Value};
+use exo_vault_rt::model::Fragment;
+use exo_write_rt::types::{NoteRead, ReadSet};
+
+/// How deep an answer is walked, as the twin: a value deeper than this is skipped.
+/// Answers are far shallower.
+const MAX_DEPTH: usize = 128;
+
+/// The locations of one answer.
+#[derive(Drop, Clone, Default)]
+pub struct Served {
+    /// `code://` anchors of files, symbols and line spans.
+    pub code: BTreeSet<String>,
+    /// Whole-commit anchors.
+    pub commits: BTreeSet<String>,
+    /// (vault, path, checksum).
+    pub notes: BTreeSet<(String, String, String)>,
+}
+
+/// The read set of a session, with what it already holds for a quick "is it new".
+#[derive(Drop, Clone)]
+pub struct SessionReads {
+    pub read_set: ReadSet,
+    code: BTreeSet<String>,
+    commits: BTreeSet<String>,
+    notes: BTreeSet<(String, String, String)>,
+}
+
+/// Every location in an answer.
+pub fn collect(response: &Value) -> Served {
+    let mut served = Served::default();
+    walk(response, 0, &mut served);
+    served
+}
+
+fn walk(value: &Value, depth: usize, served: &mut Served) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            if !take_loc(map, served) {
+                let restated = restates_its_far_end(map);
+                for i in 0..map.len() {
+                    match map.entry(i) {
+                        Some((key, child)) => {
+                            if !(restated && key == "to") {
+                                walk(child, depth + 1, served);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter() {
+                walk(item, depth + 1, served);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An anchor or evidence edge: its `to` restates what a note says or was served, so
+/// it is not itself served.
+fn restates_its_far_end(map: &Map) -> bool {
+    if !map.contains_key("from") || !map.contains_key("to") {
+        return false;
+    }
+    match map.get("kind") {
+        Some(Value::String(kind)) => kind.as_str() == "anchor" || kind.as_str() == "evidence",
+        _ => false,
+    }
+}
+
+fn only_keys(map: &Map, allowed: &[&str]) -> bool {
+    for key in map.keys().iter() {
+        let mut found = false;
+        for name in allowed.iter() {
+            if key.as_str() == *name {
+                found = true;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+fn small(value: &Value) -> Option<u32> {
+    match value.as_u64() {
+        Some(n) => {
+            if n <= 4294967295 {
+                Some(n as u32)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+fn line_pair(value: Option<&Value>) -> Option<(u32, u32)> {
+    let items = match value {
+        Some(value) => match value.as_array() {
+            Some(items) => items,
+            None => return None,
+        },
+        None => return None,
+    };
+    if items.len() != 2 {
+        return None;
+    }
+    let first = match items.get(0) {
+        Some(item) => small(item),
+        None => None,
+    };
+    let last = match items.get(1) {
+        Some(item) => small(item),
+        None => None,
+    };
+    match (first, last) {
+        (Some(first), Some(last)) => {
+            if first >= 1 && first <= last {
+                Some((first, last))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn text<'a>(map: &'a Map, key: &str) -> Option<&'a str> {
+    match map.get(key) {
+        Some(value) => value.as_str(),
+        None => None,
+    }
+}
+
+/// Records `map` when it is a location. True when it was one.
+fn take_loc(map: &Map, served: &mut Served) -> bool {
+    match (text(map, "note"), text(map, "checksum")) {
+        (Some(note), Some(checksum)) => {
+            if !only_keys(map, &["vault", "note", "checksum", "lines", "line_id"]) {
+                return false;
+            }
+            let vault = match text(map, "vault") {
+                Some(vault) => String::from(vault),
+                None => String::new(),
+            };
+            served.notes.insert((vault, String::from(note), String::from(checksum)));
+            return true;
+        }
+        _ => {}
+    }
+    let repo = match text(map, "repo") {
+        Some(repo) => repo,
+        None => return false,
+    };
+    let commit = match text(map, "commit") {
+        Some(hex) => match exo_git_rt::Oid::from_hex(hex) {
+            Some(oid) => oid.to_hex(),
+            None => return false,
+        },
+        None => return false,
+    };
+    match text(map, "path") {
+        Some(path) => {
+            if !only_keys(map, &["repo", "path", "commit", "lines", "symbol"]) {
+                return false;
+            }
+            let mut fragment: Option<Fragment> = None;
+            match line_pair(map.get("lines")) {
+                Some((first, last)) => fragment = Some(Fragment::Lines(first, last)),
+                None => {}
+            }
+            match text(map, "symbol") {
+                Some(symbol) => {
+                    if !symbol.is_empty() {
+                        fragment = Some(Fragment::Symbol(String::from(symbol)));
+                    }
+                }
+                None => {}
+            }
+            served.code.insert(exo_vault_rt::anchor::format_parts(repo, path, fragment.as_ref(), commit.as_str()));
+            true
+        }
+        None => {
+            if map.len() != 2 {
+                return false;
+            }
+            served.commits.insert(exo_vault_rt::anchor::format_parts(repo, "", None, commit.as_str()));
+            true
+        }
+    }
+}
+
+impl SessionReads {
+    /// A session that was served nothing. Written out, since `ReadSet`'s derived
+    /// `Default` is not total.
+    pub fn new() -> SessionReads {
+        SessionReads {
+            read_set: ReadSet { code: Vec::new(), commits: Vec::new(), notes: Vec::new(), tools: BTreeMap::new() },
+            code: BTreeSet::new(),
+            commits: BTreeSet::new(),
+            notes: BTreeSet::new(),
+        }
+    }
+
+    /// Adds what `response` served to the read set and counts the call. New entries
+    /// are added in sorted order.
+    pub fn record(&mut self, tool: &str, response: &Value) {
+        let served = collect(response);
+        for anchor in served.code.iter() {
+            if self.code.insert(anchor.clone()) {
+                self.read_set.code.push(anchor.clone());
+            }
+        }
+        for anchor in served.commits.iter() {
+            if self.commits.insert(anchor.clone()) {
+                self.read_set.commits.push(anchor.clone());
+            }
+        }
+        for note in served.notes.iter() {
+            if self.notes.insert(note.clone()) {
+                self.read_set.notes.push(NoteRead {
+                    vault: note.0.clone(),
+                    path: note.1.clone(),
+                    checksum: note.2.clone(),
+                });
+            }
+        }
+        let count = match self.read_set.tools.get(tool) {
+            Some(count) => *count,
+            None => 0,
+        };
+        self.read_set.tools.insert(String::from(tool), count.saturating_add(1));
+    }
+}

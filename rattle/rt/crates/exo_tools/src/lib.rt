@@ -26,16 +26,22 @@
 //! `exo_json_rt` and `exo_hash_rt`; all of it is total.
 //!
 //! [`Source`] (`source.rt`, in the Rust dialect) is how a program plugs the tools into
-//! `exo_cli_rt`'s seam, which is written in the native types: it converts each call to
-//! the twin's values and hands it to the twin's whole `exo_tools::Tools::run` (the
-//! tool, the sort and cut, and the session's read set, which records what was served
-//! after the cut), then converts the answer back, so a program serves exactly what the
-//! Rust binary serves. It is `#[unconfined]`, as the tools are; the stages above are
-//! the native port of that call, tested against the same twin.
+//! `exo_cli_rt`'s seam, which is written in the native types. Each call goes to the
+//! native dispatch ([`tools::run`], `tools.rt`): the tool's module under `tools/`, then
+//! the sort and cut ([`answer::finish`]), then the session's read set
+//! ([`readset::SessionReads`]), which records what was served after the cut. The
+//! arguments are read through [`call::Call`]. Each tool module still hands its call to
+//! the twin's module of the same name ([`tools::delegate`], converting with
+//! `twin.rt`), so a program serves exactly what the Rust binary serves; a tool ported
+//! to the native crates replaces its module's body. The shell and the tool modules are
+//! `#[unconfined]`, as the twin is; the stages above, the read set, the cut and the
+//! call's accessors are native.
 
 #![targets("x86_64-linux")]
 #![total]
 
+pub mod answer;
+pub mod call;
 pub mod catalog;
 pub mod cursor;
 pub mod doc;
@@ -43,10 +49,12 @@ pub mod error;
 pub mod fit;
 pub mod page;
 pub mod plan;
+pub mod readset;
 pub mod request;
 pub mod rules;
 pub mod schema;
 pub mod source;
+pub mod tools;
 pub mod twin;
 
 pub use source::Source;

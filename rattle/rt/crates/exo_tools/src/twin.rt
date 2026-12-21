@@ -8,7 +8,7 @@
 //! code, message and members.
 //!
 //! Copied from `exo_cli_rt`'s `tools.rt`, which held them while its seam converted the
-//! twin's calls, so that this crate names nothing of `exo_cli_rt` but the seam.
+//! twin's calls, so that the conversions live in this crate.
 
 use exo_access::Caller;
 use exo_json::{Map, Value};
@@ -134,4 +134,29 @@ pub fn caller_from_rt(caller: &exo_access_rt::Caller) -> Option<Caller> {
 #[partial]
 pub fn tool_error_to_rt(error: &ToolError) -> exo_mcp_rt::ToolError {
     exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_to_rt(&error.extra) }
+}
+
+/// The twin's read set for an `exo_write_rt` one: the same anchors, notes and counts,
+/// in the same order.
+#[unconfined]
+#[partial]
+pub fn read_set_from_rt(read_set: &exo_write_rt::types::ReadSet) -> exo_write::types::ReadSet {
+    let mut out = exo_write::types::ReadSet::default();
+    for anchor in read_set.code.iter() {
+        out.code.push(anchor.clone());
+    }
+    for anchor in read_set.commits.iter() {
+        out.commits.push(anchor.clone());
+    }
+    for note in read_set.notes.iter() {
+        out.notes.push(exo_write::types::NoteRead {
+            vault: note.vault.clone(),
+            path: note.path.clone(),
+            checksum: note.checksum.clone(),
+        });
+    }
+    for (tool, count) in read_set.tools.iter() {
+        out.tools.insert(tool.clone(), *count);
+    }
+    out
 }

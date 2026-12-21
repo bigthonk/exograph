@@ -1,0 +1,15 @@
+#![dialect(Rust)]
+
+//! The `status` tool. Not ported yet: it hands the call to the twin's
+//! `exo_tools::status` ([`super::delegate`]).
+
+use exo_json_rt::Value;
+use exo_mcp_rt::ToolError;
+
+use super::{Call, Ctx};
+
+#[unconfined]
+#[partial]
+pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
+    super::delegate(ctx, call)
+}

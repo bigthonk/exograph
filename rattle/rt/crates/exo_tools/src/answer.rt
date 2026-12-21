@@ -1,0 +1,26 @@
+//! What every answer goes through after its tool, before the read set takes it: the
+//! twin `Tools::run`'s sort and cut, over `exo_json_rt` values.
+
+use exo_json_rt::Value;
+use exo_mcp_rt::ToolError;
+
+/// Sorts the keys of `answer` and cuts it to the contract's cap with `exo_cli_rt`'s
+/// `fit_or_size`, the port of the cut the twin applies. An answer that is over the cap
+/// even cut is refused with the twin's error.
+pub fn finish(answer: &mut Value) -> Result<(), ToolError> {
+    answer.sort_all_keys();
+    match exo_cli_rt::fit::fit_or_size(answer) {
+        Ok(()) => Ok(()),
+        Err(size) => Err(too_big(size)),
+    }
+}
+
+/// The error of an answer of `size` bytes that does not fit even cut.
+pub fn too_big(size: usize) -> ToolError {
+    let message = format!(
+        "the answer is {} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+        size,
+        exo_cli_rt::fit::ANSWER_MAX_BYTES
+    );
+    ToolError::invalid("arguments", message.as_str())
+}
