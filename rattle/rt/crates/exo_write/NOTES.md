@@ -23,7 +23,7 @@ of pull requests to main, each opened after the previous one merges.
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
-| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan` and the author comparisons `#[total]` after `exo_vault_rt`'s total derives (#176) | this PR |
+| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -192,6 +192,11 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   themselves. `text` is what `NoteDate`'s `Display` writes, so the message is the
   same; but `format!` over a `Display` owes a goal that the `Display` never fails,
   which `NoteDate`'s does not state.
+- `logline::in_write_order` is `#[total]`. Its merge of the two sorted runs was an
+  open `loop` that ends when both are empty; it is now `for _ in 0..total`, as many
+  turns as entries. Each turn takes exactly one entry while any is left, so the last
+  turn takes the last one and the result is the same (`exo_notes_rt`'s copy of the
+  function does the same).
 - `types::same_author` and `authors::same_fields` are `#[total]`: they compare
   `AuthorKind`, `Option<Trust>` and `AuthorOrigin` through `types::same_kind`,
   `same_opt_trust` and `same_origin`, matches with the derived `==`'s answers. This
@@ -264,10 +269,7 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Open goals
 
-- Not yet `#[total]`: `logline::in_write_order` (its loops run over a `Vec`'s
-  `IntoIter`, whose `finite` goal no proof here answers yet; a version over `pop` would
-  need its order kept for the stable sorts), in `authors` `parse_record` and
-  `render_record`; in `store`
+- Not yet `#[total]`: in `authors` `parse_record` and `render_record`; in `store`
   `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
   `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
   trial does not take as total), and in `writelog`
@@ -322,8 +324,6 @@ goal is closed with `proved = False`, and there is no axiom.
   total, so a generic total function bound by `Default` needs it written out on types
   that keep a derived `Debug` (the four types the reader builds: `RawLine`,
   `RawReadSet`, `RawReadNote` and `types::NoteRead`).
-- No lemma or example answers the `finite` goal of a `for` loop over a `Vec`'s
-  `IntoIter` (`remaining.at_most < endless`).
 - `str::split` yields an iterator (`specs.split.searching`,
   `library/core/src/str/split.rt`), so the segments are cut by hand.
 - A `for` loop over `chars()` gives the next character as `Takes IsFirst` inside a
