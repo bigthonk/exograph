@@ -286,6 +286,8 @@ describe('write sessions', () => {
     expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
     const down = createClient({ getToken: () => 't', fetch: respond(503, 'unavailable') });
     await expect(down.closeSession(id)).rejects.toMatchObject({ status: 503, code: 'internal' });
+  });
+});
 
 describe('Retry-After', () => {
   const NOW = Date.parse('2026-12-21T10:00:00Z');
