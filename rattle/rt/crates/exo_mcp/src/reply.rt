@@ -1,17 +1,15 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
-//! What the server writes, in the Rust dialect: [`Outgoing`] and [`RpcError`] hold the
-//! twin's `exo_json` values, because the tools answer with those. Also the bridge from
-//! the `exo_json_rt` values that [`crate::jsonrpc::decode`] reads to the twin's values,
-//! for the tool arguments, and `Debug` for the decoded messages.
+//! What the server writes: [`Outgoing`] and [`RpcError`], over `exo_json_rt` values.
+//! Every function here is `#[total]`. `Debug` and `PartialEq` for these types are in
+//! `show.rt`.
 
-use std::fmt;
+use exo_json_rt::{ObjectBuilder, Value};
 
-use exo_json::{Map, ObjectBuilder, Value};
-
-use crate::jsonrpc::{Incoming, Notification, Request, RequestId, METHOD_NOT_FOUND};
+use crate::jsonrpc::{METHOD_NOT_FOUND, RequestId};
 
 impl RequestId {
+    #[total]
     pub fn to_value(&self) -> Value {
         match self {
             RequestId::Number(n) => Value::from(*n),
@@ -20,102 +18,8 @@ impl RequestId {
     }
 }
 
-/// Deeper than any value `exo_json_rt`'s parser gives (`DEFAULT_MAX_DEPTH`, 127).
-const MAX_DEPTH: usize = 128;
-
-/// The twin's value for an `exo_json_rt` value: the same JSON. The recursion stops at
-/// [`MAX_DEPTH`] levels, where it gives `null`; a parsed value never gets there.
-pub fn to_twin(value: &exo_json_rt::Value) -> Value {
-    to_twin_within(value, MAX_DEPTH)
-}
-
-fn to_twin_within(value: &exo_json_rt::Value, depth: usize) -> Value {
-    let Some(depth) = depth.checked_sub(1) else {
-        return Value::Null;
-    };
-    match value {
-        exo_json_rt::Value::Null => Value::Null,
-        exo_json_rt::Value::Bool(b) => Value::Bool(*b),
-        exo_json_rt::Value::Number(number) => {
-            if number.is_f64() {
-                match exo_json::Number::from_f64(number.as_f64()) {
-                    Some(n) => Value::Number(n),
-                    None => Value::Null,
-                }
-            } else if let Some(n) = number.as_u64() {
-                Value::from(n)
-            } else if let Some(n) = number.as_i64() {
-                Value::from(n)
-            } else {
-                Value::Null
-            }
-        }
-        exo_json_rt::Value::String(text) => Value::String(text.clone()),
-        exo_json_rt::Value::Array(items) => {
-            Value::Array(items.iter().map(|item| to_twin_within(item, depth)).collect())
-        }
-        exo_json_rt::Value::Object(map) => Value::Object(map_within(map, depth)),
-    }
-}
-
-/// The twin's map for an `exo_json_rt` map: the same keys, in the same order.
-pub fn map_to_twin(map: &exo_json_rt::Map) -> Map {
-    map_within(map, MAX_DEPTH)
-}
-
-fn map_within(map: &exo_json_rt::Map, depth: usize) -> Map {
-    let mut out = Map::new();
-    for (key, value) in map.iter() {
-        out.insert(key, to_twin_within(value, depth));
-    }
-    out
-}
-
-fn json(map: &exo_json_rt::Map) -> String {
-    exo_json_rt::to_string(&exo_json_rt::Value::Object(map.clone()))
-}
-
-impl fmt::Debug for Request {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let params = match &self.params {
-            Some(params) => json(params),
-            None => "None".to_string(),
-        };
-        write!(
-            f,
-            "Request {{ id: {:?}, method: {:?}, params: {}, meta: {}, repeated: {:?} }}",
-            self.id,
-            self.method,
-            params,
-            json(&self.meta),
-            self.repeated
-        )
-    }
-}
-
-impl fmt::Debug for Notification {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let params = match &self.params {
-            Some(params) => json(params),
-            None => "None".to_string(),
-        };
-        write!(f, "Notification {{ method: {:?}, params: {}, meta: {} }}", self.method, params, json(&self.meta))
-    }
-}
-
-impl fmt::Debug for Incoming {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Incoming::Request(request) => write!(f, "Request({request:?})"),
-            Incoming::Notification(note) => write!(f, "Notification({note:?})"),
-            Incoming::Response { id } => write!(f, "Response {{ id: {id:?} }}"),
-            Incoming::Error { id } => write!(f, "Error {{ id: {id:?} }}"),
-        }
-    }
-}
-
 /// A JSON-RPC error object.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub struct RpcError {
     pub code: i32,
     pub message: String,
@@ -123,15 +27,18 @@ pub struct RpcError {
 }
 
 impl RpcError {
+    #[total]
     pub fn new(code: i32, message: &str) -> RpcError {
-        RpcError { code, message: message.to_string(), data: None }
+        RpcError { code, message: String::from(message), data: None }
     }
 
     /// `-32601`, with the method as the message, as rmcp words it.
+    #[total]
     pub fn method_not_found(method: &str) -> RpcError {
         RpcError::new(METHOD_NOT_FOUND, method)
     }
 
+    #[total]
     pub fn to_value(&self) -> Value {
         ObjectBuilder::new()
             .field("code", self.code)
@@ -143,7 +50,7 @@ impl RpcError {
 
 /// One message the server sends. It sends responses only: it makes no request and, with
 /// only the `tools` capability and no `listChanged`, no notification.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub enum Outgoing {
     Result { id: RequestId, result: Value },
     /// `id` is left out of the text when the request's id could not be read.
@@ -151,11 +58,13 @@ pub enum Outgoing {
 }
 
 impl Outgoing {
+    #[total]
     pub fn error(id: Option<RequestId>, code: i32, message: &str) -> Outgoing {
         Outgoing::Error { id, error: RpcError::new(code, message) }
     }
 
     /// The id this answers, when it has one.
+    #[total]
     pub fn id(&self) -> Option<&RequestId> {
         match self {
             Outgoing::Result { id, .. } => Some(id),
@@ -163,11 +72,16 @@ impl Outgoing {
         }
     }
 
+    #[total]
     pub fn is_error(&self) -> bool {
-        matches!(self, Outgoing::Error { .. })
+        match self {
+            Outgoing::Result { .. } => false,
+            Outgoing::Error { .. } => true,
+        }
     }
 
     /// `jsonrpc`, `id`, then `result` or `error`: the order rmcp's structs print in.
+    #[total]
     pub fn to_value(&self) -> Value {
         match self {
             Outgoing::Result { id, result } => ObjectBuilder::new()
@@ -190,7 +104,8 @@ impl Outgoing {
     }
 
     /// The message as one line of compact JSON, without a line end.
+    #[total]
     pub fn to_json(&self) -> String {
-        exo_json::to_string(&self.to_value())
+        exo_json_rt::to_string(&self.to_value())
     }
 }

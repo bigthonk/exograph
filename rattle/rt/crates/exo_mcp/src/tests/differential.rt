@@ -395,8 +395,29 @@ fn conversations() -> Vec<Vec<u8>> {
     crlf.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
     crlf.extend_from_slice(b"\r\n");
     all.push(crlf);
+    // Names a client chooses, printed with `{:?}` in the answer or the log: quotes,
+    // backslashes, control characters, non-ASCII and invisible characters.
+    for name in ODD_NAMES {
+        all.push(
+            format!(
+                "{INIT}\n{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":{name},\"arguments\":{{}}}}}}\n"
+            )
+            .into_bytes(),
+        );
+        all.push(format!("{{\"jsonrpc\":\"2.0\",\"method\":{name}}}\n").into_bytes());
+    }
     all
 }
+
+/// JSON strings whose `{:?}` escapes something.
+pub const ODD_NAMES: [&str; 6] = [
+    r#""a\"b\\c""#,
+    r#""line\nbreak\ttab\r""#,
+    r#""\u0000\u0007\u001b\u007f""#,
+    r#""é\u00ff\u0100""#,
+    r#""\u200b\u200d\ufeff\u00ad\u2028""#,
+    r#""\ud83d\ude00 \u0301e""#,
+];
 
 #[test]
 #[unconfined]
@@ -435,11 +456,11 @@ fn cut_and_mutated_lines_match_the_rust_twin() {
     }
 }
 
-/// `reply::map_to_twin` and `to_twin` against the twin's own parse of the same text:
-/// the same printed JSON (so the same key order and number kinds) and equal values.
+/// Tool arguments are `exo_json_rt` values now, and a tool's answer prints them: they
+/// print as the twin's values print, byte for byte, with and without sorted keys.
 #[test]
 #[unconfined]
-fn values_cross_to_the_twin_unchanged() {
+fn values_print_as_the_twin_prints() {
     let texts = [
         "{}",
         r#"{"b":1,"a":2,"c":{"z":[],"y":{}}}"#,
@@ -450,15 +471,12 @@ fn values_cross_to_the_twin_unchanged() {
         r#"{"1.0":1.0,"1":1,"1e2":1e2,"-1":-1}"#,
     ];
     for text in texts {
-        let ours = super::jr(text);
-        let theirs = super::j(text);
-        let crossed = crate::reply::to_twin(&ours);
-        assert_eq!(exo_json::to_string(&crossed), exo_json::to_string(&theirs), "{text}");
-        assert_eq!(crossed, theirs, "{text}");
-        if let exo_json_rt::Value::Object(map) = &ours {
-            let map = crate::reply::map_to_twin(map);
-            assert_eq!(exo_json::to_string(&exo_json::Value::Object(map)), exo_json::to_string(&theirs), "{text}");
-        }
+        let mut ours = super::jr(text);
+        let mut theirs = super::jt(text);
+        assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
+        ours.sort_all_keys();
+        theirs.sort_all_keys();
+        assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
     }
 }
 
@@ -578,7 +596,7 @@ fn ids_match_the_rust_twin() {
             Some(id) => format!("{id:?}"),
             None => "-".to_string(),
         };
-        let theirs = match exo_mcp::jsonrpc::RequestId::from_value(&super::j(text)) {
+        let theirs = match exo_mcp::jsonrpc::RequestId::from_value(&super::jt(text)) {
             Some(id) => format!("{id:?}"),
             None => "-".to_string(),
         };

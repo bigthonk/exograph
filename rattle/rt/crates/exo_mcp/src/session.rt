@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! One MCP session as a state machine, with no transport and no IO of its own:
 //! [`handle`] takes the state, one message and who is calling, and gives the next state
@@ -9,9 +9,13 @@
 //!
 //! Nothing here can panic on input. A tool's failure is a value ([`ToolError`]); there
 //! is no unwinding to catch, so [`Tools::call`] must return its errors.
+//!
+//! Plain Rattle over `exo_json_rt` and `exo_access_rt`. Every function is `#[total]`
+//! but those that run a tool ([`start`], [`dispatch`], [`run_tool`]), which are
+//! `#[unconfined]` because [`Tools::call`] is: a tool reads and writes the index.
 
-use exo_access::Caller;
-use exo_json::{Map, ObjectBuilder, Value};
+use exo_access_rt::Caller;
+use exo_json_rt::{Map, ObjectBuilder, Value};
 
 use crate::error::ToolError;
 use crate::jsonrpc::{
@@ -19,7 +23,6 @@ use crate::jsonrpc::{
 };
 use crate::opening::{Opening, initialize_params, is_repeated};
 use crate::phase::Phase;
-use crate::reply::map_to_twin;
 use crate::rules;
 use crate::schema::Catalog;
 
@@ -31,15 +34,16 @@ pub use crate::opening::{
 };
 
 /// What the server calls itself in `initialize` and `server/discover`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub struct ServerInfo {
     pub name: String,
     pub version: String,
 }
 
 impl ServerInfo {
+    #[total]
     pub fn new(name: &str, version: &str) -> ServerInfo {
-        ServerInfo { name: name.to_string(), version: version.to_string() }
+        ServerInfo { name: String::from(name), version: String::from(version) }
     }
 }
 
@@ -47,7 +51,7 @@ impl ServerInfo {
 pub type ToolResult = Result<Value, ToolError>;
 
 /// What a tool call knows besides its arguments.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Drop)]
 pub struct CallContext<'a> {
     /// The arguments as the caller wrote them, before defaults ("given" in the rules).
     pub given: &'a Map,
@@ -74,11 +78,12 @@ pub trait Tools {
     ///
     /// Must not panic: a panic ends the process. Every failure is a [`ToolError`]. The
     /// answer is printed with its keys sorted, as the reference prints it.
+    #[unconfined]
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult;
 }
 
 /// The state of one session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub struct Session {
     /// Written only by [`handle`], through [`crate::phase::next`].
     pub(crate) phase: Phase,
@@ -94,46 +99,64 @@ pub struct Session {
 
 impl Session {
     /// A session that has seen no message.
+    #[total]
     pub fn new(server: ServerInfo) -> Session {
         Session { phase: Phase::Start, inline: false, peer_version: None, client: None, server }
     }
 
     /// A session that is open without a handshake, under `version`: what one request
     /// of the stateless HTTP lifecycle is served in.
+    #[total]
     pub fn direct(server: ServerInfo, version: &str) -> Session {
         Session {
             phase: Phase::Open,
             inline: false,
-            peer_version: Some(version.to_string()),
+            peer_version: Some(String::from(version)),
             client: None,
             server,
         }
     }
 
+    #[total]
     pub fn is_open(&self) -> bool {
-        self.phase == Phase::Open
+        match self.phase {
+            Phase::Open => true,
+            Phase::Start => false,
+            Phase::Failed => false,
+        }
     }
 
+    #[total]
     pub fn has_failed(&self) -> bool {
-        self.phase == Phase::Failed
+        match self.phase {
+            Phase::Failed => true,
+            Phase::Start => false,
+            Phase::Open => false,
+        }
     }
 
     /// What the client last said it is.
+    #[total]
     pub fn client(&self) -> Option<&ClientInfo> {
         self.client.as_ref()
     }
 
+    #[total]
     pub fn peer_version(&self) -> Option<&str> {
-        self.peer_version.as_deref()
+        match &self.peer_version {
+            Some(version) => Some(version.as_str()),
+            None => None,
+        }
     }
 
+    #[total]
     pub fn server(&self) -> &ServerInfo {
         &self.server
     }
 }
 
-/// What one message did.
-#[derive(Clone, Debug, PartialEq)]
+/// What one message did. `Debug` and `PartialEq` are in `show.rt`.
+#[derive(Clone, Drop)]
 pub struct Step {
     pub state: Session,
     /// The messages to send, in order. At most one today: the answer to a request.
@@ -143,12 +166,13 @@ pub struct Step {
 }
 
 /// Why a session failed: the fatal message for a first message that is not a request.
+#[total]
 pub(crate) fn refusal(message: &Incoming) -> String {
     let what = match message {
         Incoming::Notification(n) => format!("the notification {:?}", n.method),
-        Incoming::Response { .. } => "a response".to_string(),
-        Incoming::Error { .. } => "an error response".to_string(),
-        Incoming::Request(_) => "a request".to_string(),
+        Incoming::Response { .. } => String::from("a response"),
+        Incoming::Error { .. } => String::from("an error response"),
+        Incoming::Request(_) => String::from("a request"),
     };
     format!("the MCP handshake failed: expect initialized request, but received {what}")
 }
@@ -159,6 +183,7 @@ pub(crate) fn refusal(message: &Incoming) -> String {
 /// [`crate::phase::next`].
 ///
 /// [`classify`]: crate::opening::classify
+#[unconfined]
 pub(crate) fn start<T: Tools>(
     state: &mut Session,
     request: &Request,
@@ -185,6 +210,7 @@ pub(crate) fn start<T: Tools>(
 
 /// A request of an open session (and `initialize` or `server/discover` before it).
 /// `opening` is true for the `initialize` that opens the session.
+#[unconfined]
 pub(crate) fn dispatch<T: Tools>(
     state: &mut Session,
     request: &Request,
@@ -195,7 +221,7 @@ pub(crate) fn dispatch<T: Tools>(
     let id = request.id.clone();
     let requested = meta_version(&request.meta);
     let version: Option<String> = match requested {
-        Some(version) => Some(version.to_string()),
+        Some(version) => Some(String::from(version)),
         None => state.peer_version.clone(),
     };
     let modern = match &version {
@@ -207,7 +233,7 @@ pub(crate) fn dispatch<T: Tools>(
     let mut needs_meta = false;
     if initialize.is_none() {
         if let Some(requested) = requested {
-            if !SUPPORTED_VERSIONS.contains(&requested) {
+            if !crate::opening::supported(requested) {
                 return Outgoing::Error { id: Some(id), error: unsupported_version(requested) };
             }
         }
@@ -228,7 +254,7 @@ pub(crate) fn dispatch<T: Tools>(
 
     if let Some(params) = initialize {
         let negotiated = negotiate(&params.version);
-        state.peer_version = Some(if opening { negotiated.to_string() } else { params.version });
+        state.peer_version = Some(if opening { String::from(negotiated) } else { params.version });
         state.client = Some(params.client);
         let result = ObjectBuilder::new()
             .field("protocolVersion", negotiated)
@@ -282,10 +308,14 @@ pub(crate) fn dispatch<T: Tools>(
                     if let Some(client) = crate::opening::meta_client(&request.meta) {
                         state.client = Some(client);
                     }
+                    let protocol_version = match &version {
+                        Some(version) => Some(version.as_str()),
+                        None => None,
+                    };
                     let context = CallContext {
                         given: &arguments,
                         client: state.client.as_ref(),
-                        protocol_version: version.as_deref(),
+                        protocol_version,
                         request_id: &request.id,
                     };
                     let outcome = run_tool(tools, name, &arguments, caller, &context);
@@ -314,6 +344,7 @@ pub(crate) fn dispatch<T: Tools>(
 
 /// Validates and runs one tool call: the name, the schema, the rules, then the tool.
 /// The answer has its keys sorted at every level, as the reference's `Value` prints.
+#[unconfined]
 pub fn run_tool<T: Tools>(
     tools: &mut T,
     name: &str,
@@ -325,18 +356,21 @@ pub fn run_tool<T: Tools>(
         let catalog = tools.catalog();
         if catalog.find(name).is_none() {
             let mut names = String::new();
-            for (i, def) in catalog.defs().iter().enumerate() {
-                if i > 0 {
+            let mut first = true;
+            for def in catalog.defs() {
+                if !first {
                     names.push_str(", ");
                 }
-                names.push_str(&def.name);
+                names.push_str(def.name.as_str());
+                first = false;
             }
             return Err(ToolError::invalid("tool", &format!("no tool named {name:?}; the tools are {names}")));
         }
         catalog.validate_arguments(name, &Value::Object(arguments.clone()))?
     };
-    let Value::Object(validated) = validated else {
-        return Err(ToolError::internal("validated arguments are not an object"));
+    let validated = match validated {
+        Value::Object(validated) => validated,
+        _ => return Err(ToolError::internal("validated arguments are not an object")),
     };
     rules::check(name, arguments)?;
     let mut answer = tools.call(name, &validated, caller, context)?;
@@ -347,6 +381,7 @@ pub fn run_tool<T: Tools>(
 /// A tool's answer as an MCP result: the JSON as `structuredContent` and once more as
 /// text; for a failure the error body of contract 3.3, with `isError`. Under protocol
 /// 2026-07-28 it starts with `resultType`.
+#[total]
 pub fn tool_result(outcome: ToolResult, modern: bool) -> Value {
     let (body, failed) = match outcome {
         Ok(body) => (body, false),
@@ -362,26 +397,32 @@ pub fn tool_result(outcome: ToolResult, modern: bool) -> Value {
 
 /// `[{"type":"text","text":<the JSON>}]`; `sorted` puts `text` first, as a
 /// `serde_json::Value` prints it.
+#[total]
 fn text_content(body: &Value, sorted: bool) -> Value {
-    let text = exo_json::to_string(body);
+    let text = exo_json_rt::to_string(body);
     let block = if sorted {
         ObjectBuilder::new().field("text", text).field("type", "text").build()
     } else {
         ObjectBuilder::new().field("type", "text").field("text", text).build()
     };
-    Value::Array(vec![block])
+    let mut blocks = Vec::new();
+    blocks.push(block);
+    Value::Array(blocks)
 }
 
+#[total]
 fn capabilities() -> Value {
     ObjectBuilder::new().field("tools", Value::Object(Map::new())).build()
 }
 
+#[total]
 fn server_info(server: &ServerInfo) -> Value {
     ObjectBuilder::new().field("name", server.name.as_str()).field("version", server.version.as_str()).build()
 }
 
 /// The version `initialize` answers: the client's when the server speaks it and it has
 /// a handshake, else the newest that has one.
+#[total]
 pub fn negotiate(requested: &str) -> &'static str {
     for version in SUPPORTED_VERSIONS {
         if version == requested && version < NO_INITIALIZE {
@@ -391,6 +432,7 @@ pub fn negotiate(requested: &str) -> &'static str {
     LATEST_WITH_INITIALIZE
 }
 
+#[total]
 pub fn unsupported_version(requested: &str) -> RpcError {
     let mut supported = Vec::with_capacity(SUPPORTED_VERSIONS.len());
     for version in SUPPORTED_VERSIONS {
@@ -398,7 +440,7 @@ pub fn unsupported_version(requested: &str) -> RpcError {
     }
     RpcError {
         code: UNSUPPORTED_PROTOCOL_VERSION,
-        message: "Unsupported protocol version".to_string(),
+        message: String::from("Unsupported protocol version"),
         data: Some(
             ObjectBuilder::new().field("requested", requested).field("supported", Value::Array(supported)).build(),
         ),
@@ -406,46 +448,73 @@ pub fn unsupported_version(requested: &str) -> RpcError {
 }
 
 /// The message of rmcp's "missing metadata" error, without a prefix.
+#[total]
 pub fn missing_meta_message(missing: &[&str]) -> String {
-    format!("request _meta is missing or has malformed required fields: {}", missing.join(", "))
+    let mut text = String::from("request _meta is missing or has malformed required fields: ");
+    let mut first = true;
+    for key in missing {
+        if !first {
+            text.push_str(", ");
+        }
+        text.push_str(key);
+        first = false;
+    }
+    text
 }
 
+#[total]
 fn missing_meta_error(missing: &[&str]) -> RpcError {
     RpcError { code: INVALID_PARAMS, message: missing_meta_message(missing), data: None }
 }
 
 /// The name and arguments of a `tools/call` that rmcp reads as one.
-/// The arguments are the twin's values, for [`run_tool`] and [`Tools`].
+#[total]
 fn tool_call(request: &Request) -> Option<(String, Map)> {
     use exo_json_rt::Value as V;
-    let params = request.params.as_ref()?;
+    let params = match &request.params {
+        Some(params) => params,
+        None => return None,
+    };
     for key in ["name", "arguments", "inputResponses", "requestState"] {
         if is_repeated(request, key) {
             return None;
         }
     }
-    let name = params.get("name")?.as_str()?;
+    let name = match params.get("name") {
+        Some(name) => match name.as_str() {
+            Some(name) => name,
+            None => return None,
+        },
+        None => return None,
+    };
     let arguments = match params.get("arguments") {
-        None | Some(V::Null) => Map::new(),
-        Some(V::Object(arguments)) => map_to_twin(arguments),
+        None => Map::new(),
+        Some(V::Null) => Map::new(),
+        Some(V::Object(arguments)) => arguments.clone(),
         Some(_) => return None,
     };
     match params.get("inputResponses") {
-        None | Some(V::Null) | Some(V::Object(_)) => {}
+        None => {}
+        Some(V::Null) => {}
+        Some(V::Object(_)) => {}
         Some(_) => return None,
     }
     match params.get("requestState") {
-        None | Some(V::Null) | Some(V::String(_)) => {}
+        None => {}
+        Some(V::Null) => {}
+        Some(V::String(_)) => {}
         Some(_) => return None,
     }
-    Some((name.to_string(), arguments))
+    Some((String::from(name), arguments))
 }
 
 /// What is wrong with the `params` of a `tools/call` request that could not be read as
 /// one: the field, and the reason.
+#[total]
 pub fn malformed_call(request: &Request) -> ToolError {
-    let Some(params) = &request.params else {
-        return ToolError::invalid("tool", "a tools/call request needs params with a tool name");
+    let params = match &request.params {
+        Some(params) => params,
+        None => return ToolError::invalid("tool", "a tools/call request needs params with a tool name"),
     };
     use exo_json_rt::Value as V;
     match params.get("name") {
@@ -454,9 +523,9 @@ pub fn malformed_call(request: &Request) -> ToolError {
         None => return ToolError::invalid("tool", "a tools/call request needs the name of a tool"),
     }
     match params.get("arguments") {
-        None | Some(V::Null) | Some(V::Object(_)) => {
-            ToolError::invalid("arguments", "the request could not be read as a tool call")
-        }
+        None => ToolError::invalid("arguments", "the request could not be read as a tool call"),
+        Some(V::Null) => ToolError::invalid("arguments", "the request could not be read as a tool call"),
+        Some(V::Object(_)) => ToolError::invalid("arguments", "the request could not be read as a tool call"),
         Some(_) => ToolError::invalid("arguments", "arguments must be a JSON object of the tool's parameters"),
     }
 }

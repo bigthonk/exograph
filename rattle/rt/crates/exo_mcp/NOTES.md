@@ -5,10 +5,12 @@ crate name are `exo_mcp_rt` (`//rt/crates/exo_mcp:exo_mcp_rt`), so the different
 tests can link the Rust-dialect twin `//rust/crates/exo_mcp` beside it.
 
 The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex` and
-`exo_access`. This crate depends on those same dialect crates, and on
-`//rt/crates/exo_json:exo_json_rt` for the values it decodes (the task allows that one
-native dependency). It does not depend on `exo_tools`: the twin does not, and
-`exo_tools` depends on `exo_mcp`.
+`exo_access`. This crate depends on their native rewrites `exo_json_rt`, `exo_regex_rt`
+and `exo_access_rt`, and still on the twin's `//rust/crates/exo_http` for the HTTP
+transport, which is the next part to port. The differential tests depend on
+`//rust/crates/exo_mcp`, `exo_json` and `exo_access` (`exo_regex` comes in through
+`exo_mcp`). It does
+not depend on `exo_tools`: the twin does not, and `exo_tools` depends on `exo_mcp`.
 
 ## Layout
 
@@ -19,9 +21,14 @@ native dependency). It does not depend on `exo_tools`: the twin does not, and
 | `jsonrpc.rt` | plain Rattle | `RequestId`, `Request`, `Notification`, `Incoming`, `DecodeError`, `decode` and its readers, over `exo_json_rt` values |
 | `opening.rt` | plain Rattle | `ClientInfo`, the protocol constants, `classify`, `opens`, `supported`, and rmcp's readings of `initialize`, `_meta`, capabilities and `clientInfo` |
 | `machine.rt` | plain Rattle | `handle` (re-exported as `session::handle`), `#[unconfined]`, with a contract |
-| `reply.rt` | Rust dialect | `Outgoing`, `RpcError`, `RequestId::to_value`, `Debug` for the decoded messages, and `to_twin` / `map_to_twin` |
-| the other `src/*.rt` | Rust dialect | the twin's modules, same API |
-| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt` |
+| `error.rt` | plain Rattle, `#[total]` | `ToolError`, its error body and the cut to `ANSWER_MAX_BYTES` |
+| `schema.rt` | plain Rattle, `#[total]` | `Catalog`, `ToolDef`, the `$ref` inlining, the lint, the validator, `served`, over `exo_regex_rt` patterns |
+| `rules.rt` | plain Rattle, `#[total]` | the rules a schema cannot state |
+| `reply.rt` | plain Rattle, `#[total]` | `Outgoing`, `RpcError`, `RequestId::to_value` |
+| `session.rt` | plain Rattle | `Session`, `Tools`, `start`, `dispatch`, `run_tool` (`#[unconfined]`, as `Tools::call` is), the rest `#[total]` |
+| `show.rt` | Rust dialect | `Debug` and `PartialEq` for the types that hold JSON values, for the tests |
+| `stdio.rt`, `limits.rt`, `serde_text.rt`, `http.rt`, `http_checks.rt`, `contract.rt` | Rust dialect | the twin's modules, on `exo_json_rt`, `exo_access_rt` and the twin's `exo_http` |
+| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt` and `validation.rt` |
 
 `jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
 edges the proved scanners refuse: `skip_space` past the end returns `at`, and
@@ -35,8 +42,8 @@ has failed it answers nothing. Otherwise it classifies the request
 from `session::start` (before the session opens, which branches on the same class) or
 `session::dispatch`, writes the phase once with `phase::next`, and pushes the one
 answer. Any other message gets no answer, and the phase `phase::next(was, false, _)`.
-`start` and `dispatch` are the twin's dialect code; they build the answer, and do not
-decide the phase or the answer count.
+`start` and `dispatch` build the answer, and do not decide the phase or the answer
+count.
 
 ## API differences from the twin
 
@@ -45,13 +52,21 @@ decide the phase or the answer count.
   `missing_meta`, `capabilities_ok` and `client_info` read `exo_json_rt` values. That
   is what makes `decode` and `classify` total. `DecodeError::Syntax` holds an
   `exo_json_rt::Error` (same kinds, offsets and `Display`).
-- `Request`, `Notification` and `Incoming` derive `Clone` but not `PartialEq`, because
-  `exo_json_rt::Map` has no `PartialEq` (its NOTES say why). `Debug` is written by hand
-  in `reply.rt` and prints the maps as JSON.
-- `Outgoing`, `RpcError`, `Tools`, `CallContext`, the schema and the rules keep the
-  twin's `exo_json` values. `session::dispatch` converts the `tools/call` arguments
-  with `reply::map_to_twin`, which keeps the keys in order and each number as the
-  same kind (integer or float).
+- `Outgoing`, `RpcError`, `ToolError`, `ToolDef`, `Catalog`, `Tools`, `CallContext`,
+  the schema and the rules hold and take `exo_json_rt` values, and `Tools::call` and
+  `CallContext` take `exo_access_rt::Caller`. The `tools/call` arguments go to the
+  tool as decoded, with no conversion.
+- `Request`, `Notification`, `Incoming`, `Outgoing`, `RpcError`, `ToolError`,
+  `ToolDef`, `Catalog` and `Step` have no derived `Debug` or `PartialEq`, because
+  `exo_json_rt::Value` has neither (its NOTES say why). `show.rt` writes them by hand,
+  in the Rust dialect, for the tests: values print as JSON and compare as
+  `Value::equals`.
+- `Tools::call` is `#[unconfined]`: a tool reads the index and the vault. So
+  `session::start`, `dispatch` and `run_tool`, which call it, are `#[unconfined]` too.
+- A pattern of a contract file that does not compile is refused with the message
+  `schema pattern "<p>" does not compile`, without the twin's `: <regex error>`:
+  `exo_regex_rt`'s error text is its `Display`, which is Rust-dialect code that total
+  code can't call. Only a broken contract file reaches it.
 - `RequestId::from_value` reads a float id from its bits (`exact_integer`), not with
   `fract`, `abs` and `as`. The answers are the same; the differential test checks them.
 
@@ -65,6 +80,20 @@ fail on exactly the clause it breaks: `handle` passing `false` as the bit fails
 it fails `class` and `opens_bit`, and `is_string_list` testing for objects fails its
 contract and loop invariant.
 
+- **The JSON layer is total.** Every function of `error.rt`, `schema.rt`,
+  `rules.rt` and `reply.rt`, and every function of `session.rt` but the three that
+  run a tool, is `#[total]`: it ends, does not panic and does no IO, on any value.
+  That covers `Catalog::from_json` and `contract`, the lint, the `$ref` inlining, the
+  validator (`validate_arguments`, every keyword), `served`, `canonical_json`,
+  `first_repeat`, the rules, `ToolError::to_json` and its cut, `tool_result`,
+  `unsupported_version`, `negotiate` and `malformed_call`. The four recursions
+  (`walk`, `lint_at`, `inline_refs`, `served_at`) follow the schema and stop past
+  `MAX_SCHEMA_DEPTH`; their size is `33 - depth` (`proofs/Invariants.antt`), and a
+  recursion that does not go one level deeper fails the build (planted: `walk` on
+  an array's items at the same depth fails `walk-smaller`). The loops over a map's
+  entries are measured by the entries left. Regular expressions are
+  `exo_regex_rt`'s, whose `Regex::new` and `is_match` are total. No functional
+  contract yet: the differential tests check the answers.
 - **Decoding is total.** `jsonrpc::decode` is `#[total]`: for every byte slice it ends,
   does not panic and does no IO. So are `from_value`, `split_params`, `object_keys`,
   `ignorable`, `is_standard_method`, `RequestId::from_value` and `exact_integer`. Map
@@ -142,18 +171,17 @@ contract and loop invariant.
   tests check.
 - **The answer is not proved to answer the request.** `handle` proves how many answers
   there are, not their ids or bodies. The bodies come from `session::start` and
-  `dispatch` (dialect code, the twin's port), the schema, the rules and the tools;
-  their bytes are checked against the twin.
+  `dispatch`, the schema, the rules and the tools; their bytes are checked against
+  the twin.
+- **The JSON layer has no functional contract.** The schema walk is not proved to
+  follow JSON Schema, nor the rules their wording, nor the error cut its bound; all
+  are total, and `validation.rt` compares them with the twin.
 - **`stdio::on_line`, `LineReader::next` and `serve` have no contract.** They are
   dialect code that does IO. `on_line` is outside the one-response rule, as in the
   twin: a line that is JSON but not a message is answered with `-32600` without
   reading the phase, and a syntax error or an over-long line is dropped. Each
   `take_line` call is proved; that the budgets add up across fills is tested, by the
   trickle differential test.
-- **`reply::map_to_twin` is not proved to keep the JSON.** It is a dialect copy,
-  bounded at 128 levels (deeper than the parser allows). It keeps the key order and
-  the number kind; `values_cross_to_the_twin_unchanged` compares it with the twin's
-  parse of the same text.
 - **HTTP session limits and the lockout are tested, not proved.** `http`,
   `http_checks`, `limits` and `serde_text` are the twin's dialect modules.
 
@@ -185,8 +213,33 @@ All of these compare with `//rust/crates/exo_mcp`:
   `\r\n`, fail the handshake, and open on the 2026 metadata protocol.
 - `overlong_lines_match_the_rust_twin` and `trickle_lines_match_the_rust_twin`: the
   line limit at `max = 16`, and a reader that yields one byte at a time.
-- `values_cross_to_the_twin_unchanged`: `to_twin` and `map_to_twin` against the
-  twin's parse of the same text: the printed JSON (key order, number kinds) and `==`.
+- `values_print_as_the_twin_prints`: the same texts parsed by `exo_json_rt` and by
+  the twin print the same, before and after `sort_all_keys` (tool arguments reach a
+  tool as `exo_json_rt` values, and the answer prints them).
+- `validation_matches_the_rust_twin` (`validation.rt`): `validate_arguments` and
+  `rules::check` on every call of the reference corpus, and on each accepted call
+  with one argument removed, set to each of 25 stand-ins (every JSON kind, the edges
+  of `i64` and of 2^53, texts that miss the patterns, repeated items, `[3,3]`), or
+  each missing property added as each stand-in: over 20,000 calls, the same
+  validated value or the same error body, byte for byte.
+- `hand_made_schemas_match_the_rust_twin`: 12 schemas the contract file does not
+  have (float bounds, printed as Rust prints an `f64`; integer bounds past 2^53;
+  lengths in characters; `uniqueItems` with keys in another order; open and closed
+  objects; `enum` of every kind) against 29 values.
+- `the_catalog_matches_the_rust_twin`: what `tools/list` announces, each inlined
+  input schema and each `served` schema.
+- `bad_contract_files_fail_as_in_the_rust_twin`: 22 broken contract files fail with
+  the twin's message; a pattern that does not compile fails with the twin's message
+  up to the regex error's own text.
+- `error_bodies_match_the_rust_twin`: error bodies under and over the answer cap:
+  texts that start with one or two ASCII bytes and go on in two- and three-byte
+  characters (so byte 4096 falls inside a character), long `field` and `reason`,
+  4,000 and 70,000 candidates.
+- `stdio_matches_the_rust_twin` also runs six names a client chooses (quotes,
+  backslashes, control characters, non-ASCII, invisible characters, a surrogate
+  pair) as a tool name and as the method of a first notification, which the answer
+  and the log print with `{:?}`; `bad_contract_files_fail_as_in_the_rust_twin` runs
+  them as schema keywords.
 - `http_checks_match_the_rust_twin`: `is_legacy_request`,
   `validate_request_meta_version`, `validate_standard_headers` and
   `has_per_request_version` on 11 bodies (`initialize`, `ping`, notifications, a
@@ -203,7 +256,9 @@ All of these compare with `//rust/crates/exo_mcp`:
 
 Planting a sign error in `exact_integer` fails `decode_matches_the_rust_twin` and
 `ids_match_the_rust_twin`; dropping `2024-11-05` from `supported` fails
-`opening_matches_the_rust_twin`.
+`opening_matches_the_rust_twin`; cutting an error text one byte short fails
+`error_bodies_match_the_rust_twin`; refusing `lines` whose first equals its last
+fails `validation_matches_the_rust_twin`.
 
 The twin's own unit tests are ported as well, including the reference tables and
 the HTTP cases against the reference binary.
@@ -213,10 +268,16 @@ the HTTP cases against the reference binary.
 - A `.rs` crate root makes every function of that crate unconfined. Search:
   `rattle/tests/dialect/README.md`, and the `.rs` roots under
   `rattle/rust/crates/exo_json`, `exo_http`, `exo_regex` and `exo_access`.
-- The crate root stays `#![dialect(Rust)]` until the schema and rules can drop
-  `//rust/crates/exo_regex` for a native regex crate; the plain modules opt in one by
-  one. (exo_json_rt's accessor contracts, which this crate's proofs now use, closed
-  the earlier gap that blocked the opening proofs.)
+- The crate root stays `#![dialect(Rust)]` until the HTTP transport runs on
+  `exo_http_rt` and the stdio transport is plain; the plain modules opt in one by
+  one.
+- `exo_json_rt::Value`'s `Display` and `exo_json_rt::Error`'s `Display` leave a goal
+  that the formatter may fail (`format!format-allowed`), so total code prints a
+  value with `exo_json_rt::to_string` and an error from its `kind` and `offset`.
+- `exo_regex_rt::Error`'s message is its `Display`, Rust-dialect code; see the API
+  differences.
+- A `for` loop over a slice in a function that has a loop record needs its own
+  entry with a measure (`length now.x-iterator`), not only the loops over maps.
 - `f64::fract` and `f64::abs` have contracts in terms of `plain_floats`, but an
   `f64 → i64` cast needs a proof that the value fits, so `exact_integer` reads the bits.
 - `#[total]` on an enum does not cover a derived `Debug`. `phase::answers` matches
@@ -226,16 +287,18 @@ the HTTP cases against the reference binary.
 
 ## Split
 
-The library is about 6,100 lines, past the thousand-line mark in
+The library is about 6,600 lines, past the thousand-line mark in
 `rattle/CONVENTIONS.md`. A clean split, each part depending only on the ones above
 it: `frame`, `phase`, `jsonrpc` and `opening` (plain Rattle, proved, depending only on
-`exo_json_rt`); `reply`, `schema`, `rules`, `error` and `contract`; `session`,
+`exo_json_rt`); `reply`, `schema`, `rules`, `error` and `contract` (plain Rattle,
+total, on `exo_json_rt` and `exo_regex_rt`); `session`,
 `machine` and `stdio`; `http`, `http_checks`, `limits` and `serde_text`. `http.rt`
 alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4` and
 `parse_event_id`, then the stream type.
 
 ## Lines
 
-Library sources 6079 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening` and `machine` are 1535), tests 4410, specs 338, proofs 98. The test root is
+Library sources 6587 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
+`opening`, `machine`, `error`, `schema`, `rules`, `reply` and `session` are 3592),
+tests 4796, specs 338, proofs 163. The test root is
 `src/tests.rt`.

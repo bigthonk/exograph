@@ -11,7 +11,13 @@ from Rattle.exo_mcp_rt.crate.given use
     opening-is_repeated-given,
     opening-is_string_list-given,
     opening-is_object_of_objects-given,
-    opening-icons_ok-given
+    opening-icons_ok-given,
+    error-impl-ToolError-to_json-given,
+    schema-impl-Catalog-lint_at-given,
+    schema-impl-Catalog-walk-given,
+    schema-inline_refs-given,
+    schema-served_at-given
+use Rattle.exo_mcp_rt.crate.given as given
 from native.List use length
 from Rattle.exo_mcp_rt.specs use no_nl, has_text, all_strings, all_objects, all_icons
 from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
@@ -79,4 +85,63 @@ opening-is_object_of_objects = record {
 abbrev pub opening-icons_ok {𝓁} : opening-icons_ok-given {𝓁, _}
 opening-icons_ok = record {
   loop-item = λ now. all_icons now.items.now ≡ all_icons now.item-iterator;
+}
+
+-- The loops over a map's entries: the iterator's model is the list still to come.
+abbrev pub error-impl-ToolError-to_json {𝓁} : error-impl-ToolError-to_json-given {𝓁, _}
+error-impl-ToolError-to_json = record {
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+}
+
+-- The schema walks recurse one level down the schema at a time, and stop past
+-- `MAX_SCHEMA_DEPTH` (32): each call is one deeper, so `33 - depth` falls.
+abbrev pub schema-impl-Catalog-lint_at-size {𝓁} : given.schema-impl-Catalog-lint_at-size-type {𝓁}
+schema-impl-Catalog-lint_at-size = λ _ _ _ depth. 33 - depth
+
+abbrev pub schema-impl-Catalog-walk-size {𝓁} : given.schema-impl-Catalog-walk-size-type {𝓁}
+schema-impl-Catalog-walk-size = λ _ _ _ _ depth. 33 - depth
+
+abbrev pub schema-inline_refs-size {𝓁} : given.schema-inline_refs-size-type {𝓁}
+schema-inline_refs-size = λ _ _ depth. 33 - depth
+
+abbrev pub schema-served_at-size {𝓁} : given.schema-served_at-size-type {𝓁}
+schema-served_at-size = λ _ depth. 33 - depth
+
+abbrev pub schema-impl-Catalog-lint_at {𝓁} : schema-impl-Catalog-lint_at-given {𝓁, _}
+schema-impl-Catalog-lint_at = record {
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-name = λ _. ⊤;
+  loop-name-measure = λ now. length now.name-iterator;
+}
+
+abbrev pub schema-impl-Catalog-walk {𝓁} : schema-impl-Catalog-walk-given {𝓁, _}
+schema-impl-Catalog-walk = record {
+  loop-item = λ _. ⊤;
+  loop-item-measure = λ now. length now.item-iterator;
+  loop-name = λ _. ⊤;
+  loop-name-measure = λ now. length now.name-iterator;
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-key-then-eq = λ _. ⊤;
+  loop-key-then-eq-measure = λ now. length now.key-iterator;
+  loop-name-then-eq = λ _. ⊤;
+  loop-name-then-eq-measure = λ now. length now.name-iterator;
+}
+
+abbrev pub schema-inline_refs {𝓁} : schema-inline_refs-given {𝓁, _}
+schema-inline_refs = record {
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-item = λ _. ⊤;
+  loop-item-measure = λ now. length now.item-iterator;
+}
+
+abbrev pub schema-served_at {𝓁} : schema-served_at-given {𝓁, _}
+schema-served_at = record {
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-name = λ _. ⊤;
+  loop-name-measure = λ now. length now.name-iterator;
 }

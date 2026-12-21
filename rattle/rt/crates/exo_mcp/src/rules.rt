@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The rules of a tool call that its JSON Schema cannot state, because no `oneOf`,
 //! `anyOf` or `allOf` may reach a client: "exactly one of" rules and arguments that
@@ -18,8 +18,10 @@
 //!
 //! An argument that does not apply to the chosen `op` is accepted when it carries its
 //! schema default (`depth: 1`, `mode: "literal"`): it asks for nothing.
+//!
+//! Every function here is `#[total]`.
 
-use exo_json::{Map, Value};
+use exo_json_rt::{Map, Value};
 
 use crate::error::ToolError;
 
@@ -30,6 +32,7 @@ type Rule = Result<(), ToolError>;
 
 /// Checks the rules of `tool` on arguments that already passed its schema. A tool this
 /// module has no rule for passes.
+#[total]
 pub fn check(tool: &str, given: &Map) -> Rule {
     match tool {
         "read" => read(given),
@@ -49,6 +52,7 @@ pub fn check(tool: &str, given: &Map) -> Rule {
 }
 
 /// The number of segments of a `PathGlob`: empty segments and `.` are not counted.
+#[total]
 pub fn path_glob_segments(pattern: &str) -> usize {
     let mut count = 0usize;
     for segment in pattern.split('/') {
@@ -60,9 +64,11 @@ pub fn path_glob_segments(pattern: &str) -> usize {
 }
 
 /// `path` as a `PathGlob` of at most [`PATH_GLOB_MAX_SEGMENTS`] segments.
+#[total]
 fn path_glob(given: &Map) -> Rule {
-    let Some(glob) = given.get("path").and_then(Value::as_str) else {
-        return Ok(());
+    let glob = match text_of(given, "path") {
+        Some(glob) => glob,
+        None => return Ok(()),
     };
     let segments = path_glob_segments(glob);
     if segments > PATH_GLOB_MAX_SEGMENTS {
@@ -74,11 +80,34 @@ fn path_glob(given: &Map) -> Rule {
     Ok(())
 }
 
+#[total]
 fn op(given: &Map) -> &str {
-    given.get("op").and_then(Value::as_str).unwrap_or("")
+    match text_of(given, "op") {
+        Some(op) => op,
+        None => "",
+    }
+}
+
+/// The member `key` when it is a string.
+#[total]
+fn text_of<'a>(given: &'a Map, key: &str) -> Option<&'a str> {
+    match given.get(key) {
+        Some(value) => value.as_str(),
+        None => None,
+    }
+}
+
+/// The member `key` when it is an array.
+#[total]
+fn array_of<'a>(given: &'a Map, key: &str) -> Option<&'a [Value]> {
+    match given.get(key) {
+        Some(value) => value.as_array(),
+        None => None,
+    }
 }
 
 /// Fails when any of `keys` was given, naming the first one.
+#[total]
 fn none_of(given: &Map, keys: &[&str], why: &str) -> Rule {
     for key in keys {
         if given.contains_key(key) {
@@ -89,10 +118,11 @@ fn none_of(given: &Map, keys: &[&str], why: &str) -> Rule {
 }
 
 /// Fails when `key` was given with anything but `default`.
+#[total]
 fn only_default(given: &Map, key: &str, default: &Value, why: &str) -> Rule {
     match given.get(key) {
         Some(value) => {
-            if value != default {
+            if !value.equals(default) {
                 return Err(ToolError::invalid(key, why));
             }
             Ok(())
@@ -102,13 +132,19 @@ fn only_default(given: &Map, key: &str, default: &Value, why: &str) -> Rule {
 }
 
 /// `repo` as exactly one repository id with no `*`, for an `op` that reads one file.
+#[total]
 fn one_repo(given: &Map, what: &str) -> Rule {
-    let Some(repos) = given.get("repo").and_then(Value::as_array) else {
-        return Err(ToolError::invalid("repo", &format!("{what} needs one repository id")));
+    let repos = match array_of(given, "repo") {
+        Some(repos) => repos,
+        None => return Err(ToolError::invalid("repo", &format!("{what} needs one repository id"))),
     };
-    let one = match (repos.len(), repos.first().and_then(Value::as_str)) {
-        (1, Some(id)) => !id.contains('*'),
-        _ => false,
+    let first = match repos.first() {
+        Some(first) => first.as_str(),
+        None => None,
+    };
+    let one = match first {
+        Some(id) => repos.len() == 1 && !id.contains('*'),
+        None => false,
     };
     if !one {
         return Err(ToolError::invalid(
@@ -120,12 +156,14 @@ fn one_repo(given: &Map, what: &str) -> Rule {
 }
 
 /// A `Lines` value: the schema guarantees two integers of at least 1.
+#[total]
 fn lines(given: &Map) -> Rule {
-    let Some(span) = given.get("lines").and_then(Value::as_array) else {
-        return Ok(());
+    let span = match array_of(given, "lines") {
+        Some(span) => span,
+        None => return Ok(()),
     };
-    let first = span.first().and_then(Value::as_f64).unwrap_or(0.0);
-    let last = span.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+    let first = number_at(span, 0);
+    let last = number_at(span, 1);
     if first > last {
         return Err(ToolError::invalid("lines", "the first line must not be after the last"));
     }
@@ -135,8 +173,21 @@ fn lines(given: &Map) -> Rule {
     Ok(())
 }
 
+/// The item at `index` as a float, or 0.
+#[total]
+fn number_at(items: &[Value], index: usize) -> f64 {
+    match items.get(index) {
+        Some(item) => match item.as_f64() {
+            Some(n) => n,
+            None => 0.0,
+        },
+        None => 0.0,
+    }
+}
+
 /// `read`: exactly one target: `anchor`; `repo` with `path`; `repo` with `commit`; or
 /// `note`.
+#[total]
 fn read(given: &Map) -> Rule {
     let mut targets: Vec<&str> = Vec::new();
     for key in ["anchor", "repo", "note"] {
@@ -190,6 +241,7 @@ fn read(given: &Map) -> Rule {
 
 /// `symbol`: `name` unless `op` is `outline`; `outline` takes one repository and the
 /// path of one file; `depth` belongs to `callers` and `callees`.
+#[total]
 fn symbol(given: &Map) -> Rule {
     let op = op(given);
     if op == "outline" {
@@ -210,6 +262,7 @@ fn symbol(given: &Map) -> Rule {
 /// `history`: `symbol` with `log`, `lines` with `blame`, `query` and `mode` with
 /// `pickaxe`, `group_by` with `activity`; `pickaxe` needs `query`, `activity` needs
 /// `group_by`, `blame` needs one repository and one path.
+#[total]
 fn history(given: &Map) -> Rule {
     let op = op(given);
     if op != "log" {
@@ -245,6 +298,7 @@ fn history(given: &Map) -> Rule {
 
 /// `links`: exactly one subject: `repo` (optionally with `path` and `symbol`), or `note`
 /// (optionally with `line_id`).
+#[total]
 fn links(given: &Map) -> Rule {
     match (given.contains_key("repo"), given.contains_key("note")) {
         (false, false) => Err(ToolError::invalid("repo|note", "give exactly one subject: repo, or note")),
@@ -254,8 +308,9 @@ fn links(given: &Map) -> Rule {
     }
 }
 
+#[total]
 fn count(given: &Map, key: &str) -> usize {
-    match given.get(key).and_then(Value::as_array) {
+    match array_of(given, key) {
         Some(items) => items.len(),
         None => 0,
     }
@@ -264,6 +319,7 @@ fn count(given: &Map, key: &str) -> usize {
 /// `note_append`: at least one observation or relation; `title` and `type` only when
 /// creating a note, which is when `expected_checksum` is left out; `effective_to` needs
 /// `effective_from`.
+#[total]
 fn note_append(given: &Map) -> Rule {
     if count(given, "observations").saturating_add(count(given, "relations")) == 0 {
         return Err(ToolError::invalid(
@@ -278,7 +334,7 @@ fn note_append(given: &Map) -> Rule {
             "is for creating a note; expected_checksum says the note already exists",
         )?;
     }
-    if let Some(observations) = given.get("observations").and_then(Value::as_array) {
+    if let Some(observations) = array_of(given, "observations") {
         for (i, observation) in observations.iter().enumerate() {
             if observation.get("effective_to").is_some() && observation.get("effective_from").is_none() {
                 return Err(ToolError::invalid(

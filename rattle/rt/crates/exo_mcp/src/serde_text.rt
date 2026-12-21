@@ -5,8 +5,8 @@
 //! The reference's HTTP transport puts that text into its `400` body (`Parse error:
 //! expected value at line 1 column 1`), so to answer with the same bytes this module
 //! walks the input the way `serde_json`'s reader does when it builds a `Value`, and
-//! stops where it stops. It decides nothing: whether text is JSON is `exo_json`'s
-//! call, and this is asked only for text `exo_json` refused.
+//! stops where it stops. It decides nothing: whether text is JSON is `exo_json_rt`'s
+//! call, and this is asked only for text `exo_json_rt` refused.
 //!
 //! No recursion: open arrays and objects are a stack, at most 127 deep, as in
 //! `serde_json`.
@@ -132,8 +132,8 @@ impl Reader<'_> {
         }
         // The grammar holds; what is left to refuse is a size no float has.
         let token = self.text.get(start..self.at).unwrap_or(&[]);
-        if let Err(error) = exo_json::parse_bytes(token) {
-            if error.kind == exo_json::ErrorKind::NumberOutOfRange {
+        if let Err(error) = exo_json_rt::parse_bytes(token) {
+            if error.kind == exo_json_rt::ErrorKind::NumberOutOfRange {
                 return Scan::Bad(self.here("number out of range"));
             }
         }

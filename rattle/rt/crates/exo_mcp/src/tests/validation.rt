@@ -1,0 +1,287 @@
+//! Differential tests of the JSON layer: the catalog, the schema walk, the rules and
+//! the error body, against `//rust/crates/exo_mcp` on the same inputs. This crate's
+//! side reads `exo_json_rt` values and the twin's reads `exo_json` values; both are
+//! compared as printed JSON.
+
+use super::reference_cases::{ACCEPTED, REFUSED};
+use super::{j, jt};
+
+/// What this crate says of a call's arguments: the validated value, or the error body,
+/// as JSON text. The rules run after the schema, on the arguments as given.
+fn ours(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> String {
+    let given = j(args);
+    match catalog.validate_arguments(tool, &given) {
+        Ok(validated) => match given.as_object() {
+            Some(map) => match crate::rules::check(tool, map) {
+                Ok(()) => format!("ok {}", exo_json_rt::to_string(&validated)),
+                Err(error) => format!("rule {}", exo_json_rt::to_string(&error.to_json())),
+            },
+            None => format!("ok {}", exo_json_rt::to_string(&validated)),
+        },
+        Err(error) => format!("schema {}", exo_json_rt::to_string(&error.to_json())),
+    }
+}
+
+#[unconfined]
+fn theirs(catalog: &exo_mcp::Catalog, tool: &str, args: &str) -> String {
+    let given = jt(args);
+    match catalog.validate_arguments(tool, &given) {
+        Ok(validated) => match given.as_object() {
+            Some(map) => match exo_mcp::rules::check(tool, map) {
+                Ok(()) => format!("ok {}", exo_json::to_string(&validated)),
+                Err(error) => format!("rule {}", exo_json::to_string(&error.to_json())),
+            },
+            None => format!("ok {}", exo_json::to_string(&validated)),
+        },
+        Err(error) => format!("schema {}", exo_json::to_string(&error.to_json())),
+    }
+}
+
+/// Values that stand in for an argument: every JSON kind, the edges of the integers
+/// and of a double that holds an integer exactly, and texts that miss the patterns.
+const STAND_INS: [&str; 25] = [
+    "null", "true", "false", "0", "-1", "1", "20.0", "1.5", "-0.0", "9007199254740992", "9007199254740993",
+    "-9007199254740992.0", "9007199254740994.0", "18446744073709551615", "4294967296", "1e300", r#""""#,
+    r#""x""#, r#""code://a""#, r#""org""#, "[]", r#"["a","a"]"#, r#"[1,2]"#, "[3,3]", "{}",
+];
+
+/// The arguments of `args` with one member taken out, or set to each stand-in, and
+/// with each property of the tool's schema that it lacks added as each stand-in.
+fn mutations(catalog: &crate::schema::Catalog, tool: &str, args: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    let value = j(args);
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return all,
+    };
+    let properties = catalog
+        .find(tool)
+        .and_then(|def| def.input_schema.get("properties"))
+        .and_then(|properties| properties.as_object());
+    if let Some(properties) = properties {
+        for name in properties.keys() {
+            if map.contains_key(name) {
+                continue;
+            }
+            for stand_in in STAND_INS {
+                let mut added = map.clone();
+                let _old = added.insert(name.as_str(), j(stand_in));
+                all.push(exo_json_rt::to_string(&exo_json_rt::Value::Object(added)));
+            }
+        }
+    }
+    for key in map.keys() {
+        let mut without = map.clone();
+        let _gone = without.remove(key);
+        all.push(exo_json_rt::to_string(&exo_json_rt::Value::Object(without)));
+        for stand_in in STAND_INS {
+            let mut changed = map.clone();
+            let _old = changed.insert(key.as_str(), j(stand_in));
+            all.push(exo_json_rt::to_string(&exo_json_rt::Value::Object(changed)));
+        }
+    }
+    all
+}
+
+/// Every call of the reference corpus, and each with one argument taken out or set to
+/// each stand-in: the same validated value, or the same error body, byte for byte.
+#[test]
+#[unconfined]
+fn validation_matches_the_rust_twin() {
+    let mine = crate::schema::Catalog::contract().unwrap();
+    let twin = exo_mcp::Catalog::contract().unwrap();
+    let mut calls: Vec<(String, String)> = Vec::new();
+    for (tool, args, _, _) in REFUSED {
+        calls.push((tool.to_string(), args.to_string()));
+    }
+    for (tool, args) in ACCEPTED {
+        calls.push((tool.to_string(), args.to_string()));
+        for changed in mutations(&mine, tool, args) {
+            calls.push((tool.to_string(), changed));
+        }
+    }
+    for name in crate::schema::TOOL_NAMES {
+        calls.push((name.to_string(), "{}".to_string()));
+        calls.push((name.to_string(), "[]".to_string()));
+        calls.push((name.to_string(), "null".to_string()));
+    }
+    let mut checked = 0usize;
+    for (tool, args) in &calls {
+        assert_eq!(ours(&mine, tool, args), theirs(&twin, tool, args), "{tool} {args}");
+        checked += 1;
+    }
+    assert!(checked > 20000, "{checked}");
+}
+
+/// Hand-made schemas, for the branches the contract file does not reach: float bounds
+/// (printed as Rust prints an `f64`), integer bounds, lengths in characters, open
+/// objects, arrays with no item schema, `enum` on every kind.
+#[test]
+#[unconfined]
+fn hand_made_schemas_match_the_rust_twin() {
+    let schemas = [
+        r#"{"type":"number","minimum":0.5,"maximum":1e21}"#,
+        r#"{"type":"number","minimum":-1e-7}"#,
+        r#"{"type":"integer","minimum":-3,"maximum":9007199254740993}"#,
+        r#"{"type":"string","minLength":2,"maxLength":3}"#,
+        r#"{"type":"string","pattern":"^(a|b)+$"}"#,
+        r#"{"type":"array","minItems":1,"maxItems":2,"uniqueItems":true}"#,
+        r#"{"type":"array","items":{"type":"integer"},"uniqueItems":true}"#,
+        r#"{"type":"object","properties":{"a":{"type":"integer","default":3}},"minProperties":1}"#,
+        r#"{"type":"object","additionalProperties":false,"properties":{"b":{},"a":{}},"required":["a"]}"#,
+        r#"{"enum":[1,"x",null,[1],{"k":true}]}"#,
+        r#"{"enum":[{"z":1,"k":true},[{"k":true}],0.0]}"#,
+        r#"{"type":"integer","enum":[1,2]}"#,
+        r#"{}"#,
+    ];
+    let values = [
+        "null", "0", "0.1", "0.5", "1e21", "1e22", "-1e-6", "-4", "-3", "3.0", "9007199254740992",
+        "9007199254740993", "1e300", r#""a""#, r#""é""#, r#""ééé""#, r#""ab""#, r#""abc!""#, "[]", "[1]",
+        "[1,1]", "[1,2,3]", r#"[{"b":1,"a":2},{"a":2,"b":1}]"#, "{}", r#"{"a":1}"#, r#"{"c":1}"#, r#"{"k":true}"#,
+        r#"{"a":[1]}"#, "true", "1.0", "2.0", "-0.0", r#"{"k":true,"z":1}"#, r#"[{"k":true}]"#,
+    ];
+    let mine = crate::schema::Catalog::contract().unwrap();
+    let twin = exo_mcp::Catalog::contract().unwrap();
+    for schema in schemas {
+        for value in values {
+            let ours = match mine.validate(&j(schema), &j(value)) {
+                Ok(out) => format!("ok {}", exo_json_rt::to_string(&out)),
+                Err(error) => format!("err {}", exo_json_rt::to_string(&error.to_json())),
+            };
+            let theirs = match twin.validate(&jt(schema), &jt(value)) {
+                Ok(out) => format!("ok {}", exo_json::to_string(&out)),
+                Err(error) => format!("err {}", exo_json::to_string(&error.to_json())),
+            };
+            assert_eq!(ours, theirs, "{schema} {value}");
+        }
+    }
+}
+
+/// The catalog: what `tools/list` announces, and each tool's inlined input schema.
+#[test]
+#[unconfined]
+fn the_catalog_matches_the_rust_twin() {
+    let mine = crate::schema::Catalog::contract().unwrap();
+    let twin = exo_mcp::Catalog::contract().unwrap();
+    assert_eq!(exo_json_rt::to_string(mine.listed()), exo_json::to_string(twin.listed()));
+    assert_eq!(mine.defs().len(), twin.defs().len());
+    for (a, b) in mine.defs().iter().zip(twin.defs().iter()) {
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.description, b.description);
+        assert_eq!(exo_json_rt::to_string(&a.annotations), exo_json::to_string(&b.annotations));
+        assert_eq!(exo_json_rt::to_string(&a.input_schema), exo_json::to_string(&b.input_schema));
+        assert_eq!(
+            exo_json_rt::to_string(&crate::schema::served(&a.input_schema)),
+            exo_json::to_string(&exo_mcp::schema::served(&b.input_schema))
+        );
+    }
+}
+
+/// Contract files that fail to load, each for another reason: the same message, but
+/// for a pattern that does not compile, where this crate leaves out the regex error's
+/// own text (NOTES.md).
+#[test]
+#[unconfined]
+fn bad_contract_files_fail_as_in_the_rust_twin() {
+    let files = [
+        "not json",
+        r#"{"tools":{}}"#,
+        r#"{"$defs":{}}"#,
+        r#"{"$defs":{},"tools":{}}"#,
+        r#"{"$defs":{},"tools":{"t":{}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":[]}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object","oneOf":[]}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"thing"}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":7}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"string","pattern":7}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"additionalProperties":1}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"properties":[]}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"integer","default":"x"}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object","properties":{"a":{"items":3}}}}}}"#,
+        r##"{"$defs":{"A":{"$ref":"#/$defs/A"}},"tools":{"t":{"inputSchema":{"$ref":"#/$defs/A"}}}}"##,
+        r##"{"$defs":{},"tools":{"t":{"inputSchema":{"$ref":"#/$defs/B"}}}}"##,
+        r##"{"$defs":{},"tools":{"t":{"inputSchema":{"$ref":{"a":1}}}}}"##,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"string"}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"annotations":[]}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"annotations":{"title":1}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"annotations":{"readOnlyHint":"yes"}}}}"#,
+        r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"object"},"annotations":{"title":null,"openWorldHint":true}}}}"#,
+    ];
+    let mut files: Vec<String> = files.iter().map(|file| file.to_string()).collect();
+    for name in super::differential::ODD_NAMES {
+        files.push(format!(r#"{{"$defs":{{}},"tools":{{"t":{{"inputSchema":{{"type":"object",{name}:1}}}}}}}}"#));
+    }
+    for file in &files {
+        let file = file.as_str();
+        let ours = match crate::schema::Catalog::from_json(file, &["t"]) {
+            Ok(catalog) => format!("ok {}", exo_json_rt::to_string(catalog.listed())),
+            Err(error) => format!("err {}", error.message),
+        };
+        let theirs = match exo_mcp::Catalog::from_json(file, &["t"]) {
+            Ok(catalog) => format!("ok {}", exo_json::to_string(catalog.listed())),
+            Err(error) => format!("err {}", error.message),
+        };
+        assert_eq!(ours, theirs, "{file}");
+    }
+    let bad_pattern = r#"{"$defs":{},"tools":{"t":{"inputSchema":{"type":"string","pattern":"("}}}}"#;
+    let ours = crate::schema::Catalog::from_json(bad_pattern, &["t"]).err().unwrap().message;
+    let theirs = exo_mcp::Catalog::from_json(bad_pattern, &["t"]).err().unwrap().message;
+    assert_eq!(ours, r#"internal: tools-v2.json: t: internal: schema pattern "(" does not compile"#);
+    assert!(theirs.starts_with(&ours), "{theirs}");
+}
+
+/// Error bodies, short and over the answer's cap: long texts cut at a character
+/// boundary, then `candidates` cut from the end.
+#[test]
+#[unconfined]
+fn error_bodies_match_the_rust_twin() {
+    let long = "é".repeat(3000);
+    let longer = "x".repeat(300_000);
+    // An odd number of ASCII bytes first, so that byte 4096 falls inside a character.
+    let odd = format!("x{}", "é".repeat(150_000));
+    let odd_three = format!("xy{}", "€".repeat(100_000));
+    let cases: Vec<(String, String, Vec<(String, String)>)> = vec![
+        ("not_found".to_string(), "short".to_string(), vec![]),
+        ("invalid_argument".to_string(), long.clone(), vec![("field".to_string(), format!("\"{long}\""))]),
+        ("invalid_argument".to_string(), odd.clone(), vec![("field".to_string(), format!("\"{odd_three}\""))]),
+        ("internal".to_string(), odd_three.clone(), vec![("reason".to_string(), format!("\"{odd}\""))]),
+        ("internal".to_string(), longer.clone(), vec![("reason".to_string(), format!("\"{long}\""))]),
+        (
+            "not_found".to_string(),
+            "m".to_string(),
+            vec![("candidates".to_string(), format!("[{}]", vec![format!("\"{}\"", "c".repeat(100)); 4000].join(",")))],
+        ),
+        (
+            "not_found".to_string(),
+            longer.clone(),
+            vec![
+                ("candidates".to_string(), format!("[{}]", vec!["\"abc\""; 70_000].join(","))),
+                ("checksum".to_string(), "\"sha256:0\"".to_string()),
+                ("index".to_string(), "3".to_string()),
+            ],
+        ),
+        ("refused".to_string(), "x".repeat(4096), vec![("field".to_string(), format!("\"{}\"", "y".repeat(4097)))]),
+    ];
+    for (code, message, extra) in &cases {
+        let mut mine = crate::error::ToolError::new(code, message);
+        let mut twin = exo_mcp::ToolError::new(code, message);
+        for (key, value) in extra {
+            mine = mine.with(key, j(value));
+            twin = twin.with(key, jt(value));
+        }
+        let ours = exo_json_rt::to_string(&mine.to_json());
+        let theirs = exo_json::to_string(&twin.to_json());
+        if message.len() > crate::error::ANSWER_MAX_BYTES {
+            let cut = mine.to_json();
+            let shown = cut.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()).unwrap_or("");
+            assert!(shown.ends_with("..."), "{code}: the message was not cut");
+        }
+        assert!(ours.len() <= crate::error::ANSWER_MAX_BYTES || theirs.len() > crate::error::ANSWER_MAX_BYTES);
+        assert_eq!(ours, theirs, "{code} {}", message.len());
+    }
+    assert_eq!(
+        exo_json_rt::to_string(&crate::error::ToolError::invalid("a.b", "is required").to_json()),
+        exo_json::to_string(&exo_mcp::ToolError::invalid("a.b", "is required").to_json())
+    );
+    assert_eq!(crate::error::ToolError::internal("x").message, exo_mcp::ToolError::internal("x").message);
+}

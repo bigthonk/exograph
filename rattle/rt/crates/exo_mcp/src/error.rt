@@ -1,20 +1,21 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! A tool's failure, as a value: the error body of contract 3.3.
 //!
 //! The reference's `Error::to_json` builds a `serde_json::Value`, whose objects print
-//! their keys sorted; [`ToolError::to_json`] sorts for the same bytes.
+//! their keys sorted; [`ToolError::to_json`] sorts for the same bytes. Every function
+//! here is `#[total]`.
 
-use exo_json::{Map, ObjectBuilder, Value};
+use exo_json_rt::{Map, ObjectBuilder, Value};
 
 /// The most bytes of compact JSON one answer holds (contract 3.2).
-pub const ANSWER_MAX_BYTES: usize = 256 * 1024;
+pub const ANSWER_MAX_BYTES: usize = 262144;
 /// What a shortened text of an error answer keeps, in bytes, before `...`.
 pub const ERROR_TEXT_KEEPS: usize = 4096;
 
 /// A failed tool call. `code` is one of the codes of contract 3.3; `message` is the
 /// whole message a client reads (for `invalid_argument` it starts with the field).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub struct ToolError {
     pub code: String,
     pub message: String,
@@ -25,53 +26,64 @@ pub struct ToolError {
 
 impl ToolError {
     /// An error with a code and the message as a client reads it.
+    #[total]
     pub fn new(code: &str, message: &str) -> ToolError {
-        ToolError { code: code.to_string(), message: message.to_string(), extra: Map::new() }
+        ToolError { code: String::from(code), message: String::from(message), extra: Map::new() }
     }
 
     /// The same error with one more member.
+    #[total]
     pub fn with(mut self, key: &str, value: Value) -> ToolError {
-        self.extra.insert(key, value);
+        let _old = self.extra.insert(key, value);
         self
     }
 
     /// `invalid_argument` naming `field`; the message reads `field: message`.
+    #[total]
     pub fn invalid(field: &str, message: &str) -> ToolError {
         let mut text = String::with_capacity(field.len().saturating_add(message.len()).saturating_add(2));
         text.push_str(field);
         text.push_str(": ");
         text.push_str(message);
-        ToolError::new("invalid_argument", &text).with("field", Value::from(field))
+        ToolError::new("invalid_argument", text.as_str()).with("field", Value::from(field))
     }
 
+    #[total]
     pub fn not_found(message: &str) -> ToolError {
         ToolError::new("not_found", message)
     }
 
+    #[total]
     pub fn refused(message: &str) -> ToolError {
         ToolError::new("refused", message)
     }
 
     /// `internal`; the message reads `internal: message`.
+    #[total]
     pub fn internal(message: &str) -> ToolError {
         let mut text = String::from("internal: ");
         text.push_str(message);
-        ToolError::new("internal", &text)
+        ToolError::new("internal", text.as_str())
     }
 
     /// The `field` of an `invalid_argument`.
+    #[total]
     pub fn field(&self) -> Option<&str> {
-        self.extra.get("field").and_then(Value::as_str)
+        match self.extra.get("field") {
+            Some(value) => value.as_str(),
+            None => None,
+        }
     }
 
     /// `{"error": {"code": .., "message": .., ...}}`, keys sorted, kept within
     /// [`ANSWER_MAX_BYTES`] as the reference keeps it.
+    #[total]
     pub fn to_json(&self) -> Value {
         let mut error = Map::new();
-        error.insert("code", self.code.as_str());
-        error.insert("message", self.message.as_str());
-        for (key, value) in self.extra.entries() {
-            error.insert(key.clone(), value.clone());
+        let _code = error.insert("code", self.code.as_str());
+        let _message = error.insert("message", self.message.as_str());
+        for (key, value) in self.extra.iter() {
+            let _old = error.insert(key, value.clone());
         }
         let mut body = ObjectBuilder::new().field("error", Value::Object(error)).build();
         body.sort_all_keys();
@@ -80,43 +92,67 @@ impl ToolError {
     }
 }
 
+/// The bytes of `body` as compact JSON.
+#[total]
 fn size(body: &Value) -> usize {
-    exo_json::to_string(body).len()
+    exo_json_rt::to_string(body).len()
 }
 
+/// Cuts a text to the last character boundary at or before [`ERROR_TEXT_KEEPS`] bytes
+/// and adds `...`; a text that fits is left alone.
+#[total]
 fn shorten(text: &mut String) {
     if text.len() <= ERROR_TEXT_KEEPS {
         return;
     }
-    let mut at = ERROR_TEXT_KEEPS;
-    while at > 0 && !text.is_char_boundary(at) {
-        at = at.saturating_sub(1);
-    }
+    let at = text.as_str().floor_char_boundary(ERROR_TEXT_KEEPS);
     text.truncate(at);
     text.push_str("...");
 }
 
+/// Shortens the string member `key` of the body's `error` object, if it is one.
+#[total]
+fn shorten_member(body: &mut Value, key: &str) {
+    let error = match body.get_mut("error") {
+        Some(error) => error,
+        None => return,
+    };
+    match error.get_mut(key) {
+        Some(Value::String(text)) => shorten(text),
+        _ => {}
+    }
+}
+
 /// Keeps an error body within `cap` bytes of compact JSON: long texts are cut to
 /// [`ERROR_TEXT_KEEPS`] bytes, then `candidates` loses its tail.
+#[total]
 fn bound_error(body: &mut Value, cap: usize) {
     if size(body) <= cap {
         return;
     }
-    for key in ["message", "field", "reason"] {
-        if let Some(Value::String(text)) = body.get_mut("error").and_then(|e| e.get_mut(key)) {
-            shorten(text);
-        }
-    }
+    shorten_member(body, "message");
+    shorten_member(body, "field");
+    shorten_member(body, "reason");
     let mut over = size(body).saturating_sub(cap);
     if over == 0 {
         return;
     }
-    if let Some(Value::Array(candidates)) = body.get_mut("error").and_then(|e| e.get_mut("candidates")) {
-        while over > 0 {
-            match candidates.pop() {
-                Some(gone) => over = over.saturating_sub(size(&gone).saturating_add(1)),
-                None => break,
-            }
+    let error = match body.get_mut("error") {
+        Some(error) => error,
+        None => return,
+    };
+    let candidates = match error.get_mut("candidates") {
+        Some(Value::Array(candidates)) => candidates,
+        _ => return,
+    };
+    let count = candidates.len();
+    for _ in 0..count {
+        if over == 0 {
+            break;
+        }
+        match candidates.pop() {
+            Some(gone) => over = over.saturating_sub(size(&gone).saturating_add(1)),
+            None => break,
         }
     }
 }

@@ -9,7 +9,7 @@
 
 use std::io::{Read, Write};
 
-use exo_access::Caller;
+use exo_access_rt::Caller;
 
 use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Outgoing};
 use crate::session::{self, ServerInfo, Session, Tools};

@@ -1,6 +1,6 @@
 //! Input meant to break things: nothing here may panic, hang or grow without bound.
 
-use exo_json::Value;
+use exo_json_rt::Value;
 
 use super::http::{fixture_with, send};
 use super::{INIT, answer, j, opened, say, server, stub, tool_error};
@@ -61,7 +61,7 @@ fn invalid_utf8_and_other_bytes() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");
     let call = j(lines[1]);
-    assert_eq!(call.get("result").unwrap().get("structuredContent").unwrap().get("given").unwrap().get("query"), Some(&Value::from("\u{1f600}\u{0}")));
+    assert_json!(call.get("result").unwrap().get("structuredContent").unwrap().get("given").unwrap().get("query"), Some(&Value::from("\u{1f600}\u{0}")));
 }
 
 #[test]

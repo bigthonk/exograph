@@ -1,8 +1,8 @@
 //! The session state machine, as a table of conversations. Every expected line is
 //! what the reference binary wrote for the same lines over stdio.
 
-use exo_access::{Caller, Chain};
-use exo_json::Value;
+use exo_access_rt::{Caller, Chain};
+use exo_json_rt::Value;
 
 use super::{INIT, answer, j, opened, say, server, stub, tool_error};
 use crate::jsonrpc::{Incoming, decode};
@@ -267,9 +267,9 @@ fn the_caller_and_the_client_reach_the_tool() {
     }
     let body = j(&last);
     let content = body.get("result").unwrap().get("structuredContent").unwrap();
-    assert_eq!(content.get("caller"), Some(&Value::from("person:alex > agent:claude-code")));
-    assert_eq!(content.get("client"), Some(&Value::from("cursor")), "the request's own clientInfo stays for the session");
-    assert_eq!(content.get("given"), Some(&j(r#"{"verbosity":"detailed"}"#)));
+    assert_json!(content.get("caller"), Some(&Value::from("person:alex > agent:claude-code")));
+    assert_json!(content.get("client"), Some(&Value::from("cursor")), "the request's own clientInfo stays for the session");
+    assert_json!(content.get("given"), Some(&j(r#"{"verbosity":"detailed"}"#)));
     assert_eq!(ClientInfo { name: " ".to_string(), version: String::new() }.harness(), None);
 }
 
@@ -277,13 +277,13 @@ fn the_caller_and_the_client_reach_the_tool() {
 fn a_long_error_is_cut_to_fit_an_answer() {
     let error = crate::error::ToolError::invalid(&"f".repeat(300_000), &"é".repeat(5000));
     let body = error.to_json();
-    let text = exo_json::to_string(&body);
+    let text = exo_json_rt::to_string(&body);
     assert!(text.len() < 16 * 1024, "{}", text.len());
     let message = body.get("error").unwrap().get("message").unwrap().as_str().unwrap();
     assert!(message.ends_with("..."));
     assert_eq!(message.len(), 4096 + 3);
     let many = Value::Array((0..40_000u32).map(|i| Value::from(format!("candidate-{i}"))).collect());
     let listed = crate::error::ToolError::new("ambiguous", "which").with("candidates", many).to_json();
-    let size = exo_json::to_string(&listed).len();
+    let size = exo_json_rt::to_string(&listed).len();
     assert!(size <= 256 * 1024 && size > 250 * 1024, "{size}");
 }

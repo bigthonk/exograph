@@ -2,14 +2,15 @@
 
 //! [`handle`]: one message of a session, in plain Rattle, with a contract.
 //!
-//! `handle` is unconfined, because the answer comes from the tools and the twin's JSON
-//! (`crate::session::start` and `dispatch`, in the Rust dialect). The decisions do not:
+//! `handle` is unconfined, because the answer comes from the tools
+//! (`crate::session::start` and `dispatch` call [`crate::session::Tools::call`]). The
+//! decisions do not:
 //! the number of answers is [`crate::phase::answers`], the next phase is
 //! [`crate::phase::next`], and the bit `next` reads is [`crate::opening::opens`] of
 //! [`crate::opening::classify`]. All of those are total and proved. The contract below
 //! says that `handle` follows them, whatever the tools do.
 
-use exo_access::Caller;
+use exo_access_rt::Caller;
 
 use crate::jsonrpc::Incoming;
 use crate::opening::{classify, opens};

@@ -1,7 +1,7 @@
 //! The rules of `src/mcp/rules.rs` and, with the schemas, everything the reference
 //! binary said to the calls of `reference_cases`.
 
-use exo_json::{Map, Value};
+use exo_json_rt::{Map, Value};
 
 use super::reference_cases::{ACCEPTED, REFUSED};
 use super::{answer, j, tool_error};
@@ -132,7 +132,7 @@ fn note_append_needs_a_line_and_a_title_only_when_creating() {
 fn the_reference_binarys_refusals() {
     assert!(REFUSED.len() > 250);
     for (tool, args, field, message) in REFUSED {
-        let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":{},"arguments":{args}}}}}"#, exo_json::to_string(&Value::from(*tool)));
+        let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":{},"arguments":{args}}}}}"#, exo_json_rt::to_string(&Value::from(*tool)));
         let (found_field, found_message) = tool_error(&answer(&line));
         assert_eq!((found_field.as_str(), found_message.as_str()), (*field, *message), "{tool} {args}");
     }
@@ -145,7 +145,7 @@ fn what_the_reference_binary_let_through() {
         let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#);
         let value = j(&answer(&line));
         let result = value.get("result").unwrap();
-        assert_eq!(result.get("isError"), Some(&Value::Bool(false)), "{tool} {args}");
-        assert_eq!(result.get("structuredContent").unwrap().get("tool"), Some(&Value::from(*tool)));
+        assert_json!(result.get("isError"), Some(&Value::Bool(false)), "{tool} {args}");
+        assert_json!(result.get("structuredContent").unwrap().get("tool"), Some(&Value::from(*tool)));
     }
 }
