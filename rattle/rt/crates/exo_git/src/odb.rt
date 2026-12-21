@@ -543,15 +543,15 @@ impl Odb {
             return Err(Error::NotFound(format!("no object {}", id.to_hex())));
         };
         let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
-        let inflated = match exo_inflate::decompress_to_vec(&raw, limit) {
+        let inflated = match exo_inflate_rt::decompress_to_vec(&raw, limit) {
             Ok(v) => v,
-            Err(exo_inflate::Error::TooSmall) => {
+            Err(exo_inflate_rt::Error::TooSmall) => {
                 return Err(Error::TooLarge(format!(
                     "{}: more than {max} bytes",
                     path.display()
                 )));
             }
-            Err(exo_inflate::Error::Invalid) => {
+            Err(exo_inflate_rt::Error::Invalid) => {
                 return Err(Error::Corrupt(format!(
                     "{}: not a zlib stream",
                     path.display()
@@ -684,7 +684,7 @@ impl Odb {
         } else {
             &bytes[bytes.len()..]
         };
-        let data = match exo_inflate::decompress_prefix_to_vec(stream, size) {
+        let data = match exo_inflate_rt::decompress_prefix_to_vec(stream, size) {
             Ok((data, _)) => data,
             Err(_) => {
                 return Err(self.in_pack(

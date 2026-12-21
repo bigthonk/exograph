@@ -7,8 +7,7 @@ database that reads loose objects and packs, repository discovery, refs on disk 
 revisions, and the walks over trees and commits, written in plain Rattle (`.rt`) with
 contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_git_rt`, so that its differential tests can link the Rust twin beside it. It depends
-on `//rust/crates/exo_hash` (SHA-1) and `//rust/crates/exo_inflate` (zlib), never on
-another stream's `rt` crate.
+on `exo_hash_rt` (SHA-1) and `exo_inflate_rt` (zlib).
 
 ## Scope
 
@@ -21,8 +20,9 @@ parsers (`index.rs`, `pack.rs`), the object database (`io.rs`, `odb.rs`), and re
 discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`), and the
 walks (`walk.rs`, apart from `by_name`, which was already here).
 
-This is the fifth pull request of the stream. Every module of the twin is now in this
-crate.
+This is the sixth pull request of the stream. Every module of the twin is in this
+crate. This change calls `exo_hash_rt` and `exo_inflate_rt` in place of the
+Rust-dialect twins.
 
 ## What is proved
 
@@ -93,6 +93,9 @@ or an axiom.
   safe name is relative and has no part that is empty, `.` or `..`, and joined to the git
   directory it stays under it (the twin's `NOTES.md`, property 7). `ref_candidates` is
   empty exactly when the name is not safe.
+- **`hash_object` and `inflate_loose` are total.** They call `exo_hash_rt::Sha1` and
+  `exo_inflate_rt::decompress_to_vec`, both total, so the two functions are no longer
+  `#[unconfined]` or `#[partial]`.
 
 ## Open goals
 
@@ -100,7 +103,7 @@ or an axiom.
   parsers' contracts give totality and the bounds above, not a functional spec of each
   field (a spec of commit headers, signatures and trees as functions on lists would be the
   next step, as `exo_der_rt` did for DER). The differential tests compare every field and
-  every error text with the twin (for `inflate_loose`, with `exo_inflate` and this crate's
+  every error text with the twin (for `inflate_loose`, with `exo_inflate_rt` and this crate's
   two pinned texts; see "Deliberate differences").
 - **`apply_delta` writes exactly the declared size, and each copy lies in the base.** The
   contract proves `out.len() ≤ max_result`. That `out.len()` equals the size the delta
@@ -124,10 +127,6 @@ or an axiom.
   algorithm on every tree they parse.
 - **Id round trips** (`Oid::from_hex(to_hex(x)) = x`, `Prefix::matches` against the hex
   digits) are tested, not proved; `Oid` has no model yet.
-- **`hash_object` and `inflate_loose` are proved memory safe only.** They call the
-  Rust-dialect crates, whose roots are `.rs` files, so they are `#[unconfined]` (confined
-  code cannot call them) and `#[partial]` (`#![total]` still asks them to end). What they do
-  with the bytes is `parse_loose` and `Oid::from_sha1`, which are proved.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt` and
   `src/fixtures.rt` are in the Rust dialect (`#![dialect(Rust)]`), `#[partial]` and
   `#[unconfined]`: their arithmetic checks at run time, and `assert_eq!` prints its values.
@@ -191,7 +190,7 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   the limit")` when the stream inflates past the limit and `Corrupt("loose object: not a
   zlib stream")` when it is not zlib; after that, `parse_loose`'s texts, which are the
   twin's. The twin's own texts for those two steps start with the object's path, so the
-  tests compare the zlib step to `exo_inflate::decompress_to_vec` and check these two texts
+  tests compare the zlib step to `exo_inflate_rt::decompress_to_vec` and check these two texts
   exactly, and compare the header step to the twin's `parse_loose`, text and all.
 - **Pack parsers** use `checked_add` where the twin uses `+` or `saturating_add`, and
   build the `TooLarge` and `Unsupported` texts with `push_str` rather than `format!`.
@@ -252,8 +251,8 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   - loose objects: every string of up to three of `b 0\01`, every cut of nine headers at
     the size limits, 40,000 mutated and random headers; `hash_object` and `loose_path` of
     300 bodies of each kind; `inflate_loose` of their zlib streams at three limits and
-    damaged, and of every cut of the loose object file git wrote, against the twin's
-    `decompress_to_vec` and `parse_loose`;
+    damaged, and of every cut of the loose object file git wrote, against
+    `exo_inflate_rt::decompress_to_vec` and the twin's `parse_loose`;
   - commits, tags and signatures: every cut of a commit (with `gpgsig`, repeated headers,
     `encoding`) and of a tag, and of a commit and a tag with SHA-256 ids, every byte of all
     four changed to seven bytes, every cut of ten signatures at the `i64` and zone limits,
@@ -352,7 +351,7 @@ from the loop invariants alone.
 
 | | Lines |
 |---|---|
-| Code (`src/`, without tests) | 5,064 |
+| Code (`src/`, without tests) | 5,055 |
 | Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 3,239 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 971 |
@@ -360,7 +359,7 @@ from the loop invariants alone.
 The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
 refs.rs`), 474 of `index.rs` and `pack.rs`, 849 of `io.rs` and `odb.rs`, 752 of
 `repo.rs`, `refstore.rs` and `rev.rs`, and 595 of `walk.rs`. A proved build of this
-crate takes about 17 seconds of Bazel time with the standard library's artifacts in the
+crate takes about 25 seconds of Bazel time with the standard library's artifacts in the
 shared cache, and the tests under a second.
 
 ### Where to split
@@ -395,8 +394,8 @@ pub const SHA1_LEN, SHA256_LEN, MIN_PREFIX_HEX, MODE_TREE, MODE_SYMLINK, MODE_GI
 pub fn parse_loose_header(&[u8]) -> Result<(Kind, u64, usize), Error>
 pub fn parse_loose(&[u8]) -> Result<(Kind, &[u8]), Error>
 pub fn loose_path(&Oid) -> (String, String)
-pub fn hash_object(Kind, &[u8]) -> Oid                                 // unconfined: exo_hash
-pub fn inflate_loose(&[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>), Error>  // unconfined: exo_inflate
+pub fn hash_object(Kind, &[u8]) -> Oid                                 // exo_hash_rt
+pub fn inflate_loose(&[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>), Error>  // exo_inflate_rt
 pub fn parse_commit(&[u8]) -> Result<Commit, Error>   // tree, parents, author, committer, encoding, extra, message
 pub fn parse_signature(&[u8]) -> Option<Signature>     // name, email, time, tz_minutes
 pub fn parse_tag(&[u8]) -> Result<Tag, Error>

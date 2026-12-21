@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use exo_inflate::{crc32, decompress_prefix_to_vec};
+use exo_inflate_rt::{crc32, decompress_prefix_to_vec};
 
 use crate::fixtures;
 use crate::*;
@@ -643,7 +643,7 @@ fn a_pack_and_index_that_git_wrote() {
     assert_eq!(parse_pack_header(&pack).unwrap(), 9);
     assert_eq!((index.count(), index.hash()), (9, HashKind::Sha1));
     assert_eq!(index.pack_checksum().unwrap(), &pack[pack.len() - 20..]);
-    assert_eq!(exo_hash::sha1(&pack[..pack.len() - 20]), pack[pack.len() - 20..]);
+    assert_eq!(exo_hash_rt::sha1(&pack[..pack.len() - 20]), pack[pack.len() - 20..]);
     let offsets = index.sorted_offsets(pack.len() as u64 - 20).unwrap();
     assert_eq!(offsets.len(), 9);
     assert_eq!(offsets[0], 12);

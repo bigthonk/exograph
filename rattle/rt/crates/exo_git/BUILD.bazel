@@ -9,11 +9,9 @@ rattle_library(
     name = "exo_git_rt",
     deps = [
         "@rattle//library/std",
-        # `hash_object` (SHA-1) and `inflate_loose` (zlib) call the Rust-dialect crates.
-        # Confined code cannot call a crate whose root is a .rs file, so those two
-        # functions are #[unconfined] and #[partial] (NOTES.md).
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_inflate",
+        # `hash_object` (SHA-1) and `inflate_loose` (zlib) call the native crates.
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_inflate:exo_inflate_rt",
     ],
     # The differential tests in src/differential.rt call the twin on the same inputs.
     test_deps = ["//rust/crates/exo_git"],

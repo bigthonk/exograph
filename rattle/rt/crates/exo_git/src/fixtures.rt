@@ -104,7 +104,7 @@ pub fn bytes(hex_lines: &[&str]) -> Vec<u8> {
     for line in hex_lines {
         hex.push_str(line);
     }
-    exo_hash::hex_decode(&hex).unwrap_or_default()
+    exo_hash_rt::hex_decode(&hex).unwrap_or_default()
 }
 
 /// A tree object's bytes from rows of mode, name and id.

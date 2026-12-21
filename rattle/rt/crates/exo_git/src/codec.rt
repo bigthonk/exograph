@@ -1,10 +1,5 @@
-//! The two functions that call the Rust-dialect crates: an object's SHA-1 id
-//! (`//rust/crates/exo_hash`) and a loose object file's inflation (`//rust/crates/exo_inflate`).
-//!
-//! Those crates' roots are `.rs` files, so their functions are unconfined, and confined code
-//! cannot call them. These two are `#[unconfined]`, and `#[partial]` because `#![total]`
-//! would still ask them to end (exo_der_rt's NOTES.md found the same). What they do with the
-//! bytes is the pure, proved code of `loose.rt` and `id.rt`.
+//! An object's SHA-1 id (`exo_hash_rt`) and a loose object file's inflation
+//! (`exo_inflate_rt`). Both callees are total, and so are these two functions.
 
 use crate::error::Error;
 use crate::id::{Kind, Oid};
@@ -31,10 +26,8 @@ fn decimal(n: usize) -> Vec<u8> {
 }
 
 /// The SHA-1 id of an object: the hash of `<kind> <size>\0` and the content.
-#[unconfined]
-#[partial]
 pub fn hash_object(kind: Kind, body: &[u8]) -> Oid {
-    let mut h = exo_hash::Sha1::new();
+    let mut h = exo_hash_rt::Sha1::new();
     h.update(kind.name().as_bytes());
     h.update(b" ");
     h.update(&decimal(body.len()));
@@ -46,17 +39,15 @@ pub fn hash_object(kind: Kind, body: &[u8]) -> Oid {
 /// A loose object file's bytes, inflated and split: what the twin's `Odb` does with a
 /// loose object after reading its file. The inflated object may be at most
 /// `max_object_bytes` plus 64 bytes of header, as in the twin.
-#[unconfined]
-#[partial]
 pub fn inflate_loose(raw: &[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>), Error> {
     let limit = max_object_bytes.saturating_add(64);
     let limit = if limit > usize::MAX as u64 { usize::MAX } else { limit as usize };
-    let inflated = match exo_inflate::decompress_to_vec(raw, limit) {
+    let inflated = match exo_inflate_rt::decompress_to_vec(raw, limit) {
         Ok(v) => v,
-        Err(exo_inflate::Error::TooSmall) => {
+        Err(exo_inflate_rt::Error::TooSmall) => {
             return Err(Error::TooLarge(String::from("loose object: more than the limit")));
         }
-        Err(exo_inflate::Error::Invalid) => {
+        Err(exo_inflate_rt::Error::Invalid) => {
             return Err(Error::corrupt("loose object: not a zlib stream"));
         }
     };
