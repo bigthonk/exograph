@@ -154,7 +154,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   invariant that the bytes are kept and the position does not move back.
   `skip_value`'s outer loop notes where a round began (`mark`, read only by the
   proof); its inner loop, which closes brackets, starts past `mark` and keeps so, so
-  each round eats a byte even when the inner loop runs.
+  each round eats a byte even when the inner loop stops at once without eating.
 - `Fields::read` (the trait) promises `keeps` of the reader it is given, so the generic
   `list` and `record` loops get their measures without knowing the type they read. A
   generic total function assumes its bounds' methods end, so each caller at a type
@@ -304,7 +304,8 @@ goal is closed with `proved = False`, and there is no axiom.
   nothing: it does not cover a derived `Debug` (a macro), and the trial refuses the
   mark on a type that derives one. A derived `Default` on a type without the mark is not
   total, so a generic total function bound by `Default` needs it written out on types
-  that keep a derived `Debug` (`logjson`'s four raw types).
+  that keep a derived `Debug` (the four types the reader builds: `RawLine`,
+  `RawReadSet`, `RawReadNote` and `types::NoteRead`).
 - No lemma or example answers the `finite` goal of a `for` loop over a `Vec`'s
   `IntoIter` (`remaining.at_most < endless`).
 - `str::split` yields an iterator (`specs.split.searching`,
