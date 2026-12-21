@@ -159,14 +159,17 @@ All of these give the same results on the same inputs; the differential tests ch
     damaged, and of every cut of the loose object file git wrote, against the twin's
     `decompress_to_vec` and `parse_loose`;
   - commits, tags and signatures: every cut of a commit (with `gpgsig`, repeated headers,
-    `encoding`) and of a tag, every byte of both changed to seven bytes, every cut of ten
-    signatures at the `i64` and zone limits, and 25,000 mutated and random inputs;
+    `encoding`) and of a tag, and of a commit and a tag with SHA-256 ids, every byte of all
+    four changed to seven bytes, every cut of ten signatures at the `i64` and zone limits,
+    and 25,000 mutated and random inputs;
   - trees: every cut of a tree with odd names and repeated names, every byte changed to seven
-    bytes, 5,000 mutations and 500 random trees with repeated names, each through
-    `parse_tree` (both hash kinds) and `by_name` (with and without submodules), against the
-    twin's `parse_tree` and its `by_name` copied line for line (it is private);
-  - refs: every cut of seven ref files and `packed-refs`, every byte changed to seven bytes,
-    and 10,000 mutations, through `parse_ref_file` and `parse_packed_refs`;
+    bytes and 5,000 mutations, for the tree with SHA-1 ids and with SHA-256 ids; 500 random
+    trees with repeated names for each id length; each through `parse_tree` with both hash
+    kinds and `by_name` (with and without submodules), against the twin's `parse_tree` and
+    its `by_name` copied line for line (it is private);
+  - refs: every cut of ten ref files and `packed-refs` (three with SHA-256 ids), every byte
+    changed to seven bytes, and 10,000 mutations, through `parse_ref_file` and
+    `parse_packed_refs`;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -221,7 +224,7 @@ from the loop invariants alone.
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 1,357 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,259 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,295 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 478 |
 

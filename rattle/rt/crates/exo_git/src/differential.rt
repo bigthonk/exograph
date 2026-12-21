@@ -484,8 +484,15 @@ fn check_inflate(raw: &[u8], max: u64) {
 #[partial]
 #[unconfined]
 fn hex_id(rng: &mut Rng) -> String {
+    hex_digits(rng, 40)
+}
+
+/// `n` random lowercase hex digits: 40 for a SHA-1 id, 64 for a SHA-256 one.
+#[partial]
+#[unconfined]
+fn hex_digits(rng: &mut Rng, n: usize) -> String {
     let mut s = String::new();
-    for _ in 0..40 {
+    for _ in 0..n {
         s.push(b"0123456789abcdef"[rng.below(16) as usize] as char);
     }
     s
@@ -502,6 +509,13 @@ fn commits_tags_and_signatures_match_the_twin() {
         "tree {t}\nparent {p}\nparent {t}\nauthor A U Thor <a@example.com> 1112911993 -0700\ncommitter C <c@x> 1112912053 +0545\nauthor again <x> 1 +0000\nencoding UTF-8\nencoding twice\ngpgsig a\n b\n \n c\nx-custom\n\nsubject\n\nbody\n"
     );
     let tag = format!("object {t}\ntype commit\ntag v1\ntagger T <t@x> 5 -0130\nobject {p}\n\nmessage\n");
+    // The same with SHA-256 ids (and one SHA-1 parent among them, which both accept).
+    let t2 = hex_digits(&mut rng, 64);
+    let p2 = hex_digits(&mut rng, 64);
+    let commit256 = format!(
+        "tree {t2}\nparent {p2}\nparent {t}\nauthor A <a@x> 1 +0000\ncommitter C <c@x> 2 -0100\n\nm\n"
+    );
+    let tag256 = format!("object {t2}\ntype tree\ntag v2\ntagger T <t@x> 5 -0130\n\nmessage\n");
     let signatures: [&[u8]; 10] = [
         b"A U Thor <author@example.com> 1112911993 -0700",
         b"  Spaced  Out  <  me@x  >   12   +0000  ",
@@ -514,7 +528,8 @@ fn commits_tags_and_signatures_match_the_twin() {
         b"n <e> 9223372036854775808 +9959",
         b"> backwards < 1 +0000",
     ];
-    let bases: [&[u8]; 2] = [commit.as_bytes(), tag.as_bytes()];
+    let bases: [&[u8]; 4] = [commit.as_bytes(), tag.as_bytes(), commit256.as_bytes(), tag256.as_bytes()];
+    assert!(parse_commit(commit256.as_bytes()).is_ok() && parse_tag(tag256.as_bytes()).is_ok());
     for base in bases {
         for len in 0..=base.len() {
             check_objects(&base[..len]);
@@ -534,7 +549,7 @@ fn commits_tags_and_signatures_match_the_twin() {
     }
     let alphabet = b"treeparentauthorcommitterobjecttypetaggerencoding <>@+-0123456789abcdef\n";
     for _ in 0..20_000 {
-        let base = if rng.below(3) == 0 { signatures[rng.below(10) as usize] } else { bases[rng.below(2) as usize] };
+        let base = if rng.below(3) == 0 { signatures[rng.below(10) as usize] } else { bases[rng.below(4) as usize] };
         let v = rng.mutate(base, alphabet);
         check_objects(&v);
     }
@@ -547,7 +562,12 @@ fn commits_tags_and_signatures_match_the_twin() {
 #[partial]
 #[unconfined]
 fn trees_and_their_sorted_views_match_the_twin() {
-    let id = exo_git::Oid::from_hex(crate::fixtures::HEAD).unwrap();
+    // The same entries with a SHA-1 id and with a SHA-256 id: `check_tree` reads each
+    // input with both hash kinds, so each tree is also read with the wrong one.
+    let ids = [
+        exo_git::Oid::from_hex(crate::fixtures::HEAD).unwrap(),
+        exo_git::Oid::from_hex(&format!("{}{}", crate::fixtures::HEAD, &crate::fixtures::FIRST[..24])).unwrap(),
+    ];
     let rows: [(&str, &[u8]); 9] = [
         ("100644", b"a.txt"),
         ("40000", b"a"),
@@ -559,48 +579,57 @@ fn trees_and_their_sorted_views_match_the_twin() {
         ("100644", b"a"),
         ("100644", b""),
     ];
-    let mut tree = Vec::new();
-    for (mode, name) in rows {
-        tree.extend_from_slice(mode.as_bytes());
-        tree.push(b' ');
-        tree.extend_from_slice(name);
-        tree.push(0);
-        tree.extend_from_slice(id.as_bytes());
-    }
-    for len in 0..=tree.len() {
-        check_tree(&tree[..len]);
-    }
-    for at in 0..tree.len() {
-        for b in [b' ', 0, b'0', b'7', b'8', b'/', 0xff] {
-            let mut v = tree.clone();
-            v[at] = b;
+    let mut rng = Rng { state: 0x0123_4567_89ab_cdef };
+    for id in &ids {
+        let mut tree = Vec::new();
+        for (mode, name) in rows {
+            tree.extend_from_slice(mode.as_bytes());
+            tree.push(b' ');
+            tree.extend_from_slice(name);
+            tree.push(0);
+            tree.extend_from_slice(id.as_bytes());
+        }
+        // The whole tree parses with its own hash kind, so the cuts below start from a
+        // success.
+        let own = if id.as_bytes().len() == 20 { HashKind::Sha1 } else { HashKind::Sha256 };
+        assert_eq!(parse_tree(&tree, own).map(|es| es.len()), Ok(9));
+        for len in 0..=tree.len() {
+            check_tree(&tree[..len]);
+        }
+        for at in 0..tree.len() {
+            for b in [b' ', 0, b'0', b'7', b'8', b'/', 0xff] {
+                let mut v = tree.clone();
+                v[at] = b;
+                check_tree(&v);
+            }
+        }
+        let alphabet = b"01234567 \0ab./";
+        for _ in 0..5_000 {
+            let v = rng.mutate(&tree, alphabet);
             check_tree(&v);
         }
     }
-    let mut rng = Rng { state: 0x0123_4567_89ab_cdef };
-    let alphabet = b"01234567 \0ab./";
-    for _ in 0..5_000 {
-        let v = rng.mutate(&tree, alphabet);
-        check_tree(&v);
-    }
-    // Trees of random entries, in random order, with names that repeat.
-    for _ in 0..500 {
-        let n = rng.below(40);
-        let mut t = Vec::new();
-        for _ in 0..n {
-            let mode: &[u8] = [&b"100644"[..], b"100755", b"40000", b"160000", b"120000"][rng.below(5) as usize];
-            t.extend_from_slice(mode);
-            t.push(b' ');
-            let name_len = rng.below(4);
-            for _ in 0..name_len {
-                t.push(b"ab.c/"[rng.below(5) as usize]);
+    // Trees of random entries, in random order, with names that repeat, with ids of both
+    // lengths.
+    for id_len in [20, 32] {
+        for _ in 0..500 {
+            let n = rng.below(40);
+            let mut t = Vec::new();
+            for _ in 0..n {
+                let mode: &[u8] = [&b"100644"[..], b"100755", b"40000", b"160000", b"120000"][rng.below(5) as usize];
+                t.extend_from_slice(mode);
+                t.push(b' ');
+                let name_len = rng.below(4);
+                for _ in 0..name_len {
+                    t.push(b"ab.c/"[rng.below(5) as usize]);
+                }
+                t.push(0);
+                for _ in 0..id_len {
+                    t.push(rng.byte(&[]));
+                }
             }
-            t.push(0);
-            for _ in 0..20 {
-                t.push(rng.byte(&[]));
-            }
+            check_tree(&t);
         }
-        check_tree(&t);
     }
 }
 
@@ -610,6 +639,7 @@ fn trees_and_their_sorted_views_match_the_twin() {
 fn refs_match_the_twin() {
     let h = crate::fixtures::HEAD;
     let f = crate::fixtures::FIRST;
+    let s = &f[..24];
     let bases = [
         crate::fixtures::PACKED_REFS.to_string(),
         format!("{h} refs/heads/a\r\n{f} refs/tags/\u{e9}\n^{h}\n{f} refs/heads/b"),
@@ -618,7 +648,13 @@ fn refs_match_the_twin() {
         "ref: refs/heads/main\n".to_string(),
         "ref:   refs/heads/main  \nmore\n".to_string(),
         format!("# comment\n\n^{f}\n{h} refs/x\n"),
+        // SHA-256 ids.
+        format!("{h}{s} refs/heads/a\n^{s}{h}\n{h} refs/heads/b\n"),
+        format!("{h}{s}\n"),
+        format!("{s}{h}\tbranch 'main'\n"),
     ];
+    assert!(matches!(parse_ref_file(bases[8].as_bytes()), Ok(RefValue::Direct(_))));
+    assert_eq!(parse_packed_refs(bases[7].as_bytes()).map(|rs| rs.len()), Ok(2));
     for base in &bases {
         let b = base.as_bytes();
         for len in 0..=b.len() {
