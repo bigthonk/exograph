@@ -1,0 +1,52 @@
+-- The shape of the refs an `ls-refs` response lists, as the contracts of
+-- src/protocol.rt state it.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], eqb, false, leb, ltb, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
+
+-- One lower-case hex digit.
+abbrev pub is_hex_lower : ℕ → Bool
+is_hex_lower c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub all_hex_lower : List ℕ → Bool
+all_hex_lower [] = true
+all_hex_lower (c ∷ rest) = is_hex_lower c && all_hex_lower rest
+
+-- A SHA-1 object id as git lists it: 40 lower-case hex digits.
+abbrev pub oid_text : List ℕ → Bool
+oid_text s = eqb (length s) 40 && all_hex_lower s
+
+-- No control character: every byte is a space or above, and not DEL (127).
+abbrev pub printable : List ℕ → Bool
+printable [] = true
+printable (c ∷ rest) = leb 32 c && (ltb c 127 || ltb 127 c) && printable rest
+
+-- A ref name or symref target as `ls-refs` may list it: 1 to 4096 bytes, printable.
+abbrev pub listable : List ℕ → Bool
+listable s = ltb 0 (length s) && leb (length s) 4096 && printable s
+
+abbrev pub opt_holds : (List ℕ → Bool) → Option (List ℕ) → Bool
+opt_holds p None = true
+opt_holds p (Some s) = p s
+
+-- A listed ref: a listable name, an id (none for an unborn HEAD) and a peeled id that
+-- are object ids, and a listable symref target.
+abbrev pub ref_shaped : protocol-RemoteRef → Bool
+ref_shaped r =
+  listable r.name && opt_holds oid_text r.oid && opt_holds listable r.symref_target
+    && opt_holds oid_text r.peeled
+
+abbrev pub all_shaped : List protocol-RemoteRef → Bool
+all_shaped [] = true
+all_shaped (r ∷ rest) = ref_shaped r && all_shaped rest
+
+-- Each ref of a shaped list is shaped: what a caller of `ls_refs` uses per ref.
+pub all_shaped-at :
+    (refs : List protocol-RemoteRef) (i : ℕ) (r : protocol-RemoteRef)
+    → all_shaped refs ≡ true → get_elem? refs i ≡ Some r → ref_shaped r ≡ true
+all_shaped-at [] i r h e = absurd (grind only e)
+all_shaped-at (x ∷ rest) zero r h e = grind (h, e)
+all_shaped-at (x ∷ rest) (suc i) r h e = all_shaped-at rest i r (grind h) e

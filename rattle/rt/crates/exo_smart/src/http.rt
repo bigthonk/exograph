@@ -572,6 +572,9 @@ fn chunk_size(line: &[u8]) -> std::io::Result<u64> {
 }
 
 impl<R: Read + Drop> Read for Body<R> {
+    /// A read gives at most as many bytes as it was lent, whatever the inner stream says.
+    ghost read_gives = { λ _ old _ result _. specs.reads_at_most old result };
+
     #[total]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if buf.is_empty() {
