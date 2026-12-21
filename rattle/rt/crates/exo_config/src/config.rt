@@ -520,9 +520,10 @@ impl Config {
             principal: self.principal.clone(),
             org,
             repo_ids,
-            // `exo_write_rt::Config` is a Rust-dialect type, so its maps are the dialect's.
-            legacy: std::lang::rust::collections::BTreeMap::from_native(self.legacy.clone()),
-            agent_meta: std::lang::rust::collections::BTreeMap::from_native(agent_meta),
+            // `exo_write_rt::Config` holds plain `BTreeMap`s (`exo_write_rt::types::BTreeMap`),
+            // the same maps this crate builds.
+            legacy: self.legacy.clone(),
+            agent_meta,
         })
     }
 }
