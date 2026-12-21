@@ -13,7 +13,9 @@ from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, Reported, Rising
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.exo_search_rt.specs use pos_lo, spell_width, spell_lo, Uniform, Span, Heads, Cand, Lead, AllLe, SpellAt, FitN, Occurs, Scan, Walk
 from Rattle.exo_search_rt.crate.given use
+    needle-width-given, needle-choose_anchor-given, needle-impl-Needle-of_spellings-given,
     index-text_batch-given, glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given,
     glob-impl-PathGlob-new-given, glob-impl-PathGlob-matches-given,
     lines-next_line-given, lines-count_line_feeds-given, lines-line_start-given, lines-needle_pass-given,
@@ -129,14 +131,17 @@ lines-needle_pass = record {
 
 abbrev pub needle-impl-Needle-find {𝓁} : needle-impl-Needle-find-given {𝓁, _}
 needle-impl-Needle-find = record {
-  scan = λ now. now.from + now.self.now.anchor_offset ≤ now.i;
+  scan = λ now. (now.from + now.self.now.anchor_offset ≤ now.i)
+    × ((q : ℕ) → now.from ≤ q → q + now.self.now.anchor_offset < now.i → Occurs now.self.now now.hay.now q → false ≡ true);
   scan-measure = λ now. length now.hay - now.i;
 }
 
 abbrev pub needle-impl-Needle-matches_at {𝓁} : needle-impl-Needle-matches_at-given {𝓁, _}
 needle-impl-Needle-matches_at = record {
-  loop-position_end = λ now. now.pos ≤ length now.hay.now;
-  spellings = λ now. now.pos ≤ length now.hay.now;
+  positions = λ now. Walk now.self.now now.hay.now now.at now.k now.pos now.spell now.spell_start;
+  spellings = λ now.
+    Scan now.self.now.bytes now.self.now.spell_ends now.hay.now now.pos-initial now.spell-initial now.position_end
+      now.pos now.spell now.spell_start now.advanced;
   spellings-measure = λ now. now.position_end - now.spell;
 }
 
@@ -375,4 +380,43 @@ index-text_batch generics = record {
   loop-at = λ now. now.at ≤ length now.inputs.now.oids;
   loop-at-measure = λ now. length now.inputs.oids - now.at;
   loop-id = λ now. ⊤;
+}
+
+abbrev pub needle-width {𝓁} : needle-width-given {𝓁, _}
+needle-width = record {
+  loop-index = λ now.
+    (now.width ≡ None → now.index ≡ pos_lo now.position_ends.now now.args.position)
+    × ((w : ℕ) → now.width ≡ Some w
+       → (j : ℕ) → pos_lo now.position_ends.now now.args.position ≤ j → j < now.index → spell_width now.spell_ends.now j ≡ w);
+}
+
+abbrev pub needle-choose_anchor {𝓁} : needle-choose_anchor-given {𝓁, _}
+needle-choose_anchor = record {
+  positions = λ now.
+    (now.found ≡ false → now.position ≡ 0)
+    × (now.found ≡ true
+       → (now.best_position < now.position)
+         × Span now.spell_ends.now now.position_ends.now 0 now.best_position now.best_offset)
+    × Span now.spell_ends.now now.position_ends.now 0 now.position now.offset;
+  loop-index = λ now. ⊤;
+  loop-index-then-found = λ now.
+    (now.best_position < length now.position_ends.now)
+    × (length now.first_bytes ≡ 256)
+    × ((j : ℕ) → now.start ≤ j → j < now.index
+       → get_or now.first_bytes (get_or now.bytes.now (spell_lo now.spell_ends.now j) 0) false ≡ true);
+}
+
+abbrev pub needle-impl-Needle-of_spellings {𝓁} : needle-impl-Needle-of_spellings-given {𝓁, _}
+needle-impl-Needle-of_spellings = record {
+  loop-spellings = λ now.
+    Lead now.bytes now.spell_ends × (spell_lo now.spell_ends (length now.spell_ends) ≡ length now.bytes)
+    × AllLe now.position_ends (length now.spell_ends);
+  loop-c = λ now.
+    Lead now.bytes now.spell_ends × (spell_lo now.spell_ends (length now.spell_ends) ≡ length now.bytes)
+    × AllLe now.position_ends (length now.spell_ends);
+  bytes = λ now.
+    (now.k ≤ length now.encoded.now) × (now.bytes ≡ now.bytes-initial ++ take now.k now.encoded.now)
+    × Lead now.bytes-initial now.spell_ends × (spell_lo now.spell_ends (length now.spell_ends) ≡ length now.bytes-initial)
+    × AllLe now.position_ends (length now.spell_ends);
+  bytes-measure = λ now. length now.encoded - now.k;
 }
