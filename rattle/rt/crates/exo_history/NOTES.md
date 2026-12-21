@@ -4,8 +4,9 @@ The native Rattle rewrite of `//rust/crates/exo_history` (issue #10): the commit
 (how a tracked ref's commits are read, numbered and walked) and the text parsers the
 history model reads commits and repository files with (dates, globs, attribution
 signals, trailers, `.mailmap`, `CODEOWNERS`), the index's other rows and their bytes
-(the codec), and the run postings. The port goes on in a series of PRs; see
-"Port status". It is written in plain
+(the codec), the run postings, the git-ai notes, and the queries that answer from an
+index (`log`, `commit`, `signals`, `activity`, `churn`, `owners`, `resolve_when`). The
+port goes on in a series of PRs; see "Port status". It is written in plain
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_history_rt`, so that its differential tests can link the Rust twin beside it.
 
@@ -13,13 +14,14 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 
 | This crate | The twin | What |
 | --- | --- | --- |
-| `source.rt`: `Source`, `SourceCommit`, `first_parent_chain`, `ancestors`, `Error` | `source.rs` | The commits of a repository, and the two walks over them |
+| `source.rt`: `Source`, `SourceCommit`, `first_parent_chain`, `ancestors`, `Error` (`invalid`, `code`, `message`) | `source.rs` | The commits a walk reads, and the two walks over them |
+| `repository.rt`: `Repository`, `GitRepository`, `Person`, `CommitInfo` (`subject`, `body`), `subject_of`, `body_of`, `Change`, `FileRef`, `changes_of_commit`, `SMALL_FILE_MAX_BYTES`, `small_file`, `load_mailmap`, `load_codeowners`, `map_err` | `source.rs` (the trait), `gitsource.rs` (`RepoSource`) | What the queries read from git beyond the graph, as a trait, and its implementation over `exo_git_rt` |
 | `ingest.rt`: `build`, `extend`, `RefStats` | `ingest.rs` | Numbering: the chain, the commits each chain commit brings in, `by_oid` |
 | `graph.rt`: `Graph`, `CommitRow` | `model.rs` (`Index`) | The commit rows: id, parents, committer time; the chain; `by_oid` |
 | `lookup.rt`: `Lookup` | `lookup.rs` | `chain_ord` and `by_time` |
 | `walk.rt`: `Range`, `Walk`, `reached` | `query.rs` | The walks of a range, with cursors |
 | `order.rt`, `oid.rt` | `Vec::sort_by`, `exo_git::Oid` | The three orders, binary insertion, ids as the orders compare them |
-| `gitload.rt`: `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git_rt` |
+| `gitload.rt`: `load_through`, `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits), `source.rs` (`ancestors`) | Reading the commits some heads reach from any `Repository`, and from a repository on disk with `exo_git_rt` |
 | `when.rt`: `format_rfc3339`, `parse_rfc3339`, `WhenDate` (`parse`, `upper_unix`, `lower_unix`), `month_key` | `when.rs` | RFC 3339 and calendar dates, `When` bounds, the month key of `activity` |
 | `glob.rt`: `segment_match`, `segments`, `path_glob_segments`, `PathGlob` (`new`, `matches`), `path_glob_match`, `path_glob_prefix` | `glob.rs` | `PathGlob` over changed paths |
 | `contrib.rt`: `AuthorKind` (`as_str`, `parse`, `code`, `from_code`), the four signal names, `signal_code`, `signal_from_code`, `Signal`, `tokens`, `names_an_ai`, `non_empty`, `parse_person`, `person_kind`, `combine_kinds`, `tool_matches`, `model_matches` | `contrib.rs` | Attribution signals and the human/ai/unknown labels |
@@ -30,6 +32,8 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `model.rt`: `PARSER_SET`, `AI_NOTES_REF`, `DEFAULT_MAX_TEXT_BYTES`, `Strings` (`len`, `is_empty`, `get`, `push`, and `find`), `People`, `ChangeStatus`, `ChangeRow`, `SymKey`, `Touch` (`letter`, `code`, `from_code`), `TouchRow`, `ContribRow`, `AttrRow`, `NoteRows`, `Index` (`new`, `head`, `commit_seq`, `parents_of`, `changes_of`, `change_at`, `touches_of`, `trailers_of`, `note_contribs_of`, `attrs_of`, `symkey`, `cmp_symkeys`) | `model.rs` | The index's rows, the string pool and the lookups by commit |
 | `codec.rt`: `FORMAT_VERSION`, `CodecError` (`message`), `encode`, `decode`, `fnv1a` | `codec.rs` (with `exo_text::run::fnv1a`) | The index as bytes, the same bytes as the twin's, and every check of `decode` |
 | `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`) | `postings.rs` | The commits of a path or a symbol as sorted-run postings |
+| `delta.rt`: `SymbolSpan`, `Extractor`, `NoSymbols`, `Opaque`, `Content`, `Contents` (`new`, `sides`, `text`, `delta`), `MAX_DIFF_BYTES`, `Delta` (`none`), `is_binary`, `line_hunks`, `symbol_touches` | `delta.rs` | One changed path's two contents, line counts and touched symbols, with `exo_diff_rt`'s line diff |
+| `query.rt`: `CHURN_DAYS`, `DETAIL_MAX_FILES`, `DETAIL_MAX_SYMBOLS`, `SymbolLookup`, `View`, `AuthorFilter`, `HistoryQuery`, `FileChange`, `SymbolTouch`, `Contrib`, `Commit`, `Signals`, `ActivityGroup`, `ActivityTally`, `Churn`, `ResolvedAs`, `Resolved`, `WhenBound`, `resolve_when`, `range_of`, `range_of_log`, `walk_source`, `walk_of`, `PathSpec`, `changes_matching`, `author_filter_unsupported`, `person_key`, `Filter` (`build`, `kind_of`, `has_signal`, `accepts_symbol`, `accepts_author`, `accepts_scope`, `accepts`, `accepts_scope_any_parent`, `accepts_any_parent`, `person`), `bound_detail`, `without_detail`, `to_commit`, `commit`, `log`, `signals`, `activity_tallies`, `activity`, `churn`, `owners`, `author_keys` | `query.rs` | The queries: a `When` resolved, the filters of a `history` call, and the answers built from index rows |
 | `notes.rt`: `NOTE_TIER`, `NOTE_MAX_BYTES`, `NOTE_MAX_RANGES`, `NOTE_MAX_PATH_BYTES`, `NoteRange`, `ParsedNote` (`path_of`), `unread_note`, `parse_ranges`, `parse_note`, `annotated_commit` | `notes.rs` | Git AI authorship notes (`refs/notes/ai`, version 3): contributors and line ranges, with the JSON read by `exo_json_rt` |
 
 `CommitRow` keeps the three fields the walks read.
@@ -38,14 +42,25 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 
 Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), the
 model's rows, the codec and the postings (PR #109), `gitload` on `exo_git_rt` (PR #128),
-and the git-ai notes (this PR, reading JSON with `exo_json_rt`,
-`//rt/crates/exo_json:exo_json_rt`): about 100 of the twin's 146 public functions. Still
-to come, one PR at a time:
+the git-ai notes (PR #135, reading JSON with `exo_json_rt`), and in this PR the
+`Repository` trait with `GitRepository`, `delta.rs` with `NoSymbols`, and the queries of
+`query.rs` (with `exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`). Every
+public function of the twin has a counterpart here but `blame.rs`, `pickaxe.rs`,
+`refresh_notes`, `source::reachable` (which nothing in the twin calls) and
+`postings::encoded_len`, and of its public types all but `SyntaxExtractor` (see below)
+and `RepoSource` (here `GitRepository`); `ingest::build` and `extend` fill only the
+commit graph so far. Still to come, one PR at
+a time:
 
-- the rest of `ingest.rs` and `delta.rs` that fills the rows ported here (changes,
-  symbol touches, trailer and note rows, `refresh_notes`);
-- the queries over the walks: `log`, `commit`, `signals`, `activity`, `churn`,
-  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`.
+- the rest of `ingest.rs` that fills the rows ported here from the deltas (changes,
+  symbol touches, trailer and note rows, `refresh_notes`), with `NoSymbols` behind the
+  `Extractor` trait;
+- `blame` and `pickaxe`;
+- symbols: the twin's `SyntaxExtractor` reads eleven languages with the Rust
+  `exo_syntax`; `exo_syntax_rt` reads five so far. An extractor over it plugs into
+  `Extractor` (same shape as the twin's trait) once it covers all eleven, so that the
+  index's symbol rows stay the twin's. Until then the deltas here find no symbols
+  (decided with the coordinator, issue #10).
 
 `gitload` reads repositories with `exo_git_rt` (`//rt/crates/exo_git:exo_git_rt`), and
 the change rows use its `ChangeStatus` (PR #128). Ids stay this crate's `oid::Oid`, a
@@ -53,14 +68,20 @@ the change rows use its `ChangeStatus` (PR #128). Ids stay this crate's `oid::Oi
 private fields, no `Ord`, and no clause about its bytes beyond their length, so the
 order proofs here (`oid_cmp` is `text_cmp` on the key) could not be stated over it
 without a contract in `exo_git_rt`. `Repo`'s reads are `#[unconfined] #[partial]` in
-`exo_git_rt`, so `load` and `load_from` stay so too; nothing else in the crate is.
+`exo_git_rt`, so `GitRepository`'s methods, `load` and `load_from` are so too. The
+queries and `load_through` are written over the `Repository` trait and are total over
+any implementation; only the diffing functions (`delta::line_hunks`,
+`symbol_touches`, `Contents::delta`, and `query::commit`, which diffs a commit the index
+has no row for) are `#[partial]`, because none of `exo_diff_rt`'s functions are total
+(see Library gaps).
 
 ## What is proved
 
 `bazel build //rt/crates/exo_history:exo_history_rt` proves all of the following, with
 no goal left open and no `proved = False`, `unproved` or axiom. That covers every
-function but `gitload::load` and `load_from`, which are `#[unconfined] #[partial]` and
-outside the proofs (see Not proved).
+function but `gitload::load` and `load_from` and `GitRepository`'s methods, which are
+`#[unconfined] #[partial]`, and the four diffing functions, which are `#[partial]` (see
+Not proved).
 
 - **Every walk ends, on any input.** The crate is `#![total]`, so every function in
   `oid`, `order`, `source`, `graph`, `ingest`, `lookup` and `walk` is total: no panic,
@@ -176,6 +197,26 @@ the lemma `inside-snoc`) and loop invariants, it also proves:
 - **The halving searches** (`find_signal`, `find_path`) return a position within the
   sorted list they search.
 
+### The queries, the deltas and the `Repository` functions
+
+`repository.rt` (but `GitRepository`'s methods), `gitload::load_through`, `query.rt` but
+`commit`, and `delta.rt` but `line_hunks`, `symbol_touches` and `Contents::delta` are total over any `Repository`, given that its methods return: whatever they return (ids the
+index does not hold, cycles, parents that are missing, huge blobs), no query panics,
+overflows, reads out of bounds or runs forever. Every walk of a query is bounded by the
+length of the graph; `load_through` finds at most `limit + 1` commits (the last is the
+limit error), and between two finds its pops (`next_commit`) are bounded by the stack's
+length. The queries call it with `limit` = `usize::MAX`, so there the proof gives an end
+but no useful bound: in practice each id is read once, so it reads the commits `since`
+reaches, as the twin's `ancestors` does, and the reads of parents the repository lacks
+are not counted. Also bounded: the open-addressing table of `Contents` by its size, and the sums of lines
+saturate. With loop invariants, it also proves:
+
+- **`tally_at` returns the position of its group** (`result < length groups`), and
+  `known_at`'s halving search returns `Ok` only within the cache and `Err` at most at its
+  end, so every index the activity and filter code takes from them is in bounds.
+- **`gitload`'s search of the ids seen** returns `Ok` only within the list and `Err` at
+  most at its end.
+
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
@@ -194,14 +235,25 @@ the lemma `inside-snoc`) and loop invariants, it also proves:
 - **A walk need not yield distinct commits.** Off the chain, a first-parent cycle in
   the graph's rows makes `own_chain` repeat commits until it has as many as the graph,
   as the twin's does. The tests check that no walk is longer than the graph.
-- **`gitload::load` and `load_from`** read a repository through `exo_git_rt::Repo`,
-  whose reads are `#[unconfined] #[partial]`, so these two are as well and promise
-  memory safety only. Their loop ends in practice (each id is visited once, and at most
-  `limit + 1` commits are read: the one past the limit is read, then refused), but that
-  is not proved. Everything they hand on is checked
-  by the total code. The rest of `gitload.rt` (`from_git`, `to_git`, the sorted search
-  of the ids seen) is total. An id `Oid::from_raw` refuses (none should be: every
-  `exo_git_rt::Oid` is 20 or 32 bytes) is an `internal` error, not skipped.
+- **`gitload::load` and `load_from`** read a repository through `GitRepository`, whose
+  methods call `exo_git_rt::Repo`'s `#[unconfined] #[partial]` reads, so these two are
+  as well and promise memory safety only. They are thin: the walk is `load_through`,
+  which is total and so proved to end (at most `limit + 1` commits are found: the one
+  past the limit is found, then refused; reads of missing parents are not counted). The rest of `gitload.rt` (`from_git`, `to_git`,
+  the sorted search of the ids seen) is total. An id from `exo_git_rt` that
+  `Oid::from_raw` refuses (none should be: every `exo_git_rt::Oid` is 20 or 32 bytes) is
+  an `internal` error wherever `load_from` and `GitRepository` read one (`checked`), not
+  the zero id; `GitRepository::resolve_ref` reads it as no ref.
+- **The diffing functions** (`line_hunks`, `symbol_touches`, `Contents::delta`,
+  `query::commit`) are `#[partial]`: they are memory safe, as all code here is, but that
+  they end and do not panic is not proved, since `exo_diff_rt`'s functions they call are
+  not total. `line_hunks` requires both contents under 2^32 - 1 bytes, which `Contents`
+  ensures by treating a longer blob as over the size limit.
+- **The queries have no functional spec.** Which commits `log` returns, in which order,
+  what `Filter` accepts, how `activity` groups and orders, and what `resolve_when`
+  resolves are tested against the twin, not proved; the proofs cover totality and the
+  bounds above. That `add_author` and `tally_at` keep their lists sorted is not a clause
+  either (the tests compare the sorted results).
 - **The parsers' outputs have no functional spec** beyond the clauses above: which
   signals a message gives, what a glob or a `CODEOWNERS` pattern matches, how a
   `.mailmap` resolves, and the dates are tested against the twin, not proved. Not
@@ -222,8 +274,8 @@ the lemma `inside-snoc`) and loop invariants, it also proves:
   the twin, not proved. `parse_ranges` has no clause (its pieces are `parse_piece`'s,
   but no clause carries that through the loop), and neither does `annotated_commit`.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
-  `src/tests_text.rt`, `src/differential_text.rt`, `src/differential_codec.rt` and
-  `src/differential_notes.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
+  `src/tests_text.rt`, `src/differential_text.rt`, `src/differential_codec.rt`,
+  `src/differential_notes.rt` and `src/differential_queries.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -231,13 +283,18 @@ the lemma `inside-snoc`) and loop invariants, it also proves:
 The differential tests check that these give the same results on the same inputs,
 except where a point below names an input on which they differ.
 
-- **`Source` is a list, not a trait.** The twin reads commits on demand through its
-  `Source` trait (git on disk, or `MemRepo`). Here a `Source` holds the commits up front,
-  sorted by id, and finds them by binary search; `gitload::load` reads the commits a
-  head reaches from disk into one, and `load_from` those several heads reach. So a range
-  that names a commit outside the source (a `since` on a branch the head does not
-  reach) is `not_found` here where `RepoSource` would read it from git: load the source
-  from those commits too. A repeated id keeps its first commit.
+- **The walks read a `Source` list; the queries read a `Repository` trait.** The twin
+  has one `Source` trait, which the walks and the queries both read on demand. Here the
+  walks of `walk.rt` take a `Source` that holds the commits up front, sorted by id, and
+  finds them by binary search, so that their measures can name it; the trait the twin's
+  queries read through is `Repository` (`repository.rt`, the same methods with this
+  crate's ids). A query builds the `Source` its walk needs from the `Repository` first
+  (`query::walk_source`): `until` when the index has no row for it, `since` when it does,
+  and otherwise everything `since` reaches (`gitload::load_through`, as the twin's walk
+  reads it through `ancestors`), so the queries see what the twin's see. Called directly,
+  `Walk::new` with a source from `gitload::load` reads a `since` outside the head's
+  history as `not_found` where the twin would read it from git: load the source from
+  those commits too. A repeated id keeps its first commit.
   Missing commits read as `not_found` with the message `no commit {oid}`, as `MemRepo`
   words it (`RepoSource` passes on `exo_git`'s message).
 - **No hash sets.** The twin's `HashSet<Oid>` and `HashMap<Oid, u32>` are flags by
@@ -287,7 +344,8 @@ except where a point below names an input on which they differ.
   place of `Default`, and `find` (a scan) for the ingest to come; `Index` has no
   `PartialEq` or `Debug` (the tests compare encodings and lookups). The lookups by
   commit are four small binary searches, one per row type, where the twin passes a
-  function pointer (a call through a pointer or a trait is not total here).
+  function pointer (a call through a function pointer is not total here; a generic call
+  of a trait method is, which is how the queries call a `Repository`).
   `change_at` returns the row by value (rows are `Copy`).
 - **Postings** are returned as `Postings { ids, entries }`, the parts of the twin's
   `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty), so that this
@@ -304,12 +362,38 @@ except where a point below names an input on which they differ.
   `split_whitespace` and the quote stripping are written out over bytes and `get`, and
   `annotated_commit` returns an `exo_git_rt::Oid`. `NoteRange` is `Copy` and has no
   `Ord` (the ranges are sorted as tuples), and `ParsedNote` has no `Default`.
+- **`GitRepository`** is the twin's `RepoSource` over `exo_git_rt`, with `exo_git_rt`'s
+  error messages (the variant's prefix written out, as `exo_git_rt`'s `Display` is not
+  total). It is tested against `RepoSource` on a repository on disk, through `gitload` and
+  through every query (see Tests).
+- **Deltas.** Contents of 2^32 - 1 bytes or more are over the size limit whatever
+  `max_text_bytes` says (`MAX_DIFF_BYTES`), since `exo_diff_rt` diffs only shorter ones;
+  the twin diffs any size under its limit (the default limit is far below). The twin's
+  `HashMap<Oid, Content>` of kept contents is an open-addressing table of this crate's
+  ids (`OidTable`), and the twin's cache of the last 4,096 symbol lists is not kept: an
+  extractor is pure, so it changes only the work. `is_binary` is written here (NUL in the
+  first 8,000 bytes), as `exo_diff_rt`'s is not total. `by_key` orders spans by binary
+  insertion, and `symbol_touches` merges with explicit positions. Only `NoSymbols` is
+  here (see Port status).
+- **Queries.** The twin's `HashMap`s and `HashSet`s become sorted lists searched by
+  halving: the activity groups are kept sorted by key as they arrive (the twin sorts its
+  arrival-order list at the end, so the results are the same), each group's authors are
+  a sorted list (as the twin's), and `Filter` caches what it knows of each
+  (name, email) in a sorted list. `SymbolLookup` holds the symbol keys by qualified name
+  and the touches by key, sorted once with `sort_unstable` (`View` carries it beside the
+  `Lookup`, where the twin's `Lookup` holds both lists). Messages that quote a value
+  quote it with `{:?}` as the twin does. Line sums saturate, as the twin's.
+- **Rows `decode` would refuse.** On an index whose rows contradict one another (which
+  `decode` does not hand out), the queries carry on where the twin would panic: a time
+  out of range reads as 0, a chain entry or symbol key out of range is skipped, a
+  missing id reads as no match, the walks stop after as many steps as the graph has
+  commits, and counts saturate.
 - **`RefStats` has no `skipped`**: it counts commits whose changes were not read, and
   the ingest that reads changes is still to come (the rows and their codec are here).
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 74 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 80 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -437,6 +521,83 @@ Planting three bugs in `parse_note` (ties broken by the greater contributor, one
 fewer than the cap, a lone `"` read as the empty path) failed 2, 1 and 2 tests, all of
 them in `differential_notes.rt`.
 
+- `src/differential_queries.rt` (6), against the twin's `query.rs`, `source.rs` and
+  `delta.rs`. The twin builds 24 indexes from its `MemRepo`: the story at its head, and
+  with a side branch off its root that the index does not hold (as a `since` it hides
+  only the root, so its pages are not empty); the
+  story indexed one commit short of its head while `refs/heads/main` is at the head (so
+  the last commit has no row and `HEAD` is not the indexed head), also at 16 bytes of
+  text, with `b1` lost (`forget_commit`, a parent a walk from an unindexed `since`
+  passes) and with `b2` lost (a merge's second parent); the story at 16 bytes of text;
+  12 random histories (a third indexed one commit short); commits of exactly 500 and
+  501 files, and of one file of 500 and of 501 functions; six commits 40
+  days apart (churn's 90 days leave the first ones out; `CODEOWNERS` in `.github/`, at
+  the root and in `docs/`; a `.mailmap` whose blob is missing); files `small_file`
+  skips (a `.mailmap` that is a symbolic link, a `CODEOWNERS` over 4 MiB, so the one in
+  `docs/` is read) with, past the index, a file that becomes a symbolic link, a file
+  whose blob is missing, an edit and a file of exactly 16 bytes, also at 16 bytes of
+  text (so the query's own diff leaves the grown file's lines out and counts the
+  16-byte file's); and `CODEOWNERS` at the root and in `docs/` with a
+  `.mailmap` of exactly 4 MiB (read). The story is also read with an empty index. This
+  crate decodes the twin's bytes and reads the same repository through `Twin`, a test
+  `Repository` over the twin's `Source` that shuffles each diff (the trait promises no
+  order, so the queries' own sort is exercised), and both answer the same calls,
+  compared field by field (hex ids, file status letters, touch letters, contributor
+  kind, signal and tier, `cut`), or with the same error code, field and message:
+  `resolve_when` both ways on every commit's id in full, abbreviated, too short, in
+  capitals and padded, every indexed commit's time and the second either side and its
+  day, refs (`HEAD`, `main`, `refs/heads/main`, a tag, bad ones) and junk (over 2,000
+  calls, each input once per bound; over 500 calls resolve to a commit id, 50 to a ref
+  and 500 to a date, but over `MemRepo` the id forms are resolved by the twin's
+  `resolve_rev` through `Twin`: this crate's resolution of them is `GitRepository`'s,
+  held to over 50 commit ids on disk below); 4,830
+  random queries (path globs and paths, among them `src/net.rs`, which the story's merge
+  changes against both parents, symbols, authors by person, kind, agent, model, `id` and
+  `principal`, `since` and `until` among the commits or held by no repository,
+  `first_parent`, `group_by` of every kind and invalid, limits 0, 1, 2, 3 and 100,
+  `detailed`) through `log` with up to four cursors from its page and one random commit
+  or unknown id as a cursor (over 100 expired), `signals`, `activity_tallies` and
+  `activity`. Of the `log` calls with a limit above 0, over 1,000 are answered (over 500
+  with a non-empty page, at least 5 holding a merge a path filter kept, and over 5 with
+  a `since` the index has no row for) and over 100
+  refused; over 300 `activity` calls give groups and over 500 are refused. Then `commit` detailed and not of every indexed commit, the
+  commits past the index (at least 8 of them detailed, beside an index) and an id no
+  repository holds, then `bound_detail` (500 files and 500 symbols are kept whole, 501
+  are cut to 500) and `without_detail`; `churn` for five paths, `owners` (with lines from each `CODEOWNERS` case), and `author_keys`. The
+  same comparisons run over a bare repository on disk written by the test (real trees, a
+  merge, a symbolic link, an executable bit, a binary file, `CODEOWNERS` in two places,
+  a `.mailmap`, a tag, a commit past the index, a branch the index does not reach, a
+  shallow commit whose parent the repository lacks, and
+  two commits whose ids share seven hex digits, so that prefix is an error), indexed by
+  the twin with its `SyntaxExtractor` (so with symbol rows), read here by
+  `GitRepository` over `exo_git_rt` and by the twin's `RepoSource` over the Rust
+  `exo_git`, with 300 random queries and per-kind counts of the `resolve_when` answers. Also `subject_of` and `body_of` on 3,007
+  messages, `symbol_touches` on 3,000 random span lists and hunks, `line_hunks` for
+  every status over 64 pairs of texts, and `is_binary` at the 8,000-byte boundary. All
+  ids in these tests are SHA-1 (neither `MemRepo` nor the disk fixture makes SHA-256
+  ones); SHA-256 ids are compared in `differential.rt` and `differential_codec.rt`.
+
+Planting three bugs in `query.rt` (500 files cut at 499, a `since` date taking a commit
+at the instant, ties in `activity` in descending key order) failed exactly the three
+tests that cover them (`commits_churn_owners_and_author_keys_are_the_twins`,
+`whens_resolve_as_the_twins_do`, `logs_signals_and_activity_are_the_twins`). Three more
+(the agent filter ignored, `body_of` not skipping `\r`, `is_binary` looking at 7,999
+bytes) failed `logs_signals_and_activity_are_the_twins`,
+`subjects_and_bodies_are_the_twins` and `symbol_touches_and_line_hunks_are_the_twins`.
+In `repository.rt`, a symbolic link read by `small_file` failed
+`logs_signals_and_activity_are_the_twins` and
+`commits_churn_owners_and_author_keys_are_the_twins` (over `MemRepo`), and `map_err`
+rewording `not_found` failed `queries_over_git_on_disk_are_the_twins` and `gitload`'s
+`load_agrees_with_the_twins_repo_source`, the two tests on disk. Each of these, planted
+alone, was caught too: `by_path` not sorting, `Contents` ignoring `max_text_bytes`,
+`docs/CODEOWNERS` before the root one (all three by
+`commits_churn_owners_and_author_keys_are_the_twins`), and `small_file` refusing a file
+of exactly 4 MiB (by that test and `logs_signals_and_activity_are_the_twins`); so were
+cutting at 500 files or at 500 symbols, refusing a content of exactly `max_text_bytes`
+(each by `commits_churn_owners_and_author_keys_are_the_twins`), accepting a merge whose
+second parent is lost, and ignoring the second parent (by
+`logs_signals_and_activity_are_the_twins`, the last also on disk).
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -457,6 +618,15 @@ them in `differential_notes.rt`.
 - **Slicing a `str` (`&s[a..b]`) asks for a proof that both ends are character
   boundaries**, which no lemma about `find` or a byte scan gives, so `notes.rt` slices
   with `str::get` (an `Option`) and `split_once`.
+- **`exo_diff_rt` is not total.** None of its functions (`diff_lines`,
+  `whole_file_hunks`, `line_counts`, `hunks_touch`, `is_binary`) are, so the four diffing functions here
+  are `#[partial]` and `is_binary` is written again. A total `exo_diff_rt` would make the
+  whole crate but the disk reads total.
+- **`Display` of `exo_git_rt::Error` is not total**, so `repository::map_err` writes
+  the messages out.
+- **A closure that returns a tuple, or a call with a `requires` clause, leaves goals
+  even in a `#[partial]` test function**, so the differential tests use loops and a
+  checking helper there.
 - **No `Hash` for ids**: `exo_git_rt::Oid` has no `Hash` or `Ord`, so `gitload` keeps a
   sorted list of this crate's ids instead of the twin's `HashSet<Oid>`.
 
@@ -485,10 +655,10 @@ them in `differential_notes.rt`.
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (20 files, tests aside) | 5,865 | 4,682 |
+| Code | `src/` (23 files, tests aside) | 8,315 | 6,662 |
 | Specs | `specs/*.antt` | 177 | 112 |
-| Proofs | `proofs/*.antt` | 943 | 774 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 3,493 | 3,084 |
+| Proofs | `proofs/*.antt` | 1,034 | 849 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 4,748 | 4,201 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
@@ -498,10 +668,12 @@ dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 
 all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
 lines of code, 19 of specs, 66 of proofs and 749 of tests; they read the commit graph's
 rows, so they stay in this crate. The notes are 640 lines of code, 10 of specs, 65 of
-proofs and 375 of tests.
+proofs and 375 of tests. The `Repository` trait, the deltas and the queries
+(`repository.rt`, `delta.rt`, `query.rt`) are 2,410 lines of code, 91 of proofs (loop
+invariants) and 1,255 of tests; the queries read every part of the crate, so they stay.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 100 s and runs the 74 tests in about four seconds. A `.dev` run
+the test harness in about 40 to 100 s and runs the 80 tests in about six seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

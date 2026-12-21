@@ -24,4 +24,10 @@ export interface Command {
   run: (context: CommandContext) => void;
   /** When true, running the row leaves the palette open (the search error row). */
   stayOpen?: boolean;
+  /** When true, the row is listed but does nothing (marked aria-disabled), as the search
+   * error row while the server's wait runs or when a retry cannot help. */
+  disabled?: boolean;
+  /** When true, the row wraps, with its subtitle on a line of its own, instead of being
+   * cut off: for text that must be read whole, such as the search error row. */
+  wrap?: boolean;
 }

@@ -10,19 +10,23 @@ use std::fmt;
 use exo_json_rt::{Map, Value};
 
 use crate::error::ToolError;
+use crate::http_checks::Answer;
 use crate::jsonrpc::{Incoming, Notification, Request};
 use crate::reply::{Outgoing, RpcError};
 use crate::schema::{Catalog, ToolDef};
 use crate::session::Step;
 
+#[partial]
 fn json(map: &Map) -> String {
     exo_json_rt::to_string(&Value::Object(map.clone()))
 }
 
+#[partial]
 fn same_map(a: &Map, b: &Map) -> bool {
     a.equals(b)
 }
 
+#[partial]
 fn same_option(a: &Option<Value>, b: &Option<Value>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a.equals(b),
@@ -32,6 +36,7 @@ fn same_option(a: &Option<Value>, b: &Option<Value>) -> bool {
 }
 
 impl fmt::Debug for Request {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let params = match &self.params {
             Some(params) => json(params),
@@ -50,6 +55,7 @@ impl fmt::Debug for Request {
 }
 
 impl fmt::Debug for Notification {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let params = match &self.params {
             Some(params) => json(params),
@@ -60,6 +66,7 @@ impl fmt::Debug for Notification {
 }
 
 impl fmt::Debug for Incoming {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Incoming::Request(request) => write!(f, "Request({request:?})"),
@@ -71,18 +78,21 @@ impl fmt::Debug for Incoming {
 }
 
 impl fmt::Debug for ToolError {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "ToolError {{ code: {:?}, message: {:?}, extra: {} }}", self.code, self.message, json(&self.extra))
     }
 }
 
 impl PartialEq for ToolError {
+    #[partial]
     fn eq(&self, other: &ToolError) -> bool {
         self.code == other.code && self.message == other.message && same_map(&self.extra, &other.extra)
     }
 }
 
 impl fmt::Debug for ToolDef {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -93,6 +103,7 @@ impl fmt::Debug for ToolDef {
 }
 
 impl PartialEq for ToolDef {
+    #[partial]
     fn eq(&self, other: &ToolDef) -> bool {
         self.name == other.name
             && self.description == other.description
@@ -102,12 +113,14 @@ impl PartialEq for ToolDef {
 }
 
 impl fmt::Debug for Catalog {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Catalog {{ defs: {:?} }}", self.defs())
     }
 }
 
 impl fmt::Debug for RpcError {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let data = match &self.data {
             Some(data) => data.to_string(),
@@ -118,18 +131,21 @@ impl fmt::Debug for RpcError {
 }
 
 impl PartialEq for RpcError {
+    #[partial]
     fn eq(&self, other: &RpcError) -> bool {
         self.code == other.code && self.message == other.message && same_option(&self.data, &other.data)
     }
 }
 
 impl fmt::Debug for Outgoing {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_json())
     }
 }
 
 impl PartialEq for Outgoing {
+    #[partial]
     fn eq(&self, other: &Outgoing) -> bool {
         match (self, other) {
             (Outgoing::Result { id: a, result: x }, Outgoing::Result { id: b, result: y }) => a == b && x.equals(y),
@@ -140,13 +156,45 @@ impl PartialEq for Outgoing {
 }
 
 impl fmt::Debug for Step {
+    #[partial]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Step {{ state: {:?}, out: {:?}, fatal: {:?} }}", self.state, self.out, self.fatal)
     }
 }
 
 impl PartialEq for Step {
+    #[partial]
     fn eq(&self, other: &Step) -> bool {
         self.state == other.state && self.out == other.out && self.fatal == other.fatal
+    }
+}
+
+impl fmt::Debug for Answer {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Answer::Plain { status, body, allow } => {
+                f.debug_struct("Plain").field("status", status).field("body", body).field("allow", allow).finish()
+            }
+            Answer::Rpc { status, message } => {
+                f.debug_struct("Rpc").field("status", status).field("message", message).finish()
+            }
+        }
+    }
+}
+
+impl PartialEq for Answer {
+    #[partial]
+    fn eq(&self, other: &Answer) -> bool {
+        match (self, other) {
+            (
+                Answer::Plain { status, body, allow },
+                Answer::Plain { status: other_status, body: other_body, allow: other_allow },
+            ) => status == other_status && body == other_body && allow == other_allow,
+            (Answer::Rpc { status, message }, Answer::Rpc { status: other_status, message: other_message }) => {
+                status == other_status && message == other_message
+            }
+            _ => false,
+        }
     }
 }

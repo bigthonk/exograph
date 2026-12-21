@@ -1,0 +1,251 @@
+#![dialect(Rattle)]
+
+//! The parts of the HTTP transport that read or make text and nothing else: the body
+//! of `POST /credential/exchange` with serde's words for what is wrong with it, the
+//! session ids, and rmcp's SSE event ids. Plain Rattle, every function `#[total]`.
+
+use exo_json_rt::Value;
+
+use crate::jsonrpc;
+use crate::serde_text;
+
+/// A version-4 UUID from sixteen random bytes, as rmcp names its sessions.
+#[total]
+pub fn uuid_v4(bytes: [u8; 16]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(36);
+    let mut i = 0usize;
+    for byte in bytes.as_slice() {
+        let byte = if i == 6 {
+            *byte % 16 + 64
+        } else if i == 8 {
+            *byte % 64 + 128
+        } else {
+            *byte
+        };
+        if i == 4 || i == 6 || i == 8 || i == 10 {
+            text.push('-');
+        }
+        for nibble in [byte / 16, byte % 16] {
+            if let Some(digit) = HEX.get(nibble as usize) {
+                text.push(*digit as char);
+            }
+        }
+        i = i.saturating_add(1);
+    }
+    text
+}
+
+/// The number a decimal text is, as `str::parse` reads an unsigned integer: one `+`
+/// may lead, then at least one digit and nothing else, and no more than `most`.
+#[total]
+fn decimal(text: &str, most: u64) -> Option<u64> {
+    let digits = match text.strip_prefix('+') {
+        Some(rest) => rest,
+        None => text,
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value = 0u64;
+    for byte in digits.as_bytes() {
+        if *byte < b'0' || *byte > b'9' {
+            return None;
+        }
+        let digit = (*byte - b'0') as u64;
+        let Some(times) = value.checked_mul(10) else {
+            return None;
+        };
+        let Some(next) = times.checked_add(digit) else {
+            return None;
+        };
+        if next > most {
+            return None;
+        }
+        value = next;
+    }
+    Some(value)
+}
+
+/// An SSE event id of rmcp's: `index`, or `index/stream`.
+#[total]
+pub fn parse_event_id(text: &str) -> Option<(usize, Option<u64>)> {
+    let mut at = 0usize;
+    let mut slash = None;
+    for byte in text.as_bytes() {
+        if *byte == b'/' {
+            slash = Some(at);
+            break;
+        }
+        at = at.saturating_add(1);
+    }
+    match slash {
+        Some(at) => {
+            let (Some(index), Some(stream)) = (text.get(..at), text.get(at.saturating_add(1)..)) else {
+                return None;
+            };
+            let Some(index) = decimal(index, usize::MAX as u64) else {
+                return None;
+            };
+            let Some(stream) = decimal(stream, u64::MAX) else {
+                return None;
+            };
+            Some((index as usize, Some(stream)))
+        }
+        None => match decimal(text, usize::MAX as u64) {
+            Some(index) => Some((index as usize, None)),
+            None => None,
+        },
+    }
+}
+
+/// The byte at `at`, if any.
+#[total]
+fn byte_at(body: &[u8], at: usize) -> Option<u8> {
+    match body.get(at) {
+        Some(byte) => Some(*byte),
+        None => None,
+    }
+}
+
+/// The bytes from `at` up to `end`, or none.
+#[total]
+fn between(body: &[u8], at: usize, end: usize) -> &[u8] {
+    match body.get(at..end) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+/// The end of the value at `at`, or the end of the body.
+#[total]
+fn value_end(body: &[u8], at: usize) -> usize {
+    match jsonrpc::skip_value(body, at) {
+        Some(end) => end,
+        None => body.len(),
+    }
+}
+
+/// The agent a `POST /credential/exchange` body asks for: `{"agent": "<name>"}` and
+/// nothing else. `Err` is the reason in serde's words, with `serde_json`'s line and
+/// column, since the reference puts its error into the answer.
+#[total]
+pub fn exchange_agent(body: &[u8]) -> Result<String, String> {
+    if let Err(error) = exo_json_rt::parse_bytes(body) {
+        return Err(match serde_text::error_text(body) {
+            Some(text) => text,
+            None => crate::post::syntax_text(&error),
+        });
+    }
+    // The body is JSON from here on, so every skip below finds what it looks for.
+    let at = jsonrpc::skip_space(body, 0);
+    match byte_at(body, at) {
+        Some(b'{') => exchange_object(body, at),
+        // serde reads a struct from a sequence of its fields too.
+        Some(b'[') => {
+            let first = jsonrpc::skip_space(body, at.saturating_add(1));
+            if let Some(b']') = byte_at(body, first) {
+                return Err(serde_text::located(
+                    body,
+                    "invalid length 0, expected struct Exchange with 1 element",
+                    first.saturating_add(1),
+                ));
+            }
+            let agent = exchange_string(body, first)?;
+            let end = value_end(body, first);
+            let next = jsonrpc::skip_space(body, end);
+            match byte_at(body, next) {
+                Some(b',') => {}
+                _ => return Ok(agent),
+            }
+            let after = jsonrpc::skip_space(body, next.saturating_add(1));
+            let what = match byte_at(body, after) {
+                Some(b']') => "trailing comma",
+                _ => "trailing characters",
+            };
+            Err(serde_text::located(body, what, after.saturating_add(1)))
+        }
+        _ => Err(unexpected(body, at, "struct Exchange")),
+    }
+}
+
+/// `invalid type: ..., expected ...` for the value at `at`, placed where serde_json
+/// stops: after a scalar, before an array or object.
+#[total]
+fn unexpected(body: &[u8], at: usize, expected: &str) -> String {
+    let end = value_end(body, at);
+    let (found, upto) = match exo_json_rt::parse_bytes(between(body, at, end)) {
+        Ok(Value::Null) => (String::from("null"), end),
+        Ok(Value::Bool(b)) => (String::from(if b { "boolean `true`" } else { "boolean `false`" }), end),
+        Ok(Value::Number(n)) => {
+            let shown = exo_json_rt::to_string(&Value::Number(n.clone()));
+            let mut text = String::from(if n.is_f64() { "floating point `" } else { "integer `" });
+            text.push_str(&shown);
+            text.push('`');
+            (text, end)
+        }
+        Ok(Value::String(s)) => (format!("string {s:?}"), end),
+        Ok(Value::Array(_)) => (String::from("sequence"), at),
+        Ok(Value::Object(_)) | Err(_) => (String::from("map"), at),
+    };
+    let mut what = String::from("invalid type: ");
+    what.push_str(&found);
+    what.push_str(", expected ");
+    what.push_str(expected);
+    serde_text::located(body, &what, upto)
+}
+
+/// The string at `at`, or serde's refusal of what is there instead.
+#[total]
+fn exchange_string(body: &[u8], at: usize) -> Result<String, String> {
+    let end = value_end(body, at);
+    match exo_json_rt::parse_bytes(between(body, at, end)) {
+        Ok(Value::String(text)) => Ok(text),
+        _ => Err(unexpected(body, at, "a string")),
+    }
+}
+
+/// The fields of the object that opens at `open`. Each pass reads a key, so there are
+/// no more passes than bytes; the answer after the last pass is never reached.
+#[total]
+fn exchange_object(body: &[u8], open: usize) -> Result<String, String> {
+    let mut agent: Option<String> = None;
+    let mut at = jsonrpc::skip_space(body, open.saturating_add(1));
+    let passes = body.len().saturating_add(1);
+    for _ in 0..passes {
+        if let Some(b'}') = byte_at(body, at) {
+            return match agent {
+                Some(agent) => Ok(agent),
+                None => Err(serde_text::located(body, "missing field `agent`", at.saturating_add(1))),
+            };
+        }
+        let key_end = match jsonrpc::skip_string(body, at) {
+            Some(end) => end,
+            None => body.len(),
+        };
+        let key = match exo_json_rt::parse_bytes(between(body, at, key_end)) {
+            Ok(Value::String(key)) => key,
+            _ => String::new(),
+        };
+        if key.as_str() != "agent" {
+            let mut what = String::from("unknown field `");
+            what.push_str(&key);
+            what.push_str("`, expected `agent`");
+            return Err(serde_text::located(body, &what, key_end));
+        }
+        if agent.is_some() {
+            return Err(serde_text::located(body, "duplicate field `agent`", key_end));
+        }
+        let colon = jsonrpc::skip_space(body, key_end);
+        let value = jsonrpc::skip_space(body, colon.saturating_add(1));
+        agent = Some(exchange_string(body, value)?);
+        let end = value_end(body, value);
+        at = jsonrpc::skip_space(body, end);
+        match byte_at(body, at) {
+            Some(b',') => at = jsonrpc::skip_space(body, at.saturating_add(1)),
+            Some(b'}') => {}
+            _ => return Err(serde_text::located(body, "expected `,` or `}`", at.saturating_add(1))),
+        }
+    }
+    Err(serde_text::located(body, "EOF while parsing an object", body.len()))
+}

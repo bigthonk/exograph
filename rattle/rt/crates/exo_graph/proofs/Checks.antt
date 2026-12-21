@@ -1,0 +1,184 @@
+-- The checks `primary` and `decode` make (csr.rt: strings_ascend, paths_ascend, sym_blocks,
+-- site_blocks, targets_ok, tiers_ok): each returns true exactly when its spec holds. The
+-- loops that return false on a failed element are mostly proved by the default tactic; these
+-- are the loop exits and the cases it leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod Checks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Text.Str use between
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.exo_graph_rt.crate.needs use
+    csr-paths_ascend-returns-clause-sound-goal, csr-site_blocks-loop-f-preserved-goal,
+    csr-site_blocks-returns-clause-sound-goal, csr-strings_ascend-returns-clause-sound-goal,
+    csr-strings_ascend-returns-in_default-clause-complete-goal, csr-sym_blocks-loop-f-preserved-goal,
+    csr-sym_blocks-returns-clause-sound-goal, csr-targets_ok-loop-site-preserved-goal,
+    csr-targets_ok-returns-clause-sound-goal, csr-tiers_ok-returns-clause-sound-goal
+from Rattle.exo_graph_rt.crate.proofs.Dirs use gets_some
+from Rattle.exo_graph_rt.crate.proofs.Packed use field_bound
+from native.List use get_elem?
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- strings_ascend
+
+pub csr-strings_ascend-returns-clause-sound {𝓁} : csr-strings_ascend-returns-clause-sound-goal {𝓁}
+csr-strings_ascend-returns-clause-sound known = λ _.
+    let inv = known.loop-k.invariant in
+    let off = known.args.str_off.now in
+    let done : length off ≤ known.loop-k.k + 1 = omega (known.loop-k-test.is, known.len.ensures.value) in
+    ( λ j a b ha hb. inv.1 j a b (omega (at_bound off (j + 1) hb, done)) ha hb
+    , λ j a b c ha hb hc. inv.2 j a b c (omega (at_bound off (j + 2) hc, done)) ha hb hc )
+
+-- String `k` is not after string `k - 1`, so the spec fails there.
+pub csr-strings_ascend-returns-in_default-clause-complete {𝓁} : csr-strings_ascend-returns-in_default-clause-complete-goal {𝓁}
+csr-strings_ascend-returns-in_default-clause-complete known = λ P.
+    let inv = known.loop-k.invariant in
+    let off = known.args.str_off.now in
+    let text = known.args.text.now in
+    let k = known.loop-k.k in
+    let b = known.element-str_off.value in
+    let c = known.element-str_off-2.value in
+    let pos : 0 < k = known.if-k-gt0.is in
+    let prev = has_some off (k - 1) (omega (pos, known.loop-k-test.is, known.len.ensures.value)) in
+    let a = prev.0 in
+    let bnow : known.loop-k.before.now ≡ between text a b = inv.3 a b pos prev.1 known.element-str_off.is in
+    let snow : known.in-Some.field-0.now ≡ between text b c = gets_some known.get.ensures.value known.in-Some.is in
+    let i1 : (k - 1) + 1 ≡ k = omega pos in
+    let i2 : (k - 1) + 2 ≡ k + 1 = omega pos in
+    let hb = subst (λ m. get_elem? off m ≡ Some b) (sym i1) known.element-str_off.is in
+    let hc = subst (λ m. get_elem? off m ≡ Some c) (sym i2) known.element-str_off-2.is in
+    let tb = P.1 (k - 1) a b c prev.1 hb hc in
+    let less : known.cmp.result ≡ text_cmp (between text a b) (between text b c) =
+        known.cmp.ensures.value ∙ (λ i. text_cmp (bnow i) (snow i)) in
+    elim known.in_default.is [
+    | inl w ↦ absurd (cc (sym w.is ∙ less ∙ tb))
+    | inr w ↦ absurd (cc (sym w.is ∙ less ∙ tb))
+    ]
+
+-- ---- paths_ascend
+
+pub csr-paths_ascend-returns-clause-sound {𝓁} : csr-paths_ascend-returns-clause-sound-goal {𝓁}
+csr-paths_ascend-returns-clause-sound known = λ _ k a b ha hb.
+    let files = known.args.files.now in
+    let lt = field_bound files (k + 1) (λ r. r.path) b hb in
+    known.loop-k.invariant.1 k a b (omega (lt, known.loop-k-test.is, known.len.ensures.value)) ha hb
+
+-- ---- sym_blocks
+
+pub csr-sym_blocks-loop-f-preserved {𝓁} : csr-sym_blocks-loop-f-preserved-goal {𝓁}
+csr-sym_blocks-loop-f-preserved known =
+    let inner = known.loop-s.invariant in
+    let syms = known.args.syms.now in
+    let f = known.loop-f.f in
+    let s = known.loop-s.s in
+    let start = known.element-file_sym.value in
+    let stop = known.element-file_sym-2.value in
+    ( omega (inner.0, known.f.is)
+    , λ g a b t y lt ha hb l1 l2 hy.
+        let cases : (g < f) ⊎ (g ≡ f) = omega (lt, known.f.is) in
+        elim cases [
+        | inl before ↦ inner.4 g a b t y before ha hb l1 l2 hy
+        | inr same ↦
+            let aa : a ≡ start = cc (ha, inner.1, same) in
+            let bb : b ≡ stop = cc (hb, inner.2, same) in
+            let t_lt : t < s = elim known.not-then-s-end.branch [
+                | inl w ↦ omega (w.if-s-end.is, l2, bb)
+                | inr w ↦ omega (at_bound syms t hy, w.if-s-len.is, w.len-then-s-end.ensures.value)
+                ] in
+            let r = inner.5 t y (omega (l1, aa)) t_lt hy in
+            ( r.0 ∙ sym same
+            , elim r.1 [
+                | inl n ↦ inl n
+                | inr w ↦ inr (omega (w.0, aa), omega (w.1, bb))
+                ] )
+        ] )
+
+pub csr-sym_blocks-returns-clause-sound {𝓁} : csr-sym_blocks-returns-clause-sound-goal {𝓁}
+csr-sym_blocks-returns-clause-sound known = λ _ f a b s y ha hb l1 l2 hy.
+    let lt = at_bound known.args.file_sym.now (f + 1) hb in
+    known.loop-f.invariant.1 f a b s y (omega (lt, known.loop-f-test.is, known.len.ensures.value)) ha hb l1 l2 hy
+
+-- ---- site_blocks
+
+pub csr-site_blocks-loop-f-preserved {𝓁} : csr-site_blocks-loop-f-preserved-goal {𝓁}
+csr-site_blocks-loop-f-preserved known =
+    let inner = known.loop-s.invariant in
+    let sites = known.args.sites.now in
+    let f = known.loop-f.f in
+    let s = known.loop-s.s in
+    let sa = known.element-file_sym.value in
+    let sb = known.element-file_sym-2.value in
+    let start = known.start.result in
+    let stop = known.end.result in
+    ( omega (inner.0, known.f.is)
+    , λ g a b c d t x lt ha hb hc hd l1 l2 hx.
+        let cases : (g < f) ⊎ (g ≡ f) = omega (lt, known.f.is) in
+        elim cases [
+        | inl before ↦ inner.7 g a b c d t x before ha hb hc hd l1 l2 hx
+        | inr same ↦
+            let aa : a ≡ sa = cc (ha, inner.2, same) in
+            let bb : b ≡ sb = cc (hb, inner.3, same) in
+            let cc2 : c ≡ start = cc (hc, inner.4, same) in
+            let dd : d ≡ stop = cc (hd, inner.5, same) in
+            let t_lt : t < s = elim known.not-then-s-end.branch [
+                | inl w ↦ omega (w.if-s-end.is, l2, dd)
+                | inr w ↦ omega (at_bound sites t hx, w.if-s-len.is, w.len-then-s-end.ensures.value)
+                ] in
+            let r = inner.8 t x (omega (l1, cc2)) t_lt hx in
+            ( r.0 ∙ sym same
+            , elim r.1 [
+                | inl n ↦ inl n
+                | inr w ↦ inr (omega (w.0, aa), omega (w.1, bb))
+                ]
+            , λ u ct hu. r.2 u (omega (ct, cc2)) hu )
+        ] )
+
+pub csr-site_blocks-returns-clause-sound {𝓁} : csr-site_blocks-returns-clause-sound-goal {𝓁}
+csr-site_blocks-returns-clause-sound known = λ _ f a b c d s t ha hb hc hd l1 l2 ht.
+    let lb = at_bound known.args.file_sym.now (f + 1) hb in
+    let ld = at_bound known.args.file_site.now (f + 1) hd in
+    let lt : f < known.loop-f.f = elim known.not-then-f-len.branch [
+        | inl w ↦ omega (ld, w.if-f-len.is, known.len.ensures.value)
+        | inr w ↦ omega (lb, w.if-f-len-then-f-len.is, w.len-then-f-len.ensures.value)
+        ] in
+    known.loop-f.invariant.1 f a b c d s t lt ha hb hc hd l1 l2 ht
+
+-- ---- targets_ok
+
+pub csr-targets_ok-loop-site-preserved {𝓁} : csr-targets_ok-loop-site-preserved-goal {𝓁}
+csr-targets_ok-loop-site-preserved known = λ k a b j1 j2 x y lt ha hb l1 l12 l2 hx hy.
+    let inner = known.loop-at.invariant in
+    let site = known.loop-site.site in
+    let cases : (k < site) ⊎ (k ≡ site) = omega (lt, known.site.is) in
+    elim cases [
+    | inl before ↦ inner.5 k a b j1 j2 x y before ha hb l1 l12 l2 hx hy
+    | inr same ↦
+        let aa : a ≡ known.start.result = cc (ha, inner.2, same) in
+        let bb : b ≡ known.end.result = cc (hb, inner.3, same) in
+        let j2_lt : j2 < known.loop-at.at = elim known.not-then-at-end.branch [
+            | inl w ↦ omega (w.if-at-end.is, l2, bb)
+            | inr w ↦ omega (at_bound known.args.fwd_dst.now j2 hy, w.if-at-len.is, w.len-then-at-end.ensures.value)
+            ] in
+        inner.6 j1 j2 x y (omega (l1, aa)) l12 j2_lt hx hy
+    ]
+
+pub csr-targets_ok-returns-clause-sound {𝓁} : csr-targets_ok-returns-clause-sound-goal {𝓁}
+csr-targets_ok-returns-clause-sound known = λ _ len k a b j1 j2 x y ha hb.
+    let lb = at_bound known.args.fwd_off.now (k + 1) hb in
+    let lt : k < known.loop-site.site = elim known.not-then-site-n_sites.branch [
+        | inl w ↦ omega (lb, len, w.if-site-n_sites.is)
+        | inr w ↦ omega (lb, w.if-site-len.is, w.len.ensures.value)
+        ] in
+    known.loop-site.invariant k a b j1 j2 x y lt ha hb
+
+-- ---- tiers_ok
+
+pub csr-tiers_ok-returns-clause-sound {𝓁} : csr-tiers_ok-returns-clause-sound-goal {𝓁}
+csr-tiers_ok-returns-clause-sound known = λ _ j t h.
+    let lt = at_bound known.args.res.now j h in
+    known.loop-k.invariant.1 j t (omega (lt, known.loop-k-test.is, known.len.ensures.value)) h

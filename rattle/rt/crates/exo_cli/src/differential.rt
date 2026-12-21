@@ -599,3 +599,492 @@ fn differential_fit_answer_matches_the_twin() {
     assert_eq!(our_cut, their_cut, "{text}");
     assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
 }
+
+/// Repository globs: `status_plan::repo_glob_match` (and through it the copied
+/// `segment_match` and `segments`) against the twin's backtracking matcher.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_globs_match_the_twin() {
+    let patterns = [
+        "", "*", "**", "*/*", "*/*/*", "a/*/c", "*h*/b*", "a/*", "a/b", "a/b/", "./a//b", "a/./b", "/a/b",
+        "github.com/*/*", "github.com/a/*", "github.com/a/b", "x*y*z", "*a*a*", "a*", "*b", "a**b", "**a",
+        "é*", "*é", "github.com/a/[b]", "gitlab.com/*/y", "*.com/*/*", "github.com/*", "?/b", "a\\b",
+    ];
+    let ids = [
+        "", "a", "b", "a/b", "a/c", "a/b/c", "a/bb/c", "github.com/a/b", "github.com/b", "github.com/a/c",
+        "github.com/a/[b]", "gitlab.com/x/y", "xayaz", "xyz", "xz", "aaa", "aa", "ab", "a*b", "é", "éé/x",
+        "abc/abd", "./a/b", "a//b", "?/b", "a\\b",
+    ];
+    let mut hits = 0;
+    for pattern in patterns {
+        for id in ids {
+            let ours = crate::status_plan::repo_glob_match(pattern, id);
+            assert!(ours == exo_cli::status::repo_glob_match(pattern, id));
+            if ours {
+                hits += 1;
+            }
+        }
+    }
+    // Both answers occur, so the comparison is not of two constant functions.
+    assert!(hits > 20);
+    assert!(hits < patterns.len() * ids.len());
+}
+
+/// Every word over `a`, `b` and `*` up to `longest` bytes, the empty word first.
+#[partial]
+#[unconfined]
+fn words(alphabet: &[u8], longest: usize) -> Vec<String> {
+    let mut all: Vec<String> = vec![String::new()];
+    let mut last: Vec<String> = vec![String::new()];
+    let mut size = 0;
+    while size < longest {
+        let mut next: Vec<String> = Vec::new();
+        for word in &last {
+            for byte in alphabet {
+                let mut longer = word.clone();
+                longer.push(*byte as char);
+                next.push(longer);
+            }
+        }
+        for word in &next {
+            all.push(word.clone());
+        }
+        last = next;
+        size += 1;
+    }
+    all
+}
+
+/// Every pattern over `a`, `b` and `*` up to 4 bytes against every id over `a` and
+/// `b` up to 5 bytes: one segment each, where the twin's backtracking matters
+/// (`*ab` against `aab`, `a*b*b` against `abbb`).
+#[test]
+#[partial]
+#[unconfined]
+fn differential_segment_match_is_the_twins_on_every_short_word() {
+    let patterns = words(b"ab*", 4);
+    let ids = words(b"ab", 5);
+    assert!(patterns.len() == 121 && ids.len() == 63);
+    let mut hits = 0;
+    for pattern in &patterns {
+        for id in &ids {
+            let ours = crate::status_plan::repo_glob_match(pattern, id);
+            assert!(ours == exo_cli::status::repo_glob_match(pattern, id));
+            if ours {
+                hits += 1;
+            }
+            // The matcher itself, beside the segment split.
+            assert!(crate::status_plan::segment_match(pattern.as_bytes(), id.as_bytes()) == ours || pattern.is_empty() || id.is_empty());
+        }
+    }
+    assert!(hits == 1931);
+    assert!(hits < patterns.len() * ids.len());
+}
+
+/// A root with four repositories, one tracking two refs, and its config.
+#[partial]
+#[unconfined]
+fn root_with_repos() -> (std::path::PathBuf, exo_config::Config) {
+    let parent = temp_parent();
+    let root = parent.join("root");
+    let shown = root.to_str().unwrap().to_string();
+    let (code, _, _) = run_ours(&[
+        "init",
+        "--root",
+        shown.as_str(),
+        "--name",
+        "alice",
+        "--org",
+        "acme",
+        "--no-clients",
+        "--repo",
+        "https://github.com/a/c.git",
+        "--repo",
+        "https://github.com/a/b.git",
+        "--repo",
+        "git@gitlab.com:x/y.git",
+    ]);
+    assert!(code == 0);
+    let path = root.join("exograph.toml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("\n[[repo]]\nurl = \"https://github.com/z/multi.git\"\nrefs = [\"HEAD\", \"refs/heads/dev\"]\n");
+    std::fs::write(&path, text).unwrap();
+    let config = exo_config::Config::load(&root).unwrap();
+    assert!(config.repos.len() == 4);
+    (parent, config)
+}
+
+#[partial]
+#[unconfined]
+fn owned_list(items: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        out.push(item.to_string());
+    }
+    out
+}
+
+/// `expand_repos` and the whole `status` answer against the twin's, on one config:
+/// every repository, none, globs, a repeated id, a glob that selects nothing, and an
+/// unknown id; as a reader without a caller, with and without `verbosity: detailed`,
+/// and as a reader and an indexer with a caller, with and without `detailed`. Then
+/// `status::run` against the twin's on argument maps of each shape.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_status_matches_the_twin() {
+    let (parent, config) = root_with_repos();
+    let lists: Vec<Option<Vec<String>>> = vec![
+        None,
+        Some(Vec::new()),
+        Some(owned_list(&["github.com/a/*"])),
+        Some(owned_list(&["github.com/a/b", "github.com/a/b"])),
+        Some(owned_list(&["*/*/*"])),
+        Some(owned_list(&["github.com/z/multi", "gitlab.com/x/y"])),
+        Some(owned_list(&["github.com/*/zz*"])),
+        Some(owned_list(&["github.com/a/b", "github.com/q/r", "*/*/*"])),
+    ];
+    let caller = exo_access::caller_from_flags(&config.org, "agent:claude-code", Some("person:alice")).unwrap();
+    let mut answered = 0;
+    let mut refused = 0;
+    for list in &lists {
+        let patterns = list.as_deref();
+        let ours = crate::status::expand_repos(&config, patterns);
+        let theirs = exo_cli::status::expand_repos(&config, patterns);
+        match (&ours, &theirs) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(a.code == b.code && a.message == b.message),
+            _ => assert!(false),
+        }
+        for (with_caller, detailed, role) in [
+            (false, false, "reader"),
+            (false, true, "reader"),
+            (true, false, "reader"),
+            (true, true, "reader"),
+            (true, true, "indexer"),
+        ] {
+            let who = if with_caller { Some(&caller) } else { None };
+            let our_session = crate::status::Session { role, caller: who, client: Some("cli 1.0") };
+            let their_session = exo_cli::status::Session { role, caller: who, client: Some("cli 1.0") };
+            let ours = crate::status::status(&config, &our_session, patterns, detailed);
+            let theirs = exo_cli::status::status(&config, &their_session, patterns, detailed);
+            match (&ours, &theirs) {
+                (Ok(a), Ok(b)) => {
+                    assert!(exo_json::to_string_pretty(a) == exo_json::to_string_pretty(b));
+                    answered += 1;
+                }
+                (Err(a), Err(b)) => {
+                    assert!(a.code == b.code && a.message == b.message);
+                    refused += 1;
+                }
+                _ => assert!(false),
+            }
+        }
+    }
+    assert!(answered == 35 && refused == 5);
+    // The detailed answer with a caller has an author, with owners.
+    let session = crate::status::Session { role: "indexer", caller: Some(&caller), client: Some("cli 1.0") };
+    let full = exo_json::to_string(&crate::status::status(&config, &session, None, true).ok().unwrap());
+    assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
+    assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
+    // The caller may write to two vaults, so the order of `write_vaults` is compared.
+    assert!(full.contains("\"write_vaults\":[\"person/alice\",\"org\"]"));
+    assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
+    // Without a caller, `detailed` has no author to give.
+    let nobody = crate::status::Session { role: "reader", caller: None, client: None };
+    let bare = exo_json::to_string(&crate::status::status(&config, &nobody, None, true).ok().unwrap());
+    assert!(!bare.contains("\"author\""));
+
+    let arguments = [
+        "{}",
+        "{\"repo\":[\"github.com/a/*\",3,null,\"gitlab.com/x/y\",[\"x\"]]}",
+        "{\"repo\":\"github.com/a/b\"}",
+        "{\"repo\":[]}",
+        "{\"repo\":[\"github.com/q/r\"]}",
+        "{\"verbosity\":\"detailed\"}",
+        "{\"verbosity\":\"Detailed\"}",
+        "{\"verbosity\":true}",
+        "{\"repo\":null,\"verbosity\":\"detailed\",\"other\":1}",
+    ];
+    let mut with_author = 0;
+    for text in arguments {
+        let args = exo_json::parse(text).ok().unwrap();
+        let map = args.as_object().unwrap();
+        let our_session = crate::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let their_session = exo_cli::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let ours = crate::status::run(&config, &our_session, map);
+        let theirs = exo_cli::status::run(&config, &their_session, map);
+        match (&ours, &theirs) {
+            (Ok(a), Ok(b)) => {
+                let shown = exo_json::to_string_pretty(a);
+                assert!(shown == exo_json::to_string_pretty(b));
+                if shown.contains("\"author\"") {
+                    with_author += 1;
+                }
+            }
+            (Err(a), Err(b)) => assert!(a.code == b.code && a.message == b.message),
+            _ => assert!(false),
+        }
+    }
+    assert!(with_author == 2);
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// `without_root` against the twin's `str::replace` loop: overlapping occurrences, a
+/// root that `<root>` itself contains, an empty root, non-ASCII, and a first root
+/// whose replacement makes an occurrence of the second.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_without_root_matches_the_twin() {
+    let texts = [
+        "", "/r", "/r/x and /r/y", "aaaa", "aaa", "no root here", "<root>/r", "/home/é/r/é", "x/r",
+        "/r/r/r", "ab/rab/r", "rootroot", "/tmp/a/b/tmp/a",
+    ];
+    let root_lists: Vec<Vec<String>> = vec![
+        Vec::new(),
+        owned_list(&["/r"]),
+        owned_list(&["aa"]),
+        owned_list(&[""]),
+        owned_list(&["root"]),
+        owned_list(&["<"]),
+        owned_list(&["/home/é", "/r"]),
+        owned_list(&["/tmp/a/b", "/tmp/a"]),
+        owned_list(&["b/r", "a<root>"]),
+        owned_list(&["/r", "", "x"]),
+    ];
+    let mut changed = 0;
+    for text in texts {
+        for roots in &root_lists {
+            let ours = crate::seam::without_root(text, roots);
+            assert!(ours == exo_cli::tools::without_root(text, roots));
+            if ours != text {
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 20);
+    assert!(crate::seam::without_root("aaaa", &owned_list(&["aa"])) == "<root><root>");
+    assert!(crate::seam::without_root("ab/rab/r", &owned_list(&["b/r", "a<root>"])) == "<root><root>");
+}
+
+/// `root_texts` against the twin's on real places: a directory, a link to it, each
+/// with and without trailing separators, the file system's root, a relative path,
+/// and a place that does not exist.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_root_texts_match_the_twin() {
+    let parent = temp_parent();
+    let real = parent.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let link = parent.join("a-much-longer-link-name");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let shown_real = real.to_str().unwrap().to_string();
+    let shown_link = link.to_str().unwrap().to_string();
+    let places = [
+        shown_real.clone(),
+        format!("{shown_real}/"),
+        format!("{shown_real}//\\"),
+        shown_link.clone(),
+        format!("{shown_link}/"),
+        String::from("/"),
+        String::from("//"),
+        String::from("x"),
+        String::from("relative/dir/"),
+        format!("{shown_real}/missing"),
+    ];
+    let mut twice = 0;
+    for place in &places {
+        let path = std::path::Path::new(place.as_str());
+        let ours = crate::tools::root_texts(path);
+        assert!(ours == exo_cli::tools::root_texts(path));
+        if ours.len() == 2 {
+            twice += 1;
+        }
+    }
+    // The link and what it resolves to: both kept, the longer first.
+    let ours = crate::tools::root_texts(std::path::Path::new(shown_link.as_str()));
+    let resolved = std::fs::canonicalize(&real).unwrap().to_str().unwrap().to_string();
+    assert!(twice >= 2 && ours.len() == 2 && ours[0].len() >= ours[1].len());
+    assert!((ours[0] == shown_link && ours[1] == resolved) || (ours[0] == resolved && ours[1] == shown_link));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// The `exograph: ` writer against the twin's, fed the same bytes in different
+/// chunks: a line split over writes, several lines in one write, an unfinished last
+/// line, and non-ASCII split inside a character.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_prefixed_lines_match_the_twin() {
+    use std::io::Write;
+    let text = "serving /r as reader\nhalf a li".as_bytes().to_vec();
+    let more = "ne\n\né and ü\nlast without an end".as_bytes().to_vec();
+    let mut all = text.clone();
+    all.extend_from_slice(&more);
+    for chunk in [1usize, 2, 3, 7, 64] {
+        let mut ours_out: Vec<u8> = Vec::new();
+        let mut theirs_out: Vec<u8> = Vec::new();
+        {
+            let mut ours = crate::serve::Prefixed::new(&mut ours_out);
+            let mut theirs = exo_cli::serve::Prefixed::new(&mut theirs_out);
+            let mut at = 0;
+            while at < all.len() {
+                let end = std::cmp::min(at + chunk, all.len());
+                assert!(ours.write(&all[at..end]).unwrap() == end - at);
+                assert!(theirs.write(&all[at..end]).unwrap() == end - at);
+                at = end;
+            }
+        }
+        assert!(ours_out == theirs_out);
+        assert!(ours_out == "exograph: serving /r as reader\nexograph: half a line\nexograph: \nexograph: é and ü\n".as_bytes());
+    }
+}
+
+/// The address and host refusals against the twin's: text that is no address, an
+/// address that is not loopback, loopback with and without `--allow-remote`, and
+/// `--allowed-host` values that are not hosts. No name is looked up.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_server_refusals_match_the_twin() {
+    let mut refused = 0;
+    for addr in ["nonsense", "127.0.0.1", "8.8.8.8:80", "0.0.0.0:7000", "[::1]:0", "127.0.0.1:0", "[::]:9", ""] {
+        for allow_remote in [false, true] {
+            let ours = crate::serve::bind_addresses(addr, allow_remote);
+            let theirs = exo_cli::serve::bind_addresses(addr, allow_remote);
+            match (&ours, &theirs) {
+                (Ok(a), Ok(b)) => assert!(a == b),
+                (Err(a), Err(b)) => {
+                    assert!(a.code() == b.code() && a.to_string() == b.to_string());
+                    refused += 1;
+                }
+                _ => assert!(false),
+            }
+        }
+    }
+    assert!(refused >= 8);
+    let values = owned_list(&["good.example", " spaced.example ", "bad host", "é\"\\", "a:b:c", "", "\u{7}"]);
+    for one in &values {
+        let single = vec![one.clone()];
+        let ours = crate::serve::allowed_hosts(&single);
+        let theirs = exo_cli::serve::allowed_hosts(&single);
+        match (&ours, &theirs) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(a.code() == b.code() && a.to_string() == b.to_string()),
+            _ => assert!(false),
+        }
+    }
+    assert!(crate::serve::allowed_hosts(&owned_list(&["bad host"])).is_err());
+    assert!(crate::serve::allowed_hosts(&owned_list(&[" spaced.example "])).is_ok());
+}
+
+/// The tool seam's own refusals, as the twin words them.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_seam_messages_match_the_twin() {
+    for name in ["search", "note_append", "", "é\""] {
+        let ours = crate::tools::not_built(name);
+        let theirs = exo_cli::tools::not_built(name);
+        assert!(ours.code == theirs.code && ours.message == theirs.message);
+        assert!(exo_json::to_string(&ours.to_json()) == exo_json::to_string(&theirs.to_json()));
+    }
+    // The twin writes this text inside `SessionTools::call`, so the expected text is
+    // its `format!` copied here; a change to the twin's wording would not fail this.
+    for size in [0usize, 262145, 1_000_000, usize::MAX] {
+        let expected = format!(
+            "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+            exo_cli::fit::ANSWER_MAX_BYTES
+        );
+        assert!(crate::seam::too_big_message(size) == expected);
+    }
+    assert!(crate::seam::log_line("listening") == "exograph: listening\n");
+}
+
+/// A stdio session that the client closes at once, in each crate: the same log
+/// (`serving <root> as reader`, through the `exograph: ` writer) and no output.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_stdio_log_matches_the_twin() {
+    let (parent, config) = root_with_repos();
+    let root = parent.join("root");
+    let mut ours_out: Vec<u8> = Vec::new();
+    let mut ours_log: Vec<u8> = Vec::new();
+    let mut theirs_out: Vec<u8> = Vec::new();
+    let mut theirs_log: Vec<u8> = Vec::new();
+    let ours = crate::serve::serve_stdio(&root, config.clone(), None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
+    let theirs = exo_cli::serve::serve_stdio(&root, config, None, &exo_cli::NoTools, &b""[..], &mut theirs_out, &mut theirs_log);
+    assert!(ours.is_ok() && theirs.is_ok());
+    assert!(ours_out == theirs_out && ours_out.is_empty());
+    assert!(ours_log == theirs_log);
+    let shown = String::from_utf8(ours_log).unwrap();
+    assert!(shown.starts_with(&format!("exograph: serving {} as reader\n", root.display())));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// A sink that takes `room` writes and then fails every write.
+struct Failing {
+    room: usize,
+    seen: Vec<u8>,
+}
+
+impl std::io::Write for Failing {
+    #[partial]
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.room == 0 {
+            return Err(std::io::Error::other("full"));
+        }
+        self.room -= 1;
+        self.seen.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    #[partial]
+    #[unconfined]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The `exograph: ` writer when its sink fails on the second line, in each crate: the
+/// same error, the same bytes before it, and the same pending line after it.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_prefixed_write_errors_match_the_twin() {
+    use std::io::Write;
+    let all = b"one\ntwo\nthree";
+    let mut ours_sink = Failing { room: 1, seen: Vec::new() };
+    let mut theirs_sink = Failing { room: 1, seen: Vec::new() };
+    let ours_first;
+    let theirs_first;
+    let ours_then;
+    let theirs_then;
+    {
+        let mut ours = crate::serve::Prefixed::new(&mut ours_sink);
+        let mut theirs = exo_cli::serve::Prefixed::new(&mut theirs_sink);
+        ours_first = ours.write(&all[..]).is_err();
+        theirs_first = theirs.write(&all[..]).is_err();
+        // What was pending when the write failed decides what the next line holds.
+        ours_then = ours.write(b"\n").is_err();
+        theirs_then = theirs.write(b"\n").is_err();
+    }
+    assert!(ours_first && theirs_first && ours_then && theirs_then);
+    assert!(ours_sink.seen == theirs_sink.seen && ours_sink.seen == b"exograph: one\n".to_vec());
+    let mut ours_room = Failing { room: 5, seen: Vec::new() };
+    let mut theirs_room = Failing { room: 5, seen: Vec::new() };
+    {
+        let mut ours = crate::serve::Prefixed::new(&mut ours_room);
+        let mut theirs = exo_cli::serve::Prefixed::new(&mut theirs_room);
+        let _ = ours.write(&all[..]);
+        let _ = theirs.write(&all[..]);
+        let _ = ours.write(b"\n");
+        let _ = theirs.write(b"\n");
+    }
+    assert!(ours_room.seen == theirs_room.seen);
+}

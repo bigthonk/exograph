@@ -6,14 +6,25 @@ rattle_library(
     name = "exo_search_rt",
     deps = [
         "@rattle//library/std",
+        # The native ports: indexing, ids and repositories, the graph.
+        "//rt/crates/exo_code:exo_code_rt",
+        "//rt/crates/exo_git:exo_git_rt",
+        "//rt/crates/exo_graph:exo_graph_rt",
+        "//rt/crates/exo_regex:exo_regex_rt",
+        "//rt/crates/exo_text:exo_text_rt",
+    ],
+    # The differential tests run the twin on the same contents. The twin's Pattern,
+    # MemSource and ranked rows are the Rust exo_text types, its Inputs and BlobSource
+    # the Rust exo_code's (testkit::twin_inputs builds them with the twin), its ids and
+    # repositories the Rust exo_git's, and its facts and graph the Rust exo_graph's.
+    test_deps = [
         "//rust/crates/exo_code",
         "//rust/crates/exo_git",
         "//rust/crates/exo_graph",
-        "//rust/crates/exo_regex",
+        "//rust/crates/exo_search",
         "//rust/crates/exo_text",
+        "//rust/crates/exo_regex",
     ],
-    # The differential tests run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_search"],
     visibility = ["//visibility:public"],
 )
 

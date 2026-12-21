@@ -1,12 +1,146 @@
 -- Facts that the contracts of src/scan.rt need about bytes by position.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, length
-from native.List use get_elem?
-from std.Option use none
+from RattleGenerated.Prelude use Bool, List, Option, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, length, ltb, true, false, inl, inr, refl, ◌⊎◌
+from native.List use get_elem?, drop_of_length-le
+from std.Option use none, some
+from std.Path use subst
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_vault_rt.specs use run_end, run_len, holds_at, MarkerAt, FindLast, past, miss, hit, keep, Reads
+from std.Path use sym
+from native.List use drop
+from RattleGenerated.Prelude use ◌-◌
+from Rattle.exo_vault_rt.specs use DigitRun, dec_at
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 
 -- A position inside the bytes holds a byte.
 pub inside-some : (xs : List ℕ) (i : ℕ) → i < length xs → get_elem? xs i ≡ none → ⊥
 inside-some [] i lt _ = absurd (omega lt)
 inside-some (x ∷ r) zero lt e = absurd (grind_qf only (e))
 inside-some (x ∷ r) (suc i) lt e = inside-some r i (omega lt) e
+
+-- A run of digits taken whole ends where the scan for its end stops.
+pub run-end-unique : (xs : List ℕ) (a e r : ℕ) → DigitRun xs a e → a ≤ r
+  → ((i : ℕ) → a ≤ i → i < r → dec_at xs i ≡ true) → dec_at xs r ≡ false → e ≡ r
+run-end-unique xs a e r run le digits stop = elim (bool-cases (ltb e r)) [
+    inl before ↦ absurd (grind (digits e (omega (run.0)) (grind (before)), run.2))
+  | inr after ↦ elim (bool-cases (ltb r e)) [
+        inl beyond ↦ absurd (grind (run.1 r le (grind (beyond)), stop))
+      | inr not_beyond ↦ grind (after, not_beyond)
+      ]
+  ]
+
+-- ---- Runs
+
+-- An option is none or some.
+pub opt-cases : (o : Option ℕ) → (o ≡ none) ⊎ ((c : ℕ) × (o ≡ some c))
+opt-cases none = inl refl
+opt-cases (some c) = inr (c, refl)
+
+-- Past a byte that passes `p`, the run goes on.
+pub run_end-step : (p : ℕ → Bool) (xs : List ℕ) (i c : ℕ) → get_elem? xs i ≡ some c → p c ≡ true
+  → run_end p xs i ≡ run_end p xs (i + 1)
+run_end-step p xs i c at passes = let d = drop_next xs i at in grind (d, passes)
+
+-- At a byte that fails `p`, or past the end, the run ends.
+pub run_end-stop : (p : ℕ → Bool) (xs : List ℕ) (i : ℕ) → holds_at p (get_elem? xs i) ≡ false → run_end p xs i ≡ i
+run_end-stop p xs i fails = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ elim (bool-cases (ltb i (length xs))) [
+        inl inside ↦ absurd (inside-some xs i (grind (inside)) gone)
+      | inr outside ↦
+          let empty = drop_of_length-le xs {i = i} (grind (outside)) in
+          grind (empty)
+      ]
+  | inr here ↦
+      let d = drop_next xs i here.1 in
+      grind (d, fails, here.1)
+  ]
+
+-- ---- The walk of `FindLast`
+
+-- Starts with no marker at them are passed by.
+pub skip : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
+  (k pos : ℕ) (found r : Option V) → pos + k ≤ length xs + 1
+  → ((j : ℕ) → pos ≤ j → j < pos + k → MarkerAt xs j marker → ⊥)
+  → FindLast R V marker xs Match Pick (pos + k) found r → FindLast R V marker xs Match Pick pos found r
+skip R V marker xs Match Pick zero pos found r le nomark later =
+  let e : pos + 0 ≡ pos = omega in
+  subst (λ p. FindLast R V marker xs Match Pick p found r) e later
+skip R V marker xs Match Pick (suc k) pos found r le nomark later =
+  let e : pos + suc k ≡ (pos + 1) + k = omega in
+  let rest = skip R V marker xs Match Pick k (pos + 1) found r (omega le) (λ j lo hi. nomark j (omega lo) (omega hi))
+    (subst (λ p. FindLast R V marker xs Match Pick p found r) e later) in
+  miss pos found r (omega le) (inl (nomark pos (omega) (omega))) rest
+
+-- When no start from `pos` on matches, the walk keeps what it has.
+pub to_end : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
+  (k pos : ℕ) (found : Option V) → length xs + 1 ≡ pos + k
+  → ((j : ℕ) → pos ≤ j → j ≤ length xs → (MarkerAt xs j marker → ⊥) ⊎ ((e : ℕ) (r : R) → Match j e r → ⊥))
+  → FindLast R V marker xs Match Pick pos found found
+to_end R V marker xs Match Pick zero pos found e nomatch = past pos found (omega e)
+to_end R V marker xs Match Pick (suc k) pos found e nomatch =
+  miss pos found found (omega e) (nomatch pos (omega) (omega e))
+    (to_end R V marker xs Match Pick k (pos + 1) found (omega e) (λ j lo hi. nomatch j (omega lo) hi))
+
+pub get-drop-at : (xs : List ℕ) (a k : ℕ) → get_elem? (drop a xs) k ≡ get_elem? xs (a + k)
+get-drop-at [] a k = grind
+get-drop-at (x ∷ r) zero k = grind
+get-drop-at (x ∷ r) (suc a) k = let h = get-drop-at r a k in grind (h)
+
+-- Every byte of a run passes, and the byte where it ends does not.
+pub run_len-passes : (p : ℕ → Bool) (ys : List ℕ) (k : ℕ) → k < run_len p ys → holds_at p (get_elem? ys k) ≡ true
+run_len-passes p [] k lt = absurd (grind (lt))
+run_len-passes p (c ∷ cs) zero lt = grind (lt)
+run_len-passes p (c ∷ cs) (suc k) lt = let h = run_len-passes p cs k (grind (lt)) in grind (h, lt)
+
+pub run_len-fails : (p : ℕ → Bool) (ys : List ℕ) → holds_at p (get_elem? ys (run_len p ys)) ≡ false
+run_len-fails p [] = grind
+run_len-fails p (c ∷ cs) = let h = run_len-fails p cs in grind (h)
+
+pub run_end-passes : (p : ℕ → Bool) (xs : List ℕ) (a i : ℕ) → a ≤ i → i < run_end p xs a
+  → holds_at p (get_elem? xs i) ≡ true
+run_end-passes p xs a i lo hi =
+  let h = run_len-passes p (drop a xs) (i - a) (omega hi) in
+  let at = get-drop-at xs a (i - a) in
+  let same : a + (i - a) ≡ i = omega lo in
+  grind (h, at, same)
+
+pub run_end-fails : (p : ℕ → Bool) (xs : List ℕ) (a : ℕ) → holds_at p (get_elem? xs (run_end p xs a)) ≡ false
+run_end-fails p xs a =
+  let h = run_len-fails p (drop a xs) in
+  let at = get-drop-at xs a (run_len p (drop a xs)) in
+  grind (h, at)
+
+-- One turn of a `last_*` loop that found the marker at `s` and a match there.
+pub turn-hit : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
+  (pos s e : ℕ) (r : R) (v found result : Option V) → pos ≤ s → s ≤ length xs
+  → ((j : ℕ) → pos ≤ j → j < s → MarkerAt xs j marker → ⊥)
+  → MarkerAt xs s marker → Match s e r → Pick r v
+  → FindLast R V marker xs Match Pick e (keep V v found) result → FindLast R V marker xs Match Pick pos found result
+turn-hit R V marker xs Match Pick pos s e r v found result le inside before mark read pick later =
+  let to_s : pos + (s - pos) ≡ s = omega le in
+  skip R V marker xs Match Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
+    (subst (λ p. FindLast R V marker xs Match Pick p found result) (sym to_s)
+      (hit s e r v found result inside mark read pick later))
+
+-- One turn that found the marker at `s` and no match there.
+pub turn-miss : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
+  (pos s : ℕ) (found result : Option V) → pos ≤ s → s ≤ length xs
+  → ((j : ℕ) → pos ≤ j → j < s → MarkerAt xs j marker → ⊥)
+  → ((e : ℕ) (r : R) → Match s e r → ⊥)
+  → FindLast R V marker xs Match Pick (s + 1) found result → FindLast R V marker xs Match Pick pos found result
+turn-miss R V marker xs Match Pick pos s found result le inside before read later =
+  let to_s : pos + (s - pos) ≡ s = omega le in
+  skip R V marker xs Match Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
+    (subst (λ p. FindLast R V marker xs Match Pick p found result) (sym to_s)
+      (miss s found result inside (inr read) later))
+
+-- `if v.is_some() { found = v }` keeps `keep v found`.
+pub keep-when : (V : Type 0) (v found new : Option V) (b : Bool) → b ≡ elim v [ some _ ↦ true | none ↦ false ]
+  → (b ≡ true → new ≡ v) → (b ≡ false → new ≡ found) → new ≡ keep V v found
+keep-when V (some x) found new b is if_true if_false = if_true is
+keep-when V none found new b is if_true if_false = if_false is
+
+-- A function that reads nothing at a start reads no match there.
+pub reads-none : (R : Type 0) (M : ℕ → Option (ℕ × R)) (j : ℕ) → M j ≡ none → (e : ℕ) (r : R) → Reads R M j e r → ⊥
+reads-none R M j gone e r read = grind (gone, read)

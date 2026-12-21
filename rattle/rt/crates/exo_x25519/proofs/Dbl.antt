@@ -1,0 +1,359 @@
+-- Montgomery doubling recovers the u-coordinate of the affine double.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use add_assoc, add_right_comm, mod-eq_of_lt, mul_assoc, mul_comm, one-mul, zero-mod, zero-mul
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cadd-l, cadd-r, ccancel, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c, recover
+from Rattle.exo_x25519_rt.crate.proofs.Mod use
+    addm-c, addm-lt, below, cancel-nz, finv-zero, inv-c, mulm-c, mulm-lt, nz-below, nz-mul, nz-two, sub-c,
+    subm-lt, zero-of-mod
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, addm, affine, curve_a, double, mont, mont_u, mulm, mx, mz, on_curve, slope_add, subm,
+    through, u_of, xdbl
+from Rattle.exo_x25519_rt.crate.proofs.Poly use a-from-a24, dbl-expand, dbl-poly, sq-succ
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Bool use cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub aa : ℕ → ℕ → ℕ
+aa x z = mulm (addm x z) (addm x z)
+
+abbrev pub bb : ℕ → ℕ → ℕ
+bb x z = mulm (subm x z) (subm x z)
+
+abbrev pub ee : ℕ → ℕ → ℕ
+ee x z = subm (aa x z) (bb x z)
+
+-- xdbl unfolds to these.
+pub xdbl-x : (x z : ℕ) → mx (xdbl (mont x z)) ≡ mulm (aa x z) (bb x z)
+unfolding xdbl mx aa bb
+xdbl-x x z = refl
+
+pub xdbl-z : (x z : ℕ) →
+    mz (xdbl (mont x z)) ≡ mulm (ee x z) (addm (aa x z) (mulm (ee x z) 121665))
+unfolding xdbl mz aa bb ee
+xdbl-z x z = refl
+
+pub xdbl-x-lt : (x z : ℕ) → mx (xdbl (mont x z)) < p
+xdbl-x-lt x z = rw (xdbl-x x z) (mulm-lt (aa x z) (bb x z))
+
+pub xdbl-z-lt : (x z : ℕ) → mz (xdbl (mont x z)) < p
+xdbl-z-lt x z =
+  rw (xdbl-z x z) (mulm-lt (ee x z) (addm (aa x z) (mulm (ee x z) 121665)))
+
+-- A residue minus itself is 0.
+pub subm-self : (a : ℕ) → a < p → subm a a ≡ 0
+unfolding subm
+subm-self a la =
+  let same : a % p ≡ a = below la in
+  rw same (omega la)
+
+addm-zero : (x : ℕ) → x < p → addm x 0 ≡ x
+unfolding addm
+addm-zero x lx = ap (λ t. t % p) (omega only) ∙ below lx
+
+subm-zero : (x : ℕ) → x < p → subm x 0 ≡ x
+unfolding subm
+subm-zero x lx =
+  let zp : 0 % p ≡ 0 = zero-mod p in
+  rw (below lx, zp) (omega lx)
+
+mulm-zero : (a : ℕ) → mulm 0 a ≡ 0
+unfolding mulm
+mulm-zero a = ap (λ t. t % p) (zero-mul a) ∙ zero-mod p
+
+-- Doubling a point at infinity stays at infinity: Z remains 0.
+pub xdbl-inf : (x z : ℕ) → x < p → z ≡ 0 → mz (xdbl (mont x z)) ≡ 0
+xdbl-inf x z lx zz =
+  let sum : addm x z ≡ x = rw zz (addm-zero x lx) in
+  let dif : subm x z ≡ x = rw zz (subm-zero x lx) in
+  let aa-is : aa x z ≡ mulm x x = rw sum refl in
+  let bb-is : bb x z ≡ mulm x x = rw dif refl in
+  let e0 : ee x z ≡ 0 = rw (aa-is, bb-is) (subm-self (mulm x x) (mulm-lt x x)) in
+  let z-is : mz (xdbl (mont x z)) ≡ mulm 0 (addm (aa x z) (mulm 0 121665)) =
+    rw (xdbl-z x z, e0) refl in
+  z-is ∙ mulm-zero (addm (aa x z) (mulm 0 121665))
+
+-- aa is (x + z)^2, modulo p.
+aa-c : (x z : ℕ) → C p (aa x z) ((x + z) * (x + z))
+unfolding aa
+aa-c x z =
+  cmod p (addm x z * addm x z) ∙ cmul (cmod p (x + z)) (cmod p (x + z))
+
+bb-c : (x z : ℕ) → C p (bb x z) (subm x z * subm x z)
+unfolding bb
+bb-c x z = cmod p (subm x z * subm x z)
+
+-- E = 4 x z, the Montgomery doubling difference.
+pub ee-c : (x z : ℕ) → C p (ee x z) (4 * x * z)
+ee-c x z =
+  let d = subm x z in
+  let hd : C p (d + z) x = sub-c x z in
+  let sum : C p (x + z) (d + 2 * z) =
+    cadd-r (sym hd) z ∙ to (d + 2 * z) (omega only) in
+  let ha : C p (aa x z) ((d + 2 * z) * (d + 2 * z)) =
+    aa-c x z ∙ cmul sum sum in
+  let hb : C p (bb x z) (d * d) = bb-c x z in
+  let expanded : (d + 2 * z) * (d + 2 * z) ≡ d * d + 4 * ((d + z) * z) = dbl-expand d z in
+  let ha2 : C p (aa x z) (d * d + 4 * ((d + z) * z)) = ha ∙ to _ expanded in
+  let four : C p (4 * ((d + z) * z)) (4 * (x * z)) = cmul-l 4 (cmul-r hd z) in
+  let ha3 : C p (aa x z) (bb x z + 4 * x * z) =
+    ha2 ∙ cadd (sym hb) (four ∙ to (4 * x * z) (sym (mul_assoc 4 x z))) in
+  let he : C p (ee x z + bb x z) (aa x z) = sub-c (aa x z) (bb x z) in
+  let both : C p (ee x z + bb x z) (4 * x * z + bb x z) =
+    he ∙ ha3 ∙ to (4 * x * z + bb x z) (omega only) in
+  ccancel p_pos both
+
+-- With X ≡ u Z, the doubled Z is 4 u Z^4 (u^2 + A u + 1).
+pub xdbl-z-c : (x z u : ℕ) → x ≡ mulm u z →
+    C p (mz (xdbl (mont x z)))
+      (4 * u * (z * z * z * z) * (u * u + 486662 * u + 1))
+xdbl-z-c x z u hx =
+  let xu : C p x (u * z) = cof hx ∙ cmod p (u * z) in
+  let he : C p (ee x z) (4 * x * z) = ee-c x z in
+  let heu : C p (ee x z) (4 * u * (z * z)) =
+    he ∙ to (4 * (x * z)) (mul_assoc 4 x z)
+      ∙ cmul-l 4 (cmul-r xu z)
+      ∙ to (4 * u * (z * z))
+          (ap (λ t. 4 * t) (mul_assoc u z z) ∙ sym (mul_assoc 4 u (z * z))) in
+  let ha : C p (aa x z) ((x + z) * (x + z)) = aa-c x z in
+  let xz : C p (x + z) (z * (u + 1)) =
+    cadd-r xu z ∙ to (z * (u + 1)) (omega only) in
+  let ha2 : C p (aa x z) (z * z * ((u + 1) * (u + 1))) =
+    ha ∙ cmul xz xz ∙ to (z * z * ((u + 1) * (u + 1))) (omega only) in
+  let ha3 : C p (aa x z) (z * z * (u * u + 2 * u + 1)) =
+    ha2 ∙ cmul-l (z * z) (to (u * u + 2 * u + 1) (sq-succ u)) in
+  let ae : C p (mulm (ee x z) 121665) (4 * u * (z * z) * 121665) =
+    cmod p (ee x z * 121665) ∙ cmul-r heu 121665 in
+  let inner : C p (addm (aa x z) (mulm (ee x z) 121665))
+      (z * z * (u * u + 2 * u + 1) + 4 * u * (z * z) * 121665) =
+    cmod p (aa x z + mulm (ee x z) 121665) ∙ cadd ha3 ae in
+  let shape : z * z * (u * u + 2 * u + 1) + 4 * u * (z * z) * 121665
+      ≡ z * z * (u * u + 486662 * u + 1) =
+    omega (a-from-a24) in
+  let inner2 : C p (addm (aa x z) (mulm (ee x z) 121665))
+      (z * z * (u * u + 486662 * u + 1)) =
+    inner ∙ to _ shape in
+  let zc : C p (mz (xdbl (mont x z)))
+      (ee x z * addm (aa x z) (mulm (ee x z) 121665)) =
+    rw (xdbl-z x z) (cmod p (ee x z * addm (aa x z) (mulm (ee x z) 121665))) in
+  zc ∙ cmul heu inner2
+    ∙ to (4 * u * (z * z * z * z) * (u * u + 486662 * u + 1)) (omega only)
+
+-- The doubled X is (x + z)^2 (x - z)^2, with the difference written as `subm`.
+pub xdbl-x-c : (x z : ℕ) →
+    C p (mx (xdbl (mont x z))) ((x + z) * (x + z) * (subm x z * subm x z))
+xdbl-x-c x z =
+  let xc : C p (mx (xdbl (mont x z))) (aa x z * bb x z) =
+    rw (xdbl-x x z) (cmod p (aa x z * bb x z)) in
+  xc ∙ cmul (aa-c x z) (bb-c x z)
+
+-- An order-2 point doubles to infinity: the new Z is 0.
+pub xdbl-order2 : (cb x z u v : ℕ) →
+    v % p ≡ 0 → on_curve cb u v → x ≡ mulm u z →
+    mz (xdbl (mont x z)) ≡ 0
+xdbl-order2 cb x z u v vz curve hx =
+  let v0 : C p v 0 = vz ∙ sym (zero-mod p) in
+  let vv : C p (v * v) (0 * 0) = cmul {p = p} {a = v} {b = 0} {c = v} {d = 0} v0 v0 in
+  let vv0 : C p (v * v) 0 = vv ∙ to {p = p} {a = 0 * 0} 0 (zero-mul 0) in
+  let left0 : C p (cb * (v * v)) 0 =
+    cmul-l cb vv0 ∙ to {p = p} {a = cb * 0} 0 (mul_comm cb 0 ∙ zero-mul cb) in
+  let rhs0 : C p (u * (u * u + curve_a * u + 1)) 0 = sym (curve-c cb u v curve) ∙ left0 in
+  let zc = xdbl-z-c x z u hx in
+  let reassoc :
+      4 * u * (z * z * z * z) * (u * u + 486662 * u + 1)
+        ≡ 4 * (z * z * z * z) * (u * (u * u + curve_a * u + 1)) =
+    omega only in
+  let scaled : C p (mz (xdbl (mont x z)))
+      (4 * (z * z * z * z) * (u * (u * u + curve_a * u + 1))) =
+    zc ∙ to {p = p} _ reassoc in
+  let zeroed : C p (4 * (z * z * z * z) * (u * (u * u + curve_a * u + 1))) 0 =
+    cmul-l (4 * (z * z * z * z)) rhs0
+      ∙ to {p = p} {a = 4 * (z * z * z * z) * 0} 0
+          (mul_comm (4 * (z * z * z * z)) 0 ∙ zero-mul (4 * (z * z * z * z))) in
+  zero-of-mod (mz (xdbl (mont x z))) (xdbl-z-lt x z) (scaled ∙ zeroed ∙ zero-mod p)
+
+-- Sums, associated the way the doubling proof writes them.
+sum4 : (a b c d : ℕ) → (a + (b + (c + d))) + d ≡ a + b + c + d + d
+sum4 a b c d = omega
+
+sum-r : (a b c : ℕ) → (a + (b + (c + c))) + c ≡ (a + b + c) + (c + c)
+sum-r a b c = omega
+
+-- (X + Z) (X - Z) + Z^2 ≡ X^2.
+sd-c : (x z : ℕ) → C p ((x + z) * subm x z + z * z) (x * x)
+sd-c x z =
+  let s = x + z in
+  let d = subm x z in
+  let hd : C p (d + z) x = sub-c x z in
+  let prod : C p (s * (d + z)) (s * x) = cmul-l s hd in
+  let step : C p (s * d + s * z) (s * x) =
+    to {p = p} (s * (d + z)) (omega only) ∙ prod in
+  let sx : C p (s * x) (x * x + x * z) = to (x * x + x * z) (omega only) in
+  let both : C p (s * d + z * z + x * z) (x * x + x * z) =
+    to (s * d + s * z) (omega only) ∙ step ∙ sx in
+  ccancel p_pos both
+
+-- The doubled X, with 2 X^2 Z^2 added, is X^4 + Z^4.
+xdbl-x-shift : (x z : ℕ) →
+    C p (mx (xdbl (mont x z)) + 2 * (x * x) * (z * z)) ((x * x) * (x * x) + (z * z) * (z * z))
+xdbl-x-shift x z =
+  let s = x + z in
+  let d = subm x z in
+  let sd = s * d in
+  let zz = z * z in
+  let xx = x * x in
+  let hsd = sd-c x z in
+  let xc : C p (mx (xdbl (mont x z))) (s * s * (d * d)) = xdbl-x-c x z in
+  let flat : s * s * (d * d) ≡ sd * sd =
+    mul_assoc s s (d * d)
+      ∙ ap (λ t. s * t) (sym (mul_assoc s d d))
+      ∙ ap (λ t. s * t) (ap (λ t. t * d) (mul_comm s d))
+      ∙ ap (λ t. s * t) (mul_assoc d s d)
+      ∙ sym (mul_assoc s d (s * d)) in
+  let xsd : C p (mx (xdbl (mont x z))) (sd * sd) = xc ∙ to (sd * sd) flat in
+  let opened : (sd + zz) * (sd + zz) ≡ sd * sd + 2 * sd * zz + zz * zz = omega only in
+  let sq : C p ((sd + zz) * (sd + zz)) (xx * xx) = cmul hsd hsd in
+  let lhs : C p (mx (xdbl (mont x z)) + 2 * sd * zz + zz * zz) (xx * xx) =
+    cadd-r (cadd-r xsd (2 * sd * zz)) (zz * zz)
+      ∙ to ((sd + zz) * (sd + zz)) (sym opened)
+      ∙ sq in
+  let lift : C p (2 * sd * zz + (zz * zz + zz * zz)) (2 * xx * zz) =
+    to (2 * ((sd + zz) * zz)) (omega only)
+      ∙ cmul-l 2 (cmul-r hsd zz)
+      ∙ to (2 * xx * zz) (omega only) in
+  let regroup :
+      (mx (xdbl (mont x z)) + (2 * sd * zz + (zz * zz + zz * zz))) + zz * zz
+        ≡ (mx (xdbl (mont x z)) + 2 * sd * zz + zz * zz) + (zz * zz + zz * zz) =
+    sum-r (mx (xdbl (mont x z))) (2 * sd * zz) (zz * zz) in
+  let moved :
+      C p (mx (xdbl (mont x z)) + 2 * xx * zz + zz * zz) (xx * xx + zz * zz + zz * zz) =
+    cadd-r (cadd-l (mx (xdbl (mont x z))) (sym lift)) (zz * zz)
+      ∙ to ((mx (xdbl (mont x z)) + 2 * sd * zz + zz * zz) + (zz * zz + zz * zz)) regroup
+      ∙ cadd-r lhs (zz * zz + zz * zz)
+      ∙ to (xx * xx + zz * zz + zz * zz) (sym (add_assoc (xx * xx) (zz * zz) (zz * zz))) in
+  ccancel p_pos moved
+
+-- With X ≡ u Z, the doubled X plus 2 u^2 Z^4 is Z^4 (u^4 + 1).
+pub xdbl-x-u : (x z u : ℕ) → x ≡ mulm u z →
+    C p (mx (xdbl (mont x z)) + 2 * (u * u) * ((z * z) * (z * z)))
+      ((u * u) * (u * u) * ((z * z) * (z * z)) + (z * z) * (z * z))
+xdbl-x-u x z u hx =
+  let xu : C p x (u * z) = cof hx ∙ cmod p (u * z) in
+  let uz : (u * z) * (u * z) ≡ u * u * (z * z) =
+    mul_assoc u z (u * z)
+      ∙ ap (λ t. u * t) (sym (mul_assoc z u z))
+      ∙ ap (λ t. u * t) (ap (λ t. t * z) (mul_comm z u))
+      ∙ ap (λ t. u * t) (mul_assoc u z z)
+      ∙ sym (mul_assoc u u (z * z)) in
+  let x2 : C p (x * x) (u * u * (z * z)) = cmul xu xu ∙ to (u * u * (z * z)) uz in
+  let uu = u * u in
+  let zz = z * z in
+  let z4 = zz * zz in
+  let u4 : (uu * zz) * (uu * zz) ≡ uu * uu * z4 =
+    mul_assoc uu zz (uu * zz)
+      ∙ ap (λ t. uu * t) (sym (mul_assoc zz uu zz))
+      ∙ ap (λ t. uu * t) (ap (λ t. t * zz) (mul_comm zz uu))
+      ∙ ap (λ t. uu * t) (mul_assoc uu zz zz)
+      ∙ sym (mul_assoc uu uu z4) in
+  let x4 : C p ((x * x) * (x * x)) (uu * uu * z4) =
+    cmul x2 x2 ∙ to (uu * uu * z4) u4 in
+  let sh = xdbl-x-shift x z in
+  let prod : C p ((x * x) * (z * z)) (uu * z4) =
+    cmul-r x2 (z * z) ∙ to (uu * z4) (mul_assoc uu zz zz) in
+  let two : C p (2 * (x * x) * (z * z)) (2 * uu * z4) =
+    to (2 * ((x * x) * (z * z))) (mul_assoc 2 (x * x) (z * z))
+      ∙ cmul-l 2 prod
+      ∙ to (2 * uu * z4) (sym (mul_assoc 2 uu z4)) in
+  cadd-l (mx (xdbl (mont x z))) (sym two) ∙ sh ∙ cadd x4 refl
+
+-- A nonzero v on the curve forces u nonzero: the right side of the curve equation is a multiple of u.
+pub u-nz : (cb u v : ℕ) → on_curve cb u v → ¬ (v % p ≡ 0) → ¬ (cb % p ≡ 0) → Inverts → ¬ (u % p ≡ 0)
+u-nz cb u v curve nv nb inv u0 =
+  let vv : ¬ (v * v % p ≡ 0) = nz-mul inv v v nv nv in
+  let left : ¬ (cb * (v * v) % p ≡ 0) = nz-mul inv cb (v * v) nb vv in
+  let cc = curve-c cb u v curve in
+  let u0c : C p u 0 = u0 ∙ sym (zero-mod p) in
+  let f = u * u + curve_a * u + 1 in
+  let rhs0 : C p (u * f) (0 * f) = cmul-r u0c f in
+  let rhs1 : C p (u * f) 0 = rhs0 ∙ to {p = p} {a = 0 * f} 0 (zero-mul f) in
+  left (cc ∙ rhs1 ∙ zero-mod p)
+
+-- The tangent denominator 2 B v is nonzero.
+pub den-nz : Inverts → (cb v : ℕ) → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    ¬ (mulm (mulm 2 cb) v % p ≡ 0)
+den-nz inv cb v nb nv =
+  let two-cb : ¬ (2 * cb % p ≡ 0) = nz-mul inv 2 cb nz-two nb in
+  let m : mulm 2 cb % p ≡ 2 * cb % p = mulm-c 2 cb in
+  let two-cb-m : ¬ (mulm 2 cb % p ≡ 0) = λ e. two-cb (sym m ∙ e) in
+  let prod : ¬ (mulm 2 cb * v % p ≡ 0) = nz-mul inv (mulm 2 cb) v two-cb-m nv in
+  let mm : mulm (mulm 2 cb) v % p ≡ mulm 2 cb * v % p = mulm-c (mulm 2 cb) v in
+  λ e. prod (sym mm ∙ e)
+
+-- The tangent slope of a point whose u is already a residue.
+pub slope-dbl : (cb u v : ℕ) → u < p →
+    slope_add cb u v u v
+      ≡ mulm (addm (mulm 3 (mulm u u)) (addm (mulm (mulm 2 curve_a) u) 1))
+          (finv (mulm (mulm 2 cb) v))
+unfolding slope_add
+slope-dbl cb u v lu =
+  let hit : eqb (u % p) (u % p) ≡ true = (eqb-eq-true_iff (u % p) (u % p)).1 refl in
+  let num = addm (mulm 3 (mulm u u)) (addm (mulm (mulm 2 curve_a) u) 1) in
+  let den = finv (mulm (mulm 2 cb) v) in
+  subst (λ b. cond b (mulm num den) (mulm (subm v v) (finv (subm u u))) ≡ mulm num den)
+    (sym hit) refl
+
+-- The tangent numerator is 3 u^2 + 2 A u + 1.
+pub num-c : (u : ℕ) →
+    C p (addm (mulm 3 (mulm u u)) (addm (mulm (mulm 2 curve_a) u) 1))
+      (3 * (u * u) + 2 * curve_a * u + 1)
+num-c u =
+  let uu : C p (mulm u u) (u * u) = mulm-c u u in
+  let three : C p (mulm 3 (mulm u u)) (3 * (u * u)) =
+    mulm-c 3 (mulm u u) ∙ cmul-l 3 uu in
+  let a2 : C p (mulm 2 curve_a) (2 * curve_a) = mulm-c 2 curve_a in
+  let au : C p (mulm (mulm 2 curve_a) u) (2 * curve_a * u) =
+    mulm-c (mulm 2 curve_a) u ∙ cmul-r a2 u in
+  let inner : C p (addm (mulm (mulm 2 curve_a) u) 1) (2 * curve_a * u + 1) =
+    addm-c (mulm (mulm 2 curve_a) u) 1 ∙ cadd au refl in
+  addm-c (mulm 3 (mulm u u)) (addm (mulm (mulm 2 curve_a) u) 1)
+    ∙ cadd three inner
+    ∙ to (3 * (u * u) + 2 * curve_a * u + 1) (omega only)
+
+-- B v^2 is nonzero when B and v are.
+f-nz : Inverts → (cb u v : ℕ) → on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    ¬ ((u * u + curve_a * u + 1) % p ≡ 0)
+f-nz inv cb u v curve nb nv f0 =
+  let vv : ¬ (v * v % p ≡ 0) = nz-mul inv v v nv nv in
+  let left : ¬ (cb * (v * v) % p ≡ 0) = nz-mul inv cb (v * v) nb vv in
+  let cc = curve-c cb u v curve in
+  let f0c : C p (u * u + curve_a * u + 1) 0 = f0 ∙ sym (zero-mod p) in
+  let rhs : C p (u * (u * u + curve_a * u + 1)) 0 =
+    cmul-l u f0c ∙ to {p = p} {a = u * 0} 0 (mul_comm u 0 ∙ zero-mul u) in
+  left (cc ∙ rhs ∙ zero-mod p)
+
+-- The doubled Z is nonzero when the point is not order 2 and Z is not 0.
+pub xdbl-z-nz : Inverts → (cb x z u v : ℕ) →
+    on_curve cb u v → ¬ (cb % p ≡ 0) → ¬ (v % p ≡ 0) →
+    x ≡ mulm u z → z < p → ¬ (z ≡ 0) →
+    ¬ (mz (xdbl (mont x z)) ≡ 0)
+xdbl-z-nz inv cb x z u v curve nb nv hx lz nz z0 =
+  let nzm : ¬ (z % p ≡ 0) = nz-below z lz nz in
+  let z2 : ¬ (z * z % p ≡ 0) = nz-mul inv z z nzm nzm in
+  let z3 : ¬ (z * z * z % p ≡ 0) = nz-mul inv (z * z) z z2 nzm in
+  let z4 : ¬ (z * z * z * z % p ≡ 0) = nz-mul inv (z * z * z) z z3 nzm in
+  let fnz = f-nz inv cb u v curve nb nv in
+  let unz = u-nz cb u v curve nv nb inv in
+  let four : ¬ (4 % p ≡ 0) = nz-mul inv 2 2 nz-two nz-two in
+  let four-u : ¬ (4 * u % p ≡ 0) = nz-mul inv 4 u four unz in
+  let four-u-z4 : ¬ (4 * u * (z * z * z * z) % p ≡ 0) =
+    nz-mul inv (4 * u) (z * z * z * z) four-u z4 in
+  let all : ¬ (4 * u * (z * z * z * z) * (u * u + 486662 * u + 1) % p ≡ 0) =
+    nz-mul inv (4 * u * (z * z * z * z)) (u * u + 486662 * u + 1) four-u-z4 fnz in
+  let zc = xdbl-z-c x z u hx in
+  let zm : mz (xdbl (mont x z)) % p ≡ 0 = below (xdbl-z-lt x z) ∙ z0 in
+  all (sym zc ∙ zm)
+

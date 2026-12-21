@@ -7,6 +7,8 @@ use super::reference_cases::{ACCEPTED, REFUSED};
 use super::{answer, j, tool_error};
 use crate::rules::{PATH_GLOB_MAX_SEGMENTS, check, path_glob_segments};
 
+#[partial]
+#[unconfined]
 fn given(args: &str) -> Map {
     match j(args) {
         Value::Object(map) => map,
@@ -14,6 +16,8 @@ fn given(args: &str) -> Map {
     }
 }
 
+#[partial]
+#[unconfined]
 fn refused(tool: &str, args: &str) -> (String, String) {
     match check(tool, &given(args)) {
         Ok(()) => panic!("{tool} {args} passed"),
@@ -24,6 +28,8 @@ fn refused(tool: &str, args: &str) -> (String, String) {
     }
 }
 
+#[partial]
+#[unconfined]
 fn passes(tool: &str, args: &str) {
     if let Err(e) = check(tool, &given(args)) {
         panic!("{tool} {args}: {}", e.message);
@@ -31,6 +37,8 @@ fn passes(tool: &str, args: &str) {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn tools_without_extra_rules() {
     for tool in ["map", "status", "search", "nothing"] {
         passes(tool, r#"{"anything":1,"op":"x"}"#);
@@ -38,6 +46,8 @@ fn tools_without_extra_rules() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_path_glob_has_at_most_64_segments() {
     assert_eq!(path_glob_segments(""), 0);
     assert_eq!(path_glob_segments("a/b"), 2);
@@ -55,6 +65,8 @@ fn a_path_glob_has_at_most_64_segments() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn read_takes_exactly_one_target() {
     passes("read", r#"{"anchor":"a"}"#);
     passes("read", r#"{"note":"n","vault":"v","lines":[1,1]}"#);
@@ -71,6 +83,8 @@ fn read_takes_exactly_one_target() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn symbol_needs_a_name_unless_it_outlines_a_file() {
     passes("symbol", r#"{"op":"outline","repo":["a"],"path":"p","depth":1}"#);
     passes("symbol", r#"{"op":"callers","name":"n","depth":3}"#);
@@ -83,6 +97,8 @@ fn symbol_needs_a_name_unless_it_outlines_a_file() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn history_arguments_follow_the_op() {
     passes("history", r#"{"op":"log","path":"p","symbol":"s","mode":"literal"}"#);
     passes("history", r#"{"op":"blame","repo":["a"],"path":"p","lines":[1,2]}"#);
@@ -101,6 +117,8 @@ fn history_arguments_follow_the_op() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn links_take_exactly_one_subject() {
     passes("links", r#"{"repo":"r","path":"p","symbol":"s"}"#);
     passes("links", r#"{"note":"n","line_id":"x","vault":"v"}"#);
@@ -111,6 +129,8 @@ fn links_take_exactly_one_subject() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn note_append_needs_a_line_and_a_title_only_when_creating() {
     passes("note_append", r#"{"note":"n","observations":[{"effective_from":"a","effective_to":"b"}],"title":"t"}"#);
     passes("note_append", r#"{"note":"n","relations":[{}],"expected_checksum":"c"}"#);
@@ -129,6 +149,8 @@ fn note_append_needs_a_line_and_a_title_only_when_creating() {
 /// Every refusal the reference binary gave, through the whole path of a call: the
 /// name, the schema, then the rules.
 #[test]
+#[partial]
+#[unconfined]
 fn the_reference_binarys_refusals() {
     assert!(REFUSED.len() > 250);
     for (tool, args, field, message) in REFUSED {
@@ -139,6 +161,8 @@ fn the_reference_binarys_refusals() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn what_the_reference_binary_let_through() {
     assert!(ACCEPTED.len() > 50);
     for (tool, args) in ACCEPTED {

@@ -12,6 +12,8 @@ const META_2026: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2
 const SUPPORTED: &str = r#"["2024-11-05","2025-03-26","2025-06-18","2025-11-25","2026-07-28"]"#;
 
 /// Runs lines through one session; the answers, in order, and whether it is open.
+#[partial]
+#[unconfined]
 fn talk(lines: &[&str]) -> (Vec<String>, Session, Option<String>) {
     let mut tools = stub();
     let mut state = Session::new(server());
@@ -29,6 +31,8 @@ fn talk(lines: &[&str]) -> (Vec<String>, Session, Option<String>) {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn initialize_negotiates_the_version() {
     for (asked, answered) in [
         ("2024-11-05", "2024-11-05"),
@@ -54,6 +58,8 @@ fn initialize_negotiates_the_version() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn before_the_session_is_open() {
     // ping is answered and opens nothing; so is JSON that is no message.
     let (out, state, _) = talk(&[r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#, "{}", "nope"]);
@@ -85,6 +91,8 @@ fn before_the_session_is_open() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_first_message_that_is_not_a_request_ends_the_session() {
     for line in [
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -99,6 +107,8 @@ fn a_first_message_that_is_not_a_request_ends_the_session() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_client_on_the_newer_protocol_needs_no_initialize() {
     let list = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{{META_2026}}}}}"#);
     let ping = format!(r#"{{"jsonrpc":"2.0","id":3,"method":"ping","params":{{{META_2026}}}}}"#);
@@ -118,6 +128,8 @@ fn a_client_on_the_newer_protocol_needs_no_initialize() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn discover() {
     let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{META_2026}}}}}"#);
     let expected = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"resultType":"complete","supportedVersions":{SUPPORTED},"capabilities":{{"tools":{{}}}},"ttlMs":0,"cacheScope":"private","_meta":{{"io.modelcontextprotocol/serverInfo":{{"name":"exograph","version":"0.1.0"}}}}}}}}"#);
@@ -131,6 +143,8 @@ fn discover() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn an_open_session() {
     let rows: &[(&str, &str)] = &[
         (r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
@@ -155,6 +169,8 @@ fn an_open_session() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn messages_that_get_no_answer() {
     let mut tools = stub();
     let mut state = opened(&mut tools);
@@ -181,6 +197,8 @@ fn messages_that_get_no_answer() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn initialize_again() {
     let again = INIT.replace("2025-06-18", "2026-07-28").replace("claude-code", "other");
     let (out, state, _) = talk(&[INIT, &again, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#]);
@@ -193,6 +211,8 @@ fn initialize_again() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_tool_call() {
     let ok = answer(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}"#);
     assert_eq!(
@@ -214,6 +234,8 @@ fn a_tool_call() {
 /// rmcp could not read the params as a call: the reference answers a failed call, not
 /// "method not found".
 #[test]
+#[partial]
+#[unconfined]
 fn a_malformed_tools_call_is_an_invalid_argument_and_not_a_missing_method() {
     let rows = [
         (r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#, "tool", "tool: a tools/call request needs params with a tool name"),
@@ -239,6 +261,8 @@ fn a_malformed_tools_call_is_an_invalid_argument_and_not_a_missing_method() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_tool_that_fails_is_an_error_body_not_a_protocol_error() {
     let mut tools = stub();
     tools.failing = Some("status".to_string());
@@ -251,6 +275,8 @@ fn a_tool_that_fails_is_an_error_body_not_a_protocol_error() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn the_caller_and_the_client_reach_the_tool() {
     let mut tools = stub();
     let caller = Caller::local(Chain::parse("person:alex > agent:claude-code").unwrap());
@@ -274,6 +300,8 @@ fn the_caller_and_the_client_reach_the_tool() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn a_long_error_is_cut_to_fit_an_answer() {
     let error = crate::error::ToolError::invalid(&"f".repeat(300_000), &"é".repeat(5000));
     let body = error.to_json();

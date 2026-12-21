@@ -3,6 +3,8 @@ use exo_json_rt::Value;
 use super::{j, jr, text_of};
 use crate::jsonrpc::{DecodeError, Incoming, Outgoing, RequestId, RpcError, decode, is_standard_method};
 
+#[partial]
+#[unconfined]
 fn request(text: &str) -> crate::jsonrpc::Request {
     match decode(text.as_bytes()) {
         Ok(Incoming::Request(request)) => request,
@@ -22,6 +24,8 @@ enum Kind {
     ShapeThenMore,
 }
 
+#[partial]
+#[unconfined]
 fn kind(text: &str) -> Kind {
     match decode(text.as_bytes()) {
         Ok(Incoming::Request(_)) => Kind::Request,
@@ -37,6 +41,8 @@ fn kind(text: &str) -> Kind {
 
 /// What rmcp makes of each line; every row was a line sent to the reference binary.
 #[test]
+#[partial]
+#[unconfined]
 fn the_shape_of_a_message() {
     let rows: &[(&str, Kind)] = &[
         (r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#, Kind::Request),
@@ -108,6 +114,8 @@ fn the_shape_of_a_message() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn ids() {
     let id = |text: &str| RequestId::from_value(&jr(text));
     assert_eq!(id("1"), Some(RequestId::Number(1)));
@@ -137,6 +145,8 @@ fn ids() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn params_meta_and_repeated_keys() {
     let got = request(r#" { "jsonrpc" : "2.0" , "id" : 1 , "method" : "tools/call" , "params" : { "name" : "a\"}" , "_meta" : { "k" : 1 } , "name" : "b" , "arguments" : { "name" : 1 , "name" : 2 } } } "#);
     assert_eq!(got.method, "tools/call");
@@ -156,6 +166,8 @@ fn params_meta_and_repeated_keys() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn what_the_server_writes() {
     let result = Outgoing::Result { id: RequestId::Number(7), result: j("{}") };
     assert_eq!(result.to_json(), r#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
@@ -175,6 +187,8 @@ fn what_the_server_writes() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn the_methods_of_mcp() {
     for method in ["initialize", "ping", "tools/list", "tools/call", "server/discover", "notifications/cancelled"] {
         assert!(is_standard_method(method), "{method}");

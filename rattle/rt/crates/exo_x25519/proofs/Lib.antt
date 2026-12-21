@@ -2,6 +2,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Lemmas
+pub mod Cong
+pub mod Poly
+pub mod Mod
+pub mod Form
+pub mod Dbl
+pub mod DblU
+pub mod Close
+pub mod Ord2
+pub mod DblRep
+pub mod Add
+pub mod Chord
+pub mod ChordU
+pub mod ChordId
+pub mod ChordEq
+pub mod AddU
+pub mod AddSq
+pub mod ChordOn
+pub mod Group
+pub mod Diff
+pub mod AddRep
+pub mod Scalar
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -21,8 +42,10 @@ from Rattle.exo_x25519_rt.crate.needs use
     field-to_bytes-returns-clause-unnamed-2-goal, field-to_bytes-returns-goal,
     shared_secret-loop-i-preserved-goal, shared_secret-returns-goal,
     shared_secret-returns-then-black_box-eq0-goal, x25519-loop-step-init-goal,
-    x25519-loop-step-preserved-goal, x25519-mul-requires-goal, x25519-returns-goal,
-    x25519-to_bytes-requires-goal
+    x25519-loop-step-preserved-goal, x25519-mul-requires-goal, x25519-returns-clause-unnamed-3-goal,
+    x25519-returns-goal, x25519-to_bytes-requires-goal
+from Rattle.exo_x25519_rt.crate.proofs.Scalar use x25519-is-mul
+from Rattle.exo_x25519_rt.specs.Curve use is_mul_result
 from Rattle.exo_x25519_rt.crate.proofs.Lemmas use
     add_mod_f, and_one, bit_le_one, bounded52_cond, bounded51_bounded52, bounded51_bounded54,
     bounded52_bounded54,
@@ -298,6 +321,12 @@ x25519-returns known =
         ∙ ap (λ x. fmul x (value known.invert.result % p)) x2_val
         ∙ ap (λ z. fmul (cond (eqb st.swap 0) st.x2 st.x3) z) inv_cond in
     known.to_bytes.ensures.value ∙ out
+
+-- The ladder's output is the u-coordinate of scalar multiplication (proofs/Scalar.antt).
+pub x25519-returns-clause-unnamed-3 {𝓁} : x25519-returns-clause-unnamed-3-goal {𝓁}
+x25519-returns-clause-unnamed-3 known =
+    subst (λ r. is_mul_result known.args.scalar.now known.args.u.now r) (sym (x25519-returns known))
+      (x25519-is-mul known.args.scalar.now known.args.u.now)
 
 pub x25519-mul-requires {𝓁} : x25519-mul-requires-goal {𝓁}
 x25519-mul-requires known = record {

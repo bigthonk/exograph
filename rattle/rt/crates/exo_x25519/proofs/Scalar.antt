@@ -1,0 +1,444 @@
+-- The Montgomery ladder of RFC 7748 computes the u-coordinate of scalar multiplication.
+--
+-- After `s` steps, the pair that the deferred swap selects stands for ([n] P, [n + 1] P),
+-- where [n] P is `mul_steps` (double-and-add on the same bits). A step doubles one and
+-- differentially adds the two; `Assoc` turns m + (m + P) into 2m + P and 2 (m + P) into
+-- (2m + P) + P. When u = 0 the point is the order-2 point (0, 0): every multiple is it
+-- or infinity, and every ladder coordinate pair has X Z = 0, so both sides are 0.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Nat use zero-mod
+from Rattle.exo_x25519_rt.crate.proofs.AddRep use xdadd-rep
+from Rattle.exo_x25519_rt.crate.proofs.AddU use xdadd-zero-z
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul-l, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use aa, ee, ee-c, xdbl-z
+from Rattle.exo_x25519_rt.crate.proofs.DblRep use dbl-rep, double-inf
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c, recover
+from Rattle.exo_x25519_rt.crate.proofs.Group use add-same, dec, step-add, step-dbl
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use residue_lt
+from Rattle.exo_x25519_rt.crate.proofs.Mod use below, finv-zero, mulm-c, nz-below, nz-mul, nz-one, nz-two, sub-c
+from Rattle.exo_x25519_rt.crate.proofs.Ord2 use nz-sq
+from Rattle.exo_x25519_rt.specs.Curve use
+    Assoc, Inverts, Mont, OnC, Point, Rep, add, addm, affine, curve_a, curve_b, double, infinity, subm,
+    ladder_is_mul, mont, mul_steps, mulm, mx, mz, on_curve, scalar_mul, scalar_u, twist_b, u_of,
+    xdadd, xdbl
+from Rattle.exo_x25519_rt.specs.Field use p, p_minus_2, pow_mod
+from Rattle.exo_x25519_rt.specs.Ladder use
+    Ladder, clamp, finv, ladder_after, ladder_init, ladder_out, ladder_step, scalar_bit, u_coordinate,
+    x25519_value
+from RattleGenerated.Prelude use List, bit_xor, inl, inr, not, ⊤, ◌⊎◌
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The pair a step doubles, and the other one, for a given swap flag.
+abbrev pick : Bool → Ladder → Mont
+pick t st = cond t (mont st.x2 st.z2) (mont st.x3 st.z3)
+
+abbrev other : Bool → Ladder → Mont
+other t st = cond t (mont st.x3 st.z3) (mont st.x2 st.z2)
+
+-- The pair the deferred swap stands for: ([n] P, [n + 1] P).
+abbrev pub tp0 : Ladder → Mont
+tp0 st = pick (eqb st.swap 0) st
+
+abbrev pub tp1 : Ladder → Mont
+tp1 st = other (eqb st.swap 0) st
+
+cond-mont : (t : Bool) (a b c d : ℕ) → mont (cond t a b) (cond t c d) ≡ cond t (mont a c) (mont b d)
+cond-mont true a b c d = refl
+cond-mont false a b c d = refl
+
+pick-not : (t : Bool) (st : Ladder) → pick (not t) st ≡ other t st
+pick-not true st = refl
+pick-not false st = refl
+
+other-not : (t : Bool) (st : Ladder) → other (not t) st ≡ pick t st
+other-not true st = refl
+other-not false st = refl
+
+-- What one ladder step computes, in terms of xdbl and xdadd.
+abbrev sw : List ℕ → ℕ → Ladder → Bool
+sw k s st = eqb (bit_xor st.swap (scalar_bit k (254 - s))) 0
+
+new2-raw : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) →
+    mont (ladder_step x1 k s st).x2 (ladder_step x1 k s st).z2
+      ≡ xdbl (mont (cond (sw k s st) st.x2 st.x3) (cond (sw k s st) st.z2 st.z3))
+unfolding ladder_step
+new2-raw x1 k s st = refl
+
+new3-raw : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) →
+    mont (ladder_step x1 k s st).x3 (ladder_step x1 k s st).z3
+      ≡ xdadd x1 (mont (cond (sw k s st) st.x2 st.x3) (cond (sw k s st) st.z2 st.z3))
+          (mont (cond (sw k s st) st.x3 st.x2) (cond (sw k s st) st.z3 st.z2))
+unfolding ladder_step
+new3-raw x1 k s st = refl
+
+new-swap : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) →
+    (ladder_step x1 k s st).swap ≡ scalar_bit k (254 - s)
+unfolding ladder_step
+new-swap x1 k s st = refl
+
+new2 : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) →
+    mont (ladder_step x1 k s st).x2 (ladder_step x1 k s st).z2 ≡ xdbl (pick (sw k s st) st)
+new2 x1 k s st = new2-raw x1 k s st ∙ ap xdbl (cond-mont (sw k s st) st.x2 st.x3 st.z2 st.z3)
+
+new3 : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) →
+    mont (ladder_step x1 k s st).x3 (ladder_step x1 k s st).z3
+      ≡ xdadd x1 (pick (sw k s st) st) (other (sw k s st) st)
+new3 x1 k s st =
+  new3-raw x1 k s st
+    ∙ ap (λ m. xdadd x1 m (mont (cond (sw k s st) st.x3 st.x2) (cond (sw k s st) st.z3 st.z2)))
+        (cond-mont (sw k s st) st.x2 st.x3 st.z2 st.z3)
+    ∙ ap (λ m. xdadd x1 (pick (sw k s st) st) m) (cond-mont (sw k s st) st.x3 st.x2 st.z3 st.z2)
+
+-- The deferred swap, on flags 0 and 1.
+xor-0 : (w c : ℕ) → w ≤ 1 → c ≡ 0 → eqb (bit_xor w c) 0 ≡ eqb w 0
+xor-0 w c lw ec =
+  let cases : (w ≡ 0) ⊎ (w ≡ 1) = omega (lw) in
+  elim cases
+    [ inl e ↦
+        subst (λ v. eqb (bit_xor v c) 0 ≡ eqb v 0) (sym e)
+          (subst (λ d. eqb (bit_xor 0 d) 0 ≡ eqb 0 0) (sym ec) refl)
+    | inr e ↦
+        subst (λ v. eqb (bit_xor v c) 0 ≡ eqb v 0) (sym e)
+          (subst (λ d. eqb (bit_xor 1 d) 0 ≡ eqb 1 0) (sym ec) refl) ]
+
+xor-1 : (w c : ℕ) → w ≤ 1 → c ≡ 1 → eqb (bit_xor w c) 0 ≡ not (eqb w 0)
+xor-1 w c lw ec =
+  let cases : (w ≡ 0) ⊎ (w ≡ 1) = omega (lw) in
+  elim cases
+    [ inl e ↦
+        subst (λ v. eqb (bit_xor v c) 0 ≡ not (eqb v 0)) (sym e)
+          (subst (λ d. eqb (bit_xor 0 d) 0 ≡ not (eqb 0 0)) (sym ec) refl)
+    | inr e ↦
+        subst (λ v. eqb (bit_xor v c) 0 ≡ not (eqb v 0)) (sym e)
+          (subst (λ d. eqb (bit_xor 1 d) 0 ≡ not (eqb 1 0)) (sym ec) refl) ]
+
+pub bit-le : (k : List ℕ) (t : ℕ) → scalar_bit k t ≤ 1
+bit-le k t = omega
+
+-- The selected pair after a step whose bit is 0, and after one whose bit is 1.
+tp0-0 : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) → st.swap ≤ 1 → scalar_bit k (254 - s) ≡ 0 →
+    (tp0 (ladder_step x1 k s st) ≡ xdbl (tp0 st))
+      × (tp1 (ladder_step x1 k s st) ≡ xdadd x1 (tp0 st) (tp1 st))
+tp0-0 x1 k s st lw c0 =
+  let st' = ladder_step x1 k s st in
+  let sc : eqb st'.swap 0 ≡ true = ap (λ c. eqb c 0) (new-swap x1 k s st ∙ c0) in
+  let ss : sw k s st ≡ eqb st.swap 0 = xor-0 st.swap (scalar_bit k (254 - s)) lw c0 in
+  ( ap (λ t. cond t (mont st'.x2 st'.z2) (mont st'.x3 st'.z3)) sc
+      ∙ new2 x1 k s st ∙ ap (λ t. xdbl (pick t st)) ss
+  , ap (λ t. cond t (mont st'.x3 st'.z3) (mont st'.x2 st'.z2)) sc
+      ∙ new3 x1 k s st ∙ ap (λ t. xdadd x1 (pick t st) (other t st)) ss )
+
+tp0-1 : (x1 : ℕ) (k : List ℕ) (s : ℕ) (st : Ladder) → st.swap ≤ 1 → scalar_bit k (254 - s) ≡ 1 →
+    (tp0 (ladder_step x1 k s st) ≡ xdadd x1 (tp1 st) (tp0 st))
+      × (tp1 (ladder_step x1 k s st) ≡ xdbl (tp1 st))
+tp0-1 x1 k s st lw c1 =
+  let st' = ladder_step x1 k s st in
+  let sc : eqb st'.swap 0 ≡ false = ap (λ c. eqb c 0) (new-swap x1 k s st ∙ c1) in
+  let ss : sw k s st ≡ not (eqb st.swap 0) = xor-1 st.swap (scalar_bit k (254 - s)) lw c1 in
+  ( ap (λ t. cond t (mont st'.x2 st'.z2) (mont st'.x3 st'.z3)) sc
+      ∙ new3 x1 k s st ∙ ap (λ t. xdadd x1 (pick t st) (other t st)) ss
+      ∙ ap (λ m. xdadd x1 m (other (not (eqb st.swap 0)) st)) (pick-not (eqb st.swap 0) st)
+      ∙ ap (λ m. xdadd x1 (tp1 st) m) (other-not (eqb st.swap 0) st)
+  , ap (λ t. cond t (mont st'.x3 st'.z3) (mont st'.x2 st'.z2)) sc
+      ∙ new2 x1 k s st ∙ ap (λ t. xdbl (pick t st)) ss ∙ ap xdbl (pick-not (eqb st.swap 0) st) )
+
+-- Differential addition does not care which input comes first.
+sub-sq : (s1 s2 d c : ℕ) → C p (s1 + c) d → C p (s2 + d) c → C p (s1 * s1) (s2 * s2)
+sub-sq s1 s2 d c h1 h2 =
+  let z : C p (s1 + s2) 0 = omega (h1, h2) in
+  let a : C p ((s1 + s2) * s1) (0 * s1) = cmul-r {p = p} {a = s1 + s2} {b = 0} z s1 in
+  let b : C p ((s1 + s2) * s2) (0 * s2) = cmul-r {p = p} {a = s1 + s2} {b = 0} z s2 in
+  omega (a, b)
+
+pub xdadd-sym : (x1 : ℕ) (m n : Mont) → xdadd x1 m n ≡ xdadd x1 n m
+xdadd-sym x1 (mont a b) (mont c d) =
+  let da = mulm (subm c d) (addm a b) in
+  let cb = mulm (addm c d) (subm a b) in
+  let da' = mulm (subm a b) (addm c d) in
+  let cb' = mulm (addm a b) (subm c d) in
+  let e1 : da' ≡ cb = ap (λ t. t % p) (omega) in
+  let e2 : cb' ≡ da = ap (λ t. t % p) (omega) in
+  let sx : addm da cb ≡ addm cb da = ap (λ t. t % p) (omega) in
+  let s1 = subm da cb in
+  let s2 = subm cb da in
+  let sq : C p (s1 * s1) (s2 * s2) = sub-sq s1 s2 da cb (sub-c da cb) (sub-c cb da) in
+  let ez : mulm x1 (mulm s1 s1) ≡ mulm x1 (mulm s2 s2) =
+    ap (λ t. (x1 * t) % p) (ap (λ t. t % p) refl ∙ sq) in
+  let raw : mont (mulm (addm da cb) (addm da cb)) (mulm x1 (mulm s1 s1))
+      ≡ mont (mulm (addm cb da) (addm cb da)) (mulm x1 (mulm s2 s2)) =
+    ap (λ t. mont (mulm t t) (mulm x1 (mulm s1 s1))) sx ∙ ap (λ t. mont (mulm (addm cb da) (addm cb da)) t) ez in
+  let back : xdadd x1 (mont c d) (mont a b)
+      ≡ mont (mulm (addm cb da) (addm cb da)) (mulm x1 (mulm s2 s2)) =
+    ap (λ t. mont (mulm (addm t cb') (addm t cb')) (mulm x1 (mulm (subm t cb') (subm t cb')))) e1
+      ∙ ap (λ u. mont (mulm (addm cb u) (addm cb u)) (mulm x1 (mulm (subm cb u) (subm cb u)))) e2 in
+  raw ∙ sym back
+
+-- Rep, for any Mont value.
+dbl-rep' : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → (m : Mont) (q : Point) → Rep b m q →
+    Rep b (xdbl m) (double b q)
+dbl-rep' inv b nb (mont x z) q r = dbl-rep inv b x z q nb r
+
+xdadd-rep' : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (x1 v1 : ℕ) → on_curve b x1 v1 →
+    ¬ (x1 ≡ 0) → (m n : Mont) (q r : Point) → r ≡ add b q (affine x1 v1) → Rep b m q → Rep b n r →
+    Rep b (xdadd x1 m n) (add b q r)
+xdadd-rep' inv b nb assoc x1 v1 onP n1 (mont x2 z2) (mont x3 z3) q r e r2 r3 =
+  xdadd-rep inv b nb assoc x1 v1 onP n1 x2 z2 x3 z3 q r e r2 r3
+
+rep-on : (b : ℕ) (m : Mont) (q : Point) → Rep b m q → OnC b q
+rep-on b (mont x z) infinity r = tt
+rep-on b (mont x z) (affine u v) r = r.3
+
+mul-one : (x : ℕ) → x < p → x ≡ mulm x 1
+unfolding mulm
+mul-one x lx = omega (lx)
+
+mul-zero : (x : ℕ) → mulm x 0 ≡ 0
+unfolding mulm
+mul-zero x = omega
+
+-- The ladder invariant after s steps.
+abbrev pub Inv : ℕ → ℕ → ℕ → List ℕ → ℕ → Ladder → Type 0
+Inv b x1 v1 k s st =
+    (st.swap ≤ 1)
+      × Rep b (tp0 st) (mul_steps b (affine x1 v1) k s)
+      × Rep b (tp1 st) (add b (mul_steps b (affine x1 v1) k s) (affine x1 v1))
+
+mul-step : (b : ℕ) (q : Point) (k : List ℕ) (s : ℕ) →
+    mul_steps b q k (suc s)
+      ≡ cond (eqb (scalar_bit k (254 - s)) 0) (double b (mul_steps b q k s))
+          (add b (double b (mul_steps b q k s)) q)
+unfolding mul_steps
+mul-step b q k s = refl
+
+mul-zero-steps : (b : ℕ) (q : Point) (k : List ℕ) → mul_steps b q k 0 ≡ infinity
+unfolding mul_steps
+mul-zero-steps b q k = refl
+
+inv-init : (b x1 v1 : ℕ) (k : List ℕ) → on_curve b x1 v1 → Inv b x1 v1 k 0 (ladder_init x1)
+inv-init b x1 v1 k onP =
+  rw (mul-zero-steps b (affine x1 v1) k)
+    (omega, (omega, omega, refl, omega), (onP.0, omega, omega, onP, mul-one x1 onP.0))
+
+inv-step : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (x1 v1 : ℕ) → on_curve b x1 v1 →
+    ¬ (x1 ≡ 0) → (k : List ℕ) (s : ℕ) (st : Ladder) → Inv b x1 v1 k s st →
+    Inv b x1 v1 k (suc s) (ladder_step x1 k s st)
+inv-step inv b nb assoc x1 v1 onP n1 k s st (lw, r0, r1) =
+  let P = affine x1 v1 in
+  let M = mul_steps b P k s in
+  let st' = ladder_step x1 k s st in
+  let oM : OnC b M = rep-on b (tp0 st) M r0 in
+  let sum : Rep b (xdadd x1 (tp0 st) (tp1 st)) (add b (double b M) P) =
+    subst (λ q. Rep b (xdadd x1 (tp0 st) (tp1 st)) q) (step-add b assoc inv nb M P oM onP)
+      (xdadd-rep' inv b nb assoc x1 v1 onP n1 (tp0 st) (tp1 st) M (add b M P) refl r0 r1) in
+  let sl : st'.swap ≤ 1 = subst (λ c. c ≤ 1) (sym (new-swap x1 k s st)) (bit-le k (254 - s)) in
+  let cases : (scalar_bit k (254 - s) ≡ 0) ⊎ (scalar_bit k (254 - s) ≡ 1) = omega (bit-le k (254 - s)) in
+  elim cases
+    [ inl c0 ↦
+        let bt : eqb (scalar_bit k (254 - s)) 0 ≡ true =
+          (eqb-eq-true_iff (scalar_bit k (254 - s)) 0).1 c0 in
+        let ms : mul_steps b P k (suc s) ≡ double b M =
+          mul-step b P k s ∙ ap (λ t. cond t (double b M) (add b (double b M) P)) bt in
+        let t = tp0-0 x1 k s st lw c0 in
+        ( sl
+        , subst (λ m. Rep b m (mul_steps b P k (suc s))) (sym t.0)
+            (subst (λ q. Rep b (xdbl (tp0 st)) q) (sym ms) (dbl-rep' inv b nb (tp0 st) M r0))
+        , subst (λ m. Rep b m (add b (mul_steps b P k (suc s)) P)) (sym t.1)
+            (subst (λ q. Rep b (xdadd x1 (tp0 st) (tp1 st)) (add b q P)) (sym ms) sum) )
+    | inr c1 ↦
+        let bf : eqb (scalar_bit k (254 - s)) 0 ≡ false = ap (λ c. eqb c 0) c1 in
+        let ms : mul_steps b P k (suc s) ≡ add b (double b M) P =
+          mul-step b P k s ∙ ap (λ t. cond t (double b M) (add b (double b M) P)) bf in
+        let t = tp0-1 x1 k s st lw c1 in
+        let twice : Rep b (xdbl (tp1 st)) (add b (add b (double b M) P) P) =
+          subst (λ q. Rep b (xdbl (tp1 st)) q) (step-dbl b assoc inv nb M P oM onP)
+            (dbl-rep' inv b nb (tp1 st) (add b M P) r1) in
+        ( sl
+        , subst (λ m. Rep b m (mul_steps b P k (suc s))) (sym t.0)
+            (subst (λ q. Rep b (xdadd x1 (tp1 st) (tp0 st)) q) (sym ms)
+              (subst (λ m. Rep b m (add b (double b M) P)) (xdadd-sym x1 (tp0 st) (tp1 st)) sum))
+        , subst (λ m. Rep b m (add b (mul_steps b P k (suc s)) P)) (sym t.1)
+            (subst (λ q. Rep b (xdbl (tp1 st)) (add b q P)) (sym ms) twice) ) ]
+
+inv-after : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (x1 v1 : ℕ) → on_curve b x1 v1 →
+    ¬ (x1 ≡ 0) → (k : List ℕ) (s : ℕ) → Inv b x1 v1 k s (ladder_after x1 k s)
+unfolding ladder_after
+inv-after inv b nb assoc x1 v1 onP n1 k zero = inv-init b x1 v1 k onP
+inv-after inv b nb assoc x1 v1 onP n1 k (suc s) =
+  inv-step inv b nb assoc x1 v1 onP n1 k s (ladder_after x1 k s)
+    (inv-after inv b nb assoc x1 v1 onP n1 k s)
+
+-- The output is the u-coordinate the selected pair recovers.
+out-cond : (t : Bool) (a b c d : ℕ) →
+    mulm (cond t a b) (finv (cond t c d))
+      ≡ mulm (mx (cond t (mont a c) (mont b d))) (finv (mz (cond t (mont a c) (mont b d))))
+out-cond true a b c d = refl
+out-cond false a b c d = refl
+
+out-tp : (x1 : ℕ) (k : List ℕ) →
+    ladder_out x1 k
+      ≡ mulm (mx (tp0 (ladder_after x1 k 255))) (finv (mz (tp0 (ladder_after x1 k 255))))
+unfolding ladder_out
+out-tp x1 k =
+  let st = ladder_after x1 k 255 in
+  out-cond (eqb st.swap 0) st.x2 st.x3 st.z2 st.z3
+
+rep-u : (b : ℕ) → Inverts → (m : Mont) (q : Point) → Rep b m q → mulm (mx m) (finv (mz m)) ≡ u_of q
+rep-u b inv (mont x z) infinity r =
+  ap (λ t. mulm x (finv t)) r.2 ∙ ap (λ t. mulm x t) finv-zero ∙ mul-zero x
+rep-u b inv (mont x z) (affine u v) r = recover inv x z u r.1 r.2 r.3.0 r.4 ∙ sym (below r.3.0)
+
+ladder-nz : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (x1 v1 : ℕ) → on_curve b x1 v1 →
+    ¬ (x1 ≡ 0) → (k : List ℕ) → ladder_out x1 k ≡ u_of (scalar_mul b (affine x1 v1) k)
+ladder-nz inv b nb assoc x1 v1 onP n1 k =
+  let st = ladder_after x1 k 255 in
+  out-tp x1 k
+    ∙ rep-u b inv (tp0 st) (mul_steps b (affine x1 v1) k 255)
+        (inv-after inv b nb assoc x1 v1 onP n1 k 255).1
+
+-- u = 0. Every ladder pair has X Z = 0 modulo p, so the output is 0.
+abbrev ZM : Mont → Type 0
+ZM m = C p (mx m * mz m) 0
+
+abbrev Zst : Ladder → Type 0
+Zst st = C p (st.x2 * st.z2) 0 × C p (st.x3 * st.z3) 0
+
+zm-pick : (t : Bool) (st : Ladder) → Zst st → ZM (pick t st) × ZM (other t st)
+zm-pick true st (h2, h3) = (h2, h3)
+zm-pick false st (h2, h3) = (h3, h2)
+
+zm-of : (x z : ℕ) → C p z 0 → C p (x * z) 0
+zm-of x z h =
+  let c : C p (x * z) (x * 0) = cmul-l {p = p} {a = z} {b = 0} x h in
+  omega (c)
+
+zm-dbl : (m : Mont) → ZM m → ZM (xdbl m)
+zm-dbl (mont x z) h =
+  let y = addm (aa x z) (mulm (ee x z) 121665) in
+  let h1 : C p (mz (xdbl (mont x z))) (ee x z * y) = cof (xdbl-z x z) ∙ mulm-c (ee x z) y in
+  let h2 : C p (ee x z * y) (4 * x * z * y) = cmul-r (ee-c x z) y in
+  let h3 : C p (x * z * (4 * y)) (0 * (4 * y)) = cmul-r {p = p} {a = x * z} {b = 0} h (4 * y) in
+  let z0 : C p (mz (xdbl (mont x z))) 0 = omega (h1, h2, h3) in
+  zm-of (mx (xdbl (mont x z))) (mz (xdbl (mont x z))) z0
+
+zm-add0 : (m n : Mont) → ZM (xdadd 0 m n)
+zm-add0 (mont x2 z2) (mont x3 z3) =
+  zm-of (mx (xdadd 0 (mont x2 z2) (mont x3 z3))) (mz (xdadd 0 (mont x2 z2) (mont x3 z3)))
+    (cof (xdadd-zero-z x2 z2 x3 z3))
+
+zst-step : (k : List ℕ) (s : ℕ) (st : Ladder) → Zst st → Zst (ladder_step 0 k s st)
+zst-step k s st h =
+  let t = sw k s st in
+  let z = zm-pick t st h in
+  ( subst (λ m. ZM m) (sym (new2 0 k s st)) (zm-dbl (pick t st) z.0)
+  , subst (λ m. ZM m) (sym (new3 0 k s st)) (zm-add0 (pick t st) (other t st)) )
+
+zst-after : (k : List ℕ) (s : ℕ) → Zst (ladder_after 0 k s)
+unfolding ladder_after
+zst-after k zero = (omega, omega)
+zst-after k (suc s) = zst-step k s (ladder_after 0 k s) (zst-after k s)
+
+pow-zmod : (z e : ℕ) → z % p ≡ 0 → pow_mod z (suc e) p ≡ 0
+unfolding pow_mod
+pow-zmod z e h =
+  let c : C p (z * pow_mod z e p) (0 * pow_mod z e p) =
+    cmul-r {p = p} {a = z} {b = 0} (h ∙ sym (zero-mod p)) (pow_mod z e p) in
+  omega (c)
+
+finv-zmod : (z : ℕ) → z % p ≡ 0 → finv z ≡ 0
+unfolding finv
+finv-zmod z h =
+  let pred : p_minus_2 ≡ suc (p_minus_2 - 1) = omega only in
+  ap (λ e. pow_mod z e p) pred ∙ pow-zmod z (p_minus_2 - 1) h
+
+mulm-zmod : (x f : ℕ) → x % p ≡ 0 → mulm x f ≡ 0
+unfolding mulm
+mulm-zmod x f h =
+  let c : C p (x * f) (0 * f) = cmul-r {p = p} {a = x} {b = 0} (h ∙ sym (zero-mod p)) f in
+  omega (c)
+
+zm-u : Inverts → (m : Mont) → ZM m → mulm (mx m) (finv (mz m)) ≡ 0
+zm-u inv (mont x z) h =
+  elim (dec (z % p) 0)
+    [ inl zz ↦ ap (λ t. mulm x t) (finv-zmod z zz) ∙ mul-zero x
+    | inr nz ↦
+        elim (dec (x % p) 0)
+          [ inl xz ↦ mulm-zmod x (finv z) xz
+          | inr nx ↦ absurd (nz-mul inv x z nx nz (h ∙ zero-mod p)) ] ]
+
+pick-zm : (t : Bool) (st : Ladder) → Zst st → ZM (pick t st)
+pick-zm t st h = (zm-pick t st h).0
+
+out-zero : Inverts → (k : List ℕ) → ladder_out 0 k ≡ 0
+out-zero inv k =
+  let st = ladder_after 0 k 255 in
+  out-tp 0 k ∙ zm-u inv (tp0 st) (pick-zm (eqb st.swap 0) st (zst-after k 255))
+
+-- The point (0, v) on the curve is (0, 0), and its multiples are it and infinity.
+v-zero : Inverts → (b v : ℕ) → ¬ (b % p ≡ 0) → on_curve b 0 v → v ≡ 0
+unfolding curve_a
+v-zero inv b v nb on =
+  let c : C p (b * (v * v)) (0 * (0 * 0 + 486662 * 0 + 1)) = curve-c b 0 v on in
+  let c' : C p ((v * v) * b) (0 * b) = omega (c) in
+  let sq : C p (v * v) 0 = cancel-factor inv (v * v) 0 b nb c' in
+  let v0 : C p v 0 = nz-sq inv v sq in
+  omega (v0, on.1)
+
+cond-cases : (t : Bool) {X : Type 0} (x y : X) → (cond t x y ≡ x) ⊎ (cond t x y ≡ y)
+cond-cases true x y = inl refl
+cond-cases false x y = inr refl
+
+dbl-00 : (b : ℕ) → double b (affine 0 0) ≡ infinity
+dbl-00 b = double-inf b 0 0 ((eqb-eq-true_iff (0 % p) 0).1 (zero-mod p))
+
+pt0-cases : (b : ℕ) (k : List ℕ) (s : ℕ) →
+    (mul_steps b (affine 0 0) k s ≡ infinity) ⊎ (mul_steps b (affine 0 0) k s ≡ affine 0 0)
+pt0-cases b k zero = inl (mul-zero-steps b (affine 0 0) k)
+pt0-cases b k (suc s) =
+  let m = mul_steps b (affine 0 0) k s in
+  let d : double b m ≡ infinity =
+    elim (pt0-cases b k s)
+      [ inl e ↦ ap (λ q. double b q) e
+      | inr e ↦ ap (λ q. double b q) e ∙ dbl-00 b ] in
+  let t = eqb (scalar_bit k (254 - s)) 0 in
+  let step : mul_steps b (affine 0 0) k (suc s) ≡ cond t infinity (affine 0 0) =
+    mul-step b (affine 0 0) k s ∙ ap (λ q. cond t q (add b q (affine 0 0))) d in
+  elim (cond-cases t infinity (affine 0 0))
+    [ inl e ↦ inl (step ∙ e)
+    | inr e ↦ inr (step ∙ e) ]
+
+u0 : (b : ℕ) (k : List ℕ) → u_of (scalar_mul b (affine 0 0) k) ≡ 0
+u0 b k =
+  elim (pt0-cases b k 255)
+    [ inl e ↦ ap u_of e
+    | inr e ↦ ap u_of e ∙ zero-mod p ]
+
+-- The theorem: for any scalar bits k and any (x1, v1) on B v^2 = u^3 + A u^2 + u with B a
+-- nonzero residue, the RFC 7748 ladder on x1 returns the u-coordinate of [k] (x1, v1).
+pub ladder-mul : Inverts → (b x1 v1 : ℕ) → ¬ (b % p ≡ 0) → Assoc b → on_curve b x1 v1 →
+    (k : List ℕ) → ladder_out x1 k ≡ u_of (scalar_mul b (affine x1 v1) k)
+ladder-mul inv b x1 v1 nb assoc onP k =
+  elim (dec x1 0)
+    [ inl z ↦
+        let on0 : on_curve b 0 v1 = subst (λ u. on_curve b u v1) z onP in
+        let vz : v1 ≡ 0 = v-zero inv b v1 nb on0 in
+        let right : u_of (scalar_mul b (affine 0 v1) k) ≡ 0 =
+          subst (λ v. u_of (scalar_mul b (affine 0 v) k) ≡ 0) (sym vz) (u0 b k) in
+        subst (λ u. ladder_out u k ≡ u_of (scalar_mul b (affine u v1) k)) (sym z)
+          (out-zero inv k ∙ sym right)
+    | inr nz ↦ ladder-nz inv b nb assoc x1 v1 onP nz k ]
+
+pub x25519-is-mul : (scalar u : List ℕ) → ladder_is_mul scalar u
+x25519-is-mul scalar u inv =
+  ( λ assoc v on. ladder-mul inv curve_b (u_coordinate u) v nz-one assoc on (clamp scalar)
+  , λ assoc v on. ladder-mul inv twist_b (u_coordinate u) v nz-two assoc on (clamp scalar) )
+
+-- The base point u = 9 lifts to the curve (RFC 7748 section 4.1 gives its v).
+pub base-on-curve :
+    on_curve curve_b 9 14781619447589544791020593568409986887264606134616475288964881837755586237401
+unfolding on_curve curve_b curve_a mulm addm
+base-on-curve = (omega, omega, omega)
+

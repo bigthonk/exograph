@@ -439,3 +439,43 @@ fn ids_lines_and_rendering_agree() {
         }
     }
 }
+
+/// `\w` at every code point, through the one place where it decides a result: the `\b`
+/// after `@effective:2026`. The period is read exactly when the character after the
+/// year is not in `\w`: one character cannot make the date longer, nor start a
+/// wiki-link or an anchor that would mask it. This checks
+/// `word::WORD_FIRST` / `WORD_LAST`, which `specs.is_word` is defined by, against the
+/// twin's `WORD_RANGES`.
+#[test]
+#[unconfined]
+fn word_characters_agree_at_every_code_point() {
+    let read = |c: char| -> (bool, bool) {
+        let line = format!("- [status] @effective:2026{c} x");
+        let ours = crate::parse_line(1, &line, &[]);
+        let theirs = exo_vault::parse_line(1, &line, &[]);
+        (
+            ours.observation.map_or(false, |o| o.effective.is_some()),
+            theirs.observation.map_or(false, |o| o.effective.is_some()),
+        )
+    };
+    // The line is an observation, and the test sees both answers.
+    assert_eq!(read(' '), (true, true));
+    assert_eq!(read('a'), (false, false));
+    assert_eq!(read('\u{301}'), (false, false));
+    let mut words = 0;
+    for code in 0..=0x10ffffu32 {
+        if let Some(c) = char::from_u32(code) {
+            let (ours, theirs) = read(c);
+            assert_eq!(ours, theirs, "U+{code:04X}");
+            if !ours {
+                words += 1;
+            }
+        }
+    }
+    // Exactly the `\w` code points leave no period: the 63 ASCII ones and the table's.
+    let mut table = 0;
+    for i in 0..crate::word::WORD_FIRST.len() {
+        table += crate::word::WORD_LAST[i] - crate::word::WORD_FIRST[i] + 1;
+    }
+    assert_eq!(words, 63 + table);
+}

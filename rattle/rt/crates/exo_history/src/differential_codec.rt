@@ -101,7 +101,7 @@ fn note_path(oid: &exo_git::Oid, fanout: bool) -> String {
 /// The twin's story (`tests_mem.rs`), with a note on its second commit.
 #[unconfined]
 #[partial]
-fn story() -> (MemRepo, exo_git::Oid, Vec<exo_git::Oid>) {
+pub(crate) fn story() -> (MemRepo, exo_git::Oid, Vec<exo_git::Oid>) {
     let mut repo = MemRepo::new();
     repo.time = 1_700_000_000;
     repo.write("src/lib.rs", b"fn price() -> u32 {\n    1\n}\n");
@@ -185,7 +185,7 @@ fn source_text(rng: &mut Rng, path: &str) -> Vec<u8> {
 /// trailers, several authors and times that go backwards, and notes on some commits.
 #[unconfined]
 #[partial]
-fn random_repo(seed: u64) -> (MemRepo, exo_git::Oid) {
+pub(crate) fn random_repo(seed: u64) -> (MemRepo, exo_git::Oid) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut repo = MemRepo::new();
     repo.time = 1_600_000_000 + rng.below(1000) as i64;
@@ -254,7 +254,7 @@ fn random_repo(seed: u64) -> (MemRepo, exo_git::Oid) {
 
 #[unconfined]
 #[partial]
-fn twin_build(repo: &mut MemRepo, head: &exo_git::Oid, max_text: u64) -> exo_history::Index {
+pub(crate) fn twin_build(repo: &mut MemRepo, head: &exo_git::Oid, max_text: u64) -> exo_history::Index {
     let (index, _) =
         exo_history::build(repo, &mut exo_history::SyntaxExtractor, head, max_text).unwrap();
     index

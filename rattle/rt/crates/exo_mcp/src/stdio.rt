@@ -157,6 +157,7 @@ impl<R: Read + Drop> LineReader<R> {
 
     /// Reads more input. `Ok(false)` at the end of the input. What was given out is
     /// dropped first, so `pending` holds at most one chunk and the start of one line.
+    #[partial]
     #[unconfined]
     fn fill(&mut self) -> Result<bool, std::io::Error> {
         if self.at > 0 {
@@ -193,6 +194,7 @@ impl<R: Read + Drop> LineReader<R> {
     /// a longer one is skipped to its end and reported as [`Line::TooLong`], and no more
     /// than `max` bytes of it are ever held. The contract: a [`Line::Whole`] is at most
     /// `max` bytes, ends with `\n`, and has no other `\n` (`specs.framed`).
+    #[partial]
     #[unconfined]
     pub fn next(&mut self) -> Line
         ensures framed { (line : List ℕ) → result ≡ Whole line → specs.framed self.old.max line }
@@ -240,6 +242,7 @@ impl<R: Read + Drop> LineReader<R> {
 /// Each answer is one line of compact JSON ending in `\n`, flushed before the next
 /// line is read. `log` gets one line for each dropped over-long line; the caller adds
 /// its own prefix by wrapping the writer.
+#[partial]
 #[unconfined]
 pub fn serve<R: Read + Drop, W: Write, L: Write, T: Tools>(
     input: R,
@@ -253,6 +256,7 @@ pub fn serve<R: Read + Drop, W: Write, L: Write, T: Tools>(
 }
 
 /// [`serve`] with another line limit.
+#[partial]
 #[unconfined]
 pub fn serve_with<R: Read + Drop, W: Write, L: Write, T: Tools>(
     input: R,

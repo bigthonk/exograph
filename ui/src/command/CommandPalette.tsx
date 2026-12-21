@@ -80,6 +80,17 @@ function useRecent() {
   return useSyncExternalStore(subscribeRecent, recentNotes, recentNotes);
 }
 
+/** "45 seconds", "1 minute", "2 minutes 5 seconds". */
+function seconds(total: number): string {
+  const unit = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (minutes === 0) return unit(rest, 'second');
+  return rest === 0
+    ? unit(minutes, 'minute')
+    : `${unit(minutes, 'minute')} ${unit(rest, 'second')}`;
+}
+
 function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
   if (!isNoteLoc(hit.loc)) return null;
   const href = inspectHref(hit, asOf);
@@ -119,6 +130,7 @@ function PaletteDialog({
   const listId = useId();
   const recent = useRecent();
   const live = usePaletteHits(query, query.trim().length > 0);
+  const paused = live.wait > 0;
 
   const results = useMemo(() => {
     const typed = query.trim();
@@ -140,15 +152,32 @@ function PaletteDialog({
     const hits = live.hits
       .map((hit, index) => noteCommand(hit, asOf, index))
       .filter((command): command is Command => command !== null);
-    const errorRow: Command[] = live.error
+    // One row for a failed search: the server's message, and its code. While the
+    // server's Retry-After runs, the row says search is paused, in words that do not
+    // change each second, and does nothing. When a retry can help (spec 9), choosing it
+    // searches again; otherwise it only shows the message.
+    const error = live.error;
+    const retryable =
+      error !== undefined &&
+      (error.code === 'network' ||
+        error.code === 'not_indexed' ||
+        error.status >= 500 ||
+        error.status === 429);
+    const errorRow: Command[] = error
       ? [
           {
             id: 'search.error',
-            title: live.error.message,
+            title: error.message,
             group: 'Notes',
-            subtitle: live.error.code,
-            run: () => undefined,
+            subtitle: paused
+              ? `${error.code} · Paused: the server asked to wait ${seconds(live.total ?? 0)}; you can search again then.`
+              : retryable
+                ? `${error.code} · Choose to search again`
+                : error.code,
+            run: live.retry,
             stayOpen: true,
+            disabled: paused || !retryable,
+            wrap: true,
           },
         ]
       : [];
@@ -159,7 +188,7 @@ function PaletteDialog({
       ...errorRow,
       ...ranked.filter((r) => r.score < WHOLE_MATCH).map((r) => r.command),
     ];
-  }, [commands, commandsFor, live.error, live.hits, query, recent]);
+  }, [commands, commandsFor, live.error, live.hits, live.retry, live.total, paused, query, recent]);
   const found = results.findIndex((row) => row.id === activeId);
   const selected = found >= 0 ? found : 0;
 
@@ -170,7 +199,7 @@ function PaletteDialog({
   }, [selected]);
 
   const run = (command: Command | undefined) => {
-    if (!command) return;
+    if (!command || command.disabled) return;
     if (!command.stayOpen) onClose();
     command.run(context);
   };
@@ -267,6 +296,7 @@ function PaletteDialog({
                 id={`${listId}-${String(index)}`}
                 role="option"
                 aria-selected={isActive}
+                aria-disabled={command.disabled || undefined}
                 data-index={index}
                 onMouseMove={() => {
                   if (!isActive) setActiveId(command.id);
@@ -274,17 +304,19 @@ function PaletteDialog({
                 onClick={() => {
                   run(command);
                 }}
-                className={`flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-md ${isActive ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg'}`}
+                className={`flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-md ${command.disabled ? 'cursor-default' : 'cursor-pointer'} ${isActive ? 'bg-accent-soft text-accent-soft-fg' : command.disabled ? 'text-fg-muted' : 'text-fg'}`}
               >
                 {Icon ? (
                   <Icon className={isActive ? '' : 'text-fg-muted'} />
                 ) : (
                   <span className="w-[18px]" />
                 )}
-                <span className="min-w-0 flex-1 truncate">
+                <span className={`min-w-0 flex-1 ${command.wrap ? 'break-words' : 'truncate'}`}>
                   {command.title}
                   {command.subtitle ? (
-                    <span className={`ml-2 text-sm ${isActive ? '' : 'text-fg-muted'}`}>
+                    <span
+                      className={`text-sm ${command.wrap ? 'block' : 'ml-2'} ${isActive ? '' : 'text-fg-muted'}`}
+                    >
                       {command.subtitle}
                     </span>
                   ) : null}
@@ -295,6 +327,10 @@ function PaletteDialog({
           );
         })}
       </ul>
+      {/* Said once, when the server's wait for the query shown is over (spec 9). */}
+      <p role="status" className="sr-only">
+        {live.resumed ? 'You can search again now.' : ''}
+      </p>
       <div className="flex flex-wrap items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-sm text-fg-muted">
         <span className="flex items-center gap-1">
           <Kbd>↑</Kbd>

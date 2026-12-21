@@ -1,0 +1,42 @@
+-- The curves' p and n are prime (the certificates of Certs.antt), so Fermat's inverse
+-- inverts: the hypothesis `Inverts` that the group-law proofs take holds of both curves.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌<◌, ◌^◌
+from native.Nat use mod-mod, mod-mul-mod, mul-mod-mod, pow-succ'
+from Rattle.exo_ecdsa_rt.crate.proofs.Certs use
+    prime-115792089210356248762697446949407573530086143415290314195533631308867097853951,
+    prime-115792089210356248762697446949407573529996955224135760342422259061068512044369,
+    prime-39402006196394479212279040100143613805079739270465446667948293404245721771496870329047266088258938001861606973112319,
+    prime-39402006196394479212279040100143613805079739270465446667946905279627659399113263569398956308152294913554433653942643
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Which, inverse, order, p256, p384, prime
+from Rattle.exo_ecdsa_rt.crate.proofs.Fermat use fermat
+from Rattle.exo_ecdsa_rt.crate.proofs.Accept use n-small, p-small, pow-mod-is
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts
+from Rattle.exo_ecdsa_rt.specs.Primality use Prime
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub prime-p : (c : Which) → Prime (prime c)
+prime-p p256 = prime-115792089210356248762697446949407573530086143415290314195533631308867097853951
+prime-p p384 = prime-39402006196394479212279040100143613805079739270465446667948293404245721771496870329047266088258938001861606973112319
+
+pub prime-n : (c : Which) → Prime (order c)
+prime-n p256 = prime-115792089210356248762697446949407573529996955224135760342422259061068512044369
+prime-n p384 = prime-39402006196394479212279040100143613805079739270465446667946905279627659399113263569398956308152294913554433653942643
+
+-- Modulo a prime m below 2^400, `inverse m a` (a^(m-2)) is the inverse of a.
+pub inverse-inverts : (m : ℕ) → Prime m → m - 2 < 2 ^ 400 → (a : ℕ) → ¬ (a % m ≡ 0) → a * inverse m a % m ≡ 1
+inverse-inverts m h small a nz =
+  let u = a % m in
+  let iv : inverse m a ≡ u ^ (m - 2) % m = pow-mod-is 400 m u (m - 2) small in
+  let em : m - 1 ≡ suc (m - 2) = omega (h.0) in
+  let f : u ^ (m - 1) % m ≡ 1 = fermat h u (λ z. nz (sym (mod-mod a m) ∙ z)) in
+  ap (λ w. a * w % m) iv ∙ mul-mod-mod a (u ^ (m - 2)) m ∙ sym (mod-mul-mod a (u ^ (m - 2)) m)
+    ∙ ap (λ w. w % m) (sym (pow-succ' u (m - 2))) ∙ ap (λ j. u ^ j % m) (sym em) ∙ f
+
+-- The hypothesis of the group-law proofs, discharged: p is prime.
+pub inverts : (c : Which) → Inverts c
+inverts c = inverse-inverts (prime c) (prime-p c) (p-small c)
+
+-- Likewise modulo n: the spec's u1 and u2 divide by s.
+pub inverts-n : (c : Which) (a : ℕ) → ¬ (a % order c ≡ 0) → a * inverse (order c) a % order c ≡ 1
+inverts-n c = inverse-inverts (order c) (prime-n c) (n-small c)

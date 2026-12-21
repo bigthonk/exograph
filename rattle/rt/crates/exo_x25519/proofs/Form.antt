@@ -1,0 +1,51 @@
+-- Recovering a u-coordinate, and the curve equation as a congruence.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mul_assoc, mul_comm, one-mul
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Mod use below, inv-c, nz-below
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, addm, curve_a, mont, mont_u, mulm, on_curve
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- A product of residues is the residue of the product.
+prod-c : (a b : ℕ) → C p (a * b) (mulm a b)
+unfolding mulm
+prod-c a b = sym (cmod p (a * b))
+
+-- The curve equation, as a congruence of the unreduced products.
+pub curve-c : (b u v : ℕ) → on_curve b u v → C p (b * (v * v)) (u * (u * u + curve_a * u + 1))
+unfolding on_curve
+curve-c b u v (lu, lv, eq) =
+  let vv : C p (v * v) (mulm v v) = prod-c v v in
+  let bvv : C p (b * (v * v)) (b * mulm v v) = cmul-l b vv in
+  let left : C p (b * (v * v)) (mulm b (mulm v v)) = bvv ∙ prod-c b (mulm v v) in
+  let uu : C p (u * u) (mulm u u) = prod-c u u in
+  let au : C p (curve_a * u) (mulm curve_a u) = prod-c curve_a u in
+  let au1 : C p (mulm curve_a u + 1) (curve_a * u + 1) = cadd (sym au) refl in
+  let au1m : C p (addm (mulm curve_a u) 1) (curve_a * u + 1) =
+    cmod p (mulm curve_a u + 1) ∙ au1 in
+  let sum : C p (mulm u u + addm (mulm curve_a u) 1) (u * u + (curve_a * u + 1)) =
+    cadd (sym uu) au1m in
+  let sum-m : C p (addm (mulm u u) (addm (mulm curve_a u) 1)) (u * u + curve_a * u + 1) =
+    cmod p (mulm u u + addm (mulm curve_a u) 1) ∙ sum ∙ to (u * u + curve_a * u + 1) (omega only) in
+  let right : C p (mulm u (addm (mulm u u) (addm (mulm curve_a u) 1)))
+      (u * (u * u + curve_a * u + 1)) =
+    sym (prod-c u (addm (mulm u u) (addm (mulm curve_a u) 1))) ∙ cmul-l u sum-m in
+  left ∙ cof eq ∙ right
+
+-- (X : Z) recovers u when X ≡ u Z and Z is not zero.
+pub recover : Inverts → (x z u : ℕ) → z < p → ¬ (z ≡ 0) → u < p → x ≡ mulm u z →
+    mont_u (mont x z) ≡ u
+unfolding mont_u mulm
+recover inv x z u lz nz lu hx =
+  let nzm : ¬ (z % p ≡ 0) = nz-below z lz nz in
+  let x-is : C p x (u * z) = cof hx ∙ cmod p (u * z) in
+  let scaled : C p (x * finv z) (u * z * finv z) = cmul-r x-is (finv z) in
+  let assoc : C p (u * z * finv z) (u * (z * finv z)) = to (u * (z * finv z)) (mul_assoc u z (finv z)) in
+  let invz : C p (u * (z * finv z)) (u * 1) = cmul-l u (inv-c inv z nzm) in
+  let one : C p (u * 1) u = to u (mul_comm u 1 ∙ one-mul u) in
+  let got : (x * finv z) % p ≡ u % p = scaled ∙ assoc ∙ invz ∙ one in
+  got ∙ below lu

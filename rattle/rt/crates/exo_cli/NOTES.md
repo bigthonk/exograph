@@ -16,9 +16,11 @@ depend on the proved crate `exo_json_rt`.
 | `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128 |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `command_exit`, `exit_code`, `after_command` | plain Rattle; every function `#[total]`; `exit_code` ensures 2 exactly when the command line could not be read |
 | `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
+| `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
+| `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host` | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
-| `differential.rt` | parser, `run_main`, `add_server` and `fit_answer` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
+| `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer and the server refusals compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
 ## What is proved
 
@@ -60,7 +62,7 @@ depend on the proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 43 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -107,35 +109,97 @@ depend on the proved crate `exo_json_rt`.
 7. **`init` writes an `exograph.toml` only under a root that has none.** The decisions
    of `init` are in `init_plan.rt`, and every function there is `#[total]`.
    `root_step(config_exists, org_given, repo_count)` ensures that the step is `Make`
-   when `config_exists` is false (`init` passes `Path::exists`, which is also false
-   when the file cannot be looked at, as in the twin), `Refuse` when it is true and `--org` or a `--repo`
-   was given, and `Keep` otherwise. `init` calls `exo_config::init::write_config` only
-   in the `Make` arm, and returns the refusal in the `Refuse` arm before it opens the
-   root. `choose_person` ensures `result ≡ specs.choose_person people name login`:
-   `--name` when the root lists it, else `NotListed`; without `--name`, the root's only
-   person, else the login's person when the root lists it, else `Unclear`.
-   `selected_clients` ensures that `--no-clients` selects none, and that no `--client`
-   selects the four clients in the order Claude Code, Claude Desktop, Cursor, Codex.
-   `report` builds the whole text `init` prints, and ensures
-   `result.failed ≡ specs.rows_fail named rows`: an `init` that returns a report has
-   `failed` true exactly when a registration failed, or a client named with
+   when `config_exists` is false (`init` passes `Path::exists`, which is also false when
+   the file cannot be looked at, as in the twin), `Refuse` when it is true and `--org`
+   or a `--repo` was given, and `Keep` otherwise. `init` calls
+   `exo_config::init::write_config` only in the `Make` arm, and returns the refusal in
+   the `Refuse` arm before it opens the root. `choose_person` ensures `result ≡
+   specs.choose_person people name login`: `--name` when the root lists it, else
+   `NotListed`; without `--name`, the root's only person, else the login's person when
+   the root lists it, else `Unclear`. `selected_clients` ensures that `--no-clients`
+   selects none, and that no `--client` selects the four clients in the order Claude
+   Code, Claude Desktop, Cursor, Codex. `report` builds the whole text `init` prints,
+   and ensures `result.failed ≡ specs.rows_fail named rows`: an `init` that returns a
+   report has `failed` true exactly when a registration failed, or a client named with
    `--client` is not on this machine. An `init` that returns an error exits 1 too.
    `proofs/Init.antt` proves the search loop of `rows_fail` against that spec.
    `init_on_an_existing_root_writes_nothing_under_it` runs `init` six ways on a root
-   that has two people and a note (kept, `--name bob`, `--client`, an unknown
-   `--name`, `--org`, `--repo`) with Cursor installed, and requires the same
-   directories, files, bytes and modification times under the root, and the same
-   modification time of the root itself, after each run.
-   `differential_command_output_matches_the_rust_twin` runs `init` five times again on
-   the root it made, beside the twin, and requires the same code and streams. Each of
-   those runs has `--no-clients`, because without it both crates would look at the
-   clients of the machine that runs the test. The first `init` and the kept run must
-   exit 0, and the kept run must print `Using the root at <root> as person:alice`. The
-   client rows are compared with the twin through the twin's text, copied into the
-   ported tests. The twin has no test of an existing root picked by the login name or
-   of the `say which person` error; `init_asks_which_person_when_the_root_does_not_say`
-   and `the_decisions_of_init` write those expectations from `init.rs`'s format
-   strings.
+   that has two people and a note (kept, `--name bob`, `--client`, an unknown `--name`,
+   `--org`, `--repo`) with Cursor installed, and requires the same directories, files,
+   bytes and modification times under the root, and the same modification time of the
+   root itself, after each run. `differential_command_output_matches_the_rust_twin` runs
+   `init` five times again on the root it made, beside the twin, and requires the same
+   code and streams. Each of those runs has `--no-clients`, because without it both
+   crates would look at the clients of the machine that runs the test. The first `init`
+   and the kept run must exit 0, and the kept run must print `Using the root at <root>
+   as person:alice`. The client rows are compared with the twin through the twin's text,
+   copied into the ported tests. The twin has no test of an existing root picked by the
+   login name or of the `say which person` error;
+   `init_asks_which_person_when_the_root_does_not_say` and `the_decisions_of_init` write
+   those expectations from `init.rs`'s format strings.
+8. **The matching and the answer of `status` return for every input.** The matching, the
+   ordering and the whole answer are in `status_plan.rt`, and every function there is
+   `#[total]`. `status` and `run` in `status.rt` stay unconfined: they read `Config`,
+   the access rules and the session's author, and convert at the seam. `segment_match`,
+   `segments`, `keep` and `push_segment` are exo_history_rt's copy of exo_search_rt's
+   matcher: a row of flags per pattern prefix instead of the twin's backtracking, so it
+   needs no measure. `proofs/Invariants.antt` keeps its indexes in bounds.
+   `expand_repos` sorts with `sort_unstable` and removes repeats with `dedup`, and
+   returns the first entry without a `*` that selects nothing. `write_vault_order` puts
+   the default vault first when the caller may write there. `status_json` and
+   `author_json` build the answer with `exo_json_rt`, in the twin's member order, and
+   `status.rt` converts it with `value_from_rt`. `status_args` reads `repo` and
+   `verbosity` from the arguments converted with `map_to_rt`. `status.rt` keeps what
+   reads `Config`, the access rules (`reach`, `default_write_vault`) and `exo_write`'s
+   `session_author`. `differential_repo_globs_match_the_twin` compares `repo_glob_match`
+   with the twin's on 30 patterns and 26 ids (stars at each end, `**`, `.` and empty
+   segments, non-ASCII, brackets) and requires both answers to occur.
+   `differential_segment_match_is_the_twins_on_every_short_word` compares every pattern
+   over `a`, `b` and `*` up to 4 bytes with every id over `a` and `b` up to 5 bytes (121
+   by 63, with 1,931 matches), where the twin's backtracking matters.
+   `the_write_vaults_put_the_default_first` checks `write_vault_order` with and without
+   the default, and with several other vaults. `differential_status_matches_the_twin`
+   compares `expand_repos` and the printed `status` with the twin on eight `repo` lists,
+   each in five sessions (a reader without a caller, with and without `verbosity:
+   detailed`; a reader with a caller, with and without it; an indexer with a caller and
+   it), on a config whose fourth repository tracks two refs: 35 answers and 5
+   `not_found` refusals. It then compares `status::run` with the twin's on nine argument
+   maps (a `repo` list with items that are not strings, a `repo` that is not a list, an
+   unknown repository, `verbosity` that is not `detailed` or not a string, and an extra
+   member). A planted bug (a `*` that matches only the empty run) failed the glob
+   differential and the ported status test.
+9. **The texts of the tool seam and of the servers return for every input.** `seam.rt`
+   holds them, and every function there is `#[total]`. `root_order` trims the `/` and
+   `\` at the end of each place, keeps a text longer than one byte once, and orders the
+   texts longest first with equal lengths in their order (the twin's insertion sort,
+   with invariants that keep both cursors in bounds). `root_texts` in `tools.rt` only
+   asks the file system for the resolved place. `without_root` replaces each root in
+   turn by `<root>`, from the left and without overlaps, through `str::split`, as the
+   twin's `str::replace`. `take_line` is the line buffer of `Prefixed`, which still
+   writes each whole line as soon as it ends. `log_line`, `serving_line`,
+   `not_built_message`, `too_big_message` and the refusals of `--http` and
+   `--allowed-host` (`not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`)
+   build their text with `push_str`, quoting a value with `quote_debug` where the twin
+   writes `{:?}`. `differential_without_root_matches_the_twin` compares 13 texts with 10
+   root lists (overlaps, `<root>` inside a root, an empty root, a replacement that makes
+   the next root's text). `differential_root_texts_match_the_twin` compares `root_texts`
+   on a directory, a longer link to it, trailing separators, `/`, a relative path and a
+   missing place. `differential_prefixed_lines_match_the_twin` feeds both writers the
+   same bytes in chunks of 1, 2, 3, 7 and 64.
+   `differential_server_refusals_match_the_twin` compares `bind_addresses` on eight
+   addresses with and without `--allow-remote`, and `allowed_hosts` on seven values,
+   comparing the parsed hosts too; no name is looked up.
+   `differential_stdio_log_matches_the_twin` runs a stdio session that ends at once in
+   each crate and compares the log, which starts with `serving_line`.
+   `differential_prefixed_write_errors_match_the_twin` gives both writers a sink that
+   fails on the second line, and compares the errors and the bytes written.
+   `differential_seam_messages_match_the_twin` compares the `not_built` error body with
+   the twin's, `too_big_message` with the twin's `format!` copied into the test (the
+   twin writes it inside `SessionTools::call`), and `log_line`.
+   `the_root_texts_are_trimmed_kept_once_and_longest_first` pins ties. A `without_root`
+   that put the root back, and a sort that swapped equal lengths, each failed a test.
+   These tests are the evidence that the texts equal the twin's; the contracts only
+   prove that the functions return.
 
 ## Open goals
 
@@ -164,17 +228,29 @@ which this crate does not state as contracts:
 - `SessionTools::call` serves at most 256 KiB, and no error names the root.
   `fit_or_size` returns `Err` when the fitted size is over 262144, and `call` turns that
   into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
-  session test, not a contract.
+  session test, not a contract. `without_root` is `#[total]`; that its result names no
+  root is not a contract either (a root such as `root`, from `--root root`, overlaps the
+  mark itself), and the differential test compares it with the twin's.
 - `selected_clients` with `--client` keeps the names given, in order, and drops the
   unknown ones; `report`'s text is the twin's; `people_names` lists the people or says
-  `no person`. Those are tests, not contracts. The
-  contracts cover the `--no-clients` and the all-clients cases, and `failed`.
+  `no person`. Those are tests, not contracts. The contracts cover the `--no-clients`
+  and the all-clients cases, and `failed`.
 - `init` on an existing root writes nothing under it. `root_step` proves the decision,
   and `init` writes the config only in the `Make` arm. `init` is unconfined, so the
   claim about the whole command (that `open_root`, `Config::load` and the client
   registration write nothing under the root) is the ported test
   `init_on_an_existing_root_writes_nothing_under_it`, not a contract. A home inside
   the root would put a client's config under it; the twin does the same.
+- `repo_glob_match` equals the twin's matcher. `status_plan.rt` proves that the
+  matcher returns, not what it answers. exo_search_rt proves the same `segment_match`
+  against a spec (`seg_match`), with about 400 lines of proof that this crate does
+  not copy; the differential corpus compares the answers instead.
+- `status`'s answer is the twin's. `status_json` is `#[total]`, so it returns; its
+  members and their order are checked by `differential_status_matches_the_twin` and
+  the ported status test, not by a contract. `status` and `run` in `status.rt` are
+  unconfined, so that the whole command returns is shown by those tests, not proved.
+- The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
+  shared glob crate would bring exo_search_rt's proof against `seg_match` along.
 
 `parse_args` and `quote_debug` are proved against the specs named above. The
 differential corpus and the ported tests still compare the command and the error
@@ -190,8 +266,9 @@ crates, and `serve`, `init`, `call`, `sync` and the credential commands all call
 Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
 those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
 function in them is `#[unconfined]`. The parser, `add_server`, the serde scan,
-`fit_answer`, the exit-code decision, and the decisions and report of `init` stay plain
-Rattle. `tools.rt` converts
+`fit_answer`, the exit-code decision, the decisions and report of `init`, the
+matching and answer of `status`, and the texts of the tool seam and the servers stay
+plain Rattle. `tools.rt` converts
 between `exo_json::Value` and `exo_json_rt::Value` because a confined function
 cannot name the dialect type.
 
@@ -249,8 +326,12 @@ because `run.rt` still parses call arguments with the Rust-dialect `exo_json`.
 `fit_answer` does no IO. `exit_code` does no IO. Nothing in `init_plan.rt` does IO.
 `init.rt` keeps what reads or writes: whether `exograph.toml` exists, the name and
 repository checks that `exo_config` owns, `write_config`, `open_root`, the access check
-`caller_from_flags`, and the client registration. `run_main`, `status`, the tool seam
-and the servers stay in the Rust dialect for the next slices.
+`caller_from_flags`, and the client registration. Nothing in `status_plan.rt` does IO;
+`status.rt` reads `Config`, the access rules and the session's author, which are types
+of crates whose roots are `.rs` files. Nothing in `seam.rt` does IO. `tools.rt` keeps
+the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
+`serve.rt` keeps the transports, the threads, the clock, name lookup and the writes.
+`run_main` and the commands stay in the Rust dialect for the next slice.
 
 ## Library gaps
 
@@ -268,10 +349,10 @@ and the servers stay in the Rust dialect for the next slices.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 4,690 |
-| Tests (`tests.rt` and `differential.rt`) | 2,267 |
+| Code (`src/*.rt` without tests) | 5,071 |
+| Tests (`tests.rt` and `differential.rt`) | 2,807 |
 | Specs (`specs/*.antt`) | 1,775 |
-| Proofs (`proofs/*.antt`) | 10,898 |
+| Proofs (`proofs/*.antt`) | 10,927 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
 (`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
@@ -279,9 +360,8 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 22.3 s, with
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.0 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 43 passed, 0 failed. The
-  test itself took 4.3 s.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

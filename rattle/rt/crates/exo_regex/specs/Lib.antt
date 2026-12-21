@@ -249,6 +249,135 @@ AddsReached insts context stack start pc old new =
     → stack ≡ [] → ThreadsReach p text context.at old → Reaches p text start pc context.at
     → ThreadsReach p text context.at new
 
+-- ---- The compiler against the patterns
+--
+-- A fragment of the program, the instructions `a..b`, means a relation `M classes text
+-- i j`: every run of a program with these instructions that enters the fragment at `a`
+-- and byte `i`, and leaves it at `b` and byte `j`, is a pair of `M`.
+
+-- A run that stays among the instructions `lo..hi` until its last state.
+abbrev pub RunsIn :
+    compile-Program → List ℕ → (lo hi : ℕ) → (pc at : ℕ) → List (ℕ × ℕ) → (pc' at' : ℕ) → Type 0
+RunsIn p text lo hi pc at [] pc' at' = (pc' ≡ pc) × (at' ≡ at)
+RunsIn p text lo hi pc at (state ∷ trace) pc' at' =
+    RunsIn p text lo hi pc at trace state.0 state.1 × (lo ≤ state.0) × (state.0 < hi)
+    × Moves p text state.0 state.1 pc' at'
+
+-- An instruction goes nowhere outside `a..=b`, and is not `Match`: the program's one
+-- `Match` comes after the code of the pattern.
+abbrev pub targets_within : ℕ → ℕ → compile-Inst → Type 0
+targets_within a b (Split first second) = (a ≤ first) × (first ≤ b) × (a ≤ second) × (second ≤ b)
+targets_within a b (Jump target) = (a ≤ target) × (target ≤ b)
+targets_within _ _ Match = ⊥
+targets_within _ _ _ = ⊤
+
+-- Every instruction of `a..b` goes nowhere outside `a..=b`.
+abbrev pub Confined : List compile-Inst → ℕ → ℕ → Type 0
+Confined insts a b = (k : ℕ) (inst : compile-Inst) → a ≤ k → k < b → get_elem? insts k ≡ Some inst
+    → targets_within a b inst
+
+-- The program's class tables hold only what the pattern's classes hold.
+abbrev pub TablesOk : compile-Program → List class-ClassSet → Type 0
+TablesOk p classes = (index c : ℕ) → InClass p index c
+    → (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
+
+-- What the instructions `a..b` of `insts` match: only pairs of `M`.
+abbrev pub Frag :
+    List compile-Inst → ℕ → ℕ → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0) → Type 0
+Frag insts a b M = (a ≤ b) × Confined insts a b
+    × ((classes : List class-ClassSet) (p : compile-Program) (text : List ℕ) → p.insts ≡ insts
+        → TablesOk p classes → (i j : ℕ) (trace : List (ℕ × ℕ)) → RunsIn p text a b a i trace b j
+        → M classes text i j)
+
+-- `x` is in `a..=b`, or is `e`.
+abbrev pub Lands : ℕ → ℕ → ℕ → ℕ → Type 0
+Lands a b e x = ((a ≤ x) × (x ≤ b)) ⊎ (x ≡ e)
+
+-- An instruction goes nowhere but into `a..=b` and to `e`, and is not `Match`.
+abbrev pub targets_within2 : ℕ → ℕ → ℕ → compile-Inst → Type 0
+targets_within2 a b e (Split first second) = Lands a b e first × Lands a b e second
+targets_within2 a b e (Jump target) = Lands a b e target
+targets_within2 _ _ _ Match = ⊥
+targets_within2 _ _ _ _ = ⊤
+
+-- Every instruction of `a..b` goes nowhere but into `a..=b` and to `e`.
+abbrev pub Confined2 : List compile-Inst → ℕ → ℕ → ℕ → Type 0
+Confined2 insts a b e = (k : ℕ) (inst : compile-Inst) → a ≤ k → k < b → get_elem? insts k ≡ Some inst
+    → targets_within2 a b e inst
+
+-- The instructions `a..b`, which may also leave early to `e` (`b ≤ e`), as the jumps of
+-- an alternation or the exits of a bounded repetition do: a run that leaves at `b` is a
+-- pair of `Mb`, one that leaves at `e` a pair of `Me` (when `b` is `e`, one or the other).
+abbrev pub Frag2 : List compile-Inst → ℕ → ℕ → ℕ → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0) → Type 0
+Frag2 insts a b e Mb Me = (a ≤ b) × (b ≤ e) × Confined2 insts a b e
+    × ((classes : List class-ClassSet) (p : compile-Program) (text : List ℕ) → p.insts ≡ insts
+        → TablesOk p classes → (i j q : ℕ) (trace : List (ℕ × ℕ)) → RunsIn p text a b a i trace q j
+        → (q ≡ b) ⊎ (q ≡ e) → ((q ≡ b) × Mb classes text i j) ⊎ ((q ≡ e) × Me classes text i j))
+
+-- A split between `x` and `y`, in either order of priority.
+abbrev pub forks : ℕ → ℕ → compile-Inst → Type 0
+forks x y (Split first second) = ((first ≡ x) × (second ≡ y)) ⊎ ((first ≡ y) × (second ≡ x))
+forks _ _ _ = ⊥
+
+-- The instruction at `at` is `Char c`, `Class index` or `Look look`.
+abbrev pub CharInst : List compile-Inst → ℕ → ℕ → Type 0
+CharInst insts at c = get_elem? insts at ≡ Some (compile-Inst.Char c)
+
+abbrev pub ClassInst : List compile-Inst → ℕ → ℕ → Type 0
+ClassInst insts at index = get_elem? insts at ≡ Some (compile-Inst.Class index)
+
+abbrev pub LookInst : List compile-Inst → ℕ → hir-Look → Type 0
+LookInst insts at look = get_elem? insts at ≡ Some (compile-Inst.Look look)
+
+-- `HirMatches` with the pattern first, as the relation of a fragment.
+abbrev pub Means : hir-Hir → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+Means hir classes text s e = HirMatches classes text hir s e
+
+-- The parts of a sequence in turn, over a slice of nodes.
+abbrev pub InTurnL : List hir-Hir → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+InTurnL [] _ _ s e = e ≡ s
+InTurnL (first ∷ rest) classes text s e =
+    (m : ℕ) × HirMatches classes text first s m × InTurnL rest classes text m e
+
+-- One branch of a choice, over a slice of nodes.
+abbrev pub OneOfL : List hir-Hir → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+OneOfL [] _ _ _ _ = ⊥
+OneOfL (first ∷ rest) classes text s e = HirMatches classes text first s e ⊎ OneOfL rest classes text s e
+
+-- What `Repeat min max _ sub` means.
+abbrev pub RepeatMeans : ℕ → Option ℕ → hir-Hir → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+RepeatMeans min max sub classes text s e =
+    (n : ℕ) × (min ≤ n) × UpTo max n × Times (λ (a b : ℕ). HirMatches classes text sub a b) n s e
+
+-- `n` matches of `sub` in turn; and some number of them in `min..below`: the matches of
+-- the copies of a repetition so far.
+abbrev pub Copies : hir-Hir → ℕ → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+Copies sub n classes text s e = Times (λ (a b : ℕ). HirMatches classes text sub a b) n s e
+
+abbrev pub CopiesBetween : hir-Hir → ℕ → ℕ → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
+CopiesBetween sub min below classes text s e = (k : ℕ) × (min ≤ k) × (k < below) × Copies sub k classes text s e
+
+-- The instruction at `at` is `Match`.
+abbrev pub MatchInst : List compile-Inst → ℕ → Type 0
+MatchInst insts at = get_elem? insts at ≡ Some Match
+
+-- The instructions are the code of `hir`, from instruction 0 to some `b`, and then a
+-- `Match` at `b`.
+abbrev pub ReadsBack : List compile-Inst → hir-Hir → Type 0
+ReadsBack insts hir = (b : ℕ) × Frag insts 0 b (Means hir) × MatchInst insts b
+
+-- The table of ASCII members of the classes holds only members: entry `128 * index + c`
+-- is true only if the character `c` is in `classes[index]`.
+abbrev pub AsciiOk : List class-ClassSet → List Bool → Type 0
+AsciiOk classes ascii = (index c : ℕ) → c < 128 → get_elem? ascii (index * 128 + c) ≡ Some true
+    → (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
+
+-- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, and an
+-- ASCII table that holds only members of the program's classes.
+abbrev pub CompiledFrom : hir-Hir → compile-Program → Type 0
+CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii
+
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0
 AllIn lo hi xs = (i v : ℕ) → get_elem? xs i ≡ Some v → (lo ≤ v) × (v ≤ hi)

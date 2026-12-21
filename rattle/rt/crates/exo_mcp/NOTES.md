@@ -5,12 +5,13 @@ crate name are `exo_mcp_rt` (`//rt/crates/exo_mcp:exo_mcp_rt`), so the different
 tests can link the Rust-dialect twin `//rust/crates/exo_mcp` beside it.
 
 The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex` and
-`exo_access`. This crate depends on their native rewrites `exo_json_rt`, `exo_regex_rt`
-and `exo_access_rt`, and still on the twin's `//rust/crates/exo_http` for the HTTP
-transport, which is the next part to port. The differential tests depend on
-`//rust/crates/exo_mcp`, `exo_json` and `exo_access` (`exo_regex` comes in through
-`exo_mcp`). It does
-not depend on `exo_tools`: the twin does not, and `exo_tools` depends on `exo_mcp`.
+`exo_access`. This crate depends only on their native rewrites `exo_json_rt`,
+`exo_http_rt`, `exo_regex_rt` and `exo_access_rt`. The crate root is plain and
+`#![total]`: a function is total unless it says `#[partial]`, and does no IO unless it
+says `#[unconfined]`. The differential tests depend on `//rust/crates/exo_mcp`,
+`exo_json`, `exo_http` and `exo_access` (`exo_regex` comes in through `exo_mcp`). It
+does not depend on `exo_tools`: the twin does not, and `exo_tools` depends on
+`exo_mcp`.
 
 ## Layout
 
@@ -26,12 +27,16 @@ not depend on `exo_tools`: the twin does not, and `exo_tools` depends on `exo_mc
 | `rules.rt` | plain Rattle, `#[total]` | the rules a schema cannot state |
 | `reply.rt` | plain Rattle, `#[total]` | `Outgoing`, `RpcError`, `RequestId::to_value` |
 | `session.rt` | plain Rattle | `Session`, `Tools`, `start`, `dispatch`, `run_tool` (`#[unconfined]`, as `Tools::call` is), the rest `#[total]` |
-| `stdio.rt` | plain Rattle | `LineReader`, `on_message`, `on_line`, `serve`: `content`, `refuse` and `LineReader::new` are `#[total]`, the rest `#[unconfined]` (they read, write or run a tool), with contracts |
+| `stdio.rt` | plain Rattle | `LineReader`, `on_message`, `on_line`, `serve`: `content`, `refuse` and `LineReader::new` are `#[total]`, the rest `#[unconfined]` (they read, write or run a tool), with contracts; the reader and `serve` loop until the input ends, so they are `#[partial]` |
 | `limits.rt` | plain Rattle, `#[total]` | `Attempts`, `Lines`, `SessionCaps`, `no_room`, `whole_seconds`, the HTTP limits |
 | `serde_text.rt` | plain Rattle, `#[total]` | `serde_json`'s words for text that is not JSON, and `located` |
+| `http_checks.rt` | plain Rattle, `#[total]` | the header checks against the body, `base64_decode`, `lossy` (as `String::from_utf8_lossy`), on `exo_http_rt` heads |
+| `post.rt` | plain Rattle, with contracts | `decode_post` (`#[total]`): the `400` for a body that is no message; `answer_request`, `answer_opening`, `answer_direct` (`#[unconfined]`): the one answer of a request |
+| `exchange.rt` | plain Rattle, `#[total]` | `exchange_agent` and serde's words for a bad exchange body, `uuid_v4`, `parse_event_id` |
+| `http.rt` | plain Rattle | `Host`, `Settings`, `Hosted` (an `exo_http_rt::Handler`), the sessions and their event streams. What reads the clock, the store or the tools is `#[unconfined]`; what locks or waits is `#[partial]`; the response builders are `#[total]` |
+| `contract.rt` | plain Rattle | `TOOLS_V2_JSON`, one constant |
 | `show.rt` | Rust dialect | `Debug` and `PartialEq` for the types that hold JSON values, for the tests |
-| `http.rt`, `http_checks.rt`, `contract.rt` | Rust dialect | the twin's modules, on `exo_json_rt`, `exo_access_rt` and the twin's `exo_http` |
-| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt` and `counters.rt` |
+| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt`, `counters.rt` and `transport.rt`; every function is `#[partial]` and `#[unconfined]` |
 
 `jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
 edges the proved scanners refuse: `skip_space` past the end returns `at`, and
@@ -49,6 +54,13 @@ answer. Any other message gets no answer, and the phase `phase::next(was, false,
 `start` and `dispatch` build the answer, and do not decide the phase or the answer
 count.
 
+`http::Hosted::post` decodes the body with `post::decode_post`, then checks the
+headers (`http_checks`). A request of a session becomes a stream whose answer
+`post::answer_request` gives when the stream is read; an `initialize` without a
+session opens one with `post::answer_opening`; a request that stands alone is
+answered by `post::answer_direct`. Each of the three takes the one answer
+`session::handle` gives.
+
 ## API differences from the twin
 
 - `Request.params`, `Request.meta`, `Notification.params` and `Notification.meta` are
@@ -61,7 +73,7 @@ count.
   `CallContext` take `exo_access_rt::Caller`. The `tools/call` arguments go to the
   tool as decoded, with no conversion.
 - `Request`, `Notification`, `Incoming`, `Outgoing`, `RpcError`, `ToolError`,
-  `ToolDef`, `Catalog` and `Step` have no derived `Debug` or `PartialEq`, because
+  `ToolDef`, `Catalog`, `Step` and `http_checks::Answer` have no derived `Debug` or `PartialEq`, because
   `exo_json_rt::Value` has neither (its NOTES say why). `show.rt` writes them by hand,
   in the Rust dialect, for the tests: values print as JSON and compare as
   `Value::equals`.
@@ -71,6 +83,10 @@ count.
   `schema pattern "<p>" does not compile`, without the twin's `: <regex error>`:
   `exo_regex_rt`'s error text is its `Display`, which is Rust-dialect code that total
   code can't call. Only a broken contract file reaches it.
+- `http::Host`'s methods are `#[unconfined]`, and its types and the tools must be
+  `Drop`. `http::Settings` has no `Debug`. `Hosted` implements `exo_http_rt::Handler`
+  (the same API as the twin's `exo_http`). `exchange_agent`, `uuid_v4` and
+  `parse_event_id` live in `exchange.rt`, and `http` re-exports them.
 - `RequestId::from_value` reads a float id from its bits (`exact_integer`), not with
   `fract`, `abs` and `as`. The answers are the same; the differential test checks them.
 
@@ -107,6 +123,26 @@ contract and loop invariant.
   and `1 ≤ per_line ≤ 32`, `per_line ≤ total`; `contract` is 128 and 32. `no_room`
   ensures `fits` (no refusal only when both counts are under their caps) and
   `line_first`.
+- **A POST's answer is the request's one answer.** `post::answer_request` ensures
+  `answered` (a request to a session that has not failed gets an answer) and
+  `failed_answers_nothing`: it takes the answer `session::handle`'s `one_answer`
+  says is there, and since `handle` gives exactly one, none is left behind.
+  `Session::new` ensures `starts` and `Session::direct` ensures `open`, so
+  `post::answer_opening` (an `initialize`, in a new session) and `post::answer_direct`
+  (a request that stands alone) ensure that there is always an answer. The `500`s
+  `http.rt` keeps for a missing answer ("create stream", "empty response") are never
+  sent.
+- **A body that is no message gets a `400` with -32700 or -32600.**
+  `post::decode_post` ensures `refused`: every refusal is `specs.bad_body` with
+  `specs.parse_error` (-32700: not JSON, or a value then more text) or
+  `specs.invalid_request` (-32600: JSON that is not a message), an `Answer::Rpc` with
+  status 400 and that code.
+- **The HTTP checks and the exchange body are total.** Every function of
+  `http_checks.rt` and `exchange.rt` is `#[total]`: the `Accept` and `Content-Type`
+  readings, the version, method and name checks, base64, the lossy UTF-8 reading,
+  `exchange_agent` and its serde words, `uuid_v4` and `parse_event_id`. The lossy
+  reading and base64 loops are measured (`proofs/Invariants.antt`); the exchange
+  object's loop reads a key a pass and is given one pass more than the body has bytes.
 - **The parse-error words are total.** All of `serde_text.rt` is `#[total]`: every
   reader method moves forward over the same text (`moves`), each scanning loop reads
   a byte a pass, the stack of open containers shrinks on each close, and the main
@@ -224,8 +260,15 @@ contract and loop invariant.
   line may hold more than the limit after a restart, as in the twin.
 - **`serde_text` has no functional contract.** Its words and positions are compared
   with the twin and the reference binary.
-- **The HTTP transport is tested, not proved.** `http` and `http_checks` are the
-  twin's dialect modules.
+- **No byte bound on a response body.** That an answer prints within
+  `ANSWER_MAX_BYTES` needs length contracts on `exo_json_rt`'s printer, which it does
+  not have; the error-body cut is tested against the twin.
+- **`http.rt` has no contract of its own.** It is the glue between `exo_http_rt`, the
+  locks, the clock, the store and the proved parts above: which check runs when, the
+  session table, the event streams, the replay of a lost stream, the lockout's use of
+  `Attempts` and the exchange's use of `Lines`. The HTTP tests (against the reference
+  binary's answers, and the twin's HTTP tests ported) check it. Its functions that
+  lock or wait are `#[partial]`.
 
 ## Differential tests
 
@@ -303,6 +346,29 @@ All of these compare with `//rust/crates/exo_mcp`:
   reader that hands out random piece sizes, interrupted reads and, in a quarter of
   the inputs, failed reads, and asks again after the end. `parse_words_match_the_rust_twin`
   compares `error_text` and `located` on 10,000 mutated texts.
+- `transport.rt`: `header_checks_match_the_rust_twin` builds 3,000 random heads from
+  37 header lines (`Accept` with quotes, escapes, `q` weights such as `0`, `0.`,
+  `0.000`, `0.0000`, `0.0001` and `00`, non-ASCII bytes; `Content-Type`; known, unknown
+  and non-ASCII versions; `Mcp-Method` with invalid UTF-8; `Mcp-Name` plain, base64
+  and broken base64) and compares every check on them, alone and with 9 bodies, and
+  `jsonrpc_http_status` for 11 codes. `base64_and_lossy_text_match_the_rust_twin`
+  compares `base64_decode` on 20,000 random texts and `lossy` with
+  `String::from_utf8_lossy` on 20,000 random byte strings of lead, continuation and
+  invalid bytes (a lead byte of every branch and continuation bytes at the edges of
+  each range). `exchange_bodies_and_ids_match_the_rust_twin` compares
+  `exchange_agent` on 18 bodies and 7,200 mutations of them, `parse_event_id` on 25
+  edge cases (signs, overflow at `u64::MAX`, non-ASCII digits) and 5,000 random texts,
+  and `uuid_v4` on 2,000 random byte arrays. `refused_bodies_are_the_twins_400s`
+  checks, on 5,000 mutated bodies, that `decode_post` refuses exactly what the twin
+  refuses, with the twin's status, code, id and words. The twin's `post` is private
+  and needs a whole twin `Host` to reach, so the test writes its refusal out again
+  from the twin's own `jsonrpc::decode` and `serde_text::error_text`; a change to the
+  twin's `http.rs` alone would not show here.
+- `http.rt`: `a_call_in_flight_keeps_its_session_and_the_stop_waits_for_it` holds a
+  `POST`'s event stream unread, and checks that `wait_idle` waits the grace out, that
+  a sweep keeps the session, that the call still gives one answer, that the session
+  is swept once the stream is gone, and that `wait_idle` returns as soon as the last
+  call ends on another thread.
 - `framing_stays_inside_the_line` and
   `a_request_gets_one_response_and_the_phase_stays_valid` check the proved bounds and
   the session rules at run time.
@@ -315,7 +381,16 @@ fails `validation_matches_the_rust_twin`. In the transport and the limits: letti
 `LineReader::next` keep a line of `max` bytes before its newline fails `framed`;
 evicting only when the counter is over its capacity fails `bounded`; granting a
 place when the line already holds the limit fails `room`; and no longer skipping
-`\r` as space in `serde_text` fails `parse_words_match_the_rust_twin`.
+`\r` as space in `serde_text` fails `parse_words_match_the_rust_twin`. In the HTTP
+parts: answering a shape error with -32601 fails `refused`; dropping the answer of
+`answer_request` fails `answered`; a lossy reading that lets `E0 80` start a character
+fails `base64_and_lossy_text_match_the_rust_twin`; reading a weight of `0.0000` as
+zero fails `header_checks_match_the_rust_twin`; and a session id with the wrong
+variant bits fails `exchange_bodies_and_ids_match_the_rust_twin` and
+`ids_of_sessions_and_events`; taking F1 to F3 continuations from `0x90` fails
+`base64_and_lossy_text_match_the_rust_twin`; and leaving out either the count of a
+session's calls when a `POST` is admitted or its release when the call ends fails
+`a_call_in_flight_keeps_its_session_and_the_stop_waits_for_it`.
 
 The twin's own unit tests are ported as well, including the reference tables and
 the HTTP cases against the reference binary.
@@ -325,8 +400,15 @@ the HTTP cases against the reference binary.
 - A `.rs` crate root makes every function of that crate unconfined. Search:
   `rattle/tests/dialect/README.md`, and the `.rs` roots under
   `rattle/rust/crates/exo_json`, `exo_http`, `exo_regex` and `exo_access`.
-- The crate root stays `#![dialect(Rust)]` until the HTTP transport runs on
-  `exo_http_rt`; the plain modules opt in one by one.
+- The plain `Condvar` has no `wait_timeout`. A standing event stream and
+  `Hosted::wait_idle` look at an atomic every 10 ms instead (`http::POLL`), so a
+  stream ends up to 10 ms after its session does; the twin wakes at once. A count
+  that a dropped value gives back is an atomic, so that the drop is total.
+- Under a `#![total]` root the Rust-dialect test modules are checked too: every test
+  function says `#[partial]` and `#[unconfined]`, and a test value that holds one of
+  the twin's types without a total drop (the twin's `Catalog`) holds it leaked.
+- A Rust-dialect module of a plain crate cannot mark a struct `#[partial]`; a plain
+  one can.
 - `Vec::retain` needs an `Unconditional` closure and its contract is `Retains`, so
   the limits filter into a new vector with a loop whose invariant bounds its length.
 - `exo_json_rt::Value`'s `Display` and `exo_json_rt::Error`'s `Display` leave a goal
@@ -345,18 +427,17 @@ the HTTP cases against the reference binary.
 
 ## Split
 
-The library is about 6,900 lines, past the thousand-line mark in
-`rattle/CONVENTIONS.md`. A clean split, each part depending only on the ones above
-it: `frame`, `phase`, `jsonrpc` and `opening` (plain Rattle, proved, depending only on
-`exo_json_rt`); `reply`, `schema`, `rules`, `error` and `contract` (plain Rattle,
-total, on `exo_json_rt` and `exo_regex_rt`); `session`,
-`machine` and `stdio`; `http`, `http_checks`, `limits` and `serde_text`. `http.rt`
-alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4` and
-`parse_event_id`, then the stream type.
+The library is past the thousand-line mark in `rattle/CONVENTIONS.md`. A clean
+split, each part depending only on the ones above it: `frame`, `phase`, `jsonrpc` and
+`opening` (proved, depending only on `exo_json_rt`); `reply`, `schema`, `rules`,
+`error` and `contract` (total, on `exo_json_rt` and `exo_regex_rt`); `session`,
+`machine` and `stdio`; `limits`, `serde_text`, `http_checks`, `exchange` and `post`
+(total or proved); and `http`, on `exo_http_rt`. `http.rt` is about 1,100 lines;
+inside it the cut is the session and stream types (`Live`, `Call`, `Kind`,
+`Stream`), then the handler.
 
 ## Lines
 
-Library sources 6896 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening`, `machine`, `error`, `schema`, `rules`, `reply`, `session`, `stdio`,
-`limits` and `serde_text` are 4832), tests 5092, specs 349, proofs 287. The test
-root is `src/tests.rt`; it is not counted as a library source.
+Library sources 7429 (all but `show.rt`, 7229 lines, are plain Rattle), tests 5896,
+specs 363, proofs 304. The test root is `src/tests.rt`; it is not counted as a library
+source.

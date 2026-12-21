@@ -22,13 +22,25 @@ pub enum Value {
 }
 
 /// The frontmatter block at the top of a note.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[derive(Clone, PartialEq, Eq, Drop)]
 pub struct Frontmatter {
     /// Top-level keys. When a key is repeated the last one counts.
     pub values: BTreeMap<String, Value>,
     /// Number of lines the block takes, both `---` lines included; 0 when the note has
     /// no frontmatter.
     pub lines: usize,
+}
+
+/// The derived `Debug`, written out: `BTreeMap`'s `Debug` is not total, so with
+/// `#![total(derives)]` this one is `#[partial]`.
+impl std::fmt::Debug for Frontmatter {
+    #[partial]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frontmatter")
+            .field("values", &self.values)
+            .field("lines", &self.lines)
+            .finish()
+    }
 }
 
 impl Frontmatter {

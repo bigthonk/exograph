@@ -1,0 +1,364 @@
+//! The parts of `status` that decide and print, in plain Rattle. Every function here
+//! is `#[total]` and does no IO. `status.rt` reads the config and the access rules,
+//! hands their names and texts to these functions, and converts the answer to the
+//! twin's `exo_json::Value` at the tool seam.
+//!
+//! - [`repo_glob_match`] and [`expand_repos`] choose the repositories a `repo`
+//!   argument selects.
+//! - [`write_vault_order`] puts a caller's default vault first.
+//! - [`status_json`] writes the whole answer, and [`author_json`] its `author`.
+//! - [`status_args`] reads a call's `repo` and `verbosity`.
+//!
+//! The glob matcher is exo_history_rt's `glob.rt` (which is exo_search_rt's), copied
+//! as the twins copy it.
+
+use exo_json_rt::{Map, Value};
+
+/// The version the reference reports (its `CARGO_PKG_VERSION`): in `--version`, in
+/// `serverInfo` and in `status`.
+pub const VERSION: &str = "0.1.0";
+
+/// The reference's `store::SCHEMA_VERSION`: the version of the index schema.
+pub const INDEX_SCHEMA: u32 = 1;
+
+/// Matches one path segment against a pattern in which `*` stands for any run of
+/// bytes, possibly empty.
+///
+/// The twin backtracks to the last `*`; this keeps, for each prefix of the pattern,
+/// whether it matches the text read so far, which needs no measure and gives the same
+/// answer (the differential tests check it).
+#[total]
+pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    let n = pattern.len();
+    // `reach[j]`: the first `j` bytes of the pattern match the text read so far.
+    let mut reach: Vec<bool> = Vec::new();
+    reach.push(true);
+    'init: for j in 0..n {
+        let r = reach[j] && pattern[j] == b'*';
+        reach.push(r);
+    }
+    'text: for i in 0..text.len() {
+        let c = text[i];
+        let mut next: Vec<bool> = Vec::new();
+        next.push(false);
+        'row: for j in 0..n {
+            let r = if pattern[j] == b'*' { next[j] || reach[j + 1] } else { reach[j] && pattern[j] == c };
+            next.push(r);
+        }
+        reach = next;
+    }
+    reach[n]
+}
+
+/// The segments of a repository id or a pattern: the runs between `/`, without the
+/// empty ones and without `.`.
+#[total]
+pub fn segments(s: &str) -> Vec<&str> {
+    let bytes = s.as_bytes();
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b'/' {
+            push_segment(&mut out, s, start, i);
+            start = i + 1;
+        }
+    }
+    push_segment(&mut out, s, start, bytes.len());
+    out
+}
+
+/// Whether `b` is a segment: not empty, and not `.`.
+#[total]
+fn keep(b: &[u8]) -> bool {
+    b.len() > 1 || (b.len() == 1 && b[0] != b'.')
+}
+
+/// Adds `s[start..end]` to `out` unless it is empty or `.`. Both ends are at a `/` or
+/// at an end of the string, so they are character boundaries; `get` checks it anyway.
+#[total]
+fn push_segment<'a>(out: &mut Vec<&'a str>, s: &'a str, start: usize, end: usize) {
+    let segment = match s.get(start..end) {
+        Some(segment) => segment,
+        None => "",
+    };
+    if keep(segment.as_bytes()) {
+        out.push(segment);
+    }
+}
+
+/// One entry of `Repos` from tools-v2.json against a repository id: `*` matches inside
+/// one path segment, and the number of segments must be equal.
+#[total]
+pub fn repo_glob_match(pattern: &str, repo_id: &str) -> bool {
+    let p = segments(pattern);
+    let r = segments(repo_id);
+    if p.len() != r.len() {
+        return false;
+    }
+    'pairs: for i in 0..p.len() {
+        if !segment_match(p[i].as_bytes(), r[i].as_bytes()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `pattern` has a `*`.
+#[total]
+pub fn has_star(pattern: &str) -> bool {
+    for b in pattern.as_bytes() {
+        if *b == b'*' {
+            return true;
+        }
+    }
+    false
+}
+
+/// The repositories a `Repos` argument selects among `ids`, in ascending order and
+/// without duplicates. `None` selects every id. `Err` holds the first entry without a
+/// `*` that selects nothing: the twin answers it with `not_found`.
+#[total]
+pub fn expand_repos(ids: &[String], patterns: &Option<Vec<String>>) -> Result<Vec<String>, String> {
+    let mut selected: Vec<String> = Vec::new();
+    match patterns {
+        None => {
+            for id in ids {
+                selected.push(id.clone());
+            }
+        }
+        Some(patterns) => {
+            for pattern in patterns {
+                let before = selected.len();
+                for id in ids {
+                    if repo_glob_match(pattern, id) {
+                        selected.push(id.clone());
+                    }
+                }
+                if selected.len() == before && !has_star(pattern) {
+                    return Err(pattern.clone());
+                }
+            }
+        }
+    }
+    selected.as_mut_slice().sort_unstable();
+    selected.dedup();
+    Ok(selected)
+}
+
+/// The vaults a caller may write to (contract 7.3): `default` first when the caller
+/// may write there, then every other vault of `writes` in text order.
+#[total]
+pub fn write_vault_order(default: &str, can_write_default: bool, writes: &[String]) -> Vec<String> {
+    let mut rest: Vec<String> = Vec::new();
+    for vault in writes {
+        if vault.as_str() != default {
+            rest.push(vault.clone());
+        }
+    }
+    rest.as_mut_slice().sort_unstable();
+    let mut out: Vec<String> = Vec::new();
+    if can_write_default {
+        out.push(String::from(default));
+    }
+    for vault in rest {
+        out.push(vault);
+    }
+    out
+}
+
+/// A configured repository: its id and the refs it tracks.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct RepoRefs {
+    pub id: String,
+    pub refs: Vec<String>,
+}
+
+/// The caller of a session, as `status` reports it.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct CallerFacts {
+    /// The actor's name.
+    pub agent: String,
+    pub chain: Vec<String>,
+    pub identity_trust: String,
+}
+
+/// What `status` reports about the server and the session.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct ServerFacts {
+    /// `indexer` or `reader`.
+    pub role: String,
+    pub principal: String,
+    pub caller: Option<CallerFacts>,
+    /// The vaults the caller reads, in text order.
+    pub vaults: Vec<String>,
+    /// The vaults the caller may write to, default first.
+    pub write_vaults: Vec<String>,
+}
+
+/// The author a session's writes would get (contract 7.6).
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct AuthorFacts {
+    pub actor: String,
+    pub chain: Vec<String>,
+    pub id: String,
+    pub identity_trust: String,
+    pub kind: String,
+    pub origin: String,
+    /// Agent and owner, in agent order.
+    pub owners: Vec<(String, String)>,
+    pub model: Option<String>,
+    pub model_trust: Option<String>,
+    pub harness: Option<String>,
+    pub harness_trust: Option<String>,
+}
+
+#[total]
+fn strings(values: &[String]) -> Value {
+    let mut out: Vec<Value> = Vec::new();
+    for value in values {
+        out.push(Value::String(value.clone()));
+    }
+    Value::Array(out)
+}
+
+#[total]
+fn text(value: &str) -> Value {
+    Value::String(String::from(value))
+}
+
+/// The `author` member, as contract 7.6 prints one.
+#[total]
+pub fn author_json(author: &AuthorFacts) -> Value {
+    let mut owners = Map::new();
+    for (agent, owner) in &author.owners {
+        owners.insert(agent.clone(), Value::String(owner.clone()));
+    }
+    let mut out = Map::new();
+    out.insert("actor", text(&author.actor));
+    out.insert("chain", strings(&author.chain));
+    out.insert("id", text(&author.id));
+    out.insert("identity_trust", text(&author.identity_trust));
+    out.insert("kind", text(&author.kind));
+    out.insert("origin", text(&author.origin));
+    out.insert("owners", Value::Object(owners));
+    if let Some(model) = &author.model {
+        out.insert("model", text(model));
+    }
+    if let Some(trust) = &author.model_trust {
+        out.insert("model_trust", text(trust));
+    }
+    if let Some(harness) = &author.harness {
+        out.insert("harness", text(harness));
+    }
+    if let Some(trust) = &author.harness_trust {
+        out.insert("harness_trust", text(trust));
+    }
+    Value::Object(out)
+}
+
+/// Whether `ids` holds `id`.
+#[total]
+fn holds(ids: &[String], id: &str) -> bool {
+    for one in ids {
+        if one.as_str() == id {
+            return true;
+        }
+    }
+    false
+}
+
+/// The whole of `status` for a root without an index. `repos` is the config's
+/// repositories in config order, `selected` what [`expand_repos`] chose, and `author`
+/// the `author` member when `verbosity` is `detailed` and the session may write.
+///
+/// Every repository counts as behind, because nothing is indexed, and each tracked
+/// ref of a selected repository is listed with `lag_seconds: null`. The repositories
+/// are listed in id order, and an id names its first repository, as `Config::repo`.
+#[total]
+pub fn status_json(server: &ServerFacts, repos: &[RepoRefs], selected: &[String], author: Option<Value>) -> Value {
+    let mut ids: Vec<String> = Vec::new();
+    for repo in repos {
+        ids.push(repo.id.clone());
+    }
+    ids.as_mut_slice().sort_unstable();
+    let mut rows: Vec<Value> = Vec::new();
+    for id in &ids {
+        if !holds(selected, id) {
+            continue;
+        }
+        let mut found = false;
+        for repo in repos {
+            if found || repo.id.as_str() != id.as_str() {
+                continue;
+            }
+            found = true;
+            for name in &repo.refs {
+                let mut row = Map::new();
+                row.insert("repo", text(id));
+                row.insert("ref", text(name));
+                row.insert("lag_seconds", Value::Null);
+                rows.push(Value::Object(row));
+            }
+        }
+    }
+
+    let mut about = Map::new();
+    about.insert("version", text(VERSION));
+    about.insert("schema", Value::from(INDEX_SCHEMA));
+    about.insert("role", text(&server.role));
+    about.insert("principal", text(&server.principal));
+    if let Some(caller) = &server.caller {
+        about.insert("agent", text(&caller.agent));
+        about.insert("chain", strings(&caller.chain));
+        about.insert("identity_trust", text(&caller.identity_trust));
+    }
+    about.insert("vaults", strings(&server.vaults));
+    about.insert("write_vaults", strings(&server.write_vaults));
+
+    let mut totals = Map::new();
+    totals.insert("repos", Value::from(ids.len()));
+    totals.insert("behind", Value::from(ids.len()));
+    totals.insert("max_lag_seconds", Value::from(0u64));
+
+    let mut skipped = Map::new();
+    skipped.insert("oversize", Value::from(0u64));
+    skipped.insert("unreadable", Value::from(0u64));
+    let mut vault = Map::new();
+    vault.insert("notes", Value::from(0u64));
+    vault.insert("lines", Value::from(0u64));
+    vault.insert("defects", Value::from(0u64));
+    vault.insert("drifted", Value::from(0u64));
+    vault.insert("rejected_authors", Value::from(0u64));
+    vault.insert("skipped", Value::Object(skipped));
+
+    let mut out = Map::new();
+    out.insert("server", Value::Object(about));
+    out.insert("totals", Value::Object(totals));
+    out.insert("repos", Value::Array(rows));
+    out.insert("vault", Value::Object(vault));
+    if let Some(author) = author {
+        out.insert("author", author);
+    }
+    Value::Object(out)
+}
+
+/// A `status` call's arguments: the `repo` patterns, when `repo` is a list (its
+/// strings, in order), and whether `verbosity` is `detailed`.
+#[total]
+pub fn status_args(args: &Map) -> (Option<Vec<String>>, bool) {
+    let mut patterns: Option<Vec<String>> = None;
+    if let Some(Value::Array(items)) = args.get("repo") {
+        let mut list: Vec<String> = Vec::new();
+        for item in items {
+            if let Value::String(text) = item {
+                list.push(text.clone());
+            }
+        }
+        patterns = Some(list);
+    }
+    let detailed = match args.get("verbosity") {
+        Some(Value::String(v)) => v.as_str() == "detailed",
+        _ => false,
+    };
+    (patterns, detailed)
+}

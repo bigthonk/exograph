@@ -1,0 +1,245 @@
+-- The chord-tangent law on the curve: how `add` evaluates, closure, commutativity, the
+-- identity and inverses. Associativity is the hypothesis `Assoc` (specs/Curve.antt);
+-- the consequences of it that the ladder needs are at the end.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use add_comm, zero-mod
+from Rattle.exo_x25519_rt.crate.proofs.Chord use slope-sum, subm-nz
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.ChordOn use curve-of, eq-of-c, through-on
+from Rattle.exo_x25519_rt.crate.proofs.Close use dbl-on
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul-l, cmul-r
+from Rattle.exo_x25519_rt.crate.proofs.DblRep use double-aff, double-inf
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use residue_lt
+from Rattle.exo_x25519_rt.crate.proofs.Mod use below, mulm-c, mulm-lt, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use
+    Assoc, Inverts, OnC, Point, add, addm, affine, curve_a, double, infinity, mulm, neg, on_curve,
+    slope_add, subm, through
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub dec : (a b : ℕ) → (a ≡ b) ⊎ ¬ (a ≡ b)
+dec a b = omega
+
+-- How `add` evaluates on two affine points.
+pub add-same : (b u1 v1 u2 v2 : ℕ) → u1 % p ≡ u2 % p → v1 % p ≡ v2 % p →
+    add b (affine u1 v1) (affine u2 v2) ≡ double b (affine u1 v1)
+unfolding add
+add-same b u1 v1 u2 v2 hu hv =
+  let eu : eqb (u1 % p) (u2 % p) ≡ true = (eqb-eq-true_iff (u1 % p) (u2 % p)).1 hu in
+  let ev : eqb (v1 % p) (v2 % p) ≡ true = (eqb-eq-true_iff (v1 % p) (v2 % p)).1 hv in
+  subst (λ t. cond t (cond (eqb (v1 % p) (v2 % p)) (double b (affine u1 v1)) infinity) (through b (slope_add b u1 v1 u2 v2) u1 v1 u2) ≡ double b (affine u1 v1))
+    (sym eu) (subst (λ t. cond t (double b (affine u1 v1)) infinity ≡ double b (affine u1 v1)) (sym ev) refl)
+
+pub add-opp : (b u1 v1 u2 v2 : ℕ) → u1 % p ≡ u2 % p → ¬ (v1 % p ≡ v2 % p) →
+    add b (affine u1 v1) (affine u2 v2) ≡ infinity
+unfolding add
+add-opp b u1 v1 u2 v2 hu hv =
+  let eu : eqb (u1 % p) (u2 % p) ≡ true = (eqb-eq-true_iff (u1 % p) (u2 % p)).1 hu in
+  let ev : eqb (v1 % p) (v2 % p) ≡ false = (eqb-eq-false_iff (v1 % p) (v2 % p)).1 hv in
+  subst (λ t. cond t (cond (eqb (v1 % p) (v2 % p)) (double b (affine u1 v1)) infinity) (through b (slope_add b u1 v1 u2 v2) u1 v1 u2) ≡ infinity)
+    (sym eu) (subst (λ t. cond t (double b (affine u1 v1)) infinity ≡ infinity) (sym ev) refl)
+
+pub add-chord : (b u1 v1 u2 v2 : ℕ) → ¬ (u1 % p ≡ u2 % p) →
+    add b (affine u1 v1) (affine u2 v2) ≡ through b (slope_add b u1 v1 u2 v2) u1 v1 u2
+unfolding add
+add-chord b u1 v1 u2 v2 hu =
+  let eu : eqb (u1 % p) (u2 % p) ≡ false = (eqb-eq-false_iff (u1 % p) (u2 % p)).1 hu in
+  subst (λ t. cond t (cond (eqb (v1 % p) (v2 % p)) (double b (affine u1 v1)) infinity) (through b (slope_add b u1 v1 u2 v2) u1 v1 u2) ≡ through b (slope_add b u1 v1 u2 v2) u1 v1 u2)
+    (sym eu) refl
+
+pub add-inf-r : (b : ℕ) (q : Point) → add b q infinity ≡ q
+add-inf-r b infinity = refl
+add-inf-r b (affine u v) = refl
+
+pub add-self : (b : ℕ) (q : Point) → add b q q ≡ double b q
+add-self b infinity = refl
+add-self b (affine u v) = add-same b u v u v refl refl
+
+-- Distinct residues have distinct residues modulo p.
+pub ne-of-mod : {a c : ℕ} → a < p → c < p → ¬ (a % p ≡ c % p) → ¬ (a ≡ c)
+ne-of-mod la lc h e = h (below la ∙ e ∙ sym (below lc))
+
+pub mod-eq : {a c : ℕ} → a < p → c < p → a % p ≡ c % p → a ≡ c
+mod-eq la lc h = sym (below la) ∙ h ∙ below lc
+
+-- The chord slope l satisfies l (u2 - u1) + v1 = v2.
+pub chord-rel : Inverts → (b u1 v1 u2 v2 : ℕ) → u1 < p → u2 < p → ¬ (u1 ≡ u2) →
+    C p (slope_add b u1 v1 u2 v2 * subm u2 u1 + v1) v2
+chord-rel inv b u1 v1 u2 v2 l1 l2 ne =
+  let s : C p (slope_add b u1 v1 u2 v2 * subm u2 u1) (subm v2 v1) = slope-sum inv b u1 v1 u2 v2 l1 l2 ne in
+  let t : C p (subm v2 v1 + v1) v2 = sub-c v2 v1 in
+  omega (s, t)
+
+pub cond-lt : (c : Bool) → {x y : ℕ} → x < p → y < p → cond c x y < p
+cond-lt true lx ly = lx
+cond-lt false lx ly = ly
+
+pub slope-lt : (b u1 v1 u2 v2 : ℕ) → slope_add b u1 v1 u2 v2 < p
+unfolding slope_add
+slope-lt b u1 v1 u2 v2 =
+  cond-lt (eqb (u1 % p) (u2 % p))
+    (mulm-lt (addm (mulm 3 (mulm u1 u1)) (addm (mulm (mulm 2 curve_a) u1) 1))
+      (finv (mulm (mulm 2 b) v1)))
+    (mulm-lt (subm v2 v1) (finv (subm u2 u1)))
+
+pub onC-double : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → (q : Point) → OnC b q → OnC b (double b q)
+onC-double inv b nb infinity on = tt
+onC-double inv b nb (affine u v) on =
+  elim (dec (v % p) 0)
+    [ inl z ↦
+        let e : eqb (v % p) 0 ≡ true = (eqb-eq-true_iff (v % p) 0).1 z in
+        rw (double-inf b u v e) tt
+    | inr nz ↦ rw (double-aff b u v on.0 nz) (dbl-on inv b u v on nb nz on.0) ]
+
+pub onC-chord : Inverts → (b u1 v1 u2 v2 : ℕ) → on_curve b u1 v1 → on_curve b u2 v2 →
+    ¬ (u1 % p ≡ u2 % p) → OnC b (through b (slope_add b u1 v1 u2 v2) u1 v1 u2)
+onC-chord inv b u1 v1 u2 v2 on1 on2 nu =
+  let ne : ¬ (u1 ≡ u2) = ne-of-mod on1.0 on2.0 nu in
+  through-on inv b (slope_add b u1 v1 u2 v2) u1 v1 u2 v2 (subm u2 u1) on1 on2
+    (sub-c u2 u1) (subm-nz u2 u1 on2.0 on1.0 (λ e. ne (sym e)))
+    (chord-rel inv b u1 v1 u2 v2 on1.0 on2.0 ne)
+
+-- Closure.
+pub onC-add : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → (q r : Point) → OnC b q → OnC b r →
+    OnC b (add b q r)
+onC-add inv b nb infinity r oq or = or
+onC-add inv b nb (affine u1 v1) infinity oq or = oq
+onC-add inv b nb (affine u1 v1) (affine u2 v2) oq or =
+  elim (dec (u1 % p) (u2 % p))
+    [ inl su ↦
+        elim (dec (v1 % p) (v2 % p))
+          [ inl sv ↦ rw (add-same b u1 v1 u2 v2 su sv) (onC-double inv b nb (affine u1 v1) oq)
+          | inr dv ↦ rw (add-opp b u1 v1 u2 v2 su dv) tt ]
+    | inr du ↦ rw (add-chord b u1 v1 u2 v2 du) (onC-chord inv b u1 v1 u2 v2 oq or du) ]
+
+-- The chord through (u1, v1) and (u2, v2) names the same point in either order.
+through-swap : (b l u1 v1 u2 v2 d : ℕ) → C p (d + u1) u2 → C p (l * d + v1) v2 →
+    through b l u1 v1 u2 ≡ through b l u2 v2 u1
+unfolding through
+through-swap b l u1 v1 u2 v2 d hd hl =
+  let w = subm (mulm b (mulm l l)) curve_a in
+  let uu = subm w (addm u1 u2) in
+  let sum-same : addm u2 u1 ≡ addm u1 u2 = ap (λ t. t % p) (add_comm u2 u1) in
+  let e1 = subm u1 uu in
+  let e2 = subm u2 uu in
+  let h1 : C p (e1 + uu) u1 = sub-c u1 uu in
+  let h2 : C p (e2 + uu) u2 = sub-c u2 uu in
+  let gap : C p e2 (e1 + d) = omega (h1, h2, hd) in
+  let lgap : C p (l * e2) (l * (e1 + d)) = cmul-l l gap in
+  let k1 : C p (subm (mulm l e1) v1 + v1) (l * e1) = sub-c (mulm l e1) v1 ∙ mulm-c l e1 in
+  let k2 : C p (subm (mulm l e2) v2 + v2) (l * e2) = sub-c (mulm l e2) v2 ∙ mulm-c l e2 in
+  let same : C p (subm (mulm l e1) v1) (subm (mulm l e2) v2) = omega (lgap, k1, k2, hl) in
+  let v-same : subm (mulm l e1) v1 ≡ subm (mulm l e2) v2 =
+    eq-of-c (subm-lt (mulm l e1) v1) (subm-lt (mulm l e2) v2) same in
+  let core : affine uu (subm (mulm l e1) v1) ≡ affine uu (subm (mulm l e2) v2) =
+    ap (λ v. affine uu v) v-same in
+  subst (λ s. affine uu (subm (mulm l e1) v1) ≡ affine (subm w s) (subm (mulm l (subm u2 (subm w s))) v2))
+    (sym sum-same) core
+
+-- The two slopes of a chord agree.
+slope-swap : Inverts → (b u1 v1 u2 v2 : ℕ) → u1 < p → u2 < p → ¬ (u1 ≡ u2) →
+    slope_add b u1 v1 u2 v2 ≡ slope_add b u2 v2 u1 v1
+slope-swap inv b u1 v1 u2 v2 l1 l2 ne =
+  let l12 = slope_add b u1 v1 u2 v2 in
+  let l21 = slope_add b u2 v2 u1 v1 in
+  let d = subm u2 u1 in
+  let d' = subm u1 u2 in
+  let r12 : C p (l12 * d + v1) v2 = chord-rel inv b u1 v1 u2 v2 l1 l2 ne in
+  let r21 : C p (l21 * d' + v2) v1 = chord-rel inv b u2 v2 u1 v1 l2 l1 (λ e. ne (sym e)) in
+  let dd : C p (d + d') 0 = omega (sub-c u2 u1, sub-c u1 u2) in
+  let ldd : C p (l21 * (d + d')) (l21 * 0) = cmul-l {p = p} {a = d + d'} {b = 0} l21 dd in
+  let both : C p (l12 * d) (l21 * d) = omega (r12, r21, ldd) in
+  let nd : ¬ (d % p ≡ 0) = subm-nz u2 u1 l2 l1 (λ e. ne (sym e)) in
+  eq-of-c (slope-lt b u1 v1 u2 v2) (slope-lt b u2 v2 u1 v1) (cancel-factor inv l12 l21 d nd both)
+
+-- Commutativity.
+pub add-comm : Inverts → (b : ℕ) → (q r : Point) → OnC b q → OnC b r → add b q r ≡ add b r q
+add-comm inv b infinity infinity oq or = refl
+add-comm inv b infinity (affine u v) oq or = refl
+add-comm inv b (affine u v) infinity oq or = refl
+add-comm inv b (affine u1 v1) (affine u2 v2) oq or =
+  elim (dec (u1 % p) (u2 % p))
+    [ inl su ↦
+        let ue : u1 ≡ u2 = mod-eq oq.0 or.0 su in
+        elim (dec (v1 % p) (v2 % p))
+          [ inl sv ↦
+              let ve : v1 ≡ v2 = mod-eq oq.1 or.1 sv in
+              add-same b u1 v1 u2 v2 su sv
+                ∙ ap (λ q. double b q) (ap (λ u. affine u v1) ue ∙ ap (λ v. affine u2 v) ve)
+                ∙ sym (add-same b u2 v2 u1 v1 (sym su) (sym sv))
+          | inr dv ↦
+              add-opp b u1 v1 u2 v2 su dv
+                ∙ sym (add-opp b u2 v2 u1 v1 (sym su) (λ e. dv (sym e))) ]
+    | inr du ↦
+        let ne : ¬ (u1 ≡ u2) = ne-of-mod oq.0 or.0 du in
+        add-chord b u1 v1 u2 v2 du
+          ∙ ap (λ l. through b l u1 v1 u2) (slope-swap inv b u1 v1 u2 v2 oq.0 or.0 ne)
+          ∙ through-swap b (slope_add b u2 v2 u1 v1) u1 v1 u2 v2 (subm u2 u1) (sub-c u2 u1)
+              (let r : C p (slope_add b u2 v2 u1 v1 * subm u2 u1 + v1) v2 =
+                 rw (sym (slope-swap inv b u1 v1 u2 v2 oq.0 or.0 ne))
+                   (chord-rel inv b u1 v1 u2 v2 oq.0 or.0 ne) in r)
+          ∙ sym (add-chord b u2 v2 u1 v1 (λ e. du (sym e))) ]
+
+-- The negative.
+pub onC-neg : (b : ℕ) → (q : Point) → OnC b q → OnC b (neg q)
+unfolding curve_a
+onC-neg b infinity on = tt
+onC-neg b (affine u v) on =
+  let w = subm 0 v in
+  let wv : C p (w + v) 0 = sub-c 0 v in
+  let a : C p ((w + v) * w) (0 * w) = cmul-r {p = p} {a = w + v} {b = 0} wv w in
+  let c : C p ((w + v) * v) (0 * v) = cmul-r {p = p} {a = w + v} {b = 0} wv v in
+  let sq : C p (w * w) (v * v) = omega (a, c) in
+  let cv : C p (b * (v * v)) (u * (u * u + 486662 * u + 1)) = curve-c b u v on in
+  curve-of b u w on.0 (subm-lt 0 v) (cmul-l b sq ∙ cv)
+
+pub add-neg-l : (b : ℕ) → (q : Point) → add b (neg q) q ≡ infinity
+add-neg-l b infinity = refl
+add-neg-l b (affine u v) =
+  elim (dec (subm 0 v % p) (v % p))
+    [ inl sv ↦
+        let wv : C p (subm 0 v + v) 0 = sub-c 0 v in
+        let z : subm 0 v % p ≡ 0 = omega (sv, wv) in
+        let e : eqb (subm 0 v % p) 0 ≡ true = (eqb-eq-true_iff (subm 0 v % p) 0).1 z in
+        add-same b u (subm 0 v) u v refl sv ∙ double-inf b u (subm 0 v) e
+    | inr dv ↦ add-opp b u (subm 0 v) u v refl dv ]
+
+-- Consequences of associativity.
+pub cancel-r : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (q r : Point) → OnC b q → OnC b r →
+    add b q r ≡ q → r ≡ infinity
+cancel-r inv b nb assoc q r oq or e =
+  let nq = neg q in
+  let step : add b (add b nq q) r ≡ add b nq (add b q r) = assoc nq q r (onC-neg b q oq) oq or in
+  sym (ap (λ s. add b s r) (add-neg-l b q)) ∙ step ∙ ap (λ s. add b nq s) e ∙ add-neg-l b q
+
+pub solve-neg : Inverts → (b : ℕ) → ¬ (b % p ≡ 0) → Assoc b → (q r : Point) → OnC b q → OnC b r →
+    add b q r ≡ neg q → r ≡ double b (neg q)
+solve-neg inv b nb assoc q r oq or e =
+  let nq = neg q in
+  let step : add b (add b nq q) r ≡ add b nq (add b q r) = assoc nq q r (onC-neg b q oq) oq or in
+  sym (ap (λ s. add b s r) (add-neg-l b q)) ∙ step ∙ ap (λ s. add b nq s) e ∙ add-self b nq
+
+-- The two identities a ladder step needs: m + (m + q) = 2m + q, and
+-- 2 (m + q) = (2m + q) + q.
+pub step-add : (b : ℕ) → Assoc b → Inverts → ¬ (b % p ≡ 0) → (m q : Point) → OnC b m → OnC b q →
+    add b m (add b m q) ≡ add b (double b m) q
+step-add b assoc inv nb m q om oq = sym (assoc m m q om om oq) ∙ ap (λ s. add b s q) (add-self b m)
+
+pub step-dbl : (b : ℕ) → Assoc b → Inverts → ¬ (b % p ≡ 0) → (m q : Point) → OnC b m → OnC b q →
+    double b (add b m q) ≡ add b (add b (double b m) q) q
+step-dbl b assoc inv nb m q om oq =
+  let mq = add b m q in
+  let omq : OnC b mq = onC-add inv b nb m q om oq in
+  let oqm : OnC b (add b q mq) = onC-add inv b nb q mq oq omq in
+  sym (add-self b mq)
+    ∙ assoc m q mq om oq omq
+    ∙ ap (λ s. add b m s) (sym (assoc q m q oq om oq))
+    ∙ ap (λ s. add b m (add b s q)) (add-comm inv b q m oq om)
+    ∙ sym (assoc m mq q om omq oq)
+    ∙ ap (λ s. add b s q) (step-add b assoc inv nb m q om oq)

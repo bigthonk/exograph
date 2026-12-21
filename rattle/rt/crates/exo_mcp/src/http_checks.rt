@@ -1,16 +1,18 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The checks the streamable-HTTP transport makes on a request's headers against its
 //! body, as rmcp 3.12.0's `StreamableHttpService` makes them (NOTES.md, "HTTP"). Pure:
-//! a head and a message in, a verdict out.
+//! a head and a message in, a verdict out. Plain Rattle on `exo_http_rt`'s heads,
+//! every function `#[total]`.
 
-use exo_http::{Head, One};
+use exo_http_rt::parse::ascii_text;
+use exo_http_rt::{Head, One};
 
 use crate::jsonrpc::{
     HEADER_MISMATCH, INVALID_PARAMS, INVALID_REQUEST, Incoming, METHOD_NOT_FOUND, Outgoing, Request,
     RequestId, RpcError, UNSUPPORTED_PROTOCOL_VERSION,
 };
-use crate::session::{self, NO_INITIALIZE, SUPPORTED_VERSIONS};
+use crate::session::{self, NO_INITIALIZE};
 
 pub const SESSION_HEADER: &str = "mcp-session-id";
 pub const VERSION_HEADER: &str = "mcp-protocol-version";
@@ -23,7 +25,7 @@ pub const DEFAULT_VERSION: &str = "2025-03-26";
 const MISSING_CLIENT_CAPABILITY: i32 = -32021;
 
 /// An answer that ends a request before any session sees it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub enum Answer {
     /// A status and a text, with no `content-type`, as rmcp sends them.
     Plain { status: u16, body: String, allow: Option<&'static str> },
@@ -32,14 +34,17 @@ pub enum Answer {
 }
 
 impl Answer {
+    #[total]
     pub fn plain(status: u16, body: &str) -> Answer {
-        Answer::Plain { status, body: body.to_string(), allow: None }
+        Answer::Plain { status, body: String::from(body), allow: None }
     }
 
+    #[total]
     fn rpc(id: Option<RequestId>, code: i32, message: String) -> Answer {
         Answer::Rpc { status: 400, message: Outgoing::Error { id, error: RpcError { code, message, data: None } } }
     }
 
+    #[total]
     pub fn status(&self) -> u16 {
         match self {
             Answer::Plain { status, .. } => *status,
@@ -48,76 +53,131 @@ impl Answer {
     }
 }
 
+#[total]
 pub fn session_id_required() -> Answer {
     Answer::plain(400, "Bad Request: Session ID is required")
 }
 
+#[total]
 pub fn session_not_found() -> Answer {
     Answer::plain(404, "Not Found: Session not found")
 }
 
 /// `405` for a method the stateless lifecycle has no use for.
+#[total]
 pub fn post_only() -> Answer {
-    Answer::Plain { status: 405, body: "Method Not Allowed".to_string(), allow: Some("POST") }
+    Answer::Plain { status: 405, body: String::from("Method Not Allowed"), allow: Some("POST") }
 }
 
+#[total]
 pub fn method_not_allowed() -> Answer {
-    Answer::Plain { status: 405, body: "Method Not Allowed".to_string(), allow: Some("GET, POST, DELETE") }
+    Answer::Plain { status: 405, body: String::from("Method Not Allowed"), allow: Some("GET, POST, DELETE") }
 }
 
 /// Splits at `delimiter` outside double quotes; a backslash inside quotes escapes.
-fn split_unquoted(value: &str, delimiter: char) -> Vec<&str> {
+///
+/// It walks bytes: the delimiter, the quote and the backslash are ASCII, so they are
+/// never part of a longer character, and an escaped character's other bytes are none
+/// of them.
+#[total]
+fn split_unquoted(value: &str, delimiter: u8) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut quoted = false;
     let mut escaped = false;
     let mut start = 0usize;
-    for (at, character) in value.char_indices() {
+    let mut at = 0usize;
+    for byte in value.as_bytes() {
+        let byte = *byte;
         if escaped {
             escaped = false;
-        } else if quoted && character == '\\' {
+        } else if quoted && byte == b'\\' {
             escaped = true;
-        } else if character == '"' {
+        } else if byte == b'"' {
             quoted = !quoted;
-        } else if !quoted && character == delimiter {
-            parts.push(value.get(start..at).unwrap_or(""));
-            start = at.saturating_add(character.len_utf8());
+        } else if !quoted && byte == delimiter {
+            parts.push(match value.get(start..at) {
+                Some(part) => part,
+                None => "",
+            });
+            start = at.saturating_add(1);
+        }
+        at = at.saturating_add(1);
+    }
+    parts.push(match value.get(start..) {
+        Some(part) => part,
+        None => "",
+    });
+    parts
+}
+
+/// The text before and after the first `delimiter`, when there is one.
+#[total]
+fn split_at_first(value: &str, delimiter: u8) -> Option<(&str, &str)> {
+    let mut at = 0usize;
+    for byte in value.as_bytes() {
+        if *byte == delimiter {
+            return match (value.get(..at), value.get(at.saturating_add(1)..)) {
+                (Some(before), Some(after)) => Some((before, after)),
+                _ => None,
+            };
+        }
+        at = at.saturating_add(1);
+    }
+    None
+}
+
+/// Whether every byte is an ASCII digit.
+#[total]
+fn all_digits(text: &str) -> bool {
+    for byte in text.as_bytes() {
+        if *byte < b'0' || *byte > b'9' {
+            return false;
         }
     }
-    parts.push(value.get(start..).unwrap_or(""));
-    parts
+    true
 }
 
 /// Whether a `q` weight leaves its media range acceptable: only a well-formed zero
 /// (`0`, `0.`, `0.000`) excludes it.
+#[total]
 fn quality_is_acceptable(quality: &str) -> bool {
-    let (whole, fraction) = match quality.split_once('.') {
+    let (whole, fraction) = match split_at_first(quality, b'.') {
         Some(parts) => parts,
         None => (quality, ""),
     };
-    if fraction.len() > 3 || !fraction.bytes().all(|digit| digit.is_ascii_digit()) {
+    if fraction.len() > 3 || !all_digits(fraction) {
         return true;
     }
-    whole != "0" || fraction.bytes().any(|digit| digit != b'0')
+    if whole != "0" {
+        return true;
+    }
+    for digit in fraction.as_bytes() {
+        if *digit != b'0' {
+            return true;
+        }
+    }
+    false
 }
 
 /// The media types the `Accept` lines list with a weight other than zero.
+#[total]
 pub fn accepted_media_types(head: &Head) -> Vec<&str> {
     let mut types = Vec::new();
     for (name, value) in head.headers.entries() {
-        if name != "accept" {
+        if name.as_str() != "accept" {
             continue;
         }
-        let Some(value) = exo_http::parse::ascii_text(value) else {
+        let Some(value) = ascii_text(value.as_slice()) else {
             continue;
         };
-        for entry in split_unquoted(value, ',') {
-            let parts = split_unquoted(entry, ';');
-            let Some(essence) = parts.first() else {
+        for entry in split_unquoted(value, b',') {
+            let parts = split_unquoted(entry, b';');
+            let Some((essence, parameters)) = parts.split_first() else {
                 continue;
             };
             let mut acceptable = true;
-            for parameter in parts.iter().skip(1) {
-                if let Some((key, weight)) = parameter.split_once('=') {
+            for parameter in parameters {
+                if let Some((key, weight)) = split_at_first(parameter, b'=') {
                     if key.trim().eq_ignore_ascii_case("q") && !quality_is_acceptable(weight.trim()) {
                         acceptable = false;
                     }
@@ -132,6 +192,7 @@ pub fn accepted_media_types(head: &Head) -> Vec<&str> {
 }
 
 /// Whether the client accepts `application/json`, and `text/event-stream`.
+#[total]
 pub fn accepts(head: &Head) -> (bool, bool) {
     let mut json = false;
     let mut events = false;
@@ -143,11 +204,12 @@ pub fn accepts(head: &Head) -> (bool, bool) {
 }
 
 /// Whether the first `Content-Type` is `application/json`, parameters aside.
+#[total]
 pub fn content_type_is_json(head: &Head) -> bool {
     let Some(value) = head.headers.get_str("content-type") else {
         return false;
     };
-    let essence = match value.split_once(';') {
+    let essence = match split_at_first(value, b';') {
         Some((essence, _)) => essence,
         None => value,
     };
@@ -155,15 +217,18 @@ pub fn content_type_is_json(head: &Head) -> bool {
 }
 
 /// The first `MCP-Protocol-Version`, when it is text.
+#[total]
 pub fn version_header(head: &Head) -> Option<&str> {
     head.headers.get_str(VERSION_HEADER)
 }
 
 /// The first `Mcp-Session-Id`, when it is text.
+#[total]
 pub fn session_header(head: &Head) -> Option<&str> {
     head.headers.get_str(SESSION_HEADER)
 }
 
+#[total]
 fn request_of(message: Option<&Incoming>) -> Option<&Request> {
     match message {
         Some(Incoming::Request(request)) => Some(request),
@@ -172,6 +237,7 @@ fn request_of(message: Option<&Incoming>) -> Option<&Request> {
 }
 
 /// Whether the message is a request that carries its own protocol version.
+#[total]
 pub fn has_per_request_version(message: Option<&Incoming>) -> bool {
     match request_of(message) {
         Some(request) => session::meta_version(&request.meta).is_some(),
@@ -181,14 +247,15 @@ pub fn has_per_request_version(message: Option<&Incoming>) -> bool {
 
 /// The version header must name a version the server knows, unless the request
 /// carries its own (`allow_unknown`).
+#[total]
 pub fn validate_version_header(head: &Head, allow_unknown: bool) -> Result<(), Answer> {
     let Some(raw) = head.headers.get(VERSION_HEADER) else {
         return Ok(());
     };
-    let Some(version) = exo_http::parse::ascii_text(raw) else {
+    let Some(version) = ascii_text(raw) else {
         return Err(Answer::plain(400, "Bad Request: Invalid MCP-Protocol-Version header encoding"));
     };
-    if !allow_unknown && !SUPPORTED_VERSIONS.contains(&version) {
+    if !allow_unknown && !crate::opening::supported(version) {
         return Err(Answer::plain(400, &format!("Bad Request: Unsupported MCP-Protocol-Version: {version}")));
     }
     Ok(())
@@ -196,15 +263,16 @@ pub fn validate_version_header(head: &Head, allow_unknown: bool) -> Result<(), A
 
 /// An `initialize` request's version header, if any, must equal its
 /// `params.protocolVersion`.
+#[total]
 pub fn validate_header_matches_init_body(head: &Head, body_version: &str, id: &RequestId) -> Result<(), Answer> {
     let Some(raw) = head.headers.get(VERSION_HEADER) else {
         return Ok(());
     };
-    let Some(header) = exo_http::parse::ascii_text(raw) else {
+    let Some(header) = ascii_text(raw) else {
         return Err(Answer::rpc(
             Some(id.clone()),
             INVALID_REQUEST,
-            "Invalid Request: MCP-Protocol-Version header is not valid UTF-8".to_string(),
+            String::from("Invalid Request: MCP-Protocol-Version header is not valid UTF-8"),
         ));
     };
     if header != body_version {
@@ -221,6 +289,7 @@ pub fn validate_header_matches_init_body(head: &Head, body_version: &str, id: &R
 
 /// A request's `_meta` version and the version header must agree, and a request that
 /// must carry metadata must carry all of it.
+#[total]
 pub fn validate_request_meta_version(head: &Head, message: &Incoming) -> Result<(), Answer> {
     let Incoming::Request(request) = message else {
         return Ok(());
@@ -247,7 +316,7 @@ pub fn validate_request_meta_version(head: &Head, message: &Incoming) -> Result<
         return Err(Answer::rpc(
             Some(request.id.clone()),
             HEADER_MISMATCH,
-            "request _meta protocolVersion requires MCP-Protocol-Version header".to_string(),
+            String::from("request _meta protocolVersion requires MCP-Protocol-Version header"),
         ));
     };
     if header != meta_version {
@@ -264,6 +333,7 @@ pub fn validate_request_meta_version(head: &Head, message: &Incoming) -> Result<
 
 /// Whether a message belongs to the lifecycle with `initialize` and sessions (true) or
 /// to the one of protocol 2026-07-28, where each request stands alone (false).
+#[total]
 pub fn is_legacy_request(message: Option<&Incoming>, head: &Head) -> Result<bool, Answer> {
     validate_version_header(head, has_per_request_version(message))?;
     let request = request_of(message);
@@ -284,30 +354,36 @@ pub fn is_legacy_request(message: Option<&Incoming>, head: &Head) -> Result<bool
         complete = session::missing_meta(&request.meta).is_empty();
         from_body = session::meta_version(&request.meta);
     }
-    let version = match (from_body, version_header(head)) {
-        (Some(version), _) => version,
-        (None, Some(version)) => version,
-        (None, None) => DEFAULT_VERSION,
+    let version = match from_body {
+        Some(version) => version,
+        None => match version_header(head) {
+            Some(version) => version,
+            None => DEFAULT_VERSION,
+        },
     };
     Ok(!complete && version < NO_INITIALIZE)
 }
 
+#[total]
 fn header_text<'a>(head: &'a Head, name: &str, shown: &str) -> Result<Option<&'a str>, String> {
     match head.headers.one(name) {
         One::Missing => Ok(None),
         One::Multiple => Err(format!("duplicate {shown} header")),
-        One::Single(value) => match exo_http::parse::ascii_text(value) {
+        One::Single(value) => match ascii_text(value) {
             Some(text) => Ok(Some(text)),
             None => Err(format!("{shown} header contains invalid characters")),
         },
     }
 }
 
-fn sextet(byte: u8) -> Option<u32> {
+#[total]
+fn sextet(byte: u8) -> Option<u32>
+    ensures below { (value : ℕ) → result ≡ Some value → value < 64 }
+{
     match byte {
-        b'A'..=b'Z' => Some(u32::from(byte.wrapping_sub(b'A'))),
-        b'a'..=b'z' => Some(u32::from(byte.wrapping_sub(b'a')).saturating_add(26)),
-        b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0')).saturating_add(52)),
+        b'A'..=b'Z' => Some((byte - b'A') as u32),
+        b'a'..=b'z' => Some((byte - b'a') as u32 + 26),
+        b'0'..=b'9' => Some((byte - b'0') as u32 + 52),
         b'+' => Some(62),
         b'/' => Some(63),
         _ => None,
@@ -316,58 +392,78 @@ fn sextet(byte: u8) -> Option<u32> {
 
 /// Standard base64 with its padding, as the `base64` crate's `STANDARD` engine reads
 /// it: whole groups of four, `=` only at the end, no stray bits.
+#[total]
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if bytes.len() % 4 != 0 {
         return None;
     }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     let groups = bytes.len() / 4;
-    for (index, group) in bytes.chunks(4).enumerate() {
-        let last = index.saturating_add(1) == groups;
-        let (a, b, c, d) = match (group.first(), group.get(1), group.get(2), group.get(3)) {
+    let mut out = Vec::with_capacity(groups.saturating_mul(3));
+    let mut index = 0usize;
+    while index < groups {
+        let at = index * 4;
+        index += 1;
+        let last = index == groups;
+        let (a, b, c, d) = match (bytes.get(at), bytes.get(at + 1), bytes.get(at + 2), bytes.get(at + 3)) {
             (Some(a), Some(b), Some(c), Some(d)) => (*a, *b, *c, *d),
             _ => return None,
         };
-        let first = sextet(a)?;
-        let second = sextet(b)?;
+        let Some(first) = sextet(a) else {
+            return None;
+        };
+        let Some(second) = sextet(b) else {
+            return None;
+        };
         if c == b'=' {
-            if !last || d != b'=' || second & 0x0f != 0 {
+            if !last || d != b'=' || second % 16 != 0 {
                 return None;
             }
-            out.push(((first << 2) | (second >> 4)) as u8);
+            out.push((first * 4 + second / 16) as u8);
             continue;
         }
-        let third = sextet(c)?;
+        let Some(third) = sextet(c) else {
+            return None;
+        };
         if d == b'=' {
-            if !last || third & 0x03 != 0 {
+            if !last || third % 4 != 0 {
                 return None;
             }
-            out.push(((first << 2) | (second >> 4)) as u8);
-            out.push((((second & 0x0f) << 4) | (third >> 2)) as u8);
+            out.push((first * 4 + second / 16) as u8);
+            out.push((second % 16 * 16 + third / 4) as u8);
             continue;
         }
-        let fourth = sextet(d)?;
-        out.push(((first << 2) | (second >> 4)) as u8);
-        out.push((((second & 0x0f) << 4) | (third >> 2)) as u8);
-        out.push((((third & 0x03) << 6) | fourth) as u8);
+        let Some(fourth) = sextet(d) else {
+            return None;
+        };
+        out.push((first * 4 + second / 16) as u8);
+        out.push((second % 16 * 16 + third / 4) as u8);
+        out.push((third % 4 * 64 + fourth) as u8);
     }
     Some(out)
 }
 
 /// A header value that may be wrapped as `=?base64?...?=`.
+#[total]
 fn decode_header_value(value: &str) -> Option<String> {
     let inner = match value.strip_prefix("=?base64?") {
         Some(rest) => rest.strip_suffix("?="),
         None => None,
     };
     match inner {
-        Some(inner) => String::from_utf8(base64_decode(inner)?).ok(),
-        None => Some(value.to_string()),
+        Some(inner) => match base64_decode(inner) {
+            Some(bytes) => match std::str::from_utf8(bytes.as_slice()) {
+                Ok(text) => Some(String::from(text)),
+                Err(_) => None,
+            },
+            None => None,
+        },
+        None => Some(String::from(value)),
     }
 }
 
 /// The body value `Mcp-Name` must repeat, for the methods that have one.
+#[total]
 fn expected_name<'a>(method: &str, params: Option<&'a exo_json_rt::Map>) -> Option<&'a str> {
     let key = match method {
         "tools/call" | "prompts/get" => "name",
@@ -375,12 +471,19 @@ fn expected_name<'a>(method: &str, params: Option<&'a exo_json_rt::Map>) -> Opti
         "tasks/get" | "tasks/update" | "tasks/cancel" => "taskId",
         _ => return None,
     };
-    params?.get(key).and_then(exo_json_rt::Value::as_str)
+    match params {
+        Some(params) => match params.get(key) {
+            Some(value) => value.as_str(),
+            None => None,
+        },
+        None => None,
+    }
 }
 
+#[total]
 fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json_rt::Map>) -> Result<(), String> {
     match header_text(head, METHOD_HEADER, "Mcp-Method")? {
-        None => return Err("missing required Mcp-Method header".to_string()),
+        None => return Err(String::from("missing required Mcp-Method header")),
         Some(value) => {
             if value != method {
                 return Err(format!("Mcp-Method header `{value}` does not match body method `{method}`"));
@@ -392,9 +495,9 @@ fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json_r
             None => return Err(format!("missing required Mcp-Name header for `{method}`")),
             Some(raw) => {
                 let Some(decoded) = decode_header_value(raw) else {
-                    return Err("Mcp-Name header is not valid Base64".to_string());
+                    return Err(String::from("Mcp-Name header is not valid Base64"));
                 };
-                if decoded != expected {
+                if decoded.as_str() != expected {
                     return Err(format!("Mcp-Name header `{decoded}` does not match body value `{expected}`"));
                 }
             }
@@ -406,6 +509,7 @@ fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json_r
 /// From protocol 2026-07-28 on (by the version header), `Mcp-Method` must repeat the
 /// body's method and `Mcp-Name` the tool's name. No tool of the contract maps a
 /// parameter to a header, so there is no `Mcp-Param-*` to check.
+#[total]
 pub fn validate_standard_headers(head: &Head, message: &Incoming) -> Result<(), Answer> {
     let required = match version_header(head) {
         Some(version) => version >= NO_INITIALIZE,
@@ -423,20 +527,16 @@ pub fn validate_standard_headers(head: &Head, message: &Incoming) -> Result<(), 
                         return Err(Answer::rpc(
                             Some(request.id.clone()),
                             HEADER_MISMATCH,
-                            "multiple Mcp-Method header values supplied; initialize requires exactly one".to_string(),
+                            String::from("multiple Mcp-Method header values supplied; initialize requires exactly one"),
                         ));
                     }
                     One::Single(first) => first,
                 };
-                if first != b"initialize" {
-                    return Err(Answer::rpc(
-                        Some(request.id.clone()),
-                        HEADER_MISMATCH,
-                        format!(
-                            "Mcp-Method header `{}` does not match body method `initialize`",
-                            String::from_utf8_lossy(first)
-                        ),
-                    ));
+                if first != b"initialize".as_slice() {
+                    let mut text = String::from("Mcp-Method header `");
+                    text.push_str(&lossy(first));
+                    text.push_str("` does not match body method `initialize`");
+                    return Err(Answer::rpc(Some(request.id.clone()), HEADER_MISMATCH, text));
                 }
                 return Ok(());
             }
@@ -453,6 +553,7 @@ pub fn validate_standard_headers(head: &Head, message: &Incoming) -> Result<(), 
 
 /// The HTTP status of a stateless request's answer: some JSON-RPC errors are also HTTP
 /// errors.
+#[total]
 pub fn jsonrpc_http_status(message: &Outgoing, request_meta_malformed: bool) -> u16 {
     let Outgoing::Error { error, .. } = message else {
         return 200;
@@ -470,4 +571,70 @@ pub fn jsonrpc_http_status(message: &Outgoing, request_meta_malformed: bool) -> 
         return 404;
     }
     200
+}
+
+/// The bytes as UTF-8, each ill-formed part replaced by U+FFFD, as
+/// `String::from_utf8_lossy` does: a part is the longest start of a character that
+/// could still be completed, or one byte that cannot start one.
+#[total]
+pub fn lossy(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let start = at;
+        let Some(lead) = bytes.get(at) else {
+            break;
+        };
+        let lead = *lead;
+        at += 1;
+        // How many continuation bytes follow, and the range of the first of them.
+        let (more, low, high): (usize, u8, u8) = if lead < 0x80 {
+            (0, 0x80, 0xbf)
+        } else if lead >= 0xc2 && lead <= 0xdf {
+            (1, 0x80, 0xbf)
+        } else if lead == 0xe0 {
+            (2, 0xa0, 0xbf)
+        } else if lead == 0xed {
+            (2, 0x80, 0x9f)
+        } else if lead >= 0xe1 && lead <= 0xef {
+            (2, 0x80, 0xbf)
+        } else if lead == 0xf0 {
+            (3, 0x90, 0xbf)
+        } else if lead >= 0xf1 && lead <= 0xf3 {
+            (3, 0x80, 0xbf)
+        } else if lead == 0xf4 {
+            (3, 0x80, 0x8f)
+        } else {
+            text.push_str("\u{FFFD}");
+            continue;
+        };
+        let mut whole = true;
+        let mut taken = 0usize;
+        while taken < more {
+            let (least, most) = if taken == 0 { (low, high) } else { (0x80, 0xbf) };
+            match bytes.get(at) {
+                Some(next) if *next >= least && *next <= most => {
+                    at += 1;
+                    taken += 1;
+                }
+                _ => {
+                    whole = false;
+                    break;
+                }
+            }
+        }
+        if !whole {
+            text.push_str("\u{FFFD}");
+            continue;
+        }
+        let part = match bytes.get(start..at) {
+            Some(part) => part,
+            None => &[],
+        };
+        match std::str::from_utf8(part) {
+            Ok(character) => text.push_str(character),
+            Err(_) => text.push_str("\u{FFFD}"),
+        }
+    }
+    text
 }

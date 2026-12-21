@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { Hit, SearchResult } from '../api/generated';
@@ -98,18 +98,63 @@ describe('the Search view', () => {
     expect(within(results).getByText('stated')).toBeInTheDocument();
     expect(within(results).getByText(/human/)).toBeInTheDocument();
     expect(document.querySelector('mark')).toHaveTextContent('refund');
-    expect(
-      client.calls.some(
-        (call) =>
-          call.tool === 'search' &&
-          (call.args as { query?: string; verbosity?: string }).query === 'refund' &&
-          (call.args as { verbosity?: string }).verbosity === 'detailed',
-      ),
-    ).toBe(true);
+    // Exactly one search, for the query in the URL, with every argument. The frame makes
+    // calls of its own (the Review badge reads GET /api/review), so the search is picked
+    // out by its tool rather than its place in the list.
+    expect(client.calls.filter((c) => c.tool === 'search')).toEqual([
+      {
+        tool: 'search',
+        args: {
+          query: 'refund',
+          mode: 'words',
+          scope: ['notes', 'code'],
+          verbosity: 'detailed',
+          limit: 20,
+        },
+      },
+    ]);
     await user.click(within(results).getByRole('link', { name: /refund/i }));
     expect(router.state.location.pathname).toBe('/inspect');
     expect(router.state.location.search).toContain('note=refund.md');
     expect(router.state.location.search).toContain('vault=eng');
+  });
+
+  it('asks to wait calmly on a 429, and searches again once Retry-After has passed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const client = fakeClient();
+      let searches = 0;
+      client.call = (tool, args) => {
+        client.calls.push({ tool, args });
+        if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+        searches += 1;
+        if (searches === 1) {
+          return Promise.reject(
+            new ApiError(429, 'refused', 'Too many searches.', undefined, undefined, 2),
+          );
+        }
+        return Promise.resolve(result([NOTE]) as never);
+      };
+      renderApp(client, '/search?q=refund');
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('The server asked to slow down');
+      expect(alert).toHaveTextContent('Too many searches.');
+      expect(alert.closest('.border-danger')).toBeNull();
+      const retry = within(alert).getByRole('button', { name: 'Try again' });
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      await user.click(retry);
+      expect(searches).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(retry).not.toHaveAttribute('aria-disabled');
+      await user.click(retry);
+      expect(await screen.findByRole('list', { name: 'Search results' })).toBeInTheDocument();
+      expect(searches).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('writes facet chips into the URL and filters stated lines in the view', async () => {

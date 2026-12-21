@@ -26,6 +26,8 @@ use crate::phase::Phase;
 use crate::rules;
 use crate::schema::Catalog;
 
+ghost { from Rattle.exo_mcp_rt.types use Start, Open };
+
 pub use crate::machine::handle;
 pub use crate::opening::{
     ClientInfo, LATEST_WITH_INITIALIZE, META_CLIENT_CAPABILITIES, META_CLIENT_INFO, META_PROTOCOL_VERSION,
@@ -100,14 +102,18 @@ pub struct Session {
 impl Session {
     /// A session that has seen no message.
     #[total]
-    pub fn new(server: ServerInfo) -> Session {
+    pub fn new(server: ServerInfo) -> Session
+        ensures starts { result.phase ≡ Start }
+    {
         Session { phase: Phase::Start, inline: false, peer_version: None, client: None, server }
     }
 
     /// A session that is open without a handshake, under `version`: what one request
     /// of the stateless HTTP lifecycle is served in.
     #[total]
-    pub fn direct(server: ServerInfo, version: &str) -> Session {
+    pub fn direct(server: ServerInfo, version: &str) -> Session
+        ensures open { result.phase ≡ Open }
+    {
         Session {
             phase: Phase::Open,
             inline: false,

@@ -4,7 +4,9 @@ pub mod Lines
 pub mod Dates
 pub mod Note
 pub mod Patterns
+pub mod Scans
 pub from Lines use *
 pub from Dates use *
 pub from Note use *
 pub from Patterns use *
+pub from Scans use *

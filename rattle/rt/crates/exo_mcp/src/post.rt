@@ -1,0 +1,110 @@
+#![dialect(Rattle)]
+
+//! What `POST /mcp` answers with, as far as it is decided by the body and the session:
+//! the `400` for a body that is no message, and the one answer of a request. The HTTP
+//! transport (`http.rt`) takes these as they are.
+//!
+//! Plain Rattle, with contracts. [`decode_post`] refuses only with a `400` whose body
+//! is a JSON-RPC error with code `-32700` (parse error) or `-32600` (invalid request).
+//! [`answer_request`] gives the answer `session::handle` is proved to give a request:
+//! there is one unless the session has failed; [`answer_opening`] and
+//! [`answer_direct`] always have one, so the transport's `500` for a missing answer is
+//! never sent.
+
+use exo_access_rt::Caller;
+
+use crate::http_checks::Answer;
+use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, PARSE_ERROR, Request};
+use crate::reply::{Outgoing, RpcError};
+use crate::serde_text;
+use crate::session::{self, ServerInfo, Session, Tools};
+
+ghost { from Rattle.exo_mcp_rt.types use Failed };
+
+/// `exo_json_rt`'s words for a syntax error, as its `Display` writes them.
+#[total]
+pub fn syntax_text(error: &exo_json_rt::Error) -> String {
+    format!("{} at byte {}", error.kind.as_str(), error.offset)
+}
+
+/// A JSON-RPC error with no data, in a `400`.
+#[total]
+fn bad_request(id: Option<jsonrpc::RequestId>, code: i32, message: String) -> Answer
+    ensures { specs.bad_body code result }
+{
+    Answer::Rpc { status: 400, message: Outgoing::Error { id, error: RpcError { code, message, data: None } } }
+}
+
+/// The message a `POST /mcp` body holds, or the `400` for a body that holds none:
+/// `-32700` for text that is not JSON (in `serde_json`'s words) or a value followed by
+/// more, `-32600` with the id when there is one for JSON that is not a message.
+#[total]
+pub fn decode_post(body: &[u8]) -> Result<Incoming, Answer>
+    ensures refused {
+        (answer : types.http_checks-Answer) → result ≡ Err answer
+            → specs.bad_body specs.parse_error answer ⊎ specs.bad_body specs.invalid_request answer
+    }
+{
+    match jsonrpc::decode(body) {
+        Ok(message) => Ok(message),
+        Err(DecodeError::Syntax(error)) => {
+            let mut text = String::from("Parse error: ");
+            match serde_text::error_text(body) {
+                Some(words) => text.push_str(&words),
+                None => text.push_str(&syntax_text(&error)),
+            }
+            Err(bad_request(None, PARSE_ERROR, text))
+        }
+        Err(DecodeError::ShapeThenMore) => {
+            Err(bad_request(None, PARSE_ERROR, String::from("Parse error: unrecognized JSON-RPC message")))
+        }
+        Err(DecodeError::Shape { id, .. }) => Err(bad_request(
+            id,
+            INVALID_REQUEST,
+            String::from("Invalid request: unrecognized JSON-RPC message"),
+        )),
+    }
+}
+
+/// A request's answer, and the session after it.
+#[derive(Drop)]
+pub struct Reply {
+    pub state: Session,
+    pub answer: Option<Outgoing>,
+}
+
+/// Answers one request in `state`. There is an answer unless the session has failed:
+/// `session::handle` gives a request exactly one, and this takes it.
+#[unconfined]
+pub fn answer_request<T: Tools>(state: Session, request: Request, caller: Option<&Caller>, tools: &mut T) -> Reply
+    ensures answered { ¬ (state.phase ≡ Failed) → result.answer ≡ None → ⊥ }
+    ensures failed_answers_nothing { state.phase ≡ Failed → result.answer ≡ None }
+{
+    let step = session::handle(state, Incoming::Request(request), caller, tools);
+    let mut out = step.out;
+    let answer = out.pop();
+    Reply { state: step.state, answer }
+}
+
+/// The answer to the request that opens a session (an `initialize`), and the session.
+#[unconfined]
+pub fn answer_opening<T: Tools>(server: ServerInfo, request: Request, caller: Option<&Caller>, tools: &mut T) -> Reply
+    ensures answered { result.answer ≡ None → ⊥ }
+{
+    answer_request(Session::new(server), request, caller, tools)
+}
+
+/// The answer to a request that stands alone (protocol 2026-07-28, or
+/// `server/discover`), served in a session open under `version` and then dropped.
+#[unconfined]
+pub fn answer_direct<T: Tools>(
+    server: ServerInfo,
+    version: &str,
+    request: Request,
+    caller: Option<&Caller>,
+    tools: &mut T,
+) -> Option<Outgoing>
+    ensures answered { result ≡ None → ⊥ }
+{
+    answer_request(Session::direct(server, version), request, caller, tools).answer
+}

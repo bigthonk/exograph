@@ -1,0 +1,63 @@
+# End-to-end journeys
+
+A real browser (Playwright's headless Chromium) against the real `exograph` binary,
+built with the UI embedded, on loopback. Nothing is mocked: every journey starts
+`exograph ui` (and, where it needs one, `exograph serve` over stdio or `--http --ui`)
+on a fixture root, and reads what a write left on disk from the vault files.
+`docs/ui/ACCEPTANCE.md` maps each acceptance criterion of issue 34 to these journeys
+and to the Rust and unit tests.
+
+## Run it
+
+```sh
+cd ui
+npm ci
+npx playwright install chromium-headless-shell   # once per machine; not in the repository
+npm run e2e                                      # builds ui/dist, then the binary, then runs every journey
+npm run e2e -- live.e2e.ts                       # one file
+npm run e2e -- -g "frame"                        # by title
+```
+
+`npm run e2e` runs `npm run build`, then `cargo build --locked --features ui --bin
+exograph` (in `CARGO_TARGET_DIR` when set), then the journeys. Set `EXOGRAPH_BIN` to test a
+binary built elsewhere; the setup refuses a binary without the UI built in, which a plain
+`cargo build` or `cargo test` in the same target directory produces.
+
+The report, traces and screenshots of failures go to `target/ui-e2e/` at the
+repository root (`results.json`, `report/`, `artifacts/`). Timings and measurements
+(frame times, live latency, bytes sent) are annotations on each test in the report.
+The traces, the HTML report and the terminal output of a failure (a failing step may
+print the URL it opened) hold the sign-in links of the servers a run started, tokens
+included. They are good only on loopback and only while that run lasts, but share the
+annotations or a summary of a run, never its traces, report or raw failure output.
+
+| Variable           | Does                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| `EXOGRAPH_BIN`     | The binary to test, instead of building one                                        |
+| `E2E_WORKERS`      | Parallel workers, each with its own root and servers (default 2)                   |
+| `E2E_STRICT=1`     | A journey whose feature is not on this build fails instead of being marked `fixme` |
+| `E2E_FRAME_P95_MS` | The p95 frame budget for atlas pan and zoom (default 16.7, design spec 12)         |
+
+## Layout
+
+| Path                  | Holds                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| `support/vaults.ts`   | The fixture vault set: two people, two agents, five vaults, one of 1,200 notes              |
+| `support/exograph.ts` | Starting the binary: `ui`, `serve` over stdio and HTTP, `call`, `sync`, `credential issue`  |
+| `support/test.ts`     | The suite's `test`: a root and alice's and bob's servers per worker, page-error checks, axe |
+| `support/features.ts` | Probes for pieces another stream is still building; see below                               |
+| `support/disk.ts`     | Reading a write from the vault files: its line, its author record, its write log entry      |
+| `*.e2e.ts`            | The journeys, one file per area                                                             |
+
+## Journeys that wait for another stream
+
+A journey that needs a route or a view that is not on this build yet asks the running
+server or page first (`support/features.ts`). When the piece is missing, the journey is
+marked `fixme` with the owning stream and the reason, and the run lists it as skipped.
+It runs by itself on the first build that has the piece, so nothing needs to be switched
+on by hand. `E2E_STRICT=1` makes each such gap a failure, for a final check before
+issue 34 closes.
+
+The same goes for accessibility: an axe violation that has been routed to the stream that
+owns the view is listed in `support/test.ts` (`KNOWN`) with its owner and reported on
+every run; any other violation fails.

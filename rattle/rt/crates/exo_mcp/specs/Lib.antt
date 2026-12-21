@@ -3,9 +3,11 @@
 
 from RattleGenerated.Prelude use
     ℕ, List, Bool, true, false, not, cond, eqb, None, Option, Some, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, ◌||◌, ◌&&◌,
-    ⊤, ◌++◌
+    ⊤, ◌++◌, ℤ
+from RattleIntegers.Integer use negsuc
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_mcp_rt.types use
+    http_checks-Answer as Answer, Rpc, reply-Outgoing as Outgoing, Error,
     Request, jsonrpc-Request, jsonrpc-Incoming as Incoming, opening-Opening as Opening, Ping, Initialize, MissingMeta, Discover, Unsupported, Inline,
     phase-Phase as Phase, Start, Open, Failed
 from Rattle.exo_json_rt.types use
@@ -347,3 +349,15 @@ abbrev pub next_phase : Phase → Bool → Bool → Phase
 next_phase Failed _ _ = Failed
 next_phase Open _ _ = Open
 next_phase Start request opens = cond request (cond opens Open Start) Failed
+
+-- The JSON-RPC codes the HTTP transport refuses a body with.
+abbrev pub parse_error : ℤ
+parse_error = negsuc 32699
+
+abbrev pub invalid_request : ℤ
+invalid_request = negsuc 32599
+
+-- A `400` whose body is a JSON-RPC error with this code.
+abbrev pub bad_body : ℤ → Answer → Type 0
+bad_body code (Rpc status (Error id error)) = (status ≡ 400) × (error.code ≡ code)
+bad_body code _ = ⊥

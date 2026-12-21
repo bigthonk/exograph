@@ -5,6 +5,8 @@ pub mod Glob
 pub from Glob use *
 pub mod Required
 pub from Required use *
+pub mod Lines
+pub from Lines use *
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

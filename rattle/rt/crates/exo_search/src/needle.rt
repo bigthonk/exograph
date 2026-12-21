@@ -11,10 +11,9 @@
 //! No two spellings at one position are a prefix of one another (they are different
 //! characters in UTF-8), so matching at an offset never backtracks.
 //!
-//! Everything but [`Needle::new`] is total, and every index is proved in bounds.
-//! `new` asks `exo_regex` for the case folding partners, and that crate's root is a
-//! `.rs` file, so `new` is unconfined; the needle itself is built by the total
-//! [`Needle::of_spellings`].
+//! Every function here is total, and every index is proved in bounds.
+//! `new` asks `exo_regex_rt` for the case folding partners, which is total; the needle
+//! itself is built by [`Needle::of_spellings`].
 
 /// A literal, compiled for searching.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
@@ -64,19 +63,20 @@ fn at_or(list: &[usize], index: usize, default: usize) -> usize {
 
 impl Needle {
     /// Compiles `literal`. With `case_sensitive` false, every character also matches
-    /// its simple case folding partners (`exo_regex::case_fold_partners`).
-    #[unconfined]
-    #[partial]
+    /// its simple case folding partners (`exo_regex_rt::case_fold_partners`).
     pub fn new(literal: &str, case_sensitive: bool) -> Needle {
         let mut positions: Vec<Vec<char>> = Vec::new();
         for c in literal.chars() {
             let mut spellings: Vec<char> = Vec::new();
             spellings.push(c);
             if !case_sensitive {
-                let partners = exo_regex::case_fold_partners(c);
+                let partners = exo_regex_rt::case_fold_partners(c);
                 let mut k = 0;
-                while k < partners.len() {
-                    spellings.push(partners[k]);
+                'partners: while k < partners.len() {
+                    match partners.get(k) {
+                        Some(partner) => spellings.push(*partner),
+                        None => {}
+                    }
                     k += 1;
                 }
             }

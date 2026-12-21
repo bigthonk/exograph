@@ -1,0 +1,633 @@
+-- The chord identity: (u2 u3)^2 + 1 is u-sum times u-diff times the squared u-gap.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Nat use add_comm, mul-add, mul_assoc, mul_comm
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, u-diff, u-sum
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use
+    cancel-factor, curve-f, du-sq-ge, prod-f, v-sq-sum
+from Rattle.exo_x25519_rt.crate.proofs.ChordU use diff-cleared, subm-lt-sq, sum-cleared
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cadd-r, ccancel, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use nz-below, nz-mul, nz-two
+from Rattle.exo_x25519_rt.crate.proofs.Poly use chord-poly, chord-poly-swap
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, curve_a, on_curve, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+
+right-dist : (a b c : ℕ) → (a + b) * c ≡ a * c + b * c
+right-dist a b c =
+  mul_comm (a + b) c ∙ mul-add c a b ∙ ap (λ t. t + c * b) (mul_comm c a)
+    ∙ ap (λ t. a * c + t) (mul_comm c b)
+
+scale-sum : (cb a b : ℕ) → cb * a + cb * b ≡ cb * (a + b)
+scale-sum cb a b = sym (mul-add cb a b)
+
+twice : (x : ℕ) → x + x ≡ 2 * x
+twice x = omega
+
+pair-twice : (a b : ℕ) → (a + a) + (b + b) ≡ 2 * (a + b)
+pair-twice a b = omega
+
+-- curve-f names A as curve_a. The chord polynomial writes 486662.
+f-raw : (u : ℕ) → curve-f u ≡ u * (u * u + 486662 * u + 1)
+unfolding curve-f curve_a
+f-raw u = refl
+
+s-poly : (u2 d : ℕ) → curve_a + (u2 + (u2 + d)) ≡ 486662 + u2 + (u2 + d)
+unfolding curve_a
+s-poly u2 d = omega
+
+s-swap : (u3 d : ℕ) → curve_a + ((u3 + d) + u3) ≡ 486662 + (u3 + d) + u3
+unfolding curve_a
+s-swap u3 d = omega
+
+-- The chord polynomial, with the curve values and A written as the spec writes them.
+poly-at : (u2 d : ℕ) →
+    (curve-f (u2 + d) + curve-f u2) * (curve-f (u2 + d) + curve-f u2)
+      + (curve_a + (u2 + (u2 + d))) * (curve_a + (u2 + (u2 + d))) * (d * d) * (d * d)
+      + 2 * u2 * (u2 + d) * (d * d)
+    ≡ (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+      + 2 * (curve_a + (u2 + (u2 + d))) * (d * d) * (curve-f u2 + curve-f (u2 + d))
+      + 4 * curve-f u2 * curve-f (u2 + d)
+unfolding curve-f curve_a
+poly-at u2 d =
+  let hs = s-poly u2 d in
+  let left :
+      (curve-f (u2 + d) + curve-f u2) * (curve-f (u2 + d) + curve-f u2)
+        + (curve_a + (u2 + (u2 + d))) * (curve_a + (u2 + (u2 + d))) * (d * d) * (d * d)
+        + 2 * u2 * (u2 + d) * (d * d)
+      ≡ ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1)
+            + u2 * (u2 * u2 + 486662 * u2 + 1))
+          * ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1)
+            + u2 * (u2 * u2 + 486662 * u2 + 1))
+        + (486662 + u2 + (u2 + d)) * (486662 + u2 + (u2 + d)) * (d * d) * (d * d)
+        + 2 * u2 * (u2 + d) * (d * d) =
+    ap (λ t. (curve-f (u2 + d) + curve-f u2) * (curve-f (u2 + d) + curve-f u2)
+        + t * t * (d * d) * (d * d) + 2 * u2 * (u2 + d) * (d * d)) hs in
+  let right :
+      (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+        + 2 * (486662 + u2 + (u2 + d)) * (d * d)
+          * (u2 * (u2 * u2 + 486662 * u2 + 1)
+            + (u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1))
+        + 4 * (u2 * (u2 * u2 + 486662 * u2 + 1))
+          * ((u2 + d) * ((u2 + d) * (u2 + d) + 486662 * (u2 + d) + 1))
+      ≡ (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+        + 2 * (curve_a + (u2 + (u2 + d))) * (d * d) * (curve-f u2 + curve-f (u2 + d))
+        + 4 * curve-f u2 * curve-f (u2 + d) =
+    ap (λ t. (u2 * (u2 + d) * (u2 * (u2 + d)) + 1) * (d * d)
+        + 2 * t * (d * d) * (curve-f u2 + curve-f (u2 + d))
+        + 4 * curve-f u2 * curve-f (u2 + d)) (sym hs) in
+  left ∙ chord-poly u2 d ∙ right
+
+poly-swap-at : (u3 d : ℕ) →
+    (curve-f u3 + curve-f (u3 + d)) * (curve-f u3 + curve-f (u3 + d))
+      + (curve_a + ((u3 + d) + u3)) * (curve_a + ((u3 + d) + u3)) * (d * d) * (d * d)
+      + 2 * (u3 + d) * u3 * (d * d)
+    ≡ ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * (d * d)
+      + 2 * (curve_a + ((u3 + d) + u3)) * (d * d) * (curve-f (u3 + d) + curve-f u3)
+      + 4 * curve-f (u3 + d) * curve-f u3
+unfolding curve-f curve_a
+poly-swap-at u3 d =
+  let hs = s-swap u3 d in
+  let left :
+      (curve-f u3 + curve-f (u3 + d)) * (curve-f u3 + curve-f (u3 + d))
+        + (curve_a + ((u3 + d) + u3)) * (curve_a + ((u3 + d) + u3)) * (d * d) * (d * d)
+        + 2 * (u3 + d) * u3 * (d * d)
+      ≡ (u3 * (u3 * u3 + 486662 * u3 + 1)
+            + (u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+          * (u3 * (u3 * u3 + 486662 * u3 + 1)
+            + (u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+        + (486662 + (u3 + d) + u3) * (486662 + (u3 + d) + u3) * (d * d) * (d * d)
+        + 2 * (u3 + d) * u3 * (d * d) =
+    ap (λ t. (curve-f u3 + curve-f (u3 + d)) * (curve-f u3 + curve-f (u3 + d))
+        + t * t * (d * d) * (d * d) + 2 * (u3 + d) * u3 * (d * d)) hs in
+  let right :
+      ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * (d * d)
+        + 2 * (486662 + (u3 + d) + u3) * (d * d)
+          * ((u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1)
+            + u3 * (u3 * u3 + 486662 * u3 + 1))
+        + 4 * ((u3 + d) * ((u3 + d) * (u3 + d) + 486662 * (u3 + d) + 1))
+          * (u3 * (u3 * u3 + 486662 * u3 + 1))
+      ≡ ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * (d * d)
+        + 2 * (curve_a + ((u3 + d) + u3)) * (d * d) * (curve-f (u3 + d) + curve-f u3)
+        + 4 * curve-f (u3 + d) * curve-f u3 =
+    ap (λ t. ((u3 + d) * u3 * ((u3 + d) * u3) + 1) * (d * d)
+        + 2 * t * (d * d) * (curve-f (u3 + d) + curve-f u3)
+        + 4 * curve-f (u3 + d) * curve-f u3) (sym hs) in
+  left ∙ chord-poly-swap u3 d ∙ right
+
+f-of : (cb u v : ℕ) → on_curve cb u v → C p (cb * (v * v)) (curve-f u)
+unfolding curve-f
+f-of cb u v curve = curve-c cb u v curve
+
+-- The two cleared slopes add to twice each curve value.
+pub sum-f : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p (((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+        + ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2)))
+      ((curve-f u2 + curve-f u2) + (curve-f u3 + curve-f u3))
+sum-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne =
+  let dv = subm v3 v2 in
+  let sv = v2 + v3 in
+  let cleared :
+      C p (((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+          + ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2)))
+        (cb * (dv * dv) + cb * (sv * sv)) =
+    cadd (sum-cleared inv cb u2 v2 u3 v3 l2 l3 ne)
+      (diff-cleared inv cb u2 v2 u3 v3 l2 l3 ne) in
+  let joined : C p (cb * (dv * dv) + cb * (sv * sv)) (cb * (dv * dv + sv * sv)) =
+    to {p = p} (cb * (dv * dv + sv * sv)) (scale-sum cb (dv * dv) (sv * sv)) in
+  let squares : C p (dv * dv + sv * sv) ((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)) =
+    v-sq-sum v2 v3 in
+  let scaled :
+      C p (cb * (dv * dv + sv * sv))
+        (cb * ((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3))) =
+    cmul-l cb squares in
+  let opened :
+      C p (cb * ((v2 * v2 + v2 * v2) + (v3 * v3 + v3 * v3)))
+        (cb * (v2 * v2 + v2 * v2) + cb * (v3 * v3 + v3 * v3)) =
+    to {p = p} (cb * (v2 * v2 + v2 * v2) + cb * (v3 * v3 + v3 * v3))
+      (sym (scale-sum cb (v2 * v2 + v2 * v2) (v3 * v3 + v3 * v3))) in
+  let left2 : C p (cb * (v2 * v2 + v2 * v2)) (cb * (v2 * v2) + cb * (v2 * v2)) =
+    to {p = p} (cb * (v2 * v2) + cb * (v2 * v2))
+      (sym (scale-sum cb (v2 * v2) (v2 * v2))) in
+  let right2 : C p (cb * (v3 * v3 + v3 * v3)) (cb * (v3 * v3) + cb * (v3 * v3)) =
+    to {p = p} (cb * (v3 * v3) + cb * (v3 * v3))
+      (sym (scale-sum cb (v3 * v3) (v3 * v3))) in
+  let curves :
+      C p ((cb * (v2 * v2) + cb * (v2 * v2)) + (cb * (v3 * v3) + cb * (v3 * v3)))
+        ((curve-f u2 + curve-f u2) + (curve-f u3 + curve-f u3)) =
+    cadd (cadd (f-of cb u2 v2 c2) (f-of cb u2 v2 c2))
+      (cadd (f-of cb u3 v3 c3) (f-of cb u3 v3 c3)) in
+  cleared ∙ joined ∙ scaled ∙ opened ∙ cadd left2 right2 ∙ curves
+
+gap-add : (a b : ℕ) → a ≤ b → a + (b - a) ≡ b
+gap-add a b ge = omega (ge)
+
+sq-regroup : (w dd : ℕ) → (w * dd) * (w * dd) ≡ (w * w) * (dd * dd)
+sq-regroup w dd =
+  mul_assoc w dd (w * dd)
+    ∙ ap (λ t. w * t) (sym (mul_assoc dd w dd))
+    ∙ ap (λ t. w * (t * dd)) (mul_comm dd w)
+    ∙ ap (λ t. w * t) (mul_assoc w dd dd)
+    ∙ sym (mul_assoc w w (dd * dd))
+
+prod-scale : (a b dd : ℕ) → (a * dd) * (b * dd) ≡ (a * b) * (dd * dd)
+prod-scale a b dd =
+  mul_assoc a dd (b * dd)
+    ∙ ap (λ t. a * t) (sym (mul_assoc dd b dd))
+    ∙ ap (λ t. a * (t * dd)) (mul_comm dd b)
+    ∙ ap (λ t. a * t) (mul_assoc b dd dd)
+    ∙ sym (mul_assoc a b (dd * dd))
+
+two-sq : (x : ℕ) → (2 * x) * (2 * x) ≡ 4 * (x * x)
+two-sq x = omega
+
+square-sum : (a b : ℕ) →
+    (b * b + a * a) + (a * b + a * b) ≡ (a + b) * (a + b)
+square-sum a b =
+  let opened : (a + b) * (a + b) ≡ a * a + a * b + b * a + b * b = omega in
+  let swapped : b * a ≡ a * b = mul_comm b a in
+  let flat : a * a + a * b + a * b + b * b ≡ (b * b + a * a) + (a * b + a * b) = omega in
+  sym (opened ∙ ap (λ t. a * a + a * b + t + b * b) swapped ∙ flat)
+
+slope-prod : (us ud s : ℕ) →
+    (us + s) * (ud + s) + s * s ≡ us * ud + s * ((us + s) + (ud + s))
+slope-prod us ud s =
+  let left : (us + s) * (ud + s) ≡ us * (ud + s) + s * (ud + s) =
+    right-dist us s (ud + s) in
+  let lu : us * (ud + s) ≡ us * ud + us * s = mul-add us ud s in
+  let ls : s * (ud + s) ≡ s * ud + s * s = mul-add s ud s in
+  let sw : us * s ≡ s * us = mul_comm us s in
+  let right : s * ((us + s) + (ud + s)) ≡ s * (us + s) + s * (ud + s) =
+    mul-add s (us + s) (ud + s) in
+  let rs : s * (us + s) ≡ s * us + s * s = mul-add s us s in
+  let opened :
+      (us + s) * (ud + s) + s * s
+        ≡ ((us * ud + s * us) + (s * ud + s * s)) + s * s =
+    ap (λ t. t + s * s)
+      (left ∙ ap (λ t. t + s * (ud + s)) lu ∙ ap (λ t. (us * ud + us * s) + t) ls
+        ∙ ap (λ t. (us * ud + t) + (s * ud + s * s)) sw) in
+  let folded :
+      us * ud + s * ((us + s) + (ud + s))
+        ≡ us * ud + ((s * us + s * s) + (s * ud + s * s)) =
+    ap (λ t. us * ud + t)
+      (right ∙ ap (λ t. t + s * (ud + s)) rs ∙ ap (λ t. (s * us + s * s) + t) ls) in
+  let flat :
+      ((us * ud + s * us) + (s * ud + s * s)) + s * s
+        ≡ us * ud + ((s * us + s * s) + (s * ud + s * s)) = omega in
+  opened ∙ flat ∙ sym folded
+
+four-nz : Inverts → ¬ (4 % p ≡ 0)
+four-nz inv zero =
+  let same : 2 * 2 ≡ 4 = omega in
+  nz-mul inv 2 2 nz-two nz-two (sym (cof {p = p} {a = 2 * 2} {b = 4} same) ∙ zero)
+
+gap-nz : Inverts → (d : ℕ) → d < p → ¬ (d ≡ 0) → ¬ (d * d % p ≡ 0)
+gap-nz inv d ld nz = nz-mul inv d d (nz-below d ld nz) (nz-below d ld nz)
+
+-- From the cleared product, the sum of the curve values squares to four times
+-- the cleared product plus four times each cross term.
+as-square : (pq f2 f3 : ℕ) →
+    C p (pq + (f2 * f3 + f2 * f3)) (f3 * f3 + f2 * f2) →
+    C p ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3)) ((f2 + f3) * (f2 + f3))
+as-square pq f2 f3 h =
+  cadd h (to {p = p} (f2 * f3 + f2 * f3) refl)
+    ∙ to {p = p} ((f2 + f3) * (f2 + f3)) (square-sum f2 f3)
+
+scale4 : (a b : ℕ) → C p a b → C p (4 * a) (4 * b)
+scale4 a b h = cmul-l 4 h
+
+cross-pair : (t : ℕ) → (4 * t + 4 * t) + (4 * t + 4 * t) ≡ 4 * (4 * t)
+cross-pair t = omega
+
+expand-cross : (pq t : ℕ) →
+    4 * pq + 4 * (4 * t)
+      ≡ (4 * pq + 4 * (t + t)) + 4 * (t + t)
+expand-cross pq t =
+  let pair : 4 * (t + t) ≡ 4 * t + 4 * t = mul-add 4 t t in
+  let opened : 4 * pq + 4 * (4 * t) ≡ 4 * pq + ((4 * t + 4 * t) + (4 * t + 4 * t)) =
+    ap (λ u. 4 * pq + u) (sym (cross-pair t)) in
+  let assoc : 4 * pq + ((4 * t + 4 * t) + (4 * t + 4 * t))
+      ≡ (4 * pq + (4 * t + 4 * t)) + (4 * t + 4 * t) = omega in
+  opened ∙ assoc
+    ∙ ap (λ u. (4 * pq + u) + (4 * t + 4 * t)) (sym pair)
+    ∙ ap (λ u. (4 * pq + 4 * (t + t)) + u) (sym pair)
+
+cross4 : (t : ℕ) → 4 * ((t + t) + (t + t)) ≡ 4 * (4 * t)
+cross4 t =
+  let once : 4 * (t + t) ≡ 4 * t + 4 * t = mul-add 4 t t in
+  let both : 4 * ((t + t) + (t + t)) ≡ 4 * (t + t) + 4 * (t + t) =
+    mul-add 4 (t + t) (t + t) in
+  both ∙ ap (λ u. u + 4 * (t + t)) once ∙ ap (λ u. (4 * t + 4 * t) + u) once ∙ cross-pair t
+
+regroup-cross : (a c b d : ℕ) → ((a + c) + b) + d ≡ ((a + b) + d) + c
+regroup-cross a c b d = omega
+
+coeff8 : (x : ℕ) → 4 * (2 * x) ≡ 8 * x
+coeff8 x = omega
+
+-- s * (w * dd) * dd is (s * w) * (dd * dd).
+sw-dd : (s w dd : ℕ) → s * (w * dd) * dd ≡ (s * w) * (dd * dd)
+sw-dd s w dd =
+  ap (λ t. t * dd) (sym (mul_assoc s w dd))
+    ∙ mul_assoc (s * w) dd dd
+
+factor-dd : (a b dd : ℕ) → a * dd * dd + b * dd ≡ (a * dd + b) * dd
+factor-dd a b dd = sym (right-dist (a * dd) b dd)
+
+swap-tail : (a b c : ℕ) → (a + b) + c ≡ (a + c) + b
+swap-tail a b c = omega
+
+-- The modular chord identity, once the gap is a natural number dd.
+core : Inverts → (u2 u3 dd us ud s f2 f3 : ℕ) →
+    ¬ (dd % p ≡ 0) →
+    C p (((us + s) * dd) * ((ud + s) * dd) + (f2 * f3 + f2 * f3)) (f3 * f3 + f2 * f2) →
+    C p (((us + s) * dd) + ((ud + s) * dd)) ((f2 + f2) + (f3 + f3)) →
+    C p (((f2 + f3) * (f2 + f3)) + s * s * dd * dd + 2 * u2 * u3 * dd)
+      ((((u2 * u3) * (u2 * u3) + 1) * dd) + 2 * s * dd * (f2 + f3) + 4 * f2 * f3) →
+    C p ((u2 * u3) * (u2 * u3) + 1) (us * ud * dd + 2 * u2 * u3)
+core inv u2 u3 dd us ud s f2 f3 nz hprod hsum hpoly =
+  let pp = (us + s) * dd in
+  let qq = (ud + s) * dd in
+  let w = (us + s) + (ud + s) in
+  let ff = f2 + f3 in
+  let pq = pp * qq in
+  let n4 = four-nz inv in
+  let split : w * dd ≡ pp + qq = right-dist (us + s) (ud + s) dd in
+  let summed : C p (w * dd) (2 * ff) =
+    to {p = p} (pp + qq) split ∙ hsum ∙ to {p = p} (2 * ff) (pair-twice f2 f3) in
+  let squared : C p ((w * dd) * (w * dd)) ((2 * ff) * (2 * ff)) = cmul summed summed in
+  let w-sq : C p ((w * w) * (dd * dd)) (4 * (ff * ff)) =
+    to {p = p} ((w * dd) * (w * dd)) (sym (sq-regroup w dd))
+      ∙ squared
+      ∙ to {p = p} (4 * (ff * ff)) (two-sq ff) in
+  let opened : C p ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3)) (ff * ff) =
+    as-square pq f2 f3 hprod in
+  let four-open :
+      C p (4 * ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3))) (4 * (ff * ff)) =
+    scale4 ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3)) (ff * ff) opened in
+  let four-flat :
+      4 * ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3))
+        ≡ (4 * pq + 4 * (f2 * f3 + f2 * f3)) + 4 * (f2 * f3 + f2 * f3) =
+    mul-add 4 (pq + (f2 * f3 + f2 * f3)) (f2 * f3 + f2 * f3)
+      ∙ ap (λ t. t + 4 * (f2 * f3 + f2 * f3)) (mul-add 4 pq (f2 * f3 + f2 * f3)) in
+  let four-prod : C p (4 * pq + 4 * (4 * (f2 * f3))) ((w * w) * (dd * dd)) =
+    to {p = p} ((4 * pq + 4 * (f2 * f3 + f2 * f3)) + 4 * (f2 * f3 + f2 * f3))
+        (expand-cross pq (f2 * f3))
+      ∙ to {p = p} (4 * ((pq + (f2 * f3 + f2 * f3)) + (f2 * f3 + f2 * f3))) (sym four-flat)
+      ∙ four-open
+      ∙ sym w-sq in
+  let scaled-poly :
+      C p (4 * (ff * ff + s * s * dd * dd + 2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * ff + 4 * f2 * f3)) =
+    scale4 (ff * ff + s * s * dd * dd + 2 * u2 * u3 * dd)
+      (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * ff + 4 * f2 * f3) hpoly in
+  let poly-left :
+      4 * (ff * ff + s * s * dd * dd + 2 * u2 * u3 * dd)
+        ≡ 4 * (ff * ff) + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd) =
+    mul-add 4 (ff * ff + s * s * dd * dd) (2 * u2 * u3 * dd)
+      ∙ ap (λ t. t + 4 * (2 * u2 * u3 * dd)) (mul-add 4 (ff * ff) (s * s * dd * dd)) in
+  let poly-right :
+      4 * (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * ff + 4 * f2 * f3)
+        ≡ 4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff) + 4 * (4 * f2 * f3) =
+    mul-add 4 (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * ff) (4 * f2 * f3)
+      ∙ ap (λ t. t + 4 * (4 * f2 * f3))
+          (mul-add 4 (((u2 * u3) * (u2 * u3) + 1) * dd) (2 * s * dd * ff)) in
+  let poly4 :
+      C p (4 * (ff * ff) + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff) + 4 * (4 * f2 * f3)) =
+    to {p = p} (4 * (ff * ff + s * s * dd * dd + 2 * u2 * u3 * dd)) (sym poly-left)
+      ∙ scaled-poly
+      ∙ to {p = p}
+          (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff) + 4 * (4 * f2 * f3))
+          poly-right in
+  let with-w :
+      C p (((w * w) * (dd * dd)) + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff) + 4 * (4 * f2 * f3)) =
+    cadd (cadd w-sq (to {p = p} (4 * (s * s * dd * dd)) refl))
+        (to {p = p} (4 * (2 * u2 * u3 * dd)) refl)
+      ∙ poly4 in
+  let with-pq :
+      C p ((4 * pq + 4 * (4 * (f2 * f3))) + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff) + 4 * (4 * f2 * f3)) =
+    cadd (cadd four-prod (to {p = p} (4 * (s * s * dd * dd)) refl))
+        (to {p = p} (4 * (2 * u2 * u3 * dd)) refl)
+      ∙ with-w in
+  let cross-same : 4 * (4 * (f2 * f3)) ≡ 4 * (4 * f2 * f3) =
+    ap (λ t. 4 * t) (sym (mul_assoc 4 f2 f3)) in
+  let lined :
+      C p (((4 * pq + 4 * (s * s * dd * dd)) + 4 * (2 * u2 * u3 * dd)) + 4 * (4 * f2 * f3))
+        ((4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) + 4 * (4 * f2 * f3)) =
+    to {p = p}
+        (((4 * pq + 4 * (s * s * dd * dd)) + 4 * (2 * u2 * u3 * dd)) + 4 * (4 * (f2 * f3)))
+        (ap (λ t. ((4 * pq + 4 * (s * s * dd * dd)) + 4 * (2 * u2 * u3 * dd)) + t)
+          (sym cross-same))
+      ∙ to {p = p}
+          ((4 * pq + 4 * (4 * (f2 * f3))) + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+          (sym (regroup-cross (4 * pq) (4 * (4 * (f2 * f3)))
+            (4 * (s * s * dd * dd)) (4 * (2 * u2 * u3 * dd))))
+      ∙ with-pq
+      ∙ to {p = p}
+          ((4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) + 4 * (4 * f2 * f3))
+          refl in
+  let cancelled :
+      C p ((4 * pq + 4 * (s * s * dd * dd)) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) =
+    ccancel p_pos lined in
+  let folded :
+      C p (4 * (pq + s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) =
+    to {p = p} (4 * pq + 4 * (s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (ap (λ t. t + 4 * (2 * u2 * u3 * dd)) (mul-add 4 pq (s * s * dd * dd)))
+      ∙ cancelled in
+  let pq-is : pq ≡ ((us + s) * (ud + s)) * (dd * dd) =
+    prod-scale (us + s) (ud + s) dd in
+  let ss-is : s * s * dd * dd ≡ (s * s) * (dd * dd) = mul_assoc (s * s) dd dd in
+  let joined :
+      pq + s * s * dd * dd ≡ ((us + s) * (ud + s) + s * s) * (dd * dd) =
+    ap (λ t. t + s * s * dd * dd) pq-is
+      ∙ ap (λ t. ((us + s) * (ud + s)) * (dd * dd) + t) ss-is
+      ∙ sym (right-dist ((us + s) * (ud + s)) (s * s) (dd * dd)) in
+  let sloped :
+      ((us + s) * (ud + s) + s * s) * (dd * dd) ≡ (us * ud + s * w) * (dd * dd) =
+    ap (λ t. t * (dd * dd)) (slope-prod us ud s) in
+  let split-sw :
+      (us * ud + s * w) * (dd * dd) ≡ (us * ud) * (dd * dd) + (s * w) * (dd * dd) =
+    right-dist (us * ud) (s * w) (dd * dd) in
+  let opened-left :
+      C p (4 * ((us * ud) * (dd * dd) + (s * w) * (dd * dd)) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) =
+    to {p = p} (4 * (pq + s * s * dd * dd) + 4 * (2 * u2 * u3 * dd))
+        (ap (λ t. 4 * t + 4 * (2 * u2 * u3 * dd))
+          (sym (joined ∙ sloped ∙ split-sw)))
+      ∙ folded in
+  let spread :
+      C p ((4 * ((us * ud) * (dd * dd)) + 4 * ((s * w) * (dd * dd))) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) =
+    to {p = p}
+        (4 * ((us * ud) * (dd * dd) + (s * w) * (dd * dd)) + 4 * (2 * u2 * u3 * dd))
+        (ap (λ t. t + 4 * (2 * u2 * u3 * dd))
+          (sym (mul-add 4 ((us * ud) * (dd * dd)) ((s * w) * (dd * dd)))))
+      ∙ opened-left in
+  let sw-is : (s * w) * (dd * dd) ≡ s * (w * dd) * dd = sym (sw-dd s w dd) in
+  let sw-sum : C p (s * (w * dd) * dd) (s * (2 * ff) * dd) =
+    cmul-r (cmul-l s summed) dd in
+  let mid : s * (2 * ff) * dd ≡ 2 * s * dd * ff =
+    ap (λ t. t * dd) (sym (mul_assoc s 2 ff))
+      ∙ ap (λ t. (t * ff) * dd) (mul_comm s 2)
+      ∙ mul_assoc (2 * s) ff dd
+      ∙ ap (λ t. (2 * s) * t) (mul_comm ff dd)
+      ∙ sym (mul_assoc (2 * s) dd ff) in
+  let s-term :
+      C p (4 * ((s * w) * (dd * dd))) (4 * (2 * s * dd * ff)) =
+    to {p = p} (4 * (s * (w * dd) * dd)) (ap (λ t. 4 * t) sw-is)
+      ∙ cmul-l 4 (sw-sum ∙ to {p = p} (2 * s * dd * ff) mid) in
+  let matched :
+      C p ((4 * ((us * ud) * (dd * dd)) + 4 * (2 * s * dd * ff)) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd) + 4 * (2 * s * dd * ff)) =
+    cadd (cadd (to {p = p} (4 * ((us * ud) * (dd * dd))) refl) (sym s-term))
+        (to {p = p} (4 * (2 * u2 * u3 * dd)) refl)
+      ∙ spread in
+  let cleared-s :
+      C p (4 * ((us * ud) * (dd * dd)) + 4 * (2 * u2 * u3 * dd))
+        (4 * (((u2 * u3) * (u2 * u3) + 1) * dd)) =
+    ccancel p_pos
+      (to {p = p}
+          ((4 * ((us * ud) * (dd * dd)) + 4 * (2 * s * dd * ff)) + 4 * (2 * u2 * u3 * dd))
+          (sym (swap-tail (4 * ((us * ud) * (dd * dd))) (4 * (2 * s * dd * ff))
+            (4 * (2 * u2 * u3 * dd))))
+        ∙ matched) in
+  let unscaled :
+      C p (((us * ud) * (dd * dd)) + 2 * u2 * u3 * dd)
+        (((u2 * u3) * (u2 * u3) + 1) * dd) =
+    cancel-factor inv
+      (((us * ud) * (dd * dd)) + 2 * u2 * u3 * dd)
+      (((u2 * u3) * (u2 * u3) + 1) * dd)
+      4 n4
+      (to {p = p} (4 * (((us * ud) * (dd * dd)) + 2 * u2 * u3 * dd))
+          (mul_comm (((us * ud) * (dd * dd)) + 2 * u2 * u3 * dd) 4)
+        ∙ to {p = p}
+            (4 * ((us * ud) * (dd * dd)) + 4 * (2 * u2 * u3 * dd))
+            (mul-add 4 ((us * ud) * (dd * dd)) (2 * u2 * u3 * dd))
+        ∙ cleared-s
+        ∙ to {p = p} ((((u2 * u3) * (u2 * u3) + 1) * dd) * 4)
+            (mul_comm 4 (((u2 * u3) * (u2 * u3) + 1) * dd))) in
+  let factored :
+      C p ((((us * ud) * dd) + 2 * u2 * u3) * dd)
+        (((u2 * u3) * (u2 * u3) + 1) * dd) =
+    to {p = p} (((us * ud) * (dd * dd)) + 2 * u2 * u3 * dd)
+        (sym (ap (λ t. t + 2 * u2 * u3 * dd) (sym (mul_assoc (us * ud) dd dd))
+          ∙ factor-dd (us * ud) (2 * u2 * u3) dd))
+      ∙ unscaled in
+  sym (cancel-factor inv
+    ((((us * ud) * dd) + 2 * u2 * u3))
+    (((u2 * u3) * (u2 * u3) + 1))
+    dd nz factored)
+
+gap-pos : (a b : ℕ) → a ≤ b → ¬ (a ≡ b) → ¬ (b - a ≡ 0)
+gap-pos a b ge ne zero =
+  let back : a + 0 ≡ a = omega in
+  ne (sym (sym (gap-add a b ge) ∙ ap (λ t. a + t) zero ∙ back))
+
+gap-lt : (a b : ℕ) → b < p → b - a < p
+gap-lt a b lb = omega lb
+
+move-prod : (us ud s dd0 dd1 f2 f3 : ℕ) →
+    C p dd0 dd1 →
+    C p ((us + s) * dd0 * ((ud + s) * dd0) + (f2 * f3 + f2 * f3)) (f3 * f3 + f2 * f2) →
+    C p ((us + s) * dd1 * ((ud + s) * dd1) + (f2 * f3 + f2 * f3)) (f3 * f3 + f2 * f2)
+move-prod us ud s dd0 dd1 f2 f3 h hp =
+  let left : C p ((us + s) * dd0) ((us + s) * dd1) = cmul-l (us + s) h in
+  let right : C p ((ud + s) * dd0) ((ud + s) * dd1) = cmul-l (ud + s) h in
+  sym (cadd (cmul left right) (to {p = p} (f2 * f3 + f2 * f3) refl)) ∙ hp
+
+move-sum : (us ud s dd0 dd1 f2 f3 : ℕ) →
+    C p dd0 dd1 →
+    C p ((us + s) * dd0 + (ud + s) * dd0) ((f2 + f2) + (f3 + f3)) →
+    C p ((us + s) * dd1 + (ud + s) * dd1) ((f2 + f2) + (f3 + f3))
+move-sum us ud s dd0 dd1 f2 f3 h hs =
+  sym (cadd (cmul-l (us + s) h) (cmul-l (ud + s) h)) ∙ hs
+
+-- The chord identity when the second u-coordinate is at least the first.
+chord-ge : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 → ¬ (u2 ≡ u3) → u2 ≤ u3 →
+    C p ((u2 * u3) * (u2 * u3) + 1)
+      (u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2) + 2 * u2 * u3)
+chord-ge inv cb u2 v2 u3 v3 c2 c3 ne ge =
+  let l2 = c2.0 in
+  let l3 = c3.0 in
+  let d = u3 - u2 in
+  let dd = d * d in
+  let s = curve_a + (u2 + u3) in
+  let us = u-sum cb u2 v2 u3 v3 in
+  let ud = u-diff cb u2 v2 u3 v3 in
+  let f2 = curve-f u2 in
+  let f3 = curve-f u3 in
+  let same : u2 + d ≡ u3 = gap-add u2 u3 ge in
+  let dsq : C p (du u3 u2 * du u3 u2) dd = du-sq-ge u2 u3 ge l2 l3 in
+  let nz : ¬ (dd % p ≡ 0) =
+    gap-nz inv d (gap-lt u2 u3 l3) (gap-pos u2 u3 ge ne) in
+  let hp = move-prod us ud s (du u3 u2 * du u3 u2) dd f2 f3 dsq
+    (prod-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne) in
+  let hs = move-sum us ud s (du u3 u2 * du u3 u2) dd f2 f3 dsq
+    (sum-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne) in
+  let raw = cof {p = p} (poly-at u2 d) in
+  let shifted :
+      C p ((curve-f u3 + curve-f u2) * (curve-f u3 + curve-f u2)
+          + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+          + 2 * u2 * u3 * (d * d))
+        ((u2 * u3 * (u2 * u3) + 1) * (d * d)
+          + 2 * (curve_a + (u2 + u3)) * (d * d) * (curve-f u2 + curve-f u3)
+          + 4 * curve-f u2 * curve-f u3) =
+    subst (λ t.
+      C p ((curve-f t + curve-f u2) * (curve-f t + curve-f u2)
+          + (curve_a + (u2 + t)) * (curve_a + (u2 + t)) * (d * d) * (d * d)
+          + 2 * u2 * t * (d * d))
+        ((u2 * t * (u2 * t) + 1) * (d * d)
+          + 2 * (curve_a + (u2 + t)) * (d * d) * (curve-f u2 + curve-f t)
+          + 4 * curve-f u2 * curve-f t))
+      same raw in
+  let comm : curve-f u3 + curve-f u2 ≡ curve-f u2 + curve-f u3 =
+    add_comm (curve-f u3) (curve-f u2) in
+  let poly :
+      C p ((f2 + f3) * (f2 + f3) + s * s * dd * dd + 2 * u2 * u3 * dd)
+        (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * (f2 + f3) + 4 * f2 * f3) =
+    to {p = p}
+        ((curve-f u3 + curve-f u2) * (curve-f u3 + curve-f u2)
+          + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+          + 2 * u2 * u3 * (d * d))
+        (ap (λ t. t * t
+            + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+            + 2 * u2 * u3 * (d * d))
+          (sym comm))
+      ∙ shifted
+      ∙ to {p = p}
+          (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * (f2 + f3) + 4 * f2 * f3)
+          refl in
+  core inv u2 u3 dd us ud s f2 f3 nz hp hs poly
+    ∙ cadd-r (cmul-l (us * ud) (sym dsq)) (2 * u2 * u3)
+
+-- The modular difference squares to the forward gap when the first residue is larger.
+pub du-sq-lt : (u2 u3 : ℕ) → u3 < u2 → u2 < p → u3 < p →
+    C p (du u3 u2 * du u3 u2) ((u2 - u3) * (u2 - u3))
+unfolding du
+du-sq-lt u2 u3 lt l2 l3 = subm-lt-sq u3 u2 lt l2 l3
+
+-- The chord identity when the first u-coordinate is larger.
+chord-lt : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 → ¬ (u2 ≡ u3) → u3 < u2 →
+    C p ((u2 * u3) * (u2 * u3) + 1)
+      (u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2) + 2 * u2 * u3)
+chord-lt inv cb u2 v2 u3 v3 c2 c3 ne lt =
+  let l2 = c2.0 in
+  let l3 = c3.0 in
+  let d = u2 - u3 in
+  let dd = d * d in
+  let s = curve_a + (u2 + u3) in
+  let us = u-sum cb u2 v2 u3 v3 in
+  let ud = u-diff cb u2 v2 u3 v3 in
+  let f2 = curve-f u2 in
+  let f3 = curve-f u3 in
+  let le : u3 ≤ u2 = omega lt in
+  let ne' : ¬ (u3 ≡ u2) = λ e. ne (sym e) in
+  let same : u3 + d ≡ u2 = gap-add u3 u2 le in
+  let dsq : C p (du u3 u2 * du u3 u2) dd = du-sq-lt u2 u3 lt l2 l3 in
+  let nz : ¬ (dd % p ≡ 0) =
+    gap-nz inv d (gap-lt u3 u2 l2) (gap-pos u3 u2 le ne') in
+  let hp = move-prod us ud s (du u3 u2 * du u3 u2) dd f2 f3 dsq
+    (prod-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne) in
+  let hs = move-sum us ud s (du u3 u2 * du u3 u2) dd f2 f3 dsq
+    (sum-f inv cb u2 v2 u3 v3 c2 c3 l2 l3 ne) in
+  let raw = cof {p = p} (poly-swap-at u3 d) in
+  let shifted :
+      C p ((curve-f u3 + curve-f u2) * (curve-f u3 + curve-f u2)
+          + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+          + 2 * u2 * u3 * (d * d))
+        ((u2 * u3 * (u2 * u3) + 1) * (d * d)
+          + 2 * (curve_a + (u2 + u3)) * (d * d) * (curve-f u2 + curve-f u3)
+          + 4 * curve-f u2 * curve-f u3) =
+    subst (λ t.
+      C p ((curve-f u3 + curve-f t) * (curve-f u3 + curve-f t)
+          + (curve_a + (t + u3)) * (curve_a + (t + u3)) * (d * d) * (d * d)
+          + 2 * t * u3 * (d * d))
+        ((t * u3 * (t * u3) + 1) * (d * d)
+          + 2 * (curve_a + (t + u3)) * (d * d) * (curve-f t + curve-f u3)
+          + 4 * curve-f t * curve-f u3))
+      same raw in
+  let comm : curve-f u3 + curve-f u2 ≡ curve-f u2 + curve-f u3 =
+    add_comm (curve-f u3) (curve-f u2) in
+  let poly :
+      C p ((f2 + f3) * (f2 + f3) + s * s * dd * dd + 2 * u2 * u3 * dd)
+        (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * (f2 + f3) + 4 * f2 * f3) =
+    to {p = p}
+        ((curve-f u3 + curve-f u2) * (curve-f u3 + curve-f u2)
+          + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+          + 2 * u2 * u3 * (d * d))
+        (ap (λ t. t * t
+            + (curve_a + (u2 + u3)) * (curve_a + (u2 + u3)) * (d * d) * (d * d)
+            + 2 * u2 * u3 * (d * d))
+          (sym comm))
+      ∙ shifted
+      ∙ to {p = p}
+          (((u2 * u3) * (u2 * u3) + 1) * dd + 2 * s * dd * (f2 + f3) + 4 * f2 * f3)
+          refl in
+  core inv u2 u3 dd us ud s f2 f3 nz hp hs poly
+    ∙ cadd-r (cmul-l (us * ud) (sym dsq)) (2 * u2 * u3)
+
+-- Distinct curve points satisfy the cleared chord identity.
+pub chord-eq : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    on_curve cb u2 v2 → on_curve cb u3 v3 → ¬ (u2 ≡ u3) →
+    C p ((u2 * u3) * (u2 * u3) + 1)
+      (u-sum cb u2 v2 u3 v3 * u-diff cb u2 v2 u3 v3 * (du u3 u2 * du u3 u2) + 2 * u2 * u3)
+chord-eq inv cb u2 v2 u3 v3 c2 c3 ne =
+  let order : (u2 ≤ u3) ⊎ (u3 < u2) = omega in
+  elim order
+    [ inl ge ↦ chord-ge inv cb u2 v2 u3 v3 c2 c3 ne ge
+    | inr lt ↦ chord-lt inv cb u2 v2 u3 v3 c2 c3 ne lt ]
+
+
+

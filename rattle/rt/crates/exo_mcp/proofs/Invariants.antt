@@ -31,12 +31,14 @@ from Rattle.exo_mcp_rt.crate.given use
     serde_text-impl-Reader-string-given,
     serde_text-impl-Reader-word-given,
     serde_text-impl-Reader-escape-given,
-    serde_text-error_text-given
+    serde_text-error_text-given,
+    http_checks-lossy-given,
+    http_checks-base64_decode-given
 use Rattle.exo_mcp_rt.crate.given as given
 from native.List use length
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_mcp_rt.specs use clear, no_nl, has_text, all_strings, all_objects, all_icons
-from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
+from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌+◌, ◌*◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
 
 abbrev pub frame-skip_space {𝓁} : frame-skip_space-given {𝓁, _}
 frame-skip_space = record {
@@ -255,4 +257,19 @@ serde_text-error_text = record {
   loop-reader = λ _. ⊤;
   loop-open = λ _. ⊤;
   loop-open-measure = λ now. length now.open;
+}
+
+-- http_checks: the UTF-8 walk moves past each part it reads; base64 reads whole groups.
+abbrev pub http_checks-lossy {𝓁} : http_checks-lossy-given {𝓁, _}
+http_checks-lossy = record {
+  loop-at = λ now. now.at ≤ length now.bytes.now;
+  loop-at-measure = λ now. length now.bytes - now.at;
+  loop-taken = λ now. now.start < now.at × now.at ≤ length now.bytes.now;
+  loop-taken-measure = λ now. now.more - now.taken;
+}
+
+abbrev pub http_checks-base64_decode {𝓁} : http_checks-base64_decode-given {𝓁, _}
+http_checks-base64_decode = record {
+  loop-index = λ now. now.index ≤ now.groups × now.groups * 4 ≤ length now.bytes.now;
+  loop-index-measure = λ now. now.groups - now.index;
 }

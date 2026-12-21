@@ -1,0 +1,70 @@
+-- Montgomery doubling represents the affine double.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from Rattle.exo_x25519_rt.crate.proofs.Close use dbl-on, v3
+from Rattle.exo_x25519_rt.crate.proofs.Dbl use
+    slope-dbl, xdbl-inf, xdbl-order2, xdbl-x-lt, xdbl-z-lt, xdbl-z-nz
+from Rattle.exo_x25519_rt.crate.proofs.DblU use lam, u3, x-is
+from Rattle.exo_x25519_rt.crate.proofs.Ord2 use xdbl-inf-nz, xdbl-ord2-nz
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, Point, Rep, affine, double, infinity, mont, mulm, on_curve, slope_add, subm, through,
+    xdbl
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub through-v : (cb u v : ℕ) →
+    through cb (lam cb u v) u v u ≡ affine (u3 cb u v) (v3 cb u v)
+unfolding through u3 v3
+through-v cb u v = refl
+
+pub double-aff : (cb u v : ℕ) → u < p → ¬ (v % p ≡ 0) →
+    double cb (affine u v) ≡ affine (u3 cb u v) (v3 cb u v)
+unfolding double
+double-aff cb u v lu nv =
+  let miss : eqb (v % p) 0 ≡ false = (eqb-eq-false_iff (v % p) 0).1 nv in
+  let slope : slope_add cb u v u v ≡ lam cb u v = slope-dbl cb u v lu in
+  subst (λ t. cond t infinity (through cb (slope_add cb u v u v) u v u)
+      ≡ affine (u3 cb u v) (v3 cb u v))
+    (sym miss)
+    (ap (λ s. through cb s u v u) slope ∙ through-v cb u v)
+
+dbl-at : Inverts → (cb x z u v : ℕ) → ¬ (cb % p ≡ 0) →
+    Rep cb (mont x z) (affine u v) →
+    (b : Bool) → eqb (v % p) 0 ≡ b →
+    Rep cb (xdbl (mont x z)) (cond b infinity (affine (u3 cb u v) (v3 cb u v)))
+dbl-at inv cb x z u v nb rep true e =
+  let vz : v % p ≡ 0 = (eqb-eq-true_iff (v % p) 0).0 e in
+  ( xdbl-x-lt x z, xdbl-z-lt x z, xdbl-order2 cb x z u v vz rep.3 rep.4
+  , xdbl-ord2-nz inv cb x z u v rep.3 vz rep.4 rep.1 rep.2 )
+dbl-at inv cb x z u v nb rep false e =
+  let nv : ¬ (v % p ≡ 0) = (eqb-eq-false_iff (v % p) 0).0 e in
+  let lu : u < p = rep.3.0 in
+  ( xdbl-x-lt x z
+  , xdbl-z-lt x z
+  , xdbl-z-nz inv cb x z u v rep.3 nb nv rep.4 rep.1 rep.2
+  , dbl-on inv cb u v rep.3 nb nv lu
+  , x-is inv cb x z u v rep.3 nb nv rep.4 rep.1 rep.2 lu )
+
+pub double-inf : (cb u v : ℕ) → eqb (v % p) 0 ≡ true →
+    double cb (affine u v) ≡ infinity
+unfolding double
+double-inf cb u v hit =
+  subst (λ t. cond t infinity (through cb (slope_add cb u v u v) u v u) ≡ infinity)
+    (sym hit) refl
+
+dbl-point : (cb u v : ℕ) → u < p → (b : Bool) → eqb (v % p) 0 ≡ b →
+    double cb (affine u v) ≡ cond b infinity (affine (u3 cb u v) (v3 cb u v))
+dbl-point cb u v lu true e = double-inf cb u v e
+dbl-point cb u v lu false e =
+  double-aff cb u v lu ((eqb-eq-false_iff (v % p) 0).0 e)
+
+pub dbl-rep : Inverts → (cb x z : ℕ) → (P : Point) → ¬ (cb % p ≡ 0) →
+    Rep cb (mont x z) P → Rep cb (xdbl (mont x z)) (double cb P)
+dbl-rep inv cb x z infinity nb rep =
+  (xdbl-x-lt x z, xdbl-z-lt x z, xdbl-inf x z rep.0 rep.2, xdbl-inf-nz inv x z rep.0 rep.3 rep.2)
+dbl-rep inv cb x z (affine u v) nb rep =
+  subst (λ q. Rep cb (xdbl (mont x z)) q)
+    (sym (dbl-point cb u v rep.3.0 (eqb (v % p) 0) refl))
+    (dbl-at inv cb x z u v nb rep (eqb (v % p) 0) refl)

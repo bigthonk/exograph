@@ -87,7 +87,7 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
 | `src/cases.rt` | every string literal of twelve of the twin's test files (Rust dialect) | |
-| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h`, `*.cpp`, `*.hpp`, `*.rb`, `*.rs`, `*.rs.txt` | the twin's six Python, two Go, three Java, six C#, four C, four C++, four Ruby and five Rust fixtures | `src/tests/fixtures` |
+| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs`, `*.c`, `*.h`, `*.cpp`, `*.hpp`, `*.rb`, `*.rs.txt` | the twin's six Python, two Go, three Java, six C#, four C, four C++, four Ruby and five Rust fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -861,7 +861,8 @@ Found while porting the scanners:
 - A local that the code never reads is not in a loop's record: a measure on it fails
   with "has no field".
 - `include_str!` reads files only inside the crate's folder, so the twin's fixtures
-  are copied to `src/fixtures/`. A `.rt` test module in the Rust dialect
+  are copied to `src/fixtures/`; the Rust ones as `.rs.txt`, since no `.rs` file
+  belongs under `rt/` (`rt/check.py`). A `.rt` test module in the Rust dialect
   (`#![dialect(Rust)]`) checks its own arithmetic at run time, which keeps the test
   code free of goals; it calls the crate's confined functions directly.
 

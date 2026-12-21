@@ -1,21 +1,21 @@
-//! The text index of one commit: the text contents `exo_code` lists, each distinct
-//! content once in an `exo_text` trigram index under `exo_code::blob_id`.
+//! The text index of one commit: the text contents `exo_code_rt` lists, each distinct
+//! content once in an `exo_text` trigram index under `exo_code_rt::blob_id`.
 //!
-//! `exo_code::update` has already read every content once to extract its rows. It has
+//! `exo_code_rt::update` has already read every content once to extract its rows. It has
 //! no hook for a second consumer yet, so the contents are read again here, from the
 //! same `BlobSource`: one more read per text content (the twin's NOTES.md).
 //!
-//! This module drives `exo_code` and `exo_text`, whose crate roots are `.rs` files, so
-//! it is unconfined, in the Rust dialect, and `#[partial]`. The membership test is the
-//! total `places::holds`.
+//! This module drives `exo_code_rt`, which is built on Rust-dialect crates, so it is
+//! unconfined, in the Rust dialect, and `#[partial]`. The trigram index is
+//! `exo_text_rt`. The membership test is the total `places::holds`.
 
 #![dialect(Rust)]
 
-use exo_code::{BlobSource, Inputs, TextClass, blob_id};
-use exo_git::Oid;
-use exo_graph::Graph;
-use exo_text::index::{Batch, IndexError, TrigramIndex};
-use exo_text::store::{MemSource, Source};
+use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
+use exo_git_rt::Oid;
+use exo_graph_rt::csr::Graph;
+use exo_text_rt::index::{Batch, IndexError, TrigramIndex};
+use exo_text_rt::store::{MemSource, Source};
 
 use crate::places::holds;
 
@@ -122,7 +122,7 @@ pub struct CodeIndex<S: Source> {
     /// The repository id hits are reported under.
     pub repo: String,
     pub commit: Oid,
-    /// Files, contents, languages, line counts and definitions (`exo_code`).
+    /// Files, contents, languages, line counts and definitions (`exo_code_rt`).
     pub inputs: Inputs,
     /// The linked graph, for the reference counts of a hit's symbol. Without it hits
     /// carry no `refs` and no `tier`.
@@ -147,8 +147,10 @@ impl std::fmt::Debug for BuildStats {
     }
 }
 
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined.
+// Written out, as the derive would but for `inputs` and `graph`: the fields' `Debug`
+// impls may do IO, so this one is unconfined. `exo_code_rt::Inputs` and
+// `exo_graph_rt`'s `Graph` have no `Debug`, so the inputs are shown by their sizes and
+// the graph by whether there is one (the twin prints both whole).
 impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
     #[partial]
     #[unconfined]
@@ -156,8 +158,9 @@ impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
         f.debug_struct("CodeIndex")
             .field("repo", &self.repo)
             .field("commit", &self.commit)
-            .field("inputs", &self.inputs)
-            .field("graph", &self.graph)
+            .field("inputs.files", &self.inputs.files.len())
+            .field("inputs.oids", &self.inputs.oids.len())
+            .field("graph", &self.graph.is_some())
             .field("text", &self.text)
             .finish()
     }

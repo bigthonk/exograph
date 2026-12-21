@@ -1,0 +1,189 @@
+-- The chord recovers the u-coordinate of the affine sum.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Nat use add_assoc, add_comm, mul_assoc, mul_comm
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, lam-diff, lam-sum, slope-diff, slope-sum, u-diff, u-sum
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, ccancel, cmul, cmul-l, cmul-r, cof, cplus, to
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, below, mulm-c, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use Inverts, addm, curve_a, mulm, subm
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- When both residues are below p and the first is at least the second, the
+-- modular difference is the natural difference.
+pub subm-ge : (a b : ℕ) → b ≤ a → a < p → b < p → subm a b ≡ a - b
+unfolding subm
+subm-ge a b ge la lb =
+  let same : (a % p + p - b % p) % p ≡ (a + p - b) % p =
+    ap (λ t. (t + p - b % p) % p) (below la)
+      ∙ ap (λ t. (a + p - t) % p) (below lb) in
+  same ∙ (omega (ge, la, lb))
+
+-- When the second residue is larger, the modular difference is p minus the gap.
+subm-gap : (a b : ℕ) → a < b → b < p → a < p → subm a b ≡ p - (b - a)
+unfolding subm
+subm-gap a b lt lb la =
+  let same : (a % p + p - b % p) % p ≡ (a + p - b) % p =
+    ap (λ t. (t + p - b % p) % p) (below la)
+      ∙ ap (λ t. (a + p - t) % p) (below lb) in
+  same ∙ (omega (lt, lb, la))
+
+gap-pos : (a b : ℕ) → a < b → b < p → 0 < b - a
+gap-pos a b lt lb = omega (lt, lb)
+
+sq-open : (x y : ℕ) → (x + y) * (x + y) ≡ x * x + (x * y + x * y) + y * y
+sq-open x y = omega
+
+cross-open : (x y : ℕ) → (x + y) * y ≡ x * y + y * y
+cross-open x y = omega
+
+-- A multiple of p is 0.
+mul-p : (k : ℕ) → C p (p * k) 0
+mul-p k = (to {p = p} (0 + p * k) (omega only)) ∙ cplus p 0 k
+
+-- (p - d) and d sum to p, so their squares agree modulo p.
+opp-sq : (d : ℕ) → 0 < d → d < p → C p ((p - d) * (p - d)) (d * d)
+opp-sq d pos lt =
+  let pd = p - d in
+  let sum : pd + d ≡ p = omega (pos, lt) in
+  let whole : C p ((pd + d) * (pd + d)) 0 =
+    (to {p = p} (p * p) (ap (λ t. t * t) sum))
+      ∙ (to {p = p} (p * p) refl)
+      ∙ mul-p p in
+  let opened : C p (pd * pd + (pd * d + pd * d) + d * d) 0 =
+    (to {p = p} ((pd + d) * (pd + d)) (sym (sq-open pd d))) ∙ whole in
+  let cross : C p (pd * d + d * d) 0 =
+    (to {p = p} ((pd + d) * d) (sym (cross-open pd d)))
+      ∙ (to {p = p} (p * d) (ap (λ t. t * d) sum))
+      ∙ mul-p d in
+  let zeros : 0 + 0 ≡ 0 = omega in
+  let pair : C p ((pd * d + pd * d) + (d * d + d * d)) 0 =
+    (to {p = p} ((pd * d + d * d) + (pd * d + d * d)) (omega only))
+      ∙ cadd {p = p} {a = pd * d + d * d} {b = 0} {c = pd * d + d * d} {d = 0} cross cross
+      ∙ to {p = p} 0 zeros in
+  let grown : C p ((pd * pd + (pd * d + pd * d) + d * d) + d * d) (0 + d * d) =
+    cadd opened (to {p = p} (d * d) refl) in
+  let shape :
+      pd * pd + ((pd * d + pd * d) + (d * d + d * d))
+        ≡ (pd * pd + (pd * d + pd * d) + d * d) + d * d = omega in
+  let regrouped :
+      C p (pd * pd + ((pd * d + pd * d) + (d * d + d * d))) (d * d) =
+    (to {p = p} ((pd * pd + (pd * d + pd * d) + d * d) + d * d) shape)
+      ∙ grown
+      ∙ (to {p = p} (d * d) (omega only)) in
+  let back : C p 0 ((pd * d + pd * d) + (d * d + d * d)) = sym pair in
+  let zeroed :
+      C p (pd * pd + ((pd * d + pd * d) + (d * d + d * d))) (pd * pd + 0) =
+    sym (cadd (to {p = p} (pd * pd) refl) back) in
+  (to {p = p} (pd * pd + 0) (omega only)) ∙ sym zeroed ∙ regrouped
+
+-- The square of that modular difference is the square of the gap.
+pub subm-lt-sq : (a b : ℕ) → a < b → b < p → a < p →
+    C p (subm a b * subm a b) ((b - a) * (b - a))
+subm-lt-sq a b lt lb la =
+  let d = b - a in
+  let gap : subm a b ≡ p - d = subm-gap a b lt lb la in
+  let pos : 0 < d = gap-pos a b lt lb in
+  let small : d < p = omega (lt, lb) in
+  cof (ap (λ t. t * t) gap) ∙ opp-sq d pos small
+
+mulm-prod : (a b : ℕ) → C p (mulm a b) (a * b)
+mulm-prod a b = mulm-c a b
+
+-- u-sum + A + u2 + u3 is B λ^2.
+pub u-sum-plus : (cb u2 v2 u3 v3 : ℕ) →
+    C p (u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3)))
+      (cb * (lam-sum cb u2 v2 u3 v3 * lam-sum cb u2 v2 u3 v3))
+unfolding u-sum
+u-sum-plus cb u2 v2 u3 v3 =
+  let lam = lam-sum cb u2 v2 u3 v3 in
+  let inner = subm (mulm cb (mulm lam lam)) curve_a in
+  let us = subm inner (addm u2 u3) in
+  let h1 : C p (us + addm u2 u3) inner = sub-c inner (addm u2 u3) in
+  let h2 : C p (inner + curve_a) (mulm cb (mulm lam lam)) =
+    sub-c (mulm cb (mulm lam lam)) curve_a in
+  let sum : C p ((us + addm u2 u3) + curve_a) (mulm cb (mulm lam lam)) =
+    cadd h1 (to {p = p} curve_a refl) ∙ h2 in
+  let uu : C p (addm u2 u3) (u2 + u3) = addm-c u2 u3 in
+  let start : C p (us + (curve_a + (u2 + u3))) (us + ((u2 + u3) + curve_a)) =
+    cadd (to {p = p} us refl) (to {p = p} ((u2 + u3) + curve_a) (add_comm curve_a (u2 + u3))) in
+  let assoc : C p (us + ((u2 + u3) + curve_a)) ((us + (u2 + u3)) + curve_a) =
+    to {p = p} ((us + (u2 + u3)) + curve_a) (sym (add_assoc us (u2 + u3) curve_a)) in
+  let swapped : C p ((us + (u2 + u3)) + curve_a) ((us + addm u2 u3) + curve_a) =
+    cadd (cadd (to {p = p} us refl) (sym uu)) (to {p = p} curve_a refl) in
+  start ∙ assoc ∙ swapped ∙ sum
+    ∙ mulm-prod cb (mulm lam lam)
+    ∙ cmul-l cb (mulm-prod lam lam)
+
+pub u-diff-plus : (cb u2 v2 u3 v3 : ℕ) →
+    C p (u-diff cb u2 v2 u3 v3 + (curve_a + (u3 + u2)))
+      (cb * (lam-diff cb u2 v2 u3 v3 * lam-diff cb u2 v2 u3 v3))
+unfolding u-diff
+u-diff-plus cb u2 v2 u3 v3 =
+  let lam = lam-diff cb u2 v2 u3 v3 in
+  let inner = subm (mulm cb (mulm lam lam)) curve_a in
+  let ud = subm inner (addm u3 u2) in
+  let h1 : C p (ud + addm u3 u2) inner = sub-c inner (addm u3 u2) in
+  let h2 : C p (inner + curve_a) (mulm cb (mulm lam lam)) =
+    sub-c (mulm cb (mulm lam lam)) curve_a in
+  let sum : C p ((ud + addm u3 u2) + curve_a) (mulm cb (mulm lam lam)) =
+    cadd h1 (to {p = p} curve_a refl) ∙ h2 in
+  let uu : C p (addm u3 u2) (u3 + u2) = addm-c u3 u2 in
+  let start : C p (ud + (curve_a + (u3 + u2))) (ud + ((u3 + u2) + curve_a)) =
+    cadd (to {p = p} ud refl) (to {p = p} ((u3 + u2) + curve_a) (add_comm curve_a (u3 + u2))) in
+  let assoc : C p (ud + ((u3 + u2) + curve_a)) ((ud + (u3 + u2)) + curve_a) =
+    to {p = p} ((ud + (u3 + u2)) + curve_a) (sym (add_assoc ud (u3 + u2) curve_a)) in
+  let swapped : C p ((ud + (u3 + u2)) + curve_a) ((ud + addm u3 u2) + curve_a) =
+    cadd (cadd (to {p = p} ud refl) (sym uu)) (to {p = p} curve_a refl) in
+  start ∙ assoc ∙ swapped ∙ sum
+    ∙ mulm-prod cb (mulm lam lam)
+    ∙ cmul-l cb (mulm-prod lam lam)
+
+sq-regroup : (l d : ℕ) → (l * l) * (d * d) ≡ (l * d) * (l * d)
+sq-regroup l d = omega
+
+scale-regroup : (cb l d : ℕ) → (cb * (l * l)) * (d * d) ≡ cb * ((l * d) * (l * d))
+scale-regroup cb l d = omega
+
+-- (u-sum + A + u2 + u3) times the squared u-difference is B times the squared v-difference.
+pub sum-cleared : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p ((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+      (cb * (subm v3 v2 * subm v3 v2))
+sum-cleared inv cb u2 v2 u3 v3 l2 l3 ne =
+  let d = du u3 u2 in
+  let lam = lam-sum cb u2 v2 u3 v3 in
+  let dv = subm v3 v2 in
+  let plus = u-sum-plus cb u2 v2 u3 v3 in
+  let scaled : C p ((u-sum cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (d * d))
+      ((cb * (lam * lam)) * (d * d)) =
+    cmul-r plus (d * d) in
+  let regrouped : C p ((cb * (lam * lam)) * (d * d)) (cb * ((lam * d) * (lam * d))) =
+    to {p = p} (cb * ((lam * d) * (lam * d))) (scale-regroup cb lam d) in
+  let slope : C p (lam * d) dv = slope-sum inv cb u2 v2 u3 v3 l2 l3 ne in
+  let squared : C p ((lam * d) * (lam * d)) (dv * dv) = cmul slope slope in
+  scaled ∙ regrouped ∙ cmul-l cb squared
+
+-- The same clearing for the difference chord. Its v-side is the sum of the v-coordinates.
+pub diff-cleared : Inverts → (cb u2 v2 u3 v3 : ℕ) →
+    u2 < p → u3 < p → ¬ (u2 ≡ u3) →
+    C p ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (du u3 u2 * du u3 u2))
+      (cb * ((v2 + v3) * (v2 + v3)))
+diff-cleared inv cb u2 v2 u3 v3 l2 l3 ne =
+  let d = du u3 u2 in
+  let lam = lam-diff cb u2 v2 u3 v3 in
+  let sv = v2 + v3 in
+  let plus0 = u-diff-plus cb u2 v2 u3 v3 in
+  let plus : C p (u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) (cb * (lam * lam)) =
+    (to {p = p} (u-diff cb u2 v2 u3 v3 + (curve_a + (u3 + u2)))
+        (ap (λ t. u-diff cb u2 v2 u3 v3 + (curve_a + t)) (add_comm u2 u3)))
+      ∙ plus0 in
+  let scaled : C p ((u-diff cb u2 v2 u3 v3 + (curve_a + (u2 + u3))) * (d * d))
+      ((cb * (lam * lam)) * (d * d)) =
+    cmul-r plus (d * d) in
+  let regrouped : C p ((cb * (lam * lam)) * (d * d)) (cb * ((lam * d) * (lam * d))) =
+    to {p = p} (cb * ((lam * d) * (lam * d))) (scale-regroup cb lam d) in
+  let slope : C p (lam * d) sv = slope-diff inv cb u2 v2 u3 v3 l2 l3 ne in
+  let squared : C p ((lam * d) * (lam * d)) (sv * sv) = cmul slope slope in
+  scaled ∙ regrouped ∙ cmul-l cb squared

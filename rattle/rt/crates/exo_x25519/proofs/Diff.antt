@@ -1,0 +1,72 @@
+-- The difference of the chord sum and its first point: if B = A + Q, the chord through
+-- B and -A has u-coordinate u(Q). That is the u-diff the differential addition reads.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from Rattle.exo_x25519_rt.crate.proofs.Chord use du, lam-diff, slope-diff, subm-nz, u-diff
+from Rattle.exo_x25519_rt.crate.proofs.ChordId use cancel-factor
+from Rattle.exo_x25519_rt.crate.proofs.ChordOn use eq-of-c
+from Rattle.exo_x25519_rt.crate.proofs.ChordU use u-diff-plus
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul-l, cmul-r
+from Rattle.exo_x25519_rt.crate.proofs.Mod use addm-c, mulm-c, sub-c, subm-lt
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, Point, addm, affine, curve_a, infinity, mulm, subm, through
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub pu : Point → ℕ
+pu infinity = 0
+pu (affine u _) = u
+
+abbrev pub pv : Point → ℕ
+pv infinity = 0
+pv (affine _ v) = v
+
+-- The difference chord, for the residues `through` computes.
+diff-core : Inverts → (b l uA vA uQ : ℕ) → uA < p → uQ < p →
+    ¬ (uA ≡ subm (subm (mulm b (mulm l l)) 486662) (addm uA uQ)) →
+    u-diff b uA vA (subm (subm (mulm b (mulm l l)) 486662) (addm uA uQ))
+        (subm (mulm l (subm uA (subm (subm (mulm b (mulm l l)) 486662) (addm uA uQ)))) vA)
+      ≡ uQ
+unfolding curve_a
+diff-core inv b l uA vA uQ lA lQ ne =
+  let w = subm (mulm b (mulm l l)) 486662 in
+  let uB = subm w (addm uA uQ) in
+  let eB = subm uA uB in
+  let vB = subm (mulm l eB) vA in
+  let lB : uB < p = subm-lt w (addm uA uQ) in
+  let ld = lam-diff b uA vA uB vB in
+  let dd = du uB uA in
+  let sL : C p (ld * dd) (vA + vB) = slope-diff inv b uA vA uB vB lA lB ne in
+  let h4 : C p (eB + uB) uA = sub-c uA uB in
+  let hd : C p (dd + uA) uB = sub-c uB uA in
+  let h5 : C p (vB + vA) (l * eB) = sub-c (mulm l eB) vA ∙ mulm-c l eB in
+  let ed : C p (eB + dd) 0 = omega (h4, hd) in
+  let led : C p (l * (eB + dd)) (l * 0) = cmul-l {p = p} {a = eB + dd} {b = 0} l ed in
+  let sum0 : C p ((ld + l) * dd) (0 * dd) = omega (sL, h5, led) in
+  let ndd : ¬ (dd % p ≡ 0) = subm-nz uB uA lB lA (λ e. ne (sym e)) in
+  let ll0 : C p (ld + l) 0 = cancel-factor inv (ld + l) 0 dd ndd sum0 in
+  let a1 : C p ((ld + l) * ld) (0 * ld) = cmul-r {p = p} {a = ld + l} {b = 0} ll0 ld in
+  let a2 : C p ((ld + l) * l) (0 * l) = cmul-r {p = p} {a = ld + l} {b = 0} ll0 l in
+  let sq : C p (ld * ld) (l * l) = omega (a1, a2) in
+  let pl : C p (u-diff b uA vA uB vB + (486662 + (uB + uA))) (b * (ld * ld)) =
+    u-diff-plus b uA vA uB vB in
+  let s1 : C p (uB + addm uA uQ) w = sub-c w (addm uA uQ) in
+  let s2 : C p (w + 486662) (mulm b (mulm l l)) = sub-c (mulm b (mulm l l)) 486662 in
+  let s4 : C p (mulm b (mulm l l)) (b * (l * l)) = mulm-c b (mulm l l) ∙ cmul-l b (mulm-c l l) in
+  let h3 : C p (uB + 486662 + uA + uQ) (b * (l * l)) = omega (s1, s2, addm-c uA uQ, s4) in
+  let r : C p (u-diff b uA vA uB vB) uQ = omega (pl, cmul-l b sq, h3) in
+  eq-of-c (subm-lt (subm (mulm b (mulm (lam-diff b uA vA uB vB) (lam-diff b uA vA uB vB))) curve_a)
+      (addm uB uA)) lQ r
+
+pub diff-through : Inverts → (b l uA vA uQ uB vB : ℕ) → uA < p → uQ < p →
+    through b l uA vA uQ ≡ affine uB vB → ¬ (uA ≡ uB) → u-diff b uA vA uB vB ≡ uQ
+unfolding through curve_a
+diff-through inv b l uA vA uQ uB vB lA lQ e ne =
+  let w = subm (mulm b (mulm l l)) 486662 in
+  let uB' = subm w (addm uA uQ) in
+  let vB' = subm (mulm l (subm uA uB')) vA in
+  let eu : uB' ≡ uB = ap pu e in
+  let ev : vB' ≡ vB = ap pv e in
+  let ne' : ¬ (uA ≡ uB') = λ h. ne (h ∙ eu) in
+  let r : u-diff b uA vA uB' vB' ≡ uQ = diff-core inv b l uA vA uQ lA lQ ne' in
+  subst (λ y. u-diff b uA vA uB y ≡ uQ) ev (subst (λ x. u-diff b uA vA x vB' ≡ uQ) eu r)

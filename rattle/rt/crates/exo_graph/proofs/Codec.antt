@@ -13,7 +13,7 @@ from Rattle.exo_graph_rt.crate.needs use
     codec-encode-returns-goal, codec-put_all-loop-i-preserved-goal, codec-put_bytes-loop-i-preserved-goal,
     codec-put_bytes-returns-goal, codec-read_bytes-returns-goal, codec-read_sites-loop-here-preserved-goal,
     codec-read_syms-loop-node-preserved-goal, codec-read_u32-returns-clause-took-goal, codec-read_u32s-loop-k-preserved-goal,
-    codec-read_u32s-returns-goal, codec-decode-loop-k-preserved-goal, codec-decode-loop-k-2-preserved-goal,
+    codec-read_u32s-returns-goal, codec-decode-loop-k-preserved-goal, codec-read_files-loop-k-preserved-goal,
     codec-decode-returns-goal
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
@@ -212,7 +212,8 @@ codec-read_u32s-loop-k-preserved known =
     ( omega (inv.0, grown, length-append known.loop-k.values [ v ], known.k.is)
     , put_more put32 (take known.args.at.old known.args.bytes.now) _ known.loop-k.values known.borrow-push.new v _
         (sym inv.1) known.push.ensures.value took
-    , omega (known.k.is, known.loop-k-test.is) )
+    , omega (known.k.is, known.loop-k-test.is)
+    , omega (inv.3, (known.read_u32.ensures.read v known.in-Ok.is).0, known.k.is) )
 
 pub codec-read_u32s-returns {𝓁} : codec-read_u32s-returns-goal {𝓁}
 codec-read_u32s-returns known vs e =
@@ -269,8 +270,13 @@ codec-read_syms-loop-node-preserved known =
     let e11 : get_elem? V 11 ≡ Some known.element-value-12.value =
         subst (λ l. get_elem? l 11 ≡ Some known.element-value-12.value) known.deref-12.ensures.value known.element-value-12.is in
     let whole : V ≡ [ known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value, known.element-value-5.value, known.element-value-6.value, known.element-value-7.value, known.element-value-8.value, known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value ] = of_gets_from V 0 [ known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value, known.element-value-5.value, known.element-value-6.value, known.element-value-7.value, known.element-value-8.value, known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value ] (omega r.0) (e0, (e1, (e2, (e3, (e4, (e5, (e6, (e7, (e8, (e9, (e10, (e11, tt)))))))))))) in
-    put_more (λ (acc : List ℕ) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take known.args.at.old known.args.bytes.now) T known.loop-node.syms known.borrow-push.new _ _
-      (sym known.loop-node.invariant) known.push.ensures.value (r.1 ∙ ap (put_each put32 T) whole)
+    let inv = known.loop-node.invariant in
+    let grown : length known.borrow-push.new ≡ length (known.loop-node.syms ++ [ _ ]) = ap length known.push.ensures.value in
+    ( omega (inv.0, grown, length-append known.loop-node.syms [ _ ], known.node.is)
+    , omega (known.node.is, known.loop-node-test.is)
+    , omega (inv.2, known.read_u32s.ensures.moved V known.in-Ok.is, known.node.is)
+    , put_more (λ (acc : List ℕ) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take known.args.at.old known.args.bytes.now) T known.loop-node.syms known.borrow-push.new _ _
+        (sym inv.3) known.push.ensures.value (r.1 ∙ ap (put_each put32 T) whole) )
 
 pub codec-read_sites-loop-here-preserved {𝓁} : codec-read_sites-loop-here-preserved-goal {𝓁}
 codec-read_sites-loop-here-preserved known =
@@ -294,8 +300,13 @@ codec-read_sites-loop-here-preserved known =
     let e7 : get_elem? V 7 ≡ Some known.element-value-8.value =
         subst (λ l. get_elem? l 7 ≡ Some known.element-value-8.value) known.deref-8.ensures.value known.element-value-8.is in
     let whole : V ≡ [ known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value, known.element-value-5.value, known.element-value-6.value, known.element-value-7.value, known.element-value-8.value ] = of_gets_from V 0 [ known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value, known.element-value-5.value, known.element-value-6.value, known.element-value-7.value, known.element-value-8.value ] (omega r.0) (e0, (e1, (e2, (e3, (e4, (e5, (e6, (e7, tt)))))))) in
-    put_more (λ (acc : List ℕ) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take known.args.at.old known.args.bytes.now) T known.loop-here.sites known.borrow-push.new _ _
-      (sym known.loop-here.invariant) known.push.ensures.value (r.1 ∙ ap (put_each put32 T) whole)
+    let inv = known.loop-here.invariant in
+    let grown : length known.borrow-push.new ≡ length (known.loop-here.sites ++ [ _ ]) = ap length known.push.ensures.value in
+    ( omega (inv.0, grown, length-append known.loop-here.sites [ _ ], known.here.is)
+    , omega (known.here.is, known.loop-here-test.is)
+    , omega (inv.2, known.read_u32s.ensures.moved V known.in-Ok.is, known.here.is)
+    , put_more (λ (acc : List ℕ) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take known.args.at.old known.args.bytes.now) T known.loop-here.sites known.borrow-push.new _ _
+        (sym inv.3) known.push.ensures.value (r.1 ∙ ap (put_each put32 T) whole) )
 
 -- ---- decode
 
@@ -325,28 +336,32 @@ layout_cong {F} {Y} {T} {pf} {py} {pt} {a0} {a1} {a2} {a3} {a4} {a5} {b0} {b1} {
 pub codec-decode-loop-k-preserved {𝓁} : codec-decode-loop-k-preserved-goal {𝓁}
 codec-decode-loop-k-preserved known =
     let inv = known.loop-k.invariant in
+    let fr = known.in-Ok-read_bytes-2.field-0.now in
+    let v = known.element-fwd_res.value in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , known.push.ensures.value ∙ ap (λ t. t ++ [ v ]) inv.1 ∙ sym (take_next fr known.loop-k.k known.element-fwd_res.is)
+        ∙ ap (λ m. take m fr) (sym known.k.is) )
+
+pub codec-read_files-loop-k-preserved {𝓁} : codec-read_files-loop-k-preserved-goal {𝓁}
+codec-read_files-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
     let xs = known.args.bytes.now in
-    let path = known.in-Ok-read_u32-2.field-0 in
-    let lang = known.in-Ok-read_u32-3.field-0 in
-    let blob = known.in-Ok-read_u64-2.field-0 in
-    let t1 = known.read_u32-2.ensures.took path known.in-Ok-read_u32-2.is in
-    let t2 = known.read_u32-3.ensures.took lang known.in-Ok-read_u32-3.is in
-    let t3 = known.read_u64-2.ensures.took blob known.in-Ok-read_u64-2.is in
-    let e : take known.borrow-read_u64-2.new xs ≡ put64 (put32 (put32 (take known.loop-k.at xs) path) lang) blob =
+    let path = known.in-Ok.field-0 in
+    let lang = known.in-Ok-read_u32.field-0 in
+    let blob = known.in-Ok-read_u64.field-0 in
+    let t1 = known.read_u32.ensures.took path known.in-Ok.is in
+    let t2 = known.read_u32-2.ensures.took lang known.in-Ok-read_u32.is in
+    let t3 = known.read_u64.ensures.took blob known.in-Ok-read_u64.is in
+    let m1 = (known.read_u32.ensures.read path known.in-Ok.is).0 in
+    let m2 = (known.read_u32-2.ensures.read lang known.in-Ok-read_u32.is).0 in
+    let m3 = known.read_u64.ensures.moved blob known.in-Ok-read_u64.is in
+    let e : take known.borrow-read_u64.new xs ≡ put64 (put32 (put32 (take known.loop-k.at xs) path) lang) blob =
         t3 ∙ ap (λ o. put64 o blob) (t2 ∙ ap (λ o. put32 o lang) t1) in
     let grown : length known.borrow-push.new ≡ length (known.loop-k.files ++ [ _ ]) = ap length known.push.ensures.value in
     ( omega (inv.0, grown, length-append known.loop-k.files [ _ ], known.k.is)
     , omega (known.k.is, known.loop-k-test.is)
-    , put_more (λ (acc : List ℕ) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) _ _ known.loop-k.files known.borrow-push.new _ _ (sym inv.2) known.push.ensures.value e )
-
-pub codec-decode-loop-k-2-preserved {𝓁} : codec-decode-loop-k-2-preserved-goal {𝓁}
-codec-decode-loop-k-2-preserved known =
-    let inv = known.loop-k-2.invariant in
-    let fr = known.in-Ok-read_bytes-2.field-0.now in
-    let v = known.element-fwd_res.value in
-    ( omega (inv.0, known.loop-k-2-test.is, known.len-6.ensures.value, known.k.is)
-    , known.push-2.ensures.value ∙ ap (λ t. t ++ [ v ]) inv.1 ∙ sym (take_next fr known.loop-k-2.k known.element-fwd_res.is)
-        ∙ ap (λ m. take m fr) (sym known.k.is) )
+    , omega (inv.2, m1, m2, m3, known.k.is)
+    , put_more (λ (acc : List ℕ) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) _ _ known.loop-k.files known.borrow-push.new _ _ (sym inv.3) known.push.ensures.value e )
 
 pub codec-decode-returns {𝓁} : codec-decode-returns-goal {𝓁}
 codec-decode-returns known g e =
@@ -408,8 +423,9 @@ codec-decode-returns known g e =
         let tx = known.in-Ok-read_bytes.field-0 in
         let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
         let t5 = step_app _ _ _ _ r5.1 t4 in
-        let inv = known.loop-k.invariant in
-        let t6 = step_each _ _ _ known.loop-k.files _ inv.2 t5 in
+        let fs = known.in-Ok-read_files.field-0 in
+        let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+        let t6 = step_each _ _ _ fs _ r6.1 t5 in
         let fsy = known.in-Ok-read_u32s-3.field-0 in
         let r7 = known.read_u32s-3.ensures.value fsy known.in-Ok-read_u32s-3.is in
         let t7 = step_each put32 _ _ fsy _ r7.1 t6 in
@@ -417,9 +433,9 @@ codec-decode-returns known g e =
         let r8 = known.read_u32s-4.ensures.value fse known.in-Ok-read_u32s-4.is in
         let t8 = step_each put32 _ _ fse _ r8.1 t7 in
         let ys = known.in-Ok-read_syms.field-0 in
-        let t9 = step_each _ _ _ ys _ (known.read_syms.ensures.value ys known.in-Ok-read_syms.is) t8 in
+        let t9 = step_each _ _ _ ys _ (known.read_syms.ensures.value ys known.in-Ok-read_syms.is).1 t8 in
         let ts = known.in-Ok-read_sites.field-0 in
-        let t10 = step_each _ _ _ ts _ (known.read_sites.ensures.value ts known.in-Ok-read_sites.is) t9 in
+        let t10 = step_each _ _ _ ts _ (known.read_sites.ensures.value ts known.in-Ok-read_sites.is).1 t9 in
         let fo = known.in-Ok-read_u32s-5.field-0 in
         let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
         let t11 = step_each put32 _ _ fo _ r11.1 t10 in
@@ -450,12 +466,12 @@ codec-decode-returns known g e =
         let h0 = clamp_lt c0 (omega (known.ranges-n_str.n_str, known.if-n_str-eq4294967295.is)) ∙ ap clamp32 n0 in
         let n1 : c1 ≡ length g.str_text = sym r5.0 ∙ ap length txt in
         let h1 = clamp_le c1 (omega (known.ranges-n_text.n_text)) ∙ ap clamp32 n1 in
-        let n2 : c2 ≡ length g.files = omega (inv.0, inv.1, known.loop-k-test.is, ap length gx2) in
+        let n2 : c2 ≡ length g.files = omega (r6.0, ap length gx2) in
         let h2 = clamp_lt c2 (omega (known.ranges-n_files.n_files, known.if-n_files-eq4294967295.is)) ∙ ap clamp32 n2 in
         let tables = way.ranges-p.p-invariant.tables in
         let asc3 = known.ascends_to-2.ensures.value known.if-not-ascends_to-2.is in
         let last3 : get_elem? fsy (length fsy - 1) ≡ Some c3 =
-            subst (λ l. get_elem? l (length l - 1) ≡ Some c3) known.deref-3.ensures.value asc3.2 in
+            subst (λ l. get_elem? l (length l - 1) ≡ Some c3) known.deref-4.ensures.value asc3.2 in
         let lastq3 : get_elem? fsy (length fsy - 1) ≡ Some (length q.syms) =
             subst (λ l. get_elem? l (length l - 1) ≡ Some (length q.syms)) pr.3 tables.1.2 in
         let n3 : c3 ≡ length g.syms = cc (sym last3 ∙ lastq3) ∙ sym (ap length (sym (ap (λ r. r.syms) gf) ∙ fi.5)) in
@@ -469,8 +485,8 @@ codec-decode-returns known g e =
         let h4 = clamp_lt c4 (omega (known.ranges-n_sites.n_sites, known.if-n_sites-eq4294967295.is)) ∙ ap clamp32 n4 in
         let n5 : c5 ≡ length g.fwd_dst = sym r12.0 ∙ sym (ap length gx8) in
         let h5 = clamp_le c5 (omega (known.ranges-n_edges.n_edges)) ∙ ap clamp32 n5 in
-        let inv2 = known.loop-k-2.invariant in
+        let inv2 = known.loop-k.invariant in
         let res : fr.now ≡ g.fwd_res =
-            sym (take_of_length-le fr.now (omega (known.loop-k-2-test.is, known.len-6.ensures.value))) ∙ sym inv2.1 ∙ sym gx9 in
+            sym (take_of_length-le fr.now (omega (known.loop-k-test.is, known.len.ensures.value))) ∙ sym inv2.1 ∙ sym gx9 in
         main ∙ layout_cong h0 h1 h2 h3 h4 h5 (sym gx0) txt (sym gx2) (sym gx3) (sym gx4) (sym gx5) (sym gx6) (sym gx7) (sym gx8) res
     ]

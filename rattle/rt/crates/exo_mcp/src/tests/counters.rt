@@ -5,10 +5,12 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 /// xorshift64, so a failing case can be found again.
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-    fn roll(&mut self, below: u64) -> u64 {
+    #[partial]
+    #[unconfined]
+    pub fn roll(&mut self, below: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -19,6 +21,8 @@ impl Dice {
 const KEYS: [&str; 6] = ["a", "b", "c", "d", "é", ""];
 
 #[test]
+#[partial]
+#[unconfined]
 fn attempts_match_the_rust_twin() {
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
     let start = Instant::now();
@@ -56,6 +60,8 @@ fn attempts_match_the_rust_twin() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn lines_match_the_rust_twin() {
     let mut dice = Dice(0x2545_f491_4f6c_dd1d);
     let mut steps = 0;
@@ -118,6 +124,8 @@ fn lines_match_the_rust_twin() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn session_caps_match_the_rust_twin() {
     let mut frees: Vec<usize> = (0..600).collect();
     frees.extend([usize::MAX, usize::MAX - 1, usize::MAX / 2, 1 << 20]);
@@ -159,6 +167,8 @@ struct Pieces<'a> {
 }
 
 impl Read for Pieces<'_> {
+    #[partial]
+    #[unconfined]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self.sizes.last() {
             Some(0) => {
@@ -180,6 +190,8 @@ impl Read for Pieces<'_> {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn lines_in_pieces_match_the_rust_twin() {
     let mut dice = Dice(0x1234_5678_9abc_def1);
     let mut lines = 0;
@@ -244,6 +256,8 @@ fn lines_in_pieces_match_the_rust_twin() {
 }
 
 #[test]
+#[partial]
+#[unconfined]
 fn parse_words_match_the_rust_twin() {
     let seeds: &[&[u8]] = &[
         b"{\"a\":[1,2.5e3,\"x\\u00e9\",null,true],\"b\":{}}",

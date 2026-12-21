@@ -4,7 +4,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 # exo_cli_rt so that its differential tests can link the Rust-dialect twin beside it.
 # The command shell still calls the Rust-dialect crates. `add_server` and `fit_answer`
 # call the proved `exo_json_rt` parser and printer. The exit-code decision is plain
-# Rattle, and so are the decisions and the report of `init`.
+# Rattle, and so are the decisions and the report of `init`, the answer of `status`,
+# and the texts of the tool seam and the servers.
 rattle_library(
     name = "exo_cli_rt",
     # Duration::from_secs in serve, and AtomicU32::new in tests, need const_eval

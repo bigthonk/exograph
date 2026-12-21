@@ -1,0 +1,98 @@
+-- Primes: divisors of a prime, Euclid's lemma, and a least prime factor.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Gcd use Coprime, dvd_of_Coprime
+from native.Nat use
+    dvd-mul_left, dvd_of_mod-eq-zero, dvd_refl, dvd_trans,
+    eq-zero_of_zero-dvd, le_of_dvd, mod-eq-zero_of_dvd, mul-div_cancel', mul-le-mul, pow-suc, pow-zero
+from Rattle.exo_ecdsa_rt.specs.Primality use NoFactorBelow, Prime
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+-- A divisor of a prime is 1 or the prime.
+pub prime-div : {p : ℕ} → Prime p → (k : ℕ) → k ∣ p → (k ≡ 1) ⊎ (k ≡ p)
+prime-div {p} (two, none) k d =
+  let le : k ≤ p = le_of_dvd {m = k} {n = p} (omega (two)) d in
+  let cases : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ (((2 ≤ k) × (k < p)) ⊎ (k ≡ p))) = omega (le) in
+  elim cases [
+    inl z ↦ absurd (omega (two, eq-zero_of_zero-dvd {a = p} (subst (◌∣ p) z d)))
+  | inr r ↦ elim r [
+      inl o ↦ inl o
+    | inr s ↦ elim s [ inl m ↦ absurd (none k m.0 m.1 d) | inr e ↦ inr e ] ] ]
+
+-- A prime that does not divide a is coprime to it.
+pub coprime-of : {p : ℕ} → Prime p → (a : ℕ) → ¬ (p ∣ a) → Coprime a p
+coprime-of {p} h a nd k ka kp =
+  elim (prime-div h k kp) [ inl o ↦ o | inr e ↦ absurd (nd (subst (◌∣ a) e ka)) ]
+
+-- Euclid's lemma.
+pub euclid : {p : ℕ} → Prime p → (a b : ℕ) → p ∣ a * b → ¬ (p ∣ a) → p ∣ b
+euclid {p} h a b d nd = dvd_of_Coprime a p b (coprime-of h a nd) d
+
+pub not-dvd-mul : {p : ℕ} → Prime p → (a b : ℕ) → ¬ (p ∣ a) → ¬ (p ∣ b) → ¬ (p ∣ a * b)
+not-dvd-mul h a b na nb d = nb (euclid h a b d na)
+
+pub not-dvd-pow : {p : ℕ} → Prime p → (a : ℕ) → ¬ (p ∣ a) → (e : ℕ) → ¬ (p ∣ a ^ e)
+not-dvd-pow {p} h a na zero d =
+  let one : p ∣ 1 = subst (p ∣◌) (pow-zero a) d in
+  let le : p ≤ 1 = le_of_dvd {m = p} {n = 1} (omega only) one in
+  omega (h.0, le)
+not-dvd-pow {p} h a na (suc e) d =
+  not-dvd-mul h (a ^ e) a (not-dvd-pow h a na e) na (subst (p ∣◌) (pow-suc a e) d)
+
+-- ---- A least factor
+
+abbrev pub IsLeastFactor : ℕ → ℕ → Type 0
+IsLeastFactor f n = (2 ≤ f) × (f ∣ n) × NoFactorBelow f n
+
+-- The first divisor of n from k on; s bounds the steps.
+abbrev search : ℕ → ℕ → ℕ → ℕ
+search n k zero = n
+search n k (suc s) = cond (eqb (n % k) 0) k (search n (suc k) s)
+
+search-least : (s n k : ℕ) → 2 ≤ k → k ≤ n → n ≤ k + s → NoFactorBelow k n
+    → IsLeastFactor (search n k s) n
+search-least zero n k two le top none =
+  let e : k ≡ n = omega (le, top) in
+  (omega (two, le), dvd_refl n, subst (λ j. NoFactorBelow j n) e none)
+search-least (suc s) n k two le top none =
+    go (eqb (n % k) 0) refl (λ l t. search-least s n (suc k) omega l omega t)
+  where
+    go : (b : Bool) → eqb (n % k) 0 ≡ b
+        → (suc k ≤ n → NoFactorBelow (suc k) n → IsLeastFactor (search n (suc k) s) n)
+        → IsLeastFactor (cond b k (search n (suc k) s)) n
+    go true t rec = (two, dvd_of_mod-eq-zero k ((eqb-eq-true_iff (n % k) 0).0 t), none)
+    go false t rec =
+      let nz : ¬ (n % k ≡ 0) = (eqb-eq-false_iff (n % k) 0).0 t in
+      let nkd : ¬ (k ∣ n) = λ d. nz (mod-eq-zero_of_dvd k d) in
+      let lt : ¬ (k ≡ n) = λ e. nkd (subst (k ∣◌) e (dvd_refl k)) in
+      let none' : NoFactorBelow (suc k) n = λ m m2 ml d.
+        let cases : (m < k) ⊎ (m ≡ k) = omega (ml) in
+        elim cases [ inl l ↦ none m m2 l d | inr e ↦ nkd (subst (◌∣ n) e d) ] in
+      rec (omega (le, lt)) none'
+
+abbrev pub least_factor : ℕ → ℕ
+least_factor n = search n 2 n
+
+pub least : (n : ℕ) → 2 ≤ n → IsLeastFactor (least_factor n) n
+least n two = search-least n n 2 omega two omega (λ m a b d. absurd (omega (a, b)))
+
+-- A least factor is prime.
+pub least-prime : {f n : ℕ} → IsLeastFactor f n → Prime f
+least-prime {f} {n} (two, d, none) = (two, λ m a b md. none m a b (dvd_trans m md d))
+
+-- A least factor below n is at most its root.
+pub least-root : {f n : ℕ} → IsLeastFactor f n → f < n → f * f ≤ n
+least-root {f} {n} (two, d, none) lt =
+  let e : f * (n / f) ≡ n = mul-div_cancel' f d in
+  let cd : n / f ∣ n = subst (n / f ∣◌) e (dvd-mul_left (n / f) f) in
+  let big : ¬ (n / f < f) = go (n / f) refl e cd in
+  let m : f * f ≤ f * (n / f) = mul-le-mul {n₁ = f} {m₁ = f} {n₂ = f} {m₂ = n / f} omega omega in
+  omega (m, e)
+  where
+    go : (x : ℕ) → x ≡ n / f → f * (n / f) ≡ n → n / f ∣ n → x < f → ⊥
+    go zero xe e cd l = let z : f * (n / f) ≡ f * 0 = ap (λ w. f * w) (sym xe) in omega (e, z, lt, two)
+    go (suc zero) xe e cd l = let z : f * (n / f) ≡ f * 1 = ap (λ w. f * w) (sym xe) in omega (e, z, lt)
+    go (suc (suc y)) xe e cd l = none (n / f) (omega (xe)) (omega (xe, l)) cd

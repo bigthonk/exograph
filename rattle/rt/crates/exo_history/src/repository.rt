@@ -1,0 +1,387 @@
+//! What the history model reads from git beyond the commit graph, as a trait: the twin's
+//! `Source` (`source.rs`), with this crate's ids. The queries read through it, in tests
+//! from an in-memory history and in the server from a repository on disk
+//! ([`GitRepository`], over `exo_git_rt`).
+//!
+//! The functions over a `Repository` are total; what a method of the trait does is the
+//! implementation's. [`GitRepository`]'s methods read the disk, so they are
+//! `#[unconfined] #[partial]`, and are the only such code here besides
+//! [`crate::gitload`]'s entry points.
+//!
+//! The conventions are the twin's: names, emails, messages and paths are lossy UTF-8
+//! text, a path that is not UTF-8 is left out, submodule entries are not files, and a
+//! tree past the tree budget is `not_indexed`.
+
+use crate::gitload::{checked, to_git};
+use crate::mailmap::Mailmap;
+use crate::model::ChangeStatus;
+use crate::oid::Oid;
+use crate::owners::{CODEOWNERS_PATHS, OwnerLine, parse_codeowners};
+use crate::source::{Error, Result};
+
+/// An author or committer.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+    /// Unix seconds; 0 when the header cannot be read.
+    pub time: i64,
+}
+
+impl Person {
+    /// No name, no address, time 0: a header that cannot be read.
+    pub fn unknown() -> Person {
+        Person { name: String::new(), email: String::new(), time: 0 }
+    }
+}
+
+/// A commit as the history model reads it.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct CommitInfo {
+    pub oid: Oid,
+    /// First parent first.
+    pub parents: Vec<Oid>,
+    pub author: Person,
+    pub committer: Person,
+    pub message: String,
+}
+
+impl CommitInfo {
+    pub fn subject(&self) -> &str {
+        subject_of(&self.message)
+    }
+
+    pub fn body(&self) -> &str {
+        body_of(&self.message)
+    }
+}
+
+/// The first line of a message, without trailing whitespace: the `commits.subject`
+/// column.
+pub fn subject_of(message: &str) -> &str {
+    let lines = crate::text::lines(message);
+    if lines.is_empty() {
+        return "";
+    }
+    lines[0].trim_end()
+}
+
+/// Everything after the subject line, without the blank lines that separate them and
+/// without trailing whitespace. Trailers are part of it.
+pub fn body_of(message: &str) -> &str {
+    let rest = match message.split_once('\n') {
+        Some((_, rest)) => rest,
+        None => return "",
+    };
+    // `trim_start_matches(['\n', '\r'])`: both are one byte, so any count of them ends
+    // at a character boundary.
+    let bytes = rest.as_bytes();
+    let mut start = 0;
+    'blank: while start < bytes.len() {
+        if bytes[start] != b'\n' && bytes[start] != b'\r' {
+            break;
+        }
+        start += 1;
+    }
+    match rest.get(start..) {
+        Some(body) => body.trim_end(),
+        None => "",
+    }
+}
+
+/// One changed file between two trees. No rename detection.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Change {
+    pub path: String,
+    pub status: ChangeStatus,
+    /// `None` when added.
+    pub old: Option<Oid>,
+    /// `None` when deleted.
+    pub new: Option<Oid>,
+    pub old_mode: Option<u32>,
+    pub new_mode: Option<u32>,
+}
+
+/// A file of a tree: not a directory and not a submodule.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct FileRef {
+    pub mode: u32,
+    pub oid: Oid,
+}
+
+/// Read access to one repository's git data: the twin's `Source`.
+///
+/// Errors: `NotFound` for an object, ref or revision the repository does not hold,
+/// `NotIndexed` for a tree or a change past the tree budget (a "git bomb"), `Internal`
+/// for everything else.
+pub trait Repository {
+    fn commit(&mut self, id: &Oid) -> Result<CommitInfo>;
+    fn has_commit(&mut self, id: &Oid) -> bool;
+    /// What changed between the trees of two commits, in any order; `old == None`
+    /// compares with the empty tree. Submodule entries and paths that are not UTF-8 are
+    /// left out; a file that became a symbolic link (or back) is `TypeChanged`.
+    fn diff_commits(&mut self, old: Option<&Oid>, new: &Oid) -> Result<Vec<Change>>;
+    /// The size of a blob without its content.
+    fn blob_size(&mut self, id: &Oid) -> Result<u64>;
+    fn blob(&mut self, id: &Oid) -> Result<Vec<u8>>;
+    /// The file at `path` in a commit's tree; `None` when the path is absent, a
+    /// directory or a submodule.
+    fn file_at(&mut self, commit: &Oid, path: &str) -> Result<Option<FileRef>>;
+    /// Every file of a commit's tree as `(path, blob)`, sorted by path.
+    fn list_files(&mut self, commit: &Oid) -> Result<Vec<(String, Oid)>>;
+    /// The commit a ref leads to (`refs/notes/ai`), `None` when there is no such ref.
+    fn resolve_ref(&mut self, name: &str) -> Option<Oid>;
+    /// What a caller typed (an id, an abbreviation, a ref name) to a commit.
+    fn resolve_rev(&mut self, text: &str) -> Result<Oid>;
+}
+
+/// What a commit changed against its first parent; a root commit against the empty
+/// tree.
+pub fn changes_of_commit<R: Repository>(repo: &mut R, info: &CommitInfo) -> Result<Vec<Change>> {
+    repo.diff_commits(info.parents.first(), &info.oid)
+}
+
+/// A `.mailmap` or `CODEOWNERS` file larger than this is not read.
+pub const SMALL_FILE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The mode bits of a symbolic link (0120000) under the type mask (0170000).
+const MODE_TYPE_MASK: u32 = 0o170000;
+const MODE_SYMLINK: u32 = 0o120000;
+const MODE_TREE: u32 = 0o040000;
+const MODE_GITLINK: u32 = 0o160000;
+
+/// The text of a small regular file at `commit`, or `None` when it is absent, a symbolic
+/// link, too large or unreadable.
+pub fn small_file<R: Repository>(repo: &mut R, commit: &Oid, path: &str) -> Result<Option<String>> {
+    let entry = match repo.file_at(commit, path)? {
+        Some(entry) => entry,
+        None => return Ok(None),
+    };
+    // The blob of a symbolic link holds its target, not a file.
+    if entry.mode & MODE_TYPE_MASK == MODE_SYMLINK {
+        return Ok(None);
+    }
+    match repo.blob_size(&entry.oid) {
+        Ok(size) => {
+            if size > SMALL_FILE_MAX_BYTES {
+                return Ok(None);
+            }
+        }
+        Err(_) => return Ok(None),
+    }
+    match repo.blob(&entry.oid) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The `.mailmap` at the root of `commit`'s tree; empty when there is none.
+pub fn load_mailmap<R: Repository>(repo: &mut R, commit: &Oid) -> Result<Mailmap> {
+    match small_file(repo, commit, ".mailmap")? {
+        Some(text) => Ok(Mailmap::parse(&text)),
+        None => Ok(Mailmap::default()),
+    }
+}
+
+/// The rule lines of the repository's `CODEOWNERS` at `commit` (`.github/`, then the
+/// root, then `docs/`; the first found wins); empty when there is none.
+pub fn load_codeowners<R: Repository>(repo: &mut R, commit: &Oid) -> Result<Vec<OwnerLine>> {
+    'paths: for i in 0..CODEOWNERS_PATHS.len() {
+        if let Some(text) = small_file(repo, commit, CODEOWNERS_PATHS[i])? {
+            return Ok(parse_codeowners(&text));
+        }
+    }
+    Ok(Vec::new())
+}
+
+// ---- A repository on disk
+
+/// A repository on disk as the history model reads it: the twin's `RepoSource`, over
+/// `exo_git_rt`.
+#[derive(Drop)]
+pub struct GitRepository<'a> {
+    pub repo: &'a mut exo_git_rt::Repo,
+}
+
+impl<'a> GitRepository<'a> {
+    pub fn new(repo: &'a mut exo_git_rt::Repo) -> GitRepository<'a> {
+        GitRepository { repo }
+    }
+}
+
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// The twin's `RepoSource::map_err`: a tree past the budget is `not_indexed`.
+pub fn map_err(e: exo_git_rt::Error) -> Error {
+    match e {
+        exo_git_rt::Error::NotFound(m) => Error::NotFound(m),
+        exo_git_rt::Error::TooLarge(m) => Error::NotIndexed(m),
+        exo_git_rt::Error::Limit(m) => Error::NotIndexed(m),
+        // As `exo_git_rt`'s `Display` words them.
+        exo_git_rt::Error::Io(m) => Error::Internal(prefixed("io: ", &m)),
+        exo_git_rt::Error::Ambiguous(m) => Error::Internal(prefixed("ambiguous: ", &m)),
+        exo_git_rt::Error::Corrupt(m) => Error::Internal(prefixed("corrupt: ", &m)),
+        exo_git_rt::Error::Unsupported(m) => Error::Internal(prefixed("unsupported: ", &m)),
+    }
+}
+
+fn prefixed(first: &str, rest: &str) -> String {
+    let mut text = String::from(first);
+    text.push_str(rest);
+    text
+}
+
+fn person(signature: Option<exo_git_rt::Signature>) -> Person {
+    match signature {
+        Some(s) => Person { name: lossy(&s.name), email: lossy(&s.email), time: s.time },
+        None => Person::unknown(),
+    }
+}
+
+/// An id of this crate as `exo_git_rt`'s; every id here is 20 or 32 bytes.
+fn git_id(oid: &Oid) -> Result<exo_git_rt::Oid> {
+    match to_git(oid) {
+        Some(id) => Ok(id),
+        None => Err(Error::Internal(crate::source::about("id ", oid, " has no exo_git_rt id"))),
+    }
+}
+
+impl Repository for GitRepository<'_> {
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, id: &Oid) -> Result<CommitInfo> {
+        let commit = match self.repo.commit(&git_id(id)?) {
+            Ok(commit) => commit,
+            Err(e) => return Err(map_err(e)),
+        };
+        let mut parents: Vec<Oid> = Vec::with_capacity(commit.parents.len());
+        for parent in &commit.parents {
+            parents.push(checked(parent)?);
+        }
+        Ok(CommitInfo {
+            oid: *id,
+            author: person(commit.author()),
+            committer: person(commit.committer()),
+            message: lossy(&commit.message),
+            parents,
+        })
+    }
+
+    #[unconfined]
+    #[partial]
+    fn has_commit(&mut self, id: &Oid) -> bool {
+        match to_git(id) {
+            Some(id) => self.repo.has_commit(&id),
+            None => false,
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn diff_commits(&mut self, old: Option<&Oid>, new: &Oid) -> Result<Vec<Change>> {
+        let old = match old {
+            Some(old) => Some(git_id(old)?),
+            None => None,
+        };
+        let changes = match self.repo.diff_commits(old.as_ref(), &git_id(new)?, true) {
+            Ok(changes) => changes,
+            Err(e) => return Err(map_err(e)),
+        };
+        let mut out = Vec::with_capacity(changes.len());
+        for change in changes {
+            let path = match String::from_utf8(change.path) {
+                Ok(path) => path,
+                Err(_) => continue,
+            };
+            let old = match &change.old {
+                Some(oid) => Some(checked(oid)?),
+                None => None,
+            };
+            let new = match &change.new {
+                Some(oid) => Some(checked(oid)?),
+                None => None,
+            };
+            out.push(Change {
+                path,
+                status: change.status,
+                old,
+                new,
+                old_mode: change.old_mode,
+                new_mode: change.new_mode,
+            });
+        }
+        Ok(out)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob_size(&mut self, id: &Oid) -> Result<u64> {
+        self.repo.blob_size(&git_id(id)?).map_err(map_err)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob(&mut self, id: &Oid) -> Result<Vec<u8>> {
+        self.repo.blob(&git_id(id)?).map_err(map_err)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn file_at(&mut self, commit: &Oid, path: &str) -> Result<Option<FileRef>> {
+        match self.repo.entry_at(&git_id(commit)?, path.as_bytes()) {
+            Ok(Some(entry)) => {
+                let kind = entry.mode & MODE_TYPE_MASK;
+                if kind == MODE_TREE || kind == MODE_GITLINK {
+                    Ok(None)
+                } else {
+                    Ok(Some(FileRef { mode: entry.mode, oid: checked(&entry.oid)? }))
+                }
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(map_err(e)),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn list_files(&mut self, commit: &Oid) -> Result<Vec<(String, Oid)>> {
+        let listing = match self.repo.list_files(&git_id(commit)?) {
+            Ok(listing) => listing,
+            Err(e) => return Err(map_err(e)),
+        };
+        let mut out = Vec::with_capacity(listing.entries.len());
+        for entry in listing.entries {
+            if entry.mode & MODE_TYPE_MASK == MODE_GITLINK {
+                continue;
+            }
+            if let Ok(path) = String::from_utf8(entry.path) {
+                out.push((path, checked(&entry.oid)?));
+            }
+        }
+        Ok(out)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_ref(&mut self, name: &str) -> Option<Oid> {
+        match self.repo.resolve_ref(name) {
+            // An id this crate cannot hold names nothing here.
+            Ok((_, oid)) => checked(&oid).ok(),
+            Err(_) => None,
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_rev(&mut self, text: &str) -> Result<Oid> {
+        match self.repo.resolve_rev(text) {
+            Ok(oid) => checked(&oid),
+            // An abbreviation that names several objects names no commit.
+            Err(exo_git_rt::Error::Ambiguous(m)) => Err(Error::NotFound(m)),
+            Err(exo_git_rt::Error::Unsupported(m)) => Err(Error::NotFound(m)),
+            Err(e) => Err(map_err(e)),
+        }
+    }
+}

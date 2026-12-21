@@ -130,18 +130,25 @@ pub(crate) fn find_whitespace(s: &str) -> Option<usize>
     None
 }
 
-/// True when `needle` occurs in `hay` at `at`.
+/// True when `needle` occurs in `hay` at `at` (`specs.MarkerAt`).
 #[total]
 pub(crate) fn has_at(hay: &[u8], at: usize, needle: &[u8]) -> bool
     ensures { result ≡ true → at + length needle.now ≤ length hay.now }
+    ensures sound { result ≡ true → specs.MarkerAt hay.now at needle.now }
+    ensures complete { specs.MarkerAt hay.now at needle.now → result ≡ true }
 {
-    match at.checked_add(needle.len()) {
-        Some(end) => match hay.get(at..end) {
-            Some(part) => part == needle,
-            None => false,
-        },
-        None => false,
+    let n = needle.len();
+    if at > hay.len() || hay.len() - at < n {
+        return false;
     }
+    let mut k = 0;
+    while k < n {
+        if hay[at + k] != needle[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
 }
 
 /// The first offset at or after `from` where `needle` occurs in `hay`. `needle` is one
@@ -149,6 +156,13 @@ pub(crate) fn has_at(hay: &[u8], at: usize, needle: &[u8]) -> bool
 #[total]
 pub(crate) fn find_bytes(hay: &[u8], needle: &[u8], from: usize) -> Option<usize>
     ensures { (i : ℕ) → result ≡ Some i → (from ≤ i) × (i + length needle.now ≤ length hay.now) × (1 ≤ length needle.now) }
+    ensures found { (i : ℕ) → result ≡ Some i → specs.MarkerAt hay.now i needle.now }
+    ensures first {
+        (i : ℕ) → result ≡ Some i → (j : ℕ) → from ≤ j → j < i → specs.MarkerAt hay.now j needle.now → ⊥
+    }
+    ensures none {
+        result ≡ None → 1 ≤ length needle.now → (j : ℕ) → from ≤ j → specs.MarkerAt hay.now j needle.now → ⊥
+    }
 {
     if needle.is_empty() || hay.len() < needle.len() {
         return None;

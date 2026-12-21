@@ -17,12 +17,15 @@ from Rattle.exo_regex_rt.crate.given use
     compile-impl-Compiler-emit_hir-size-type, compile-impl-Compiler-emit_concat-size-type,
     compile-impl-Compiler-emit_alt-size-type, compile-impl-Compiler-emit_plus-size-type,
     compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
+    compile-check_hir-size-type, compile-check_concat-size-type, compile-check_alt-size-type,
+    compile-check_repeat-size-type, compile-check_at_least-size-type, compile-check_concat-given, compile-check_alt-given,
+    compile-check_repeat-given, compile-check_at_least-given, compile-ascii_table-given,
     ranges-in_ranges-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
+    AsciiOk, Copies, CopiesBetween, Frag, Frag2, InTurnL, OneOfL, Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
-from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Context, vm-Threads
+from Rattle.exo_regex_rt.types use class-ClassSet, compile-Inst, compile-Program, vm-Context, vm-Threads
 from native.List use get_elem?
 from native.List use take
 from RattleGenerated.Prelude use List, None, Some, [], true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -387,4 +390,57 @@ parse-impl-Parser-maybe_parse_ascii_class = record {
 abbrev pub parse-parse_with {𝓁} : parse-parse_with-given {𝓁, _}
 parse-parse_with = record {
   decode = λ _. ⊤;
+}
+
+-- The checker of the compiled code walks the tree as the compiler did.
+abbrev pub compile-check_hir-size {𝓁} : compile-check_hir-size-type {𝓁}
+compile-check_hir-size insts hir at = 4 * hir_size hir.now
+
+abbrev pub compile-check_concat-size {𝓁} : compile-check_concat-size-type {𝓁}
+compile-check_concat-size insts parts at = 4 * sizes parts.now + 1
+
+abbrev pub compile-check_alt-size {𝓁} : compile-check_alt-size-type {𝓁}
+compile-check_alt-size insts branches at = 4 * sizes branches.now + 1
+
+abbrev pub compile-check_repeat-size {𝓁} : compile-check_repeat-size-type {𝓁}
+compile-check_repeat-size insts min max sub at = 4 * hir_size sub.now + 3
+
+abbrev pub compile-check_at_least-size {𝓁} : compile-check_at_least-size-type {𝓁}
+compile-check_at_least-size insts min sub at = 4 * hir_size sub.now + 2
+
+-- The code checked so far, from `at` to `pos`, matches only the parts checked so far in
+-- turn.
+abbrev pub compile-check_concat {𝓁} : compile-check_concat-given {𝓁, _}
+compile-check_concat = record {
+  parts = λ now. Frag now.insts.now now.args.at now.pos (InTurnL (take now.i now.parts.now));
+}
+
+-- The branches checked so far: a run from `at` reaches the next split at `pos` without
+-- moving, or leaves at `end` with a match of one of them.
+abbrev pub compile-check_alt {𝓁} : compile-check_alt-given {𝓁, _}
+compile-check_alt = record {
+  branches = λ now. Frag2 now.insts.now now.args.at now.pos now.end
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take now.i now.branches.now));
+}
+
+-- The copies checked so far, `i` of them: a run reaches the next copy at `pos` with `i`
+-- matches of `sub`, or leaves at `end` with between `min` and `i - 1`.
+abbrev pub compile-check_repeat {𝓁} : compile-check_repeat-given {𝓁, _}
+compile-check_repeat = record {
+  copies = λ now. Frag2 now.insts.now now.args.at now.pos now.end (Copies now.sub.now now.i)
+    (CopiesBetween now.sub.now now.min now.i);
+}
+
+-- The copies checked so far, one fewer than the counter.
+abbrev pub compile-check_at_least {𝓁} : compile-check_at_least-given {𝓁, _}
+compile-check_at_least = record {
+  copies = λ now. Frag now.insts.now now.args.at now.pos (Copies now.sub.now (now.copies-counter - 1));
+}
+
+-- The table so far: 128 entries for each class before `index`, then those of the
+-- characters before `code`, each true only for a member.
+abbrev pub compile-ascii_table {𝓁} : compile-ascii_table-given {𝓁, _}
+compile-ascii_table = record {
+  sets = λ now. (length now.ascii ≡ now.index * 128) × AsciiOk now.classes.now now.ascii;
+  codes = λ now. (length now.ascii ≡ now.index * 128 + now.code) × AsciiOk now.classes.now now.ascii;
 }

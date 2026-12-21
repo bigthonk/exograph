@@ -2,17 +2,18 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], drop, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], drop, take, false, length, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.exo_notes_gate_rt.specs use all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes
+from Rattle.exo_notes_gate_rt.specs use all, eq_bytes, Bound, Bound_none, sha256, key_bytes, slot_bytes, Within, In
 from Rattle.exo_notes_rt.types use rows-NoteRow as NoteRow
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
-from native.List use set, length-set, length-append
+from native.List use set, length-set, length-append, take-append-drop
 from std.Logic use inl, inr
 from std.Path use ◌∙◌
 from native.List use get_elem?
 from std.List use map
-from std.Path use refl, subst
+from std.Path use refl, subst, sym, ap
+from std.List use append-nil, append_assoc
 
 -- What follows an element.
 pub drop-elem : {A : Type 0} (l : List A) (p : ℕ) (b : A) → get_elem? l p ≡ Some b → drop p l ≡ b ∷ drop (p + 1) l
@@ -81,3 +82,31 @@ pub key-step : (notes : List NoteRow) (texts : List (Option (List ℕ))) (i : �
     → get_elem? notes i ≡ Some r → get_elem? texts i ≡ Some t
     → key_bytes (drop i notes) (drop i texts) ≡ slot_bytes r t ++ key_bytes (drop (i + 1) notes) (drop (i + 1) texts)
 key-step notes texts i r t a b = grind (drop-elem notes i r a, drop-elem texts i t b)
+
+-- ---- Runs of a string
+
+-- The bytes from `i` to `j` of `s` are a run of it.
+pub within-slice : (s : List ℕ) (i j : ℕ) → Within s (drop i (take j s))
+within-slice s i j =
+  (take i (take j s), drop j s, sym (ap (λ t. t ++ drop j s) (take-append-drop i (take j s)) ∙ take-append-drop j s))
+
+-- The bytes from `i` on are a run.
+pub within-drop : (s : List ℕ) (i : ℕ) → Within s (drop i s)
+within-drop s i = (take i s, [], grind (take-append-drop i s, append-nil, append_assoc))
+
+-- The first `i` bytes are a run.
+pub within-take : (s : List ℕ) (i : ℕ) → Within s (take i s)
+within-take s i = ([], drop i s, grind (take-append-drop i s, append-nil, append_assoc))
+
+-- Nothing is a run.
+pub within-nil : (s : List ℕ) → Within s []
+within-nil s = ([], s, refl)
+
+-- A run of a run is a run.
+pub within-trans : (s x y : List ℕ) → Within s x → Within x y → Within s y
+within-trans s x y h k = (h.0 ++ k.0, k.1 ++ h.1, grind (h.2, k.2, append_assoc))
+
+-- What holds of every item of `xs` holds of every item of `ys` when each is one of `xs`.
+pub all-in : {A : Type 0} (f : A → Type 0) (xs ys : List A) → all f xs → all (λ q. In xs q) ys → all f ys
+all-in _ _ [] _ _ = tt
+all-in f xs (y ∷ ys) h k = (all-at f xs k.0.0 y h k.0.1, all-in f xs ys h k.1)

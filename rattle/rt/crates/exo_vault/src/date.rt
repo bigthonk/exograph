@@ -29,12 +29,18 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64
 
 /// The proleptic Gregorian date of a day count since 1970-01-01, which is within 2^47
 /// days of it (any Unix time divided by 86,400 is). The month is 1 to 12 and the day
-/// 1 to 31, and [`days_from_civil`] of the date is `days` again (`round_trip`).
+/// 1 to 31, and [`days_from_civil`] of the date is `days` again (`round_trip`). The
+/// other way round, when `days` is [`days_from_civil`] of a real date, the date is the
+/// one returned (`inverse`).
 #[total]
 pub fn civil_from_days(days: i64) -> (i64, u32, u32)
     requires { specs.small_days days }
     ensures { (1 ≤ result.1) × (result.1 ≤ 12) × (1 ≤ result.2) × (result.2 ≤ 31) }
     ensures round_trip { specs.days_from_civil result.0 result.1 result.2 ≡ days }
+    ensures inverse {
+        (y : ℤ) (m d : ℕ) → specs.small_year y → specs.real_date y m d
+          → days ≡ specs.days_from_civil y m d → (result.0 ≡ y) × (result.1 ≡ m) × (result.2 ≡ d)
+    }
 {
     let (era, doe) = era_of_days(days);
     let (yoe, doy) = year_of_era(doe);
@@ -52,6 +58,10 @@ fn era_of_days(days: i64) -> (i64, i64)
     ensures { (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 146096) }
     ensures sum { result.0 *ℤ pos 146097 +ℤ result.1 ≡ days +ℤ pos 719468 }
     ensures small { (pos 0 -ℤ pos 1000000000 ≤ℤ result.0) × (result.0 ≤ℤ pos 1000000000) }
+    ensures inverse {
+        (era doe : ℤ) → pos 0 ≤ℤ doe → doe ≤ℤ pos 146096 → era *ℤ pos 146097 +ℤ doe ≡ days +ℤ pos 719468
+          → (result.0 ≡ era) × (result.1 ≡ doe)
+    }
 {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -66,6 +76,10 @@ fn year_of_era(doe: i64) -> (i64, i64)
     requires { (pos 0 ≤ℤ doe) × (doe ≤ℤ pos 146096) }
     ensures { (pos 0 ≤ℤ result.0) × (result.0 ≤ℤ pos 399) × (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 365) }
     ensures sum { doe ≡ specs.day_of_era result.0 result.1 }
+    ensures inverse {
+        (yoe doy : ℤ) → pos 0 ≤ℤ yoe → yoe ≤ℤ pos 399 → pos 0 ≤ℤ doy → doy <ℤ specs.march_year_days yoe
+          → doe ≡ specs.day_of_era yoe doy → (result.0 ≡ yoe) × (result.1 ≡ doy)
+    }
 {
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -79,6 +93,10 @@ fn month_day(doy: i64) -> (u32, u32)
     requires { (pos 0 ≤ℤ doy) × (doy ≤ℤ pos 365) }
     ensures { (1 ≤ result.0) × (result.0 ≤ 12) × (1 ≤ result.1) × (result.1 ≤ 31) }
     ensures day { specs.day_of_year result.0 result.1 ≡ doy }
+    ensures inverse {
+        (m d : ℕ) → 1 ≤ m → m ≤ 12 → 1 ≤ d → d ≤ specs.march_month_days m → specs.day_of_year m d ≡ doy
+          → (result.0 ≡ m) × (result.1 ≡ d)
+    }
 {
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
@@ -87,13 +105,16 @@ fn month_day(doy: i64) -> (u32, u32)
 }
 
 #[total]
-fn is_leap(year: i64) -> bool {
+fn is_leap(year: i64) -> bool
+    ensures { result ≡ specs.is_leap year }
+{
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 #[total]
 fn days_in_month(year: i64, month: u32) -> u32
     ensures { result ≤ 31 }
+    ensures days { result ≡ specs.days_in_month year month }
 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -114,6 +135,7 @@ fn days_in_month(year: i64, month: u32) -> u32
 #[total]
 fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
     ensures { (v : ℕ) → result ≡ Some v → v < 10 }
+    ensures digit { result ≡ specs.digit_value (specs.byte bytes.now at) }
 {
     match bytes.get(at) {
         Some(&b) => {
@@ -131,6 +153,7 @@ fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
 #[total]
 fn two_digits(bytes: &[u8], at: usize) -> Option<u32>
     ensures { (v : ℕ) → result ≡ Some v → v < 100 }
+    ensures digits { result ≡ specs.two_at bytes.now at }
 {
     let high = digit_at(bytes, at)?;
     let low = digit_at(bytes, at.checked_add(1)?)?;
@@ -154,8 +177,21 @@ impl NoteDate {
     #[total]
     pub fn parse(s: &str) -> Option<NoteDate>
         ensures { (d : _) → result ≡ Some d → specs.valid_date d.year d.month d.day }
+        ensures real { (d : _) → result ≡ Some d → specs.real_note_date d.year d.month d.day }
+        ensures exact { result ≡ specs.parse_date s.now }
+        ensures width { (d : _) → result ≡ Some d → specs.date_width d.month d.day ≡ length s.now }
     {
-        let b = s.as_bytes();
+        NoteDate::parse_bytes(s.as_bytes())
+    }
+
+    /// [`NoteDate::parse`] on the bytes of a text.
+    #[total]
+    pub(crate) fn parse_bytes(b: &[u8]) -> Option<NoteDate>
+        ensures { (d : _) → result ≡ Some d → specs.valid_date d.year d.month d.day }
+        ensures real { (d : _) → result ≡ Some d → specs.real_note_date d.year d.month d.day }
+        ensures exact { result ≡ specs.parse_date b.now }
+        ensures width { (d : _) → result ≡ Some d → specs.date_width d.month d.day ≡ length b.now }
+    {
         if b.len() != 4 && b.len() != 7 && b.len() != 10 {
             return None;
         }
