@@ -79,9 +79,9 @@ fn keep(list: &[VaultId], ceiling: Ceiling) -> Vec<VaultId>
 }
 
 impl Reach {
-    /// No vault at all.
+    /// No vault at all: the reach of a refused chain (the Rust twin's `Reach::default()`).
     #[total]
-    fn empty() -> Reach
+    pub fn empty() -> Reach
         ensures { (result.read ≡ []) × (result.write ≡ []) }
     {
         Reach { read: Vec::new(), write: Vec::new() }

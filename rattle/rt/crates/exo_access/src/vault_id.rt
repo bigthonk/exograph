@@ -163,7 +163,10 @@ impl VaultId {
 
     /// `None` for `org`.
     #[total]
-    pub fn name(&self) -> Option<&str> {
+    pub fn name(&self) -> Option<&str>
+        ensures none { result ≡ None → vaults.rank self.now.kind ≡ 0 }
+        ensures some { (s : _) → result ≡ Some s → s.now ≡ self.now.name }
+    {
         if kind_rank(self.kind) == 0 { None } else { Some(self.name.as_str()) }
     }
 
