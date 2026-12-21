@@ -42,7 +42,7 @@ lowered tree (`show.rt`).
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
 | `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
-| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, three answers to open goals |
+| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, four answers to open goals |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 | `proofs/Classes.antt` | | `ClassesBelow` only grows with the count, and holds of collected parts |
 | `proofs/Utf8.antt` | | in UTF-8 text a character that starts at a boundary ends at one; two answers |
