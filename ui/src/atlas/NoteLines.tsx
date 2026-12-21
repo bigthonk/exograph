@@ -6,6 +6,7 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 
 import type { ApiError } from '../api/client';
+import { useRetryAfter } from '../api/useRetryAfter';
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { CodeGlyph, LineRow, SupersededGlyph } from '../provenance';
 import type { EvidenceItem, Replacement } from './links';
@@ -15,14 +16,51 @@ export interface ShownLine {
   raw: string | undefined;
 }
 
+/** "1 second", "42 seconds". */
+function seconds(n: number): string {
+  return `${String(n)} second${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * A call that failed, with Try again. After a 429 or 503 that gives `Retry-After`, Try
+ * again keeps its place and focus but does nothing until the wait is over (spec 9).
+ */
 function Failed({ what, error, onRetry }: { what: string; error: ApiError; onRetry: () => void }) {
+  const { total, wait } = useRetryAfter(error);
+  const why = useId();
+  const waiting = wait > 0;
   return (
-    <p role="alert" className="text-sm text-fg-muted">
-      {what} could not be loaded: {error.message}{' '}
-      <button type="button" onClick={onRetry} className="text-accent underline">
-        Try again
-      </button>
-    </p>
+    <div className="text-sm text-fg-muted">
+      <p role="alert">
+        {what} could not be loaded: {error.message}{' '}
+        <button
+          type="button"
+          aria-disabled={waiting || undefined}
+          aria-describedby={waiting ? why : undefined}
+          onClick={() => {
+            if (!waiting) onRetry();
+          }}
+          className={waiting ? 'cursor-not-allowed text-fg-subtle' : 'text-accent underline'}
+        >
+          Try again
+        </button>
+        {waiting ? (
+          <>
+            {/* The count changes each second, so it is shown but not read out. */}
+            <span aria-hidden="true" className="ms-1 tabular-nums">
+              in {String(wait)} s
+            </span>
+            <span id={why} className="sr-only">
+              {`The server asked to wait ${seconds(total ?? wait)} before trying again.`}
+            </span>
+          </>
+        ) : null}
+      </p>
+      {/* Said once, when the wait is over. */}
+      <p role="status" className="sr-only">
+        {total !== undefined && total > 0 && !waiting ? 'You can try again now.' : ''}
+      </p>
+    </div>
   );
 }
 

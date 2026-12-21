@@ -1,11 +1,14 @@
 // Where the atlas gets its graph (design spec 8.1 "Loading the graph", section 12): the
 // overview of readable vaults first, then a vault's notes when it is focused or zoomed,
 // following `cursor` until `more` is false, at most 4 requests in flight and at most
-// 2,000 notes in memory. The store is plain TypeScript, so it is tested without React.
+// 2,000 notes in memory. A 429 or 503 that gives `Retry-After` holds back every
+// request not yet sent until that wait has passed; the one refused is not tried again
+// until the person asks (spec 9). The store is plain TypeScript, so it is tested
+// without React.
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { ApiError, type ApiClient } from '../api/client';
+import { ApiError, MAX_RETRY_AFTER, type ApiClient } from '../api/client';
 import type { Graph, GraphEdge, GraphFolder, GraphQuery } from './types';
 
 /** Anything that answers GET /api/graph: the client, or invented data in the tests. */
@@ -88,6 +91,22 @@ function toApiError(error: unknown): ApiError {
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
+}
+
+/** Resolves after `ms`, or rejects as an abort when `signal` stops first. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('The atlas stopped loading.', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
 }
 
 /** Runs at most `limit` tasks at once, in the order they were asked for. */
@@ -173,6 +192,10 @@ export class AtlasStore {
   private readonly listeners = new Set<() => void>();
   private readonly gate = new Gate(MAX_IN_FLIGHT);
   private controller = new AbortController();
+  /** After a 429 or 503 with `Retry-After`: no request goes out before this (`Date.now()`). */
+  private holdUntil = 0;
+  /** When the wait of each 429 or 503 shown ends (`Date.now()`), from when it was shown. */
+  private readonly deadlines = new WeakMap<ApiError, number>();
   /** Partial vaults being listed again now that there is room. */
   private readonly refilling = new Set<string>();
   /** Each vault's latest listing: pages of an older one are dropped. */
@@ -243,9 +266,74 @@ export class AtlasStore {
     for (const listener of this.listeners) listener();
   }
 
-  private async fetch(query: GraphQuery): Promise<Graph> {
+  /** Asks for `query` once a slot is free and any wait has passed, unless `stale` by then. */
+  private async fetch(query: GraphQuery, stale: () => boolean): Promise<Graph> {
     const signal = this.signal();
-    return this.gate.run(() => this.source.graph(query, { signal }));
+    return this.gate.run(async () => {
+      // Looked at once the slot is ours, so a request already queued when the server
+      // asked for time waits too; a later refusal can lengthen the wait. An answer no
+      // longer wanted (another date, a vault dropped or listed again) is not asked for,
+      // nor waited for: the slot goes to the next in line.
+      for (;;) {
+        if (stale()) throw new DOMException('The answer is no longer wanted.', 'AbortError');
+        const wait = this.holdUntil - Date.now();
+        if (wait <= 0) break;
+        await sleep(wait, signal);
+      }
+      try {
+        return await this.source.graph(query, { signal });
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          (error.status === 429 || error.status === 503) &&
+          error.retryAfter !== undefined
+        ) {
+          const wait = Math.min(error.retryAfter, MAX_RETRY_AFTER) * 1000;
+          this.holdUntil = Math.max(this.holdUntil, Date.now() + wait);
+          this.lengthenWaits();
+        }
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * A 429 or 503 as shown: waiting at least until the store's hold ends, so Try again is
+   * never offered while the store would still hold the request back.
+   */
+  private held(error: ApiError): ApiError {
+    if (error.status !== 429 && error.status !== 503) return error;
+    const now = Date.now();
+    // Its countdown runs from when it was first shown, so it ends at its deadline.
+    const deadline = this.deadlines.get(error) ?? now + (error.retryAfter ?? 0) * 1000;
+    this.deadlines.set(error, deadline);
+    if (this.holdUntil <= deadline) return error;
+    const left = Math.ceil((this.holdUntil - now) / 1000);
+    const longer = new ApiError(
+      error.status,
+      error.code,
+      error.message,
+      error.body,
+      error.field,
+      left,
+    );
+    this.deadlines.set(longer, now + left * 1000);
+    return longer;
+  }
+
+  /** After a refusal lengthened the hold: every 429 or 503 shown waits to its new end. */
+  private lengthenWaits() {
+    const error = this.snapshot.error && this.held(this.snapshot.error);
+    const vaults = new Map(this.snapshot.vaults);
+    let changed = error !== this.snapshot.error;
+    for (const [id, state] of vaults) {
+      if (!state.error) continue;
+      const longer = this.held(state.error);
+      if (longer === state.error) continue;
+      vaults.set(id, { ...state, error: longer });
+      changed = true;
+    }
+    if (changed) this.set({ error, vaults });
   }
 
   /**
@@ -259,7 +347,10 @@ export class AtlasStore {
       ...(this.snapshot.overview ? {} : { status: 'loading' as const }),
     });
     try {
-      const graph = await this.fetch(asOf === null ? {} : { as_of: asOf });
+      const graph = await this.fetch(
+        asOf === null ? {} : { as_of: asOf },
+        () => generation !== this.generation,
+      );
       if (generation !== this.generation) return false;
       const overview: Overview = {
         // Only vaults the session reads, even if an answer named another (spec 8.1).
@@ -297,7 +388,7 @@ export class AtlasStore {
       } else {
         this.set({
           status: this.snapshot.overview ? 'ready' : 'error',
-          error: failure,
+          error: this.held(failure),
           pendingAsOf: undefined,
         });
       }
@@ -325,6 +416,10 @@ export class AtlasStore {
     if (!listed) return;
     this.touch(id);
     const existing = this.snapshot.vaults.get(id);
+    // A vault the server refused for a while is asked for again only by Try again (spec
+    // 9), not by the view coming back to it.
+    const refusal = existing?.status === 'error' ? existing.error : null;
+    if (refusal && (refusal.status === 429 || refusal.status === 503)) return;
     if (existing && existing.status !== 'error') {
       // A vault that stopped at the cap gets the rest once it is focused and room can be
       // made (spec 12); one that cannot fit whole keeps what it has.
@@ -432,7 +527,7 @@ export class AtlasStore {
         if (cursor !== undefined) query.cursor = cursor;
         let page: Graph;
         try {
-          page = await this.fetch(query);
+          page = await this.fetch(query, stale);
         } catch (error) {
           const failure = toApiError(error);
           if (failure.code === 'cursor_expired' && !restarted) {
@@ -500,7 +595,7 @@ export class AtlasStore {
       this.putVault(id, {
         ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',
-        error: failure,
+        error: this.held(failure),
       });
     }
   }
