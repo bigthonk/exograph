@@ -1,0 +1,129 @@
+-- The twins of src/startup.rt, src/dispatch.rt and src/exit.rt.
+--
+-- A twin need not be trusted: the contract of each Rattle function says that it returns
+-- what its twin gives, so a twin that disagreed with the code would fail the build. What
+-- is trusted is that these twins say what `exo_cli::parse_args` and `exo_cli::run_main`
+-- do (`rattle/rust/crates/exo_cli/src/args.rs` and `src/run.rs`); the differential tests
+-- check that on the same inputs.
+
+from RattleGenerated.Prelude use Bool, List, [], cond, false, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exograph_rt.types use
+    dispatch-Answer as Answer, dispatch-Problem as Problem, dispatch-Route as Route, dispatch-Word as Word
+use Rattle.exograph_rt.types as types
+
+-- Startup: which arguments are text.
+
+-- Every argument is UTF-8.
+abbrev pub AllUtf8 : List (List ℕ) → Type 0
+AllUtf8 [] = Unit {0}
+AllUtf8 (x ∷ xs) = IsUtf8 x × AllUtf8 xs
+
+-- `bad` is the first argument that is not UTF-8: those before it are, and it is not.
+abbrev pub FirstNotUtf8 : List (List ℕ) → List ℕ → Type 0
+FirstNotUtf8 args bad =
+    (before : List (List ℕ)) × (after : List (List ℕ))
+    × (args ≡ before ++ bad ∷ after) × AllUtf8 before × ¬ (IsUtf8 bad)
+
+-- The words, as the UTF-8 bytes that `==` on `&str` compares.
+
+abbrev pub w_version : List ℕ
+w_version = [ 45, 45, 118, 101, 114, 115, 105, 111, 110 ]
+
+abbrev pub w_V : List ℕ
+w_V = [ 45, 86 ]
+
+abbrev pub w_help : List ℕ
+w_help = [ 45, 45, 104, 101, 108, 112 ]
+
+abbrev pub w_h : List ℕ
+w_h = [ 45, 104 ]
+
+abbrev pub w_help_word : List ℕ
+w_help_word = [ 104, 101, 108, 112 ]
+
+abbrev pub w_init : List ℕ
+w_init = [ 105, 110, 105, 116 ]
+
+abbrev pub w_serve : List ℕ
+w_serve = [ 115, 101, 114, 118, 101 ]
+
+abbrev pub w_sync : List ℕ
+w_sync = [ 115, 121, 110, 99 ]
+
+abbrev pub w_call : List ℕ
+w_call = [ 99, 97, 108, 108 ]
+
+abbrev pub w_credential : List ℕ
+w_credential = [ 99, 114, 101, 100, 101, 110, 116, 105, 97, 108 ]
+
+abbrev pub w_issue : List ℕ
+w_issue = [ 105, 115, 115, 117, 101 ]
+
+abbrev pub w_revoke : List ℕ
+w_revoke = [ 114, 101, 118, 111, 107, 101 ]
+
+abbrev pub w_list : List ℕ
+w_list = [ 108, 105, 115, 116 ]
+
+-- Dispatch: the table at the top of `exo_cli::parse_args`.
+
+abbrev pub usage : Problem → Route
+usage p = types.dispatch-Route.Answer (types.dispatch-Answer.Usage p)
+
+abbrev pub run : Word → Route
+run w = types.dispatch-Route.Run w
+
+-- After `credential`.
+abbrev pub route_credential : List (List ℕ) → Route
+route_credential [] = usage types.dispatch-Problem.CredentialNeedsSub
+route_credential (sub ∷ _) =
+    cond (text_eq sub w_issue) (run types.dispatch-Word.CredentialIssue)
+    (cond (text_eq sub w_revoke) (run types.dispatch-Word.CredentialRevoke)
+    (cond (text_eq sub w_list) (run types.dispatch-Word.CredentialList)
+    (cond (text_eq sub w_help || text_eq sub w_h) (types.dispatch-Route.Answer types.dispatch-Answer.Help)
+    (usage types.dispatch-Problem.UnknownCredential))))
+
+-- The route of the arguments after the program name.
+abbrev pub route : List (List ℕ) → Route
+route [] = usage types.dispatch-Problem.NoCommand
+route (first ∷ rest) =
+    cond (text_eq first w_version || text_eq first w_V) (types.dispatch-Route.Answer types.dispatch-Answer.Version)
+    (cond (text_eq first w_help || text_eq first w_h || text_eq first w_help_word)
+        (types.dispatch-Route.Answer types.dispatch-Answer.Help)
+    (cond (text_eq first w_init) (run types.dispatch-Word.Init)
+    (cond (text_eq first w_serve) (run types.dispatch-Word.Serve)
+    (cond (text_eq first w_sync) (run types.dispatch-Word.Sync)
+    (cond (text_eq first w_call) (run types.dispatch-Word.Call)
+    (cond (text_eq first w_credential) (route_credential rest)
+    (usage types.dispatch-Problem.UnknownCommand)))))))
+
+-- Exit codes: `exo_cli::run_main` gives 2 (`EXIT_USAGE`) for a command line it cannot
+-- read, and for `--help` and `--version` 0 (`EXIT_OK`) once the text is written and
+-- flushed, else 1 (`EXIT_FAILED`).
+
+abbrev pub is_usage : Answer → Bool
+is_usage (types.dispatch-Answer.Usage _) = true
+is_usage types.dispatch-Answer.Version = false
+is_usage types.dispatch-Answer.Help = false
+
+abbrev pub answer_exit : Answer → Bool → ℕ
+answer_exit (types.dispatch-Answer.Usage _) _ = 2
+answer_exit types.dispatch-Answer.Version written = cond written 0 1
+answer_exit types.dispatch-Answer.Help written = cond written 0 1
+
+-- Routes that this crate answers by printing to standard output (version, help), and
+-- the usage errors of the table.
+
+abbrev pub prints : Route → Bool
+prints (types.dispatch-Route.Answer types.dispatch-Answer.Version) = true
+prints (types.dispatch-Route.Answer types.dispatch-Answer.Help) = true
+prints (types.dispatch-Route.Answer (types.dispatch-Answer.Usage _)) = false
+prints (types.dispatch-Route.Run _) = false
+
+abbrev pub refuses : Route → Bool
+refuses (types.dispatch-Route.Answer (types.dispatch-Answer.Usage _)) = true
+refuses (types.dispatch-Route.Answer types.dispatch-Answer.Version) = false
+refuses (types.dispatch-Route.Answer types.dispatch-Answer.Help) = false
+refuses (types.dispatch-Route.Run _) = false

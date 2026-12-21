@@ -1,0 +1,145 @@
+load("@bazel_tools//tools/build_rules:test_rules.bzl", "file_test")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exograph (issue #10): src/main.rt with
+# startup and dispatch proved, and the commands handed to the Rust-dialect exo_cli with
+# exo_tools behind it, as the Rust binary does. Named exograph_rt so that it can sit
+# beside the Rust twin.
+rattle_binary(
+    name = "exograph_rt",
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_cli",
+        "//rust/crates/exo_config",
+        "//rust/crates/exo_tools",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): unit tests of
+# startup and dispatch, and differential tests against exo_cli, the library that the
+# Rust twin's main is (the twin is a binary, so a test cannot link it).
+rattle_test(
+    name = "exograph_rt_test",
+    size = "small",
+    crate = ":exograph_rt",
+)
+
+# ---------------------------------------------------------------------------
+# The two binaries on the same command lines
+# ---------------------------------------------------------------------------
+#
+# Each case is a list of steps run in one fresh folder: each step is the arguments of
+# one run, as shell words, and may end with a redirection of its own (`>&-` closes
+# standard output, `<in` reads the case's input). Both binaries are copied to the same
+# path and run there with an empty environment (a home of its own, USER=dan, nothing on
+# PATH), so what they print can be compared byte for byte: standard output, standard
+# error and every exit code. (Where a step closes standard output or sends it to
+# /dev/full, nothing reaches the capture, so standard error and the code are compared.) The last item is the exit codes, one per step, that both
+# must give. A Rattle program cannot start another (GUIDE.md, "What is missing"), so the
+# genrule runs them, and the file_test checks its report.
+
+_SESSION = "".join([
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}\\n',
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}\\n',
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\\n',
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}\\n',
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{"nope":1}}}\\n',
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nosuch","arguments":{}}}\\n',
+    '{"jsonrpc":"2.0","id":6,"method":"ping"}\\n',
+])
+
+_INIT = "init --root r --no-clients"
+
+_CASES = [
+    ("no-arguments", [""], [2]),
+    ("version", ["--version"], [0]),
+    ("version-short-and-more", ["-V serve --root r"], [0]),
+    ("help", ["--help"], [0]),
+    ("help-short", ["-h"], [0]),
+    ("help-word-and-more", ["help serve"], [0]),
+    ("unknown-command", ["index"], [2]),
+    ("empty-command", ["''"], [2]),
+    ("escaped-command", ["'a\"b\tc' x"], [2]),
+    ("credential-alone", ["credential"], [2]),
+    ("credential-unknown", ["credential show"], [2]),
+    ("credential-help", ["credential --help"], [0]),
+    ("credential-help-short", ["credential -h"], [0]),
+    ("not-utf8-flag-value", ["serve --root $'\\xff'"], [2]),
+    ("not-utf8-command", ["$'\\xc3'"], [2]),
+    # std takes a closed standard output (EBADF) as written, as Rust's std does: exit 0.
+    ("version-stdout-closed", ["--version >&-"], [0]),
+    ("help-stdout-full", ["--help >/dev/full"], [1]),
+    ("usage-stdout-closed", ["index >&-"], [2]),
+    ("serve-help-flag", ["serve --help", "credential list -h"], [0, 0]),
+    ("serve-bad-flag", ["serve --bogus"], [2]),
+    ("credential-issue-without-as", [_INIT, "credential issue --root r"], [0, 2]),
+    ("serve-missing-root", ["serve --root missing"], [1]),
+    ("credential-list-default-root", ["credential list"], [1]),
+    ("init-twice", [_INIT, "init --root=r --no-clients"], [0, 0]),
+    ("credentials", [_INIT, "credential list --root r", "credential revoke --root r nosuch"], [0, 0, 1]),
+    ("call", [_INIT, "call --root r status", "call --root r nosuch '{}'", "call --root r status 'not json'", "call --root r status '[1]'", "call --root r -- status '{}'"], [0, 0, 1, 1, 1, 0]),
+    ("sync", [_INIT, "sync --root r", "sync --root r --repo nosuch"], [0, 0, 1]),
+    ("stdio-session", [_INIT, "serve --root r --as agent:cursor --for person:dan <in"], [0, 0]),
+]
+
+_STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
+         '>>"$T/$1.out" 2>>"$T/$1.err" </dev/null %s; echo $? >>"$T/$1.codes"')
+
+# One shell function a case: `case_N rt|rust BINARY` runs its steps.
+_CASE_LINES = [
+    line
+    for i, case in enumerate(_CASES)
+    for line in ["case_%d() {" % i, '  start "$1" "$2"'] + [_STEP % step for step in case[1]] + ['  cd "$T"', "}"]
+]
+
+_SCRIPT = "\n".join([
+    # A genrule's bash stops at the first failing command; here most steps fail on purpose.
+    "set +e -u",
+    "T=$(mktemp -d)",
+    "start() {",
+    '  rm -rf "$T/s"; mkdir -p "$T/s/x" "$T/s/home" "$T/s/work" "$T/s/empty"',
+    '  cp "$2" "$T/s/x/exograph"; printf \'' + _SESSION + '\' >"$T/s/work/in"',
+    '  : >"$T/$1.out"; : >"$T/$1.err"; : >"$T/$1.codes"; cd "$T/s/work"',
+    "}",
+    "check() {",
+    '  if cmp -s "$T/rt.out" "$T/rust.out" && cmp -s "$T/rt.err" "$T/rust.err" && cmp -s "$T/rt.codes" "$T/rust.codes"; then',
+    '    echo "same: $1: exit $(tr "\\n" " " <"$T/rt.codes" | sed "s/ $//")" >>"$REPORT"',
+    "  else",
+    '    echo "DIFFERENT: $1" >>"$REPORT"',
+    '    for part in codes out err; do diff "$T/rust.$part" "$T/rt.$part" >>"$REPORT"; done',
+    "  fi",
+    "}",
+] + _CASE_LINES + [
+    'case_%d rt "$RT"; case_%d rust "$RUST"; check %s' % (i, i, case[0])
+    for i, case in enumerate(_CASES)
+] + ['rm -rf "$T"'])
+
+_EXPECTED = "".join([
+    "same: %s: exit %s\n" % (case[0], " ".join([str(code) for code in case[2]]))
+    for case in _CASES
+])
+
+genrule(
+    name = "exograph_rt_vs_rust_report",
+    testonly = True,
+    # srcs rather than tools, so that both are the target builds (the same machine).
+    srcs = [
+        ":exograph_rt",
+        "//rust/crates/exograph",
+    ],
+    outs = ["exograph_rt_vs_rust.txt"],
+    cmd = "REPORT=$$(pwd)/$@ RT=$$(pwd)/$(execpath :exograph_rt) RUST=$$(pwd)/$(execpath //rust/crates/exograph); : >$$REPORT; " +
+          _SCRIPT.replace("$", "$$"),
+    tags = ["runs_program"],
+)
+
+# Passes when both binaries gave the same output, error output and exit codes in every
+# case, and those exit codes are the ones listed above.
+file_test(
+    name = "exograph_rt_vs_rust",
+    size = "small",
+    content = _EXPECTED,
+    file = ":exograph_rt_vs_rust_report",
+    tags = ["runs_program"],
+)

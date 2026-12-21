@@ -1,0 +1,34 @@
+#![targets("x86_64-linux")]
+
+//! exograph_rt: the `exograph` program in plain Rattle. The native twin of
+//! `rattle/rust/crates/exograph`, whose `main` is
+//! `exo_cli::run_process(exo_tools::Source::new())`.
+//!
+//! Startup ([`startup`]) and argument dispatch ([`dispatch`]) are `#[total]` and carry
+//! contracts tied to their AnTT twins in `specs/Exograph.antt`; so do the exit codes of
+//! the command lines this crate answers itself ([`exit`]). The commands themselves
+//! (`init`, `serve`, `sync`, `call`, `credential ...`) are handed to
+//! `//rust/crates/exo_cli` with `//rust/crates/exo_tools` plugged into its seam, as the
+//! Rust binary hands them (`shell`). See NOTES.md.
+
+pub mod dispatch;
+pub mod exit;
+mod shell;
+pub mod startup;
+
+#[cfg(test)]
+mod tests;
+
+/// The process's arguments, its streams and its exit code. Startup and dispatch are
+/// [`startup::plan`]; everything but the commands is this crate's own code.
+#[unconfined]
+fn main() -> std::process::ExitCode {
+    let mut argv: Vec<std::ffi::OsString> = Vec::new();
+    for arg in std::env::args_os() {
+        argv.push(arg);
+    }
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    let code = shell::run(argv, &mut out, &mut err);
+    std::process::ExitCode::from(code)
+}

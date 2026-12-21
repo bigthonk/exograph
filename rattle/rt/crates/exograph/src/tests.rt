@@ -1,0 +1,398 @@
+#![dialect(Rust)]
+
+//! Tests, in the Rust dialect: unit tests of startup, dispatch and the exit codes, and
+//! differential tests that give this crate and `exo_cli` the same command lines.
+//!
+//! The Rust twin's whole `main` is `exo_cli::run_process(exo_tools::Source::new())`, and
+//! a binary cannot be linked, so the in-process twin is `exo_cli`: `parse_args` for the
+//! dispatch, `utf8_args` for startup, and `run_main` for what the program prints and its
+//! exit code. The `exograph_rt_vs_rust` test in BUILD.bazel runs the two binaries
+//! themselves. `exo_cli` is a Rust-dialect crate, so every function of it may do IO,
+//! and so may every function here that calls it or `crate::shell` (`#[unconfined]`).
+
+use std::ffi::OsString;
+use std::io::Write;
+
+use exo_cli::Command;
+
+use crate::dispatch::{Answer, Problem, Route, Word, route};
+use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, answer_exit};
+use crate::shell::{answer_with, run, usage_message};
+use crate::startup::{Plan, plan, program_args, text_args};
+
+fn strings(words: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in words {
+        out.push(word.to_string());
+    }
+    out
+}
+
+fn os(words: &[&str]) -> Vec<OsString> {
+    let mut out = Vec::new();
+    for word in words {
+        out.push(OsString::from(*word));
+    }
+    out
+}
+
+/// `argv` as a process gets it: the program name, then `args`.
+fn argv(args: &[&str]) -> Vec<OsString> {
+    let mut out = vec![OsString::from("exograph")];
+    out.extend(os(args));
+    out
+}
+
+/// What a run printed and its exit code.
+#[derive(Debug, PartialEq)]
+struct Ran {
+    code: u8,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+/// This crate's program over `argv`, standard output being `out`.
+#[unconfined]
+fn native_with<O: Write + Drop>(argv: Vec<OsString>, out: &mut O) -> (u8, Vec<u8>) {
+    let mut err = Vec::new();
+    let code = run(argv, out, &mut err);
+    (code, err)
+}
+
+#[unconfined]
+fn native(argv: Vec<OsString>) -> Ran {
+    let mut out = Vec::new();
+    let (code, err) = native_with(argv, &mut out);
+    Ran { code, out, err }
+}
+
+/// `exo_cli::run_main`, as the Rust binary calls it, over `args` (those after the
+/// program name), standard output being `out`. No tool runs on the paths compared with
+/// it, so `NoTools` stands for `exo_tools::Source`.
+#[unconfined]
+fn twin_with<O: Write + Drop>(args: Vec<OsString>, out: &mut O) -> (u8, Vec<u8>) {
+    let mut err = Vec::new();
+    let platform = exo_cli::Platform { tools: exo_cli::NoTools, runner: exo_cli::NoRunner, shutdown: exo_cli::NoSignals };
+    let code = exo_cli::run_main(args, None, platform, &b""[..], out, &mut err);
+    (code, err)
+}
+
+#[unconfined]
+fn twin(args: Vec<OsString>) -> Ran {
+    let mut out = Vec::new();
+    let (code, err) = twin_with(args, &mut out);
+    Ran { code, out, err }
+}
+
+/// A standard output that refuses every write, as a full disk does.
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from_raw_os_error(28))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A standard output that takes every byte but fails to flush, as a closed pipe can.
+struct Unflushed(Vec<u8>);
+
+impl Write for Unflushed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::from_raw_os_error(32))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Startup
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_program_name_is_dropped() {
+    assert_eq!(program_args(Vec::new()), Vec::<OsString>::new());
+    assert_eq!(program_args(os(&["exograph"])), Vec::<OsString>::new());
+    assert_eq!(program_args(os(&["exograph", "serve", "--root", "r"])), os(&["serve", "--root", "r"]));
+    // The name is dropped by position, whatever it is.
+    assert_eq!(program_args(os(&["serve", "serve"])), os(&["serve"]));
+}
+
+#[test]
+#[unconfined]
+fn arguments_are_text_as_exo_cli_reads_them() {
+    let words = ["serve", "--root", "/r", "", "é", "日本"];
+    assert_eq!(text_args(os(&words)).unwrap(), strings(&words));
+    assert_eq!(exo_cli::utf8_args(os(&words)).unwrap(), strings(&words));
+    assert_eq!(text_args(Vec::new()).unwrap(), Vec::<String>::new());
+
+    // The first argument that is not UTF-8 is the one reported, with exo_cli's words.
+    let bad = vec![
+        OsString::from("serve"),
+        OsString::from_vec(vec![b'1', 0xff]),
+        OsString::from_vec(vec![0xc3]),
+    ];
+    let found = match text_args(bad.clone()) {
+        Err(found) => found,
+        Ok(texts) => panic!("{texts:?} came back as text"),
+    };
+    assert_eq!(found.as_os_str().as_bytes(), &[b'1', 0xff][..]);
+    let ours = format!("{:?} is not valid UTF-8", found.as_os_str().to_string_lossy());
+    assert_eq!(exo_cli::utf8_args(bad), Err(ours));
+}
+
+#[test]
+fn a_plan_is_the_route_of_the_arguments_after_the_name() {
+    match plan(argv(&["credential", "list", "--root", "r"])) {
+        Plan::Routed(texts, Route::Run(Word::CredentialList)) => {
+            assert_eq!(texts, strings(&["credential", "list", "--root", "r"]))
+        }
+        other => panic!("{other:?}"),
+    }
+    match plan(Vec::new()) {
+        Plan::Routed(texts, Route::Answer(Answer::Usage(Problem::NoCommand))) => assert!(texts.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    let mut bad = argv(&["serve", "--root"]);
+    bad.push(OsString::from_vec(vec![0xff]));
+    assert!(matches!(plan(bad), Plan::NotText(_)));
+    // The program name is never read, so it may be anything.
+    let mut odd = vec![OsString::from_vec(vec![0xff])];
+    odd.extend(os(&["--version"]));
+    assert!(matches!(plan(odd), Plan::Routed(_, Route::Answer(Answer::Version))));
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch and exit codes
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_routes_of_the_reference_commands() {
+    let cases: [(&[&str], &str); 17] = [
+        (&[], "Answer(Usage(NoCommand))"),
+        (&["--version"], "Answer(Version)"),
+        (&["-V", "serve"], "Answer(Version)"),
+        (&["--help"], "Answer(Help)"),
+        (&["-h"], "Answer(Help)"),
+        (&["help", "--bogus"], "Answer(Help)"),
+        (&["init", "--root", "r"], "Run(Init)"),
+        (&["serve"], "Run(Serve)"),
+        (&["sync", "--help"], "Run(Sync)"),
+        (&["call", "status"], "Run(Call)"),
+        (&["credential"], "Answer(Usage(CredentialNeedsSub))"),
+        (&["credential", "issue"], "Run(CredentialIssue)"),
+        (&["credential", "revoke", "x"], "Run(CredentialRevoke)"),
+        (&["credential", "list"], "Run(CredentialList)"),
+        (&["credential", "-h"], "Answer(Help)"),
+        (&["credential", "show"], "Answer(Usage(UnknownCredential))"),
+        (&["index"], "Answer(Usage(UnknownCommand))"),
+    ];
+    for (args, expected) in cases {
+        assert_eq!(format!("{:?}", route(&strings(args))), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn the_exit_codes_are_exo_clis() {
+    assert_eq!((EXIT_OK, EXIT_FAILED, EXIT_USAGE), (exo_cli::EXIT_OK, exo_cli::EXIT_FAILED, exo_cli::EXIT_USAGE));
+    for problem in [Problem::NoCommand, Problem::UnknownCommand, Problem::CredentialNeedsSub, Problem::UnknownCredential] {
+        assert_eq!(answer_exit(Answer::Usage(problem), true), EXIT_USAGE);
+        assert_eq!(answer_exit(Answer::Usage(problem), false), EXIT_USAGE);
+    }
+    for answer in [Answer::Version, Answer::Help] {
+        assert_eq!(answer_exit(answer, true), EXIT_OK);
+        assert_eq!(answer_exit(answer, false), EXIT_FAILED);
+    }
+}
+
+/// The words that the corpus is made of: every word the dispatch knows, near misses, and
+/// text that `Debug` escapes.
+const WORDS: [&str; 24] = [
+    "--version", "-V", "--help", "-h", "help", "init", "serve", "sync", "call", "credential", "issue",
+    "revoke", "list", "", "SERVE", "-v", "--root", "x", "credentials", "--help=1", "é", "a\"b", "tab\t",
+    "nul\u{0}",
+];
+
+/// Every command line of up to three words from [`WORDS`], in order.
+fn corpus() -> Vec<Vec<String>> {
+    let mut lines: Vec<Vec<String>> = vec![Vec::new()];
+    let mut last: Vec<Vec<String>> = vec![Vec::new()];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for line in &last {
+            for word in WORDS {
+                let mut longer = line.clone();
+                longer.push(word.to_string());
+                next.push(longer);
+            }
+        }
+        lines.extend(next.iter().cloned());
+        last = next;
+    }
+    lines
+}
+
+/// Whether `exo_cli` parsed a command line into the command that `word` names.
+fn is_command(command: &Command, word: Word) -> bool {
+    match (word, command) {
+        (Word::Init, Command::Init { .. }) => true,
+        (Word::Serve, Command::Serve { .. }) | (Word::Serve, Command::ServeHttp { .. }) => true,
+        (Word::Sync, Command::Sync { .. }) => true,
+        (Word::Call, Command::Call { .. }) => true,
+        (Word::CredentialIssue, Command::CredentialIssue { .. }) => true,
+        (Word::CredentialRevoke, Command::CredentialRevoke { .. }) => true,
+        (Word::CredentialList, Command::CredentialList { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Whether a word after the command's own is `--help`, `-h` or `--help=...`, which
+/// `exo_cli`'s flag loop answers with help.
+fn asks_help(args: &[String], word: Word) -> bool {
+    let start = match word {
+        Word::CredentialIssue | Word::CredentialRevoke | Word::CredentialList => 2,
+        _ => 1,
+    };
+    args.iter().skip(start).any(|arg| arg == "--help" || arg == "-h" || arg.starts_with("--help="))
+}
+
+/// The messages that only the dispatch's table gives.
+fn is_table_message(message: &str) -> bool {
+    message == "no command given"
+        || message == "`credential` needs issue, revoke or list"
+        || message.starts_with("unknown command ")
+        || message.starts_with("unknown credential command ")
+}
+
+#[test]
+#[unconfined]
+fn the_dispatch_is_exo_clis() {
+    let lines = corpus();
+    assert_eq!(lines.len(), 1 + 24 + 24 * 24 + 24 * 24 * 24);
+    let mut runs = 0usize;
+    for args in &lines {
+        let parsed = exo_cli::parse_args(args, None);
+        match (route(args), &parsed) {
+            (Route::Answer(Answer::Version), Ok(Command::Version)) => {}
+            (Route::Answer(Answer::Help), Ok(Command::Help)) => {}
+            (Route::Answer(Answer::Usage(problem)), Err(message)) => {
+                assert_eq!(&usage_message(problem, args), message, "{args:?}");
+            }
+            // `--help` or `-h` among a command's flags is help, which exo_cli prints.
+            (Route::Run(word), Ok(Command::Help)) => assert!(asks_help(args, word), "{args:?}"),
+            (Route::Run(word), Ok(command)) => assert!(is_command(command, word), "{args:?}: {command:?}"),
+            // A command whose flags exo_cli refuses: never with the table's messages.
+            (Route::Run(_), Err(message)) => assert!(!is_table_message(message), "{args:?}: {message}"),
+            (found, parsed) => panic!("{args:?}: {found:?} but exo_cli gives {parsed:?}"),
+        }
+        runs += 1;
+    }
+    assert_eq!(runs, lines.len());
+}
+
+#[test]
+#[unconfined]
+fn what_is_answered_here_is_printed_as_exo_cli_prints_it() {
+    let mut answered = 0usize;
+    for args in corpus() {
+        if args.len() > 2 {
+            continue;
+        }
+        let Route::Answer(_) = route(&args) else {
+            continue;
+        };
+        let words: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let ours = native(argv(&words));
+        let theirs = twin(os(&words));
+        assert_eq!(ours, theirs, "{args:?}");
+        answered += 1;
+    }
+    // Every line of up to two words but those that `exo_cli` runs: the four commands
+    // alone, each with any second word, and `credential` with its three subcommands.
+    assert_eq!(answered, 1 + 24 + 24 * 24 - (4 + 4 * 24 + 3));
+}
+
+#[test]
+#[unconfined]
+fn a_failed_write_is_answered_as_exo_cli_answers_it() {
+    for words in [&["--version"][..], &["--help"], &["help", "me"], &["credential", "--help"]] {
+        let (code, err) = native_with(argv(words), &mut Full);
+        let (twin_code, twin_err) = twin_with(os(words), &mut Full);
+        assert_eq!((code, &err), (twin_code, &twin_err), "{words:?}");
+        assert_eq!(code, EXIT_FAILED);
+        assert!(String::from_utf8(err).unwrap().starts_with("exograph: could not write the output: "));
+
+        let mut ours = Unflushed(Vec::new());
+        let mut theirs = Unflushed(Vec::new());
+        let (code, err) = native_with(argv(words), &mut ours);
+        let (twin_code, twin_err) = twin_with(os(words), &mut theirs);
+        assert_eq!((code, err, ours.0), (twin_code, twin_err, theirs.0), "{words:?}");
+        assert_eq!(code, EXIT_FAILED);
+    }
+    // A usage error writes nothing to standard output, so a full one changes nothing.
+    let (code, err) = native_with(argv(&["index"]), &mut Full);
+    assert_eq!((code, err), twin_with(os(&["index"]), &mut Full));
+    assert_eq!(code, EXIT_USAGE);
+}
+
+#[test]
+#[unconfined]
+fn an_argument_that_is_not_text_is_a_usage_error_as_in_exo_cli() {
+    for bytes in [vec![0xff], vec![b'1', 0xff], vec![0xe6, 0x97], vec![b'a', 0xc0, 0x80]] {
+        for before in [&[][..], &["serve", "--root"][..], &["--version"][..]] {
+            let mut ours = argv(before);
+            ours.push(OsString::from_vec(bytes.clone()));
+            let mut theirs = os(before);
+            theirs.push(OsString::from_vec(bytes.clone()));
+            let ran = native(ours);
+            assert_eq!(ran, twin(theirs), "{before:?} {bytes:?}");
+            assert_eq!(ran.code, EXIT_USAGE);
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_usage_answer_writes_the_message_then_the_usage() {
+    let args = strings(&["credential", "show"]);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = answer_with(Answer::Usage(Problem::UnknownCredential), &args, &mut out, &mut err);
+    assert_eq!(code, EXIT_USAGE);
+    assert!(out.is_empty());
+    let expected = format!("exograph: unknown credential command \"show\"\n\n{}", exo_cli::USAGE);
+    assert_eq!(String::from_utf8(err).unwrap(), expected);
+}
+
+/// Commands go to exo_cli with exo_tools behind it, as in the Rust binary: the same
+/// output and exit code as `run_main` with `exo_tools::Source`, on paths that need no
+/// root.
+#[test]
+#[unconfined]
+fn commands_are_handed_to_exo_cli_with_the_tools() {
+    let missing = "/nonexistent/exograph-rt-test-root";
+    let lines: [&[&str]; 6] = [
+        &["serve", "--root", missing],
+        &["sync", "--root", missing],
+        &["call", "--root", missing, "status"],
+        &["credential", "list", "--root", missing],
+        &["serve", "--bogus"],
+        &["credential", "revoke"],
+    ];
+    for words in lines {
+        let ours = native(argv(words));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let platform =
+            exo_cli::Platform { tools: exo_tools::Source::new(), runner: exo_cli::NoRunner, shutdown: exo_cli::NoSignals };
+        let code = exo_cli::run_main(os(words), exo_config::init::default_root(), platform, &b""[..], &mut out, &mut err);
+        assert_eq!(ours, Ran { code, out, err }, "{words:?}");
+        assert_ne!(ours.code, EXIT_OK, "{words:?}");
+    }
+}
