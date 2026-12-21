@@ -142,12 +142,14 @@ impl Oid {
 }
 
 impl fmt::Display for Oid {
+    #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_hex())
     }
 }
 
 impl fmt::Debug for Oid {
+    #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Oid(")?;
         f.write_str(&self.to_hex())?;

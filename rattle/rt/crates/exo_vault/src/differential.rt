@@ -348,6 +348,8 @@ fn dates_read_and_count_the_same() {
         let (y, m, d) = crate::date::civil_from_days(days);
         assert!(y > -1_000_000 && y < 1_000_000);
         assert_eq!(crate::date::days_from_civil(y, m, d), exo_vault::date::days_from_civil(y, m, d));
+        // The two are inverses, which `end_unix` relies on.
+        assert_eq!(crate::date::days_from_civil(y, m, d), days);
     }
     for unix in [i64::MIN, i64::MIN + 1, -86_401, -86_400, -1, 0, 1, 86_399, 86_400, 1_796_076_845, i64::MAX] {
         assert_eq!(debug(&crate::NoteDate::from_unix(unix)), debug(&exo_vault::NoteDate::from_unix(unix)));

@@ -267,6 +267,7 @@ impl NoteDate {
 }
 
 impl fmt::Display for NoteDate {
+    #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text())
     }

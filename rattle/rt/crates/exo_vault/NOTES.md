@@ -23,12 +23,15 @@ twin's. The differences are listed below.
 
 `bazel build //rt/crates/exo_vault:exo_vault_rt` proves every function `#[total]`: no
 panic, no overflow, no index out of bounds, no division by zero, and it ends. The only
-exceptions are the three `#[unconfined]` wrappers described below. It also proves the
+exceptions are the three `#[unconfined]` wrappers described below. That includes the
+`Display` and `Debug` impls of `Provenance`, `NoteDate` and `Oid`. It also proves the
 contracts listed in this section. The crate uses no `proved = False`, no `unproved`
 module and no axiom.
 
-1. **Totality of the whole reader.** Every loop has an invariant and a measure in
-   `proofs/Invariants.antt`, so every scanner, the frontmatter reader, the anchor reader
+1. **Totality of the whole reader.** Every `while` and `loop` has an invariant and a
+   measure in `proofs/Invariants.antt`. A `for` loop over a range or a slice ends
+   because its iterator is finite, and it has an invariant there when a goal inside it
+   needs one. So every scanner, the frontmatter reader, the anchor reader
    (`parse`, `LineAnchors`, `Fragments`), `read_line` and `read_text` end on any input
    and never index out of bounds. That holds for arbitrary bytes, which
    `from_utf8_lossy` turns into text.
@@ -73,7 +76,7 @@ that to three thin wrappers:
 - `parse_note` runs `from_utf8_lossy`, then `parse_text`.
 
 Everything else, including all the parsing those wrappers do, is total. Hex is needed
-for `Oid` and for link targets. The crate has its own twelve-line copy (`ids.rt`), so
+for `Oid` and for link targets. The crate has its own copy of the hex functions (`ids.rt`), so
 the hex round trip can be proved, which it could not be through `exo_hash`.
 
 ## Deliberate differences from the twin
@@ -89,7 +92,8 @@ Each one is behaviour-preserving, and the differential tests check that.
   `frontmatter::parse` uses.
 - **`NoteDate::end_unix`** computes `days_from_civil(y, m, d) + 1` instead of going
   through `civil_from_days`. The two are inverses on the dates involved, and
-  `differential.rt` checks the inverse on a grid of days and every `end_unix`.
+  `differential.rt` checks the inverse on a grid of about 4,000 day counts, and
+  compares every `end_unix` with the twin's.
 - **`text::next_char`** returns a character and the offset after it, and refuses an
   offset that would not move forward or would leave the text. Neither refusal can
   happen, because a character is one to four bytes. The quoted-scalar readers use it
@@ -134,7 +138,7 @@ twin.
    contract. No crate or library contract to copy the form from turned up, so it is
    left out.
 5. **`split_lines(text).len() ≡ count_lines`** (the twin's property 9). It is a
-   property test here.
+   unit test here (`text::tests::split_lines_matches_the_line_count`).
 6. **`days_from_civil ∘ civil_from_days ≡ id`.** Only the ranges are proved. The
    inverse is checked on about 4,000 day counts.
 7. **The commit's digits.** `commit_marker` counts only lowercase hex bytes, so the
@@ -181,11 +185,11 @@ twin.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,074 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,078 |
 | Contract clauses (`requires` / `ensures`) in that code | 78 |
 | Specs (`specs/*.antt`) | 105 |
 | Proofs (`proofs/*.antt`: invariants 300, hex lemmas 91, ruleset 15) | 406 |
-| Tests (ported tests and `differential.rt`, which is 438) | 4,281 |
+| Tests (ported tests and `differential.rt`, which is 440) | 4,283 |
 
 The first build compiles and proves `core`, `alloc` and `std`, and that is most of its
 time. It took about 47 minutes on a loaded shared machine. After that, from `rattle/`:
