@@ -992,6 +992,8 @@ fn differential_seam_messages_match_the_twin() {
         assert!(ours.code == theirs.code && ours.message == theirs.message);
         assert!(exo_json::to_string(&ours.to_json()) == exo_json::to_string(&theirs.to_json()));
     }
+    // The twin writes this text inside `SessionTools::call`, so the expected text is
+    // its `format!` copied here; a change to the twin's wording would not fail this.
     for size in [0usize, 262145, 1_000_000, usize::MAX] {
         let expected = format!(
             "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
@@ -1022,4 +1024,67 @@ fn differential_stdio_log_matches_the_twin() {
     let shown = String::from_utf8(ours_log).unwrap();
     assert!(shown.starts_with(&format!("exograph: serving {} as reader\n", root.display())));
     let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// A sink that takes `room` writes and then fails every write.
+struct Failing {
+    room: usize,
+    seen: Vec<u8>,
+}
+
+impl std::io::Write for Failing {
+    #[partial]
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.room == 0 {
+            return Err(std::io::Error::other("full"));
+        }
+        self.room -= 1;
+        self.seen.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    #[partial]
+    #[unconfined]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The `exograph: ` writer when its sink fails on the second line, in each crate: the
+/// same error, the same bytes before it, and the same pending line after it.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_prefixed_write_errors_match_the_twin() {
+    use std::io::Write;
+    let all = b"one\ntwo\nthree";
+    let mut ours_sink = Failing { room: 1, seen: Vec::new() };
+    let mut theirs_sink = Failing { room: 1, seen: Vec::new() };
+    let ours_first;
+    let theirs_first;
+    let ours_then;
+    let theirs_then;
+    {
+        let mut ours = crate::serve::Prefixed::new(&mut ours_sink);
+        let mut theirs = exo_cli::serve::Prefixed::new(&mut theirs_sink);
+        ours_first = ours.write(&all[..]).is_err();
+        theirs_first = theirs.write(&all[..]).is_err();
+        // What was pending when the write failed decides what the next line holds.
+        ours_then = ours.write(b"\n").is_err();
+        theirs_then = theirs.write(b"\n").is_err();
+    }
+    assert!(ours_first && theirs_first && ours_then && theirs_then);
+    assert!(ours_sink.seen == theirs_sink.seen && ours_sink.seen == b"exograph: one\n".to_vec());
+    let mut ours_room = Failing { room: 5, seen: Vec::new() };
+    let mut theirs_room = Failing { room: 5, seen: Vec::new() };
+    {
+        let mut ours = crate::serve::Prefixed::new(&mut ours_room);
+        let mut theirs = exo_cli::serve::Prefixed::new(&mut theirs_room);
+        let _ = ours.write(&all[..]);
+        let _ = theirs.write(&all[..]);
+        let _ = ours.write(b"\n");
+        let _ = theirs.write(b"\n");
+    }
+    assert!(ours_room.seen == theirs_room.seen);
 }

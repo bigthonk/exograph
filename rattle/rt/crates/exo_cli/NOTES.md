@@ -62,7 +62,7 @@ depend on the proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 54 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -191,6 +191,11 @@ depend on the proved crate `exo_json_rt`.
    comparing the parsed hosts too; no name is looked up.
    `differential_stdio_log_matches_the_twin` runs a stdio session that ends at once in
    each crate and compares the log, which starts with `serving_line`.
+   `differential_prefixed_write_errors_match_the_twin` gives both writers a sink that
+   fails on the second line, and compares the errors and the bytes written.
+   `differential_seam_messages_match_the_twin` compares the `not_built` error body with
+   the twin's, `too_big_message` with the twin's `format!` copied into the test (the
+   twin writes it inside `SessionTools::call`), and `log_line`.
    `the_root_texts_are_trimmed_kept_once_and_longest_first` pins ties. A `without_root`
    that put the root back, and a sort that swapped equal lengths, each failed a test.
    These tests are the evidence that the texts equal the twin's; the contracts only
@@ -345,7 +350,7 @@ the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,071 |
-| Tests (`tests.rt` and `differential.rt`) | 2,742 |
+| Tests (`tests.rt` and `differential.rt`) | 2,807 |
 | Specs (`specs/*.antt`) | 1,775 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 
@@ -357,6 +362,6 @@ From `rattle/`, with a private output base, the shared disk cache, and
 
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.0 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 54 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 55 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`
