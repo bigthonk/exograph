@@ -1,8 +1,10 @@
--- Two of the token patterns of src/scan.rt, stated on the bytes of a text by position:
--- DATE and the wiki-link. Each says which spans the reference's regex can match when it
--- is anchored at a position; the contracts of `scan::date_len`, `scan::wiki_at` and
--- `scan::next_wiki` then say which of those spans the scanner picks (the longest DATE,
--- the leftmost wiki-link), and that it finds one whenever there is one.
+-- The token patterns of src/scan.rt, stated on the bytes of a text by position: DATE,
+-- the wiki-link, `\w` and `\b`, DATE followed by `\b`, a fixed marker (`MarkerAt`),
+-- the closing date and the citation tail. Each says which spans the reference's regex
+-- can match when it is anchored at a position; the scanners' contracts then say which
+-- of those spans the scanner picks (the longest DATE, the leftmost wiki-link, ...), and
+-- that it finds one whenever there is one. specs/Scans.antt builds the `last_*`
+-- scanners' specs on these.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

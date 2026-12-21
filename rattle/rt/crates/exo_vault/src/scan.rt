@@ -108,7 +108,7 @@ fn digits_end(bytes: &[u8], at: usize) -> usize
 
 /// `\b` at `at`, where the character before `at` is a word character: true at the end
 /// of the text and before a character that is not in `\w` (`specs.WordEnd`). False
-/// inside a character, where the reference's engine never looks.
+/// inside a character and past the end, where the reference's engine never looks.
 #[total]
 fn word_ends_at(text: &str, at: usize) -> bool
     ensures sound { result ≡ true → specs.WordEnd text.now at }

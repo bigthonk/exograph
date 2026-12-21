@@ -101,8 +101,10 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
      match per start.
    - `\w` (`specs.is_word`): ASCII letters, digits and `_`, or a code point in one of
      the 792 ranges of `word::WORD_FIRST` / `WORD_LAST`. `is_word_char` equals it. The
-     spec names the table, so that the table is `regex-syntax`'s `PERL_WORD` is checked
-     by the twin's tests, not proved.
+     spec names the table, so the proof does not say the table is right: that is
+     tested. `differential::word_characters_agree_at_every_code_point` compares it
+     with the twin's `WORD_RANGES` (`regex-syntax`'s `PERL_WORD`) at every code point,
+     through the `\b` after `@effective:2026`.
    - `\b` after a word character (`specs.WordEnd`): the end of the text, or a first
      character there (`IsFirst` of the UTF-8 decoding) that is not in `\w`.
      `word_ends_at` returns true exactly then (`sound`, `complete`).
@@ -166,7 +168,8 @@ clause and watching the build fail:
   bracket form of `@effective` as `(`; the colon form taking the shortest date; an
   open period read as closed at its start; the citation's `p` as `q`; `\b` before a
   word character; `ascii_text` reading one byte too many; `keep` forgetting what was
-  found. Each made the build fail.
+  found. Each made the build fail. One more, for the test: a `\w` range ending one
+  code point early made `word_characters_agree_at_every_code_point` fail.
 
 ## Deliberate differences from the twin
 
@@ -213,11 +216,13 @@ Each one is behaviour-preserving, and the differential tests check that.
 - **`word::WORD_RANGES`**, a table of pairs, became two arrays, `WORD_FIRST` and
   `WORD_LAST`, so that a spec can name them (an array of tuples cannot be imported into
   a spec). `is_word_char` tries the ranges one by one instead of by halves, so that it
-  equals the table's membership whatever the order. It is asked only of a character
-  that is not ASCII and follows a date or a number.
+  equals the table's membership whatever the order. `is_word_char` is asked only of
+  the character after a date or a number, and it tries the table only when that
+  character is not ASCII.
 - **`scan::word_ends_at`** reads the character at `at` with `text.get(at..)` and
-  `chars().next()`, and returns false when `at` is inside a character, where the
-  engine never looks (a date or a number ends with an ASCII digit).
+  `chars().next()`, and returns false when `at` is inside a character or past the end, where the
+  engine never looks (a date or a number ends with an ASCII digit inside the
+  text).
 - **`text::has_at`** compares byte by byte in a loop instead of `get` and `==` on
   slices, which carries `MarkerAt` across the loop.
 - **`scan::citation_at`** checks its bytes with `byte_at`, and its two forms go through
@@ -302,7 +307,7 @@ twin. They are being closed in this order, one pull request each.
 
 ## Tests
 
-`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 113 tests:
+`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 114 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
   `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
@@ -312,7 +317,7 @@ twin. They are being closed in this order, one pull request each.
   end), on every text of up to 10 bytes over `1`, `-`, `x` and of up to 8 bytes over
   `[`, `]`, `a`, at every position up to one past the end. The twin's `scan` module is
   private, so these compare with the regexes' definitions rather than with the twin.
-- **8 differential tests** (`src/differential.rt`) compare the `Debug` output of this
+- **9 differential tests** (`src/differential.rt`) compare the `Debug` output of this
   crate and of the twin `exo_vault::` on the same inputs:
   - the fixture vault, as notes and as lines, under four repository sets;
   - 1,500 generated lines per repository set, built from 64 pieces;
@@ -323,21 +328,23 @@ twin. They are being closed in this order, one pull request each.
   - dates (parse, text, `first_day`/`day_after`/`start_unix`/`end_unix`, odd field
     values, the civil round trip, `from_unix`);
   - ids, `count_lines`, `split_lines`, `file_stem`, `Layer::of_path`, and observation
-    and relation rendering.
+    and relation rendering;
+  - `\w` at every code point (U+0000 to U+10FFFF), as the `\b` after
+    `@effective:2026` decides it. It makes the tests take about 4 s instead of 2 s.
 
 ## Size and build
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,241 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,254 |
 | Contract clauses (`requires` / `ensures`) in that code | 187 |
-| Specs (`specs/*.antt`: scans 219, patterns 161, dates 149, the rest 49) | 578 |
+| Specs (`specs/*.antt`: scans 219, patterns 163, dates 149, the rest 49) | 580 |
 | Proofs (`proofs/*.antt`: hand answers and ruleset 623, invariants 328, the `FindLast` walk and runs 146, dates 58, words 51, line counting 51, commit digits 26, line ids 10) | 1,293 |
-| Tests (ported tests, the pattern tests and `differential.rt`) | 4,412 |
+| Tests (ported tests, the pattern tests and `differential.rt`) | 4,447 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 
 - `bazel build //rt/crates/exo_vault:exo_vault_rt` takes about 15 to 30 s once its
   dependencies are cached; checking the crate's theorem is one action of about 10 s.
-- `bazel test //rt/crates/exo_vault:exo_vault_rt_test` takes about 40 s, with 2 to 3 s
+- `bazel test //rt/crates/exo_vault:exo_vault_rt_test` takes about 40 s, with about 4 s
   running the tests.
