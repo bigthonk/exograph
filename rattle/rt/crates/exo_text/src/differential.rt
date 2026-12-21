@@ -4,6 +4,8 @@
 //!
 //! Types that both crates declare alike are compared through their `Debug` text, which
 //! names every variant and field; plain data (bytes, ids, strings) is compared as is.
+//! The twin's root is a `.rs` file, so every function of it may do IO, and so does
+//! every function here that calls it (`#[unconfined]`).
 
 use exo_text as twin;
 
@@ -50,11 +52,13 @@ impl Rng {
     }
 }
 
+#[unconfined]
 fn dbg<T: std::fmt::Debug>(value: &T) -> String {
     format!("{value:?}")
 }
 
 /// Values that sit at every varint length boundary, and their neighbours.
+#[unconfined]
 fn edge_values() -> Vec<u64> {
     let mut values = vec![0, 1, u64::MAX, u64::MAX - 1];
     for k in 1..64u32 {
@@ -67,6 +71,7 @@ fn edge_values() -> Vec<u64> {
 }
 
 #[test]
+#[unconfined]
 fn checksums_and_varints_agree() {
     let mut rng = Rng(0x1234);
     for _ in 0..2000 {
@@ -128,6 +133,7 @@ fn checksums_and_varints_agree() {
 }
 
 #[test]
+#[unconfined]
 fn id_lists_and_set_operations_agree() {
     let mut rng = Rng(77);
     for _ in 0..3000 {
@@ -167,6 +173,7 @@ fn id_lists_and_set_operations_agree() {
 }
 
 /// A random valid run, built in both crates from the same draws.
+#[unconfined]
 fn random_runs(rng: &mut Rng, kind: u32) -> (crate::run::RunData, twin::run::RunData) {
     let ids = rng.ids(12, 30);
     let removed = crate::ids::difference(&rng.ids(5, 30), &ids);
@@ -194,6 +201,7 @@ fn random_runs(rng: &mut Rng, kind: u32) -> (crate::run::RunData, twin::run::Run
 }
 
 #[test]
+#[unconfined]
 fn runs_encode_parse_and_merge_alike() {
     let mut rng = Rng(2024);
     for round in 0..400 {
@@ -259,6 +267,7 @@ fn runs_encode_parse_and_merge_alike() {
 }
 
 #[test]
+#[unconfined]
 fn builders_agree() {
     let mut rng = Rng(9);
     for _ in 0..300 {
@@ -289,6 +298,7 @@ fn builders_agree() {
 }
 
 #[test]
+#[unconfined]
 fn folds_and_keys_agree() {
     for code in (0u32..0x3000).chain(0xA640..0xAC00).chain(0x1_0000..0x1_0500).chain(0x1_F600..0x1_F700) {
         if let Some(c) = char::from_u32(code) {
@@ -317,7 +327,8 @@ fn folds_and_keys_agree() {
     }
 }
 
-/// Literal words on folded text, for both crates' matcher traits.
+/// Literal words on folded text, for both crates' matcher traits. Both fold with the
+/// native fold: a trait method must stay confined, and the twin's functions are not.
 struct Words(Vec<String>);
 
 impl crate::verify::LineMatcher for Words {
@@ -325,7 +336,7 @@ impl crate::verify::LineMatcher for Words {
         self.0.len()
     }
     fn is_match(&self, term: usize, line: &str) -> bool {
-        twin::fold::fold_str(line).contains(&twin::fold::fold_str(&self.0[term]))
+        crate::fold::fold_str(line).contains(&crate::fold::fold_str(&self.0[term]))
     }
 }
 
@@ -334,11 +345,12 @@ impl twin::verify::LineMatcher for Words {
         self.0.len()
     }
     fn is_match(&self, term: usize, line: &str) -> bool {
-        twin::fold::fold_str(line).contains(&twin::fold::fold_str(&self.0[term]))
+        crate::fold::fold_str(line).contains(&crate::fold::fold_str(&self.0[term]))
     }
 }
 
 #[test]
+#[unconfined]
 fn lines_and_matches_agree() {
     let mut rng = Rng(31);
     let alphabet = ['a', 'b', 'A', '\n', '\r', ' ', 'é', '語'];
@@ -365,6 +377,7 @@ fn lines_and_matches_agree() {
 }
 
 #[test]
+#[unconfined]
 fn queries_and_plans_agree() {
     let mut rng = Rng(8);
     let alphabet = ['a', 'b', 'c', 'A', '.', '*', '+', '?', '(', ')', '|', '[', ']', '\\', 'd', 'w', '{', '}', '2', ',', '^', '$', ' '];
@@ -395,6 +408,7 @@ fn queries_and_plans_agree() {
 }
 
 #[test]
+#[unconfined]
 fn ranks_agree() {
     let mut rng = Rng(17);
     for _ in 0..200 {
