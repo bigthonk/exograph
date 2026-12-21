@@ -15,7 +15,7 @@ from Rattle.exo_trust_rt.crate.needs use
     verify_server-search-preserved-goal, verify_server-search-preserved-2-goal,
     verify_server-search-preserved-3-goal, verify_server-search-preserved-4-goal,
     verify_server-search-preserved-5-goal, verify_server-search-preserved-6-goal,
-    verify_server-search-preserved-7-goal
+    verify_server-search-preserved-7-goal, same-returns-goal
 from Rattle.exo_trust_rt.specs use
     CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_ok, link, node_at, path_ok,
     some_fails_closed, trusted_path
@@ -478,3 +478,8 @@ verify_server-path_found-requires known =
   (inv.5, stepped.0, nonempty, grind (stepped.1, inv.7),
    (known.element-value-4.value.node, known.element-value-7.value, known.element-value-6.value,
     top, node_at_top, anchor_at, named, clear))
+
+-- Slice `==` on bytes is equality of the bytes.
+pub same-returns {𝓁} : same-returns-goal {𝓁}
+same-returns known = λ equal.
+  (same_bytes known.args.a.now known.args.b.now).0 (sym known.eq.ensures.value ∙ equal)

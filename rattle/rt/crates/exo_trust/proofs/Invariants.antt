@@ -7,7 +7,7 @@ from RattleIntegers.Integer use positive_part
 from Rattle.exo_trust_rt.crate.given use
     host-ipv4-given, host-ipv6-given, host-parse_host-given,
     pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
-    path_has-given, impl-TrustStore-from_pem-given, verify_server-given
+    path_has-given, impl-TrustStore-from_pem-given, verify_server-given, allows_server_auth-given
 from native.List use get_elem?, length
 from Rattle.exo_trust_rt.specs use all_fail_closed, kept_clear, leaf_ok, path_ok, some_fails_closed
 from std.Bool use false
@@ -143,4 +143,10 @@ verify_server = record {
     × leaf_ok now.nodes now.now
     × path_ok now.nodes now.stack now.now
     × (length now.stack ≤ 7);
+}
+
+abbrev pub allows_server_auth {𝓁} : allows_server_auth-given {𝓁, _}
+allows_server_auth = record {
+  purposes = λ now. now.i ≤ length now.purposes.now;
+  purposes-measure = λ now. length now.purposes - now.i;
 }

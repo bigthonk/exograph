@@ -8,6 +8,7 @@
 #![dialect(Rust)]
 
 use crate::vectors::*;
+use crate::x509_vectors as x;
 use crate::*;
 
 const NOW: i64 = 1_893_456_000;
@@ -304,6 +305,103 @@ fn error_texts_agree_with_the_twin() {
     for (ours, theirs) in pairs {
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
         assert_eq!(format!("{ours}"), format!("{theirs}"));
+    }
+}
+
+/// Every certificate of this crate's and exo_x509's vectors: hex of DER.
+#[partial]
+fn every_certificate() -> Vec<&'static str> {
+    let mut all = vec![
+        ROOT, CA, LEAF, LEAF_EXPIRED, LEAF_FUTURE, LEAF_IS_CA, LEAF_CLIENT_ONLY,
+        LEAF_ANY_PURPOSE, LEAF_NO_DIGITAL_SIGNATURE, LEAF_NO_SAN, LEAF_NAME_CONSTRAINTS,
+        LEAF_BARE, LEAF_WRONG_KEY, LEAF_UNDER_ROOT, CA_NOT_CA, LEAF_UNDER_NOT_CA,
+        CA_NO_BASIC_CONSTRAINTS, LEAF_UNDER_NO_BASIC_CONSTRAINTS, CA_NO_CERT_SIGN,
+        LEAF_UNDER_NO_CERT_SIGN, CA_CLIENT_ONLY, LEAF_UNDER_CLIENT_ONLY, CA_SERVER_EKU,
+        LEAF_UNDER_SERVER_EKU, CA_NAME_CONSTRAINTS, LEAF_UNDER_NAME_CONSTRAINTS,
+        ROOT_NAME_CONSTRAINTS, LEAF_UNDER_ROOT_NAME_CONSTRAINTS, CA_EXPIRED, CA_PATHLEN_0,
+        CA_BELOW_PATHLEN_0, LEAF_BELOW_PATHLEN_0, CA_PATHLEN_1, CA_BELOW_PATHLEN_1,
+        LEAF_BELOW_PATHLEN_1, DEPTH_1, DEPTH_2, DEPTH_3, DEPTH_4, DEPTH_5, DEPTH_6,
+        LEAF_DEPTH_6, DEPTH_7, LEAF_DEPTH_7, LOOP_A, LOOP_B, LEAF_UNDER_LOOP, FAN_1_0,
+        FAN_1_1, FAN_1_2, FAN_1_3, FAN_1_4, FAN_2_0, FAN_2_1, FAN_2_2, FAN_2_3, FAN_2_4,
+        FAN_3_0, FAN_3_1, FAN_3_2, FAN_3_3, FAN_3_4, LEAF_UNDER_FAN, RSA_ROOT,
+        LEAF_UNDER_RSA, GITHUB_LEAF, GITHUB_CA, GITHUB_E46_CROSS, USERTRUST_ECC,
+        SECTIGO_E46,
+    ];
+    all.extend([
+        x::ROOT_P384, x::CA_P256, x::LEAF, x::ROOT_RSA, x::LEAF_PSS256, x::LEAF_PSS512,
+        x::LEAF_PSS_SALT20, x::LEAF_SHA1, x::LEAF_RSA384, x::LEAF_UNKNOWN_CRITICAL,
+        x::LEAF_UNKNOWN_NONCRITICAL, x::DUPLICATE_EXTENSION, x::INNER_ALG_MISMATCH, x::V1,
+        x::PADDED_SERIAL, x::TRAILING_BYTE, x::TRUNCATED, x::GITHUB_LEAF, x::GITHUB_CA,
+        x::GITHUB_ROOT_E46, x::USERTRUST_ECC,
+    ]);
+    all
+}
+
+/// exo_x509_rt's certificates that the trust tests did not use before: another root and
+/// leaf, RSA-PSS and SHA-1 signatures, and certificates that `parse` refuses (an unknown
+/// critical extension, a duplicate extension, mismatched algorithms, a padded serial, a
+/// trailing byte, a truncated one). Each goes through the store, as the leaf and as an
+/// intermediate, here and in the twin. This crate now parses with exo_x509_rt and the
+/// twin with exo_x509, so these check that the two agree wherever a trust answer
+/// depends on them.
+#[unconfined]
+#[partial]
+#[test]
+fn exo_x509_s_certificates_agree_with_the_twin() {
+    let odd = [
+        x::ROOT_P384, x::CA_P256, x::LEAF, x::ROOT_RSA, x::LEAF_PSS256, x::LEAF_PSS512,
+        x::LEAF_PSS_SALT20, x::LEAF_SHA1, x::LEAF_RSA384, x::LEAF_UNKNOWN_CRITICAL,
+        x::LEAF_UNKNOWN_NONCRITICAL, x::DUPLICATE_EXTENSION, x::INNER_ALG_MISMATCH, x::V1,
+        x::PADDED_SERIAL, x::TRAILING_BYTE, x::TRUNCATED, x::GITHUB_LEAF, x::GITHUB_CA,
+        x::GITHUB_ROOT_E46, x::USERTRUST_ECC,
+    ];
+    let mut every = String::from(ROOT_PEM);
+    for c in odd {
+        every.push_str(&pem_of(c));
+    }
+    for c in odd {
+        let own = pem_of(c);
+        for host in ["host.test", "test.example", "example.com", "github.com"] {
+            same_verify(&own, &[c], host, NOW);
+            same_verify(&every, &[c], host, NOW);
+            same_verify(&every, &[c, x::CA_P256], host, NOW);
+            same_verify(&every, &[x::LEAF, c], host, NOW);
+            same_verify(&every, &[x::LEAF, c, x::CA_P256], host, NOW);
+        }
+        // As an intermediate in the middle of a good chain, which still verifies unless
+        // it is passed over differently.
+        same_verify(ROOT_PEM, &[LEAF, c, CA], "host.test", NOW);
+    }
+    // A middle certificate that does not parse, and a store block that is not one.
+    same_verify_ders(ROOT_PEM, &[&unhex(LEAF), &[0x30, 0x03, 0x02, 0x01], &unhex(CA)], "host.test", NOW);
+    let junk = "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n";
+    same_verify(&format!("{junk}{ROOT_PEM}"), &[LEAF, CA], "host.test", NOW);
+    same_verify(&format!("{ROOT_PEM}{junk}{every}"), &[LEAF, CA], "host.test", NOW);
+    same_verify(junk, &[LEAF, CA], "host.test", NOW);
+}
+
+/// The purpose checks this crate has its own copies of (`allows_server_auth`,
+/// `allows_key_usage`, with contracts) give the answers of exo_x509_rt's and the twin
+/// exo_x509's methods, on every certificate that parses, and both parsers accept the
+/// same certificates.
+#[unconfined]
+#[partial]
+#[test]
+fn purpose_checks_agree_with_exo_x509_rt_and_exo_x509() {
+    for c in every_certificate() {
+        let der = unhex(c);
+        match (exo_x509_rt::parse(&der), exo_x509::parse(&der)) {
+            (Ok(ours), Ok(theirs)) => {
+                assert_eq!(allows_server_auth(&ours), ours.allows_server_auth(), "{c}");
+                assert_eq!(allows_server_auth(&ours), theirs.allows_server_auth(), "{c}");
+                for bit in [0x8000u16, 0x0400, 0x8400, 0x0001, 0xffff, 0] {
+                    assert_eq!(allows_key_usage(&ours, bit), ours.allows_key_usage(bit), "{c}");
+                    assert_eq!(allows_key_usage(&ours, bit), theirs.allows_key_usage(bit), "{c}");
+                }
+            }
+            (Err(_), Err(_)) => {}
+            _ => panic!("exo_x509_rt and exo_x509 disagree on {c}"),
+        }
     }
 }
 

@@ -17,8 +17,9 @@ them would discharge a goal (see "Open").
 `proved = False`, `unproved` or an axiom, and no earlier contract was weakened.
 
 **Total** (no panic, always ends, no IO, on any input): host parsing, base64, PEM,
-`TrustStore::from_pem`, `len`, `is_empty`, `skipped`, `valid_at`, `check_leaf`,
-`may_issue`, `path_has`, and `TrustError`'s derives and `Display`. Before this follow-up,
+`TrustStore::from_pem`, `len`, `is_empty`, `skipped`, `valid_at`, `allows_server_auth`,
+`allows_key_usage`, `same`, `check_leaf`, `may_issue`, `path_has`, and `TrustError`'s
+derives and `Display`. Before this follow-up,
 `from_pem`, `valid_at`, `check_leaf` and `may_issue` were `#[unconfined] #[partial]`,
 because they called the Rust-dialect `exo_x509`.
 
@@ -49,23 +50,38 @@ because they called the Rust-dialect `exo_x509`.
   free of unknown critical extensions never yields `Ok`. That is stronger than the
   earlier rule that an empty store never yields `Ok`.
 - `valid_at` returns true only when `not_before ≤ now ≤ not_after`.
-- `check_leaf` ensures `leaf_passes` on `Ok`: the leaf is valid at `now`, is not a CA
-  by basicConstraints, and has no nameConstraints.
-- `may_issue` ensures `ca_passes` when it returns true:
+- `allows_server_auth` and `allows_key_usage` are this crate's copies of exo_x509_rt's
+  `Certificate` methods, with contracts: true only when extKeyUsage is absent or lists
+  serverAuth or anyExtendedKeyUsage (`eku_allows_server`), and only when keyUsage is
+  absent or has every bit asked for (`key_usage_allows`). exo_x509_rt's methods have no
+  contract. A differential test checks that both copies give the same answers as
+  exo_x509_rt's and the twin's methods.
+- `check_leaf` ensures `leaf_passes` on `Ok`. That covers every check `check_leaf` makes
+  except the host name:
+  - the leaf is valid at `now`;
+  - it is not a CA by basicConstraints;
+  - it is allowed for server authentication (extKeyUsage) and for digitalSignature
+    (keyUsage);
+  - it has no nameConstraints.
+- `may_issue` ensures `ca_passes` when it returns true. That covers every check
+  `may_issue` makes:
   - basicConstraints is present, with `cA` true;
   - the pathLenConstraint, if any, allows `below` intermediates;
   - the CA is valid at `now`;
-  - it has no nameConstraints.
+  - it is allowed for keyCertSign (keyUsage) and server authentication (extKeyUsage);
+  - it has no nameConstraints;
+  - its signature algorithm is one that can be verified.
 - **`Ok` means a path from the leaf to a kept anchor** (`specs.trusted_path`). The only
   `return Ok(())` comes right after the call `path_found(&nodes, &anchors, &stack,
   candidate, now)`, whose `requires` is `trusted_path`. So these hold of the parsed
   certificates at that point:
-  - the leaf is the first of them and passed `check_leaf` (`leaf_ok`);
+  - the leaf is the first of them and passed `check_leaf`'s checks other than the host
+    name (`leaf_ok`);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
     the leaf (`path_ok`);
   - each certificate above the leaf is named as the issuer of the one below it (subject
-    bytes equal to issuer bytes), and passed `may_issue` with the right number of
-    intermediates below it (`link`);
+    bytes equal to issuer bytes), and passed all of `may_issue`'s checks with the right
+    number of intermediates below it (`link`);
   - the anchor tried is one the filter kept, so it has no nameConstraints, and its
     subject is the top certificate's issuer.
 
@@ -90,7 +106,15 @@ Each of these planted bugs was refused by `exo_trust_rt.dev`, where the property
 - the pathLenConstraint loosened by one, or CA validity not checked (`may_issue`'s
   `passes`);
 - `Ok` returned for a leaf that does not parse (`leaf_parsed`, `anchor_parsed` and
-  `empty` all fail).
+  `empty` all fail);
+- the leaf's extKeyUsage or a CA's keyCertSign or signature algorithm not checked;
+- `allows_server_auth` accepting any purpose, or `allows_key_usage` accepting any
+  overlapping bit;
+- `same` always true.
+
+`allows_key_usage` returning true for a missing keyUsage is what the twin does. Making it
+false instead keeps the contract true, and that plant was caught by the tests (4 of them
+fail).
 
 ## Open
 
@@ -106,8 +130,9 @@ Still not proved, and why:
     `verify` only promises to refuse a signature that is not strict DER.
   - Both would still need the Rust-dialect hashes for the digest.
 
-  So `trusted_path` covers every check except the signatures. That each link's signature
-  verified is in the code, at the `push` and at the `Ok`, but no contract states it.
+  So `trusted_path` covers every check except the signatures and the host name (next
+  item). That each link's signature verified is in the code, at the `push` and at the
+  `Ok`, but no contract states it.
 - **That `Ok` means the leaf names the host.** `matches_dns_name` and `matches_ip` are
   total in `exo_x509_rt`, but they have no functional contract.
 - **That a store whose certificate bytes all carry nameConstraints never yields `Ok`.**
@@ -117,6 +142,12 @@ Still not proved, and why:
   filter on the parsed field (`kept_clear`), and the anchor that vouches has that field
   false (`trusted_path`). Closing this needs a clause on `parse` in `exo_x509_rt`, such
   as `c.has_name_constraints ≡ true ↔` "the extensions hold 2.5.29.30".
+- **Which DER each parsed certificate came from.** `parse`'s contract does not say that
+  `c.der` is the input. So the certificates on the path and the vouching anchor cannot be
+  tied to their own bytes, and their bytes cannot be shown to fail closed one by one.
+  What is proved: the leaf's DER fails closed (`leaf_parsed`), some store certificate's
+  DER does (`anchor_parsed`), and every DER the store keeps does (`all_fail_closed`).
+  A clause `result ≡ Ok c → c.der.now ≡ der.now` on `parse` would close this.
 - **Field values in general.** The same gap makes `leaf_passes`, `ca_passes` and
   `trusted_path` statements about the parsed fields, not about the DER. They are sound
   for the `Certificate` values that `parse` returned in this run, because those are the
@@ -148,10 +179,11 @@ above 255. Both reject the same inputs, and the differential tests check that.
 
 ## Tests
 
-`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 17 tests:
+`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 19 tests:
 
 - the twin's 10 unit tests and its 4 file-loading cases;
-- 3 differential tests against `//rust/crates/exo_trust` on the same inputs:
+- 5 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
+  on the same inputs:
   - hosts, base64 and PEM;
   - chains, including:
     - depth, the 64-check bound, and chain length;
@@ -161,8 +193,18 @@ above 255. Both reject the same inputs, and the differential tests check that.
     - github.com's real chain;
   - new: the `Debug` and `Display` text of every `TrustError` variant, including each
     `X509Error` payload. `TrustError`'s `Debug` is now derived, and the payload is now
-    `exo_x509_rt::X509Error`.
+    `exo_x509_rt::X509Error`;
+  - new: exo_x509's 17 test certificates (`src/x509_vectors.rt`, copied unchanged) run
+    through the store, as the leaf and as an intermediate, with several hosts. They cover
+    RSA-PSS, SHA-1, a P-384 root, and certificates that `parse` refuses (unknown critical
+    extension, duplicate extension, mismatched algorithms, v1, padded serial, trailing
+    byte, truncated). Also covered: a middle certificate that does not parse, and a store
+    block that is not a certificate. This crate now parses with exo_x509_rt and the twin
+    with exo_x509, so this checks that they agree wherever a trust answer depends on them;
+  - new: `allows_server_auth` and `allows_key_usage` against exo_x509_rt's and exo_x509's
+    methods, on every certificate of both vector files, with six keyUsage masks. Both
+    parsers must also accept the same certificates.
 
 The tests use `exo_x509_rt::parse` and `exo_x509_rt::X509Error` where they used the
-Rust-dialect crate. `//rust/crates/exo_x509` is a `test_deps` only, so that the twin's
-errors can be built.
+Rust-dialect crate. `//rust/crates/exo_x509` is a `test_deps` only, for the twin's errors
+and methods.
