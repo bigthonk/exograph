@@ -67,11 +67,13 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   `days_from_civil` of that date, times 86400, plus the clock. Helpers `digit`,
   `two_digits`, `clock`, `is_leap`, `days_in_month` and `shifted_days` match their specs
   too. Because `specs.time` follows the crate's own arithmetic, `proofs/Time.antt` pins it
-  to Unix seconds worked out separately (Python's `calendar.timegm`): UTCTime
-  `700101000000Z` is 0, `491231235959Z` is 2524607999 and `500101000000Z` is -631152000;
-  GeneralizedTime `20000229120000Z` is 951825600, `00010101000000Z` is -62135596800 and
-  `99991231235959Z` is 253402300799; `19000229000000Z` (1900 is not a leap year) and a
-  13-byte value under the GeneralizedTime tag are refused. Each is closed by `refl`.
+  to Unix seconds worked out separately (Python's `calendar.timegm`), each closed by
+  `refl`: UTCTime `700101000000Z` is 0, `491231235959Z` is 2524607999 and `500101000000Z`
+  is -631152000; GeneralizedTime on the first of every month of 2001 (a common year) and
+  2000 (a leap year), 1 March and the last second of 28 February in 1900 and 2100 (century
+  years that are not leap years), `20000229120000Z`, years 1 and 9999, and year 0
+  (`00000101000000Z`, -62167219200: 366 days before year 1, since 0 is divisible by 400).
+  `19000229000000Z` and a 13-byte value under the GeneralizedTime tag are refused.
 
 ## Not proved
 
@@ -80,6 +82,7 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
 - **RFC 5280's choice of form by year** (UTCTime through 2049, GeneralizedTime from 2050)
   is a rule of the certificate, not of this parser. The twin accepts either form at any
   year, and so does `specs.time`. `exo_x509` is where that choice would be stated.
+  Likewise GeneralizedTime year `0000` is accepted, by the twin and by `specs.time`.
 - **The differential tests are proved safe only.** They call the twin, whose crate root is
   a `.rs` file and so is unconfined, so `src/differential.rt` is in the Rust dialect and its
   functions are `#[partial]` and `#[unconfined]`: their counters check at run time.
@@ -139,8 +142,9 @@ All of these give the same results on the same inputs; the differential tests ch
   (`two-bytes`, `header-short`, `header-long`, `read-step`).
 - `proofs/RoundTrip.antt`: the spec theorems `decodes` and `canonical`, by cases on the
   length form.
-- `proofs/Time.antt`: fixed points of `specs.time` (the epoch, the UTCTime pivot, leap
-  days, years 1 and 9999), closed by `refl`.
+- `proofs/Time.antt`: fixed points of `specs.time` (the epoch, the UTCTime pivot, the first
+  of every month in a common and a leap year, February's end in century years, years 0, 1
+  and 9999), closed by `refl`.
 - `proofs/Position.antt`: a leading zero in a long length makes `specs.long_length` refuse
   and `specs.long_left` drop only that byte.
 - `proofs/Lib.antt`: the default tactic, and the answers that it leaves: `read`'s

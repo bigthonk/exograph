@@ -1,7 +1,8 @@
 -- Fixed points that tie `specs.time` to the calendar, independently of how it computes.
 -- `specs.time` follows the crate's arithmetic (Hinnant's `days_from_civil`), so these check
--- it against Unix seconds worked out separately (Python's `calendar.timegm`), at the epoch,
--- the UTCTime pivot, a leap day, and the first and last instants GeneralizedTime can name.
+-- it against Unix seconds worked out separately (Python's `calendar.timegm`): the epoch, the
+-- UTCTime pivot, the first of every month in a common and a leap year, the end of February
+-- in century years, and years 0, 1 and 9999 (the first and last years GeneralizedTime names).
 
 from RattleGenerated.Prelude use
     List, None, Option, Some, [], pos, ℕ, ℤ, ◌-ℤ◌, ◌∷◌, ◌≡◌, refl
@@ -32,7 +33,7 @@ pub generalized-not-leap : time 24 (49 ∷ 57 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 50
     ≡ None
 generalized-not-leap = refl
 
--- GeneralizedTime 00010101000000Z: year 1, the proleptic Gregorian calendar.
+-- GeneralizedTime 00010101000000Z: year 1, in the proleptic Gregorian calendar.
 pub generalized-year-one : time 24 (48 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
     ≡ Some (pos 0 -ℤ pos 62135596800)
 generalized-year-one = refl
@@ -46,3 +47,124 @@ generalized-last = refl
 pub generalized-wrong-length : time 24 (55 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
     ≡ None
 generalized-wrong-length = refl
+
+-- The first of every month, in a common year (2001) and a leap year (2000).
+pub generalized-common-jan : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 978307200)
+generalized-common-jan = refl
+
+pub generalized-common-feb : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 50 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 980985600)
+generalized-common-feb = refl
+
+pub generalized-common-mar : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 51 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 983404800)
+generalized-common-mar = refl
+
+pub generalized-common-apr : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 52 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 986083200)
+generalized-common-apr = refl
+
+pub generalized-common-may : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 53 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 988675200)
+generalized-common-may = refl
+
+pub generalized-common-jun : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 54 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 991353600)
+generalized-common-jun = refl
+
+pub generalized-common-jul : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 55 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 993945600)
+generalized-common-jul = refl
+
+pub generalized-common-aug : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 56 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 996624000)
+generalized-common-aug = refl
+
+pub generalized-common-sep : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 57 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 999302400)
+generalized-common-sep = refl
+
+pub generalized-common-oct : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 49 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 1001894400)
+generalized-common-oct = refl
+
+pub generalized-common-nov : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 49 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 1004572800)
+generalized-common-nov = refl
+
+pub generalized-common-dec : time 24 (50 ∷ 48 ∷ 48 ∷ 49 ∷ 49 ∷ 50 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 1007164800)
+generalized-common-dec = refl
+
+pub generalized-leap-jan : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 946684800)
+generalized-leap-jan = refl
+
+pub generalized-leap-feb : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 949363200)
+generalized-leap-feb = refl
+
+pub generalized-leap-mar : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 51 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 951868800)
+generalized-leap-mar = refl
+
+pub generalized-leap-apr : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 52 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 954547200)
+generalized-leap-apr = refl
+
+pub generalized-leap-may : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 53 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 957139200)
+generalized-leap-may = refl
+
+pub generalized-leap-jun : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 54 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 959817600)
+generalized-leap-jun = refl
+
+pub generalized-leap-jul : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 55 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 962409600)
+generalized-leap-jul = refl
+
+pub generalized-leap-aug : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 56 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 965088000)
+generalized-leap-aug = refl
+
+pub generalized-leap-sep : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 57 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 967766400)
+generalized-leap-sep = refl
+
+pub generalized-leap-oct : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 970358400)
+generalized-leap-oct = refl
+
+pub generalized-leap-nov : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 49 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 973036800)
+generalized-leap-nov = refl
+
+pub generalized-leap-dec : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 49 ∷ 50 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 975628800)
+generalized-leap-dec = refl
+
+-- 19000301000000Z: the day after 28 February in a century year that is not a leap year.
+pub generalized-march-1900 : time 24 (49 ∷ 57 ∷ 48 ∷ 48 ∷ 48 ∷ 51 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 0 -ℤ pos 2203891200)
+generalized-march-1900 = refl
+
+pub generalized-feb-end-1900 : time 24 (49 ∷ 57 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 50 ∷ 56 ∷ 50 ∷ 51 ∷ 53 ∷ 57 ∷ 53 ∷ 57 ∷ 90 ∷ [])
+    ≡ Some (pos 0 -ℤ pos 2203891201)
+generalized-feb-end-1900 = refl
+
+-- 21000301000000Z: the day after 28 February in a century year that is not a leap year.
+pub generalized-march-2100 : time 24 (50 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 51 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 4107542400)
+generalized-march-2100 = refl
+
+pub generalized-feb-end-2100 : time 24 (50 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 50 ∷ 56 ∷ 50 ∷ 51 ∷ 53 ∷ 57 ∷ 53 ∷ 57 ∷ 90 ∷ [])
+    ≡ Some (pos 4107542399)
+generalized-feb-end-2100 = refl
+
+-- GeneralizedTime 00000101000000Z: year 0 is accepted, as in the twin, and is a leap year
+-- (divisible by 400), so it is 366 days before year 1. `calendar.timegm` has no year 0.
+pub generalized-year-zero : time 24 (48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 0 -ℤ pos 62167219200)
+generalized-year-zero = refl
