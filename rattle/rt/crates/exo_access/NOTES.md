@@ -1,18 +1,26 @@
 # exo_access (native): `exo_access_rt`
 
-The pure half of `rattle/rust/crates/exo_access` written again in plain Rattle, with
-contracts, AnTT specs and proofs (issue #10, phase 3). Bazel target and crate name
+`rattle/rust/crates/exo_access` written again in plain Rattle, module for module, with
+contracts, AnTT specs and proofs (issue #10, phase 3): the access decision (PR #28) and
+the credential half (tokens, credential files, RFC 3339 times, the stores and the rules
+of contract 7.4). Bazel target and crate name
 `exo_access_rt` (`//rt/crates/exo_access:exo_access_rt`), so that its tests can link the
 Rust twin `//rust/crates/exo_access` beside it.
 
 | Module | Holds | Contracts |
 |---|---|---|
-| `error.rt` | `Error` with the three variants this half returns, `code`, `message` (the reference's `Display`) | none |
+| `error.rt` | `Error` with the twin's six variants, `code`, `message` (the reference's `Display`) | none |
 | `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller` | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice) |
 | `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy` |
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
 | `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt` |
-| `tests.rt` | the reference's access tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |
+| `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret` |
+| `hex.rt`, `ct.rt`, `sha256.rt` | lowercase hex, the constant-time comparison and SHA-256, copied from `exo_hash_rt` (see below) | `hex_encode` and `hex_val` are their twins, `ct_eq` is equality; all total |
+| `time.rt` | `format_rfc3339`, `parse_rfc3339`, with `exo_vault_rt`'s calendar arithmetic | total; a parsed time is within 2^46 s of 1970 |
+| `stored.rt` | the credential file's JSON: `to_json`, `from_json` (a reader for exactly that shape) | the reader (`read_fields` and the functions under it) is total for every text; what `from_json` reads has an `is_id` id, and an `is_id` parent if any |
+| `store.rt` | `CredentialStore`, `DirStore` (`#[unconfined]` methods), `MemStore` | `MemStore::find` stays in bounds |
+| `credential.rt` | `Credential`, `Issued`, `Listing`, `load`, `list_all`, `list`, `check_expiry`, `issue`, `revoke`, `authenticate`, `authenticate_line`, `line_top`, `state`, `exchange_expiry`, `exchange`, `is_prunable`, `prune`, `parse_duration` | see "What is proved", points 6 to 9 |
+| `tests.rt`, `credential_tests.rt` | the twin's tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |
 
 ## What is proved
 
@@ -65,11 +73,64 @@ behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = F
    `caller_from_flags` and `caller_from_agent_flag` return only chains the organisation
    allows (`chain_ok`).
 
+6. **Tokens and ids** (`token.rt`). `is_id(s) ≡ tk.is_id s` (twelve lowercase hex
+   digits, so a safe file name). `token_id(t)` returns `Some(id)` only when `t` has the
+   token's shape (`tk.is_token`: 81 bytes, `exg_`, twelve lowercase hex digits, `_`,
+   64 lowercase hex digits) and `id` is bytes 4 to 16 of it; so every id that reaches a
+   store came out of `is_id`. `same_hash(a, b)` is true exactly when `a ≡ b` (the
+   constant-time loop of `exo_hash_rt`'s `ct_eq`, with its proof, `proofs/Ct.antt`).
+   `format_token` returns `hex id` and `exg_ ++ hex id ++ _ ++ hex secret`.
+7. **Credential files** (`stored.rt`). The reader of the JSON shape (`read_fields`
+   and every function under it) is total: every reader function returns where it
+   stopped, and its contract says the position moves forward and stays in the text,
+   which gives each loop its measure. `from_json` itself is not marked total, because
+   it calls `Chain::parse`, which is not. A credential it reads has an id that `is_id`
+   accepts, and so has its parent, if it names one; its chain is a `Chain`, so it
+   keeps `IsChain`. `load(store, id)` returns only the credential named `id`, and
+   only for an `id` that `is_id` accepts (`c.id ≡ id`).
+8. **The rules of contract 7.4** (`credential.rt`), each over any store and any random
+   source:
+   - `is_live(now)` is true exactly when the credential is not revoked and not expired
+     (`cred.Live`).
+   - `check_expiry` is `Ok` exactly when the expiry is after `now`, at most ten years
+     after it, and `now` plus ten years fits an `i64` (`cred.ExpiryOk`).
+   - `issue` returns a credential only for a chain the organisation allows
+     (`access.chain_ok`, from `reach`'s contract), with the expiry it was given, which
+     meets `ExpiryOk`, created `now`, not revoked, and with no parent.
+   - `exchange` returns a credential whose chain is the parent's with `agent:<agent>`
+     added, which the organisation allows; whose parent is the one exchanged, created
+     `now` and not revoked; and whose expiry `e` is after `now`, at most an hour after
+     it, and **never after the parent's expiry** (`cred.ExchangeExpiry`).
+     `exchange_expiry` says the same.
+   - `revoke` returns the credential named `id`, revoked.
+   - `authenticate` and `authenticate_line` return only a live credential, the one the
+     token names (`c.id` is bytes 4 to 16 of a text of the token's shape).
+   - `state` says `live` only when the credential and every credential up its line of
+     parents are live and present in `all`, with at most eight credentials in the line
+     (`cred.LineLive all c now 7`); `line_top` returns a top only under the same rule,
+     with one more link, as the reference walks one step further (`LineLive … 8`).
+     `proofs/Lines.antt` has the step lemma both loop invariants use.
+   - `is_prunable` is true only for an exchanged credential (it has a parent) that has
+     expired at `now`: an issued credential, or a live one, is never pruned.
+   - `parse_duration` returns only a number of seconds above 0 and at most ten years.
+9. **Confinement.** The rules are generic over `CredentialStore` and `RandomSource`
+   and carry no IO permission. The only `#[unconfined]` functions outside the tests are
+   `DirStore`'s methods and `OsRandom::fill`, so a caller that uses `MemStore` and a
+   seeded source is proved to do no IO, and only a caller that names `DirStore` or
+   `OsRandom` may.
+
 Planted bugs were refused, so these contracts are not vacuous: adding the teams' vaults
 read-only in `base`, keeping every kind in `keep`, skipping an agent's ceiling in
 `narrow`, letting `may_read` answer `true` for a refused chain, and not comparing the
 first identity with the others in `Chain::new`, and `default_write_vault` returning the
-org vault each left goals.
+org vault each left goals. In the credential half, each of these left goals too:
+`exchange_expiry` ignoring the parent's expiry, `is_live` taking `now <= at`,
+`check_expiry` allowing one second more, `load` not comparing the id, `state` calling a
+credential with a missing parent `live`, `state` allowing a line of nine, `line_top`
+returning a top when a parent is missing, `exchange` building the chain from a prefix,
+`revoke` not setting the time, `is_prunable` not asking for a parent,
+`duration_seconds` allowing 0, `from_json` not checking the parent's id, and
+`token_id` not checking the `_` after the id.
 
 ## How the proof is built
 
@@ -89,7 +150,10 @@ org vault each left goals.
   `append_assoc`. Nine goals are answered by hand in `proofs/Lib.antt`: the five
   clauses of `reach_never_grows`, the two of `reach_after`, `Chain::new`'s invariant at
   its end, and `insert_sorted`'s early return.
-- Runs: about a dozen `.dev` checks from the first compile to "passes its trial".
+- Runs: about a dozen `.dev` checks from the first compile to "passes its trial" for
+  the access half, and about fifteen for the credential half. Most of its goals fell to
+  the default tactic once the loops had invariants (`proofs/Invariants.antt`); the two
+  answered by hand are the steps up a line of parents in `state` and `line_top`.
 
 ## Open goals and what is not claimed
 
@@ -110,15 +174,34 @@ No goal is open. What the contracts leave unsaid:
   are differential-tested.
 - **Error messages** carry no contract; they are compared with the Rust twin's.
 
-## What is not ported, and why
+- **The credential half: what is left unsaid.** That `token_hash` and `log_ref` compute
+  SHA-256 (they are total, and checked against `exo_hash` by the differential tests:
+  `sha256.rt` has no functional contract here, see below). That `authenticate_line`
+  walks the whole line of parents live (the store is not modelled, so a contract cannot
+  name what the next `read` returns; `state` and `line_top`, over a list, do say it).
+  That `from_json(to_json(c))` gives `c` back, and that `parse_rfc3339(format_rfc3339(t))
+  ≡ Some t` for the years 0 to 9999 (round trips, tested on every credential the tests
+  make and on 3,000 times). That a new credential's id is an `is_id` (it is `hex` of six
+  bytes; the store refuses any other name on write). The order of a `Listing`, and what
+  `prune` removes from the store.
+- **Totality in the credential half.** The token, hex, SHA-256 and time functions, the
+  JSON reader functions up to `read_fields` (not `from_json`, which calls the non-total
+  `Chain::parse`), `line_top`, `state`, `exchange_expiry`, `is_prunable`, `is_live`,
+  `log_ref` and `matches_token` are `#[total]`. The functions generic over the store
+  and the random source are not: marking them would require it of every store's
+  methods, and `DirStore`'s do IO. They are proved free of undefined behaviour.
 
-The credential half of the Rust crate (`token`, `stored`, `time`, `store`,
-`credential`: tokens, the credential file's JSON, RFC 3339 times, `DirStore` and
-`MemStore`, about 1,450 lines) stays in `//rust/crates/exo_access`. It is the IO shell
-(files with modes, renames, `/dev/urandom`), which issue #10 leaves in the dialect
-crates, and its NOTES already plan it as a crate of its own (`exo_credential`). The pure
-parts of it (`time.rs`, the JSON of `stored.rs`) are candidates for a later native crate.
-`Error` therefore has only `InvalidArgument`, `Refused` and `Config`.
+## The `exo_hash` boundary
+
+The twin calls `exo_hash` for SHA-256, hex and the constant-time comparison. Its
+Rust-dialect crate is unconfined, so total or confined code cannot call it, and the
+issue's rules let this stream depend on another stream's Rust crate only, not on
+`exo_hash_rt`. So `sha256.rt`, `hex.rt` and `ct.rt` copy the code of
+`rattle/rt/crates/exo_hash/src/{sha256,hex,ct}.rt`: `ct_eq` and `hex_encode` with their
+contracts (and `proofs/Ct.antt`), SHA-256 with totality only (its FIPS 180-4 proof is
+about 600 lines of `exo_hash_rt`'s specs and proofs, not copied). The differential
+tests compare `token_hash` with the twin's on every token they make and on every
+length from 0 to 299 bytes and on 100,000 bytes.
 
 ## Differences from the Rust twin
 
@@ -126,6 +209,19 @@ Behaviour is the Rust twin's unless listed here; the differential tests check it
 
 - `Display` and `FromStr` are not implemented: `Identity::text`, `Chain::text`,
   `VaultId::text` and `Error::message` give the same text as the Rust `to_string()`.
+- `Error::Io` keeps the system's message as text (`{ context, message }`) where the
+  twin keeps the `std::io::Error`, so `Error` stays `Clone`; `message()` prints the same.
+- `Credential` has no `PartialEq` or `Clone`: `copy()` stands for `clone()`, and the
+  tests compare credentials by their file text, which holds every field.
+- `MAX_LIFETIME_SECONDS` is written as `315_360_000` (`3650 * 86_400`).
+- `token_id` checks the 81 bytes by position where the twin strips `exg_` and splits at
+  the first `_`; an id has no `_`, so the two agree on every text (differential test).
+- The JSON writer walks bytes where the twin walks characters: only ASCII bytes are
+  escaped, and every byte of a longer character is 0x80 or more, so the output is the
+  same. The reader takes and returns positions instead of a `Reader` struct.
+- `format_rfc3339` uses `div_euclid`/`rem_euclid` where the twin divides by hand; both
+  round down.
+- `state` and `line_top` loop over `0..MAX_LEN + 1` as the twin does over `0..=MAX_LEN`.
 - No derived `PartialEq`/`Ord`/`Clone`/`Hash` on the data types: `same_identity`,
   `same_vault`, `vault_lt` and `copy` are written out, so their contracts are plain.
 - `Ceiling::ALL`/`NONE` are the functions `ceiling_all()`/`ceiling_none()`;
@@ -135,7 +231,9 @@ Behaviour is the Rust twin's unless listed here; the differential tests check it
 
 ## Differential tests
 
-`src/tests.rt`, in the Rust dialect, with `test_deps = ["//rust/crates/exo_access"]`.
+`src/tests.rt` and `src/credential_tests.rt`, in the Rust dialect, with `test_deps` on
+`//rust/crates/exo_access` (and `//rust/crates/exo_hash`, for the expected SHA-256 in
+the ported tests).
 Each builds the same input in both crates and compares the answers as text:
 
 - every chain of one to three identities over the test organisation's names (12
@@ -155,10 +253,58 @@ Each builds the same input in both crates and compares the answers as text:
   field (names, teams, owners, the ceiling for each kind) and the lookups `has_person`,
   `person`, `agent`, `teams_of` and `is_member`.
 
-There are 27 tests: 18 for the reference's 19 access tests (some merged or condensed;
-what a condensed test drops is covered by the differential and property tests), the 2
-of its
-`properties.rs`, and 7 differential ones.
+For the credential half (`credential_tests.rt`):
+
+- `format_rfc3339` on 3,024 times (every calendar edge, both ends of `i64`, and a fixed
+  pseudo-random sample), and `parse_rfc3339` on what it writes, on the twin's bad
+  times, and on every cut and one-byte change of a time with a fraction and an offset;
+- `is_id`, `token_id` and `token_hash` on the 52 hostile tokens, the bad ids, and 200
+  tokens made by `format_token` from pseudo-random bytes (compared with the twin's
+  `format_token`) with one byte changed; `token_hash` on 0 to 299 bytes and 100,000;
+- `from_json` on about 2,400 file texts: the sample, its `serde` variants, the 89 bad
+  files, every cut and every one-byte change, escapes of every kind and characters of
+  every UTF-8 length: the same error, or credentials with the same `to_json`, fields,
+  `log_ref`, `caller` (credential, trust and chain), `matches_token` against four tokens
+  (the sample's own among them), and `is_live`/`is_prunable` at seven times;
+- `check_expiry` and `exchange_expiry` on 19 × 19 × 2 edge pairs, `parse_duration` on
+  32 texts (value or code and message);
+- a script of 160 steps, run with four seeds over `MemStore` and once over `DirStore`
+  against the twin's stores: issue, exchange, revoke, prune and files changed by hand,
+  with the same random bytes and clock; after every step the file names and texts, the
+  listing (credentials and the unreadable files' messages), `state` and `line_top` of
+  every credential, `authenticate_line` of every token and `load` of every id are
+  compared at five times; `authenticate` and `authenticate_line` of eleven tokens that
+  must fail (another secret, cut, grown, upper case, another prefix, an id with no
+  file) are compared at each step; at the end `matches_token` of every credential
+  against every token. The script counts what succeeded and fails if it reached too
+  little (more than 3 issued, 1 exchanged, 1 revoked, 0 pruned, 10 live states, 3
+  lines through a parent, and 3 tokens matched).
+- the disk tests run the twin's `DirStore` over the same directory and compare its
+  answers: modes tightened on a write, a path-shaped id refused by `read`, `write`,
+  `remove` and `load`, a store that cannot be read (`list_all`, `prune`, `load` and the
+  unreadable files' messages); `OsRandom` of both fills empty, 32-byte and 100,000-byte
+  buffers;
+- the ported tests of tokens and parent lines ask the twin too: the good token, the 52
+  hostile tokens and every cut of the good token through both crates' `authenticate`
+  and `authenticate_line`, each against a store holding a real credential file for the
+  id the good token names, with the hash of the very token tried (and, for the cuts,
+  with the good token's hash too), so that only the token's shape refuses it; and the hand-made loop of parents and line of ten through both
+  crates' `authenticate`, `authenticate_line`, `state` and `line_top` (over a twin
+  `MemStore` holding the same files);
+- `issue` with a random source that fails and one that repeats itself (an id already
+  taken): the same refusals, and the same single file left;
+- `exchange` of a parent expiring in 100 s, in two hours, never, and for an agent who
+  may not act, revoked or not, at five times around its expiry: the same credential or
+  the same refusal.
+
+There are 57 tests. 27 for the access half: 18 for the reference's 19 access tests
+(some merged or condensed; what a condensed test drops is covered by the differential
+and property tests), the 2 of its `properties.rs`, and 7 differential ones. 30 for the credential half: the twin's
+16 tests of `tests/credentials.rs` as 8 (its 10 store bodies run in one test over
+`MemStore` and one over `DirStore`, which is also its disk test of the bodies, and its 6
+others), its 5 other disk tests, its 3 time tests, its 6 hostile tests of tokens and
+credential files, and 8 differential ones. The twin's hostile tests of names and of the
+organisation are covered by `tests.rt`.
 
 The tests that call the Rust twin are `#[unconfined]`: a Rust-dialect crate may do any
 IO, so its callers must be allowed to.
@@ -167,6 +313,14 @@ IO, so its callers must be allowed to.
 
 None blocked the port. Worth knowing:
 
+- A panic in a test of a plain-root crate prints nothing, not even `assert!`'s message
+  (Rattle's `REFERENCE.md`, "A panic aborts"); `eprintln!` before an `assert!` shows
+  what failed.
+- A loop invariant of a generic function whose body sorts a `Vec<String>` must take the
+  hidden `string-String-read-Hidden` instance first (`credential-list_all` in
+  `proofs/Invariants.antt`), and a generic function's invariants take its generics.
+- `grind` in a `let` with no type has nothing to check against; inline it where an
+  argument's type supplies one.
 - `Ok ()` cannot be written in a clause; write `Ok tt`.
 - `as` is a reserved word in AnTT, so a pattern variable cannot be named `as`.
 - A contract cannot see a derived `PartialEq` in a usable form without the derive
@@ -178,14 +332,23 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,717 |
-| Tests (`src/tests.rt`) | 975 |
-| Specs (`specs/*.antt`) | 267 |
-| Proofs (`proofs/*.antt`) | 357 |
+| Code (`src/*.rt` without tests) | 3,877 (the access half 1,730, the credential half 2,147) |
+| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,017 (975 and 2,042) |
+| Specs (`specs/*.antt`) | 408 |
+| Proofs (`proofs/*.antt`) | 599 |
+
+The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
+`store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
+longer by the copied SHA-256, hex and comparison (269), the contracts, and a reader
+written as functions of a position.
 
 `bazel build //rt/crates/exo_access:exo_access_rt` took 86 s from scratch with the
 Rattle library already proved (from the disk cache), 16 to 24 s after later edits, and
 `bazel test //rt/crates/exo_access:exo_access_rt_test` 19 to 35 s; `.dev` checks take about
-20 s. The
-crate is over the conventions' thousand lines; the clean split is `org` + `identity` +
-`vault_id` (the data) and `reach` (the decision), if proofs grow slow.
+20 s. With the credential half, on a shared machine: a proved build 95 s, the proved test
+45 s (the tests run in under 2 s), a `.dev` check about a minute. The
+crate is well over the conventions' thousand lines. The clean split is the one the
+twin's NOTES plan: the credential half (`token`, `hex`, `ct`, `sha256`, `time`,
+`stored`, `store`, `credential`) as its own crate, depending on this one for `Chain`,
+`Org` and `reach`; then `org` + `identity` + `vault_id` (the data) and `reach` (the
+decision), if proofs grow slow.

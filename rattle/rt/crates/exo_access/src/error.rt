@@ -1,5 +1,5 @@
-//! The errors of the access decision: the variants of the reference's `src/error.rs`
-//! that this half of `exo_access` returns, with the same codes and the same text.
+//! The errors of the access layer: the variants of the reference's `src/error.rs` that
+//! `src/access` can return, with the same codes and the same text.
 
 /// `Result` with this crate's [`Error`].
 pub type Result<T> = core::result::Result<T, Error>;
@@ -8,16 +8,28 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub enum Error {
     /// `invalid_argument`: an argument that is not what its field takes.
     InvalidArgument { field: String, message: String },
+    /// `not_found`.
+    NotFound(String),
     /// `refused`: something the server will not do (contract 3.3).
     Refused(String),
-    /// `exograph.toml` is malformed or inconsistent.
+    /// A file-system failure. `context` says what was being done, and to which path;
+    /// `message` is what the system said (the twin keeps the `std::io::Error` itself).
+    Io { context: String, message: String },
+    /// `exograph.toml`, or a credential file, is malformed or inconsistent.
     Config(String),
+    /// Anything else that is the server's fault.
+    Internal(String),
 }
 
 impl Error {
     /// `invalid_argument` for `field`.
     pub fn invalid(field: &str, message: String) -> Error {
         Error::InvalidArgument { field: String::from(field), message }
+    }
+
+    /// `not_found`.
+    pub fn not_found(message: String) -> Error {
+        Error::NotFound(message)
     }
 
     /// `refused`.
@@ -30,13 +42,26 @@ impl Error {
         Error::Config(message)
     }
 
-    /// The contract's error code (section 3.3).
+    /// An I/O failure with what was being done, for example `"read /root/x.json"`.
+    pub fn io(context: String, source: std::io::Error) -> Error {
+        Error::Io { context, message: source.to_string() }
+    }
+
+    /// An internal failure.
+    pub fn internal(message: String) -> Error {
+        Error::Internal(message)
+    }
+
+    /// The contract's error code (section 3.3), or `internal`.
     #[total]
     pub fn code(&self) -> &'static str {
         match self {
             Error::InvalidArgument { .. } => "invalid_argument",
+            Error::NotFound(_) => "not_found",
             Error::Refused(_) => "refused",
+            Error::Io { .. } => "internal",
             Error::Config(_) => "internal",
+            Error::Internal(_) => "internal",
         }
     }
 
@@ -44,8 +69,11 @@ impl Error {
     pub fn message(&self) -> String {
         match self {
             Error::InvalidArgument { field, message } => format!("{field}: {message}"),
+            Error::NotFound(m) => m.clone(),
             Error::Refused(m) => m.clone(),
+            Error::Io { context, message } => format!("{context}: {message}"),
             Error::Config(m) => format!("config: {m}"),
+            Error::Internal(m) => format!("internal: {m}"),
         }
     }
 }

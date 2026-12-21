@@ -1,0 +1,181 @@
+//! The token format (contract 7.4) and the random source behind it.
+//!
+//! A token is `exg_<id>_<64 hex digits>`: the credential's id, twelve lowercase hex
+//! digits, and 32 random bytes. The server stores the SHA-256 of the whole token and
+//! compares hashes in constant time.
+
+use std::io::Read;
+
+use crate::ct::ct_eq;
+use crate::error::{Error, Result};
+use crate::hex::hex_encode;
+use crate::sha256::sha256;
+
+ghost { use Rattle.exo_access_rt.specs.Token as tk };
+ghost { use Rattle.exo_access_rt.specs.Access as access };
+
+/// What every token starts with.
+pub const TOKEN_PREFIX: &str = "exg_";
+/// Hex digits of a credential id.
+pub const ID_LEN: usize = 12;
+/// Random bytes in a credential id.
+pub const ID_BYTES: usize = 6;
+/// Random bytes in a token.
+pub const SECRET_BYTES: usize = 32;
+/// The length of every token, in bytes.
+pub const TOKEN_LEN: usize = 81;
+
+/// Whether a byte is a lowercase hex digit.
+#[total]
+fn is_digit(c: u8) -> bool
+    ensures { result ≡ tk.is_digit c }
+{
+    (c >= b'0' && c <= b'9') || (c >= b'a' && c <= b'f')
+}
+
+/// True when every byte of `s` is a lowercase hex digit (also for an empty `s`).
+#[total]
+fn all_lower_hex(s: &str) -> bool
+    ensures { result ≡ tk.all_digits s.now }
+{
+    for &c in s.as_bytes() {
+        if !is_digit(c) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True for twelve lowercase hex digits: a credential id, and so a safe file name.
+#[total]
+pub fn is_id(s: &str) -> bool
+    ensures { result ≡ tk.is_id s.now }
+{
+    s.len() == ID_LEN && all_lower_hex(s)
+}
+
+/// The credential id `token` names, if it has the shape of a token, whether or not
+/// there is such a credential. Nothing is read.
+///
+/// The twin strips `exg_` and splits the rest at its first `_`. An id has no `_`, so
+/// that is the byte after the twelve digits, and the two agree on every text; this
+/// checks the 81 bytes by position instead.
+#[total]
+pub fn token_id(token: &str) -> Option<&str>
+    ensures { (id : List ℕ) → access.ref_option result ≡ Some id → (tk.is_token token.now ≡ true) × (id ≡ tk.part 4 16 token.now) }
+{
+    let b = token.as_bytes();
+    if b.len() != TOKEN_LEN {
+        return None;
+    }
+    if !(b[0] == b'e' && b[1] == b'x' && b[2] == b'g' && b[3] == b'_' && b[16] == b'_') {
+        return None;
+    }
+    let id = match token.get(4..16) {
+        Some(id) => id,
+        None => return None,
+    };
+    let secret = match token.get(17..TOKEN_LEN) {
+        Some(secret) => secret,
+        None => return None,
+    };
+    if is_id(id) && all_lower_hex(secret) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+/// The SHA-256 of the whole token: what a credential file holds.
+#[total]
+pub fn token_hash(token: &str) -> [u8; 32] {
+    sha256(token.as_bytes())
+}
+
+/// True when `a` and `b` are equal, in a time that does not depend on where they
+/// differ.
+#[total]
+pub fn same_hash(a: &[u8; 32], b: &[u8; 32]) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    ct_eq(a.as_slice(), b.as_slice())
+}
+
+/// The id and the token made of these random bytes.
+#[total]
+pub fn format_token(id: &[u8; 6], secret: &[u8; 32]) -> (String, String)
+    ensures id { result.0 ≡ tk.hex id.now }
+    ensures text { result.1 ≡ tk.prefix ++ tk.hex id.now ++ [ 95 ] ++ tk.hex secret.now }
+{
+    let id = hex_encode(id);
+    let mut out = String::with_capacity(TOKEN_LEN);
+    out.push_str(TOKEN_PREFIX);
+    out.push_str(id.as_str());
+    out.push('_');
+    out.push_str(hex_encode(secret).as_str());
+    (id, out)
+}
+
+/// Where random bytes come from. Issuing a credential is the only thing that asks.
+pub trait RandomSource {
+    /// Fills all of `bytes`, or fails. A source never returns `Ok` after filling less.
+    fn fill(&mut self, bytes: &mut [u8]) -> Result<()>;
+}
+
+/// The operating system's random source, read from `/dev/urandom`, as the twin reads
+/// it.
+#[derive(Clone, Copy, Drop, Debug, Default)]
+pub struct OsRandom;
+
+fn random_failed(why: &str) -> Error {
+    Error::internal(format!("the system's random source failed: {why}"))
+}
+
+impl RandomSource for OsRandom {
+    #[unconfined]
+    fn fill(&mut self, bytes: &mut [u8]) -> Result<()> {
+        let mut file = match std::fs::File::open("/dev/urandom") {
+            Ok(file) => file,
+            Err(e) => return Err(random_failed(e.to_string().as_str())),
+        };
+        let mut filled: usize = 0;
+        // A read of a device may be short or interrupted; a thousand of either in a
+        // row is a broken source.
+        let mut tries = 0;
+        while filled < bytes.len() {
+            if tries >= 1000 {
+                return Err(random_failed("too many short reads"));
+            }
+            tries += 1;
+            match file.read(&mut bytes[filled..]) {
+                Ok(0) => return Err(random_failed("end of file")),
+                Ok(n) => {
+                    filled = match filled.checked_add(n) {
+                        Some(sum) => {
+                            if sum > bytes.len() {
+                                return Err(random_failed("a read returned too much"));
+                            }
+                            sum
+                        }
+                        None => return Err(random_failed("a read returned too much")),
+                    };
+                }
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(random_failed(e.to_string().as_str()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A new id and token from `random`.
+pub fn new_token<R: RandomSource>(random: &mut R) -> Result<(String, String)> {
+    let mut id = [0u8; ID_BYTES];
+    random.fill(&mut id)?;
+    let mut secret = [0u8; SECRET_BYTES];
+    random.fill(&mut secret)?;
+    Ok(format_token(&id, &secret))
+}

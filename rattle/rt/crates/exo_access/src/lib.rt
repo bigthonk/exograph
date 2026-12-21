@@ -1,22 +1,36 @@
 #![targets("x86_64-linux")]
 
-//! exo_access_rt: identities, chains, vault ids, and who reaches which vault (contract
-//! 7.1 to 7.3), written in plain Rattle with contracts. The native twin of
-//! `rattle/rust/crates/exo_access` for its pure half: `error`, `identity`, `vault_id`,
-//! `org` and `reach`. See `NOTES.md`.
+//! exo_access_rt: identities, chains, vault ids, who reaches which vault (contract 7.1
+//! to 7.3), and the bearer tokens of the hosted server (7.4), written in plain Rattle
+//! with contracts. The native twin of `rattle/rust/crates/exo_access`, module for
+//! module. See `NOTES.md`.
 //!
 //! [`reach`] says which vaults a chain may read and write. Its contract ties it to its
 //! AnTT twin in `specs/Access.antt`, so what is proved of the twin is a property of this
 //! code: [`reach_never_grows`] (a chain's reach does not grow, and a refused chain stays
 //! refused, as agents are added after it; [`reach_after`] is its form for the code) and
 //! [`write_within_read`]. Every [`Reach`] also keeps write within read as a ghost field.
+//!
+//! [`credential`] holds the rules of the hosted server's tokens, over a
+//! [`CredentialStore`] and a [`RandomSource`]. They are confined: only [`DirStore`]
+//! touches files and only [`OsRandom`] asks for random bytes, and their methods are the
+//! only `#[unconfined]` code outside the tests.
 
+pub mod credential;
+mod ct;
 pub mod error;
+mod hex;
 pub mod identity;
 pub mod org;
 pub mod reach;
+mod sha256;
+pub mod store;
+pub mod stored;
+mod time;
+pub mod token;
 pub mod vault_id;
 
+pub use credential::{Credential, Issued, Listing};
 pub use error::{Error, Result};
 pub use identity::{Caller, Chain, Identity, IdentityKind, IdentityTrust, MAX_LEN, is_name};
 pub use org::{AgentEntry, Ceiling, Org, OrgBuilder, PersonEntry};
@@ -24,7 +38,12 @@ pub use reach::{
     Reach, caller_from_agent_flag, caller_from_flags, default_write_vault, may_act_for, may_read,
     may_write, owner_of, reach, reach_after, reach_never_grows, write_within_read,
 };
+pub use store::{CredentialStore, DirStore, MemStore, credentials_dir};
+pub use time::{format_rfc3339, parse_rfc3339};
+pub use token::{OsRandom, RandomSource};
 pub use vault_id::{VaultId, VaultKind};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod credential_tests;

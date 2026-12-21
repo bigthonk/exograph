@@ -1,0 +1,19 @@
+-- A step up a line of credentials keeps the invariant of `state` and `line_top`: if the
+-- line of the parent is live with `n - 1` more links, that of the child is live with
+-- `n`. They cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Option, Some, inr, ℕ, ℤ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.exo_access_rt.specs.Credential use LineLive, Live, find
+from Rattle.exo_access_rt.types use credential-Credential as Credential
+from std.Path use subst, sym
+
+-- One more link: the invariant at step `s` gives it at step `k = s + 1`, below `top`.
+pub line-step : (top : ℕ) (all : List Credential) (cur q c : Credential) (now : ℤ) (s k : ℕ) (p : List ℕ)
+    → k ≡ s + 1 → Live cur now → cur.parent ≡ Some p → find all p ≡ Some q
+    → (s ≤ top → LineLive all cur now (top - s) → LineLive all c now top)
+    → (k ≤ top → LineLive all q now (top - k) → LineLive all c now top)
+line-step top all cur q c now s k p ek live par found inv le line =
+    let le0 : s ≤ top = omega (ek, le) in
+    let e : suc (top - k) ≡ top - s = omega (ek, le) in
+    inv le0 (subst (λ n. LineLive all cur now n) e (live, inr (p, q, par, found, line)))

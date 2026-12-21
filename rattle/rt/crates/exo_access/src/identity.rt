@@ -90,7 +90,9 @@ pub fn same_identity(a: &Identity, b: &Identity) -> bool
 impl Identity {
     /// An identity of `kind` named `name`. `invalid_argument` on field `identity` when
     /// the name breaks the name rule.
-    pub fn new(kind: IdentityKind, name: &str) -> Result<Identity> {
+    pub fn new(kind: IdentityKind, name: &str) -> Result<Identity>
+        ensures { (i : types.identity-Identity) → result ≡ Ok i → i ≡ access.mk_id kind name.now }
+    {
         if !is_name(name) {
             return Err(Error::invalid(
                 "identity",
@@ -115,7 +117,9 @@ impl Identity {
         Identity::new(IdentityKind::Person, name)
     }
 
-    pub fn agent(name: &str) -> Result<Identity> {
+    pub fn agent(name: &str) -> Result<Identity>
+        ensures { (i : types.identity-Identity) → result ≡ Ok i → i ≡ access.mk_id types.identity-IdentityKind.Agent name.now }
+    {
         Identity::new(IdentityKind::Agent, name)
     }
 

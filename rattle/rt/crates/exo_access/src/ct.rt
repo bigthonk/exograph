@@ -1,0 +1,21 @@
+//! Constant-time comparison: a copy of `rattle/rt/crates/exo_hash/src/ct.rt` (see
+//! `sha256.rt` for why), with its proof (`proofs/Ct.antt`).
+
+use std::hint::black_box;
+
+/// True when `a` and `b` hold the same bytes.
+#[total]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    let mut i = 0;
+    while i < a.len() {
+        diff = diff | black_box(a[i] ^ b[i]);
+        i += 1;
+    }
+    black_box(diff) == 0
+}
