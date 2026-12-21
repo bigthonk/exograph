@@ -1,0 +1,41 @@
+-- What a trigram query demands of a folded text: the semantics that the planner's
+-- "never under-selects" contracts are stated in (src/trigram.rt, src/plan.rt).
+
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
+    trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-view, All, Tri, And, Or
+from Rattle.std.specs.Collections.BTree use BTreeMap, entries, keys
+from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, ⊤, length, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- `needle` lies in `text`.
+abbrev pub Occurs : (text needle : List ℕ) → Type 0
+Occurs text needle = (before : List ℕ) × (after : List ℕ) × (text ≡ before ++ (needle ++ after))
+
+-- The folded text `text` has what the query demands: every trigram of an `And`, one
+-- part of an `Or`. `All` demands nothing.
+abbrev mutual
+  pub holds : List ℕ → trigram-TrigramQuery → Type 0
+  holds _ All = ⊤
+  holds text (Tri t) = Occurs text t
+  holds text (And parts) = holds_all text parts
+  holds text (Or parts) = holds_any text parts
+
+  pub holds_all : List ℕ → trigram-TrigramQuery-list → Type 0
+  holds_all _ trigram-TrigramQuery-list-nil = ⊤
+  holds_all text (trigram-TrigramQuery-list-cons q qs) = holds text q × holds_all text qs
+
+  pub holds_any : List ℕ → trigram-TrigramQuery-list → Type 0
+  holds_any _ trigram-TrigramQuery-list-nil = ⊥
+  holds_any text (trigram-TrigramQuery-list-cons q qs) = holds text q ⊎ holds_any text qs
+
+-- The same over the list a `Vec` of parts holds.
+abbrev pub every : List ℕ → List trigram-TrigramQuery → Type 0
+every _ [] = ⊤
+every text (q ∷ qs) = holds text q × every text qs
+
+abbrev pub some_of : List ℕ → List trigram-TrigramQuery → Type 0
+some_of _ [] = ⊥
+some_of text (q ∷ qs) = holds text q ⊎ some_of text qs
+
+-- The members of a `BTreeSet` of queries, in order.
+abbrev pub members : BTreeMap trigram-TrigramQuery (Unit {0}) → List trigram-TrigramQuery
+members set = keys (entries set)

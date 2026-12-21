@@ -1,0 +1,420 @@
+-- The planner never under-selects: `accepts_at` answers true where a query holds, and
+-- the builders of queries keep what holds (specs/Plan.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Plan ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_text_rt.crate.needs use
+    trigram-impl-TrigramQuery-accepts_at-loop-part-init-goal,
+    trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init-goal,
+    trigram-impl-TrigramQuery-accepts_at-returns-clause-sound-goal,
+    trigram-from_set-returns-clause-all-goal, trigram-from_set-returns-clause-any-goal,
+    trigram-impl-TrigramQuery-and-loop-p-init-goal, trigram-impl-TrigramQuery-and-loop-p-preserved-goal,
+    trigram-impl-TrigramQuery-and-loop-part-preserved-goal,
+    trigram-impl-TrigramQuery-or-loop-p-init-goal, trigram-impl-TrigramQuery-or-loop-p-preserved-goal,
+    trigram-impl-TrigramQuery-or-loop-part-preserved-goal
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
+from Rattle.exo_text_rt.contracts use trigram-TrigramQuery-impl-Ord-members, trigram-TrigramQuery-impl-Ord-cmp-steps
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, keys, pick
+from Rattle.core.specs.Traits.Iterator.Counted use Counted, IsExact, WhileExact
+from std.Option use Option, none, some
+from Rattle.exo_text_rt.specs.Plan use Occurs, holds, holds_all, holds_any, every, some_of, members
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-back,
+    trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
+from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from native.List use drop, drop_left, get_elem?, length, length-append, take, take_left
+from std.List use append-nil, append_assoc
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], false, inl, inr, refl, Some, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Between a `Vec` of parts and the ring's list
+
+pub every_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_all text (trigram-TrigramQuery-list-back parts) → every text parts
+every_back _ [] _ = tt
+every_back text (q ∷ qs) h = (h.0, every_back text qs h.1)
+
+pub some_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_any text (trigram-TrigramQuery-list-back parts) → some_of text parts
+some_back _ [] h = h
+some_back text (q ∷ qs) (inl h) = inl h
+some_back text (q ∷ qs) (inr h) = inr (some_back text qs h)
+
+pub all_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → every text parts → holds_all text (trigram-TrigramQuery-list-back parts)
+all_back _ [] _ = tt
+all_back text (q ∷ qs) h = (h.0, all_back text qs h.1)
+
+pub any_back : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → some_of text parts → holds_any text (trigram-TrigramQuery-list-back parts)
+any_back _ [] h = h
+any_back text (q ∷ qs) (inl h) = inl h
+any_back text (q ∷ qs) (inr h) = inr (any_back text qs h)
+
+-- An iterator of a `BTreeSet` that gives nothing has nothing left.
+pub ended {ℓ} : {A : Type 0} (it after : Counted A) (r : Option A)
+    → r ≡ none → Lifted {ℓ} (WhileExact YieldsFirst) it r after → IsExact it → it.left ≡ []
+ended it after r e step exact = ((subst (λ o. Lifted (WhileExact YieldsFirst) it o after) e step).lower exact).1.0
+
+-- ---- A `BTreeSet` of queries
+
+-- Inserting a key that holds keeps every member holding: a key that is there already
+-- stays, and the new one holds.
+every_pick : (text : List ℕ) (o : Ordering) (a b c : List (trigram-TrigramQuery × Unit {0}))
+    → every text (keys a) → every text (keys b) → every text (keys c) → every text (keys (pick o a b c))
+every_pick _ Less _ _ _ x _ _ = x
+every_pick _ Equal _ _ _ _ x _ = x
+every_pick _ Greater _ _ _ _ _ x = x
+
+every_altered : (text : List ℕ) (q : trigram-TrigramQuery → Ordering) (key : trigram-TrigramQuery)
+    (l : List (trigram-TrigramQuery × Unit {0}))
+    → every text (keys l) → holds text key → every text (keys (altered q (some (key, tt)) (some tt) l))
+every_altered _ _ _ [] _ k = (k, tt)
+every_altered text q key (first ∷ rest) h k =
+    every_pick text (q first.0) _ _ _ (k, h) (h.0, h.1) (h.0, every_altered text q key rest h.1 k)
+
+pub insert_every : (text : List ℕ) (cmp : trigram-TrigramQuery → trigram-TrigramQuery → Ordering)
+    (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
+    → Alters cmp old new (cmp key) (some (key, tt)) (some tt)
+    → every text (members old) → holds text key → every text (members new)
+insert_every text cmp old new key alters h k =
+    subst (λ l. every text (keys l)) (sym alters.1) (every_altered text (cmp key) key old h k)
+
+-- ---- The derived order of queries: `Equal` only for the same query
+
+-- One layer of the derived `cmp`, from what the compiler states about it.
+unfolds {𝓁} : (x y : trigram-TrigramQuery)
+    → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y
+      ≡ (trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).steps.member
+          ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view x) ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view y)
+unfolds x y = (trigram-TrigramQuery-impl-Ord-cmp-steps).unfolds x y
+
+then_equal : (r s : Ordering) → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
+then_equal Less _ e = absurd (grind only e)
+then_equal Equal _ e = (refl, e)
+then_equal Greater _ e = absurd (grind only e)
+
+same_byte : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+same_byte x y e = same_nat x y (ap is_eq e)
+
+mutual
+  pub same_query {𝓁} : (x y : trigram-TrigramQuery)
+      → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y ≡ Equal → x ≡ y
+  same_query All All _ = refl
+  same_query (Tri s) (Tri t) e =
+      let tied = then_equal (list_cmp nat_cmp s t) Equal (sym (unfolds (Tri s) (Tri t)) ∙ e) in
+      ap Tri (same_if_list_cmp nat_cmp s t tied.0 same_byte)
+  same_query (And ps) (And qs) e =
+      let tied = then_equal _ Equal (sym (unfolds (And ps) (And qs)) ∙ e) in
+      ap And (same_parts ps qs tied.0)
+  same_query (Or ps) (Or qs) e =
+      let tied = then_equal _ Equal (sym (unfolds (Or ps) (Or qs)) ∙ e) in
+      ap Or (same_parts ps qs tied.0)
+  same_query All (Tri b) e = absurd (grind only (sym (unfolds All (Tri b)) ∙ e))
+  same_query All (And b) e = absurd (grind only (sym (unfolds All (And b)) ∙ e))
+  same_query All (Or b) e = absurd (grind only (sym (unfolds All (Or b)) ∙ e))
+  same_query (Tri a) All e = absurd (grind only (sym (unfolds (Tri a) All) ∙ e))
+  same_query (Tri a) (And b) e = absurd (grind only (sym (unfolds (Tri a) (And b)) ∙ e))
+  same_query (Tri a) (Or b) e = absurd (grind only (sym (unfolds (Tri a) (Or b)) ∙ e))
+  same_query (And a) All e = absurd (grind only (sym (unfolds (And a) All) ∙ e))
+  same_query (And a) (Tri b) e = absurd (grind only (sym (unfolds (And a) (Tri b)) ∙ e))
+  same_query (And a) (Or b) e = absurd (grind only (sym (unfolds (And a) (Or b)) ∙ e))
+  same_query (Or a) All e = absurd (grind only (sym (unfolds (Or a) All) ∙ e))
+  same_query (Or a) (Tri b) e = absurd (grind only (sym (unfolds (Or a) (Tri b)) ∙ e))
+  same_query (Or a) (And b) e = absurd (grind only (sym (unfolds (Or a) (And b)) ∙ e))
+
+  pub same_parts {𝓁} : (ps qs : trigram-TrigramQuery-list)
+      → list_cmp (λ x y. (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y)
+          (trigram-TrigramQuery-list-view ps) (trigram-TrigramQuery-list-view qs) ≡ Equal
+      → ps ≡ qs
+  same_parts trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil _ = refl
+  same_parts trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil e = absurd (grind only e)
+  same_parts (trigram-TrigramQuery-list-cons p ps) (trigram-TrigramQuery-list-cons q qs) e =
+      let tied = then_equal _ _ e in
+      λ i. trigram-TrigramQuery-list-cons (same_query p q tied.0 i) (same_parts ps qs tied.1 i)
+
+-- Inserting a key keeps a member that holds, and if the key holds, it or the stored key
+-- that the order calls equal to it is a member. `same` makes that one the key itself.
+some_pick : (text : List ℕ) (o : Ordering) (a b c : List (trigram-TrigramQuery × Unit {0}))
+    → some_of text (keys a) → (o ≡ Equal → some_of text (keys b)) → some_of text (keys c)
+    → some_of text (keys (pick o a b c))
+some_pick _ Less _ _ _ x _ _ = x
+some_pick _ Equal _ _ _ _ x _ = x refl
+some_pick _ Greater _ _ _ _ _ x = x
+
+some_altered : (text : List ℕ) (q : trigram-TrigramQuery → Ordering) (key : trigram-TrigramQuery)
+    (same : (k : trigram-TrigramQuery) → q k ≡ Equal → key ≡ k)
+    (l : List (trigram-TrigramQuery × Unit {0}))
+    → some_of text (keys l) ⊎ holds text key
+    → some_of text (keys (altered q (some (key, tt)) (some tt) l))
+some_altered _ _ _ _ [] (inl h) = absurd h
+some_altered _ _ _ _ [] (inr k) = inl k
+some_altered text q key same (first ∷ rest) h =
+    some_pick text (q first.0) _ _ _
+      (elim h [ | inl m ↦ inr m | inr k ↦ inl k ])
+      (λ eq. elim h [ | inl m ↦ m | inr k ↦ inl (subst (holds text) (same first.0 eq) k) ])
+      (elim h [
+        | inl m ↦ elim m [ | inl f ↦ inl f | inr r ↦ inr (some_altered text q key same rest (inl r)) ]
+        | inr k ↦ inr (some_altered text q key same rest (inr k))
+      ])
+
+pub insert_some {𝓁} : (text : List ℕ) (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
+    → Alters (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp old new ((trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp key)
+        (some (key, tt)) (some tt)
+    → some_of text (members old) ⊎ holds text key → some_of text (members new)
+insert_some text old new key alters h =
+    subst (λ l. some_of text (keys l)) (sym alters.1)
+      (some_altered text _ key (λ k e. same_query key k e) old h)
+
+-- An iterator over a list that gives `x` had it first.
+pub stepped {ℓ} : {A : Type 0} (old new : List A) (r : Option A) (x : A)
+    → r ≡ some x → Lifted {ℓ} YieldsFirst old r new → old ≡ x ∷ new
+stepped old new r x e step = (subst (λ o. Lifted YieldsFirst old o new) e step).lower
+
+-- ---- A substring is found
+
+-- The first byte of a character's encoding is not a continuation byte.
+lead_byte : (c x : ℕ) (rest more : List ℕ) → encode c ++ more ≡ x ∷ rest → x / 64 ≢ 2
+lead_byte c x rest more e = grind (e)
+
+lead_of : (x : ℕ) (rest chars : List ℕ) → x ∷ rest ≡ encode_all chars → x / 64 ≢ 2
+lead_of _ _ [] e = absurd (grind only e)
+lead_of x rest (c ∷ cs) e = lead_byte c x rest (encode_all cs) (sym e)
+
+at_after : {A : Type 0} (before : List A) (x : A) (rest : List A)
+    → get_elem? (before ++ (x ∷ rest)) (length before) ≡ Some x
+at_after [] _ _ = refl
+at_after (_ ∷ b) x rest = at_after b x rest
+
+-- A text that holds a valid UTF-8 needle has a match of it at a boundary.
+pub found : (text needle : List ℕ)
+    → is_utf8 needle ≡ true
+    → Occurs text needle
+    → NoneStarts (StartsWith needle) text 0 (length text + 1)
+    → ⊥
+found text [] _ _ nothing = nothing 0 grind grind (grind, λ _ later _. absurd (grind only later)) grind
+found text (x ∷ rest) utf (before, after, whole) nothing =
+  let chars = test_out (x ∷ rest) utf in
+  let lens : length text ≡ length before + (length (x ∷ rest) + length after) =
+    grind (ap length whole, length-append before (x ∷ rest ++ after), length-append (x ∷ rest) after) in
+  let dropped : drop (length before) text ≡ x ∷ rest ++ after =
+    ap (drop (length before)) whole ∙ drop_left before (x ∷ rest ++ after) in
+  let at_x : get_elem? text (length before) ≡ Some x =
+    ap (λ t. get_elem? t (length before)) whole ∙ at_after before x (rest ++ after) in
+  nothing (length before) grind (grind (lens))
+    (grind (lens), λ byte _ at.
+      let same : byte ≡ x = grind (at, at_x) in
+      subst (λ b. b / 64 ≢ 2) (sym same) (lead_of x rest chars.0 chars.2))
+    (ap (take (length (x ∷ rest))) dropped ∙ take_left (x ∷ rest) after)
+
+-- What `contains` answers when the needle is there.
+pub contains_true : (text needle : List ℕ) (r : Bool)
+    → elim r [
+        | true ↦ (b : List ℕ) × (m : List ℕ) × (a : List ℕ) × IsFirstMatch (StartsWith needle) text 0 b m a
+        | false ↦ NoneStarts (StartsWith needle) text 0 (length text + 1)
+      ]
+    → is_utf8 needle ≡ true
+    → Occurs text needle
+    → r ≡ true
+contains_true _ _ true _ _ _ = refl
+contains_true text needle false nothing utf h = absurd (found text needle utf h nothing)
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+-- ---- `accepts_at`
+
+pub trigram-impl-TrigramQuery-accepts_at-loop-part-init {𝓁} : trigram-impl-TrigramQuery-accepts_at-loop-part-init-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-loop-part-init known = λ h.
+  subst (every known.args.folded.now) (sym known.into_iter.ensures.value)
+    (every_back known.args.folded.now known.in-And.field-0
+      (subst (holds known.args.folded.now) known.in-And.is h))
+
+pub trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init {𝓁} : trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-loop-part-in-Or-init known = λ h.
+  subst (some_of known.args.folded.now) (sym known.into_iter-in-Or.ensures.value)
+    (some_back known.args.folded.now known.in-Or.field-0
+      (subst (holds known.args.folded.now) known.in-Or.is h))
+
+pub trigram-impl-TrigramQuery-accepts_at-returns-clause-sound {𝓁} : trigram-impl-TrigramQuery-accepts_at-returns-clause-sound-goal {𝓁}
+trigram-impl-TrigramQuery-accepts_at-returns-clause-sound known = λ h.
+  elim known.match-self.branch [
+    | inl way ↦ way.value-is
+    | inr (inl way) ↦
+        let F = known.args.folded.now in
+        let same : way.as_str.result.now ≡ way.in-Tri.field-0 = way.as_str.ensures.value in
+        let utf : is_utf8 way.as_str.result.now ≡ true = ap is_utf8 same ∙ way.as_str.ensures.is_utf8 in
+        let occ = subst (Occurs F) (sym same) (subst (holds F) way.in-Tri.is h) in
+        way.value-is
+        ∙ elim (bool_cases way.contains.result) [
+            | inl is_true ↦ is_true
+            | inr is_false ↦
+                let nothing : NoneStarts (StartsWith way.as_str.result.now) F 0 (length F + 1) =
+                  grind only (way.contains.ensures.value, is_false) in
+                absurd (found F way.as_str.result.now utf occ nothing)
+          ]
+    | inr (inr (inl way)) ↦ way.value-is
+    | inr (inr (inr way)) ↦
+        let left = way.loop-part-in-Or.invariant h in
+        let empty : way.loop-part-in-Or.part-iterator ≡ [] =
+          grind only (way.next-in-Or.ensures.value, way.in-None-next.is) in
+        absurd (subst (some_of known.args.folded.now) empty left)
+  ]
+
+-- ---- `from_set`
+
+-- After the loop the parts are the members of the set.
+taken : {A : Type 0} (parts left all : List A) → parts ++ left ≡ all → left ≡ [] → parts ≡ all
+taken parts left all e empty = sym (append-nil parts) ∙ ap (λ l. parts ++ l) (sym empty) ∙ e
+
+pub trigram-from_set-returns-clause-all {𝓁} : trigram-from_set-returns-clause-all-goal {𝓁}
+trigram-from_set-returns-clause-all known = λ text is_and h.
+  let inv = known.loop-part.invariant in
+  let it = known.loop-part.part-iterator in
+  let parts = known.loop-part.parts in
+  let done : parts ≡ members known.args.flat =
+    taken parts it.left (members known.args.flat) inv.1
+      (ended it known.borrow-next.new known.next.result known.in-None.is known.next.ensures.value inv.0) in
+  let all = subst (every text) (sym done) h in
+  elim known.if-is_empty.branch [
+    | inl way ↦ subst (holds text) (sym way.value-is) tt
+    | inr way ↦
+        elim way.if-and.branch [
+          | inl w ↦ subst (holds text) (sym (way.value-is ∙ w.value-is)) (all_back text parts all)
+          | inr w ↦ absurd (grind only (is_and, w.if-and.is))
+        ]
+  ]
+
+pub trigram-from_set-returns-clause-any {𝓁} : trigram-from_set-returns-clause-any-goal {𝓁}
+trigram-from_set-returns-clause-any known = λ text is_or h.
+  let inv = known.loop-part.invariant in
+  let it = known.loop-part.part-iterator in
+  let parts = known.loop-part.parts in
+  let done : parts ≡ members known.args.flat =
+    taken parts it.left (members known.args.flat) inv.1
+      (ended it known.borrow-next.new known.next.result known.in-None.is known.next.ensures.value inv.0) in
+  let one = subst (some_of text) (sym done) h in
+  elim known.if-is_empty.branch [
+    | inl way ↦ subst (holds text) (sym way.value-is) tt
+    | inr way ↦
+        elim way.if-and.branch [
+          | inl w ↦ absurd (grind only (is_or, w.if-and.is))
+          | inr w ↦ subst (holds text) (sym (way.value-is ∙ w.value-is)) (any_back text parts one)
+        ]
+  ]
+
+-- ---- `and`
+
+pub trigram-impl-TrigramQuery-and-loop-p-init {𝓁} : trigram-impl-TrigramQuery-and-loop-p-init-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-p-init known = λ text h.
+  let inv = known.loop-part.invariant text h in
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  let hp = subst (holds text) known.in-And.is ev.0 in
+  (ev.1, subst (every text) (sym known.into_iter-in-And.ensures.value) (every_back text known.in-And.field-0 hp), inv.1)
+
+pub trigram-impl-TrigramQuery-and-loop-p-preserved {𝓁} : trigram-impl-TrigramQuery-and-loop-p-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-p-preserved known = λ text h.
+  let inv = known.loop-p.invariant text h in
+  let st = stepped known.loop-p.p-iterator known.borrow-next-in-And.new known.next-in-And.result
+    known.in-Some-next.field-0 known.in-Some-next.is known.next-in-And.ensures.value in
+  let ev = subst (every text) st inv.1 in
+  (inv.0, ev.1, insert_every text _ known.loop-p.flat known.borrow-insert.new known.in-Some-next.field-0
+    known.insert.ensures.value.1 inv.2 ev.0)
+
+pub trigram-impl-TrigramQuery-and-loop-part-preserved {𝓁} : trigram-impl-TrigramQuery-and-loop-part-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-and-loop-part-preserved known = λ text h.
+  let inv = known.loop-part.invariant text h in
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let ev = subst (every text) st inv.0 in
+  elim known.match-part.branch [
+    | inl way ↦ (ev.1, subst (λ f. every text (members f)) (sym way.flat-is) inv.1)
+    | inr (inl way) ↦
+        let pinv = way.loop-p.invariant text h in
+        (pinv.0, subst (λ f. every text (members f)) (sym way.flat-is) pinv.2)
+    | inr (inr way) ↦
+        (ev.1, subst (λ f. every text (members f)) (sym way.flat-is)
+          (insert_every text _ known.loop-part.flat way.borrow-insert-in_default.new known.in-Some.field-0
+            way.insert-in_default.ensures.value.1 inv.1 ev.0))
+  ]
+
+
+-- ---- `or`
+
+pub trigram-impl-TrigramQuery-or-loop-p-init {𝓁} : trigram-impl-TrigramQuery-or-loop-p-init-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-p-init known = λ text h.
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  let inner = known.in-Or.field-0 in
+  let to_inner = λ (hp : holds text known.in-Some.field-0).
+    subst (some_of text) (sym known.into_iter-in-Or.ensures.value)
+      (some_back text inner (subst (holds text) known.in-Or.is hp)) in
+  elim (known.loop-part.invariant text h) [
+    | inl left ↦
+        elim (subst (some_of text) st left) [
+          | inl hp ↦ inr (inl (to_inner hp))
+          | inr later ↦ inl later
+        ]
+    | inr m ↦ inr (inr m)
+  ]
+
+pub trigram-impl-TrigramQuery-or-loop-p-preserved {𝓁} : trigram-impl-TrigramQuery-or-loop-p-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-p-preserved known = λ text h.
+  let st = stepped known.loop-p.p-iterator known.borrow-next-in-Or.new known.next-in-Or.result
+    known.in-Some-next.field-0 known.in-Some-next.is known.next-in-Or.ensures.value in
+  let put = insert_some text known.loop-p.flat known.borrow-insert.new known.in-Some-next.field-0
+    known.insert.ensures.value.1 in
+  elim (known.loop-p.invariant text h) [
+    | inl later ↦ inl later
+    | inr rest ↦
+        elim rest [
+          | inl ps ↦
+              elim (subst (some_of text) st ps) [
+                | inl hk ↦ inr (inr (put (inr hk)))
+                | inr more ↦ inr (inl more)
+              ]
+          | inr m ↦ inr (inr (put (inl m)))
+        ]
+  ]
+
+pub trigram-impl-TrigramQuery-or-loop-part-preserved {𝓁} : trigram-impl-TrigramQuery-or-loop-part-preserved-goal {𝓁}
+trigram-impl-TrigramQuery-or-loop-part-preserved known = λ text h.
+  let st = stepped known.loop-part.part-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+    known.in-Some.is known.next.ensures.value in
+  elim known.match-part.branch [
+    | inl way ↦
+        let empty : way.loop-p.p-iterator ≡ [] =
+          ((subst (λ o. Lifted YieldsFirst way.loop-p.p-iterator o way.borrow-next-in-Or.new) way.in-None.is
+            way.next-in-Or.ensures.value).lower).0 in
+        elim (way.loop-p.invariant text h) [
+          | inl later ↦ inl later
+          | inr rest ↦
+              elim rest [
+                | inl ps ↦ absurd (subst (some_of text) empty ps)
+                | inr m ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) m)
+              ]
+        ]
+    | inr way ↦
+        let put = insert_some text known.loop-part.flat way.borrow-insert-in_default.new known.in-Some.field-0
+          way.insert-in_default.ensures.value.1 in
+        elim (known.loop-part.invariant text h) [
+          | inl left ↦
+              elim (subst (some_of text) st left) [
+                | inl hp ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) (put (inr hp)))
+                | inr later ↦ inl later
+              ]
+          | inr m ↦ inr (subst (λ f. some_of text (members f)) (sym way.flat-is) (put (inl m)))
+        ]
+  ]

@@ -10,10 +10,11 @@ from Rattle.exo_text_rt.crate.given use
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
     digits-read_number-given, trigram-impl-TrigramQuery-literal-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
-    trigram-impl-TrigramQuery-accepts_at-size-type, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
+    trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
     store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
+use Rattle.exo_text_rt.specs.Plan as ptwin
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
@@ -232,6 +233,39 @@ trigram-impl-TrigramQuery-well_formed_at-size _ depth = 80 - depth
 
 abbrev pub trigram-impl-TrigramQuery-accepts_at-size {𝓁} : trigram-impl-TrigramQuery-accepts_at-size-type {𝓁}
 trigram-impl-TrigramQuery-accepts_at-size _ _ depth = 80 - depth
+
+-- The members of the set, in order: those taken, then those left.
+abbrev pub trigram-from_set {𝓁} : trigram-from_set-given {𝓁, _}
+trigram-from_set = record {
+  loop-part = λ now. (now.part-iterator.len ≡ length now.part-iterator.left)
+    × (now.parts ++ now.part-iterator.left ≡ ptwin.members now.args.flat);
+}
+
+-- When every given part holds: so does every part left, and every member of the set.
+abbrev pub trigram-impl-TrigramQuery-and {𝓁} : trigram-impl-TrigramQuery-and-given {𝓁, _}
+trigram-impl-TrigramQuery-and = record {
+  loop-part = λ now. (text : List ℕ) → ptwin.every text now.args.parts
+    → ptwin.every text now.part-iterator × ptwin.every text (ptwin.members now.flat);
+  loop-p = λ now. (text : List ℕ) → ptwin.every text now.args.parts
+    → ptwin.every text now.part-iterator × ptwin.every text now.p-iterator × ptwin.every text (ptwin.members now.flat);
+}
+
+-- When some given part holds: so does one of the parts left, or a member of the set.
+abbrev pub trigram-impl-TrigramQuery-or {𝓁} : trigram-impl-TrigramQuery-or-given {𝓁, _}
+trigram-impl-TrigramQuery-or = record {
+  loop-part = λ now. (text : List ℕ) → ptwin.some_of text now.args.parts
+    → ptwin.some_of text now.part-iterator ⊎ ptwin.some_of text (ptwin.members now.flat);
+  loop-p = λ now. (text : List ℕ) → ptwin.some_of text now.args.parts
+    → ptwin.some_of text now.part-iterator ⊎ (ptwin.some_of text now.p-iterator ⊎ ptwin.some_of text (ptwin.members now.flat));
+}
+
+-- What is left of an `And`'s parts all hold, and one of what is left of an `Or`'s, when
+-- the whole query holds.
+abbrev pub trigram-impl-TrigramQuery-accepts_at {𝓁} : trigram-impl-TrigramQuery-accepts_at-given {𝓁, _}
+trigram-impl-TrigramQuery-accepts_at = record {
+  loop-part = λ now. ptwin.holds now.folded.now now.self.now → ptwin.every now.folded.now now.part-iterator;
+  loop-part-in-Or = λ now. ptwin.holds now.folded.now now.self.now → ptwin.some_of now.folded.now now.part-iterator;
+}
 
 abbrev pub trigram-impl-TrigramQuery-limited {𝓁} : trigram-impl-TrigramQuery-limited-given {𝓁, _}
 trigram-impl-TrigramQuery-limited = record {

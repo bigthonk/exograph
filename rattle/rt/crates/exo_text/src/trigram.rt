@@ -13,6 +13,8 @@
 use std::collections::BTreeSet;
 
 use crate::fold::{fold_char, fold_str};
+
+ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 pub use crate::keys::{TriKey, key_bytes, key_chars, key_of_str, text_keys, tri_key};
 
 /// The most trigrams one query sends to the index. A required trigram may always be
@@ -38,7 +40,16 @@ pub enum TrigramQuery {
 }
 
 /// The only member of a set, the members in order, or `All` for none.
-fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery {
+fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
+    ensures all {
+        (text : List ℕ) → and ≡ true → ptwin.every text (ptwin.members flat)
+          → ptwin.holds text result
+    }
+    ensures any {
+        (text : List ℕ) → and ≡ false → ptwin.some_of text (ptwin.members flat)
+          → ptwin.holds text result
+    }
+{
     let mut parts: Vec<TrigramQuery> = Vec::with_capacity(flat.len());
     for part in flat {
         parts.push(part);
@@ -80,7 +91,9 @@ impl TrigramQuery {
     }
 
     /// All of `parts`.
-    pub fn and(parts: Vec<TrigramQuery>) -> TrigramQuery {
+    pub fn and(parts: Vec<TrigramQuery>) -> TrigramQuery
+        ensures sound { (text : List ℕ) → ptwin.every text parts → ptwin.holds text result }
+    {
         let mut flat: BTreeSet<TrigramQuery> = BTreeSet::new();
         for part in parts {
             match part {
@@ -99,7 +112,9 @@ impl TrigramQuery {
     }
 
     /// Any of `parts`. No parts at all gives `All`, the safe answer.
-    pub fn or(parts: Vec<TrigramQuery>) -> TrigramQuery {
+    pub fn or(parts: Vec<TrigramQuery>) -> TrigramQuery
+        ensures sound { (text : List ℕ) → ptwin.some_of text parts → ptwin.holds text result }
+    {
         let mut flat: BTreeSet<TrigramQuery> = BTreeSet::new();
         for part in parts {
             match part {
@@ -237,12 +252,16 @@ impl TrigramQuery {
     /// the definition an index answers: for a well-formed query it returns exactly the
     /// documents this accepts. Past [`MAX_QUERY_DEPTH`] a part counts as satisfied.
     #[total]
-    pub fn accepts_folded(&self, folded: &str) -> bool {
+    pub fn accepts_folded(&self, folded: &str) -> bool
+        ensures sound { ptwin.holds folded.now self.now → result ≡ true }
+    {
         self.accepts_at(folded, 0)
     }
 
     #[total]
-    fn accepts_at(&self, folded: &str, depth: usize) -> bool {
+    fn accepts_at(&self, folded: &str, depth: usize) -> bool
+        ensures sound { ptwin.holds folded.now self.now → result ≡ true }
+    {
         match self {
             TrigramQuery::All => true,
             TrigramQuery::Tri(t) => folded.contains(t.as_str()),
