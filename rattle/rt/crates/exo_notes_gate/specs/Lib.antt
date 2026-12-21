@@ -15,7 +15,7 @@ from Rattle.exo_notes_rt.types use
     text-WordDoc as WordDoc
 from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
 from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine, out-ReadResult as ReadResult
-from Rattle.exo_notes_gate_rt.types use out-LinkEnd as LinkEnd, out-CodeLoc as CodeLoc, out-Link as Link, out-By as By
+from Rattle.exo_notes_gate_rt.types use out-LinkEnd as LinkEnd, out-CodeLoc as CodeLoc, out-Link as Link, out-By as By, out-Hit as Hit
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
@@ -436,3 +436,28 @@ AuthorKey g k =
     ⊎ ((r : AuthorRow) × In (parts g).authors r × Visible g r.vault
        × ((a : List ℕ) × Within (string (parts g) r.actor) a × (k ≡ a ++ [ 64 ] ++ string (parts g) r.id)))
 
+-- ---- Search
+
+-- A hit a search answers with: its place is shown and is a note's; its author is of a
+-- vault the gate shows; its text is of the note at its place; its line in full is
+-- `LineOf`; and the lines that supersede it are shown.
+abbrev pub HitOf : Gate → Hit → Type 0
+HitOf g h =
+    Shown g h.loc × ((id : ℕ) × NoteAt g id h.loc) × ByOf g h.by
+    × ((ts : List (List ℕ)) → h.text ≡ Some ts → (id : ℕ) × NoteAt g id h.loc × NoteSeen g id × all (λ t. TextOf g id t) ts)
+    × ((l : ObsLine) → h.line ≡ Some l → LineOf g l)
+    × all (λ s. Shown g s) h.superseded_by
+
+-- A group key `vault:path` of a note the gate shows.
+abbrev pub PathKey : Gate → List ℕ → Type 0
+PathKey g k =
+    (id : ℕ) × (r : NoteRow) × HasAt (parts g).notes id r × Visible g r.vault
+    × ((vr : VaultRow) × HasAt (parts g).vaults r.vault vr × (k ≡ string (parts g) vr.name ++ [ 58 ] ++ string (parts g) r.path))
+
+-- A group key that is the category of a line of a note the gate shows.
+abbrev pub KindKey : Gate → List ℕ → Type 0
+KindKey g k = (o : ObsRow) × In (parts g).obs o × NoteSeen g o.note × Canonical (string (parts g) o.category) k
+
+-- A key of a search's groups: an author key (or empty), a note's place, or a category.
+abbrev pub SearchKey : Gate → List ℕ → Type 0
+SearchKey g k = AuthorKey g k ⊎ PathKey g k ⊎ KindKey g k

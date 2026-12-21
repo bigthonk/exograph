@@ -8,6 +8,7 @@ mod fixture;
 mod lines;
 mod links;
 mod read;
+mod search;
 mod queries;
 mod word_index;
 

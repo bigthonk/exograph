@@ -10,7 +10,8 @@ use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
 from std.Path use ◌∙◌, subst, sym
-from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey
 from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at
 from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
@@ -117,3 +118,17 @@ links-link_groups-returns known gs is author =
     subst (λ r. all (λ x. AuthorKey g x.key) r) same
       (all-in-at (λ k. AuthorKey g k) (λ x. x.key) known.if-by_author.keys known.group_keys.result keys-ok in-keys)
 
+
+-- The groups of a search have its sink's keys, which the scan keeps `SearchKey`s.
+pub search-search_groups_with-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → needs.search-search_groups_with-returns-goal {𝓁}
+search-search_groups_with-returns generics known gs is =
+    let g = known.args.gate.now in
+    let none : all (λ k. SearchKey g k) known.new-2.result =
+        subst (λ ks. all (λ k. SearchKey g k) ks) (sym known.new-2.ensures.value) tt in
+    let keys-ok : all (λ k. SearchKey g k) known.borrow-scan.new.keys = known.scan.ensures.value none in
+    let in-keys : all (λ x. In known.borrow-scan.new.keys x.key) known.group_keys.result =
+        subst (λ ks. all (λ x. In ks x.key) known.group_keys.result) known.as_slice.ensures.value
+          known.group_keys.ensures.value in
+    let same : known.group_keys.result ≡ gs = cc is in
+    subst (λ r. all (λ x. SearchKey g x.key) r) same
+      (all-in-at (λ k. SearchKey g k) (λ x. x.key) known.borrow-scan.new.keys known.group_keys.result keys-ok in-keys)

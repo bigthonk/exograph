@@ -21,13 +21,18 @@ from Rattle.exo_notes_gate_rt.crate.given use
     links-link_groups-given, links-reversed-given, links-links_walk-given, links-sort_links-given, links-code_links-given,
     links-links_of_note-given, links-set_has-given, links-line_texts-given, links-set_add-given, links-keep-given,
     links-has_key-given, links-repo_strs-given, links-pointed_at-given, links-bytes_order-given, links-has_line-given,
-    links-json_string-given, links-group_keys-given, links-link_groups_by_drift-given, links-nth_line-given
+    links-json_string-given, links-group_keys-given, links-link_groups_by_drift-given, links-nth_line-given,
+    search-contains-given, search-contains_ascii_folded-given, search-is_ascii-given, search-has_byte-given,
+    search-file_stem-given, search-matched-given, search-best_score-given, search-matchers-given, search-notes_of-given,
+    search-candidates-given, search-holders-given, search-scan-given, search-rank_with-given,
+    search-impl-Ranking-sort_by_share-given, search-impl-Ranking-page-given
 from std.List use map
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
     Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within,
-    NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf
+    NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf, HitOf, SearchKey
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -749,4 +754,136 @@ links-link_groups = record {
   loop-i-measure = λ now. length now.links - now.i;
   loop-i-else-by_author = λ now. ⊤;
   loop-i-else-by_author-measure = λ now. length now.links - now.i;
+}
+
+abbrev pub search-contains {𝓁} : search-contains-given {𝓁, _}
+search-contains = record {
+  loop-at = λ now. now.last + length now.needle.now ≡ length now.text.now;
+  loop-at-measure = λ now. (now.last + 1) - now.at;
+  loop-k = λ now. (now.at ≤ now.last) × (now.last + length now.needle.now ≡ length now.text.now) × (now.k ≤ length now.needle.now);
+  loop-k-measure = λ now. length now.needle - now.k;
+}
+
+abbrev pub search-contains_ascii_folded {𝓁} : search-contains_ascii_folded-given {𝓁, _}
+search-contains_ascii_folded = record {
+  loop-at = λ now. now.last + length now.needle.now ≡ length now.text.now;
+  loop-at-measure = λ now. (now.last + 1) - now.at;
+  loop-k = λ now. (now.at ≤ now.last) × (now.last + length now.needle.now ≡ length now.text.now) × (now.k ≤ length now.needle.now);
+  loop-k-measure = λ now. length now.needle - now.k;
+}
+
+abbrev pub search-is_ascii {𝓁} : search-is_ascii-given {𝓁, _}
+search-is_ascii = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub search-has_byte {𝓁} : search-has_byte-given {𝓁, _}
+search-has_byte = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub search-file_stem {𝓁} : search-file_stem-given {𝓁, _}
+search-file_stem = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.path.now);
+  loop-i-measure = λ now. length now.path - now.i;
+}
+
+abbrev pub search-matched {𝓁} : (generics : _) → search-matched-given {𝓁, _} generics
+search-matched generics = record {
+  loop-i = λ now. now.n ≤ now.i;
+  loop-i-measure = λ now. length now.regexes - now.i;
+}
+
+abbrev pub search-best_score {𝓁} : search-best_score-given {𝓁, _}
+search-best_score = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.hits - now.i;
+}
+
+abbrev pub search-matchers {𝓁} : search-matchers-given {𝓁, _}
+search-matchers = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.exprs - now.i;
+}
+
+abbrev pub search-notes_of {𝓁} : search-notes_of-given {𝓁, _}
+search-notes_of = record {
+  loop-v = λ now. ⊤;
+  loop-v-measure = λ now. length now.vaults - now.v;
+  loop-n = λ now. ⊤;
+  loop-n-measure = λ now. length now.notes - now.n;
+}
+
+abbrev pub search-candidates {𝓁} : search-candidates-given {𝓁, _}
+search-candidates = record {
+  loop-set = λ now. ⊤;
+  loop-set-measure = λ now. now.count - length now.set;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.holds - now.k;
+  loop-i = λ now. now.n ≤ now.i;
+  loop-i-measure = λ now. length now.h - now.i;
+}
+
+abbrev pub search-holders {𝓁} : search-holders-given {𝓁, _}
+search-holders = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.all - now.i;
+  loop-place = λ now. ⊤;
+  loop-place-measure = λ now. now.top - length now.place;
+  loop-j = λ now. ⊤;
+  loop-j-measure = λ now. length now.all - now.j;
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.terms - now.t;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.notes - now.k;
+  loop-k-in-None = λ now. ⊤;
+  loop-k-in-None-measure = λ now. length now.all - now.k;
+  loop-holds = λ now. ⊤;
+  loop-holds-measure = λ now. length now.all - length now.holds;
+  loop-m = λ now. ⊤;
+  loop-m-measure = λ now. length now.maybe - now.m;
+}
+
+abbrev pub search-scan {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → search-scan-given {𝓁, _} generics
+search-scan generics = record {
+  loop-w = λ now. ⊤;
+  loop-w-measure = λ now. length now.words - now.w;
+  loop-tokens = λ now. ⊤;
+  loop-tokens-measure = λ now. length now.all - length now.tokens;
+  loop-i = λ now. (all (λ k. SearchKey now.gate.now k) now.args.sink.old.keys → all (λ k. SearchKey now.gate.now k) now.sink.old.keys);
+  loop-i-measure = λ now. length now.all - now.i;
+  loop-r = λ now. now.holding ≤ now.r;
+  loop-r-measure = λ now. length now.regexes - now.r;
+  loop-r-else-any = λ now. ⊤;
+  loop-r-else-any-measure = λ now. length now.regexes - now.r;
+  loop-found = λ now. ⊤;
+  loop-found-measure = λ now. length now.lines - now.l;
+  loop-k = λ now. (all (λ k. SearchKey now.gate.now k) now.args.sink.old.keys → all (λ k. SearchKey now.gate.now k) now.sink.old.keys);
+  loop-k-measure = λ now. length now.lines - now.k;
+  loop-o = λ now. (all (λ k. SearchKey now.gate.now k) now.args.sink.old.keys → all (λ k. SearchKey now.gate.now k) now.sink.old.keys);
+  loop-o-measure = λ now. length now.obs - now.o;
+}
+
+abbrev pub search-rank_with {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → search-rank_with-given {𝓁, _} generics
+search-rank_with generics = record {
+  loop-c = λ now. ⊤;
+  loop-c-measure = λ now. length now.keep.hits - now.c;
+  loop-j = λ now. ⊤;
+  loop-j-measure = λ now. length now.hits - now.j;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.hits - now.k;
+}
+
+abbrev pub search-impl-Ranking-sort_by_share {𝓁} : search-impl-Ranking-sort_by_share-given {𝓁, _}
+search-impl-Ranking-sort_by_share = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.self.hits - now.i;
+}
+
+abbrev pub search-impl-Ranking-page {𝓁} : search-impl-Ranking-page-given {𝓁, _}
+search-impl-Ranking-page = record {
+  loop-i = λ now. (now.to ≤ length now.self.now.hits) × all (λ h. HitOf now.gate.now h) now.out;
+  loop-i-measure = λ now. now.to - now.i;
 }

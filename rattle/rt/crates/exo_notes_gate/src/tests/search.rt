@@ -1,0 +1,341 @@
+//! `search`, `search_partial`, `search_groups`, and a ranking's sort, share and pages,
+//! against the twin's (`//rust/crates/exo_notes` `search.rs`), for every chain, with
+//! and without a word index.
+
+use super::*;
+use super::lines::{FilterSpec, filter_rs, filter_rt, filters, line_text, line_text_rs};
+use super::links::{groups_text, groups_text_rs};
+use super::queries::{error_text, error_text_rs, loc_text, loc_text_rs};
+use crate::out::Hit;
+use crate::search::{Literal, NoteQuery, rank_with, search, search_groups, search_partial};
+use exo_notes_rt::codes::kind_code;
+
+#[partial]
+fn hit_text(h: &Hit) -> String {
+    format!(
+        "{} | {:016x} | {:?} | {:?} | {:?} | {:?} | {:?}",
+        loc_text(&h.loc),
+        h.score.to_bits(),
+        h.by.as_ref().map(|b| (text(&b.actor), kind_code(b.kind))),
+        h.text.as_ref().map(|ts| ts.iter().map(|t| text(t)).collect::<Vec<_>>()),
+        h.line.as_ref().map(line_text),
+        h.matched,
+        h.superseded_by.iter().map(loc_text).collect::<Vec<_>>()
+    )
+}
+
+#[unconfined]
+#[partial]
+fn hit_text_rs(h: &exo_notes::out::Hit) -> String {
+    format!(
+        "{} | {:016x} | {:?} | {:?} | {:?} | {:?} | {:?}",
+        loc_text_rs(&h.loc),
+        h.score.to_bits(),
+        h.by.as_ref().map(|b| (b.actor.clone(), exo_notes::rows::kind_code(b.kind))),
+        h.text,
+        h.line.as_ref().map(line_text_rs),
+        h.matched,
+        h.superseded_by.iter().map(loc_text_rs).collect::<Vec<_>>()
+    )
+}
+
+/// The patterns asked: (mode, query, case-sensitive); mode 0 words, 1 literal, 2 regex.
+const PATTERNS: [(u8, &str, bool); 22] = [
+    (0, "refund", false),
+    (0, "refund window", false),
+    (0, "Refund WINDOW days", false),
+    (0, "Refund", true),
+    (0, "ledger migration payments order", false),
+    (0, "claim replaces first", false),
+    (0, "fact number 1", false),
+    (0, "café caf", false),
+    (0, "Twin title", false),
+    (0, "retries capped settlement", false),
+    (0, "zzzz nothing", false),
+    (0, "refund refund REFUND", false),
+    (0, "  \t ", false),
+    (0, "", false),
+    (1, "refund", false),
+    (1, "Refund window", true),
+    (1, "#stated", false),
+    (1, "[decision]", false),
+    (1, "é", false),
+    (1, "Line \u{fffd}", false),
+    (2, "ref.nd", false),
+    (1, "THE", false),
+];
+
+fn pattern_rt(p: &(u8, &str, bool)) -> exo_text_rt::plan::Pattern {
+    exo_text_rt::plan::Pattern {
+        query: String::from(p.1),
+        mode: match p.0 {
+            0 => exo_text_rt::plan::SearchMode::Words,
+            1 => exo_text_rt::plan::SearchMode::Literal,
+            _ => exo_text_rt::plan::SearchMode::Regex,
+        },
+        case_sensitive: p.2,
+    }
+}
+
+#[unconfined]
+fn pattern_rs(p: &(u8, &str, bool)) -> exo_text::plan::Pattern {
+    exo_text::plan::Pattern {
+        query: String::from(p.1),
+        mode: match p.0 {
+            0 => exo_text::plan::SearchMode::Words,
+            1 => exo_text::plan::SearchMode::Literal,
+            _ => exo_text::plan::SearchMode::Regex,
+        },
+        case_sensitive: p.2,
+    }
+}
+
+/// Where a search looks: (vault, path glob).
+const SCOPES: [(Option<&str>, Option<&str>); 7] = [
+    (None, None),
+    (Some("team/platform"), None),
+    (Some("person/alex"), None),
+    (Some("team/nobody"), None),
+    (None, Some("misc/*")),
+    (None, Some("**/*.md")),
+    (Some("person/alex"), Some("decisions/**")),
+];
+
+/// A query in both crates' types.
+#[unconfined]
+#[partial]
+fn queries(
+    p: &(u8, &str, bool),
+    scope: &(Option<&str>, Option<&str>),
+    f: &FilterSpec,
+    limit: usize,
+    detailed: bool,
+) -> (NoteQuery, exo_notes::search::NoteQuery) {
+    (
+        NoteQuery {
+            pattern: pattern_rt(p),
+            vault: scope.0.map(|v| v.as_bytes().to_vec()),
+            path: scope.1.map(|v| v.as_bytes().to_vec()),
+            filter: filter_rt(f),
+            limit,
+            detailed,
+        },
+        exo_notes::search::NoteQuery {
+            pattern: pattern_rs(p),
+            vault: scope.0.map(String::from),
+            path: scope.1.map(String::from),
+            filter: filter_rs(f),
+            limit,
+            detailed,
+        },
+    )
+}
+
+/// The same hits, or the same error; and how many hits.
+#[unconfined]
+#[partial]
+fn same_hits(
+    mine: &Result<Vec<Hit>, Error>,
+    twin: &Result<Vec<exo_notes::out::Hit>, exo_notes::error::Error>,
+    what: &str,
+) -> Option<usize> {
+    match (mine, twin) {
+        (Ok(hs), Ok(hs_rs)) => {
+            let a: Vec<String> = hs.iter().map(hit_text).collect();
+            let b: Vec<String> = hs_rs.iter().map(hit_text_rs).collect();
+            assert_eq!(a, b, "{what}");
+            Some(hs.len())
+        }
+        (Err(e), Err(e_rs)) => {
+            assert_eq!(error_text(e), error_text_rs(e_rs), "{what}");
+            None
+        }
+        _ => panic!("{what}: one searches, the other fails"),
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn searches_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let filters = filters();
+    // Counts: searches with hits, hits, title hits, source line hits, observation line
+    // hits, texts, lines in full, authors, partial hits, errors, groups, stopped scans,
+    // pages with more.
+    let mut counts = [0usize; 13];
+    for with_words in [false, true] {
+        let mut twin = twin_snapshot(&bytes, &docs);
+        if with_words {
+            let own = twin.build_words();
+            assert!(twin.set_words(own));
+        }
+        for chain in CHAINS {
+            let (reach_rs, reach_rt) = reaches(chain);
+            let rs = RsGate::new(&twin, &reach_rs);
+            let mut snap = snapshot_of(&bytes, true);
+            if with_words {
+                let own = snap.build_words();
+                assert!(snap.set_words(own));
+            }
+            let gate = match &reach_rt {
+                Some(r) => Gate::new(snap, r),
+                None => Gate::refused(snap),
+            };
+            for (pi, p) in PATTERNS.iter().enumerate() {
+                for (si, scope) in SCOPES.iter().enumerate() {
+                    let n = pi * SCOPES.len() + si;
+                    // Every second ask without a filter; the others with one in turn.
+                    let f = if n % 2 == 0 { &filters[0] } else { &filters[(n / 2) % filters.len()] };
+                    let limit = [0, 1, 4][n % 3];
+                    let detailed = n % 4 != 1;
+                    let (q, q_rs) = queries(p, scope, f, limit, detailed);
+                    let what = format!("{with_words} {chain} {p:?} {scope:?} {f:?} {limit} {detailed}");
+                    let mine = search(&gate, &q);
+                    let twin_hits = exo_notes::search::search(&rs, &q_rs);
+                    match same_hits(&mine, &twin_hits, &what) {
+                        Some(k) => {
+                            if k > 0 {
+                                counts[0] += 1;
+                            }
+                            counts[1] += k;
+                            for h in mine.as_ref().unwrap() {
+                                match h.loc.lines() {
+                                    None => counts[2] += 1,
+                                    Some(_) => {
+                                        if h.loc.line_id().is_none() {
+                                            counts[3] += 1;
+                                        } else {
+                                            counts[4] += 1;
+                                        }
+                                    }
+                                }
+                                if h.text.is_some() {
+                                    counts[5] += 1;
+                                }
+                                if h.line.is_some() {
+                                    counts[6] += 1;
+                                }
+                                if h.by.is_some() {
+                                    counts[7] += 1;
+                                }
+                            }
+                        }
+                        None => counts[9] += 1,
+                    }
+                    let mine = search_partial(&gate, &q);
+                    let twin_hits = exo_notes::search::search_partial(&rs, &q_rs);
+                    if let Some(k) = same_hits(&mine, &twin_hits, &format!("{what} partial")) {
+                        counts[8] += k;
+                    }
+                    for group_by in ["path", "kind", "author", "Path"] {
+                        let g = search_groups(&gate, &q, group_by.as_bytes());
+                        let g_rs = exo_notes::search::search_groups(&rs, &q_rs, group_by);
+                        match (&g, &g_rs) {
+                            (Ok(g), Ok(g_rs)) => {
+                                assert_eq!(groups_text(g), groups_text_rs(g_rs), "{what} {group_by}");
+                                counts[10] += g.len();
+                            }
+                            (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what} {group_by}"),
+                            _ => panic!("{what} {group_by}: one groups, the other fails"),
+                        }
+                    }
+                    // A ranking with a small budget, scored as shares, a page of it.
+                    if p.0 != 2 && n % 3 == 0 {
+                        let m: Vec<Literal> = match crate::search::matchers(&q.pattern) {
+                            Ok(m) => m,
+                            Err(_) => continue,
+                        };
+                        let m_rs = exo_notes::search::matchers(&q_rs.pattern).unwrap();
+                        for (any, max) in [(false, 3), (true, 7), (false, 100_000)] {
+                            let mut r = rank_with(&gate, &q, m.as_slice(), any, max);
+                            let mut r_rs = exo_notes::search::rank_with(&rs, &q_rs, &m_rs, any, max).unwrap();
+                            assert_eq!(r.stopped(), r_rs.stopped(), "{what} {any} {max}");
+                            assert_eq!(r.len(), r_rs.len(), "{what} {any} {max}");
+                            if r.stopped() {
+                                counts[11] += 1;
+                            }
+                            r.sort_by_share();
+                            r_rs.sort_by_share();
+                            let a: Vec<(u64, u32, u32)> = r.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
+                            let b: Vec<(u64, u32, u32)> = r_rs.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
+                            assert_eq!(a, b, "{what} {any} {max} shares");
+                            for (offset, limit) in [(0, 2), (1, 3), (5, 100), (usize::MAX, 1), (2, usize::MAX)] {
+                                let page = r.page(&gate, detailed, offset, limit);
+                                let page_rs = r_rs.page(&rs, detailed, offset, limit);
+                                let (hs, more) = page.unwrap();
+                                let (hs_rs, more_rs) = page_rs.unwrap();
+                                assert_eq!(more, more_rs, "{what} {offset} {limit}");
+                                let a: Vec<String> = hs.iter().map(hit_text).collect();
+                                let b: Vec<String> = hs_rs.iter().map(hit_text_rs).collect();
+                                assert_eq!(a, b, "{what} {any} {max} {offset} {limit}");
+                                if more {
+                                    counts[12] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(counts[0] > 100 && counts[1..].iter().all(|c| *c > 0), "{counts:?}");
+}
+
+/// A matcher that is no literal: a text that ends with `tail`.
+struct Ends {
+    tail: &'static str,
+}
+
+impl crate::search::Matcher for Ends {
+    fn is_match(&self, text: &[u8]) -> bool {
+        let tail = self.tail.as_bytes();
+        tail.len() <= text.len() && &text[text.len() - tail.len()..] == tail
+    }
+}
+
+impl exo_notes::search::Matcher for Ends {
+    fn is_match(&self, text: &str) -> bool {
+        text.ends_with(self.tail)
+    }
+}
+
+/// `search_with` and `search_groups_with` with matchers of the caller's: what a regex
+/// engine would hand in.
+#[test]
+#[unconfined]
+#[partial]
+fn searches_with_other_matchers_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let twin = twin_snapshot(&bytes, &docs);
+    let sets: [&[&'static str]; 4] = [&["#stated (2026-01-01)"], &[")", "(2026-09-15)"], &["x"], &[]];
+    let mut hits = 0;
+    let mut groups = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&twin, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for (si, set) in sets.iter().enumerate() {
+            let m: Vec<Ends> = set.iter().map(|t| Ends { tail: t }).collect();
+            for (k, (mode, scope)) in [(2u8, &SCOPES[0]), (2, &SCOPES[1]), (1, &SCOPES[4])].iter().enumerate() {
+                let f = &filters()[(si + k) % 3];
+                let (q, q_rs) = queries(&(*mode, "unused", false), scope, f, 0, true);
+                for any in [false, true] {
+                    let what = format!("{chain} {set:?} {scope:?} {any}");
+                    let mine = crate::search::search_with(&gate, &q, m.as_slice(), any);
+                    let twin_hits = exo_notes::search::search_with(&rs, &q_rs, &m, any);
+                    hits += same_hits(&mine, &twin_hits, &what).unwrap_or(0);
+                }
+                for group_by in ["path", "kind", "author"] {
+                    let g = crate::search::search_groups_with(&gate, &q, m.as_slice(), group_by.as_bytes()).unwrap();
+                    let g_rs = exo_notes::search::search_groups_with(&rs, &q_rs, &m, group_by).unwrap();
+                    assert_eq!(groups_text(&g), groups_text_rs(&g_rs), "{chain} {set:?} {group_by}");
+                    groups += g.len();
+                }
+            }
+        }
+    }
+    assert!(hits > 100 && groups > 100, "{hits} {groups}");
+}
