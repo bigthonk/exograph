@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use exo_access_rt::{Org, VaultId};
 
 use crate::error::{Error, Result};
-use crate::types::AuthorKind;
+use crate::types::{AuthorKind, copy_text};
 
 /// The directory of a root that holds its vaults.
 pub const VAULTS_DIR: &str = "vaults";
@@ -25,6 +25,20 @@ pub struct AgentMeta {
     /// Pinning a field marks it `configured` in the author record.
     pub model: Option<String>,
     pub harness: Option<String>,
+}
+
+impl AgentMeta {
+    /// A copy, field by field.
+    #[total]
+    pub fn copy(&self) -> AgentMeta
+        ensures { result ≡ self.now }
+    {
+        AgentMeta {
+            kind: self.kind,
+            model: copy_text(&self.model),
+            harness: copy_text(&self.harness),
+        }
+    }
 }
 
 impl Default for AgentMeta {
@@ -69,14 +83,28 @@ impl Config {
         }
     }
 
+    /// The `[legacy]` kind of `name`, if the config gives one.
+    #[total]
+    pub fn legacy_kind(&self, name: &str) -> Option<AuthorKind>
+        ensures { result ≡ specs.legacy_kind_of self.now name.now }
+    {
+        match self.legacy.get(name) {
+            Some(kind) => Some(*kind),
+            None => None,
+        }
+    }
+
     /// The `[agents.<name>]` table of `name`, when the config lists that agent.
     #[total]
-    pub fn agent(&self, name: &str) -> Option<AgentMeta> {
+    pub fn agent(&self, name: &str) -> Option<AgentMeta>
+        ensures { result ≡ specs.agent_of self.now name.now }
+    {
         match self.org.agent(name) {
             None => None,
             Some(_) => match self.agent_meta.get(name) {
-                Some(meta) => Some(meta.clone()),
-                None => Some(AgentMeta::default()),
+                Some(meta) => Some(meta.copy()),
+                // `AgentMeta::default()`.
+                None => Some(AgentMeta { kind: AuthorKind::Ai, model: None, harness: None }),
             },
         }
     }

@@ -1,0 +1,79 @@
+-- The name after the first `:` of an identity (`types::name_of`), from what
+-- `str::split_once(":")` says of the text: a first match, or none at any boundary.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use cond, false
+from native.List use drop, get_elem?, get_elem?-eq-none, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Str.Pattern use IsFirstMatch, NoneStarts, StartsWith
+from Rattle.exo_write_rt.specs use after_colon, name_part
+
+-- The one byte at `i`, as a text.
+pub one_at : (text : List ℕ) (i x : ℕ) → get_elem? text i ≡ some x
+    → take 1 (drop i text) ≡ x ∷ []
+one_at [] i x e = absurd (grind only (e))
+one_at (b ∷ rest) zero x e = grind only (e)
+one_at (b ∷ rest) (suc i) x e = one_at rest i x e
+
+-- Where a search for ":" found no match below `n`, no byte below `n` is `:`. A `:` is
+-- one byte, so it starts a character: its position is a boundary, which the search
+-- looked at.
+pub no_colon : (text : List ℕ) (n i : ℕ) → NoneStarts (StartsWith (58 ∷ [])) text 0 n → i < n
+    → get_elem? text i ≢ some 58
+no_colon text n i none_before lt at =
+    let bound : IsBoundary text i =
+        (grind only (get_elem?-eq-none, at), λ byte _ e d. grind only (e, at, d)) in
+    none_before i (grind) lt bound (one_at text i 58 at)
+
+-- A match of ":" is the one byte `:`.
+pub single : (m after : List ℕ) → StartsWith (58 ∷ []) (m ++ after) (some (length m))
+    → m ≡ 58 ∷ []
+single [] after s = absurd (grind only (s.0))
+single (y ∷ []) after s = s.1
+single (y ∷ z ∷ rest) after s = absurd (grind only (s.0))
+
+pub colon_found : (before after : List ℕ)
+    → ((i : ℕ) → i < length before → get_elem? (before ++ (58 ∷ after)) i ≢ some 58)
+    → after_colon (before ++ (58 ∷ after)) ≡ some after
+colon_found [] after _ = refl
+colon_found (b ∷ rest) after h =
+    let not_colon : eqb b 58 ≡ false =
+        (eqb-eq-false_iff b 58).1 (λ e. h 0 (grind) (ap some e)) in
+    let next = colon_found rest after (λ i lt. h (suc i) (grind only (lt))) in
+    subst (λ c. cond c (some (rest ++ (58 ∷ after))) (after_colon (rest ++ (58 ∷ after))) ≡ some after)
+      (sym not_colon) next
+
+pub colon_none : (text : List ℕ) → ((i : ℕ) → i < length text → get_elem? text i ≢ some 58)
+    → after_colon text ≡ none
+colon_none [] _ = refl
+colon_none (b ∷ rest) h =
+    let not_colon : eqb b 58 ≡ false =
+        (eqb-eq-false_iff b 58).1 (λ e. h 0 (grind) (ap some e)) in
+    let next = colon_none rest (λ i lt. h (suc i) (grind only (lt))) in
+    subst (λ c. cond c (some rest) (after_colon rest) ≡ none) (sym not_colon) next
+
+-- What `name_of` returns when `split_once(":")` finds a first match.
+pub name_found : (text before m after : List ℕ)
+    → IsFirstMatch (StartsWith (58 ∷ [])) text 0 before m after
+    → name_part text ≡ after
+name_found text before m after found =
+    let is_colon : m ≡ 58 ∷ [] = single m after found.1 in
+    let whole : text ≡ before ++ (58 ∷ after) =
+        found.0 ∙ ap (λ x. before ++ (x ++ after)) is_colon in
+    let first : after_colon text ≡ some after =
+        ap after_colon whole ∙ colon_found before after (λ i lt at.
+          no_colon text (length before) i found.2 lt (ap (λ t. get_elem? t i) whole ∙ at)) in
+    ap (λ o. elim o [ | some r ↦ r | none ↦ text ]) first
+
+-- What `name_of` returns when `split_once(":")` finds none.
+pub name_none : (text : List ℕ) → NoneStarts (StartsWith (58 ∷ [])) text 0 (length text + 1)
+    → name_part text ≡ text
+name_none text none_at =
+    let no : after_colon text ≡ none =
+        colon_none text (λ i lt. no_colon text (length text + 1) i none_at (grind only (lt))) in
+    ap (λ o. elim o [ | some r ↦ r | none ↦ text ]) no

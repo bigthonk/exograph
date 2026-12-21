@@ -3,6 +3,10 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Chars
 pub mod Skeleton
+pub mod Names
+
+from Rattle.exo_write_rt.crate.proofs.Names use name_found, name_none
+from Rattle.core.specs.Text.Str.Pattern use IsFirstMatch, NoneStarts, StartsWith
 
 from Rattle.exo_write_rt.crate.proofs.Chars use chars_step, chars_next, took, step_inv, ascii_first, took_ref
 from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_after
@@ -12,6 +16,7 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 from Rattle.exo_write_rt.crate.needs use
+    types-name_of-returns-goal,
     core-insert_block-returns-clause-one_run-goal,
     validate-check_note_path-returns-clause-confined-goal,
     validate-split_bytes-loop-b-preserved-goal,
@@ -344,3 +349,20 @@ core-insert_block-returns-clause-inserted known =
         (sym (middle ∙ built)) known.assemble-insert.ensures.shape
 
 
+-- `name_of`: the name after the first `:`, or all of it (proofs/Names.antt).
+pub types-name_of-returns {𝓁} : types-name_of-returns-goal {𝓁}
+types-name_of-returns known =
+  elim known.match-split_once.branch [
+    | inl way ↦
+        let parts = way.in-Some.field-0 in
+        let found : (m : List ℕ)
+              × IsFirstMatch (StartsWith (58 ∷ [])) known.args.identity.now 0 parts.0.now m parts.1.now =
+            grind only (known.split_once.ensures.value, way.in-Some.is) in
+        ap (λ v. v.now) way.value-is
+          ∙ sym (name_found known.args.identity.now parts.0.now found.0 parts.1.now found.1)
+    | inr way ↦
+        let none_at : NoneStarts (StartsWith (58 ∷ [])) known.args.identity.now 0
+              (length known.args.identity.now + 1) =
+            grind only (known.split_once.ensures.value, way.in-None.is) in
+        ap (λ v. v.now) way.value-is ∙ sym (name_none known.args.identity.now none_at)
+  ]
