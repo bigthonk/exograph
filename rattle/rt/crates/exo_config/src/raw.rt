@@ -195,9 +195,15 @@ fn invalid_length(found: usize, expected: &str, span: Span) -> TomlError {
 }
 
 /// A struct of one optional `u64` key: `[index]`, `[fetch]`, `[hosted]`.
-fn read_one_u64(item: &Item, name: &str, field: &'static str) -> Read<Option<u64>> {
+fn read_one_u64(item: &Item, name: &str, field: &'static str) -> Read<Option<u64>>
+    ensures empty { specs.ItemEmpty item.now → result ≡ Ok None }
+{
     match &item.value {
         Value::Table(table) => {
+            // `[index]` with no keys: the setting takes its default.
+            if table.entries.is_empty() {
+                return Ok(None);
+            }
             let mut value = None;
             for (key, entry) in &table.entries {
                 if key == field {
@@ -422,13 +428,14 @@ const ROOT_FIELDS: [&str; 11] = [
     "legacy",
 ];
 
-/// Reads the root table of a document. A setting whose table is missing stays `None`.
+/// Reads the root table of a document. A setting whose table is missing or empty stays
+/// `None`.
 pub fn read_config(root: &Table) -> Read<RawConfig>
-    ensures absent {
+    ensures unset {
         (raw : _) → result ≡ Ok raw →
-            (specs.TableLacks specs.index_key root.now → raw.max_text_bytes ≡ None)
-            × (specs.TableLacks specs.fetch_key root.now → raw.poll_seconds ≡ None)
-            × (specs.TableLacks specs.hosted_key root.now → raw.commit_seconds ≡ None)
+            (specs.TableUnset specs.index_key root.now → raw.max_text_bytes ≡ None)
+            × (specs.TableUnset specs.fetch_key root.now → raw.poll_seconds ≡ None)
+            × (specs.TableUnset specs.hosted_key root.now → raw.commit_seconds ≡ None)
     }
 {
     let mut raw = RawConfig::default();

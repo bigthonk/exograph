@@ -480,6 +480,21 @@ fn a_schema_2_config_parses_the_tables_of_section_1() {
     assert!(c.repo("github.com/acme/other").is_none());
 }
 
+/// An `[index]`, `[fetch]` or `[hosted]` table with no keys gives the defaults, as a
+/// missing one does (`from_table`'s `defaults` contract).
+#[test]
+#[partial]
+#[unconfined]
+fn empty_settings_tables() {
+    let c = Config::parse("schema = 2\norganisation = \"alex\"\n[index]\n[fetch]\n[hosted]\n").unwrap();
+    assert_eq!(c.max_text_bytes, DEFAULT_MAX_TEXT_BYTES);
+    assert_eq!(c.poll_seconds, DEFAULT_POLL_SECONDS);
+    assert_eq!(c.commit_seconds, DEFAULT_COMMIT_SECONDS);
+    let c = Config::parse("schema = 2\norganisation = \"alex\"\nindex = {}\n[fetch]\npoll_seconds = 7\n").unwrap();
+    assert_eq!(c.max_text_bytes, DEFAULT_MAX_TEXT_BYTES);
+    assert_eq!(c.poll_seconds, 7);
+}
+
 #[test]
 #[partial]
 #[unconfined]

@@ -3,11 +3,14 @@
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
-from Rattle.exo_config_rt.types use datetime-Datetime, document-Header, error-Span, value-Integer
+from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
+from Rattle.core.specs.Text.Utf8 use IsFirst
 from std.Logic use inl, inr, ◌⊎◌
+from std.List use ◌++◌
 
 -- Defaults of a schema-2 file that omits the optional tables.
 abbrev pub default_max_text_bytes : ℕ
@@ -282,11 +285,51 @@ fetch_key = 102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []
 abbrev pub hosted_key : List ℕ
 hosted_key = 104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []
 
--- No entry has the key `name`.
-abbrev pub KeyAbsent : List ℕ → Entries → Type 0
-KeyAbsent _ entries_nil = ⊤
-KeyAbsent name (entries_cons key _ rest) = (text_eq key name ≡ false) × KeyAbsent name rest
+-- A table with no keys, as `[index]` alone on its line makes.
+abbrev pub TableEmpty : TableM → Type 0
+TableEmpty (make_table entries_nil _ _ _) = ⊤
+TableEmpty (make_table (entries_cons _ _ _) _ _ _) = ⊥
 
--- The table has no key `name`.
-abbrev pub TableLacks : List ℕ → TableM → Type 0
-TableLacks name (make_table entries _ _ _) = KeyAbsent name entries
+abbrev pub ValueEmpty : ValueM → Type 0
+ValueEmpty (VTable table) = TableEmpty table
+ValueEmpty (VString _) = ⊥
+ValueEmpty (VInteger _) = ⊥
+ValueEmpty (VFloat _) = ⊥
+ValueEmpty (VBoolean _) = ⊥
+ValueEmpty (VDatetime _) = ⊥
+ValueEmpty (VArray _) = ⊥
+
+-- An item holding an empty table.
+abbrev pub ItemEmpty : ItemM → Type 0
+ItemEmpty (make_item _ value) = ValueEmpty value
+
+abbrev pub EntryEmpty : EntryM → Type 0
+EntryEmpty (make_entry _ item) = ItemEmpty item
+
+-- Every entry with the key `name` holds an empty table. So does a list without the key.
+abbrev pub KeyUnset : List ℕ → Entries → Type 0
+KeyUnset _ entries_nil = ⊤
+KeyUnset name (entries_cons key entry rest) = (text_eq key name ≡ true → EntryEmpty entry) × KeyUnset name rest
+
+-- The setting table `name` is missing or empty: either way its setting takes the default.
+abbrev pub TableUnset : List ℕ → TableM → Type 0
+TableUnset name (make_table entries _ _ _) = KeyUnset name entries
+
+-- `id` is not the id of any of `repos`. Each id of `repos` is compared with `id`, as
+-- `from_table` compares them.
+abbrev pub IdFresh : List ℕ → List config-RepoConfig → Type 0
+IdFresh _ [] = ⊤
+IdFresh id (repo ∷ rest) = (text_eq repo.id id ≡ false) × IdFresh id rest
+
+-- Each of `repos` has an id that no repo before it has, `seen` coming first.
+abbrev pub UniqueAfter : List config-RepoConfig → List config-RepoConfig → Type 0
+UniqueAfter _ [] = ⊤
+UniqueAfter seen (repo ∷ rest) = IdFresh repo.id seen × UniqueAfter (seen ++ [ repo ]) rest
+
+-- No two of `repos` have one id.
+abbrev pub IdsUnique : List config-RepoConfig → Type 0
+IdsUnique repos = UniqueAfter [] repos
+
+-- `text` holds no line feed.
+abbrev pub SingleLine : List ℕ → Type 0
+SingleLine text = NoneStarts (EndIs IsFirst (λ it. it ≡ 10)) text 0 (length text + 1)

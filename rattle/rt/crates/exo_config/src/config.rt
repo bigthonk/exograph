@@ -128,7 +128,9 @@ fn other_schema(schema: i64) -> Error {
     }
 }
 
-fn single_line(key: &str, value: Option<String>) -> Result<String> {
+fn single_line(key: &str, value: Option<String>) -> Result<String>
+    ensures line { (v : _) → result ≡ Ok v → specs.SingleLine v }
+{
     if let Some(v) = value {
         if !v.trim().is_empty() && !v.contains('\n') {
             return Ok(v);
@@ -225,7 +227,12 @@ impl Config {
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors.
     ///
     /// A file of another schema is answered about its schema, whatever else it holds.
-    pub fn parse(text: &str) -> Result<Config> {
+    /// The organisation of a configuration is one line, and its repository ids are
+    /// unique.
+    pub fn parse(text: &str) -> Result<Config>
+        ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
+        ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
+    {
         let table = match document::parse(text) {
             Ok(table) => table,
             Err(e) => return Err(toml_refusal(text, e)),
@@ -233,18 +240,20 @@ impl Config {
         Config::from_table(text, &table)
     }
 
-    /// The configuration in `table`, the parsed `text`. A missing `[index]`, `[fetch]`
-    /// or `[hosted]` table gives the default of its setting.
+    /// The configuration in `table`, the parsed `text`. A missing or empty `[index]`,
+    /// `[fetch]` or `[hosted]` table gives the default of its setting.
     fn from_table(text: &str, table: &Table) -> Result<Config>
         ensures defaults {
             (config : _) → result ≡ Ok config →
-                (specs.TableLacks specs.index_key table.now
+                (specs.TableUnset specs.index_key table.now
                     → config.max_text_bytes ≡ specs.default_max_text_bytes)
-                × (specs.TableLacks specs.fetch_key table.now
+                × (specs.TableUnset specs.fetch_key table.now
                     → config.poll_seconds ≡ specs.default_poll_seconds)
-                × (specs.TableLacks specs.hosted_key table.now
+                × (specs.TableUnset specs.hosted_key table.now
                     → config.commit_seconds ≡ specs.default_commit_seconds)
         }
+        ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
+        ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
     {
         let raw = match read_config(table) {
             Ok(raw) => raw,

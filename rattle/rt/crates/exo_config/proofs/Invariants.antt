@@ -52,10 +52,13 @@ from Rattle.exo_config_rt.crate.given use
     strings-decode_unquoted_key-given,
     strings-escaped_newline-given,
     strings-hex_escape-given,
-    value-impl-Clone-for-Table-clone-given
+    value-impl-Clone-for-Table-clone-given,
+    config-impl-Config-from_table-given,
+    value-impl-fmt-Debug-for-Array-fmt-given,
+    value-impl-fmt-Debug-for-Table-fmt-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, ItemsWithin, KeyAbsent, KeyFits, PendingFits, TableShape, TableWithin, header_level,
+    EntriesWithin, IdFresh, IdsUnique, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     size_array, size_entry, size_item, size_table, size_value
 from native.List use drop
@@ -116,6 +119,21 @@ value-impl-Clone-for-Entry-clone-size self = size_entry self.now
 
 abbrev pub value-impl-Clone-for-Table-clone-size {𝓁} : given.value-impl-Clone-for-Table-clone-size-type {𝓁}
 value-impl-Clone-for-Table-clone-size self = size_table self.now
+
+abbrev pub value-impl-fmt-Debug-for-Value-fmt-size {𝓁} : given.value-impl-fmt-Debug-for-Value-fmt-size-type {𝓁}
+value-impl-fmt-Debug-for-Value-fmt-size self _ = size_value self.now
+
+abbrev pub value-impl-fmt-Debug-for-Item-fmt-size {𝓁} : given.value-impl-fmt-Debug-for-Item-fmt-size-type {𝓁}
+value-impl-fmt-Debug-for-Item-fmt-size self _ = size_item self.now
+
+abbrev pub value-impl-fmt-Debug-for-Array-fmt-size {𝓁} : given.value-impl-fmt-Debug-for-Array-fmt-size-type {𝓁}
+value-impl-fmt-Debug-for-Array-fmt-size self _ = size_array self.now
+
+abbrev pub value-impl-fmt-Debug-for-Entry-fmt-size {𝓁} : given.value-impl-fmt-Debug-for-Entry-fmt-size-type {𝓁}
+value-impl-fmt-Debug-for-Entry-fmt-size self _ = size_entry self.now
+
+abbrev pub value-impl-fmt-Debug-for-Table-fmt-size {𝓁} : given.value-impl-fmt-Debug-for-Table-fmt-size-type {𝓁}
+value-impl-fmt-Debug-for-Table-fmt-size self _ = size_table self.now
 
 abbrev pub lexer-literal_string_end {𝓁} : lexer-literal_string_end-given {𝓁, _}
 lexer-literal_string_end = record {
@@ -414,14 +432,14 @@ init-impl-NewRoot-config_text = record {
 }
 
 -- The entries still to read are a suffix of the root's. A setting stays `None` while
--- the root has no key for its table.
+-- the root's key for its table is missing or holds an empty table.
 abbrev pub raw-read_config {𝓁} : raw-read_config-given {𝓁, _}
 raw-read_config = record {
   loop-key = λ now.
     IsSuffix now.key-iterator.left now.fields_of-root.entries
-    × (KeyAbsent index_key (entries_of now.fields_of-root.entries) → now.raw.max_text_bytes ≡ None)
-    × (KeyAbsent fetch_key (entries_of now.fields_of-root.entries) → now.raw.poll_seconds ≡ None)
-    × (KeyAbsent hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None);
+    × (KeyUnset index_key (entries_of now.fields_of-root.entries) → now.raw.max_text_bytes ≡ None)
+    × (KeyUnset fetch_key (entries_of now.fields_of-root.entries) → now.raw.poll_seconds ≡ None)
+    × (KeyUnset hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None);
 }
 
 abbrev pub raw-read_people {𝓁} : raw-read_people-given {𝓁, _}
@@ -440,6 +458,31 @@ raw-read_legacy = record {
 }
 
 -- The entries still to clone are a suffix of the table's entries.
+-- The repositories so far have unique ids. While the new `id` is checked against them,
+-- it is fresh among them if it is among those still to check.
+abbrev pub config-impl-Config-from_table {𝓁} : config-impl-Config-from_table-given {𝓁, _}
+config-impl-Config-from_table = record {
+  loop-r = λ now. IdsUnique now.repos;
+  loop-other = λ now. IdFresh now.id now.other-iterator → IdFresh now.id now.repos;
+  loop-name = λ now. ⊤;
+  loop-i = λ now. ⊤;
+  loop-name-2 = λ now. ⊤;
+  loop-name-3 = λ now. ⊤;
+  loop-value = λ now. ⊤;
+  loop-name-4 = λ now. ⊤;
+}
+
+abbrev pub value-impl-fmt-Debug-for-Table-fmt {𝓁} : value-impl-fmt-Debug-for-Table-fmt-given {𝓁, _}
+value-impl-fmt-Debug-for-Table-fmt = record {
+  loop-key = λ now. IsSuffix now.key-iterator.left now.fields_of-self.entries;
+}
+
+abbrev pub value-impl-fmt-Debug-for-Array-fmt {𝓁} : value-impl-fmt-Debug-for-Array-fmt-given {𝓁, _}
+value-impl-fmt-Debug-for-Array-fmt = record {
+  loop-at = λ now. now.at ≤ length now.fields_of-self.items;
+  loop-at-measure = λ now. length now.fields_of-self.items - now.at;
+}
+
 abbrev pub value-impl-Clone-for-Table-clone {𝓁} : value-impl-Clone-for-Table-clone-given {𝓁, _}
 value-impl-Clone-for-Table-clone = record {
   loop-key = λ now. IsSuffix now.key-iterator.left now.fields_of-self.entries;

@@ -683,6 +683,8 @@ pub const TABLE_DEPTH_LIMIT: usize = 6640;
 
 /// Whether every path of tables and arrays down from `value`, `value` included, has
 /// at most `limit` of them. The recursion stops at `limit`, so it is never deeper.
+/// `parse` no longer calls it: `Builder::document` proves the bound. The tests use it
+/// to measure what the builder makes.
 pub(crate) fn value_within(value: &Value, limit: usize) -> bool
     ensures { result ≡ true → specs.ValueWithin limit value.now }
 {
