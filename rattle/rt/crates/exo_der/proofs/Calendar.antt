@@ -3,17 +3,19 @@
 -- lemmas tie it to the Gregorian calendar itself. First `days_in_month` and `is_leap` are
 -- spot-checked against the Gregorian month lengths (2023, 2024) and leap rule (century
 -- years included); both are the textbook rules as written in specs/. Then, for every year:
--- the next day of a month is one day later; the first of a month is one day after the last day of the month before (day
--- `days_in_month` of it); and 1 January is one day after 31 December of the year before.
--- With the epoch (`epoch-day`: 1970-01-01 is day 865565), an induction over dates (argued
--- here, not stated as a theorem) gives every date's count as 865565 plus the signed number
--- of days from 1970-01-01. proofs/Time.antt checks fixed dates against Unix seconds worked
--- out separately.
+-- the next day of a month is one day later; the first of a month is one day after the last
+-- day of the month before (day `days_in_month` of it); and 1 January is one day after 31
+-- December of the year before. Last, the closed form: `day_number` counts the days from
+-- 0000-01-01 one year and one month at a time, with no eras, and `closed-form` proves
+-- `shifted_days` is that count plus 146037 on every date; `since-epoch` and
+-- `unix-closed-form` turn it into the signed days and the seconds since 1970-01-01.
+-- proofs/Time.antt checks fixed dates against Unix seconds worked out separately.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, [], cond, false, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, refl
+from RattleGenerated.Prelude use
+    List, [], cond, false, pos, true, ℕ, ℤ, ◌*◌, ◌+◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, refl
 from std.List use map
-from Rattle.exo_der_rt.specs use days_in_month, is_leap, shifted_days
+from Rattle.exo_der_rt.specs use days_in_month, is_leap, shifted_days, unix_seconds
 
 -- The month lengths, January to December, in a common year and a leap year.
 pub common-months : map (days_in_month 2023) (1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ [])
@@ -108,3 +110,85 @@ next-month year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc late
 -- 1 January is the day after 31 December of the year before.
 pub new-year : (year : ℕ) → shifted_days (year + 1) 1 1 ≡ shifted_days year 12 31 + 1
 new-year year = omega
+
+-- ---- The closed form
+
+-- Days before 1 January of `year`, counted from 1 January of year 0 one year at a time:
+-- 366 for a leap year and 365 for the others. This count knows nothing of Hinnant's eras.
+abbrev pub days_before_year : ℕ → ℕ
+days_before_year zero = 0
+days_before_year (suc year) = days_before_year year + cond (is_leap year) 366 365
+
+-- Days of `year` before the first of `month`, one month at a time. The sum starts with
+-- `days_in_month year 0`, which is 0, so January has none before it.
+abbrev pub days_before_month : ℕ → ℕ → ℕ
+days_before_month year zero = 0
+days_before_month year (suc month) = days_before_month year month + days_in_month year month
+
+-- The day's number, counted one day at a time from 0000-01-01 (day 0).
+abbrev pub day_number : ℕ → ℕ → ℕ → ℕ
+day_number year month day = days_before_year year + days_before_month year month + (day - 1)
+
+-- The days from 1970-01-01 to the day, negative before it.
+abbrev pub days_since_epoch : ℕ → ℕ → ℕ → ℤ
+days_since_epoch year month day = pos (day_number year month day) -ℤ pos 719528
+
+-- 1970-01-01 is day 719528 of the count.
+pub epoch-number : day_number 1970 1 1 ≡ 719528
+epoch-number = refl
+
+-- Within a month, `shifted_days` counts from the first.
+pub day-offset : (year month day : ℕ) → 1 ≤ day
+    → shifted_days year month day ≡ shifted_days year month 1 + (day - 1)
+day-offset year month day first = omega
+
+-- The first of a month is the first of January and the days of the months before.
+pub month-start : (year month : ℕ) → 1 ≤ month → month ≤ 12
+    → shifted_days year month 1 ≡ shifted_days year 1 1 + days_before_month year month
+month-start year zero first last = omega
+month-start year (suc zero) first last = omega
+month-start year (suc (suc zero)) first last = omega
+month-start year (suc (suc (suc zero))) first last = grind
+month-start year (suc (suc (suc (suc zero)))) first last = grind
+month-start year (suc (suc (suc (suc (suc zero))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc zero)))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc zero))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) first last = grind
+month-start year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc later))))))))))))) first last = omega
+
+-- A year has 366 days if it is a leap year and 365 if not.
+pub year-days : (year : ℕ) → days_before_month year 12 + 31 ≡ cond (is_leap year) 366 365
+year-days year = grind
+
+-- 1 January of `year` is day `days_before_year year` of the count, shifted by 146037.
+pub year-start : (year : ℕ) → shifted_days year 1 1 ≡ 146037 + days_before_year year
+year-start zero = refl
+year-start (suc year) =
+  omega (new-year year, day-offset year 12 31 omega, month-start year 12 omega omega,
+         year-start year, year-days year)
+
+-- The closed form: `shifted_days` is the day's number plus 146037, for every year, every
+-- month from 1 to 12 and every day from 1.
+pub closed-form : (year month day : ℕ) → 1 ≤ month → month ≤ 12 → 1 ≤ day
+    → shifted_days year month day ≡ 146037 + day_number year month day
+closed-form year month day first last day1 =
+  omega (day-offset year month day day1, month-start year month first last, year-start year)
+
+-- So `shifted_days` less 865565 is the signed number of days since 1970-01-01.
+pub since-epoch : (year month day : ℕ) → 1 ≤ month → month ≤ 12 → 1 ≤ day
+    → pos (shifted_days year month day) -ℤ pos 865565 ≡ days_since_epoch year month day
+since-epoch year month day first last day1 = grind (closed-form year month day first last day1)
+
+-- And `unix_seconds` is the seconds since 1970-01-01T00:00:00Z of that count:
+-- 62167219200 is 719528 × 86400, so this is `days_since_epoch × 86400` plus the time of day.
+pub unix-closed-form : (year month day hour minute second : ℕ) → 1 ≤ month → month ≤ 12
+    → 1 ≤ day
+    → unix_seconds year month day hour minute second
+      ≡ pos (day_number year month day * 86400 + hour * 3600 + minute * 60 + second)
+          -ℤ pos 62167219200
+unix-closed-form year month day hour minute second first last day1 =
+  grind (closed-form year month day first last day1)
