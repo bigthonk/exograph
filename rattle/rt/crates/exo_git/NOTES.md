@@ -124,7 +124,7 @@ or an axiom.
 
 ## Deliberate differences from the twin
 
-All of these give the same results on the same inputs; the differential tests check it.
+Except for the OFS_DELTA overflow below, these give the same results on the same inputs; the differential tests check it.
 
 - **`Error`** has three cases. `Corrupt` keeps a `&'static str`. `TooLarge` and
   `Unsupported` hold a `String`, because the twin formats a size or a version into those
@@ -158,6 +158,11 @@ All of these give the same results on the same inputs; the differential tests ch
   `sorted_offsets` rejects a previous offset that is not strictly below the next one;
   after `sort_unstable` that is the twin's check for two objects at one offset.
   `find_prefix` uses a local scan in place of `Vec::contains`.
+- **OFS_DELTA distance overflow.** The twin does `distance += 1` with overflow checks
+  on, so an entry whose distance reaches `u64::MAX` and then continues panics. This
+  crate uses `checked_add` and returns `Corrupt("pack entry: base distance does not fit
+  64 bits")`. The differential tests cannot run that input, because the twin panics.
+  A unit test checks the refusal. The twin's `pack.rs` is the place to fix the panic.
 - **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
   derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
   `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
@@ -201,8 +206,11 @@ All of these give the same results on the same inputs; the differential tests ch
     changed to seven bytes, and 10,000 mutations, through `parse_ref_file` and
     `parse_packed_refs`;
   - packs and indexes: the pack and index git wrote, every cut of the first 64 pack bytes,
-    sampled cuts of the index, 4,000 mutated packs through the header, entry and delta
-    parsers, 2,000 mutated indexes, and the twin's hand-written header and delta cases;
+    sampled cuts of the index, 4,000 mutated pack headers, entry headers taken from the
+    pack and mutated, hand-built entry headers of each type, deltas with copy and insert
+    instructions mutated against a matching base, 2,000 mutated indexes, a hand-built
+    index whose offsets live in the 64-bit table, `Limits::DEFAULT` against the twin, and
+    the twin's hand-written header and delta cases;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -264,13 +272,13 @@ from the loop invariants alone.
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 2,084 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,960 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,128 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 717 |
 
 The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
 refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140) and 474 of `index.rs` and
-`pack.rs`. A proved build of this crate takes about 10 seconds of Bazel time with the
+`pack.rs`. A proved build of this crate takes about 31 seconds of Bazel time with the
 standard library's artifacts in the shared cache, and the tests under a second.
 
 ### Where to split

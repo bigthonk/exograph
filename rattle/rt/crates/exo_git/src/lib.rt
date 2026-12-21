@@ -38,8 +38,8 @@ pub use object::{
 };
 pub use order::{by_name, compare_names};
 pub use pack::{
-    DeltaSizes, EntryHeader, EntryKind, MAX_ENTRY_HEADER, apply_delta, delta_sizes,
-    parse_entry_header, parse_pack_header,
+    DeltaSizes, EntryHeader, EntryKind, apply_delta, delta_sizes, parse_entry_header,
+    parse_pack_header,
 };
 pub use refs::{PackedRef, RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
 

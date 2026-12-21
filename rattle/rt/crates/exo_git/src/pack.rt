@@ -26,7 +26,7 @@ pub struct EntryHeader {
 }
 
 /// The most bytes an entry header takes: 10 of size, and a 32-byte id or 10 of distance.
-pub const MAX_ENTRY_HEADER: usize = 48;
+pub(crate) const MAX_ENTRY_HEADER: usize = 48;
 
 /// The decimal digits of `n`.
 pub(crate) fn decimal_u32(n: u32) -> String {
