@@ -48,7 +48,10 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
 - `HmacSha256::finalize`: the result is `hmac_done` of the inner state under the outer pad.
 - `hmac_sha256`: `result ≡ specs.hmac_sha256 key data`, which is RFC 2104 over the
   SHA-256 of `exo_hash_rt`: a key longer than a block is hashed, the key is padded to
-  64 bytes, and the tag is SHA-256(outer pad ++ SHA-256(inner pad ++ data)). The length 32 is the return type's.
+  64 bytes, and the tag is SHA-256(outer pad ++ SHA-256(inner pad ++ data)). The length
+  32 is the return type's. The inner state (`specs.hmac_inner_start`) starts from
+  `exo_hash_rt`'s FIPS 180-4 initial value `specs.Constants.sha256_init`, like its
+  SHA-256 spec, not from the code's array.
 - `hmac_sha256_verify`: true exactly when the tag equals that MAC. `ct_eq` of
   `exo_hash_rt` supplies the comparison.
 - `hkdf_extract`: `result ≡ hmac_sha256 salt ikm` (RFC 5869 section 2.2). An empty salt
