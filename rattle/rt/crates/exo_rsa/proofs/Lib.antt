@@ -1,0 +1,307 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Spec
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_xor, cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤,
+    ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_rsa_rt.crate.needs use
+    emsa-bytes_equal-returns-goal, emsa-db_byte-returns-goal, emsa-pkcs1_byte-returns-goal,
+    emsa-pkcs1_byte-returns-then-i-ps-2-goal, emsa-pkcs1_byte-returns-then-i-ps-3-goal,
+    emsa-pkcs1_byte-returns-then-i-ps-goal, emsa-pkcs1v15_encoded-returns-goal,
+    emsa-pss_split-returns-clause-some-goal, emsa-pss_split-returns-then-opened-top_limit-clause-none-goal,
+    emsa-pss_salt-returns-then-n-s_len-clause-none-goal, emsa-pss_salt-returns-then-db_byte-ne0-clause-none-goal,
+    emsa-pss_salt-returns-then-db_byte-ne1-clause-none-goal, emsa-pss_salt-loop-j-preserved-goal,
+    emsa-pss_salt-returns-clause-some-goal, emsa-strip_leading_zeros-loop-start-preserved-goal,
+    emsa-strip_leading_zeros-loop-i-init-goal, emsa-strip_leading_zeros-loop-i-preserved-goal,
+    emsa-strip_leading_zeros-returns-goal, emsa-exponent_shape-returns-then-e-ne1-goal,
+    emsa-exponent_shape-returns-then-len-ne1-goal
+from Rattle.exo_rsa_rt.crate.proofs.Spec use lists-agree
+from Rattle.exo_rsa_rt.specs use PssFramed, PssSalted, clear_top, pkcs1_block, pss_db, pss_limit, strip_zeros, xor_bytes
+
+pub ruleset default_tactic = (auto)
+
+-- ---- bytes_equal
+
+pub emsa-bytes_equal-returns {𝓁} : emsa-bytes_equal-returns-goal {𝓁}
+emsa-bytes_equal-returns known =
+    let inv = known.loop-i.invariant in
+    let at_end : known.loop-i.i ≡ length known.args.a.now =
+        omega (inv.0, known.len-3.ensures.value, known.loop-i-test.is) in
+    (λ _. lists-agree _ _ known.loop-i.i (sym at_end) (omega (at_end, inv.1)) inv.2, λ _. refl)
+
+-- ---- pkcs1v15_encoded
+
+pub emsa-pkcs1v15_encoded-returns {𝓁} : emsa-pkcs1v15_encoded-returns-goal {𝓁}
+emsa-pkcs1v15_encoded-returns known =
+    let inv = known.loop-i.invariant in
+    let at_end : known.loop-i.i ≡ length known.args.em.now =
+        omega (inv.0, inv.1, known.loop-i-test.is) in
+    let block = pkcs1_block known.ps.result known.args.prefix.now known.args.digest.now in
+    let agree : known.args.em.now ≡ block =
+        lists-agree _ block known.loop-i.i (sym at_end)
+          (grind (Spec.pkcs1-length known.ps.result known.args.prefix.now known.args.digest.now, inv.1, inv.2, at_end))
+          inv.4 in
+    let ps_is : known.ps.result ≡ length known.args.em.now - 3 - length known.args.prefix.now - length known.args.digest.now =
+        omega (inv.1, inv.2) in
+    (λ _. (omega (inv.1, inv.3), agree ∙ ap (λ q. pkcs1_block q known.args.prefix.now known.args.digest.now) ps_is),
+     λ _. refl)
+
+-- ---- pkcs1_byte
+
+pub emsa-pkcs1_byte-returns-then-i-ps {𝓁} : emsa-pkcs1_byte-returns-then-i-ps-goal {𝓁}
+emsa-pkcs1_byte-returns-then-i-ps known =
+    Spec.pkcs1-at-pad known.args.ps known.args.prefix.now known.args.digest.now known.args.i
+      (omega (known.if-i-eq0.is, known.if-i-eq1.is)) known.if-i-ps.is
+
+pub emsa-pkcs1_byte-returns-then-i-ps-2 {𝓁} : emsa-pkcs1_byte-returns-then-i-ps-2-goal {𝓁}
+emsa-pkcs1_byte-returns-then-i-ps-2 known =
+    subst (λ j. get_elem? (pkcs1_block known.args.ps known.args.prefix.now known.args.digest.now) j ≡ Some 0)
+      (sym known.if-i-ps-2.is) (Spec.pkcs1-at-sep known.args.ps known.args.prefix.now known.args.digest.now)
+
+pub emsa-pkcs1_byte-returns-then-i-ps-3 {𝓁} : emsa-pkcs1_byte-returns-then-i-ps-3-goal {𝓁}
+emsa-pkcs1_byte-returns-then-i-ps-3 known =
+    Spec.pkcs1-at-prefix known.args.ps known.args.prefix.now known.args.digest.now known.args.i
+      (omega (known.if-i-ps.is, known.if-i-ps-2.is))
+      (omega (known.if-i-ps-3.is, known.len.ensures.value))
+    ∙ known.element-prefix.is
+
+pub emsa-pkcs1_byte-returns {𝓁} : emsa-pkcs1_byte-returns-goal {𝓁}
+emsa-pkcs1_byte-returns known =
+    Spec.pkcs1-at-digest known.args.ps known.args.prefix.now known.args.digest.now known.args.i
+      (omega (known.if-i-ps-3.is, known.len-2.ensures.value))
+    ∙ ap (λ t. get_elem? known.args.digest.now (known.args.i - known.args.ps - 3 - t)) (sym known.len-2.ensures.value)
+    ∙ known.element-digest.is
+
+-- ---- db_byte
+
+pub emsa-db_byte-returns {𝓁} : emsa-db_byte-returns-goal {𝓁}
+emsa-db_byte-returns known =
+    Spec.clear-at-pos known.args.limit known.args.i _ (omega (known.if-i-eq0.is))
+    ∙ Spec.xor-at known.args.masked_db.now known.args.mask.now known.args.i _ _
+        known.element-masked_db.is known.element-mask.is
+    ∙ ap Some (sym known.x.is)
+
+-- ---- pss_split
+
+pub emsa-pss_split-returns-then-opened-top_limit-clause-none {𝓁}
+    : emsa-pss_split-returns-then-opened-top_limit-clause-none-goal {𝓁}
+emsa-pss_split-returns-then-opened-top_limit-clause-none known _ s framed =
+    let em_len_is = known.pss_em_len-em_len.ensures.value in
+    let s_is : s ≡ known.start.result =
+        omega (framed.2, em_len_is, known.len-len.ensures.value, known.start.is, known.if-len-em_len.is) in
+    let got : get_or known.args.opened.now s 0 ≡ known.element-opened-2.value =
+        Spec.get_or-of-at known.args.opened.now s _ 0
+          (ap (λ t. get_elem? known.args.opened.now t) s_is ∙ known.element-opened-2.is) in
+    let lim : pss_limit known.args.mod_bits ≡ known.top_limit.result =
+        ap (λ u. 2 ^ (8 - u)) (sym known.pss_unused_bits.ensures.value.0) ∙ sym known.top_limit.ensures.value in
+    absurd (omega (framed.6, got, lim, known.if-opened-top_limit.is))
+
+pub emsa-pss_split-returns-clause-some {𝓁} : emsa-pss_split-returns-clause-some-goal {𝓁}
+emsa-pss_split-returns-clause-some known s same =
+    let em_len_is = known.pss_em_len-em_len.ensures.value in
+    let opened = known.args.opened.now in
+    let start = known.start.result in
+    let got : get_or opened start 0 ≡ known.element-opened-2.value =
+        Spec.get_or-of-at opened start _ 0 known.element-opened-2.is in
+    let lim : pss_limit known.args.mod_bits ≡ known.top_limit.result =
+        ap (λ u. 2 ^ (8 - u)) (sym known.pss_unused_bits.ensures.value.0) ∙ sym known.top_limit.ensures.value in
+    let first : (start ≡ 1) → get_elem? opened 0 ≡ Some 0 = λ one.
+        elim known.not-then-start-eq1.branch [
+          inl way ↦ absurd (way.if-start-eq1.is one)
+        | inr way ↦ way.element-opened.is ∙ ap Some way.if-opened-ne0.is
+        ] in
+    let last : get_elem? opened (length opened - 1) ≡ Some 188 =
+        ap (λ t. get_elem? opened (t - 1)) (sym known.len-len.ensures.value)
+        ∙ known.element-opened.is ∙ ap Some known.if-opened-ne188.is in
+    let framed : PssFramed opened known.args.mod_bits known.args.h_len start =
+        (omega (known.if-mod_bits-eq0.is),
+         omega (known.start.is, known.if-len-gt1.is),
+         omega (known.start.is, known.if-len-em_len.is, em_len_is, known.len-len.ensures.value),
+         first,
+         omega (known.if-em_len-lt2.is, known.if-em_len-h_len.is, em_len_is),
+         last,
+         omega (got, lim, known.if-opened-top_limit.is)) in
+    subst (λ t. PssFramed opened known.args.mod_bits known.args.h_len t) (cc same) framed
+
+-- ---- pss_salt
+
+pub emsa-pss_salt-returns-then-n-s_len-clause-none {𝓁} : emsa-pss_salt-returns-then-n-s_len-clause-none-goal {𝓁}
+emsa-pss_salt-returns-then-n-s_len-clause-none known _ salt salted =
+    let m = known.args.masked_db.now in
+    let k = known.args.mask.now in
+    let n = known.if-len-len.n in
+    let dblen : length (pss_db known.args.mod_bits m k) ≡ n =
+        elim known.if-len-len.branch [
+          inl way ↦ Spec.db-length (pss_limit known.args.mod_bits) m k n
+              (omega (way.n-is, way.len-n.ensures.value))
+              (omega (way.n-is, way.len-n.ensures.value, way.if-len-len.is, known.len.ensures.value,
+                      known.len-2.ensures.value))
+              (inl (omega (way.n-is, way.len-n.ensures.value)))
+        | inr way ↦ Spec.db-length (pss_limit known.args.mod_bits) m k n
+              (omega (way.n-is, way.len-n-else-len-len.ensures.value, way.if-len-len.is, known.len.ensures.value,
+                      known.len-2.ensures.value))
+              (omega (way.n-is, way.len-n-else-len-len.ensures.value))
+              (inr (omega (way.n-is, way.len-n-else-len-len.ensures.value)))
+        ] in
+    elim known.after-if-n-lt1-2.branch [
+      inl way ↦ absurd (omega (salted.1, dblen, way.if-n-lt1.is))
+    | inr way ↦ absurd (omega (salted.1, dblen, way.if-n-s_len.is))
+    ]
+
+pub emsa-pss_salt-returns-then-db_byte-ne0-clause-none {𝓁} : emsa-pss_salt-returns-then-db_byte-ne0-clause-none-goal {𝓁}
+emsa-pss_salt-returns-then-db_byte-ne0-clause-none known _ salt salted =
+    let inv = known.loop-i.invariant in
+    let m = known.args.masked_db.now in
+    let k = known.args.mask.now in
+    let bits = known.args.mod_bits in
+    let i = known.loop-i.i in
+    let dblen : length (pss_db bits m k) ≡ known.if-len-len.n =
+        Spec.db-length (pss_limit bits) m k known.if-len-len.n inv.2 inv.3 inv.4 in
+    let here : get_elem? (pss_db bits m k) i ≡ Some known.db_byte.result =
+        sym (ap (λ l. get_elem? l i) (Spec.db-limit known.top_limit-limit.result bits m k inv.5))
+        ∙ known.db_byte.ensures.value in
+    let zero : get_elem? (pss_db bits m k) i ≡ Some 0 =
+        Spec.salted-zero (pss_db bits m k) known.args.s_len salt i salted
+          (omega (dblen, inv.1, known.loop-i-test.is)) in
+    absurd (known.if-db_byte-ne0.is (cc (sym here ∙ zero)))
+
+pub emsa-pss_salt-returns-then-db_byte-ne1-clause-none {𝓁} : emsa-pss_salt-returns-then-db_byte-ne1-clause-none-goal {𝓁}
+emsa-pss_salt-returns-then-db_byte-ne1-clause-none known _ salt salted =
+    let inv = known.loop-i.invariant in
+    let m = known.args.masked_db.now in
+    let k = known.args.mask.now in
+    let bits = known.args.mod_bits in
+    let ps = known.ps.result in
+    let db = pss_db bits m k in
+    let dblen : length db ≡ known.if-len-len.n =
+        Spec.db-length (pss_limit bits) m k known.if-len-len.n inv.2 inv.3 inv.4 in
+    let here : get_elem? db ps ≡ Some known.db_byte-2.result =
+        sym (ap (λ l. get_elem? l ps) (Spec.db-limit known.top_limit-limit.result bits m k inv.5))
+        ∙ known.db_byte-2.ensures.value in
+    let idx : length db - known.args.s_len - 1 ≡ ps = omega (dblen, inv.1) in
+    let one : get_elem? db ps ≡ Some 1 =
+        sym (ap (λ q. get_elem? db q) idx) ∙ Spec.salted-one db known.args.s_len salt salted in
+    absurd (known.if-db_byte-ne1.is (cc (sym here ∙ one)))
+
+pub emsa-pss_salt-loop-j-preserved {𝓁} : emsa-pss_salt-loop-j-preserved-goal {𝓁}
+emsa-pss_salt-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let d = clear_top known.top_limit-limit.result (xor_bytes known.args.masked_db.now known.args.mask.now) in
+    let base = known.ps.result + 1 in
+    let grown = Spec.pushed-at known.loop-j.salt known.borrow-push.new known.db_byte-3.result d base
+        known.push.ensures.value
+        inv.10
+        (ap (λ q. get_elem? d q) (omega (inv.0, inv.9)) ∙ known.db_byte-3.ensures.value) in
+    (omega (inv.0, known.j-2.is),
+     omega (known.j-2.is, known.loop-j-test.is),
+     inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8,
+     omega (grown.0, inv.9, inv.0, known.j-2.is),
+     grown.1)
+
+pub emsa-pss_salt-returns-clause-some {𝓁} : emsa-pss_salt-returns-clause-some-goal {𝓁}
+emsa-pss_salt-returns-clause-some known salt same =
+    let inv = known.loop-j.invariant in
+    let m = known.args.masked_db.now in
+    let k = known.args.mask.now in
+    let bits = known.args.mod_bits in
+    let s = known.args.s_len in
+    let ps = known.ps.result in
+    let n = known.if-len-len.n in
+    let d = clear_top known.top_limit-limit.result (xor_bytes m k) in
+    let db = pss_db bits m k in
+    let to_db : (q : ℕ) → get_elem? d q ≡ get_elem? db q =
+        λ q. ap (λ l. get_elem? l q) (Spec.db-limit known.top_limit-limit.result bits m k inv.6) in
+    let dblen : length db ≡ n = Spec.db-length (pss_limit bits) m k n inv.3 inv.4 inv.5 in
+    let at_end : known.loop-j.j ≡ n = omega (inv.1, known.loop-j-test.is) in
+    let built : PssSalted db s known.loop-j.salt =
+        Spec.salted-intro db s known.loop-j.salt
+          (omega (dblen, inv.2))
+          (omega (inv.9, at_end, inv.2))
+          (λ i lt. sym (to_db i) ∙ inv.7 i (omega (lt, dblen, inv.2)))
+          (ap (λ q. get_elem? db q) (omega (dblen, inv.2)) ∙ sym (to_db ps) ∙ inv.8)
+          (λ t lt. inv.10 t lt ∙ to_db (ps + 1 + t) ∙ ap (λ q. get_elem? db q) (omega (dblen, inv.2))) in
+    subst (λ x. PssSalted db s x) (cc same) built
+
+-- ---- strip_leading_zeros
+
+pub emsa-strip_leading_zeros-loop-start-preserved {𝓁} : emsa-strip_leading_zeros-loop-start-preserved-goal {𝓁}
+emsa-strip_leading_zeros-loop-start-preserved known =
+    let inv = known.loop-start.invariant in
+    let e = known.args.e.now in
+    let s = known.loop-start.start in
+    let step : strip_zeros (drop s e) ≡ strip_zeros (drop (s + 1) e) =
+        ap strip_zeros (drop_next e s known.element-e.is)
+        ∙ ap (λ v. strip_zeros (v ∷ drop (s + 1) e)) known.if-e-eq0.is in
+    (omega (known.start.is, known.if-start-len.is, known.len.ensures.value),
+     ap (λ q. strip_zeros (drop q e)) known.start.is ∙ sym step ∙ inv.1)
+
+pub emsa-strip_leading_zeros-loop-i-init {𝓁} : emsa-strip_leading_zeros-loop-i-init-goal {𝓁}
+emsa-strip_leading_zeros-loop-i-init known =
+    let inv = known.loop-start.invariant in
+    let e = known.args.e.now in
+    let s = known.loop-start.start in
+    let stops : strip_zeros (drop s e) ≡ drop s e =
+        Spec.strip-stops (drop s e) (elim known.not-then-start-len.branch [
+          inl way ↦ inl (grind (length-drop s e, way.if-start-len.is, known.len.ensures.value))
+        | inr way ↦
+            let first : s + 0 ≡ s = omega in
+            inr (way.element-e.value,
+                 Spec.at-drop s e 0 ∙ ap (λ q. get_elem? e q) first ∙ way.element-e.is,
+                 way.if-e-eq0.is)
+        ]) in
+    let empty : length known.new-out.result ≡ 0 = ap length known.new-out.ensures.value in
+    (omega, omega (inv.0), sym inv.1 ∙ stops, omega empty, λ t lt. absurd (omega (lt, empty)))
+
+pub emsa-strip_leading_zeros-loop-i-preserved {𝓁} : emsa-strip_leading_zeros-loop-i-preserved-goal {𝓁}
+emsa-strip_leading_zeros-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let e = known.args.e.now in
+    let s = known.loop-start.start in
+    let grown = Spec.pushed-at known.loop-i.out known.borrow-push.new known.element-e.value e s
+        known.push.ensures.value inv.4
+        (ap (λ q. get_elem? e q) (omega (inv.0, inv.3)) ∙ known.element-e.is) in
+    (omega (inv.0, known.i.is),
+     omega (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
+     inv.2,
+     omega (grown.0, inv.3, inv.0, known.i.is),
+     grown.1)
+
+pub emsa-strip_leading_zeros-returns {𝓁} : emsa-strip_leading_zeros-returns-goal {𝓁}
+emsa-strip_leading_zeros-returns known =
+    let inv = known.loop-i.invariant in
+    let e = known.args.e.now in
+    let s = known.loop-start.start in
+    let len_out : length known.loop-i.out ≡ length e - s =
+        omega (inv.3, inv.1, known.loop-i-test.is, known.len-2.ensures.value) in
+    lists-agree known.loop-i.out (drop s e) (length e - s) len_out (length-drop s e)
+      (λ t lt. inv.4 t (omega (lt, len_out)) ∙ sym (Spec.at-drop s e t))
+    ∙ sym inv.2
+
+-- ---- exponent_shape
+
+pub emsa-exponent_shape-returns-then-e-ne1 {𝓁} : emsa-exponent_shape-returns-then-e-ne1-goal {𝓁}
+emsa-exponent_shape-returns-then-e-ne1 known =
+    let e = known.args.e.now in
+    let got : get_or e (length e - 1) 0 ≡ known.element-e.value =
+        Spec.get_or-of-at e (length e - 1) _ 0
+          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e.is) in
+    (λ wrong. absurd (grind_qf only (wrong)),
+     λ shape. absurd (known.if-e-ne1.is (omega (shape.1, got))))
+
+pub emsa-exponent_shape-returns-then-len-ne1 {𝓁} : emsa-exponent_shape-returns-then-len-ne1-goal {𝓁}
+emsa-exponent_shape-returns-then-len-ne1 known =
+    let e = known.args.e.now in
+    let got : get_or e (length e - 1) 0 ≡ known.element-e.value =
+        Spec.get_or-of-at e (length e - 1) _ 0
+          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e.is) in
+    (λ _. (grind (known.is_empty.ensures.value, known.if-is_empty.is),
+           omega (got, known.if-e-ne1.is),
+           λ one. absurd (known.if-len-ne1.is (omega (one, known.len-2.ensures.value)))),
+     λ _. refl)
