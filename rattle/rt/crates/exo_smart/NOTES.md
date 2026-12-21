@@ -75,18 +75,29 @@ the stream readers included.
 - `ls_refs_response_within`'s `shaped`: every ref returned is `ref_shaped`
   (`all_shaped`), besides at most `max_refs` of them. `ls_refs_response` carries both,
   with `MAX_REFS` (1,000,000) as the bound (`bounded`).
-- `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: a stream went through one
+- `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: some states of the connector's
+  stream type are related, by its own `write_all_gives` and `flush_gives`, through one
   successful `write_all` of exactly `request_of` with the method `POST`, the target
   `<repo path>/git-upload-pack`, the accepted type `application/x-git-upload-pack-result`,
   the URL's credentials and the body with its type
-  `application/x-git-upload-pack-request`, then one successful `flush`. Like
-  `write_request`'s `sent`, it is stated with the connector's stream's own
-  `write_all_gives` and `flush_gives`, so for a stream whose members are the default
-  `⊤` it names no bytes, and it does not say the stream is the one the connector
-  returned (no contract names `connect`'s result).
+  `application/x-git-upload-pack-request`, then one successful `flush`.
 - `Remote::ls_refs` carries `bounded`, `shaped` and `sent`, the last with the body
-  `ls_refs_of` the advertised `object-format` and `unborn` and the prefixes: the
-  request is exactly the `ls-refs` command for those prefixes.
+  `ls_refs_of` the advertised `object-format` and `unborn` and the prefixes.
+- What `sent` is worth. Unlike `write_request`'s `sent`, whose states are the caller's
+  stream before and after, `Posted`'s states are existential: `post` makes the stream
+  with `connect` and `ls_refs` drops it, so no state a caller sees is tied to the
+  write. For a stream type whose `write_all_gives` holds of every state and byte list
+  (the default `⊤`, or `AppendsAll`), `Posted` holds for any body, so a caller cannot
+  derive from it which bytes went to the server. It is still a check on this code: the
+  proof holds for every `write_all_gives`, including ones that fix the bytes, so code
+  that sent another request (without the prefixes, to another path) fails it (planted
+  bugs below). Tying it to the connection needs the stream's state after the write to
+  be observable, or a ghost record of the requests sent, which ghost state here cannot
+  accumulate (see Open goals).
+- `specs.all_shaped-at` (`specs/Refs.antt`) turns `all_shaped refs` into `ref_shaped`
+  of each ref at an index, for callers.
+- `ref_shaped` is looser than the parse in one way: `listable` allows a space, though a
+  name or target cut out by `split(' ')` holds none. The clause does not state that.
 - `Body`'s `Read` sets `read_gives` to `reads_at_most` (std's `AtMost`): each `read` of
   a response body gives at most as many bytes as it was lent, whatever its inner
   stream claims (an inner count above the room is an error, as before). This is the
@@ -219,6 +230,9 @@ allowing `MAX_REFS + 1` refs.
   contracts. What `redact` hides follows from `redacted_of`, not from a separate
   clause: with a scheme, nothing between `://` and the last `@`; without one, the
   password after the login's `:` (the login itself, an ssh user, stays).
+- That `ls_refs` sent its request on the connection it read the refs from. `sent` is
+  about the stream type (above); a statement about this connection needs the stream's
+  state, or a log of what was written, to outlive the call.
 - `capabilities` says only what its clauses say: once set, the `ls-refs` and `fetch`
   flags stay set (`fetch_kept`, `ls_refs_kept`).
 - That the refs `ls_refs_response` returns are the response's ref lines, in order (one
@@ -292,9 +306,9 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,810 lines (contracts and comments included), with 660 lines of
+The library is about 2,810 lines (contracts and comments included), with 670 lines of
 specs and 865 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,320 lines. As the twin's notes say, the clean
+tests are 2,317 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 

@@ -1,10 +1,10 @@
 -- The shape of the refs an `ls-refs` response lists, as the contracts of
 -- src/protocol.rt state it.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], eqb, false, leb, ltb, true, ◌&&◌, ◌||◌, ◌∷◌
-from native.List use length
+    Bool, List, None, Option, Some, [], eqb, false, leb, ltb, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length
 from Rattle.exo_smart_rt.types use protocol-RemoteRef
 
 -- One lower-case hex digit.
@@ -42,3 +42,11 @@ ref_shaped r =
 abbrev pub all_shaped : List protocol-RemoteRef → Bool
 all_shaped [] = true
 all_shaped (r ∷ rest) = ref_shaped r && all_shaped rest
+
+-- Each ref of a shaped list is shaped: what a caller of `ls_refs` uses per ref.
+pub all_shaped-at :
+    (refs : List protocol-RemoteRef) (i : ℕ) (r : protocol-RemoteRef)
+    → all_shaped refs ≡ true → get_elem? refs i ≡ Some r → ref_shaped r ≡ true
+all_shaped-at [] i r h e = absurd (grind only e)
+all_shaped-at (x ∷ rest) zero r h e = grind (h, e)
+all_shaped-at (x ∷ rest) (suc i) r h e = all_shaped-at rest i r (grind h) e

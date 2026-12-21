@@ -607,9 +607,9 @@ impl<C: Connector + Drop> Remote<C> {
         &self.caps
     }
 
-    /// Sends a command and checks the response's status and type. `sent`: a stream the
-    /// connector opened went through one successful `write_all` of exactly the request
-    /// (`POST <repo>/git-upload-pack` with `body`), then one successful `flush`.
+    /// Sends a command and checks the response's status and type. `sent`: `specs.Posted`
+    /// of the request (`POST <repo>/git-upload-pack` with `body`), a statement about the
+    /// stream type, not about the connection (see `specs/Http.antt`).
     #[unconfined]
     fn post(&mut self, body: &[u8]) -> Result<Response<C::Stream>, FetchError>
         ensures sent {
@@ -641,9 +641,9 @@ impl<C: Connector + Drop> Remote<C> {
     /// character.
     ///
     /// On `Ok`: at most `MAX_REFS` refs (`bounded`), each with a listable name and
-    /// symref target and object ids of 40 lower-case hex digits (`shaped`), and a stream
-    /// the connector opened was sent exactly the `ls-refs` request for `prefixes`
-    /// (`sent`).
+    /// symref target and object ids of 40 lower-case hex digits (`shaped`), and
+    /// `specs.Posted` of the `ls-refs` request for `prefixes` (`sent`), which is about the
+    /// stream type, not the connection (see `specs/Http.antt`).
     #[unconfined]
     pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, FetchError>
         ensures bounded { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ 1000000 }
