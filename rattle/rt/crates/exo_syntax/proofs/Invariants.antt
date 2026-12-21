@@ -11,10 +11,11 @@ from Rattle.exo_syntax_rt.crate.given use
     nests_too_deep-given, has_very_long_lines-given, text-eq_ignore_case-given, text-count_le-given,
     text-trim-given, route-find_byte-given, route-has_blank_or_control-given, route-normalize_route-given,
     route-normalize_segment-given, route-last_index_of-given, route-is_grpc_method-given,
-    route-segment_end-given, route-route_is_specific-given, route-routes_match-given,
-    signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_name-given,
-    manifest-dir_name-given
-from Rattle.exo_syntax_rt.specs use nests, long_scan, long_lines, eq_ignore_case
+    route-segments-given, route-same_bytes-given, route-route_is_specific-given, route-routes_match-given,
+    signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_start-given
+from Rattle.exo_syntax_rt.specs use
+    nests, long_scan, long_lines, eq_ignore_case, split_from, segments, same_bytes, any_specific, all_match,
+    base_start
 
 abbrev pub nests_too_deep {𝓁} : nests_too_deep-given {𝓁, _}
 nests_too_deep = record {
@@ -100,22 +101,32 @@ route-is_grpc_method = record {
   loop-i-measure = λ now. length now.package + 1 - now.i;
 }
 
-abbrev pub route-segment_end {𝓁} : route-segment_end-given {𝓁, _}
-route-segment_end = record {
-  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.route.now);
-  loop-end-measure = λ now. length now.route - now.end;
+abbrev pub route-segments {𝓁} : route-segments-given {𝓁, _}
+route-segments = record {
+  loop-c = λ now. now.out ++ split_from now.current now.c-iterator ≡ segments now.route.now;
+}
+
+abbrev pub route-same_bytes {𝓁} : route-same_bytes-given {𝓁, _}
+route-same_bytes = record {
+  loop-i = λ now.
+    (same_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_bytes now.a.now now.b.now)
+    × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
+  loop-i-measure = λ now. length now.a - now.i;
 }
 
 abbrev pub route-route_is_specific {𝓁} : route-route_is_specific-given {𝓁, _}
 route-route_is_specific = record {
-  segments = λ now. now.start ≤ length now.r.now;
-  segments-measure = λ now. length now.r - now.start;
+  loop-i = λ now.
+    (any_specific (drop now.i now.parts) ≡ any_specific (segments now.route.now)) × (now.i ≤ length now.parts);
+  loop-i-measure = λ now. length now.parts - now.i;
 }
 
 abbrev pub route-routes_match {𝓁} : route-routes_match-given {𝓁, _}
 route-routes_match = record {
-  pairs = λ now. (now.sx ≤ length now.x.now) × (now.sy ≤ length now.y.now);
-  pairs-measure = λ now. length now.x - now.sx;
+  loop-i = λ now.
+    (all_match (drop now.i now.left) (drop now.i now.right) ≡ all_match (segments now.a.now) (segments now.b.now))
+    × (length now.left ≡ length now.right) × (now.i ≤ length now.left);
+  loop-i-measure = λ now. length now.left - now.i;
 }
 
 abbrev pub signature-signature_bytes {𝓁} : signature-signature_bytes-given {𝓁, _}
@@ -131,14 +142,9 @@ signature-drop_trailing_spaces = record {
   spaces-measure = λ now. length now.out;
 }
 
-abbrev pub manifest-base_name {𝓁} : manifest-base_name-given {𝓁, _}
-manifest-base_name = record {
-  loop-i = λ now. now.i ≤ length now.path.now;
-  loop-i-measure = λ now. now.i;
-}
-
-abbrev pub manifest-dir_name {𝓁} : manifest-dir_name-given {𝓁, _}
-manifest-dir_name = record {
-  loop-i = λ now. now.i ≤ length now.path.now;
-  loop-i-measure = λ now. now.i;
+abbrev pub manifest-base_start {𝓁} : manifest-base_start-given {𝓁, _}
+manifest-base_start = record {
+  loop-c = λ now.
+    (base_start now.k now.start now.c-iterator ≡ base_start 0 0 now.path.now)
+    × (now.start ≤ now.k) × (now.k + length now.c-iterator ≡ length now.path.now);
 }

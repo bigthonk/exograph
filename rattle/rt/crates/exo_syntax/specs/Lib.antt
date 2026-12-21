@@ -1,6 +1,12 @@
 pub mod Limits
+pub mod Manifest
+pub mod RefKinds
 pub mod Route
+pub mod SymKinds
 pub mod Text
 pub from Limits use *
+pub from Manifest use *
+pub from RefKinds use *
 pub from Route use *
+pub from SymKinds use *
 pub from Text use *

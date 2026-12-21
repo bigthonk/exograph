@@ -1,0 +1,16 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from text.TextBytes use bytes
+from Rattle.exo_syntax_rt.types use model-RefKind as RefKind, Call, ClientUrl, Import, Route, «Type»
+
+-- The twin of `RefKind::as_str` in `src/model.rt`.
+
+abbrev pub ref_kind_text : RefKind → List ℕ
+ref_kind_text Call = bytes "call"
+ref_kind_text ClientUrl = bytes "client_url"
+ref_kind_text Import = bytes "import"
+ref_kind_text Route = bytes "route"
+ref_kind_text «Type» = bytes "type"

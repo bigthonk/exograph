@@ -1,0 +1,41 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from text.TextBytes use bytes
+from Rattle.exo_syntax_rt.types use
+    model-SymKind as SymKind, Function, Method, Class, Struct, Enum, Interface, Trait, Module, «Type»,
+    Const, Var, Field, Macro
+
+-- Twins of `SymKind::as_str` and `SymKind::is_container` in `src/model.rt`.
+
+abbrev pub sym_kind_text : SymKind → List ℕ
+sym_kind_text Function = bytes "function"
+sym_kind_text Method = bytes "method"
+sym_kind_text Class = bytes "class"
+sym_kind_text Struct = bytes "struct"
+sym_kind_text Enum = bytes "enum"
+sym_kind_text Interface = bytes "interface"
+sym_kind_text Trait = bytes "trait"
+sym_kind_text Module = bytes "module"
+sym_kind_text «Type» = bytes "type"
+sym_kind_text Const = bytes "const"
+sym_kind_text Var = bytes "var"
+sym_kind_text Field = bytes "field"
+sym_kind_text Macro = bytes "macro"
+
+abbrev pub is_container : SymKind → Bool
+is_container Function = false
+is_container Method = false
+is_container Class = true
+is_container Struct = true
+is_container Enum = true
+is_container Interface = true
+is_container Trait = true
+is_container Module = true
+is_container «Type» = true
+is_container Const = false
+is_container Var = false
+is_container Field = false
+is_container Macro = false

@@ -238,75 +238,96 @@ pub(crate) fn is_grpc_method(literal: &[u8]) -> bool {
     is_ident(name) && is_upper(at(name, 0)) && is_ident(method) && is_upper(at(method, 0))
 }
 
-/// Where the segment that starts at `start` ends: the next `/`, or the end.
+/// The segments of a route between `/`s, as `str::split('/')` gives them.
 #[total]
-fn segment_end(route: &[u8], start: usize) -> usize
-    requires { start ≤ length route.now }
-    ensures { start ≤ result × result ≤ length route.now }
+fn segments(route: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.segments route.now }
 {
-    let mut end = start;
-    while end < route.len() && route[end] != b'/' {
-        end += 1;
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    for &c in route {
+        if c == b'/' {
+            out.push(current);
+            current = Vec::new();
+        } else {
+            current.push(c);
+        }
     }
-    end
+    out.push(current);
+    out
 }
 
-/// The segment `route[start..end]` is the parameter `{}`.
+/// The segment is the parameter `{}`.
 #[total]
-fn is_placeholder(route: &[u8], start: usize, end: usize) -> bool
-    requires { start ≤ end × end ≤ length route.now }
+fn is_param(segment: &[u8]) -> bool
+    ensures { result ≡ specs.is_param segment.now }
 {
-    end - start == 2 && at(route, start) == b'{' && at(route, start + 1) == b'}'
+    segment.len() == 2 && segment[0] == b'{' && segment[1] == b'}'
+}
+
+/// The same bytes.
+#[total]
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// True when a normalised route says something: it has a segment that is not a
-/// parameter. `/` and `/{}` match everything and are never used as evidence. The
-/// segments are those of `str::split('/')`.
+/// parameter. `/` and `/{}` match everything and are never used as evidence.
 #[total]
-pub fn route_is_specific(route: &str) -> bool {
-    let r = route.as_bytes();
-    let mut start = 0;
-    'segments: loop {
-        let end = segment_end(r, start);
-        if end > start && !is_placeholder(r, start, end) {
+pub fn route_is_specific(route: &str) -> bool
+    ensures { result ≡ specs.any_specific (specs.segments route.now) }
+{
+    let parts = segments(route.as_bytes());
+    let mut i = 0;
+    while i < parts.len() {
+        let part = parts[i].as_slice();
+        if !part.is_empty() && !is_param(part) {
             return true;
         }
-        if end >= r.len() {
-            return false;
-        }
-        start = end + 1;
+        i += 1;
     }
+    false
 }
 
 /// Two segments match: equal, or either one is `{}`.
 #[total]
-fn segments_match(a: &[u8], b: &[u8]) -> bool {
-    a == b || is_placeholder(a, 0, a.len()) || is_placeholder(b, 0, b.len())
+fn segments_match(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.segments_match a.now b.now }
+{
+    same_bytes(a, b) || is_param(a) || is_param(b)
 }
 
 /// Two normalised routes name the same path: equal segment by segment, where `{}` on
-/// either side matches any one segment. The twin splits both routes first; here the
-/// segments are compared as they are found, which gives the same answer.
+/// either side matches any one segment.
 #[total]
-pub fn routes_match(a: &str, b: &str) -> bool {
-    let x = a.as_bytes();
-    let y = b.as_bytes();
-    let mut sx = 0;
-    let mut sy = 0;
-    'pairs: loop {
-        let ex = segment_end(x, sx);
-        let ey = segment_end(y, sy);
-        if !segments_match(sub(x, sx, ex), sub(y, sy, ey)) {
+pub fn routes_match(a: &str, b: &str) -> bool
+    ensures { result ≡ specs.all_match (specs.segments a.now) (specs.segments b.now) }
+{
+    let left = segments(a.as_bytes());
+    let right = segments(b.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !segments_match(left[i].as_slice(), right[i].as_slice()) {
             return false;
         }
-        let last_x = ex >= x.len();
-        let last_y = ey >= y.len();
-        if last_x || last_y {
-            return last_x && last_y;
-        }
-        sx = ex + 1;
-        sy = ey + 1;
+        i += 1;
     }
+    true
 }
 
 /// [`normalize_route`] for callers outside the crate: the route as `api.name` holds it.

@@ -1,74 +1,121 @@
 //! Manifest names, from `manifest_kind` in `manifest.rs` of the Rust twin. The manifest
 //! readers themselves are not ported yet.
 
+use crate::route::same_bytes;
+
+/// Where the last part of a path starts: just after its last `/`, or 0. The twin walks
+/// back from the end; walking forward and keeping the last `/` gives the same index.
+#[total]
+fn base_start(path: &[u8]) -> usize
+    ensures value { result ≡ specs.base_start 0 0 path.now }
+    ensures within { result ≤ length path.now }
+{
+    let mut start = 0;
+    let mut k = 0;
+    for &c in path {
+        k += 1;
+        if c == b'/' {
+            start = k;
+        }
+    }
+    start
+}
+
 /// The last part of a path: what follows its last `/`.
 #[total]
-fn base_name(path: &[u8]) -> &[u8] {
-    let mut i = path.len();
-    while i > 0 && path[i - 1] != b'/' {
-        i -= 1;
-    }
-    &path[i..]
+fn base_name(path: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.base_name path.now }
+{
+    let start = base_start(path);
+    &path[start..]
 }
 
 /// The path without its last part and the `/` before it; empty without a `/`.
 #[total]
-fn dir_name(path: &[u8]) -> &[u8] {
-    let mut i = path.len();
-    while i > 0 && path[i - 1] != b'/' {
-        i -= 1;
-    }
-    if i == 0 {
+fn dir_name(path: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.dir_name path.now }
+{
+    let start = base_start(path);
+    if start == 0 {
         return &[];
     }
-    &path[..i - 1]
+    &path[..start - 1]
 }
 
 #[total]
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a == b
+fn starts_with(name: &[u8], prefix: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with name.now prefix.now }
+{
+    if prefix.len() > name.len() {
+        return false;
+    }
+    same_bytes(&name[..prefix.len()], prefix)
+}
+
+#[total]
+fn ends_with(name: &[u8], suffix: &[u8]) -> bool
+    ensures { result ≡ specs.ends_with name.now suffix.now }
+{
+    if suffix.len() > name.len() {
+        return false;
+    }
+    same_bytes(&name[name.len() - suffix.len()..], suffix)
+}
+
+/// A `requirements*.txt` file, by the twin's four rules.
+#[total]
+fn is_requirements(path: &[u8], name: &[u8]) -> bool
+    ensures { result ≡ specs.is_requirements path.now name.now }
+{
+    ends_with(name, b".txt")
+        && (starts_with(name, b"requirements")
+            || ends_with(name, b"-requirements.txt")
+            || ends_with(name, b"_requirements.txt")
+            || same_bytes(base_name(dir_name(path)), b"requirements"))
 }
 
 /// The manifest format a path names by its file name, as the reference's
 /// `manifest_kind`: `cargo`, `npm`, `pyproject`, `setup.cfg`, `go.mod`, `pom`,
 /// `gemfile`, `csproj`, `gemspec` or `requirements`.
 #[total]
-pub fn manifest_kind(path: &str) -> Option<&'static str> {
+pub fn manifest_kind(path: &str) -> Option<&'static str>
+    ensures {
+        elim result [
+          | Some k ↦ specs.manifest_kind path.now ≡ Some k.now
+          | None ↦ specs.manifest_kind path.now ≡ None
+        ]
+    }
+{
     let bytes = path.as_bytes();
     let name = base_name(bytes);
-    if same(name, b"Cargo.toml") {
+    if same_bytes(name, b"Cargo.toml") {
         return Some("cargo");
     }
-    if same(name, b"package.json") {
+    if same_bytes(name, b"package.json") {
         return Some("npm");
     }
-    if same(name, b"pyproject.toml") {
+    if same_bytes(name, b"pyproject.toml") {
         return Some("pyproject");
     }
-    if same(name, b"setup.cfg") {
+    if same_bytes(name, b"setup.cfg") {
         return Some("setup.cfg");
     }
-    if same(name, b"go.mod") {
+    if same_bytes(name, b"go.mod") {
         return Some("go.mod");
     }
-    if same(name, b"pom.xml") {
+    if same_bytes(name, b"pom.xml") {
         return Some("pom");
     }
-    if same(name, b"Gemfile") {
+    if same_bytes(name, b"Gemfile") {
         return Some("gemfile");
     }
-    if name.ends_with(b".csproj") {
+    if ends_with(name, b".csproj") {
         return Some("csproj");
     }
-    if name.ends_with(b".gemspec") {
+    if ends_with(name, b".gemspec") {
         return Some("gemspec");
     }
-    if name.ends_with(b".txt")
-        && (name.starts_with(b"requirements")
-            || name.ends_with(b"-requirements.txt")
-            || name.ends_with(b"_requirements.txt")
-            || same(base_name(dir_name(bytes)), b"requirements"))
-    {
+    if is_requirements(bytes, name) {
         return Some("requirements");
     }
     None

@@ -1,0 +1,56 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from text.TextBytes use bytes
+from Rattle.exo_syntax_rt.specs.Route use same_bytes
+
+-- Twins of `src/manifest.rt`.
+
+-- `base_start k start rest`: after `k` bytes, of which the last `/` ends at `start`.
+abbrev pub base_start : ℕ → ℕ → List ℕ → ℕ
+base_start _ start [] = start
+base_start k start (c ∷ rest) = base_start (k + 1) (cond (eqb c 47) (k + 1) start) rest
+
+-- What follows the last `/`.
+abbrev pub base_name : List ℕ → List ℕ
+base_name path = drop (base_start 0 0 path) path
+
+-- What comes before the last `/`; nothing without one.
+abbrev pub dir_name : List ℕ → List ℕ
+dir_name path = cond (eqb (base_start 0 0 path) 0) [] (take (base_start 0 0 path - 1) path)
+
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with name prefix = leb (length prefix) (length name) && same_bytes (take (length prefix) name) prefix
+
+abbrev pub ends_with : List ℕ → List ℕ → Bool
+ends_with name suffix = leb (length suffix) (length name) && same_bytes (drop (length name - length suffix) name) suffix
+
+abbrev pub is_requirements : List ℕ → List ℕ → Bool
+is_requirements path name =
+    ends_with name (bytes ".txt")
+    && (starts_with name (bytes "requirements")
+        || (ends_with name (bytes "-requirements.txt")
+            || (ends_with name (bytes "_requirements.txt")
+                || same_bytes (base_name (dir_name path)) (bytes "requirements"))))
+
+abbrev pub kind_or : Bool → List ℕ → Option (List ℕ) → Option (List ℕ)
+kind_or test kind rest = cond test (Some kind) rest
+
+abbrev pub manifest_kind_named : List ℕ → List ℕ → Option (List ℕ)
+manifest_kind_named path name =
+    kind_or (same_bytes name (bytes "Cargo.toml")) (bytes "cargo")
+      (kind_or (same_bytes name (bytes "package.json")) (bytes "npm")
+        (kind_or (same_bytes name (bytes "pyproject.toml")) (bytes "pyproject")
+          (kind_or (same_bytes name (bytes "setup.cfg")) (bytes "setup.cfg")
+            (kind_or (same_bytes name (bytes "go.mod")) (bytes "go.mod")
+              (kind_or (same_bytes name (bytes "pom.xml")) (bytes "pom")
+                (kind_or (same_bytes name (bytes "Gemfile")) (bytes "gemfile")
+                  (kind_or (ends_with name (bytes ".csproj")) (bytes "csproj")
+                    (kind_or (ends_with name (bytes ".gemspec")) (bytes "gemspec")
+                      (kind_or (is_requirements path name) (bytes "requirements") None)))))))))
+
+-- The manifest format that a path names, by its last part.
+abbrev pub manifest_kind : List ℕ → Option (List ℕ)
+manifest_kind path = manifest_kind_named path (base_name path)

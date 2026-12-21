@@ -21,7 +21,9 @@ pub enum SymKind {
 
 impl SymKind {
     #[total]
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str
+        ensures { result.now ≡ specs.sym_kind_text self }
+    {
         match self {
             SymKind::Function => "function",
             SymKind::Method => "method",
@@ -41,7 +43,9 @@ impl SymKind {
 
     /// A kind that an `impl` block or an out-of-class method can name as its parent.
     #[total]
-    pub fn is_container(self) -> bool {
+    pub fn is_container(self) -> bool
+        ensures { result ≡ specs.is_container self }
+    {
         match self {
             SymKind::Class => true,
             SymKind::Struct => true,
@@ -73,7 +77,9 @@ pub enum RefKind {
 
 impl RefKind {
     #[total]
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str
+        ensures { result.now ≡ specs.ref_kind_text self }
+    {
         match self {
             RefKind::Call => "call",
             RefKind::ClientUrl => "client_url",

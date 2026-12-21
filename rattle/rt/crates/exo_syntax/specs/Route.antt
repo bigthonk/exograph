@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from text.TextBytes use bytes
+from native.List use get_or
 from Rattle.exo_syntax_rt.specs.Text use eq_ignore_case
 
 -- Twins of `src/route.rt`.
@@ -18,3 +19,37 @@ http_method name =
     method_or (bytes "GET") name (method_or (bytes "PUT") name (method_or (bytes "POST") name
       (method_or (bytes "DELETE") name (method_or (bytes "OPTIONS") name (method_or (bytes "HEAD") name
         (method_or (bytes "PATCH") name (method_or (bytes "TRACE") name None)))))))
+
+-- The segments of a route, as `str::split('/')` gives them: `split_from current rest`
+-- is what is left once `current` has been read of the segment that is open.
+abbrev pub split_from : List ℕ → List ℕ → List (List ℕ)
+split_from current [] = [ current ]
+split_from current (c ∷ rest) = cond (eqb c 47) (current ∷ split_from [] rest) (split_from (current ++ [ c ]) rest)
+
+abbrev pub segments : List ℕ → List (List ℕ)
+segments route = split_from [] route
+
+-- The parameter `{}`.
+abbrev pub is_param : List ℕ → Bool
+is_param s = eqb (length s) 2 && (eqb (get_or s 0 0) 123 && eqb (get_or s 1 0) 125)
+
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+same_bytes (x ∷ xs) (y ∷ ys) = eqb x y && same_bytes xs ys
+
+-- Some segment is neither empty nor a parameter.
+abbrev pub any_specific : List (List ℕ) → Bool
+any_specific [] = false
+any_specific (s ∷ ss) = (not (eqb (length s) 0) && not (is_param s)) || any_specific ss
+
+abbrev pub segments_match : List ℕ → List ℕ → Bool
+segments_match a b = same_bytes a b || (is_param a || is_param b)
+
+-- As many segments, and each pair matches.
+abbrev pub all_match : List (List ℕ) → List (List ℕ) → Bool
+all_match [] [] = true
+all_match [] (_ ∷ _) = false
+all_match (_ ∷ _) [] = false
+all_match (x ∷ xs) (y ∷ ys) = segments_match x y && all_match xs ys

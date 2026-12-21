@@ -13,9 +13,10 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use
 from native.List use drop_of_length-le, elements, lengths, get_elem?, get_elem?-eq-get_or, get_or
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.exo_syntax_rt.specs use eq_ignore_case
+from Rattle.exo_syntax_rt.specs use eq_ignore_case, same_bytes, all_match, segments
 from Rattle.exo_syntax_rt.crate.needs use
-    text-eq_ignore_case-returns-then-len-len-goal, text-count_le-loop-lo-preserved-goal
+    text-eq_ignore_case-returns-then-len-len-goal, text-count_le-loop-lo-preserved-goal,
+    route-same_bytes-returns-then-len-len-goal, route-routes_match-returns-then-len-len-goal
 
 -- Lemmas on the specs, which cite no goal.
 
@@ -25,6 +26,22 @@ eic-false [] (_ ∷ _) _ = refl
 eic-false (_ ∷ _) [] _ = refl
 eic-false (x ∷ xs) (y ∷ ys) ne =
     let rest : eq_ignore_case xs ys ≡ false = eic-false xs ys (λ e. ne (grind (e))) in
+    grind (rest)
+
+pub sb-false : (a b : List ℕ) → length a ≢ length b → same_bytes a b ≡ false
+sb-false [] [] ne = absurd (ne refl)
+sb-false [] (_ ∷ _) _ = refl
+sb-false (_ ∷ _) [] _ = refl
+sb-false (x ∷ xs) (y ∷ ys) ne =
+    let rest : same_bytes xs ys ≡ false = sb-false xs ys (λ e. ne (grind (e))) in
+    grind (rest)
+
+pub am-false : (a b : List (List ℕ)) → length a ≢ length b → all_match a b ≡ false
+am-false [] [] ne = absurd (ne refl)
+am-false [] (_ ∷ _) _ = refl
+am-false (_ ∷ _) [] _ = refl
+am-false (x ∷ xs) (y ∷ ys) ne =
+    let rest : all_match xs ys ≡ false = am-false xs ys (λ e. ne (grind (e))) in
     grind (rest)
 
 pub elem-get_or : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
@@ -80,3 +97,20 @@ text-count_le-loop-lo-preserved known =
             | inr g ↦ inv.3 j g lt
             ] )
     ]
+
+pub route-same_bytes-returns-then-len-len {𝓁} : route-same_bytes-returns-then-len-len-goal {𝓁}
+route-same_bytes-returns-then-len-len known =
+    let ne : length known.args.a.now ≢ length known.args.b.now =
+        λ e. known.if-len-len.is (grind (e, known.len.ensures.value, known.len-2.ensures.value)) in
+    sym (sb-false known.args.a.now known.args.b.now ne)
+
+pub route-routes_match-returns-then-len-len {𝓁} : route-routes_match-returns-then-len-len-goal {𝓁}
+route-routes_match-returns-then-len-len known =
+    let left : known.segments-left.result ≡ segments known.args.a.now =
+        known.segments-left.ensures.value ∙ ap segments known.as_bytes.ensures.same in
+    let right : known.segments-right.result ≡ segments known.args.b.now =
+        known.segments-right.ensures.value ∙ ap segments known.as_bytes-2.ensures.same in
+    let ne : length (segments known.args.a.now) ≢ length (segments known.args.b.now) =
+        λ e. known.if-len-len.is
+          (known.len.ensures.value ∙ ap length left ∙ e ∙ sym (ap length right) ∙ sym known.len-2.ensures.value) in
+    sym (am-false (segments known.args.a.now) (segments known.args.b.now) ne)
