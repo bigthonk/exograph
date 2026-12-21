@@ -1,0 +1,110 @@
+-- Request builders and the bytes of one pkt-line.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, ltb, true, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌
+from native.List use length, take
+from Rattle.core.specs.Text.Str use in_lowercase
+from RattleOwnership.References use RefValue
+
+-- One lowercase hex digit of a nibble.
+unfoldable pub nibble : ℕ → ℕ
+nibble n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- `bytes` as a pkt-line: four hex digits of the length plus four, then the bytes.
+-- Only the low four digits are kept, as `pkt` writes them.
+unfoldable pub pkt_of : List ℕ → List ℕ
+pkt_of bytes =
+  let n = length bytes + 4 in
+  nibble ((n / 4096) % 16) ∷ nibble ((n / 256) % 16) ∷ nibble ((n / 16) % 16) ∷ nibble (n % 16) ∷ bytes
+
+-- `text` and a newline, as a pkt-line.
+unfoldable pub pkt_line_of : List ℕ → List ℕ
+pkt_line_of text = pkt_of (text ++ [ 10 ])
+
+-- Whether the last byte is a newline.
+abbrev pub ends_nl : List ℕ → Bool
+ends_nl [] = false
+ends_nl (b ∷ []) = eqb b 10
+ends_nl (_ ∷ c ∷ rest) = ends_nl (c ∷ rest)
+
+-- A line without one trailing newline byte, or the line itself.
+unfoldable pub without_nl : List ℕ → List ℕ
+without_nl bytes = cond (ends_nl bytes) (take (length bytes - 1) bytes) bytes
+
+-- The lower-case spelling of a host.
+abbrev pub host_lower : List ℕ → List ℕ
+host_lower = in_lowercase
+
+abbrev pub command_line : List ℕ → List ℕ
+command_line name = pkt_line_of ([ 99, 111, 109, 109, 97, 110, 100, 61 ] ++ name)
+
+-- agent=git/2.0-(exograph)
+abbrev pub agent_line : List ℕ
+agent_line = pkt_line_of [ 97, 103, 101, 110, 116, 61, 103, 105, 116, 47, 50, 46, 48, 45, 40, 101, 120, 111, 103, 114, 97, 112, 104, 41 ]
+
+abbrev pub format_line : List ℕ
+format_line = pkt_line_of [ 111, 98, 106, 101, 99, 116, 45, 102, 111, 114, 109, 97, 116, 61, 115, 104, 97, 49 ]
+
+abbrev pub delim : List ℕ
+delim = [ 48, 48, 48, 49 ]
+
+abbrev pub flush : List ℕ
+flush = [ 48, 48, 48, 48 ]
+
+abbrev pub command_of : List ℕ → Bool → List ℕ
+command_of name object_format =
+  command_line name ++ agent_line ++ cond object_format format_line [] ++ delim
+
+-- The bytes of each borrowed text.
+abbrev pub bytes_of : List (RefValue (List ℕ)) → List (List ℕ)
+bytes_of [] = []
+bytes_of (p ∷ rest) = p.now ∷ bytes_of rest
+
+abbrev pub prefix_lines : List (List ℕ) → List ℕ
+prefix_lines [] = []
+prefix_lines (p ∷ rest) =
+  pkt_line_of ([ 114, 101, 102, 45, 112, 114, 101, 102, 105, 120, 32 ] ++ p) ++ prefix_lines rest
+
+-- An ls-refs request up to its `ref-prefix` lines for `prefixes`.
+abbrev pub ls_refs_head : Bool → Bool → Bool → List ℕ
+ls_refs_head object_format unborn no_prefix =
+  let base =
+    command_of [ 108, 115, 45, 114, 101, 102, 115 ] object_format
+      ++ pkt_line_of [ 115, 121, 109, 114, 101, 102, 115 ]
+      ++ pkt_line_of [ 112, 101, 101, 108 ] in
+  let asked = cond unborn (base ++ pkt_line_of [ 117, 110, 98, 111, 114, 110 ]) base in
+  cond no_prefix asked (asked ++ pkt_line_of [ 114, 101, 102, 45, 112, 114, 101, 102, 105, 120, 32, 72, 69, 65, 68 ])
+
+-- The whole ls-refs request: `command=ls-refs`, the agent, the object format if the
+-- server lists one, the delimiter, `symrefs`, `peel`, `unborn` if the server offers it,
+-- `ref-prefix HEAD` when there are prefixes, one `ref-prefix` line per prefix, a flush.
+abbrev pub ls_refs_of : Bool → Bool → List (List ℕ) → List ℕ
+ls_refs_of object_format unborn prefixes =
+  ls_refs_head object_format unborn (eqb (length prefixes) 0) ++ prefix_lines prefixes ++ flush
+
+abbrev pub want_lines : List (List ℕ) → List ℕ
+want_lines [] = []
+want_lines (w ∷ rest) = pkt_line_of ([ 119, 97, 110, 116, 32 ] ++ w) ++ want_lines rest
+
+abbrev pub have_lines : List (List ℕ) → List ℕ
+have_lines [] = []
+have_lines (h ∷ rest) = pkt_line_of ([ 104, 97, 118, 101, 32 ] ++ h) ++ have_lines rest
+
+-- A fetch request up to its `want` lines.
+abbrev pub fetch_head : Bool → List ℕ
+fetch_head object_format =
+  command_of [ 102, 101, 116, 99, 104 ] object_format
+    ++ pkt_line_of [ 111, 102, 115, 45, 100, 101, 108, 116, 97 ]
+    ++ pkt_line_of [ 110, 111, 45, 112, 114, 111, 103, 114, 101, 115, 115 ]
+
+-- done
+abbrev pub done_line : List ℕ
+done_line = pkt_line_of [ 100, 111, 110, 101 ]
+
+-- The whole fetch request: `command=fetch`, the agent, the object format if the server
+-- lists one, the delimiter, `ofs-delta`, `no-progress`, a `want` line per want, a `have`
+-- line per have, `done`, a flush.
+abbrev pub fetch_of : Bool → List (List ℕ) → List (List ℕ) → List ℕ
+fetch_of object_format wants haves =
+  fetch_head object_format ++ want_lines wants ++ have_lines haves ++ done_line ++ flush

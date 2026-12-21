@@ -311,6 +311,7 @@ pub struct Remote<C: Connector + Drop> {
 }
 
 /// The error for a response that is not a success.
+#[total]
 fn status_error(url: &Url, status: u16) -> FetchError {
     let message = if status == 401 {
         if url.user.is_some() {
@@ -331,7 +332,10 @@ fn status_error(url: &Url, status: u16) -> FetchError {
 
 /// `path` with its `.` and `..` segments resolved (RFC 3986, section 5.2.4). `path`
 /// starts with `/`; `..` above the root stays at the root.
-fn remove_dot_segments(path: &str) -> String {
+#[total]
+fn remove_dot_segments(path: &str) -> String
+    ensures rooted { 0 < length result }
+{
     let mut kept: Vec<&str> = Vec::new();
     let mut last_was_dot = false;
     let mut first = true;
@@ -363,7 +367,10 @@ fn remove_dot_segments(path: &str) -> String {
 /// section 5.2, as curl does for git): an absolute URL as it is, `//host/...` with
 /// `from`'s scheme, `/path` on `from`'s server, and any other path relative to the
 /// directory of `<repo>/info/refs`.
-fn resolve_location(from: &Url, location: &str) -> String {
+#[total]
+fn resolve_location(from: &Url, location: &str) -> String
+    ensures nonempty { 0 < length location.now → 0 < length result }
+{
     let scheme = if from.secure { "https:" } else { "http:" };
     // Absolute when `://` comes before the first `/`, or with no `/` at all.
     let absolute = match location.split_once("://") {
@@ -392,23 +399,37 @@ fn resolve_location(from: &Url, location: &str) -> String {
     )
 }
 
-/// Where a redirect from the advertisement of `from` points: the new repository URL.
-/// The target must end with `/info/refs?service=git-upload-pack`, as git requires, and
-/// must not go from https to http. Credentials stay with the same host: on the same
-/// port, or from http on port 80 to https on port 443 (they were already sent in the
-/// clear); never to another host, not even ones written in the Location.
-#[unconfined]
-fn redirect_target(from: &Url, location: &str) -> Result<Url, FetchError> {
-    let resolved = resolve_location(from, location);
-    let base = match resolved.strip_suffix(ADVERTISEMENT) {
-        Some(b) => b,
-        None => {
-            return Err(FetchError::Protocol(
-                "a redirect away from the repository".to_string(),
-            ));
-        }
-    };
-    let mut to = parse_url(base)?;
+/// The repository URL that a resolved Location names: it must end with
+/// `/info/refs?service=git-upload-pack`, as git requires, and that is cut off.
+#[total]
+fn redirect_base(resolved: &str) -> Result<&str, FetchError>
+    ensures { (base : _) → result ≡ Ok base → base.now ++ specs.advertisement ≡ resolved.now }
+{
+    match resolved.strip_suffix(ADVERTISEMENT) {
+        Some(b) => Ok(b),
+        None => Err(FetchError::Protocol(
+            "a redirect away from the repository".to_string(),
+        )),
+    }
+}
+
+/// The URL a redirect from `from` goes on with: `to`, unless it goes from https to http.
+/// Credentials stay with the same host: on the same port, or from http on port 80 to
+/// https on port 443 (they were already sent in the clear); never to another host, not
+/// even ones written in the Location.
+#[total]
+fn carry_credentials(from: &Url, to: Url) -> Result<Url, FetchError>
+    ensures kept {
+        (u : _) → result ≡ Ok u
+            → (u.secure ≡ to.secure) × (u.host ≡ to.host) × (u.port ≡ to.port) × (u.path ≡ to.path)
+    }
+    ensures never_down { (u : _) → result ≡ Ok u → from.now.secure ≡ true → u.secure ≡ true }
+    ensures same_host {
+        (u : _) → result ≡ Ok u
+            → ¬ (u.host ≡ from.now.host) → (u.user ≡ None) × (u.password ≡ None)
+    }
+{
+    let mut to = to;
     if from.secure && !to.secure {
         return Err(FetchError::Protocol(
             "a redirect from https to http".to_string(),
@@ -425,8 +446,27 @@ fn redirect_target(from: &Url, location: &str) -> Result<Url, FetchError> {
     Ok(to)
 }
 
+/// Where a redirect from the advertisement of `from` points: the new repository URL.
+/// Unconfined only through `parse_url`'s host check.
+#[unconfined]
+fn redirect_target(from: &Url, location: &str) -> Result<Url, FetchError>
+    ensures never_down { (u : _) → result ≡ Ok u → from.now.secure ≡ true → u.secure ≡ true }
+    ensures same_host {
+        (u : _) → result ≡ Ok u
+            → ¬ (u.host ≡ from.now.host) → (u.user ≡ None) × (u.password ≡ None)
+    }
+{
+    let resolved = resolve_location(from, location);
+    let base = redirect_base(&resolved)?;
+    let to = parse_url(base)?;
+    carry_credentials(from, to)
+}
+
 /// Whether a Content-Type header names `media_type`, whatever its parameters and case.
-fn is_media_type(value: Option<&str>, media_type: &str) -> bool {
+#[total]
+fn is_media_type(value: Option<&str>, media_type: &str) -> bool
+    ensures absent { value ≡ None → result ≡ false }
+{
     let value = match value {
         Some(v) => v,
         None => return false,
@@ -483,12 +523,18 @@ impl<C: Connector + Drop> Remote<C> {
     }
 
     /// The repository URL, after redirects.
-    pub fn url(&self) -> &Url {
+    #[total]
+    pub fn url(&self) -> &Url
+        ensures { result.now ≡ self.now.url }
+    {
         &self.url
     }
 
     /// What the server advertised.
-    pub fn capabilities(&self) -> &Capabilities {
+    #[total]
+    pub fn capabilities(&self) -> &Capabilities
+        ensures { result.now ≡ self.now.caps }
+    {
         &self.caps
     }
 

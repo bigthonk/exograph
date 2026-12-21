@@ -4,7 +4,7 @@
 
 use crate::FetchError;
 use crate::pktline::hex_digit;
-use crate::url::Url;
+use crate::url::{Url, push_decimal};
 use std::io::{ErrorKind, Read, Write};
 
 /// The User-Agent: git's servers look for `git/` to speak the smart protocol, as
@@ -19,11 +19,31 @@ const MAX_CHUNK_LINE: usize = 4096;
 /// Most trailer lines after the last chunk.
 const MAX_TRAILERS: usize = 128;
 
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// The base64 alphabet (RFC 4648, section 4): the character for a 6-bit value.
+#[total]
+fn b64(i: u32) -> char
+    requires { i < 64 }
+    ensures { result ≡ specs.b64 i }
+{
+    let c = if i < 26 {
+        b'A' + i as u8
+    } else if i < 52 {
+        b'a' + (i - 26) as u8
+    } else if i < 62 {
+        b'0' + (i - 52) as u8
+    } else if i == 62 {
+        b'+'
+    } else {
+        b'/'
+    };
+    c as char
+}
 
 /// Standard base64 with padding (RFC 4648, section 4).
 #[total]
-pub fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String
+    ensures { result ≡ specs.base64_of bytes.now }
+{
     let mut out = String::new();
     let mut i: usize = 0;
     'groups: while i < bytes.len() {
@@ -31,15 +51,15 @@ pub fn base64(bytes: &[u8]) -> String {
         let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
         let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
         let n = b0 * 65536 + b1 * 256 + b2;
-        out.push(BASE64[(n / 262144) as usize % 64] as char);
-        out.push(BASE64[(n / 4096) as usize % 64] as char);
+        out.push(b64(n / 262144 % 64));
+        out.push(b64(n / 4096 % 64));
         if i + 1 < bytes.len() {
-            out.push(BASE64[(n / 64) as usize % 64] as char);
+            out.push(b64(n / 64 % 64));
         } else {
             out.push('=');
         }
         if i + 2 < bytes.len() {
-            out.push(BASE64[n as usize % 64] as char);
+            out.push(b64(n % 64));
         } else {
             out.push('=');
         }
@@ -48,9 +68,81 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Writes one request: `method` and `target` (path and query), the headers git's smart
-/// HTTP client sends, Basic authentication when the URL has a user, and `body` with its
-/// type when there is one.
+/// What Basic authentication encodes: `user:password`, or `user:` without a password.
+#[total]
+fn credentials(url: &Url) -> Option<String>
+    ensures { result ≡ specs.credentials_of url.now.user url.now.password }
+{
+    let user = match &url.user {
+        Some(u) => u,
+        None => return None,
+    };
+    let mut out = String::new();
+    out.push_str(user);
+    out.push_str(":");
+    if let Some(password) = &url.password {
+        out.push_str(password);
+    }
+    Some(out)
+}
+
+/// The Authorization header, when the URL has a user.
+#[total]
+fn push_auth(head: &mut String, url: &Url)
+    ensures { head.new ≡ specs.with_auth head.old (specs.credentials_of url.now.user url.now.password) }
+{
+    if let Some(c) = credentials(url) {
+        head.push_str("Authorization: Basic ");
+        head.push_str(&base64(c.as_bytes()));
+        head.push_str("\r\n");
+    }
+}
+
+/// The body's Content-Type and Content-Length, when there is a body.
+#[total]
+fn push_body_type(head: &mut String, body: Option<(&str, &[u8])>)
+    ensures { head.new ≡ specs.with_type head.old body }
+{
+    if let Some((content_type, bytes)) = body {
+        head.push_str("Content-Type: ");
+        head.push_str(content_type);
+        head.push_str("\r\nContent-Length: ");
+        push_decimal(head, bytes.len() as u64);
+        head.push_str("\r\n");
+    }
+}
+
+/// The bytes of one request: `method` and `target` (path and query), the headers git's
+/// smart HTTP client sends, Basic authentication when the URL has a user, and `body`
+/// with its type when there is one.
+#[total]
+fn request_bytes(url: &Url, method: &str, target: &str, accept: &str, body: Option<(&str, &[u8])>) -> Vec<u8>
+    ensures {
+        result ≡ specs.request_of (specs.host_header_of url.now.secure url.now.host url.now.port)
+            method.now target.now accept.now (specs.credentials_of url.now.user url.now.password) body
+    }
+{
+    let mut head = String::new();
+    head.push_str(method);
+    head.push_str(" ");
+    head.push_str(target);
+    head.push_str(" HTTP/1.1\r\nHost: ");
+    head.push_str(&url.host_header());
+    head.push_str("\r\nUser-Agent: git/2.0 (exograph)\r\nAccept: ");
+    head.push_str(accept);
+    head.push_str("\r\nGit-Protocol: version=2\r\nConnection: close\r\n");
+    push_auth(&mut head, url);
+    push_body_type(&mut head, body);
+    head.push_str("\r\n");
+    let mut all = head.into_bytes();
+    if let Some((_, bytes)) = body {
+        all.extend_from_slice(bytes);
+    }
+    all
+}
+
+/// Writes one request, as `request_bytes` makes it, with one `write_all` and a flush.
+#[total]
 pub fn write_request<W: Write>(
     stream: &mut W,
     url: &Url,
@@ -58,33 +150,18 @@ pub fn write_request<W: Write>(
     target: &str,
     accept: &str,
     body: Option<(&str, &[u8])>,
-) -> Result<(), FetchError> {
-    let mut head = format!(
-        "{method} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nAccept: {accept}\r\nGit-Protocol: version=2\r\nConnection: close\r\n",
-        url.host_header()
-    );
-    if let Some(user) = &url.user {
-        let password = match &url.password {
-            Some(p) => p.as_str(),
-            None => "",
-        };
-        let credentials = format!("{user}:{password}");
-        head.push_str(&format!(
-            "Authorization: Basic {}\r\n",
-            base64(credentials.as_bytes())
-        ));
+) -> Result<(), FetchError>
+    ensures sent {
+        result ≡ Ok tt
+            → (written : _)
+              × W-Write.write_all_gives stream.old
+                  (specs.request_of (specs.host_header_of url.now.secure url.now.host url.now.port)
+                     method.now target.now accept.now (specs.credentials_of url.now.user url.now.password) body)
+                  (Ok tt) written
+              × W-Write.flush_gives written (Ok tt) stream.new
     }
-    if let Some((content_type, bytes)) = body {
-        head.push_str(&format!(
-            "Content-Type: {content_type}\r\nContent-Length: {}\r\n",
-            bytes.len()
-        ));
-    }
-    head.push_str("\r\n");
-    let mut all = head.into_bytes();
-    if let Some((_, bytes)) = body {
-        all.extend_from_slice(bytes);
-    }
+{
+    let all = request_bytes(url, method, target, accept, body);
     if let Err(e) = stream.write_all(&all) {
         return Err(FetchError::Io(e));
     }
@@ -122,7 +199,12 @@ pub struct Response<R: Read + Drop> {
 
 impl<R: Read + Drop> Response<R> {
     /// The value of the header `name` (lower case), if present.
-    pub fn header(&self, name: &str) -> Option<&str> {
+    #[total]
+    pub fn header(&self, name: &str) -> Option<&str>
+        ensures found {
+            (value : _) → result ≡ Some value → 0 < length self.now.headers
+        }
+    {
         for (n, v) in &self.headers {
             if n == name {
                 return Some(v.as_str());
@@ -219,6 +301,27 @@ pub fn read_response<R: Read + Drop>(mut inner: R) -> Result<Response<R>, FetchE
         Some(h) => h,
         None => return Err(bad("the head is too long")),
     };
+    let (status, headers, framing) = parse_head(head_bytes)?;
+    let body = Body {
+        inner,
+        buffer,
+        at: head_end + 4,
+        framing,
+    };
+    Ok(Response {
+        status,
+        headers,
+        body,
+    })
+}
+
+/// The status, the headers and the framing that a response head (without its blank
+/// line) gives. Total: the head is in memory.
+#[total]
+fn parse_head(head_bytes: &[u8]) -> Result<(u16, Vec<(String, String)>, Framing), FetchError>
+    ensures status { (h : _) → result ≡ Ok h → (100 ≤ h.0) × (h.0 < 600) }
+    ensures headers { (h : _) → result ≡ Ok h → length h.1 ≤ 128 }
+{
     let head = match std::str::from_utf8(head_bytes) {
         Ok(h) => h.to_string(),
         Err(_) => return Err(bad("the head is not text")),
@@ -277,17 +380,7 @@ pub fn read_response<R: Read + Drop>(mut inner: R) -> Result<Response<R>, FetchE
             None => Framing::Close,
         }
     };
-    let body = Body {
-        inner,
-        buffer,
-        at: head_end + 4,
-        framing,
-    };
-    Ok(Response {
-        status,
-        headers,
-        body,
-    })
+    Ok((status, headers, framing))
 }
 
 /// A tchar of RFC 9110, section 5.6.2.
@@ -314,7 +407,12 @@ fn is_token_byte(c: u8) -> bool {
 /// One header line: the name (a token, in lower case) and the value without the spaces
 /// around it. No folding, and no control characters in the value (the rules `exo_http`
 /// applies to requests).
-fn header_line(line: &str) -> Result<(String, String), FetchError> {
+#[total]
+fn header_line(line: &str) -> Result<(String, String), FetchError>
+    ensures named {
+        (name : List ℕ) (value : List ℕ) → result ≡ Ok (name, value) → 0 < length name
+    }
+{
     let (name, rest) = match line.split_once(':') {
         Some(parts) => parts,
         None => return Err(bad("a header without a colon")),
@@ -421,40 +519,46 @@ impl<R: Read + Drop> Body<R> {
     /// Reads the next chunk's size; 0 is the last chunk.
     fn next_chunk(&mut self) -> std::io::Result<u64> {
         let line = self.line()?;
-        let mut size_end = line.len();
-        let mut i: usize = 0;
-        'semicolon: while i < line.len() {
-            if line[i] == b';' {
-                size_end = i;
-                break;
-            }
-            i += 1;
+        chunk_size(&line)
+    }
+}
+
+/// The size in a chunk-size line: up to 15 hex digits, before any `;` extension.
+#[total]
+fn chunk_size(line: &[u8]) -> std::io::Result<u64> {
+    let mut size_end = line.len();
+    let mut i: usize = 0;
+    'semicolon: while i < line.len() {
+        if line[i] == b';' {
+            size_end = i;
+            break;
         }
-        let digits = match line.get(..size_end) {
-            Some(d) => d,
+        i += 1;
+    }
+    let digits = match line.get(..size_end) {
+        Some(d) => d,
+        None => return Err(invalid("a chunk size")),
+    };
+    if digits.is_empty() || digits.len() > 15 {
+        return Err(invalid("a chunk size"));
+    }
+    let mut size: u64 = 0;
+    for c in digits {
+        let d = match hex_digit(*c) {
+            Some(d) => d as u64,
             None => return Err(invalid("a chunk size")),
         };
-        if digits.is_empty() || digits.len() > 15 {
-            return Err(invalid("a chunk size"));
-        }
-        let mut size: u64 = 0;
-        for c in digits {
-            let d = match hex_digit(*c) {
-                Some(d) => d as u64,
-                None => return Err(invalid("a chunk size")),
-            };
-            // Fifteen digits fit in u64, so neither check fails.
-            size = match size.checked_mul(16) {
-                Some(s) => s,
-                None => return Err(invalid("a chunk size")),
-            };
-            size = match size.checked_add(d) {
-                Some(s) => s,
-                None => return Err(invalid("a chunk size")),
-            };
-        }
-        Ok(size)
+        // Fifteen digits fit in u64, so neither check fails.
+        size = match size.checked_mul(16) {
+            Some(s) => s,
+            None => return Err(invalid("a chunk size")),
+        };
+        size = match size.checked_add(d) {
+            Some(s) => s,
+            None => return Err(invalid("a chunk size")),
+        };
     }
+    Ok(size)
 }
 
 impl<R: Read + Drop> Read for Body<R> {

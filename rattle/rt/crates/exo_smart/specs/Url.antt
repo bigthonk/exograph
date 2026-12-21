@@ -1,0 +1,106 @@
+-- What the URL helpers of src/url.rt write.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Str use SameButCase, in_lowercase
+from Rattle.core.specs.Text.Utf8 use IsLast, IsUtf8
+from Rattle.exo_smart_rt.specs.Pkt use hex_value
+from native.List use length, take
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, true, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌∷◌, ◌<◌, ◌≡◌
+
+-- Whether `b` is one of the bytes.
+abbrev pub has_byte : ℕ → List ℕ → Bool
+has_byte _ [] = false
+has_byte b (x ∷ rest) = cond (eqb x b) true (has_byte b rest)
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some (Some _) = true
+is_some None = false
+
+-- `n` in decimal without leading zeros.
+abbrev pub decimal : ℕ → List ℕ
+decimal n = of_natural n
+
+-- The host as a URL writes it: an IPv6 address (it has a colon) in brackets.
+abbrev pub host_text_of : List ℕ → List ℕ
+host_text_of host = cond (has_byte 58 host) ([ 91 ] ++ host ++ [ 93 ]) host
+
+abbrev pub default_port : Bool → ℕ
+default_port secure = cond secure 443 80
+
+-- `:port`, unless it is the scheme's default.
+abbrev pub port_text : Bool → ℕ → List ℕ
+port_text secure port = cond (eqb port (default_port secure)) [] ([ 58 ] ++ decimal port)
+
+-- The Host header's value.
+abbrev pub host_header_of : Bool → List ℕ → ℕ → List ℕ
+host_header_of secure host port = host_text_of host ++ port_text secure port
+
+-- A URL for messages: the scheme, `***@` for any credentials, the host, the port unless
+-- it is the default, and the path. Neither the user's name nor the password is in it.
+abbrev pub display_of : Bool → Bool → List ℕ → ℕ → List ℕ → List ℕ
+display_of secure has_user host port path =
+  cond secure [ 104, 116, 116, 112, 115, 58, 47, 47 ] [ 104, 116, 116, 112, 58, 47, 47 ]
+    ++ cond has_user [ 42, 42, 42, 64 ] []
+    ++ host_text_of host
+    ++ port_text secure port
+    ++ path
+
+-- The last character is not `/`.
+abbrev pub NoSlashAtEnd : List ℕ → Type 0
+NoSlashAtEnd tail = (c : ℕ) (rest : List ℕ) → IsLast tail c rest → ¬ (c ≡ 47)
+
+-- A repository path as a URL keeps it: `/`, then at least one byte, the last character
+-- not `/`.
+abbrev pub RepoPath : List ℕ → Type 0
+RepoPath path = (tail : List ℕ) × (path ≡ 47 ∷ tail) × (0 < length tail) × NoSlashAtEnd tail
+
+-- The scheme the text starts with, ASCII case aside.
+abbrev pub SchemeOf : List ℕ → Bool → Type 0
+SchemeOf text true = SameButCase (take 8 text) [ 104, 116, 116, 112, 115, 58, 47, 47 ]
+SchemeOf text false = SameButCase (take 7 text) [ 104, 116, 116, 112, 58, 47, 47 ]
+
+-- ASCII letters in lower case.
+abbrev pub lowercase : List ℕ → List ℕ
+lowercase text = in_lowercase text
+
+-- The same bytes but for ASCII case.
+abbrev pub same_but_case : List ℕ → List ℕ → Type 0
+same_but_case one other = SameButCase one other
+
+-- /info/refs?service=git-upload-pack
+abbrev pub advertisement : List ℕ
+advertisement = [ 47, 105, 110, 102, 111, 47, 114, 101, 102, 115, 63, 115, 101, 114, 118, 105, 99, 101, 61, 103, 105, 116, 45, 117, 112, 108, 111, 97, 100, 45, 112, 97, 99, 107 ]
+
+-- ---- Percent-decoding
+
+abbrev pub prepend : ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend b (Some rest) = Some (b ∷ rest)
+
+-- An escape's byte, from its two hex digits, before what the rest decodes to.
+abbrev pub escape : Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+escape None _ _ = None
+escape (Some _) None _ = None
+escape (Some _) (Some _) None = None
+escape (Some h) (Some l) (Some rest) = Some ((h * 16 + l) ∷ rest)
+
+-- `%XX` escapes decoded (either case of hex digit), other bytes as they are; None when a
+-- `%` is not followed by two hex digits.
+abbrev pub percent_decoded : List ℕ → Option (List ℕ)
+percent_decoded [] = Some []
+percent_decoded (b ∷ []) = cond (eqb b 37) None (Some (b ∷ []))
+percent_decoded (b ∷ c ∷ []) = cond (eqb b 37) None (prepend b (percent_decoded (c ∷ [])))
+percent_decoded (b ∷ h ∷ l ∷ rest) =
+  cond (eqb b 37)
+    (escape (hex_value h) (hex_value l) (percent_decoded rest))
+    (prepend b (percent_decoded (h ∷ l ∷ rest)))
+
+-- The bytes decoded so far, before what the rest decodes to.
+abbrev pub after_decoded : List ℕ → Option (List ℕ) → Option (List ℕ)
+after_decoded _ None = None
+after_decoded out (Some rest) = Some (out ++ rest)
+
+abbrev pub is_utf8 : List ℕ → Type 0
+is_utf8 bytes = IsUtf8 bytes

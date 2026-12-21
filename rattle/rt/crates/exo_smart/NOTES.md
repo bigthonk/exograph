@@ -15,9 +15,11 @@ index, slice and cast in the library is proved in range, not checked at run time
 ## Proved
 
 `bazel build //rt/crates/exo_smart:exo_smart_rt` proves the contracts. No
-`proved = False`, no `unproved`, no axioms.
+`proved = False`, no `unproved`, no axioms. Every function that reads no stream and
+calls no Rust-dialect crate is `#[total]`; the stream readers and the `exo_tls` callers
+are listed under open goals.
 
-**pkt-lines (`src/pktline.rt`, specs in `specs/Pkt.antt`).**
+**pkt-lines (`src/pktline.rt`, specs in `specs/Pkt.antt` and `specs/Build.antt`).**
 
 - `hex_digit` is `#[total]` and equals the spec `hex_value` (0-9, a-f, A-F), and a
   digit is below 16.
@@ -28,66 +30,120 @@ index, slice and cast in the library is proved in range, not checked at run time
 - `split_pkt`, the same parsing over bytes in memory, is `#[total]` and equals the spec
   `split_of`. Fewer than four bytes, or a data line whose data is not all there, is
   `Short`. A refused head is its error. Otherwise the result is the head that
-  `head_of` gives for the first four bytes, and the line's length: 4 for a marker,
-  the data length plus 4 for data. A line also fits in `bytes`, and its data is at most
-  65516 bytes. `proofs/Lib.antt` proves this with the lemma `head_of_elements`.
-- `PktReader::next` and `expect` return data of at most 65516 bytes. They read the
-  four length bytes, decode them with `decode_head`, and then read exactly the bytes
-  those announce, so the buffer is bounded before a byte of data is read. A reader
-  that claims more bytes than it was lent is an error, not an out-of-bounds slice.
+  `head_of` gives for the first four bytes, and the line's length.
+- **Byte framing of `PktReader`.** `next` and `expect` keep the four length bytes of the
+  line they return in the reader (`head`, four bytes, no copy of the data), and
+  `framed` states `specs.Framed head line`: `split_of` reads the line's own bytes (the
+  length bytes, then for data the data) back as exactly that line, with the head
+  `head_for line` and the length `used_of line`, and those bytes are all of it. So a
+  data line's length bytes announce exactly its data, and a marker's are 0000, 0001 or
+  0002. Data is at most 65516 bytes, bounded before a byte of it is read.
+- `pkt` equals the spec `pkt_of` (four lowercase hex digits of the length plus four,
+  then the bytes) and `pkt_line` equals `pkt_line_of` (`pkt_of (text ++ "\n")`).
+- `text` is `#[total]`: an accepted line is `without_nl data` (one trailing newline
+  dropped) and does not start with `ERR `.
+
+**Requests (`src/protocol.rt`, `src/http.rt`; `specs/Build.antt`, `specs/Http.antt`).**
+
+- `command`, `ls_refs_request` and `fetch_request` are `#[total]` and return exactly
+  `command_of`, `ls_refs_of` and `fetch_of`: every pkt-line of the request, in order,
+  for any prefixes, wants and haves and either capability.
+- `base64` is `#[total]` and equals `base64_of`, RFC 4648 with padding, three bytes at a
+  time.
+- `request_bytes` is `#[total]` and equals `request_of`: the request line, `Host` (the
+  spec `host_header_of`), `User-Agent`, `Accept`, `Git-Protocol: version=2`,
+  `Connection: close`, `Authorization: Basic base64_of (user ++ ":" ++ password)` only
+  when the URL has a user, `Content-Type` and `Content-Length` (`of_natural`, core's
+  decimal spec) only with a body, the blank line and the body.
+- `write_request` is `#[total]` and `sent`: when it returns `Ok`, the stream went
+  through one successful `write_all` of exactly `request_of ...` and then one
+  successful `flush`. This is stated with the stream's own `Write` members, so it says
+  as much as they do: for a `Vec<u8>` (`write_all_gives` is `AppendsAll`) the stream
+  ends with exactly those bytes appended; for a generic stream whose members are the
+  default `⊤` it names no bytes (see Library gaps).
+
+**URLs (`src/url.rt`, `src/lib.rt`; `specs/Url.antt`).**
+
+- `parse_url_parts` is `#[total]` and is all of `parse_url` but `exo_trust`'s host
+  check. An accepted URL is `https` only when the text starts with `https://` and
+  `http` only when it starts with `http://`, ASCII case aside (`SchemeOf`); its host is
+  not empty and is in lower case (`lowercase host ≡ host`); its port is not 0; its path
+  is `/` and at least one more byte whose last character is not `/` (`RepoPath`).
+  `parse_url` carries the same four clauses.
+- `percent_decode` is `#[total]` and equals the spec `percent_decoded` (`%XX` in either
+  case of hex digit, other bytes as they are) when it succeeds; it refuses only when
+  `percent_decoded` is None (a cut or non-hex escape) or its bytes are not UTF-8.
+- `display` equals `display_of secure (is_some user) host port path`, which does not
+  read the user's name or the password, so no message built from it can show them.
+  `host_header` equals `host_header_of` and `host_text` equals `host_text_of` (an
+  address with a colon in brackets). `push_decimal` writes `of_natural`.
+- `carry_credentials` (the credential rules of a redirect) is `#[total]`: the URL it
+  returns is the target's scheme, host, port and path; it never goes from https to
+  http; and on a host other than the first it has neither user nor password.
+  `redirect_target` carries `never_down` and `same_host`. `redirect_base` gives a base
+  that, with `/info/refs?service=git-upload-pack` after it, is the resolved Location.
 
 **Side band (`src/sideband.rt`).**
 
-- `band_of` is `#[total]` and equals the spec `band_of`: band 1, 2 and 3 by the first
-  byte, an empty line and any other band refused.
-- `Demux::step` is `#[total]`, with each case in both directions:
-  - `Write` only for band 1 with a payload (at least 2 bytes), and then the pack count
-    grows by exactly the payload's length and stays within the limit. Such a line
-    within the limit always gives `Write`.
-  - `Skip` only for progress or an empty band-1 line, and the count is unchanged.
-    Progress below the line bound always gives `Skip`.
-  - An empty band-1 line below the line bound, with the count within the limit,
-    always gives `Skip`.
-  - `OverLimit` exactly when a band-1 payload would pass the limit.
-  - An empty line always gives `Unbanded`, and only it does.
-  - `TooManyLines` only at the line bound. Below it, band 3 always gives
-    `ServerError` and an unknown band `Unknown`, and only band 3 gives `ServerError`.
-  - The limit never changes, and lines without pack data stay at most 1,000,000.
-- `demux` (the steps over lines in memory) is `#[total]`. When it succeeds, its result
-  is exactly the spec `pack_of lines`: each band-1 payload, in order, nothing else, and
-  its length is at most the limit. Its errors are not in its contract: by its code
-  they are `Demux::step`'s on the first line refused, which tests check. The proof is the loop invariant `out ++ pack_of rest ≡ pack_of lines`
-  and two lemmas in `proofs/Lib.antt`.
-- `fetch_response` and `Remote::fetch` return a pack length at most `limit`.
-  `fetch_response` writes to its sink the same `&line[1..]` that `demux` appends, at
-  the same `Write` steps.
+- `band_of` is `#[total]` and equals the spec `band_of`.
+- `Demux::step` is `#[total]`, with each case in both directions (`Write` only for a
+  band-1 payload, counted exactly and within the limit; `Skip`, `OverLimit`,
+  `Unbanded`, `TooManyLines`, `ServerError` and `Unknown` exactly where gitprotocol-v2
+  puts them).
+- `demux` (the steps over lines in memory) is `#[total]`; when it succeeds its result
+  is exactly `pack_of lines`, at most the limit long.
 
-**Bounds elsewhere.** `ls_refs_response_within` returns at most `max_refs` refs.
-`status_code` gives 100 to 599. `parse_port` never gives 0. `find` returns a position
-whose match fits. `is_oid` means 40 bytes, `is_prefix` 1 to 65504 bytes,
-`is_listable_name` 1 to 4096 bytes. `base64`, `decimal`, `digit`, `has_forbidden`,
-`is_token_byte` and the other small helpers are `#[total]`.
+**The sink of `fetch_response` (`specs/Sink.antt`).** `fetch_response` streams as the
+twin does, a `write_all` per band-1 line. When it returns `Ok(n)`, `sink` states
+`Wrote W-Write.write_all_gives sink.old chunks sink.new` and
+`length (concat_all chunks) ≡ n`: the sink went from its first value to its last
+through one successful `write_all` per chunk, in order, and the count returned is the
+length of those chunks together. `n ≤ limit` too. `Remote::fetch` keeps `n ≤ limit`.
+Like `sent`, this is only as strong as the stream's own `write_all_gives`. For a
+`Vec<u8>` sink the lemma `wrote_appends` (`proofs/Lib.antt`) turns it into
+`sink.new ≡ sink.old ++ concat_all chunks`, so the sink grew by exactly `n` bytes. For
+a generic sink whose `write_all_gives` is the default `⊤`, `Wrote` can be built
+without any write, and the clause names neither the bytes nor what `n` counts.
+
+**Pure parts of the stream readers, total.** `parse_head` (status 100 to 599, at most
+128 headers, framing), `header_line`, `chunk_size`, `ref_line` (a listed name is 1 to
+4096 bytes), `capability`, `status_code`, `decimal`, `find`, `is_oid`, `is_prefix`,
+`is_listable_name`, `has_word`, `is_media_type`, `resolve_location`,
+`remove_dot_segments`, `status_error`, `step_error`, `redact` and the other small
+helpers.
 
 Memory safety and freedom from overflow of the whole crate, the tests included.
 
+**Planted bugs.** Each of these, made one at a time in a scratch copy, fails the proof:
+the sink written with the band byte (`&data[..]`), `Connection: keep` in the request
+head, a password pushed into `display`, a length byte of the kept head overwritten,
+`h * 15 + l` in `percent_decode`, `no-progres` in the fetch request, and a password
+left on a URL redirected to another host.
+
 ## Open goals
 
-- That `PktReader` decodes the bytes of its stream as `split_of` says. `Read::read`
-  has no contract that names the bytes it gives, so the stream's bytes cannot be
-  named in an `ensures`. The reader calls `decode_head`, whose result is proved, and
-  bounds the data by it. A test checks that the reader and `split_pkt` agree.
-- Totality of the stream code. `PktReader`, `read_response`, `Body` and the protocol
-  readers loop on `Interrupted`, so they end only if the stream does. They are proved
-  safe and bounded, not total. `split_pkt` is the total statement of the same parsing,
-  and a test checks that it agrees with the reader.
-- That `fetch_response` writes exactly `pack_of` of the packfile lines to its sink. The
-  sink is a generic `Write`, whose `write_all` has no contract that names the bytes
-  written. The same steps are proved to give `pack_of` in `demux`, and tests compare
-  the sink with `demux` and with the twin.
-- Functional contracts for URLs, HTTP framing and requests. They are checked against
-  the twin by the differential tests only.
+- Totality of the stream code: `PktReader::fill`, `next` and `expect`,
+  `read_response`, `Body`'s reads, `capabilities`, `ls_refs_response(_within)` and
+  `fetch_response`. They loop on `Interrupted` (as the twin does), so they end only if
+  the stream does. They are proved safe and bounded, and their parsing is in the total
+  functions above.
+- That `PktReader` reads its stream's bytes. A generic `Read` has the default
+  `read_gives` (`λ _ _ _ _ _. ⊤`), so no contract can name the bytes it gave; the
+  framing above is about the bytes the reader kept. A test checks that the reader and
+  `split_pkt` agree.
+- The bytes of `sent` and `sink` for a generic `Write` whose `write_all_gives` is the
+  default `⊤` (see Library gaps). They are proved for streams that define it, such as
+  `Vec<u8>` (`wrote_appends`).
+- That the chunks `fetch_response` writes are `pack_of` of the packfile lines. The
+  lines come from the stream, which no clause can name (see above); `demux` proves the
+  same steps give `pack_of`, and tests compare the sink with `demux` and the twin.
+- `redact`, `resolve_location` and `remove_dot_segments` are total with no functional
+  contract (`resolve_location` only keeps a non-empty Location non-empty); the
+  differential tests cover them (57 URLs, 4 origins × 28 locations × 5 codes).
 - Totality of `parse_url`, `redirect_target`, `Remote` and `NetConnector`. They call
-  `exo_tls`, a crate whose root is a `.rs` file, so they are `#[unconfined]`.
+  `exo_tls`, a crate whose root is a `.rs` file, so they are `#[unconfined]`;
+  `parse_url` only for `exo_trust::parse_host`. The `exo_tls` dependency is left as it
+  is while the tls follow-up is in flight.
 - `FetchError`'s `Debug` and `Display` are written out and `#[unconfined]`, because
   `TlsError`'s formatting is in the Rust-dialect `exo_tls`.
 
@@ -105,6 +161,12 @@ None on any input the differential tests found. By design:
   `is_oid` first.
 - A `Read` that claims more bytes than it was lent is an error here, where the twin
   panics on the slice.
+- `parse_url` checks the host with `exo_trust::parse_host` after lowering it, where the
+  twin checks it as written. `parse_host` ignores ASCII case (DNS names, IPv4 digits,
+  IPv6 hex digits), so both accept the same hosts.
+- The trailing `/`s of the path are cut from the text after the first `/`
+  (`trim_end_matches`), where the twin pops them from `/` and that text; the paths are
+  the same, and both refuse a URL whose path is only `/`s.
 
 ## Tests
 
@@ -132,17 +194,19 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,200 lines (contracts and comments included), over the
-thousand-line guide in `rattle/CONVENTIONS.md`. As the twin's notes say, the clean
+The library is about 2,560 lines (contracts and comments included), with 420 lines of
+specs and 490 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
 ## Library gaps
 
-- `Read::read` has no contract that bounds the count it returns
-  (`library/std/src/io/read.rt`), so each read is checked against the room lent.
-- `Write::write_all` has no contract that names the bytes written, which leaves the
-  sink's content open above.
+- A generic `Read`'s `read_gives` and `Write`'s `write_all_gives` default to `⊤`, so a
+  contract over a generic stream can only state calls (as `sink` and `sent` do), not
+  bytes. `std::io::Cursor` and `Vec<u8>` give them; a caller with such a stream gets
+  bytes from `sent` and `sink` directly.
+- `Read::read` has no contract that bounds the count it returns, so each read is
+  checked against the room lent.
 - `SystemTime::now` is `#[unconfined]` (`library/std/src/time/system.rt`), so the
   `Read` and `Write` impls of the timed TCP stream are `#[unconfined]`.
 - The generic readers' invariants must take `string-String-read-Hidden`
