@@ -51,6 +51,7 @@ pub enum Error {
 pub fn compress_bound(len: usize) -> usize
     ensures bound { result ≤ specs.compress_bound len }
     ensures least { 8 ≤ result }
+    ensures exact { specs.compress_bound len < 18446744073709551616 → result ≡ specs.compress_bound len }
 {
     let bound = deflate_bound(len).saturating_add(6);
     if bound < 8 { 8 } else { bound }
@@ -61,12 +62,14 @@ pub fn compress_bound(len: usize) -> usize
 /// longer and usually give fewer bytes.
 ///
 /// `out` must have `compress_bound(data.len())` bytes. If it has fewer, nothing is
-/// written and the result is 0, which is the length of no stream.
+/// written and the result is 0, which is the length of no stream. If it has that many,
+/// the result is a stream, never 0 (`fits`).
 #[total]
 pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.compress_bound (length data.now) }
     ensures room { result ≤ length out.old }
     ensures zero_or_stream { result ≡ 0 ⊎ 8 ≤ result }
+    ensures fits { specs.compress_bound (length data.now) ≤ length out.old → 8 ≤ result }
 {
     if out.len() < compress_bound(data.len()) {
         return 0;
@@ -186,6 +189,7 @@ pub fn decompress_to_vec(stream: &[u8], limit: usize) -> Result<Vec<u8>, Error>
 #[total]
 pub fn compress_to_vec(data: &[u8], level: u8) -> Vec<u8>
     ensures { length result ≤ specs.compress_bound (length data.now) }
+    ensures stream { specs.compress_bound (length data.now) < 18446744073709551616 → 8 ≤ length result }
 {
     let mut out = vec![0u8; compress_bound(data.len())];
     let len = compress(data, level, &mut out);
