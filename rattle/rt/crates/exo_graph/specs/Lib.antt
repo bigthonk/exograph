@@ -4,11 +4,19 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 
+from native.List use get_elem?
+
 pub mod Csr
 pub from Csr use *
 
 abbrev pub le32 : ℕ → List ℕ
 le32 v = [ v % 256, v / 256 % 256, v / 65536 % 256, v / 16777216 ]
+
+-- The bytes at `i` are `le32 v`.
+abbrev pub Le32At : List ℕ → ℕ → ℕ → Type 0
+Le32At bytes i v =
+    (get_elem? bytes i ≡ Some (v % 256)) × (get_elem? bytes (i + 1) ≡ Some (v / 256 % 256))
+  × (get_elem? bytes (i + 2) ≡ Some (v / 65536 % 256)) × (get_elem? bytes (i + 3) ≡ Some (v / 16777216))
 
 abbrev pub fnv_step : ℕ → ℕ → ℕ
 fnv_step hash byte = bit_xor hash byte * 1099511628211 % 2 ^ 64

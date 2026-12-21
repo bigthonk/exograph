@@ -54,3 +54,19 @@ Each {A} xs p = (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → p x
 -- every value below `nvals`.
 abbrev pub RowsOk : List ℕ → List ℕ → ℕ → ℕ → Type 0
 RowsOk off vals nrows nvals = (length off ≡ suc nrows) × Ascends off (length vals) × AllBelow vals nvals
+
+-- `v` is somewhere in row `k`: at a place `j` with `off[k] ≤ j < off[k + 1]`.
+abbrev pub InRow : List ℕ → List ℕ → ℕ → ℕ → Type 0
+InRow off vals k v =
+  ∥ ((j : ℕ) × (a : ℕ) × (b : ℕ) × (get_elem? off k ≡ Some a) × (get_elem? off (k + 1) ≡ Some b)
+    × (a ≤ j) × (j < b) × (get_elem? vals j ≡ Some v)) ∥₁
+
+-- `v` is somewhere in a list.
+abbrev pub Has : List ℕ → ℕ → Type 0
+Has xs v = ∥ ((i : ℕ) × (get_elem? xs i ≡ Some v)) ∥₁
+
+-- Two sets of rows are each other's transpose: `d` is in row `s` of the one exactly when
+-- `s` is in row `d` of the other.
+abbrev pub Transposed : List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Transposed fwd_off fwd_dst rev_off rev_src =
+  (s d : ℕ) → (InRow fwd_off fwd_dst s d → InRow rev_off rev_src d s) × (InRow rev_off rev_src d s → InRow fwd_off fwd_dst s d)

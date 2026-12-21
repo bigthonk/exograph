@@ -1,0 +1,136 @@
+-- Every edge as a packed pair (csr.rt: edge_pairs, all_below).
+from RattleGenerated.Prelude use ThisTarget
+mod Pairs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-all_below-returns-goal, csr-edge_pairs-loop-at-preserved-goal, csr-edge_pairs-loop-site-preserved-goal,
+    csr-edge_pairs-returns-clause-unnamed-3-goal
+from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
+from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
+from Rattle.exo_graph_rt.specs use Has, InRow, key_of, value_of
+from native.List use get_elem?
+from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Lists that grow by a push
+
+pub pushed_at : (xs ys : List ℕ) (x i v : ℕ) → ys ≡ xs ++ [ x ] → get_elem? ys i ≡ Some v
+    → (get_elem? xs i ≡ Some v) ⊎ (v ≡ x)
+pushed_at xs ys x i v push hv =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+    | inl lt ↦ inl (sym (at_front xs [ x ] i lt) ∙ subst (λ l. get_elem? l i ≡ Some v) push hv)
+    | inr ge ↦
+        let b = at_bound ys i hv in
+        let len : length ys ≡ length xs + 1 = rw push (length_snoc xs x) in
+        let back : get_elem? (xs ++ [ x ]) i ≡ get_elem? [ x ] 0 = at_back xs [ x ] i 0 (omega (b, len, ge)) in
+        let both : get_elem? [ x ] 0 ≡ Some v = sym back ∙ subst (λ l. get_elem? l i ≡ Some v) push hv in
+        inr (grind only (both))
+    ]
+
+pub has_after : (xs ys : List ℕ) (x v : ℕ) → ys ≡ xs ++ [ x ] → Has xs v → Has ys v
+has_after xs ys x v push h =
+    subst (λ l. Has l v) (sym push)
+      (∥∥₁_map h (λ w. (w.0, at_front xs [ x ] w.0 (at_bound xs w.0 w.1) ∙ w.1)))
+
+pub has_pushed : (xs ys : List ℕ) (x : ℕ) → ys ≡ xs ++ [ x ] → Has ys x
+has_pushed xs ys x push =
+    let last : get_elem? (xs ++ [ x ]) (length xs) ≡ Some x = at_back xs [ x ] (length xs) 0 (omega) in
+    subst (λ l. Has l x) (sym push) ∣ (length xs, last) ∣₁
+
+-- ---- all_below
+
+pub csr-all_below-returns {𝓁} : csr-all_below-returns-goal {𝓁}
+csr-all_below-returns known = λ _ i v hv.
+    let inv = known.loop-k.invariant in
+    let b = at_bound _ i hv in
+    inv.1 i v (omega (b, inv.0, known.loop-k-test.is, known.len.ensures.value)) hv
+
+-- ---- edge_pairs
+
+pub csr-edge_pairs-loop-at-preserved {𝓁} : csr-edge_pairs-loop-at-preserved-goal {𝓁}
+csr-edge_pairs-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let push = known.push.ensures.value in
+    let pk = known.pack.ensures.value in
+    let old = known.loop-at.pairs in
+    let new = known.borrow-push.new in
+    let dst = known.element-fwd_dst.value in
+    let site = known.loop-site.site in
+    let p = known.pack.result in
+    let len_new : length new ≡ length old + 1 = rw push (length_snoc old p) in
+    let site_small : site < 4294967296 = omega (inv.0, known.requires.unnamed-2) in
+    let key_p : key_of p ≡ dst = omega (pk, site_small) in
+    let value_p : value_of p ≡ site = omega (pk, site_small) in
+    let edge : InRow known.args.fwd_off.now known.args.fwd_dst.now site dst =
+        ∣ (known.loop-at.at, known.start.result, known.stop.result, inv.1, inv.2, inv.3, known.if-at-stop.is,
+            known.element-fwd_dst.is) ∣₁ in
+    ( inv.0
+    , inv.1
+    , inv.2
+    , omega (inv.3, known.at.is)
+    , omega (known.if-at-stop.is, known.at.is)
+    , omega (len_new, inv.5, known.at.is)
+    , λ i v hv. elim (pushed_at old new p i v push hv) [
+        | inl h ↦ inv.6 i v h
+        | inr same ↦
+            let below = known.requires.unnamed-3 known.loop-at.at dst known.element-fwd_dst.is in
+            let kv : key_of v ≡ dst = ap key_of same ∙ key_p in
+            let vv : value_of v ≡ site = ap value_of same ∙ value_p in
+            ( omega (kv, below)
+            , subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now k (key_of v)) (sym vv)
+                (subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now site k) (sym kv) edge) )
+        ]
+    , λ s d lt h. has_after old new p (d * 4294967296 + s) push (inv.7 s d lt h)
+    , λ j d le lt hd.
+        let cases : (j < known.loop-at.at) ⊎ (j ≡ known.loop-at.at) = omega (lt, known.at.is) in
+        elim cases [
+        | inl before ↦ has_after old new p (d * 4294967296 + site) push (inv.8 j d le before hd)
+        | inr here ↦
+            let dd : d ≡ dst = cc (hd, known.element-fwd_dst.is, here) in
+            let pp : p ≡ d * 4294967296 + site = omega (pk, dd) in
+            subst (λ x. Has new x) pp (has_pushed old new p push)
+        ] )
+
+pub csr-edge_pairs-loop-site-preserved {𝓁} : csr-edge_pairs-loop-site-preserved-goal {𝓁}
+csr-edge_pairs-loop-site-preserved known =
+    let inner = known.loop-at.invariant in
+    let site = known.loop-site.site in
+    let off = known.args.fwd_off.now in
+    let pairs = known.loop-at.pairs in
+    let stop_small = at_most_total off (length known.args.fwd_dst.now) known.requires.unnamed-1 (site + 1)
+        known.stop.result inner.2 in
+    let at_stop : known.loop-at.at ≡ known.stop.result =
+        elim known.not-then-at-stop.branch [
+        | inl way ↦ omega (way.if-at-stop.is, inner.4)
+        | inr way ↦ omega (way.if-at-len.is, way.len-then-at-stop.ensures.value, stop_small, inner.4)
+        ] in
+    ( omega (known.loop-site-test.is, known.len-2.ensures.value, known.site.is)
+    , λ x hx.
+        let xs : x ≡ known.stop.result = cc (hx, inner.2, known.site.is) in
+        omega (xs, inner.5, at_stop)
+    , inner.6
+    , λ s d lt h.
+        let cases : (s < site) ⊎ (s ≡ site) = omega (lt, known.site.is) in
+        elim cases [
+        | inl before ↦ inner.7 s d before h
+        | inr here ↦ ∥∥₁_elim h ∥∥₁_prop (λ w.
+            let next : s + 1 ≡ site + 1 = omega here in
+            let a_is : w.1 ≡ known.start.result = cc (w.3, inner.1, here) in
+            let b_is : w.2 ≡ known.stop.result = cc (w.4, inner.2, next) in
+            let found = inner.8 w.0 d (omega (w.5, a_is)) (omega (w.6, b_is, at_stop)) w.7 in
+            subst (λ x. Has pairs (d * 4294967296 + x)) (sym here) found)
+        ] )
+
+pub csr-edge_pairs-returns-clause-unnamed-3 {𝓁} : csr-edge_pairs-returns-clause-unnamed-3-goal {𝓁}
+csr-edge_pairs-returns-clause-unnamed-3 known = λ s d h.
+    let inv = known.loop-site.invariant in
+    ∥∥₁_elim h ∥∥₁_prop (λ w.
+        let b = at_bound _ (s + 1) w.4 in
+        inv.3 s d (omega (b, known.loop-site-test.is, known.len-2.ensures.value, inv.0)) h)

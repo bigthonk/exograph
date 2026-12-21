@@ -21,7 +21,7 @@
 //! checksum                        u64: FNV-1a of every byte before it
 //! ```
 
-use crate::csr::{finish, FileRec, Graph, Primary, SiteRec, SymRec, NONE};
+use crate::csr::{finish, primary, FileRec, Graph, SiteRec, SymRec, NONE};
 
 /// The format written by `encode`.
 pub const FORMAT_VERSION: u32 = 1;
@@ -170,7 +170,10 @@ fn clamp(value: usize) -> u32 {
 
 /// The word at `at`, and the place after it.
 #[total]
-fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError> {
+fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError>
+    ensures read { (v : ℕ) → result ≡ Ok v → (at.new ≡ at.old + 4) × specs.Le32At bytes.now at.old v }
+    ensures written { (v : ℕ) → v < 2 ^ 32 → specs.Le32At bytes.now at.old v → result ≡ Ok v }
+{
     let start = *at;
     if start > bytes.len() || bytes.len() - start < 4 {
         return Err(DecodeError::Length);
@@ -240,7 +243,7 @@ fn expected_len(strings: u32, text: u32, files: u32, syms: u32, sites: u32, edge
 
 /// True when `offsets` starts at 0, never descends and ends at `total`.
 #[total]
-fn ascends_to(offsets: &[u32], total: u32) -> bool
+pub fn ascends_to(offsets: &[u32], total: u32) -> bool
     ensures { result ≡ true → specs.Ascends offsets.now total }
 {
     if offsets.len() == 0 || offsets[0] != 0 || offsets[offsets.len() - 1] != total {
@@ -433,18 +436,10 @@ pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError> {
     if at != body_len {
         return Err(DecodeError::Length);
     }
-    Ok(finish(Primary {
-        str_off,
-        str_text: String::from(text),
-        files,
-        file_sym,
-        file_site,
-        syms,
-        sites,
-        fwd_off,
-        fwd_dst,
-        fwd_res: tiers,
-    }))
+    match primary(str_off, String::from(text), files, file_sym, file_site, syms, sites, fwd_off, fwd_dst, tiers) {
+        Some(p) => Ok(finish(p)),
+        None => Err(DecodeError::Edges),
+    }
 }
 
 /// Each string `k < count` is a range of `text` on character boundaries, and each is
