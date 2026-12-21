@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Nul
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from native.List use drop, get_elem?, get_elem?-eq-get_or as get_elem_get_or, length, length-drop, length-set
+from native.Numerals use add-one
+from Prim.Native.Nat use suc
+from Rattle.exo_code_rt.crate.needs use
+    codec-decode_record-returns-clause-rows-goal,
+    detect-next_word-returns-clause-some-goal,
+    record-is_binary-loop-i-init-goal,
+    record-is_binary-loop-i-preserved-goal,
+    record-is_binary-returns-goal,
+    record-is_binary-returns-then-bytes-eq0-goal
+from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
+from Rattle.exo_code_rt.specs use binary_prefix, has_nul_in
+from Rattle.core.specs.Sequences.Slice use Gets
+from RattleGenerated.Prelude use Some, false, true, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
+from std.Logic use inl, inr
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (
+    auto,
+    with_elements,
+    with_lists,
+    at_set_other,
+    at_set_same,
+    get_elem_get_or,
+    length-set,
+    length-drop,
+    nul_found,
+    nul_step,
+    nul_shorter,
+    nul_whole,
+)
+
+-- A successful decode reads its rows from the payload, which is the input after the header.
+pub codec-decode_record-returns-clause-rows {𝓁} : codec-decode_record-returns-clause-rows-goal {𝓁}
+codec-decode_record-returns-clause-rows known k r ok =
+  let payload = known.in-Some.field-0 in
+  let got = subst
+      (λ held. Gets
+          (32 ≤ length known.args.bytes.now)
+          (λ part. part.now ≡ drop 32 known.args.bytes.now)
+          held)
+      known.in-Some.is
+      known.get-2.ensures.value in
+  let picks : payload.now ≡ drop 32 known.args.bytes.now = got.1 in
+  let payload_len : length payload.now ≡ length known.args.bytes.now - 32 =
+      ap length picks ∙ length-drop 32 known.args.bytes.now in
+  let within : length payload.now ≤ length known.args.bytes.now = grind only payload_len in
+  let text_bytes : known.borrow-text.new.bytes ≡ payload = known.text-key.ensures.stay in
+  let size_bytes : known.borrow-varint.new.bytes ≡ payload =
+      known.varint-size.ensures.stay ∙ text_bytes in
+  let lines_bytes : known.borrow-varint-2.new.bytes ≡ payload =
+      known.varint-lines.ensures.stay ∙ size_bytes in
+  let class_bytes : known.borrow-class.new.bytes ≡ payload =
+      known.class-class.ensures.stay ∙ lines_bytes in
+  let shebang_bytes : known.borrow-lang.new.bytes ≡ payload =
+      known.lang-shebang.ensures.stay ∙ class_bytes in
+  let lang_bytes : known.borrow-lang-2.new.bytes ≡ payload =
+      known.lang-lang.ensures.stay ∙ shebang_bytes in
+  let manifest_bytes : known.borrow-manifest.new.bytes ≡ payload =
+      known.manifest-manifest.ensures.stay ∙ lang_bytes in
+  let parse_bytes : known.borrow-parse.new.bytes ≡ payload =
+      known.parse-parse.ensures.stay ∙ manifest_bytes in
+  let flag_bytes : known.borrow-flag.new.bytes ≡ payload =
+      known.flag-manifest_read.ensures.stay ∙ parse_bytes in
+  let syms_bytes : known.borrow-syms.new.bytes ≡ payload =
+      known.syms.ensures.stay ∙ flag_bytes in
+  let refs_bytes : known.borrow-refs.new.bytes ≡ payload =
+      known.refs.ensures.stay ∙ syms_bytes in
+  let deps_bytes : known.borrow-deps.new.bytes ≡ payload =
+      known.deps.ensures.stay ∙ refs_bytes in
+  let syms_le : length known.in_ok-syms.field-0 ≤ length known.borrow-flag.new.bytes.now =
+      known.syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
+  let refs_le : length known.in_ok-refs.field-0 ≤ length known.borrow-syms.new.bytes.now =
+      known.refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
+  let deps_le : length known.in_ok-deps.field-0 ≤ length known.borrow-refs.new.bytes.now =
+      known.deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
+  let apis_le : length known.in_ok-apis.field-0 ≤ length known.borrow-deps.new.bytes.now =
+      known.apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
+  ( grind (syms_le, flag_bytes, within)
+  , grind (refs_le, syms_bytes, within)
+  , grind (deps_le, refs_bytes, within)
+  , grind (apis_le, deps_bytes, within)
+  )
+
+-- The word starts at or after `from`, and the scan takes at least the first byte.
+pub detect-next_word-returns-clause-some {𝓁} : detect-next_word-returns-clause-some-goal {𝓁}
+detect-next_word-returns-clause-some known s e same =
+  let start = known.skip.start in
+  let end = known.word.end in
+  let from_le : known.args.from ≤ start = known.skip.invariant.0 in
+  let nonempty : start < end = known.word.invariant.0 in
+  let end_le : end ≤ length known.args.line.now = known.word.invariant.1 in
+  let pair = some-injective (start, end) (s, e) same in
+  grind (from_le, nonempty, end_le, pair)
+
+-- Finding a zero byte means the scanned prefix holds a NUL.
+pub record-is_binary-returns-then-bytes-eq0 {𝓁} : record-is_binary-returns-then-bytes-eq0-goal {𝓁}
+unfolding has_nul_in
+record-is_binary-returns-then-bytes-eq0 known =
+  let hit : get_elem? known.args.bytes.now known.loop-i.i ≡ Some 0 =
+      known.element-bytes.is ∙ ap Some known.if-bytes-eq0.is in
+  sym (nul_found binary_prefix known.args.bytes.now known.loop-i.i known.if-i-lt8000.is hit)
+
+-- The scan starts with an empty prefix, which holds no NUL.
+pub record-is_binary-loop-i-init {𝓁} : record-is_binary-loop-i-init-goal {𝓁}
+unfolding has_nul_in
+record-is_binary-loop-i-init known = (grind, grind, refl)
+
+-- A nonzero byte keeps the scanned prefix clear.
+pub record-is_binary-loop-i-preserved {𝓁} : record-is_binary-loop-i-preserved-goal {𝓁}
+unfolding has_nul_in
+record-is_binary-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let next : known.i.result ≡ known.loop-i.i + 1 = known.i.is in
+  let inside : known.i.result ≤ length known.args.bytes.now =
+      grind (next, known.if-i-len.is, known.len.ensures.value) in
+  let capped : known.i.result ≤ 8000 = grind (next, known.if-i-lt8000.is) in
+  let stepped : known.loop-i.i + 1 ≡ suc known.loop-i.i = add-one known.loop-i.i in
+  let clear : has_nul_in known.i.result known.args.bytes.now ≡ false =
+      subst (λ n. has_nul_in n known.args.bytes.now ≡ false) (sym (next ∙ stepped))
+        (nul_step known.loop-i.i known.args.bytes.now known.element-bytes.value
+          inv.2 known.element-bytes.is known.if-bytes-eq0.is) in
+  (inside, capped, clear)
+
+-- Leaving the scan with no zero byte means the prefix holds none.
+pub record-is_binary-returns {𝓁} : record-is_binary-returns-goal {𝓁}
+unfolding has_nul_in
+record-is_binary-returns known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let bytes = known.args.bytes.now in
+  elim known.not-then-i-len.branch [
+    | inl way ↦
+      let at_end : i ≡ length bytes = grind (inv.0, way.if-i-len.is, known.len.ensures.value) in
+      let short : length bytes ≤ 8000 = grind (at_end, inv.1) in
+      let whole : has_nul_in 8000 bytes ≡ has_nul_in (length bytes) bytes = nul_whole 8000 bytes short in
+      let clear_end : has_nul_in (length bytes) bytes ≡ false =
+          subst (λ n. has_nul_in n bytes ≡ false) at_end inv.2 in
+      sym (whole ∙ clear_end)
+    | inr way ↦
+      let at_cap : i ≡ 8000 = grind (inv.1, way.if-i-lt8000.is) in
+      sym (subst (λ n. has_nul_in n bytes ≡ false) at_cap inv.2)
+  ]

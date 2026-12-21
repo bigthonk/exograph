@@ -1,0 +1,1048 @@
+//! A [`Record`] as bytes and back: the per-content facts cache. Pure; `decode_record`
+//! checks everything it reads and never panics, whatever the bytes.
+//!
+//! ```text
+//! header (32 bytes, little-endian)
+//!   0  magic        8 bytes  "EXOFACT\n"
+//!   8  version      u32      FORMAT_VERSION
+//!  12  rules        u32      RULES_VERSION: what decides the rows
+//!  16  payload_len  u64      bytes after the header; the file is exactly header + payload
+//!  24  checksum     u64      FNV-1a 64 of the payload
+//! payload
+//!   key      str            the content's id as the caller spells it (hex), at most 64 bytes
+//!   size, lines             varint each
+//!   class, shebang, lang, manifest, parse, manifest_read   one byte each
+//!   syms     dense: u8, count: varint, then per row:
+//!            [local_id] parent+1 kind name qname start_line end_line start_byte end_byte
+//!            signature? doc_start? doc_end?
+//!   refs     dense, count, then: [local_id] kind name enclosing+1 line start_byte end_byte
+//!   deps     dense, count, then: [local_id] ecosystem role package version? scope? line?
+//!   apis     dense, count, then: [local_id] kind role name method? source sym+1 line?
+//! ```
+//!
+//! `varint` is LEB128 in its shortest form; `str` is a varint length and UTF-8 bytes;
+//! `x?` is a byte 0 or 1 and then the value; `x+1` is a varint, 0 for none. A kind is
+//! one byte (its place in the reference's list), or 255 and a `str` for any other text.
+//! `dense` is 1 when every row's `local_id` is its position (then no row writes it),
+//! which is what the extractor gives. The encoding is canonical: bytes that decode
+//! encode to themselves.
+
+use exo_graph::{ApiFact, DepFact, RefFact, SymFact};
+
+use crate::detect::{Lang, ManifestKind};
+use crate::record::{BlobMeta, Parse, Record, TextClass};
+
+pub const FORMAT_VERSION: u32 = 1;
+
+/// The version of what decides a record's rows: `exo_syntax`'s scanners and manifest
+/// readers, the detection rules and the classification here. **Raise it whenever any
+/// of them changes what a content gives**; records of another version are not read.
+pub const RULES_VERSION: u32 = 6;
+
+const MAGIC: [u8; 8] = *b"EXOFACT\n";
+const HEADER_LEN: usize = 32;
+const MAX_KEY_BYTES: usize = 64;
+const OTHER_KIND: u8 = 255;
+
+const SYM_KINDS: [&str; 13] = [
+    "function",
+    "method",
+    "class",
+    "struct",
+    "enum",
+    "interface",
+    "trait",
+    "module",
+    "type",
+    "const",
+    "var",
+    "field",
+    "macro",
+];
+const REF_KINDS: [&str; 5] = ["call", "client_url", "import", "route", "type"];
+
+/// Why bytes are not a record.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheError {
+    /// Shorter than its header, or not the length its header states.
+    Length,
+    Magic,
+    /// Another format version.
+    Version,
+    /// Written under other extraction rules ([`RULES_VERSION`]).
+    Rules,
+    Checksum,
+    /// The payload ends inside a value, or has bytes left over.
+    Truncated,
+    /// A value that the format does not allow: a number too large or not in its
+    /// shortest form, a code out of range, text that is not UTF-8.
+    Value,
+}
+
+#[total]
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x00000100000001b3);
+        i += 1;
+    }
+    hash
+}
+
+#[total]
+fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push((value & 0x7f) as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+#[total]
+fn put_str(out: &mut Vec<u8>, text: &str) {
+    put_varint(out, text.len() as u64);
+    out.extend_from_slice(text.as_bytes());
+}
+
+#[total]
+fn put_opt_str(out: &mut Vec<u8>, text: &Option<String>) {
+    match text {
+        Some(text) => {
+            out.push(1);
+            put_str(out, text);
+        }
+        None => out.push(0),
+    }
+}
+
+#[total]
+fn put_opt_u32(out: &mut Vec<u8>, value: Option<u32>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            put_varint(out, value as u64);
+        }
+        None => out.push(0),
+    }
+}
+
+/// 0 for none, else the value plus one.
+#[total]
+fn put_link(out: &mut Vec<u8>, value: Option<u32>) {
+    match value {
+        Some(value) => put_varint(out, value as u64 + 1),
+        None => out.push(0),
+    }
+}
+
+#[total]
+fn put_kind(out: &mut Vec<u8>, kinds: &[&str], kind: &str)
+    requires { length kinds.now ≤ 255 }
+{
+    let mut i = 0;
+    while i < kinds.len() {
+        if kinds[i] == kind {
+            out.push(i as u8);
+            return;
+        }
+        i += 1;
+    }
+    out.push(OTHER_KIND);
+    put_str(out, kind);
+}
+
+#[total]
+fn class_code(class: TextClass) -> u8 {
+    match class {
+        TextClass::Text => 0,
+        TextClass::Oversize => 1,
+        TextClass::Binary => 2,
+        TextClass::NotUtf8 => 3,
+        TextClass::Unreadable => 4,
+    }
+}
+
+#[total]
+fn parse_code(parse: Parse) -> u8 {
+    match parse {
+        Parse::None => 0,
+        Parse::Ok => 1,
+        Parse::Partial => 2,
+        Parse::Unsupported => 3,
+        Parse::FailedTooLarge => 4,
+        Parse::FailedNesting => 5,
+        Parse::FailedLongLines => 6,
+        Parse::FailedNotUtf8 => 7,
+    }
+}
+
+#[total]
+fn lang_code(lang: Option<Lang>) -> u8 {
+    match lang {
+        Some(lang) => lang.code(),
+        None => 0,
+    }
+}
+
+#[total]
+fn manifest_code(kind: Option<ManifestKind>) -> u8 {
+    match kind {
+        Some(kind) => kind.code(),
+        None => 0,
+    }
+}
+
+#[total]
+fn syms_dense(syms: &[SymFact]) -> bool {
+    let mut i = 0;
+    while i < syms.len() {
+        if syms[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn refs_dense(refs: &[RefFact]) -> bool {
+    let mut i = 0;
+    while i < refs.len() {
+        if refs[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn deps_dense(deps: &[DepFact]) -> bool {
+    let mut i = 0;
+    while i < deps.len() {
+        if deps[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn apis_dense(apis: &[ApiFact]) -> bool {
+    let mut i = 0;
+    while i < apis.len() {
+        if apis[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn put_apis(out: &mut Vec<u8>, apis: &[ApiFact]) {
+    let dense = apis_dense(apis);
+    out.push(dense as u8);
+    put_varint(out, apis.len() as u64);
+    let mut n = 0;
+    while n < apis.len() {
+        let api = &apis[n];
+        if !dense {
+            put_varint(out, api.local_id as u64);
+        }
+        put_str(out, &api.kind);
+        put_str(out, &api.role);
+        put_str(out, &api.name);
+        put_opt_str(out, &api.method);
+        put_str(out, &api.source);
+        put_link(out, api.sym);
+        put_opt_u32(out, api.line);
+        n += 1;
+    }
+}
+
+#[total]
+fn put_syms(out: &mut Vec<u8>, syms: &[SymFact]) {
+    let dense = syms_dense(syms);
+    out.push(dense as u8);
+    put_varint(out, syms.len() as u64);
+    let mut n = 0;
+    while n < syms.len() {
+        let sym = &syms[n];
+        if !dense {
+            put_varint(out, sym.local_id as u64);
+        }
+        put_link(out, sym.parent);
+        put_kind(out, &SYM_KINDS, &sym.kind);
+        put_str(out, &sym.name);
+        put_str(out, &sym.qname);
+        put_varint(out, sym.start_line as u64);
+        put_varint(out, sym.end_line as u64);
+        put_varint(out, sym.start_byte as u64);
+        put_varint(out, sym.end_byte as u64);
+        put_opt_str(out, &sym.signature);
+        put_opt_u32(out, sym.doc_start);
+        put_opt_u32(out, sym.doc_end);
+        n += 1;
+    }
+}
+
+#[total]
+fn put_refs(out: &mut Vec<u8>, refs: &[RefFact]) {
+    let dense = refs_dense(refs);
+    out.push(dense as u8);
+    put_varint(out, refs.len() as u64);
+    let mut n = 0;
+    while n < refs.len() {
+        let reference = &refs[n];
+        if !dense {
+            put_varint(out, reference.local_id as u64);
+        }
+        put_kind(out, &REF_KINDS, &reference.kind);
+        put_str(out, &reference.name);
+        put_link(out, reference.enclosing);
+        put_varint(out, reference.line as u64);
+        put_varint(out, reference.start_byte as u64);
+        put_varint(out, reference.end_byte as u64);
+        n += 1;
+    }
+}
+
+#[total]
+fn put_deps(out: &mut Vec<u8>, deps: &[DepFact]) {
+    let dense = deps_dense(deps);
+    out.push(dense as u8);
+    put_varint(out, deps.len() as u64);
+    let mut n = 0;
+    while n < deps.len() {
+        let dep = &deps[n];
+        if !dense {
+            put_varint(out, dep.local_id as u64);
+        }
+        put_str(out, &dep.ecosystem);
+        put_str(out, &dep.role);
+        put_str(out, &dep.package);
+        put_opt_str(out, &dep.version);
+        put_opt_str(out, &dep.scope);
+        put_opt_u32(out, dep.line);
+        n += 1;
+    }
+}
+
+/// The bytes of `record`, stored under `key` (the content's id as text; at most 64
+/// bytes are kept, which holds a SHA-256 in hex).
+#[total]
+pub fn encode_record(key: &str, record: &Record) -> Vec<u8>
+    ensures { length result ≥ specs.header_len }
+{
+    let mut payload: Vec<u8> = Vec::new();
+    let key = if key.len() <= MAX_KEY_BYTES && key.is_ascii() { key } else { "" };
+    put_str(&mut payload, key);
+    let meta = &record.meta;
+    put_varint(&mut payload, meta.size);
+    put_varint(&mut payload, meta.lines);
+    payload.push(class_code(meta.class));
+    payload.push(lang_code(meta.shebang));
+    payload.push(lang_code(meta.lang));
+    payload.push(manifest_code(meta.manifest));
+    payload.push(parse_code(meta.parse));
+    payload.push(meta.manifest_read as u8);
+    put_syms(&mut payload, &record.syms);
+    put_refs(&mut payload, &record.refs);
+    put_deps(&mut payload, &record.deps);
+    put_apis(&mut payload, &record.apis);
+
+    let mut out: Vec<u8> = Vec::with_capacity(HEADER_LEN + payload.len());
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out.extend_from_slice(&RULES_VERSION.to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(&fnv1a(&payload).to_le_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Rows read before they are handed to `exo_graph`. Dropping these is total;
+/// dropping the dialect rows is not, so the reader loops stay `#[total]` and
+/// `decode_record` converts them.
+#[derive(Drop, Clone)]
+struct SymRow {
+    local_id: u32,
+    parent: Option<u32>,
+    kind: String,
+    name: String,
+    qname: String,
+    start_line: u32,
+    end_line: u32,
+    start_byte: u32,
+    end_byte: u32,
+    signature: Option<String>,
+    doc_start: Option<u32>,
+    doc_end: Option<u32>,
+}
+
+#[derive(Drop, Clone)]
+struct RefRow {
+    local_id: u32,
+    kind: String,
+    name: String,
+    enclosing: Option<u32>,
+    line: u32,
+    start_byte: u32,
+    end_byte: u32,
+}
+
+#[derive(Drop, Clone)]
+struct DepRow {
+    local_id: u32,
+    ecosystem: String,
+    role: String,
+    package: String,
+    version: Option<String>,
+    scope: Option<String>,
+    line: Option<u32>,
+}
+
+#[derive(Drop, Clone)]
+struct ApiRow {
+    local_id: u32,
+    kind: String,
+    role: String,
+    name: String,
+    method: Option<String>,
+    source: String,
+    sym: Option<u32>,
+    line: Option<u32>,
+}
+
+#[derive(Drop, Clone, Copy)]
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    ghost within: { at ≤ length bytes.now },
+}
+
+impl<'a> Reader<'a> {
+    #[total]
+    fn byte(&mut self) -> Result<u8, CacheError>
+        ensures ok {
+            (b : ℕ) → result ≡ Ok b
+                → self.new.bytes ≡ self.old.bytes × self.new.at ≡ self.old.at + 1
+        }
+        ensures err {
+            (e : _) → result ≡ Err e → self.new ≡ self.old
+        }
+    {
+        match self.bytes.get(self.at) {
+            Some(byte) => {
+                self.at += 1;
+                Ok(*byte)
+            }
+            None => Err(CacheError::Truncated),
+        }
+    }
+
+    #[total]
+    fn varint(&mut self) -> Result<u64, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures progressed {
+            (n : ℕ) → result ≡ Ok n → self.old.at < self.new.at
+        }
+    {
+        let mut value: u64 = 0;
+        let mut shift: u32 = 0;
+        'varint: loop {
+            let byte = self.byte()?;
+            let bits = (byte & 0x7f) as u64;
+            // The tenth byte holds bit 63 alone.
+            if shift == 63 && bits > 1 {
+                return Err(CacheError::Value);
+            }
+            value |= bits << shift;
+            if byte & 0x80 == 0 {
+                // Shortest form: no final zero byte but for the number 0 itself.
+                if byte == 0 && shift > 0 {
+                    return Err(CacheError::Value);
+                }
+                return Ok(value);
+            }
+            if shift == 63 {
+                return Err(CacheError::Value);
+            }
+            shift += 7;
+        }
+    }
+
+    #[total]
+    fn u32(&mut self) -> Result<u32, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures progressed {
+            (n : ℕ) → result ≡ Ok n → self.old.at < self.new.at
+        }
+    {
+        match u32::try_from(self.varint()?) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn flag(&mut self) -> Result<bool, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures progressed {
+            (flag : _) → result ≡ Ok flag → self.old.at < self.new.at
+        }
+    {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn text(&mut self) -> Result<String, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures bounded {
+            (s : _) → result ≡ Ok s → length s ≤ length self.old.bytes.now
+        }
+        ensures progressed {
+            (s : _) → result ≡ Ok s → self.old.at < self.new.at
+        }
+    {
+        let len = self.varint()?;
+        let left = (self.bytes.len() - self.at) as u64;
+        if len > left {
+            return Err(CacheError::Truncated);
+        }
+        let end = self.at + len as usize;
+        let Some(raw) = self.bytes.get(self.at..end) else {
+            return Err(CacheError::Truncated);
+        };
+        self.at = end;
+        match core::str::from_utf8(raw) {
+            Ok(text) => Ok(String::from(text)),
+            Err(_) => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn opt_text(&mut self) -> Result<Option<String>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        if self.flag()? { Ok(Some(self.text()?)) } else { Ok(None) }
+    }
+
+    #[total]
+    fn opt_u32(&mut self) -> Result<Option<u32>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        if self.flag()? { Ok(Some(self.u32()?)) } else { Ok(None) }
+    }
+
+    #[total]
+    fn link(&mut self) -> Result<Option<u32>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures progressed {
+            (link : _) → result ≡ Ok link → self.old.at < self.new.at
+        }
+    {
+        let value = self.varint()?;
+        if value == 0 {
+            return Ok(None);
+        }
+        match u32::try_from(value - 1) {
+            Ok(value) => Ok(Some(value)),
+            Err(_) => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn kind(&mut self, kinds: &[&str]) -> Result<String, CacheError>
+        requires { length kinds.now ≤ 255 }
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+        ensures progressed {
+            (text : _) → result ≡ Ok text → self.old.at < self.new.at
+        }
+    {
+        let code = self.byte()?;
+        if code == OTHER_KIND {
+            let text = self.text()?;
+            // Canonical: a listed kind is written as its code.
+            let mut i = 0;
+            while i < kinds.len() {
+                if kinds[i] == text {
+                    return Err(CacheError::Value);
+                }
+                i += 1;
+            }
+            return Ok(text);
+        }
+        match kinds.get(code as usize) {
+            Some(kind) => Ok(String::from(*kind)),
+            None => Err(CacheError::Value),
+        }
+    }
+
+    /// A row's `local_id`: its position when the list is dense, else read.
+    #[total]
+    fn local_id(&mut self, dense: bool, position: u64) -> Result<u32, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        if dense {
+            match u32::try_from(position) {
+                Ok(id) => Ok(id),
+                Err(_) => Err(CacheError::Value),
+            }
+        } else {
+            self.u32()
+        }
+    }
+
+    #[total]
+    fn lang(&mut self) -> Result<Option<Lang>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        let code = self.byte()?;
+        if code == 0 {
+            return Ok(None);
+        }
+        match Lang::from_code(code) {
+            Some(lang) => Ok(Some(lang)),
+            None => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn manifest(&mut self) -> Result<Option<ManifestKind>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        let code = self.byte()?;
+        if code == 0 {
+            return Ok(None);
+        }
+        match ManifestKind::from_code(code) {
+            Some(kind) => Ok(Some(kind)),
+            None => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn class(&mut self) -> Result<TextClass, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        match self.byte()? {
+            0 => Ok(TextClass::Text),
+            1 => Ok(TextClass::Oversize),
+            2 => Ok(TextClass::Binary),
+            3 => Ok(TextClass::NotUtf8),
+            4 => Ok(TextClass::Unreadable),
+            _ => Err(CacheError::Value),
+        }
+    }
+
+    #[total]
+    fn parse(&mut self) -> Result<Parse, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures advanced { self.new.at ≥ self.old.at }
+    {
+        match self.byte()? {
+            0 => Ok(Parse::None),
+            1 => Ok(Parse::Ok),
+            2 => Ok(Parse::Partial),
+            3 => Ok(Parse::Unsupported),
+            4 => Ok(Parse::FailedTooLarge),
+            5 => Ok(Parse::FailedNesting),
+            6 => Ok(Parse::FailedLongLines),
+            7 => Ok(Parse::FailedNotUtf8),
+            _ => Err(CacheError::Value),
+        }
+    }
+
+    // Each list is read row by row without reserving for its stated count: a
+    // successful row reads at least one byte (`kind` or `text` advances), so the
+    // remaining payload is the loop measure and a false count ends at the end.
+
+    #[total]
+    fn syms(&mut self) -> Result<Vec<SymRow>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures ok {
+            (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
+        }
+    {
+        let dense = self.flag()?;
+        let count = self.varint()?;
+        let mut syms: Vec<SymRow> = Vec::new();
+        let mut i: u64 = 0;
+        while i < count {
+            let local_id = self.local_id(dense, i)?;
+            let parent = self.link()?;
+            let kind = self.kind(&SYM_KINDS)?;
+            let name = self.text()?;
+            let qname = self.text()?;
+            let start_line = self.u32()?;
+            let end_line = self.u32()?;
+            let start_byte = self.u32()?;
+            let end_byte = self.u32()?;
+            let signature = self.opt_text()?;
+            let doc_start = self.opt_u32()?;
+            let doc_end = self.opt_u32()?;
+            syms.push(SymRow {
+                local_id,
+                parent,
+                kind,
+                name,
+                qname,
+                start_line,
+                end_line,
+                start_byte,
+                end_byte,
+                signature,
+                doc_start,
+                doc_end,
+            });
+            i += 1;
+        }
+        if !dense && sym_rows_dense(&syms) {
+            return Err(CacheError::Value);
+        }
+        Ok(syms)
+    }
+
+    #[total]
+    fn refs(&mut self) -> Result<Vec<RefRow>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures ok {
+            (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
+        }
+    {
+        let dense = self.flag()?;
+        let count = self.varint()?;
+        let mut refs: Vec<RefRow> = Vec::new();
+        let mut i: u64 = 0;
+        while i < count {
+            let local_id = self.local_id(dense, i)?;
+            let kind = self.kind(&REF_KINDS)?;
+            let name = self.text()?;
+            let enclosing = self.link()?;
+            let line = self.u32()?;
+            let start_byte = self.u32()?;
+            let end_byte = self.u32()?;
+            refs.push(RefRow { local_id, kind, name, enclosing, line, start_byte, end_byte });
+            i += 1;
+        }
+        if !dense && ref_rows_dense(&refs) {
+            return Err(CacheError::Value);
+        }
+        Ok(refs)
+    }
+
+    #[total]
+    fn deps(&mut self) -> Result<Vec<DepRow>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures ok {
+            (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
+        }
+    {
+        let dense = self.flag()?;
+        let count = self.varint()?;
+        let mut deps: Vec<DepRow> = Vec::new();
+        let mut i: u64 = 0;
+        while i < count {
+            let local_id = self.local_id(dense, i)?;
+            let ecosystem = self.text()?;
+            let role = self.text()?;
+            let package = self.text()?;
+            let version = self.opt_text()?;
+            let scope = self.opt_text()?;
+            let line = self.opt_u32()?;
+            deps.push(DepRow { local_id, ecosystem, role, package, version, scope, line });
+            i += 1;
+        }
+        if !dense && dep_rows_dense(&deps) {
+            return Err(CacheError::Value);
+        }
+        Ok(deps)
+    }
+
+    #[total]
+    fn apis(&mut self) -> Result<Vec<ApiRow>, CacheError>
+        ensures stay { self.new.bytes ≡ self.old.bytes }
+        ensures ok {
+            (rows : _) → result ≡ Ok rows → length rows ≤ length self.old.bytes.now
+        }
+    {
+        let dense = self.flag()?;
+        let count = self.varint()?;
+        let mut apis: Vec<ApiRow> = Vec::new();
+        let mut i: u64 = 0;
+        while i < count {
+            let local_id = self.local_id(dense, i)?;
+            let kind = self.text()?;
+            let role = self.text()?;
+            let name = self.text()?;
+            let method = self.opt_text()?;
+            let source = self.text()?;
+            let sym = self.link()?;
+            let line = self.opt_u32()?;
+            apis.push(ApiRow { local_id, kind, role, name, method, source, sym, line });
+            i += 1;
+        }
+        if !dense && api_rows_dense(&apis) {
+            return Err(CacheError::Value);
+        }
+        Ok(apis)
+    }
+}
+
+#[total]
+fn sym_rows_dense(syms: &[SymRow]) -> bool {
+    let mut i = 0;
+    while i < syms.len() {
+        if syms[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn ref_rows_dense(refs: &[RefRow]) -> bool {
+    let mut i = 0;
+    while i < refs.len() {
+        if refs[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn dep_rows_dense(deps: &[DepRow]) -> bool {
+    let mut i = 0;
+    while i < deps.len() {
+        if deps[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn api_rows_dense(apis: &[ApiRow]) -> bool {
+    let mut i = 0;
+    while i < apis.len() {
+        if apis[i].local_id as usize != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[unconfined]
+fn sym_facts(rows: Vec<SymRow>) -> Vec<SymFact>
+    ensures { length result ≡ length rows }
+{
+    let mut syms = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        syms.push(SymFact {
+            local_id: row.local_id,
+            parent: row.parent,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            qname: row.qname.clone(),
+            start_line: row.start_line,
+            end_line: row.end_line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+            signature: row.signature.clone(),
+            doc_start: row.doc_start,
+            doc_end: row.doc_end,
+        });
+        i += 1;
+    }
+    syms
+}
+
+#[unconfined]
+fn ref_facts(rows: Vec<RefRow>) -> Vec<RefFact>
+    ensures { length result ≡ length rows }
+{
+    let mut refs = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        refs.push(RefFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            enclosing: row.enclosing,
+            line: row.line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+        });
+        i += 1;
+    }
+    refs
+}
+
+#[unconfined]
+fn dep_facts(rows: Vec<DepRow>) -> Vec<DepFact>
+    ensures { length result ≡ length rows }
+{
+    let mut deps = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        deps.push(DepFact {
+            local_id: row.local_id,
+            ecosystem: row.ecosystem.clone(),
+            role: row.role.clone(),
+            package: row.package.clone(),
+            version: row.version.clone(),
+            scope: row.scope.clone(),
+            line: row.line,
+        });
+        i += 1;
+    }
+    deps
+}
+
+#[unconfined]
+fn api_facts(rows: Vec<ApiRow>) -> Vec<ApiFact>
+    ensures { length result ≡ length rows }
+{
+    let mut apis = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let row = &rows[i];
+        apis.push(ApiFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            role: row.role.clone(),
+            name: row.name.clone(),
+            method: row.method.clone(),
+            source: row.source.clone(),
+            sym: row.sym,
+            line: row.line,
+        });
+        i += 1;
+    }
+    apis
+}
+
+#[total]
+fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    if at > bytes.len() || bytes.len() - at < 4 {
+        return None;
+    }
+    let mut word = [0u8; 4];
+    let mut i = 0;
+    while i < 4 {
+        word[i] = bytes[at + i];
+        i += 1;
+    }
+    Some(u32::from_le_bytes(word))
+}
+
+#[total]
+fn le_u64(bytes: &[u8], at: usize) -> Option<u64> {
+    if at > bytes.len() || bytes.len() - at < 8 {
+        return None;
+    }
+    let mut word = [0u8; 8];
+    let mut i = 0;
+    while i < 8 {
+        word[i] = bytes[at + i];
+        i += 1;
+    }
+    Some(u64::from_le_bytes(word))
+}
+
+/// The key and the record that `bytes` hold, or why they hold none. The caller
+/// compares the key with the id it asked for. Bounded: the reader never walks past
+/// the input, a successful key is at most 64 ASCII bytes, and each row list is no
+/// longer than the input. Unconfined because dropping the `exo_graph` rows may do IO.
+#[unconfined]
+pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError>
+    ensures short {
+        length bytes.now < specs.header_len → result ≡ Err types.codec-CacheError.Length
+    }
+    ensures key {
+        (k r : _) → result ≡ Ok (k, r)
+            → length k ≤ specs.max_key_bytes
+    }
+    ensures rows {
+        (k r : _) → result ≡ Ok (k, r)
+            → length r.syms ≤ length bytes.now
+              × length r.refs ≤ length bytes.now
+              × length r.deps ≤ length bytes.now
+              × length r.apis ≤ length bytes.now
+    }
+{
+    if bytes.len() < HEADER_LEN {
+        return Err(CacheError::Length);
+    }
+    if bytes.get(..8) != Some(&MAGIC[..]) {
+        return Err(CacheError::Magic);
+    }
+    if le_u32(bytes, 8) != Some(FORMAT_VERSION) {
+        return Err(CacheError::Version);
+    }
+    if le_u32(bytes, 12) != Some(RULES_VERSION) {
+        return Err(CacheError::Rules);
+    }
+    let payload = match bytes.get(HEADER_LEN..) {
+        Some(payload) => payload,
+        None => return Err(CacheError::Length),
+    };
+    if le_u64(bytes, 16) != Some(payload.len() as u64) {
+        return Err(CacheError::Length);
+    }
+    if le_u64(bytes, 24) != Some(fnv1a(payload)) {
+        return Err(CacheError::Checksum);
+    }
+    let mut reader = Reader { bytes: payload, at: 0 };
+    let key = reader.text()?;
+    if key.len() > MAX_KEY_BYTES || !key.is_ascii() {
+        return Err(CacheError::Value);
+    }
+    let size = reader.varint()?;
+    let lines = reader.varint()?;
+    let class = reader.class()?;
+    let shebang = reader.lang()?;
+    let lang = reader.lang()?;
+    let manifest = reader.manifest()?;
+    let parse = reader.parse()?;
+    let manifest_read = reader.flag()?;
+    let syms = sym_facts(reader.syms()?);
+    let refs = ref_facts(reader.refs()?);
+    let deps = dep_facts(reader.deps()?);
+    let apis = api_facts(reader.apis()?);
+    if reader.at != payload.len() {
+        return Err(CacheError::Truncated);
+    }
+    let meta = BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read };
+    Ok((key, Record { meta, syms, refs, deps, apis }))
+}

@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_code (issue #10). The crate is called
+# exo_code_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_code_rt",
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_git",
+        "//rust/crates/exo_graph",
+        "//rust/crates/exo_syntax",
+    ],
+    # Differential tests (src/differential.rt) run the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_code"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_code_rt_test",
+    size = "large",
+    crate = ":exo_code_rt",
+)

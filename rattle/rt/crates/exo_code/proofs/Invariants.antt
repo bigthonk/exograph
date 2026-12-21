@@ -1,0 +1,361 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_code_rt.crate.given use
+    codec-api_facts-given,
+    codec-api_rows_dense-given,
+    codec-apis_dense-given,
+    codec-dep_facts-given,
+    codec-dep_rows_dense-given,
+    codec-deps_dense-given,
+    codec-fnv1a-given,
+    codec-impl-Reader-a-apis-given,
+    codec-impl-Reader-a-deps-given,
+    codec-impl-Reader-a-kind-given,
+    codec-impl-Reader-a-refs-given,
+    codec-impl-Reader-a-syms-given,
+    codec-impl-Reader-a-varint-given,
+    codec-le_u32-given,
+    codec-le_u64-given,
+    codec-put_apis-given,
+    codec-put_deps-given,
+    codec-put_kind-given,
+    codec-put_refs-given,
+    codec-put_syms-given,
+    codec-put_varint-given,
+    codec-ref_facts-given,
+    codec-ref_rows_dense-given,
+    codec-refs_dense-given,
+    codec-sym_facts-given,
+    codec-sym_rows_dense-given,
+    codec-syms_dense-given,
+    detect-basename-given,
+    detect-by_extension-given,
+    detect-code_of-given,
+    detect-contains_byte-given,
+    detect-extension-given,
+    detect-extension_lang-given,
+    detect-next_word-given,
+    detect-shebang_interpreter-given,
+    detect-shebang_lang-given,
+    detect-word_basename-given,
+    index-impl-MemCache-bytes-given,
+    record-count_lines-given,
+    record-is_binary-given,
+    report-lang_slot-given,
+    report-manifest_slot-given,
+    xedge-is_proto_path-given,
+    xedge-package_key-given,
+    xedge-segments-given
+from Rattle.exo_code_rt.specs use has_nul_in
+from RattleGenerated.Prelude use false, length, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+
+abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
+codec-fnv1a = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub codec-put_varint {𝓁} : codec-put_varint-given {𝓁, _}
+codec-put_varint = record {
+  loop-value = λ now. ⊤;
+  loop-value-measure = λ now. now.value;
+}
+
+abbrev pub codec-put_kind {𝓁} : codec-put_kind-given {𝓁, _}
+codec-put_kind = record {
+  loop-i = λ now. now.i ≤ length now.kinds.now;
+  loop-i-measure = λ now. length now.kinds - now.i;
+}
+
+abbrev pub codec-syms_dense {𝓁} : codec-syms_dense-given {𝓁, _}
+codec-syms_dense = record {
+  loop-i = λ now. now.i ≤ length now.syms.now;
+  loop-i-measure = λ now. length now.syms - now.i;
+}
+
+abbrev pub codec-refs_dense {𝓁} : codec-refs_dense-given {𝓁, _}
+codec-refs_dense = record {
+  loop-i = λ now. now.i ≤ length now.refs.now;
+  loop-i-measure = λ now. length now.refs - now.i;
+}
+
+abbrev pub codec-deps_dense {𝓁} : codec-deps_dense-given {𝓁, _}
+codec-deps_dense = record {
+  loop-i = λ now. now.i ≤ length now.deps.now;
+  loop-i-measure = λ now. length now.deps - now.i;
+}
+
+abbrev pub codec-apis_dense {𝓁} : codec-apis_dense-given {𝓁, _}
+codec-apis_dense = record {
+  loop-i = λ now. now.i ≤ length now.apis.now;
+  loop-i-measure = λ now. length now.apis - now.i;
+}
+
+abbrev pub codec-sym_rows_dense {𝓁} : codec-sym_rows_dense-given {𝓁, _}
+codec-sym_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.syms.now;
+  loop-i-measure = λ now. length now.syms - now.i;
+}
+
+abbrev pub codec-ref_rows_dense {𝓁} : codec-ref_rows_dense-given {𝓁, _}
+codec-ref_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.refs.now;
+  loop-i-measure = λ now. length now.refs - now.i;
+}
+
+abbrev pub codec-dep_rows_dense {𝓁} : codec-dep_rows_dense-given {𝓁, _}
+codec-dep_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.deps.now;
+  loop-i-measure = λ now. length now.deps - now.i;
+}
+
+abbrev pub codec-api_rows_dense {𝓁} : codec-api_rows_dense-given {𝓁, _}
+codec-api_rows_dense = record {
+  loop-i = λ now. now.i ≤ length now.apis.now;
+  loop-i-measure = λ now. length now.apis - now.i;
+}
+
+abbrev pub codec-sym_facts {𝓁} : codec-sym_facts-given {𝓁, _}
+codec-sym_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.syms ≡ now.i);
+}
+
+abbrev pub codec-ref_facts {𝓁} : codec-ref_facts-given {𝓁, _}
+codec-ref_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.refs ≡ now.i);
+}
+
+abbrev pub codec-dep_facts {𝓁} : codec-dep_facts-given {𝓁, _}
+codec-dep_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.deps ≡ now.i);
+}
+
+abbrev pub codec-api_facts {𝓁} : codec-api_facts-given {𝓁, _}
+codec-api_facts = record {
+  loop-i = λ now. (now.i ≤ length now.rows) × (length now.apis ≡ now.i);
+}
+
+abbrev pub codec-put_syms {𝓁} : codec-put_syms-given {𝓁, _}
+codec-put_syms = record {
+  loop-n = λ now. now.n ≤ length now.syms.now;
+  loop-n-measure = λ now. length now.syms - now.n;
+}
+
+abbrev pub codec-put_refs {𝓁} : codec-put_refs-given {𝓁, _}
+codec-put_refs = record {
+  loop-n = λ now. now.n ≤ length now.refs.now;
+  loop-n-measure = λ now. length now.refs - now.n;
+}
+
+abbrev pub codec-put_deps {𝓁} : codec-put_deps-given {𝓁, _}
+codec-put_deps = record {
+  loop-n = λ now. now.n ≤ length now.deps.now;
+  loop-n-measure = λ now. length now.deps - now.n;
+}
+
+abbrev pub codec-put_apis {𝓁} : codec-put_apis-given {𝓁, _}
+codec-put_apis = record {
+  loop-n = λ now. now.n ≤ length now.apis.now;
+  loop-n-measure = λ now. length now.apis - now.n;
+}
+
+abbrev pub codec-impl-Reader-a-varint {𝓁} : codec-impl-Reader-a-varint-given {𝓁, _}
+codec-impl-Reader-a-varint = record {
+  varint = λ now.
+      (now.self.old.bytes ≡ now.args.self.old.bytes)
+      × (now.args.self.old.at ≤ now.self.old.at)
+      × (now.shift ≤ 63)
+      × (now.shift % 7 ≡ 0);
+  varint-measure = λ now. 70 - now.shift;
+}
+
+abbrev pub codec-impl-Reader-a-kind {𝓁} : codec-impl-Reader-a-kind-given {𝓁, _}
+codec-impl-Reader-a-kind = record {
+  loop-i = λ now. now.i ≤ length now.kinds.now;
+  loop-i-measure = λ now. length now.kinds - now.i;
+}
+
+abbrev pub codec-impl-Reader-a-syms {𝓁} : codec-impl-Reader-a-syms-given {𝓁, _}
+codec-impl-Reader-a-syms = record {
+  loop-i = λ now.
+      (now.self.old.bytes ≡ now.args.self.old.bytes)
+      × (length now.syms ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub codec-impl-Reader-a-refs {𝓁} : codec-impl-Reader-a-refs-given {𝓁, _}
+codec-impl-Reader-a-refs = record {
+  loop-i = λ now.
+      (now.self.old.bytes ≡ now.args.self.old.bytes)
+      × (length now.refs ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub codec-impl-Reader-a-deps {𝓁} : codec-impl-Reader-a-deps-given {𝓁, _}
+codec-impl-Reader-a-deps = record {
+  loop-i = λ now.
+      (now.self.old.bytes ≡ now.args.self.old.bytes)
+      × (length now.deps ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub codec-impl-Reader-a-apis {𝓁} : codec-impl-Reader-a-apis-given {𝓁, _}
+codec-impl-Reader-a-apis = record {
+  loop-i = λ now.
+      (now.self.old.bytes ≡ now.args.self.old.bytes)
+      × (length now.apis ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.bytes.now);
+  loop-i-measure = λ now. length now.self.bytes.now - now.self.at;
+}
+
+abbrev pub codec-le_u32 {𝓁} : codec-le_u32-given {𝓁, _}
+codec-le_u32 = record {
+  loop-i = λ now.
+      (now.i ≤ 4)
+      × (length now.word ≡ 4)
+      × (now.at + 4 ≤ length now.bytes.now);
+  loop-i-measure = λ now. 4 - now.i;
+}
+
+abbrev pub codec-le_u64 {𝓁} : codec-le_u64-given {𝓁, _}
+codec-le_u64 = record {
+  loop-i = λ now.
+      (now.i ≤ 8)
+      × (length now.word ≡ 8)
+      × (now.at + 8 ≤ length now.bytes.now);
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub detect-code_of {𝓁} : detect-code_of-given {𝓁, _}
+detect-code_of = record {
+  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub detect-basename {𝓁} : detect-basename-given {𝓁, _}
+detect-basename = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub detect-extension {𝓁} : detect-extension-given {𝓁, _}
+detect-extension = record {
+  loop-at = λ now. now.at ≤ length now.name.now;
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub detect-by_extension {𝓁} : detect-by_extension-given {𝓁, _}
+detect-by_extension = record {
+  loop-i = λ now. now.i ≤ 31;
+  loop-i-measure = λ now. 31 - now.i;
+}
+
+abbrev pub detect-extension_lang {𝓁} : detect-extension_lang-given {𝓁, _}
+detect-extension_lang = record {
+  loop-i = λ now. now.i ≤ 4;
+  loop-i-measure = λ now. 4 - now.i;
+}
+
+abbrev pub detect-word_basename {𝓁} : detect-word_basename-given {𝓁, _}
+detect-word_basename = record {
+  loop-i = λ now. now.i ≤ length now.word.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub detect-contains_byte {𝓁} : detect-contains_byte-given {𝓁, _}
+detect-contains_byte = record {
+  loop-i = λ now. now.i ≤ length now.word.now;
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub detect-next_word {𝓁} : detect-next_word-given {𝓁, _}
+detect-next_word = record {
+  skip = λ now.
+      (now.from ≤ now.start)
+      × ((now.from ≤ length now.line.now) → (now.start ≤ length now.line.now));
+  skip-measure = λ now. length now.line - now.start;
+  word = λ now.
+      (now.start < now.end)
+      × (now.end ≤ length now.line.now)
+      × (now.start < length now.line.now);
+  word-measure = λ now. length now.line - now.end;
+}
+
+abbrev pub detect-shebang_interpreter {𝓁} : detect-shebang_interpreter-given {𝓁, _}
+detect-shebang_interpreter = record {
+  loop-end = λ now.
+      (2 ≤ now.end)
+      × (now.end ≤ length now.bytes.now)
+      × (now.end ≤ 258);
+  loop-end-measure = λ now. length now.bytes - now.end;
+  env = λ now. now.at ≤ length now.line.now;
+  env-measure = λ now. length now.line - now.at;
+}
+
+abbrev pub detect-shebang_lang {𝓁} : detect-shebang_lang-given {𝓁, _}
+detect-shebang_lang = record {
+  loop-end = λ now. now.end ≤ length now.interpreter.now;
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub record-is_binary {𝓁} : record-is_binary-given {𝓁, _}
+record-is_binary = record {
+  loop-i = λ now.
+      (now.i ≤ length now.bytes.now)
+      × (now.i ≤ 8000)
+      × (has_nul_in now.i now.bytes.now ≡ false);
+  loop-i-measure = λ now. 8000 - now.i;
+}
+
+abbrev pub record-count_lines {𝓁} : record-count_lines-given {𝓁, _}
+record-count_lines = record {
+  loop-i = λ now.
+      (now.i ≤ length now.bytes.now)
+      × (now.newlines ≤ now.i);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub report-lang_slot {𝓁} : report-lang_slot-given {𝓁, _}
+report-lang_slot = record {
+  loop-i = λ now. now.i ≤ length now.langs.old;
+}
+
+abbrev pub report-manifest_slot {𝓁} : report-manifest_slot-given {𝓁, _}
+report-manifest_slot = record {
+  loop-i = λ now. now.i ≤ length now.manifests.old;
+}
+
+abbrev pub index-impl-MemCache-bytes {𝓁} : index-impl-MemCache-bytes-given {𝓁, _}
+index-impl-MemCache-bytes = record {
+  loop-i = λ now. now.i ≤ length now.self.now.entries;
+  loop-i-measure = λ now. length now.self.entries - now.i;
+}
+
+abbrev pub xedge-is_proto_path {𝓁} : xedge-is_proto_path-given {𝓁, _}
+xedge-is_proto_path = record {
+  loop-i = λ now.
+      (now.i ≤ 6)
+      × (6 ≤ length now.bytes.now)
+      × (now.start + 6 ≡ length now.bytes.now);
+  loop-i-measure = λ now. 6 - now.i;
+}
+
+abbrev pub xedge-package_key {𝓁} : xedge-package_key-given {𝓁, _}
+xedge-package_key = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-i-then-eq = λ now. now.i ≤ length now.bytes.now;
+  loop-i-then-eq-measure = λ now. length now.bytes - now.i;
+  loop-i-then-eq-2 = λ now. now.i ≤ length now.bytes.now;
+  loop-i-then-eq-2-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub xedge-segments {𝓁} : xedge-segments-given {𝓁, _}
+xedge-segments = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. length now.rest.now;
+}

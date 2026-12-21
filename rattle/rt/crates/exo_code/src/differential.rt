@@ -1,0 +1,527 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_code`, give the
+//! same answers on the same inputs. The twin's crate root is a `.rs` file, so it is
+//! unconfined, and so are these tests. They are in the Rust dialect.
+
+#![dialect(Rust)]
+
+use crate::*;
+
+fn lang_name(lang: Option<detect::Lang>) -> Option<&'static str> {
+    lang.map(|l| l.name())
+}
+
+#[unconfined]
+fn twin_lang_name(lang: Option<exo_code::Lang>) -> Option<&'static str> {
+    lang.map(|l| l.name())
+}
+
+fn same_class(a: record::TextClass, b: exo_code::TextClass) -> bool {
+    matches!(
+        (a, b),
+        (record::TextClass::Text, exo_code::TextClass::Text)
+            | (record::TextClass::Oversize, exo_code::TextClass::Oversize)
+            | (record::TextClass::Binary, exo_code::TextClass::Binary)
+            | (record::TextClass::NotUtf8, exo_code::TextClass::NotUtf8)
+            | (record::TextClass::Unreadable, exo_code::TextClass::Unreadable)
+    )
+}
+
+fn same_parse(a: record::Parse, b: exo_code::Parse) -> bool {
+    matches!(
+        (a, b),
+        (record::Parse::None, exo_code::Parse::None)
+            | (record::Parse::Ok, exo_code::Parse::Ok)
+            | (record::Parse::Partial, exo_code::Parse::Partial)
+            | (record::Parse::Unsupported, exo_code::Parse::Unsupported)
+            | (record::Parse::FailedTooLarge, exo_code::Parse::FailedTooLarge)
+            | (record::Parse::FailedNesting, exo_code::Parse::FailedNesting)
+            | (record::Parse::FailedLongLines, exo_code::Parse::FailedLongLines)
+            | (record::Parse::FailedNotUtf8, exo_code::Parse::FailedNotUtf8)
+    )
+}
+
+fn same_cache_err(a: codec::CacheError, b: exo_code::CacheError) -> bool {
+    matches!(
+        (a, b),
+        (codec::CacheError::Length, exo_code::CacheError::Length)
+            | (codec::CacheError::Magic, exo_code::CacheError::Magic)
+            | (codec::CacheError::Version, exo_code::CacheError::Version)
+            | (codec::CacheError::Rules, exo_code::CacheError::Rules)
+            | (codec::CacheError::Checksum, exo_code::CacheError::Checksum)
+            | (codec::CacheError::Truncated, exo_code::CacheError::Truncated)
+            | (codec::CacheError::Value, exo_code::CacheError::Value)
+    )
+}
+
+#[unconfined]
+fn copy_record(record: &record::Record) -> exo_code::Record {
+    exo_code::Record {
+        meta: exo_code::BlobMeta {
+            size: record.meta.size,
+            lines: record.meta.lines,
+            class: match record.meta.class {
+                record::TextClass::Text => exo_code::TextClass::Text,
+                record::TextClass::Oversize => exo_code::TextClass::Oversize,
+                record::TextClass::Binary => exo_code::TextClass::Binary,
+                record::TextClass::NotUtf8 => exo_code::TextClass::NotUtf8,
+                record::TextClass::Unreadable => exo_code::TextClass::Unreadable,
+            },
+            shebang: record.meta.shebang.and_then(|l| exo_code::Lang::from_code(l.code())),
+            lang: record.meta.lang.and_then(|l| exo_code::Lang::from_code(l.code())),
+            manifest: record.meta.manifest.and_then(|k| exo_code::ManifestKind::from_code(k.code())),
+            parse: match record.meta.parse {
+                record::Parse::None => exo_code::Parse::None,
+                record::Parse::Ok => exo_code::Parse::Ok,
+                record::Parse::Partial => exo_code::Parse::Partial,
+                record::Parse::Unsupported => exo_code::Parse::Unsupported,
+                record::Parse::FailedTooLarge => exo_code::Parse::FailedTooLarge,
+                record::Parse::FailedNesting => exo_code::Parse::FailedNesting,
+                record::Parse::FailedLongLines => exo_code::Parse::FailedLongLines,
+                record::Parse::FailedNotUtf8 => exo_code::Parse::FailedNotUtf8,
+            },
+            manifest_read: record.meta.manifest_read,
+        },
+        syms: record.syms.clone(),
+        refs: record.refs.clone(),
+        deps: record.deps.clone(),
+        apis: record.apis.clone(),
+    }
+}
+
+#[unconfined]
+fn records_agree(native: &record::Record, twin: &exo_code::Record) -> bool {
+    native.meta.size == twin.meta.size
+        && native.meta.lines == twin.meta.lines
+        && same_class(native.meta.class, twin.meta.class)
+        && lang_name(native.meta.shebang) == twin_lang_name(twin.meta.shebang)
+        && lang_name(native.meta.lang) == twin_lang_name(twin.meta.lang)
+        && native.meta.manifest.map(|k| k.name()) == twin.meta.manifest.map(|k| k.name())
+        && same_parse(native.meta.parse, twin.meta.parse)
+        && native.meta.manifest_read == twin.meta.manifest_read
+        && native.syms == twin.syms
+        && native.refs == twin.refs
+        && native.deps == twin.deps
+        && native.apis == twin.apis
+}
+
+const PATHS: &[&str] = &[
+    "src/lib.rs",
+    "a/b/tool.py",
+    "web/app.js",
+    "web/App.tsx",
+    "cmd/main.go",
+    "ext/FAST.CPP",
+    "Gemfile",
+    "Rakefile",
+    "README.md",
+    "Cargo.toml",
+    "bin/run",
+    "bin/x",
+    "",
+    "a/",
+    ".gitignore",
+];
+
+const CONTENTS: &[&[u8]] = &[
+    b"",
+    b"fn main() {}\n",
+    b"#!/usr/bin/env python3\nprint(1)\n",
+    b"#!/usr/bin/python3.12\n",
+    b"#!/usr/bin/env -S node --no-warnings\n",
+    b"#!/usr/bin/ruby\n",
+    b"#!\xc2\xa0/usr/bin/nodejs\n",
+    b"#!/bin/sh\n",
+    b"\xff\xfe#!python",
+    b"\x00binary",
+    b"caf\xe9\n",
+    b"/// Doc.\npub struct A;\nimpl A {\n    fn m(&self) { helper(); }\n}\nfn helper() {}\n",
+    b"[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[dependencies]\nb = \"2\"\n",
+];
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_detect_and_classify_match_the_twin() {
+    for path in PATHS {
+        for bytes in CONTENTS {
+            assert_eq!(
+                lang_name(detect_lang(path, bytes)),
+                twin_lang_name(exo_code::detect_lang(path, bytes)),
+                "{path}"
+            );
+            assert_eq!(
+                lang_name(shebang_lang(bytes)),
+                twin_lang_name(exo_code::shebang_lang(bytes))
+            );
+            assert_eq!(basename(path), exo_code::basename(path));
+        }
+        assert_eq!(
+            extension_lang(path).map(|inner| inner.map(|l| l.name())),
+            exo_code::extension_lang(path).map(|inner| inner.map(|l| l.name()))
+        );
+        let native = recipe(path, shebang_lang(b"#!/usr/bin/env python\n"));
+        let twin = exo_code::recipe(path, exo_code::shebang_lang(b"#!/usr/bin/env python\n"));
+        assert_eq!(lang_name(native.lang), twin_lang_name(twin.lang));
+        assert_eq!(
+            native.manifest.map(|k| k.name()),
+            twin.manifest.map(|k| k.name())
+        );
+    }
+    for bytes in CONTENTS {
+        for max in [0u64, 1, 10, 100, 2_097_152] {
+            assert!(same_class(classify(bytes, max), exo_code::classify(bytes, max)));
+        }
+        assert_eq!(count_lines(bytes), exo_code::count_lines(bytes));
+        assert_eq!(is_binary(bytes), exo_code::is_binary(bytes));
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_analyze_and_codec_match_the_twin() {
+    let options = Options::DEFAULT;
+    let twin_options = exo_code::Options::DEFAULT;
+    for path in PATHS {
+        for bytes in CONTENTS {
+            let native = analyze(path, bytes, &options);
+            let twin = exo_code::analyze(path, bytes, &twin_options);
+            assert!(records_agree(&native, &twin), "{path}");
+            let key = "0123456789abcdef0123456789abcdef01234567";
+            let native_bytes = encode_record(key, &native);
+            let twin_bytes = exo_code::encode_record(key, &twin);
+            assert_eq!(native_bytes, twin_bytes, "encode {path}");
+            match (decode_record(&native_bytes), exo_code::decode_record(&twin_bytes)) {
+                (Ok((nk, nr)), Ok((tk, tr))) => {
+                    assert_eq!(nk, tk);
+                    assert!(records_agree(&nr, &tr));
+                }
+                (Err(a), Err(b)) => assert!(same_cache_err(a, b)),
+                _ => panic!("decode disagreed on {path}"),
+            }
+            // Cross: native bytes decoded by the twin, and the reverse.
+            match exo_code::decode_record(&native_bytes) {
+                Ok((k, r)) => {
+                    assert_eq!(k, key);
+                    assert!(records_agree(&native, &r) || records_agree(&copy_back(&r), &twin));
+                    let _ = r;
+                }
+                Err(_) => panic!("twin refused native bytes for {path}"),
+            }
+            match decode_record(&twin_bytes) {
+                Ok((k, r)) => {
+                    assert_eq!(k, key);
+                    assert!(records_agree(&r, &twin));
+                }
+                Err(_) => panic!("native refused twin bytes for {path}"),
+            }
+        }
+    }
+    // Hostile codec inputs, including payloads behind a corrected header.
+    let hostile: &[&[u8]] = &[
+        b"",
+        b"EXOFACT\n",
+        &[0u8; 32],
+        &[0xffu8; 40],
+        b"EXOFACT\n\x01\x00\x00\x00\x06\x00\x00\x00",
+    ];
+    for bytes in hostile {
+        agree_decode(bytes);
+    }
+    let sample = analyze("src/a.rs", CONTENTS[11], &options);
+    let good = encode_record("ab", &sample);
+    let mut cut = 0;
+    while cut < good.len() {
+        agree_decode(&good[..cut]);
+        cut += 1;
+    }
+    let payloads: &[&[u8]] = &[
+        &[0x80, 0x00],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00],
+        &[0x80],
+        &[],
+        &[0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01],
+    ];
+    for payload in payloads {
+        let mut bad = good[..32].to_vec();
+        bad.extend_from_slice(payload);
+        reseal(&mut bad);
+        agree_decode(&bad);
+    }
+    let mut at = 32;
+    while at < good.len() {
+        let mut bad = good[..at].to_vec();
+        bad.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        bad.extend_from_slice(&good[at..]);
+        reseal(&mut bad);
+        agree_decode(&bad);
+        at += 1;
+    }
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut n = 0;
+    while n < 200 {
+        let mut bad = good.clone();
+        let flips = 1 + rng.below(3);
+        let mut f = 0;
+        while f < flips && bad.len() > 32 {
+            let spot = 32 + rng.below(bad.len() - 32);
+            bad[spot] = rng.next() as u8;
+            f += 1;
+        }
+        reseal(&mut bad);
+        agree_decode(&bad);
+        n += 1;
+    }
+}
+
+#[unconfined]
+fn agree_decode(bytes: &[u8]) {
+    match (decode_record(bytes), exo_code::decode_record(bytes)) {
+        (Ok((nk, nr)), Ok((tk, tr))) => {
+            assert_eq!(nk, tk);
+            assert!(records_agree(&nr, &tr));
+        }
+        (Err(a), Err(b)) => assert!(same_cache_err(a, b), "{bytes:?}"),
+        _ => panic!("hostile decode disagreed"),
+    }
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x00000100000001b3);
+        i += 1;
+    }
+    hash
+}
+
+fn reseal(bytes: &mut [u8]) {
+    let len = (bytes.len() - 32) as u64;
+    let sum = fnv(&bytes[32..]);
+    bytes[16..24].copy_from_slice(&len.to_le_bytes());
+    bytes[24..32].copy_from_slice(&sum.to_le_bytes());
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+#[unconfined]
+fn copy_back(record: &exo_code::Record) -> record::Record {
+    record::Record {
+        meta: record::BlobMeta {
+            size: record.meta.size,
+            lines: record.meta.lines,
+            class: match record.meta.class {
+                exo_code::TextClass::Text => record::TextClass::Text,
+                exo_code::TextClass::Oversize => record::TextClass::Oversize,
+                exo_code::TextClass::Binary => record::TextClass::Binary,
+                exo_code::TextClass::NotUtf8 => record::TextClass::NotUtf8,
+                exo_code::TextClass::Unreadable => record::TextClass::Unreadable,
+            },
+            shebang: record.meta.shebang.and_then(|l| detect::Lang::from_code(l.code())),
+            lang: record.meta.lang.and_then(|l| detect::Lang::from_code(l.code())),
+            manifest: record.meta.manifest.and_then(|k| detect::ManifestKind::from_code(k.code())),
+            parse: match record.meta.parse {
+                exo_code::Parse::None => record::Parse::None,
+                exo_code::Parse::Ok => record::Parse::Ok,
+                exo_code::Parse::Partial => record::Parse::Partial,
+                exo_code::Parse::Unsupported => record::Parse::Unsupported,
+                exo_code::Parse::FailedTooLarge => record::Parse::FailedTooLarge,
+                exo_code::Parse::FailedNesting => record::Parse::FailedNesting,
+                exo_code::Parse::FailedLongLines => record::Parse::FailedLongLines,
+                exo_code::Parse::FailedNotUtf8 => record::Parse::FailedNotUtf8,
+            },
+            manifest_read: record.meta.manifest_read,
+        },
+        syms: record.syms.clone(),
+        refs: record.refs.clone(),
+        deps: record.deps.clone(),
+        apis: record.apis.clone(),
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_package_key_matches_the_twin() {
+    let cases = [
+        ("pypi", "Acme_Pricing"),
+        ("pypi", "acme.-_pricing"),
+        ("pypi", "_x__Y_"),
+        ("cargo", "pricing_core"),
+        ("nuget", "Acme.Core"),
+        ("npm", "@Acme/Web"),
+        ("go", "Example"),
+    ];
+    for (eco, name) in cases {
+        assert_eq!(package_key(eco, name), exo_code::package_key(eco, name));
+    }
+}
+
+#[derive(Default)]
+struct TwinSource {
+    blobs: Vec<(exo_git::Oid, Vec<u8>)>,
+}
+
+impl TwinSource {
+    #[unconfined]
+    fn add(&mut self, bytes: &[u8]) -> exo_git::Oid {
+        let oid = exo_git::hash_object(exo_git::Kind::Blob, bytes);
+        if !self.blobs.iter().any(|b| b.0 == oid) {
+            self.blobs.push((oid, bytes.to_vec()));
+        }
+        oid
+    }
+}
+
+impl exo_code::BlobSource for TwinSource {
+    #[unconfined]
+    fn size(&mut self, oid: &exo_git::Oid) -> Result<u64, String> {
+        match self.blobs.iter().find(|b| b.0 == *oid) {
+            Some(blob) => Ok(blob.1.len() as u64),
+            None => Err(format!("no object {oid}")),
+        }
+    }
+    #[unconfined]
+    fn read(&mut self, oid: &exo_git::Oid) -> Result<Vec<u8>, String> {
+        match self.blobs.iter().find(|b| b.0 == *oid) {
+            Some(blob) => Ok(blob.1.clone()),
+            None => Err(format!("no object {oid}")),
+        }
+    }
+}
+
+#[derive(Drop, Default)]
+struct NativeSource {
+    blobs: Vec<(exo_git::Oid, Vec<u8>)>,
+}
+
+impl NativeSource {
+    #[unconfined]
+    fn add(&mut self, bytes: &[u8]) -> exo_git::Oid {
+        let oid = exo_git::hash_object(exo_git::Kind::Blob, bytes);
+        let mut i = 0;
+        let mut found = false;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == oid {
+                found = true;
+            }
+            i += 1;
+        }
+        if !found {
+            self.blobs.push((oid, bytes.to_vec()));
+        }
+        oid
+    }
+}
+
+impl index::BlobSource for NativeSource {
+    #[unconfined]
+    fn size(&mut self, oid: &exo_git::Oid) -> Result<u64, String> {
+        let mut i = 0;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == *oid {
+                return Ok(self.blobs[i].1.len() as u64);
+            }
+            i += 1;
+        }
+        Err(format!("no object {oid}"))
+    }
+    #[unconfined]
+    fn read(&mut self, oid: &exo_git::Oid) -> Result<Vec<u8>, String> {
+        let mut i = 0;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == *oid {
+                return Ok(self.blobs[i].1.clone());
+            }
+            i += 1;
+        }
+        Err(format!("no object {oid}"))
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn differential_pipeline_matches_the_twin() {
+    let files_spec: &[(&str, &[u8])] = &[
+        ("src/main.rs", b"fn main() { helper(); }\nfn helper() {}\n"),
+        ("src/util.rs", b"pub fn round(n: u32) -> u32 { n }\n"),
+        ("Cargo.toml", b"[package]\nname = \"mini\"\nversion = \"0.1.0\"\n"),
+        ("py/app.py", b"def run():\n    return 1\n"),
+        ("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n"),
+        ("logo.png", b"\x89PNG\x00\x00binary"),
+        ("latin.txt", b"caf\xe9\n"),
+        ("README.md", b"# mini\n"),
+    ];
+    let mut native_src = NativeSource::default();
+    let mut twin_src = TwinSource::default();
+    let mut native_files = Vec::new();
+    let mut twin_files = Vec::new();
+    for (path, bytes) in files_spec {
+        native_files.push(index::Listed { path: path.to_string(), oid: native_src.add(bytes) });
+        twin_files.push(exo_code::Listed { path: path.to_string(), oid: twin_src.add(bytes) });
+    }
+    let native = update(
+        index::Inputs::default(),
+        &native_files,
+        &mut native_src,
+        &mut index::NoCache,
+        &Options { max_text_bytes: 4096 },
+    );
+    let twin = exo_code::update(
+        exo_code::Inputs::default(),
+        &twin_files,
+        &mut twin_src,
+        &mut exo_code::NoCache,
+        &exo_code::Options { max_text_bytes: 4096 },
+    );
+    assert_eq!(native.inputs.files.len(), twin.inputs.files.len());
+    assert_eq!(native.inputs.oids, twin.inputs.oids);
+    assert_eq!(native.run.extracted, twin.run.extracted);
+    assert_eq!(native.run.bytes_read, twin.run.bytes_read);
+    let mut i = 0;
+    while i < native.inputs.files.len() {
+        assert_eq!(native.inputs.files[i].path, twin.inputs.files[i].path);
+        i += 1;
+    }
+    let mut j = 0;
+    while j < native.inputs.metas.len() {
+        assert_eq!(native.inputs.metas[j].size, twin.inputs.metas[j].size);
+        assert!(same_class(native.inputs.metas[j].class, twin.inputs.metas[j].class));
+        assert_eq!(
+            lang_name(native.inputs.metas[j].lang),
+            twin_lang_name(twin.inputs.metas[j].lang)
+        );
+        assert_eq!(native.inputs.facts[j].blob, twin.inputs.facts[j].blob);
+        assert_eq!(native.inputs.facts[j].syms, twin.inputs.facts[j].syms);
+        j += 1;
+    }
+    let native_sum = summary(&native.inputs);
+    let twin_sum = exo_code::summary(&twin.inputs);
+    assert_eq!(native_sum.files, twin_sum.files);
+    assert_eq!(native_sum.contents, twin_sum.contents);
+    assert_eq!(native_sum.files_without_language, twin_sum.files_without_language);
+    assert_eq!(native_sum.skipped_binary, twin_sum.skipped_binary);
+    assert_eq!(native_sum.syms, twin_sum.syms);
+    assert_eq!(native_sum.refs, twin_sum.refs);
+    assert_eq!(native_sum.deps, twin_sum.deps);
+    let native_graph = build(&native.inputs).unwrap();
+    let twin_graph = exo_code::build(&twin.inputs).unwrap();
+    assert_eq!(exo_graph::encode(&native_graph), exo_graph::encode(&twin_graph));
+}
