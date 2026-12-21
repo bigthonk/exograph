@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use ◌≤◌
+
+abbrev pub digest_len : ℕ
+digest_len = 32
+
+abbrev pub block_len : ℕ
+block_len = 64
+
+abbrev pub hkdf_max_output : ℕ
+hkdf_max_output = 8160
+
+abbrev pub within_hkdf_limit : ℕ → Type 0
+within_hkdf_limit n = n ≤ hkdf_max_output

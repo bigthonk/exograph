@@ -1,0 +1,302 @@
+//! Known answers: the HMAC-SHA-256 cases of RFC 4231 and the HKDF-SHA-256 cases of
+//! RFC 5869 (appendix A, cases 1 to 3). Each expected value is the RFC's.
+//! Differential tests check the same inputs against `//rust/crates/exo_hkdf`.
+
+use super::*;
+use exo_hash::{hex_decode, hex_encode};
+
+#[unconfined]
+fn h(s: &str) -> Vec<u8> {
+    match hex_decode(s) {
+        Some(v) => v,
+        None => panic!("bad hex in a test"),
+    }
+}
+
+#[unconfined]
+fn repeat(byte: u8, n: usize) -> Vec<u8>
+    ensures { length result ≡ n }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(byte);
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn range(from: u8, to_inclusive: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut x = from;
+    loop {
+        out.push(x);
+        if x == to_inclusive {
+            break;
+        }
+        x = x.wrapping_add(1);
+    }
+    out
+}
+
+#[unconfined]
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[test]
+#[unconfined]
+fn rfc4231_cases() {
+    let long_key = repeat(0xaa, 131);
+    let want1 = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
+    let key1 = repeat(0x0b, 20);
+    assert!(hex_encode(&hmac_sha256(&key1, b"Hi There")) == want1);
+    assert!(hmac_sha256_verify(&key1, b"Hi There", &h(want1)));
+
+    let want2 = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+    assert!(hex_encode(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")) == want2);
+    assert!(hmac_sha256_verify(b"Jefe", b"what do ya want for nothing?", &h(want2)));
+
+    let want3 = "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe";
+    let key3 = repeat(0xaa, 20);
+    let data3 = repeat(0xdd, 50);
+    assert!(hex_encode(&hmac_sha256(&key3, &data3)) == want3);
+    assert!(hmac_sha256_verify(&key3, &data3, &h(want3)));
+
+    let want4 = "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b";
+    let key4 = range(1, 25);
+    let data4 = repeat(0xcd, 50);
+    assert!(hex_encode(&hmac_sha256(&key4, &data4)) == want4);
+    assert!(hmac_sha256_verify(&key4, &data4, &h(want4)));
+
+    let want6 = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54";
+    assert!(
+        hex_encode(&hmac_sha256(
+            &long_key,
+            b"Test Using Larger Than Block-Size Key - Hash Key First"
+        )) == want6
+    );
+    assert!(hmac_sha256_verify(
+        &long_key,
+        b"Test Using Larger Than Block-Size Key - Hash Key First",
+        &h(want6)
+    ));
+
+    let want7 = "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2";
+    let data7 = b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.";
+    assert!(hex_encode(&hmac_sha256(&long_key, data7)) == want7);
+    assert!(hmac_sha256_verify(&long_key, data7, &h(want7)));
+}
+
+/// RFC 4231 case 5: the tag truncated to 128 bits.
+#[test]
+#[unconfined]
+fn rfc4231_truncated_case() {
+    let key = repeat(0x0c, 20);
+    let tag = hmac_sha256(&key, b"Test With Truncation");
+    assert!(hex_encode(&tag[..16]) == "a3b6167473100ee06e0c796c2955552b");
+}
+
+#[test]
+#[unconfined]
+fn verify_refuses_a_wrong_or_short_tag() {
+    let tag = hmac_sha256(b"key", b"data");
+    let mut wrong = tag;
+    wrong[31] ^= 1;
+    assert!(!hmac_sha256_verify(b"key", b"data", &wrong));
+    assert!(!hmac_sha256_verify(b"key", b"data", &tag[..31]));
+    assert!(!hmac_sha256_verify(b"key", b"data", b""));
+    assert!(!hmac_sha256_verify(b"kez", b"data", &tag));
+}
+
+#[test]
+#[unconfined]
+fn a_key_of_exactly_one_block_is_not_hashed() {
+    let k64 = repeat(7, 64);
+    let k65 = repeat(7, 65);
+    assert!(!same_bytes(&hmac_sha256(&k64, b"m"), &hmac_sha256(&k65, b"m")));
+    assert!(same_bytes(
+        &hmac_sha256(&k65, b"m"),
+        &hmac_sha256(&exo_hash::sha256(&k65), b"m")
+    ));
+}
+
+#[test]
+#[unconfined]
+fn streaming_matches_one_shot() {
+    let data = range(0, 200);
+    let whole = hmac_sha256(b"secret", &data);
+    let mut cut = 0;
+    while cut <= data.len() {
+        let mut mac = HmacSha256::new(b"secret");
+        mac.update(&data[..cut]);
+        mac.update(&data[cut..]);
+        assert!(same_bytes(&mac.finalize(), &whole));
+        cut += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn debug_shows_no_key() {
+    let shown = format!("{:?}", HmacSha256::new(b"hunter2"));
+    assert!(shown == "HmacSha256 { .. }");
+}
+
+#[unconfined]
+fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> (String, String) {
+    let prk = hkdf_extract(salt, ikm);
+    let mut okm = repeat(0, len);
+    assert!(hkdf_expand(&prk, info, &mut okm) == Ok(()));
+    (hex_encode(&prk), hex_encode(&okm))
+}
+
+#[test]
+#[unconfined]
+fn rfc5869_case_1() {
+    let salt = range(0x00, 0x0c);
+    let ikm = repeat(0x0b, 22);
+    let info = range(0xf0, 0xf9);
+    let (prk, okm) = hkdf(&salt, &ikm, &info, 42);
+    assert!(prk == "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5");
+    assert!(
+        okm == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    );
+}
+
+#[test]
+#[unconfined]
+fn rfc5869_case_2() {
+    let salt = range(0x60, 0xaf);
+    let ikm = range(0x00, 0x4f);
+    let info = range(0xb0, 0xff);
+    let (prk, okm) = hkdf(&salt, &ikm, &info, 82);
+    assert!(prk == "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244");
+    assert!(
+        okm == "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87"
+    );
+}
+
+/// Case 3: empty salt and info. The salt stands for 32 zero bytes.
+#[test]
+#[unconfined]
+fn rfc5869_case_3() {
+    let ikm = repeat(0x0b, 22);
+    let (prk, okm) = hkdf(b"", &ikm, b"", 42);
+    assert!(prk == "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04");
+    assert!(
+        okm == "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+    );
+    let zeros = [0u8; 32];
+    assert!(same_bytes(
+        &hkdf_extract(b"", &ikm),
+        &hkdf_extract(&zeros, &ikm)
+    ));
+}
+
+#[test]
+#[unconfined]
+fn expand_to_the_limit_and_past_it() {
+    let prk = hkdf_extract(b"", b"x");
+    let mut most = repeat(0, HKDF_MAX_OUTPUT);
+    assert!(hkdf_expand(&prk, b"", &mut most) == Ok(()));
+    assert!(most.len() == HKDF_MAX_OUTPUT);
+    let mut tail = [0u8; 16];
+    let mut t = 0;
+    while t < 16 {
+        tail[t] = most[HKDF_MAX_OUTPUT - 16 + t];
+        t += 1;
+    }
+    assert!(hex_encode(&tail) == "ec50caef6aac4e368c8ea05f96cfe1ec");
+    let mut too_many = repeat(0xee, HKDF_MAX_OUTPUT + 1);
+    assert!(hkdf_expand(&prk, b"", &mut too_many) == Err(HkdfError::OutputTooLong));
+    let mut i = 0;
+    while i < too_many.len() {
+        assert!(too_many[i] == 0xee);
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn expand_of_nothing_and_a_prefix() {
+    let prk = hkdf_extract(b"salt", b"ikm");
+    let mut empty: [u8; 0] = [];
+    assert!(hkdf_expand(&prk, b"info", &mut empty) == Ok(()));
+    let mut long = [0u8; 100];
+    let mut short = [0u8; 33];
+    assert!(hkdf_expand(&prk, b"info", &mut long) == Ok(()));
+    assert!(hkdf_expand(&prk, b"info", &mut short) == Ok(()));
+    assert!(same_bytes(&long[..33], &short[..]));
+}
+
+/// The native crate matches the Rust twin on the RFC inputs and on the length bound.
+#[test]
+#[unconfined]
+fn differential_matches_rust_twin() {
+    let key1 = repeat(0x0b, 20);
+    assert!(same_bytes(
+        &hmac_sha256(&key1, b"Hi There"),
+        &exo_hkdf::hmac_sha256(&key1, b"Hi There")
+    ));
+    assert!(
+        hmac_sha256_verify(b"Jefe", b"what do ya want for nothing?", &h(
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        )) == exo_hkdf::hmac_sha256_verify(
+            b"Jefe",
+            b"what do ya want for nothing?",
+            &h("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+        )
+    );
+
+    let salt = range(0x00, 0x0c);
+    let ikm = repeat(0x0b, 22);
+    let info = range(0xf0, 0xf9);
+    assert!(same_bytes(
+        &hkdf_extract(&salt, &ikm),
+        &exo_hkdf::hkdf_extract(&salt, &ikm)
+    ));
+    let prk = hkdf_extract(&salt, &ikm);
+    let mut ours = repeat(0, 42);
+    let mut theirs = repeat(0, 42);
+    assert!(hkdf_expand(&prk, &info, &mut ours) == Ok(()));
+    assert!(exo_hkdf::hkdf_expand(&prk, &info, &mut theirs).is_ok());
+    assert!(same_bytes(&ours, &theirs));
+
+    let mut ours_long = repeat(0xee, HKDF_MAX_OUTPUT + 1);
+    let mut theirs_long = repeat(0xee, HKDF_MAX_OUTPUT + 1);
+    assert!(hkdf_expand(&prk, b"", &mut ours_long) == Err(HkdfError::OutputTooLong));
+    assert!(exo_hkdf::hkdf_expand(&prk, b"", &mut theirs_long).is_err());
+    assert!(same_bytes(&ours_long, &theirs_long));
+
+    let long_key = repeat(0xaa, 131);
+    let data7 = b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.";
+    assert!(same_bytes(
+        &hmac_sha256(&long_key, data7),
+        &exo_hkdf::hmac_sha256(&long_key, data7)
+    ));
+
+    let mut cut = 0;
+    let data = range(0, 64);
+    while cut <= data.len() {
+        let mut mac = HmacSha256::new(b"k");
+        mac.update(&data[..cut]);
+        mac.update(&data[cut..]);
+        let mut twin = exo_hkdf::HmacSha256::new(b"k");
+        twin.update(&data[..cut]);
+        twin.update(&data[cut..]);
+        assert!(same_bytes(&mac.finalize(), &twin.finalize()));
+        cut += 1;
+    }
+}
