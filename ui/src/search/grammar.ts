@@ -285,12 +285,16 @@ export function formatTypedQuery(state: SearchState): string {
   if (state.author.principal && tokenSafe(state.author.principal)) {
     tokens.push(`for:${state.author.principal}`);
   }
-  for (const vault of state.vault) tokens.push(`vault:${vault}`);
+  for (const vault of state.vault) {
+    if (tokenSafe(vault)) tokens.push(`vault:${vault}`);
+  }
   if (state.path && tokenSafe(state.path)) tokens.push(`path:${state.path}`);
   if (state.author.model && tokenSafe(state.author.model)) {
     tokens.push(`model:${state.author.model}`);
   }
-  for (const cat of state.cat) tokens.push(`cat:${cat}`);
+  for (const cat of state.cat) {
+    if (tokenSafe(cat)) tokens.push(`cat:${cat}`);
+  }
   if (state.author.kind === 'human') tokens.push('is:human');
   if (state.author.kind === 'ai') tokens.push('is:ai');
   if (state.superseded) tokens.push('is:superseded');
@@ -331,10 +335,15 @@ export function paletteSearchArgs(query: string): SearchArgs | null {
   const parsed = parseTypedQuery(query);
   const q = parsed.q.trim();
   if (!q) return null;
-  return {
+  const args: SearchArgs = {
     query: q,
     scope: ['notes'],
     limit: 8,
     verbosity: 'detailed',
   };
+  if (parsed.vault.length > 0) args.vault = [...parsed.vault];
+  if (parsed.path) args.path = parsed.path;
+  if (Object.keys(parsed.author).length > 0) args.author = { ...parsed.author };
+  if (parsed.cat.length > 0) args.kind = [...parsed.cat];
+  return args;
 }

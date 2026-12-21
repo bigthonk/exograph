@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { ApiError } from '../api/client';
 import type { Hit } from '../api/generated';
 import { useApi } from '../app/session-context';
-import { paletteSearchArgs } from '../search/grammar';
+import { filterHits } from '../search/filters';
+import { paletteSearchArgs, parseTypedQuery } from '../search/grammar';
 
 export const PALETTE_DEBOUNCE_MS = 120;
 
@@ -24,19 +25,27 @@ interface Settled {
 
 export function usePaletteHits(query: string, enabled: boolean): PaletteHits {
   const api = useApi();
+  const parsed = enabled ? parseTypedQuery(query) : null;
   const args = enabled ? paletteSearchArgs(query) : null;
-  const key = args === null ? null : JSON.stringify(args);
+  const key = args === null || parsed === null ? null : JSON.stringify({ args, parsed });
   const [settled, setSettled] = useState<Settled | null>(null);
 
   useEffect(() => {
     if (key === null) return;
-    const parsed = JSON.parse(key) as NonNullable<ReturnType<typeof paletteSearchArgs>>;
+    const request = JSON.parse(key) as {
+      args: NonNullable<ReturnType<typeof paletteSearchArgs>>;
+      parsed: ReturnType<typeof parseTypedQuery>;
+    };
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api.call('search', parsed, { signal: controller.signal }).then(
+      api.call('search', request.args, { signal: controller.signal }).then(
         (answer) => {
           if (controller.signal.aborted) return;
-          setSettled({ key, hits: answer.hits ?? [], error: undefined });
+          setSettled({
+            key,
+            hits: filterHits(answer.hits ?? [], request.parsed),
+            error: undefined,
+          });
         },
         (cause: unknown) => {
           if (controller.signal.aborted) return;

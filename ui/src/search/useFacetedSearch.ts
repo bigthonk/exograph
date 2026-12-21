@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
-import type { Hit, SearchResult } from '../api/generated';
+import type { Hit, SearchResult, Unindexed } from '../api/generated';
 import { useApi } from '../app/session-context';
 import { filterHits } from './filters';
 import { hasClientFilter, toSearchArgs, type SearchState } from './grammar';
@@ -40,6 +40,37 @@ interface Settled {
 
 const EMPTY_ACC: Acc = { hits: [], scanned: 0, result: undefined, cursor: undefined, pages: 0 };
 
+function mergeUnindexed(
+  prev: Unindexed | undefined,
+  next: Unindexed | undefined,
+): Unindexed | undefined {
+  if (!prev) return next;
+  if (!next) return prev;
+  const repos = [...new Set([...(prev.repos ?? []), ...(next.repos ?? [])])];
+  return {
+    ...(repos.length > 0 ? { repos } : {}),
+    ...(prev.notes || next.notes ? { notes: true as const } : {}),
+  };
+}
+
+/** Keeps banners from every page. A later page must not hide an earlier omission. */
+function mergeResult(prev: SearchResult | undefined, page: SearchResult): SearchResult {
+  if (!prev) return page;
+  const skipped = [...(prev.skipped ?? []), ...(page.skipped ?? [])];
+  const partial = [...(prev.partial ?? []), ...(page.partial ?? [])];
+  const resolved = [...(prev.resolved ?? []), ...(page.resolved ?? [])];
+  const unindexed = mergeUnindexed(prev.unindexed, page.unindexed);
+  return {
+    ...page,
+    ...(skipped.length > 0 ? { skipped } : {}),
+    ...(partial.length > 0 ? { partial } : {}),
+    ...(resolved.length > 0 ? { resolved } : {}),
+    ...(unindexed ? { unindexed } : {}),
+    ...(prev.cut || page.cut ? { cut: true as const } : {}),
+    ...(prev.match === 'partial' || page.match === 'partial' ? { match: 'partial' as const } : {}),
+  };
+}
+
 async function fetchPages(
   api: ReturnType<typeof useApi>,
   state: SearchState,
@@ -47,6 +78,8 @@ async function fetchPages(
   signal: AbortSignal,
 ): Promise<Acc> {
   const client = hasClientFilter(state);
+  const matchedBefore = from.hits.length;
+  const pagesBefore = from.pages;
   let next = from;
   while (!signal.aborted) {
     const args = toSearchArgs(state, {
@@ -60,11 +93,14 @@ async function fetchPages(
     next = {
       hits: [...next.hits, ...kept],
       scanned: next.scanned + pageHits.length,
-      result: answer,
+      result: mergeResult(next.result, answer),
       cursor: answer.more ? answer.cursor : undefined,
       pages: next.pages + 1,
     };
-    const enough = !client || next.hits.length >= MATCH_TARGET || next.pages >= MAX_PAGES;
+    const enough =
+      !client ||
+      next.hits.length - matchedBefore >= MATCH_TARGET ||
+      next.pages - pagesBefore >= MAX_PAGES;
     if (!answer.more || enough) break;
   }
   return next;

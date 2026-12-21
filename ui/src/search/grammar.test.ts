@@ -69,11 +69,13 @@ describe('search URL grammar', () => {
   });
 
   it('asks the palette for eight detailed note hits', () => {
-    expect(paletteSearchArgs('refund vault:eng')).toEqual({
+    expect(paletteSearchArgs('refund vault:eng is:human')).toEqual({
       query: 'refund',
       scope: ['notes'],
       limit: 8,
       verbosity: 'detailed',
+      vault: ['eng'],
+      author: { kind: 'human' },
     });
     expect(paletteSearchArgs('prov:stated')).toBeNull();
   });
@@ -91,5 +93,12 @@ describe('search URL grammar', () => {
     expect(state.author.id).toBe('abcd');
     expect(state.author.agent).toBe('pair bot');
     expect(state.path).toBe('notes/a b');
+  });
+
+  it('round-trips a typed query through the field text', () => {
+    const typed =
+      'refund window prov:stated by:abcd1234 vault:eng path:notes/** cat:decision is:ai is:drifted';
+    const state = parseTypedQuery(typed);
+    expect(parseTypedQuery(formatTypedQuery(state))).toEqual(state);
   });
 });

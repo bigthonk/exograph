@@ -56,6 +56,9 @@ export default function SearchPage() {
       setDraft(formatTypedQuery(state));
       setCursor(0);
       setReader(null);
+    } else {
+      // Consume the mark so a later Back to this URL still restores the field.
+      setOwnWrite(null);
     }
   }
 
@@ -106,6 +109,10 @@ export default function SearchPage() {
       const inList = target instanceof HTMLElement && target.closest(`#${CSS.escape(listId)}`);
       if (!inField && !inList) return;
       if (hits.length === 0) return;
+      const draftSynced =
+        serializeSearchParams(parseTypedQuery(draft, draftBase(state))).toString() ===
+        params.toString();
+      if (search.loading || !draftSynced) return;
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         setCursor((selected + 1) % hits.length);
@@ -136,7 +143,7 @@ export default function SearchPage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [hits, listId, selected]);
+  }, [draft, hits, listId, params, search.loading, selected, state]);
 
   const write = (next: SearchState) => {
     setOwnWrite(null);
@@ -283,9 +290,11 @@ function draftBase(state: SearchState): SearchState {
   if (state.author.kind === 'mixed' || state.author.kind === 'unknown') {
     author.kind = state.author.kind;
   }
-  if (state.author.agent?.includes(' ')) author.agent = state.author.agent;
-  if (state.author.principal?.includes(' ')) author.principal = state.author.principal;
-  if (state.author.model?.includes(' ')) author.model = state.author.model;
+  if (state.author.agent && /\s/.test(state.author.agent)) author.agent = state.author.agent;
+  if (state.author.principal && /\s/.test(state.author.principal)) {
+    author.principal = state.author.principal;
+  }
+  if (state.author.model && /\s/.test(state.author.model)) author.model = state.author.model;
   return {
     ...EMPTY_STATE,
     mode: state.mode,
@@ -294,7 +303,9 @@ function draftBase(state: SearchState): SearchState {
     until: state.until,
     as_of: state.as_of,
     author,
-    path: state.path.includes(' ') ? state.path : '',
+    path: /\s/.test(state.path) ? state.path : '',
+    vault: state.vault.filter((vault) => /\s/.test(vault)),
+    cat: state.cat.filter((cat) => /\s/.test(cat)),
   };
 }
 

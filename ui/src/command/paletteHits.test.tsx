@@ -102,6 +102,26 @@ describe('palette note hits', () => {
     expect(router.state.location.pathname).toBe('/inspect');
   });
 
+  it('passes palette vault and author facets into the live note search', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: { more: false, hits: [NOTE] } });
+    renderApp(client);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('refund vault:eng is:human');
+    await waitFor(() => {
+      expect(client.calls.some((call) => call.tool === 'search')).toBe(true);
+    });
+    expect(client.calls.find((call) => call.tool === 'search')?.args).toEqual({
+      query: 'refund',
+      scope: ['notes'],
+      limit: 8,
+      verbosity: 'detailed',
+      vault: ['eng'],
+      author: { kind: 'human' },
+    });
+  });
+
   it('passes palette facets through to Search', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: { more: false, hits: [] } });

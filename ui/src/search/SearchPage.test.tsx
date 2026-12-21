@@ -259,6 +259,111 @@ describe('the Search view', () => {
     expect(router.state.location.search).toContain('payments.md');
   });
 
+  it('restores the field when Back returns to an earlier query', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await user.type(field, 'alpha');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=alpha');
+    });
+    await router.navigate('/search?q=beta');
+    await waitFor(() => {
+      expect(field).toHaveValue('beta');
+    });
+    await router.navigate(-1);
+    await waitFor(() => {
+      expect(field).toHaveValue('alpha');
+    });
+    await new Promise((resolve) => {
+      window.setTimeout(resolve, 200);
+    });
+    expect(router.state.location.search).toContain('q=alpha');
+    expect(field).toHaveValue('alpha');
+  });
+
+  it('does not open a stale hit while the next query is still loading', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const inner = client.call.bind(client);
+    let hold = false;
+    client.call = (tool, args) => {
+      if (tool === 'search' && hold) {
+        return new Promise(() => undefined);
+      }
+      return inner(tool, args);
+    };
+    const router = renderApp(client, '/search?q=refund');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await screen.findByRole('list', { name: 'Search results' });
+    hold = true;
+    await user.clear(field);
+    await user.type(field, 'window');
+    field.focus();
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/search');
+  });
+
+  it('keeps a banner from an earlier page after the next page arrives', async () => {
+    const client = fakeClient();
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      const cursor = (args as { cursor?: string }).cursor;
+      if (!cursor) {
+        return Promise.resolve(
+          result([NOTE], {
+            more: true,
+            cursor: 'page-2',
+            skipped: [{ scope: 'code', filter: 'prov' }],
+          }) as never,
+        );
+      }
+      return Promise.resolve(
+        result([{ ...NOTE, loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' } }]) as never,
+      );
+    };
+    renderApp(client, '/search?q=refund&prov=stated');
+    expect(await screen.findByText('Skipped code: prov')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(client.calls.filter((call) => call.tool === 'search').length).toBeGreaterThan(1);
+    });
+    expect(screen.getByText('Skipped code: prov')).toBeInTheDocument();
+  });
+
+  it('fetches another filtered batch when More is pressed', async () => {
+    const user = userEvent.setup();
+    const inferred: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' },
+      ...(NOTE.line ? { line: { ...NOTE.line, provenance: 'inferred' as const } } : {}),
+    };
+    const client = fakeClient();
+    let pages = 0;
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      pages += 1;
+      return Promise.resolve(
+        result(pages <= 5 ? [inferred] : [NOTE], {
+          more: true,
+          cursor: `page-${String(pages + 1)}`,
+        }) as never,
+      );
+    };
+    renderApp(client, '/search?q=refund&prov=stated');
+    const more = await screen.findByRole('button', { name: 'More' });
+    const before = client.calls.filter((call) => call.tool === 'search').length;
+    expect(before).toBe(5);
+    await user.click(more);
+    await waitFor(() => {
+      expect(client.calls.filter((call) => call.tool === 'search').length).toBeGreaterThan(
+        before + 1,
+      );
+    });
+  });
+
   it('writes the category facet into the URL', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });
