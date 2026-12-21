@@ -23,9 +23,7 @@ from Rattle.exo_text_rt.crate.needs use
 from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
 from Rattle.exo_text_rt.specs.Order use same_query
 from Rattle.exo_text_rt.specs.Plan use qcmp
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
-from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
-from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
 from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, keys, pick
 from Rattle.core.specs.Traits.Iterator.Counted use Counted, IsExact, WhileExact
 from std.Option use Option, none, some
