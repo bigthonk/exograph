@@ -48,8 +48,9 @@ files, so their functions are `#[partial]` and `#[unconfined]`. The rows it buil
 `Tables` is not `Debug`, and a derived `Debug` that calls a rust `Debug` impl is
 rejected unless the function is unconfined. The twin crates `exo_notes` and
 `exo_text` stay `test_deps`. No access check is ported: `build` asks
-`VaultId::parse` only whether a vault id is canonical. The visibility gate belongs
-to the exo_access stream. This crate does not touch `exo_notes_gate`.
+`VaultId::parse` only whether a vault id is canonical. The visibility gate, the
+queries, and search belong to `exo_notes_gate_rt`. This crate does not touch
+`exo_notes_gate`.
 
 `Index::seal` is the only way to make an `Index`. It refuses a table that breaks a
 row rule, with the twin's message, and on success stores the parts together with the
@@ -325,11 +326,12 @@ a part not ported yet. No goal is closed by weakening a contract.
    only in the error text: both seals still agree on whether they succeed or refuse.
    The production caller, `World::index`, builds rows from vaults it listed itself,
    so this message appears only if that build has a bug.
-7. **Not ported yet:** the gate (exo_access stream), the queries (`names`, `lines`,
-   `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), and search.
-   Queries need the gate, which this stream does not touch. Search reads the word
-   index and the gate. `build`, `World` and `load_root` are ported and tested
-   against the twin; they have no contract that the index equals the twin's.
+7. **The gate, the queries, and search are not in this crate.** The twin's
+   `gate.rs`, the query modules (`names`, `lines`, `read`, `links`, `citing`,
+   `readset`, `out`, `error`, `glob`), and `search.rs` go into
+   `exo_notes_gate_rt`, which depends on `exo_notes_rt`. `build`, `World` and
+   `load_root` are ported and tested against the twin; they have no contract
+   that the index equals the twin's.
 8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
    adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
    in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
