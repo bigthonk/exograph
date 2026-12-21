@@ -34,6 +34,11 @@ from native.Bool use ltb-eq-true_iff
 from native.List use length-take
 from Rattle.exo_inflate_rt.specs.Tables use length_code_order
 from std.Bool use ◌&&◌, ◌||◌
+from Rattle.exo_inflate_rt.crate.proofs.Blocks use
+    grows-next_block, if-last, if-more, next-block, next-no-block, next-no-kind, next-no-last, state-if
+from Rattle.exo_inflate_rt.crate.proofs.Grows use state, step-grows
+from Rattle.exo_inflate_rt.specs.Claims use Inflates, Reads
+from Rattle.exo_inflate_rt.specs.Deflate use blocks, inflate, next_block
 from Rattle.exo_inflate_rt.crate.proofs.Steps use
     step-end, step-far, step-literal, step-match, step-no-distance, step-no-length, step-no-symbol
 from Rattle.exo_inflate_rt.specs.Deflate use block, stored, fixed_distances, fixed_lengths, next_symbol, copies_of, copy_back, match_distance, match_length, next_run, run, runs
@@ -1319,3 +1324,120 @@ inflate-dynamic-returns-clause-twin known =
     let lits-is = rw known.in-Some.is at known.new-literals.ensures.value in
     let dists-is = rw known.in-Some-new.is at known.new-distances.ensures.value in
     rw (got.4, known.end-out) (rw (lits-is, pl, dists-is, pd) at known.symbols.ensures.twin)
+
+-- ---- the stream
+
+-- a parser that fails gives `Invalid`, and `TooSmall` too
+reads-none : {input out : List ℕ} {answer : Option (List ℕ × List ℕ)}
+    → answer ≡ none → (e : Error) → Reads input out answer (Err e)
+reads-none is Error.Invalid = is
+reads-none is Error.TooSmall = λ all e. let bad : none ≡ some all = sym is ∙ e in absurd cc
+
+inflates-none : {input out : List ℕ} → blocks (bits input) ≡ none → (e : Error) → Inflates input out (Err e)
+unfolding inflate and_then
+inflates-none {input} {out} b e = let i : inflate input ≡ none = rw b refl in reads-none {input = input} {out = out} i e
+
+-- the blocks so far, and the next, do not fit
+inflates-grows : {input out S U r : List ℕ} {t : Turn (List ℕ)}
+    → Looping next_block S U (blocks (bits input))
+    → next_block S U ≡ some (t, r)
+    → length out < length (state t)
+    → Inflates input out (Err Error.TooSmall)
+unfolding inflate and_then
+inflates-grows {input} {out} it e lt all is =
+    let (x, rest, one, two) = then_gave (blocks (bits input)) _ all is in
+    let f : (x, drop (length input - length rest / 8) input) ≡ all = cc two in
+    let g = step-grows next_block grows-next_block it e (x, rest) one in
+    rw (← f) (omega (lt, g))
+
+-- a block that fails
+end-fails : {input out S U U1 U2 o l : List ℕ} {last kind room : ℕ}
+    → Looping next_block S U (blocks (bits input))
+    → number 1 U ≡ some (last, U1) → number 2 U1 ≡ some (kind, U2)
+    → length out ≡ room
+    → (e : Error) → Gives (block kind S U2) room o l (Err e) → Inflates input out (Err e)
+unfolding ◌leaving◌
+end-fails {out = out} it e1 e2 rm Error.Invalid g =
+    inflates-none {out = out} (sym (loop-fails _ it {rest = []} (next-no-block e1 e2 g))) Error.Invalid
+end-fails {input = input} {out = out} {S = S} {U2 = U2} {last = last} {kind = kind} it e1 e2 rm Error.TooSmall g =
+    by (block kind S U2) refl
+  where
+    by : (b : Option (List ℕ × List ℕ)) → block kind S U2 ≡ b → Inflates input out (Err Error.TooSmall)
+    by none b = inflates-none {out = out} (sym (loop-fails _ it {rest = []} (next-no-block e1 e2 b))) Error.TooSmall
+    by (some (x, r)) b =
+        inflates-grows it (next-block e1 e2 b) (rw (state-if {x = x} (last == 1)) (omega (rm, g (x, r) b)))
+
+pub inflate-inflate-loop-last-init : needs.inflate-inflate-loop-last-init-goal
+inflate-inflate-loop-last-init known =
+    let at = known.at-bits.ensures.value in
+    rw (at.0, at.1, at.2) (loop-starts _ _ _, omega, omega, refl)
+
+pub inflate-inflate-returns-in_err-last-clause-twin : needs.inflate-inflate-returns-in_err-last-clause-twin-goal
+unfolding ◌leaving◌
+inflate-inflate-returns-in_err-last-clause-twin known =
+    let failed = rw known.in_err-last.is at known.take-last.ensures.twin in
+    inflates-none {out = known.args.out.new} (sym (loop-fails _ known.loop-last.invariant.0 {rest = []} (next-no-last (failed omega))))
+      known.in_err-last.field-0
+
+pub inflate-inflate-returns-in_err-kind-clause-twin : needs.inflate-inflate-returns-in_err-kind-clause-twin-goal
+unfolding ◌leaving◌
+inflate-inflate-returns-in_err-kind-clause-twin known =
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let failed = rw known.in_err-kind.is at known.take-kind.ensures.twin in
+    inflates-none {out = known.args.out.new} (sym (loop-fails _ known.loop-last.invariant.0 {rest = []} (next-no-kind e1 (failed omega))))
+      known.in_err-kind.field-0
+
+pub inflate-inflate-returns-in_err-end-clause-twin : needs.inflate-inflate-returns-in_err-end-clause-twin-goal
+inflate-inflate-returns-in_err-end-clause-twin known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let g = rw known.in_err-end.is at known.block-end.ensures.twin in
+    let b = known.borrow-block.new in
+    end-fails {o = known.borrow-block-2.new} {l = unread b.word b.count b.next known.args.input.now}
+      inv.0 e1 e2 (ap length known.end-out ∙ known.borrow-block-2.length) known.in_err-end.field-0 g
+
+pub inflate-inflate-returns-then-last-eq1-clause-twin :
+    needs.inflate-inflate-returns-then-last-eq1-clause-twin-goal
+unfolding inflate and_then ◌leaving◌
+inflate-inflate-returns-then-last-eq1-clause-twin known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let fin = loop-ends _ inv.0 (rw (if-last known.if-last-eq1.is) at step) in
+    let b = known.borrow-block.new in
+    let n = known.in_ok-end.field-0 in
+    let O = known.borrow-block-2.new in
+    let input = known.args.input.now in
+    let arith : length input - length (unread b.word b.count b.next input) / 8 ≡ b.next - b.count / 8 =
+      rw (length-unread b.word b.count b.next input) (omega v.2) in
+    let eqn : inflate input ≡ some (take n O, drop (b.next - b.count / 8) input) =
+      rw (sym fin) (ap (λ k. some (take n O, drop k input)) arith) in
+    rw (known.end-out, known.bytes_taken.ensures.value) (eqn, v.1, omega v.2)
+
+pub inflate-inflate-loop-last-preserved : needs.inflate-inflate-loop-last-preserved-goal
+inflate-inflate-loop-last-preserved known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let turned = loop-turns _ inv.0 (takes-next_block _) (rw (if-more known.if-last-eq1.is) at step) in
+    (turned.0, v.1, v.2, known.borrow-block-2.length ∙ inv.3)
+
+pub inflate-inflate-loop-last-smaller : needs.inflate-inflate-loop-last-smaller-goal
+inflate-inflate-loop-last-smaller known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let turned = loop-turns _ inv.0 (takes-next_block _) (rw (if-more known.if-last-eq1.is) at step) in
+    let a = known.loop-last.bits in
+    let b = known.borrow-block.new in
+    fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1

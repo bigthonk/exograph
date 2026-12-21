@@ -37,6 +37,12 @@ mod _ (step : List ℕ → Parser (Turn (List ℕ))) (each : Lengthens step) whe
       → Looping step s input answer → (all : List ℕ × List ℕ) → answer ≡ some all → length s ≤ length all.0
   looping-grows {s} {input} it all is = at_most-grows (suc it.turns) (again s) input all (it.gives ∙ is)
 
+  -- and its answer is at least as long as the output after its next turn
+  pub step-grows : {s input r : List ℕ} {t : Turn (List ℕ)} {answer : Option (List ℕ × List ℕ)}
+      → Looping step s input answer → step s input ≡ some (t, r)
+      → (all : List ℕ × List ℕ) → answer ≡ some all → length (state t) ≤ length all.0
+  step-grows {r = r} {t = t} it e all is = at_most-grows it.turns t r all (rw e at it.gives ∙ is)
+
 -- ---- copies
 
 pub length-copy_back : (n d : ℕ) (out : List ℕ) → length (copy_back n d out) ≡ length out + n
