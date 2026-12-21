@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
-from RattleGenerated.Prelude use pos, ◌≤ℤ◌
+from RattleGenerated.Prelude use pos, ◌≤ℤ◌, ◌⊎◌
 from RattleIntegers.Integer use positive_part
 from Rattle.exo_trust_rt.crate.given use
     host-ipv4-given, host-ipv6-given, host-parse_host-given,
@@ -27,7 +27,8 @@ host-ipv4 = record {
       (now.part ≤ 4)
     × (length now.out ≡ 4)
     × (now.i ≤ length now.s.now)
-    × dotted_upto now.s.now now.i;
+    × dotted_upto now.s.now now.i
+    × ((now.part ≡ 0) ⊎ (0 < now.i));
   parts-measure = λ now. 4 - now.part;
   digits = λ now.
       (now.start ≤ now.i)

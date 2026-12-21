@@ -29,7 +29,9 @@ fn is_alnum(c: u8) -> bool {
 /// parsers read as octal).
 #[total]
 fn ipv4(s: &[u8]) -> Option<[u8; 4]>
-    ensures dotted { (a : _) → result ≡ Some a → specs.dotted_upto s.now (length s.now) }
+    ensures dotted {
+        (a : _) → result ≡ Some a → 0 < length s.now × specs.dotted_upto s.now (length s.now)
+    }
 {
     let mut out = [0u8; 4];
     let mut part = 0;

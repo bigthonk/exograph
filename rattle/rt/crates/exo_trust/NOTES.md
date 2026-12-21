@@ -14,8 +14,9 @@ are what this crate's are built on:
   `None` means the algorithm is not one exo_x509_rt verifies, and `trusted_path` requires
   `Some` on every certificate it uses.
 - `verify_signature` is total. Its `Ok` means `specs.Verified`: RFC 8017 verification
-  (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key, or FIPS 186-5 ECDSA verification for
-  an EC key, over the given message.
+  (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key. For an EC key, it means FIPS 186-5
+  ECDSA verification over the given message, under exo_ecdsa_rt's hypothesis `Inverts`
+  (the curve's p is prime).
 - `matches_dns_name` and `matches_ip` are total. Their results are `specs.any_dns` (RFC
   6125, section 6.4) and `specs.any_ip`.
 
@@ -146,13 +147,13 @@ extends several of these, as described in the next list):
     ignored);
   - or the host is shaped as an address (`ip_shaped`) and some iPAddress equals a 4- or
     16-byte address, byte for byte. `ip_shaped` holds when the host is in brackets, or
-    has a colon, or is only digits and dots. So a host with a letter in it and no colon,
-    such as `example.com`, is named only through a dNSName.
+    has a colon, or is one or more digits and dots. So the empty host, or a host with a
+    letter in it and no colon such as `example.com`, is named only through a dNSName.
 
   `parse_host` gains two clauses:
   - `dns`: `Some(Dns d)` has `d` equal to the host's bytes;
   - `ip_shape`: `Some(Ip a)` only for an `ip_shaped` host. `ipv4` gains `dotted`: `Some`
-    only when every byte is a digit or a dot.
+    only for non-empty text in which every byte is a digit or a dot.
   The code now writes `String::from(host)` where it wrote `host.to_string()`. Both make
   the same string, but only the first has a contract that gives it.
 - **The vouching anchor's DER has no nameConstraints extension.** It was parsed with
@@ -199,7 +200,8 @@ New in the second follow-up. Each of these was refused by the proved build:
 - `check_leaf` accepting any dNSName host, or any IP host (`passes`);
 - `parse_host` returning another name (`dns`);
 - `parse_host`'s bracket test changed to `(`, or its colon test to `z` (`ip_shape`);
-- `ipv4` accepting `x` as the separator (`dotted`);
+- `ipv4` accepting `x` as the separator, or returning an address for empty text
+  (`dotted`);
 - an intermediate's signature checked with the child's key rather than the issuer's;
 - the anchor step checking the signature over the whole DER rather than the TBS bytes;
 - `next += 0` in place of `next += 1`, which breaks the measure.
@@ -220,7 +222,10 @@ Still not proved, and why:
 - **Which address an IP host's text spells.** `names_host`'s IP case says only that the
   host is `ip_shaped` and that some listed iPAddress equals some 4- or 16-byte address.
   So for `1.2.3.4`, a leaf listing only `5.6.7.8` meets the clause, though the code
-  refuses it (the tests check that). `parse_host` has no functional
+  refuses it (the tests check that). The clause is also looser than the code the other
+  way: for a host that `parse_host` reads as an address, such as `192.0.2.7`, a dNSName
+  spelled `192.0.2.7` meets `any_dns`. The code matches such a host only against
+  iPAddresses. `parse_host` has no functional
   contract for IPv4 or IPv6 text. Writing one means a spec of RFC 4291 text (`::`, an
   IPv4 tail, leading zeros) plus proofs over `ipv4` and `ipv6`'s six loops. The
   differential tests check these parsers against the twin, on every form in

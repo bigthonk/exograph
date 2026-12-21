@@ -75,12 +75,13 @@ abbrev pub dotted_upto : List ℕ → ℕ → Type 0
 dotted_upto s n = (k x : ℕ) → k < n → get_elem? s k ≡ some x → dotted_byte x
 
 -- Text that `parse_host` may read as an address: in brackets ('[' first, ']' last), or with
--- a colon, or only digits and dots. A DNS name with a letter in it is none of these.
+-- a colon, or only digits and dots (at least one byte). A DNS name with a letter in it is
+-- none of these, and nor is the empty host.
 abbrev pub ip_shaped : List ℕ → Type 0
 ip_shaped host =
   ((2 ≤ length host) × (get_elem? host 0 ≡ some 91) × (get_elem? host (length host - 1) ≡ some 93))
     ⊎ ((k : ℕ) × (get_elem? host k ≡ some 58))
-    ⊎ dotted_upto host (length host)
+    ⊎ ((0 < length host) × dotted_upto host (length host))
 
 -- The leaf names the host: it has a subjectAltName, and either one of its dNSNames covers
 -- the host's bytes (exo_x509_rt's `any_dns`, which follows RFC 6125, section 6.4: the
@@ -88,7 +89,9 @@ ip_shaped host =
 -- ASCII case ignored), or the host is shaped as an address (`ip_shaped`) and one of the
 -- leaf's iPAddresses is an address of 4 or 16 bytes (RFC 5280's iPAddress, compared byte for
 -- byte by exo_x509_rt's `any_ip`). Which address the host's text spells is not stated:
--- `parse_host` has no functional contract for IPv4 and IPv6 text.
+-- `parse_host` has no functional contract for IPv4 and IPv6 text. This is what `Ok`
+-- implies; the code is stricter (for example, a host that `parse_host` reads as an address
+-- is matched only against iPAddresses, never against a dNSName).
 abbrev pub names_host : Option (List cert-GeneralName) → List ℕ → Type 0
 names_host none host = ⊥
 names_host (some names) host =
