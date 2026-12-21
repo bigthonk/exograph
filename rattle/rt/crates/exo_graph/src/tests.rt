@@ -947,3 +947,34 @@ fn every_reference_fixture_builds_the_twins_graph() {
         assert!(agree(&bytes), "{name}");
     }
 }
+
+/// `build_with_edges` takes edges as `link` returns them. A target repeated within a site, or
+/// a tier outside 2 to 4, gives `TooLarge` rather than a graph that `decode` would refuse.
+#[test]
+#[unconfined]
+fn handed_edges_that_break_the_linkers_order_are_refused() {
+    let (snapshot, facts) = by_hand(&[hand("a.py", "python", &[("function", "f")], &[("call", "f", Some(0))])]);
+    let snapshot = native_snapshot(&snapshot);
+    let facts = native_facts(&facts);
+    let edges = link(&snapshot, &facts).ok().unwrap();
+    assert!(edges.len() == 1);
+    let good = Graph::build_with_edges(&snapshot, &facts, &edges).ok().unwrap();
+    let back = round_trip(&good).ok().unwrap();
+    assert!(encode(&back) == encode(&good));
+    let edge = edges[0];
+    let mut twice: Vec<Edge> = Vec::new();
+    twice.push(edge);
+    twice.push(edge);
+    match Graph::build_with_edges(&snapshot, &facts, &twice) {
+        Err(InputError::TooLarge) => {}
+        _ => panic!("a repeated target built a graph"),
+    }
+    let mut odd = edge;
+    odd.tier = 5;
+    let mut one: Vec<Edge> = Vec::new();
+    one.push(odd);
+    match Graph::build_with_edges(&snapshot, &facts, &one) {
+        Err(InputError::TooLarge) => {}
+        _ => panic!("a tier of 5 built a graph"),
+    }
+}

@@ -46,7 +46,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Free.antt` | `derived_free`: two graphs with the same ten arrays, whose forward rows ascend strictly, are equal. |
 | `proofs/Normal.antt` | `order_by_id`, `in_order`, `normal_blob`, `slot_of` and `normalise`: the accepted lists, sorted and matched to the input. The uniqueness lemmas (`strict_unique`, `sorted_rel_unique`, `keysorted_unique`, `prefix_unique`, `slot_unique`) and `order_free`. |
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
-| `proofs/Checks.antt` | The other checks `primary()` and `decode` share: `strings_ascend`, `paths_ascend`, `sym_blocks`, `site_blocks`, `targets_ok` and `tiers_ok` return true exactly when their spec holds. |
+| `proofs/Checks.antt` | The other checks `primary()` and `decode` share: `strings_ascend`, `paths_ascend`, `sym_blocks`, `site_blocks`, `targets_ok` and `tiers_ok` return true exactly when their spec holds (for `targets_ok`, given the premises its callers have). |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
 | `proofs/Words.antt` | The codec round trip for one word. |
 | `proofs/Codec.antt` | `encode` writes `sealed (layout …)` of its graph, and the bytes `decode` accepts are `sealed (layout …)` of the graph it returns. The list lemmas `put_step`, `put_each_snoc`, `put_more`, `of_gets_from`, `take_snoc`, `take4` and `split_take`. |
@@ -135,14 +135,22 @@ length (see Differences).
   Every `Primary` comes from `primary()`, and both `assemble` and `decode` call it. `primary()`
   checks the invariant at run time, including every id (`files_ok`, `syms_ok`, `sites_ok`) and
   `checked` (the same check functions `decode` calls: `strings_ascend`, `paths_ascend`,
-  `sym_blocks`, `site_blocks`, `targets_ok`, `tiers_ok`), and returns `None` if it fails. The checks the callers already
-  make imply those checks, so `None` never happens: `assemble` would map it to
-  `InputError::TooLarge` and `decode` to `DecodeError::Edges`. For `decode` this is proved: it
-  checks each of these itself first. For `assemble` it is argued. `normalise` rejects
-  duplicate paths and sorts them. `all_strings` sorts the strings and drops repeats.
-  `assemble` builds each file's blocks in file order, with `local_id`s ascending. The linker
-  sorts its edges and keeps one per pair, so each site's targets ascend strictly. The tiers
-  are 2 to 4. The differential tests confirm that every input reaches the twin's result. `finish` proves the `Graph` fields from the `Primary`
+  `sym_blocks`, `site_blocks`, `targets_ok`, `tiers_ok`), and returns `None` if it fails.
+  `assemble` maps `None` to `InputError::TooLarge`, and `decode` maps it to
+  `DecodeError::Edges`. In `decode`, `None` never happens, because `decode` first makes each
+  of these checks itself with the same functions. This is proved for the bytes of every
+  `Valid` graph (decode's `complete` clause) and argued for other bytes. In `Graph::build`,
+  `None` never happens either, which is argued:
+  - `normalise` rejects duplicate paths and sorts them;
+  - `all_strings` sorts the strings and drops repeats;
+  - `assemble` builds each file's blocks in file order, with `local_id`s ascending;
+  - the linker sorts its edges and keeps one per pair, so each site's targets ascend
+    strictly, and its tiers are 2 to 4.
+
+  `build_with_edges` takes its edges from the caller. If they break that last point (within
+  one site, targets that repeat or descend, or a tier outside 2 to 4), it returns `TooLarge`.
+  Before `checked`, it built a graph that `decode` refuses. The differential tests confirm
+  that every input reaches the twin's result. `finish` proves the `Graph` fields from the `Primary`
   fields and the contract of `reverse_rows`.
 - **Forward and reverse rows are transposes.** `reverse_rows` packs every edge as
   `target * 2^32 + site` (`edge_pairs`), sorts the packed words (`sorted`: `Nondecreasing` and
@@ -180,7 +188,7 @@ length (see Differences).
 
   The read side rests on clauses of the form "the bytes up to the new `at` are the bytes up to
   the old `at` with this appended": `read_u32` (`took`), `read_u64`, `read_u32s`, `read_bytes`,
-  `read_syms` and `read_sites`. `is_magic` gives the eight magic bytes, `primary` and `finish`
+  `read_files`, `read_syms` and `read_sites`. `is_magic` gives the eight magic bytes, `primary` and `finish`
   keep the ten arrays, and the counts are tied to the lengths through the checks `decode`
   makes (the length of each array it reads, and the last entry of `file_sym` and `file_site`,
   which `Primary`'s invariant ties to the number of symbols and sites).
@@ -289,7 +297,10 @@ length (see Differences).
   For this, `decode` reads each part before it checks it, and both `decode` and `primary()`
   call the same check functions (`strings_ascend`, `paths_ascend`, `sym_blocks`,
   `site_blocks`, `targets_ok`, `tiers_ok`, `files_ok`, `syms_ok`, `sites_ok`). Each has a
-  `sound` and a `complete` clause (`proofs/Checks.antt`, `proofs/Ids.antt`). The errors are
+  soundness clause and a `complete` clause, answered in `proofs/Checks.antt` and
+  `proofs/Ids.antt` where the default tactic leaves goals. `targets_ok`'s clauses carry the
+  premises its callers have: its soundness needs at most one offset more than there are sites,
+  and its completeness needs the targets to be symbols. The errors are
   unchanged. Every read is in bounds once the length check has passed, so reading first moves
   no error earlier. The differential tests (every truncation, byte flip and resealed change)
   confirm that `decode` still returns the twin's error. `compare` runs `round_trip` on every
@@ -337,8 +348,10 @@ length (see Differences).
   `tier_label` gives the twin's `label()` text. The tests compare each with `Resolver::tier()`.
 - **`Graph::build(snapshot, facts)`** links and builds, as the twin's does. `build_with_edges`
   also takes edges found elsewhere, which the tests use to check that the twin's edges give the
-  same graph. The edges must be in the linker's `(src_file, src_ref)` order: one pass attaches
-  them to the sites, so an edge out of that order is dropped.
+  same graph. The edges must be as `link` returns them. One pass attaches them to the sites
+  in `(src_file, src_ref)` order, so an edge out of that order is dropped. Within a site, the
+  targets must ascend strictly, and every tier must be 2 to 4. Otherwise `build_with_edges`
+  returns `InputError::TooLarge` rather than a graph `decode` would refuse.
 - **Bounded loops.** Where the twin climbs a path with an open `loop` (`rust_src_root`,
   Python's roots) or reads a `ByLine` until it is empty (`definitions`, `counterparts`,
   `edges_at`), the native loop also stops after one more round than the path has bytes or the
@@ -368,9 +381,9 @@ length (see Differences).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
 - **Size.** The crate is about 6,150 lines of code outside the tests and fixtures, and about
-  7,700 lines of specs and proofs, 1,870 of them the generated answers in
-  `proofs/Complete.antt`. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
-  largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
+  7,700 lines of specs and proofs. Of those, about 1,550 are the generated answers in
+  `proofs/Complete.antt`, after its 315 lines of lemmas. `csr.rt` (1,480 lines) and
+  `queries.rt` (1,060) are the largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
   `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
   only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
   `edge_pairs`, `split_rows`, `values_of` and the other `*_rows` functions) would move to
@@ -409,6 +422,7 @@ from every node at once.
 | `input_that_a_key_forbids_is_the_twins_error` | Duplicate paths, blobs and local ids. |
 | `a_graph_survives_encoding_and_decoding` | Round trip, and the twin decodes the native bytes. With every other `compare` test, `round_trip` on each graph built. |
 | `the_layout_of_the_bytes_is_fixed` | Header fields and offsets. |
+| `handed_edges_that_break_the_linkers_order_are_refused` | `build_with_edges` with a repeated target or a tier of 5 returns `TooLarge`. The linker's own edges build a graph that `round_trip` gives back. |
 | `bytes_cut_short_or_changed_anywhere_agree_with_the_twin` | Every truncation and many byte flips. |
 | `counts_that_do_not_fit_the_length_agree_with_the_twin` | Header counts against the body length. |
 | `a_damaged_body_with_a_good_checksum_agrees_with_the_twin` | Changes resealed with a valid checksum. |
