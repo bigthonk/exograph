@@ -396,8 +396,11 @@ describe('New observation, as the path changes', () => {
     );
     expect(transport.appends()).toEqual([]);
 
+    // The button is not part of the field's description, nor of its live status.
+    expect(note).not.toHaveAccessibleDescription(/Check again/);
     down = false;
     await user.click(again);
+    expect(note).toHaveFocus();
     expect(await within(dialog).findByText(/Appends to/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
   });
@@ -428,6 +431,23 @@ describe('the write session', () => {
     await opened(transport);
     view.unmount();
     expect(transport.calls.at(-1)).toEqual({ op: 'close', session: 's1' });
+  });
+
+  it('offers one way back when the opening read of a new observation fails', async () => {
+    let fail = true;
+    const transport = fakeTransport({
+      read: () =>
+        fail ? new ApiError(409, 'not_indexed', 'The index is not ready yet.') : NOTE_READ,
+    });
+    const { user } = setup(request('new'), { transport });
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+    fail = false;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText(/Appends to/)).toBeInTheDocument();
   });
 
   it('says when a session cannot open, and tries again', async () => {

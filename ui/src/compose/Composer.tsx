@@ -92,7 +92,7 @@ function Row({
   );
 }
 
-function noteStatus(note: NoteState, draft: Draft, retry: () => void): ReactNode {
+function noteStatus(note: NoteState, draft: Draft): ReactNode {
   if (draft.kind !== 'new') return null;
   // The path changed since the last answer: that answer is about another note.
   if (draft.noteMode === 'unknown' && draft.note.trim() !== '' && note.state !== 'idle') {
@@ -110,18 +110,7 @@ function noteStatus(note: NoteState, draft: Draft, retry: () => void): ReactNode
     case 'create':
       return 'No note at this path yet: appending creates it. Give it a title.';
     case 'failed':
-      return (
-        <>
-          <span className="text-danger">{note.problem.message}</span>{' '}
-          <button
-            type="button"
-            onClick={retry}
-            className="font-medium text-accent underline underline-offset-2"
-          >
-            Check again
-          </button>
-        </>
-      );
+      return <span className="text-danger">{note.problem.message}</span>;
     default:
       return 'Enter the note’s path in the vault.';
   }
@@ -395,8 +384,21 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
                     className="mt-1 text-sm text-fg-muted"
                     aria-live="polite"
                   >
-                    {noteStatus(note, draft, checkNote)}
+                    {noteStatus(note, draft)}
                   </p>
+                  {note.state === 'failed' && draft.noteMode === 'failed' && !openProblem ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // The button goes while the lookup runs: focus waits in the field.
+                        noteRef.current?.focus();
+                        checkNote();
+                      }}
+                      className="mt-1 inline-flex min-h-8 items-center rounded-md px-2 text-sm font-medium text-accent underline underline-offset-2 hover:bg-surface-2"
+                    >
+                      Check again
+                    </button>
+                  ) : null}
                   <FieldError
                     id={id('note-error')}
                     problems={of('note').filter((p) => !p.message.startsWith('Checking'))}
