@@ -138,9 +138,14 @@ the build fail.
   treated as absent from the pack.
 - **What the remaining twin does.** `exo_smart` has no functional contracts, so nothing
   is proved about what `ls-refs` returns, or that a pack `exo_smart` returns is within
-  its limit (the native check above is what bounds the write). `exo_git_rt` and
-  `exo_pack_rt` are the native crates; this crate uses their APIs and does not restate
-  their contracts.
+  its limit (the native check above is what bounds the write).
+- **Pack hashes.** `exo_pack_rt::index_pack` and `index_merged_pack` ensure only
+  `bounded`: on `Ok`, the entry count is at most `max_objects`. Neither contract says
+  the pack's hashes were checked. This crate does not restate that check.
+- **Connectivity walk.** `connect::check` is unconfined and partial. The `Connected`
+  token is made only when the walk finds nothing missing, and `commit_refs` requires
+  that token, so refs move only after the walk returned `Ok`. Nothing proves the walk
+  visits every object the new refs reach.
 - **IO.** The file operations (`write_refs`, `remove_loose_refs`, `write_new`, the layout
   checks, merging packs) have no contracts on their effects: Rattle's IO contracts are
   about system calls, and these go through `std::fs`. That `packed-refs` ends up holding
