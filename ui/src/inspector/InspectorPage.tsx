@@ -2,36 +2,70 @@ import { Link, useSearchParams } from 'react-router';
 
 import { InspectorIcon } from '../components/icons';
 import { Page } from '../components/Page';
-import { Placeholder } from '../components/Placeholder';
+import { EmptyState } from '../components/states';
+import { CodeReader } from '../provenance';
+import { NoteInspector } from './NoteInspector';
 
-/** `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`: one note, line by line. */
+const DESCRIPTION =
+  'Every line of a note: who wrote it, for whom, on what evidence, and what replaced it.';
+
+/**
+ * `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`: one note, line by line
+ * (design spec 2, 8.3). `/inspect?anchor=<code://…>` opens the code reader for an anchor
+ * (8.2, 13.15).
+ */
 export default function InspectorPage() {
   const [params] = useSearchParams();
+  const anchor = params.get('anchor');
   const note = params.get('note');
-  return (
-    <Page
-      title="Inspector"
-      description="The lineage of every observation line: its author chain, sources, evidence, replacements and anchor drift."
-      wide
-    >
-      <Placeholder
-        icon={<InspectorIcon size={22} />}
-        title={note ? note : 'Pick a note to inspect.'}
-        action={
-          note ? undefined : (
-            <Link
-              to="/search"
-              className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
-            >
-              Open Search
-            </Link>
-          )
-        }
+  const vault = params.get('vault') ?? undefined;
+  const asOf = params.get('as_of') ?? undefined;
+
+  if (anchor) {
+    return (
+      <Page
+        title="Inspector"
+        description="A span of code at a commit, and the notes that cite it."
+        wide
       >
-        {note
-          ? 'Its lines, and who wrote each one, for whom and on what evidence, are shown here.'
-          : 'Open a note from the Atlas or Search, or find one in the command palette.'}
-      </Placeholder>
+        <CodeReader anchor={anchor} asOf={asOf} />
+      </Page>
+    );
+  }
+
+  if (!note) {
+    return (
+      <Page title="Inspector" description={DESCRIPTION} wide>
+        <div className="rounded-lg border border-dashed border-line-control bg-surface">
+          <EmptyState
+            icon={<InspectorIcon size={22} />}
+            title="Pick a note to inspect."
+            action={
+              <Link
+                to="/search"
+                className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+              >
+                Open Search
+              </Link>
+            }
+          >
+            Open a note from the Atlas or Search, or find one in the command palette.
+          </EmptyState>
+        </div>
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="Inspector" description={DESCRIPTION} wide>
+      {/* A new note is a new view: selection and pending writes start over. A new date is
+          not: the note is read once, and the lines valid on the date are shown. */}
+      <NoteInspector
+        key={JSON.stringify([vault ?? null, note])}
+        note={note}
+        vault={vault}
+        asOf={asOf}
+      />
     </Page>
   );
 }

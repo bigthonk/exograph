@@ -24,4 +24,12 @@ export const inspector: Feature = {
       },
     },
   ],
+  // Design spec 6: the inspector's own keys.
+  keys: [
+    { keys: ['j', 'k'], action: 'Inspector: next or previous line' },
+    { keys: ['c'], action: 'Inspector: correct or supersede the selected line' },
+    { keys: ['s'], action: 'Inspector: correct or supersede the selected line' },
+    { keys: ['e'], action: 'Inspector: endorse the selected line' },
+    { keys: ['n'], action: 'Inspector: new observation on this note' },
+  ],
 };

@@ -1,0 +1,79 @@
+// The time-travel bar of the inspector (design spec 4, 8.1, 11): 48px, always under the
+// note. Left, the date shown or "Now"; centre, a slider whose ticks are the note's
+// distinct line dates, oldest first, with Now at the right end; right, a date field and
+// Now. It produces dates only. Left and Right step one tick, Home and End go to the
+// oldest tick or Now (the native slider's keys).
+
+import { useId, type ChangeEvent } from 'react';
+
+import { Button } from '../components/Button';
+import { tickIndex } from './ticks';
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function AsOfBar({
+  ticks,
+  asOf,
+  onChange,
+}: {
+  /** Distinct dates, oldest first. */
+  ticks: readonly string[];
+  asOf: string | undefined;
+  /** A date, or undefined for Now. */
+  onChange: (asOf: string | undefined) => void;
+}) {
+  const dateId = useId();
+  const index = tickIndex(ticks, asOf);
+  const pick = (event: ChangeEvent<HTMLInputElement>) => {
+    const i = Number(event.target.value);
+    onChange(i >= ticks.length ? undefined : ticks[i]);
+  };
+  const typed = (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value;
+    if (value === '') onChange(undefined);
+    else if (DATE.test(value)) onChange(value);
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Time travel"
+      className="sticky bottom-2 z-10 mt-6 flex h-12 items-center gap-4 rounded-lg border border-line bg-surface px-4 shadow-md"
+    >
+      <span className="w-24 shrink-0 text-md font-medium text-fg tabular-nums">
+        {asOf ?? 'Now'}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={ticks.length}
+        step={1}
+        value={index}
+        onChange={pick}
+        disabled={ticks.length === 0}
+        aria-label="View the brain as of"
+        aria-valuetext={asOf ?? 'Now'}
+        className="h-6 min-w-0 flex-1 cursor-pointer accent-(--accent) disabled:cursor-default"
+      />
+      <label htmlFor={dateId} className="sr-only">
+        As of date
+      </label>
+      <input
+        id={dateId}
+        type="date"
+        value={asOf && DATE.test(asOf) ? asOf : ''}
+        onChange={typed}
+        className="hidden h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg tabular-nums sm:block"
+      />
+      <Button
+        variant={asOf ? 'primary' : 'secondary'}
+        className="h-8 shrink-0"
+        aria-pressed={!asOf}
+        onClick={() => {
+          onChange(undefined);
+        }}
+      >
+        Now
+      </Button>
+    </div>
+  );
+}
