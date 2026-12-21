@@ -1,18 +1,823 @@
+// The Brain Atlas (design spec 8.1, 13.1, 13.2, 13.13): the caller's readable memory as
+// a map, the accessible tree "Vaults you can read", filters, the time-travel scrubber,
+// and the selected note beside the map. State that is part of the view (vault, note,
+// as_of) lives in the address, so Back restores it.
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
+
+import { useToolQuery } from '../api/hooks';
+import { useApi, useReadySession } from '../app/session-context';
+import { Button } from '../components/Button';
 import { AtlasIcon } from '../components/icons';
 import { Page } from '../components/Page';
-import { Placeholder } from '../components/Placeholder';
+import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { useKeyboard } from '../keyboard/context';
+import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
+import { AtlasFilters, FilterSummary } from './AtlasFilters';
+import { AtlasToolbar } from './AtlasToolbar';
+import { AtlasTree } from './AtlasTree';
+import { ZOOM_STEP } from './camera';
+import { MEMORY_CAP, sourceFor, useAtlasStore } from './data';
+import { noteKey } from './layout';
+import { NotePanel } from './NotePanel';
+import { lineMarksFromRead } from './marks';
+import {
+  activeFilterCount,
+  buildScene,
+  buildWorld,
+  folderSiblings,
+  neighbourhood as neighbourhoodOf,
+  NO_FILTERS,
+  passes,
+  passesNote,
+  topFolder,
+  relationsOf,
+  type Filters,
+  type LoadedVault,
+} from './model';
+import { AsOfBanner, Scrubber } from './Scrubber';
+import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
+import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } from './url';
+
+/** Keeps a box as tall as the window allows below its top, less the view's padding. */
+function useFillHeight() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + (el.closest('main')?.scrollTop ?? 0);
+      const padding = window.innerWidth >= 768 ? 24 : 16;
+      setHeight(Math.max(420, Math.floor(window.innerHeight - top - padding)));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  return { ref, height };
+}
 
 export default function AtlasPage() {
+  const session = useReadySession();
+  const api = useApi();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const loc = useMemo(
+    () => readAtlasLocation(new URLSearchParams(location.search)),
+    [location.search],
+  );
+  const locRef = useRef(loc);
+  useEffect(() => {
+    locRef.current = loc;
+  }, [loc]);
+
+  const readable = session.vaults.read;
+  const source = useMemo(() => sourceFor(api), [api]);
+  const { store, snapshot } = useAtlasStore(source, readable, loc.asOf);
+  const overview = snapshot.overview;
+  const asOf = snapshot.asOf;
+
+  // Deliberate changes add a history entry, so Back restores the view (spec 2); browsing
+  // the tree with the arrow keys and correcting a refused date replace the current one.
+  const update = useCallback(
+    (patch: Partial<AtlasLocation>, how: 'push' | 'replace' = 'push') => {
+      const current = locRef.current;
+      const next = { ...current, ...patch };
+      if (
+        patch.vault !== undefined &&
+        patch.vault !== current.vault &&
+        patch.folder === undefined
+      ) {
+        next.folder = null;
+      }
+      const search = atlasSearch(next);
+      locRef.current = next;
+      if (search === atlasSearch(current)) return;
+      void navigate({ pathname: '/atlas', search }, { replace: how === 'replace' });
+    },
+    [navigate],
+  );
+
+  // The address's as_of drives the map; a date the server refuses goes back to the last good one.
+  useEffect(() => {
+    const s = store.getSnapshot();
+    if (s.pendingAsOf !== undefined ? s.pendingAsOf === loc.asOf : s.asOf === loc.asOf) return;
+    if (s.status === 'loading' && s.overview === null && s.pendingAsOf === undefined) return;
+    void store.setAsOf(loc.asOf).then((ok) => {
+      if (!ok && store.getSnapshot().asOfError && locRef.current.asOf === loc.asOf) {
+        update({ asOf: store.getSnapshot().asOf }, 'replace');
+      }
+    });
+  }, [loc.asOf, store, update]);
+  useEffect(() => {
+    if (
+      snapshot.asOfError &&
+      locRef.current.asOf !== snapshot.asOf &&
+      snapshot.pendingAsOf === undefined
+    ) {
+      update({ asOf: snapshot.asOf }, 'replace');
+    }
+  }, [snapshot.asOfError, snapshot.asOf, snapshot.pendingAsOf, update]);
+
+  // The world: islands from vault counts; it changes only when those do.
+  const worldKey = overview ? JSON.stringify([overview.vaults, overview.reefs]) : '';
+  const world = useMemo(
+    () => buildWorld(overview?.vaults ?? [], overview?.reefs ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content, not identity
+    [worldKey],
+  );
+  const loaded = useMemo<LoadedVault[]>(
+    () =>
+      [...snapshot.vaults.entries()]
+        // A vault is drawn once its listing is in, so its notes take their places once
+        // and keep them (spec 8.1); the tree lists them as they come.
+        .filter(([, v]) => v.loaded > 0 && v.status !== 'loading')
+        .map(([id, v]) => ({ id, folders: v.folders, sources: v.sources, edges: v.edges })),
+    [snapshot.vaults],
+  );
+  const scene = useMemo(() => buildScene(world, loaded), [world, loaded]);
+  const counts = useMemo(
+    () => new Map((overview?.vaults ?? []).map((v) => [v.id, v.notes])),
+    [overview],
+  );
+
+  const focusedVault = loc.vault !== null && world.byId.has(loc.vault) ? loc.vault : null;
+  const selectedKey = loc.vault !== null && loc.note !== null ? noteKey(loc.vault, loc.note) : null;
+  const selected = selectedKey ? (scene.notes.get(selectedKey) ?? null) : null;
+
+  // A folder filter belongs to the vault it was chosen in: focusing another lets it go.
+  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>({
+    filters: NO_FILTERS,
+    vault: null,
+  });
+  const filters = useMemo(
+    () =>
+      chosen.filters.folder !== null && chosen.vault !== focusedVault
+        ? { ...chosen.filters, folder: null }
+        : chosen.filters,
+    [chosen, focusedVault],
+  );
+  const setFilters = useCallback(
+    (next: Filters) => {
+      setChosen({ filters: next, vault: focusedVault });
+    },
+    [focusedVault],
+  );
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [view, setView] = useState<ViewInfo>({ zoom: 0, lod: 0, visibleVaults: [] });
+  // Neighbourhood focus follows the selection to another note, and stays when the
+  // selection is cleared (the first Escape).
+  const [focus, setFocus] = useState<{ key: string; set: ReadonlySet<string> } | null>(null);
+  const hood = useMemo(
+    () =>
+      focus === null
+        ? null
+        : selectedKey !== null && selectedKey !== focus.key && scene.notes.has(selectedKey)
+          ? neighbourhoodOf(scene, selectedKey)
+          : focus.set,
+    [focus, selectedKey, scene],
+  );
+  const setHood = (next: null) => {
+    setFocus(next);
+  };
+  // A vault and folder named in the address start open, the folder's row focused.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() =>
+    loc.vault ? new Set(pathTo(loc.vault, loc.folder ?? '')) : new Set(),
+  );
+  const [focusId, setFocusId] = useState<string | null>(() =>
+    loc.vault && loc.folder ? folderRowId(loc.vault, loc.folder) : null,
+  );
+  // Back and Forward restore the vault and folder the address names: open in the tree,
+  // and with no note named, the folder's row is where the tree's focus sits. (The page's
+  // own changes already did that; the initial address is read above.)
+  const addressKey = [loc.vault, loc.folder, loc.note].join('\u0000');
+  const [seenAddress, setSeenAddress] = useState(addressKey);
+  if (seenAddress !== addressKey) {
+    setSeenAddress(addressKey);
+    if (navigationType === NavigationType.Pop && loc.vault !== null) {
+      const ids = pathTo(loc.vault, loc.folder ?? '');
+      if (!ids.every((id) => expanded.has(id))) setExpanded(new Set([...expanded, ...ids]));
+      if (loc.note === null)
+        setFocusId(loc.folder ? folderRowId(loc.vault, loc.folder) : vaultRowId(loc.vault));
+    }
+  }
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [treeHasFocus, setTreeHasFocus] = useState(false);
+  const canvas = useRef<AtlasCanvasHandle>(null);
+  const { ref: frameRef, height } = useFillHeight();
+
+  // What making room never drops: the vaults on screen and the focused one.
+  const keep = useMemo(
+    () => (focusedVault ? [...view.visibleVaults, focusedVault] : view.visibleVaults),
+    [focusedVault, view.visibleVaults],
+  );
+  // The focused vault (the selection's) is always loaded, and loaded again if dropped.
+  const focusedHeld = focusedVault !== null && snapshot.vaults.has(focusedVault);
+  useEffect(() => {
+    if (focusedVault) store.ensureVault(focusedVault, keep);
+  }, [focusedVault, focusedHeld, overview, store, keep]);
+  // A vault listed for one folder is listed whole again once that folder filter no
+  // longer applies to it (another vault focused, or the filter cleared).
+  useEffect(() => {
+    for (const [id, state] of snapshot.vaults) {
+      if (state.folder === null) continue;
+      const wanted = id === focusedVault && filters.folder ? filters.folder : null;
+      if (state.folder !== wanted) store.loadFolder(id, wanted, keep);
+    }
+  }, [snapshot.vaults, focusedVault, filters.folder, store, keep]);
+
+  // A note named in the address: expand its branch and bring it into view once loaded.
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selected) {
+      revealed.current = null;
+      return;
+    }
+    if (revealed.current === selected.key) return;
+    revealed.current = selected.key;
+    setExpanded((open) => {
+      const ids = pathTo(selected.note.vault, selected.folder);
+      if (ids.every((id) => open.has(id))) return open;
+      return new Set([...open, ...ids]);
+    });
+    setFocusId(noteRowId(selected.key));
+    canvas.current?.revealNote(selected.key);
+  }, [selected]);
+
+  const onView = useCallback(
+    (next: ViewInfo) => {
+      setView(next);
+      if (next.lod < 1) return;
+      // Loading what is on screen never drops the focused vault, even off screen.
+      const keep = focusedVault ? [...next.visibleVaults, focusedVault] : next.visibleVaults;
+      for (const id of next.visibleVaults) store.ensureVault(id, keep);
+    },
+    [store, focusedVault],
+  );
+
+  const rows = useMemo(
+    () =>
+      treeRows({
+        vaults: overview?.vaults ?? [],
+        states: snapshot.vaults,
+        expanded,
+        asOf,
+        // The tree lists a vault's notes as they come, before the map draws them.
+        visible: (note) => passesNote(filters, note, topFolder(note.path), focusedVault),
+      }),
+    [overview, snapshot.vaults, expanded, asOf, filters, focusedVault],
+  );
+
+  // Clearing the selection keeps neighbourhood focus on the neighbourhood last shown.
+  const deselect = useCallback(
+    (how: 'push' | 'replace' = 'push') => {
+      if (focus !== null && hood !== null && selectedKey !== null)
+        setFocus({ key: selectedKey, set: hood });
+      update({ note: null, line: null }, how);
+    },
+    [focus, hood, selectedKey, update],
+  );
+  const select = useCallback(
+    (key: string | null, how: 'push' | 'replace' = 'push') => {
+      if (key === null) {
+        deselect(how);
+        return;
+      }
+      const note = scene.notes.get(key);
+      if (!note) return;
+      setExpanded((open) => new Set([...open, ...pathTo(note.note.vault, note.folder)]));
+      setFocusId(noteRowId(key));
+      update(
+        { vault: note.note.vault, folder: note.folder || null, note: note.note.path, line: null },
+        how,
+      );
+    },
+    [scene, update, deselect],
+  );
+  // By vault and path, so a note the tree lists opens even before its vault is drawn.
+  const openNote = useCallback(
+    (vault: string, path: string) => {
+      void navigate(inspectorHref(vault, path, asOf));
+    },
+    [navigate, asOf],
+  );
+  const open = useCallback(
+    (key: string) => {
+      const note = scene.notes.get(key);
+      if (note) openNote(note.note.vault, note.note.path);
+    },
+    [scene, openNote],
+  );
+
+  const toggleHood = useCallback(() => {
+    if (hood) {
+      setHood(null);
+      return;
+    }
+    if (!selectedKey || !scene.notes.has(selectedKey)) return;
+    const set = neighbourhoodOf(scene, selectedKey);
+    setFocus({ key: selectedKey, set });
+    canvas.current?.frameNotes(set);
+  }, [hood, selectedKey, scene]);
+
+  const step = useCallback(
+    (delta: number) => {
+      if (!selectedKey) return;
+      const siblings = folderSiblings(scene, selectedKey).filter((n) =>
+        passes(filters, n, focusedVault),
+      );
+      const at = siblings.findIndex((n) => n.key === selectedKey);
+      const next = siblings[at + delta];
+      if (next) {
+        select(next.key, 'replace');
+        canvas.current?.revealNote(next.key);
+        if (treeHasFocus) setFocusRequest((n) => n + 1);
+      }
+    },
+    [selectedKey, scene, filters, focusedVault, select, treeHasFocus],
+  );
+
+  // Atlas keys fire only while the tree or the toolbar has focus (spec 6).
+  const inAtlasControls = () => {
+    const active = document.activeElement;
+    return active instanceof Element && active.closest('[data-atlas-keys]') !== null;
+  };
+  const zoomIn = () => {
+    if (inAtlasControls()) canvas.current?.zoomBy(ZOOM_STEP);
+  };
+  useCharacterKeys({
+    '+': zoomIn,
+    '=': zoomIn,
+    '-': () => {
+      if (inAtlasControls()) canvas.current?.zoomBy(1 / ZOOM_STEP);
+    },
+    '0': () => {
+      if (inAtlasControls()) canvas.current?.fit();
+    },
+    f: () => {
+      if (inAtlasControls()) toggleHood();
+    },
+    '[': () => {
+      if (inAtlasControls()) step(-1);
+    },
+    ']': () => {
+      if (inAtlasControls()) step(1);
+    },
+  });
+  // Escape always works, even with character key shortcuts off (spec 6); an open
+  // dialog takes it first.
+  const { overlayOpen } = useKeyboard();
+  const escape = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    escape.current = () => {
+      if (selectedKey) deselect();
+      else if (hood) setHood(null);
+      else return false;
+      return true;
+    };
+  });
+  useEffect(() => {
+    if (overlayOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (escape.current()) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [overlayOpen]);
+
+  const onFocusRow = useCallback(
+    (row: TreeRow, fromKeyboard: boolean) => {
+      setFocusId(row.id);
+      if (fromKeyboard) setFocusRequest((n) => n + 1);
+      const how = fromKeyboard ? 'replace' : 'push';
+      const folder = row.kind === 'vault' ? null : (row.folder ?? null) || null;
+      if (row.kind === 'note' && row.key) {
+        // Brought into view now if drawn; else by the effect above once its vault is.
+        if (scene.notes.has(row.key)) revealed.current = row.key;
+        update({ vault: row.vault, folder, note: row.note?.path ?? null, line: null }, how);
+        canvas.current?.revealNote(row.key);
+      } else {
+        update({ vault: row.vault, folder, note: null, line: null }, how);
+        canvas.current?.revealVault(row.vault);
+      }
+    },
+    [update, scene],
+  );
+  const onToggle = useCallback(
+    (row: TreeRow, next: boolean) => {
+      setExpanded((current) => {
+        const set = new Set(current);
+        if (next) set.add(row.id);
+        else set.delete(row.id);
+        return set;
+      });
+      if (next && row.kind === 'vault') store.ensureVault(row.vault, keep);
+    },
+    [store, keep],
+  );
+
+  // The selected note's lines, for line marks above zoom 1.2.
+  const wantLines = selected !== null && view.lod === 3;
+  const read = useToolQuery(
+    'read',
+    wantLines
+      ? {
+          note: selected.note.path,
+          vault: selected.note.vault,
+          verbosity: 'detailed',
+          ...(asOf !== null ? { as_of: asOf } : {}),
+        }
+      : null,
+  );
+  // While the next note's answer is on its way the hook still holds the last one; it
+  // is never painted onto another note or date.
+  const readLines = read.loading ? undefined : read.data?.lines;
+  const lineMarks = useMemo(() => {
+    if (!selected || view.lod !== 3) return null;
+    return readLines ? lineMarksFromRead(readLines) : null;
+  }, [selected, view.lod, readLines]);
+  const drift = useMemo(
+    () =>
+      (readLines ?? [])
+        .flatMap((l) => l.anchors.map((a) => a.drift))
+        .filter((d): d is 'changed' | 'gone' | 'unresolved' => d !== 'none'),
+    [readLines],
+  );
+
+  const treeFocus = useMemo(() => {
+    if (!treeHasFocus || focusId === null) return null;
+    if (focusId.startsWith('n:')) return { kind: 'note' as const, key: focusId.slice(2) };
+    const row = rows.find((r) => r.id === focusId);
+    return row ? { kind: 'vault' as const, id: row.vault } : null;
+  }, [treeHasFocus, focusId, rows]);
+
+  const describe = useCallback(
+    (row: TreeRow) => {
+      if (row.kind !== 'note' || !row.key || !row.note) return null;
+      const parts: string[] = [];
+      if (row.note.cites) parts.push('Cites a source.');
+      if (row.note.anchored) parts.push('Anchored to code.');
+      if (row.note.drifted > 0)
+        parts.push(
+          row.note.drifted === 1
+            ? 'A code anchor changed, is gone or is unresolved.'
+            : `${String(row.note.drifted)} code anchors changed, are gone or are unresolved.`,
+        );
+      if (row.key === selectedKey) {
+        for (const r of relationsOf(scene, row.key)) parts.push(`${r.text}.`);
+      }
+      return parts.length ? parts.join(' ') : null;
+    },
+    [scene, selectedKey],
+  );
+
+  const shown = useMemo(() => {
+    let n = 0;
+    for (const note of scene.notes.values()) if (passes(filters, note, focusedVault)) n += 1;
+    return n;
+  }, [scene, filters, focusedVault]);
+  const filterCount = activeFilterCount(filters);
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const note of scene.notes.values()) for (const c of note.note.categories) set.add(c);
+    return [...set].sort();
+  }, [scene]);
+  const focusedState = focusedVault ? snapshot.vaults.get(focusedVault) : undefined;
+  const folders = useMemo(() => (focusedState?.folders ?? []).map((f) => f.path), [focusedState]);
+  const canWriteVault = selected ? session.vaults.write.includes(selected.note.vault) : false;
+  const empty =
+    snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
+  const listing = [...snapshot.vaults.values()].some((v) => v.status === 'loading');
+  const vaultErrors = [...snapshot.vaults.entries()].filter(([, v]) => v.status === 'error');
+  const notices = [...snapshot.vaults.entries()].filter(
+    ([, v]) => v.notice !== null || v.partial || v.cut,
+  );
+  const resolved = asOf === null ? null : (overview?.resolved?.date ?? asOf);
+
+  // A vault too big to hold whole (spec 12) is listed again for the folder chosen, or
+  // whole when the folder filter is cleared. The top folder ("") cannot be asked for on
+  // its own, so it is filtered here from what is held.
+  const onFilters = (next: Filters) => {
+    if (next.folder !== filters.folder && focusedVault && next.folder !== '') {
+      const tooBig = (counts.get(focusedVault) ?? 0) > MEMORY_CAP;
+      if (tooBig || focusedState?.partial === true || (focusedState?.folder ?? null) !== null)
+        store.loadFolder(focusedVault, next.folder, keep);
+    }
+    setFilters(next);
+  };
+
+  const sidePanel = (
+    <div
+      id="atlas-side-panel"
+      className={`w-60 shrink-0 flex-col border-r border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:shadow-md ${
+        panelOpen ? 'flex' : 'hidden md:flex'
+      }`}
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <h2 className="px-4 pt-3 pb-1 text-xs text-fg-subtle uppercase">Vaults you can read</h2>
+        {/* The tree is the atlas's keyboard home; the canvas only draws its focus. */}
+        <div
+          onFocus={() => {
+            setTreeHasFocus(true);
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setTreeHasFocus(false);
+          }}
+        >
+          {overview ? (
+            rows.length > 0 ? (
+              <AtlasTree
+                rows={rows}
+                focusId={focusId}
+                selectedKey={selectedKey}
+                describe={describe}
+                onFocusRow={onFocusRow}
+                onToggle={onToggle}
+                onOpen={(row) => {
+                  if (row.note) openNote(row.vault, row.note.path);
+                }}
+                onPan={(dx, dy) => canvas.current?.pan(dx * 96, dy * 96)}
+                focusRequest={focusRequest}
+              />
+            ) : (
+              <p className="px-4 py-2 text-sm text-fg-muted">No vaults you can read.</p>
+            )
+          ) : (
+            <div className="px-4">
+              <LoadingState label="Loading the vaults" lines={4} />
+            </div>
+          )}
+        </div>
+        {/* What is not drawn is said, never silently left out (spec 12, 16). */}
+        <div role="status">
+          {overview?.cut ? (
+            <p className="mx-3 my-2 rounded-md bg-warning-soft p-2 text-sm text-fg">
+              The server cut the list of vaults at its size limit; some vaults are not shown.
+            </p>
+          ) : null}
+          {notices.map(([id, v]) => (
+            <p
+              key={`notice:${id}`}
+              className="mx-3 my-2 rounded-md bg-warning-soft p-2 text-sm text-fg"
+            >
+              {[
+                v.partial
+                  ? `${id} has ${v.total.toLocaleString()} notes; ${v.loaded.toLocaleString()} are drawn. Pick a folder in Filters to draw the rest.`
+                  : null,
+                v.cut
+                  ? `The server cut part of ${id} at its size limit; some of its notes are not drawn.`
+                  : null,
+                v.notice,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            </p>
+          ))}
+          {snapshot.notDrawn > 0 ? (
+            <p className="mx-3 my-2 text-sm text-fg-muted">
+              {snapshot.notDrawn.toLocaleString()} notes are not drawn, to keep the map fast. Focus
+              a vault to draw its notes.
+            </p>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          aria-expanded={filtersOpen}
+          aria-controls="atlas-filters"
+          onClick={() => {
+            setFiltersOpen((o) => !o);
+          }}
+          className="mt-2 flex w-full items-center justify-between gap-2 border-y border-line px-4 py-2 text-sm font-semibold text-fg hover:bg-surface-2"
+        >
+          <span>
+            Filters
+            {filterCount > 0 ? (
+              <span className="ml-2 text-accent tabular-nums">{filterCount}</span>
+            ) : null}
+          </span>
+          <span aria-hidden="true" className="text-fg-subtle">
+            {filtersOpen ? '−' : '+'}
+          </span>
+        </button>
+        <div id="atlas-filters" hidden={!filtersOpen}>
+          <AtlasFilters
+            filters={filters}
+            vaults={(overview?.vaults ?? []).map((v) => v.id)}
+            focusedVault={focusedVault}
+            folders={folders}
+            categories={categories}
+            onChange={onFilters}
+          />
+        </div>
+      </div>
+      <FilterSummary
+        shown={shown}
+        held={snapshot.held}
+        total={(overview?.vaults ?? []).reduce((n, v) => n + v.notes, 0)}
+        active={filterCount}
+        onClear={() => {
+          onFilters(NO_FILTERS);
+        }}
+      />
+    </div>
+  );
+
   return (
     <Page
       title="Atlas"
-      description="Vaults as islands, folders as regions, notes as discs, with every typed relation, src: citation and code:// anchor between them."
       wide
+      description="Every vault you can read, as islands: notes as discs, with their relations, citations and code anchors."
+      actions={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={panelOpen}
+            aria-controls="atlas-side-panel"
+            onClick={() => {
+              setPanelOpen((o) => !o);
+            }}
+            className="h-8 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-surface-2 md:hidden"
+          >
+            Vaults
+          </button>
+          <AtlasToolbar
+            zoom={view.zoom}
+            filtersOpen={filtersOpen}
+            filterCount={filterCount}
+            neighbourhood={hood !== null}
+            canFocus={selected !== null}
+            onToggleFilters={() => {
+              setFiltersOpen((o) => !o);
+              setPanelOpen(true);
+            }}
+            onPan={(dx, dy) => canvas.current?.pan(dx, dy)}
+            onZoom={(f) => canvas.current?.zoomBy(f)}
+            onFit={() => canvas.current?.fit()}
+            onNeighbourhood={toggleHood}
+          />
+        </div>
+      }
     >
-      <Placeholder icon={<AtlasIcon size={22} />} title="The atlas is drawn here">
-        A zoomable map of every vault you can read, with neighbourhood focus, filters and a
-        time-travel scrubber.
-      </Placeholder>
+      <div
+        ref={frameRef}
+        style={height ? { height } : undefined}
+        data-atlas-held={snapshot.held}
+        className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
+      >
+        <AsOfBanner asOf={asOf} resolved={resolved} />
+        {snapshot.error ? (
+          <div className="border-b border-line p-3">
+            <ErrorState
+              error={snapshot.error}
+              onRetry={() => {
+                store.retry();
+              }}
+            />
+          </div>
+        ) : null}
+        {vaultErrors.length > 0 ? (
+          <div className="border-b border-line p-3">
+            <ErrorState
+              error={vaultErrors[0]?.[1].error ?? new Error('A vault could not be loaded.')}
+              onRetry={() => {
+                store.retry();
+              }}
+            />
+          </div>
+        ) : null}
+        <div className="relative flex min-h-0 flex-1">
+          {sidePanel}
+          <div className="relative min-w-0 flex-1">
+            <AtlasCanvas
+              ref={canvas}
+              scene={scene}
+              selected={selected ? selected.key : null}
+              focusedVault={focusedVault}
+              neighbourhood={hood}
+              filters={filters}
+              asOf={asOf}
+              treeFocus={treeFocus}
+              lineMarks={lineMarks}
+              counts={counts}
+              onSelectNote={select}
+              onFocusVault={(id) => {
+                setFocusId(vaultRowId(id));
+                update({ vault: id, note: null, line: null });
+              }}
+              onOpenNote={open}
+              onView={onView}
+            />
+            {snapshot.status === 'loading' && !overview ? (
+              <div className="absolute inset-0 grid place-items-center bg-sea">
+                <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
+                  <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
+                  <LoadingState label="Loading the atlas" />
+                </div>
+              </div>
+            ) : null}
+            {empty ? (
+              <div className="absolute inset-0 grid place-items-center bg-sea">
+                <div className="rounded-lg border border-line bg-surface shadow-md">
+                  <EmptyState
+                    icon={<AtlasIcon size={22} />}
+                    title="No notes you can read yet."
+                    action={
+                      session.vaults.write.length > 0 ? (
+                        <Button
+                          variant="primary"
+                          aria-disabled={asOf !== null || undefined}
+                          aria-describedby={asOf !== null ? 'atlas-new-note-reason' : undefined}
+                          className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
+                          onClick={() => {
+                            if (asOf === null) void navigate('/inspect?compose=new');
+                          }}
+                        >
+                          New note
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {asOf !== null ? (
+                      <span id="atlas-new-note-reason">
+                        Writes are off while the map shows a past date.
+                      </span>
+                    ) : (
+                      'Notes you write, and notes agents write for you, appear here as discs on their vault.'
+                    )}
+                  </EmptyState>
+                </div>
+              </div>
+            ) : null}
+            {!empty && filterCount > 0 && snapshot.held > 0 && shown === 0 && !listing ? (
+              <div className="pointer-events-none absolute inset-x-0 top-6 grid place-items-center">
+                <div className="pointer-events-auto rounded-lg border border-line bg-surface shadow-md">
+                  <EmptyState
+                    title="No notes match these filters."
+                    action={
+                      <Button
+                        onClick={() => {
+                          onFilters(NO_FILTERS);
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
+          {selected ? (
+            <NotePanel
+              note={selected}
+              asOf={asOf}
+              canWrite={canWriteVault}
+              relations={relationsOf(scene, selected.key)}
+              lineMarks={lineMarks}
+              drift={drift}
+              neighbourhood={hood !== null}
+              onOpen={() => {
+                open(selected.key);
+              }}
+              onNeighbourhood={toggleHood}
+              onNewObservation={() => {
+                void navigate(inspectorHref(selected.note.vault, selected.note.path, null, 'new'));
+              }}
+              onSelect={(key) => {
+                select(key);
+                canvas.current?.revealNote(key);
+              }}
+              onClose={() => {
+                deselect();
+              }}
+            />
+          ) : null}
+        </div>
+        <Scrubber
+          ticks={overview?.ticks ?? []}
+          asOf={asOf}
+          resolved={resolved}
+          pending={snapshot.pendingAsOf !== undefined}
+          error={snapshot.asOfError}
+          onChange={(next) => {
+            store.clearAsOfError();
+            update({ asOf: next });
+          }}
+          onDismissError={() => {
+            store.clearAsOfError();
+          }}
+        />
+      </div>
     </Page>
   );
 }

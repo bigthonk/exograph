@@ -1,0 +1,387 @@
+// Loading the graph (design spec 8.1, 9, 12): the overview, vaults on demand, paging,
+// at most 4 requests in flight and 2,000 notes in memory, refused dates and expired
+// cursors, and never a vault outside the session's reach.
+
+import { describe, expect, it } from 'vitest';
+
+import { ApiError } from '../api/client';
+import { AtlasStore, MAX_IN_FLIGHT, MEMORY_CAP, sourceFor, type GraphSource } from './data';
+import { answerFromWorld, asOfDay, makeFixtureWorld, sampleSource } from './fixture';
+import type { Graph, GraphQuery } from './types';
+import { fakeClient } from '../test/fixtures';
+
+function recordingSource(
+  answer: (query: GraphQuery) => Graph | Promise<Graph>,
+): GraphSource & { queries: GraphQuery[]; inFlight: () => number; peak: () => number } {
+  const queries: GraphQuery[] = [];
+  let inFlight = 0;
+  let peak = 0;
+  return {
+    queries,
+    inFlight: () => inFlight,
+    peak: () => peak,
+    graph: async (query) => {
+      queries.push(query);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      try {
+        await new Promise((r) => setTimeout(r, 1));
+        return await answer(query);
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  };
+}
+
+async function settle(store: AtlasStore) {
+  for (let i = 0; i < 200; i++) {
+    await new Promise((r) => setTimeout(r, 2));
+    const s = store.getSnapshot();
+    const busy =
+      s.pendingAsOf !== undefined || [...s.vaults.values()].some((v) => v.status === 'loading');
+    if (!busy && s.status !== 'loading') return;
+  }
+  throw new Error('the store did not settle');
+}
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 500; i++) {
+    if (done()) return;
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  throw new Error('it never happened');
+}
+
+describe('the atlas data', () => {
+  it('loads the overview without notes, then a vault page by page until more is false', async () => {
+    const world = makeFixtureWorld(['eng', 'shared'], 300);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 40 }));
+    const store = new AtlasStore(source, ['eng', 'shared']);
+    await store.load();
+    const overview = store.getSnapshot().overview;
+    expect(overview?.vaults.map((v) => v.id)).toEqual(['eng', 'shared']);
+    expect(source.queries).toEqual([{}]);
+    expect(store.getSnapshot().vaults.size).toBe(0);
+
+    store.ensureVault('eng');
+    await settle(store);
+    const eng = store.getSnapshot().vaults.get('eng');
+    const total = world.vaults[0]?.notes.length ?? 0;
+    expect(eng?.status).toBe('ready');
+    expect(eng?.loaded).toBe(total);
+    const pages = source.queries.filter((q) => q.vault === 'eng');
+    expect(pages.length).toBe(Math.ceil(total / 40));
+    expect(pages[0]).toEqual({ vault: 'eng' });
+    expect(pages[1]).toEqual({ vault: 'eng', cursor: '40' });
+    // Every note arrived once.
+    const paths = eng?.folders.flatMap((f) => f.notes.map((n) => n.path)) ?? [];
+    expect(new Set(paths).size).toBe(total);
+  });
+
+  it('never names or requests a vault the session does not read', async () => {
+    const world = makeFixtureWorld(['eng', 'secret'], 60);
+    const source = recordingSource((q) => answerFromWorld(world, q));
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    expect(store.getSnapshot().overview?.vaults.map((v) => v.id)).toEqual(['eng']);
+    store.ensureVault('secret');
+    await settle(store);
+    expect(source.queries.some((q) => q.vault === 'secret')).toBe(false);
+    expect(store.getSnapshot().vaults.has('secret')).toBe(false);
+  });
+
+  it("keeps a vault's sources from its first page when later pages carry none", async () => {
+    const world = makeFixtureWorld(['eng'], 300);
+    const shelf = world.vaults[0]?.sources.length ?? 0;
+    expect(shelf).toBeGreaterThan(0);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 40 }));
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(source.queries.filter((q) => q.vault === 'eng').length).toBeGreaterThan(1);
+    expect(store.getSnapshot().vaults.get('eng')?.sources).toHaveLength(shelf);
+  });
+
+  it('keeps at most 4 requests in flight', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const world = makeFixtureWorld(ids, 400);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 10 }));
+    const store = new AtlasStore(source, ids);
+    await store.load();
+    for (const id of ids) store.ensureVault(id, ids);
+    await settle(store);
+    expect(source.peak()).toBe(MAX_IN_FLIGHT);
+    expect(store.peakInFlight).toBe(MAX_IN_FLIGHT);
+    expect([...store.getSnapshot().vaults.values()].every((v) => v.status === 'ready')).toBe(true);
+  });
+
+  it('holds at most 2,000 notes: a bigger vault stops there and says so', async () => {
+    const world = makeFixtureWorld(['huge'], 2600);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 500 }));
+    const store = new AtlasStore(source, ['huge']);
+    await store.load();
+    store.ensureVault('huge');
+    await settle(store);
+    const s = store.getSnapshot();
+    const huge = s.vaults.get('huge');
+    expect(huge?.partial).toBe(true);
+    expect(s.held).toBeLessThanOrEqual(MEMORY_CAP);
+    expect(s.notDrawn).toBe((world.vaults[0]?.notes.length ?? 0) - s.held);
+    // A folder of it can be drawn instead.
+    const folder =
+      world.vaults[0]?.notes.find((n) => n.path.includes('/'))?.path.split('/')[0] ?? '';
+    store.loadFolder('huge', folder);
+    await settle(store);
+    const narrowed = store.getSnapshot().vaults.get('huge');
+    expect(narrowed?.folder).toBe(folder);
+    expect(narrowed?.folders.every((f) => f.path === folder)).toBe(true);
+    expect(source.queries.at(-1)).toMatchObject({ vault: 'huge', folder });
+  });
+
+  it('makes room by dropping the vault used longest ago, never one on screen', async () => {
+    const world = makeFixtureWorld(['a', 'b', 'c'], 3000);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 2000 }));
+    const store = new AtlasStore(source, ['a', 'b', 'c']);
+    await store.load();
+    const sizes = Object.fromEntries(world.vaults.map((v) => [v.id, v.notes.length]));
+    expect((sizes['a'] ?? 0) + (sizes['b'] ?? 0) + (sizes['c'] ?? 0)).toBeGreaterThan(MEMORY_CAP);
+    store.ensureVault('a');
+    await settle(store);
+    store.ensureVault('b', ['a', 'b']);
+    await settle(store);
+    store.ensureVault('c', ['c']);
+    await settle(store);
+    const s = store.getSnapshot();
+    expect(s.vaults.has('c')).toBe(true);
+    expect(s.held).toBeLessThanOrEqual(MEMORY_CAP);
+    // a was used longest ago, so it goes first; b stays if c fits beside it.
+    expect(s.vaults.has('a')).toBe(false);
+    expect(s.vaults.has('b')).toBe((sizes['b'] ?? 0) + (sizes['c'] ?? 0) <= MEMORY_CAP);
+  });
+
+  it('never goes over the cap, even when a page would cross it', async () => {
+    const world = makeFixtureWorld(['huge'], 2600);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 300 }));
+    const store = new AtlasStore(source, ['huge']);
+    await store.load();
+    store.ensureVault('huge');
+    await settle(store);
+    const s = store.getSnapshot();
+    expect(s.held).toBe(MEMORY_CAP);
+    expect(s.vaults.get('huge')?.partial).toBe(true);
+    expect(s.notDrawn).toBe(2600 - MEMORY_CAP);
+  });
+
+  it('stops listing a vault it drops to make room', async () => {
+    const world = makeFixtureWorld(['a', 'b'], 3000);
+    const sizes = Object.fromEntries(world.vaults.map((v) => [v.id, v.notes.length]));
+    expect((sizes['a'] ?? 0) + (sizes['b'] ?? 0)).toBeGreaterThan(MEMORY_CAP);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 50 }));
+    const store = new AtlasStore(source, ['a', 'b']);
+    await store.load();
+    store.ensureVault('a');
+    // a is still listing, and holds too much for b beside it, when b (on screen alone)
+    // needs the room.
+    await until(
+      () => (store.getSnapshot().vaults.get('a')?.loaded ?? 0) > MEMORY_CAP - (sizes['b'] ?? 0),
+    );
+    expect(store.getSnapshot().vaults.get('a')?.status).toBe('loading');
+    store.ensureVault('b', ['b']);
+    await settle(store);
+    const s = store.getSnapshot();
+    expect(s.vaults.has('a')).toBe(false);
+    expect(s.held).toBeLessThanOrEqual(MEMORY_CAP);
+  });
+
+  it('draws the rest of a capped vault once it is focused and room can be made', async () => {
+    const world = makeFixtureWorld(['small', 'huge'], 3000);
+    const sizes = Object.fromEntries(world.vaults.map((v) => [v.id, v.notes.length]));
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 400 }));
+    const store = new AtlasStore(source, ['small', 'huge']);
+    await store.load();
+    store.ensureVault('small');
+    await settle(store);
+    store.ensureVault('huge', ['small', 'huge']);
+    await settle(store);
+    const capped = store.getSnapshot().vaults.get('huge');
+    expect(capped?.partial).toBe(true);
+    expect(capped?.loaded).toBe(MEMORY_CAP - (sizes['small'] ?? 0));
+    // Focused alone: small makes way, and huge is listed again up to the cap.
+    store.ensureVault('huge', ['huge']);
+    // The old notes stay drawn while the vault is listed again.
+    await until(() => store.getSnapshot().vaults.get('huge')?.loaded !== capped?.loaded);
+    const s = store.getSnapshot();
+    expect(s.vaults.has('small')).toBe(false);
+    expect(s.vaults.get('huge')?.loaded).toBe(Math.min(MEMORY_CAP, sizes['huge'] ?? 0));
+    expect(s.held).toBeLessThanOrEqual(MEMORY_CAP);
+  });
+
+  it('loads again after being stopped, as Strict Mode does on mount', async () => {
+    // The sample source honours the abort signal, as the client does.
+    const store = new AtlasStore(sampleSource(['eng'], { notes: 60, delayMs: 5 }), ['eng']);
+    const first = store.load();
+    store.dispose();
+    expect(await first).toBe(false);
+    expect(await store.load()).toBe(true);
+    store.ensureVault('eng');
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+  });
+
+  it('ends a listing that says there is more but gives no cursor', async () => {
+    const world = makeFixtureWorld(['eng'], 60);
+    const source = recordingSource((q) => {
+      const page = answerFromWorld(world, q, { pageSize: 20 });
+      if (q.vault === undefined) return page;
+      const rest: Graph = { ...page, more: true };
+      delete rest.cursor;
+      return rest;
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+    expect(source.queries.filter((q) => q.vault === 'eng')).toHaveLength(1);
+  });
+
+  it('says so when the server cut an answer at its size limit', async () => {
+    const world = makeFixtureWorld(['eng'], 60);
+    const source = recordingSource((q) => {
+      const page = answerFromWorld(world, q);
+      return q.vault === undefined ? page : { ...page, cut: true as const };
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.cut).toBe(true);
+  });
+
+  it('keeps the last good date when the server refuses an as_of, with its message', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    const source = recordingSource((q) => answerFromWorld(world, q));
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    expect(await store.setAsOf('2025-06-01')).toBe(true);
+    expect(store.getSnapshot().asOf).toBe('2025-06-01');
+    expect(store.getSnapshot().overview?.resolved).toEqual({
+      input: '2025-06-01',
+      date: '2025-06-01',
+    });
+    expect(await store.setAsOf('main')).toBe(false);
+    const s = store.getSnapshot();
+    expect(s.asOf).toBe('2025-06-01');
+    expect(s.asOfError?.code).toBe('invalid_argument');
+    expect(s.asOfError?.message).toMatch(/as_of/);
+    expect(s.error).toBeNull();
+    store.clearAsOfError();
+    expect(store.getSnapshot().asOfError).toBeNull();
+  });
+
+  it('draws loaded vaults again at a new date, keeping the old notes until they arrive', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    const source = recordingSource((q) => answerFromWorld(world, q));
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const before = store.getSnapshot().vaults.get('eng');
+    const pending = store.setAsOf('2025-01-06');
+    // The old notes stay while the new ones load.
+    expect(store.getSnapshot().vaults.get('eng')).toBe(before);
+    await pending;
+    await settle(store);
+    expect(source.queries.at(-1)).toEqual({ vault: 'eng', as_of: '2025-01-06' });
+    const after = store.getSnapshot().vaults.get('eng');
+    const valid =
+      after?.folders.flatMap((f) => f.notes).reduce((n, x) => n + x.valid_lines, 0) ?? 0;
+    const all = before?.folders.flatMap((f) => f.notes).reduce((n, x) => n + x.valid_lines, 0) ?? 0;
+    expect(valid).toBeLessThan(all);
+  });
+
+  it('starts a listing again from the first page when its cursor expires, and says so', async () => {
+    const world = makeFixtureWorld(['eng'], 120);
+    let expired = false;
+    const source = recordingSource((q) => {
+      if (q.cursor !== undefined && !expired) {
+        expired = true;
+        throw new ApiError(410, 'cursor_expired', 'The cursor expired.');
+      }
+      return answerFromWorld(world, q, { pageSize: 50 });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    const eng = store.getSnapshot().vaults.get('eng');
+    expect(eng?.status).toBe('ready');
+    expect(eng?.loaded).toBe(world.vaults[0]?.notes.length);
+    expect(eng?.notice).toMatch(/listed again from the start/);
+  });
+
+  it('keeps the last good map when the overview fails, and tries again', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let fail = false;
+    const source = recordingSource((q) => {
+      if (fail) throw new ApiError(503, 'internal', 'The server is busy.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    fail = true;
+    await store.load();
+    const s = store.getSnapshot();
+    expect(s.status).toBe('ready');
+    expect(s.overview).not.toBeNull();
+    expect(s.error?.message).toBe('The server is busy.');
+    fail = false;
+    store.retry();
+    await settle(store);
+    expect(store.getSnapshot().error).toBeNull();
+  });
+
+  it('says why a vault failed, and loads it on retry', async () => {
+    const world = makeFixtureWorld(['eng'], 40);
+    let fail = true;
+    const source = recordingSource((q) => {
+      if (q.vault && fail) throw new ApiError(409, 'not_indexed', 'The index is being rebuilt.');
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.error?.code).toBe('not_indexed');
+    fail = false;
+    store.retry();
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+  });
+});
+
+describe('the graph source', () => {
+  it('asks GET /api/graph through the client', async () => {
+    const empty: Graph = { vaults: [], reefs: [], edges: [], ticks: [], more: false };
+    const client = fakeClient({ graph: empty });
+    expect(await sourceFor(client).graph({ as_of: '2026-01-01' })).toEqual(empty);
+    expect(client.calls).toEqual([{ tool: 'graph', args: { as_of: '2026-01-01' } }]);
+  });
+
+  it('answers the sample over the given vaults only', async () => {
+    const graph = await sampleSource(['eng', 'shared'], { notes: 50 }).graph({});
+    expect(graph.vaults.map((v) => v.id)).toEqual(['eng', 'shared']);
+    expect(graph.edges).toEqual([]);
+  });
+
+  it('reads an as_of as a day or an RFC 3339 time, and nothing else', () => {
+    expect(asOfDay('2026-06-01')).toBe('2026-06-01');
+    expect(asOfDay('2026-06-01T10:00:00Z')).toBe('2026-06-01');
+    expect(asOfDay('2026-06-01T10:00:00+02:00')).toBe('2026-06-01');
+    expect(asOfDay('2026-02-30')).toBeNull();
+    expect(asOfDay('main')).toBeNull();
+    expect(asOfDay('3c9d0e1f2a')).toBeNull();
+  });
+});
