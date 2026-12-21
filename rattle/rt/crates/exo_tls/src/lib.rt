@@ -2,7 +2,7 @@
 //!
 //! Same behaviour as `rattle/rust/crates/exo_tls`. One cipher suite
 //! (TLS_CHACHA20_POLY1305_SHA256) and one group (X25519). The server is authenticated with
-//! `exo_trust` (chain and host name) and its CertificateVerify with `exo_x509`. No
+//! `exo_trust_rt` (chain and host name) and its CertificateVerify with `exo_x509`. No
 //! resumption, no 0-RTT, no client certificate (a CertificateRequest is answered with an
 //! empty Certificate), no HelloRetryRequest.
 //!
@@ -13,10 +13,16 @@
 //! - Message and record parsing is total and bounded (`wire.rt`, `record.rt`).
 //! - Every alert during the handshake fails it, and after it every alert other than
 //!   close_notify fails the connection. A failed connection stays failed.
+//! - The key schedule, HMAC and HKDF (`keys.rt`) are total and equal RFC 8446, RFC 2104
+//!   and RFC 5869 over `exo_hash_rt`'s SHA-256 spec, and the transcript hash is SHA-256
+//!   of the messages. A finished handshake's application secrets are those of the
+//!   X25519 output (`exo_x25519_rt`) and the transcript up to the server's Finished.
+//! - The ALPN protocol that the server chooses is one that the client offered.
 //!
-//! The crypto comes from Rust-dialect crates, whose functions are unconfined, so the
-//! functions that call them are `#[unconfined]`. The parsers and the state machine call
-//! none of them and are `#[total]`.
+//! ChaCha20-Poly1305 (`exo_chacha`) and the signature check (`exo_x509`) are still
+//! Rust-dialect crates, and the chain check (`exo_trust_rt`) calls them, so the functions
+//! that call those are `#[unconfined]`. The parsers, the state machine and the key
+//! schedule call none of them and are `#[total]`.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
