@@ -1,0 +1,133 @@
+//! What the line queries answer with: the twin's `out.rs` types for observation lines
+//! (the reference's `mcp/types.rs`). Strings are bytes. Every vault and path is inside a
+//! [`NoteLoc`], which only the gate makes.
+
+use exo_notes_rt::codes::{AuthorKind, AuthorOrigin, IdentityTrust, Provenance, Trust};
+use exo_notes_rt::strings::bytes_eq;
+
+use crate::gate::NoteLoc;
+use crate::readset::AnchorAt;
+
+/// An author, as a `read` at `detailed` gives it.
+#[derive(Drop)]
+pub struct AuthorOut {
+    pub id: Vec<u8>,
+    pub kind: AuthorKind,
+    pub actor: Vec<u8>,
+    pub chain: Vec<Vec<u8>>,
+    /// `(agent, owner)`, in agent order.
+    pub owners: Vec<(Vec<u8>, Vec<u8>)>,
+    pub identity_trust: IdentityTrust,
+    pub model: Option<Vec<u8>>,
+    pub model_trust: Option<Trust>,
+    pub harness: Option<Vec<u8>>,
+    pub harness_trust: Option<Trust>,
+    pub origin: AuthorOrigin,
+}
+
+/// What follows the first `:` of an identity (`person:alex` is `alex`), or all of it.
+pub(crate) fn name_of(identity: &[u8]) -> &[u8] {
+    let mut i = 0usize;
+    while i < identity.len() {
+        if identity[i] == b':' {
+            return &identity[i + 1..];
+        }
+        i += 1;
+    }
+    identity
+}
+
+impl AuthorOut {
+    /// The actor's name: what follows `person:` or `agent:`.
+    pub fn actor_name(&self) -> &[u8] {
+        name_of(self.actor.as_slice())
+    }
+
+    /// The name of the identity the work is for: the first of the chain.
+    pub fn for_whom_name(&self) -> &[u8] {
+        if self.chain.len() > 0 {
+            name_of(self.chain[0].as_slice())
+        } else {
+            name_of(self.actor.as_slice())
+        }
+    }
+}
+
+/// Who wrote a line, in short.
+#[derive(Drop)]
+pub struct By {
+    pub actor: Vec<u8>,
+    pub kind: AuthorKind,
+}
+
+/// When a line holds: from `from`, inclusive, to `to`, exclusive, or open.
+#[derive(Drop, Debug)]
+pub struct Validity {
+    pub from: Vec<u8>,
+    pub to: Option<Vec<u8>>,
+}
+
+/// A `src:` citation of a line.
+#[derive(Drop, Debug)]
+pub struct SourceRef {
+    pub target: Vec<u8>,
+    pub at: Option<Vec<u8>>,
+    pub resolved: bool,
+}
+
+/// The kind of a review line's pointer.
+#[derive(Clone, Copy)]
+pub enum PointerType {
+    Endorses,
+    Supersedes,
+    Contradicts,
+}
+
+impl PointerType {
+    pub fn as_str(&self) -> &'static [u8] {
+        match self {
+            PointerType::Endorses => b"endorses",
+            PointerType::Supersedes => b"supersedes",
+            PointerType::Contradicts => b"contradicts",
+        }
+    }
+
+    pub fn parse(s: &[u8]) -> Option<PointerType> {
+        if bytes_eq(s, b"endorses") {
+            Some(PointerType::Endorses)
+        } else if bytes_eq(s, b"supersedes") {
+            Some(PointerType::Supersedes)
+        } else if bytes_eq(s, b"contradicts") {
+            Some(PointerType::Contradicts)
+        } else {
+            None
+        }
+    }
+}
+
+/// A pointer of a review line at the line it reviews.
+#[derive(Drop)]
+pub struct PointerOut {
+    pub type_: PointerType,
+    pub target: Vec<u8>,
+    pub line_id: Vec<u8>,
+    pub resolved: bool,
+}
+
+/// One observation line, in full.
+#[derive(Drop)]
+pub struct ObsLine {
+    pub loc: NoteLoc,
+    pub category: Vec<u8>,
+    pub provenance: Option<Provenance>,
+    pub author: AuthorOut,
+    pub written: Option<Vec<u8>>,
+    pub date: Option<Vec<u8>>,
+    pub valid: Option<Validity>,
+    pub sources: Vec<SourceRef>,
+    pub unsourced: Option<Vec<u8>>,
+    pub pointers: Vec<PointerOut>,
+    pub anchors: Vec<AnchorAt>,
+    pub write_id: Option<Vec<u8>>,
+    pub superseded_by: Vec<NoteLoc>,
+}

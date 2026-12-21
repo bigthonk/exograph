@@ -26,8 +26,10 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
 | `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code) | every place returned is `Shown` |
 | `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
+| `out.rt` | the answers' types for lines: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine` | none (each query's clause covers its answer) |
+| `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
-| `tests.rt`, `tests/word_index.rt`, `tests/queries.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
+| `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
 ## What is proved
 
@@ -164,6 +166,25 @@ module, no axiom.
    read-set's `session` taken from `author_id`, a commit's pin for its target, and a
    tool's target for its pin.
 
+7. **Observation lines** (`lines.rt`; the twin's `lines.rs`). `obs_line(gate, note,
+   obs)` asks that `obs` be a row of the index's observations of `note`; an `Ok` line
+   is `LineOf` (`specs/Lib.antt`):
+   - its place is `Shown` (`PlaceOf` its note, with the line's own line id), and so is
+     every place in `superseded_by`;
+   - its author is the columns (id, actor, model, harness: `AuthorCols`) of an author
+     row whose vault is `Visible`;
+   - its category, dates, validity and `unsourced` are columns of an observation row
+     of a `NoteSeen` note (`ObsCols`; the category is the row's or `supersedes`);
+   - each source and pointer is the columns of a relation row of a `NoteSeen` note
+     (`RelSeen`), each anchor is `AnchorOf`, and its write id is the id of a write row
+     whose vault is `Visible`.
+
+   `observations` answers only `LineOf` lines, and `supersession_chain` only `Shown`
+   places (the line asked about, and every step newer and older). Planted bugs
+   refused: a line's `written` taken from its observation date, a write id from the
+   write's session, a pointer's line id from its target, an author's id from its
+   actor.
+
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
 
@@ -247,13 +268,34 @@ No goal is open. What the contracts leave unsaid:
   for). Nothing is proved of an error's message: it is built from the caller's own
   input, counts, and `vault_name`s of `Visible` vaults (read in review), not from
   strings by id. The differential tests compare all of it.
-- **Not yet ported:** the twin's `lines.rs` (`observations`, `supersession_chain`, the
-  line filters), `read.rs`, `links.rs` and `search.rs`, and the `out.rs` types they
-  answer with. They come in the next changes of this series.
-- The twin's `Gate::str` and `opt` are `string` and `opt_string` here, crate-private
-  and with no decision of their own (see point 2); its `find` is not ported.
+- **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
+  `owners` are the pieces of the row's chain and owners strings (split, sorted and
+  made unique by agent as the twin does), nor its kind, trusts and origin; which lines
+  a filter passes, the page's bounds and `more`; the order, depths and `cut` of a
+  supersession chain; that `superseded_by` lists every superseding line. The
+  differential tests compare all of it.
+- **Not yet ported:** the twin's `read.rs`, `links.rs` and `search.rs`, and the
+  `out.rs` types only they answer with. They come in the next changes of this series.
+- The twin's `Gate::str`, `opt` and `find` are `string`, `opt_string` and `find` here,
+  crate-private and with no decision of their own (see point 2).
 
 ## Differences from the Rust twin
+
+- `superseded_by(gate, note, line_id)` looks the superseding lines of one line up in
+  the note's incoming relations, where the twin builds a map for every line id of the
+  note once (`superseders`) and reads it; the lists are the same.
+- `obs_line` and `supersession_chain` answer `not_indexed` ("a line has no place")
+  where the gate gives no place for a line of a note it showed, and `walk` skips such
+  a line; neither can happen (the note is `NoteSeen`), and the twin's `line_loc`
+  cannot fail.
+- `canonical_category` is this crate's, on bytes (`exo_vault_rt`'s takes `&str`);
+  `REVIEW_CATEGORIES` and `NoteDate` are `exo_vault_rt`'s, and a date column is read
+  with `core::str::from_utf8` before `NoteDate::parse`.
+- The answer types derive only `Drop` (and `Debug` where their fields have it): the
+  enums of `exo_notes_rt::codes` have no `PartialEq` or `Debug`, so a filter compares
+  author kinds and tags by their codes. `LineFilter` and `AuthorFilter` have no
+  `Default`.
+- An author's owners are sorted by insertion, where the twin calls `sort`.
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
@@ -388,7 +430,29 @@ And for every chain:
 
 A planted off-by-one in the span overlap of `notes_citing` was caught.
 
-There are 15 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+In `tests/lines.rt`:
+
+- `split_on` agrees with `str::split` (empty pieces, separators at the ends, an empty
+  string);
+- for every chain, `observations` with 4 vault choices, 4 path globs and 34 filters
+  (categories, `superseded` for `supersedes`, tags, `since`/`until` bounds, `as_of`,
+  and author filters by id, kind, principal, agent, model prefix and person), and 5
+  pages of the empty filter: the same lines, every field (author with its chain,
+  owners, trusts and origin; sources, pointers, anchors, write id, superseded-by
+  places), and the same `more`. Lines with superseding lines, pointers, sources,
+  anchors, write ids and an author with three owners occur and are counted;
+- for every chain, `supersession_chain` for every line id of the index under 3 vault
+  choices, and ids no line has: the same chain (place, steps and depths both ways,
+  `cut`) or the same error.
+
+The test root adds, beside the fixture, an author record (written with the twin's
+`exo_write::authors`) whose chain has three agents, so that the index holds its
+owners out of order, with a line by it; and a chain of 35 notes, each line
+superseding the one before, so that a chain is cut at its depth. Planted bugs caught:
+the owners sorted the wrong way, or not sorted; `as_of` excluding its own day; `walk`
+treating a note as seen whatever its line.
+
+There are 18 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -410,17 +474,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 2,633 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 1,819 |
-| Specs (`specs/*.antt`) | 287 |
-| Proofs (`proofs/*.antt`) | 559 |
+| Code (`src/*.rt` without tests) | 3,632 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,295 |
+| Specs (`specs/*.antt`) | 336 |
+| Proofs (`proofs/*.antt`) | 705 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in eleven modules; `gate.rt` is
-1,013. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+The code is past the conventions' thousand lines, in thirteen modules; `gate.rt` is
+1,020; `lines.rt` is 855. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,

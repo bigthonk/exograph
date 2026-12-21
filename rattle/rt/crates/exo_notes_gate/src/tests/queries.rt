@@ -10,7 +10,7 @@ use crate::readset::{anchors, read_set};
 
 /// A place of this crate as the twin's `NoteLoc` reads.
 #[partial]
-fn loc_text(l: &NoteLoc) -> String {
+pub(super) fn loc_text(l: &NoteLoc) -> String {
     format!(
         "{} {} {} {:?} {:?}",
         text(l.vault()),
@@ -23,19 +23,19 @@ fn loc_text(l: &NoteLoc) -> String {
 
 #[unconfined]
 #[partial]
-fn loc_text_rs(l: &exo_notes::gate::NoteLoc) -> String {
+pub(super) fn loc_text_rs(l: &exo_notes::gate::NoteLoc) -> String {
     format!("{} {} {} {:?} {:?}", l.vault(), l.note(), l.checksum(), l.lines(), l.line_id())
 }
 
 #[partial]
-fn error_text(e: &Error) -> String {
+pub(super) fn error_text(e: &Error) -> String {
     let candidates: Vec<String> = e.candidates().iter().map(loc_text).collect();
     format!("{} {} {} {:?}", text(e.code()), text(e.field()), text(e.message()), candidates)
 }
 
 #[unconfined]
 #[partial]
-fn error_text_rs(e: &exo_notes::error::Error) -> String {
+pub(super) fn error_text_rs(e: &exo_notes::error::Error) -> String {
     let candidates: Vec<String> = match e {
         exo_notes::error::Error::Ambiguous { candidates, .. } => candidates.iter().map(loc_text_rs).collect(),
         _ => Vec::new(),
