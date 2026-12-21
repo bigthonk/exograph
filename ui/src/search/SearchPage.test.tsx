@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { Hit, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
@@ -195,7 +196,7 @@ describe('the Search view', () => {
       search: result([CODE]),
       read: {
         loc: CODE.loc,
-        text: '40  pub fn check_window',
+        text: 'pub fn check_window',
         truncated: false,
         cited_by: [],
       },
@@ -204,7 +205,15 @@ describe('the Search view', () => {
     await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
     const pane = await screen.findByRole('complementary', { name: 'Code reader' });
     expect(await within(pane).findByText(/check_window/)).toBeInTheDocument();
+    expect(pane.querySelector('pre')?.textContent).toBe('  40  pub fn check_window');
     expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
+    expect(client.calls.find((call) => call.tool === 'read')?.args).toEqual({
+      repo: 'payments',
+      path: 'src/refund.rs',
+      ref: '3c9d0e1f2a',
+      lines: [40, 42],
+      verbosity: 'detailed',
+    });
   });
 
   it('keeps the typed field while the page writes the URL', async () => {
@@ -390,15 +399,68 @@ describe('the Search view', () => {
     expect(router.state.location.search).not.toContain('as_of=');
   });
 
+  it('restarts once when a later page cursor expires', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    let expired = false;
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      const cursor = (args as { cursor?: string }).cursor;
+      if (cursor && !expired) {
+        expired = true;
+        return Promise.reject(new ApiError(410, 'cursor_expired', 'the cursor expired'));
+      }
+      return Promise.resolve(
+        result([NOTE], {
+          more: !cursor && !expired,
+          ...(cursor || expired ? {} : { cursor: 'page-2' }),
+        }) as never,
+      );
+    };
+    renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByText('The listing restarted from the first page.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Search results' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the error when the listing expires a second time', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    let firstPages = 0;
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      const cursor = (args as { cursor?: string }).cursor;
+      if (cursor) {
+        return Promise.reject(new ApiError(410, 'cursor_expired', 'the cursor expired'));
+      }
+      firstPages += 1;
+      if (firstPages === 1) {
+        return Promise.resolve(result([NOTE], { more: true, cursor: 'page-2' }) as never);
+      }
+      return Promise.reject(new ApiError(410, 'cursor_expired', 'the cursor expired'));
+    };
+    renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('cursor_expired');
+  });
+
   it('writes the category facet into the URL', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });
     const router = renderApp(client, '/search?q=refund&scope=notes');
     await screen.findByRole('list', { name: 'Search results' });
     await user.click(screen.getByText('Author, path, category and dates'));
-    await user.type(screen.getByLabelText('Category'), 'decision');
+    await user.type(screen.getByLabelText('Category'), 'decision,fact');
     await waitFor(() => {
-      expect(router.state.location.search).toContain('cat=decision');
+      expect(router.state.location.search).toContain('cat=decision%2Cfact');
     });
+    expect(screen.getByLabelText('Category')).toHaveValue('decision,fact');
   });
 });

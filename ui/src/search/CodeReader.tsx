@@ -2,7 +2,7 @@
 
 import { Link } from 'react-router';
 
-import type { Hit, ReadArgs } from '../api/generated';
+import type { Hit, Loc, ReadArgs } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
@@ -36,7 +36,7 @@ export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) 
       {read.error ? <ErrorState error={read.error} onRetry={read.reload} /> : null}
       {read.data ? (
         <pre className="overflow-x-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-mono text-fg">
-          {numberedSpan(read.data.text, isCodeLoc(loc) ? loc.lines?.[0] : undefined)}
+          {numberedSpan(read.data.text, spanStart(read.data.loc, loc))}
         </pre>
       ) : null}
       {read.data ? (
@@ -70,10 +70,11 @@ export function CodeReader({ hit, onClose }: { hit: Hit; onClose: () => void }) 
 
 function readerArgs(loc: Hit['loc']): ReadArgs | null {
   if (isCodeLoc(loc)) {
+    // repo + path + ref reads the file at that commit. repo + commit would read the diff.
     const args: ReadArgs = {
       repo: loc.repo,
       path: loc.path,
-      commit: loc.commit,
+      ref: loc.commit,
       verbosity: 'detailed',
     };
     if (loc.lines) args.lines = loc.lines;
@@ -91,11 +92,16 @@ function readerTitle(loc: Hit['loc']): string {
   return 'Code';
 }
 
+function spanStart(answer: Loc, requested: Hit['loc']): number | undefined {
+  if (isCodeLoc(answer) && answer.lines) return answer.lines[0];
+  if (isCodeLoc(requested)) return requested.lines?.[0];
+  return undefined;
+}
+
 function numberedSpan(text: string, start: number | undefined): string {
   if (start === undefined) return text;
-  const lines = text.split('\n');
-  if (lines[0]?.trimStart().startsWith(String(start))) return text;
-  return lines
+  return text
+    .split('\n')
     .map((line, index) => `${String(start + index).padStart(4, ' ')}  ${line}`)
     .join('\n');
 }

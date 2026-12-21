@@ -483,17 +483,10 @@ function FacetBar({
               onChange({ ...state, path });
             }}
           />
-          <TextField
-            label="Category"
-            value={state.cat.join(',')}
+          <CategoryField
+            value={state.cat}
             onChange={(cat) => {
-              onChange({
-                ...state,
-                cat: cat
-                  .split(',')
-                  .map((part) => part.trim())
-                  .filter(Boolean),
-              });
+              onChange({ ...state, cat });
             }}
           />
           <TextField
@@ -548,6 +541,44 @@ function Chip({
     >
       {children}
     </button>
+  );
+}
+
+function parseCategories(text: string): string[] {
+  return text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function CategoryField({
+  value,
+  onChange,
+}: {
+  value: string[];
+  onChange: (cat: string[]) => void;
+}) {
+  const joined = value.join(',');
+  const [text, setText] = useState(joined);
+  const [seen, setSeen] = useState(joined);
+  if (joined !== seen) {
+    setSeen(joined);
+    if (parseCategories(text).join(',') !== joined) setText(joined);
+  }
+  const id = useId();
+  return (
+    <label className="flex flex-col gap-1 text-sm text-fg-muted" htmlFor={id}>
+      Category
+      <input
+        id={id}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          onChange(parseCategories(event.target.value));
+        }}
+        className="h-10 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+      />
+    </label>
   );
 }
 
