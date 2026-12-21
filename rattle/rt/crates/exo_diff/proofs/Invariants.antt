@@ -16,7 +16,7 @@ from Rattle.exo_diff_rt.crate.given use
     histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given, histogram-fill_in-given,
     myers-prune-given, hunks-diff_lines_limited-given, histogram-impl-Occurrences-clear-given
 from Rattle.exo_diff_rt.specs use
-    below_upto, numbered, fresh_after, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
+    below_upto, slots_below, toks_below, numbered, fresh_after, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
     all_none, raw_bounded, occ_fit, within_z, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
     falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
@@ -131,20 +131,21 @@ ordmap-impl-OrdMap-K-V-insert generics = record {
 
 abbrev pub blame-impl-Heap-K-V-sift_down_to_bottom {𝓁} : (generics : _) → blame-impl-Heap-K-V-sift_down_to_bottom-given {𝓁, _} generics
 blame-impl-Heap-K-V-sift_down_to_bottom generics = record {
-  loop-child = λ now. ⊤;
+  loop-child = λ now. (now.pos < length now.self.old.data) × (now.end ≡ length now.self.old.data)
+    × (now.child ≡ 2 * now.pos + 1);
   loop-child-measure = λ now. (now.end + 1) - now.child;
 }
 
 abbrev pub ordmap-impl-OrdMap-K-V-get {𝓁} : (generics : _) → ordmap-impl-OrdMap-K-V-get-given {𝓁, _} generics
 ordmap-impl-OrdMap-K-V-get generics = record {
   loop-run = λ now. ⊤;
-  loop-lo = λ now. now.lo ≤ now.hi;
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.run.now);
   loop-lo-measure = λ now. now.hi - now.lo;
 }
 
 abbrev pub blame-impl-Heap-K-V-sift_up {𝓁} : (generics : _) → blame-impl-Heap-K-V-sift_up-given {𝓁, _} generics
 blame-impl-Heap-K-V-sift_up generics = record {
-  loop-pos = λ now. ⊤;
+  loop-pos = λ now. now.pos < length now.self.old.data;
   loop-pos-measure = λ now. now.pos;
 }
 
@@ -306,10 +307,14 @@ lines-intern_hashed = record {
   loop-capacity-measure = λ now. (length now.all * 2 + 1) - now.capacity;
   loop-i = λ now. (length now.tokens ≡ now.i) × (now.i ≤ length now.all.now)
     × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
-    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token);
+    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token)
+    × ((length now.hashes ≡ now.i) × (length now.slots ≡ now.capacity) × (now.mask + 1 ≡ now.capacity)
+      × slots_below now.slots now.i × (now.next_token ≤ now.i));
   loop-probes_left = λ now. (length now.tokens ≡ now.i)
     × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
-    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token);
+    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token)
+    × ((length now.hashes ≡ now.i + 1) × (length now.slots ≡ now.capacity) × (now.mask + 1 ≡ now.capacity)
+      × slots_below now.slots now.i × (now.next_token ≤ now.i) × (now.slot < now.capacity));
   loop-probes_left-measure = λ now. now.probes_left;
 }
 
@@ -404,7 +409,7 @@ myers-impl-Myers-best_position = record {
 
 abbrev pub post-split_score {𝓁} : post-split_score-given {𝓁, _}
 post-split_score = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. now.at ≤ length now.tokens.now;
   loop-i-measure = λ now. (now.at + 1) - now.i;
   loop-at = λ now. (now.args.at < length now.tokens.now) × (now.i ≤ length now.tokens.now);
   loop-at-measure = λ now. length now.tokens - now.i;
@@ -525,12 +530,16 @@ lines-intern = record {
 
 abbrev pub lines-intern_sorted {𝓁} : lines-intern_sorted-given {𝓁, _}
 lines-intern_sorted = record {
-  loop-i = λ now. (length now.first ≡ now.i) × identity now.first;
-  loop-n = λ now. (length now.first ≡ length now.all.now) × firsts_sound (lines_now now.all.now) now.first;
+  loop-i = λ now. (length now.first ≡ now.i) × identity now.first
+    × ((length now.order ≡ now.i) × identity now.order);
+  loop-n = λ now. (length now.first ≡ length now.all.now) × firsts_sound (lines_now now.all.now) now.first
+    × ((length now.order ≡ length now.all.now) × toks_below now.order (length now.all.now)
+      × ((0 < length now.all.now) → now.leader < length now.all.now));
   loop-i-2 = λ now. (length now.tokens ≡ length now.all.now)
     × firsts_sound (lines_now now.all.now) now.first
     × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
-    × (numbered (take now.i now.tokens) 0 ≡ true) × (fresh_after (take now.i now.tokens) 0 ≡ now.next_token);
+    × (numbered (take now.i now.tokens) 0 ≡ true) × (fresh_after (take now.i now.tokens) 0 ≡ now.next_token)
+    × ((length now.first ≡ length now.all.now) × (now.next_token ≤ now.i));
 }
 
 abbrev pub post-find_next_change {𝓁} : post-find_next_change-given {𝓁, _}

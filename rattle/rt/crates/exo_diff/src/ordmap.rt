@@ -18,24 +18,15 @@ impl<K: Copy + Ord, V: Copy> OrdMap<K, V> {
         for run in &self.runs {
             let (mut lo, mut hi) = (0usize, run.len());
             while lo < hi {
-                let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
-                match run.get(mid) {
-                    Some(entry) => {
-                        if entry.0 < key {
-                            lo = mid.saturating_add(1);
-                        } else {
-                            hi = mid;
-                        }
-                    }
-                    None => break,
+                let mid = lo + (hi - lo) / 2;
+                if run[mid].0 < key {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
                 }
             }
-            if lo < run.len() {
-                if let Some(entry) = run.get(lo) {
-                    if entry.0 == key {
-                        return Some(entry.1);
-                    }
-                }
+            if lo < run.len() && run[lo].0 == key {
+                return Some(run[lo].1);
             }
         }
         None
@@ -63,38 +54,26 @@ impl<K: Copy + Ord, V: Copy> OrdMap<K, V> {
 }
 
 fn merge<K: Copy + Ord, V: Copy>(a: &[(K, V)], b: &[(K, V)]) -> Vec<(K, V)> {
+    // The twin adds plainly. Both lengths are bounded by memory unless `(K, V)` takes no
+    // space, so the sum is not provably below `usize::MAX`; the capacity is only a hint.
     let mut out = Vec::with_capacity(a.len().saturating_add(b.len()));
     let (mut i, mut j) = (0usize, 0usize);
     while i < a.len() && j < b.len() {
-        let left = match a.get(i) {
-            Some(entry) => *entry,
-            None => break,
-        };
-        let right = match b.get(j) {
-            Some(entry) => *entry,
-            None => break,
-        };
-        if left.0 <= right.0 {
-            out.push(left);
-            i = i.saturating_add(1);
+        if a[i].0 <= b[j].0 {
+            out.push(a[i]);
+            i += 1;
         } else {
-            out.push(right);
-            j = j.saturating_add(1);
+            out.push(b[j]);
+            j += 1;
         }
     }
     while i < a.len() {
-        match a.get(i) {
-            Some(entry) => out.push(*entry),
-            None => break,
-        }
-        i = i.saturating_add(1);
+        out.push(a[i]);
+        i += 1;
     }
     while j < b.len() {
-        match b.get(j) {
-            Some(entry) => out.push(*entry),
-            None => break,
-        }
-        j = j.saturating_add(1);
+        out.push(b[j]);
+        j += 1;
     }
     out
 }

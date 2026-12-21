@@ -367,6 +367,10 @@ sound_upto lines tokens n =
     (k1 k2 : ℕ) → k1 < n → k2 < n → get_or tokens k1 0 ≡ get_or tokens k2 0 →
       line_at lines k1 ≡ line_at lines k2
 
+-- Every slot of the hash table holds at most `n`: 0, or one more than a line index below `n`.
+abbrev pub slots_below : List ℕ → ℕ → Type 0
+slots_below slots n = (k : ℕ) → k < length slots → get_or slots k 0 ≤ n
+
 -- The first `n` tokens are below `next`.
 abbrev pub below_upto : List ℕ → ℕ → ℕ → Type 0
 below_upto tokens n next = (k : ℕ) → k < n → get_or tokens k 0 < next
