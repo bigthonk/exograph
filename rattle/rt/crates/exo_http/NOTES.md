@@ -52,7 +52,9 @@ the `#[test]` functions.
 - `Parser::poll_head` and `Parser::poll_body` are proved against `head_from` and
   `body_from` from the parser's state, when the parser has not failed and holds no
   partial line scan (`scanned = 0`). `poll_head` also says a finished head leaves the
-  parser at `BodyStart` with the head's framing and an empty body. The loops `head_step`
+  parser at `BodyStart` with the head's framing and an empty body, and `poll_body` that a
+  finished body leaves it at `RequestLine` with no framing. Both promise that a refusal
+  is kept in `failed`. The loops `head_step`
   and `body_step` carry the spec through each turn with a fuel-carrying invariant in
   `proofs/Invariants.antt`; the hand answers are in `proofs/Request.antt`.
 - The buffer and cursor live in a private `Input` (`buf`, `pos`, `scanned`, with the ghost
@@ -130,12 +132,14 @@ the ways its header lists, and looser in these, which the differential tests pin
   asked to keep the connection alive, which RFC 9112 section 6.3 rules out. The server
   never asks for either: it chunks only HTTP/1.1 responses and keeps a connection alive
   only for a framed body. The public `encode_head` keeps the twin's behaviour.
-
 - RFC 9112 section 3.2 says a server must answer 400 to an HTTP/1.1 request with no
   `Host` field, or with more than one. Neither parser checks this. The policy check
   `refused_host_or_origin` refuses a head without exactly one allowed `Host`, and a
   handler that calls it from `admit` gets the RFC's behaviour; a handler that skips it
   sees requests with no `Host`.
+- An unknown transfer coding (`gzip`, or `gzip, chunked`) is `BadTransferEncoding`,
+  answered with 400. RFC 9112 section 6.1 says a server should answer 501. The twin
+  answers 400 too.
 - `valid_value` accepts a field value with leading or trailing spaces or tabs. RFC 9110
   section 5.5 says a field value has none; a recipient trims them, so the bytes are
   still read as the same value.
@@ -154,6 +158,8 @@ the ways its header lists, and looser in these, which the differential tests pin
 - `scan_line` resumes at `scanned`, clamped to the end of the slice. The twin starts at
   `scanned` and its loop stops at the end of the slice, so both give the same answer for
   every count. When the skipped prefix holds no LF, that answer is the RFC 9112 line.
+- `Parser`'s derived `Debug` shows the buffer and cursor nested as
+  `input: Input { buf, pos, scanned }`.
 - `ascii_string` uses `to_owned` where the twin uses `to_string`. Both copy the same
   ASCII bytes.
 - The head-size check compares the line with the room left
@@ -179,6 +185,15 @@ the ways its header lists, and looser in these, which the differential tests pin
   parse and serialize twins, such as `decimal (decimal_digits n) ≡ Some n` and
   `chunk_size (hex_digits n) ≡ Ok n`, would catch a mistake that the code, the AnTT
   twin and the Rust twin share.
+- `specs/Message.antt` joins the leaf twins with the parser's own state machine (its
+  `State`, the `body_rank` measure, `crlf_end`'s codes). The leaves follow RFC 9112, but
+  the joining is checked against RFC 9112 sections 2.1 and 6.3 only by the differential
+  tests. A round trip, such as `request` of a serialized request giving it back with
+  `used` its length, would check it apart from the code.
+- After a whole request, `poll_body` says the parser is at `RequestLine` with no framing,
+  but no contract says `head_bytes` is back to 0, so the next request on the same
+  parser (pipelining) is tied to `head_from` from that state, not to `request` of the
+  remaining bytes. The differential tests feed pipelined requests.
 - `Headers::get`, `get_str`, `lists`, `Head` accessors, and the small `Response`
   constructors are total. Their results are checked by the unit tests and the differential
   tests, not by functional contracts.

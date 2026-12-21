@@ -3,7 +3,7 @@
 -- RFC (no obs-fold, no chunk extensions, no trailers, no authority-form, only
 -- HTTP/1.0 and HTTP/1.1), the twin states the stricter rule.
 --
--- The twin is looser than the RFC in three places, because it states what the Rust
+-- The twin is looser than the RFC in these places, because it states what the Rust
 -- crate accepts, and both crates must agree:
 -- - `request_target` takes asterisk-form for any method. RFC 9112 section 3.2.4 allows
 --   `*` only with OPTIONS.
@@ -12,6 +12,10 @@
 --   followed by two hex digits.
 -- - Absolute-form needs only a non-empty authority. `http://:80/` and `http://@/` have
 --   an empty host, which RFC 9110 section 4.2.1 says a recipient must reject.
+-- - No rule here requires exactly one `Host` field in an HTTP/1.1 request (RFC 9112
+--   section 3.2). The crate's `policy` refuses such a head; the parser does not.
+-- - An unknown transfer coding is refused with error 16, which the server answers
+--   with 400. RFC 9112 section 6.1 says a server should answer 501.
 -- The serializer twin is looser in three more places, as the Rust crate is. `server`
 -- never asks for the last two:
 -- - A response to an HTTP/1.0 request is written as HTTP/1.0. RFC 9110 section 2.5 says

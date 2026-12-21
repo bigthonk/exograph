@@ -1220,6 +1220,7 @@ impl Parser {
                       ≡ Err e
                   ])
         }
+        ensures { (e : _) → result ≡ Err e → self.new.failed ≡ Some e }
     {
         if let Some(error) = self.failed {
             return Err(error);
@@ -1362,6 +1363,11 @@ impl Parser {
                       ≡ Err e
                   ])
         }
+        ensures { (e : _) → result ≡ Err e → self.new.failed ≡ Some e }
+        ensures {
+            (body : _) → result ≡ Ok (Some body)
+            → (self.new.state ≡ types.RequestLine) × (self.new.framing ≡ types.None)
+        }
     {
         if let Some(error) = self.failed {
             return Err(error);
@@ -1404,6 +1410,10 @@ impl Parser {
                         self.old.state self.old.body
                       ≡ Err e
                   ])
+        }
+        ensures {
+            (body : _) → result ≡ Ok (Some body)
+            → (self.new.state ≡ types.RequestLine) × (self.new.framing ≡ types.None)
         }
     {
         loop {
