@@ -396,7 +396,9 @@ tests check the rest. In the code of the scanners:
   `params_ok` refuses one (as `is_closed` does). The loops over a preprocessor line's
   bytes test `p < text.len()` where the twin reads `at` (0 past the end, which none of
   them looks for), and `condition` steps over a name's first byte, or a number's,
-  before the loop (it is a name byte). `client_url`'s `k == 0` guard never holds.
+  before the loop (it is a name byte). `client_url`'s `k == 0` guard and
+  `signed_cast`'s `end > 0` never decide anything (`k` is past the `(`, and `end` past
+  a token).
 
 ### The core
 
@@ -512,7 +514,7 @@ member made a field) failed four; a fifth (a C enumerator made a field) failed s
   `sizeof`, compound literals), and parameter lists nested as deep, each checked to be
   read and not refused.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
-  suffix of each fixture (every fifth for the one over 4,000 bytes): 64,868 inputs,
+  suffix of each fixture (every fifth for those over 4,000 bytes): 64,868 inputs,
   each read as C, C#, Go, Java and Python, 16.7 million rows.
 - `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
   insertions of token soup (of the fixture's language) per fixture.
