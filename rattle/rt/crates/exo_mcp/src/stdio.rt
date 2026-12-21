@@ -1,4 +1,4 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
 //! The stdio transport: one JSON-RPC message a line, as rmcp 3.12.0's line transport
 //! reads and writes them (NOTES.md, "Stdio").
@@ -6,22 +6,31 @@
 //! One thread and no queue: a message is read, handled and answered before the next
 //! is read. [`on_line`] is the transport without its IO; [`serve`] adds a reader and
 //! two writers, which the tests give as byte buffers.
+//!
+//! Plain Rattle, with contracts. [`LineReader::next`] gives out only whole lines of at
+//! most `max` bytes, each ending at its first `\n`. [`on_message`] answers a request
+//! with exactly one line (unless the session has failed) and anything else with none,
+//! and moves the phase as `phase::next` says; [`on_line`] writes at most one line for
+//! one line read. The functions that read, write or run a tool are `#[unconfined]`;
+//! [`content`] is `#[total]`.
 
 use std::io::{Read, Write};
 
 use exo_access_rt::Caller;
 
-use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Outgoing};
+use crate::jsonrpc::{self, DecodeError, INVALID_REQUEST, Incoming, Outgoing};
 use crate::session::{self, ServerInfo, Session, Tools};
+
+ghost { from Rattle.exo_mcp_rt.types use Whole, Failed };
 
 /// The longest line read, its line end included: 16 MiB, as in rmcp. A longer line is
 /// dropped whole and the next one is read.
 pub const MAX_LINE: usize = crate::frame::MAX_LINE;
 
-const CHUNK: usize = 64 * 1024;
+const CHUNK: usize = 65536;
 
 /// Why [`serve`] returned.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub enum End {
     /// The client closed the input. The ordinary end.
     Closed,
@@ -33,7 +42,7 @@ pub enum End {
 }
 
 /// What one line of input did.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop, Debug, PartialEq)]
 pub struct LineStep {
     pub state: Session,
     /// Lines to write, each without its line end.
@@ -43,42 +52,80 @@ pub struct LineStep {
 
 /// A line without its line end: `\r\n` and `\n` both end one, and a byte order mark
 /// may start one.
+#[total]
 fn content(line: &[u8]) -> &[u8] {
     let (start, end) = crate::frame::content_range(line);
-    line.get(start..end).unwrap_or(&[])
+    match line.get(start..end) {
+        Some(inside) => inside,
+        None => &[],
+    }
 }
 
-/// Handles one line of input.
+/// Handles one message of the session and prints its answers.
+///
+/// A request gets exactly one line unless the session has failed; a notification, a
+/// response or an error response gets none. The phase moves as [`crate::phase::next`]
+/// says, as [`session::handle`] is proved to move it.
+#[unconfined]
+pub fn on_message<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> LineStep
+    ensures one_answer {
+        specs.is_request message ≡ true → ¬ (state.phase ≡ Failed) → length result.out ≡ 1
+    }
+    ensures no_answer {
+        specs.is_request message ≡ false → length result.out ≡ 0
+    }
+    ensures failed_answers_nothing {
+        state.phase ≡ Failed → length result.out ≡ 0
+    }
+    ensures follows {
+        result.state.phase
+            ≡ specs.next_phase state.phase (specs.is_request message) (specs.message_opens message)
+    }
+{
+    let step = session::handle(state, message, caller, tools);
+    let mut out = Vec::with_capacity(step.out.len());
+    for answer in step.out.as_slice() {
+        out.push(answer.to_json());
+    }
+    LineStep { state: step.state, out, fatal: step.fatal }
+}
+
+/// Handles one line of input, and gives at most one line to write.
 ///
 /// An empty line is skipped. Text that is not JSON is dropped without an answer, since
 /// there is no id to answer to. JSON that is not a message is answered with `-32600`
-/// and no id, unless it looks like a notification outside MCP, which is dropped.
-pub fn on_line<T: Tools>(state: Session, line: &[u8], caller: Option<&Caller>, tools: &mut T) -> LineStep {
+/// and no id, unless it looks like a notification outside MCP, which is dropped. A
+/// message goes to [`on_message`].
+#[unconfined]
+pub fn on_line<T: Tools>(state: Session, line: &[u8], caller: Option<&Caller>, tools: &mut T) -> LineStep
+    ensures at_most_one { length result.out ≤ 1 }
+{
     let line = content(line);
     if line.is_empty() {
         return LineStep { state, out: Vec::new(), fatal: None };
     }
     match jsonrpc::decode(line) {
-        Ok(message) => {
-            let step = session::handle(state, message, caller, tools);
-            let mut out = Vec::with_capacity(step.out.len());
-            for message in &step.out {
-                out.push(message.to_json());
-            }
-            LineStep { state: step.state, out, fatal: step.fatal }
-        }
-        Err(DecodeError::Syntax(_)) | Err(DecodeError::Shape { ignorable: true, .. }) => {
-            LineStep { state, out: Vec::new(), fatal: None }
-        }
-        Err(DecodeError::Shape { ignorable: false, .. }) | Err(DecodeError::ShapeThenMore) => {
-            let refusal = Outgoing::error(None, INVALID_REQUEST, "Invalid request");
-            LineStep { state, out: vec![refusal.to_json()], fatal: None }
-        }
+        Ok(message) => on_message(state, message, caller, tools),
+        Err(DecodeError::Syntax(_)) => LineStep { state, out: Vec::new(), fatal: None },
+        Err(DecodeError::Shape { ignorable: true, .. }) => LineStep { state, out: Vec::new(), fatal: None },
+        Err(DecodeError::Shape { ignorable: false, .. }) => refuse(state),
+        Err(DecodeError::ShapeThenMore) => refuse(state),
     }
 }
 
+/// `-32600` with no id, for JSON that is not a message. The state is untouched.
+#[total]
+fn refuse(state: Session) -> LineStep
+    ensures { length result.out ≡ 1 }
+{
+    let refusal = Outgoing::error(None, INVALID_REQUEST, "Invalid request");
+    let mut out = Vec::new();
+    out.push(refusal.to_json());
+    LineStep { state, out, fatal: None }
+}
+
 /// What [`LineReader::next`] found.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub enum Line {
     /// A whole line, its `\n` included.
     Whole(Vec<u8>),
@@ -92,8 +139,8 @@ pub enum Line {
 
 /// Splits a byte stream into lines of at most `max` bytes without ever holding more
 /// than `max` bytes of one line.
-#[derive(Debug)]
-pub struct LineReader<R: Read> {
+#[derive(Debug, Drop)]
+pub struct LineReader<R: Read + Drop> {
     input: R,
     max: usize,
     /// Bytes read and not yet given out.
@@ -102,36 +149,55 @@ pub struct LineReader<R: Read> {
     at: usize,
 }
 
-impl<R: Read> LineReader<R> {
+impl<R: Read + Drop> LineReader<R> {
+    #[total]
     pub fn new(input: R, max: usize) -> LineReader<R> {
         LineReader { input, max, pending: Vec::new(), at: 0 }
     }
 
-    /// Reads more input. `Ok(false)` at the end of the input.
+    /// Reads more input. `Ok(false)` at the end of the input. What was given out is
+    /// dropped first, so `pending` holds at most one chunk and the start of one line.
+    #[unconfined]
     fn fill(&mut self) -> Result<bool, std::io::Error> {
         if self.at > 0 {
-            self.pending.drain(..self.at.min(self.pending.len()));
+            if self.at < self.pending.len() {
+                let rest = self.pending.split_off(self.at);
+                self.pending = rest;
+            } else {
+                self.pending.clear();
+            }
             self.at = 0;
         }
-        let mut chunk = vec![0u8; CHUNK];
+        let mut chunk: Vec<u8> = Vec::new();
+        chunk.resize(CHUNK, 0);
         loop {
-            match self.input.read(&mut chunk) {
+            match self.input.read(chunk.as_mut_slice()) {
                 Ok(0) => return Ok(false),
                 Ok(n) => {
-                    self.pending.extend_from_slice(chunk.get(..n).unwrap_or(&[]));
+                    if let Some(read) = chunk.get(..n) {
+                        self.pending.extend_from_slice(read);
+                    }
                     return Ok(true);
                 }
-                Err(e) => {
-                    if e.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(e);
-                    }
-                }
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::Interrupted => {}
+                    _ => return Err(e),
+                },
             }
         }
     }
 
-    /// The next line. The bound on a kept line is [`crate::frame::take_line`].
-    pub fn next(&mut self) -> Line {
+    /// The next line.
+    ///
+    /// A line is given out whole, `\n` included, only when it is at most `max` bytes;
+    /// a longer one is skipped to its end and reported as [`Line::TooLong`], and no more
+    /// than `max` bytes of it are ever held. The contract: a [`Line::Whole`] is at most
+    /// `max` bytes, ends with `\n`, and has no other `\n` (`specs.framed`).
+    #[unconfined]
+    pub fn next(&mut self) -> Line
+        ensures framed { (line : List ℕ) → result ≡ Whole line → specs.framed self.old.max line }
+    {
+        let max = self.max;
         let mut line: Vec<u8> = Vec::new();
         let mut too_long = false;
         loop {
@@ -142,37 +208,27 @@ impl<R: Read> LineReader<R> {
                     Err(e) => return Line::Failed(e),
                 }
             }
-            if self.at > self.pending.len() {
-                self.at = self.pending.len();
-            }
-            let budget = if too_long { 0 } else { self.max.saturating_sub(line.len()) };
-            match crate::frame::take_line(&self.pending, self.at, budget) {
-                crate::frame::Taken::Kept { start, end } => {
-                    if too_long {
-                        self.at = end;
-                        return Line::TooLong;
-                    }
-                    if let Some(bytes) = self.pending.get(start..end) {
-                        line.extend_from_slice(bytes);
-                    }
-                    self.at = end;
-                    return Line::Whole(line);
+            let byte = match self.pending.get(self.at) {
+                Some(byte) => *byte,
+                None => {
+                    self.at = self.pending.len();
+                    continue;
                 }
-                crate::frame::Taken::Over { end } => {
-                    self.at = end;
+            };
+            self.at = self.at.saturating_add(1);
+            if byte == b'\n' {
+                if too_long || line.len() >= max {
                     return Line::TooLong;
                 }
-                crate::frame::Taken::Open => {
-                    let rest = self.pending.len().saturating_sub(self.at);
-                    if !too_long {
-                        if !crate::phase::fits(line.len(), rest, self.max) {
-                            too_long = true;
-                            line = Vec::new();
-                        } else if let Some(bytes) = self.pending.get(self.at..) {
-                            line.extend_from_slice(bytes);
-                        }
-                    }
-                    self.at = self.pending.len();
+                line.push(byte);
+                return Line::Whole(line);
+            }
+            if !too_long {
+                if line.len() < max {
+                    line.push(byte);
+                } else {
+                    too_long = true;
+                    line = Vec::new();
                 }
             }
         }
@@ -184,7 +240,8 @@ impl<R: Read> LineReader<R> {
 /// Each answer is one line of compact JSON ending in `\n`, flushed before the next
 /// line is read. `log` gets one line for each dropped over-long line; the caller adds
 /// its own prefix by wrapping the writer.
-pub fn serve<R: Read, W: Write, L: Write, T: Tools>(
+#[unconfined]
+pub fn serve<R: Read + Drop, W: Write, L: Write, T: Tools>(
     input: R,
     output: &mut W,
     log: &mut L,
@@ -196,7 +253,8 @@ pub fn serve<R: Read, W: Write, L: Write, T: Tools>(
 }
 
 /// [`serve`] with another line limit.
-pub fn serve_with<R: Read, W: Write, L: Write, T: Tools>(
+#[unconfined]
+pub fn serve_with<R: Read + Drop, W: Write, L: Write, T: Tools>(
     input: R,
     output: &mut W,
     log: &mut L,
@@ -217,13 +275,13 @@ pub fn serve_with<R: Read, W: Write, L: Write, T: Tools>(
             Line::End => return End::Closed,
             Line::Failed(e) => return End::Io(e),
         };
-        let step = on_line(state, &line, caller, tools);
+        let step = on_line(state, line.as_slice(), caller, tools);
         state = step.state;
-        for message in &step.out {
+        for message in step.out.as_slice() {
             let mut bytes = Vec::with_capacity(message.len().saturating_add(1));
             bytes.extend_from_slice(message.as_bytes());
             bytes.push(b'\n');
-            if let Err(e) = output.write_all(&bytes) {
+            if let Err(e) = output.write_all(bytes.as_slice()) {
                 return End::Io(e);
             }
         }

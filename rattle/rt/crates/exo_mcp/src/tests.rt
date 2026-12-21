@@ -30,6 +30,7 @@ macro_rules! assert_json {
 }
 
 mod contract;
+mod counters;
 mod differential;
 mod hostile;
 mod http;

@@ -16,11 +16,27 @@ from Rattle.exo_mcp_rt.crate.given use
     schema-impl-Catalog-lint_at-given,
     schema-impl-Catalog-walk-given,
     schema-inline_refs-given,
-    schema-served_at-given
+    schema-served_at-given,
+    stdio-on_message-given,
+    stdio-impl-LineReader-R-next-given,
+    limits-impl-Attempts-find-given,
+    limits-impl-Attempts-oldest_open-given,
+    limits-impl-Lines-find-given,
+    limits-index_of-given,
+    limits-open_windows-given,
+    limits-unexpired-given,
+    limits-grant-given,
+    serde_text-impl-Reader-skip_space-given,
+    serde_text-impl-Reader-digits-given,
+    serde_text-impl-Reader-string-given,
+    serde_text-impl-Reader-word-given,
+    serde_text-impl-Reader-escape-given,
+    serde_text-error_text-given
 use Rattle.exo_mcp_rt.crate.given as given
 from native.List use length
-from Rattle.exo_mcp_rt.specs use no_nl, has_text, all_strings, all_objects, all_icons
-from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_mcp_rt.specs use clear, no_nl, has_text, all_strings, all_objects, all_icons
+from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
 
 abbrev pub frame-skip_space {𝓁} : frame-skip_space-given {𝓁, _}
 frame-skip_space = record {
@@ -144,4 +160,99 @@ schema-served_at = record {
   loop-key-measure = λ now. length now.key-iterator;
   loop-name = λ _. ⊤;
   loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- Every answer in step.out is printed once: the lines so far and the answers left make
+-- up all of them.
+abbrev pub stdio-on_message {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → stdio-on_message-given {𝓁, _} generics
+stdio-on_message generics = record {
+  loop-answer = λ now. length now.out + length now.answer-iterator ≡ length now.step.out;
+}
+
+-- The line so far has no newline and fits in max.
+abbrev pub stdio-impl-LineReader-R-next {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → stdio-impl-LineReader-R-next-given {𝓁, _} generics
+stdio-impl-LineReader-R-next generics = record {
+  loop-self = λ now. clear now.line × length now.line ≤ now.max;
+}
+
+-- The limits: index loops stay in their vector, and filters keep no more than they read.
+abbrev pub limits-impl-Attempts-find {𝓁} : limits-impl-Attempts-find-given {𝓁, _}
+limits-impl-Attempts-find = record {
+  loop-i = λ now. now.i ≤ length now.self.now.windows;
+  loop-i-measure = λ now. length now.self.windows - now.i;
+}
+
+abbrev pub limits-impl-Attempts-oldest_open {𝓁} : limits-impl-Attempts-oldest_open-given {𝓁, _}
+limits-impl-Attempts-oldest_open = record {
+  loop-i = λ now. now.i ≤ length now.self.now.windows
+    × ((j : ℕ) → now.oldest ≡ Some j → j < length now.self.now.windows);
+  loop-i-measure = λ now. length now.self.windows - now.i;
+}
+
+abbrev pub limits-impl-Lines-find {𝓁} : limits-impl-Lines-find-given {𝓁, _}
+limits-impl-Lines-find = record {
+  loop-i = λ now. now.i ≤ length now.self.now.live;
+  loop-i-measure = λ now. length now.self.live - now.i;
+}
+
+abbrev pub limits-index_of {𝓁} : limits-index_of-given {𝓁, _}
+limits-index_of = record {
+  loop-i = λ now. now.i ≤ length now.items.now;
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub limits-open_windows {𝓁} : limits-open_windows-given {𝓁, _}
+limits-open_windows = record {
+  loop-window = λ now. length now.open + length now.window-iterator ≤ length now.windows.now;
+  loop-window-measure = λ now. length now.window-iterator;
+}
+
+abbrev pub limits-unexpired {𝓁} : limits-unexpired-given {𝓁, _}
+limits-unexpired = record {
+  loop-expires = λ now. length now.kept + length now.expires-iterator ≤ length now.line.now;
+  loop-expires-measure = λ now. length now.expires-iterator;
+}
+
+abbrev pub limits-grant {𝓁} : limits-grant-given {𝓁, _}
+limits-grant = record {
+  loop-expires = λ _. ⊤;
+  loop-expires-measure = λ now. length now.expires-iterator;
+}
+
+-- serde_text: each loop reads a byte a pass, and the text stays as it is.
+abbrev pub serde_text-impl-Reader-skip_space {𝓁} : serde_text-impl-Reader-skip_space-given {𝓁, _}
+serde_text-impl-Reader-skip_space = record {
+  loop-self = λ now. now.self.old.text ≡ now.args.self.old.text × now.args.self.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-digits {𝓁} : serde_text-impl-Reader-digits-given {𝓁, _}
+serde_text-impl-Reader-digits = record {
+  loop-self = λ now. now.self.old.text ≡ now.args.self.old.text × now.args.self.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-string {𝓁} : serde_text-impl-Reader-string-given {𝓁, _}
+serde_text-impl-Reader-string = record {
+  loop-self = λ now. now.self.old.text ≡ now.args.self.old.text × now.args.self.old.at ≤ now.self.old.at;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-word {𝓁} : serde_text-impl-Reader-word-given {𝓁, _}
+serde_text-impl-Reader-word = record {
+  loop-expected = λ now. now.self.old.text ≡ now.args.self.old.text × now.args.self.old.at ≤ now.self.old.at;
+  loop-expected-measure = λ now. length now.expected-iterator;
+}
+
+abbrev pub serde_text-impl-Reader-escape {𝓁} : serde_text-impl-Reader-escape-given {𝓁, _}
+serde_text-impl-Reader-escape = record {
+  loop-expected = λ now. now.self.old.text ≡ now.args.self.old.text × now.args.self.old.at ≤ now.self.old.at;
+  loop-expected-measure = λ now. length now.expected-iterator;
+}
+
+abbrev pub serde_text-error_text {𝓁} : serde_text-error_text-given {𝓁, _}
+serde_text-error_text = record {
+  loop-reader = λ _. ⊤;
+  loop-open = λ _. ⊤;
+  loop-open-measure = λ now. length now.open;
 }

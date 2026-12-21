@@ -1,0 +1,9 @@
+-- Lines without a newline: lemmas that cite no goal.
+
+from RattleGenerated.Prelude use List, [], ℕ, ⊤, ◌++◌, ◌∷◌, ◌≢◌
+from Rattle.exo_mcp_rt.specs use clear
+
+-- A byte that is not a newline, put after bytes with none, leaves none.
+pub clear-snoc : (xs : List ℕ) (b : ℕ) → clear xs → b ≢ 10 → clear (xs ++ b ∷ [])
+clear-snoc [] b h e = (e, h)
+clear-snoc (c ∷ rest) b h e = (h.0, clear-snoc rest b h.1 e)
