@@ -109,8 +109,9 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   final sigma of `ΟΔΟΣ`, and a path given twice, where both keep the last index.
 - **Text.** Every function in `text.rt` is total. A count becomes an `f64` by the same
   rounding as Rust's `as f64`. Arithmetic that can make a NaN is done on `MaybeNan`,
-  and a NaN takes the branch the twin takes when a comparison with a NaN is false.
-  The differential test checks the bits of each score and share against the twin.
+  except `ln`, which returns a NaN for a negative ratio. A NaN takes the branch the
+  twin takes when a comparison with a NaN is false. The differential test checks the
+  bits of each score and share against the twin.
 
 ## Tests
 
@@ -189,8 +190,13 @@ differential tests against `//rust/crates/exo_notes`:
   `ΟΔΟΣ` (character lowercase, so the final sigma stays `σ`), a combining accent, a
   held count above the total, an empty note list, and a frequency list shorter than
   the idf list. `split_lines` matches the vault rule on empty text, a trailing
-  newline, a blank line, and a `\r` before the newline. A byte that is not UTF-8 has
-  no tokens. Scores and shares are compared by their bits.
+  newline, a blank line, and a `\r` before the newline, and `split_lines` and
+  `note_tokens` are compared with the twin on CRLF text, a lone `\r`, and text with
+  no final newline, at several frontmatter lengths. A byte that is not UTF-8 has no
+  tokens. Scores and shares are compared by their bits. The score cases include
+  counts above `i64::MAX`, a NaN length, a NaN frequency, a length that cancels the
+  norm, and an infinite length. The share cases include a NaN best, `-0.0`, negative
+  infinity, and rounding ties.
 
 ## Open goals
 
@@ -266,6 +272,8 @@ which is what reads them.
 - A plain `as f64` is allowed only where the conversion is exact. `usize_to_f64` uses
   `f64::rounded_from`, the same rounding as Rust's `as`. An `f64` result that can be a
   NaN is computed on `MaybeNan` and turned back with `to_bits` when it is not a NaN.
+  `ln` is the exception: it is called on a plain `f64`, and a negative ratio gives a
+  NaN, which the comparison `v > 0` treats as the twin does.
 - `tokens` lowercases each character with `char::to_lowercase`, as the twin does, and
   not the whole string. No lowercase mapping has more than three characters, so the
   mapping loop runs three times. A text that is not UTF-8 has no tokens.

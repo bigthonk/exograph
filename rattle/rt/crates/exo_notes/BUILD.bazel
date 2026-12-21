@@ -12,6 +12,7 @@ rattle_library(
         "//rust/crates/exo_access",
         "//rust/crates/exo_notes",
         "//rust/crates/exo_text",
+        "//rust/crates/exo_vault",
         "//rust/crates/exo_write",
     ],
     visibility = ["//visibility:public"],

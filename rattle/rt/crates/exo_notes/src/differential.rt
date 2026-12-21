@@ -2335,6 +2335,27 @@ fn freq_one(a: f64) -> Vec<f64> {
 }
 
 #[unconfined]
+fn lines_agree(text: &str) {
+    let ours = crate::text::split_lines(text.as_bytes());
+    let theirs = exo_vault::text::split_lines(text);
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        assert!(bytes_eq(&ours[i], theirs[i].as_bytes()));
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn note_tokens_agree(title: &str, text: &str, front: usize) {
+    let (ours_title, ours_body) = crate::text::note_tokens(title.as_bytes(), text.as_bytes(), front);
+    let (twin_title, twin_body) = twin_text::note_tokens(title, text, front);
+    same_tokens(&ours_title, &twin_title);
+    same_tokens(&ours_body, &twin_body);
+}
+
+#[unconfined]
 fn lines_are(text: &[u8], expected: &[&[u8]]) {
     let ours = crate::text::split_lines(text);
     assert!(ours.len() == expected.len());
@@ -2419,6 +2440,26 @@ fn text_agrees_with_the_twin() {
     lines_are(b"\n", &[b""]);
     lines_are(b"a\rb", &[b"a\rb"]);
     lines_are(b"one\r\ntwo\n", &[b"one", b"two"]);
+    let line_texts: [&str; 8] = [
+        "",
+        "a",
+        "a\n",
+        "a\n\n",
+        "a\r\n",
+        "\r\n",
+        "a\r\r\n\rb",
+        "one\r\ntwo",
+    ];
+    let mut lt = 0usize;
+    while lt < 8 {
+        lines_agree(line_texts[lt]);
+        let mut front = 0usize;
+        while front < 4 {
+            note_tokens_agree("Rate limits", line_texts[lt], front);
+            front += 1;
+        }
+        lt += 1;
+    }
 
     let title = b"Rate limits";
     let body = b"---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n";
@@ -2502,6 +2543,63 @@ fn text_agrees_with_the_twin() {
         &crate::text::note_scores(&ours_short, &[1, 1], 4),
         &twin_text::note_scores(&twin_short, &[1, 1], 4),
     );
+    // Counts above `i64::MAX` take the rounding branch of the conversion.
+    let huge = [18446744073709551615usize, 9223372036854776833usize];
+    same_scores(
+        &crate::text::note_scores(&ours_notes, &huge, 18446744073709551615),
+        &twin_text::note_scores(&twin_notes, &huge, 18446744073709551615),
+    );
+    // A NaN length makes the mean a NaN, and the twin falls back to avgdl 1.
+    let ours_nan = [crate::text::NoteTerms {
+        freq: freq_one(1.0),
+        len: f64::NAN,
+    }];
+    let twin_nan = [twin_text::NoteTerms {
+        freq: vec![1.0],
+        len: f64::NAN,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_nan, &[1], 2),
+        &twin_text::note_scores(&twin_nan, &[1], 2),
+    );
+    // A NaN frequency makes the score a NaN, and the twin falls back to 1e-9.
+    let ours_nan_freq = [crate::text::NoteTerms {
+        freq: freq_one(f64::NAN),
+        len: 4.0,
+    }];
+    let twin_nan_freq = [twin_text::NoteTerms {
+        freq: vec![f64::NAN],
+        len: 4.0,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_nan_freq, &[1], 2),
+        &twin_text::note_scores(&twin_nan_freq, &[1], 2),
+    );
+    // A negative length, which can make `f + norm` zero.
+    let ours_cancel = [crate::text::NoteTerms {
+        freq: freq_one(1.0),
+        len: -1.0 / 3.0,
+    }];
+    let twin_cancel = [twin_text::NoteTerms {
+        freq: vec![1.0],
+        len: -1.0 / 3.0,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_cancel, &[1], 2),
+        &twin_text::note_scores(&twin_cancel, &[1], 2),
+    );
+    let ours_inf = [crate::text::NoteTerms {
+        freq: freq_one(1.0),
+        len: f64::INFINITY,
+    }];
+    let twin_inf = [twin_text::NoteTerms {
+        freq: vec![1.0],
+        len: f64::INFINITY,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_inf, &[1], 2),
+        &twin_text::note_scores(&twin_inf, &[1], 2),
+    );
 
     same_f64(crate::text::score_share(1.0, 3.0), twin_text::score_share(1.0, 3.0));
     same_f64(crate::text::score_share(5.0, 3.0), twin_text::score_share(5.0, 3.0));
@@ -2526,6 +2624,30 @@ fn text_agrees_with_the_twin() {
     same_f64(
         crate::text::score_share(1.0, f64::INFINITY),
         twin_text::score_share(1.0, f64::INFINITY),
+    );
+    same_f64(
+        crate::text::score_share(1.0, f64::NAN),
+        twin_text::score_share(1.0, f64::NAN),
+    );
+    same_f64(
+        crate::text::score_share(-0.0, 3.0),
+        twin_text::score_share(-0.0, 3.0),
+    );
+    same_f64(
+        crate::text::score_share(f64::NEG_INFINITY, 3.0),
+        twin_text::score_share(f64::NEG_INFINITY, 3.0),
+    );
+    same_f64(
+        crate::text::score_share(0.00005, 1.0),
+        twin_text::score_share(0.00005, 1.0),
+    );
+    same_f64(
+        crate::text::score_share(0.99995, 1.0),
+        twin_text::score_share(0.99995, 1.0),
+    );
+    same_f64(
+        crate::text::score_share(0.00015, 1.0),
+        twin_text::score_share(0.00015, 1.0),
     );
 
     // The twin's own checks of these functions.
