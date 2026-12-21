@@ -163,12 +163,9 @@ python3 eval/measure.py <root> push <scratch dir> # about four minutes: it waits
 The scripts run `target/release/exograph`; `--binary <path>` names another.
 `setup_root.py <root> --mirrors <a root built before>` copies that root's mirrors and
 clones nothing.
-The Rattle build of `rattle/` cannot clone or fetch yet (issue #7): `sync` indexes the
-mirrors that are on disk and fetches nothing. To run the checks with it, build a root
-with the reference binary first, then
-`setup_root.py <root> --mirrors <that root> --binary <the Rattle build>`. Without
-`--mirrors`, `setup_root.py` stops after the first sync, names the repositories that
-were not cloned, and says to pass `--mirrors`.
+The Rattle build of `rattle/` clones and fetches by itself (in process, not with system
+`git`), so `setup_root.py <root> --binary <the Rattle build>` builds a root from nothing,
+without `--mirrors`.
 `.github/workflows/eval.yml` runs the checks weekly and when started by hand.
 
 The generated queries and sampled paths are a function of each repository's head, so a

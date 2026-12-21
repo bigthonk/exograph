@@ -2,8 +2,7 @@
 """Checks of setup_root.py that need no network and no exograph: python3 eval/setup_root_test.py
 
 Each case runs the script against a stand-in binary that answers `sync` with a fixed
-report and exit code, and makes no mirror: as the Rattle build of rattle/ does, which
-cannot clone (issue #7), or as the reference does when a clone fails.
+report and exit code, and makes no mirror, as a binary does when a clone fails.
 """
 import json, os, subprocess, sys, tempfile, unittest
 
@@ -48,12 +47,13 @@ class NoClone(unittest.TestCase):
         return subprocess.run([sys.executable, SCRIPT, self.root, *args],
                               capture_output=True, text=True, timeout=60)
 
-    def test_a_sync_that_never_tried_to_clone_says_to_pass_mirrors(self):
+    def test_a_sync_that_never_tried_to_clone_is_reported_as_a_failed_sync(self):
         out = report(False, [(MEMCHR, no_mirror(MEMCHR)), (AHO, no_mirror(AHO))])
         done = self.run_script("--binary", self.stand_in(out, 1))
         self.assertEqual(done.returncode, 1)
-        self.assertIn("sync made no mirror of %s, %s." % (MEMCHR, AHO), done.stderr)
-        self.assertIn("--mirrors <that root>", done.stderr)
+        self.assertIn("sync failed (exit 1):", done.stderr)
+        self.assertIn(no_mirror(AHO), done.stderr)
+        self.assertNotIn("--mirrors", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
 
     def test_a_failed_clone_is_reported_as_a_failed_sync_with_its_error(self):
@@ -62,7 +62,7 @@ class NoClone(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("sync failed (exit 1):", done.stderr)
         self.assertIn("Could not resolve host", done.stderr)
-        self.assertNotIn("--mirrors <that root>", done.stderr)
+        self.assertNotIn("--mirrors", done.stderr)
 
     def test_output_that_is_not_a_report_is_a_failed_sync(self):
         done = self.run_script("--binary", self.stand_in("not json\n", 2))
@@ -73,8 +73,7 @@ class NoClone(unittest.TestCase):
     def test_a_sync_that_reports_ok_without_cloning_stops_before_the_notes(self):
         done = self.run_script("--binary", self.stand_in(report(True, []), 0))
         self.assertEqual(done.returncode, 1)
-        self.assertIn("sync made no mirror of %s," % MEMCHR, done.stderr)
-        self.assertIn("--mirrors <that root>", done.stderr)
+        self.assertIn("sync reported success but made no mirror of %s," % MEMCHR, done.stderr)
         notes = os.path.join(self.root, "vaults", "team", "tooling", "projects", "search-stack.md")
         self.assertFalse(os.path.exists(notes))
 
@@ -85,7 +84,7 @@ class NoClone(unittest.TestCase):
         done = self.run_script("--binary", self.stand_in(out, 1), "--mirrors", other)
         self.assertEqual(done.returncode, 1)
         self.assertIn("sync failed (exit 1):", done.stderr)
-        self.assertNotIn("--mirrors <that root>", done.stderr)
+        self.assertNotIn("made no mirror", done.stderr)
 
 
 if __name__ == "__main__":
