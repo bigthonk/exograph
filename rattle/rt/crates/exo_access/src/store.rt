@@ -77,6 +77,7 @@ impl DirStore {
     /// Creates `credentials/` with mode 0700 if it is missing, and tightens it to 0700
     /// if it is looser. Refuses a root whose vault would contain it.
     #[unconfined]
+    #[partial]
     fn ensure_dir(&self) -> Result<()> {
         let dir = self.dir.as_path();
         match &self.vault_dir {
@@ -118,6 +119,7 @@ impl DirStore {
 
 impl CredentialStore for DirStore {
     #[unconfined]
+    #[partial]
     fn read(&self, id: &str) -> Result<Option<String>> {
         // The id becomes a file name: nothing but an id is ever joined to the path.
         if !is_id(id) {
@@ -137,6 +139,7 @@ impl CredentialStore for DirStore {
     }
 
     #[unconfined]
+    #[partial]
     fn write(&mut self, id: &str, text: &str, create: bool) -> Result<()> {
         if !is_id(id) {
             return Err(not_an_id(id));
@@ -171,6 +174,7 @@ impl CredentialStore for DirStore {
     }
 
     #[unconfined]
+    #[partial]
     fn names(&self) -> Result<Vec<String>> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -200,6 +204,7 @@ impl CredentialStore for DirStore {
     }
 
     #[unconfined]
+    #[partial]
     fn remove(&mut self, id: &str) -> Result<bool> {
         if !is_id(id) {
             return Ok(false);
@@ -218,6 +223,7 @@ impl CredentialStore for DirStore {
     }
 
     #[unconfined]
+    #[partial]
     fn describe(&self, id: &str) -> String {
         format!("{}", self.path(id).display())
     }

@@ -46,6 +46,7 @@ const AGENTS: [AgentTable; 7] = [
     AgentTable { name: "ops-bot", owner: Some("team:ops"), teams: &["ops"], ceiling: None },
 ];
 
+#[partial]
 fn build_rt(people: &[PersonTable], agents: &[AgentTable]) -> Result<Org> {
     let mut b = OrgBuilder::new();
     for p in people {
@@ -58,6 +59,7 @@ fn build_rt(people: &[PersonTable], agents: &[AgentTable]) -> Result<Org> {
 }
 
 #[unconfined]
+#[partial]
 fn build_rs(people: &[PersonTable], agents: &[AgentTable]) -> exo_access::Result<exo_access::Org> {
     let mut b = exo_access::OrgBuilder::new();
     for p in people {
@@ -69,6 +71,7 @@ fn build_rs(people: &[PersonTable], agents: &[AgentTable]) -> exo_access::Result
     b.finish()
 }
 
+#[partial]
 fn org() -> Org {
     build_rt(&PEOPLE, &AGENTS).unwrap()
 }
@@ -85,39 +88,47 @@ const AGENTS_OPS: [AgentTable; 7] = [
     AgentTable { name: "ops-bot", owner: Some("team:ops"), teams: &["ops"], ceiling: None },
 ];
 
+#[partial]
 fn org_ops() -> Org {
     build_rt(&PEOPLE, &AGENTS_OPS).unwrap()
 }
 
 #[unconfined]
+#[partial]
 fn org_ops_rs() -> exo_access::Org {
     build_rs(&PEOPLE, &AGENTS_OPS).unwrap()
 }
 
 #[unconfined]
+#[partial]
 fn org_rs() -> exo_access::Org {
     build_rs(&PEOPLE, &AGENTS).unwrap()
 }
 
+#[partial]
 fn chain(text: &str) -> Chain {
     Chain::parse(text).unwrap()
 }
 
+#[partial]
 fn vault(text: &str) -> VaultId {
     VaultId::parse(text).unwrap()
 }
 
+#[partial]
 fn texts(list: &[VaultId]) -> Vec<String> {
     list.iter().map(|v| v.text()).collect()
 }
 
 #[unconfined]
+#[partial]
 fn texts_rs(list: &[exo_access::VaultId]) -> Vec<String> {
     list.iter().map(|v| v.to_string()).collect()
 }
 
 /// An answer of either crate in one form: `Ok` with text, or the code and the message.
 #[unconfined]
+#[partial]
 fn same_error(rt: &Error, rs: &exo_access::Error, what: &str) {
     assert_eq!(rt.code(), rs.code(), "{what}");
     assert_eq!(rt.message(), rs.to_string(), "{what}");
@@ -125,12 +136,14 @@ fn same_error(rt: &Error, rs: &exo_access::Error, what: &str) {
 
 /// Two callers are the same: chain, trust and credential.
 #[unconfined]
+#[partial]
 fn same_caller(a: &Caller, b: &exo_access::Caller, what: &str) {
     assert_eq!(a.chain.text(), b.chain.to_string(), "{what}");
     assert_eq!(a.trust.as_str(), b.trust.as_str(), "{what}");
     assert_eq!(a.credential.as_deref(), b.credential.as_deref(), "{what}");
 }
 
+#[partial]
 fn reach_of(text: &str) -> Reach {
     match reach(&org(), &chain(text)) {
         Ok(reach) => reach,
@@ -138,14 +151,17 @@ fn reach_of(text: &str) -> Reach {
     }
 }
 
+#[partial]
 fn reads(text: &str) -> Vec<String> {
     texts(reach_of(text).read())
 }
 
+#[partial]
 fn writes(text: &str) -> Vec<String> {
     texts(reach_of(text).write())
 }
 
+#[partial]
 fn refused_with(text: &str, needle: &str) {
     let err = match reach(&org(), &chain(text)) {
         Ok(_) => panic!("{text} is not refused"),
@@ -160,6 +176,7 @@ fn refused_with(text: &str, needle: &str) {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[partial]
 fn identities_parse_and_print() {
     for text in ["person:alice", "agent:review-bot", "team:platform", "agent:4o"] {
         assert_eq!(Identity::parse(text).unwrap().text(), text);
@@ -174,6 +191,7 @@ fn identities_parse_and_print() {
 }
 
 #[test]
+#[partial]
 fn a_chain_is_a_person_or_agent_then_agents() {
     let c = chain("person:alice > agent:alice-assistant > agent:review-bot");
     assert_eq!(c.text(), "person:alice > agent:alice-assistant > agent:review-bot");
@@ -215,6 +233,7 @@ fn a_chain_is_a_person_or_agent_then_agents() {
 }
 
 #[test]
+#[partial]
 fn a_prefix_of_a_chain_is_a_chain() {
     let c = chain("person:alice > agent:alice-assistant > agent:review-bot");
     assert_eq!(c.prefix(1).unwrap().text(), "person:alice");
@@ -226,6 +245,7 @@ fn a_prefix_of_a_chain_is_a_chain() {
 }
 
 #[test]
+#[partial]
 fn vault_ids_parse_and_print() {
     for text in ["org", "team/platform", "person/alice", "agent/juno"] {
         assert_eq!(VaultId::parse(text).unwrap().text(), text);
@@ -244,6 +264,7 @@ fn vault_ids_parse_and_print() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[partial]
 fn a_person_reads_the_org_their_teams_themselves_and_their_agents() {
     assert_eq!(
         reads("person:alice"),
@@ -271,6 +292,7 @@ fn a_person_reads_the_org_their_teams_themselves_and_their_agents() {
 }
 
 #[test]
+#[partial]
 fn an_agent_reads_and_writes_the_org_its_teams_and_itself() {
     assert_eq!(reads("agent:juno"), ["org", "team/platform", "agent/juno"]);
     assert_eq!(writes("agent:juno"), ["org", "team/platform", "agent/juno"]);
@@ -280,6 +302,7 @@ fn an_agent_reads_and_writes_the_org_its_teams_and_itself() {
 }
 
 #[test]
+#[partial]
 fn delegates_narrow_the_reach() {
     assert_eq!(
         reads("person:alice > agent:narrow"),
@@ -297,6 +320,7 @@ fn delegates_narrow_the_reach() {
 }
 
 #[test]
+#[partial]
 fn chains_that_reach_nothing_are_refused() {
     refused_with("person:carol", "not under [people]");
     refused_with("agent:ghost", "not listed under [agents]");
@@ -308,6 +332,7 @@ fn chains_that_reach_nothing_are_refused() {
 }
 
 #[test]
+#[partial]
 fn reach_never_grows_along_a_chain() {
     let org = org();
     let c = chain("person:alice > agent:juno > agent:narrow");
@@ -321,6 +346,7 @@ fn reach_never_grows_along_a_chain() {
 }
 
 #[test]
+#[partial]
 fn the_flags_name_a_caller() {
     let org = org();
     let c = caller_from_flags(&org, "agent:juno", Some("person:alice")).unwrap();
@@ -336,6 +362,7 @@ fn the_flags_name_a_caller() {
 }
 
 #[test]
+#[partial]
 fn trust_labels() {
     assert_eq!(IdentityTrust::Local.as_str(), "local");
     assert_eq!(IdentityTrust::parse("credential").map(|t| t.as_str()), Some("credential"));
@@ -347,6 +374,7 @@ fn trust_labels() {
     assert_eq!(caller.actor().text(), "person:alice");
 }
 
+#[partial]
 fn same_reach(a: &str, b: &str) {
     assert_eq!(reads(a), reads(b), "{a} / {b}");
     assert_eq!(writes(a), writes(b), "{a} / {b}");
@@ -354,6 +382,7 @@ fn same_reach(a: &str, b: &str) {
 
 /// `eval/compare/facts.py`, a1 to a8.
 #[test]
+#[partial]
 fn the_identity_questions_of_the_evaluation() {
     assert!(!reach_of("agent:juno").can_read(&vault("person/alice")));
     refused_with("person:bob > agent:juno", "not in team platform");
@@ -369,6 +398,7 @@ fn the_identity_questions_of_the_evaluation() {
 }
 
 #[test]
+#[partial]
 fn the_decision_is_the_reach() {
     let org = org();
     let (juno, alice, bob) = (chain("agent:juno"), chain("person:alice"), chain("person:bob"));
@@ -391,6 +421,7 @@ fn the_decision_is_the_reach() {
 }
 
 #[test]
+#[partial]
 fn who_may_act_for_whom() {
     same_reach("person:alice > agent:alice-assistant", "person:alice");
     refused_with("agent:juno > agent:alice-assistant", "may not act for agent:juno");
@@ -406,6 +437,7 @@ fn who_may_act_for_whom() {
 }
 
 #[test]
+#[partial]
 fn ceilings_owners_who_left_and_unknown_identities() {
     same_reach("person:alice > agent:narrow > agent:review-bot", "person:alice > agent:narrow");
     assert!(reach_of("agent:narrow").can_write(&vault("agent/narrow")));
@@ -421,6 +453,7 @@ fn ceilings_owners_who_left_and_unknown_identities() {
 }
 
 #[test]
+#[partial]
 fn a_write_without_a_vault_goes_to_the_chains_private_vault() {
     assert_eq!(default_write_vault(&chain("person:alice")).text(), "person/alice");
     assert_eq!(
@@ -431,6 +464,7 @@ fn a_write_without_a_vault_goes_to_the_chains_private_vault() {
 }
 
 #[test]
+#[partial]
 fn the_start_up_flags_and_the_agent_flag() {
     let org = org();
     let c = caller_from_flags(&org, "agent:review-bot", Some("person:alice > agent:alice-assistant")).unwrap();
@@ -448,6 +482,7 @@ fn the_start_up_flags_and_the_agent_flag() {
 
 /// The messages are the reference's, word for word.
 #[test]
+#[partial]
 fn the_reasons_are_the_references() {
     let msg = |text: &str| match reach(&org(), &chain(text)) {
         Ok(_) => panic!("{text} is not refused"),
@@ -501,6 +536,7 @@ const PERSONS: [&str; 3] = ["alice", "bob", "carol"];
 const AGENT_NAMES: [&str; 8] = ["juno", "review-bot", "alice-assistant", "narrow", "heir", "orphan", "ops-bot", "ghost"];
 const TEAMS: [&str; 3] = ["platform", "ops", "nobody"];
 
+#[partial]
 fn identity_texts() -> Vec<String> {
     let mut out = Vec::new();
     for p in PERSONS {
@@ -514,6 +550,7 @@ fn identity_texts() -> Vec<String> {
 }
 
 /// Every chain text of one to three identities.
+#[partial]
 fn chain_texts() -> Vec<String> {
     let ids = identity_texts();
     let mut out = Vec::new();
@@ -529,6 +566,7 @@ fn chain_texts() -> Vec<String> {
     out
 }
 
+#[partial]
 fn vault_texts() -> Vec<String> {
     let mut out = vec![String::from("org")];
     for t in TEAMS {
@@ -543,12 +581,14 @@ fn vault_texts() -> Vec<String> {
 
 #[test]
 #[unconfined]
+#[partial]
 fn every_chain_reaches_what_the_rust_twin_reaches() {
     every_chain_in(&org(), &org_rs());
     every_chain_in(&org_ops(), &org_ops_rs());
 }
 
 #[unconfined]
+#[partial]
 fn every_chain_in(org: &Org, org_rs: &exo_access::Org) {
     let vaults = vault_texts();
     let mut allowed = 0;
@@ -595,6 +635,7 @@ fn every_chain_in(org: &Org, org_rs: &exo_access::Org) {
 /// The two organisations hold the same entries, field by field, and answer the same
 /// lookups.
 #[unconfined]
+#[partial]
 fn same_org(a: &Org, b: &exo_access::Org) {
     assert_eq!(a.people().len(), b.people().len());
     for (p, q) in a.people().iter().zip(b.people()) {
@@ -634,6 +675,7 @@ fn same_org(a: &Org, b: &exo_access::Org) {
 
 #[test]
 #[unconfined]
+#[partial]
 fn the_test_organisation_is_the_rust_twins() {
     same_org(&org(), &org_rs());
     same_org(&org_ops(), &org_ops_rs());
@@ -648,6 +690,7 @@ fn the_test_organisation_is_the_rust_twins() {
 
 /// A few chains of four to nine identities: each start, then agents picked by a fixed
 /// sequence, so that both crates see long chains, allowed and refused, and the limit.
+#[partial]
 fn long_chain_texts() -> Vec<String> {
     let starts = identity_texts();
     let mut out = Vec::new();
@@ -675,6 +718,7 @@ fn long_chain_texts() -> Vec<String> {
 
 #[test]
 #[unconfined]
+#[partial]
 fn long_chains_and_their_prefixes_are_the_rust_twins() {
     let (org, org_rs) = (org(), org_rs());
     let mut parsed = 0;
@@ -722,6 +766,7 @@ fn long_chains_and_their_prefixes_are_the_rust_twins() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn the_agent_flag_names_the_rust_twins_caller() {
     let (org, org_rs) = (org(), org_rs());
     let mut names: Vec<&str> = AGENT_NAMES.iter().chain(PERSONS.iter()).chain(TEAMS.iter()).copied().collect();
@@ -741,6 +786,7 @@ fn the_agent_flag_names_the_rust_twins_caller() {
 // Ported: `src/tests/properties.rs`, over this crate's own chains
 // ---------------------------------------------------------------------------
 
+#[partial]
 fn property_identities() -> Vec<Identity> {
     let mut out = Vec::new();
     for p in PERSONS {
@@ -753,11 +799,13 @@ fn property_identities() -> Vec<Identity> {
 }
 
 /// Every vault an identity or team of the organisation could have, and some no one has.
+#[partial]
 fn universe() -> Vec<VaultId> {
     vault_texts().iter().map(|t| vault(t)).collect()
 }
 
 /// Every chain of up to `most` identities, grown with `then` as the reference does.
+#[partial]
 fn grown_chains(most: usize) -> Vec<Chain> {
     let ids = property_identities();
     let mut out = Vec::new();
@@ -783,11 +831,13 @@ fn grown_chains(most: usize) -> Vec<Chain> {
     out
 }
 
+#[partial]
 fn contains(list: &[VaultId], v: &VaultId) -> bool {
     list.iter().any(|x| same_vault(x, v))
 }
 
 #[test]
+#[partial]
 fn what_a_chain_reaches() {
     let org = org();
     let universe = universe();
@@ -860,6 +910,7 @@ fn what_a_chain_reaches() {
 }
 
 #[test]
+#[partial]
 fn a_chain_that_is_refused_stays_refused_when_it_grows() {
     let org = org();
     let mut checked = 0;
@@ -879,6 +930,7 @@ fn a_chain_that_is_refused_stays_refused_when_it_grows() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn owners_are_the_rust_twins() {
     let (org, org_rs) = (org(), org_rs());
     for agent in AGENT_NAMES.iter().chain(PERSONS.iter()) {
@@ -892,6 +944,7 @@ fn owners_are_the_rust_twins() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn texts_parse_as_in_the_rust_twin() {
     let corpus = [
         "", "org", "org/x", "orgs", "team", "team/", "team/platform", "team/a/b", "person/alice",
@@ -930,6 +983,7 @@ fn texts_parse_as_in_the_rust_twin() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn organisations_are_checked_as_in_the_rust_twin() {
     let cases: Vec<(Vec<PersonTable>, Vec<AgentTable>)> = vec![
         (vec![PersonTable { name: "Alice", teams: &[] }], vec![]),

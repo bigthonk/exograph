@@ -133,6 +133,7 @@ fn random_failed(why: &str) -> Error {
 
 impl RandomSource for OsRandom {
     #[unconfined]
+    #[partial]
     fn fill(&mut self, bytes: &mut [u8]) -> Result<()> {
         let mut file = match std::fs::File::open("/dev/urandom") {
             Ok(file) => file,
