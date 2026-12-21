@@ -84,6 +84,13 @@ fn segments_agree_with_the_twin() {
                     assert_eq!(looks_hidden(&seg), exo_write::skeleton::looks_hidden(&seg), "{seg:?}");
                     assert_eq!(any_unsafe_in_a_line(&seg), exo_write::chars::any_unsafe_in_a_line(&seg), "{seg:?}");
                     assert_eq!(char_count(&seg), exo_write::chars::char_count(&seg), "{seg:?}");
+                    let mut twin_unsafe = false;
+                    for ch in seg.chars() {
+                        if exo_write::chars::unsafe_in_a_path(ch) || ch == '\\' {
+                            twin_unsafe = true;
+                        }
+                    }
+                    assert_eq!(any_unsafe_in_a_path(&seg), twin_unsafe, "{seg:?}");
                     n += 1;
                 }
             }

@@ -44,9 +44,16 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `Error::Io` here is `{ context, message }` too (the text of `Display` is unchanged);
   `VaultId` has no `Ord`, so `logline::left_out` keys its map by kind and name, the order
   of the twin's `VaultId`, and returns a sorted list.
+- So the public API here differs from the twin's in these places, each forced by an `_rt`
+  type: `left_out` returns a `Vec` sorted as the twin's map, not a `BTreeMap`;
+  `Error::Io` holds the message, not the `std::io::Error`; `Author` has no `Hash`
+  (`IdentityTrust` has none); `Writer` has no `PartialEq` (nor has `Caller`); `Config`
+  and `Root` have no `Clone` or `PartialEq` (nor has `Org`). The differential tests
+  compare what the twin's callers read: the order of `left_out`, the text and code of
+  `Error::Io`, and each field of an `Author`.
 - `chars`, `skeleton`, `skeleton_table`, `error` and `validate` are plain. Every function
-  in the first three is `#[total]`; in `error`, the constructors, `code`, `field` and
-  `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
+  in the first three is `#[total]`; in `error`, the constructors but `io` (it formats
+  the `std::io::Error`), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
   `relation_line` (step 2: they call the `Titles` trait and the types, still in the
   dialect).
 - `skeleton` scans its tables in order instead of the twin's binary search, so that the
@@ -84,8 +91,10 @@ goal is closed with `proved = False`, and there is no axiom.
   no segment of `split_slash note` is empty, `.` or `..`, or starts with `-`; the file
   (the last segment) is a name of more than three bytes ending in `.md`; no directory
   (every segment but the last) looks hidden; and the first directory does not look like
-  `sources`. With the skeleton contracts, "looks hidden" and "looks like sources" are the
-  reference's `path_skeleton` tests, including folded and look-alike spellings.
+  `sources`. "Looks hidden" and "looks like sources" are `specs.hidden` and
+  `specs.sources_from` over the skeletons of `specs.skel`, which spell the reference's
+  `path_skeleton` tests over the twin's tables; that the specs equal the twin's code is
+  checked by the differential tests, not proved.
 - `check_note_path` also keeps PR #45's `confined` clause (`specs.confined_note_path`:
   non-empty, at most 1024 bytes, relative, no `../`, `./`, leading `-`, `/../`, `/./`,
   `//`, `/-`, ends with `.md`).
@@ -136,7 +145,7 @@ goal is closed with `proved = False`, and there is no axiom.
 `src/tests/differential.rt` and `src/tests/rules_diff.rt` run this crate and the twin on
 the same inputs: every character of the Basic Multilingual Plane, every 7th code above
 it, and both sides of every table edge (classes and skeletons); about 8,000 generated
-segments (`looks_like_sources`, `looks_hidden`, `any_unsafe_in_a_line`, `char_count`);
+segments (`looks_like_sources`, `looks_hidden`, both `any_unsafe_*`, `char_count`);
 about 4,400 generated paths and four over the length limit, one with a backslash
 (`check_note_path`'s verdict, code and message, the backslash and unsafe characters, and
 `split_path` against `str::split('/')`); `left_out` on reads of every vault kind, out of
