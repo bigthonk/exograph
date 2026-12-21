@@ -159,3 +159,74 @@ DirsNamed {F} off text files path file_dir dir_file =
       × ((c < e) → TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g))
       × (TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g) → (c < e)))
   × ((d f : ℕ) → get_elem? dir_file d ≡ Some f → get_elem? file_dir f ≡ Some d)
+
+-- `order` lists the places of `ids` by ascending id, each place once, when the ids are
+-- distinct (csr.rt's `order_by_id` returns `None` otherwise).
+abbrev pub OrderOf : List ℕ → List ℕ → Type 0
+OrderOf ids order =
+    (length order ≡ length ids)
+  × ((k i : ℕ) → get_elem? order k ≡ Some i → i < length ids)
+  × ((k1 k2 i1 i2 a b : ℕ) → k1 < k2 → get_elem? order k1 ≡ Some i1 → get_elem? order k2 ≡ Some i2
+      → get_elem? ids i1 ≡ Some a → get_elem? ids i2 ≡ Some b → a < b)
+  × ((i : ℕ) → i < length ids → Has order i)
+
+
+-- `ys` lists, for each element of `xs` once, a match for it (`R x y`), in strictly ascending
+-- `Lt` order; every element of `ys` matches an element of `xs`.
+abbrev pub SortedRel : {S T : Type 0} → (T → S → Type 0) → (S → S → Type 0) → List T → List S → Type 0
+SortedRel {S} {T} R Lt xs ys =
+    ((i j : ℕ) (x y : S) → i < j → get_elem? ys i ≡ Some x → get_elem? ys j ≡ Some y → Lt x y)
+  × ((j : ℕ) (y : S) → get_elem? ys j ≡ Some y → (i : ℕ) × (x : T) × (get_elem? xs i ≡ Some x) × R x y)
+  × ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (y : S) × (get_elem? ys j ≡ Some y) × R x y)
+
+-- No two places of `xs` have the same key.
+abbrev pub Distinct : {T K : Type 0} → (T → K) → List T → Type 0
+Distinct {T} {K} key xs =
+    (i1 i2 : ℕ) (x1 x2 : T) → get_elem? xs i1 ≡ Some x1 → get_elem? xs i2 ≡ Some x2 → key x1 ≡ key x2 → i1 ≡ i2
+
+-- `ys` holds the elements of `xs` (seen through `view`) by strictly ascending key, each once,
+-- and the keys of `xs` are distinct.
+abbrev pub KeySorted : {S T : Type 0} → (S → T) → (T → ℕ) → List T → List S → Type 0
+KeySorted {S} {T} view key xs ys =
+    SortedRel (λ x y. view y ≡ x) (λ a b. key (view a) < key (view b)) xs ys × Distinct key xs
+
+-- `ys` holds the elements of `xs` whose keys are `0, 1, …` up to the first missing one, each
+-- at the place its key names; the keys of `xs` are distinct.
+abbrev pub KeyPrefix : {S T : Type 0} → (S → T) → (T → ℕ) → List T → List S → Type 0
+KeyPrefix {S} {T} view key xs ys =
+    ((j : ℕ) (y : S) → get_elem? ys j ≡ Some y → key (view y) ≡ j)
+  × ((j : ℕ) (y : S) → get_elem? ys j ≡ Some y → (i : ℕ) × (get_elem? xs i ≡ Some (view y)))
+  × ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → key x ≡ length ys → ⊥)
+  × Distinct key xs
+
+-- `ys` picks the places of `xs` in the order `order` lists them by ascending `ids`.
+abbrev pub Picked : {S T : Type 0} → (S → T) → List T → List ℕ → List S → Type 0
+Picked {S} {T} view xs ids ys =
+    (order : List ℕ) × OrderOf ids order × (length ys ≡ length order)
+  × ((k i : ℕ) (y : S) → get_elem? order k ≡ Some i → get_elem? ys k ≡ Some y → get_elem? xs i ≡ Some (view y))
+
+-- `slot` is the place, from 1 on, of the element of `blobs` whose key is `blob`, or 0 when
+-- there is none (place 0 is left out).
+abbrev pub SlotOf : {B : Type 0} → (B → ℕ) → List B → ℕ → ℕ → Type 0
+SlotOf {B} key blobs blob slot =
+    ((slot ≡ 0) × ((j : ℕ) (b : B) → 1 ≤ j → get_elem? blobs j ≡ Some b → key b ≡ blob → ⊥))
+  ⊎ ((1 ≤ slot) × (b : B) × (get_elem? blobs slot ≡ Some b) × (key b ≡ blob))
+
+-- Two options that are both empty, or hold values that agree through `view`.
+abbrev pub same_opt : {S T : Type 0} → (S → T) → Option S → Option T → Type 0
+same_opt {S} {T} view None None = ⊤
+same_opt {S} {T} view (Some a) (Some b) = view a ≡ b
+same_opt {S} {T} view (Some a) None = ⊥
+same_opt {S} {T} view None (Some b) = ⊥
+
+-- Each element of one list is an element of the other.
+abbrev pub SameElems : {T : Type 0} → List T → List T → Type 0
+SameElems {T} xs ys =
+    ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (get_elem? ys j ≡ Some x))
+  × ((j : ℕ) (y : T) → get_elem? ys j ≡ Some y → (i : ℕ) × (get_elem? xs i ≡ Some y))
+
+-- Each element of one list has a partner in the other, by `R`.
+abbrev pub SameUpTo : {T : Type 0} → (T → T → Type 0) → List T → List T → Type 0
+SameUpTo {T} R xs ys =
+    ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (y : T) × (get_elem? ys j ≡ Some y) × R x y)
+  × ((j : ℕ) (y : T) → get_elem? ys j ≡ Some y → (i : ℕ) × (x : T) × (get_elem? xs i ≡ Some x) × R x y)

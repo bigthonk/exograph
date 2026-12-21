@@ -3,10 +3,17 @@
 //! column (`docs/contract/shard-v1.sql`), as in `rust/crates/exo_graph/src/facts.rs`.
 //!
 //! `normalise` checks an input and puts it in order: files by path, facts by
-//! `local_id`. It is meant to depend on the input's elements, not on their order: the
-//! tests check that, and the proof is an open goal (`NOTES.md`).
+//! `local_id`. When two inputs with the same elements are both accepted, the results are
+//! equal whatever the order of the lists (`order_free`). Whether one order of the same
+//! lists is accepted exactly when another is, is open (`NOTES.md`).
 
-/// What names one file content. Stored and handed back, never ordered by.
+use crate::csr::same_text;
+
+ghost { from std.List use Perm };
+ghost { from native.List use drop, get_elem? };
+
+/// What names one file content. Stored and handed back; `normalise` sorts and matches blobs
+/// by it.
 pub type BlobId = u64;
 
 /// A definition: one `sym` row.
@@ -150,14 +157,16 @@ pub const LIMIT: usize = 4294967294;
 
 /// The positions of `ids` in ascending order of id. `None` when two are equal.
 #[total]
-fn order_by_id(ids: &[u32]) -> Option<Vec<usize>> {
+fn order_by_id(ids: &[u32]) -> Option<Vec<usize>>
+    ensures { (order : _) → result ≡ Some order → specs.OrderOf ids.now order }
+{
     let mut keyed: Vec<(u32, usize)> = Vec::with_capacity(ids.len());
     let mut i = 0;
     while i < ids.len() {
         keyed.push((ids[i], i));
         i += 1;
     }
-    keyed.sort_unstable();
+    let keyed = sorted_keyed(keyed);
     let mut order: Vec<usize> = Vec::with_capacity(keyed.len());
     let mut k = 0;
     while k < keyed.len() {
@@ -170,8 +179,61 @@ fn order_by_id(ids: &[u32]) -> Option<Vec<usize>> {
     Some(order)
 }
 
+/// The pairs in ascending order, by the first word and then the second, with the same pairs.
 #[total]
-fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
+fn sorted_keyed(items: Vec<(u32, usize)>) -> Vec<(u32, usize)>
+    ensures { Perm items result }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → (x.0 < y.0) ⊎ ((x.0 ≡ y.0) × (x.1 ≤ y.1))
+    }
+{
+    let mut items = items;
+    items.sort_unstable();
+    items
+}
+
+/// The items in ascending order of id, where `ids[i]` is the id of `items[i]`. `None` when
+/// two ids are equal.
+#[total]
+fn in_order<'a, T>(items: &'a [T], ids: &[u32]) -> Option<Vec<&'a T>>
+    requires { length ids.now ≡ length items.now }
+    ensures { (ys : _) → result ≡ Some ys → specs.Picked (λ (r : _). r.now) items.now ids.now ys }
+{
+    let order = match order_by_id(ids) {
+        Some(order) => order,
+        None => return None,
+    };
+    let mut picked: Vec<&'a T> = Vec::with_capacity(order.len());
+    let mut k = 0;
+    while k < order.len() {
+        match items.get(order[k]) {
+            Some(item) => picked.push(item),
+            None => {}
+        }
+        k += 1;
+    }
+    Some(picked)
+}
+
+/// The facts of one content in `local_id` order: the symbols up to the first gap, every
+/// reference and dependency.
+#[total]
+fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError>
+    ensures { (nb : _) → result ≡ Ok nb → nb.blob ≡ facts.now.blob }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.syms nb.syms
+    }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.refs nb.refs
+    }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.deps nb.deps
+    }
+{
     let mut ids: Vec<u32> = Vec::with_capacity(facts.syms.len());
     let mut i = 0;
     while i < facts.syms.len() {
@@ -182,19 +244,16 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(sym.local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let sorted = match in_order(&facts.syms, &ids) {
+        Some(sorted) => sorted,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut syms: Vec<&'a SymFact> = Vec::new();
+    // `local_id` is the position; a gap would break every lookup by it.
+    let mut syms: Vec<&'a SymFact> = Vec::with_capacity(sorted.len());
     let mut k = 0;
-    while k < order.len() {
-        let sym = match facts.syms.get(order[k]) {
-            Some(sym) => sym,
-            None => break,
-        };
-        // `local_id` is the position; a gap would break every lookup by it.
-        if sym.local_id as usize != syms.len() {
+    while k < sorted.len() {
+        let sym = sorted[k];
+        if sym.local_id as usize != k {
             break;
         }
         syms.push(sym);
@@ -207,19 +266,10 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(facts.refs[i].local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let refs = match in_order(&facts.refs, &ids) {
+        Some(refs) => refs,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut refs: Vec<&'a RefFact> = Vec::with_capacity(order.len());
-    let mut k = 0;
-    while k < order.len() {
-        match facts.refs.get(order[k]) {
-            Some(reference) => refs.push(reference),
-            None => {}
-        }
-        k += 1;
-    }
 
     let mut ids: Vec<u32> = Vec::with_capacity(facts.deps.len());
     let mut i = 0;
@@ -227,19 +277,10 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(facts.deps[i].local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let deps = match in_order(&facts.deps, &ids) {
+        Some(deps) => deps,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut deps: Vec<&'a DepFact> = Vec::with_capacity(order.len());
-    let mut k = 0;
-    while k < order.len() {
-        match facts.deps.get(order[k]) {
-            Some(dep) => deps.push(dep),
-            None => {}
-        }
-        k += 1;
-    }
     Ok(NormalBlob { blob: facts.blob, syms, refs, deps })
 }
 
@@ -253,7 +294,13 @@ fn is_max(value: Option<u32>) -> bool {
 
 /// The slot of a content among blobs sorted by id (slot 0 aside), or 0.
 #[total]
-fn slot_of(blobs: &[NormalBlob<'_>], blob: BlobId) -> usize {
+fn slot_of(blobs: &[NormalBlob<'_>], blob: BlobId) -> usize
+    requires {
+        (i j : ℕ) (x y : _) → 1 ≤ i → i < j → get_elem? blobs.now i ≡ Some x → get_elem? blobs.now j ≡ Some y
+      → x.blob < y.blob
+    }
+    ensures { specs.SlotOf (λ (b : _). b.blob) blobs.now blob result }
+{
     let mut low = 1;
     let mut high = blobs.len();
     while low < high {
@@ -267,17 +314,71 @@ fn slot_of(blobs: &[NormalBlob<'_>], blob: BlobId) -> usize {
     if low < blobs.len() && blobs[low].blob == blob { low } else { 0 }
 }
 
-/// An input checked and put in order. Two inputs that differ only in the order of their
-/// lists should give the same `Normal`: tested, not proved (`NOTES.md`).
+/// The blobs and their places, in ascending order of blob and then of place.
 #[total]
-pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<Normal<'a>, InputError> {
+fn sorted_blobs(items: Vec<(u64, usize)>) -> Vec<(u64, usize)>
+    ensures { Perm items result }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → (x.0 < y.0) ⊎ ((x.0 ≡ y.0) × (x.1 ≤ y.1))
+    }
+{
+    let mut items = items;
+    items.sort_unstable();
+    items
+}
+
+/// The paths and their places, in ascending order of path.
+#[total]
+fn sorted_paths<'a>(items: Vec<(&'a str, usize)>) -> Vec<(&'a str, usize)>
+    ensures { Perm items result }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → specs.TextAtMost x.0.now y.0.now
+    }
+{
+    let mut items = items;
+    items.sort_unstable();
+    items
+}
+
+/// An input checked and put in order: the blobs by id after the empty slot 0, each with its
+/// facts in `local_id` order, and the files by path, each with the slot of its blob. Two
+/// inputs whose lists hold the same elements give the same `Normal` when both are accepted
+/// (`order_free`).
+#[total]
+pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<Normal<'a>, InputError>
+    ensures {
+        (n : _) → result ≡ Ok n
+      → (b : _) × (get_elem? n.blobs 0 ≡ Some b) × (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ [])
+    }
+    ensures { (n : _) → result ≡ Ok n → specs.Distinct (λ (f : _). f.blob) facts.now }
+    ensures {
+        (n : _) → result ≡ Ok n
+      → specs.SortedRel
+          (λ (f : _) (b : _). (b.blob ≡ f.blob)
+            × specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+          (λ (a : _) (b : _). a.blob < b.blob) facts.now (drop 1 n.blobs)
+    }
+    ensures { (n : _) → result ≡ Ok n → specs.Distinct (λ (e : _). e.path) snapshot.now.entries }
+    ensures {
+        (n : _) → result ≡ Ok n
+      → specs.SortedRel
+          (λ (e : _) (f : _). (f.path.now ≡ e.path) × (f.blob ≡ e.blob)
+            × specs.same_opt (λ (l : _). l.now) f.lang e.lang
+            × specs.SlotOf (λ (b : _). b.blob) n.blobs f.blob f.slot)
+          (λ (a : _) (b : _). specs.TextBefore a.path.now b.path.now) snapshot.now.entries n.files
+    }
+{
     let mut by_blob: Vec<(u64, usize)> = Vec::with_capacity(facts.len());
     let mut i = 0;
     while i < facts.len() {
         by_blob.push((facts[i].blob, i));
         i += 1;
     }
-    by_blob.sort_unstable();
+    let by_blob = sorted_blobs(by_blob);
     let mut blobs: Vec<NormalBlob<'a>> = Vec::new();
     blobs.push(NormalBlob { blob: 0, syms: Vec::new(), refs: Vec::new(), deps: Vec::new() });
     let mut k = 0;
@@ -301,7 +402,7 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
         by_path.push((snapshot.entries[i].path.as_str(), i));
         i += 1;
     }
-    by_path.sort_unstable();
+    let by_path = sorted_paths(by_path);
     if by_path.len() > LIMIT {
         return Err(InputError::TooLarge);
     }
@@ -310,7 +411,7 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
     let mut refs: usize = 0;
     let mut k = 0;
     while k < by_path.len() {
-        if k > 0 && by_path[k - 1].0 == by_path[k].0 {
+        if k > 0 && same_text(by_path[k - 1].0, by_path[k].0) {
             return Err(InputError::DuplicatePath(String::from(by_path[k].0)));
         }
         let entry = match snapshot.entries.get(by_path[k].1) {
@@ -335,4 +436,69 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
         k += 1;
     }
     Ok(Normal { files, blobs })
+}
+
+/// What `normalise` ensures of an accepted input fixes its result: two inputs whose lists hold
+/// the same elements (the facts of a blob compared list by list, as sets) give the same
+/// `Normal` when both are accepted. The first two `requires` relate the inputs; each group of
+/// five after them is `normalise`'s `ensures` for one input and its result. A proof only:
+/// nothing calls it.
+#[total]
+fn order_free<'a>(
+    snapshot: &'a Snapshot,
+    facts: &'a [BlobFacts],
+    normal: &Normal<'a>,
+    snapshot_2: &'a Snapshot,
+    facts_2: &'a [BlobFacts],
+    normal_2: &Normal<'a>,
+)
+    requires { specs.SameElems snapshot.now.entries snapshot_2.now.entries }
+    requires {
+        specs.SameUpTo
+          (λ (f : _) (g : _). (f.blob ≡ g.blob) × specs.SameElems f.syms g.syms
+            × specs.SameElems f.refs g.refs × specs.SameElems f.deps g.deps)
+          facts.now facts_2.now
+    }
+    requires {
+        (b : _) × (get_elem? normal.now.blobs 0 ≡ Some b) × (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ [])
+    }
+    requires { specs.Distinct (λ (f : _). f.blob) facts.now }
+    requires {
+        specs.SortedRel
+          (λ (f : _) (b : _). (b.blob ≡ f.blob)
+            × specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+          (λ (a : _) (b : _). a.blob < b.blob) facts.now (drop 1 normal.now.blobs)
+    }
+    requires { specs.Distinct (λ (e : _). e.path) snapshot.now.entries }
+    requires {
+        specs.SortedRel
+          (λ (e : _) (f : _). (f.path.now ≡ e.path) × (f.blob ≡ e.blob)
+            × specs.same_opt (λ (l : _). l.now) f.lang e.lang
+            × specs.SlotOf (λ (b : _). b.blob) normal.now.blobs f.blob f.slot)
+          (λ (a : _) (b : _). specs.TextBefore a.path.now b.path.now) snapshot.now.entries normal.now.files
+    }
+    requires {
+        (b : _) × (get_elem? normal_2.now.blobs 0 ≡ Some b) × (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ [])
+    }
+    requires { specs.Distinct (λ (f : _). f.blob) facts_2.now }
+    requires {
+        specs.SortedRel
+          (λ (f : _) (b : _). (b.blob ≡ f.blob)
+            × specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+          (λ (a : _) (b : _). a.blob < b.blob) facts_2.now (drop 1 normal_2.now.blobs)
+    }
+    requires { specs.Distinct (λ (e : _). e.path) snapshot_2.now.entries }
+    requires {
+        specs.SortedRel
+          (λ (e : _) (f : _). (f.path.now ≡ e.path) × (f.blob ≡ e.blob)
+            × specs.same_opt (λ (l : _). l.now) f.lang e.lang
+            × specs.SlotOf (λ (b : _). b.blob) normal_2.now.blobs f.blob f.slot)
+          (λ (a : _) (b : _). specs.TextBefore a.path.now b.path.now) snapshot_2.now.entries normal_2.now.files
+    }
+    ensures { normal.now ≡ normal_2.now }
+{
 }

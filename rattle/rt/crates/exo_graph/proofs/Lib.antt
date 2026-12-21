@@ -11,6 +11,7 @@ pub mod Derived
 pub mod Dirs
 pub mod Files
 pub mod Ids
+pub mod Normal
 pub mod Offsets
 pub mod Order
 pub mod Packed
@@ -37,6 +38,17 @@ pub from Rattle.exo_graph_rt.crate.proofs.Files use
     csr-file_rows-returns-clause-unnamed-3, csr-file_rows-returns-clause-unnamed-6,
     csr-file_rows-returns-clause-unnamed-7, csr-file_rows-split_rows-2-requires, csr-turned-loop-i-preserved,
     csr-turned-returns-clause-unnamed-2
+pub from Rattle.exo_graph_rt.crate.proofs.Normal use
+    facts-in_order-loop-k-preserved, facts-normal_blob-loop-i-2-preserved, facts-normal_blob-loop-i-3-preserved,
+    facts-normal_blob-loop-i-preserved, facts-normal_blob-loop-k-preserved,
+    facts-normal_blob-returns-clause-unnamed-2, facts-normal_blob-returns-clause-unnamed-3,
+    facts-normal_blob-returns-clause-unnamed-4, facts-normalise-loop-i-2-preserved, facts-normalise-loop-i-preserved,
+    facts-normalise-loop-k-2-preserved, facts-normalise-loop-k-preserved, facts-normalise-returns-clause-unnamed-2,
+    facts-normalise-returns-clause-unnamed-3, facts-normalise-returns-clause-unnamed-4,
+    facts-normalise-returns-clause-unnamed-5, facts-normalise-slot_of-slot-requires, facts-slot_of-loop-low-init,
+    facts-slot_of-returns,
+    facts-order_by_id-loop-i-preserved, facts-order_by_id-loop-k-preserved, facts-order_by_id-returns,
+    facts-order_free-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Ids use csr-files_ok-returns, csr-sites_ok-returns, csr-syms_ok-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Packed use
     csr-enclosed_pairs-loop-site-preserved, csr-enclosed_pairs-returns-clause-unnamed-3,

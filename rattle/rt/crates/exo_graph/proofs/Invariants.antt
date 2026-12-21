@@ -2,57 +2,91 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
-    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-in_order-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
 from Rattle.exo_graph_rt.crate.given use
     text-rfind_byte-given, text-find_seq-given, text-split_all-given, text-split_colons-given, text-trim_start_byte-given,
     text-trim_end_byte-given, text-trim-given, text-name_parts-given, text-first_char-given, text-lower_bound-given,
     world-defs_in_file-given, world-impl-World-a-file-given
 from Rattle.exo_graph_rt.crate.given use
     imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
-from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeysBelow, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
-from RattleGenerated.Prelude use Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeyPrefix, KeySorted, KeysBelow, SlotOf, same_opt, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
+from RattleGenerated.Prelude use [], Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from Prim.Native.Nat use suc
 from native.List use get_elem?
 
 abbrev pub facts-order_by_id {𝓁} : facts-order_by_id-given {𝓁, _}
 facts-order_by_id = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.ids.now) × (length now.keyed ≡ now.i)
+    × ((j : ℕ) (x : _) → get_elem? now.keyed j ≡ Some x → (x.1 ≡ j) × (get_elem? now.ids.now x.1 ≡ Some x.0));
   loop-i-measure = λ now. length now.ids - now.i;
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ length now.keyed) × (length now.order ≡ now.k)
+    × ((j : ℕ) (x : _) → j < now.k → get_elem? now.keyed j ≡ Some x → get_elem? now.order j ≡ Some x.1)
+    × ((j1 j2 : ℕ) (x y : _) → j1 < j2 → j2 < now.k → get_elem? now.keyed j1 ≡ Some x → get_elem? now.keyed j2 ≡ Some y
+        → x.0 < y.0);
   loop-k-measure = λ now. length now.keyed - now.k;
+}
+
+abbrev pub facts-in_order {𝓁} : (g : _) → facts-in_order-given {𝓁, _} g
+facts-in_order g = record {
+  loop-k = λ now. (now.k ≤ length now.order) × (length now.picked ≡ now.k)
+    × ((j i : ℕ) (y : _) → get_elem? now.order j ≡ Some i → get_elem? now.picked j ≡ Some y
+        → get_elem? now.items.now i ≡ Some y.now);
+  loop-k-measure = λ now. length now.order - now.k;
 }
 
 abbrev pub facts-normal_blob {𝓁} : facts-normal_blob-given {𝓁, _}
 facts-normal_blob = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.facts.now.syms) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.syms j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-measure = λ now. length now.facts.syms - now.i;
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. length now.order - now.k;
-  loop-i-2 = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ length now.sorted) × (length now.syms ≡ now.k)
+    × ((j : ℕ) (y : _) → get_elem? now.syms j ≡ Some y → (get_elem? now.sorted j ≡ Some y) × (y.now.local_id ≡ j));
+  loop-k-measure = λ now. length now.sorted - now.k;
+  loop-i-2 = λ now. (now.i ≤ length now.facts.now.refs) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.refs j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-2-measure = λ now. length now.facts.refs - now.i;
-  loop-k-2 = λ now. ⊤;
-  loop-k-2-measure = λ now. length now.order - now.k;
-  loop-i-3 = λ now. ⊤;
+  loop-i-3 = λ now. (now.i ≤ length now.facts.now.deps) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.deps j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-3-measure = λ now. length now.facts.deps - now.i;
-  loop-k-3 = λ now. ⊤;
-  loop-k-3-measure = λ now. length now.order - now.k;
 }
 
 abbrev pub facts-slot_of {𝓁} : facts-slot_of-given {𝓁, _}
 facts-slot_of = record {
-  loop-low = λ now. now.high ≤ length now.blobs.now;
+  loop-low = λ now. (1 ≤ now.low) × (now.high ≤ length now.blobs.now)
+    × ((j : ℕ) (b : _) → 1 ≤ j → j < now.low → get_elem? now.blobs.now j ≡ Some b → b.blob < now.blob)
+    × ((j : ℕ) (b : _) → now.high ≤ j → get_elem? now.blobs.now j ≡ Some b → now.blob ≤ b.blob);
   loop-low-measure = λ now. now.high - now.low;
 }
 
 abbrev pub facts-normalise {𝓁} : facts-normalise-given {𝓁, _}
 facts-normalise = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.facts.now) × (length now.by_blob ≡ now.i)
+    × ((j : ℕ) (x : _) → get_elem? now.by_blob j ≡ Some x
+        → (x.1 ≡ j) × ((f : _) → get_elem? now.facts.now x.1 ≡ Some f → x.0 ≡ f.blob));
   loop-i-measure = λ now. length now.facts - now.i;
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ length now.by_blob) × (length now.blobs ≡ now.k + 1)
+    × ((b : _) → get_elem? now.blobs 0 ≡ Some b → (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ []))
+    × ((j : ℕ) (b : _) → get_elem? now.blobs (suc j) ≡ Some b
+        → (x : _) × (get_elem? now.by_blob j ≡ Some x) × (f : _) × (get_elem? now.facts.now x.1 ≡ Some f)
+          × (x.0 ≡ f.blob) × (b.blob ≡ f.blob)
+          × KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+          × KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+          × KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+    × ((j1 j2 : ℕ) (x y : _) → j1 < j2 → j2 < now.k → get_elem? now.by_blob j1 ≡ Some x → get_elem? now.by_blob j2 ≡ Some y
+        → x.0 < y.0);
   loop-k-measure = λ now. length now.by_blob - now.k;
-  loop-i-2 = λ now. ⊤;
+  loop-i-2 = λ now. (now.i ≤ length now.snapshot.now.entries) × (length now.by_path ≡ now.i)
+    × ((j : ℕ) (x : _) → get_elem? now.by_path j ≡ Some x
+        → (x.1 ≡ j) × ((e : _) → get_elem? now.snapshot.now.entries x.1 ≡ Some e → x.0.now ≡ e.path));
   loop-i-2-measure = λ now. length now.snapshot.entries - now.i;
-  loop-k-2 = λ now. ⊤;
+  loop-k-2 = λ now. (now.k ≤ length now.by_path) × (length now.files ≡ now.k)
+    × ((j : ℕ) (fl : _) → get_elem? now.files j ≡ Some fl
+        → (x : _) × (get_elem? now.by_path j ≡ Some x) × (e : _) × (get_elem? now.snapshot.now.entries x.1 ≡ Some e)
+          × (x.0.now ≡ e.path) × (fl.path.now ≡ e.path) × (fl.blob ≡ e.blob)
+          × same_opt (λ (l : _). l.now) fl.lang e.lang
+          × SlotOf (λ (b : _). b.blob) now.blobs fl.blob fl.slot)
+    × ((j1 j2 : ℕ) (x y : _) → j1 < j2 → j2 < now.k → get_elem? now.by_path j1 ≡ Some x → get_elem? now.by_path j2 ≡ Some y
+        → TextBefore x.0.now y.0.now);
   loop-k-2-measure = λ now. length now.by_path - now.k;
 }
 

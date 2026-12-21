@@ -18,7 +18,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 
 | File | What it holds |
 |---|---|
-| `src/facts.rt` | The input types (`SymFact`, `RefFact`, `DepFact`, `BlobFacts`, `TreeEntry`, `Snapshot`, `Edge`, `InputError`) and `normalise`, which sorts blobs and paths and rejects duplicates. |
+| `src/facts.rt` | The input types (`SymFact`, `RefFact`, `DepFact`, `BlobFacts`, `TreeEntry`, `Snapshot`, `Edge`, `InputError`) and `normalise`, which sorts blobs and paths and rejects duplicates, with its helpers (`order_by_id`, `in_order`, `normal_blob`, `slot_of`) and `order_free`, a proof-only function stating that order does not matter. |
 | `src/text.rt` | The byte-slice helpers of the twin's `text.rs`: `join`, `child`, `split_alias`, `name_parts`, `qname_tail`, `trim` and the rest. |
 | `src/world.rt` | The twin's `world.rs`: files in path order, the symbols and linked references of each, and the sorted indexes by directory, base name, name and qualified-name tail. |
 | `src/imports.rt` | The twin's `imports.rs`: what each file's imports bring into scope, per language (Rust, Python, JavaScript and TypeScript, Go, Java, C and C++, C#, Ruby). |
@@ -31,7 +31,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
-| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`. |
+| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`; what `normalise` gives, `OrderOf`, `Picked`, `SortedRel`, `Distinct`, `KeySorted`, `KeyPrefix`, `SlotOf`, `same_opt`, and the input relations `SameElems` and `SameUpTo`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
 | `proofs/Offsets.antt` | Lemmas on `Ascends`: every entry is at most the total, and entries never descend. |
 | `proofs/Rows.antt` | `values_of` and `split_rows`: rows cut from sorted packed pairs. |
@@ -41,6 +41,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Derived.antt` | `by_name` holds each symbol once, and the bounds of the directory tables. |
 | `proofs/Dirs.antt` | `string_at`, `dir_of`, `same_text`, `files_by_dir` and `directories`: each file's directory, and the directories numbered in name order. |
 | `proofs/Files.antt` | `file_pairs` and `distinct`: the file pairs an edge joins, each once. `file_rows`: `dep` holds exactly those pairs, each row ascends strictly, and `use` is its transpose. |
+| `proofs/Normal.antt` | `order_by_id`, `in_order`, `normal_blob`, `slot_of` and `normalise`: the accepted lists, sorted and matched to the input. The uniqueness lemmas (`strict_unique`, `sorted_rel_unique`, `keysorted_unique`, `prefix_unique`, `slot_unique`) and `order_free`. |
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
 | `proofs/Words.antt` | The codec round trip for one word. |
@@ -151,6 +152,44 @@ length (see Differences).
   whatever order they came in. This covers the reverse, enclosing and file rows and `by_name`
   (`packed_values_order_free`). The lemma follows exo_search's `sorted-unique`, restated for
   `ℕ`; on `ℕ`, `≤` is antisymmetric, so no tie-break is needed.
+- **What `normalise` accepts, and that order does not matter.** When `normalise` returns
+  `Ok(n)`:
+  - `n.blobs[0]` is the empty slot: blob 0, no facts.
+  - The rest of `n.blobs` lists one blob per element of `facts`, in strictly ascending `blob`
+    (`specs.SortedRel`), and no two elements of `facts` share a `blob` (`specs.Distinct`). Each
+    is matched to its fact: the same `blob`; its `refs` and `deps` are the fact's, each once, in
+    strictly ascending `local_id`, and no two of the fact's share a `local_id`
+    (`specs.KeySorted`); its `syms` are the fact's symbols whose `local_id`s are `0, 1, …` up
+    to the first missing one, each at the place its `local_id` names, and no two of the fact's
+    symbols share a `local_id` (`specs.KeyPrefix`).
+  - `n.files` lists one file per tree entry, in strictly ascending path (`text_cmp`), and no
+    two entries share a path. Each file has its entry's path, blob and language, and its slot
+    is the place in `n.blobs` (from 1) of the blob with its `blob`, or 0 when there is none
+    (`specs.SlotOf`, from `slot_of`'s contract).
+
+  The helpers: `order_by_id` returns the places of the ids by ascending id, each once
+  (`specs.OrderOf`), or `None` when two ids are equal. `in_order` picks the items in that
+  order (`specs.Picked`). `normal_blob` turns that into `KeySorted` and `KeyPrefix`.
+
+  `order_free` (a function with an empty body that nothing calls) then proves that these
+  clauses fix `n`. Two inputs whose entry lists hold the same elements (`specs.SameElems`), and
+  whose fact lists pair up blob by blob with the same `blob` and the same elements in `syms`,
+  `refs` and `deps` (`specs.SameUpTo`), give equal `Normal`s when both are accepted. Its
+  first two `requires` relate the inputs as above; the other ten are `normalise`'s five
+  `ensures`, once for each input and its result. The proof rests on
+  `strict_unique`: two lists that are strictly ascending under a strict order and hold the same
+  elements are equal. `prefix_unique`, `slot_unique` and `same_opt_unique` cover the symbol
+  prefix, the slot and the language.
+
+  `Graph::build`, `link` and `build_with_edges` pass only that `Normal` to `link_normal` and
+  `assemble`, so two accepted inputs that differ only in the order of their lists build the
+  same graph and the same edges. This last step is argued rather than proved: calls are
+  opaque to proofs, so no clause can say that two calls with equal arguments return equal
+  results.
+
+  Planted bugs fail the proved build: a reversed blob order in `normalise`'s clause,
+  `slot_of` returning 1 for a missing blob, a `blob` off by one in `normal_blob`'s clause, and a
+  non-strict blob order in one of `order_free`'s requires.
 - `fnv1a` computes `specs.fnv`, the FNV-1a hash of the bytes.
 - `edge_pairs` gives exactly one packed word per forward edge, so `length rev_src = length fwd_dst`.
 - `ascends_to(offsets, total) = true` implies `Ascends offsets total`. `all_below` likewise
@@ -168,20 +207,21 @@ length (see Differences).
   - `bytes_cut_short_or_changed_anywhere_agree_with_the_twin`
   - `counts_that_do_not_fit_the_length_agree_with_the_twin`
   - `a_damaged_body_with_a_good_checksum_agrees_with_the_twin`
-- **`build` does not depend on input order.** The rows built from packed pairs are proved not
-  to depend on the order of the pairs (above). What is open is the step before them:
-  `normalise` sorts blobs as `(blob, index)` and paths as `(path, index)`, where `index` is the
-  place in the input, and then rejects equal keys. So the sorted lists of two permuted inputs
-  hold the same facts in the same order, and the rest of `build` sees only those lists. Proving
-  it needs:
-  - a contract for `normalise` stating its lists: the facts sorted by key, each key once. With
-    keys distinct, `sorted-unique` under the key order would give equal lists; the `index`
-    parts differ, so the statement is about the facts, not the tuples;
-  - functional contracts for `normal_blob`, `assemble` and the linker, which today have
-    safety contracts only, so that equal lists give equal graphs.
+- **Order independence beyond accepted inputs.** `order_free` covers two inputs that are both
+  accepted. Two points are open:
+  - Which error comes back can depend on the order, as it does in the twin. Of two entries with
+    the same path, the one sorted first is counted before the duplicate is seen: if only its
+    blob takes the symbol count past `LIMIT`, one order gives `TooLarge` and the other
+    `DuplicatePath`. Of two facts with the same blob, the one sorted first goes through
+    `normal_blob` before the duplicate is seen: if only it has a reserved `doc_start` or a
+    repeated `local_id`, one order gives `Reserved` or `DuplicateLocalId` and the other
+    `DuplicateBlob`. Only `Ok` results are order free.
+  - That one ordering is accepted exactly when another is. Under `SameElems` this is false: a
+    symbol listed twice is `DuplicateLocalId`, listed once it is accepted. Under a permutation it
+    holds, but stating it needs contracts for the `Err` cases, which `normalise` does not have.
 
-  `the_same_input_in_any_order_builds_the_same_bytes` shuffles 200 generated inputs and checks
-  that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
+  `the_same_input_in_any_order_builds_the_same_bytes` shuffles the hand-written inputs and 40
+  generated ones, five times each, and checks that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
   the linker's edges and the bytes in all eight language families.
 - **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
   (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
@@ -236,8 +276,8 @@ length (see Differences).
   (Library gaps).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
-- **Size.** The crate is about 5,700 lines of code outside the tests and fixtures, and about
-  3,000 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
+- **Size.** The crate is about 5,900 lines of code outside the tests and fixtures, and about
+  4,200 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
   largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
   `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
   only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
@@ -297,7 +337,9 @@ the tests use none.
 - No lemma that two sorted permutations are equal. Searched with
   `grep -RnE 'pub [^ ]*(sorted|Sorted)[^ ]* *:' antt/lib/src/List* rattle/library/core/specs`.
   It finds `IsSorted` and the sort contracts, but no uniqueness lemma. `proofs/Order.antt` proves
-  one for `ℕ` under `Nondecreasing` (`sorted-unique`), following exo_search's.
+  one for `ℕ` under `Nondecreasing` (`sorted-unique`), following exo_search's, and
+  `proofs/Normal.antt` one for any strict order and lists with the same elements
+  (`strict_unique`).
 - `Permᴰ.length-eq` states `std.List.length`. Rattle's goals use native `length`, so the proofs
   use `native.List.Perm-length-eq`.
 - `sort_unstable` on tuples has a contract only through the tuple's derived `Ord`. The default
@@ -307,10 +349,11 @@ the tests use none.
   `Nondecreasing` and the lemmas of `proofs/Packed.antt` apply. For `(&str, u32)`
   (`files_by_dir`) the default tactic likewise gives the byte order of the strings
   (`text_cmp x.0 y.0 ≢ Greater`) with no answer.
+- `hlevel` does not prove `IsProp (a < b)` on `ℕ` by itself; `hlevel (le_prop)` does.
 - `==` on `&str` has no contract a proof can use: the default tactic proves neither direction of
   `a == b ↔ a.now ≡ b.now`. Comparing `as_bytes()` does have one, through
   `Lemmas.Text.Pattern.same_bytes`, so `directories` compares neighbouring directories with
-  `same_text`, which does that.
+  `same_text`, which does that, and so does `normalise` for neighbouring paths.
 - The default tactic proves no loop that grows a `Vec` by `push` under a clause about every
   element (`(i v) → get_elem? xs i ≡ Some v → …`). Those loops are answered by hand with
   `pushed` (`proofs/Derived.antt`) and `pushed_at` (`proofs/Pairs.antt`).
