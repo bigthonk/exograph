@@ -1,9 +1,13 @@
 -- What the encoders write (RFC 1951), and the claims that a deflate stream (`Deflates`) and
 -- a zlib stream (`Compresses`, RFC 1950) decode to their input.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
 from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths, inflate, next_symbol
+from Rattle.exo_inflate_rt.specs.Huffman use word
+from Rattle.exo_inflate_rt.specs.Tables use distance_base, distance_extra, length_extra
+from RattleGenerated.Prelude use ⊤, ◌⊎◌
+from std.Logic use inl, inr
 from Rattle.exo_inflate_rt.specs.Parser use again, if◌then◌else◌, ◌≤?◌
 from Rattle.exo_inflate_rt.specs.Zlib use decode, stream
 from native.List use drop, length, take
@@ -62,3 +66,52 @@ abbrev pub FixedTurn : (before after written : List ℕ) → Type 0
 FixedTurn before after written =
     (rest : List ℕ)
     → next_symbol fixed_lengths fixed_distances before (written ++ rest) ≡ some (again after, rest)
+
+-- ---- what the encoder writes: stored blocks or one fixed-code block
+
+-- One symbol of a fixed-code block, as the encoder writes it: a literal byte (`inl b`), or
+-- a match (`inr (l, le, d, de)`), which is length symbol 257 + l and its extra bits `le`,
+-- then distance symbol `d` and its extra bits `de`. The match stands for length
+-- `length_base l + le` and distance `distance_base d + de` (3.2.5).
+abbrev pub Token : Type 0
+Token = ℕ ⊎ (ℕ × ℕ × ℕ × ℕ)
+
+-- its bits: Huffman codes most significant bit first, extra bits least significant first
+-- (3.1.1), in the fixed codes (3.2.6)
+abbrev pub token_bits : Token → List ℕ
+token_bits (inl b) = word fixed_lengths b
+token_bits (inr m) =
+    ((word fixed_lengths (257 + m.0) ++ lsb (length_extra m.0) m.1) ++ word fixed_distances m.2)
+    ++ lsb (distance_extra m.2) m.3
+
+-- A literal is a byte. A match uses a length symbol (257 to 285) and a distance symbol
+-- (0 to 29) with extra bits that fit, never says length 258 with symbol 284 (RFC 1951
+-- gives 284 lengths 227 to 257), and reaches back at most 32768 bytes, the window that
+-- RFC 1950's CINFO 7 declares. The last bound is stated outright, but it already follows
+-- from the two before it: distance symbol 29 with 13 extra bits reaches 24577 + 8191.
+abbrev pub TokenOk : Token → Type 0
+TokenOk (inl b) = b < 256
+TokenOk (inr m) =
+    (m.0 < 29) × (m.1 < 2 ^ length_extra m.0) × (m.0 ≡ 27 → m.1 < 31)
+    × (m.2 < 30) × (m.3 < 2 ^ distance_extra m.2) × (distance_base m.2 + m.3 ≤ 32768)
+
+abbrev pub tokens_bits : List Token → List ℕ
+tokens_bits [] = []
+tokens_bits (t ∷ ts) = token_bits t ++ tokens_bits ts
+
+abbrev pub AllOk : List Token → Type 0
+AllOk [] = ⊤
+AllOk (t ∷ ts) = TokenOk t × AllOk ts
+
+-- `stream` is one final block with the fixed codes: BFINAL 1 and BTYPE 01, then tokens
+-- that each meet `TokenOk`, the end-of-block code (symbol 256), and zeros up to the byte.
+abbrev pub FixedBlock : List ℕ → Type 0
+FixedBlock stream =
+    (toks : List Token) × (pad : ℕ) × AllOk toks × (pad < 8)
+    × (bits stream ≡ (((lsb 1 1 ++ lsb 2 1) ++ tokens_bits toks) ++ word fixed_lengths 256) ++ lsb pad 0)
+
+-- What `deflate` writes: stored blocks (BTYPE 00) or one fixed-code block (BTYPE 01), and
+-- so never a block with dynamic codes (BTYPE 10) or the reserved BTYPE 11, and never a
+-- match further back than 32768 bytes.
+abbrev pub StoredOrFixed : (content stream : List ℕ) → Type 0
+StoredOrFixed content stream = (stream ≡ stored_stream content) ⊎ FixedBlock stream

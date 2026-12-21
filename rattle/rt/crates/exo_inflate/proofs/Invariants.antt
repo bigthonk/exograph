@@ -36,7 +36,7 @@ from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, triples
 from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
 from std.List use List, ◌++◌
 from native.List use drop, get_or, length, replicate, take
-from Rattle.exo_inflate_rt.specs.Encoder use sink_bits, stored_from, stored_stream
+from Rattle.exo_inflate_rt.specs.Encoder use AllOk, Token, sink_bits, stored_from, stored_stream, tokens_bits
 from Rattle.exo_inflate_rt.types use tables-DISTANCE_BASES, tables-LENGTH_BASES
 from std.List use foldl
 from RattleGenerated.Prelude use
@@ -191,7 +191,8 @@ deflate-fixed = record {
                    ≡ sink_bits now.sink-initial.out.old now.sink-initial.at now.sink-initial.word
                        now.sink-initial.count
                      ++ body)
-               × Runs turns (take now.at now.data.now) body));
+               × Runs turns (take now.at now.data.now) body
+               × ((toks : List Token) × AllOk toks × (body ≡ tokens_bits toks))));
   loop-at-measure = λ now. length now.data - now.at + 1;
   loop-data = λ now.
       (now.at ≡ now.at-initial + now.for-counter)
