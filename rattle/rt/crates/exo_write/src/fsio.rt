@@ -492,11 +492,12 @@ fn refuse_note(note: &str, why: String) -> Error {
 /// making sure that no part of it is a symbolic link and that the directories that
 /// exist are inside the vault and spelled as the caller wrote them.
 ///
-/// `inside` is what is proved of the path: the vault's directory, then a `/` unless
-/// it ends with one, then the note, which is relative and has no empty, `.` or `..`
-/// segment. So the path names something under the directory, as text. That the
-/// directory is the vault's, and that no link or other name leads out of it, rests on
-/// what the file system answers (`NOTES.md`).
+/// `inside` is what is proved of the path: some directory `base`, then a `/` unless
+/// `base` is empty or ends with one (`specs.sep_after`), then the note, which has no
+/// empty, `.` or `..` segment (so it is relative). As text, the path names something
+/// below `base`. That `base` is the vault's directory, and that no link or other
+/// spelling on the way leads out of it, rest on what the file system answers, which no
+/// contract states (`NOTES.md`).
 #[unconfined]
 pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
     ensures joins_note {
@@ -507,8 +508,8 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
     }
     ensures inside {
         elim result [
-          Ok p ↦ (base : List ℕ) × (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ]))
-            × (p.bytes ≡ base ++ (sep ++ note.now))
+          Ok p ↦ (base : List ℕ) × (p.bytes ≡ specs.path_joined base note.now)
+            × (p.bytes ≡ base ++ (specs.sep_after base ++ note.now))
             × (specs.any_bad (specs.split_slash note.now) ≡ false)
         | Err _ ↦ ⊤
         ]

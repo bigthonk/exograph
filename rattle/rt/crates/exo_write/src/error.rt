@@ -58,6 +58,7 @@ impl Error {
     }
 
     /// An I/O failure with what was being done, for example `"read /root/a.md"`.
+    #[total]
     pub fn io(context: String, source: std::io::Error) -> Error {
         Error::Io { context, message: source.to_string() }
     }
@@ -95,6 +96,7 @@ impl Error {
 }
 
 impl fmt::Display for Error {
+    #[total]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::InvalidArgument { field, message } => write!(f, "{field}: {message}"),

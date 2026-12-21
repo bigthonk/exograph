@@ -214,6 +214,7 @@ pub fn present_v1(principal: &str, agent: &str) -> (String, Vec<String>, BTreeMa
 /// The implicit author of a legacy name (contract 5.1): the kind from `[legacy]`, else
 /// from `[agents.<name>]`, else `unknown`; no model, no harness. Its id is the version
 /// 1 id of the name under the config's principal.
+#[total]
 pub fn implicit_author(config: &Config, name: &str) -> Author {
     let kind = match config.legacy.get(name) {
         Some(kind) => *kind,
@@ -279,6 +280,7 @@ fn agent_names(config: &Config) -> Vec<String> {
 /// The authors the config itself defines: the implicit author of every legacy name and
 /// of every agent, and the author each agent writes as when it calls as itself with
 /// nothing reported. A record must not take the id of one of these with other fields.
+#[total]
 pub fn config_identities(config: &Config) -> Vec<Author> {
     let mut found: Vec<Author> = Vec::new();
     let agents = agent_names(config);
@@ -577,6 +579,7 @@ fn pinned_or_reported(
 /// The author a call by `caller` writes as, with the id its fields give
 /// ([`settle_id`] may change it). `model` is the tool call's `model` argument and
 /// `client` the MCP client's reported name and version. Reads no file.
+#[total]
 pub fn session_author(
     config: &Config,
     caller: Option<&Caller>,

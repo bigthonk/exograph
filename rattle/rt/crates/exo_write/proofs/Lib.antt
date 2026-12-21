@@ -44,13 +44,13 @@ from std.List use append-nil, append_assoc, ◌++◌, ◌∷◌
 from native.Nat use le_refl, min-eq_left
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
-from Rattle.exo_write_rt.specs use path_joined, PathRules, any_bad, slash
+from Rattle.exo_write_rt.specs use path_joined, PathRules, any_bad, sep_after
 from native.Bool use eqb, eqb-eq-false_iff
 from native.List use get_elem?
 from std.Bool use Bool, true
-from std.Logic use ◌≢◌, ◌⊎◌
+from std.Logic use ◌≢◌
 from std.Option use some
-from RattleGenerated.Prelude use ◌-◌, ⊤, ◌||◌, Ok, Err
+from RattleGenerated.Prelude use ◌-◌, ⊤, Ok, Err
 from Rattle.std.specs.System.Path.Parts use is_separator
 
 pub ruleset default_tactic = (
@@ -359,26 +359,24 @@ core-insert_block-returns-clause-inserted known =
 -- and the note.
 
 
--- The separator that `joined` puts in, as `cond` picks it.
+-- The separator that `joined` puts in is the one `cond` picks.
 pub sep_of : (c : Bool) (base note : List ℕ)
-    → (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ]))
-      × (cond c (base ++ note) (base ++ 47 ∷ note) ≡ base ++ (sep ++ note))
-sep_of true base note = ([], inl refl, refl)
-sep_of false base note = ([ 47 ], inr refl, refl)
+    → cond c (base ++ note) (base ++ 47 ∷ note) ≡ base ++ (cond c [] [ 47 ] ++ note)
+sep_of true base note = refl
+sep_of false base note = refl
 
 -- A note that does not start with `/` is put after the base, not in its place.
 pub joined_relative : (base note : List ℕ) → (get_elem? note 0 ≢ some 47)
-    → (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ])) × (path_joined base note ≡ base ++ (sep ++ note))
+    → path_joined base note ≡ base ++ (sep_after base ++ note)
 joined_relative base [] _ =
     sep_of (eqb (length base) 0 || is_separator base (length base - 1)) base []
 joined_relative base (b ∷ rest) first =
     let not_root : eqb b 47 ≡ false = (eqb-eq-false_iff b 47).1 (λ e. first (ap some e)) in
     subst
-      (λ r. (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ]))
-        × (cond r (b ∷ rest)
-            (cond (eqb (length base) 0 || is_separator base (length base - 1))
-              (base ++ (b ∷ rest)) (base ++ 47 ∷ (b ∷ rest)))
-          ≡ base ++ (sep ++ (b ∷ rest))))
+      (λ r. cond r (b ∷ rest)
+          (cond (eqb (length base) 0 || is_separator base (length base - 1))
+            (base ++ (b ∷ rest)) (base ++ 47 ∷ (b ∷ rest)))
+        ≡ base ++ (sep_after base ++ (b ∷ rest)))
       (sym not_root)
       (sep_of (eqb (length base) 0 || is_separator base (length base - 1)) base (b ∷ rest))
 
@@ -396,8 +394,8 @@ fsio-locate-returns-then-not_found-clause-inside known =
           known.in_ok-check_note_path.is known.check_note_path.ensures.confined)
         (subst (λ r. elim r [ | Ok _ ↦ PathRules n | Err _ ↦ ⊤ ])
           known.in_ok-check_note_path.is known.check_note_path.ensures.rules) in
-    let j = joined_relative base n note.0 in
-    (base, j.0, j.1, known.join.ensures.value ∙ j.2, note.1)
+    (base, known.join.ensures.value,
+      known.join.ensures.value ∙ joined_relative base n note.0, note.1)
 
 pub fsio-locate-returns-clause-inside {𝓁} : fsio-locate-returns-clause-inside-goal {𝓁}
 fsio-locate-returns-clause-inside known =
@@ -408,5 +406,5 @@ fsio-locate-returns-clause-inside known =
           known.in_ok-check_note_path.is known.check_note_path.ensures.confined)
         (subst (λ r. elim r [ | Ok _ ↦ PathRules n | Err _ ↦ ⊤ ])
           known.in_ok-check_note_path.is known.check_note_path.ensures.rules) in
-    let j = joined_relative base n note.0 in
-    (base, j.0, j.1, known.join-2.ensures.value ∙ j.2, note.1)
+    (base, known.join-2.ensures.value,
+      known.join-2.ensures.value ∙ joined_relative base n note.0, note.1)

@@ -148,8 +148,10 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   through the line: `peek` gives a byte only below the end, `eat` asks for one there
   and moves one on, `next` does both, and every other method keeps the bytes and never
   moves back (`keeps`). `skip_number`, `string`, `record` and a `next_key` that finds a
-  key also move on by at least one byte when they succeed (`shrinks`). Each loop's
-  measure is what is left to read, `length bytes - at`. `skip_value`'s outer loop
+  key also move on by at least one byte when they succeed (`shrinks`). Each `loop` and
+  `while` of the reader has as its measure what is left to read, `length bytes - at`;
+  the `for` loops (`ident`, `hex4`, `record` by position) need no measure, only the
+  invariant that the bytes are kept and the position does not move back. `skip_value`'s outer loop
   notes where a round began (`mark`); its inner loop, which closes brackets, starts past
   `mark` and keeps so, so each round eats a byte even when the inner loop runs.
 - `Fields::read` (the trait) promises `keeps` of the reader it is given, so the generic
@@ -167,12 +169,17 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `u64::try_from(len).unwrap_or(u64::MAX)` rather than `len as u64`: the same value on
   a 64-bit target, without a goal about the cast.
 - `locate` checks the note with `check_note_path` before anything else. `append` has
-  already checked it, so no caller sees another answer; the check is what the new
-  clause `inside` stands on: an `Ok` path is `base ++ sep ++ note`, where `sep` is empty
-  or `/` and no segment of the note is empty, `.` or `..` (`specs.any_bad (split_slash
-  note) ≡ false`). `proofs/Lib.antt` shows it from std's `Path::join` contract
-  (`joined_relative`: a path that does not start with `/` is put after the base, with
-  a `/` unless the base is empty or ends with one).
+  already checked it, and the tests pass checked notes, so no caller sees another
+  answer; the check is what the new clause `inside` stands on: for one `base`, an `Ok`
+  path is both `specs.path_joined base note` and `base ++ specs.sep_after base ++
+  note`, where `sep_after base` is `/` unless `base` is empty or already ends with
+  one, and no segment of the note is empty, `.` or `..` (`specs.any_bad (split_slash
+  note) ≡ false`; so the note does not start with `/` either). `proofs/Lib.antt` shows
+  it from std's `Path::join` contract (`joined_relative`: a path that does not start
+  with `/` is put after the base, not in its place).
+- Also `#[total]` now, with no change to their bodies: `authors::implicit_author`,
+  `config_identities` and `session_author`, and `error::Error::io` and
+  `Display::fmt` for `Error`.
 
 ## Proved
 
@@ -221,19 +228,21 @@ goal is closed with `proved = False`, and there is no axiom.
   caller gave it under some directory, never another spelling. It does not say which
   directory: the base is the vault directory or what `canonicalize` made of it, and no
   contract names the latter (see the open goals).
-- **`locate` stays under the base** (clause `inside`): an `Ok` path is the base, then
-  `/` or nothing, then the note, which `check_note_path` accepted (the call is in
-  `locate`): relative, and no segment empty, `.` or `..`. So, as text, the path names
-  something below the base and cannot climb out of it.
-- **The log reader ends** (`logjson`, all `#[total]`): every loop's measure is the
-  bytes left to read, and every method keeps the bytes and moves only forward
-  (`keeps`/`shrinks` clauses on the `Reader` methods and on `Fields::read`).
+- **`locate` stays under its base** (clause `inside`): an `Ok` path is `base`, then a
+  `/` unless `base` is empty or ends with one, then the note, which `check_note_path`
+  accepted (the call is in `locate`): no segment empty, `.` or `..`. So, as text, the
+  path names something below `base` and cannot climb out of it. Which directory `base`
+  is, the clause does not say (see the open goals).
+- **The log reader ends** (`logjson`, all `#[total]`): each `loop` and `while` has the
+  bytes left to read as its measure, and every method keeps the bytes and moves only
+  forward (`keeps`/`shrinks` clauses on the `Reader` methods and on `Fields::read`).
 - Planted bugs: a false clause on `check_note_path` (every segment, the file included,
   not hidden), a wrong byte for `.` in `skeleton::hidden_step`, `# ` for `## ` in
   `insert::header`, and `locate` joining `"x"` instead of the note all fail the build.
   So do, in step 5: `locate` checking `"a.md"` instead of the note (the `inside` answer
   no longer type-checks), `skip_digits` not moving on (`loop-self-smaller`), and
-  `skip_value` not eating a string's opening quote (`loop-self-2-init`).
+  `skip_value` not eating an opening `[` or `{`, which would read the same bracket
+  forever (`loop-self-2-init`).
 
 ## Open goals
 
@@ -242,8 +251,7 @@ goal is closed with `proved = False`, and there is no axiom.
   `exo_vault_rt` values with `==`; see the library gaps), `logline::in_write_order`
   (its loops run over a `Vec`'s `IntoIter`, whose `finite` goal no proof here answers
   yet; a version over `pop` would need its order kept for the stable sorts), and in
-  `authors` `implicit_author`, `same_fields`, `config_identities`, `collision`,
-  `parse_record`, `render_record` and `session_author`; in `store`
+  `authors` `same_fields`, `collision`, `parse_record` and `render_record`; in `store`
   `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
   `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
   trial does not take as total), and in `writelog`

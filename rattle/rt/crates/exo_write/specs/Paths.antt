@@ -9,6 +9,12 @@ from std.Option use none, some
 from Rattle.core.specs.Text.Characters use characters_of
 from Rattle.exo_write_rt.specs.Chars use any_unsafe_path
 from Rattle.exo_write_rt.specs.Skeleton use hidden, sources_from
+from Rattle.std.specs.System.Path.Parts use is_separator
+
+-- The '/' that std's `Path::join` puts between `base` and a relative path: none when
+-- `base` is empty or already ends with one.
+abbrev pub sep_after : List ℕ → List ℕ
+sep_after base = cond (eqb (length base) 0 || is_separator base (length base - 1)) [] (47 ∷ [])
 
 -- The segments of a path, as `str::split('/')` gives them, when the segment being cut
 -- so far is cur: never none, and empty ones where two '/' meet or at either end.
