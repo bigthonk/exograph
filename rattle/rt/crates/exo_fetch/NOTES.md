@@ -188,7 +188,7 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 ## Size
 
-The crate is 1,890 lines of library `.rt` (1,532 without comments or blank lines), 236
-of spec, 311 of proof and 1,779 of tests (counted at the second review). The library is above the thousand
+The crate is 1,893 lines of library `.rt` (1,535 without comments or blank lines), 236
+of spec, 309 of proof and 1,779 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
