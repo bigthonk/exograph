@@ -72,6 +72,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::{Value, json};
 
+use super::api::{self, Api, ApiCaller};
 use super::commits::{self, Pending};
 use super::server::{
     CALLS_GRACE, CallSlots, Handler, SessionCalls, Shared, Stop, close_running, lock, log,
@@ -145,7 +146,7 @@ fn source_of(peer: IpAddr) -> String {
     }
 }
 
-type Body = BoxBody<Bytes, Infallible>;
+pub(super) type Body = BoxBody<Bytes, Infallible>;
 
 /// Who a request is from, as the HTTP layer established it. It travels in the request's
 /// extensions, which no client can write, to the tool call.
@@ -159,6 +160,27 @@ pub(crate) struct RequestAccess {
 }
 
 impl RequestAccess {
+    /// The access of one request: its `caller`, the config read for it, and the
+    /// server's pending commits. The web UI's API (`super::api`) builds one per request
+    /// as the MCP route does.
+    pub(super) fn new(caller: Caller, config: Arc<Config>, pending: Arc<Pending>) -> RequestAccess {
+        RequestAccess {
+            caller,
+            config,
+            pending,
+        }
+    }
+
+    /// The caller of the request.
+    pub(super) fn caller(&self) -> &Caller {
+        &self.caller
+    }
+
+    /// The config as it was read for the request.
+    pub(super) fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// What the HTTP layer attached to the request a tool call came in. `None` over
     /// stdio.
     pub(crate) fn of(context: &RequestContext<RoleServer>) -> Option<RequestAccess> {
@@ -348,7 +370,7 @@ fn split_authority(authority: &str) -> Option<AllowedHost> {
 /// address it is bound to unless that is the wildcard address, and `extra`, the
 /// `--allowed-host` values. `--allow-remote` adds none: it changes only what may be
 /// bound.
-fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
+pub(super) fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
     let mut hosts: Vec<AllowedHost> = LOOPBACK_NAMES
         .iter()
         .map(|name| AllowedHost {
@@ -383,12 +405,50 @@ fn names_allowed_host(authority: &str, hosts: &[AllowedHost]) -> bool {
 /// answer to, or that carries an `Origin` header (contract 7.4); `None` when it may
 /// go on to its route. The request must carry exactly one `Host` header, and it and
 /// the authority of an absolute-form target, if there is one, must each name one of
-/// `hosts`. No browser client is supported, so any `Origin` is refused: a page on
-/// another site that got hold of a token, or a name rebound to this server, is not
-/// served.
+/// `hosts`. No browser client of the MCP endpoint is supported, so any `Origin` is
+/// refused: a page on another site that got hold of a token, or a name rebound to this
+/// server, is not served.
 fn refused_host_or_origin<B>(
     request: &Request<B>,
     hosts: &[AllowedHost],
+) -> Option<Response<Body>> {
+    refused_host_or_origin_with(request, hosts, false)
+}
+
+/// [`refused_host_or_origin`] for the web UI and its API (`--ui`, `exograph ui`): the
+/// same `Host` rule, and an `Origin` is served when it is this very server's, the
+/// scheme `http` or `https` and the authority the request's `Host` (contract 7.4, as
+/// amended by docs/decisions/2026-12-21-embedded-ui.md). The page the server itself
+/// serves may call its API; a page of any other origin, including one on another port
+/// of the same host, may not.
+pub(super) fn refused_host_or_foreign_origin<B>(
+    request: &Request<B>,
+    hosts: &[AllowedHost],
+) -> Option<Response<Body>> {
+    refused_host_or_origin_with(request, hosts, true)
+}
+
+/// Whether the one `Origin` of `request` is the server's own: `http://` or `https://`
+/// followed by exactly the `Host` the request carries, compared without regard to
+/// case. `null`, a path, user information, or a second `Origin` header is foreign.
+fn origin_is_own<B>(request: &Request<B>, host: &str) -> bool {
+    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    let (Some(origin), None) = (origins.next(), origins.next()) else {
+        return false;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    let authority = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    authority.is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+}
+
+fn refused_host_or_origin_with<B>(
+    request: &Request<B>,
+    hosts: &[AllowedHost],
+    own_origin_ok: bool,
 ) -> Option<Response<Body>> {
     let forbidden = |message: &str| {
         Some(json_response(
@@ -396,18 +456,21 @@ fn refused_host_or_origin<B>(
             &Error::refused(message).to_json(),
         ))
     };
-    if request.headers().contains_key(header::ORIGIN) {
-        return forbidden(
-            "a request with an Origin header is not served: no browser client is supported",
-        );
-    }
     let mut values = request.headers().get_all(header::HOST).iter();
-    let host_ok = match (values.next(), values.next()) {
-        (Some(host), None) => host
-            .to_str()
-            .is_ok_and(|host| names_allowed_host(host, hosts)),
-        _ => false,
+    let host = match (values.next(), values.next()) {
+        (Some(host), None) => host.to_str().ok(),
+        _ => None,
     };
+    if request.headers().contains_key(header::ORIGIN)
+        && !(own_origin_ok && host.is_some_and(|host| origin_is_own(request, host)))
+    {
+        return forbidden(if own_origin_ok {
+            "a request from a page of another origin is not served"
+        } else {
+            "a request with an Origin header is not served: no browser client is supported"
+        });
+    }
+    let host_ok = host.is_some_and(|host| names_allowed_host(host, hosts));
     let target_ok = request
         .uri()
         .authority()
@@ -559,6 +622,8 @@ struct Hosted {
     hosts: Vec<AllowedHost>,
     /// The places of token checks ([`MAX_TOKEN_CHECKS`]).
     checks: Arc<tokio::sync::Semaphore>,
+    /// With `--ui`: the web UI's pages and its API (`/api/*`, [`super::api`]).
+    ui: Option<Arc<Api>>,
 }
 
 /// The exchanged credentials of each line that are still live: when each expires, by
@@ -792,7 +857,7 @@ fn no_room_for_session(
     None
 }
 
-fn text(status: StatusCode, body: &str) -> Response<Body> {
+pub(super) fn text(status: StatusCode, body: &str) -> Response<Body> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -800,7 +865,7 @@ fn text(status: StatusCode, body: &str) -> Response<Body> {
         .expect("a valid response")
 }
 
-fn json_response(status: StatusCode, body: &Value) -> Response<Body> {
+pub(super) fn json_response(status: StatusCode, body: &Value) -> Response<Body> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/json")
@@ -813,7 +878,7 @@ pub const UNAUTHORIZED: &str = "unauthorized";
 
 /// The one answer to every request whose credential is not good, whatever is wrong
 /// with it: the body of contract 3.3, code `refused`, message [`UNAUTHORIZED`].
-fn unauthorized() -> Response<Body> {
+pub(super) fn unauthorized() -> Response<Body> {
     let mut response = json_response(
         StatusCode::UNAUTHORIZED,
         &Error::refused(UNAUTHORIZED).to_json(),
@@ -827,7 +892,7 @@ fn unauthorized() -> Response<Body> {
 
 /// The token of `Authorization: Bearer <token>`. `None` when there is no such header,
 /// more than one, or it is not a bearer token.
-fn bearer<B>(request: &Request<B>) -> Option<&str> {
+pub(super) fn bearer<B>(request: &Request<B>) -> Option<&str> {
     let mut values = request.headers().get_all(header::AUTHORIZATION).iter();
     let value = values.next()?;
     if values.next().is_some() {
@@ -842,6 +907,12 @@ fn bearer<B>(request: &Request<B>) -> Option<&str> {
 
 impl Hosted {
     async fn route(&self, mut request: Request<Incoming>, peer: IpAddr) -> Response<Body> {
+        // With `--ui`, the pages of the web UI are served without a token: they hold no
+        // data, and a browser cannot send one when it opens a page. The UI's API needs
+        // a token like every other route, below.
+        if self.ui.is_some() && api::is_page(request.uri().path()) {
+            return api::page(&request, &self.hosts);
+        }
         let started = Instant::now();
         let now = now_unix();
         let source = source_of(peer);
@@ -907,8 +978,29 @@ impl Hosted {
             self.attempts.succeeded(key);
         }
         // Before any route: a good token is not enough from a foreign host or a page.
-        if let Some(refused) = refused_host_or_origin(&request, &self.hosts) {
+        // With `--ui` the API answers the page the server serves, and no other.
+        let api = self
+            .ui
+            .as_ref()
+            .filter(|_| api::is_api(request.uri().path()));
+        let refused = match api {
+            Some(_) => refused_host_or_foreign_origin(&request, &self.hosts),
+            None => refused_host_or_origin(&request, &self.hosts),
+        };
+        if let Some(refused) = refused {
             return refused;
+        }
+        if let Some(api) = api {
+            let caller = ApiCaller {
+                session: format!("credential:{}", credential.id),
+                access: RequestAccess {
+                    caller: credential.caller(),
+                    config: Arc::new(config),
+                    pending: self.pending.clone(),
+                },
+                mode: api::Mode::Hosted,
+            };
+            return api.handle(request, caller).await;
         }
         match request.uri().path() {
             MCP_PATH => {
@@ -1176,7 +1268,7 @@ pub const MAX_CONNECTIONS_PER_SOURCE: usize = 32;
 
 /// What the accept loop holds connections to.
 #[derive(Clone, Copy, Debug)]
-struct ConnectionLimits {
+pub(super) struct ConnectionLimits {
     header_read: Duration,
     total: usize,
     /// `None`: not counted per source.
@@ -1186,7 +1278,7 @@ struct ConnectionLimits {
 impl ConnectionLimits {
     /// The server's limits. On loopback every client has the same address, so only
     /// the total is counted.
-    fn serving(allow_remote: bool) -> ConnectionLimits {
+    pub(super) fn serving(allow_remote: bool) -> ConnectionLimits {
         ConnectionLimits {
             header_read: HEADER_READ_TIMEOUT,
             total: MAX_CONNECTIONS,
@@ -1246,7 +1338,7 @@ impl Drop for Admitted {
 }
 
 /// What answers one request, given the peer's address.
-type Handle = Arc<
+pub(super) type Handle = Arc<
     dyn Fn(Request<Incoming>, IpAddr) -> Pin<Box<dyn Future<Output = Response<Body>> + Send>>
         + Send
         + Sync,
@@ -1260,7 +1352,11 @@ type Handle = Arc<
 /// sent requests and idle connections cannot hold the server's file descriptors. A
 /// request's body and its answer, such as an event stream, have no deadline: they come
 /// only after the token is checked.
-async fn accept_loop(listener: tokio::net::TcpListener, limits: ConnectionLimits, handle: Handle) {
+pub(super) async fn accept_loop(
+    listener: tokio::net::TcpListener,
+    limits: ConnectionLimits,
+    handle: Handle,
+) {
     let connections = Arc::new(Connections::default());
     let mut refusing = false;
     loop {
@@ -1342,11 +1438,16 @@ async fn prune_every(root_dir: PathBuf, period: Duration, lines: Arc<Lines>) {
 /// address or one of `allowed_hosts` (the `--allowed-host` values), and a request with
 /// an `Origin` header is refused. The process takes the indexer lease and keeps the
 /// index current as [`super::serve`] does.
+///
+/// With `ui` (`--ui`) it also serves the web UI: its pages to anyone who may reach the
+/// server, and its API (`/api/*`, [`super::api`]) behind the same bearer credentials as
+/// `/mcp`, to requests without an `Origin` or from the server's own pages.
 pub fn serve_http(
     root: Root,
     addr: &str,
     allow_remote: bool,
     allowed_hosts: &[String],
+    ui: bool,
 ) -> Result<()> {
     let started = std::time::SystemTime::now();
     let addrs = bind_addresses(addr, allow_remote)?;
@@ -1408,6 +1509,20 @@ pub fn serve_http(
         let signal = background.signal.clone();
         let session_root = root.clone();
         let slots = Arc::new(CallSlots::default());
+        // The UI's API shares the process's session, its indexer and its places for
+        // tool calls with the MCP sessions.
+        let ui = ui.then(|| {
+            api::log_ui_build();
+            log(format!("serving the web UI at http://{local}/"));
+            Arc::new(Api::new(
+                root.clone(),
+                base.clone(),
+                signal.clone(),
+                calls.clone(),
+                slots.clone(),
+                tools.clone(),
+            ))
+        });
         let factory = move || {
             let ctx = Ctx::open_as(session_root.clone(), None, false)
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -1444,6 +1559,7 @@ pub fn serve_http(
             pending,
             hosts,
             checks: Arc::new(tokio::sync::Semaphore::new(MAX_TOKEN_CHECKS)),
+            ui,
         });
         let pruning = tokio::spawn(prune_every(root.dir().to_path_buf(), PRUNE_EVERY, lines));
         let stopped = background.calls.clone();

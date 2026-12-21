@@ -1,0 +1,183 @@
+@import 'tailwindcss';
+@import './theme/tokens.css';
+
+/* `dark:` follows the resolved theme theme.tsx writes to <html>. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* `motion-safe:` follows the Motion switch as well as the system (section 10). */
+@custom-variant motion-safe (&:where([data-motion='full'], [data-motion='full'] *));
+@custom-variant motion-reduce (&:where([data-motion='reduce'], [data-motion='reduce'] *));
+
+/*
+ * Only the design spec's values exist as utilities: Tailwind's own colours, sizes,
+ * radii, shadows and easings are removed, so `bg-red-500` or `text-base` do not build.
+ */
+@theme {
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --ease-*: initial;
+  --font-*: initial;
+  --animate-*: initial;
+
+  /* 3.1 Type */
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-xs--font-weight: 500;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-sm--font-weight: 400;
+  --text-md: 14px;
+  --text-md--line-height: 20px;
+  --text-md--font-weight: 400;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-lg--font-weight: 500;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-xl--font-weight: 600;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-2xl--font-weight: 600;
+  --text-mono: 12.5px;
+  --text-mono--line-height: 18px;
+  --text-mono--font-weight: 400;
+
+  /* 3.2 Space: p-1 is 4px. Use only the steps 1 2 3 4 5 6 8 10 12 16 (tokens.test.ts). */
+  --spacing: 4px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  /* 3.3 Motion: the durations are in tokens.css, because reduced motion sets them to 0. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --animate-fade-in: fade-in var(--duration-base) var(--ease-out);
+  --animate-pop-in: pop-in var(--duration-base) var(--ease-out);
+  --animate-pulse: pulse 2s var(--ease-in-out) infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
+    }
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.5;
+    }
+  }
+}
+
+/* 3.4 and 3.5: every colour token, under its own name (bg-surface, text-prov-stated, ...). */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-control: var(--line-control);
+  --color-mark-bg: var(--mark-bg);
+  --color-mark-fg: var(--mark-fg);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-fg: var(--accent-soft-fg);
+  --color-focus: var(--focus);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-prov-stated: var(--prov-stated);
+  --color-prov-inferred: var(--prov-inferred);
+  --color-prov-hunch: var(--prov-hunch);
+  --color-author-human: var(--author-human);
+  --color-author-ai: var(--author-ai);
+  --color-drift-none: var(--drift-none);
+  --color-drift-changed: var(--drift-changed);
+  --color-drift-gone: var(--drift-gone);
+  --color-drift-unresolved: var(--drift-unresolved);
+  --color-sea: var(--sea);
+  --color-land: var(--land);
+  --color-coast: var(--coast);
+  --color-vault-org: var(--vault-org);
+  --color-vault-team: var(--vault-team);
+  --color-vault-person: var(--vault-person);
+  --color-vault-agent: var(--vault-agent);
+  --color-edge-relation: var(--edge-relation);
+  --color-edge-citation: var(--edge-citation);
+  --color-edge-anchor: var(--edge-anchor);
+  --color-edge-evidence: var(--edge-evidence);
+  --color-edge-supersedes: var(--edge-supersedes);
+  --color-firing: var(--firing);
+  --color-hit: var(--hit);
+  --color-overlay: var(--overlay);
+}
+
+/* Elevation is shadow plus a 1px border (3.2); the shadows change with the theme. */
+@utility shadow-sm {
+  box-shadow: var(--shadow-sm);
+}
+@utility shadow-md {
+  box-shadow: var(--shadow-md);
+}
+@utility shadow-lg {
+  box-shadow: var(--shadow-lg);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg font-sans text-md text-fg antialiased;
+  }
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--accent-soft-fg);
+  }
+  /* Section 7: one focus ring, drawn for keyboard focus only. */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  code,
+  kbd,
+  pre,
+  samp {
+    @apply font-mono;
+  }
+}
+
+/* Section 10: with motion reduced, nothing animates or travels. */
+[data-motion='reduce'] *,
+[data-motion='reduce'] *::before,
+[data-motion='reduce'] *::after {
+  animation: none !important;
+  transition-duration: 0ms !important;
+  scroll-behavior: auto !important;
+}

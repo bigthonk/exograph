@@ -245,6 +245,26 @@ The same binary and the same tools run in two modes (contract 7.4 and 7.7).
 - Not in hosted mode: TLS, OAuth or single sign-on (the server issues and checks its own
   tokens), pushing vaults to a remote, and edits to a vault made outside the server.
 
+### The web UI
+
+The UI (`ui/`, issue #34) is a single-page app built into the binary by the `ui` Cargo
+feature, off by default (`npm run build` writes `ui/dist/embed.rs`, which
+`src/mcp/api/assets.rs` includes; without the feature the pages say how to build the UI).
+It reads and writes only through `/api/*` (`src/mcp/api/`, contract row 98,
+`docs/contract/api-v1.json`), and each `/api/<tool>` call runs `Handler::run`, the
+function behind an MCP `tools/call`, for the caller of the request, so what the UI shows
+is what the same caller gets over MCP.
+
+| | `exograph ui --as person:<name>` | `serve --http <addr> --ui` |
+|---|---|---|
+| Who | One person, identity `local`, as `serve` over stdio | The bearer credential of each request, as `/mcp` |
+| Token | Made for the run; the printed link carries it after `#` | The person's own credential, pasted into the sign-in page |
+| Bound to | `127.0.0.1` only | As `--http` and `--allow-remote` say |
+| Git in vaults | Never a commit | Timed commits, with the server's other writes |
+
+Pages hold no data and need no token; `/api/*` and the pages accept an `Origin` that is
+the server itself and refuse any other. `/mcp` still refuses every `Origin`.
+
 ## Locks
 
 Both servers run tokio on one runtime thread. None of the first three locks below is
@@ -298,7 +318,7 @@ out again. tokio's semaphores do not poison.
 | `src/access` | Identities, chains, vault ids, reach, and the credentials of the hosted server |
 | `src/git` | Mirrors: clone and fetch through system git; refs, trees, contents, diffs, walks and blame through `gix` |
 | `src/history` | Commits, changes, symbol touches, attribution, `.mailmap` and CODEOWNERS, date resolution, and the diff, pickaxe and blame queries |
-| `src/mcp` | The eight tools, input validation, response types, cursors, the read-set, the stdio server, the HTTP server and its timed commits |
+| `src/mcp` | The eight tools, input validation, response types, cursors, the read-set, the stdio server, the HTTP server and its timed commits, and the web UI's `/api/*` and embedded pages (`src/mcp/api/`) |
 | `src/store` | The config, the layout of a root, the two kinds of index file, the indexer lease, and the pipeline that calls the other modules |
 | `src/syntax` | Symbols and references per language, manifests and interface files, the link step, edges between repositories |
 | `src/text` | The trigram index over file contents, query planning, verification against git, ranking |

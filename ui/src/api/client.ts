@@ -1,0 +1,156 @@
+// The one way the UI talks to the server: a typed client over docs/contract/api-v1.json.
+//
+// Every tool is POST /api/<tool> with its arguments as JSON, answered with the tool's
+// result, or with the error body of contract 3.3 and the HTTP status of its code. The
+// caller is whoever the token names; nothing the UI sends can change that.
+
+import {
+  ROUTES,
+  type ErrorBody,
+  type ErrorCode,
+  type Session,
+  type ToolArgs,
+  type ToolName,
+  type ToolResult,
+} from './generated';
+
+/** A failed call: the server's error code and message, or a transport failure. */
+export class ApiError extends Error {
+  override readonly name = 'ApiError';
+  /** The HTTP status; 0 when the server could not be reached. */
+  readonly status: number;
+  /** The code of contract 3.3, or `network` when no answer came. */
+  readonly code: ErrorCode | 'network';
+  /** For `invalid_argument`: the argument refused. */
+  readonly field: string | undefined;
+  /** The whole error body, when the server sent one. */
+  readonly body: ErrorBody | undefined;
+
+  constructor(
+    status: number,
+    code: ErrorCode | 'network',
+    message: string,
+    body?: ErrorBody,
+    field?: string,
+  ) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.body = body;
+    this.field = field;
+  }
+
+  /** The token is missing, wrong, expired or revoked: sign in again. */
+  get unauthorized(): boolean {
+    return this.status === 401;
+  }
+}
+
+export interface ClientOptions {
+  /** Where the server is; '' for the origin the page came from. */
+  baseUrl?: string;
+  /** The bearer token of this tab, read for every call. */
+  getToken: () => string | null;
+  /**
+   * Called when the server answers 401, with the token the refused call carried (null
+   * when it carried none), so the UI can ask to sign in again unless the tab has a newer
+   * token by now.
+   */
+  onUnauthorized?: (token: string | null) => void;
+  /** For tests. */
+  fetch?: typeof globalThis.fetch;
+}
+
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+export interface ApiClient {
+  /** GET /api/session: who the caller is and what it reaches. */
+  session(options?: CallOptions): Promise<Session>;
+  /** POST /api/<tool>. */
+  call<K extends ToolName>(
+    tool: K,
+    args: ToolArgs[K],
+    options?: CallOptions,
+  ): Promise<ToolResult[K]>;
+}
+
+function isErrorBody(value: unknown): value is ErrorBody {
+  if (typeof value !== 'object' || value === null || !('error' in value)) return false;
+  const { error } = value;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    'message' in error &&
+    typeof error.message === 'string'
+  );
+}
+
+export function createClient(options: ClientOptions): ApiClient {
+  const baseUrl = options.baseUrl ?? '';
+  const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+
+  async function request(
+    method: 'GET' | 'POST',
+    path: string,
+    body: unknown,
+    call?: CallOptions,
+  ): Promise<unknown> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const token = options.getToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (method === 'POST') headers['Content-Type'] = 'application/json';
+    let response: Response;
+    try {
+      response = await fetchImpl(baseUrl + path, {
+        method,
+        headers,
+        ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+        credentials: 'omit',
+        cache: 'no-store',
+        ...(call?.signal ? { signal: call.signal } : {}),
+      });
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+      throw new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    }
+    let parsed: unknown = undefined;
+    const text = await response.text();
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = undefined;
+      }
+    }
+    if (response.ok) {
+      // Every answer of the API is a JSON object; anything else is not an answer.
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+      throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
+    }
+    if (response.status === 401) options.onUnauthorized?.(token);
+    if (isErrorBody(parsed)) {
+      throw new ApiError(
+        response.status,
+        parsed.error.code,
+        parsed.error.message,
+        parsed,
+        parsed.error.field,
+      );
+    }
+    throw new ApiError(
+      response.status,
+      response.status >= 500 ? 'internal' : 'refused',
+      `The server answered ${response.status}.`,
+    );
+  }
+
+  return {
+    session: async (call) => (await request('GET', ROUTES.session, undefined, call)) as Session,
+    call: async (tool, args, call) =>
+      (await request('POST', ROUTES[tool], args, call)) as ToolResult[typeof tool],
+  };
+}

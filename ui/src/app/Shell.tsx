@@ -1,0 +1,342 @@
+// The signed-in frame (design spec, section 4): the skip link, the sidebar of views (a
+// tab bar below 768px), the top bar, the current view, and the two overlays the frame
+// owns: the command palette and the keyboard map.
+
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+
+import { BUILTIN_COMMANDS } from '../command/builtins';
+import { CommandPalette } from '../command/CommandPalette';
+import type { Command, CommandContext } from '../command/types';
+import { Kbd } from '../components/Kbd';
+import { modKeyLabel } from '../components/keys';
+import {
+  KeyboardIcon,
+  LogoMark,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  SearchIcon,
+  SunIcon,
+} from '../components/icons';
+import { LoadingState } from '../components/states';
+import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
+import { KeyboardMap } from '../keyboard/KeyboardMap';
+import { SEARCH_FIELD } from '../keyboard/keys';
+import { useFrameKeys } from '../keyboard/useFrameKeys';
+import { readStored, writeStored } from '../theme/storage';
+import { useTheme } from '../theme/theme-context';
+import type { ThemePreference } from '../theme/theme-context';
+import { FEATURES } from './features';
+import { useReadySession, useSession } from './session-context';
+
+const SHORTCUTS_KEY = 'exograph.shortcuts';
+
+/** The current view: accent-soft, a 2px accent bar on its leading edge, weight 600. */
+const CURRENT =
+  'bg-accent-soft text-accent-soft-fg font-semibold before:absolute before:rounded-full before:bg-accent';
+
+function Sidebar() {
+  return (
+    <nav aria-label="Views" className="flex flex-col gap-1 p-3">
+      {FEATURES.map((feature) => {
+        const Icon = feature.icon;
+        return (
+          <NavLink
+            key={feature.id}
+            to={feature.path}
+            title={feature.summary}
+            className={({ isActive }) =>
+              `relative flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-md transition-colors duration-(--duration-fast) ${
+                isActive
+                  ? `${CURRENT} before:inset-y-2 before:start-0 before:w-0.5`
+                  : 'font-medium text-fg-muted hover:bg-surface-2 hover:text-fg'
+              }`
+            }
+          >
+            <Icon />
+            <span>{feature.title}</span>
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** The same views, under the top bar on narrow screens, where the sidebar is hidden. */
+function TabBar() {
+  return (
+    <nav
+      aria-label="Views"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface p-2 md:hidden"
+    >
+      {FEATURES.map((feature) => {
+        const Icon = feature.icon;
+        return (
+          <NavLink
+            key={feature.id}
+            to={feature.path}
+            className={({ isActive }) =>
+              `relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-3 py-1 text-sm ${
+                isActive
+                  ? `${CURRENT} before:inset-x-2 before:bottom-0 before:h-0.5`
+                  : 'font-medium text-fg-muted hover:text-fg'
+              }`
+            }
+          >
+            <Icon size={16} />
+            {feature.title}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
+const THEMES: ReadonlyArray<{ value: ThemePreference; label: string; Icon: typeof SunIcon }> = [
+  { value: 'light', label: 'Light', Icon: SunIcon },
+  { value: 'dark', label: 'Dark', Icon: MoonIcon },
+  { value: 'system', label: 'System', Icon: MonitorIcon },
+];
+
+function ThemeSwitch() {
+  const { preference, setPreference } = useTheme();
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Theme"
+      className="flex gap-1 rounded-md border border-line-control bg-surface-2 p-1"
+    >
+      {THEMES.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={preference === value}
+          aria-label={`${label} theme`}
+          title={`${label} theme`}
+          onClick={() => {
+            setPreference(value);
+          }}
+          className={`grid size-7 place-items-center rounded-sm transition-colors duration-(--duration-fast) ${
+            preference === value ? 'bg-surface text-fg shadow-sm' : 'text-fg-muted hover:text-fg'
+          }`}
+        >
+          <Icon size={16} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Who is signed in: the actor's name, local or hosted, and how many vaults it reads. */
+function Identity() {
+  const session = useReadySession();
+  const { signOut } = useSession();
+  const name = session.caller.actor.replace(/^(person|agent):/, '');
+  const vaults = session.vaults.read.length;
+  return (
+    <div className="flex items-center gap-3">
+      <div className="text-right">
+        <p className="text-md font-medium text-fg" title={session.caller.actor}>
+          {name}
+        </p>
+        {/* Hidden from sight on narrow screens, never from assistive technology. */}
+        <p className="sr-only text-xs text-fg-subtle sm:not-sr-only">
+          {session.mode} · {vaults} {vaults === 1 ? 'vault' : 'vaults'}
+        </p>
+      </div>
+      {session.mode === 'hosted' ? (
+        <button
+          type="button"
+          onClick={signOut}
+          title="Sign out of this tab"
+          className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
+        >
+          <LogOutIcon size={16} />
+          <span className="sr-only">Sign out</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => readStored(key, ['on', 'off'], 'on') === 'on');
+  const set = useCallback(
+    (next: boolean) => {
+      setOn(next);
+      writeStored(key, next ? 'on' : 'off', 'on');
+    },
+    [key],
+  );
+  return [on, set];
+}
+
+export function Shell() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const { setPreference } = useTheme();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [characterKeys, setCharacterKeys] = useStoredSwitch(SHORTCUTS_KEY);
+  const overlayOpen = paletteOpen || mapOpen;
+  // The control that had focus before the first overlay opened. It is read here, before
+  // the frame turns inert and the browser blurs it, and gets focus back on close.
+  const opener = useRef<Element | null>(null);
+  const overlayOpenRef = useRef(overlayOpen);
+  useEffect(() => {
+    overlayOpenRef.current = overlayOpen;
+  }, [overlayOpen]);
+  const rememberOpener = useCallback(() => {
+    if (!overlayOpenRef.current) opener.current = document.activeElement;
+  }, []);
+
+  const togglePalette = useCallback(() => {
+    rememberOpener();
+    setMapOpen(false);
+    setPaletteOpen((open) => !open);
+  }, [rememberOpener]);
+  const openPalette = useCallback(() => {
+    rememberOpener();
+    setPaletteOpen(true);
+  }, [rememberOpener]);
+  const openKeyboardMap = useCallback(() => {
+    rememberOpener();
+    setPaletteOpen(false);
+    setMapOpen(true);
+  }, [rememberOpener]);
+
+  useFrameKeys({
+    characterKeys,
+    overlayOpen,
+    onPalette: togglePalette,
+    onSlash: () => {
+      const field = document.querySelector<HTMLElement>(`#main [${SEARCH_FIELD}]`);
+      if (field && pathname.startsWith('/search')) field.focus();
+      else openPalette();
+    },
+    onHelp: openKeyboardMap,
+    chords: Object.fromEntries(
+      FEATURES.map((f) => [
+        f.chord,
+        () => {
+          void navigate(f.path);
+        },
+      ]),
+    ),
+  });
+
+  const commands = useMemo<Command[]>(
+    () => [...FEATURES.flatMap((f) => f.commands ?? []), ...BUILTIN_COMMANDS],
+    [],
+  );
+  const commandsFor = useCallback(
+    (query: string) => FEATURES.flatMap((f) => f.commandsFor?.(query) ?? []),
+    [],
+  );
+  const context = useMemo<CommandContext>(
+    () => ({
+      navigate: (to) => {
+        void navigate(to);
+      },
+      setTheme: setPreference,
+      openKeyboardMap,
+    }),
+    [navigate, setPreference, openKeyboardMap],
+  );
+  const keyboard = useMemo<KeyboardValue>(
+    () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap }),
+    [characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap],
+  );
+
+  return (
+    <KeyboardContext.Provider value={keyboard}>
+      {/* While an overlay is open, the frame behind it can be neither reached nor read. */}
+      <div className="flex h-full" inert={overlayOpen}>
+        <a
+          href="#main"
+          className="sr-only rounded-md bg-surface px-3 py-2 text-md text-fg shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
+        >
+          Skip to content
+        </a>
+        <aside className="z-10 hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+            <LogoMark size={22} className="text-accent" />
+            <span className="text-lg font-semibold text-fg">Exograph</span>
+          </div>
+          <Sidebar />
+          <p className="mt-auto border-t border-line p-4 text-sm text-fg-subtle">
+            Every line here carries who wrote it, for whom, and on what evidence.
+          </p>
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="z-10 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
+            <button
+              type="button"
+              onClick={togglePalette}
+              aria-haspopup="dialog"
+              aria-keyshortcuts="Meta+K Control+K"
+              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
+            >
+              <SearchIcon size={16} className="shrink-0" />
+              <span className="flex-1 truncate text-left">Search or jump to…</span>
+              <span className="hidden items-center gap-1 sm:flex">
+                <Kbd>{modKeyLabel()}</Kbd>
+                <Kbd>K</Kbd>
+              </span>
+            </button>
+            <div className="ml-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={openKeyboardMap}
+                aria-haspopup="dialog"
+                aria-keyshortcuts={characterKeys ? 'Shift+?' : undefined}
+                title="Keyboard map"
+                className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
+              >
+                <KeyboardIcon />
+                <span className="sr-only">Keyboard map</span>
+              </button>
+              <div className="hidden sm:block">
+                <ThemeSwitch />
+              </div>
+              <Identity />
+            </div>
+          </header>
+          <TabBar />
+          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
+            <Suspense
+              fallback={
+                <div className="mx-auto w-full max-w-[1120px] p-4 md:p-6">
+                  <LoadingState label="Loading the view" />
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
+          </main>
+        </div>
+      </div>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => {
+          setPaletteOpen(false);
+        }}
+        commands={commands}
+        commandsFor={commandsFor}
+        context={context}
+        returnFocus={opener}
+      />
+      {mapOpen ? (
+        <KeyboardMap
+          features={FEATURES}
+          onClose={() => {
+            setMapOpen(false);
+          }}
+          returnFocus={opener}
+        />
+      ) : null}
+    </KeyboardContext.Provider>
+  );
+}
