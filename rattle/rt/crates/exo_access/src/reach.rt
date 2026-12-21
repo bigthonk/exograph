@@ -418,6 +418,30 @@ pub fn reach_after(org: &Org, chain: &Chain, agent: Identity) -> Result<(Reach, 
     Ok((before, after))
 }
 
+/// What the first identity bounds (contracts 7.1 and 7.3), for the twins: `person/P` is
+/// read only by a chain that starts with `person:P` (`person_read`), `agent/A` is written
+/// only by a chain that starts with `agent:A` (`agent_write`), and the vault of a
+/// suspended agent (no owner: [`owner_of`] refuses it) is read by no chain
+/// (`suspended`). With the contracts of [`reach`] and [`may_read`] these hold of the code.
+/// The function does nothing when it runs.
+#[total]
+pub fn first_bounds(org: &Org, chain: &Chain)
+    ensures person_read {
+        (n : List ℕ) → access.reads org.now chain.now.ids (access.mk_vault types.vault_id-VaultKind.Person n) ≡ true
+        → access.starts_with chain.now.ids types.identity-IdentityKind.Person n ≡ true
+    }
+    ensures agent_write {
+        (n : List ℕ) → access.writes org.now chain.now.ids (access.mk_vault types.vault_id-VaultKind.Agent n) ≡ true
+        → access.starts_with chain.now.ids types.identity-IdentityKind.Agent n ≡ true
+    }
+    ensures suspended {
+        (n : List ℕ) → access.owner_of org.now n ≡ None
+        → access.may_read org.now chain.now.ids (access.mk_vault types.vault_id-VaultKind.Agent n) ≡ false
+    }
+{
+    let _ = chain.len();
+}
+
 /// Write within read, for the twins: whatever a chain writes, it reads. (Every `Reach`
 /// keeps the same rule as its ghost field `within`.) The function does nothing when it
 /// runs.

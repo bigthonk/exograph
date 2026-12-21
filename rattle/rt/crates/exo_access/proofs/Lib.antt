@@ -7,6 +7,8 @@ from Rattle.exo_access_rt.specs.Access use reads, writes
 from RattleGenerated.Prelude use [], length, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.List use append-nil, append_assoc
 from Rattle.exo_access_rt.crate.needs use
+    reach-first_bounds-returns-clause-person_read-goal, reach-first_bounds-returns-clause-agent_write-goal,
+    reach-first_bounds-returns-clause-suspended-goal,
     reach-reach_never_grows-returns-clause-ok-goal, reach-reach_never_grows-returns-clause-read-goal,
     reach-reach_never_grows-returns-clause-written-goal, reach-insert_sorted-returns-then-holds-goal,
     reach-reach_never_grows-returns-clause-decide_read-goal, reach-reach_never_grows-returns-clause-decide_write-goal,
@@ -20,11 +22,14 @@ from Rattle.exo_access_rt.crate.needs use
     vault_id-impl-VaultId-parse-returns-clause-round_trip-goal
 
 pub mod Facts
-pub mod Ct
+pub mod Bounds
 pub mod Lines
+pub mod Token
 pub mod Texts
 
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
+from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_refused
+from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_unread
 from Rattle.exo_access_rt.crate.proofs.Texts use
     all_names_snoc, ascii_utf8, get_map, id_ascii, names_at, pieces_chain, take_all, take_next, vault_cases, vault_kind_back
 from Rattle.exo_access_rt.specs.Texts use all_ascii, id_text, names_ok, pieces, vault_kind_text
@@ -110,6 +115,16 @@ identity-impl-Chain-new-invariant_of-result-2 known =
         λ a b x y lt ga gb. inv.3 a b x y lt (grind only (some_lt ids b y gb, done)) ga gb,
         let n : names_ok known.as_slice.result.now ≡ true = known.all_named.ensures.value in
         grind only (n, known.as_slice.ensures.value)) }
+
+-- What the first identity bounds: the lemmas of proofs/Bounds.antt.
+pub reach-first_bounds-returns-clause-person_read {𝓁} : reach-first_bounds-returns-clause-person_read-goal {𝓁}
+reach-first_bounds-returns-clause-person_read known n h = person_reader known.args.org.now known.args.chain.now.ids n h
+
+pub reach-first_bounds-returns-clause-agent_write {𝓁} : reach-first_bounds-returns-clause-agent_write-goal {𝓁}
+reach-first_bounds-returns-clause-agent_write known n h = agent_writer known.args.org.now known.args.chain.now.ids n h
+
+pub reach-first_bounds-returns-clause-suspended {𝓁} : reach-first_bounds-returns-clause-suspended-goal {𝓁}
+reach-first_bounds-returns-clause-suspended known n none = suspended_refused known.args.org.now known.args.chain.now.ids n none
 
 -- A step up the line of parents (proofs/Lines.antt).
 pub credential-state-loop-step-preserved {𝓁} : credential-state-loop-step-preserved-goal {𝓁}

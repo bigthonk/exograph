@@ -21,13 +21,10 @@
 //! the tests are `#[partial]`.
 
 pub mod credential;
-mod ct;
 pub mod error;
-mod hex;
 pub mod identity;
 pub mod org;
 pub mod reach;
-mod sha256;
 pub mod store;
 pub mod stored;
 mod time;
@@ -40,7 +37,7 @@ pub use identity::{Caller, Chain, Identity, IdentityKind, IdentityTrust, MAX_LEN
 pub use org::{AgentEntry, Ceiling, Org, OrgBuilder, PersonEntry};
 pub use reach::{
     Reach, caller_from_agent_flag, caller_from_flags, default_write_vault, may_act_for, may_read,
-    may_write, owner_of, reach, reach_after, reach_never_grows, write_within_read,
+    may_write, first_bounds, owner_of, reach, reach_after, reach_never_grows, write_within_read,
 };
 pub use store::{CredentialStore, DirStore, MemStore, credentials_dir};
 pub use time::{format_rfc3339, parse_rfc3339};

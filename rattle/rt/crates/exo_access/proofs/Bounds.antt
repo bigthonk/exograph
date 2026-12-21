@@ -1,0 +1,126 @@
+-- What the first identity bounds (contracts 7.1 and 7.3): `person/P` is read only by
+-- chains that start with `person:P`, `agent/A` is written only by chains that start with
+-- `agent:A`, and a suspended agent's vault is read by no chain the organisation allows.
+-- Lemmas about the twins, by induction; they cite no goal.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], eqb, false, inl, inr, not, refl, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total, ties
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_access_rt.specs.Vaults use has, rank, same
+from Rattle.exo_access_rt.specs.Access use
+    agents_hit, all_known, base_read, base_write, chain_ok, id_rank, known, may_read, mk_vault, own_read,
+    own_write, owned, owner_of, reads, starts_with, team_hit, teams_of, writes, is_some, known_by_kind
+from Rattle.exo_access_rt.types use
+    identity-Identity as Identity, identity-IdentityKind as IdentityKind, org-AgentEntry as AgentEntry,
+    org-Org as Org, vault_id-VaultId as VaultId
+use Rattle.exo_access_rt.types as types
+from std.Path use ap, sym, ◌∙◌
+
+-- `text_eq` either way round.
+pub text_symm : (a b : List ℕ) → text_eq a b ≡ text_eq b a
+text_symm a b = (ties text_total).symm a b
+
+-- A team's vault is a team vault.
+pub team_hit_rank : (ts : List (List ℕ)) (v : VaultId) → (team_hit ts v && not (eqb (rank v.kind) 1)) ≡ false
+team_hit_rank [] _ = refl
+team_hit_rank (t ∷ ts) v = grind (team_hit_rank ts v)
+
+-- What a person reads of the agents is agents' vaults, of agents that have an owner.
+pub agents_hit_rank : (org : Org) (first : Identity) (agents : List AgentEntry) (v : VaultId)
+    → (agents_hit org first agents v && not (eqb (rank v.kind) 3)) ≡ false
+agents_hit_rank _ _ [] _ = refl
+agents_hit_rank org first (a ∷ rest) v = grind (agents_hit_rank org first rest v)
+
+-- Of the person vaults, the first identity alone reads only its own.
+pub own_read_person : (org : Org) (first : Identity) (k : IdentityKind) (n : List ℕ)
+    → (own_read org first k (mk_vault types.vault_id-VaultKind.Person n)
+        && not (eqb (id_rank k) 0 && text_eq first.name n)) ≡ false
+own_read_person org first types.identity-IdentityKind.Person n =
+    grind (agents_hit_rank org first org.agents (mk_vault types.vault_id-VaultKind.Person n), text_symm n first.name)
+own_read_person _ _ types.identity-IdentityKind.Agent _ = grind
+own_read_person _ _ types.identity-IdentityKind.Team _ = grind
+
+-- Of the agent vaults, the first identity alone writes only its own.
+pub own_write_agent : (first : Identity) (k : IdentityKind) (n : List ℕ)
+    → (own_write first k (mk_vault types.vault_id-VaultKind.Agent n)
+        && not (eqb (id_rank k) 1 && text_eq first.name n)) ≡ false
+own_write_agent _ types.identity-IdentityKind.Person _ = grind
+own_write_agent first types.identity-IdentityKind.Agent n = grind (text_symm n first.name)
+own_write_agent _ types.identity-IdentityKind.Team _ = grind
+
+-- `person/P` is read only by chains that start with `person:P`.
+pub person_reader : (org : Org) (ids : List Identity) (n : List ℕ)
+    → reads org ids (mk_vault types.vault_id-VaultKind.Person n) ≡ true
+    → starts_with ids types.identity-IdentityKind.Person n ≡ true
+person_reader _ [] _ e = absurd (grind_qf only (e))
+person_reader org (first ∷ rest) n e =
+    let v = mk_vault types.vault_id-VaultKind.Person n in
+    grind (e, team_hit_rank (teams_of org first) v, own_read_person org first first.kind n)
+
+-- `agent/A` is written only by chains that start with `agent:A`.
+pub agent_writer : (org : Org) (ids : List Identity) (n : List ℕ)
+    → writes org ids (mk_vault types.vault_id-VaultKind.Agent n) ≡ true
+    → starts_with ids types.identity-IdentityKind.Agent n ≡ true
+agent_writer _ [] _ e = absurd (grind_qf only (e))
+agent_writer org (first ∷ rest) n e =
+    let v = mk_vault types.vault_id-VaultKind.Agent n in
+    grind (e, team_hit_rank (teams_of org first) v, own_write_agent first first.kind n)
+
+-- An owner that counts is there.
+pub owned_some : (org : Org) (first : Identity) (o : Option Identity) → (owned org first o && not (is_some o)) ≡ false
+owned_some _ _ None = refl
+owned_some _ _ (Some _) = grind
+
+-- The agents' vaults a person reads are those of agents with an owner.
+pub agents_hit_owned : (org : Org) (first : Identity) (agents : List AgentEntry) (n : List ℕ)
+    → agents_hit org first agents (mk_vault types.vault_id-VaultKind.Agent n) ≡ true
+    → is_some (owner_of org n) ≡ true
+agents_hit_owned _ _ [] _ e = absurd (grind_qf only (e))
+agents_hit_owned org first (a ∷ rest) n e =
+    let v = mk_vault types.vault_id-VaultKind.Agent n in
+    let cases : ((owned org first (owner_of org a.name) && same v (mk_vault types.vault_id-VaultKind.Agent a.name)) ≡ true)
+        ⊎ (agents_hit org first rest v ≡ true) = grind only (e) in
+    elim cases [
+      | inl h ↦
+          let named : n ≡ a.name = (text_eq-eq n a.name).0 (grind (h)) in
+          grind (h, ap (owner_of org) named, owned_some org first (owner_of org a.name))
+      | inr h ↦ agents_hit_owned org first rest n h
+    ]
+
+-- The agent vault the first identity alone reads is that of an agent with an owner,
+-- if the first identity is known.
+pub own_read_owned : (org : Org) (first : Identity) (k : IdentityKind) (n : List ℕ)
+    → own_read org first k (mk_vault types.vault_id-VaultKind.Agent n) ≡ true
+    → known_by_kind org k first.name ≡ true → is_some (owner_of org n) ≡ true
+own_read_owned org first types.identity-IdentityKind.Person n e _ =
+    agents_hit_owned org first org.agents n (grind (e))
+own_read_owned org first types.identity-IdentityKind.Agent n e k =
+    let named : n ≡ first.name = (text_eq-eq n first.name).0 (grind (e)) in
+    grind (k, ap (owner_of org) named)
+own_read_owned _ _ types.identity-IdentityKind.Team _ e _ = absurd (grind_qf only (e))
+
+-- A suspended agent's vault (`owner_of` gives `None`) is read by no chain the
+-- organisation allows.
+pub suspended_unread : (org : Org) (ids : List Identity) (n : List ℕ) → chain_ok org ids ≡ true
+    → reads org ids (mk_vault types.vault_id-VaultKind.Agent n) ≡ true → is_some (owner_of org n) ≡ true
+suspended_unread _ [] _ c _ = absurd (grind_qf only (c))
+suspended_unread org (first ∷ rest) n c e =
+    let v = mk_vault types.vault_id-VaultKind.Agent n in
+    own_read_owned org first first.kind n
+      (grind (e, team_hit_rank (teams_of org first) v))
+      (grind (c))
+
+-- The same, as the decision says it.
+pub suspended_refused : (org : Org) (ids : List Identity) (n : List ℕ) → owner_of org n ≡ None
+    → may_read org ids (mk_vault types.vault_id-VaultKind.Agent n) ≡ false
+suspended_refused org ids n none =
+    let v = mk_vault types.vault_id-VaultKind.Agent n in
+    let cases : (may_read org ids v ≡ true) ⊎ (may_read org ids v ≡ false) = grind in
+    elim cases [
+      | inl allowed ↦
+          let some = suspended_unread org ids n (grind (allowed)) (grind (allowed)) in
+          absurd (grind (some, none))
+      | inr refused ↦ refused
+    ]
