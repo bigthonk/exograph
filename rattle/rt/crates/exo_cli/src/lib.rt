@@ -4,8 +4,9 @@
 //! every argument list returns, and an unknown flag is refused with a message that
 //! depends only on that flag. `add_server` is total and uses `exo_json_rt`.
 //! `fit_answer` is total and uses `exo_json_rt`. The exit code is 0, 1, or 2, and 2
-//! exactly when the command line could not be read. The decisions of `init` are total:
-//! it writes an `exograph.toml` only under a root that has none. The commands, the
+//! exactly when the command line could not be read. The decisions of `init` are total,
+//! and the proved `root_step` chooses to write an `exograph.toml` only when the root has
+//! none; the unconfined `init` that acts on it is tested, not proved. The commands, the
 //! servers and the IO of `init` still call crates whose roots are `.rs` files, so those
 //! functions are unconfined.
 

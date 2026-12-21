@@ -166,7 +166,8 @@ which this crate does not state as contracts:
   into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
   session test, not a contract.
 - `selected_clients` with `--client` keeps the names given, in order, and drops the
-  unknown ones; `report`'s text is the twin's. Both are tests, not contracts. The
+  unknown ones; `report`'s text is the twin's; `people_names` lists the people or says
+  `no person`. Those are tests, not contracts. The
   contracts cover the `--no-clients` and the all-clients cases, and `failed`.
 - `init` on an existing root writes nothing under it. `root_step` proves the decision,
   and `init` writes the config only in the `Make` arm. `init` is unconfined, so the
