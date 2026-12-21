@@ -22,4 +22,6 @@ export interface Command {
   keywords?: readonly string[];
   icon?: ComponentType<IconProps>;
   run: (context: CommandContext) => void;
+  /** When true, running the row leaves the palette open (the search error row). */
+  stayOpen?: boolean;
 }

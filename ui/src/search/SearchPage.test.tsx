@@ -1,0 +1,221 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import type { Hit, SearchResult } from '../api/generated';
+import { ROUTES } from '../app/router';
+import { SessionProvider } from '../app/session';
+import { fakeClient } from '../test/fixtures';
+import { ThemeProvider } from '../theme/theme';
+
+const NOTE: Hit = {
+  loc: {
+    vault: 'eng',
+    note: 'refund.md',
+    checksum: 'sha256:' + 'a'.repeat(64),
+    line_id: 'aaaaaaaaaaaa',
+  },
+  scope: 'notes',
+  score: 1,
+  text: ['The refund window is 30 days'],
+  line: {
+    loc: {
+      vault: 'eng',
+      note: 'refund.md',
+      checksum: 'sha256:' + 'a'.repeat(64),
+      line_id: 'aaaaaaaaaaaa',
+    },
+    category: 'decision',
+    provenance: 'stated',
+    author: {
+      id: 'abcd1234',
+      kind: 'human',
+      actor: 'person:alice',
+      chain: ['person:alice'],
+      owners: {},
+      identity_trust: 'local',
+      origin: 'record',
+    },
+    sources: [{ target: 'sync', resolved: true }],
+    pointers: [],
+    anchors: [],
+  },
+};
+
+const CODE: Hit = {
+  loc: { repo: 'payments', path: 'src/refund.rs', commit: '3c9d0e1f2a', lines: [40, 42] },
+  scope: 'code',
+  score: 0.8,
+  text: ['pub fn check_window(days: u32) -> bool {'],
+};
+
+function result(hits: Hit[], extra: Partial<SearchResult> = {}): SearchResult {
+  return { more: false, hits, vaults: ['eng', 'shared'], ...extra };
+}
+
+function renderApp(client: ReturnType<typeof fakeClient>, path: string) {
+  const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+describe('the Search view', () => {
+  it('shows the empty state and focuses the field when q is empty', async () => {
+    renderApp(fakeClient(), '/search');
+    expect(await screen.findByRole('heading', { name: 'Search', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('Search notes, code and history.')).toBeInTheDocument();
+    const field = document.querySelector('[data-search-field]');
+    expect(field).toBeInstanceOf(HTMLInputElement);
+    await waitFor(() => {
+      expect(field).toHaveFocus();
+    });
+  });
+
+  it('focuses the field on / while Search is open', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient(), '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await user.click(screen.getByRole('heading', { name: 'Search', level: 1 }));
+    await user.keyboard('/');
+    expect(field).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('searches from the URL, marks the query, and opens a note in the Inspector', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search?q=refund');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    expect(within(results).getByRole('link', { name: /refund/i })).toBeInTheDocument();
+    expect(within(results).getByText('stated')).toBeInTheDocument();
+    expect(within(results).getByText(/human/)).toBeInTheDocument();
+    expect(document.querySelector('mark')).toHaveTextContent('refund');
+    expect(client.calls[0]).toMatchObject({
+      tool: 'search',
+      args: { query: 'refund', verbosity: 'detailed' },
+    });
+    await user.click(within(results).getByRole('link', { name: /refund/i }));
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).toContain('note=refund.md');
+    expect(router.state.location.search).toContain('vault=eng');
+  });
+
+  it('writes facet chips into the URL and filters stated lines in the view', async () => {
+    const user = userEvent.setup();
+    const inferred: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' },
+      ...(NOTE.line ? { line: { ...NOTE.line, provenance: 'inferred' as const } } : {}),
+    };
+    const client = fakeClient({ search: result([NOTE, inferred]) });
+    const router = renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    await user.click(screen.getByRole('button', { name: 'stated' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('prov=stated');
+    });
+    expect(await screen.findByText(/Filtered in this view from/)).toBeInTheDocument();
+  });
+
+  it('parses facet tokens typed in the field into the URL', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await user.type(field, 'refund vault:eng prov:stated');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=refund');
+      expect(router.state.location.search).toContain('vault=eng');
+      expect(router.state.location.search).toContain('prov=stated');
+    });
+  });
+
+  it('moves the hit cursor with arrows and opens with Enter', async () => {
+    const user = userEvent.setup();
+    const second: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, note: 'payments.md', line_id: 'cccccccccccc' },
+      text: ['Payments go through refunds'],
+    };
+    const client = fakeClient({ search: result([NOTE, second]) });
+    const router = renderApp(client, '/search?q=refund');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await screen.findByRole('list', { name: 'Search results' });
+    field.focus();
+    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).toContain('payments.md');
+  });
+
+  it('shows banners for skipped, unindexed, partial, cut and partial match', async () => {
+    const client = fakeClient({
+      search: result([NOTE], {
+        skipped: [{ scope: 'code', filter: 'prov' }],
+        unindexed: { notes: true, repos: ['payments'] },
+        partial: [{ repo: 'payments' }],
+        cut: true,
+        match: 'partial',
+      }),
+    });
+    renderApp(client, '/search?q=refund');
+    expect(await screen.findByText('Skipped code: prov')).toBeInTheDocument();
+    expect(screen.getByText('Notes are not indexed yet.')).toBeInTheDocument();
+    expect(screen.getByText('Unindexed repositories: payments')).toBeInTheDocument();
+    expect(screen.getByText('Partial scan of payments')).toBeInTheDocument();
+    expect(screen.getByText('The answer was cut to the size cap.')).toBeInTheDocument();
+    expect(screen.getByText('Partial match: not every word was found.')).toBeInTheDocument();
+  });
+
+  it('says when there are no hits, and names the vaults searched', async () => {
+    renderApp(fakeClient({ search: result([]) }), '/search?q=zzzz');
+    expect(await screen.findByText('No hits for zzzz.')).toBeInTheDocument();
+    expect(screen.getByText(/Searched eng, shared/)).toBeInTheDocument();
+  });
+
+  it('shows the server error and retries', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    renderApp(client, '/search?q=refund');
+    expect(await screen.findByRole('alert')).toHaveTextContent('no answer for search');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(client.calls.filter((call) => call.tool === 'search').length).toBeGreaterThan(1);
+  });
+
+  it('opens a code hit in the reader pane', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      search: result([CODE]),
+      read: {
+        loc: CODE.loc,
+        text: '40  pub fn check_window',
+        truncated: false,
+        cited_by: [],
+      },
+    });
+    renderApp(client, '/search?q=window&scope=code');
+    await user.click(await screen.findByRole('link', { name: /src\/refund.rs/i }));
+    const pane = await screen.findByRole('complementary', { name: 'Code reader' });
+    expect(await within(pane).findByText(/check_window/)).toBeInTheDocument();
+    expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
+  });
+
+  it('writes the category facet into the URL', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search?q=refund&scope=notes');
+    await screen.findByRole('list', { name: 'Search results' });
+    await user.click(screen.getByText('Author, path, category and dates'));
+    await user.type(screen.getByLabelText('Category'), 'decision');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('cat=decision');
+    });
+  });
+});

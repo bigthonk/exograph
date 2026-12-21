@@ -1,24 +1,577 @@
+// Faceted search (design spec 8.2 and 13.3). The field carries data-search-field so /
+// focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
+
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import type { Hit, Scope } from '../api/generated';
+import { useReadySession } from '../app/session-context';
+import { rememberNote } from '../command/recent';
+import { Button } from '../components/Button';
 import { SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
-import { Placeholder } from '../components/Placeholder';
+import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { CodeReader } from './CodeReader';
+import { HitRow } from './HitRow';
+import {
+  DEFAULT_SCOPES,
+  EMPTY_STATE,
+  MODES,
+  PROVENANCES,
+  SCOPES,
+  formatTypedQuery,
+  hasClientFilter,
+  hasSearch,
+  parseSearchParams,
+  parseTypedQuery,
+  serializeSearchParams,
+  type ProvenanceFilter,
+  type SearchState,
+} from './grammar';
+import { isNoteLoc, isReadableHit } from './loc';
+import { useFacetedSearch } from './useFacetedSearch';
 
-/** `/search?q=<query>&scope=notes,code&prov=stated&...`: faceted search. */
+const DEBOUNCE_MS = 120;
+
 export default function SearchPage() {
-  const [params] = useSearchParams();
-  const query = params.get('q') ?? '';
+  const session = useReadySession();
+  const [params, setParams] = useSearchParams();
+  const state = useMemo(() => parseSearchParams(params), [params]);
+  const [draft, setDraft] = useState(() => formatTypedQuery(state));
+  const [cursor, setCursor] = useState(0);
+  const [reader, setReader] = useState<Hit | null>(null);
+  const [seenParams, setSeenParams] = useState(() => params.toString());
+  const field = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const searching = hasSearch(state) && state.q.trim().length > 0;
+  const search = useFacetedSearch(searching ? state : null);
+  const hits = search.hits;
+  const selected = Math.min(cursor, Math.max(hits.length - 1, 0));
+
+  if (params.toString() !== seenParams) {
+    setSeenParams(params.toString());
+    setDraft(formatTypedQuery(state));
+    setCursor(0);
+    setReader(null);
+  }
+
+  useEffect(() => {
+    if (state.q) return;
+    // Page focuses the h1 after a route change; the field takes focus after that.
+    const id = window.setTimeout(() => {
+      field.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(id);
+    };
+  }, [state.q]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      const next = parseTypedQuery(draft, {
+        ...EMPTY_STATE,
+        mode: state.mode,
+        scope: state.scope,
+        since: state.since,
+        until: state.until,
+        as_of: state.as_of,
+      });
+      const serialized = serializeSearchParams(next).toString();
+      if (serialized !== params.toString()) setParams(serialized, { replace: true });
+    }, DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [draft, params, setParams, state.as_of, state.mode, state.scope, state.since, state.until]);
+
+  const openHit = (hit: Hit | undefined) => {
+    if (!hit) return;
+    if (isNoteLoc(hit.loc)) {
+      rememberNote({
+        vault: hit.loc.vault,
+        note: hit.loc.note,
+        title: hit.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? hit.loc.note,
+      });
+      return;
+    }
+    if (isReadableHit(hit)) setReader(hit);
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
+      const target = event.target;
+      const inField = target === field.current;
+      const inList = target instanceof HTMLElement && target.closest(`#${CSS.escape(listId)}`);
+      if (!inField && !inList) return;
+      if (hits.length === 0) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setCursor((selected + 1) % hits.length);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setCursor((selected - 1 + hits.length) % hits.length);
+      } else {
+        const hit = hits[selected];
+        if (!hit) return;
+        if (isNoteLoc(hit.loc) && inField) {
+          event.preventDefault();
+          const link = document.getElementById(`${listId}-${String(selected)}`);
+          link?.click();
+        } else if (!isNoteLoc(hit.loc)) {
+          event.preventDefault();
+          openHit(hit);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [hits, listId, selected]);
+
+  const write = (next: SearchState) => {
+    setParams(serializeSearchParams(next), { replace: true });
+  };
+
+  const vaultsSearched = search.result?.vaults ?? session.vaults.read;
+  const client = hasClientFilter(state);
+
   return (
     <Page
       title="Search"
       description="Notes, code and history, faceted by provenance, author, vault, date and drift."
     >
-      <Placeholder
-        icon={<SearchIcon size={22} />}
-        title={query ? `Hits for “${query}” appear here` : 'Search notes, code and history.'}
+      <form
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const next = parseTypedQuery(draft, state);
+          write(next);
+        }}
       >
-        Every hit shows who wrote it, for whom, and on what evidence.
-      </Placeholder>
+        <label className="sr-only" htmlFor="search-q">
+          Search notes, code and history
+        </label>
+        <div className="flex items-center gap-2 rounded-md border border-line-control bg-surface px-3">
+          <SearchIcon className="shrink-0 text-fg-subtle" />
+          <input
+            ref={field}
+            id="search-q"
+            data-search-field=""
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+            }}
+            placeholder="Search notes, code and history"
+            className="h-10 w-full bg-transparent text-md text-fg placeholder:text-fg-subtle"
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+      </form>
+
+      <FacetBar state={state} vaults={session.vaults.read} onChange={write} />
+
+      {search.restarted ? (
+        <p role="status" className="mt-4 text-md text-fg-muted">
+          The listing restarted from the first page.
+        </p>
+      ) : null}
+
+      {search.error ? (
+        <div className="mt-4">
+          <ErrorState error={search.error} onRetry={search.reload} />
+          {search.error.code === 'not_indexed' ? (
+            <p className="mt-2 text-md text-fg-muted">The index cannot answer yet.</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <Banners result={search.result} />
+
+      <div className="mt-4" aria-live="polite">
+        {searching && !search.loading && hits.length > 0
+          ? `${String(hits.length)} ${hits.length === 1 ? 'hit' : 'hits'} in ${vaultsSearched.join(', ')}`
+          : null}
+      </div>
+
+      {!searching ? (
+        <EmptyState title="Search notes, code and history.">
+          Type a query, or add a facet such as vault: or prov:stated.
+        </EmptyState>
+      ) : null}
+
+      {searching && search.loading ? (
+        <div className="mt-4">
+          <LoadingState label="Searching" />
+        </div>
+      ) : null}
+
+      {searching && !search.loading && hits.length === 0 && !search.error ? (
+        <EmptyState title={`No hits for ${state.q}.`}>
+          Searched {vaultsSearched.join(', ') || 'no vault'}.
+        </EmptyState>
+      ) : null}
+
+      {hits.length > 0 ? (
+        <ul id={listId} aria-label="Search results" className="mt-3 flex flex-col gap-2">
+          {hits.map((hit, index) => (
+            <li key={hitKey(hit, index)}>
+              <HitRow
+                hit={hit}
+                query={state.q}
+                mode={state.mode}
+                asOf={state.as_of}
+                active={index === selected}
+                id={`${listId}-${String(index)}`}
+                onOpenCode={setReader}
+                onOpenNote={(opened) => {
+                  if (!isNoteLoc(opened.loc)) return;
+                  rememberNote({
+                    vault: opened.loc.vault,
+                    note: opened.loc.note,
+                    title:
+                      opened.loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? opened.loc.note,
+                  });
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {client && search.scanned > 0 ? (
+        <p className="mt-3 text-sm text-fg-muted">
+          Filtered in this view from {search.scanned} hits.
+        </p>
+      ) : null}
+
+      {search.result?.more ? (
+        <div className="mt-4">
+          <Button onClick={search.more} disabled={search.loading}>
+            More
+          </Button>
+        </div>
+      ) : null}
+
+      {reader ? (
+        <CodeReader
+          hit={reader}
+          onClose={() => {
+            setReader(null);
+          }}
+        />
+      ) : null}
     </Page>
+  );
+}
+
+function hitKey(hit: Hit, index: number): string {
+  if (isNoteLoc(hit.loc)) return `${hit.loc.vault}:${hit.loc.note}:${hit.loc.line_id ?? index}`;
+  if ('path' in hit.loc) return `${hit.loc.repo}:${hit.loc.path}:${String(index)}`;
+  if ('commit' in hit.loc) return `${hit.loc.repo}:${hit.loc.commit}`;
+  return String(index);
+}
+
+function FacetBar({
+  state,
+  vaults,
+  onChange,
+}: {
+  state: SearchState;
+  vaults: readonly string[];
+  onChange: (next: SearchState) => void;
+}) {
+  const toggleScope = (scope: Scope) => {
+    const has = state.scope.includes(scope);
+    const next = has ? state.scope.filter((item) => item !== scope) : [...state.scope, scope];
+    onChange({ ...state, scope: next.length > 0 ? next : [...DEFAULT_SCOPES] });
+  };
+  const toggleProv = (prov: ProvenanceFilter) => {
+    const has = state.prov.includes(prov);
+    onChange({
+      ...state,
+      prov: has ? state.prov.filter((item) => item !== prov) : [...state.prov, prov],
+    });
+  };
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-fg-subtle uppercase">Scope</span>
+        {SCOPES.map((scope) => (
+          <Chip
+            key={scope}
+            pressed={state.scope.includes(scope)}
+            onClick={() => {
+              toggleScope(scope);
+            }}
+          >
+            {scope}
+          </Chip>
+        ))}
+        <span className="text-xs text-fg-subtle uppercase">Mode</span>
+        {MODES.map((mode) => (
+          <Chip
+            key={mode}
+            pressed={state.mode === mode}
+            onClick={() => {
+              onChange({ ...state, mode });
+            }}
+          >
+            {mode}
+          </Chip>
+        ))}
+        <span className="text-xs text-fg-subtle uppercase">Provenance</span>
+        {PROVENANCES.map((prov) => (
+          <Chip
+            key={prov}
+            pressed={state.prov.includes(prov)}
+            onClick={() => {
+              toggleProv(prov);
+            }}
+          >
+            {prov}
+          </Chip>
+        ))}
+        <Chip
+          pressed={state.drift}
+          onClick={() => {
+            onChange({ ...state, drift: !state.drift });
+          }}
+        >
+          drift
+        </Chip>
+        <Chip
+          pressed={state.defect}
+          onClick={() => {
+            onChange({ ...state, defect: !state.defect });
+          }}
+        >
+          defect
+        </Chip>
+        <Chip
+          pressed={state.superseded}
+          onClick={() => {
+            onChange({ ...state, superseded: !state.superseded });
+          }}
+        >
+          superseded
+        </Chip>
+        <Chip
+          pressed={state.anchored}
+          onClick={() => {
+            onChange({ ...state, anchored: !state.anchored });
+          }}
+        >
+          anchored
+        </Chip>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-fg-subtle uppercase">Vault</span>
+        {vaults.map((vault) => (
+          <Chip
+            key={vault}
+            pressed={state.vault.includes(vault)}
+            onClick={() => {
+              const has = state.vault.includes(vault);
+              onChange({
+                ...state,
+                vault: has ? state.vault.filter((item) => item !== vault) : [...state.vault, vault],
+              });
+            }}
+          >
+            {vault}
+          </Chip>
+        ))}
+      </div>
+      <details className="rounded-md border border-line bg-surface p-3">
+        <summary className="cursor-pointer text-sm text-fg-muted">
+          Author, path, category and dates
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <TextField
+            label="Author id"
+            value={state.author.id ?? ''}
+            onChange={(id) => {
+              const author = { ...state.author };
+              if (id) author.id = id;
+              else delete author.id;
+              onChange({ ...state, author });
+            }}
+          />
+          <TextField
+            label="Agent"
+            value={state.author.agent ?? ''}
+            onChange={(agent) => {
+              const author = { ...state.author };
+              if (agent) author.agent = agent;
+              else delete author.agent;
+              onChange({ ...state, author });
+            }}
+          />
+          <TextField
+            label="For"
+            value={state.author.principal ?? ''}
+            onChange={(principal) => {
+              const author = { ...state.author };
+              if (principal) author.principal = principal;
+              else delete author.principal;
+              onChange({ ...state, author });
+            }}
+          />
+          <TextField
+            label="Model"
+            value={state.author.model ?? ''}
+            onChange={(model) => {
+              const author = { ...state.author };
+              if (model) author.model = model;
+              else delete author.model;
+              onChange({ ...state, author });
+            }}
+          />
+          <TextField
+            label="Path"
+            value={state.path}
+            onChange={(path) => {
+              onChange({ ...state, path });
+            }}
+          />
+          <TextField
+            label="Category"
+            value={state.cat.join(',')}
+            onChange={(cat) => {
+              onChange({
+                ...state,
+                cat: cat
+                  .split(',')
+                  .map((part) => part.trim())
+                  .filter(Boolean),
+              });
+            }}
+          />
+          <TextField
+            label="Since"
+            value={state.since}
+            onChange={(since) => {
+              onChange({ ...state, since });
+            }}
+          />
+          <TextField
+            label="Until"
+            value={state.until}
+            onChange={(until) => {
+              onChange({ ...state, until });
+            }}
+          />
+          <TextField
+            label="As of"
+            value={state.as_of}
+            onChange={(as_of) => {
+              onChange({ ...state, as_of });
+            }}
+          />
+        </div>
+        {state.cat.length > 0 && !(state.scope.length === 1 && state.scope[0] === 'notes') ? (
+          <p className="mt-3 text-sm text-fg-muted">Category applies when scope is notes alone.</p>
+        ) : null}
+      </details>
+    </div>
+  );
+}
+
+function Chip({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`min-h-8 rounded-sm border px-2 py-1 text-sm ${
+        pressed
+          ? 'border-accent bg-accent-soft text-accent-soft-fg'
+          : 'border-line-control bg-surface text-fg-muted hover:bg-surface-2'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function TextField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <label className="flex flex-col gap-1 text-sm text-fg-muted" htmlFor={id}>
+      {label}
+      <input
+        id={id}
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        className="h-10 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+      />
+    </label>
+  );
+}
+
+function Banners({
+  result,
+}: {
+  result:
+    | {
+        skipped?: { scope: string; filter: string }[];
+        unindexed?: { repos?: string[]; notes?: true };
+        partial?: { repo?: string; vault?: string; note?: string }[];
+        cut?: true;
+        match?: 'partial';
+        resolved?: { input: string; commit: string; repo: string }[];
+      }
+    | undefined;
+}) {
+  if (!result) return null;
+  const lines: string[] = [];
+  for (const skip of result.skipped ?? []) {
+    lines.push(`Skipped ${skip.scope}: ${skip.filter}`);
+  }
+  if (result.unindexed?.notes) lines.push('Notes are not indexed yet.');
+  if (result.unindexed?.repos?.length) {
+    lines.push(`Unindexed repositories: ${result.unindexed.repos.join(', ')}`);
+  }
+  for (const part of result.partial ?? []) {
+    const where = part.repo ?? part.vault ?? part.note ?? 'a source';
+    lines.push(`Partial scan of ${where}`);
+  }
+  if (result.cut) lines.push('The answer was cut to the size cap.');
+  if (result.match === 'partial') lines.push('Partial match: not every word was found.');
+  for (const resolved of result.resolved ?? []) {
+    lines.push(`${resolved.input} resolved to ${resolved.commit} in ${resolved.repo}`);
+  }
+  if (lines.length === 0) return null;
+  return (
+    <div
+      role="status"
+      className="mt-4 rounded-md border border-line bg-surface-2 p-3 text-md text-fg"
+    >
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
   );
 }

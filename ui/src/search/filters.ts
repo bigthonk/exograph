@@ -1,0 +1,58 @@
+// Client filters of design spec section 8.2. The server's search has no provenance,
+// drift or defect argument; the page asks for notes at detailed and filters here.
+
+import type { Hit } from '../api/generated';
+import { hasClientFilter, type SearchState } from './grammar';
+
+function isNoteHit(hit: Hit): boolean {
+  return hit.scope === 'notes' && 'note' in hit.loc;
+}
+
+function isDefect(hit: Hit): boolean {
+  const line = hit.line;
+  if (!line) return false;
+  if (line.provenance === null) return true;
+  return line.sources.length === 0 && line.anchors.length === 0 && !line.unsourced;
+}
+
+function isDrifted(hit: Hit): boolean {
+  return (hit.line?.anchors ?? []).some((anchor) => anchor.drift !== 'none');
+}
+
+function isSuperseded(hit: Hit): boolean {
+  return (hit.superseded_by?.length ?? 0) > 0 || (hit.line?.superseded_by?.length ?? 0) > 0;
+}
+
+function isAnchored(hit: Hit): boolean {
+  return (hit.line?.anchors.length ?? 0) > 0;
+}
+
+/** Whether one hit survives the client filters. Non-note hits pass provenance filters. */
+export function hitMatches(hit: Hit, state: SearchState): boolean {
+  if (!hasClientFilter(state)) return true;
+  if (!isNoteHit(hit) || !hit.line) {
+    // Provenance, drift, defect, superseded and anchored are note-line facts.
+    return !(
+      state.prov.length > 0 ||
+      state.drift ||
+      state.defect ||
+      state.superseded ||
+      state.anchored
+    );
+  }
+  if (state.prov.length > 0) {
+    const tag = hit.line.provenance;
+    if (tag === null || !state.prov.includes(tag)) return false;
+  }
+  if (state.drift && !isDrifted(hit)) return false;
+  if (state.defect && !isDefect(hit)) return false;
+  if (state.superseded && !isSuperseded(hit)) return false;
+  if (state.anchored && !isAnchored(hit)) return false;
+  return true;
+}
+
+export function filterHits(hits: readonly Hit[], state: SearchState): Hit[] {
+  return hits.filter((hit) => hitMatches(hit, state));
+}
+
+export { isDefect, isDrifted, isSuperseded, isAnchored };
