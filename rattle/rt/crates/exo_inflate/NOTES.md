@@ -40,13 +40,17 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   (`specs/Claims.antt`):
   - `Ok (w, r)` means the spec gives exactly `take w out` and leaves `drop r input`.
   - `Invalid` means the spec rejects the input.
-  - `TooSmall` means the spec's data is longer than `out`.
-- Every block decoder has a matching `Gives` contract against its spec parser. These
-  cover `stored`, `fixed`, `dynamic`, `block`, `symbols`, `copy_back`, the code-length
-  `header`, `runs` and `run`, and `match_length` / `match_distance`.
+  - `TooSmall` means: if the spec accepts the input, its data is longer than `out`. The
+    relation is an implication, so on an input that the spec rejects, `TooSmall` is
+    allowed as well as `Invalid`. The decoder says `TooSmall` only when `out` fills up,
+    but that is tested, not proved.
+- The block decoders `stored`, `fixed`, `dynamic`, `block` and `symbols` each have a
+  `Gives` contract against their spec parser. `Gives` has the same three cases.
+  `header`, `runs`, `run`, `match_length` and `match_distance` give exactly what their
+  spec parser gives. `copy_back` equals the spec's `copy_back`.
   In `code.rt`:
-  - `Code::new` keeps the lengths, and fails only on lengths that break the Kraft
-    inequality.
+  - `Code::new` keeps the lengths. It fails only on more than 288 lengths or on
+    lengths that break the Kraft inequality. The spec never builds such a code.
   - `Code::symbol` gives what the spec `symbol` gives on the unread bits: canonical
     Huffman decoding, RFC 1951 3.2.2, in `specs/Huffman.antt`.
 - The zlib wrappers agree with `specs/Zlib.antt`:
@@ -101,6 +105,22 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   least 8 and at most the spec bound.
 - `is_header` is the RFC 1950 header check named in `specs.is_header`.
 
+### Where the spec departs from the RFC text
+
+The spec follows zlib, the Rust twin, and Rattle's `examples/zlib` spec. Where those differ
+from a literal reading of the RFCs:
+
+- HDIST is at most 29 (30 distance codes), as in zlib and the twin. RFC 1951 3.2.7 allows
+  up to 32 codes, of which codes 30 and 31 never occur in data.
+- Length code 284 with extra bits 31 decodes to length 258, as in zlib. RFC 1951 3.2.5
+  lists 284 as lengths 227 to 257.
+- Like zlib's `inftrees.c`, a literal/length or distance code may be incomplete only
+  when it is one code of length 1. A distance code may also be empty. The
+  code-length code must be complete. RFC 1951 does not state a rule for incomplete
+  codes. Over-subscribed codes are always rejected.
+- A zlib header with FDICT set is rejected. RFC 1950 allows a preset dictionary. Git
+  never uses one, and neither does the twin.
+
 ## Open goals
 
 - The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
@@ -115,7 +135,8 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 
 ## Library gaps
 
-- Contracts cannot call Rattle functions, so the numeric bounds live in `specs/Lib.antt`.
+- Contracts cannot call Rattle functions, so the numeric bounds live in
+  `specs/Bounds.antt`, which `specs/Lib.antt` re-exports.
 - `//rust/crates/exo_inflate` exports no contracts. Search:
   `grep -n ensures rattle/rust/crates/exo_inflate/src/*.rs` finds none.
 - `examples/zlib` is not a library target that a crate can depend on, so its spec is
