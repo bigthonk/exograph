@@ -40,16 +40,23 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
   inconsistent give `Err(DecodeError::…)` and never a panic.
 - **The CSR invariant, as ghost fields.** Both `Primary` and `Graph` carry these:
   - `forward`: `Ascends fwd_off (length fwd_dst)`, which means the offsets start at 0, never
-    descend and end at the edge count. Also `length fwd_off = length sites + 1`, and every
-    `fwd_dst` is below `length syms`.
+    descend and end at the edge count. Also `length fwd_off = length sites + 1`, every
+    `fwd_dst` is below `length syms`, and there is one tier in `fwd_res` per edge.
   - `tables`: `str_off` ascends to the length of `str_text`. `file_sym` and `file_site` ascend to
     the symbol and site counts, and each holds one entry more than there are files.
-  - `counts` (on `Primary` only): sites, symbols and edges each number below `2^32 - 1`.
+  - `counts` (on `Primary` only): sites and symbols each number below `2^32 - 1`, and edges at
+    most `2^32 - 1`. These are the twin's limits.
 
   `Graph` also carries these:
-  - `reverse`: `Ascends rev_off (length rev_src)` and `length rev_off = length syms + 1`.
+  - `reverse`: `Ascends rev_off (length rev_src)`, `length rev_off = length syms + 1`, and
+    `length rev_src = length fwd_dst`, which gives one reverse entry per forward edge.
   - `transposed`: `Transposed fwd_off fwd_dst rev_off rev_src`. Symbol `d` is in forward row
     `s` exactly when site `s` is in reverse row `d` (`specs.InRow`, `specs.Transposed`).
+    `InRow` is membership. Together with the equal lengths above, the reverse rows hold the
+    same pairs as the forward rows, with the same total count. `decode` checks, and the linker
+    ensures, that no forward row names a target twice. Given that, no reverse row names a
+    site twice either. The invariant does not state that, nor that each reverse row ascends.
+    Both hold by construction, because the rows come from sorted words.
 
   Every `Primary` comes from `primary()`, and both `assemble` and `decode` call it. `primary()`
   checks the invariant at run time and returns `None` if it fails. The checks the callers already
@@ -80,6 +87,7 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 
   So reading a written word gives it back, and writing a read word gives the same bytes.
 - `fnv1a` computes `specs.fnv`, the FNV-1a hash of the bytes.
+- `edge_pairs` gives exactly one packed word per forward edge, so `length rev_src = length fwd_dst`.
 - `ascends_to(offsets, total) = true` implies `Ascends offsets total`. `all_below` likewise
   implies `AllBelow`.
 
@@ -108,7 +116,9 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 - **The derived rows other than `rev`.** The ghost invariant does not state `enc_off`/`enc_site`,
   `dep_off`/`dep_dst`, `use_off`/`use_src`, `by_name` or `file_dir`/`dir_file`. `rows_of` and
   `offsets` count with saturating guards and have no contract. The differential tests compare
-  every one of them with the twin. The route to proving them is the one `reverse_rows` takes:
+  every one of them with the twin's accessors. The exception is `by_name`, which the twin keeps
+  private to its crate. For `by_name`, the test checks that it ascends strictly by
+  `(name id, node id)` and has one entry per symbol, so it holds every symbol exactly once. The route to proving them is the one `reverse_rows` takes:
   packed pairs, `sorted`, `split_rows` and `values_of`.
 - **Ids in the records are in range.** Two things are not stated:
   - `SymRec`'s string ids and `parent`, and `SiteRec`'s string ids and `enclosing`, are each an
@@ -128,12 +138,19 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 
   `site_edges` is split into `site_targets` and `site_tiers`.
 - **`Graph::build(snapshot, facts, edges)`** takes the linker's edges as an argument. The twin
-  calls `link` inside `build`. Each native `Edge` stores its tier as a `u8` (2 to 4) where the twin
+  calls `link` inside `build`. The edges must be in the linker's `(src_file, src_ref)` order,
+  as `exo_graph::link` returns them. One pass attaches them to the sites, as in the twin's
+  `assemble`, so an edge out of that order is dropped. Each native `Edge` stores its tier as a `u8` (2 to 4) where the twin
   stores a `Resolver`. The tests convert `exo_graph::link`'s output.
 - **Defensive branches.** Where the twin indexes and could panic, the native code uses `.get()` or
   saturating arithmetic with a fallback that the invariants make unreachable. The counts are
-  clamped below `2^32 - 1`. None of these changes a result for any input the twin accepts. The
-  differential tests check that.
+  clamped to the twin's limits: below `2^32 - 1` for files, symbols, sites and strings, and at
+  most `2^32 - 1` for edges and string bytes. None of these changes a result for any input the
+  twin accepts. The differential tests check that on small inputs, not at the limits themselves.
+- **Size.** `csr.rt` is close to a thousand lines. If it grows further, split it at
+  `finish`: the derived rows (`finish`, `reverse_rows`, `edge_pairs`, `split_rows`,
+  `values_of` and the other `*_rows` functions) would move to `src/rows.rt`, and assembly and
+  the accessors would stay.
 
 ## Differential tests
 

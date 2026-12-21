@@ -14,7 +14,7 @@ pub mod Transpose
 pub mod Words
 pub from Rattle.exo_graph_rt.crate.proofs.Words use codec-read_u32-returns-then-len-lt4-clause-written
 pub from Rattle.exo_graph_rt.crate.proofs.Transpose use
-    csr-reverse_rows-returns-clause-unnamed-3, csr-reverse_rows-returns-clause-unnamed-4,
+    csr-reverse_rows-returns-clause-unnamed-3, csr-reverse_rows-returns-clause-unnamed-4, csr-reverse_rows-returns-clause-unnamed-5,
     csr-reverse_rows-split_rows-requires
 pub from Rattle.exo_graph_rt.crate.proofs.Pairs use
     csr-all_below-returns, csr-edge_pairs-loop-at-preserved, csr-edge_pairs-loop-site-preserved,

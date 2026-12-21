@@ -3,7 +3,8 @@
 //! column (`docs/contract/shard-v1.sql`), as in `rust/crates/exo_graph/src/facts.rs`.
 //!
 //! `normalise` checks an input and puts it in order: files by path, facts by
-//! `local_id`. Its result is a function of the input's elements, never of their order.
+//! `local_id`. It is meant to depend on the input's elements, not on their order: the
+//! tests check that, and the proof is an open goal (`NOTES.md`).
 
 /// What names one file content. Stored and handed back, never ordered by.
 pub type BlobId = u64;
@@ -234,7 +235,7 @@ fn slot_of(blobs: &[NormalBlob<'_>], blob: BlobId) -> usize {
 }
 
 /// An input checked and put in order. Two inputs that differ only in the order of their
-/// lists have the same `Normal`.
+/// lists should give the same `Normal`: tested, not proved (`NOTES.md`).
 #[total]
 pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<Normal<'a>, InputError> {
     let mut by_blob: Vec<(u64, usize)> = Vec::with_capacity(facts.len());

@@ -11,7 +11,7 @@ from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.exo_graph_rt.crate.needs use
     csr-reverse_rows-returns-clause-unnamed-3-goal, csr-reverse_rows-returns-clause-unnamed-4-goal,
-    csr-reverse_rows-split_rows-requires-goal
+    csr-reverse_rows-returns-clause-unnamed-5-goal, csr-reverse_rows-split_rows-requires-goal
 from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
 from Rattle.exo_graph_rt.specs use Has, InRow, Nondecreasing, key_of, value_of
 from native.Bridge use le_prop
@@ -120,3 +120,12 @@ csr-reverse_rows-returns-clause-unnamed-4 known = λ s d h.
         let edge = (sound u.0 v u.1).1 in
         subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now k d) value_v
           (subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now (value_of v) k) key_v edge)))
+
+-- One reverse entry per forward edge.
+pub csr-reverse_rows-returns-clause-unnamed-5 {𝓁} : csr-reverse_rows-returns-clause-unnamed-5-goal {𝓁}
+csr-reverse_rows-returns-clause-unnamed-5 known =
+    let same2 : known.deref-2.result.now ≡ known.sorted-pairs.result = known.deref-2.ensures.value in
+    let sorted_len : length known.deref-2.result.now ≡ length known.sorted-pairs.result = ap length same2 in
+    let perm_len : length known.edge_pairs.result ≡ length known.sorted-pairs.result =
+        Perm-length-eq known.sorted-pairs.ensures.unnamed-2 in
+    omega (known.values_of.ensures.value.0, sorted_len, perm_len, known.edge_pairs.ensures.value)

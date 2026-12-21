@@ -455,9 +455,12 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
     let mut id = 0;
     while id < native.string_count() + 2 {
         assert!(native.string(id) == twin.string(id));
+        assert_eq!(native.string_id(native.string(id)), twin.string_id(twin.string(id)));
         id += 1;
     }
-    // by_name: every symbol once, by name id and then node id.
+    assert_eq!(native.string_id("no such string \u{1}"), twin.string_id("no such string \u{1}"));
+    // by_name: strictly ascending by (name id, node id) and as long as the symbols, so
+    // every symbol exactly once. The twin keeps its by_name private to its crate.
     let by_name = native.symbols_by_name();
     assert_eq!(by_name.len(), native.symbol_count() as usize);
     let mut k = 1;
@@ -539,6 +542,10 @@ fn input_that_a_key_forbids_is_the_twins_error() {
     compare(&empty, &same_dep);
     let mut reserved = sym(0);
     reserved.doc_end = Some(u32::MAX);
+    let facts = vec![exo_graph::BlobFacts { blob: 8, syms: vec![reserved], ..exo_graph::BlobFacts::default() }];
+    compare(&empty, &facts);
+    let mut reserved = sym(0);
+    reserved.doc_start = Some(u32::MAX);
     let facts = vec![exo_graph::BlobFacts { blob: 8, syms: vec![reserved], ..exo_graph::BlobFacts::default() }];
     compare(&empty, &facts);
     // Symbols after a gap in the ids are dropped, as the twin drops them.

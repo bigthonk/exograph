@@ -144,7 +144,7 @@ csr-all_below = record {
 abbrev pub csr-edge_pairs {𝓁} : csr-edge_pairs-given {𝓁, _}
 csr-edge_pairs = record {
   loop-site = λ now. (now.site < length now.fwd_off.now)
-    × ((x : ℕ) → get_elem? now.fwd_off.now now.site ≡ Some x → length now.pairs ≤ x)
+    × ((x : ℕ) → get_elem? now.fwd_off.now now.site ≡ Some x → length now.pairs ≡ x)
     × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
         → (key_of v < now.sym_count) × InRow now.fwd_off.now now.fwd_dst.now (value_of v) (key_of v))
     × ((s d : ℕ) → s < now.site → InRow now.fwd_off.now now.fwd_dst.now s d → Has now.pairs (d * 4294967296 + s));
@@ -152,7 +152,7 @@ csr-edge_pairs = record {
   loop-at = λ now. (now.site + 1 < length now.fwd_off.now)
     × (get_elem? now.fwd_off.now now.site ≡ Some now.start)
     × (get_elem? now.fwd_off.now (now.site + 1) ≡ Some now.stop)
-    × (now.start ≤ now.at) × (now.at ≤ now.stop) × (length now.pairs ≤ now.at)
+    × (now.start ≤ now.at) × (now.at ≤ now.stop) × (length now.pairs ≡ now.at)
     × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
         → (key_of v < now.sym_count) × InRow now.fwd_off.now now.fwd_dst.now (value_of v) (key_of v))
     × ((s d : ℕ) → s < now.site → InRow now.fwd_off.now now.fwd_dst.now s d → Has now.pairs (d * 4294967296 + s))

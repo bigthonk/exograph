@@ -74,12 +74,13 @@ pub struct Primary {
     pub fwd_res: Vec<u8>,
     ghost forward: {
         specs.Ascends fwd_off (length fwd_dst) × (length fwd_off ≡ length sites + 1) × specs.AllBelow fwd_dst (length syms)
+      × (length fwd_res ≡ length fwd_dst)
     },
     ghost tables: {
         specs.Ascends str_off (length str_text) × specs.Ascends file_sym (length syms) × specs.Ascends file_site (length sites)
       × (length file_sym ≡ length files + 1) × (length file_site ≡ length files + 1)
     },
-    ghost counts: { (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967295) },
+    ghost counts: { (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967296) },
 }
 
 /// The code graph of one snapshot.
@@ -109,12 +110,15 @@ pub struct Graph {
     pub dir_file: Vec<u32>,
     ghost forward: {
         specs.Ascends fwd_off (length fwd_dst) × (length fwd_off ≡ length sites + 1) × specs.AllBelow fwd_dst (length syms)
+      × (length fwd_res ≡ length fwd_dst)
     },
     ghost tables: {
         specs.Ascends str_off (length str_text) × specs.Ascends file_sym (length syms) × specs.Ascends file_site (length sites)
       × (length file_sym ≡ length files + 1) × (length file_site ≡ length files + 1)
     },
-    ghost reverse: { specs.Ascends rev_off (length rev_src) × (length rev_off ≡ length syms + 1) },
+    ghost reverse: {
+        specs.Ascends rev_off (length rev_src) × (length rev_off ≡ length syms + 1) × (length rev_src ≡ length fwd_dst)
+    },
     ghost transposed: { specs.Transposed fwd_off fwd_dst rev_off rev_src },
 }
 
@@ -293,6 +297,9 @@ fn dedup_pairs(sorted: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 
 impl Graph {
     /// Builds the graph of a snapshot from its facts and the edges its linker found.
+    /// `edges` must be in the linker's order, by `(src_file, src_ref)`, as
+    /// `exo_graph::link` returns them: one pass attaches them to the sites, so an edge
+    /// out of that order is dropped.
     #[total]
     pub fn build(snapshot: &Snapshot, facts: &[BlobFacts], edges: &[Edge]) -> Result<Graph, InputError> {
         let normal = match normalise(snapshot, facts) {
@@ -467,7 +474,7 @@ pub fn assemble(normal: &Normal<'_>, edges: &[Edge]) -> Result<Primary, InputErr
     }
 
     // Sites and edges are both in (file, local_id) order: one pass over each.
-    if edges.len() > LIMIT {
+    if edges.len() > 4294967295 {
         return Err(InputError::TooLarge);
     }
     let mut fwd_off: Vec<u32> = Vec::with_capacity(sites.len() + 1);
@@ -498,7 +505,7 @@ pub fn assemble(normal: &Normal<'_>, edges: &[Edge]) -> Result<Primary, InputErr
             }
             next += 1;
         }
-        if fwd_dst.len() > LIMIT {
+        if fwd_dst.len() > 4294967295 {
             return Err(InputError::TooLarge);
         }
         fwd_off.push(fwd_dst.len() as u32);
@@ -525,10 +532,10 @@ pub fn primary(
     fwd_dst: Vec<u32>,
     fwd_res: Vec<u8>,
 ) -> Option<Primary> {
-    if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967295 {
+    if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967296 {
         return None;
     }
-    if fwd_off.len() != sites.len() + 1 {
+    if fwd_off.len() != sites.len() + 1 || fwd_res.len() != fwd_dst.len() {
         return None;
     }
     if str_text.len() >= 4294967296 || file_sym.len() != files.len() + 1 || file_site.len() != files.len() + 1 {
@@ -636,6 +643,7 @@ fn reverse_rows(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> (Vec<u32>
     ensures { specs.Ascends result.0 (length result.1) }
     ensures { (s d : ℕ) → specs.InRow fwd_off.now fwd_dst.now s d → specs.InRow result.0 result.1 d s }
     ensures { (s d : ℕ) → specs.InRow result.0 result.1 d s → specs.InRow fwd_off.now fwd_dst.now s d }
+    ensures { length result.1 ≡ length fwd_dst.now }
 {
     let pairs = sorted(edge_pairs(fwd_off, fwd_dst, sym_count));
     (split_rows(&pairs, sym_count), values_of(&pairs))
@@ -647,7 +655,7 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
     requires { specs.Ascends fwd_off.now (length fwd_dst.now) }
     requires { length fwd_off.now ≤ 4294967296 }
     requires { specs.AllBelow fwd_dst.now sym_count }
-    ensures { length result ≤ length fwd_dst.now }
+    ensures { length result ≡ length fwd_dst.now }
     ensures {
         (i v : ℕ) → get_elem? result i ≡ Some v
       → (specs.key_of v < sym_count) × specs.InRow fwd_off.now fwd_dst.now (specs.value_of v) (specs.key_of v)
