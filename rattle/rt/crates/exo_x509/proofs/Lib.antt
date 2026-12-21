@@ -36,7 +36,7 @@ from Rattle.exo_x509_rt.specs.Sig use
 from Rattle.exo_rsa_rt.specs use hash_len, hash_of
 from Rattle.exo_x509_rt.specs.Name use all_ok, cons_head, label_len, label_ok, split_dots, strip_dot
 from Rattle.core.specs.Sequences.Slice use Gets
-from Rattle.exo_ecdsa_rt.specs use Inverts, Point, Rep, be, der_signature, jplain, key_of, verifies, which
+from Rattle.exo_ecdsa_rt.specs use Point, Rep, be, der_signature, jplain, key_of, verifies, which
 from Rattle.exo_ecdsa_rt.types use BadKey, BadSignature, EcdsaError, Curve as exo-Curve
 from Rattle.exo_x509_rt.specs.Sig use EcVerdict, ec_which, hash_of_alg
 from native.List use take
@@ -897,14 +897,12 @@ sig-verify_ec-returns-clause-ok known got =
     | inr rt ↦
         let r = rt.0.0 in
         let t = rt.0.1 in
-        let verdict : Inverts (ec_which known.args.curve)
-              → verifies (ec_which known.args.curve) q (hash_of (hash_of_alg known.args.algorithm) known.args.message.now)
+        let verdict : verifies (ec_which known.args.curve) q (hash_of (hash_of_alg known.args.algorithm) known.args.message.now)
                   (be r) (be t) ≡ true =
-            λ inv.
-              let i = known.verify.ensures.sec1 r t rt.1 q rep (subst Inverts (sym wk) inv) in
-              let v : verifies (which k.ctx.curve) q known.deref.result.now (be r) (be t) ≡ true =
-                  not-false _ (λ f. grind_qf (i.1 f, ok)) in
-              ec-moved k.ctx.curve known.args.curve q _ _ _ _ true wk dig v in
+            let i = known.verify.ensures.verdict r t rt.1 q rep in
+            let v : verifies (which k.ctx.curve) q known.deref.result.now (be r) (be t) ≡ true =
+                not-false _ (λ f. grind_qf (i.1 f, ok)) in
+            ec-moved k.ctx.curve known.args.curve q _ _ _ _ true wk dig v in
         (ecdsa, q, keyq, (r, t, rt.1, verdict))
     ]
 
@@ -942,9 +940,8 @@ sig-verify_ec-returns-clause-err known x got =
                 let r = rt.0.0 in
                 let t = rt.0.1 in
                 inr ( r, t, rt.1
-                    , λ inv.
-                        let i = known.verify.ensures.sec1 r t rt.1 q rep (subst Inverts (sym wk) inv) in
-                        ec-moved k.ctx.curve known.args.curve q _ _ _ _ false wk dig (i.0 bad) )
+                    , let i = known.verify.ensures.verdict r t rt.1 q rep in
+                      ec-moved k.ctx.curve known.args.curve q _ _ _ _ false wk dig (i.0 bad) )
             ] in
         inr (xb, ecdsa, q, keyq, why)
     ]

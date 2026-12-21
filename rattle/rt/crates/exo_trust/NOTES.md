@@ -17,8 +17,9 @@ are what this crate's are built on:
   since an anchor is trusted by its subject and key.
 - `verify_signature` is total. Its `Ok` means `specs.Verified`: RFC 8017 verification
   (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key. For an EC key, it means FIPS 186-5
-  ECDSA verification over the given message, under exo_ecdsa_rt's hypothesis `Inverts`
-  (the curve's p is prime).
+  ECDSA verification over the given message. Since #182 that takes no hypothesis:
+  exo_ecdsa_rt proves its curves' p prime, and exo_x509_rt uses its `verdict` clause in
+  place of the `Inverts`-guarded `sec1`.
 - `matches_dns_name` and `matches_ip` are total. Their results are `specs.any_dns` (RFC
   6125, section 6.4) and `specs.any_ip`.
 
@@ -142,8 +143,8 @@ extends several of these, as described in the next list):
   `verify_signature` accepted the certificate's signature over its own TBSCertificate
   bytes, under the key of the certificate above it. For the top certificate, the key is
   the anchor's. `Verified` is RFC 8017 for RSA keys. For EC keys, the key is a point on its
-  curve, the signature is strict DER, and FIPS 186-5 accepts it, given exo_ecdsa_rt's
-  hypothesis `Inverts` (the curve's p is prime).
+  curve, the signature is strict DER, and FIPS 186-5 accepts it (when this was written,
+  given exo_ecdsa_rt's hypothesis `Inverts`, which #182 proved).
 - **The leaf names the host** (`names_host`, now part of `leaf_passes` and so of
   `check_leaf`'s `passes` and of `trusted_path`). The third follow-up replaced this
   definition with an exact one, below. In this follow-up, the leaf has a subjectAltName,
@@ -280,8 +281,8 @@ Still not proved, and why:
 
 - **That `Ok` means RSA or ECDSA "mathematically" verifies.** This crate relies on
   exo_x509_rt's `Verified`. That rests on exo_rsa_rt's and exo_ecdsa_rt's specs of RFC
-  8017 and FIPS 186-5, and on exo_ecdsa_rt's hypothesis `Inverts` (the curve's p is
-  prime). Nothing here adds to or weakens that.
+  8017 and FIPS 186-5 (with no hypothesis left since #182). Nothing here adds to or
+  weakens that.
 - **`Err` reasons.** Only the shape of `Ok` is specified, beyond `bad_len` and `empty`.
   For example, nothing says that `UnknownIssuer` means "no path exists". The search's
   completeness is not stated, so a refusal is checked by the tests only.

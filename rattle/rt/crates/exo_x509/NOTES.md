@@ -73,8 +73,9 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
     (exo_ecdsa_rt's `verifies`) on that point and the algorithm's digest of the message
     (exo_rsa_rt's `hash_of`). `BadSignature` means the signature is not strict DER or
     `verifies` rejects it; `Unsupported` means an RSA algorithm or bytes that are not a
-    point. The `verifies` part holds given `Inverts` (the curve's p is prime), the
-    hypothesis that exo_ecdsa_rt's own contract takes;
+    point. The `verifies` part takes no hypothesis: it comes from exo_ecdsa_rt's
+    `verdict` clause, since exo_ecdsa_rt proves its curves' p prime (`inverts`, #182).
+    Earlier it was stated under `Inverts → …`, from the `sec1` clause;
   - any other key gives `Unsupported`.
 - **Host-name matching is a byte-level RFC 6125 spec** (`specs/Name.antt`).
   `matches_dns_name names host ≡ specs.any_dns names host` and `matches_ip names ip ≡
@@ -114,7 +115,7 @@ nameConstraints from `is_known`.
   `expect-read`, `expect-step`, `read-step` and `opt-step` turn `TbsIs` into
   `FieldsOk`; `split-label` says the first label is the bytes before the first dot;
   `strip-snoc` says what dropping a trailing dot does after `split_last`; `verify_ec`'s
-  two clauses carry exo_ecdsa_rt's `KeyAt` point into `verify`'s `sec1` clause
+  two clauses carry exo_ecdsa_rt's `KeyAt` point into `verify`'s `verdict` clause
   (`ec-moved` renames its curve and digest).
 
 ## Differences from the twin (none observable)
@@ -143,10 +144,6 @@ nameConstraints from `is_known`.
 
 ## Not proved (open goals and limits)
 
-- **ECDSA rests on `Inverts`.** The EC verdict is stated under the hypothesis that the
-  curve's p is prime (`Inverts`), as exo_ecdsa_rt's `sec1` clause is. Without it the
-  contract still says that `Ok` needs an ECDSA algorithm, a point and a strict-DER
-  signature.
 - **Only the `Ok` direction for parsing.** The contracts say what an `Ok` implies; a
   certificate that breaks them gets an `Err`. That every well-formed certificate gets an
   `Ok` (completeness), and which error it gets, is not stated.
