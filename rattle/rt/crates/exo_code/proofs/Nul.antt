@@ -1,0 +1,87 @@
+-- Lemmas for the NUL scan that `is_binary` walks.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_code_rt.specs use has_nul_in
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+nil_clear : (m : ℕ) → has_nul_in m [] ≡ false
+unfolding has_nul_in
+nil_clear zero = refl
+nil_clear (suc _) = refl
+
+-- A zero byte inside the scanned prefix makes `has_nul_in` true.
+pub nul_found : (n : ℕ) (xs : List ℕ) (i : ℕ) → i < n → get_elem? xs i ≡ Some 0 → has_nul_in n xs ≡ true
+unfolding has_nul_in
+nul_found zero _ _ lt _ = absurd (omega only lt)
+nul_found (suc _) [] _ _ hit = absurd (none-ne-some 0 hit)
+nul_found (suc n) (b ∷ rest) zero _ hit =
+  let b0 : b ≡ 0 = some-injective b 0 hit in
+  ap (λ x. has_nul_in (suc n) (x ∷ rest)) b0
+nul_found (suc n) (b ∷ rest) (suc i) lt hit =
+  (elim (eqb b 0) as (λ bit. eqb b 0 ≡ bit → has_nul_in (suc n) (b ∷ rest) ≡ true) [
+    | true ↦ λ same. ap (λ c. cond c true (has_nul_in n rest)) same
+    | false ↦ λ same.
+      ap (λ c. cond c true (has_nul_in n rest)) same
+        ∙ nul_found n rest i (omega only lt) hit ])
+    refl
+
+-- Seeing a nonzero byte extends a clear prefix by one.
+pub nul_step : (i : ℕ) (xs : List ℕ) (b : ℕ)
+  → has_nul_in i xs ≡ false
+  → get_elem? xs i ≡ Some b
+  → b ≢ 0
+  → has_nul_in (suc i) xs ≡ false
+unfolding has_nul_in
+nul_step zero [] _ _ hit _ = absurd (none-ne-some _ hit)
+nul_step zero (x ∷ _) b _ hit nz =
+  let xb : x ≡ b = some-injective x b hit in
+  let xnz : x ≢ 0 = λ same. nz (sym xb ∙ same) in
+  let clear_head : eqb x 0 ≡ false = grind only xnz in
+  ap (λ c. cond c true false) clear_head
+nul_step (suc _) [] _ clear _ _ = clear
+nul_step (suc i) (x ∷ rest) b clear hit nz =
+  (elim (eqb x 0) as (λ bit. eqb x 0 ≡ bit → has_nul_in (suc (suc i)) (x ∷ rest) ≡ false) [
+    | true ↦ λ same. absurd (grind only (clear, same))
+    | false ↦ λ same.
+      let rest_clear : has_nul_in i rest ≡ false =
+        sym (ap (λ c. cond c true (has_nul_in i rest)) same) ∙ clear in
+      ap (λ c. cond c true (has_nul_in (suc i) rest)) same
+        ∙ nul_step i rest b rest_clear hit nz ])
+    refl
+
+-- A clear scan of a longer prefix is clear on every shorter prefix.
+pub nul_shorter : (n m : ℕ) (xs : List ℕ) → n ≤ m → has_nul_in m xs ≡ false → has_nul_in n xs ≡ false
+unfolding has_nul_in
+nul_shorter zero _ _ _ _ = refl
+nul_shorter (suc n) m [] _ _ = nil_clear (suc n)
+nul_shorter (suc n) zero _ le _ = absurd (omega only le)
+nul_shorter (suc n) (suc m) (b ∷ rest) le clear =
+  (elim (eqb b 0) as (λ bit. eqb b 0 ≡ bit → has_nul_in (suc n) (b ∷ rest) ≡ false) [
+    | true ↦ λ same. absurd (grind only (clear, same))
+    | false ↦ λ same.
+      let rest_clear : has_nul_in m rest ≡ false =
+        sym (ap (λ c. cond c true (has_nul_in m rest)) same) ∙ clear in
+      ap (λ c. cond c true (has_nul_in n rest)) same
+        ∙ nul_shorter n m rest (omega only le) rest_clear ])
+    refl
+
+-- Past the end, the scan is the scan of the whole list.
+pub nul_whole : (n : ℕ) (xs : List ℕ) → length xs ≤ n → has_nul_in n xs ≡ has_nul_in (length xs) xs
+unfolding has_nul_in
+nul_whole zero [] _ = refl
+nul_whole zero (_ ∷ _) le = absurd (omega only le)
+nul_whole (suc _) [] _ = refl
+nul_whole (suc n) (b ∷ rest) le =
+  (elim (eqb b 0) as (λ bit. eqb b 0 ≡ bit → has_nul_in (suc n) (b ∷ rest) ≡ has_nul_in (suc (length rest)) (b ∷ rest)) [
+    | true ↦ λ same.
+      ap (λ c. cond c true (has_nul_in n rest)) same
+        ∙ sym (ap (λ c. cond c true (has_nul_in (length rest) rest)) same)
+    | false ↦ λ same.
+      ap (λ c. cond c true (has_nul_in n rest)) same
+        ∙ nul_whole n rest (omega only le)
+        ∙ sym (ap (λ c. cond c true (has_nul_in (length rest) rest)) same) ])
+    refl

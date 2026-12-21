@@ -1,0 +1,546 @@
+//! The Rust twin's unit tests that need no repository, ported. Differential tests
+//! against the twin are in `differential.rt`.
+//!
+//! The tests are in the Rust dialect so that they can compare dialect types with `==`.
+
+#![dialect(Rust)]
+
+use exo_git::{FileEntry, Kind, MODE_GITLINK, Oid, TreeListing, hash_object};
+
+use crate::codec::{CacheError, decode_record, encode_record};
+use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe};
+use crate::index::{
+    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build, snapshot,
+    update,
+};
+use crate::record::{Options, Parse, Record, TextClass, analyze, classify, count_lines};
+use crate::repo::listing_of;
+use crate::report::summary;
+use crate::store::CacheDir;
+use crate::xedge::package_key;
+
+fn lang(name: &str) -> Option<Lang> {
+    Lang::from_name(name)
+}
+
+fn is_err_cache<T: Drop>(r: Result<T, CacheError>) -> bool {
+    match r {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn is_length_err<T: Drop>(r: Result<T, CacheError>) -> bool {
+    match r {
+        Err(CacheError::Length) => true,
+        _ => false,
+    }
+}
+
+#[unconfined]
+fn same_record(a: &Record, b: &Record) -> bool {
+    a.meta == b.meta && a.syms == b.syms && a.refs == b.refs && a.deps == b.deps && a.apis == b.apis
+}
+
+const RUST_A: &[u8] =
+    b"/// Doc.\npub struct A;\nimpl A {\n    fn m(&self) { helper(); }\n}\nfn helper() {}\n";
+const CARGO: &[u8] =
+    b"[package]\nname = \"a\"\nversion = \"1.0.0\"\n\n[dependencies]\nb = \"2\"\n";
+const PROTO: &[u8] = b"package p.v1;\nimport \"common/m.proto\";\nservice S {\n  rpc A (X) returns (Y);\n  rpc B (X) returns (Y);\n}\n";
+const ROUTES_PY: &[u8] = b"@app.route(\"/a/<id>\", methods=[\"GET\", \"POST\"])\ndef a(id):\n    pass\n";
+
+#[test]
+#[unconfined]
+#[partial]
+fn the_tables_are_the_siblings_tables() {
+    let mut i = 0;
+    while i < exo_syntax::LANGUAGES.len() {
+        let name = exo_syntax::LANGUAGES[i];
+        let found = Lang::from_name(name).unwrap();
+        assert!(found.code() as usize == i + 1);
+        assert!(found.name() == name);
+        assert!(Lang::from_code(found.code()) == Some(found));
+        i += 1;
+    }
+    assert!(Lang::from_code(0).is_none());
+    assert!(Lang::from_code(12).is_none());
+    assert!(Lang::from_name("cobol").is_none());
+    let paths = [
+        ("Cargo.toml", "cargo"),
+        ("web/package.json", "npm"),
+        ("pyproject.toml", "pyproject"),
+        ("setup.cfg", "setup.cfg"),
+        ("go.mod", "go.mod"),
+        ("pom.xml", "pom"),
+        ("Gemfile", "gemfile"),
+        ("a/App.csproj", "csproj"),
+        ("x.gemspec", "gemspec"),
+        ("requirements-dev.txt", "requirements"),
+        ("requirements/base.txt", "requirements"),
+    ];
+    let mut p = 0;
+    while p < paths.len() {
+        let (path, name) = paths[p];
+        assert!(exo_syntax::manifest_kind(path) == Some(name));
+        let kind = ManifestKind::of_path(path).unwrap();
+        assert!(kind.name() == name);
+        assert!(ManifestKind::from_code(kind.code()) == Some(kind));
+        p += 1;
+    }
+    assert!(ManifestKind::of_path("src/lib.rs").is_none());
+    assert!(ManifestKind::from_code(0).is_none());
+    assert!(ManifestKind::from_code(11).is_none());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn extensions_name_the_ten_grammars() {
+    let cases: &[(&str, Option<&str>)] = &[
+        ("src/lib.rs", Some("rust")),
+        ("a/b/tool.py", Some("python")),
+        ("stubs/x.pyi", Some("python")),
+        ("web/app.js", Some("javascript")),
+        ("web/App.jsx", Some("javascript")),
+        ("web/app.mjs", Some("javascript")),
+        ("web/app.cjs", Some("javascript")),
+        ("web/app.ts", Some("typescript")),
+        ("web/types.d.ts", Some("typescript")),
+        ("web/App.tsx", Some("tsx")),
+        ("cmd/main.go", Some("go")),
+        ("src/A.java", Some("java")),
+        ("ext/fast.c", Some("c")),
+        ("ext/fast.h", Some("c")),
+        ("ext/fast.cc", Some("cpp")),
+        ("ext/fast.cpp", Some("cpp")),
+        ("ext/fast.hpp", Some("cpp")),
+        ("ext/FAST.CPP", Some("cpp")),
+        ("ext/fast.h++", Some("cpp")),
+        ("src/A.cs", Some("c_sharp")),
+        ("lib/a.rb", Some("ruby")),
+        ("a.gemspec", Some("ruby")),
+        ("Gemfile", Some("ruby")),
+        ("Rakefile", Some("ruby")),
+        ("README.md", None),
+        ("Cargo.toml", None),
+        ("package.json", None),
+        ("api.proto", None),
+        ("Makefile", None),
+        ("LICENSE", None),
+        (".gitignore", None),
+        ("weird.", None),
+        ("Gemfile.lock", None),
+        ("a.b/Gemfile", Some("ruby")),
+        ("x.r\u{17f}", None),
+        ("", None),
+    ];
+    let mut i = 0;
+    while i < cases.len() {
+        let (path, want) = cases[i];
+        let want = match want {
+            Some(name) => lang(name),
+            None => None,
+        };
+        assert!(detect_lang(path, b"") == want);
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_shebang_decides_only_without_an_extension() {
+    assert!(detect_lang("bin/run", b"#!/usr/bin/env python3\nprint(1)\n") == lang("python"));
+    assert!(detect_lang("bin/run", b"#!/usr/bin/python3.12\n") == lang("python"));
+    assert!(detect_lang("bin/cli", b"#!/usr/bin/env -S node --no-warnings\n") == lang("javascript"));
+    assert!(detect_lang("bin/cli", b"#!/usr/bin/env A=1 B=2 pypy3\n") == lang("python"));
+    assert!(detect_lang("bin/tool", b"#!/usr/bin/ruby\n") == lang("ruby"));
+    assert!(detect_lang("bin/tool", b"#! \t /usr/bin/ruby3.3 -w") == lang("ruby"));
+    assert!(detect_lang("bin/tool", b"#!\xc2\xa0/usr/bin/nodejs\n") == lang("javascript"));
+    assert!(detect_lang("bin/dev", b"#!/bin/sh\nexec node x\n").is_none());
+    assert!(detect_lang("bin/dev.sh", b"#!/usr/bin/env python\n").is_none());
+    assert!(detect_lang("notes.txt", b"#!/usr/bin/env python\n").is_none());
+    assert!(detect_lang("bin/x", b"#!").is_none());
+    assert!(detect_lang("bin/x", b"#").is_none());
+    assert!(detect_lang("bin/x", b"").is_none());
+    assert!(detect_lang("bin/x", b"#!/usr/bin/env").is_none());
+    assert!(detect_lang("bin/x", b"#!/usr/bin/env -S\n").is_none());
+    assert!(detect_lang("bin/x", b"#!/usr/bin/\n").is_none());
+    assert!(detect_lang("bin/x", b"\xff\xfe#!python").is_none());
+    assert!(detect_lang("bin/x", b"#!/usr/bin/\xff\xfe\n").is_none());
+    assert!(detect_lang("bin/x", b"#!python\xff\n").is_none());
+    let mut long = b"#!".to_vec();
+    let mut n = 0;
+    while n < 250 {
+        long.push(b' ');
+        n += 1;
+    }
+    long.extend_from_slice(b"python\n");
+    assert!(detect_lang("bin/x", &long) == lang("python"));
+    long.insert(2, b' ');
+    assert!(detect_lang("bin/x", &long).is_none());
+    assert!(detect_lang("Rakefile", b"#!/usr/bin/env python\n") == lang("ruby"));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn path_helpers_and_recipes() {
+    assert!(basename("a/b/c.rs") == "c.rs");
+    assert!(basename("c.rs") == "c.rs");
+    assert!(basename("a/") == "");
+    assert!(extension_lang("a/b.tar.GZ") == Some(None));
+    assert!(extension_lang("a.b/c").is_none());
+    assert!(extension_lang("a.rs/c").is_none());
+    assert!(extension_lang("x.RS") == Some(lang("rust")));
+    let cargo = recipe("crates/a/Cargo.toml", lang("python"));
+    assert!(cargo.lang.is_none());
+    assert!(cargo.manifest.unwrap().name() == "cargo");
+    let gemfile = recipe("Gemfile", None);
+    assert!(gemfile.lang == lang("ruby"));
+    assert!(gemfile.manifest.unwrap().name() == "gemfile");
+    let script = recipe("bin/run", lang("python"));
+    assert!(script.lang == lang("python") && script.manifest.is_none());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn contents_are_classified_as_the_reference_does() {
+    assert!(classify(b"0123456789", 9) == TextClass::Oversize);
+    assert!(classify(b"0123456789", 10) == TextClass::Text);
+    assert!(classify(b"\x00\x01\x02", 100) == TextClass::Binary);
+    assert!(classify(b"caf\xe9\n", 100) == TextClass::NotUtf8);
+    assert!(classify(b"\x00\x01\x02", 2) == TextClass::Oversize);
+    assert!(classify(b"", 0) == TextClass::Text);
+    let mut late = Vec::new();
+    let mut n = 0;
+    while n < 8000 {
+        late.push(b'a');
+        n += 1;
+    }
+    late.push(0);
+    assert!(classify(&late, 1 << 20) == TextClass::Text);
+    late[7999] = 0;
+    assert!(classify(&late, 1 << 20) == TextClass::Binary);
+    assert!(count_lines(b"") == 0);
+    assert!(count_lines(b"a") == 1);
+    assert!(count_lines(b"a\n") == 1);
+    assert!(count_lines(b"a\nb") == 2);
+    assert!(count_lines(b"\n\n") == 2);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_content_gets_its_rows_its_language_and_its_parse_status() {
+    let record = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
+    assert!(record.meta.lang == lang("rust"));
+    assert!(record.meta.parse == Parse::Ok);
+    assert!(record.meta.size == RUST_A.len() as u64 && record.meta.lines == 6);
+    assert!(record.syms.len() == 3);
+    assert!(record.syms[0].local_id == 0 && record.syms[0].kind == "struct" && record.syms[0].qname == "A");
+    assert!(record.syms[1].parent == Some(0) && record.syms[1].kind == "method");
+    assert!(record.syms[2].kind == "function" && record.syms[2].qname == "helper");
+    assert!(record.refs.len() == 2);
+    assert!(record.deps.is_empty());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn manifests_text_and_odd_bytes() {
+    let cargo = analyze("Cargo.toml", CARGO, &Options::DEFAULT);
+    assert!(cargo.meta.lang.is_none() && cargo.meta.parse == Parse::None);
+    assert!(cargo.meta.manifest_read);
+    assert!(cargo.deps.len() == 2);
+    let plain = analyze("notes/Cargo.toml.txt", CARGO, &Options::DEFAULT);
+    assert!(plain.deps.is_empty() && plain.meta.manifest.is_none());
+    let js = analyze("web/app.js", b"function f() { return 1; }\n", &Options::DEFAULT);
+    assert!(js.meta.lang == lang("javascript") && js.meta.parse == Parse::Ok);
+    assert!(js.syms.len() == 1);
+    let not_utf8 = analyze("b.rs", b"fn a() {}\n\xff\xfe", &Options::DEFAULT);
+    assert!(not_utf8.meta.class == TextClass::NotUtf8);
+    assert!(not_utf8.syms.is_empty());
+    let binary = analyze("c.rs", b"fn a() {}\0", &Options::DEFAULT);
+    assert!(binary.meta.class == TextClass::Binary && binary.meta.lang.is_none());
+    let script = analyze("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n", &Options::DEFAULT);
+    assert!(script.meta.shebang == lang("python") && script.meta.lang == lang("python"));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn interfaces_are_read_after_the_walk() {
+    let py = analyze("srv.py", ROUTES_PY, &Options::DEFAULT);
+    assert!(py.apis.len() == 2);
+    let proto = analyze("api.proto", PROTO, &Options::DEFAULT);
+    assert!(proto.meta.lang.is_none());
+    assert!(proto.apis.len() == 2);
+    assert!(proto.refs.len() == 1);
+    assert!(analyze("api.proto", b"service S {\0 rpc A (X) returns (Y); }", &Options::DEFAULT).apis.is_empty());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn records_round_trip_and_the_bytes_are_canonical() {
+    let records = [
+        analyze("src/a.rs", RUST_A, &Options::DEFAULT),
+        analyze("Cargo.toml", CARGO, &Options::DEFAULT),
+        analyze("api.proto", PROTO, &Options::DEFAULT),
+        analyze("srv.py", ROUTES_PY, &Options::DEFAULT),
+        Record::not_text(u64::MAX, TextClass::Oversize),
+        Record::not_text(0, TextClass::Unreadable),
+    ];
+    let mut i = 0;
+    while i < records.len() {
+        let key = "0123456789abcdef0123456789abcdef01234567";
+        let bytes = encode_record(key, &records[i]);
+        let (found_key, found) = decode_record(&bytes).unwrap();
+        assert!(found_key == key);
+        assert!(same_record(&found, &records[i]));
+        assert!(encode_record(&found_key, &found) == bytes);
+        i += 1;
+    }
+    let record = Record::not_text(1, TextClass::Binary);
+    let mut long = String::new();
+    let mut n = 0;
+    while n < 65 {
+        long.push('a');
+        n += 1;
+    }
+    assert!(decode_record(&encode_record(&long, &record)).unwrap().0 == "");
+    assert!(decode_record(&encode_record("é", &record)).unwrap().0 == "");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn damaged_records_are_refused_and_never_panic() {
+    let record = analyze("src/a.rs", RUST_A, &Options::DEFAULT);
+    let good = encode_record("ab", &record);
+    assert!(is_length_err(decode_record(&[])));
+    assert!(is_length_err(decode_record(&good[..31])));
+    let mut len = 0;
+    while len < good.len() {
+        assert!(is_err_cache(decode_record(&good[..len])));
+        len += 1;
+    }
+    let mut at = 0;
+    while at < good.len() {
+        let mut bit = 0;
+        while bit < 8 {
+            let mut bad = good.clone();
+            bad[at] ^= 1 << bit;
+            assert!(is_err_cache(decode_record(&bad)));
+            bit += 1;
+        }
+        at += 1;
+    }
+    let mut longer = good.clone();
+    longer.push(0);
+    assert!(is_length_err(decode_record(&longer)));
+}
+
+#[derive(Drop, Default)]
+struct MemSource {
+    blobs: Vec<(Oid, Vec<u8>)>,
+    broken: Vec<Oid>,
+    sizes: u64,
+    reads: Vec<Oid>,
+}
+
+impl MemSource {
+    #[unconfined]
+    fn add(&mut self, bytes: &[u8]) -> Oid {
+        let oid = hash_object(Kind::Blob, bytes);
+        let mut i = 0;
+        let mut found = false;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == oid {
+                found = true;
+            }
+            i += 1;
+        }
+        if !found {
+            self.blobs.push((oid, bytes.to_vec()));
+        }
+        oid
+    }
+}
+
+impl BlobSource for MemSource {
+    #[unconfined]
+    fn size(&mut self, oid: &Oid) -> Result<u64, String> {
+        self.sizes += 1;
+        let mut i = 0;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == *oid {
+                return Ok(self.blobs[i].1.len() as u64);
+            }
+            i += 1;
+        }
+        Err(format!("no object {oid}"))
+    }
+
+    #[unconfined]
+    fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String> {
+        self.reads.push(*oid);
+        let mut b = 0;
+        while b < self.broken.len() {
+            if self.broken[b] == *oid {
+                return Err(String::from("corrupt: bad delta"));
+            }
+            b += 1;
+        }
+        let mut i = 0;
+        while i < self.blobs.len() {
+            if self.blobs[i].0 == *oid {
+                return Ok(self.blobs[i].1.clone());
+            }
+            i += 1;
+        }
+        Err(format!("no object {oid}"))
+    }
+}
+
+const SMALL: Options = Options { max_text_bytes: 4096 };
+
+const MAIN_RS: &str = "mod util;\nuse crate::util::round;\n\nfn main() {\n    let x = round(2);\n    helper(x);\n}\n\nfn helper(n: u32) -> u32 {\n    n\n}\n";
+const UTIL_RS: &str = "/// Rounds.\npub fn round(n: u32) -> u32 {\n    n\n}\n\npub struct Price {\n    pub cents: u32,\n}\n";
+const APP_PY: &str = "from helpers import double\n\n\ndef run():\n    return double(2)\n";
+const HELPERS_PY: &str = "def double(n):\n    return n * 2\n";
+const RUN: &str = "#!/usr/bin/env python3\nimport os\n\n\ndef main():\n    return os.getcwd()\n";
+const MINI_CARGO: &str = "[package]\nname = \"mini\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
+
+#[unconfined]
+fn tree(source: &mut MemSource, files: &[(&str, &[u8])]) -> Vec<Listed> {
+    let mut listed = Vec::new();
+    let mut i = 0;
+    while i < files.len() {
+        listed.push(Listed { path: files[i].0.to_string(), oid: source.add(files[i].1) });
+        i += 1;
+    }
+    listed
+}
+
+#[unconfined]
+fn mini(source: &mut MemSource) -> Vec<Listed> {
+    let mut big = Vec::new();
+    let mut n = 0;
+    while n < 5000 {
+        big.push(b'x');
+        n += 1;
+    }
+    tree(
+        source,
+        &[
+            ("src/main.rs", MAIN_RS.as_bytes()),
+            ("src/util.rs", UTIL_RS.as_bytes()),
+            ("old/util_copy.rs", UTIL_RS.as_bytes()),
+            ("Cargo.toml", MINI_CARGO.as_bytes()),
+            ("py/app.py", APP_PY.as_bytes()),
+            ("py/helpers.py", HELPERS_PY.as_bytes()),
+            ("bin/run", RUN.as_bytes()),
+            ("web/app.js", b"function f() { return 1; }\n"),
+            ("web/package.json", b"{\"name\": \"web\"}\n"),
+            ("logo.png", b"\x89PNG\x00\x00binary"),
+            ("latin.txt", b"caf\xe9\n"),
+            ("big.txt", &big),
+            ("README.md", b"# mini\n"),
+        ],
+    )
+}
+
+#[unconfined]
+fn scratch(source: &mut MemSource, files: &[Listed], options: &Options) -> Indexed {
+    update(Inputs::default(), files, source, &mut NoCache, options)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_small_tree_becomes_a_linked_graph() {
+    let mut source = MemSource::default();
+    let files = mini(&mut source);
+    let indexed = scratch(&mut source, &files, &SMALL);
+    assert!(indexed.inputs.oids.len() == indexed.inputs.metas.len());
+    assert!(indexed.inputs.oids.len() == indexed.inputs.facts.len());
+    assert!(indexed.run.errors.is_empty());
+    assert!(indexed.run.extracted == 12);
+    assert!(source.sizes == 12);
+    assert!(source.reads.len() == 11);
+    let report = summary(&indexed.inputs);
+    assert!(report.files == 13 && report.contents == 12);
+    assert!(report.files_without_language == 6);
+    let graph = build(&indexed.inputs).unwrap();
+    assert!(graph.file_count() == 13);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn an_empty_list_is_an_empty_graph() {
+    let mut source = MemSource::default();
+    let indexed = scratch(&mut source, &[], &SMALL);
+    assert!(indexed.inputs.files.is_empty());
+    let graph = build(&indexed.inputs).unwrap();
+    assert!(graph.file_count() == 0 && graph.edge_count() == 0);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_listing_leaves_out_submodules_and_paths_that_are_not_text() {
+    let oid = hash_object(Kind::Blob, b"x");
+    let listing = TreeListing {
+        entries: vec![
+            FileEntry { path: b"a.rs".to_vec(), mode: 0o100644, oid },
+            FileEntry { path: b"bad\xff.rs".to_vec(), mode: 0o100644, oid },
+            FileEntry { path: b"link".to_vec(), mode: 0o120000, oid },
+            FileEntry { path: b"vendor/lib".to_vec(), mode: MODE_GITLINK, oid },
+        ],
+        skipped_malformed: 3,
+    };
+    let listed = listing_of(&listing);
+    assert!(listed.files.len() == 2);
+    assert!(listed.files[0].path == "a.rs" && listed.files[1].path == "link");
+    assert!(listed.skipped_non_utf8 == 1 && listed.submodules == 1 && listed.skipped_malformed == 3);
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn package_names_are_compared_the_way_their_ecosystem_does() {
+    assert!(package_key("pypi", "Acme_Pricing") == "acme-pricing");
+    assert!(package_key("pypi", "acme.-_pricing") == "acme-pricing");
+    assert!(package_key("pypi", "_x__Y_") == "x-y");
+    assert!(package_key("cargo", "pricing_core") == "pricing-core");
+    assert!(package_key("nuget", "Acme.Core") == "acme.core");
+    assert!(package_key("npm", "@Acme/Web") == "@Acme/Web");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn two_contents_with_one_short_id_do_not_meet_in_the_graph() {
+    let mut a = [7u8; 20];
+    let mut b = [7u8; 20];
+    a[19] = 1;
+    b[19] = 2;
+    let (a, b) = (Oid::from_bytes(&a).unwrap(), Oid::from_bytes(&b).unwrap());
+    assert!(blob_id(&a) == blob_id(&b));
+    let mut source = MemSource::default();
+    source.blobs.push((a, b"fn a() {}\n".to_vec()));
+    source.blobs.push((b, b"fn b() {}\n".to_vec()));
+    let files = vec![
+        Listed { path: String::from("1.rs"), oid: b },
+        Listed { path: String::from("2.rs"), oid: a },
+        Listed { path: String::from("3.rs"), oid: b },
+    ];
+    let indexed = scratch(&mut source, &files, &SMALL);
+    assert!(indexed.run.id_collisions == 2);
+    assert!(indexed.inputs.files.len() == 1);
+    assert!(indexed.inputs.files[0].path == "2.rs");
+}

@@ -1,0 +1,37 @@
+-- Specs that the contracts of exo_code_rt name. A clause writes `specs.NAME`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb,
+    not, take, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌≥◌
+from native.List use get_elem?, get_or
+
+abbrev pub header_len : ℕ
+header_len = 32
+
+abbrev pub max_key_bytes : ℕ
+max_key_bytes = 64
+
+abbrev pub binary_prefix : ℕ
+binary_prefix = 8000
+
+abbrev pub shebang_line_cap : ℕ
+shebang_line_cap = 256
+
+-- The first `n` bytes of `bytes`, or all of them when `bytes` is shorter.
+abbrev pub prefix : ℕ → List ℕ → List ℕ
+prefix n bytes = take n bytes
+
+-- True when some byte of the first `min n (length bytes)` bytes is zero.
+unfoldable pub has_nul_in : ℕ → List ℕ → Bool
+has_nul_in zero _ = false
+has_nul_in (suc _) [] = false
+has_nul_in (suc n) (b ∷ rest) = cond (eqb b 0) true (has_nul_in n rest)
+
+-- The shebang reader looks at `#!` and at most 256 bytes of the first line.
+abbrev pub shebang_window : ℕ
+shebang_window = 2 + shebang_line_cap
+
+-- A reader position that stays inside the slice.
+abbrev pub within : ℕ → ℕ → Type 0
+within at len = at ≤ len

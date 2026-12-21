@@ -1,0 +1,40 @@
+//! exo_code_rt: the native Rattle rewrite of `//rust/crates/exo_code` (issue #10).
+//! The files of one commit become the linked graph of `exo_graph`, through `exo_git`
+//! (the files and their contents) and `exo_syntax` (the rows of each content).
+//!
+//! Detection, classification, line counts and the facts-cache codec are total: they
+//! end and do not panic on any input. Extraction, linking and the IO edge call
+//! Rust-dialect crates whose roots are `.rs` files, so those functions are unconfined.
+
+#![targets("x86_64-linux")]
+
+mod codec;
+mod detect;
+mod index;
+mod record;
+mod repo;
+mod report;
+mod store;
+mod xedge;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod differential;
+
+pub use codec::{CacheError, FORMAT_VERSION, RULES_VERSION, decode_record, encode_record};
+pub use detect::{
+    Lang, ManifestKind, Recipe, basename, detect_lang, extension_lang, recipe, shebang_lang,
+};
+pub use index::{
+    BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, RunError, RunStats,
+    blob_id, build, snapshot, update,
+};
+pub use record::{
+    BlobMeta, DEFAULT_MAX_TEXT_BYTES, Options, Parse, Record, TextClass, analyze, classify,
+    count_lines, is_binary,
+};
+pub use repo::{Error, Listing, RepoIndex, index_commit, index_repo, listing_of, update_repo};
+pub use report::{LangCount, Summary, summary};
+pub use store::CacheDir;
+pub use xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, derive as derive_xedges, package_key};
