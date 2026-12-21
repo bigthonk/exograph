@@ -34,11 +34,11 @@ pub data AllOk : List ℕ → Type 0 where
     → AllOk xs
 
 -- The `[3]` field's contents: exactly one SEQUENCE, with nothing after it, whose
--- contents are AllOk and not empty (`SIZE (1..MAX)`).
+-- contents are AllOk and not empty (`SIZE (1..MAX)`). Stated as "there is such a
+-- reading", so bytes that `tlv` can't read are not ExtsOk.
 abbrev pub ExtsOk : List ℕ → Type 0
 ExtsOk v =
-    (tag : ℕ) (inner rest : List ℕ) → tlv v ≡ Some (tag, inner, rest)
-      → (tag ≡ 48) × (rest ≡ []) × AllOk inner × (inner ≡ [] → ⊥)
+    (inner : List ℕ) × (tlv v ≡ Some (48, inner, [])) × AllOk inner × (inner ≡ [] → ⊥)
 
 -- The fields of a TBSCertificate: a run of TLVs to the end, where each one tagged `[3]`
 -- (0xa3, the extensions) is ExtsOk.
@@ -47,10 +47,10 @@ pub data FieldsOk : List ℕ → Type 0 where
   field : (xs : List ℕ) (tag : ℕ) (v rest : List ℕ) → tlv xs ≡ Some (tag, v, rest)
     → (tag ≡ 163 → ExtsOk v) → FieldsOk rest → FieldsOk xs
 
--- A certificate fails closed when the TBSCertificate, the first TLV inside the outer
--- one, has fields that are FieldsOk.
+-- A certificate fails closed when the input is one SEQUENCE, with nothing after it,
+-- whose first TLV is a SEQUENCE (the TBSCertificate) with FieldsOk fields. Stated as
+-- "there is such a reading", so bytes that `tlv` can't read do not fail closed.
 abbrev pub CertFailsClosed : List ℕ → Type 0
 CertFailsClosed der =
-    (t1 : ℕ) (cert r1 : List ℕ) → tlv der ≡ Some (t1, cert, r1)
-      → (t2 : ℕ) (tbs r2 : List ℕ) → tlv cert ≡ Some (t2, tbs, r2)
-      → FieldsOk tbs
+    (cert tbs rest : List ℕ) × (tlv der ≡ Some (48, cert, [])) × (tlv cert ≡ Some (48, tbs, rest))
+      × FieldsOk tbs

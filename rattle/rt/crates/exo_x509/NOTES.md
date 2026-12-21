@@ -27,10 +27,11 @@ refused.
   `boolean` have matching contracts, and every read is shown to shrink what is left,
   which is the measure of each loop over a SEQUENCE.
 - **`parse` fails closed** on extensions (`specs/Extensions.antt`). Its contract is
-  `result ≡ Ok c → specs.CertFailsClosed der`. For every reading of the input by
-  `tlv`, the TBSCertificate (the first TLV inside the outer one) is a run of TLVs that
-  ends exactly at its end (`FieldsOk`), and each field tagged `[3]` holds exactly one
-  SEQUENCE, with nothing after it, whose contents:
+  `result ≡ Ok c → specs.CertFailsClosed der`. `CertFailsClosed` says that there is a
+  reading of the input by `tlv` (a function, so the only one) as one SEQUENCE, with
+  nothing after it, whose first TLV is a SEQUENCE (the TBSCertificate) whose fields are a
+  run of TLVs that ends exactly at its end (`FieldsOk`). Each field tagged `[3]` is
+  `ExtsOk`: exactly one SEQUENCE, with nothing after it, whose contents
   - are not empty (`SIZE (1..MAX)`);
   - are a run of SEQUENCEs that ends exactly at the end (`AllOk`);
   - consist of entries that are each exactly `OID, [BOOLEAN of 00 or FF], OCTET
@@ -38,7 +39,8 @@ refused.
     OID is one of the five processed extensions: basicConstraints, keyUsage,
     extKeyUsage, subjectAltName and nameConstraints (`IsKnown`).
 
-  So a returned certificate has no unknown critical extension and no malformed
+  Every predicate asks for a reading to exist, so bytes that `tlv` can't read satisfy
+  none of them. So a returned certificate has no unknown critical extension and no malformed
   extension entry. `extensions` has the same property as `ExtsOk`.
 
 The proofs were checked against broken code. If the refusal of unknown critical
@@ -100,9 +102,9 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
   against the twin on 21 certificates against 6 issuers, also with a changed byte in
   the signed part.
 - **Only the `Ok` direction.** The contracts say what an `Ok` implies: the DER reader
-  reads what `tlv` reads, and a returned certificate fails closed. That a certificate
-  which breaks the spec gets an `Err` follows, since `CertFailsClosed` is about every
-  reading. That every well-formed certificate gets an `Ok` (completeness) is not stated.
+  reads what `tlv` reads, and a returned certificate fails closed. Since the
+  predicates are false on bytes that break them, a certificate that breaks them gets an
+  `Err`. That every well-formed certificate gets an `Ok` (completeness) is not stated.
 - **Duplicate extensions** are refused (`DuplicateExtension`), but that is tested, not
   proved. Proving it would need `AllOk` to carry the ids seen so far.
 - **The `[3]` field only in version 3** is tested, not stated in `CertFailsClosed`.
@@ -165,7 +167,7 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
 |---|---|
 | Code, `src/*.rt` without tests | 1,510 (1,222 without comments and blank lines) |
 | Specs, `specs/*.antt` | 122 |
-| Proofs, `proofs/*.antt` | 241 |
+| Proofs, `proofs/*.antt` | 246 |
 | Tests, `src/tests.rt`, `src/tests/*.rt` | 1,221 (47 of them vectors), 27 tests |
 
 The twin's `src/*.rs` without tests is 856 lines (with its Display impl). The rest is the DER reader (447 lines,

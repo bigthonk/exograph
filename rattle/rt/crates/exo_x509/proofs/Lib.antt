@@ -19,11 +19,6 @@ from std.Path use subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (with_elements)
 
--- `tlv` is a function: two readings of the same bytes have the same contents.
-pub tlv_contents : (xs : List ℕ) (a b : ℕ) (v w r s : List ℕ)
-    → tlv xs ≡ Some (a, v, r) → tlv xs ≡ Some (b, w, s) → w ≡ v
-tlv_contents xs a b v w r s e1 e2 = grind_qf (e1, e2)
-
 -- Bytes of length 0 are no bytes.
 pub nil_of_empty : (xs : List ℕ) → eqb (length xs) 0 ≡ true → xs ≡ []
 nil_of_empty [] _ = refl
@@ -71,23 +66,22 @@ cert-extensions-entries-preserved known h =
       (step _ _ _ (known.expect-entry.ensures.reads _ known.in_ok-entry.is) known.prove h)
 
 -- At the end of the loop nothing is left, so the whole list is AllOk; and the list is
--- the contents of the one TLV in `value`.
+-- the contents of the one SEQUENCE in `value`, with nothing after it.
 pub cert-extensions-returns {𝓁} : cert-extensions-returns-goal {𝓁}
-cert-extensions-returns known _ _ tag inner rest h =
+cert-extensions-returns known _ _ =
     let empty : known.entries.list.rest.now ≡ [] =
         nil_of_empty _ (sym known.is_empty-2.ensures.value ∙ known.entries-test.is) in
     let all : AllOk known.in_ok-entries.field-0.now =
         known.entries.invariant (subst AllOk (sym empty) done) in
-    let same : inner ≡ known.in_ok-entries.field-0.now =
-        grind_qf (known.expect-entries.ensures.reads _ known.in_ok-entries.is,
-                  known.new-outer.ensures.value, h) in
-    let reads = known.expect-entries.ensures.reads _ known.in_ok-entries.is in
     let ended : known.borrow-expect.new.rest.now ≡ [] =
         known.finish.ensures.value known.in_ok-finish.is in
-    ( grind_qf (reads, known.new-outer.ensures.value, h)
-    , grind_qf (reads, known.new-outer.ensures.value, h, ended)
-    , subst AllOk (sym same) all
-    , λ e. grind_qf (e, same, known.is_empty.ensures.value, known.if-is_empty.is)
+    let one : tlv known.args.value.now ≡ Some (48, known.in_ok-entries.field-0.now, []) =
+        grind_qf (known.expect-entries.ensures.reads _ known.in_ok-entries.is,
+                  known.new-outer.ensures.value, ended) in
+    ( known.in_ok-entries.field-0.now
+    , one
+    , all
+    , λ e. grind_qf (e, known.is_empty.ensures.value, known.if-is_empty.is)
     )
 
 -- ---- parse: no field of the TBSCertificate is an unchecked `[3]`
@@ -159,16 +153,27 @@ cert-parse-prove-in-Some known h =
     known.prove-10
       (field _ _ _ _ r.1 (λ _. known.extensions-ext.ensures.value _ known.in_ok-ext.is) h)
 
--- Nothing is left after the fields, and the TBSCertificate is the first TLV inside the
--- one TLV of the input.
+-- Nothing is left after the fields, the TBSCertificate is the first TLV inside the
+-- one TLV of the input, and both are SEQUENCEs.
 pub cert-parse-returns {𝓁} : cert-parse-returns-goal {𝓁}
-cert-parse-returns known _ _ t1 cert r1 e1 t2 tbs r2 e2 =
+cert-parse-returns known _ _ =
     let back : FieldsOk known.borrow-optional-4.new.rest.now → FieldsOk known.in_ok-tbs.field-0.value.now =
         elim known.match-optional.branch [ inl way ↦ way.prove-in-Some | inr way ↦ way.prove-in-None ] in
     let empty : known.borrow-optional-4.new.rest.now ≡ [] =
         known.finish-4.ensures.value known.in_ok-finish-4.is in
-    let is_cert : cert ≡ known.in_ok-cert.field-0.value.now =
-        grind_qf (known.read-cert.ensures.reads _ known.in_ok-cert.is, known.new-top.ensures.value, e1) in
-    let is_tbs : tbs ≡ known.in_ok-tbs.field-0.value.now =
-        grind_qf (known.read-tbs.ensures.reads _ known.in_ok-tbs.is, known.new-c.ensures.value, is_cert, e2) in
-    subst FieldsOk (sym is_tbs) (back (subst FieldsOk (sym empty) fields_end))
+    let top_end : known.borrow-read.new.rest.now ≡ [] =
+        known.finish.ensures.value known.in_ok-finish.is in
+    let e1 : tlv known.args.der.now ≡ Some (48, known.in_ok-cert.field-0.value.now, []) =
+        grind_qf (known.read-cert.ensures.reads _ known.in_ok-cert.is, known.new-top.ensures.value,
+                  top_end, known.if-tag-ne48.is) in
+    let e2 : tlv known.in_ok-cert.field-0.value.now
+          ≡ Some (48, known.in_ok-tbs.field-0.value.now, known.borrow-read-2.new.rest.now) =
+        grind_qf (known.read-tbs.ensures.reads _ known.in_ok-tbs.is, known.new-c.ensures.value,
+                  known.if-tag-ne48-2.is) in
+    ( known.in_ok-cert.field-0.value.now
+    , known.in_ok-tbs.field-0.value.now
+    , known.borrow-read-2.new.rest.now
+    , e1
+    , e2
+    , back (subst FieldsOk (sym empty) fields_end)
+    )
