@@ -27,7 +27,7 @@ from Rattle.exo_search_rt.crate.given use
     matcher-dedup_starts-given, matcher-impl-Matcher-literal_terms-given, matcher-impl-Matcher-terms_matching-given,
     matcher-impl-Matcher-match_text-given, matcher-impl-Matcher-line_pass-given, matcher-impl-Matcher-required_pass-given,
     matcher-impl-Matcher-whole_pass-given, matcher-impl-Matcher-with_options-given,
-    collect-annotate-given
+    collect-annotate-given, collect-collect-given
 
 abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
 glob-segment_match = record {
@@ -419,4 +419,19 @@ needle-impl-Needle-of_spellings = record {
     × Lead now.bytes-initial now.spell_ends × (spell_lo now.spell_ends (length now.spell_ends) ≡ length now.bytes-initial)
     × AllLe now.position_ends (length now.spell_ends);
   bytes-measure = λ now. length now.encoded - now.k;
+}
+
+abbrev pub collect-collect {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → (generics : _) → collect-collect-given {𝓁, _} generics
+collect-collect generics = record {
+  loop-i = λ now. now.i ≤ length now.inputs.now.files;
+  loop-i-measure = λ now. length now.inputs.files - now.i;
+  loop-at = λ now. now.at ≤ length now.inputs.now.oids;
+  loop-at-measure = λ now. length now.inputs.oids - now.at;
+  loop-sym = λ now. ⊤;
+  loop-place = λ now. ⊤;
+  loop-file = λ now. ⊤;
+  loop-entry = λ now. ⊤;
+  loop-k = λ now. ⊤;
 }
