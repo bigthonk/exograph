@@ -794,3 +794,68 @@ fn class_lookup_finds_every_member() {
         }
     }
 }
+
+// ---- where a match can start
+
+/// `compile::lead_byte` is the first byte of the UTF-8 form of every character; and the
+/// matches that a search without the skip and the stop finds (the same program with an
+/// empty `first_bytes` and `anchored_start` false), from every boundary of the table's
+/// texts, start with a byte of `first_bytes` when it is not empty and at 0 when the
+/// program is anchored (what `specs.FirstBytesOk` and `specs.AnchoredOk` say of every
+/// match, sampled), and are the ones the search with them finds. The table patterns are
+/// taken under their flags, with a few more.
+#[test]
+fn every_match_starts_where_the_search_looks() {
+    let mut code = 0u32;
+    while code <= 0x10FFFF {
+        if let Some(c) = char::from_u32(code) {
+            let mut buf = [0u8; 4];
+            assert_eq!(crate::compile::lead_byte(code), c.encode_utf8(&mut buf).as_bytes()[0] as usize, "{code:#x}");
+        }
+        code += 1;
+    }
+    let patterns = table_patterns(&["^a", r"\Ax", "a|^b", "(?m)^b", r"\bfoo", "é語", "(?i)straSSe", "[^a]", r"\d+|x?"]);
+    let mut starts = 0;
+    let mut skipping = 0;
+    let mut anchored = 0;
+    let mut scratch = Scratch::new();
+    for pattern in &patterns {
+        let regex = match Regex::new(pattern) {
+            Ok(regex) => regex,
+            Err(_) => continue,
+        };
+        let program = &regex.program;
+        let mut plain = program.clone();
+        plain.first_bytes = Vec::new();
+        plain.anchored_start = false;
+        if !program.first_bytes.is_empty() {
+            skipping += 1;
+        }
+        if program.anchored_start {
+            anchored += 1;
+        }
+        for text in super::cases::HAYS {
+            for at in 0..=text.len() {
+                if !text.is_char_boundary(at) {
+                    continue;
+                }
+                let found = crate::vm::search(&plain, &mut scratch, text, at, false);
+                assert_eq!(found, crate::vm::search(program, &mut scratch, text, at, false), "{pattern:?} on {text:?} from {at}");
+                let (s, _) = match found {
+                    Some(found) => found,
+                    None => continue,
+                };
+                starts += 1;
+                if !program.first_bytes.is_empty() {
+                    let b = text.as_bytes().get(s).copied();
+                    assert!(b.is_some(), "{pattern:?} on {text:?}: an empty match at the end, with first bytes");
+                    assert!(program.first_bytes[b.unwrap() as usize], "{pattern:?} on {text:?}: a match at {s}");
+                }
+                if program.anchored_start {
+                    assert_eq!(s, 0, "{pattern:?} on {text:?}");
+                }
+            }
+        }
+    }
+    assert!(starts > 1000 && skipping > 20 && anchored >= 2, "{starts} starts, {skipping} skipping, {anchored} anchored");
+}

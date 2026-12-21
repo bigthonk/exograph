@@ -58,12 +58,11 @@ impl Scratch {
     #[cfg(test)]
     #[total]
     pub(crate) fn near_wrap() -> Scratch {
-        let mut scratch = Scratch::new();
-        scratch.current.marks.resize(64, 1);
-        scratch.next.marks.resize(64, 2);
-        scratch.current.generation = u32::MAX - 3;
-        scratch.next.generation = u32::MAX - 3;
-        scratch
+        Scratch {
+            current: Threads::stale(64, 1, u32::MAX - 3),
+            next: Threads::stale(64, 2, u32::MAX - 3),
+            stack: Vec::new(),
+        }
     }
 }
 
@@ -84,6 +83,9 @@ struct Threads {
     marks: Vec<u32>,
     /// The current generation; never 0 once the set has been reset.
     generation: u32,
+    /// No mark is ahead of the generation, so the next generation starts with no
+    /// instruction present.
+    ghost below: { specs.MarksBelow marks generation },
 }
 
 impl Threads {
@@ -97,12 +99,30 @@ impl Threads {
         }
     }
 
-    /// Makes every instruction absent: the next generation, and every mark below it
-    /// after a wrap. The lists of threads stay; `reset` and `clear` empty them first.
+    /// An empty set of `size` instructions whose marks are all `mark`, at `generation`,
+    /// for the test of the wrap. No mark is ahead of the generation, here as always.
+    #[total]
+    fn stale(size: usize, mark: u32, generation: u32) -> Threads
+        requires { mark ≤ generation }
+    {
+        let mut marks: Vec<u32> = Vec::new();
+        marks.resize(size, mark);
+        Threads {
+            pcs: Vec::new(),
+            starts: Vec::new(),
+            marks,
+            generation,
+        }
+    }
+
+    /// Makes every instruction absent (`fresh`): the next generation, above every mark
+    /// (the type invariant), or after a wrap every mark 0 and the generation 1. The
+    /// lists of threads stay; `reset` and `clear` empty them first.
     #[total]
     fn advance(&mut self)
         ensures keeps { (self.new.pcs ≡ self.old.pcs) × (self.new.starts ≡ self.old.starts) }
         ensures marks { length self.new.marks ≡ length self.old.marks }
+        ensures fresh { (q : ℕ) → specs.Marked self.new q → ⊥ }
     {
         if self.generation == u32::MAX {
             let size = self.marks.len();
@@ -119,6 +139,7 @@ impl Threads {
     fn reset(&mut self, size: usize)
         ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
         ensures fits { specs.Fits self.new × (length self.new.marks ≡ size) }
+        ensures fresh { (q : ℕ) → specs.Marked self.new q → ⊥ }
     {
         self.pcs.clear();
         self.starts.clear();
@@ -132,6 +153,7 @@ impl Threads {
     fn clear(&mut self)
         ensures empty { (self.new.pcs ≡ []) × (self.new.starts ≡ []) }
         ensures fits { specs.Fits self.new × (length self.new.marks ≡ length self.old.marks) }
+        ensures fresh { (q : ℕ) → specs.Marked self.new q → ⊥ }
     {
         self.pcs.clear();
         self.starts.clear();
@@ -163,6 +185,11 @@ fn look_holds(look: Look, context: &Context) -> bool
     ensures holds {
         result ≡ true
         → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
+    }
+    ensures complete {
+        specs.look_unicode look ≡ false
+        → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
+        → result ≡ true
     }
 {
     let before = context.before;
@@ -228,6 +255,7 @@ pub(crate) fn class_contains(program: &Program, index: usize, c: char) -> bool
 #[total]
 fn steps_over(program: &Program, inst: Inst, c: Option<char>) -> bool
     ensures moves { result ≡ true → specs.Consumes program.now inst c }
+    ensures every { specs.ClassesSorted program.now.classes → specs.Consumes program.now inst c → result ≡ true }
 {
     match inst {
         Inst::Char(expected) => is_char(c, expected),
@@ -276,6 +304,13 @@ fn add_thread(
         × (stack.new ≡ [])
     }
     ensures reach { specs.AddsReached insts.now context.now stack.old start pc threads.old threads.new }
+    ensures complete {
+        length threads.old.marks ≡ length insts.now → stack.old ≡ []
+        → ((q : ℕ) → specs.Marked threads.old q → specs.Marked threads.new q)
+          × (pc < length insts.now → specs.Marked threads.new pc)
+          × (specs.Listed threads.old → specs.Listed threads.new)
+          × (specs.ClosedAt insts.now context.now threads.old → specs.ClosedAt insts.now context.now threads.new)
+    }
 {
     let mut turns: usize = 0;
     stack.push(pc);

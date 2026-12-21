@@ -1,0 +1,426 @@
+from RattleGenerated.Prelude use ThisTarget
+mod First ⦃this_target : ThisTarget⦄ where
+
+-- The bytes a match starts with: `compile::first_bytes` holds the first byte of every
+-- match, so the search may skip the others; and an anchored program matches only at 0.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, true, ℕ, ⊤, ◌⊎◌, ◌%◌, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use drop, get_elem?, length-set, set, take
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.crate.proofs.Search use OnStack, get-append-end, get-append-left, marked-back, marked-keep, marked-new, pending-step
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_regex_rt.specs use Accepts, Moves, AsciiOk, FirstGood, FirstWalk, InRanges, IsFirst, Leads, MovesBy, Runs, encode, lead_of
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from Rattle.exo_regex_rt.types use Jump, Match, Split, class-ClassSet, compile-Inst, compile-Program, hir-Look
+from Rattle.exo_regex_rt.crate.needs use
+    compile-mark_range-loop-byte-preserved-goal, compile-first_bytes-walk-preserved-goal,
+    compile-first_bytes-walk-preserved-2-goal, compile-first_bytes-returns-clause-starts-goal,
+    compile-compile-prove-goal
+
+-- One more byte marked; those before it stay.
+pub compile-mark_range-loop-byte-preserved {𝓁} : compile-mark_range-loop-byte-preserved-goal {𝓁}
+compile-mark_range-loop-byte-preserved known =
+  let inv = known.loop-byte.invariant in
+  let F = known.loop-byte.first in
+  let b = known.loop-byte.byte in
+  let marked : known.borrow-deref_mut.new ≡ set F b true =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let inside : b < length F = omega (inv.1, known.loop-byte-test.is) in
+  let same : length known.borrow-deref_mut.new ≡ length F = rw marked (length-set F b true) in
+  let next : (b + 1) % address_space known.target ≡ b + 1 =
+    grind (known.ranges-loop-byte.byte, known.loop-byte-test.is, known.ranges-if-hi-len.end) in
+  ( same ∙ inv.0
+  , omega (inv.1, same)
+  , λ c low below.
+      rw marked (elim (lt-or-ge c b) [
+          inl lt ↦ marked-keep true F b c (inv.2 c low lt)
+        | inr ge ↦
+            let at : c ≡ b = omega (ge, below, next) in
+            subst (λ r. get_elem? (set F b true) r ≡ Some true) (sym at) (marked-new true F b inside) ])
+  , λ c found. rw marked (marked-keep true F b c (inv.3 c found)) )
+
+-- ---- The walk of `first_bytes`
+
+-- What an instruction must satisfy once seen: not `Match`, and its characters' first
+-- bytes marked.
+abbrev GoodInst : compile-Inst → List class-ClassSet → List Bool → Type 0
+GoodInst Match _ _ = ⊥
+GoodInst (compile-Inst.Char c) classes first = c < 0x11_0000 → get_elem? first (lead_of c) ≡ Some true
+GoodInst (compile-Inst.Class index) classes first = (c : ℕ) (set : class-ClassSet)
+    → get_elem? classes index ≡ Some set → InRanges set.ranges c → c < 0x11_0000
+    → get_elem? first (lead_of c) ≡ Some true
+GoodInst _ _ _ = ⊤
+
+pub good-of : (insts : List compile-Inst) (classes : List class-ClassSet) (first : List Bool) (x : ℕ)
+    (v : compile-Inst) → get_elem? insts x ≡ Some v → GoodInst v classes first → FirstGood insts classes first x
+good-of insts classes first x (Jump t) found good =
+  (λ m. absurd (grind (found, m)), λ c f. absurd (grind (found, f)), λ i c set f. absurd (grind (found, f)))
+good-of insts classes first x (Split a b) found good =
+  (λ m. absurd (grind (found, m)), λ c f. absurd (grind (found, f)), λ i c set f. absurd (grind (found, f)))
+good-of insts classes first x (compile-Inst.Look l) found good =
+  (λ m. absurd (grind (found, m)), λ c f. absurd (grind (found, f)), λ i c set f. absurd (grind (found, f)))
+good-of insts classes first x compile-Inst.Fail found good =
+  (λ m. absurd (grind (found, m)), λ c f. absurd (grind (found, f)), λ i c set f. absurd (grind (found, f)))
+good-of insts classes first x Match found good = absurd good
+good-of insts classes first x (compile-Inst.Char d) found good =
+  ( λ m. absurd (grind (found, m))
+  , λ c f scalar. let same : d ≡ c = grind (found, f) in subst (λ k. get_elem? first (lead_of k) ≡ Some true) same (good (subst (λ k. k < 0x11_0000) (sym same) scalar))
+  , λ i c set f. absurd (grind (found, f)) )
+good-of insts classes first x (compile-Inst.Class index) found good =
+  ( λ m. absurd (grind (found, m))
+  , λ c f. absurd (grind (found, f))
+  , λ i c set f has inranges scalar.
+      let same : index ≡ i = grind (found, f) in
+      good c set (subst (λ k. get_elem? classes k ≡ Some set) (sym same) has) inranges scalar )
+
+-- More bytes marked keep an instruction good.
+pub good-grow : (insts : List compile-Inst) (classes : List class-ClassSet) (first first' : List Bool) (x : ℕ)
+    → ((b : ℕ) → get_elem? first b ≡ Some true → get_elem? first' b ≡ Some true)
+    → FirstGood insts classes first x → FirstGood insts classes first' x
+good-grow insts classes first first' x keeps good =
+  ( good.0
+  , λ c f scalar. keeps (lead_of c) (good.1 c f scalar)
+  , λ i c set f has inranges scalar. keeps (lead_of c) (good.2 i c set f has inranges scalar) )
+
+-- A turn that pops `x` and does nothing: `x` is seen already, or outside the program.
+pub first-pop : (insts : List compile-Inst) (classes : List class-ClassSet) (seen first : List Bool)
+    (S : List ℕ) (x : ℕ) → get_elem? S (length S - 1) ≡ Some x
+    → (x < length insts → get_elem? seen x ≡ Some true)
+    → FirstWalk insts classes seen first S → FirstWalk insts classes seen first (take (length S - 1) S)
+first-pop insts classes seen first S x last fine walk =
+  let P = λ (r : ℕ). get_elem? seen r ≡ Some true in
+  let step = λ (q : ℕ) (inside : q < length insts) (either : P q ⊎ OnStack S q).
+    pending-step P P S (take (length S - 1) S) x q last (λ m. m)
+      (λ same. subst P same (fine (subst (λ r. r < length insts) (sym same) inside)))
+      (λ r on. on) either in
+  ( walk.0
+  , walk.1
+  , λ inside. step 0 inside (walk.2 inside)
+  , λ pc q inst seen_pc found leads inside. step q inside (walk.3 pc q inst seen_pc found leads inside) )
+
+-- A turn that pops `x`, sees it, marks its characters and pushes where it leads.
+pub first-mark : (insts : List compile-Inst) (classes : List class-ClassSet) (seen first first' : List Bool)
+    (S S' : List ℕ) (x : ℕ) (inst : compile-Inst)
+    → get_elem? S (length S - 1) ≡ Some x
+    → x < length seen
+    → get_elem? insts x ≡ Some inst
+    → length first' ≡ 256
+    → ((b : ℕ) → get_elem? first b ≡ Some true → get_elem? first' b ≡ Some true)
+    → FirstGood insts classes first' x
+    → ((q : ℕ) → Leads inst x q → q < length insts → OnStack S' q)
+    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
+    → FirstWalk insts classes seen first S → FirstWalk insts classes (set seen x true) first' S'
+first-mark insts classes seen first first' S S' x inst last below found long keeps good pushes grows walk =
+  let P = λ (r : ℕ). get_elem? seen r ≡ Some true in
+  let P' = λ (r : ℕ). get_elem? (set seen x true) r ≡ Some true in
+  let step = λ (q : ℕ) (either : P q ⊎ OnStack S q).
+    pending-step P P' S S' x q last (λ m. marked-keep true seen x q m)
+      (λ same. subst P' same (marked-new true seen x below)) grows either in
+  ( long
+  , λ pc seen_pc. elim (marked-back true seen x pc seen_pc) [
+        inl same ↦ subst (λ r. FirstGood insts classes first' r) (sym same) good
+      | inr was ↦ good-grow insts classes first first' pc keeps (walk.1 pc was) ]
+  , λ inside. step 0 (walk.2 inside)
+  , λ pc q inst' seen_pc found' leads inside. elim (marked-back true seen x pc seen_pc) [
+        inl same ↦
+          let here : get_elem? insts pc ≡ Some inst = subst (λ r. get_elem? insts r ≡ Some inst) (sym same) found in
+          let same_inst : inst' ≡ inst = cc (sym found' ∙ here) in
+          let moved : Leads inst' x q = subst (λ r. Leads inst' r q) same leads in
+          inr (pushes q (subst (λ i. Leads i x q) same_inst moved) inside)
+      | inr was ↦ step q (walk.3 pc q inst' was found' leads inside) ] )
+
+-- A popped instruction outside the program, or seen already: nothing changes.
+pub compile-first_bytes-walk-preserved {𝓁} : compile-first_bytes-walk-preserved-goal {𝓁}
+compile-first_bytes-walk-preserved known =
+  let inv = known.walk.invariant in
+  let x = known.in-Some.field-0 in
+  let S = known.walk.stack in
+  let last : get_elem? S (length S - 1) ≡ Some x = sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let fine : x < length known.args.insts.now → get_elem? known.walk.seen x ≡ Some true =
+    elim known.after-if-pc-len-in-Some.branch [
+      inl way ↦ λ inside. absurd (omega (inside, way.if-pc-len.is, known.len-in-Some.ensures.value))
+    | inr way ↦ λ inside. grind (way.element-value.is, way.if-deref.is, way.deref.ensures.value) ] in
+  ( inv.0
+  , rw known.pop.ensures.rest
+      (first-pop known.args.insts.now known.args.classes.now known.walk.seen known.walk.first S x last fine inv.1) )
+
+-- A popped instruction seen for the first time: its characters marked, where it leads
+-- pushed.
+pub compile-first_bytes-walk-preserved-2 {𝓁} : compile-first_bytes-walk-preserved-2-goal {𝓁}
+compile-first_bytes-walk-preserved-2 known =
+  let inv = known.walk.invariant in
+  let insts = known.args.insts.now in
+  let classes = known.args.classes.now in
+  let x = known.in-Some.field-0 in
+  let S = known.walk.stack in
+  let S0 = known.borrow-pop.new in
+  let F = known.walk.first in
+  let last : get_elem? S (length S - 1) ≡ Some x = sym (rw known.in-Some.is at known.pop.ensures.last) in
+  let marked : known.borrow-deref_mut.new ≡ set known.walk.seen x true =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let below : x < length known.walk.seen = omega (known.if-pc-len.is, known.len-in-Some.ensures.value, inv.0) in
+  let inst = known.element-insts.value in
+  let found : get_elem? insts x ≡ Some inst = known.element-insts.is in
+  let pop_grows : (r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S0 r =
+    λ r on. rw known.pop.ensures.rest on in
+  let F' = known.match-insts.first in
+  let S' = known.match-insts.stack in
+  let parts : (length F' ≡ 256)
+      × ((b : ℕ) → get_elem? F b ≡ Some true → get_elem? F' b ≡ Some true)
+      × FirstGood insts classes F' x
+      × ((q : ℕ) → Leads inst x q → q < length insts → OnStack S' q)
+      × ((r : ℕ) → OnStack S0 r → OnStack S' r) =
+    elim known.match-insts.branch [
+      inl way ↦
+        let c = way.in-Char.field-0 in
+        let marks = way.mark_range.ensures in
+        let lead : way.lead_byte.result ≡ lead_of c = way.lead_byte.ensures.value ∙ ap lead_of way.code_of-code.ensures.value in
+        let lead2 : way.lead_byte-in-Char.result ≡ lead_of c = way.lead_byte-in-Char.ensures.value ∙ ap lead_of way.code_of-code.ensures.value in
+        ( rw way.first-is (marks.value ∙ inv.1.0)
+        , λ b f. rw way.first-is (marks.keeps b f)
+        , good-of insts classes F' x (compile-Inst.Char c) (rw way.in-Char.is at found)
+            (λ scalar. rw way.first-is (marks.marks (lead_of c) (omega (lead)) (omega (lead2))
+              (grind (inv.1.0, scalar))))
+        , λ q leads inside. absurd (rw way.in-Char.is at leads)
+        , λ r on. rw way.stack-is on )
+    | inr (inl way) ↦
+        let index = way.in-Class.field-0 in
+        let at : get_elem? insts x ≡ Some (compile-Inst.Class index) = rw way.in-Class.is at found in
+        let tail : ((q : ℕ) → Leads inst x q → q < length insts → OnStack S' q)
+            × ((r : ℕ) → OnStack S0 r → OnStack S' r) =
+          ( λ q leads inside. absurd (rw way.in-Class.is at leads)
+          , λ r on. rw way.stack-is on ) in
+        elim way.if-index-len.branch [
+          inl w ↦
+            let lr = w.loop-r.invariant in
+            ( rw way.first-is (rw w.first-is lr.1)
+            , λ b f. rw way.first-is (rw w.first-is (lr.2 b f))
+            , good-of insts classes F' x (compile-Inst.Class index) at
+                (λ c set has inranges scalar.
+                  let same : set ≡ w.element-classes.value = cc (sym has ∙ w.element-classes.is) in
+                  let k = inranges.0 in
+                  let ranged : get_elem? w.element-classes.value.ranges k ≡ Some (inranges.1, inranges.2) =
+                    subst (λ t. get_elem? t.ranges k ≡ Some (inranges.1, inranges.2)) same inranges.3 in
+                  let short : k < w.loop-r.r =
+                    omega (at_bound w.element-classes.value.ranges k ranged, w.loop-r-test.is, w.len-then-index-len.ensures.value) in
+                  rw way.first-is (rw w.first-is (lr.3 k inranges.1 inranges.2 c short ranged inranges.4 inranges.5 scalar)))
+            , tail.0
+            , tail.1 )
+        | inr w ↦
+            ( rw way.first-is (rw w.first-is inv.1.0)
+            , λ b f. rw way.first-is (rw w.first-is f)
+            , good-of insts classes F' x (compile-Inst.Class index) at
+                (λ c set has. absurd (omega (at_bound classes index has, w.if-index-len.is, way.len-in-Class.ensures.value)))
+            , tail.0
+            , tail.1 ) ]
+    | inr (inr (inl way)) ↦
+        let at = rw way.in-Look.is at found in
+        ( rw way.first-is inv.1.0
+        , λ b f. rw way.first-is f
+        , good-of insts classes F' x (compile-Inst.Look way.in-Look.field-0) at tt
+        , λ q leads inside.
+            let to : q ≡ x + 1 = rw way.in-Look.is at leads in
+            elim way.match-checked_add.branch [
+              inl w ↦
+                let sum : w.in-Some-checked_add.field-0 ≡ x + 1 =
+                  grind (w.in-Some-checked_add.is, way.checked_add.ensures.value) in
+                rw way.stack-is (rw w.stack-is (rw w.push-in-Some.ensures.value
+                  (length S0, subst (λ v. get_elem? (S0 ++ [ w.in-Some-checked_add.field-0 ]) (length S0) ≡ Some v)
+                    (sum ∙ sym to) (get-append-end S0 w.in-Some-checked_add.field-0))))
+            | inr w ↦ absurd (grind (w.in-None-checked_add.is, way.checked_add.ensures.value, to, inside,
+                known.ranges.insts-length, known.target-width, known.wide_words)) ]
+        , λ r on. elim way.match-checked_add.branch [
+              inl w ↦ rw way.stack-is (rw w.stack-is (rw w.push-in-Some.ensures.value
+                (on.0, get-append-left S0 [ w.in-Some-checked_add.field-0 ] on.0 r on.1)))
+            | inr w ↦ rw way.stack-is (rw w.stack-is on) ] )
+    | inr (inr (inr (inl way))) ↦
+        let a = way.in-Split.field-0 in
+        let b = way.in-Split.field-1 in
+        let S1 = way.borrow-push-in-Split.new in
+        let lift : (r : ℕ) → OnStack (S1 ++ [ b ]) r → OnStack S' r =
+          λ r on. rw way.stack-is (rw way.push-in-Split-2.ensures.value on) in
+        let lift1 : (r : ℕ) → OnStack (S0 ++ [ a ]) r → OnStack S' r =
+          λ r on. lift r (on.0, get-append-left S1 [ b ] on.0 r (rw way.push-in-Split.ensures.value on.1)) in
+        ( rw way.first-is inv.1.0
+        , λ c f. rw way.first-is f
+        , good-of insts classes F' x (Split a b) (rw way.in-Split.is at found) tt
+        , λ q leads inside. elim (rw way.in-Split.is at leads) [
+              inl to ↦ lift1 q (length S0,
+                subst (λ v. get_elem? (S0 ++ [ a ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 a))
+            | inr to ↦ lift q (length S1,
+                subst (λ v. get_elem? (S1 ++ [ b ]) (length S1) ≡ Some v) (sym to) (get-append-end S1 b)) ]
+        , λ r on. lift1 r (on.0, get-append-left S0 [ a ] on.0 r on.1) )
+    | inr (inr (inr (inr (inl way)))) ↦
+        let t = way.in-Jump.field-0 in
+        let lift : (r : ℕ) → OnStack (S0 ++ [ t ]) r → OnStack S' r =
+          λ r on. rw way.stack-is (rw way.push-in-Jump.ensures.value on) in
+        ( rw way.first-is inv.1.0
+        , λ c f. rw way.first-is f
+        , good-of insts classes F' x (Jump t) (rw way.in-Jump.is at found) tt
+        , λ q leads inside.
+            let to : q ≡ t = rw way.in-Jump.is at leads in
+            lift q (length S0, subst (λ v. get_elem? (S0 ++ [ t ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 t))
+        , λ r on. lift r (on.0, get-append-left S0 [ t ] on.0 r on.1) )
+    | inr (inr (inr (inr (inr way)))) ↦
+        ( rw way.first-is inv.1.0
+        , λ b f. rw way.first-is f
+        , good-of insts classes F' x compile-Inst.Fail (rw way.in-Fail.is at found) tt
+        , λ q leads inside. absurd (rw way.in-Fail.is at leads)
+        , λ r on. rw way.stack-is on ) ] in
+  ( rw marked (omega (inv.0, length-set known.walk.seen x true))
+  , rw marked (first-mark insts classes known.walk.seen F F' S S' x inst last below found
+      parts.0 parts.1 parts.2 parts.3 (λ r on. parts.4 r (pop_grows r on)) inv.1) )
+
+-- ---- Every match starts with a marked byte
+
+pub no-stack : (q : ℕ) → OnStack [] q → ⊥
+no-stack q on = absurd (grind (on.1))
+
+pub length-zero : (xs : List ℕ) → length xs ≡ 0 → xs ≡ []
+length-zero [] none = refl
+length-zero (x ∷ xs) none = absurd (grind (none))
+
+pub get-drop : (xs : List ℕ) (s : ℕ) → get_elem? (drop s xs) 0 ≡ get_elem? xs s
+get-drop [] zero = refl
+get-drop [] (suc s) = refl
+get-drop (x ∷ xs) zero = refl
+get-drop (x ∷ xs) (suc s) = get-drop xs s
+
+pub encode-lead : (c : ℕ) (rest : List ℕ) → get_elem? (encode c ++ rest) 0 ≡ Some (lead_of c)
+encode-lead c rest = grind
+
+-- The byte where a character starts is the first byte of its UTF-8 form.
+pub first-byte : (text : List ℕ) (s c : ℕ) (rest : List ℕ) → IsFirst (drop s text) c rest
+    → get_elem? text s ≡ Some (lead_of c)
+first-byte text s c rest first =
+  sym (get-drop text s) ∙ ap (λ t. get_elem? t 0) first.1 ∙ encode-lead c rest
+
+pub scalar-below : (c : ℕ) → IsScalar c → c < 0x11_0000
+scalar-below c scalar = grind (scalar)
+
+-- What the walk saw, it saw whole.
+pub seen-of : (insts : List compile-Inst) (classes : List class-ClassSet) (seen first : List Bool) (q : ℕ)
+    → (get_elem? seen q ≡ Some true) ⊎ OnStack [] q → get_elem? seen q ≡ Some true
+seen-of insts classes seen first q either = elim either [ inl here ↦ here | inr on ↦ absurd (no-stack q on) ]
+
+-- One move of a run that has read nothing yet, from a seen instruction.
+pub first-step : (insts : List compile-Inst) (classes : List class-ClassSet) (seen first : List Bool)
+    (p : compile-Program) (text : List ℕ) (s q a0 pc a : ℕ) (inst : compile-Inst)
+    → p.classes ≡ classes → AsciiOk p.classes p.ascii → FirstWalk insts classes seen first []
+    → get_elem? insts q ≡ Some inst → get_elem? seen q ≡ Some true → a0 ≡ s
+    → MovesBy p text inst q a0 pc a
+    → ((a ≡ s) × (pc < length insts → get_elem? seen pc ≡ Some true))
+      ⊎ ((b : ℕ) × (get_elem? text s ≡ Some b) × (get_elem? first b ≡ Some true))
+first-step insts classes seen first p text s q a0 pc a (Jump t) same_classes ascii walk found seen_q here mv =
+  inl (mv.1 ∙ here, λ inside. seen-of insts classes seen first pc (walk.3 q pc (Jump t) seen_q found mv.0 inside))
+first-step insts classes seen first p text s q a0 pc a (Split f g) same_classes ascii walk found seen_q here mv =
+  inl (mv.1 ∙ here, λ inside. seen-of insts classes seen first pc (walk.3 q pc (Split f g) seen_q found mv.0 inside))
+first-step insts classes seen first p text s q a0 pc a (compile-Inst.Look l) same_classes ascii walk found seen_q here mv =
+  inl (mv.1 ∙ here, λ inside. seen-of insts classes seen first pc (walk.3 q pc (compile-Inst.Look l) seen_q found mv.0 inside))
+first-step insts classes seen first p text s q a0 pc a (compile-Inst.Char c) same_classes ascii walk found seen_q here mv =
+  let at_s : IsFirst (drop s text) c mv.1 = subst (λ r. IsFirst (drop r text) c mv.1) here mv.2 in
+  inr (lead_of c, first-byte text s c mv.1 at_s, (walk.1 q seen_q).1 c found (scalar-below c at_s.0))
+first-step insts classes seen first p text s q a0 pc a (compile-Inst.Class index) same_classes ascii walk found seen_q here mv =
+  let c = mv.1 in
+  let at_s : IsFirst (drop s text) c mv.2 = subst (λ r. IsFirst (drop r text) c mv.2) here mv.3 in
+  let member : (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c =
+    elim mv.4 [
+      inl small ↦ let got = ascii index c small.0 small.1 in
+        (got.0, subst (λ l. get_elem? l index ≡ Some got.0) same_classes got.1, got.2)
+    | inr big ↦ (big.1, subst (λ l. get_elem? l index ≡ Some big.1) same_classes big.2, big.3) ] in
+  inr (lead_of c, first-byte text s c mv.2 at_s,
+    (walk.1 q seen_q).2 index c member.0 found member.1 member.2 (scalar-below c at_s.0))
+first-step insts classes seen first p text s q a0 pc a Match same_classes ascii walk found seen_q here mv = absurd mv
+first-step insts classes seen first p text s q a0 pc a compile-Inst.Fail same_classes ascii walk found seen_q here mv = absurd mv
+
+-- A run from the start at `s`: it has read nothing yet and is at an instruction the walk
+-- saw, or the character it read first starts with a marked byte.
+pub first-run : (insts : List compile-Inst) (classes : List class-ClassSet) (seen first : List Bool)
+    (p : compile-Program) (text : List ℕ) (s : ℕ)
+    → p.insts ≡ insts → p.classes ≡ classes → AsciiOk p.classes p.ascii → FirstWalk insts classes seen first []
+    → (trace : List (ℕ × ℕ)) (pc a : ℕ) → Runs p text 0 s trace pc a
+    → ((a ≡ s) × (pc < length insts → get_elem? seen pc ≡ Some true))
+      ⊎ ((b : ℕ) × (get_elem? text s ≡ Some b) × (get_elem? first b ≡ Some true))
+first-run insts classes seen first p text s same_insts same_classes ascii walk [] pc a run =
+  inl ( run.1
+      , λ inside.
+          let zero : pc ≡ 0 = run.0 in
+          subst (λ r. get_elem? seen r ≡ Some true) (sym zero)
+            (seen-of insts classes seen first 0 (walk.2 (omega (inside, zero)))) )
+first-run insts classes seen first p text s same_insts same_classes ascii walk (state ∷ trace) pc a run =
+  elim (first-run insts classes seen first p text s same_insts same_classes ascii walk trace state.0 state.1 run.0) [
+    inr found ↦ inr found
+  | inl before ↦
+      let moved = run.1 in
+      let at : get_elem? insts state.0 ≡ Some moved.0 =
+        subst (λ l. get_elem? l state.0 ≡ Some moved.0) same_insts moved.1 in
+      first-step insts classes seen first p text s state.0 state.1 pc a moved.0 same_classes ascii walk at
+        (before.1 (at_bound insts state.0 at)) before.0 moved.2 ]
+
+-- With nothing left on the stack, every match starts with a marked byte: no match is
+-- empty at its start, since `Match` was never seen.
+pub compile-first_bytes-returns-clause-starts {𝓁} : compile-first_bytes-returns-clause-starts-goal {𝓁}
+compile-first_bytes-returns-clause-starts known nonempty p same_insts same_classes ascii text s e accepts =
+  let inv = known.walk.invariant in
+  let insts = known.args.insts.now in
+  let classes = known.args.classes.now in
+  let empty : known.walk.stack ≡ [] = length-zero known.walk.stack (known.pop.ensures.some known.in-None.is) in
+  let walk : FirstWalk insts classes known.walk.seen known.walk.first [] = rw empty at inv.1 in
+  let m = accepts.0 in
+  let matched : get_elem? insts m ≡ Some Match = subst (λ l. get_elem? l m ≡ Some Match) same_insts accepts.2 in
+  elim (first-run insts classes known.walk.seen known.walk.first p text s same_insts same_classes ascii walk
+          accepts.1.0 m e accepts.1.1) [
+    inl before ↦ absurd ((walk.1 m (before.1 (at_bound insts m matched))).0 matched)
+  | inr found ↦ found ]
+
+-- ---- An anchored program
+
+-- A run either stays where it began, or makes a first move from there.
+pub first-move : (p : compile-Program) (text : List ℕ) (pc0 a0 : ℕ) (trace : List (ℕ × ℕ)) (pc a : ℕ)
+    → Runs p text pc0 a0 trace pc a
+    → ((pc ≡ pc0) × (a ≡ a0)) ⊎ ((pc1 : ℕ) × (a1 : ℕ) × Moves p text pc0 a0 pc1 a1)
+first-move p text pc0 a0 [] pc a run = inl run
+first-move p text pc0 a0 (state ∷ trace) pc a run =
+  elim (first-move p text pc0 a0 trace state.0 state.1 run.0) [
+    inl same ↦ inr (pc, a,
+      subst (λ q. Moves p text q a0 pc a) same.0 (subst (λ b. Moves p text state.0 b pc a) same.1 run.1))
+  | inr moved ↦ inr moved ]
+
+-- A program whose first instruction is `^` matches only at 0: its first move is that
+-- assertion, at the start of the match.
+pub anchored-zero : (p : compile-Program) (text : List ℕ) (s e : ℕ)
+    → get_elem? p.insts 0 ≡ Some (compile-Inst.Look hir-Look.Start) → Accepts p text s e → s ≡ 0
+anchored-zero p text s e start accepts =
+  elim (first-move p text 0 s accepts.1.0 accepts.0 e accepts.1.1) [
+    inl same ↦ absurd (grind (start, accepts.2, same.0))
+  | inr moved ↦
+      let move = moved.2 in
+      let same_inst : move.0 ≡ compile-Inst.Look hir-Look.Start = cc (sym move.1 ∙ start) in
+      let by = subst (λ i. MovesBy p text i 0 s moved.0 moved.1) same_inst move.2 in
+      grind (by.5.4) ]
+
+-- `compile`'s program: its skip and its stop are sound.
+pub compile-compile-prove {𝓁} : compile-compile-prove-goal {𝓁}
+compile-compile-prove known =
+  let insts = known.borrow-emit.new.insts in
+  let classes = known.args.classes in
+  let same_insts : insts ≡ known.deref-3.result.now = grind (known.deref-3.ensures.value) in
+  let same_classes : classes ≡ known.deref-4.result.now = grind (known.deref-4.ensures.value) in
+  let same_ascii : classes ≡ known.deref-6.result.now = grind (known.deref-6.ensures.value) in
+  let p : compile-Program = record { insts = insts; classes = classes; ascii = known.ascii_table-ascii.result;
+      first_bytes = known.first_bytes-first_bytes.result; anchored_start = known.after-match-first.anchored_start } in
+  let table : AsciiOk classes known.ascii_table-ascii.result =
+    subst (λ l. AsciiOk l known.ascii_table-ascii.result) (sym same_ascii) known.ascii_table-ascii.ensures.table in
+  ( λ nonempty text s e accepts.
+      known.first_bytes-first_bytes.ensures.starts nonempty p same_insts same_classes table text s e accepts
+  , λ anchored text s e accepts. elim known.after-match-first.branch [
+        inl way ↦
+          let at : get_elem? known.deref-5.result.now 0 ≡ Some way.in-Some.field-0.now =
+            (rw way.in-Some.is at known.first.ensures.value).1 in
+          let here : get_elem? insts 0 ≡ Some (compile-Inst.Look hir-Look.Start) =
+            grind (at, known.deref-5.ensures.value, way.in-Look.is, way.in-Start.is) in
+          anchored-zero p text s e here accepts
+      | inr way ↦ absurd (grind (anchored, way.anchored_start-is)) ] )
