@@ -448,14 +448,17 @@ const NEAR_PATTERNS: &[&str] = &[
     "[a-c&&b]", "[\\x41]", "[A]", "[-]", "[\\-]", "[]a]", "a\\b", "\\ba",
 ];
 
-/// The trees of a pattern, ours and the twin's, when both accept it.
+/// The trees of a pattern, ours and the twin's, when both accept it. The two crates
+/// must agree on whether it parses, and on whether it lowers.
 #[unconfined]
 fn trees(pattern: &str) -> Option<(crate::Ast, crate::Lowered, exo_regex::Ast, exo_regex::Lowered)> {
-    match (crate::parse(pattern), crate::lower(pattern), exo_regex::parse(pattern), exo_regex::lower(pattern)) {
+    let (ours_ast, twin_ast) = (crate::parse(pattern), exo_regex::parse(pattern));
+    let (ours_hir, twin_hir) = (crate::lower(pattern), exo_regex::lower(pattern));
+    assert_eq!(ours_ast.is_ok(), twin_ast.is_ok(), "{pattern:?}: whether it parses");
+    assert_eq!(ours_hir.is_ok(), twin_hir.is_ok(), "{pattern:?}: whether it lowers");
+    match (ours_ast, ours_hir, twin_ast, twin_hir) {
         (Ok(a), Ok(b), Ok(c), Ok(d)) => Some((a, b, c, d)),
-        (Err(_), _, Err(_), _) => None,
-        (_, Err(_), _, Err(_)) => None,
-        _ => panic!("{pattern:?}: the twin and this crate disagree on whether it parses"),
+        _ => None,
     }
 }
 

@@ -470,8 +470,8 @@ reused across all the patterns of a test, large and small, as the server reuses 
   the wrap of its generation counter, so that the searches cross the wrap;
 - the syntax tree (`parse`) and lowered form (`lower`) of every table pattern, compared
   by their `Debug` text; `escape`, and that an escaped text matches itself whole;
-- `==` on the syntax tree, on `Hir` and on `Lowered` over every pair of about 120
-  patterns that differ in one place and 280 table patterns (and on the `Repetition`,
+- `==` on the syntax tree, on `Hir` and on `Lowered` over every pair of about 110
+  patterns that differ in one place and 290 table patterns (and on the `Repetition`,
   `Group`, `ClassBracketed`, `ClassSetNode` or `ClassSetItem` at the top of two
   trees): the two crates say "equal" for the same pairs, and every tree equals itself
   and its clone. A second test builds values that differ in one leaf only, which
@@ -636,7 +636,7 @@ Counted with `wc -l`, comments included.
 | | lines |
 |---|---|
 | plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 763, `equal` 727, `hir` 597, `vm` 543, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 7,730 |
-| dialect code: the tests, the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 821 | 4,098 |
+| dialect code: the tests, the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 824 | 4,101 |
 | specs (`specs/Lib.antt`) | 807 |
 | proofs (`proofs/Checker.antt` 846, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 524, `proofs/Lib.antt` 447, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 3,880 |
 
