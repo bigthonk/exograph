@@ -15,7 +15,7 @@ from Rattle.exo_text_rt.crate.given use
     plan-impl-Parser-alternation-size-type, plan-impl-Parser-concat-size-type, plan-impl-Parser-group-size-type,
     plan-impl-Parser-alternation-given, plan-impl-Parser-concat-given, plan-impl-Parser-group-given,
     store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
-    store-impl-Stack-S-merged-given, index-eval-size-type, index-eval-given,
+    store-impl-Stack-S-merged-given, store-mem_stack-given, index-eval-size-type, index-eval-given,
     trigram-TrigramQuery-impl-Clone-clone-size-type, trigram-TrigramQuery-impl-Drop-drop-size-type,
     trigram-impl-Ord-for-TrigramQuery-cmp-size-type, trigram-cmp_parts-size-type, trigram-cmp_parts-given,
     plan-needs_at-size-type, trigram-impl-Hash-for-TrigramQuery-hash-size-type, trigram-hash_parts-size-type,
@@ -32,7 +32,8 @@ from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC, trigram-TrigramQuery-list-back
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
-from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
+use Rattle.exo_text_rt.specs.Stack as skt
+from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, KeysAscend, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
 from Prim.Native.Nat use suc, zero
 from native.List use get_elem?
 from RattleGenerated.Prelude use
@@ -145,7 +146,10 @@ run-impl-Table-parse = record {
 
 abbrev pub run-impl-Table-find {𝓁} : run-impl-Table-find-given {𝓁, _}
 run-impl-Table-find = record {
-  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ now.args.self.now.count);
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ now.args.self.now.count)
+      × ((es : List Entry) → TableOf now.args.self.now.table now.args.self.now.keys now.args.self.now.count es → KeysAscend es
+          → ((j : ℕ) (e : Entry) → get_elem? es j ≡ Some e → j < now.low → bytes_lt e.0 now.args.key.now ≡ true)
+            × ((j : ℕ) (e : Entry) → get_elem? es j ≡ Some e → now.high ≤ j → bytes_lt now.args.key.now e.0 ≡ true));
   loop-low-measure = λ now. now.high - now.low;
 }
 
@@ -481,7 +485,12 @@ plan-impl-Parser-group = record {
 abbrev pub store-impl-Stack-S-new {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → store-impl-Stack-S-new-given {𝓁, _} generics
 store-impl-Stack-S-new generics = record {
   loop-shadows = λ now. length now.shadows ≡ now.for-counter;
-  loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
+  loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs)
+      × ((datas : List RunData) → length now.runs ≡ length datas
+          → ((i : ℕ) (r : _) (d : RunData) → get_elem? now.runs i ≡ Some r → get_elem? datas i ≡ Some d
+              → (r.ids ≡ d.ids) × (r.removed ≡ d.removed) × (r.header.kind ≡ d.kind))
+          → (now.shadow ≡ skt.cover (drop now.i datas)) × (now.live ≡ skt.live_of (drop now.i datas))
+            × ((j : ℕ) (x : List ℕ) → now.i ≤ j → get_elem? now.shadows j ≡ Some x → x ≡ skt.cover (drop (j + 1) datas)));
   loop-i-measure = λ now. now.i;
 }
 
@@ -510,7 +519,16 @@ index-eval generics = record {
 -- A lookup and a merge read the runs in turn; reading one keeps their number.
 abbrev pub store-impl-Stack-S-lookup {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
 store-impl-Stack-S-lookup generics = record {
-  loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
+  loop-i = λ now. (length now.self.old.runs ≡ length now.args.self.old.runs)
+    × ((datas : List RunData)
+      → skt.RunsOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+          r.layout.postings_at r.header.kind r.limit d × generics.S-Source.holds r.source (run_bytes d)) now.args.self.old.runs datas
+      → skt.ShadowsOf now.args.self.old.shadows datas
+      → skt.RunsOf (λ r d. skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count
+          r.layout.postings_at r.header.kind r.limit d × generics.S-Source.holds r.source (run_bytes d)) now.self.old.runs datas
+        × (now.self.old.shadows ≡ now.args.self.old.shadows) × (now.self.old.live ≡ now.args.self.old.live)
+        × (now.self.old.kind ≡ now.args.self.old.kind) × (now.i ≤ length datas)
+        × (skt.look now.args.key.now [] datas ≡ skt.look now.args.key.now now.found (drop now.i datas)));
   loop-i-measure = λ now. length now.self.runs - now.i;
 }
 
@@ -518,6 +536,19 @@ abbrev pub store-impl-Stack-S-merged {𝓁} : ⦃the-string-String-read : string
 store-impl-Stack-S-merged generics = record {
   loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
   loop-i-measure = λ now. length now.self.runs - now.i;
+}
+
+-- The runs opened so far, one per file before `i`, each from the bytes of its data.
+abbrev pub store-mem_stack {𝓁} : store-mem_stack-given {𝓁, _}
+store-mem_stack = record {
+  loop-i = λ now. (length now.runs ≡ now.i) × (now.i ≤ length now.args.files.now)
+    × ((datas : List RunData)
+      → skt.RunsOf (λ f d. (f ≡ run_bytes d) × Valid d × Fits d × (length f ≤ 2 ^ 30) × (d.kind ≡ now.args.kind))
+          now.args.files.now datas
+      → (j : ℕ) (r : _) (d : RunData) → get_elem? now.runs j ≡ Some r → get_elem? datas j ≡ Some d
+      → skt.Opened r.ids r.removed r.table.table r.table.keys r.table.count r.layout.postings_at r.header.kind r.limit d
+        × (r.source.bytes ≡ run_bytes d));
+  loop-i-measure = λ now. length now.args.files - now.i;
 }
 
 -- A run file's name: the digits so far, then the ASCII digits still to come.

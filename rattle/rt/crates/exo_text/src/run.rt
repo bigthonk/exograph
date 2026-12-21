@@ -405,8 +405,17 @@ impl Table {
     }
 
     /// The position of `key`, by binary search.
+    ///
+    /// `of_entries`: in a table of entries whose keys ascend, `Some` names the entry with
+    /// that key, and `None` says that there is none.
     #[total]
-    pub fn find(&self, key: &[u8]) -> Option<usize> {
+    pub fn find(&self, key: &[u8]) -> Option<usize>
+        ensures of_entries {
+            (es : List rtwin.Entry) → rtwin.TableOf self.now.table self.now.keys self.now.count es → rtwin.KeysAscend es
+            → ((i : ℕ) → result ≡ Some i → (e : rtwin.Entry) × (get_elem? es i ≡ Some e) × (e.0 ≡ key.now))
+              × (result ≡ None → (j : ℕ) (e : rtwin.Entry) → get_elem? es j ≡ Some e → e.0 ≡ key.now → ⊥)
+        }
+    {
         let mut low = 0;
         let mut high = self.count;
         while low < high {
