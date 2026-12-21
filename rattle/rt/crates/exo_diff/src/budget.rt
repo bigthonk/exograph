@@ -22,12 +22,18 @@ impl Budget {
         Budget { left: steps }
     }
 
-    pub(crate) fn left(&self) -> u64 {
+    pub(crate) fn left(&self) -> u64
+        ensures { result ≡ self.now.left }
+    {
         self.left
     }
 
     /// Takes `steps` from the budget; `Stop::Work` when fewer are left.
-    pub(crate) fn spend(&mut self, steps: u64) -> Result<(), Stop> {
+    pub(crate) fn spend(&mut self, steps: u64) -> Result<(), Stop>
+        ensures ok { result ≡ Ok tt → (self.new.left + steps ≡ self.old.left) × (steps ≤ self.old.left) }
+        ensures err { (e : types.budget-Stop) → result ≡ Err e → self.new.left ≡ 0 }
+        ensures kept { self.new.left ≤ self.old.left }
+    {
         if steps > self.left {
             self.left = 0;
             return Err(Stop::Work);
@@ -37,7 +43,10 @@ impl Budget {
     }
 
     /// As [`Budget::spend`] for a count held as `usize`.
-    pub(crate) fn spend_len(&mut self, steps: usize) -> Result<(), Stop> {
+    pub(crate) fn spend_len(&mut self, steps: usize) -> Result<(), Stop>
+        ensures down { (0 < steps) → result ≡ Ok tt → self.new.left < self.old.left }
+        ensures kept { self.new.left ≤ self.old.left }
+    {
         self.spend(u64::try_from(steps).unwrap_or(u64::MAX))
     }
 }

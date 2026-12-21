@@ -96,7 +96,9 @@ fn hash_line(line: &[u8]) -> u64 {
 /// sized for every line being distinct. `None` when more than `max_probes` slots were
 /// tried in all, which at [`PROBES_PER_LINE`] a line only lines built to collide can
 /// cause; the caller then sorts instead, so the time stays bounded.
-pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>> {
+pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>>
+    ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
+{
     let mut capacity = 16usize;
     while capacity < all.len().saturating_mul(2) {
         capacity = capacity.checked_mul(2)?;
@@ -166,7 +168,9 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
 }
 
 /// The same tokens by sorting the lines: no hashing, `O(n log n)` comparisons.
-pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>> {
+pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
+    ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
+{
     let mut order: Vec<u32> = Vec::with_capacity(all.len());
     for i in 0..all.len() {
         let at = match u32::try_from(i) {

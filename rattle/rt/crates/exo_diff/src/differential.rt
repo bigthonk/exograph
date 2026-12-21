@@ -16,6 +16,7 @@ use crate::{diff_lines, diff_lines_limited, hunks_apply};
 
 type H4 = (u32, u32, u32, u32);
 
+#[partial]
 #[unconfined]
 fn native_hunks(hunks: &[LineHunk]) -> Vec<H4> {
     let mut out = Vec::new();
@@ -28,6 +29,7 @@ fn native_hunks(hunks: &[LineHunk]) -> Vec<H4> {
     out
 }
 
+#[partial]
 #[unconfined]
 fn twin_hunks(hunks: &[exo_diff::LineHunk]) -> Vec<H4> {
     let mut out = Vec::new();
@@ -40,6 +42,7 @@ fn twin_hunks(hunks: &[exo_diff::LineHunk]) -> Vec<H4> {
     out
 }
 
+#[partial]
 #[unconfined]
 fn native_cut(cut: Option<Cut>) -> Option<u8> {
     match cut {
@@ -50,6 +53,7 @@ fn native_cut(cut: Option<Cut>) -> Option<u8> {
     }
 }
 
+#[partial]
 #[unconfined]
 fn twin_cut(cut: Option<exo_diff::Cut>) -> Option<u8> {
     match cut {
@@ -60,6 +64,7 @@ fn twin_cut(cut: Option<exo_diff::Cut>) -> Option<u8> {
     }
 }
 
+#[partial]
 #[unconfined]
 fn native_map(mapped: Option<LineMap>) -> Option<(u8, u32)> {
     match mapped {
@@ -69,6 +74,7 @@ fn native_map(mapped: Option<LineMap>) -> Option<(u8, u32)> {
     }
 }
 
+#[partial]
 #[unconfined]
 fn twin_map(mapped: Option<exo_diff::LineMap>) -> Option<(u8, u32)> {
     match mapped {
@@ -78,6 +84,7 @@ fn twin_map(mapped: Option<exo_diff::LineMap>) -> Option<(u8, u32)> {
     }
 }
 
+#[partial]
 #[unconfined]
 fn same_lines(native: &[&[u8]], twin: &[&[u8]]) {
     assert_eq!(native.len(), twin.len());
@@ -88,6 +95,7 @@ fn same_lines(native: &[&[u8]], twin: &[&[u8]]) {
     }
 }
 
+#[partial]
 #[unconfined]
 fn same_diff(old: &[u8], new: &[u8])
     requires { length old.now < 4294967295 }
@@ -146,6 +154,7 @@ fn same_diff(old: &[u8], new: &[u8])
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_reference_cases() {
     same_diff(b"a\nb\nc\nd\n", b"a\nB\nc\nd\ne\n");
@@ -163,6 +172,7 @@ fn differential_reference_cases() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_repeated_and_indented() {
     same_diff(
@@ -177,6 +187,7 @@ fn differential_repeated_and_indented() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_more_pairs() {
     same_diff(b"one\ntwo\nthree\nfour\nfive\n", b"one\nTWO\nthree\nfour\nFIVE\nsix\n");
@@ -245,6 +256,7 @@ fn differential_more_pairs() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_limits_and_binary() {
     let old = b"a\nb\nc\nd\ne\nf\ng\nh\n";
@@ -297,6 +309,7 @@ fn differential_limits_and_binary() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_hunk_helpers() {
     let hunks = [
@@ -384,6 +397,7 @@ struct TwinMem {
     commits: Vec<Commit>,
 }
 
+#[partial]
 #[unconfined]
 fn copy_commits(commits: &[Commit]) -> Vec<Commit> {
     let mut out = Vec::new();
@@ -404,18 +418,22 @@ fn copy_commits(commits: &[Commit]) -> Vec<Commit> {
     out
 }
 
-#[unconfined]
 fn blob_of(commits: &[Commit], commit: usize) -> Result<Option<usize>, &'static str> {
     let found = commits.get(commit).ok_or("no such commit")?;
     match &found.content {
         None => Ok(None),
         Some(content) => {
-            let mut i = 0;
-            while i <= commit {
-                if commits[i].content.as_ref() == Some(content) {
+            for i in 0..commits.len() {
+                if i > commit {
+                    break;
+                }
+                let row = match commits.get(i) {
+                    Some(row) => row,
+                    None => return Ok(Some(commit)),
+                };
+                if row.content.as_ref() == Some(content) {
                     return Ok(Some(i));
                 }
-                i += 1;
             }
             Ok(Some(commit))
         }
@@ -427,7 +445,6 @@ impl History for NativeMem {
     type Blob = usize;
     type Error = &'static str;
 
-    #[unconfined]
     fn commit_time(&mut self, commit: usize) -> Result<i64, &'static str> {
         self.commits
             .get(commit)
@@ -435,7 +452,6 @@ impl History for NativeMem {
             .ok_or("no such commit")
     }
 
-    #[unconfined]
     fn parents(&mut self, commit: usize) -> Result<Vec<usize>, &'static str> {
         self.commits
             .get(commit)
@@ -443,12 +459,10 @@ impl History for NativeMem {
             .ok_or("no such commit")
     }
 
-    #[unconfined]
     fn blob_at(&mut self, commit: usize) -> Result<Option<usize>, &'static str> {
         blob_of(&self.commits, commit)
     }
 
-    #[unconfined]
     fn content(&mut self, blob: usize) -> Result<Vec<u8>, &'static str> {
         self.commits
             .get(blob)
@@ -462,7 +476,6 @@ impl exo_diff::History for TwinMem {
     type Blob = usize;
     type Error = &'static str;
 
-    #[unconfined]
     fn commit_time(&mut self, commit: usize) -> Result<i64, &'static str> {
         self.commits
             .get(commit)
@@ -470,7 +483,6 @@ impl exo_diff::History for TwinMem {
             .ok_or("no such commit")
     }
 
-    #[unconfined]
     fn parents(&mut self, commit: usize) -> Result<Vec<usize>, &'static str> {
         self.commits
             .get(commit)
@@ -478,12 +490,10 @@ impl exo_diff::History for TwinMem {
             .ok_or("no such commit")
     }
 
-    #[unconfined]
     fn blob_at(&mut self, commit: usize) -> Result<Option<usize>, &'static str> {
         blob_of(&self.commits, commit)
     }
 
-    #[unconfined]
     fn content(&mut self, blob: usize) -> Result<Vec<u8>, &'static str> {
         self.commits
             .get(blob)
@@ -492,6 +502,7 @@ impl exo_diff::History for TwinMem {
     }
 }
 
+#[partial]
 #[unconfined]
 fn native_blame_rows(hunks: &[BlameHunk<usize>]) -> Vec<(u32, u32, u32, u32, bool)> {
     let mut out = Vec::new();
@@ -504,6 +515,7 @@ fn native_blame_rows(hunks: &[BlameHunk<usize>]) -> Vec<(u32, u32, u32, u32, boo
     out
 }
 
+#[partial]
 #[unconfined]
 fn twin_blame_rows(hunks: &[exo_diff::BlameHunk<usize>]) -> Vec<(u32, u32, u32, u32, bool)> {
     let mut out = Vec::new();
@@ -516,6 +528,7 @@ fn twin_blame_rows(hunks: &[exo_diff::BlameHunk<usize>]) -> Vec<(u32, u32, u32, 
     out
 }
 
+#[partial]
 #[unconfined]
 fn blame_error_code<E>(error: &BlameError<E>) -> u8 {
     match error {
@@ -528,6 +541,7 @@ fn blame_error_code<E>(error: &BlameError<E>) -> u8 {
     }
 }
 
+#[partial]
 #[unconfined]
 fn twin_blame_error_code<E>(error: &exo_diff::BlameError<E>) -> u8 {
     match error {
@@ -540,6 +554,7 @@ fn twin_blame_error_code<E>(error: &exo_diff::BlameError<E>) -> u8 {
     }
 }
 
+#[partial]
 #[unconfined]
 fn sample_history() -> Vec<Commit> {
     let mut commits = Vec::new();
@@ -566,6 +581,7 @@ fn sample_history() -> Vec<Commit> {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn differential_blame() {
     let history = sample_history();

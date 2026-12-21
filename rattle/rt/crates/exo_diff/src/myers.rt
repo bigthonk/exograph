@@ -73,7 +73,9 @@ pub(crate) fn diff(
     added: &mut [bool],
     minimal: bool,
     budget: &mut Budget,
-) -> Result<(), Stop> {
+) -> Result<(), Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+{
     let mut r = region;
     while r.b0 < r.b1 && r.a0 < r.a1 && elem(before, r.b0)? == elem(after, r.a0)? {
         r.b0 = r.b0.checked_add(1).ok_or(Stop::Internal)?;
@@ -360,7 +362,9 @@ impl Myers<'_> {
         removed: &mut [bool],
         added: &mut [bool],
         budget: &mut Budget,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Stop>
+        ensures kept { budget.new.left ≤ budget.old.left }
+    {
         let mut stack: Vec<Slice> = vec![whole];
         while let Some(start) = stack.pop() {
             let mut s = start;
@@ -473,8 +477,15 @@ impl Myers<'_> {
         search: &Search,
         other: Option<&Search>,
         budget: &mut Budget,
-    ) -> Result<Step, Stop> {
+    ) -> Result<Step, Stop>
+        ensures spent { (step : types.myers-Step) → result ≡ Ok step → budget.new.left < budget.old.left }
+        ensures kept { budget.new.left ≤ budget.old.left }
+    {
         let (len1, len2) = (s.len1()?, s.len2()?);
+        // A search with no diagonal left cannot spend, and the split loop would not end.
+        if search.kmax < search.kmin {
+            return Err(Stop::Internal);
+        }
         let mut res = Step::Nothing;
         let mut k = search.kmax;
         while k >= search.kmin {
@@ -719,7 +730,10 @@ impl Myers<'_> {
     }
 
     /// Where to cut the box in two: the middle snake, or a point a heuristic settles for.
-    fn split(&mut self, s: &Slice, budget: &mut Budget) -> Result<Split, Stop> {
+    fn split(&mut self, s: &Slice, budget: &mut Budget) -> Result<Split, Stop>
+        ensures spent { (split : _) → result ≡ Ok split → budget.new.left < budget.old.left }
+        ensures kept { budget.new.left ≤ budget.old.left }
+    {
         let mut forward = self.new_search(s, false)?;
         let mut backward = self.new_search(s, true)?;
         let span = s.len2()?.checked_sub(s.len1()?).ok_or(Stop::Internal)?;

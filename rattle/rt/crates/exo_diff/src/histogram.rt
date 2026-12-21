@@ -91,7 +91,9 @@ pub(crate) fn diff(
     removed: &mut [bool],
     added: &mut [bool],
     budget: &mut Budget,
-) -> Result<(), Stop> {
+) -> Result<(), Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+{
     let mut occurrences = Occurrences {
         first: vec![NONE; num_tokens],
         count: vec![0; num_tokens],
@@ -163,7 +165,9 @@ fn find_lcs(
     r: Region,
     occ: &Occurrences,
     budget: &mut Budget,
-) -> Result<Option<Lcs>, Stop> {
+) -> Result<Option<Lcs>, Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+{
     let mut search = LcsSearch {
         lcs: Lcs {
             before_start: r.b0,
@@ -207,7 +211,10 @@ fn update_lcs(
     r: Region,
     occ: &Occurrences,
     budget: &mut Budget,
-) -> Result<usize, Stop> {
+) -> Result<usize, Stop>
+    ensures ahead { (n : ℕ) → result ≡ Ok n → n > after_pos }
+    ensures kept { budget.new.left ≤ budget.old.left }
+{
     let mut next_after = after_pos.checked_add(1).ok_or(Stop::Internal)?;
     let mut anchor = elem(&occ.first, token)?;
     // Anchors still to take after this one: the occurrences the reference keeps.

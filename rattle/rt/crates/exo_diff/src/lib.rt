@@ -4,6 +4,7 @@
 //! the old lines gives the new lines, and that `diff_lines(a, a)` is empty.
 
 #![targets("x86_64-linux")]
+#![total]
 
 mod apply;
 mod blame;
@@ -53,6 +54,8 @@ fn checked_diff(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     ensures same {
         specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
     }
+    ensures bounded { result.work ≤ limits.max_work }
+    ensures lines_cut { result.cut ≡ Some types.hunks-Cut.Lines → result.work ≡ 0 }
 {
     let mut diff = hunks::diff_lines_limited(old, new, limits);
     if same_bytes(old, new) && intern_fits(old, new) && !diff.hunks.is_empty() {
@@ -88,6 +91,8 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     ensures same {
         specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
     }
+    ensures bounded { result.work ≤ limits.max_work }
+    ensures lines_cut { result.cut ≡ Some types.hunks-Cut.Lines → result.work ≡ 0 }
 {
     checked_diff(old, new, limits)
 }
