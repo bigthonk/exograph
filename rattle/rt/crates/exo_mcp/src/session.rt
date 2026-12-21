@@ -195,10 +195,9 @@ fn from_code(phase: crate::phase::Phase) -> Phase {
 
 /// Handles one message of a session.
 ///
-/// Whether the message is answered, and the phase it leaves, are
-/// [`crate::phase::answers`] and [`crate::phase::next`]. Those two are proved: a
-/// request of a session that has not failed gets exactly one response, and the phase
-/// only moves along the edges their contracts name.
+/// The answer count and the next phase are read from [`crate::phase::answers`] and
+/// [`crate::phase::next`]. Those two functions are proved. This function is dialect
+/// code and has no contract: the session tests check that it follows them.
 pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step {
     let mut state = state;
     let was = code(state.phase);

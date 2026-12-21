@@ -441,6 +441,7 @@ fn http_helpers_match_the_rust_twin() {
     }
     assert_eq!(crate::stdio::MAX_LINE, crate::frame::line_limit());
     assert_eq!(crate::stdio::MAX_LINE, exo_mcp::stdio::MAX_LINE);
+    assert_eq!(crate::contract::TOOLS_V2_JSON, exo_mcp::contract::TOOLS_V2_JSON);
 }
 
 /// One byte per read, so a line crosses several fills.

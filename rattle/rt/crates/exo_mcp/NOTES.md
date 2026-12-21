@@ -47,20 +47,15 @@ closed with `proved = False` or by weakening a contract.
 - **A kept segment is within the budget.** `phase::fits(len, add, max)` is true
   exactly when `len + add ≤ max`, and then both `len` and `add` are at most `max`.
   `take_line` keeps a segment only when it is at most the budget it was given.
-- **A decoded request is answered exactly once, unless the session has failed.**
-  `phase::answers(phase, request)` is true exactly when `request` is true and the
-  phase is not `Failed`. This is the rule for a message that reaches
-  `session::handle`. A failed session answers nothing there. A notification, a
-  response or an error response is not answered. `stdio::on_line` is outside that
-  rule, as in the twin: a line that is JSON but not a message is answered with
-  `-32600` without reading the phase, and a syntax error or an over-long line is
-  dropped with no answer. `serve` stops at the first fatal handshake error, so it
-  does not call `on_line` again on a failed session.
-- **Session phases move only along the named edges.** `phase::next` is `#[total]`.
-  `Failed` stays `Failed`. `Open` stays `Open`. `Start` with a message that is not a
-  request becomes `Failed`. `Start` with a request becomes `Open` or stays `Start`,
-  according to `opens`. The result is `Start` only if the phase was `Start`, and
-  `Open` only from `Start` or `Open`.
+- **The answer table.** `phase::answers(phase, request)` is `#[total]` and is true
+  exactly when `request` is true and the phase is not `Failed`. A notification, a
+  response or an error response is not answered. This proves the table, not
+  `session::handle`.
+- **The phase table.** `phase::next` is `#[total]`. `Failed` stays `Failed`. `Open`
+  stays `Open`. `Start` with a message that is not a request becomes `Failed`.
+  `Start` with a request becomes `Open` or stays `Start`, according to `opens`. The
+  result is `Start` only if the phase was `Start`, and `Open` only from `Start` or
+  `Open`. This proves the table, not `session::handle`.
 
 ## Open goals
 
@@ -71,11 +66,14 @@ closed with `proved = False` or by weakening a contract.
   same reason. JSON parsing itself is proved total in `exo_json_rt`; this stream
   depends on the dialect twin `//rust/crates/exo_json`, as the task requires, and
   does not re-prove that parser.
-- **`handle` has no contract of its own.** It is dialect code. The proved facts are
-  the contracts of `answers` and `next`. That `handle` calls them, pushes the
-  answer only when `answers` is true, and writes only the phase `next` returns, is
-  checked by the session tests and the differential walk, not by a proof of
-  `handle`.
+- **Every request gets exactly one response, and session transitions are valid:
+  open for `handle`.** `handle` is dialect code and has no contract. The proved
+  facts are the tables `answers` and `next`. That `handle` pushes one answer only
+  when `answers` is true, and writes only the phase `next` returns, is checked by
+  the session tests and the differential walk. `stdio::on_line` is outside the
+  one-response rule, as in the twin: a line that is JSON but not a message is
+  answered with `-32600` without reading the phase, and a syntax error or an
+  over-long line is dropped. `serve` stops at the first fatal handshake error.
 - **The `opens` bit is not proved.** `start` decides whether a request opens the
   session (`initialize`, or metadata of a version the server speaks). That decision
   reads JSON values from `exo_json`. `handle` passes the bit `start` returns to
@@ -143,5 +141,5 @@ cut is `exchange_agent`, `uuid_v4` and `parse_event_id`, then the stream type.
 
 ## Lines
 
-Library sources 5463, tests 4068, specs 16, proofs 53. The test root is
+Library sources 5463, tests 4069, specs 16, proofs 53. The test root is
 `src/tests.rt`.

@@ -2,11 +2,11 @@
 
 //! The session phase, and the two decisions [`crate::session::handle`] makes from it.
 //!
-//! Plain Rattle. A request is answered exactly once unless the session has already
-//! failed. A notification, a response or an error response is never answered. The
-//! phase moves only along the edges the contracts name: a failed session stays
-//! failed, an open session stays open, and a session that has not opened fails when
-//! the first message is not a request.
+//! Plain Rattle. These functions are the decision table. `answers` is true for a
+//! request unless the session has already failed, and false for a notification, a
+//! response or an error response. `next` moves the phase only along the edges its
+//! contracts name. Whether `handle` follows the table is tested: `handle` is dialect
+//! code and has no contract.
 
 ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
 
