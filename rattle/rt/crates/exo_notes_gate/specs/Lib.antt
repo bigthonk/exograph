@@ -22,7 +22,8 @@ from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_notes_rt.specs.Codes use below, zero_or_below
 from Rattle.exo_vault_rt.specs.Anchors use parse_anchor
-from Rattle.exo_vault_rt.types use model-Anchor as Anchor
+from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment, Lines, Symbol
+from Rattle.exo_vault_rt.specs.Format use fragment_from
 from Rattle.core.specs.Text.Str use is_utf8
 from RattleOwnership.References use RefValue
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -427,6 +428,57 @@ EndCols r p e =
     × ((x y : List ℕ) → e ≡ types.Commit x y → x ≡ r)
     × ((x : List ℕ) → e ≡ types.Repo x → x ≡ r)
 
+-- The end `anchor_end` makes: in the repository only when the commit is not known in
+-- full, the whole commit when there is no path, else the code at the path, commit,
+-- lines and symbol.
+abbrev pub end_at : List ℕ → List ℕ → Option (ℕ × ℕ) → Option (List ℕ) → Option (List ℕ) → LinkEnd
+end_at repo path lines symbol None = types.Repo repo
+end_at repo path lines symbol (Some c) =
+    cond (eqb (length path) 0) (types.Commit repo c)
+      (types.Code (record { repo = repo; path = path; commit = c; lines = lines; symbol = symbol }))
+
+-- A parsed fragment's lines, and its symbol.
+abbrev pub frag_span : Option Fragment → Option (ℕ × ℕ)
+frag_span (Some (Lines first last)) = Some (first, last)
+frag_span _ = None
+
+abbrev pub frag_symbol : Option Fragment → Option (List ℕ)
+frag_symbol (Some (Symbol name)) = Some name
+frag_symbol _ = None
+
+-- The line span a stored fragment names: what `exo_vault_rt`'s `Fragment::from_text`
+-- reads as lines, for a fragment that is UTF-8.
+abbrev pub span_text : List ℕ → Option (ℕ × ℕ)
+span_text t = cond (is_utf8 t) (frag_span (Some (fragment_from t))) None
+
+-- A link row's fragment column as lines, or else as a symbol (none for no fragment).
+abbrev pub column_span : Option (List ℕ) → Option (ℕ × ℕ)
+column_span None = None
+column_span (Some t) = span_text t
+
+abbrev pub column_symbol : Option (List ℕ) → Option (List ℕ)
+column_symbol None = None
+column_symbol (Some t) = elim (span_text t) [ | Some _ ↦ None | None ↦ Some t ]
+
+-- The string with id `id`, or none for the id that names none (`NONE`, 2^32 - 1).
+abbrev pub opt_str : Parts → ℕ → Option (List ℕ)
+opt_str p id = cond (eqb id 4294967295) None (Some (string p id))
+
+-- A link row's commit in full: the digits written, padded with a `0` to whole bytes,
+-- when they are 40 or 64 digits.
+abbrev pub padded : List ℕ → List ℕ
+padded w = cond (eqb (length w % 2) 1) (w ++ (48 ∷ [])) w
+
+abbrev pub full_hex : List ℕ → Option (List ℕ)
+full_hex w = cond (eqb (length (padded w)) 40 || eqb (length (padded w)) 64) (Some (padded w)) None
+
+-- Where an anchor link of the link row `k` ends: its repository, path, lines or symbol
+-- (from its fragment column), and its commit in full.
+abbrev pub row_end : Parts → LinkRow → LinkEnd
+row_end p k =
+    end_at (string p k.repo) (string p k.path) (column_span (opt_str p k.fragment))
+      (column_symbol (opt_str p k.fragment)) (full_hex (string p k.commit))
+
 -- An anchor link ends in its anchor's repository and at its path.
 abbrev pub AnchorEnd : Option AnchorAt → LinkEnd → Type 0
 AnchorEnd a e = (x : AnchorAt) → a ≡ Some x → EndCols x.repo x.path e
@@ -472,35 +524,50 @@ NoteReadEnd g r e =
     × (n.vault ≡ string (parts g) r.note_vault) × (n.note ≡ string (parts g) r.target)
     × (n.checksum ≡ string (parts g) r.pin) × (n.lines ≡ None) × (n.line_id ≡ None)
 
--- The end of a `code` or `commit` read (0 or 1): in code, in the repository and at the
--- path of the anchor that its row's target spells.
+-- The end of a `code` or `commit` read (0 or 1): in code, at the anchor that its row's
+-- target spells: its repository, path, lines and symbol, and its commit when the commit
+-- is a whole id (`Oid::from_hex` gives one), else only the repository.
 abbrev pub CodeReadEnd : Gate → ReadRow → LinkEnd → Type 0
 CodeReadEnd g r e =
-    (r.kind < 2) × CodeEnd e × (a : Anchor) × Spells g (string (parts g) r.target) a × EndCols a.repo a.path e
+    (r.kind < 2) × CodeEnd e × (a : Anchor) × Spells g (string (parts g) r.target) a
+    × (c : Option (List ℕ)) × ((x : List ℕ) → c ≡ Some x → x ≡ a.commit)
+    × (e ≡ end_at a.repo a.path (frag_span a.fragment) (frag_symbol a.fragment) c)
 
--- An evidence link's end: of a read-set row of a write the gate shows, and either the
--- end of a `note` read or that of a `code` or `commit` read. (So a note end is the
--- note a `note` read names: a code read's end is no note.)
-abbrev pub EvidenceEnd : Gate → LinkEnd → Type 0
-EvidenceEnd g e =
-    (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write × (NoteReadEnd g r e ⊎ CodeReadEnd g r e)
-
--- What a link of kind `k` claims of its end beyond `EndShown`: an evidence link's is
--- `EvidenceEnd`.
-abbrev pub KindEnd : Gate → LinkKind → LinkEnd → Type 0
-KindEnd g LinkKind.Evidence e = EvidenceEnd g e
-KindEnd g LinkKind.Anchor e = ⊤
-KindEnd g LinkKind.Relation e = ⊤
+-- The rows a link starts from, by its kind, for a link from the line `line` of the note
+-- `id` to `e`, with the name `name` and the anchor `anchor`:
+-- - an anchor link's is a link row of that line: its anchor is the row's columns, and
+--   it ends at the code the row names (`row_end`);
+-- - a relation link's is a relation row of that line: its name is the row's type, and
+--   it ends at a place of the note the row points at;
+-- - an evidence link's is the observation row of that line and a row of the read-set of
+--   that line's write, which the gate shows: it ends at the note a `note` read names or
+--   at the code a `code` or `commit` read's target spells.
+abbrev pub RowOf : Gate → LinkKind → ℕ → ℕ → LinkEnd → Option (List ℕ) → Option AnchorAt → Type 0
+RowOf g LinkKind.Anchor id line e name anchor =
+    (k : LinkRow) × In (parts g).links k × (k.note ≡ id) × (k.line ≡ line)
+    × ((a : AnchorAt) × (anchor ≡ Some a) × AnchorCols (parts g) k a)
+    × (e ≡ row_end (parts g) k) × (name ≡ None)
+RowOf g LinkKind.Relation id line e name anchor =
+    (k : RelRow) × In (parts g).rels k × (k.note ≡ id) × (k.line ≡ line)
+    × ((n : NoteLoc) × (e ≡ types.Note n) × NoteAt g k.to_note n)
+    × (name ≡ Some (string (parts g) k.type_)) × (anchor ≡ None)
+RowOf g LinkKind.Evidence id line e name anchor =
+    (o : ObsRow) × In (parts g).obs o × (o.note ≡ id) × (o.line ≡ line)
+    × ((r : ReadRow) × In (parts g).reads r × (r.write ≡ o.write) × WriteSeen g r.write
+       × (NoteReadEnd g r e ⊎ CodeReadEnd g r e))
+    × (name ≡ None) × (anchor ≡ None)
 
 -- A link a query answers with: it starts at a place the gate shows, of a note; ends at
--- one or in code (an anchor's in its repository and at its path); and its name,
--- anchor, author and text are of rows and notes the gate shows.
+-- one or in code (an anchor's in its repository and at its path); its name, anchor,
+-- author and text are of rows and notes the gate shows; and it starts at a line of a
+-- note, from the rows of that line its kind names (`RowOf`).
 abbrev pub LinkOf : Gate → Link → Type 0
 LinkOf g l =
-    Shown g l.from × ((id : ℕ) × NoteAt g id l.from) × EndShown g l.to × AnchorEnd l.anchor l.to
+    Shown g l.from × EndShown g l.to × AnchorEnd l.anchor l.to
     × NameOf g l.name × AnchorOpt g l.anchor × ByOf g l.by
     × ((t : List ℕ) → l.text ≡ Some t → (id : ℕ) × NoteSeen g id × NoteAt g id l.from × TextOf g id t)
-    × KindEnd g l.kind l.to
+    × ((id : ℕ) × (line : ℕ) × NoteAt g id l.from × (l.from.lines ≡ Some (line, line))
+       × RowOf g l.kind id line l.to l.name l.anchor)
 
 -- `author`.
 abbrev pub author_text : List ℕ
