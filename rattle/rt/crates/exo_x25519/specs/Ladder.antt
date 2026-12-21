@@ -86,7 +86,8 @@ ladder_step x1 k step st =
       swap = bit
     }
 
--- The ladder state after `steps` turns. Shut, so a goal does not unfold 255 steps.
+-- The ladder state after `steps` turns. Unfoldable, so a proof can open one step;
+-- a goal does not compute all 255 steps unless a proof asks it to.
 unfoldable pub ladder_after : ℕ → List ℕ → ℕ → Ladder
 ladder_after x1 k zero = ladder_init x1
 ladder_after x1 k (suc steps) = ladder_step x1 k steps (ladder_after x1 k steps)

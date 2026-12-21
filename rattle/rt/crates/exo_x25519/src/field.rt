@@ -5,9 +5,10 @@
 //! shape of the code. The contracts below state the limb bounds and the value modulo p,
 //! and they do not state a timing property. The only loops are over fixed counts.
 //!
-//! Bounds: every function takes limbs below 2^54 and returns limbs below 2^52 (each
-//! ends with a carry pass), so a product of two limbs, one times 19, is below
-//! 2^54 * 2^59 = 2^113, and a sum of five is below 2^116.
+//! Bounds: `add`, `mul`, `square` and `mul_small` take limbs below 2^54, and `sub`
+//! takes limbs below 2^52. Every one of them returns limbs below 2^52, after a carry
+//! pass, so a product of two limbs, one times 19, is below 2^54 * 2^59 = 2^113, and a
+//! sum of five is below 2^116.
 
 use std::marker::Model;
 
@@ -111,8 +112,8 @@ pub fn add(a: &Fe, b: &Fe) -> Fe
     carry_wide(r)
 }
 
-/// a - b, computed as a + 4p - b so that no limb goes below zero (4p's limbs are above
-/// 2^53, and b's are below 2^53 here since every input has passed a carry).
+/// a - b, computed as a + 4p - b so that no limb goes below zero. Each limb of 4p is
+/// at least 2^52, and each limb of b is below 2^52.
 pub fn sub(a: &Fe, b: &Fe) -> Fe
     requires { specs.bounded52 a.now }
     requires { specs.bounded52 b.now }
