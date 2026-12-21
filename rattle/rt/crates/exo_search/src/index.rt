@@ -5,9 +5,10 @@
 //! no hook for a second consumer yet, so the contents are read again here, from the
 //! same `BlobSource`: one more read per text content (the twin's NOTES.md).
 //!
-//! Plain Rattle. Reading a content goes through `BlobSource::read`, which may do IO,
-//! so `text_batch` and `memory_index` are `#[unconfined]`; both are total, over
-//! `exo_text_rt`'s total `Batch` and `TrigramIndex::from_files`. The membership test is
+//! Plain Rattle. `text_batch` and `memory_index` read contents through the
+//! `BlobSource` they are given, whose trait methods are confined and total (an impl
+//! that does IO, such as `repo.rt`'s, can only be passed by an unconfined caller); both
+//! are total, over `exo_text_rt`'s total `Batch` and `TrigramIndex::from_files`. The membership test is
 //! the total `places::holds`. `CodeIndex`'s hand-written `Debug` is total too.
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
@@ -53,7 +54,6 @@ fn is_text(inputs: &Inputs, at: usize) -> bool {
 ///
 /// A content is a function of its id, so a document that is present is never read
 /// again.
-#[unconfined]
 pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut B) -> (Batch, BuildStats) {
     let mut batch = Batch::new();
     let mut stats = BuildStats::default();
@@ -100,7 +100,6 @@ pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut 
 }
 
 /// The trigram index of the text contents of `inputs`, held in memory.
-#[unconfined]
 pub fn memory_index<B: BlobSource>(
     inputs: &Inputs,
     source: &mut B,

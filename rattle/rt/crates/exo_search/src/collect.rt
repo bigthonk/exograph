@@ -6,15 +6,16 @@
 //! regular expression with no literal run), every text file in scope is read and
 //! checked. [`SearchStats::fallback`] says so.
 //!
-//! Plain Rattle. `annotate`, `definition_line` and `span_of` are total. `collect` reads
-//! contents through `BlobSource::read`, which may do IO, so it is `#[unconfined]`; it
-//! is `#[partial]` only because `exo_text_rt`'s `IndexError`'s derived `Debug` (printed
-//! when the index cannot be read) is not total: it prints a `std::io::Error` in
-//! `StoreError::Io`. `plan::plan` and `TrigramIndex::candidates` are total. Ranking rows and verification types
+//! Plain Rattle, total and confined. `collect` reads contents through the `Source` and
+//! `BlobSource` it is given, whose trait methods are confined and total. `annotate`,
+//! `definition_line` and `span_of` are total too. `plan::plan`,
+//! `TrigramIndex::candidates` and `exo_text_rt`'s `IndexError` `Debug` (printed when the
+//! index cannot be read) are total. Ranking rows and verification types
 //! are `exo_text_rt`. The lookups it makes go through the total functions of
 //! `places.rt`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 use exo_code_rt::{BlobSource, TextClass, blob_id};
 use exo_git_rt::Oid;
@@ -31,9 +32,6 @@ use crate::places::{definition_line_of, file_name, holds, is_among, lang_passes,
 use crate::query::SearchError;
 
 /// A `search` call narrowed to scope `code` in one repository at one commit.
-// `#[partial]` for two derives only: `exo_text_rt`'s `Pattern` `PartialEq` and `Default`
-// are not total.
-#[partial]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
 pub struct CodeQuery {
     pub pattern: Pattern,
@@ -64,9 +62,6 @@ pub struct SearchStats {
 }
 
 /// Every verified match of one query in one commit.
-// `#[partial]` for the derived `PartialEq` only: `exo_text_rt`'s `CodeSearch` one is not
-// total.
-#[partial]
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Found {
     /// The matching files, by path, in the form ranking takes.
@@ -193,8 +188,6 @@ pub fn annotate(
 
 /// Every verified match of `query` in the commit of `index`, unranked. `matcher` is
 /// the query's pattern, compiled ([`Matcher::new`]).
-#[partial]
-#[unconfined]
 pub fn collect<S: Source, B: BlobSource>(
     index: &mut CodeIndex<S>,
     source: &mut B,
@@ -204,7 +197,14 @@ pub fn collect<S: Source, B: BlobSource>(
     let requirement = plan(&query.pattern);
     let candidates = match index.text.candidates(&requirement) {
         Ok(candidates) => candidates,
-        Err(error) => return Err(SearchError::internal(format!("the text index could not be read: {error:?}"))),
+        Err(error) => {
+            // `write!` rather than `format!`, which may panic: writing to a `String`
+            // fails only when `IndexError`'s `Debug` does, and it never does. The text
+            // is the same.
+            let mut message = String::from("the text index could not be read: ");
+            let _ = write!(message, "{error:?}");
+            return Err(SearchError::internal(message));
+        }
     };
     let glob = match &query.path {
         Some(path) => Some(PathGlob::new(path)),

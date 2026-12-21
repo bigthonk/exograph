@@ -20,13 +20,13 @@ crate that is not marked total. Each such function names its callee in its modul
 
 | `#[partial]` here | because of |
 |---|---|
-| `collect` (`collect.rt`) | `exo_text_rt`'s `IndexError`'s derived `Debug`, which prints a `std::io::Error` (`StoreError::Io`) |
-| `search` (`hits.rt`) | `collect` |
-| the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derived `PartialEq` on `Pattern`, `CodeSearch`, `GroupBy` and `Group`, and `Pattern`'s `Default` |
-| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_text_rt`'s `IndexError` `Debug`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`, printed by `RepoSearch`'s `Debug`); `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
+| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache` and `RepoError`'s `Debug`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_code_rt::index_commit` (it reads the commit from git); `exo_text_rt`'s `TrigramDir`; `std::fs::create_dir_all`, `Path::display` and `std::io::Error`'s `Display`; `exo_text_rt`'s derived `FileSource` `Debug` (a `std::fs::File`, printed by `RepoSearch`'s `Debug`); `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
 
-Functions that read contents through `BlobSource::read`, which may do IO, are
-`#[unconfined]`.
+`exo_code_rt`'s `BlobSource` declares its methods confined (and `exo_text_rt`'s
+`Source` too), so the functions that read contents through one (`text_batch`,
+`memory_index`, `collect`, `hits`, `search`) are confined and total over the source
+they are given. An impl that does IO, as `repo.rt`'s `RepoSource` does, marks its
+methods `#[unconfined] #[partial]`, and only an unconfined caller can pass it.
 
 `exo_git_rt::Oid` has no `Ord`, so `RepoSource`'s cache is keyed by the id's bytes.
 The twin's `exo_search` takes the Rust `exo_code`, `exo_git` and `exo_graph` types, so
@@ -49,9 +49,9 @@ repository test compares the two graphs by their encodings.
 | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; total |
 | `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; total |
-| `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate`, `definition_line` total, `collect` and the `CodeQuery`/`Found` derives partial |
-| `hits.rt` | `search`: order, page, hits, groups | plain; `order`, `score_share`, `hits`, `group_counts`, `validate`, `Request::new` total; `search` and the `Request`/`SearchResult` derives partial |
-| `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | plain; the IO edge, partial but for `RepoSource::new`, `cached_bytes`, `clear_cache` |
+| `collect.rt` | `collect`: candidates, verification, symbols | plain; total |
+| `hits.rt` | `search`: order, page, hits, groups | plain; total |
+| `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | plain; the IO edge, partial but for `RepoSource::new`, `cached_bytes`, `clear_cache`, `RepoError`'s `Debug` |
 
 `index.rt`, `collect.rt` and `hits.rt` call the proved modules for every decision they make (the expressions,
 the needle pass, which symbol a line is in, file order, the served order, paging, and
@@ -220,14 +220,15 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   differential tests also check it, comparing `match_text` with the twin's on the Rust
   engine. `terms_matching` (the path and name boost) still decides a regex term with
   `is_match_with` and proves only its bound.
-- **The search pipeline is proved safe, not correct.** `annotate`, `order`,
-  `score_share`, `hits`, `group_counts`, `validate`, `text_batch`, `memory_index` and
-  compiling (`Matcher::new`, `with_options`) are total: nothing panics,
-  overflows or reads out of bounds, and every loop ends. `collect`, `search` and the
-  `repo.rt` functions (but `RepoSource`'s three helpers) are plain but partial (see Layout), so their arithmetic and indexing are still proved in bounds,
-  but not that they end. None of them has a contract of what
-  it returns. A spec of `search` as a whole (candidates → verified lines → order →
-  page) would need contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
+- **The search pipeline is proved safe, not correct.** `collect`, `search`,
+  `annotate`, `order`, `score_share`, `hits`, `group_counts`, `validate`,
+  `text_batch`, `memory_index` and compiling (`Matcher::new`, `with_options`) are
+  total: nothing panics, overflows or reads out of bounds, and every loop ends. The
+  `repo.rt` functions (but `RepoSource`'s three helpers and `RepoError`'s `Debug`) are
+  plain but partial (see Layout), so their arithmetic and indexing are still proved in
+  bounds, but not that they end. None of them has a contract of what it returns. A
+  spec of `search` as a whole (candidates → verified lines → order → page) would need
+  contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
 - **`score_share`** divides on `MaybeNan` (no precondition, so a NaN share is allowed
   as in the twin) and rounds with `exo_text_rt`'s total `round4`. It has no contract;
   the tests compare it with the twin bit for bit.
@@ -414,9 +415,10 @@ All give the same results on the same inputs; the differential tests check it.
 - `exo_regex_rt`'s `Error` `Display` is not marked total, so `format!("{error}")` is
   not total; `regex_error_text` calls `Error::text`, which is total and is the text
   `Display` writes. `Term` cannot derive `Debug`: `Regex::fmt` may panic or loop.
-- `exo_text_rt`'s `IndexError` derives `Debug`, and one of its variants holds a
-  `std::io::Error`, so its `Debug` is not total and `collect`, which prints it as the
-  twin does, stays partial.
+- `format!` is not proved not to panic when it prints a value whose `Debug` has no spec
+  of its text, even a total one: it panics when the impl returns an error. `collect`
+  prints `exo_text_rt`'s (total) `IndexError` `Debug` with `write!` into a `String`
+  instead, which gives the same text and cannot panic.
 - A loop invariant of a `MutValue` names the current list as `.old`. `.now` is the
   field of a `RefValue`.
 
