@@ -654,12 +654,15 @@ fn generated_ls_refs_lines_agree_with_the_twin() {
         if a.steps.iter().any(|s| s.starts_with("ls-refs: Ok")) {
             taken += 1;
         }
+        assert_eq!(a, theirs(&script, usize::MAX), "responses {:?}", script.responses);
         if i % 10 == 0 {
-            same(&script);
-        } else {
-            same_once(&script);
+            for chunk in [7, 1] {
+                assert_eq!(ours(&script, chunk), theirs(&script, chunk), "chunk {chunk}, responses {:?}", script.responses);
+            }
         }
     }
+    // The byte count is not compared here: both crates' `Remote::ls_refs` use the 64 MiB
+    // limit, which no generated response nears. `tests.rt` checks it at the limit.
     // Both outcomes are well represented.
     assert!(taken > 300 && taken < 2700, "{taken} of 3000 listings taken");
 }

@@ -343,7 +343,7 @@ loopback servers), plus:
 
 The library is about 2,880 lines (contracts and comments included), with 766 lines of
 specs and 1,067 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,420 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+tests are 2,423 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
