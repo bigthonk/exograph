@@ -1,0 +1,136 @@
+// Chooses the live source. Tests pass a source of their own. The signed-in app loads
+// GET /api/trace, then continues with GET /api/events?from=<newest>. Until those routes
+// are in the contract, LiveHost renders nothing.
+
+import { ROUTES } from '../api/generated';
+import { createEventStream } from './stream';
+import { fetchTracePage } from './trace';
+import type { LiveSource, StreamHandlers } from './types';
+
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
+
+function backoff(attempt: number): number {
+  return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function emptySource(): LiveSource {
+  return {
+    start(handlers: StreamHandlers) {
+      handlers.onOpen();
+    },
+  };
+}
+
+/** True once gen:api has recorded GET /api/trace from the contract. */
+export function liveBackendServed(routes: object = ROUTES): boolean {
+  return 'trace' in routes;
+}
+
+export interface LiveSourceOptions {
+  own?: boolean;
+  fetch?: typeof globalThis.fetch;
+  getToken?: () => string | null;
+}
+
+/**
+ * History from GET /api/trace (newest first on the wire, shown oldest first), then the
+ * SSE stream from the page's newest cursor so nothing is missed or shown twice.
+ * A failed history page retries with the same backoff as the stream.
+ */
+export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
+  const own = options.own ?? false;
+  return {
+    start(handlers, signal) {
+      void (async () => {
+        let attempt = 0;
+        while (!signal.aborted) {
+          const traceOptions: Parameters<typeof fetchTracePage>[0] = { own, signal };
+          if (options.fetch) traceOptions.fetch = options.fetch;
+          if (options.getToken) traceOptions.getToken = options.getToken;
+          const result = await fetchTracePage(traceOptions);
+          if (result.kind === 'denied') {
+            handlers.onDenied('unauthorized', result.token);
+            return;
+          }
+          if (result.kind === 'missing') {
+            handlers.onOpen();
+            return;
+          }
+          if (result.kind === 'refused') {
+            handlers.onLost(result.message);
+            return;
+          }
+          if (result.kind === 'lost') {
+            handlers.onLost(result.message);
+            try {
+              await sleep(backoff(attempt), signal);
+            } catch {
+              return;
+            }
+            attempt += 1;
+            continue;
+          }
+          if (result.page.reset) handlers.onReset();
+          const pages = [result.page];
+          let older = result.page.older;
+          let loaded = result.page.events.length;
+          while (older !== undefined && loaded < 1000) {
+            const moreOptions: Parameters<typeof fetchTracePage>[0] = {
+              own,
+              before: older,
+              limit: 100,
+              signal,
+            };
+            if (options.fetch) moreOptions.fetch = options.fetch;
+            if (options.getToken) moreOptions.getToken = options.getToken;
+            const more = await fetchTracePage(moreOptions);
+            if (more.kind !== 'page') break;
+            pages.push(more.page);
+            loaded += more.page.events.length;
+            older = more.page.older;
+          }
+          const chronological = pages.flatMap((page) => page.events).reverse();
+          for (const event of chronological) handlers.onEvent(event);
+          handlers.onOpen();
+          const from = result.page.newest;
+          const streamOptions: Parameters<typeof createEventStream>[0] = {
+            own,
+            fromOldest: from === undefined,
+          };
+          if (from !== undefined) streamOptions.from = from;
+          if (options.fetch) streamOptions.fetch = options.fetch;
+          if (options.getToken) streamOptions.getToken = options.getToken;
+          createEventStream(streamOptions).start(handlers, signal);
+          return;
+        }
+      })().catch((cause: unknown) => {
+        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        handlers.onLost();
+      });
+    },
+  };
+}
+
+export function resolveLiveSource(injected?: LiveSource, own = false): LiveSource {
+  if (injected) return injected;
+  if (!liveBackendServed()) return emptySource();
+  return createLiveSource({ own });
+}

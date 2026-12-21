@@ -1,0 +1,310 @@
+// The Live Trace Drawer (design spec 8.6, 11, 13.8): a 40px handle when collapsed, a
+// 320px role=log list when open. Newest at the bottom. Pause stops following; replay
+// redraws recorded events 400ms apart (800ms after a write).
+
+import { useEffect, useId, useRef, useState } from 'react';
+
+import { Button } from '../components/Button';
+import { Kbd } from '../components/Kbd';
+import { EmptyState, LoadingState } from '../components/states';
+import { agentName, agentTone, eventSummary, eventTime, handleLine } from './format';
+import type { LiveEvent } from './types';
+import type { LiveTrace } from './useLiveTrace';
+
+function LostState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const lost = message === 'Live connection lost';
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-3 rounded-lg border border-danger bg-danger-soft p-4 text-md"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-fg">{lost ? 'Live connection lost' : message}</p>
+        <p className="mt-1 text-fg-muted">
+          {lost
+            ? 'The trace will retry. The rest of the inspector stays usable.'
+            : 'The rest of the inspector stays usable.'}
+        </p>
+      </div>
+      <Button variant="secondary" onClick={onRetry} className="shrink-0">
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+const TONE: Record<ReturnType<typeof agentTone>, string> = {
+  ai: 'bg-author-ai',
+  human: 'bg-author-human',
+  accent: 'bg-accent',
+};
+
+function StepRow({
+  event,
+  selected,
+  onSelect,
+}: {
+  event: LiveEvent;
+  selected: boolean;
+  onSelect: (event: LiveEvent) => void;
+}) {
+  const name = agentName(event);
+  const tone = agentTone(event);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => {
+          onSelect(event);
+        }}
+        aria-current={selected ? 'true' : undefined}
+        className={`flex w-full min-h-8 items-baseline gap-3 rounded-md px-3 py-2 text-left text-md transition-colors duration-(--duration-fast) ${
+          selected ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg hover:bg-surface-2'
+        }`}
+      >
+        <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${TONE[tone]}`} />
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-medium">{name}</span>
+          <span className="text-fg-muted"> {eventSummary(event)}</span>
+        </span>
+        <time className="shrink-0 text-xs text-fg-subtle tabular-nums" dateTime={event.t}>
+          {eventTime(event.t)}
+        </time>
+      </button>
+    </li>
+  );
+}
+
+export function TraceDrawer({
+  trace,
+  open,
+  onOpenChange,
+  onSelect,
+}: {
+  trace: LiveTrace;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSelect: (event: LiveEvent) => void;
+}) {
+  const titleId = useId();
+  const panelId = `${titleId}-panel`;
+  const handleRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (!main) return;
+    const inset = open ? '320px' : '40px';
+    main.style.paddingBottom = inset;
+    main.style.scrollPaddingBottom = inset;
+    return () => {
+      main.style.paddingBottom = '';
+      main.style.scrollPaddingBottom = '';
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      const active = document.activeElement;
+      if (
+        !opener.current &&
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active.isConnected
+      ) {
+        opener.current = active;
+      }
+      panelRef.current?.focus();
+    } else if (wasOpen.current) {
+      const active = document.activeElement;
+      const inside =
+        active === document.body ||
+        active === panelRef.current ||
+        (panelRef.current !== null && active instanceof Node && panelRef.current.contains(active));
+      if (inside) {
+        const target = opener.current?.isConnected === true ? opener.current : handleRef.current;
+        target?.focus();
+      }
+      opener.current = null;
+    }
+    wasOpen.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || trace.paused || trace.visible.length === 0) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
+
+  const latest = trace.latest;
+  const connecting = trace.status === 'connecting' || trace.status === 'idle';
+  const lost = trace.status === 'lost' || trace.status === 'denied';
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface shadow-md md:start-60"
+      data-trace-drawer={open ? 'open' : 'collapsed'}
+    >
+      <div className="sr-only" aria-live="polite">
+        {trace.announcement}
+      </div>
+      <div className="sr-only" aria-live="assertive">
+        {trace.assertive}
+      </div>
+      {open ? (
+        <div
+          ref={panelRef}
+          id={panelId}
+          tabIndex={-1}
+          className="flex h-80 flex-col outline-none"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              onOpenChange(false);
+            }
+          }}
+        >
+          <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+            <h2 id={titleId} className="text-xs font-medium tracking-wide text-fg-muted uppercase">
+              Trace
+            </h2>
+            {trace.paused ? (
+              <span className="text-xs text-fg-muted">
+                Paused
+                {trace.waiting > 0 ? ` · ${String(trace.waiting)} waiting` : ''}
+              </span>
+            ) : null}
+            {trace.replaying ? <span className="text-xs text-fg-muted">Replaying</span> : null}
+            {trace.gap ? (
+              <span className="text-xs text-warning">Some earlier steps were dropped</span>
+            ) : null}
+            <div className="ml-auto flex items-center gap-2">
+              <label className="flex min-h-6 items-center gap-2 text-xs text-fg-muted">
+                <input
+                  type="checkbox"
+                  className="size-6"
+                  checked={trace.showOwn}
+                  onChange={(event) => {
+                    trace.setShowOwn(event.target.checked);
+                  }}
+                />
+                Show my own calls
+              </label>
+              <Button
+                variant="ghost"
+                className="h-8"
+                aria-pressed={trace.paused}
+                aria-label={trace.paused ? 'Resume the live trace' : 'Pause the live trace'}
+                onClick={() => {
+                  trace.setPaused(!trace.paused);
+                }}
+              >
+                {trace.paused ? 'Resume' : 'Pause'}
+              </Button>
+              <Button
+                variant="ghost"
+                className="h-8"
+                aria-label={trace.replaying ? 'Stop replay' : 'Replay this session'}
+                onClick={() => {
+                  if (trace.replaying) trace.stopReplay();
+                  else trace.replay();
+                }}
+              >
+                {trace.replaying ? 'Stop' : 'Replay'}
+              </Button>
+              <Button
+                variant="ghost"
+                className="h-8"
+                onClick={() => {
+                  onOpenChange(false);
+                }}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+            {connecting && trace.visible.length === 0 ? (
+              <LoadingState label="Connecting to live activity" />
+            ) : lost && trace.visible.length === 0 ? (
+              <LostState
+                message={trace.lostMessage}
+                onRetry={() => {
+                  trace.retry();
+                }}
+              />
+            ) : trace.visible.length === 0 ? (
+              <EmptyState
+                title={
+                  trace.session
+                    ? 'No steps in this session.'
+                    : 'No calls yet. Live firing starts when an agent uses this memory.'
+                }
+              />
+            ) : (
+              <div role="log" aria-live="off" aria-label="Live trace">
+                <ol className="flex flex-col">
+                  {trace.visible.map((event) => {
+                    const key = `${event.session}-${String(event.seq)}`;
+                    return (
+                      <StepRow
+                        key={key}
+                        event={event}
+                        selected={selected === key}
+                        onSelect={(next) => {
+                          setSelected(`${next.session}-${String(next.seq)}`);
+                          onSelect(next);
+                        }}
+                      />
+                    );
+                  })}
+                </ol>
+              </div>
+            )}
+            {lost && trace.visible.length > 0 ? (
+              <div className="p-2">
+                <LostState
+                  message={trace.lostMessage}
+                  onRetry={() => {
+                    trace.retry();
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <button
+          ref={handleRef}
+          type="button"
+          className="flex h-10 w-full items-center gap-3 px-4 text-left text-md text-fg hover:bg-surface-2"
+          aria-expanded={false}
+          aria-controls={panelId}
+          onClick={() => {
+            opener.current = handleRef.current;
+            onOpenChange(true);
+          }}
+        >
+          <span className="text-xs font-medium tracking-wide text-fg-muted uppercase">Trace</span>
+          <span className="min-w-0 flex-1 truncate text-fg-muted">
+            {latest
+              ? handleLine(latest)
+              : connecting
+                ? 'Connecting to live activity'
+                : lost
+                  ? 'Live connection lost'
+                  : 'No calls yet. Live firing starts when an agent uses this memory.'}
+          </span>
+          <span className="hidden items-center gap-1 sm:flex">
+            <Kbd>t</Kbd>
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}

@@ -21,6 +21,7 @@ import {
 } from '../components/icons';
 import { LoadingState } from '../components/states';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
+import { LiveHost } from '../live';
 import { KeyboardMap } from '../keyboard/KeyboardMap';
 import { SEARCH_FIELD } from '../keyboard/keys';
 import { useFrameKeys } from '../keyboard/useFrameKeys';
@@ -317,6 +318,7 @@ export function Shell() {
             </Suspense>
           </main>
         </div>
+        <LiveHost />
       </div>
       <CommandPalette
         open={paletteOpen}

@@ -1,0 +1,288 @@
+// The trace drawer in the signed-in frame: design spec 8.6, 9, 11 and 13.8.
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import { SessionProvider } from '../app/session';
+import { KeyboardContext } from '../keyboard/context';
+import { fakeClient } from '../test/fixtures';
+import { ThemeProvider } from '../theme/theme';
+import { createFixtureSource, finishedCall, FIXTURE_EVENTS } from './fixture';
+import { LiveHost } from './LiveHost';
+import type { LiveSource } from './types';
+
+function renderHost(
+  source: LiveSource | null = createFixtureSource({ delayMs: 0, gapMs: 0 }),
+  path = '/atlas',
+) {
+  render(
+    <ThemeProvider>
+      <SessionProvider client={fakeClient()}>
+        <MemoryRouter initialEntries={[path]}>
+          <KeyboardContext.Provider
+            value={{
+              characterKeys: true,
+              setCharacterKeys: () => undefined,
+              overlayOpen: false,
+              openKeyboardMap: () => undefined,
+            }}
+          >
+            <LiveHost {...(source ? { source } : {})} />
+          </KeyboardContext.Provider>
+        </MemoryRouter>
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return source;
+}
+
+describe('the live trace drawer', () => {
+  it('starts collapsed, with the latest visible call on the handle', async () => {
+    renderHost();
+    const handle = await screen.findByRole('button', { name: /trace/i });
+    expect(handle).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => {
+      expect(handle).toHaveTextContent('cursor-ada');
+      expect(handle).toHaveTextContent('note_append');
+    });
+  });
+
+  it('opens as a log named Live trace, newest at the bottom', async () => {
+    const user = userEvent.setup();
+    renderHost();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    expect(log).toHaveAttribute('aria-live', 'off');
+    await waitFor(() => {
+      expect(within(log).getAllByRole('listitem')).toHaveLength(FIXTURE_EVENTS.length);
+    });
+    const rows = within(log).getAllByRole('button');
+    expect(rows[0]).toHaveTextContent('search');
+    expect(rows[rows.length - 1]).toHaveTextContent('note_append');
+    expect(screen.getByRole('button', { name: 'Pause the live trace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replay this session' })).toBeInTheDocument();
+  });
+
+  it('shows a finished call in the drawer in under 500 ms', async () => {
+    const source = createFixtureSource({ events: [], delayMs: 10_000 });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const started = performance.now();
+    source.emit(
+      finishedCall({
+        tool: 'search',
+        args_summary: 'refund',
+        counts: { hits: 4 },
+      }),
+    );
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(log).toHaveTextContent('search');
+      expect(log).toHaveTextContent('4 hits');
+    });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('pauses following and counts steps that arrive while paused', async () => {
+    const source = createFixtureSource({
+      events: FIXTURE_EVENTS.slice(0, 1),
+      delayMs: 0,
+      gapMs: 0,
+    });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    source.emit(finishedCall({ seq: 9, tool: 'read', args_summary: 'Refund window' }));
+    expect(await screen.findByText(/1 waiting/)).toBeInTheDocument();
+    expect(screen.getByRole('log', { name: 'Live trace' })).toHaveTextContent('Refund window');
+    await user.click(screen.getByRole('button', { name: 'Resume the live trace' }));
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+  });
+
+  it("hides the viewer's own UI calls until Show my own calls is on", async () => {
+    const own = finishedCall({
+      seq: 1,
+      tool: 'search',
+      via: 'ui',
+      args_summary: 'refund',
+    });
+    renderHost(createFixtureSource({ events: [own], delayMs: 0 }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    expect(
+      await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Show my own calls'));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    expect(log).toHaveTextContent('search');
+  });
+
+  it('says when the live connection is lost, and Retry reconnects', async () => {
+    const user = userEvent.setup();
+    let starts = 0;
+    const source: LiveSource = {
+      start(handlers) {
+        starts += 1;
+        handlers.onOpen();
+        if (starts === 1) handlers.onLost();
+        else handlers.onEvent(finishedCall({ seq: 1, tool: 'search', args_summary: 'refund' }));
+      },
+    };
+    renderHost(source);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Live connection lost');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    expect(log).toHaveTextContent('search');
+  });
+
+  it('opens and closes with t, and Escape closes the open drawer', async () => {
+    const user = userEvent.setup();
+    renderHost();
+    await screen.findByRole('button', { name: /trace/i });
+    await user.keyboard('t');
+    expect(await screen.findByRole('log', { name: 'Live trace' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /trace/i })).toBeInTheDocument();
+  });
+
+  it('keeps the latest session when older calls belong to another one', async () => {
+    const older = finishedCall({
+      seq: 1,
+      session: 'sess-old',
+      tool: 'search',
+      args_summary: 'old',
+    });
+    const newer = finishedCall({
+      seq: 2,
+      session: 'sess-new',
+      tool: 'read',
+      args_summary: 'Refund window',
+    });
+    renderHost(createFixtureSource({ events: [older, newer], delayMs: 0, gapMs: 0 }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(log).toHaveTextContent('Refund window');
+    });
+    expect(log).not.toHaveTextContent('old');
+  });
+
+  it('replays the session without calling the tools again', async () => {
+    const user = userEvent.setup();
+    renderHost(createFixtureSource({ delayMs: 0, gapMs: 0 }));
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(within(log).getAllByRole('listitem')).toHaveLength(FIXTURE_EVENTS.length);
+    });
+    await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+    expect(screen.getByText('Replaying')).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.queryByText('Replaying')).not.toBeInTheDocument();
+      },
+      { timeout: 4000 },
+    );
+    expect(
+      within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+    ).toHaveLength(FIXTURE_EVENTS.length);
+  });
+
+  it('shows the connecting state before the first event', async () => {
+    renderHost(createFixtureSource({ events: [], delayMs: 10_000 }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting to live activity');
+  });
+
+  it('returns focus to the handle after the drawer closes', async () => {
+    const user = userEvent.setup();
+    renderHost();
+    const handle = await screen.findByRole('button', { name: /trace/i });
+    await user.click(handle);
+    await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: /trace/i })).toHaveFocus();
+  });
+
+  it('does not toggle with t away from the atlas', async () => {
+    const user = userEvent.setup();
+    renderHost(createFixtureSource({ delayMs: 0, gapMs: 0 }), '/search');
+    await screen.findByRole('button', { name: /trace/i });
+    await user.keyboard('t');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+  });
+
+  it('hides the drawer until the activity routes are served', () => {
+    renderHost(null);
+    expect(screen.queryByRole('button', { name: /trace/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the paused session when another session arrives', async () => {
+    const source = createFixtureSource({
+      events: [finishedCall({ seq: 1, session: 'sess-a', tool: 'search', args_summary: 'alpha' })],
+      delayMs: 0,
+    });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    source.emit(finishedCall({ seq: 2, session: 'sess-b', tool: 'read', args_summary: 'bravo' }));
+    expect(screen.getByRole('log', { name: 'Live trace' })).toHaveTextContent('alpha');
+    expect(screen.getByRole('log', { name: 'Live trace' })).not.toHaveTextContent('bravo');
+  });
+
+  it('spaces replayed steps 400 ms apart', async () => {
+    const user = userEvent.setup();
+    renderHost(
+      createFixtureSource({
+        events: FIXTURE_EVENTS.slice(0, 2),
+        delayMs: 0,
+        gapMs: 0,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+    });
+    await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+    expect(
+      within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+    ).toHaveLength(1);
+    const started = performance.now();
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+      ).toHaveLength(2);
+    });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(350);
+  });
+
+  it('does not announce or count a hidden UI call', async () => {
+    const source = createFixtureSource({ events: [], delayMs: 10_000 });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    source.emit(
+      finishedCall({
+        seq: 3,
+        tool: 'search',
+        via: 'ui',
+        args_summary: 'secret',
+      }),
+    );
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/secret/)).not.toBeInTheDocument();
+  });
+});
