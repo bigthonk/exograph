@@ -19,6 +19,9 @@ import { subscribeLiveEvents } from './bus';
 import { LiveHost } from './LiveHost';
 import type { LiveEvent, LiveSource } from './types';
 
+/** The signed-in viewer's chain (the session fixture's person): their own calls carry it. */
+const OWN = ['person:alice'];
+
 /** The frame quiets character keys while a registered overlay is open. */
 function FrameKeyboard({ children }: { children: ReactNode }) {
   const [overlays, setOverlays] = useState(0);
@@ -217,6 +220,7 @@ describe('the live trace drawer', () => {
       seq: 1,
       tool: 'search',
       via: 'ui',
+      chain: OWN,
       args_summary: 'refund',
     });
     renderHost(createFixtureSource({ events: [own], delayMs: 0 }));
@@ -228,6 +232,60 @@ describe('the live trace drawer', () => {
     await user.click(screen.getByLabelText('Show my own calls'));
     const log = await screen.findByRole('log', { name: 'Live trace' });
     expect(log).toHaveTextContent('search');
+  });
+
+  it('always shows an agent’s calls through the API, and hides only the viewer’s own', async () => {
+    // Both came through /api/<tool> (via ui); only one with the viewer's chain (spec 8.6).
+    const agents = finishedCall({
+      seq: 1,
+      tool: 'search',
+      via: 'ui',
+      chain: ['person:alice', 'agent:alice-bot'],
+      args_summary: 'from the bot',
+    });
+    const own = finishedCall({ seq: 2, tool: 'read', via: 'ui', chain: OWN, args_summary: 'mine' });
+    renderHost(createFixtureSource({ events: [agents, own], delayMs: 0 }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(log).toHaveTextContent('from the bot');
+    });
+    expect(log).not.toHaveTextContent('mine');
+    expect(within(log).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('names each step by its agent, and colours a person’s and agents’ steps apart', async () => {
+    const step = (seq: number, chain: string[], args: string) =>
+      finishedCall({ seq, tool: 'search', chain, args_summary: args });
+    renderHost(
+      createFixtureSource({
+        events: [
+          step(1, ['person:ada', 'agent:cursor-ada'], 'one'),
+          step(2, ['person:ada', 'agent:claude-ada'], 'two'),
+          step(3, ['person:ada'], 'three'),
+        ],
+        delayMs: 0,
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(within(log).getAllByRole('listitem')).toHaveLength(3);
+    });
+    const rows = within(log).getAllByRole('listitem');
+    const dot = (row: HTMLElement) => row.querySelector('span[aria-hidden="true"]')?.className;
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^cursor-ada/),
+      expect.stringMatching(/^claude-ada/),
+      expect.stringMatching(/^ada/),
+    ]);
+    expect(dot(rows[2] as HTMLElement)).toContain('bg-author-human');
+    expect(dot(rows[0] as HTMLElement)).not.toContain('bg-author-human');
+    expect(dot(rows[1] as HTMLElement)).not.toContain('bg-author-human');
+    // Two agents side by side do not share a colour.
+    expect(dot(rows[0] as HTMLElement)).not.toEqual(dot(rows[1] as HTMLElement));
   });
 
   it('says when the live connection is lost, and Retry reconnects', async () => {
@@ -400,6 +458,7 @@ describe('the live trace drawer', () => {
         session: 'sess-me',
         tool: 'search',
         via: 'ui',
+        chain: OWN,
         args_summary: 'mine',
       });
       // A lookup of an earlier page load, newest in the history: nothing asked in this tab.
@@ -409,6 +468,7 @@ describe('the live trace drawer', () => {
         session: 'sess-me',
         tool: 'links',
         via: 'ui',
+        chain: OWN,
         args_summary: 'lookup',
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
@@ -472,6 +532,7 @@ describe('the live trace drawer', () => {
         session: 'sess-me',
         tool: 'links',
         via: 'ui',
+        chain: OWN,
         args_summary: 'lookup',
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
@@ -516,6 +577,7 @@ describe('the live trace drawer', () => {
         seq: 3,
         tool: 'links',
         via: 'ui',
+        chain: OWN,
         args_summary: 'lookup',
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
@@ -577,6 +639,7 @@ describe('the live trace drawer', () => {
         seq: 3,
         tool: 'links',
         via: 'ui',
+        chain: OWN,
         session: 'sess-ui',
         args_summary: 'lookup',
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
@@ -606,7 +669,13 @@ describe('the live trace drawer', () => {
     try {
       const history = finishedCall({ seq: 1, tool: 'search', args_summary: 'history' });
       const live = finishedCall({ seq: 2, tool: 'read', args_summary: 'live call' });
-      const own = finishedCall({ seq: 3, tool: 'search', args_summary: 'mine', via: 'ui' });
+      const own = finishedCall({
+        seq: 3,
+        tool: 'search',
+        args_summary: 'mine',
+        via: 'ui',
+        chain: OWN,
+      });
       const source: LiveSource = {
         start(handlers) {
           handlers.onEvent(history);
@@ -854,7 +923,7 @@ describe('the live trace drawer', () => {
         tool: 'search',
         args_summary: 'mine',
         via: 'ui',
-        chain: ['person:alice'],
+        chain: OWN,
         client: 'exograph-ui',
       });
       const source: LiveSource = {
@@ -1171,6 +1240,7 @@ describe('the live trace drawer', () => {
         seq: 3,
         tool: 'search',
         via: 'ui',
+        chain: OWN,
         args_summary: 'secret',
       }),
     );

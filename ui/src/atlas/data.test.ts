@@ -610,6 +610,45 @@ describe('folders past the cap', () => {
   });
 });
 
+describe('the scrubber’s ticks', () => {
+  // As the server answers: at a past date, only the dates of the lines valid then.
+  const ALL = ['2026-11-01', '2026-11-15', '2026-12-01', '2026-12-10'];
+  const graphAt = (query: GraphQuery): Graph => ({
+    vaults: [{ id: 'eng', notes: 3 }],
+    reefs: [],
+    edges: [],
+    ticks: query.as_of === undefined ? ALL : ALL.filter((t) => t <= (query.as_of ?? '')),
+    more: false,
+    ...(query.as_of === undefined
+      ? {}
+      : { resolved: { input: query.as_of, date: query.as_of.slice(0, 10) } }),
+  });
+
+  it('keeps every date of the overview at Now while a past date is shown', async () => {
+    const source = recordingSource(graphAt);
+    const store = new AtlasStore(source, ['eng']);
+    await store.load(null);
+    await store.setAsOf('2026-11-01');
+    await settle(store);
+    expect(store.getSnapshot().asOf).toBe('2026-11-01');
+    // One tick either way still steps through history (spec 6).
+    expect(store.getSnapshot().overview?.ticks).toEqual(ALL);
+    expect(source.queries).toEqual([{}, { as_of: '2026-11-01' }]);
+  });
+
+  it('opened at a past date, asks for the dates at Now once', async () => {
+    const source = recordingSource(graphAt);
+    const store = new AtlasStore(source, ['eng']);
+    await store.load('2026-11-15');
+    await until(() => store.getSnapshot().overview?.ticks.length === ALL.length);
+    expect(store.getSnapshot().overview?.ticks).toEqual(ALL);
+    await store.setAsOf('2026-11-01');
+    await settle(store);
+    expect(store.getSnapshot().overview?.ticks).toEqual(ALL);
+    expect(source.queries).toEqual([{ as_of: '2026-11-15' }, {}, { as_of: '2026-11-01' }]);
+  });
+});
+
 describe('the graph source', () => {
   it('asks GET /api/graph through the client', async () => {
     const empty: Graph = { vaults: [], reefs: [], edges: [], ticks: [], more: false };

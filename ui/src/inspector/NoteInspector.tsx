@@ -29,8 +29,9 @@ import {
   type NoteRow,
 } from '../provenance';
 import { AsOfBar, BadAsOf } from './AsOfBar';
+import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
-import { writeGate, type WriteGate } from './gate';
+import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
 import { LineageDrawer } from './LineageDrawer';
@@ -126,6 +127,7 @@ export function NoteInspector({
   vault,
   asOf: asOfParam,
   onResolved,
+  appended: handed,
 }: {
   note: string;
   vault: string | undefined;
@@ -133,6 +135,8 @@ export function NoteInspector({
   asOf: string | undefined;
   /** The note was found: its vault and path, which the address is about to name. */
   onResolved: (vault: string, path: string) => void;
+  /** A write made before this view opened (a new note's, say): shown as one made here. */
+  appended?: AppendResult | undefined;
 }) {
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
@@ -200,8 +204,19 @@ export function NoteInspector({
 
   // ---- selection ----
   const [selectedNumber, setSelectedNumber] = useState<number | undefined>(undefined);
-  const [pending, setPending] = useState<Pending | undefined>(undefined);
-  const [activeProvisional, setActiveProvisional] = useState<string | undefined>(undefined);
+  const [pending, setPending] = useState<Pending | undefined>(() =>
+    handed
+      ? {
+          ids: handed.written.map((w) => w.line_id),
+          replaced: undefined,
+          text: handed.text,
+          timedOut: false,
+        }
+      : undefined,
+  );
+  const [activeProvisional, setActiveProvisional] = useState<string | undefined>(
+    () => handed?.written[0]?.line_id,
+  );
   const selected: Observation | undefined =
     observations.find((o) => o.number === selectedNumber && o.line.loc.line_id === lineParam) ??
     observations.find((o) => o.line.loc.line_id === lineParam);
@@ -276,6 +291,17 @@ export function NoteInspector({
   const gate = writeGate(session, note?.vault ?? vault, asOf);
   const reasonId = useId();
   const [announcement, setAnnouncement] = useState('');
+  // A write handed over is announced once the note is read, by its title.
+  const [handedOnce] = useState(handed);
+  const handedSaid = useRef(false);
+  const title = note?.title;
+  const listed = note !== undefined;
+  useEffect(() => {
+    // Said once, as any announcement: emptying the region later empties it.
+    if (!handedOnce || !listed || handedSaid.current) return;
+    handedSaid.current = true;
+    setAnnouncement(appendedSummary(handedOnce, title));
+  }, [handedOnce, listed, title]);
 
   const openComposer = (kind: ComposeKind) => {
     if (!gate.open || !note) return;
@@ -284,6 +310,26 @@ export function NoteInspector({
       next.set('compose', kind);
     });
   };
+
+  // The palette's New observation: the composer, as `n`, or the reason it is off. With
+  // no note shown (still loading, or not found), the palette opens the composer on its
+  // own instead.
+  const onNewObservation = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    onNewObservation.current = () => {
+      if (!note) return false;
+      if (gate.open) {
+        openComposer('new');
+      } else {
+        // Emptied first, so a live region says the same reason again when asked again.
+        const reason = gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+        setAnnouncement('');
+        window.setTimeout(() => setAnnouncement(reason), 100);
+      }
+      return true;
+    };
+  });
+  useEffect(() => onNewObservationRequest(() => onNewObservation.current()), []);
 
   const request: ComposeRequest | undefined =
     compose && note && gate.open && (compose === 'new' || current)
@@ -320,9 +366,7 @@ export function NoteInspector({
       timedOut: false,
     });
     setActiveProvisional(ids[0]);
-    setAnnouncement(
-      `Appended ${ids.length === 1 ? '1 line' : `${String(ids.length)} lines`} to ${note?.title ?? result.note}.`,
-    );
+    setAnnouncement(appendedSummary(result, note?.title));
     closeComposer();
     query.reload();
   };
@@ -394,6 +438,17 @@ export function NoteInspector({
       .getElementById(provisionalId(focusedProvisional))
       ?.scrollIntoView({ block: 'nearest' });
   }, [focusedProvisional]);
+  // A write handed over from the composer on its own: its line takes the focus once
+  // listed, as the provisional row would have (spec 7).
+  const handedLine = handedOnce?.written[0]?.line_id;
+  const handedFocus = useRef(handedLine !== undefined);
+  const handedShown =
+    focusedProvisional === handedLine || selected?.line.loc.line_id === handedLine;
+  useEffect(() => {
+    if (!handedFocus.current || !handedShown || !listRef.current) return;
+    handedFocus.current = false;
+    listRef.current.focus();
+  }, [handedShown, listed]);
 
   // A provisional row is a line written now; a past day does not show it (spec 8.1).
   const provisional: ProvisionalRow[] =
@@ -470,6 +525,8 @@ export function NoteInspector({
   };
 
   // ---- render ----
+  // First in every state of the view, so it is one live region from the first render:
+  // text set while the note loads, a handed write's, is a change it reads out.
   const live = (
     <div aria-live="polite" className="sr-only">
       {announcement}
@@ -483,16 +540,17 @@ export function NoteInspector({
   if (query.error && query.reads.length === 0) {
     return (
       <div className="flex flex-col">
+        {live}
         {badDate}
         <NoteError error={query.error} asOf={asOf} onRetry={query.reload} />
         {bar}
-        {live}
       </div>
     );
   }
   if (!note) {
     return (
       <div className="flex flex-col">
+        {live}
         {badDate}
         <div className="rounded-lg border border-line bg-surface p-6">
           <LoadingState label="Loading the note" lines={6} />
@@ -575,6 +633,7 @@ export function NoteInspector({
 
   return (
     <div className="flex flex-col">
+      {live}
       {badDate}
       {asOf ? (
         <div
@@ -761,9 +820,14 @@ export function NoteInspector({
       {request ? (
         <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
       ) : null}
-      {live}
     </div>
   );
+}
+
+/** What a write did, for the screen reader: "Appended 1 line to Refunds." */
+function appendedSummary(result: AppendResult, title?: string): string {
+  const n = result.written.length;
+  return `Appended ${n === 1 ? '1 line' : `${String(n)} lines`} to ${title ?? result.note}.`;
 }
 
 // ---- errors (spec 9) ----

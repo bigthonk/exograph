@@ -12,7 +12,15 @@
 
 import type { Page } from '@playwright/test';
 
-import { HttpAgent, StdioAgent, issue, startHosted } from './support/exograph.ts';
+import {
+  HttpAgent,
+  StdioAgent,
+  issue,
+  makeFixtureRoot,
+  removeRoot,
+  startHosted,
+  startUi,
+} from './support/exograph.ts';
 import { needs } from './support/features.ts';
 import { expect, open, test } from './support/test.ts';
 
@@ -129,6 +137,40 @@ test.describe('live agent activity', () => {
     }
   });
 
+  test('an agent’s calls through /api always show; the viewer’s own only when asked for', async ({
+    page,
+    world,
+  }) => {
+    // Anyone with a token can call /api/<tool>: the server marks those calls via ui, and
+    // only the viewer's own are hidden until "Show my own calls" (spec 8.6).
+    const token = issue(world.root, 'agent:alice-assistant');
+    const hosted = await startHosted(world.root);
+    try {
+      await open(page, world.alice, '/atlas');
+      await connected(page);
+      const agents = `apiagentmarker${Date.now()}`;
+      const own = `apiownmarker${Date.now()}`;
+      await watchDrawer(page, [agents, own]);
+      const response = await fetch(`${hosted.origin}/api/search`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ query: agents, scope: ['notes'] }),
+      });
+      expect(response.status).toBe(200);
+      expect((await world.alice.api('search', { query: own, scope: ['notes'] })).status).toBe(200);
+      await seenAt(page, agents);
+      // The viewer's own call is recorded alongside, and stays out of the drawer.
+      await finishedAt((r, q) => world.alice.get(r, { ...q, own: '1' }), own);
+      await page.waitForTimeout(1000);
+      expect(await page.evaluate((m) => (window as SeenWindow).__seen?.[m], own)).toBeUndefined();
+      await page.locator('[data-trace-drawer] button').first().click();
+      await page.getByRole('checkbox', { name: 'Show my own calls' }).check();
+      await seenAt(page, own);
+    } finally {
+      await hosted.stop();
+    }
+  });
+
   test('watching does not slow MCP calls, over stdio or HTTP', async ({ page, world }) => {
     const token = issue(world.root, 'agent:alice-assistant');
     const hosted = await startHosted(world.root);
@@ -231,5 +273,82 @@ test.describe('live agent activity', () => {
       .focus();
     await page.keyboard.press('l');
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+test.describe('evidence trails', () => {
+  // A root of its own: the write here would change what other journeys read.
+  test('a write on the atlas runs trails back to its evidence, looked up as the viewer', async ({
+    page,
+  }, testInfo) => {
+    const root = makeFixtureRoot(`trail${testInfo.workerIndex}`, { atlasNotes: 3 });
+    try {
+      const alice = await startUi(root, 'person:alice');
+      const agent = await StdioAgent.start(root, 'agent:alice-assistant', 'person:alice');
+      try {
+        const asked: Array<Record<string, unknown>> = [];
+        const answered: Array<{ args: Record<string, unknown>; edges: unknown[] }> = [];
+        page.on('response', (response) => {
+          const request = response.request();
+          if (request.method() !== 'POST' || !request.url().endsWith('/api/links')) return;
+          const args = JSON.parse(request.postData() ?? '{}') as Record<string, unknown>;
+          asked.push(args);
+          if (response.ok()) {
+            void response.json().then((body: { edges?: unknown[] }) => {
+              answered.push({ args, edges: body.edges ?? [] });
+            });
+          }
+        });
+        await open(page, alice, '/atlas?live=1');
+        await expect(
+          page.getByRole('button', { name: 'Live firing', exact: true }),
+        ).toHaveAttribute('aria-pressed', 'true');
+        await connected(page);
+        const note = `trail-${Date.now()}.md`;
+        // Evidence is what the writer was served before it wrote: the agent reads the
+        // source first, then cites it.
+        const read = (await agent.call('read', {
+          vault: 'person/alice',
+          note: 'sources/vendor-call.md',
+        })) as { result?: { isError?: boolean } };
+        expect(read.result?.isError).not.toBe(true);
+        const written = (await agent.call('note_append', {
+          vault: 'person/alice',
+          note,
+          title: 'Kestrelquill renewal',
+          observations: [
+            {
+              category: 'fact',
+              text: 'The kestrelquill renewal is due in March',
+              provenance: 'inferred',
+              sources: [{ title: 'Vendor call 2026-12-04' }],
+            },
+          ],
+        })) as { result?: { isError?: boolean } };
+        expect(written.result?.isError).not.toBe(true);
+        // The page asks links for the new line's evidence, as alice, until the line is
+        // indexed, and the answer names the source the agent cited.
+        await expect
+          .poll(() => answered.find((a) => a.args['note'] === note && a.edges.length > 0), {
+            timeout: 20_000,
+          })
+          .toBeTruthy();
+        const lookup = asked.find((a) => a['note'] === note);
+        expect(lookup).toMatchObject({
+          vault: 'person/alice',
+          note,
+          kind: ['evidence'],
+          direction: 'out',
+        });
+        expect(typeof lookup?.['line_id']).toBe('string');
+        const trail = answered.find((a) => a.args['note'] === note && a.edges.length > 0);
+        expect(JSON.stringify(trail?.edges)).toContain('sources/vendor-call.md');
+      } finally {
+        await agent.stop();
+        await alice.stop();
+      }
+    } finally {
+      removeRoot(root);
+    }
   });
 });

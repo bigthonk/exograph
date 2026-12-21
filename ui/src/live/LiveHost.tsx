@@ -2,7 +2,7 @@
 // `t` toggles the drawer when character keys are on and nothing is being typed.
 // The host renders once GET /api/trace is in the contract.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { readToken } from '../api/token';
@@ -27,11 +27,17 @@ export function LiveHost({
   source?: LiveSource;
   onSelect?: (event: LiveEvent) => void;
 }) {
-  const { signOut } = useSession();
+  const { signOut, state } = useSession();
+  // The viewer's chain tells their own calls from an agent's through the same API.
+  const viewer = useMemo(() => {
+    if (state.status !== 'ready') return undefined;
+    const { actor, chain } = state.session.caller;
+    return chain.length > 0 ? chain : [actor];
+  }, [state]);
   const { overlayOpen } = useKeyboard();
   const { pathname } = useLocation();
   const served = source !== undefined || liveBackendServed();
-  const trace = useLiveTrace(served ? source : undefined);
+  const trace = useLiveTrace(served ? source : undefined, viewer);
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => {
     setOpen((value) => !value);

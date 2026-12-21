@@ -82,6 +82,12 @@ export interface PerfStats {
   frames: number[];
   /** Crisp frames' cost in ms. */
   crisp: number[];
+  /** When each frame finished (performance.now()), as `frames`. */
+  ends: number[];
+  /** When the page handed over new inputs (data, date, selection, …), in order. */
+  updates: number[];
+  /** For each frame, as `frames`, how many updates had been handed over when it drew. */
+  drawn: number[];
 }
 
 declare global {
@@ -119,7 +125,7 @@ export class AtlasEngine {
   ) {
     this.inputs = inputs;
     if (new URLSearchParams(window.location.search).has('perf')) {
-      window.__exographAtlasPerf = { frames: [], crisp: [] };
+      window.__exographAtlasPerf = { frames: [], crisp: [], ends: [], updates: [], drawn: [] };
     }
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -164,6 +170,7 @@ export class AtlasEngine {
 
   /** The page's latest inputs; the next frame draws them. */
   update(inputs: EngineInputs) {
+    window.__exographAtlasPerf?.updates.push(performance.now());
     this.inputs = inputs;
     if (!this.fitted && this.viewport.width > 0 && inputs.scene.world.islands.length > 0) {
       this.fitted = true;
@@ -414,8 +421,15 @@ export class AtlasEngine {
     }
     const stats = window.__exographAtlasPerf;
     if (stats) {
-      stats.frames.push(performance.now() - started);
-      if (stats.frames.length > 4000) stats.frames.shift();
+      const end = performance.now();
+      stats.frames.push(end - started);
+      stats.ends.push(end);
+      stats.drawn.push(stats.updates.length);
+      if (stats.frames.length > 4000) {
+        stats.frames.shift();
+        stats.ends.shift();
+        stats.drawn.shift();
+      }
     }
     if (again) this.schedule();
     // Once the camera rests, a crisp frame (spec 8.1: after 130ms of rest).

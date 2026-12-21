@@ -4,7 +4,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 
-import { ATLAS_NOTES, platformTitle } from './support/vaults.ts';
+import { ATLAS_NOTES, DEFECT, HANDBOOK, platformTitle } from './support/vaults.ts';
 import { expect, test } from './support/test.ts';
 
 /** The p95 frame cost the spec sets for pan and zoom at 1,000 notes (60 frames a second). */
@@ -291,6 +291,55 @@ test.describe('the atlas at 1,200 notes', () => {
     );
   });
 
+  test('focuses a note’s neighbourhood, and filters hide notes until none match', async ({
+    page,
+    world,
+  }) => {
+    await page.goto(world.alice.link(`/atlas?vault=org&note=${encodeURIComponent(HANDBOOK.path)}`));
+    const tree = page.getByRole('tree', { name: 'Vaults you can read' });
+    const note = tree.getByRole('treeitem', { name: new RegExp(`^${HANDBOOK.title}, `) });
+    await expect(note).toBeVisible();
+    // f focuses the selected note's neighbourhood; Escape steps back out of it.
+    await note.focus();
+    const hood = page.getByRole('button', { name: "Focus the selected note's neighbourhood" });
+    await expect(hood).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('f');
+    await expect(hood).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    // The first clears the selection, as the page shows it; the second the neighbourhood.
+    await expect(page).not.toHaveURL(/note=/);
+    await expect(note).toHaveAttribute('aria-selected', 'false');
+    await page.keyboard.press('Escape');
+    await expect(hood).toHaveAttribute('aria-pressed', 'false');
+    // inferred: of org's notes, only the agent's Release train has such a line.
+    const filters = page.getByRole('region', { name: 'Atlas filters' });
+    await filters.getByRole('checkbox', { name: 'inferred' }).check();
+    await expect(tree.getByRole('treeitem', { name: /^Release train, / })).toBeVisible();
+    await expect(
+      tree.getByRole('treeitem', { name: new RegExp(`^${HANDBOOK.title}, `) }),
+    ).toHaveCount(0);
+    await expect(
+      tree.getByRole('treeitem', { name: new RegExp(`^${DEFECT.title}, `) }),
+    ).toHaveCount(0);
+    // Every vault hidden: nothing matches, and Clear filters brings them back.
+    for (const box of await filters
+      .getByRole('group', { name: 'Vault' })
+      .getByRole('checkbox')
+      .all()) {
+      await box.uncheck();
+    }
+    await expect(
+      page.getByRole('heading', { name: 'No notes match these filters.' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).first().click();
+    await expect(page.getByRole('heading', { name: 'No notes match these filters.' })).toHaveCount(
+      0,
+    );
+    await expect(
+      tree.getByRole('treeitem', { name: new RegExp(`^${HANDBOOK.title}, `) }),
+    ).toBeVisible();
+  });
+
   test('the scrubber views the brain as of a date, with writes off, and Now returns', async ({
     page,
     world,
@@ -308,6 +357,12 @@ test.describe('the atlas at 1,200 notes', () => {
       'Viewing lines valid on 2026-11-01. Edges are current. Writes are off.',
     );
     await expect(page).toHaveURL(/as_of=2026-11-01/);
+    // Right steps one tick, to the next date, not to Now (spec 6), and Left comes back.
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveAttribute('aria-valuetext', /^2026-1\d-\d\d$/);
+    await expect(slider).not.toHaveAttribute('aria-valuetext', '2026-11-01');
+    await page.keyboard.press('ArrowLeft');
+    await expect(slider).toHaveAttribute('aria-valuetext', '2026-11-01');
     await page.keyboard.press('End');
     await expect(slider).toHaveAttribute('aria-valuetext', 'Now');
     await expect(banner).toHaveCount(0);
