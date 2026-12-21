@@ -31,6 +31,7 @@ import { writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
 import { LineageDrawer } from './LineageDrawer';
+import { RetryLater } from './RetryLater';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
 import { useNote } from './useNote';
@@ -359,16 +360,17 @@ export function NoteInspector({
   }, [lineToName, update]);
 
   // While waiting, re-read a second after each read settles, never over one in flight,
-  // for at most 15 seconds (spec 8.4, 12).
+  // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
   const waiting = pending !== undefined && !pending.timedOut;
   const { reload, busy } = query;
+  const holdOff = query.error?.retryAfter ?? 0;
   useEffect(() => {
     if (!waiting || busy) return;
-    const poll = window.setTimeout(reload, INDEX_POLL_MS);
+    const poll = window.setTimeout(reload, Math.max(INDEX_POLL_MS, holdOff * 1000));
     return () => {
       window.clearTimeout(poll);
     };
-  }, [waiting, busy, reload]);
+  }, [waiting, busy, reload, holdOff]);
   useEffect(() => {
     if (!waiting) return;
     const stop = window.setTimeout(() => {
@@ -585,7 +587,11 @@ export function NoteInspector({
       ) : null}
       {query.error ? (
         <div className="mb-4">
-          <ErrorState error={query.error} onRetry={query.reload} />
+          {query.error.status === 429 || query.error.status === 503 ? (
+            <RetryLater error={query.error} onRetry={query.reload} />
+          ) : (
+            <ErrorState error={query.error} onRetry={query.reload} />
+          )}
         </div>
       ) : null}
 
@@ -803,6 +809,9 @@ function NoteError({
         </ul>
       </section>
     );
+  }
+  if (error.status === 429 || error.status === 503) {
+    return <RetryLater error={error} onRetry={onRetry} />;
   }
   const retry =
     error.code === 'not_indexed' ||

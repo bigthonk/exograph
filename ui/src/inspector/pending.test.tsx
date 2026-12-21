@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { AppendResult, ReadResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
@@ -92,7 +93,7 @@ async function tick(seconds: number) {
   }
 }
 
-function setup(indexAfter: number, readMs = 0) {
+function setup(indexAfter: number, readMs = 0, limitedAt?: number) {
   let reads = 0;
   const at: number[] = [];
   const client = scriptedClient((tool, args) => {
@@ -101,6 +102,9 @@ function setup(indexAfter: number, readMs = 0) {
     if (args['lines']) return NOTE_READ;
     reads += 1;
     at.push(Date.now());
+    if (reads === limitedAt) {
+      return new ApiError(429, 'refused', 'Slow down.', undefined, undefined, 5);
+    }
     // The first read, then `indexAfter` re-reads that do not have the line yet.
     const answer = reads > 1 + indexAfter ? INDEXED : NOTE_READ;
     if (readMs === 0 || reads === 1) return answer;
@@ -259,6 +263,24 @@ describe('after an append', () => {
     const gaps = at.slice(2).map((t, i) => t - (at[i + 1] ?? 0));
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(3500);
     expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
+  });
+
+  it('waits out a 429’s Retry-After before the next re-read', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    // The re-read the append starts (the second read) is refused with Retry-After: 5.
+    const { reads, at } = setup(100, 0, 2);
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    expect(await screen.findByText('The server asked to slow down')).toBeInTheDocument();
+    expect(reads()).toBe(2);
+    // Not once a second now: nothing for the five seconds asked, then the next re-read.
+    await tick(4);
+    expect(reads()).toBe(2);
+    await tick(1);
+    expect(reads()).toBe(3);
+    expect((at[2] ?? 0) - (at[1] ?? 0)).toBeGreaterThanOrEqual(5000);
   });
 
   it('keeps the pending mark after 15 seconds and offers Retry', async () => {

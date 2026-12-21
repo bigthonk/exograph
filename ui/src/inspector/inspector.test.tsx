@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { ApiClient } from '../api/client';
@@ -549,6 +549,111 @@ describe('the inspector', () => {
     expect(alert).toHaveTextContent('not_indexed');
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(await listbox()).toBeInTheDocument();
+  });
+
+  it('asks to wait calmly on a 429, and offers Try again once Retry-After has passed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      let reads = 0;
+      renderApp(
+        server({
+          read: () => {
+            reads += 1;
+            if (reads > 1) return NOTE_READ;
+            return new ApiError(
+              429,
+              'refused',
+              'Too many requests from this token.',
+              undefined,
+              undefined,
+              3,
+            );
+          },
+        }),
+        HREF,
+      );
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('The server asked to slow down');
+      expect(alert).toHaveTextContent('Too many requests from this token.');
+      expect(alert).toHaveTextContent('refused');
+      // Calm: the neutral surface, not the danger one.
+      expect(alert.closest('.border-danger')).toBeNull();
+      const retry = screen.getByRole('button', { name: 'Try again' });
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      expect(retry).toHaveAccessibleDescription(
+        'The server asked to wait; you can try again in 3 seconds.',
+      );
+      expect(
+        screen.getAllByRole('status').filter((r) => r.textContent === 'You can try again now.'),
+      ).toHaveLength(0);
+      // Pressed too soon, it keeps its focus and reads nothing.
+      await user.click(retry);
+      expect(retry).toHaveFocus();
+      expect(reads).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(retry).toHaveAccessibleDescription(
+        'The server asked to wait; you can try again in 2 seconds.',
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(retry).not.toHaveAttribute('aria-disabled');
+      // Said once in a status region when the wait is over, and shown beside the button.
+      expect(
+        screen.getAllByRole('status').filter((r) => r.textContent === 'You can try again now.'),
+      ).toHaveLength(1);
+      expect(retry).toHaveAccessibleDescription('You can try again now.');
+      expect(reads).toBe(1);
+      await user.click(retry);
+      expect(await listbox()).toBeInTheDocument();
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says the server is busy on a 503, with Try again at once when it gave no wait', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    renderApp(
+      server({
+        read: () => {
+          if (!fail) return NOTE_READ;
+          fail = false;
+          return new ApiError(503, 'internal', 'Too many API sessions are open.');
+        },
+      }),
+      HREF,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The server is busy');
+    expect(alert).toHaveTextContent('Too many API sessions are open.');
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    expect(retry).toHaveAccessibleDescription('Try again in a moment.');
+    // No wait given, so no bar.
+    expect(document.querySelector('[style*="width"]')).toBeNull();
+    await user.click(retry);
+    expect(await listbox()).toBeInTheDocument();
+  });
+
+  it('glides the wait bar only when motion is allowed', async () => {
+    renderApp(
+      server({
+        read: () => new ApiError(429, 'refused', 'Slow down.', undefined, undefined, 30),
+      }),
+      HREF,
+    );
+    await screen.findByRole('alert');
+    const fill = document.querySelector<HTMLElement>('[style*="width"]');
+    expect(fill?.style.width).toBe('100%');
+    const classes = fill?.className.split(' ') ?? [];
+    expect(classes.filter((c) => c.includes('transition'))).toEqual([
+      'motion-safe:transition-[width]',
+    ]);
   });
 
   it('reads a truncated note span by span, from next', async () => {

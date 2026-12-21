@@ -1,14 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, SESSION_HEADER, createClient, type CallOptions } from './client';
+import {
+  ApiError,
+  SESSION_HEADER,
+  createClient,
+  parseRetryAfter,
+  type CallOptions,
+} from './client';
 import { ERROR_STATUS, GET_ROUTES, ROUTES, TOOLS } from './generated';
 
-function respond(status: number, body: unknown) {
+function respond(status: number, body: unknown, headers: Record<string, string> = {}) {
   return vi.fn<typeof fetch>(() =>
     Promise.resolve(
       new Response(typeof body === 'string' ? body : JSON.stringify(body), {
         status,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
       }),
     ),
   );
@@ -280,5 +286,70 @@ describe('write sessions', () => {
     expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
     const down = createClient({ getToken: () => 't', fetch: respond(503, 'unavailable') });
     await expect(down.closeSession(id)).rejects.toMatchObject({ status: 503, code: 'internal' });
+
+describe('Retry-After', () => {
+  const NOW = Date.parse('2026-12-21T10:00:00Z');
+
+  it('reads delta-seconds', () => {
+    expect(parseRetryAfter('120', NOW)).toBe(120);
+    expect(parseRetryAfter(' 0 ', NOW)).toBe(0);
+  });
+
+  it('reads each form of an HTTP-date as the seconds until then, rounded up', () => {
+    expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:30 GMT', NOW)).toBe(30);
+    expect(parseRetryAfter('Monday, 21-Dec-26 10:01:00 GMT', NOW)).toBe(60);
+    expect(parseRetryAfter('Mon Dec 21 10:00:05 2026', NOW)).toBe(5);
+    expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:00 GMT', NOW - 500)).toBe(1);
+  });
+
+  it('takes a date already past as no wait', () => {
+    expect(parseRetryAfter('Sun, 20 Dec 2026 10:00:00 GMT', NOW)).toBe(0);
+  });
+
+  it('ignores what is not delta-seconds or an HTTP-date', () => {
+    for (const header of [null, undefined, '', '-5', '1.5', '2026-12-21', 'soon', '9'.repeat(20)]) {
+      expect(parseRetryAfter(header, NOW)).toBeUndefined();
+    }
+  });
+
+  it('puts the wait of a 429 and a 503 on the ApiError, from a call and from a get', async () => {
+    const body = { error: { code: 'refused', message: 'Too many failed tokens.' } };
+    const limited = createClient({
+      getToken: () => 't',
+      fetch: respond(429, body, { 'Retry-After': '42' }),
+    });
+    const error = await limited.call('search', { query: 'x' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 429, code: 'refused', retryAfter: 42 });
+
+    const busy = createClient({
+      getToken: () => 't',
+      fetch: respond(503, 'Service Unavailable', { 'Retry-After': '7' }),
+    });
+    const got = await busy.get('graph', {}).catch((e: unknown) => e);
+    expect(got).toMatchObject({ status: 503, code: 'internal', retryAfter: 7 });
+  });
+
+  it('leaves the wait out when the server gives none, and for any other status', async () => {
+    const body = { error: { code: 'refused', message: 'No.' } };
+    const none = createClient({ getToken: () => 't', fetch: respond(429, body) });
+    expect(await none.call('search', { query: 'x' }).catch((e: unknown) => e)).toMatchObject({
+      status: 429,
+      retryAfter: undefined,
+    });
+    const other = createClient({
+      getToken: () => 't',
+      fetch: respond(403, body, { 'Retry-After': '42' }),
+    });
+    expect(await other.call('search', { query: 'x' }).catch((e: unknown) => e)).toMatchObject({
+      status: 403,
+      retryAfter: undefined,
+    });
+  });
+
+  it('keeps the constructor as it was for every other caller', () => {
+    const error = new ApiError(500, 'internal', 'boom');
+    expect(error.retryAfter).toBeUndefined();
+    expect(new ApiError(429, 'refused', 'wait', undefined, undefined, 3).retryAfter).toBe(3);
   });
 });

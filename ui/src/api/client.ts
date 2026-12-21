@@ -39,6 +39,11 @@ export class ApiError extends Error {
   readonly field: string | undefined;
   /** The whole error body, when the server sent one. */
   readonly body: ErrorBody | undefined;
+  /**
+   * For a `429` or a `503`: how many seconds the server asked to wait before trying
+   * again (its `Retry-After`), when it said.
+   */
+  readonly retryAfter: number | undefined;
 
   constructor(
     status: number,
@@ -46,12 +51,14 @@ export class ApiError extends Error {
     message: string,
     body?: ErrorBody,
     field?: string,
+    retryAfter?: number,
   ) {
     super(message);
     this.status = status;
     this.code = code;
     this.body = body;
     this.field = field;
+    this.retryAfter = retryAfter;
   }
 
   /** The token is missing, wrong, expired or revoked: sign in again. */
@@ -133,6 +140,35 @@ export function queryString(query: object | undefined): string {
   return text ? `?${text}` : '';
 }
 
+const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+const RFC850_DATE = /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/;
+const ASCTIME_DATE = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
+
+/**
+ * A `Retry-After` header as whole seconds from `now`: delta-seconds as given, an
+ * HTTP-date as the seconds until then (rounded up, 0 once it has passed). Anything else,
+ * or no header, is undefined.
+ */
+export function parseRetryAfter(
+  header: string | null | undefined,
+  now: number = Date.now(),
+): number | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  // The three forms of an HTTP-date (RFC 9110 5.6.7); asctime's is in GMT too.
+  let date: string;
+  if (IMF_DATE.test(value) || RFC850_DATE.test(value)) date = value;
+  else if (ASCTIME_DATE.test(value)) date = `${value} GMT`;
+  else return undefined;
+  const at = Date.parse(date);
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(0, Math.ceil((at - now) / 1000));
+}
+
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== 'object' || value === null || !('error' in value)) return false;
   const { error } = value;
@@ -190,6 +226,11 @@ export function createClient(options: ClientOptions): ApiClient {
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
     if (response.status === 401) options.onUnauthorized?.(token);
+    // Only a 429 or a 503 asks the caller to wait (contract 7.4, 7.5).
+    const retryAfter =
+      response.status === 429 || response.status === 503
+        ? parseRetryAfter(response.headers.get('Retry-After'))
+        : undefined;
     if (isErrorBody(parsed)) {
       throw new ApiError(
         response.status,
@@ -197,12 +238,16 @@ export function createClient(options: ClientOptions): ApiClient {
         parsed.error.message,
         parsed,
         parsed.error.field,
+        retryAfter,
       );
     }
     throw new ApiError(
       response.status,
       response.status >= 500 ? 'internal' : 'refused',
       `The server answered ${response.status}.`,
+      undefined,
+      undefined,
+      retryAfter,
     );
   }
 
