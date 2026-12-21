@@ -1,8 +1,7 @@
 //! The route vocabulary, from `route.rs` of the Rust twin: how a path is normalised,
 //! which names are HTTP methods, how two routes match, and what a gRPC method name
-//! looks like. The HTTP client
-//! and router name tests (`is_client_call`, `is_router_name`) are only used by the
-//! language scanners, which are not ported yet.
+//! looks like, and which calls look like an HTTP client or name a router
+//! (`is_client_call`, `is_router_name`, for the scanners).
 
 use crate::text::{at, eq_ignore_case, sub, trim, ws_len};
 
@@ -399,4 +398,155 @@ pub fn grpc_method(literal: &str) -> bool
     ensures { result ≡ specs.is_grpc_method literal.now }
 {
     is_grpc_method(literal.as_bytes())
+}
+
+/// The names of the HTTP client calls, compared without case.
+#[total]
+fn is_client_verb(part: &[u8]) -> bool {
+    eq_ignore_case(part, b"get")
+        || eq_ignore_case(part, b"post")
+        || eq_ignore_case(part, b"put")
+        || eq_ignore_case(part, b"delete")
+        || eq_ignore_case(part, b"patch")
+        || eq_ignore_case(part, b"head")
+        || eq_ignore_case(part, b"options")
+        || eq_ignore_case(part, b"request")
+        || eq_ignore_case(part, b"fetch")
+        || eq_ignore_case(part, b"urlopen")
+        || eq_ignore_case(part, b"newrequest")
+        || eq_ignore_case(part, b"getforobject")
+        || eq_ignore_case(part, b"getforentity")
+        || eq_ignore_case(part, b"postforobject")
+        || eq_ignore_case(part, b"postforentity")
+        || eq_ignore_case(part, b"exchange")
+        || eq_ignore_case(part, b"getasync")
+        || eq_ignore_case(part, b"postasync")
+}
+
+/// `part` is the client word `w`, or holds it when it is longer than three bytes;
+/// compared without case.
+#[total]
+fn client_word_is(part: &[u8], w: &[u8]) -> bool {
+    eq_ignore_case(part, w) || (w.len() > 3 && contains(part, w))
+}
+
+/// `part` is compared without case; the words are lower case.
+#[total]
+fn is_client_word(part: &[u8]) -> bool {
+    client_word_is(part, b"axios")
+        || client_word_is(part, b"client")
+        || client_word_is(part, b"http")
+        || client_word_is(part, b"requests")
+        || client_word_is(part, b"session")
+        || client_word_is(part, b"reqwest")
+        || client_word_is(part, b"superagent")
+        || client_word_is(part, b"resttemplate")
+        || client_word_is(part, b"fetch")
+        || client_word_is(part, b"api")
+        || client_word_is(part, b"got")
+        || client_word_is(part, b"ky")
+}
+
+#[total]
+fn is_part_break(byte: u8) -> bool {
+    byte == b'.' || byte == b':' || byte == b'>' || byte == b'?' || byte == b'-' || byte == b'!' || byte == b'#'
+}
+
+/// `word` stands somewhere in `text`, compared without case.
+#[total]
+fn contains(text: &[u8], word: &[u8]) -> bool {
+    if word.len() > text.len() {
+        return false;
+    }
+    let mut start = 0;
+    while start <= text.len() - word.len() {
+        if eq_ignore_case(sub(text, start, start + word.len()), word) {
+            return true;
+        }
+        start += 1;
+    }
+    false
+}
+
+/// `last` ends with `w`, compared without case.
+#[total]
+fn ends_with_word(last: &[u8], w: &[u8]) -> bool {
+    last.len() >= w.len() && eq_ignore_case(sub(last, last.len() - w.len(), last.len()), w)
+}
+
+/// True when the receiver of `app.get("/x", handler)` is named like a router and not
+/// like a client.
+#[total]
+pub(crate) fn is_router_name(receiver: &[u8]) -> bool {
+    // The last part of the receiver as written: `this.app` gives `app`.
+    let mut end = receiver.len();
+    while end > 0 && is_part_break(receiver[end - 1]) {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && !is_part_break(receiver[start - 1]) {
+        start -= 1;
+    }
+    let last = sub(receiver, start, end);
+    if last.is_empty() || is_client_word(last) {
+        return false;
+    }
+    ends_with_word(last, b"app")
+        || ends_with_word(last, b"router")
+        || ends_with_word(last, b"server")
+        || ends_with_word(last, b"route")
+        || ends_with_word(last, b"routes")
+        || ends_with_word(last, b"mux")
+        || ends_with_word(last, b"blueprint")
+        || ends_with_word(last, b"bp")
+}
+
+/// True when a call of `callee` with the string `literal` as its first argument is an
+/// HTTP client call: the literal is an absolute `http(s)` URL and the function is named
+/// like a request verb, or the literal is a path and the receiver is named like a client.
+#[total]
+pub(crate) fn is_client_call(callee: &[u8], literal: &[u8]) -> bool {
+    // The parts of the callee as written: `a.b::c` gives `a`, `b`, `c`.
+    let mut starts: Vec<usize> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= callee.len() {
+        if i == callee.len() || is_part_break(callee[i]) {
+            if i > start {
+                starts.push(start);
+                ends.push(i);
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let count = starts.len();
+    if count == 0 || ends.len() != count {
+        return false;
+    }
+    let last = sub(callee, starts[count - 1], ends[count - 1]);
+    let absolute = match after_scheme(literal) {
+        Some(rest) => !rest.is_empty(),
+        None => false,
+    };
+    if !is_client_verb(last) && !(count == 1 && is_client_word(last)) {
+        return false;
+    }
+    if absolute {
+        return true;
+    }
+    if at(literal, 0) != b'/' || at(literal, 1) == b'/' {
+        return false;
+    }
+    // A bare path needs a receiver, or a function, that is named like a client.
+    let named = if count == 1 { 1 } else { count - 1 };
+    let mut k = 0;
+    while k < named {
+        if is_client_word(sub(callee, starts[k], ends[k])) {
+            return true;
+        }
+        k += 1;
+    }
+    false
 }

@@ -1,0 +1,608 @@
+//! Python statements and expressions, from `py_stmt.rs` of the Rust twin: assignments,
+//! imports, calls, annotations, decorators and strings.
+//!
+//! Expressions are read flat, token by token: a `(` after a name is a call whatever
+//! brackets it stands in, so nesting costs no stack. The one recursion is into the
+//! replacement fields of an f-string, and it is counted: `expression`, `string` and
+//! `fields` call each other at most [`MAX_FSTRING_DEPTH`] levels deep, which is their
+//! measure (`proofs/Invariants.antt`).
+
+use crate::model::{RefKind, SymKind};
+use crate::out::{Decl, Handler, Out, MAX_NAME_BYTES};
+use crate::py_lex::{CLOSE, OP, OPEN, STR};
+use crate::py_scan::{is_keyword, Py};
+use crate::route::{http_method, is_client_call, is_grpc_method, normalize_route};
+use crate::text::{at, push_bytes, push_compact, string_literal};
+
+/// F-strings inside the fields of f-strings are read this deep.
+pub(crate) const MAX_FSTRING_DEPTH: u32 = 4;
+
+impl<'a> Py<'a> {
+    /// One simple statement, tokens `from..to`.
+    #[total]
+    pub fn statement(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        let next = from.saturating_add(1);
+        if self.is_word(from, b"import") {
+            self.import_names(out, next, to, b"");
+            return;
+        }
+        if self.is_word(from, b"from") && self.find_word_flat(next, to, b"import") < to {
+            self.import_from(out, from, to);
+            return;
+        }
+        let third = from.saturating_add(2);
+        if self.is_word(from, b"type") && self.is_name(next) && (self.is_op(third, b"=") || self.is_open(third, b'[')) {
+            self.type_refs(out, next, to);
+            return;
+        }
+        let eq = self.find_op(from, to, b"=");
+        if self.is_word(from, b"type")
+            && self.is_open(next, b'(')
+            && eq < to
+            && self.find_op(eq + 1, to, b"=") == to
+            && self.find_op(from, to, b",") == to
+            && self.find_op(from, eq, b":") == eq
+        {
+            // `type(x).name = value`: an assignment to an attribute of a class, which
+            // the reference's grammar reads as a `type` statement, so that both sides
+            // are types. The reference is wrong about the meaning; its rows are kept.
+            self.type_refs(out, next, eq);
+            self.type_refs(out, eq + 1, to);
+            return;
+        }
+        // An annotation: `target: type`, with or without a value.
+        let mut colon = self.find_op(from, eq, b":");
+        if colon < eq {
+            let mut p = from;
+            while p < colon {
+                if self.is_name(p) && is_keyword(self.text(p)) {
+                    colon = eq;
+                }
+                p += 1;
+            }
+        }
+        let annotated = colon < eq;
+        let target_end = if annotated { colon } else { eq };
+        if target_end == next && target_end < to && self.is_ident(from) && !out.in_func() {
+            let name = self.text(from);
+            let kind = if out.in_type() {
+                SymKind::Field
+            } else if is_constant_name(name) {
+                SymKind::Const
+            } else {
+                SymKind::Var
+            };
+            let start = self.start(from);
+            let end = self.end(to.saturating_sub(1));
+            let _ = out.add_sym(Decl {
+                kind,
+                name,
+                start,
+                end,
+                sig_start: start,
+                sig_end: end,
+                doc: None,
+                scope: None,
+            });
+        }
+        if annotated {
+            self.expression(out, from, colon);
+            self.type_refs(out, colon + 1, eq);
+            if eq < to {
+                self.expression(out, eq + 1, to);
+            }
+        } else {
+            self.expression(out, from, to);
+        }
+    }
+
+    /// The first `word` in `from..to`, in brackets or not; `to` when there is none.
+    #[total]
+    fn find_word_flat(&self, from: usize, to: usize, word: &[u8]) -> usize {
+        let mut p = from;
+        while p < to {
+            if self.is_word(p, word) {
+                return p;
+            }
+            p += 1;
+        }
+        to
+    }
+
+    /// `from a.b import c, d as e` and `from a import *`.
+    #[total]
+    fn import_from(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        let next = from.saturating_add(1);
+        let import = self.find_word_flat(next, to, b"import");
+        let mut module = String::new();
+        if import > next {
+            push_compact(&mut module, out.text(self.start(next), self.end(import - 1)));
+        }
+        if module.as_bytes() == b"__future__" {
+            return;
+        }
+        let mut first = import.saturating_add(1);
+        let mut last = to;
+        if self.is_open(first, b'(') {
+            last = self.close_of(first, to);
+            first = first.saturating_add(1);
+        }
+        if self.is_op(first, b"*") {
+            if module.is_empty() {
+                return;
+            }
+            if !ends_with_dot(module.as_bytes()) {
+                module.push_str(".");
+            }
+            module.push_str("*");
+            out.add_ref(RefKind::Import, module.as_bytes(), self.start(from), self.end(first));
+            return;
+        }
+        self.import_names(out, first, last, module.as_bytes());
+    }
+
+    /// The names of an import, tokens `from..to`, separated by commas. `module` is the
+    /// `from` part, empty for a plain `import`.
+    #[total]
+    fn import_names(&self, out: &mut Out<'a>, from: usize, to: usize, module: &[u8]) {
+        let mut p = from;
+        'names: while p < to {
+            if !self.is_name(p) {
+                p += 1;
+                continue 'names;
+            }
+            // A dotted name.
+            let first = p;
+            let mut last = p;
+            'dots: while last < to && self.is_op(last + 1, b".") && self.is_name(last.saturating_add(2)) && last.saturating_add(2) < to {
+                last += 2;
+            }
+            let mut full = String::new();
+            push_bytes(&mut full, module);
+            if !module.is_empty() && !ends_with_dot(module) {
+                full.push_str(".");
+            }
+            push_compact(&mut full, out.text(self.start(first), self.end(last)));
+            let mut end = last;
+            let after = last.saturating_add(1);
+            let alias = last.saturating_add(2);
+            if self.is_word(after, b"as") && self.is_name(alias) && alias < to {
+                full.push_str(" as ");
+                push_bytes(&mut full, self.text(alias));
+                end = alias;
+            }
+            out.add_ref(RefKind::Import, full.as_bytes(), self.start(first), self.end(end));
+            // On to the comma.
+            p = end.saturating_add(1);
+            'comma: while p < to && !self.is_op(p, b",") {
+                p += 1;
+            }
+        }
+    }
+
+    /// The calls and strings of an expression, tokens `from..to`.
+    #[total]
+    pub fn expression(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        let mut p = from;
+        while p < to && p < self.n() {
+            let kind = self.kind(p);
+            if kind == STR {
+                self.string(out, p);
+            } else if kind == OPEN {
+                if p > from && self.is_open(p, b'(') {
+                    self.call(out, p, from);
+                }
+            }
+            p += 1;
+        }
+    }
+
+    /// The `(` at `open` follows something: a call when that is a name. The reference
+    /// is the name; `a.b.c` for attributes of a name, up to four parts; `.name` for a
+    /// method of anything else.
+    #[total]
+    fn call(&self, out: &mut Out<'a>, paren: usize, from: usize)
+        requires { from < paren }
+    {
+        let last = paren - 1;
+        if !self.is_ident(last) {
+            return;
+        }
+        let mut first = last;
+        let mut parts: u32 = 1;
+        let mut dotted = true;
+        'parts: while parts <= 4 {
+            if first > from && self.is_op(first - 1, b".") {
+                if first >= from.saturating_add(2) && first >= 2 && self.is_ident(first - 2) {
+                    first -= 2;
+                    parts += 1;
+                    continue 'parts;
+                }
+                dotted = false;
+            }
+            break 'parts;
+        }
+        if dotted && parts <= 4 && self.splat_first(first, from) {
+            // `[*x.f()]`: the reference's grammar reads `*x` first, as a pattern, so
+            // what is called is not a name.
+            if parts == 1 {
+                return;
+            }
+            dotted = false;
+        }
+        let mut name = String::new();
+        let start;
+        if dotted && parts <= 4 {
+            start = self.start(first);
+            push_compact(&mut name, out.text(start, self.end(last)));
+        } else {
+            start = self.start(last);
+            name.push_str(".");
+            push_bytes(&mut name, self.text(last));
+        }
+        out.add_ref(RefKind::Call, name.as_bytes(), start, self.end(last));
+        // A string as the first argument may be the URL of an HTTP client call.
+        let close = self.close_of(paren, self.n());
+        let arg = paren.saturating_add(1);
+        match self.string_argument(arg, close) {
+            Some(end) => match string_literal(self.text(arg)) {
+                Some(literal) => {
+                    if is_client_call(name.as_bytes(), literal.as_bytes()) {
+                        out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.start(arg), self.end(end));
+                    }
+                }
+                None => {}
+            },
+            None => {}
+        }
+    }
+
+    /// True when the name at `first` follows a `*` that the reference's grammar takes
+    /// with the name alone: the `*` opens a `[...]` or `{...}` that holds no comma, or
+    /// stands first after `=`, `in`, `return` or `yield`.
+    #[total]
+    fn splat_first(&self, first: usize, from: usize) -> bool {
+        if first < from.saturating_add(2) || first < 2 || !self.is_op(first - 1, b"*") {
+            return false;
+        }
+        let before = first - 2;
+        if self.is_open(before, b'[') || self.is_open(before, b'{') {
+            let close = self.close_of(before, self.n());
+            return self.find_op(before + 1, close, b",") == close;
+        }
+        self.is_op(before, b"=") || self.is_word(before, b"in") || self.is_word(before, b"return") || self.is_word(before, b"yield")
+    }
+
+    /// When the argument that starts at `first` is a string and nothing else (one, or
+    /// several side by side): its last token.
+    #[total]
+    fn string_argument(&self, first: usize, close: usize) -> Option<usize> {
+        if self.kind(first) != STR || first >= close {
+            return None;
+        }
+        let mut last = first;
+        'strings: while last < close && self.kind(last + 1) == STR && last + 1 < close {
+            last += 1;
+        }
+        let after = last.saturating_add(1);
+        if after == close || self.is_op(after, b",") {
+            Some(last)
+        } else {
+            None
+        }
+    }
+
+    /// A string: a full gRPC method name is a client call wherever it stands, and the
+    /// replacement fields of an f-string are code.
+    #[total]
+    fn string(&self, out: &mut Out<'a>, i: usize) {
+        let text = self.text(i);
+        if text.len() >= 8 && text.len() <= MAX_NAME_BYTES {
+            match string_literal(text) {
+                Some(literal) => {
+                    if is_grpc_method(literal.as_bytes()) {
+                        out.add_ref(RefKind::ClientUrl, literal.as_bytes(), self.start(i), self.end(i));
+                    }
+                }
+                None => {}
+            }
+        }
+        let mut prefix = 0;
+        let mut formatted = false;
+        while prefix < text.len() && text[prefix] != b'"' && text[prefix] != b'\'' {
+            let c = text[prefix];
+            if c == b'f' || c == b'F' || c == b't' || c == b'T' {
+                formatted = true;
+            }
+            prefix += 1;
+        }
+        if formatted && self.fstring_depth < MAX_FSTRING_DEPTH {
+            let quote = at(text, prefix);
+            let triple = at(text, prefix.saturating_add(1)) == quote && at(text, prefix.saturating_add(2)) == quote;
+            let quotes: usize = if triple { 3 } else { 1 };
+            let start = (self.start(i) as usize).saturating_add(prefix).saturating_add(quotes);
+            let end = (self.end(i) as usize).saturating_sub(quotes);
+            if start < end {
+                self.fields(out, start, end);
+            }
+        }
+    }
+
+    /// The replacement fields of an f-string whose content is `src[from..to]`.
+    #[total]
+    fn fields(&self, out: &mut Out<'a>, from: usize, to: usize)
+        requires { self.now.fstring_depth < types.py_stmt-MAX_FSTRING_DEPTH }
+    {
+        let src = self.src;
+        let mut i = from;
+        'fields: while i < to {
+            if at(src, i) != b'{' {
+                i += 1;
+                continue 'fields;
+            }
+            if at(src, i + 1) == b'{' {
+                i = i.saturating_add(2);
+                continue 'fields;
+            }
+            let start = i + 1;
+            let mut depth: u32 = 0;
+            let mut end = to;
+            let mut k = start;
+            'field: while k < to {
+                let c = at(src, k);
+                if c == b'"' || c == b'\'' {
+                    // A string in the field: on to its other quote.
+                    k += 1;
+                    'quoted: while k < to && at(src, k) != c {
+                        k += 1;
+                    }
+                    if k >= to {
+                        break 'field;
+                    }
+                } else if c == b'(' || c == b'[' || c == b'{' {
+                    depth = depth.saturating_add(1);
+                } else if c == b')' || c == b']' || c == b'}' {
+                    if depth == 0 {
+                        break 'field;
+                    }
+                    depth -= 1;
+                } else if depth == 0 && (c == b':' || (c == b'!' && at(src, k + 1) != b'=')) {
+                    // A conversion or a format, which may hold fields of its own.
+                    break 'field;
+                }
+                k += 1;
+            }
+            if k < end {
+                end = k;
+            }
+            if end > start {
+                let inner = self.nested(start, end);
+                let count = inner.n();
+                inner.expression(out, 0, count);
+            }
+            i = end.saturating_add(1);
+        }
+    }
+
+    /// Every name in a type annotation is a type reference. An attribute is one
+    /// reference with the text of all that stands before it: `a.b.C`, and also
+    /// `f(x).name` and `(x).name`. Strings are not read.
+    #[total]
+    pub fn type_refs(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        let mut p = from;
+        'types: while p < to && p < self.n() {
+            let open = self.kind(p) == OPEN;
+            if !open && !self.is_ident(p) {
+                p += 1;
+                continue 'types;
+            }
+            if p > from {
+                if self.is_op(p - 1, b".") {
+                    // An attribute of something that is not a name.
+                    p += 1;
+                    continue 'types;
+                }
+                if open && (self.is_ident(p - 1) || self.kind(p - 1) == CLOSE) {
+                    // The arguments or the subscript of what was read: no attribute
+                    // follows them.
+                    p += 1;
+                    continue 'types;
+                }
+            }
+            // What follows: `.name`, `(..)` and `[..]`, up to the last `.name`.
+            let mut q = if open { self.close_of(p, to) } else { p };
+            let mut last = to;
+            'rest: while q < to {
+                let after = q + 1;
+                if self.is_op(after, b".") && self.is_ident(q.saturating_add(2)) && q.saturating_add(2) < to {
+                    q += 2;
+                    last = q;
+                } else if after < to && self.kind(after) == OPEN && (self.is_open(after, b'(') || self.is_open(after, b'[')) {
+                    q = self.close_of(after, to);
+                } else {
+                    break 'rest;
+                }
+            }
+            if last < to {
+                let mut name = String::new();
+                push_compact(&mut name, out.text(self.start(p), self.end(last)));
+                out.add_ref(RefKind::Type, name.as_bytes(), self.start(p), self.end(last));
+                p = last.saturating_add(1);
+                continue 'types;
+            }
+            if !open {
+                out.add_ref(RefKind::Type, self.text(p), self.start(p), self.end(p));
+            }
+            p += 1;
+        }
+    }
+
+    /// The parameters of a `def`, between `open` and `close`: annotations are types,
+    /// defaults are expressions.
+    #[total]
+    pub fn parameters(&self, out: &mut Out<'a>, open: usize, close: usize) {
+        let mut p = open.saturating_add(1);
+        while p < close {
+            let comma = self.find_op(p, close, b",");
+            let eq = self.find_op(p, comma, b"=");
+            let colon = self.find_op(p, eq, b":");
+            if colon < eq {
+                self.type_refs(out, colon + 1, eq);
+            }
+            if eq < comma {
+                self.expression(out, eq + 1, comma);
+            }
+            p = comma.saturating_add(1);
+        }
+    }
+
+    /// The bases of a class, between `open` and `close`: a name or `a.b.Name` is a
+    /// type; anything else is an expression.
+    #[total]
+    pub fn bases(&self, out: &mut Out<'a>, open: usize, close: usize) {
+        let mut p = open.saturating_add(1);
+        while p < close {
+            let comma = self.find_op(p, close, b",");
+            let mut dotted = self.is_ident(p);
+            let mut q = p + 1;
+            'dotted: while dotted && q < comma {
+                if self.is_op(q, b".") && self.is_ident(q + 1) && q + 1 < comma {
+                    q += 2;
+                } else {
+                    dotted = false;
+                }
+            }
+            if dotted {
+                self.type_refs(out, p, comma);
+            } else {
+                self.expression(out, p, comma);
+            }
+            p = comma.saturating_add(1);
+        }
+    }
+
+    /// Flask and FastAPI: `@app.route("/x", methods=["GET"])`, `@router.get("/x")`.
+    /// The decorator's expression is tokens `from..to`.
+    #[total]
+    pub fn route_decorator(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        if to < from.saturating_add(4) || to < 4 || self.kind(to - 1) != CLOSE {
+            return;
+        }
+        let close = to - 1;
+        if close >= self.mate.len() {
+            return;
+        }
+        let open = self.mate[close] as usize;
+        if !(open > from && open < close) {
+            return;
+        }
+        if open < 2 || !self.is_open(open, b'(') || !self.is_name(open - 1) || !self.is_op(open - 2, b".") {
+            return;
+        }
+        let verb = self.text(open - 1);
+        let arg = open + 1;
+        let last = match self.string_argument(arg, close) {
+            Some(last) => last,
+            None => return,
+        };
+        let path = match string_literal(self.text(arg)) {
+            Some(path) => path,
+            None => return,
+        };
+        if at(path.as_bytes(), 0) != b'/' {
+            return;
+        }
+        if http_method(verb).is_none() && verb != b"route" && verb != b"api_route" {
+            return;
+        }
+        if normalize_route(path.as_bytes()).is_none() || path.len() > MAX_NAME_BYTES {
+            return;
+        }
+        out.add_ref(RefKind::Route, path.as_bytes(), self.start(arg), self.end(last));
+        let start = self.start(arg);
+        match http_method(verb) {
+            Some(method) => {
+                out.add_route(path.as_bytes(), Some(method), start, Handler::Next);
+                return;
+            }
+            None => {}
+        }
+        // `methods=[...]`; Flask's default is GET.
+        let mut methods: Vec<&'static str> = Vec::new();
+        let mut p = arg;
+        while p < close {
+            let end = self.argument_end(p, close);
+            if end > p.saturating_add(2) && self.is_name(p) && self.text(p) == b"methods" && self.is_op(p + 1, b"=") {
+                self.methods_in(p + 2, end, &mut methods);
+            }
+            p = end.saturating_add(1);
+        }
+        if methods.is_empty() {
+            methods.push("GET");
+        }
+        for &method in methods.as_slice() {
+            out.add_route(path.as_bytes(), Some(method), start, Handler::Next);
+        }
+    }
+
+    /// The end of the argument that starts at `p` in a group that closes at `close`.
+    #[total]
+    fn argument_end(&self, p: usize, close: usize) -> usize
+        ensures { result ≤ close }
+        ensures { p ≤ close → p ≤ result }
+    {
+        let mut q = p;
+        while q < close && !self.is_op(q, b",") {
+            q = if self.kind(q) == OPEN { self.close_of(q, close).saturating_add(1) } else { q + 1 };
+        }
+        if q > close {
+            close
+        } else {
+            q
+        }
+    }
+
+    /// The methods a `methods=` value lists (tokens `p..end`): the strings that are
+    /// items of a list, tuple or set, each an HTTP method.
+    #[total]
+    fn methods_in(&self, p: usize, end: usize, out: &mut Vec<&'static str>) {
+        if self.kind(p) != OPEN || end == 0 || self.close_of(p, end) != end - 1 {
+            return;
+        }
+        let close = end - 1;
+        let mut q = p.saturating_add(1);
+        while q < close {
+            let item_end = self.argument_end(q, close);
+            if item_end == q + 1 && self.kind(q) == STR {
+                match string_literal(self.text(q)) {
+                    Some(text) => match http_method(text.as_bytes()) {
+                        Some(method) => out.push(method),
+                        None => {}
+                    },
+                    None => {}
+                }
+            }
+            q = item_end.saturating_add(1);
+        }
+    }
+}
+
+/// The text ends with `.`.
+#[total]
+fn ends_with_dot(text: &[u8]) -> bool {
+    !text.is_empty() && text[text.len() - 1] == b'.'
+}
+
+/// All capitals, digits and underscores, with at least one capital.
+#[total]
+fn is_constant_name(name: &[u8]) -> bool {
+    let mut any = false;
+    for &byte in name {
+        if byte >= b'A' && byte <= b'Z' {
+            any = true;
+        } else if !(byte >= b'0' && byte <= b'9') && byte != b'_' {
+            return false;
+        }
+    }
+    any
+}

@@ -1,5 +1,7 @@
-//! The row kinds, from `model.rs` of the Rust twin. The rows themselves (`Sym`, `Ref`,
-//! `Dep`, `Api`, `Extracted`) come with the scanners, which are not ported yet.
+//! The rows, from `model.rs` of the Rust twin: one [`Sym`] per `sym` row, one [`Ref`]
+//! per `ref` row and one [`Api`] per `api` row of `docs/contract/shard-v1.sql`, with the
+//! twin's fields. A row's `local_id` is its position in its list. `Dep` comes with the
+//! manifest readers, which are not ported yet.
 
 /// The `kind` of a `sym` row. [`SymKind::as_str`] is the stored text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,4 +90,107 @@ impl RefKind {
             RefKind::Type => "type",
         }
     }
+}
+
+/// A definition: one `sym` row.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Sym {
+    /// Position in [`Extracted::syms`], from 0: the row's key within its file content.
+    pub local_id: u32,
+    /// `local_id` of the enclosing symbol.
+    pub parent: Option<u32>,
+    pub kind: SymKind,
+    pub name: String,
+    /// Names of the enclosing symbols in this file, outermost first, joined with `.`.
+    pub qname: String,
+    /// 1-based, inclusive.
+    pub start_line: u32,
+    pub end_line: u32,
+    /// Byte offsets into the file content; `end_byte` is exclusive.
+    pub start_byte: u32,
+    pub end_byte: u32,
+    /// The declaration, whitespace collapsed.
+    pub signature: Option<String>,
+    /// Byte span of the doc comment (`doc_start`, `doc_end`).
+    pub doc: Option<(u32, u32)>,
+}
+
+impl Sym {
+    /// The `doc_start` column.
+    #[total]
+    pub fn doc_start(&self) -> Option<u32> {
+        match self.doc {
+            Some((start, _)) => Some(start),
+            None => None,
+        }
+    }
+
+    /// The `doc_end` column.
+    #[total]
+    pub fn doc_end(&self) -> Option<u32> {
+        match self.doc {
+            Some((_, end)) => Some(end),
+            None => None,
+        }
+    }
+}
+
+/// An unresolved reference: one `ref` row.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Ref {
+    /// Position in [`Extracted::refs`], from 0.
+    pub local_id: u32,
+    pub kind: RefKind,
+    /// The name or literal as written, without white space.
+    pub name: String,
+    /// `local_id` of the symbol that contains it.
+    pub enclosing: Option<u32>,
+    pub line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+}
+
+/// A declared interface: one `api` row.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Api {
+    /// Position in its list, from 0.
+    pub local_id: u32,
+    /// `route` or `rpc`.
+    pub kind: &'static str,
+    /// `provides` (the only role the reference writes).
+    pub role: &'static str,
+    /// A route: the path normalised (`/v1/users/{}`); an rpc: `package.Service/Method`.
+    pub name: String,
+    /// The HTTP method in upper case, when the declaration says one.
+    pub method: Option<&'static str>,
+    /// `annotation` (a route in code), `openapi` or `proto`.
+    pub source: &'static str,
+    /// `local_id` of the symbol that handles the route, when known.
+    pub sym: Option<u32>,
+    pub line: Option<u32>,
+}
+
+/// Everything found in one file content, in file order.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Extracted {
+    pub syms: Vec<Sym>,
+    pub refs: Vec<Ref>,
+    /// The routes the code declares (`api` rows of source `annotation`).
+    pub apis: Vec<Api>,
+    /// The scanner saw broken source or reached a row cap.
+    pub partial: bool,
+}
+
+/// Why nothing was extracted. Each is a `failed` parse of the reference, except
+/// [`Error::UnknownLanguage`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Not a parser name of the reference.
+    UnknownLanguage,
+    /// A parser name of the reference with no scanner here yet.
+    Unsupported(&'static str),
+    NotUtf8,
+    TooLarge,
+    NestsTooDeep,
+    LongLines,
 }
