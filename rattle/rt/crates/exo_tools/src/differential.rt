@@ -15,7 +15,7 @@
 #![dialect(Rust)]
 
 use crate::doc::Doc;
-use crate::tests::doc_of;
+use crate::tests::{doc_of, rt_error, rt_map, rt_value, twin_error, twin_value};
 use exo_json::{Map, Value};
 
 const CONFIG: &str = r#"schema       = 2
@@ -161,19 +161,24 @@ struct Twin<'a> {
     config: &'a exo_config::Config,
 }
 
+/// The IO shell: the twin's `Tools::run`, on the twin's values, with `exo_json_rt` and
+/// `exo_mcp_rt` values at the seam.
 impl<'a> crate::Executor for Twin<'a> {
     #[unconfined]
     #[partial]
     fn execute(
         &mut self,
         tool: &str,
-        validated: &Map,
-        given: &Map,
+        validated: &exo_json_rt::Map,
+        given: &exo_json_rt::Map,
         _request: &crate::request::Request,
-    ) -> Result<Value, exo_mcp::ToolError> {
-        match self.tools.run(tool, validated, given, None, None, self.root, self.config) {
-            Some(result) => result,
-            None => Err(exo_mcp::ToolError::internal("the twin has no such tool")),
+    ) -> Result<exo_json_rt::Value, exo_mcp_rt::error::ToolError> {
+        let validated = crate::tests::twin_map(validated);
+        let given = crate::tests::twin_map(given);
+        match self.tools.run(tool, &validated, &given, None, None, self.root, self.config) {
+            Some(Ok(answer)) => Ok(rt_value(&answer)),
+            Some(Err(e)) => Err(rt_error(&e)),
+            None => Err(rt_error(&exo_mcp::ToolError::internal("the twin has no such tool"))),
         }
     }
 }
@@ -584,16 +589,16 @@ fn validation_agrees_with_exo_mcp_on_the_corpus() {
     for (tool, args) in corpus() {
         let twin = twin_validate(&theirs, &tool, &args);
         let mut given = Doc::new();
-        let given_at = crate::from_map(&args, &mut given);
+        let given_at = crate::from_map(&rt_map(&args), &mut given);
         let mut out = Doc::new();
         let schema = ours.tool(&tool).unwrap();
         let walked = crate::schema::walk(&ours, schema, &given, given_at, "", 0, &mut out);
         let native = match walked {
             Ok(at) => match crate::rules::check(&tool, &given, given_at) {
-                Ok(()) => Ok(crate::to_value(&out, at, 0)),
-                Err(e) => Err(crate::to_mcp(&e)),
+                Ok(()) => Ok(twin_value(&crate::to_value(&out, at, 0))),
+                Err(e) => Err(twin_error(&crate::to_mcp(&e))),
             },
-            Err(e) => Err(crate::to_mcp(&e)),
+            Err(e) => Err(twin_error(&crate::to_mcp(&e))),
         };
         let twin_text = match &twin {
             Ok(map) => exo_json::to_string(&Value::Object(map.clone())),
@@ -650,7 +655,7 @@ const EXECUTOR_CHECKS: [&str; 4] = [
 #[partial]
 fn same_plan(ours: &crate::schema::Catalog, args: &Map, answer: &Value) {
     let mut given = Doc::new();
-    let given_at = crate::from_map(args, &mut given);
+    let given_at = crate::from_map(&rt_map(args), &mut given);
     let request = match crate::handle(ours, "search", &given, given_at) {
         Some(Ok(validated)) => match validated.request {
             crate::request::Request::Search(request) => request,
@@ -722,7 +727,7 @@ fn every_call_answers_as_the_twin_answers() {
         // request again, so a refusal `handle` missed would still print the twin's
         // error through `run`.
         let mut given = Doc::new();
-        let given_at = crate::from_map(&args, &mut given);
+        let given_at = crate::from_map(&rt_map(&args), &mut given);
         let handled = crate::handle(&ours, &tool, &given, given_at).unwrap();
         match (&handled, &twin) {
             (Err(e), Err(_)) => {
@@ -753,7 +758,7 @@ fn every_call_answers_as_the_twin_answers() {
             (Ok(_), Ok(_)) => {}
         }
         let mut executor = Twin { tools: &mut native_tools, root: &dir, config: &config };
-        let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
+        let native = crate::run(&mut executor, &ours, &tool, &rt_map(&args)).unwrap();
         let native_text = match &native {
             Ok(text) => text.clone(),
             Err(text) => text.clone(),
@@ -822,7 +827,7 @@ fn note_append_refuses_as_the_twin_refuses() {
             Err(e) => Err(e),
         };
         let mut executor = Twin { tools: &mut native_tools, root: &native_dir, config: &config };
-        let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
+        let native = crate::run(&mut executor, &ours, &tool, &rt_map(&args)).unwrap();
         assert_eq!(twin.is_ok(), native.is_ok(), "{}", exo_json::to_string(&Value::Object(args.clone())));
         if let (Err(_), Err(native_text)) = (&twin, &native) {
             assert_eq!(*native_text, outcome_text(&twin), "{}", exo_json::to_string(&Value::Object(args.clone())));
@@ -908,7 +913,7 @@ fn an_error_answer_prints_as_exo_mcp_prints_it() {
     let ours = crate::catalog::catalog();
     for (tool, args) in corpus() {
         let mut given = Doc::new();
-        let given_at = crate::from_map(&args, &mut given);
+        let given_at = crate::from_map(&rt_map(&args), &mut given);
         if let Some(Err(e)) = crate::handle(&ours, &tool, &given, given_at) {
             errors.push(e);
         }
@@ -945,7 +950,7 @@ fn an_error_answer_prints_as_exo_mcp_prints_it() {
         let text = e.to_text();
         assert_eq!(crate::error::capped(text.clone()), text);
         assert!(text.len() <= crate::error::ANSWER_MAX_BYTES);
-        assert_eq!(text, exo_json::to_string(&crate::to_mcp(e).to_json()), "{}", e.code);
+        assert_eq!(text, exo_json::to_string(&twin_error(&crate::to_mcp(e)).to_json()), "{}", e.code);
     }
 }
 
@@ -974,7 +979,7 @@ fn native_query_verdict(query: &str, mode: &str, case_sensitive: bool) -> Option
     call.insert("mode", mode);
     call.insert("case_sensitive", case_sensitive);
     let mut given = Doc::new();
-    let given_at = crate::from_map(&call, &mut given);
+    let given_at = crate::from_map(&rt_map(&call), &mut given);
     match crate::handle(&crate::catalog::catalog(), "search", &given, given_at).unwrap() {
         Ok(_) => None,
         Err(e) => Some(e.message),
@@ -1060,4 +1065,52 @@ fn the_word_rules_agree_with_exo_text_at_their_bounds() {
             }
         }
     }
+}
+
+/// `error::mcp_text` on an `exo_mcp_rt` error with the twin error's fields.
+#[unconfined]
+#[partial]
+fn native_mcp_text(error: &exo_mcp::ToolError) -> String {
+    let exo_mcp_rt::error::ToolError { code, message, extra } = rt_error(error);
+    crate::error::mcp_text(code, message, extra)
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn an_executor_error_prints_as_exo_mcp_prints_it() {
+    // What the executor returns: errors with members past `field`, small and over the
+    // cap, where the twin's cut shortens texts and then drops candidates from the end.
+    let mut errors: Vec<exo_mcp::ToolError> = Vec::new();
+    errors.push(exo_mcp::ToolError::new("not_indexed", "catalog-v1.sqlite does not exist yet"));
+    errors.push(exo_mcp::ToolError::invalid("path", "names a directory"));
+    errors.push(exo_mcp::ToolError::new("conflict", "the note changed").with("checksum", Value::from("sha256:00")));
+    let mut few = Vec::new();
+    let mut many = Vec::new();
+    for i in 0..40_000 {
+        if i < 3 {
+            few.push(Value::from(format!("candidate {i}").as_str()));
+        }
+        many.push(Value::from(format!("person/alex/decisions/note-{i}.md").as_str()));
+    }
+    errors.push(exo_mcp::ToolError::not_found("no such note").with("candidates", Value::Array(few)));
+    errors.push(exo_mcp::ToolError::not_found("no such note").with("candidates", Value::Array(many.clone())));
+    let long = "é".repeat(140_000);
+    errors.push(
+        exo_mcp::ToolError::new("refused", &long)
+            .with("reason", Value::from(long.as_str()))
+            .with("candidates", Value::Array(many))
+            .with("index", Value::from(7u64)),
+    );
+    errors.push(exo_mcp::ToolError::invalid(&long, "x"));
+    for error in &errors {
+        let twin = exo_json::to_string(&error.to_json());
+        assert!(twin.len() <= crate::error::ANSWER_MAX_BYTES, "{}", error.code);
+        let native = native_mcp_text(error);
+        assert_eq!(native, twin, "{}", error.code);
+    }
+    // The twin's own cut leaves each of these within the cap; a body it would leave
+    // over it is the fixed one.
+    let huge = exo_mcp::ToolError::new(&"c".repeat(300_000), "m");
+    assert_eq!(native_mcp_text(&huge), crate::error::OVER_CAP);
 }

@@ -16,21 +16,25 @@ rattle_library(
     const_eval = True,
     deps = [
         "@rattle//library/std",
-        # The shell of lib.rt: exo_json values to and from the arena, exo_mcp's error
-        # type at the seam, and exo_hash for the digests of a cursor's scope. Confined
-        # code can't call a crate whose root is a .rs file, so those functions are
-        # #[unconfined]; the handlers' stages 1 and 3 call none of them.
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_mcp",
+        # The end of lib.rt: exo_json_rt values to and from the arena, exo_mcp_rt's
+        # error type at the executor seam, and exo_hash_rt for the digests of a
+        # cursor's scope. All native, so that code is total; the executor that reads
+        # the index is the only part left in the Rust dialect, and lives with its impl.
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_json:exo_json_rt",
+        "//rt/crates/exo_mcp:exo_mcp_rt",
     ],
     # The differential tests (src/differential.rt) run the twin, exo_mcp's validation
-    # and exo_cli's answer cut on the same inputs, on a root exo_config reads.
+    # and exo_cli's answer cut on the same inputs, on a root exo_config reads, and
+    # hold the twins' exo_json values and exo_mcp errors, which src/tests.rt moves
+    # across the executor seam.
     test_deps = [
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
         "//rust/crates/exo_text",
         "//rust/crates/exo_tools",
     ],

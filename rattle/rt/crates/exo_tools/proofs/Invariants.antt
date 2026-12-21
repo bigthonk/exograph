@@ -37,3 +37,10 @@ fit-shorten-size doc at keep wanted content_only depth = 128 - depth
 
 abbrev pub sort_all-size {𝓁} : given.sort_all-size-type {𝓁}
 sort_all-size doc at depth = 128 - depth
+
+-- The conversions between exo_json_rt values and the arena stop past MAX_DEPTH (128).
+abbrev pub from_value-size {𝓁} : given.from_value-size-type {𝓁}
+from_value-size value doc depth = 129 - depth
+
+abbrev pub to_value-size {𝓁} : given.to_value-size-type {𝓁}
+to_value-size doc at depth = 129 - depth
