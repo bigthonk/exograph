@@ -1,10 +1,12 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
-    ◌<◌
-from native.List use get_elem?
-from native.Bool use ltb
+    Bool, List, None, Option, Some, [], cond, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
+    ◌<◌, ◌⊎◌
+from native.List use drop, get_elem?
+from native.Bool use eqb, leb, ltb
+from std.Bool use beq, not, ◌&&◌, ◌||◌
 pub from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+pub from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
 from Rattle.core.specs.Traits.Iterator use Lifted
 from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
@@ -13,7 +15,7 @@ from Rattle.exo_regex_rt.types use
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
     ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser,
-    vm-Scratch, vm-Threads
+    vm-Context, vm-Scratch, vm-Threads, hir-Look
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -33,6 +35,76 @@ abbrev pub Fitted : ℕ → vm-Scratch → Type 0
 Fitted size scratch = Fits scratch.current × Fits scratch.next
     × (length scratch.current.marks ≡ size) × (length scratch.next.marks ≡ size)
     × (scratch.stack ≡ [])
+
+-- ---- What the matcher sees around a position
+
+-- The characters on either side of byte `at` of the text: the one whose encoding ends
+-- there and the one whose encoding starts there, `None` only at the ends.
+abbrev pub ContextAt : List ℕ → ℕ → Option ℕ → Option ℕ → Type 0
+ContextAt text at before after =
+    ((c : ℕ) → before ≡ Some c → (rest : List ℕ) × IsLast (take at text) c rest)
+  × (before ≡ None → at ≡ 0)
+  × ((c : ℕ) → after ≡ Some c → (rest : List ℕ) × IsFirst (drop at text) c rest)
+  × (after ≡ None → length text ≤ at)
+
+-- A `vm::Context` built at byte `at` of the text.
+abbrev pub ContextOk : List ℕ → ℕ → vm-Context → Type 0
+ContextOk text at context =
+    (context.at ≡ at) × (context.len ≡ length text) × ContextAt text at context.before context.after
+
+-- ---- The assertions
+
+-- `vm::is_char`: whether the character on one side is `wanted`.
+abbrev pub is_char_at : Option ℕ → ℕ → Bool
+is_char_at None _ = false
+is_char_at (Some c) wanted = eqb c wanted
+
+-- `[0-9A-Za-z_]`.
+abbrev pub ascii_word : ℕ → Bool
+ascii_word c = (leb 0x30 c && leb c 0x39) || (leb 0x41 c && leb c 0x5a) || (leb 0x61 c && leb c 0x7a)
+    || eqb c 0x5f
+
+-- What `word::is_word_char` gives for the character on one side: no word character at
+-- an end, and for an ASCII character (any character without Unicode) whether it is in
+-- `[0-9A-Za-z_]`. Under Unicode the tables decide for other characters, and this spec
+-- does not say how.
+abbrev pub WordIs : Bool → Option ℕ → Bool → Type 0
+WordIs _ None w = w ≡ false
+WordIs unicode (Some c) w = (ltb c 0x80 ≡ true ⊎ unicode ≡ false) → w ≡ ascii_word c
+
+-- The Unicode flag of a word assertion.
+abbrev pub look_unicode : hir-Look → Bool
+look_unicode (hir-Look.Word u) = u
+look_unicode (hir-Look.NotWord u) = u
+look_unicode (hir-Look.WordStart u) = u
+look_unicode (hir-Look.WordEnd u) = u
+look_unicode (hir-Look.WordStartHalf u) = u
+look_unicode (hir-Look.WordEndHalf u) = u
+look_unicode _ = false
+
+-- Whether an assertion holds between the characters `before` and `after`, at byte `at`
+-- of a text of `len` bytes, where `wb` and `wa` say whether they are word characters.
+abbrev pub look_ok : hir-Look → Option ℕ → Option ℕ → ℕ → ℕ → Bool → Bool → Bool
+look_ok hir-Look.Start _ _ at _ _ _ = eqb at 0
+look_ok hir-Look.End _ _ at len _ _ = eqb at len
+look_ok hir-Look.StartLf before _ at _ _ _ = eqb at 0 || is_char_at before 10
+look_ok hir-Look.EndLf _ after at len _ _ = eqb at len || is_char_at after 10
+look_ok hir-Look.StartCrlf before after at _ _ _ =
+    eqb at 0 || is_char_at before 10 || (is_char_at before 13 && not (is_char_at after 10))
+look_ok hir-Look.EndCrlf before after at len _ _ =
+    eqb at len || is_char_at after 13 || (is_char_at after 10 && not (is_char_at before 13))
+look_ok (hir-Look.Word _) _ _ _ _ wb wa = not (beq wb wa)
+look_ok (hir-Look.NotWord _) _ _ _ _ wb wa = beq wb wa
+look_ok (hir-Look.WordStart _) _ _ _ _ wb wa = not wb && wa
+look_ok (hir-Look.WordEnd _) _ _ _ _ wb wa = wb && not wa
+look_ok (hir-Look.WordStartHalf _) _ _ _ _ wb _ = not wb
+look_ok (hir-Look.WordEndHalf _) _ _ _ _ _ wa = not wa
+
+-- An assertion holds at byte `at` of a text of `len` bytes, between `before` and `after`.
+abbrev pub LookHolds : hir-Look → Option ℕ → Option ℕ → ℕ → ℕ → Type 0
+LookHolds look before after at len =
+    (wb : Bool) × (wa : Bool) × WordIs (look_unicode look) before wb
+    × WordIs (look_unicode look) after wa × (look_ok look before after at len wb wa ≡ true)
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

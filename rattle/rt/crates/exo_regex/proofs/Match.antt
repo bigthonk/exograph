@@ -1,0 +1,81 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Match ⦃this_target : ThisTarget⦄ where
+
+-- What the matcher reports is a run of the program over the text.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, inl, inr, length, true, ℕ, ◌+◌, ◌≡◌, ◌≤◌
+from native.List use drop
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use WordIs, ascii_word
+from Rattle.exo_regex_rt.crate.needs use vm-context_at-returns-clause-context-goal, vm-look_holds-returns-clause-holds-goal
+
+-- The context holds the characters on either side of `at`.
+pub vm-context_at-returns-clause-context {𝓁} : vm-context_at-returns-clause-context-goal {𝓁}
+vm-context_at-returns-clause-context known utf8 here =
+  let same = known.as_bytes-bytes.ensures.same in
+  let decoded = known.decode.ensures in
+  let at = known.args.at in
+  let bytes = known.as_bytes-bytes.result.now in
+  ( refl
+  , known.len.ensures.value ∙ ap length same
+  , ( known.char_before.ensures.last
+    , known.char_before.ensures.start here
+    , λ c found. elim known.match-decode.branch [
+          inl way ↦
+            let both : Some c ≡ Some way.in-Some.field-0.0 = sym found ∙ way.after-is in
+            let same_c : c ≡ way.in-Some.field-0.0 = cc both in
+            let first = decoded.first way.in-Some.field-0.0 way.in-Some.field-0.1 way.in-Some.is in
+            let moved : IsFirst (drop at known.args.text.now) way.in-Some.field-0.0 (drop (at + way.in-Some.field-0.1) bytes) =
+              subst (λ t. IsFirst (drop at t) way.in-Some.field-0.0 (drop (at + way.in-Some.field-0.1) bytes)) same first.0 in
+            (drop (at + way.in-Some.field-0.1) bytes, rw same_c moved)
+        | inr way ↦ absurd (grind (way.after-is, found)) ]
+    , λ none. elim known.match-decode.branch [
+          inl way ↦ absurd (grind (way.after-is, none))
+        | inr way ↦
+            subst (λ t. length t ≤ at) same
+              (decoded.end (subst (λ t. is_utf8 t ≡ true) (sym same) utf8)
+                (subst (λ t. IsBoundary t at) (sym same) here) way.in-None.is) ] ) )
+
+-- Whether a character is a word character, as the spec pins it: ASCII `[0-9A-Za-z_]`.
+abbrev default_word : Option ℕ → Bool
+default_word None = false
+default_word (Some c) = ascii_word c
+
+-- That agrees with the spec under any flag: the witness for an assertion that does not
+-- look at word characters, and for the side a half assertion ignores.
+word-default : (unicode : Bool) (x : Option ℕ) → WordIs unicode x (default_word x)
+word-default unicode None = refl
+word-default unicode (Some c) = λ _. refl
+
+-- `look_holds` answers as `specs.look_ok`, with `is_word_char` for the word characters.
+pub vm-look_holds-returns-clause-holds {𝓁} : vm-look_holds-returns-clause-holds-goal {𝓁}
+vm-look_holds-returns-clause-holds known holds =
+  let before = known.args.context.now.before in
+  let after = known.args.context.now.after in
+  elim known.match-look.branch [
+  inl way ↦
+      rw way.in-Start.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inl way) ↦
+      rw way.in-End.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inl way)) ↦
+      rw way.in-StartLf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inl way))) ↦
+      rw way.in-EndLf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inl way)))) ↦
+      rw way.in-StartCrlf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+      rw way.in-EndCrlf.is (default_word before, default_word after, word-default false before, word-default false after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+      rw way.in-Word.is (way.is_word_char.result, way.is_word_char-in-Word.result, way.is_word_char.ensures.word, way.is_word_char-in-Word.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      rw way.in-NotWord.is (way.is_word_char-in-NotWord.result, way.is_word_char-in-NotWord-2.result, way.is_word_char-in-NotWord.ensures.word, way.is_word_char-in-NotWord-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+      rw way.in-WordStart.is (way.is_word_char-in-WordStart.result, way.is_word_char-in-WordStart-2.result, way.is_word_char-in-WordStart.ensures.word, way.is_word_char-in-WordStart-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+      rw way.in-WordEnd.is (way.is_word_char-in-WordEnd.result, way.is_word_char-in-WordEnd-2.result, way.is_word_char-in-WordEnd.ensures.word, way.is_word_char-in-WordEnd-2.ensures.word, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+      rw way.in-WordStartHalf.is (way.is_word_char-in-WordStartHalf.result, default_word after, way.is_word_char-in-WordStartHalf.ensures.word, word-default way.in-WordStartHalf.unicode after, grind (way.value-is, holds))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))) ↦
+      rw way.in-WordEndHalf.is (default_word before, way.is_word_char-in-WordEndHalf.result, word-default way.in-WordEndHalf.unicode before, way.is_word_char-in-WordEndHalf.ensures.word, grind (way.value-is, holds)) ]

@@ -24,7 +24,7 @@
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
 use crate::ranges::in_ranges;
-use crate::utf8::{decode, decode_before, decode_next, is_continuation, text_is_utf8};
+use crate::utf8::{char_before, decode, decode_next, is_continuation, text_is_utf8};
 use crate::word::is_word_char;
 
 /// Working memory of a search, reusable from one search to the next with the same
@@ -144,7 +144,9 @@ struct Context {
 }
 
 #[total]
-fn is_char(c: Option<char>, wanted: char) -> bool {
+fn is_char(c: Option<char>, wanted: char) -> bool
+    ensures is { result ≡ specs.is_char_at c wanted }
+{
     match c {
         Some(c) => c == wanted,
         None => false,
@@ -152,32 +154,39 @@ fn is_char(c: Option<char>, wanted: char) -> bool {
 }
 
 #[total]
-fn look_holds(look: Look, context: &Context) -> bool {
+fn look_holds(look: Look, context: &Context) -> bool
+    ensures holds {
+        result ≡ true
+        → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
+    }
+{
     let before = context.before;
     let after = context.after;
+    // `|` and `&` rather than `||` and `&&`: the same answer, and one expression per
+    // assertion for the proof.
     match look {
         Look::Start => context.at == 0,
         Look::End => context.at == context.len,
-        Look::StartLf => context.at == 0 || is_char(before, '\n'),
-        Look::EndLf => context.at == context.len || is_char(after, '\n'),
+        Look::StartLf => (context.at == 0) | is_char(before, '\n'),
+        Look::EndLf => (context.at == context.len) | is_char(after, '\n'),
         Look::StartCrlf => {
-            context.at == 0
-                || is_char(before, '\n')
-                || (is_char(before, '\r') && !is_char(after, '\n'))
+            (context.at == 0)
+                | is_char(before, '\n')
+                | (is_char(before, '\r') & !is_char(after, '\n'))
         }
         Look::EndCrlf => {
-            context.at == context.len
-                || is_char(after, '\r')
-                || (is_char(after, '\n') && !is_char(before, '\r'))
+            (context.at == context.len)
+                | is_char(after, '\r')
+                | (is_char(after, '\n') & !is_char(before, '\r'))
         }
         Look::Word { unicode } => is_word_char(before, unicode) != is_word_char(after, unicode),
         Look::NotWord { unicode } => {
             is_word_char(before, unicode) == is_word_char(after, unicode)
         }
         Look::WordStart { unicode } => {
-            !is_word_char(before, unicode) && is_word_char(after, unicode)
+            !is_word_char(before, unicode) & is_word_char(after, unicode)
         }
-        Look::WordEnd { unicode } => is_word_char(before, unicode) && !is_word_char(after, unicode),
+        Look::WordEnd { unicode } => is_word_char(before, unicode) & !is_word_char(after, unicode),
         Look::WordStartHalf { unicode } => !is_word_char(before, unicode),
         Look::WordEndHalf { unicode } => !is_word_char(after, unicode),
     }
@@ -283,8 +292,14 @@ fn add_thread(
     turns
 }
 
+/// The characters on either side of byte `at` of the text.
 #[total]
-fn context_at(bytes: &[u8], at: usize) -> Context {
+fn context_at(text: &str, at: usize) -> Context
+    ensures context {
+        specs.is_utf8 text.now ≡ true → specs.IsBoundary text.now at → specs.ContextOk text.now at result
+    }
+{
+    let bytes = text.as_bytes();
     let after = match decode(bytes, at) {
         Some((c, _)) => Some(c),
         None => None,
@@ -292,7 +307,7 @@ fn context_at(bytes: &[u8], at: usize) -> Context {
     Context {
         at,
         len: bytes.len(),
-        before: decode_before(bytes, at),
+        before: char_before(text, at),
         after,
     }
 }
@@ -371,7 +386,7 @@ pub(crate) fn search_counted(
     let mut matched: Option<(usize, usize)> = None;
     let mut work: usize = 0;
     let mut at = start;
-    let mut context = context_at(bytes, at);
+    let mut context = context_at(text, at);
     'step: loop {
         let step_at = at;
         work = work.saturating_add(1);
@@ -402,7 +417,7 @@ pub(crate) fn search_counted(
                     break 'step;
                 }
                 if at != from {
-                    context = context_at(bytes, at);
+                    context = context_at(text, at);
                 }
             }
         }

@@ -17,8 +17,7 @@ from Rattle.exo_regex_rt.crate.given use
     compile-impl-Compiler-emit_hir-size-type, compile-impl-Compiler-emit_concat-size-type,
     compile-impl-Compiler-emit_alt-size-type, compile-impl-Compiler-emit_plus-size-type,
     compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
-    ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
-    utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
+    ranges-in_ranges-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
     AllBoundaries, AllIn, Fits, Fitted, IsBoundary, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
@@ -36,12 +35,6 @@ abbrev pub ranges-partition_id {𝓁} : ranges-partition_id-given {𝓁, _}
 ranges-partition_id = record {
   loop-lo = λ now. now.lo ≤ now.hi × now.hi ≤ length now.table.now;
   loop-lo-measure = λ now. now.hi - now.lo;
-}
-
-abbrev pub utf8-decode_before {𝓁} : utf8-decode_before-given {𝓁, _}
-utf8-decode_before = record {
-  loop-steps = λ now. now.steps ≤ 3;
-  loop-steps-measure = λ now. 3 - now.steps;
 }
 
 abbrev pub utf8-next_boundary {𝓁} : utf8-next_boundary-given {𝓁, _}
