@@ -10,6 +10,7 @@ from RattleGenerated.Prelude use
 from native.List use drop, get_elem?
 from std.Option use some, none
 from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.core.specs.Text.Str use IsRange
 from Rattle.exo_vault_rt.types use word-RANGES, word-WORD_FIRST, word-WORD_LAST, date-NoteDate as NoteDate
 from Rattle.core.specs.Sequences.Slice use between
 from Rattle.exo_vault_rt.specs.Dates use parse_date
@@ -98,6 +99,14 @@ WordEnd xs p = (p ≡ length xs) ⊎ ((c : ℕ) × (rest : List ℕ) × IsFirst 
 -- boundary follows).
 abbrev pub DateEnd : List ℕ → ℕ → ℕ → Type 0
 DateEnd xs at n = DateAt xs at n × WordEnd xs (at + n)
+
+-- `ys` occurs in `xs` at `at`.
+abbrev pub MarkerAt : List ℕ → ℕ → List ℕ → Type 0
+MarkerAt xs at ys = (at + length ys ≤ length xs) × ((k : ℕ) → k < length ys → get_elem? xs (at + k) ≡ get_elem? ys k)
+
+-- A range of a text that cuts no character in two (`str::get` gives it).
+abbrev pub TextRange : List ℕ → ℕ → ℕ → Type 0
+TextRange xs from to = IsRange xs from to
 
 -- `xs[from..to]`.
 abbrev pub bytes_in : List ℕ → ℕ → ℕ → List ℕ

@@ -1,0 +1,83 @@
+-- The three scanners of src/scan.rt that keep the last match of a pattern: the stamp,
+-- `@effective` and the unsourced marker. Each pattern starts with a fixed marker, so
+-- a match at a start is the marker there and a reading of what follows it (`M`). The
+-- reference walks the matches as `captures_iter` does: it looks for the leftmost match
+-- at or after a position, and after a match goes on at the match's end. `FindLast`
+-- says what that walk keeps: the value of the last match that has one.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, ℕ, false, true, cond, eqb, leb, length, [], ◌∷◌, ◌&&◌, ◌||◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from native.List use drop
+from std.Option use some, none
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.exo_vault_rt.specs.Patterns use MarkerAt, byte, byte_is, holds_at, bytes_in
+
+-- The value after a match whose value is `v`: `v`, if the match has one.
+abbrev pub keep : (V : Type 0) → Option V → Option V → Option V
+keep V (some v) _ = some v
+keep V none found = found
+
+-- Scanning `xs` from `pos`, with `found` kept so far, keeps `result` in the end. At
+-- each start in turn: no match (`miss`), or a match that ends at `e`, read as `r`, whose
+-- value `Pick` says is `v` (`hit`). Past the end the walk stops (`past`).
+pub data FindLast (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+    : ℕ → Option V → Option V → Type 0 where
+  past : (pos : ℕ) (found : Option V) → length xs < pos → FindLast R V marker xs M Pick pos found found
+  miss : (pos : ℕ) (found result : Option V) → pos ≤ length xs
+      → ((MarkerAt xs pos marker → ⊥) ⊎ (M pos ≡ none))
+      → FindLast R V marker xs M Pick (pos + 1) found result
+      → FindLast R V marker xs M Pick pos found result
+  hit : (pos e : ℕ) (r : R) (v found result : Option V) → pos ≤ length xs → MarkerAt xs pos marker
+      → M pos ≡ some (e, r) → Pick r v
+      → FindLast R V marker xs M Pick e (keep V v found) result
+      → FindLast R V marker xs M Pick pos found result
+
+-- ---- Runs: the greedy `[...]*`.
+
+-- The number of bytes at the start of `xs` that pass `p`.
+abbrev pub run_len : (ℕ → Bool) → List ℕ → ℕ
+run_len p [] = 0
+run_len p (c ∷ cs) = cond (p c) (suc (run_len p cs)) 0
+
+-- Where the run of bytes that pass `p` from `from` ends.
+abbrev pub run_end : (ℕ → Bool) → List ℕ → ℕ → ℕ
+run_end p xs from = from + run_len p (drop from xs)
+
+-- ---- The unsourced marker: `\(unsourced - owner fiat, ([^)]*)\)`.
+
+-- `(unsourced - owner fiat, `
+abbrev pub unsourced_marker : List ℕ
+unsourced_marker =
+    40 ∷ 117 ∷ 110 ∷ 115 ∷ 111 ∷ 117 ∷ 114 ∷ 99 ∷ 101 ∷ 100 ∷ 32 ∷ 45 ∷ 32 ∷ 111 ∷ 119 ∷ 110 ∷ 101 ∷ 114
+    ∷ 32 ∷ 102 ∷ 105 ∷ 97 ∷ 116 ∷ 44 ∷ 32 ∷ []
+
+-- `[^)]`
+abbrev pub not_close : ℕ → Bool
+not_close c = cond (eqb c 41) false true
+
+-- After the marker at `s`: the bytes up to the first `)`, which ends the match. None
+-- when no `)` follows.
+abbrev pub unsourced_rest : List ℕ → ℕ → Option (ℕ × List ℕ)
+unsourced_rest xs s =
+    cond (byte_is xs (run_end not_close xs (s + 25)) 41)
+      (some (run_end not_close xs (s + 25) + 1, bytes_in xs (s + 25) (run_end not_close xs (s + 25))))
+      none
+
+-- The reference keeps the place trimmed (Unicode whitespace, as `str::trim`), and only
+-- when that is not empty.
+abbrev pub Trimmed : List ℕ → Option (List ℕ) → Type 0
+Trimmed place v =
+    (t : List ℕ) × Trims is_whitespace place t × (((t ≡ []) × (v ≡ none)) ⊎ (((t ≡ []) → ⊥) × (v ≡ some t)))
+
+-- What `scan::last_unsourced` returns for `xs`.
+abbrev pub LastUnsourced : List ℕ → Option (List ℕ) → Type 0
+LastUnsourced xs result =
+    FindLast (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed 0 none result
+
+-- The walk from `pos` with `found` kept.
+abbrev pub UnsourcedFrom : List ℕ → ℕ → Option (List ℕ) → Option (List ℕ) → Type 0
+UnsourcedFrom xs pos found result =
+    FindLast (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed pos found result

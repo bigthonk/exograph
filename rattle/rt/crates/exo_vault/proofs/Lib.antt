@@ -12,7 +12,17 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
-from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some, run-end-unique
+from Rattle.exo_vault_rt.crate.proofs.Scan use
+    inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, test_in
+from Rattle.exo_vault_rt.specs use
+    unsourced_marker, unsourced_rest, not_close, Trimmed, UnsourcedFrom, LastUnsourced, FindLast, hit, keep,
+    TextRange, run_end, MarkerAt
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Char use is_whitespace
+from native.List use get_elem?-eq-none
+from RattleGenerated.Prelude use List, Option, ◌-◌, [], ◌⊎◌
 from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
 from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe-range
 from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era, range_holds, ranges_below, is_ascii_word, is_word,
@@ -23,6 +33,7 @@ from Rattle.exo_vault_rt.specs use byte_is
 from Rattle.exo_vault_rt.crate.proofs.Word use ranges-mono, first-boundary, end-boundary, empty-no-first
 from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
 from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
 from native.List use drop
 from Prim.Native.Nat use suc
@@ -33,9 +44,10 @@ from Rattle.exo_vault_rt.crate.needs use
     word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
     scan-word_ends_at-returns-clause-sound-goal, scan-word_ends_at-returns-clause-complete-goal,
     scan-citation_at-returns-then-eq-2-clause-matches-goal, scan-number_then_boundary-returns-clause-complete-goal,
-    scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal
+    scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal,
+    scan-last_unsourced-loop-bytes-preserved-goal, scan-last_unsourced-returns-goal
 from native.List use length-append, get_elem?, take-length, take_of_length-le, length-drop, drop-length
-from std.Path use ap, sym, subst, ◌∙◌
+from std.Path use ap, sym, subst, refl, ◌∙◌
 from std.Option use some, none
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
@@ -267,3 +279,117 @@ scan-real_date_then_boundary-returns-in_err-date_in-clause-complete known n real
   let none_here : parse_date (bytes_in text at (at + len)) ≡ none =
     grind (parsed, known.in_err-date_in.is, known.as_bytes.ensures.same) in
   real.2 (subst (λ k. parse_date (bytes_in text at (at + k)) ≡ none) (sym here) none_here)
+
+-- ---- `scan::last_unsourced`: one turn of the loop is the walk passing the starts
+-- before the marker that `find_bytes` found, then one match there.
+pub scan-last_unsourced-loop-bytes-preserved {𝓁} : scan-last_unsourced-loop-bytes-preserved-goal {𝓁}
+scan-last_unsourced-loop-bytes-preserved known =
+  let xs = known.args.text.now in
+  let bytes = known.as_bytes-bytes.result.now in
+  let same : bytes ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let found = known.loop-bytes.found in
+  let s = known.in-Some.field-0 in
+  let fit = known.find_bytes.ensures.value s known.in-Some.is in
+  let len25 : known.len.result ≡ 25 = known.len.ensures.value in
+  let mark0 : MarkerAt bytes s unsourced_marker = known.find_bytes.ensures.found s known.in-Some.is in
+  let mark : MarkerAt xs s unsourced_marker = subst (λ ys. MarkerAt ys s unsourced_marker) same mark0 in
+  let before : (j : ℕ) → pos ≤ j → j < pos + (s - pos) → MarkerAt xs j unsourced_marker → ⊥ =
+    λ j lo hi m. known.find_bytes.ensures.first s known.in-Some.is j lo (omega (hi, fit.0))
+      (subst (λ ys. MarkerAt ys j unsourced_marker) (sym same) m) in
+  let a = known.place_start.result in
+  let a_is : a ≡ s + 25 = grind (known.place_start.is, len25) in
+  let c = known.close_from-close.result in
+  let c_is : c ≡ run_end not_close xs (s + 25) =
+    grind (known.close_from-close.ensures.value, a_is, same) in
+  let c_lt : c < length xs = grind (known.if-close-len.is, known.len-2.ensures.value, same) in
+  let stops = run_end-fails not_close xs (s + 25) in
+  let closes : get_elem? xs c ≡ some 41 = elim (opt-cases (get_elem? xs c)) [
+      inl gone ↦ absurd (inside-some xs c c_lt gone)
+    | inr here ↦ grind (here.1, stops, c_is)
+    ] in
+  let rest : unsourced_rest xs s ≡ some (c + 1, bytes_in xs (s + 25) c) = grind (c_is, closes) in
+  let utf8 : is_utf8 xs ≡ true = test_in known.as_bytes-bytes.ensures.is_utf8 in
+  let space : get_elem? xs (s + 24) ≡ some 32 = grind (mark.1 24 (grind)) in
+  let b1 : IsBoundary xs (s + 25) =
+    subst (λ p. IsBoundary xs p) (omega) (after_ascii xs (s + 24) 32 utf8 space (omega)) in
+  let b2 : IsBoundary xs c = before_ascii xs c 41 closes (omega) in
+  let lo : s + 25 ≤ c = grind (c_is) in
+  let range : TextRange xs a c = subst (λ p. TextRange xs p c) (sym a_is) (lo, b1, b2) in
+  let place_is : known.part.result.now ≡ bytes_in xs (s + 25) c =
+    known.part.ensures.value range ∙ ap (λ p. bytes_in xs p c) a_is in
+  let t = known.trim-place.result.now in
+  let trims : Trims is_whitespace (bytes_in xs (s + 25) c) t =
+    subst (λ ys. Trims is_whitespace ys t) place_is known.trim-place.ensures.value in
+  let new_pos : known.pos.result ≡ c + 1 = known.pos.is in
+  let step : (r : Option (List ℕ)) → UnsourcedFrom xs known.pos.result known.if-not-is_empty.found r
+      → UnsourcedFrom xs s found r =
+    λ r later.
+      let later2 : UnsourcedFrom xs (c + 1) known.if-not-is_empty.found r =
+        subst (λ p. UnsourcedFrom xs p known.if-not-is_empty.found r) new_pos later in
+      elim known.if-not-is_empty.branch [
+        inl way ↦
+          let t_is : way.from.result ≡ t = way.from.ensures.value in
+          let filled : (t ≡ []) → ⊥ = λ e. grind (way.if-not-is_empty.is, known.is_empty.ensures.value, e) in
+          let pick : Trimmed (bytes_in xs (s + 25) c) (some t) = (t, trims, inr (filled, refl)) in
+          let kept : known.if-not-is_empty.found ≡ keep (List ℕ) (some t) found = grind (way.found-is, t_is) in
+          hit s (c + 1) (bytes_in xs (s + 25) c) (some t) found r (omega (fit.1, c_lt)) mark rest pick
+            (subst (λ f. UnsourcedFrom xs (c + 1) f r) kept later2)
+      | inr way ↦
+          let empty : t ≡ [] = grind (way.if-not-is_empty.is, known.is_empty.ensures.value) in
+          let pick : Trimmed (bytes_in xs (s + 25) c) none = (t, trims, inl (empty, refl)) in
+          let kept : known.if-not-is_empty.found ≡ keep (List ℕ) none found = way.found-is in
+          hit s (c + 1) (bytes_in xs (s + 25) c) none found r (omega (fit.1, c_lt)) mark rest pick
+            (subst (λ f. UnsourcedFrom xs (c + 1) f r) kept later2)
+      ] in
+  let to_s : pos + (s - pos) ≡ s = omega (fit.0) in
+  ( grind (new_pos, c_lt, same)
+  , inv.1
+  , λ r later.
+      inv.2 r (skip (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed (s - pos) pos found r
+        (omega (fit.0, fit.1)) before (subst (λ p. UnsourcedFrom xs p found r) (sym to_s) (step r later)))
+  )
+
+-- The loop ends when no marker follows, or when no `)` follows the marker it found;
+-- either way no start from `pos` on matches.
+pub scan-last_unsourced-returns {𝓁} : scan-last_unsourced-returns-goal {𝓁}
+scan-last_unsourced-returns known =
+  let xs = known.args.text.now in
+  let bytes = known.as_bytes-bytes.result.now in
+  let same : bytes ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let found = known.loop-bytes.found in
+  let le : pos ≤ length xs = subst (λ ys. pos ≤ length ys) same inv.0 in
+  let walk = λ (nomatch : (j : ℕ) → pos ≤ j → j ≤ length xs
+        → (MarkerAt xs j unsourced_marker → ⊥) ⊎ (unsourced_rest xs j ≡ none)).
+    inv.2 found (to_end (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed
+      (length xs + 1 - pos) pos found (omega (le)) nomatch) in
+  elim known.after-loop-bytes.branch [
+    inl way ↦ walk (λ j lo _. inl (λ m.
+        known.find_bytes.ensures.none way.in-None.is (grind) j lo (subst (λ ys. MarkerAt ys j unsourced_marker) (sym same) m)))
+  | inr way ↦
+      let s = way.in-Some.field-0 in
+      let fit = known.find_bytes.ensures.value s way.in-Some.is in
+      let a_is : way.place_start.result ≡ s + 25 = grind (way.place_start.is, way.len.ensures.value) in
+      let to_end_is : run_end not_close xs (s + 25) ≡ length xs =
+        grind (way.close_from-close.ensures.value, way.close_from-close.ensures.bound, way.if-close-len.is,
+          way.len-2.ensures.value, a_is, same) in
+      let no_close : (j : ℕ) → s ≤ j → unsourced_rest xs j ≡ none = λ j le.
+        let e = run_end not_close xs (j + 25) in
+        let fails = run_end-fails not_close xs (j + 25) in
+        elim (bool-cases (ltb e (length xs))) [
+          inl inside ↦
+            let passes = run_end-passes not_close xs (s + 25) e (grind (le)) (grind (inside, to_end_is)) in
+            absurd (grind (fails, passes))
+        | inr outside ↦
+            let gone = get_elem?-eq-none xs {n = e} (grind (outside)) in
+            grind (gone)
+        ] in
+      walk (λ j lo hi. elim (bool-cases (ltb j s)) [
+          inl earlier ↦ inl (λ m. known.find_bytes.ensures.first s way.in-Some.is j lo (grind (earlier))
+            (subst (λ ys. MarkerAt ys j unsourced_marker) (sym same) m))
+        | inr later ↦ inr (no_close j (grind (later)))
+        ])
+  ]

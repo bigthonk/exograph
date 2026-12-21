@@ -158,7 +158,9 @@ fn date_in(bytes: &[u8], from: usize, to: usize) -> Option<NoteDate>
 /// The text of `text[from..to]`, or the empty text when the range is not one of the
 /// text's (which the callers' offsets rule out).
 #[total]
-fn part(text: &str, from: usize, to: usize) -> &str {
+fn part(text: &str, from: usize, to: usize) -> &str
+    ensures { specs.TextRange text.now from to → result.now ≡ specs.bytes_in text.now from to }
+{
     match text.get(from..to) {
         Some(part) => part,
         None => "",
@@ -273,9 +275,11 @@ const UNSOURCED: &[u8] = b"(unsourced - owner fiat, ";
 
 /// `\(unsourced - owner fiat, ([^)]*)\)`: the place of the last match in `text` whose
 /// place is not blank, trimmed. Matches do not overlap: one that starts inside the
-/// place of another is part of that place.
+/// place of another is part of that place (`specs.LastUnsourced`).
 #[total]
-pub(crate) fn last_unsourced(text: &str) -> Option<String> {
+pub(crate) fn last_unsourced(text: &str) -> Option<String>
+    ensures { specs.LastUnsourced text.now result }
+{
     let bytes = text.as_bytes();
     let mut found = None;
     let mut pos = 0;
@@ -286,10 +290,10 @@ pub(crate) fn last_unsourced(text: &str) -> Option<String> {
         };
         let place_start = start + UNSOURCED.len();
         // Without a `)` after this marker there is none after a later one either.
-        let close = match find_bytes(bytes, b")", place_start) {
-            Some(close) => close,
-            None => break,
-        };
+        let close = close_from(bytes, place_start);
+        if close >= bytes.len() {
+            break;
+        }
         let place = part(text, place_start, close).trim();
         if !place.is_empty() {
             found = Some(String::from(place));
@@ -297,6 +301,20 @@ pub(crate) fn last_unsourced(text: &str) -> Option<String> {
         pos = close + 1;
     }
     found
+}
+
+/// The first `)` at or after `at`, or the end (`[^)]*`, taken whole).
+#[total]
+fn close_from(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { result ≡ specs.run_end specs.not_close bytes.now at }
+    ensures bound { result ≤ length bytes.now }
+{
+    let mut end = at;
+    while end < bytes.len() && bytes[end] != b')' {
+        end += 1;
+    }
+    end
 }
 
 // ---------------------------------------------------------------------------
