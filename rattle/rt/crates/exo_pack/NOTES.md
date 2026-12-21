@@ -79,8 +79,9 @@ with `proved = False`.
   is `Some` of those rows and that checksum. `idx::recover_tables` then returns `Ok`,
   and the recovered rows, checksum and blob kinds match. The large-offset bound is
   required because the writer stores a slot as `large.len() as u32`.
-- SHA-1 of the index is `exo_hash_rt::sha1`, whose contract is `result ≡ specs.sha1`
-  and `result ≡ specs.sha1_fips`. `idx::write` and `idx::decode` are `#[total]`.
+- `idx::write` appends `exo_hash_rt::sha1`, whose contract is `result ≡ specs.sha1`
+  and `result ≡ specs.sha1_fips`. `idx::decode` checks the digest with
+  `Sha1::new`, `update` and `finalize`, which are total. Both functions are `#[total]`.
 - Binary search in `find`, `entry_at`, `range_of_usize` and `range_of_oid` stays
   inside the slice it searches.
 
