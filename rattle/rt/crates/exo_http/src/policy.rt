@@ -130,7 +130,8 @@ fn all_host(text: &str) -> bool {
     true
 }
 
-/// One or more digits as a port, leading zeros allowed, as `str::parse::<u16>` reads it.
+/// One or more ASCII digits as a port, leading zeros allowed, at most 65535. A leading
+/// `+` is refused.
 #[total]
 fn parse_port(digits: &str) -> Option<u16> {
     if digits.is_empty() {
