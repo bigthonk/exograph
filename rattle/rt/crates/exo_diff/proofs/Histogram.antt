@@ -12,21 +12,23 @@ from RattleGenerated.Prelude use
 from native.List use
     ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop, get_or-take, length-append,
     length-drop, length-eq-zero_iff, set, take-length, take-suc, replicate, length-replicate, get_or-replicate,
-    drop-replicate
+    drop-replicate, length-set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from native.Nat use mod-eq_of_lt
 from std.Option use some-injective
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.specs use
-    all_none, box_pairs, chain, diff_ready, falses, frontier, in_box, kept, leaf, run_false, run_true, same_below, same_from,
+    all_none, occ_fit, toks_below, box_pairs, chain, diff_ready, falses, frontier, in_box, kept, leaf, run_false, run_true, same_below, same_from,
     seg, set_at, win
 from Rattle.exo_diff_rt.crate.proofs.Keep use
     falses_kept, kept_same_from, kept_split, seg_ext, win_false_span, win_true_span, win_zero
 from Rattle.exo_diff_rt.crate.proofs.Anchors use none_rep
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.exo_diff_rt.contracts use histogram-Occurrences-Value
 from Rattle.exo_diff_rt.crate.proofs.Post use
     at_set_eq, at_set_ne, falses_false_span, falses_past, falses_true_span
 from Rattle.exo_diff_rt.crate.needs use
-    histogram-fill-loop-i-preserved-goal, histogram-diff-loop-r-init-goal, histogram-diff-loop-stack-init-goal, histogram-diff-loop-r-preserved-goal,
+    histogram-fill-loop-i-preserved-goal, histogram-fill_in-loop-i-preserved-goal, histogram-diff-loop-r-init-goal, histogram-diff-loop-stack-init-goal, histogram-diff-loop-r-preserved-goal,
     histogram-diff-loop-stack-preserved-goal, histogram-diff-returns-clause-paired-goal,
     hunks-raw_diff-mark-result-requires-goal, hunks-mark-postprocess-requires-goal
 
@@ -195,6 +197,44 @@ histogram-fill-loop-i-preserved known =
     subst (λ m. (length nw ≡ length orig) × same_below orig nw from × same_from orig nw m × run_true nw from m)
       (sym stepped) (len, below, after, run)
 
+pub histogram-fill_in-loop-i-preserved {𝓁} : histogram-fill_in-loop-i-preserved-goal {𝓁}
+histogram-fill_in-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let orig = known.args.flags.old in
+    let cur = known.loop-i.flags in
+    let i = known.loop-i.i in
+    let from = known.args.from in
+    let between = known.loop-i.is-between in
+    let fi : from ≤ i = between.0 in
+    let lt : i < known.args.to = known.loop-i-test.is in
+    let to_room : known.args.to < address_space known.target = known.ranges.to in
+    let room : i + 1 < address_space known.target = omega in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let nw = set cur i true in
+    let e : nw ≡ set cur i true = refl in
+    let il : i < length cur = at_bound cur i known.element-flags.is in
+    let len : length nw ≡ length orig = length-set cur i true ∙ inv.0 in
+    let below : same_below orig nw from =
+      λ k kl.
+        let ne : i ≢ k = λ same. omega in
+        at_set_ne cur nw i k true e ne ∙ inv.1 k kl in
+    let after : same_from orig nw (i + 1) =
+      λ k kl.
+        let ne : i ≢ k = λ same. omega in
+        let kl2 : i ≤ k = omega in
+        at_set_ne cur nw i k true e ne ∙ inv.2 k kl2 in
+    let run : run_true nw from (i + 1) =
+      λ k lo hi.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+        | inl b ↦
+            let ne : i ≢ k = λ same. omega in
+            at_set_ne cur nw i k true e ne ∙ inv.3 k lo b
+        | inr same ↦ subst (λ m. get_or nw m false ≡ true) (sym same) (at_set_eq cur nw i true e il)
+        ] in
+    subst (λ m. (length nw ≡ length orig) × same_below orig nw from × same_from orig nw m × run_true nw from m)
+      (sym stepped) (len, below, after, run)
+
 -- ---- `histogram::diff`
 
 -- The first box: the whole region, with the frontier at its end.
@@ -204,7 +244,7 @@ histogram-diff-loop-stack-init known =
     let B = known.args.before.now in
     let A = known.args.after.now in
     let R = known.args.region in
-    let req = known.requires in
+    let req = known.requires.unnamed-1 in
     let bb : R.b0 ≤ R.b1 = req.2 in
     let aa : R.a0 ≤ R.a1 = req.3 in
     let e0 : R.b0 ≡ R.a0 = req.1 in
@@ -228,8 +268,17 @@ histogram-diff-loop-stack-init known =
     let ch2 = subst (λ l. chain l (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) B A 0 0 R.b1 R.a1)
       (sym known.vec!from_array-stack.ensures.value) ch in
     let bud : known.args.budget.old.left ≤ known.args.budget.old.left = omega in
+    let lens = known.requires.unnamed-2 in
+    let toks = known.requires.unnamed-3 in
+    let nt = known.args.num_tokens in
+    let lF : length known.vec!from_elem.result ≡ nt = known.vec!from_elem.ensures.len in
+    let lC : length known.vec!from_zero.result ≡ nt = known.vec!from_zero.ensures.len in
+    let lN : length known.vec!from_elem-2.result ≡ length B =
+      known.vec!from_elem-2.ensures.len ∙ known.vec!len.ensures.value in
+    let tb : toks_below B (length known.vec!from_elem.result) = subst (λ n. toks_below B n) (sym lF) toks.0 in
     (bud, (R.b1, R.a1, req.0, ch2),
-      subst (λ l. all_none l) (sym (equal_copies _ _ known.vec!from_elem.ensures.elements)) (none_rep _))
+      subst (λ l. all_none l) (sym (equal_copies _ _ known.vec!from_elem.ensures.elements)) (none_rep _),
+      (lens.0, lens.1, (lC ∙ sym lF, lN, tb), lF))
 
 pub histogram-diff-loop-r-init {𝓁} : histogram-diff-loop-r-init-goal {𝓁}
 histogram-diff-loop-r-init known =
@@ -249,7 +298,7 @@ histogram-diff-loop-r-init known =
       subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 q.b0 q.a0) (sym rest) un.0 in
     let same : known.loop-stack.budget.left + length known.borrow-pop.new
         ≤ known.loop-stack.budget.left + length known.borrow-pop.new = omega in
-    (inv.0, same, (fb, fa, inv.1.2, ch2, un.1), inv.2)
+    (inv.0, same, (fb, fa, inv.1.2, ch2, un.1), inv.2, inv.3)
 
 pub histogram-diff-loop-r-preserved {𝓁} : histogram-diff-loop-r-preserved-goal {𝓁}
 histogram-diff-loop-r-preserved known =
@@ -259,12 +308,8 @@ histogram-diff-loop-r-preserved known =
     let S = known.loop-r.stack in
     let r = known.loop-r.r in
     let lcs = known.in-Some-found.field-0 in
-    let bp = known.in_ok-b_past.field-0 in
-    let ap2 = known.in_ok-a_past.field-0 in
-    let bp_is : bp ≡ lcs.before_start + lcs.len =
-      grind (known.checked_add-in-Some.ensures.value, known.ok_or-b_past.ensures.value, known.in_ok-b_past.is) in
-    let ap_is : ap2 ≡ lcs.after_start + lcs.len =
-      grind (known.checked_add-in-Some-2.ensures.value, known.ok_or-a_past.ensures.value, known.in_ok-a_past.is) in
+    let bp = lcs.before_start + lcs.len in
+    let ap2 = lcs.after_start + lcs.len in
     let st = known.find_lcs-found.ensures.stretch lcs (grind (known.in_ok-found.is, known.in-Some-found.is)) in
     let c1 : r.b0 ≤ lcs.before_start = st.0 in
     let c2 : bp ≤ r.b1 = let x : lcs.before_start + lcs.len ≤ r.b1 = st.1 in omega in
@@ -278,11 +323,7 @@ histogram-diff-loop-r-preserved known =
     let gap : fb - r.b1 ≡ fa - r.a1 = bx.4 in
     let rb : r.b0 ≤ r.b1 = bx.0 in
     let ne : ¬ (r.b0 ≡ r.b1) = known.if-b0-b1.is in
-    let before_is : known.in_ok-before_len.field-0 ≡ r.b1 - r.b0 =
-      grind (known.checked_sub.ensures.value, known.ok_or-before_len.ensures.value, known.in_ok-before_len.is) in
-    let steps_is : known.in_ok-ok_or.field-0 ≡ known.in_ok-before_len.field-0 + known.in_ok-after_len.field-0 =
-      grind (known.checked_add.ensures.value, known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let steps_pos : 0 < known.in_ok-ok_or.field-0 = omega in
+    let steps_pos : 0 < (r.b1 - r.b0) + (r.a1 - r.a0) = omega in
     let spent : known.borrow-spend_len.new.left < known.loop-r.budget.left =
       known.spend_len.ensures.down steps_pos known.in_ok-spend_len.is in
     let lcs_kept : known.borrow-find_lcs.new.left ≤ known.borrow-spend_len.new.left = known.find_lcs-found.ensures.kept in
@@ -305,7 +346,10 @@ histogram-diff-loop-r-preserved known =
       subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 bp ap2) (sym pushed)
         (chain_snoc S _ (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 bp ap2 inv.2.3 left_box) in
     let right_box : in_box bp r.b1 ap2 r.a1 B A fb fa = (c2, c4, b_in, a_in, gap, bx.5) in
-    (b_ok, s_ok, (fb, fa, inv.2.2, ch, right_box), known.clear.ensures.emptied known.in_ok-clear.is)
+    let fp = known.populate.ensures.fit in
+    let fc = known.clear.ensures.fit in
+    (b_ok, s_ok, (fb, fa, inv.2.2, ch, right_box), known.clear.ensures.emptied,
+      (inv.4.0, inv.4.1, fc.0, fc.1 ∙ fp.1 ∙ inv.4.3))
 
 -- A finished box moves the frontier to its start.
 pub histogram-diff-loop-stack-preserved {𝓁} : histogram-diff-loop-stack-preserved-goal {𝓁}
@@ -328,22 +372,22 @@ histogram-diff-loop-stack-preserved known =
       | inl way ↦
           let b : after.budget.left ≤ known.args.budget.old.left =
             subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) bud0 in
-          let l : leaf rem rem add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1 =
-            leaf_of_sides rem rem add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1
+          let l : leaf rem rem add way.borrow-fill_in.new B A r.b0 r.b1 r.a0 r.a1 =
+            leaf_of_sides rem rem add way.borrow-fill_in.new B A r.b0 r.b1 r.a0 r.a1
               (side_keep rem B r.b0 r.b1 way.if-b0-b1.is)
-              (side_fill add way.borrow-fill.new A r.a0 r.a1 bx.1 (way.fill.ensures.filled way.in_ok-fill.is)) in
-          let l2 : leaf rem after.removed add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1 =
-            subst (λ x. leaf rem x add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+              (side_fill add way.borrow-fill_in.new A r.a0 r.a1 bx.1 way.fill_in.ensures.filled) in
+          let l2 : leaf rem after.removed add way.borrow-fill_in.new B A r.b0 r.b1 r.a0 r.a1 =
+            subst (λ x. leaf rem x add way.borrow-fill_in.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
           (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
       | inr way2 ↦
           elim way2 [
           | inl way ↦
               let b : after.budget.left ≤ known.args.budget.old.left =
                 subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) bud0 in
-              let l : leaf rem way.borrow-fill-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1 =
-                leaf_of_sides rem way.borrow-fill-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1
-                  (side_fill rem way.borrow-fill-then-a0-a1.new B r.b0 r.b1 bx.0
-                    (way.fill-then-a0-a1.ensures.filled way.in_ok-fill-2.is))
+              let l : leaf rem way.borrow-fill_in-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1 =
+                leaf_of_sides rem way.borrow-fill_in-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1
+                  (side_fill rem way.borrow-fill_in-then-a0-a1.new B r.b0 r.b1 bx.0
+                    way.fill_in-then-a0-a1.ensures.filled)
                   (side_keep add A r.a0 r.a1 way.if-a0-a1.is) in
               let l2 : leaf rem after.removed add add B A r.b0 r.b1 r.a0 r.a1 =
                 subst (λ x. leaf rem x add add B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
@@ -368,15 +412,36 @@ histogram-diff-loop-stack-preserved known =
                   let b0 : way.borrow-find_lcs.new.left ≤ known.args.budget.old.left = omega in
                   let b : after.budget.left ≤ known.args.budget.old.left =
                     subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) b0 in
-                  let fa1 = way.fill-then-len-eq0.ensures.filled way.in_ok-fill-3.is in
-                  let fr1 = way.fill-then-len-eq0-2.ensures.filled way.in_ok-fill-4.is in
-                  let l : leaf rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
-                    leaf_of_sides rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1
-                      (side_fill rem way.borrow-fill-then-len-eq0-2.new B r.b0 r.b1 bx.0 fr1)
-                      (side_fill add way.borrow-fill-then-len-eq0.new A r.a0 r.a1 bx.1 fa1) in
-                  let l2 : leaf rem after.removed add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
-                    subst (λ x. leaf rem x add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+                  let fa1 = way.fill_in-then-len-eq0.ensures.filled in
+                  let fr1 = way.fill_in-then-len-eq0-2.ensures.filled in
+                  let l : leaf rem way.borrow-fill_in-then-len-eq0-2.new add way.borrow-fill_in-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
+                    leaf_of_sides rem way.borrow-fill_in-then-len-eq0-2.new add way.borrow-fill_in-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1
+                      (side_fill rem way.borrow-fill_in-then-len-eq0-2.new B r.b0 r.b1 bx.0 fr1)
+                      (side_fill add way.borrow-fill_in-then-len-eq0.new A r.a0 r.a1 bx.1 fa1) in
+                  let l2 : leaf rem after.removed add way.borrow-fill_in-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
+                    subst (λ x. leaf rem x add way.borrow-fill_in-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
                   (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
+              ]
+          ]
+      ] in
+    let nt = known.args.num_tokens in
+    let P : histogram-Occurrences-Value → Type 0 = λ o. occ_fit o.first o.count o.next B × (length o.first ≡ nt) in
+    let occ_after : P after.occurrences =
+      elim after.branch [
+      | inl way ↦ subst P (sym way.occurrences-is) (inv.4.2, inv.4.3)
+      | inr way2 ↦
+          elim way2 [
+          | inl way ↦ subst P (sym way.occurrences-is) (inv.4.2, inv.4.3)
+          | inr way3 ↦
+              elim way3 [
+              | inl way ↦
+                  let fp = way.populate.ensures.fit in
+                  let fc = way.clear.ensures.fit in
+                  subst P (sym way.occurrences-is) (fc.0, fc.1 ∙ fp.1 ∙ inv.4.3)
+              | inr way ↦
+                  let fp = way.populate.ensures.fit in
+                  let fc = way.clear.ensures.fit in
+                  subst P (sym way.occurrences-is) (fc.0, fc.1 ∙ fp.1 ∙ inv.4.3)
               ]
           ]
       ] in
@@ -392,14 +457,15 @@ histogram-diff-loop-stack-preserved known =
               elim way3 [
               | inl way ↦
                   subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is))
-                    (way.clear.ensures.emptied way.in_ok-clear.is)
+                    way.clear.ensures.emptied
               | inr way ↦
                   subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is))
-                    (way.clear.ensures.emptied way.in_ok-clear.is)
+                    way.clear.ensures.emptied
               ]
           ]
       ] in
-    (done.0, (r.b0, r.a0, moved, inv.2.3), none_after)
+    (done.0, (r.b0, r.a0, moved, inv.2.3), none_after,
+      (done.1.0 ∙ inv.4.0, done.1.1 ∙ inv.4.1, occ_after.0, occ_after.1))
 
 -- The stack is empty: the frontier is at the start, as far in on both sides.
 pub histogram-diff-returns-clause-paired {𝓁} : histogram-diff-returns-clause-paired-goal {𝓁}
@@ -481,10 +547,8 @@ hunks-raw_diff-mark-result-requires known =
     let pre : take p B ≡ take p A = known.loop-prefix.invariant.2 in
     let l5 : known.len-5.result ≡ nb = known.len-5.ensures.value in
     let l6 : known.len-6.result ≡ na = known.len-6.ensures.value in
-    let s4 : known.saturating_sub-4.result ≡ known.len-5.result - s = known.saturating_sub-4.ensures.value in
-    let s5 : known.saturating_sub-5.result ≡ known.len-6.result - s = known.saturating_sub-5.ensures.value in
-    let b1e : nb - s ≡ known.saturating_sub-4.result = omega in
-    let a1e : na - s ≡ known.saturating_sub-5.result = omega in
+    let b1e : nb - s ≡ known.len-5.result - s = omega in
+    let a1e : na - s ≡ known.len-6.result - s = omega in
     let vb : known.vec!len.result ≡ nb = known.vec!len.ensures.value in
     let va : known.vec!len-2.result ≡ na = known.vec!len-2.ensures.value in
     let dm1 = known.deref_mut.result.old in
@@ -499,7 +563,14 @@ hunks-raw_diff-mark-result-requires known =
     let r1 = subst (λ x. diff_ready x (replicate na false) B A p (nb - s) p (na - s)) remv r0 in
     let r2 = subst (λ x. diff_ready dm1 x B A p (nb - s) p (na - s)) addv r1 in
     let r3 = subst (λ m. diff_ready dm1 dm2 B A p m p (na - s)) b1e r2 in
-    subst (λ m. diff_ready dm1 dm2 B A p known.saturating_sub-4.result p m) a1e r3
+    let lr : length dm1 ≡ nb = ap length (sym remv) ∙ length-replicate nb false in
+    let la : length dm2 ≡ na = ap length (sym addv) ∙ length-replicate na false in
+    record {
+      unnamed-1 = subst (λ m. diff_ready dm1 dm2 B A p (known.len-5.result - s) p m) a1e r3;
+      unnamed-2 = (lr, la);
+      unnamed-3 = known.requires.unnamed-1;
+      unnamed-4 = known.requires.unnamed-2;
+    }
 
 -- `mark` hands the post-processing paired marks: the histogram pass pairs the unchanged
 -- lines, so they count the same.

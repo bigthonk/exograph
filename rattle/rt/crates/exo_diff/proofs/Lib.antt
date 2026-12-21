@@ -19,7 +19,6 @@ from Rattle.exo_diff_rt.specs use
     check_hunk, check_hunks_go, hunk_new_lines, hunk_new_start, hunk_old_lines, hunk_old_start,
     intern_fits, line_at, line_start, lines_eq, lines_eq_go, lines_now, nl_count, no_nl, no_nl_go,
     reconstructs, same_bytes, same_bytes_go, scanned, slice, split_lines, split_lines_go, tail_ok
-from Rattle.core.specs.Numbers.Int use AtWord, SomeIf
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
 from RattleTyping.Scalars use IsNoneOf, int_sort, key_value
 from Rattle.core.contracts use
@@ -3595,15 +3594,8 @@ pub split_len_of :
 split_len_of lines bytes n same counted =
     counted ∙ sym (length_lines_now lines) ∙ ap length same
 
-pub checked_add_open {𝓁} :
-    (call : _) (self other : ℕ) (result : Option ℕ) →
-    num-unsigned-arithmetic-impl-usize-checked_add-ensures-as-written {𝓁} record {} call self other result
-      ≡ SomeIf result (self + other < 2 ^ usize_bits) (self + other)
-unfolding AtWord SomeIf
-checked_add_open _ _ _ _ = refl
-
 pub intern_fits-returns {𝓁} : intern_fits-returns-goal {𝓁}
-unfolding intern_fits SomeIf
+unfolding intern_fits
 intern_fits-returns known =
     let old_n : known.len-old_lines.result ≡ length (split_lines known.args.old.now) =
       split_len_of known.split_lines.result known.args.old.now known.len-old_lines.result
@@ -3614,38 +3606,7 @@ intern_fits-returns known =
     let sum_is : known.len-old_lines.result + known.len-new_lines.result
         ≡ length (split_lines known.args.old.now) + length (split_lines known.args.new.now) =
       ap (◌+ known.len-new_lines.result) old_n ∙ ap (length (split_lines known.args.old.now) +◌) new_n in
-    elim known.match-checked_add.branch [
-    | inl some ↦
-        let added : known.checked_add.result ≡ Some some.in-Some.field-0 = some.in-Some.is in
-        let held : SomeIf (Some some.in-Some.field-0)
-            (known.len-old_lines.result + known.len-new_lines.result < 2 ^ usize_bits)
-            (known.len-old_lines.result + known.len-new_lines.result) =
-          subst (λ opt. SomeIf opt
-              (known.len-old_lines.result + known.len-new_lines.result < 2 ^ usize_bits)
-              (known.len-old_lines.result + known.len-new_lines.result))
-            added
-            (subst (λ holds. holds)
-              (checked_add_open {𝓁} known.this-call known.len-old_lines.result known.len-new_lines.result
-                known.checked_add.result)
-              known.checked_add.ensures.value) in
-        let fitted : some.in-Some.field-0 ≡ known.len-old_lines.result + known.len-new_lines.result = held.1 in
-        some.value-is
-          ∙ ap (λ n. ltb n 2147483647) (fitted ∙ sum_is)
-    | inr none ↦
-        let missing : known.checked_add.result ≡ None = none.in-None.is in
-        let overflow : ¬ (known.len-old_lines.result + known.len-new_lines.result < 2 ^ usize_bits) =
-          subst (λ opt. SomeIf opt
-              (known.len-old_lines.result + known.len-new_lines.result < 2 ^ usize_bits)
-              (known.len-old_lines.result + known.len-new_lines.result))
-            missing
-            (subst (λ holds. holds)
-              (checked_add_open {𝓁} known.this-call known.len-old_lines.result known.len-new_lines.result
-                known.checked_add.result)
-              known.checked_add.ensures.value) in
-        let wide : 2147483647 ≤ known.len-old_lines.result + known.len-new_lines.result =
-          omega (overflow, known.wide_words.address_space, known.target-width) in
-        none.value-is ∙ sym (ltb_false _ 2147483647 wide) ∙ ap (λ n. ltb n 2147483647) sum_is
-    ]
+    ap (λ n. ltb n 2147483647) sum_is
 
 pub hunks-whole_file_hunks-returns-then-new_lines-eq0 {𝓁} :
     hunks-whole_file_hunks-returns-then-new_lines-eq0-goal {𝓁}
@@ -3912,16 +3873,14 @@ hunks-raw_diff-loop-prefix-preserved known =
     let b = known.args.input.now.before in
     let a = known.args.input.now.after in
     let p = known.loop-prefix.prefix in
-    let x = known.in-Ok.field-0 in
-    let y = known.in-Ok-elem.field-0 in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
     let gb : get_elem? b p ≡ Some x =
-      subst (λ xs. get_elem? xs p ≡ Some x) known.deref.ensures.value
-        (known.elem.ensures.got x known.in-Ok.is) in
+      subst (λ xs. get_elem? xs p ≡ Some x) known.deref.ensures.value known.element-value.is in
     let ga : get_elem? a p ≡ Some y =
-      subst (λ xs. get_elem? xs p ≡ Some y) known.deref-then-prefix-len.ensures.value
-        (known.elem-then-prefix-len.ensures.got y known.in-Ok-elem.is) in
+      subst (λ xs. get_elem? xs p ≡ Some y) known.deref-then-prefix-len.ensures.value known.element-value-2.is in
     let takes : take (p + 1) b ≡ take (p + 1) a =
-      prefix_step b a p x y gb ga known.if-left-right.is known.loop-prefix.invariant.2 in
+      prefix_step b a p x y gb ga known.if-deref-deref.is known.loop-prefix.invariant.2 in
     let lb : p + 1 ≤ length b = grind only (known.if-prefix-len.is, known.len.ensures.value) in
     let la : p + 1 ≤ length a =
       grind only (known.if-prefix-len-then-prefix-len.is, known.len-then-prefix-len.ensures.value) in
@@ -3934,33 +3893,24 @@ hunks-raw_diff-loop-suffix-preserved known =
     let a = known.args.input.now.after in
     let p = known.loop-prefix.prefix in
     let s = known.loop-suffix.suffix in
-    let ib = known.saturating_sub-old_at.result in
-    let ia = known.saturating_sub-new_at.result in
-    let x = known.in-Ok-elem-2.field-0 in
-    let y = known.in-Ok-elem-3.field-0 in
+    let ib = (known.len-then-suffix-len-2.result - 1) - s in
+    let ia = (known.len-then-suffix-len-3.result - 1) - s in
+    let x = known.element-value.value in
+    let y = known.element-value-2.value in
     let gb : get_elem? b ib ≡ Some x =
-      subst (λ xs. get_elem? xs ib ≡ Some x) known.deref-then-suffix-saturating_sub.ensures.value
-        (known.elem-then-suffix-saturating_sub.ensures.got x known.in-Ok-elem-2.is) in
+      subst (λ xs. get_elem? xs ib ≡ Some x) known.deref-then-suffix-len.ensures.value known.element-value.is in
     let ga : get_elem? a ia ≡ Some y =
-      subst (λ xs. get_elem? xs ia ≡ Some y) known.deref-then-suffix-saturating_sub-2.ensures.value
-        (known.elem-then-suffix-saturating_sub-2.ensures.got y known.in-Ok-elem-3.is) in
+      subst (λ xs. get_elem? xs ia ≡ Some y) known.deref-then-suffix-len-2.ensures.value known.element-value-2.is in
     let lb : p + (s + 1) ≤ length b =
-      grind only (known.if-suffix-saturating_sub.is, known.saturating_sub.ensures.value,
-        known.len-2.ensures.value) in
+      grind only (known.if-suffix-len.is, known.len-2.ensures.value) in
     let la : p + (s + 1) ≤ length a =
-      grind only (known.if-suffix-saturating_sub-then-suffix-saturating_sub.is,
-        known.saturating_sub-then-suffix-saturating_sub.ensures.value,
-        known.len-then-suffix-saturating_sub.ensures.value) in
+      grind only (known.if-suffix-len-then-suffix-len.is, known.len-then-suffix-len.ensures.value) in
     let eb : ib ≡ (length b - 1) - s =
-      grind only (known.saturating_sub-old_at.ensures.value,
-        known.saturating_sub-then-suffix-saturating_sub-2.ensures.value,
-        known.len-then-suffix-saturating_sub-2.ensures.value) in
+      grind only (known.len-then-suffix-len-2.ensures.value) in
     let ea : ia ≡ (length a - 1) - s =
-      grind only (known.saturating_sub-new_at.ensures.value,
-        known.saturating_sub-then-suffix-saturating_sub-3.ensures.value,
-        known.len-then-suffix-saturating_sub-3.ensures.value) in
+      grind only (known.len-then-suffix-len-3.ensures.value) in
     let drops : drop (length b - (s + 1)) b ≡ drop (length a - (s + 1)) a =
-      suffix_step b a p s ib ia x y lb la eb ea gb ga known.if-left-right-then-suffix-saturating_sub.is
+      suffix_step b a p s ib ia x y lb la eb ea gb ga known.if-deref-deref-then-suffix-len.is
         known.loop-suffix.invariant.2 in
     subst (λ q. (p + q ≤ length b) × (p + q ≤ length a) × (drop (length b - q) b ≡ drop (length a - q) a))
       (sym known.suffix.is) (lb, la, drops)

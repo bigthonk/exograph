@@ -2,7 +2,7 @@
 //! `src/git/mirror.rs`), its limits, and what the history index does with hunks
 //! (`src/history/delta.rs`): line counts, symbol touch, line mapping.
 
-use crate::budget::{Budget, Stop, elem};
+use crate::budget::{Budget, Stop};
 use crate::histogram::{self, Region};
 use crate::lines::{Interned, intern, split_lines};
 use crate::post;
@@ -146,10 +146,10 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     for k in 0..raw.len() {
         let h = raw[k];
         hunks.push(LineHunk {
-            old_start: clamp(h.b0.saturating_add(1)),
-            old_lines: clamp(h.b1.saturating_sub(h.b0)),
-            new_start: clamp(h.a0.saturating_add(1)),
-            new_lines: clamp(h.a1.saturating_sub(h.a0)),
+            old_start: clamp(h.b0 + 1),
+            old_lines: clamp(h.b1 - h.b0),
+            new_start: clamp(h.a0 + 1),
+            new_lines: clamp(h.a1 - h.a0),
         });
     }
     LineDiff { hunks, cut, work }
@@ -164,20 +164,18 @@ fn clamp(n: usize) -> u32
 /// One hunk replacing `b` old lines by `a` new lines after `prefix` common lines; none
 /// when both are 0.
 fn whole(prefix: usize, b: usize, a: usize) -> Vec<RawHunk>
+    requires { (prefix + b < 2 ^ 63) × (prefix + a < 2 ^ 63) }
     ensures none { a ≡ 0 → b ≡ 0 → result ≡ [] }
-    ensures one {
-        (a ≢ 0) ⊎ (b ≢ 0) → prefix + b < 2 ^ 64 → prefix + a < 2 ^ 64 →
-            result ≡ [ (prefix, prefix + b, prefix, prefix + a) ]
-    }
+    ensures one { (a ≢ 0) ⊎ (b ≢ 0) → result ≡ [ (prefix, prefix + b, prefix, prefix + a) ] }
 {
     if a == 0 && b == 0 {
         return Vec::new();
     }
     vec![RawHunk {
         b0: prefix,
-        b1: prefix.saturating_add(b),
+        b1: prefix + b,
         a0: prefix,
-        a1: prefix.saturating_add(a),
+        a1: prefix + a,
     }]
 }
 
@@ -189,6 +187,10 @@ pub(crate) fn raw_diff(
     max_lines: Option<usize>,
     max_work: u64,
 ) -> (Vec<RawHunk>, Option<Cut>, u64)
+    requires {
+        specs.toks_below input.now.before (length input.now.lines) × specs.toks_below input.now.after (length input.now.lines)
+    }
+    requires { length input.now.before + length input.now.after < 2147483647 }
     ensures bounded { result.2 ≤ max_work }
     ensures lines_cut { result.1 ≡ Some types.Lines → result.2 ≡ 0 }
     ensures work_cut { result.1 ≡ Some types.Work → result.2 ≡ max_work }
@@ -207,42 +209,20 @@ pub(crate) fn raw_diff(
 {
     let (before, after) = (&input.before, &input.after);
     let mut prefix = 0usize;
-    while prefix < before.len() && prefix < after.len() {
-        let left = match elem(before, prefix) {
-            Ok(token) => token,
-            Err(_) => break,
-        };
-        let right = match elem(after, prefix) {
-            Ok(token) => token,
-            Err(_) => break,
-        };
-        if left != right {
-            break;
-        }
+    while prefix < before.len() && prefix < after.len() && before[prefix] == after[prefix] {
         prefix += 1;
     }
     let mut suffix = 0usize;
-    while suffix < before.len().saturating_sub(prefix) && suffix < after.len().saturating_sub(prefix)
+    while suffix < before.len() - prefix
+        && suffix < after.len() - prefix
+        && before[before.len() - 1 - suffix] == after[after.len() - 1 - suffix]
     {
-        let old_at = before.len().saturating_sub(1).saturating_sub(suffix);
-        let new_at = after.len().saturating_sub(1).saturating_sub(suffix);
-        let left = match elem(before, old_at) {
-            Ok(token) => token,
-            Err(_) => break,
-        };
-        let right = match elem(after, new_at) {
-            Ok(token) => token,
-            Err(_) => break,
-        };
-        if left != right {
-            break;
-        }
         suffix += 1;
     }
-    let old_mid = before.len().saturating_sub(prefix).saturating_sub(suffix);
-    let new_mid = after.len().saturating_sub(prefix).saturating_sub(suffix);
+    let old_mid = before.len() - prefix - suffix;
+    let new_mid = after.len() - prefix - suffix;
     if let Some(max_lines) = max_lines {
-        if old_mid.saturating_add(new_mid) > max_lines {
+        if old_mid + new_mid > max_lines {
             return (whole(prefix, old_mid, new_mid), Some(Cut::Lines), 0);
         }
     }
@@ -250,13 +230,13 @@ pub(crate) fn raw_diff(
     let mut added = vec![false; after.len()];
     let region = Region {
         b0: prefix,
-        b1: before.len().saturating_sub(suffix),
+        b1: before.len() - suffix,
         a0: prefix,
-        a1: after.len().saturating_sub(suffix),
+        a1: after.len() - suffix,
     };
     let mut budget = Budget::new(max_work);
     let result = mark(input, region, &mut removed, &mut added, &mut budget);
-    let work = max_work.saturating_sub(budget.left());
+    let work = max_work - budget.left();
     match result {
         Ok(()) => (hunks_of(&removed, &added), None, work),
         Err(Stop::Work) => (whole(prefix, old_mid, new_mid), Some(Cut::Work), work),
@@ -274,6 +254,11 @@ fn mark(
     requires {
         specs.diff_ready removed.old added.old input.now.before input.now.after region.b0 region.b1 region.a0 region.a1
     }
+    requires { (length removed.old ≡ length input.now.before) × (length added.old ≡ length input.now.after) }
+    requires {
+        specs.toks_below input.now.before (length input.now.lines) × specs.toks_below input.now.after (length input.now.lines)
+    }
+    requires { length input.now.before + length input.now.after < 2147483647 }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     ensures paired {
@@ -344,39 +329,17 @@ pub fn diff_work(old: &[u8], new: &[u8]) -> usize {
     let a = bare_lines(old);
     let b = bare_lines(new);
     let mut prefix = 0usize;
-    while prefix < a.len() && prefix < b.len() {
-        let left = match a.get(prefix) {
-            Some(line) => line,
-            None => break,
-        };
-        let right = match b.get(prefix) {
-            Some(line) => line,
-            None => break,
-        };
-        if left != right {
-            break;
-        }
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
         prefix += 1;
     }
     let mut suffix = 0usize;
-    while suffix < a.len().saturating_sub(prefix) && suffix < b.len().saturating_sub(prefix) {
-        let old_at = a.len().saturating_sub(1).saturating_sub(suffix);
-        let new_at = b.len().saturating_sub(1).saturating_sub(suffix);
-        let left = match a.get(old_at) {
-            Some(line) => line,
-            None => break,
-        };
-        let right = match b.get(new_at) {
-            Some(line) => line,
-            None => break,
-        };
-        if left != right {
-            break;
-        }
+    while suffix < a.len() - prefix
+        && suffix < b.len() - prefix
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
         suffix += 1;
     }
-    let shared = prefix.saturating_add(suffix).saturating_mul(2);
-    a.len().saturating_add(b.len()).saturating_sub(shared)
+    a.len() + b.len() - 2 * (prefix + suffix)
 }
 
 /// Lines without their line feeds.
@@ -480,10 +443,7 @@ fn map_line(hunks: &[LineHunk], line: u32, from_old: bool) -> Option<LineMap> {
     // What to add to a line between the previous hunk and the next to cross sides.
     let mut shift = 0i64;
     for index in 0..hunks.len() {
-        let h = match hunks.get(index) {
-            Some(hunk) => hunk,
-            None => return None,
-        };
+        let h = &hunks[index];
         let (start, count, other_start, other_count) = if from_old {
             (h.old_start, h.old_lines, h.new_start, h.new_lines)
         } else {
@@ -498,11 +458,7 @@ fn map_line(hunks: &[LineHunk], line: u32, from_old: bool) -> Option<LineMap> {
         }
         shift = (i64::from(other_start) + i64::from(other_count)) - (start + count);
     }
-    let mapped_line = match line.checked_add(shift) {
-        Some(value) => value,
-        None => return None,
-    };
-    match u32::try_from(mapped_line) {
+    match u32::try_from(line + shift) {
         Ok(mapped) => {
             if mapped > 0 {
                 Some(LineMap::Line(mapped))

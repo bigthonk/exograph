@@ -18,7 +18,9 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    pub(crate) fn new(steps: u64) -> Budget {
+    pub(crate) fn new(steps: u64) -> Budget
+        ensures { result.left ≡ steps }
+    {
         Budget { left: steps }
     }
 
