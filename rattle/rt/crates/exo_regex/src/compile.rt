@@ -13,7 +13,7 @@
 
 use crate::class::ClassSet;
 use crate::hir::{Hir, Look};
-use crate::ranges::in_ranges;
+use crate::ranges::in_ranges_scan;
 
 ghost { from native.List use get_elem?, set };
 
@@ -56,8 +56,9 @@ pub(crate) struct TooBig;
 
 /// Compiles the tree `hir` of a lowered pattern, whose classes are `classes`, into a
 /// program of at most `limit` instructions. The program is read back against the tree
-/// before it is returned (`reads_back`), which proves that it matches only what the
-/// tree means (`specs.CompiledFrom`), and refused as too big if it does not read back.
+/// before it is returned (`reads_back`), which proves that it matches exactly what the
+/// tree means (`specs.CompiledFrom`: only its matches, and every one), and refused as
+/// too big if it does not read back.
 /// The code that `emit_hir` makes reads back on every pattern the tests compile; no
 /// proof says that it always does.
 #[total]
@@ -97,11 +98,12 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
 #[total]
 fn ascii_table(classes: &[ClassSet]) -> Vec<bool>
     ensures table { specs.AsciiOk classes.now result }
+    ensures full { specs.AsciiFull classes.now result }
 {
     let mut ascii: Vec<bool> = Vec::new();
     'sets: for index in 0..classes.len() {
         'codes: for code in 0..128u32 {
-            ascii.push(in_ranges(&classes[index].ranges, code));
+            ascii.push(in_ranges_scan(&classes[index].ranges, code));
         }
     }
     ascii
@@ -429,7 +431,7 @@ fn first_bytes(insts: &[Inst], classes: &[ClassSet]) -> Vec<bool> {
 // tree as `emit_hir` did, and accepts the instructions only if they are the code that
 // `emit_hir` makes for it. What it accepts is proved to match only what the tree means
 // (`specs.Frag`, with `specs.Means`), which is what the proof of the matcher's results
-// rests on. It accepts the code the compiler makes (the tests show it; no proof says
+// rests on, and every match of it (`specs.Covers`). It accepts the code the compiler makes (the tests show it; no proof says
 // so), and it refuses the trees that the compiler would compile to something other
 // than what they mean (an alternation with no branch, a repetition with `min > max`),
 // which the lowering never builds.
@@ -521,6 +523,7 @@ fn same_look(a: Look, b: Look) -> bool
 #[total]
 fn check_hir(insts: &[Inst], hir: &Hir, at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.Means hir.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.Means hir.now) }
 {
     match hir {
         Hir::Empty => Some(at),
@@ -543,6 +546,7 @@ fn check_hir(insts: &[Inst], hir: &Hir, at: usize) -> Option<usize>
 #[total]
 fn check_concat(insts: &[Inst], parts: &[Hir], at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.InTurnL parts.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.InTurnL parts.now) }
 {
     let mut pos = at;
     'parts: for i in 0..parts.len() {
@@ -556,6 +560,7 @@ fn check_concat(insts: &[Inst], parts: &[Hir], at: usize) -> Option<usize>
 #[total]
 fn check_alt(insts: &[Inst], branches: &[Hir], at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.OneOfL branches.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.OneOfL branches.now) }
 {
     let count = branches.len();
     if count == 0 {
@@ -624,6 +629,9 @@ fn check_repeat(insts: &[Inst], min: u32, max: Option<u32>, sub: &Hir, at: usize
     ensures frag {
         (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min max sub.now)
     }
+    ensures covers {
+        (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.RepeatMeans min max sub.now)
+    }
 {
     let max = match max {
         Some(max) => max,
@@ -680,6 +688,9 @@ fn check_repeat(insts: &[Inst], min: u32, max: Option<u32>, sub: &Hir, at: usize
 fn check_at_least(insts: &[Inst], min: u32, sub: &Hir, at: usize) -> Option<usize>
     ensures frag {
         (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min None sub.now)
+    }
+    ensures covers {
+        (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.RepeatMeans min None sub.now)
     }
 {
     if min == 0 {

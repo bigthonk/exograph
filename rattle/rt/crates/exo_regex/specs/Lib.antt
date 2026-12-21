@@ -362,14 +362,54 @@ Copies sub n classes text s e = Times (λ (a b : ℕ). HirMatches classes text s
 abbrev pub CopiesBetween : hir-Hir → ℕ → ℕ → List class-ClassSet → List ℕ → ℕ → ℕ → Type 0
 CopiesBetween sub min below classes text s e = (k : ℕ) × (min ≤ k) × (k < below) × Copies sub k classes text s e
 
+-- ---- The compiler, the other way: every match of the pattern is a run of the program
+--
+-- A fragment covers a relation `M` when every pair of `M` is a run through it: from `a`
+-- at byte `i`, staying inside, to `b` at byte `j`. This is the converse of `Frag`, and
+-- with it the program accepts every match of its pattern.
+
+-- The program's class tables hold everything the pattern's classes hold: the converse
+-- of `TablesOk`.
+abbrev pub TablesHave : compile-Program → List class-ClassSet → Type 0
+TablesHave p classes = (index c : ℕ) (set : class-ClassSet) → get_elem? classes index ≡ Some set
+    → InRanges set.ranges c → InClass p index c
+
+-- Every pair of `M` is a run through the instructions `a..b`, of any program with these
+-- instructions whose tables hold the classes.
+abbrev pub Covers :
+    List compile-Inst → ℕ → ℕ → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0) → Type 0
+Covers insts a b M = (classes : List class-ClassSet) (p : compile-Program) (text : List ℕ)
+    → p.insts ≡ insts → TablesHave p classes → (i j : ℕ) → M classes text i j
+    → (trace : List (ℕ × ℕ)) × RunsIn p text a b a i trace b j
+
+-- The same for a fragment that may leave early to `e`: every pair of `Mb` is a run to
+-- `b`, and every pair of `Me` a run to `e`.
+abbrev pub Covers2 : List compile-Inst → ℕ → ℕ → ℕ → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → (List class-ClassSet → List ℕ → ℕ → ℕ → Type 0) → Type 0
+Covers2 insts a b e Mb Me = (classes : List class-ClassSet) (p : compile-Program) (text : List ℕ)
+    → p.insts ≡ insts → TablesHave p classes → (i j : ℕ)
+    → (Mb classes text i j → (trace : List (ℕ × ℕ)) × RunsIn p text a b a i trace b j)
+    × (Me classes text i j → (trace : List (ℕ × ℕ)) × RunsIn p text a b a i trace e j)
+
+-- The table of ASCII members holds every member: entry `128 * index + c` is true for
+-- every ASCII character `c` in `classes[index]`. The converse of `AsciiOk`.
+abbrev pub AsciiFull : List class-ClassSet → List Bool → Type 0
+AsciiFull classes ascii = (index c : ℕ) (set : class-ClassSet) → c < 128 → get_elem? classes index ≡ Some set
+    → InRanges set.ranges c → get_elem? ascii (index * 128 + c) ≡ Some true
+
+-- The same for the entries that a table being built has so far.
+abbrev pub AsciiFullTo : List class-ClassSet → List Bool → Type 0
+AsciiFullTo classes ascii = (index c : ℕ) (set : class-ClassSet) → c < 128 → index * 128 + c < length ascii
+    → get_elem? classes index ≡ Some set → InRanges set.ranges c → get_elem? ascii (index * 128 + c) ≡ Some true
+
 -- The instruction at `at` is `Match`.
 abbrev pub MatchInst : List compile-Inst → ℕ → Type 0
 MatchInst insts at = get_elem? insts at ≡ Some Match
 
 -- The instructions are the code of `hir`, from instruction 0 to some `b`, and then a
--- `Match` at `b`.
+-- `Match` at `b`: the code matches only what `hir` means, and every match of it.
 abbrev pub ReadsBack : List compile-Inst → hir-Hir → Type 0
-ReadsBack insts hir = (b : ℕ) × Frag insts 0 b (Means hir) × MatchInst insts b
+ReadsBack insts hir = (b : ℕ) × Frag insts 0 b (Means hir) × MatchInst insts b × Covers insts 0 b (Means hir)
 
 -- The table of ASCII members of the classes holds only members: entry `128 * index + c`
 -- is true only if the character `c` is in `classes[index]`.
@@ -378,9 +418,9 @@ AsciiOk classes ascii = (index c : ℕ) → c < 128 → get_elem? ascii (index *
     → (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
 
 -- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, and an
--- ASCII table that holds only members of the program's classes.
+-- ASCII table that holds exactly the members of the program's classes.
 abbrev pub CompiledFrom : hir-Hir → compile-Program → Type 0
-CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii
+CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii × AsciiFull p.classes p.ascii
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

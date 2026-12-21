@@ -12,11 +12,11 @@ from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_regex_rt.specs use Consumes, Decoded, InClass, Moves, Reaches, ThreadsReach, WordIs, ascii_word
+from Rattle.exo_regex_rt.specs use InRanges, Consumes, Decoded, InClass, Moves, Reaches, ThreadsReach, WordIs, ascii_word
 from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Threads
 from Rattle.exo_regex_rt.crate.needs use
     vm-context_at-returns-clause-context-goal, vm-look_holds-returns-clause-holds-goal,
-    ranges-in_ranges-returns-else-c-end-clause-found-goal
+    ranges-in_ranges-returns-else-c-end-clause-found-goal, ranges-in_ranges_scan-returns-clause-every-goal
 
 -- The context holds the characters on either side of `at`.
 pub vm-context_at-returns-clause-context {𝓁} : vm-context_at-returns-clause-context-goal {𝓁}
@@ -181,3 +181,10 @@ consumes-moves p text (compile-Inst.Split a b) c pc at next read takes decoded =
 consumes-moves p text (compile-Inst.Jump a) c pc at next read takes decoded = absurd takes
 consumes-moves p text compile-Inst.Match c pc at next read takes decoded = absurd takes
 consumes-moves p text compile-Inst.Fail c pc at next read takes decoded = absurd takes
+
+-- A scan of the whole table finds every range that holds `c`: none before the end did.
+pub ranges-in_ranges_scan-returns-clause-every {𝓁} : ranges-in_ranges_scan-returns-clause-every-goal {𝓁}
+ranges-in_ranges_scan-returns-clause-every known member =
+  let inside = at_bound known.args.table.now member.0 member.3 in
+  absurd (known.ranges-2.invariant member.0 member.1 member.2
+    (omega (inside, known.ranges-test.is, known.len.ensures.value)) member.3 member.4 member.5)

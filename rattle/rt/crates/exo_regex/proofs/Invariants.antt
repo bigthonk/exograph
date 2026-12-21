@@ -20,14 +20,14 @@ from Rattle.exo_regex_rt.crate.given use
     compile-check_hir-size-type, compile-check_concat-size-type, compile-check_alt-size-type,
     compile-check_repeat-size-type, compile-check_at_least-size-type, compile-check_concat-given, compile-check_alt-given,
     compile-check_repeat-given, compile-check_at_least-given, compile-ascii_table-given,
-    ranges-in_ranges-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given,
+    ranges-in_ranges-given, ranges-in_ranges_scan-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given,
     equal-same_hir-size-type, equal-same_hirs-size-type, equal-same_hirs-given, equal-same_classes-given, equal-same_ranges-given,
     equal-same_flags-given, equal-same_items-given, equal-same_asts-given, equal-same_bracketed-size-type,
     equal-same_node-size-type, equal-same_item-size-type, equal-same_items-size-type, equal-same_ast-size-type,
     equal-same_repetition-size-type, equal-same_group-size-type, equal-same_asts-size-type
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AsciiOk, Copies, CopiesBetween, Frag, Frag2, InTurnL, OneOfL, Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen, hir_list_eq, classes_eq, ranges_eq, flags_eq, item_list_eq, ast_list_eq
+    AsciiFullTo, AsciiOk, Copies, CopiesBetween, InRanges, Covers, Covers2, Frag, Frag2, InTurnL, OneOfL, Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen, hir_list_eq, classes_eq, ranges_eq, flags_eq, item_list_eq, ast_list_eq
 from Prim.Native.Nat use suc, zero
 from Rattle.exo_regex_rt.types use class-ClassSet, compile-Inst, compile-Program, vm-Context, vm-Threads
 from native.List use get_elem?
@@ -38,6 +38,12 @@ abbrev pub ranges-in_ranges {𝓁} : ranges-in_ranges-given {𝓁, _}
 ranges-in_ranges = record {
   loop-lo = λ now. now.lo ≤ now.hi × now.hi ≤ length now.table.now;
   loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+-- No range before `k` holds `c`.
+abbrev pub ranges-in_ranges_scan {𝓁} : ranges-in_ranges_scan-given {𝓁, _}
+ranges-in_ranges_scan = record {
+  ranges = λ now. (j lo hi : ℕ) → j < now.k → get_elem? now.table.now j ≡ Some (lo, hi) → lo ≤ now.c → now.c ≤ hi → ⊥;
 }
 
 abbrev pub ranges-partition_id {𝓁} : ranges-partition_id-given {𝓁, _}
@@ -416,7 +422,8 @@ compile-check_at_least-size insts min sub at = 4 * hir_size sub.now + 2
 -- turn.
 abbrev pub compile-check_concat {𝓁} : compile-check_concat-given {𝓁, _}
 compile-check_concat = record {
-  parts = λ now. Frag now.insts.now now.args.at now.pos (InTurnL (take now.i now.parts.now));
+  parts = λ now. Frag now.insts.now now.args.at now.pos (InTurnL (take now.i now.parts.now))
+    × Covers now.insts.now now.args.at now.pos (InTurnL (take now.i now.parts.now));
 }
 
 -- The branches checked so far: a run from `at` reaches the next split at `pos` without
@@ -424,6 +431,8 @@ compile-check_concat = record {
 abbrev pub compile-check_alt {𝓁} : compile-check_alt-given {𝓁, _}
 compile-check_alt = record {
   branches = λ now. Frag2 now.insts.now now.args.at now.pos now.end
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take now.i now.branches.now))
+    × Covers2 now.insts.now now.args.at now.pos now.end
     (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take now.i now.branches.now));
 }
 
@@ -432,21 +441,26 @@ compile-check_alt = record {
 abbrev pub compile-check_repeat {𝓁} : compile-check_repeat-given {𝓁, _}
 compile-check_repeat = record {
   copies = λ now. Frag2 now.insts.now now.args.at now.pos now.end (Copies now.sub.now now.i)
+    (CopiesBetween now.sub.now now.min now.i)
+    × Covers2 now.insts.now now.args.at now.pos now.end (Copies now.sub.now now.i)
     (CopiesBetween now.sub.now now.min now.i);
 }
 
 -- The copies checked so far, one fewer than the counter.
 abbrev pub compile-check_at_least {𝓁} : compile-check_at_least-given {𝓁, _}
 compile-check_at_least = record {
-  copies = λ now. Frag now.insts.now now.args.at now.pos (Copies now.sub.now (now.copies-counter - 1));
+  copies = λ now. Frag now.insts.now now.args.at now.pos (Copies now.sub.now (now.copies-counter - 1))
+    × Covers now.insts.now now.args.at now.pos (Copies now.sub.now (now.copies-counter - 1));
 }
 
 -- The table so far: 128 entries for each class before `index`, then those of the
--- characters before `code`, each true only for a member.
+-- characters before `code`, each true exactly for a member.
 abbrev pub compile-ascii_table {𝓁} : compile-ascii_table-given {𝓁, _}
 compile-ascii_table = record {
-  sets = λ now. (length now.ascii ≡ now.index * 128) × AsciiOk now.classes.now now.ascii;
-  codes = λ now. (length now.ascii ≡ now.index * 128 + now.code) × AsciiOk now.classes.now now.ascii;
+  sets = λ now. (length now.ascii ≡ now.index * 128) × AsciiOk now.classes.now now.ascii
+    × AsciiFullTo now.classes.now now.ascii;
+  codes = λ now. (length now.ascii ≡ now.index * 128 + now.code) × AsciiOk now.classes.now now.ascii
+    × AsciiFullTo now.classes.now now.ascii;
 }
 
 -- `==` on trees recurs on the size of the first tree, and on a slice of nodes on the

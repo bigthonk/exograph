@@ -1,0 +1,313 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Complete ⦃this_target : ThisTarget⦄ where
+
+-- The checker of the compiled code the other way (`specs.Covers`): every match of a node
+-- is a run through the code that the checker accepted for it.
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, ℕ, ⊤, ◌-◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_elem?, take, take_of_length-le
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use
+    Accepts, AsciiFull, CompiledFrom, InClass, InRanges, Runs, RunsIn, TablesHave, Copies, CopiesBetween, Covers, Covers2, Frag, Frag2, HirMatches, InTurnL, Means, OneOfL, RepeatMeans, UpTo
+from Rattle.exo_regex_rt.types use class-ClassSet, compile-Inst, compile-Program, hir-Hir, hir-Hir-list-back
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.crate.proofs.Checker use forks-at, some-inj
+from Rattle.exo_regex_rt.crate.proofs.Covers use
+    covers-alt-last, covers-at-least-close, covers-at-least-opt-plus, covers-at-least-star, covers-char,
+    covers-class, covers-empty, covers-end, covers-look, covers-of, covers-repeat-close, covers-repeat-null,
+    covers-weaken, in-turn-view, one-of-single, one-of-view
+from Rattle.exo_regex_rt.crate.needs use
+    compile-check_hir-returns-clause-covers-goal, compile-check_concat-returns-clause-covers-goal,
+    compile-check_alt-returns-then-count-eq1-clause-covers-goal, compile-check_alt-returns-clause-covers-goal,
+    compile-check_repeat-returns-then-first-body-clause-covers-goal, compile-check_repeat-returns-clause-covers-goal,
+    compile-check_at_least-returns-then-last-body-clause-covers-goal,
+    compile-check_at_least-returns-then-nullable-clause-covers-goal,
+    compile-check_at_least-returns-then-min-eq0-clause-covers-goal,
+    compile-check_at_least-returns-then-pos-at-clause-covers-goal,
+    compile-check_at_least-returns-then-pos-at-2-clause-covers-goal,
+    compile-check_at_least-returns-clause-covers-goal
+
+-- Each kind of node: every match is a run through its code.
+pub compile-check_hir-returns-clause-covers {𝓁} : compile-check_hir-returns-clause-covers-goal {𝓁}
+compile-check_hir-returns-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let hir = known.args.hir.now in
+  elim known.match-hir.branch [
+      inl way ↦
+        covers-of insts at b hir hir-Hir.Empty way.in-Empty.is
+          (covers-end insts at at b (Means hir-Hir.Empty) (some-inj at b (sym way.value-is ∙ some))
+            (covers-empty insts at))
+    | inr rest ↦ elim rest [
+          inl way ↦
+            let read = way.check_char.ensures.read b (sym way.value-is ∙ some) in
+            covers-of insts at b hir (hir-Hir.Char way.in-Char.field-0) way.in-Char.is
+              (covers-end insts at (at + 1) b (Means (hir-Hir.Char way.in-Char.field-0)) (sym read.0)
+                (covers-char insts at way.in-Char.field-0 read.1))
+        | inr rest ↦ elim rest [
+              inl way ↦
+                let read = way.check_class.ensures.read b (sym way.value-is ∙ some) in
+                covers-of insts at b hir (hir-Hir.Class way.in-Class.field-0) way.in-Class.is
+                  (covers-end insts at (at + 1) b (Means (hir-Hir.Class way.in-Class.field-0)) (sym read.0)
+                    (covers-class insts at way.in-Class.field-0 read.1))
+            | inr rest ↦ elim rest [
+                  inl way ↦
+                    let read = way.check_look.ensures.read b (sym way.value-is ∙ some) in
+                    covers-of insts at b hir (hir-Hir.Look way.in-Look.field-0) way.in-Look.is
+                      (covers-end insts at (at + 1) b (Means (hir-Hir.Look way.in-Look.field-0)) (sym read.0)
+                        (covers-look insts at way.in-Look.field-0 read.1))
+                | inr rest ↦ elim rest [
+                      inl way ↦
+                        let all = way.check_hir.ensures.covers b (sym way.value-is ∙ some) in
+                        covers-of insts at b hir
+                          (hir-Hir.Capture way.in-Capture.index way.in-Capture.name way.deref-sub.result.now)
+                          (way.in-Capture.is ∙ grind (way.deref-sub.ensures.value)) all
+                    | inr rest ↦ elim rest [
+                          inl way ↦
+                            let all = way.check_concat.ensures.covers b (sym way.value-is ∙ some) in
+                            let view : hir ≡ hir-Hir.Concat (hir-Hir-list-back way.deref.result.now) =
+                              grind (way.in-Concat.is, way.deref.ensures.value) in
+                            covers-of insts at b hir (hir-Hir.Concat (hir-Hir-list-back way.deref.result.now)) view
+                              (covers-weaken insts at b (InTurnL way.deref.result.now)
+                                (Means (hir-Hir.Concat (hir-Hir-list-back way.deref.result.now)))
+                                (λ classes text i j m. in-turn-view classes text way.deref.result.now i j m) all)
+                        | inr rest ↦ elim rest [
+                              inl way ↦
+                                let all = way.check_alt.ensures.covers b (sym way.value-is ∙ some) in
+                                let view : hir ≡ hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now) =
+                                  grind (way.in-Alt.is, way.deref-in-Alt.ensures.value) in
+                                covers-of insts at b hir (hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now)) view
+                                  (covers-weaken insts at b (OneOfL way.deref-in-Alt.result.now)
+                                    (Means (hir-Hir.Alt (hir-Hir-list-back way.deref-in-Alt.result.now)))
+                                    (λ classes text i j m. one-of-view classes text way.deref-in-Alt.result.now i j m) all)
+                            | inr way ↦
+                                let all = way.check_repeat.ensures.covers b (sym way.value-is ∙ some) in
+                                let node = hir-Hir.Repeat way.in-Repeat.min way.in-Repeat.max way.in-Repeat.greedy
+                                  way.deref-sub-in-Repeat.result.now in
+                                let view : hir ≡ node =
+                                  grind (way.in-Repeat.is, way.deref-sub-in-Repeat.ensures.value) in
+                                covers-of insts at b hir node view all ] ] ] ] ] ] ]
+
+-- A sequence: all its parts in turn.
+pub compile-check_concat-returns-clause-covers {𝓁} : compile-check_concat-returns-clause-covers-goal {𝓁}
+compile-check_concat-returns-clause-covers known b some =
+  let parts = known.args.parts.now in
+  let whole : take known.parts.i parts ≡ parts =
+    take_of_length-le parts (omega (known.parts-test.is, known.len.ensures.value)) in
+  subst (λ (l : List hir-Hir). Covers known.args.insts.now known.args.at b (InTurnL l)) whole
+    (covers-end known.args.insts.now known.args.at known.parts.pos b (InTurnL (take known.parts.i parts))
+      (some-inj known.parts.pos b some) known.parts.invariant.1)
+
+-- A choice of one branch: that branch's code.
+pub compile-check_alt-returns-then-count-eq1-clause-covers {𝓁} : compile-check_alt-returns-then-count-eq1-clause-covers-goal {𝓁}
+compile-check_alt-returns-then-count-eq1-clause-covers known b some =
+  let xs = known.args.branches.now in
+  let x = known.element-branches.value in
+  covers-weaken known.args.insts.now known.args.at b (Means x) (OneOfL xs)
+    (λ classes text i j m. one-of-single classes text xs x i j known.element-branches.is
+      (omega (known.len-count.ensures.value, known.if-count-eq1.is)) m)
+    (known.check_hir.ensures.covers b some)
+
+-- The last branch ends where the jumps go.
+pub compile-check_alt-returns-clause-covers {𝓁} : compile-check_alt-returns-clause-covers-goal {𝓁}
+compile-check_alt-returns-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let xs = known.args.branches.now in
+  let count = known.len-count.result in
+  let pos = known.branches.pos in
+  let end = known.in-Jump.field-0 in
+  let x = known.element-branches.value in
+  let k_is : known.branches.i ≡ count - 1 = omega (known.branches-test.is, known.branches.is-between) in
+  let inv = known.branches.invariant in
+  let before : Covers2 insts at pos end (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+      (OneOfL (take (count - 1) xs)) =
+    subst (λ (n : ℕ). Covers2 insts at pos end (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+        (OneOfL (take n xs)))
+      k_is inv.1 in
+  let last_frag : Frag insts pos end (Means x) =
+    subst (λ (n : ℕ). Frag insts pos n (Means x)) known.if-last-end.is
+      (known.check_hir-last.ensures.frag known.in_ok-last.field-0 known.in_ok-last.is) in
+  let last : Covers insts pos end (Means x) =
+    covers-end insts pos known.in_ok-last.field-0 end (Means x) known.if-last-end.is
+      (known.check_hir-last.ensures.covers known.in_ok-last.field-0 known.in_ok-last.is) in
+  let all : Covers insts at end (OneOfL (take (count - 1 + 1) xs)) =
+    covers-alt-last insts at pos end (count - 1) xs x before known.element-branches.is inv.0.0 last_frag.0 last in
+  let whole : take (count - 1 + 1) xs ≡ xs =
+    take_of_length-le xs (omega (known.len-count.ensures.value, known.if-count-eq0.is)) in
+  covers-end insts at end b (OneOfL xs) (some-inj end b some)
+    (subst (λ (l : List hir-Hir). Covers insts at end (OneOfL l)) whole all)
+
+-- `sub{min,max}` whose body has no code: no code at all.
+pub compile-check_repeat-returns-then-first-body-clause-covers {𝓁} : compile-check_repeat-returns-then-first-body-clause-covers-goal {𝓁}
+compile-check_repeat-returns-then-first-body-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let sub = known.args.sub.now in
+  let body = known.if-min-eq0.body in
+  let first = known.in_ok-first.field-0 in
+  let empty : Covers insts body body (Means sub) =
+    covers-end insts body first body (Means sub) known.if-first-body.is
+      (known.check_hir-first.ensures.covers first known.in_ok-first.is) in
+  covers-end insts known.args.at known.args.at b (RepeatMeans known.args.min known.args.max sub)
+    (some-inj known.args.at b some)
+    (covers-repeat-null insts known.args.at body known.args.min known.args.max sub empty)
+
+-- All `max` copies end where the exits go.
+pub compile-check_repeat-returns-clause-covers {𝓁} : compile-check_repeat-returns-clause-covers-goal {𝓁}
+compile-check_repeat-returns-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let max = known.in-Some.field-0 in
+  let end = known.in_ok-end.field-0 in
+  let i = known.copies.i in
+  let i_le : i ≤ max = elim (lt-or-ge 1 i) [
+      inl lt ↦ known.copies.is-between.1 lt
+    | inr ge ↦ omega (ge, known.copies-test.is, known.if-max-eq0.is) ] in
+  let i_is : i ≡ max = omega (i_le, known.copies-test.is) in
+  let at_end : Covers2 insts at end end (Copies sub i) (CopiesBetween sub min i) =
+    subst (λ (n : ℕ). Covers2 insts at n end (Copies sub i) (CopiesBetween sub min i)) known.if-pos-end-3.is
+      known.copies.invariant.1 in
+  let all : Covers2 insts at end end (Copies sub max) (CopiesBetween sub min max) =
+    subst (λ (n : ℕ). Covers2 insts at end end (Copies sub n) (CopiesBetween sub min n)) i_is at_end in
+  covers-end insts at end b (RepeatMeans min known.args.max sub) (some-inj end b some)
+    (subst (λ (o : Option ℕ). Covers insts at end (RepeatMeans min o sub)) (sym known.in-Some.is)
+      (covers-repeat-close insts at end min max sub all))
+
+-- `sub*` whose body has no code: no code at all.
+pub compile-check_at_least-returns-then-last-body-clause-covers {𝓁} : compile-check_at_least-returns-then-last-body-clause-covers-goal {𝓁}
+compile-check_at_least-returns-then-last-body-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let body = known.in_ok-body.field-0 in
+  let last = known.in_ok-last.field-0 in
+  let empty : Covers insts body body (Means sub) =
+    covers-end insts body last body (Means sub) known.if-last-body.is
+      (known.check_hir-last.ensures.covers last known.in_ok-last.is) in
+  covers-end insts at at b (RepeatMeans known.args.min None sub) (some-inj at b some)
+    (covers-repeat-null insts at body known.args.min None sub empty)
+
+-- `sub*` with a body that may match the empty string: `(sub+)?`.
+pub compile-check_at_least-returns-then-nullable-clause-covers {𝓁} : compile-check_at_least-returns-then-nullable-clause-covers-goal {𝓁}
+compile-check_at_least-returns-then-nullable-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let body = known.in_ok-body.field-0 in
+  let last = known.in_ok-last.field-0 in
+  let end = known.in_ok-end.field-0 in
+  let body_is : body ≡ at + 1 = grind (known.checked_add-body.ensures.value, known.in_ok-body.is) in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end.ensures.value, known.in_ok-end.is) in
+  let outer = known.is_fork-else-not-is_fork.ensures.fork known.if-not-is_fork-else-not-is_fork.is in
+  let back = known.is_fork.ensures.fork known.if-not-is_fork.is in
+  let copy : Frag insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Frag insts n last (Means sub)) body_is (known.check_hir-last.ensures.frag last known.in_ok-last.is) in
+  let copy_all : Covers insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Covers insts n last (Means sub)) body_is (known.check_hir-last.ensures.covers last known.in_ok-last.is) in
+  let loop : Covers insts at (last + 1) (RepeatMeans 0 None sub) =
+    covers-at-least-opt-plus insts at last outer.0 back.0 sub outer.1
+      (forks-at body end (at + 1) (last + 1) outer.0 body_is end_is outer.2) copy.0
+      copy_all back.1 (forks-at body end (at + 1) (last + 1) back.0 body_is end_is back.2) in
+  covers-end insts at (last + 1) b (RepeatMeans known.args.min None sub) (sym end_is ∙ some-inj end b some)
+    (subst (λ (m : ℕ). Covers insts at (last + 1) (RepeatMeans m None sub)) (sym known.if-min-eq0.is) loop)
+
+-- `sub*` as a loop.
+pub compile-check_at_least-returns-then-min-eq0-clause-covers {𝓁} : compile-check_at_least-returns-then-min-eq0-clause-covers-goal {𝓁}
+compile-check_at_least-returns-then-min-eq0-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let body = known.in_ok-body.field-0 in
+  let last = known.in_ok-last.field-0 in
+  let end = known.in_ok-end-2.field-0 in
+  let body_is : body ≡ at + 1 = grind (known.checked_add-body.ensures.value, known.in_ok-body.is) in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end-then-min-eq0.ensures.value, known.in_ok-end-2.is) in
+  let jump : get_elem? insts last ≡ Some (compile-Inst.Jump at) =
+    grind (known.inst_at.ensures.value, known.in-Some.is, known.in-Jump.is, known.if-target-at.is) in
+  let fork = known.is_fork-then-min-eq0.ensures.fork known.if-not-is_fork-then-min-eq0.is in
+  let copy : Frag insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Frag insts n last (Means sub)) body_is (known.check_hir-last.ensures.frag last known.in_ok-last.is) in
+  let copy_all : Covers insts (at + 1) last (Means sub) =
+    subst (λ (n : ℕ). Covers insts n last (Means sub)) body_is (known.check_hir-last.ensures.covers last known.in_ok-last.is) in
+  let loop : Covers insts at end (RepeatMeans 0 None sub) =
+    covers-at-least-star insts at last end fork.0 sub fork.1 (forks-at body end (at + 1) end fork.0 body_is refl fork.2)
+      copy.0 copy_all jump end_is in
+  covers-end insts at end b (RepeatMeans known.args.min None sub) (some-inj end b some)
+    (subst (λ (m : ℕ). Covers insts at end (RepeatMeans m None sub)) (sym known.if-min-eq0.is) loop)
+
+-- A body with no code, at the first copy: no code at all.
+pub compile-check_at_least-returns-then-pos-at-clause-covers {𝓁} : compile-check_at_least-returns-then-pos-at-clause-covers-goal {𝓁}
+compile-check_at_least-returns-then-pos-at-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let pos = known.copies.pos in
+  let next = known.in_ok-next.field-0 in
+  let empty : Covers insts pos pos (Means sub) =
+    covers-end insts pos next pos (Means sub) known.if-next-pos.is (known.check_hir-next.ensures.covers next known.in_ok-next.is) in
+  covers-end insts at at b (RepeatMeans known.args.min None sub) (some-inj at b some)
+    (covers-repeat-null insts at pos known.args.min None sub empty)
+
+pub compile-check_at_least-returns-then-pos-at-2-clause-covers {𝓁} : compile-check_at_least-returns-then-pos-at-2-clause-covers-goal {𝓁}
+compile-check_at_least-returns-then-pos-at-2-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let pos = known.copies.pos in
+  let last = known.in_ok-last-2.field-0 in
+  let empty : Covers insts pos pos (Means sub) =
+    covers-end insts pos last pos (Means sub) known.if-last-pos.is (known.check_hir-last-2.ensures.covers last known.in_ok-last-2.is) in
+  covers-end insts at at b (RepeatMeans known.args.min None sub) (some-inj at b some)
+    (covers-repeat-null insts at pos known.args.min None sub empty)
+
+-- `min - 1` copies, then `sub+`.
+pub compile-check_at_least-returns-clause-covers {𝓁} : compile-check_at_least-returns-clause-covers-goal {𝓁}
+compile-check_at_least-returns-clause-covers known b some =
+  let insts = known.args.insts.now in
+  let at = known.args.at in
+  let sub = known.args.sub.now in
+  let min = known.args.min in
+  let pos = known.copies.pos in
+  let c = known.copies.copies-counter in
+  let last = known.in_ok-last-2.field-0 in
+  let end = known.in_ok-end-3.field-0 in
+  let inv = known.copies.invariant in
+  let c_le : c ≤ min = elim (lt-or-ge 1 c) [
+      inl lt ↦ known.copies.is-between.1 lt
+    | inr ge ↦ omega (ge, known.copies-test.is, known.if-min-eq0.is) ] in
+  let c_is : c ≡ min = omega (c_le, known.copies-test.is) in
+  let before : Covers insts at pos (Copies sub (min - 1)) =
+    subst (λ (n : ℕ). Covers insts at pos (Copies sub (n - 1))) c_is inv.1 in
+  let body : Frag insts pos last (Means sub) = known.check_hir-last-2.ensures.frag last known.in_ok-last-2.is in
+  let end_is : end ≡ last + 1 = grind (known.checked_add-end-2.ensures.value, known.in_ok-end-3.is) in
+  let fork = known.is_fork-2.ensures.fork known.if-not-is_fork-2.is in
+  covers-end insts at (last + 1) b (RepeatMeans min None sub) (sym end_is ∙ some-inj end b some)
+    (covers-at-least-close insts at pos last min fork.0 sub before (omega (known.if-min-eq0.is)) inv.0.0 body.0
+      (known.check_hir-last-2.ensures.covers last known.in_ok-last-2.is) fork.1
+      (forks-at pos end pos (last + 1) fork.0 refl end_is fork.2))
+
+-- ---- What the pattern matches, the program matches
+
+-- A full ASCII table holds every member of the classes.
+pub tables-have : (p : compile-Program) → AsciiFull p.classes p.ascii → TablesHave p p.classes
+tables-have p full index c set found inside = elim (lt-or-ge c 128) [
+    inl small ↦ inl (small, full index c set small found inside)
+  | inr big ↦ inr (big, set, found, inside) ]
+
+-- A run that stays inside is a run.
+pub runs-of-runs-in : (p : compile-Program) (text : List ℕ) (lo hi pc at : ℕ) (trace : List (ℕ × ℕ)) (pc' at' : ℕ)
+    → RunsIn p text lo hi pc at trace pc' at' → Runs p text pc at trace pc' at'
+runs-of-runs-in p text lo hi pc at [] pc' at' run = run
+runs-of-runs-in p text lo hi pc at (state ∷ trace) pc' at' run =
+  (runs-of-runs-in p text lo hi pc at trace state.0 state.1 run.0, run.3)
+
+-- Every match of the pattern, the compiled program accepts: the converse of
+-- `compiled-sound`.
+pub compiled-complete : (hir : hir-Hir) (p : compile-Program) (text : List ℕ) (s e : ℕ)
+    → CompiledFrom hir p → HirMatches p.classes text hir s e → Accepts p text s e
+compiled-complete hir p text s e compiled found =
+  let back = compiled.0 in
+  let run = back.3 p.classes p text refl (tables-have p compiled.2) s e found in
+  (back.0, (run.0, runs-of-runs-in p text 0 back.0 0 s run.0 back.0 e run.1), back.2)

@@ -647,3 +647,66 @@ fn the_work_of_a_search_is_within_its_proved_bound() {
         assert!(work * 4 >= bound, "{pattern}: {work} against {bound}");
     }
 }
+
+// ---- the ASCII tables
+
+/// The ASCII table that `compile` builds with a scan of each class (`in_ranges_scan`,
+/// proved to find every range that holds a character) holds what the binary search
+/// `in_ranges` finds in the class, for the classes of every pattern of the cases; the
+/// scan and the search agree on sorted, disjoint tables at random; and the scan alone
+/// is right on a table out of order.
+#[test]
+fn ascii_table_scan_agrees_with_search() {
+    let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
+    patterns.extend([
+        r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?-u)\W", r"[\x00-\x7f]", r"[^\x00-\x7f]", r"(?i)k",
+    ]);
+    let mut classes_seen = 0;
+    for pattern in patterns {
+        let lowered = match crate::lower(pattern) {
+            Ok(lowered) => lowered,
+            Err(_) => continue,
+        };
+        let classes = lowered.classes.clone();
+        let program = match crate::compile::compile(&lowered.hir, lowered.classes, crate::DEFAULT_PROGRAM_LIMIT) {
+            Ok(program) => program,
+            Err(_) => continue,
+        };
+        assert_eq!(program.ascii.len(), classes.len() * 128, "{pattern:?}");
+        for (index, class) in classes.iter().enumerate() {
+            classes_seen += 1;
+            for code in 0..128u32 {
+                assert_eq!(
+                    program.ascii[index * 128 + code as usize],
+                    crate::ranges::in_ranges(&class.ranges, code),
+                    "{pattern:?}: class {index}, character {code:#x}"
+                );
+            }
+        }
+    }
+    assert!(classes_seen > 50, "only {classes_seen} classes");
+
+    let mut rng = super::Rng(0x5eed_a5c1_1ab1e);
+    for _ in 0..2000 {
+        let mut table = Vec::new();
+        let mut next = rng.below(40) as u32;
+        for _ in 0..rng.below(12) {
+            let end = next + rng.below(30) as u32;
+            table.push((next, end));
+            next = end + 2 + rng.below(30) as u32;
+        }
+        for c in 0..next + 5 {
+            assert_eq!(
+                crate::ranges::in_ranges_scan(&table, c),
+                crate::ranges::in_ranges(&table, c),
+                "{table:?}, {c}"
+            );
+        }
+    }
+
+    let table = [(100, 120), (5, 9), (60, 60)];
+    for c in 0..130u32 {
+        let inside = table.iter().any(|&(lo, hi)| lo <= c && c <= hi);
+        assert_eq!(crate::ranges::in_ranges_scan(&table, c), inside, "{c}");
+    }
+}
