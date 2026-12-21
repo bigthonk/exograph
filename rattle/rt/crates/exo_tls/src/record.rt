@@ -1,0 +1,270 @@
+//! The TLS 1.3 record layer (RFC 8446, section 5) with AEAD_CHACHA20_POLY1305.
+//!
+//! What a record may hold is decided by two total functions with contracts:
+//! `check_header` bounds a body before a byte of it is read, and `inner_plaintext`
+//! finds the content type of a decrypted record. `read_record` never allocates more
+//! than `MAX_CIPHERTEXT` bytes for a body, whatever the header says.
+
+ghost { from native.List use get_elem?, get_or };
+
+use crate::keys::expand_label;
+use crate::{Fault, TlsError};
+use exo_chacha::{KEY_LEN, NONCE_LEN, TAG_LEN};
+use std::io::Read;
+
+pub const CHANGE_CIPHER_SPEC: u8 = 20;
+pub const ALERT: u8 = 21;
+pub const HANDSHAKE: u8 = 22;
+pub const APPLICATION_DATA: u8 = 23;
+
+/// Most plaintext in one record (section 5.1).
+pub const MAX_PLAINTEXT: usize = 16384;
+/// Most bytes in one protected record's body (section 5.2).
+pub const MAX_CIPHERTEXT: usize = 16640;
+/// The tag's length (`exo_chacha::TAG_LEN`).
+const TAG: usize = 16;
+
+/// One record as read: its type, header (the AEAD's additional data) and body.
+#[derive(Drop)]
+pub struct Record {
+    pub content_type: u8,
+    pub header: [u8; 5],
+    pub body: Vec<u8>,
+}
+
+/// The content type and body length that a record header announces, if a record may
+/// have them: at most `MAX_CIPHERTEXT` bytes for protected records (type 23), and 1 to
+/// `MAX_PLAINTEXT` bytes for the others. The legacy version is not checked, as section
+/// 5.1 says.
+#[total]
+pub fn check_header(header: &[u8; 5]) -> Result<(u8, usize), Fault>
+    ensures fields {
+        (t : _) → result ≡ Ok t
+            → (get_elem? header.now 0 ≡ Some t.0) × (t.1 ≡ specs.header_len header.now)
+    }
+    ensures accepts { specs.header_ok header.now → result ≡ Ok (get_or header.now 0 0, specs.header_len header.now) }
+    ensures bounded {
+        (t : _) → result ≡ Ok t
+            → (t.1 ≤ specs.max_ciphertext)
+              × ((t.0 ≢ specs.application_data) → (1 ≤ t.1) × (t.1 ≤ specs.max_plaintext))
+    }
+{
+    let content_type = header[0];
+    let len = (header[3] as usize) * 256 + header[4] as usize;
+    if content_type == APPLICATION_DATA {
+        if len > MAX_CIPHERTEXT {
+            return Err(Fault::Protocol("record too long"));
+        }
+    } else {
+        if len > MAX_PLAINTEXT {
+            return Err(Fault::Protocol("record too long"));
+        }
+        if len == 0 {
+            return Err(Fault::Protocol("empty record"));
+        }
+    }
+    Ok((content_type, len))
+}
+
+/// TLSInnerPlaintext (section 5.2): the content, its type, then zeros. Returns the type
+/// and the length of the content. Refused when every byte is zero, since then there is
+/// no type.
+#[total]
+pub fn inner_plaintext(body: &[u8]) -> Result<(u8, usize), Fault>
+    ensures found {
+        (t : _) → result ≡ Ok t
+            → (t.1 < length body.now)
+              × (get_elem? body.now t.1 ≡ Some t.0)
+              × (t.0 ≢ 0)
+              × ((i : ℕ) → t.1 < i → i < length body.now → get_elem? body.now i ≡ Some 0)
+    }
+    ensures zeros {
+        (e : _) → result ≡ Err e → (i : ℕ) → i < length body.now → get_elem? body.now i ≡ Some 0
+    }
+{
+    let mut end = body.len();
+    while end > 0 && body[end - 1] == 0 {
+        end -= 1;
+    }
+    if end == 0 {
+        return Err(Fault::Protocol("record without a content type"));
+    }
+    Ok((body[end - 1], end - 1))
+}
+
+/// Reads up to `buffer.len()` bytes, retrying on `Interrupted`. A reader that claims
+/// more bytes than it was lent is an error.
+fn read_some<R: Read>(stream: &mut R, buffer: &mut [u8]) -> Result<usize, TlsError>
+    ensures { (n : ℕ) → result ≡ Ok n → n ≤ length buffer.old }
+{
+    loop {
+        match stream.read(buffer) {
+            Ok(n) => {
+                if n > buffer.len() {
+                    return Err(TlsError::Io(std::io::Error::other(
+                        "TLS: the stream read more bytes than it was lent",
+                    )));
+                }
+                return Ok(n);
+            }
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(TlsError::Io(e));
+                }
+            }
+        }
+    }
+}
+
+/// Reads one record. `Ok(None)` is a clean end of stream between records; an end inside a
+/// record is an error. The body is never longer than `MAX_CIPHERTEXT`.
+pub fn read_record<R: Read>(stream: &mut R) -> Result<Option<Record>, TlsError>
+    ensures bounded { (r : _) → result ≡ Ok (Some r) → length r.body ≤ specs.max_ciphertext }
+{
+    let mut header = [0u8; 5];
+    let mut got = 0;
+    while got < 5 {
+        let n = read_some(stream, &mut header[got..])?;
+        if n == 0 {
+            if got == 0 {
+                return Ok(None);
+            }
+            return Err(TlsError::Truncated);
+        }
+        got += n;
+    }
+    let (content_type, len) = match check_header(&header) {
+        Ok(t) => t,
+        Err(f) => return Err(f.into_error()),
+    };
+    let mut body = Vec::new();
+    body.resize(len, 0u8);
+    let mut filled = 0;
+    while filled < len {
+        let n = read_some(stream, &mut body[filled..])?;
+        if n == 0 {
+            return Err(TlsError::Truncated);
+        }
+        filled += n;
+    }
+    Ok(Some(Record { content_type, header, body }))
+}
+
+/// A plaintext record (before keys are set), with the given legacy version. Data of
+/// 65536 bytes or more wraps its length, as the twin's `as u16` does; every record made
+/// here holds a ClientHello, a ChangeCipherSpec or an alert.
+pub fn plain_record(content_type: u8, version: u16, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(content_type);
+    out.push((version / 256) as u8);
+    out.push((version % 256) as u8);
+    let n = data.len() % 65536;
+    out.push((n / 256) as u8);
+    out.push((n % 256) as u8);
+    out.extend_from_slice(data);
+    out
+}
+
+/// The nonce of record `sequence` (section 5.3): the IV with the sequence number,
+/// big-endian, xored into its last eight bytes.
+#[total]
+pub fn record_nonce(iv: &[u8; 12], sequence: u64) -> [u8; 12] {
+    let mut nonce = *iv;
+    let seq = sequence.to_be_bytes();
+    for i in 0..8 {
+        nonce[4 + i] ^= seq[i];
+    }
+    nonce
+}
+
+/// The keys of one direction, and its record sequence number.
+#[derive(Drop)]
+pub struct Keys {
+    key: [u8; KEY_LEN],
+    iv: [u8; NONCE_LEN],
+    sequence: u64,
+}
+
+impl Keys {
+    /// The record key and IV of a traffic secret (section 7.3).
+    #[unconfined]
+    pub fn new(traffic_secret: &[u8]) -> Keys
+        ensures { result.sequence ≡ 0 }
+    {
+        let mut key = [0u8; KEY_LEN];
+        let mut iv = [0u8; NONCE_LEN];
+        expand_label(traffic_secret, b"key", &[], &mut key);
+        expand_label(traffic_secret, b"iv", &[], &mut iv);
+        Keys { key, iv, sequence: 0 }
+    }
+
+    /// The per-record nonce, and the sequence number moved on. Refuses to reuse a nonce
+    /// after 2^64 records.
+    #[total]
+    fn next_nonce(&mut self) -> Result<[u8; NONCE_LEN], Fault>
+        ensures { (n : _) → result ≡ Ok n → self.new.sequence ≡ self.old.sequence + 1 }
+    {
+        let nonce = record_nonce(&self.iv, self.sequence);
+        if self.sequence == u64::MAX {
+            return Err(Fault::Protocol("record sequence number exhausted"));
+        }
+        self.sequence += 1;
+        Ok(nonce)
+    }
+
+    /// Protects `data` (at most `MAX_PLAINTEXT` bytes) as a record of `content_type`.
+    #[unconfined]
+    pub fn seal(&mut self, content_type: u8, data: &[u8]) -> Result<Vec<u8>, Fault>
+        ensures too_long { length data.now > specs.max_plaintext → self.new ≡ self.old }
+    {
+        if data.len() > MAX_PLAINTEXT {
+            return Err(Fault::Protocol("record too long"));
+        }
+        let nonce = self.next_nonce()?;
+        let inner_len = data.len() + 1;
+        let wire_len = inner_len + TAG;
+        let mut header = [APPLICATION_DATA, 0x03, 0x03, 0u8, 0u8];
+        header[3] = (wire_len / 256) as u8;
+        header[4] = (wire_len % 256) as u8;
+        let mut inner = Vec::new();
+        inner.extend_from_slice(data);
+        inner.push(content_type);
+        let tag = match exo_chacha::seal(&self.key, &nonce, &header, &mut inner) {
+            Ok(t) => t,
+            Err(_) => return Err(Fault::Protocol("record too long")),
+        };
+        let mut out = Vec::new();
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&inner);
+        out.extend_from_slice(&tag);
+        Ok(out)
+    }
+
+    /// Opens a protected record: checks its tag, decrypts it and strips the padding.
+    /// Returns the inner content type and the content, at most `MAX_PLAINTEXT` bytes.
+    #[unconfined]
+    pub fn open(&mut self, record: Record) -> Result<(u8, Vec<u8>), Fault>
+        ensures bounded { (t : _) → result ≡ Ok t → length t.1 ≤ specs.max_plaintext }
+        ensures typed { (t : _) → result ≡ Ok t → t.0 ≢ 0 }
+    {
+        let Record { content_type, header, mut body } = record;
+        if content_type != APPLICATION_DATA {
+            return Err(Fault::Protocol("unprotected record after keys were set"));
+        }
+        if body.len() < TAG + 1 {
+            return Err(Fault::Protocol("record too short"));
+        }
+        let nonce = self.next_nonce()?;
+        let tag_at = body.len() - TAG;
+        let tag = body.split_off(tag_at);
+        if exo_chacha::open(&self.key, &nonce, &header, &mut body, &tag).is_err() {
+            return Err(Fault::BadRecordMac);
+        }
+        if body.len() > MAX_PLAINTEXT + 1 {
+            return Err(Fault::Protocol("record too long"));
+        }
+        let (inner_type, end) = inner_plaintext(&body)?;
+        body.truncate(end);
+        Ok((inner_type, body))
+    }
+}

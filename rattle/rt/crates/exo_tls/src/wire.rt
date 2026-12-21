@@ -1,0 +1,586 @@
+//! Handshake messages (RFC 8446, section 4): the ClientHello written, the server's
+//! messages read. Every function here is total. Every read goes through `Reader`, whose
+//! invariant keeps its position within its slice, so no message can make the parser read
+//! past what it was given.
+
+use crate::Fault;
+
+pub const CLIENT_HELLO: u8 = 1;
+pub const SERVER_HELLO: u8 = 2;
+pub const NEW_SESSION_TICKET: u8 = 4;
+pub const ENCRYPTED_EXTENSIONS: u8 = 8;
+pub const CERTIFICATE: u8 = 11;
+pub const CERTIFICATE_REQUEST: u8 = 13;
+pub const CERTIFICATE_VERIFY: u8 = 15;
+pub const FINISHED: u8 = 20;
+pub const KEY_UPDATE: u8 = 24;
+
+const TLS13: u16 = 0x0304;
+const LEGACY_VERSION: u16 = 0x0303;
+pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+pub const X25519: u16 = 0x001d;
+
+const EXT_SERVER_NAME: u16 = 0;
+const EXT_SUPPORTED_GROUPS: u16 = 10;
+const EXT_SIGNATURE_ALGORITHMS: u16 = 13;
+const EXT_ALPN: u16 = 16;
+const EXT_SUPPORTED_VERSIONS: u16 = 43;
+const EXT_KEY_SHARE: u16 = 51;
+
+/// Signature schemes for CertificateVerify (section 4.2.3).
+pub const ECDSA_P256_SHA256: u16 = 0x0403;
+pub const ECDSA_P384_SHA384: u16 = 0x0503;
+pub const RSA_PSS_RSAE_SHA256: u16 = 0x0804;
+pub const RSA_PSS_RSAE_SHA384: u16 = 0x0805;
+pub const RSA_PSS_RSAE_SHA512: u16 = 0x0806;
+/// Offered too, since `signature_algorithms` also covers certificates (section 4.2.3),
+/// but never accepted in CertificateVerify.
+const RSA_PKCS1_SHA256: u16 = 0x0401;
+const RSA_PKCS1_SHA384: u16 = 0x0501;
+const RSA_PKCS1_SHA512: u16 = 0x0601;
+
+const OFFERED_SCHEMES: [u16; 8] = [
+    ECDSA_P256_SHA256,
+    ECDSA_P384_SHA384,
+    RSA_PSS_RSAE_SHA256,
+    RSA_PSS_RSAE_SHA384,
+    RSA_PSS_RSAE_SHA512,
+    RSA_PKCS1_SHA256,
+    RSA_PKCS1_SHA384,
+    RSA_PKCS1_SHA512,
+];
+
+/// The most certificates a server may present (`exo_trust::MAX_PRESENTED`; a test checks
+/// that the two agree).
+pub const MAX_PRESENTED: usize = 16;
+
+/// The random of a HelloRetryRequest (section 4.1.3): SHA-256 of "HelloRetryRequest".
+const RETRY_RANDOM: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+/// A reader over a message body. Its position never passes the end of its slice.
+#[derive(Clone, Copy, Drop)]
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    ghost within: { pos ≤ length bytes.now },
+}
+
+#[total]
+fn decode_error() -> Fault {
+    Fault::Protocol("malformed handshake message")
+}
+
+impl<'a> Reader<'a> {
+    #[total]
+    pub fn new(data: &'a [u8]) -> Reader<'a>
+        ensures { (result.bytes ≡ «data») × (result.pos ≡ 0) }
+    {
+        Reader { bytes: data, pos: 0 }
+    }
+
+    /// True when every byte has been read.
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb self.now.pos (length self.now.bytes.now) }
+    {
+        self.pos == self.bytes.len()
+    }
+
+    /// The next `n` bytes. Refused, and nothing read, if fewer are left.
+    #[total]
+    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], Fault>
+        ensures ok {
+            (s : _) → result ≡ Ok s
+                → (length s.now ≡ n) × (self.new.pos ≡ self.old.pos + n) × (self.new.bytes ≡ self.old.bytes)
+        }
+        ensures err { (e : _) → result ≡ Err e → self.new ≡ self.old }
+    {
+        if n > self.bytes.len() - self.pos {
+            return Err(decode_error());
+        }
+        let end = self.pos + n;
+        let out = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(out)
+    }
+
+    #[total]
+    pub fn u8(&mut self) -> Result<u8, Fault>
+        ensures ok {
+            (b : ℕ) → result ≡ Ok b → (self.new.pos ≡ self.old.pos + 1) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
+        let b = self.bytes(1)?;
+        Ok(b[0])
+    }
+
+    #[total]
+    pub fn u16(&mut self) -> Result<u16, Fault>
+        ensures ok {
+            (v : ℕ) → result ≡ Ok v → (self.new.pos ≡ self.old.pos + 2) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
+        let b = self.bytes(2)?;
+        Ok(((b[0] as u16) << 8) | b[1] as u16)
+    }
+
+    #[total]
+    pub fn u24(&mut self) -> Result<usize, Fault>
+        ensures ok {
+            (v : ℕ) → result ≡ Ok v
+                → (self.new.pos ≡ self.old.pos + 3) × (self.new.bytes ≡ self.old.bytes) × (v < 16777216)
+        }
+    {
+        let b = self.bytes(3)?;
+        Ok((b[0] as usize) * 65536 + (b[1] as usize) * 256 + b[2] as usize)
+    }
+
+    /// A vector with a 1-, 2- or 3-byte length.
+    #[total]
+    pub fn vec8(&mut self) -> Result<&'a [u8], Fault>
+        ensures ok {
+            (s : _) → result ≡ Ok s
+                → (self.new.pos ≡ self.old.pos + 1 + length s.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
+        let n = self.u8()? as usize;
+        self.bytes(n)
+    }
+
+    #[total]
+    pub fn vec16(&mut self) -> Result<&'a [u8], Fault>
+        ensures ok {
+            (s : _) → result ≡ Ok s
+                → (self.new.pos ≡ self.old.pos + 2 + length s.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
+        let n = self.u16()? as usize;
+        self.bytes(n)
+    }
+
+    #[total]
+    pub fn vec24(&mut self) -> Result<&'a [u8], Fault>
+        ensures ok {
+            (s : _) → result ≡ Ok s
+                → (self.new.pos ≡ self.old.pos + 3 + length s.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
+        let n = self.u24()?;
+        self.bytes(n)
+    }
+
+    #[total]
+    pub fn finish(&self) -> Result<(), Fault>
+        ensures { result ≡ Ok tt → self.now.pos ≡ length self.now.bytes.now }
+    {
+        if self.is_empty() {
+            Ok(())
+        } else {
+            Err(decode_error())
+        }
+    }
+}
+
+/// The two bytes of `v`, high first.
+#[total]
+fn be16(v: u16) -> [u8; 2] {
+    [(v / 256) as u8, (v % 256) as u8]
+}
+
+#[total]
+fn put_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&be16(v));
+}
+
+/// `body` with a 2-byte length in front. A length of 65536 or more wraps, as the twin's
+/// `as u16` does; nothing here passes one (`parse_host` keeps a name to 253 bytes).
+#[total]
+fn put_vec16(out: &mut Vec<u8>, body: &[u8]) {
+    put_u16(out, (body.len() % 65536) as u16);
+    out.extend_from_slice(body);
+}
+
+#[total]
+fn put_extension(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
+    put_u16(out, kind);
+    put_vec16(out, body);
+}
+
+/// A handshake message: type, 3-byte length, body. A body of 2^24 bytes or more wraps
+/// its length, as the twin's casts do; every body made here is far shorter.
+#[total]
+pub fn message(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(kind);
+    let n = body.len();
+    out.push(((n / 65536) % 256) as u8);
+    out.push(((n / 256) % 256) as u8);
+    out.push((n % 256) as u8);
+    out.extend_from_slice(body);
+    out
+}
+
+/// The type and the length of a handshake message whose header starts `buffer`, and
+/// how long the whole message is once it is all there.
+///
+/// `Ok(None)`: more bytes are needed. `Ok(Some(n))`: the first `n` bytes are one whole
+/// message. A length over `max` is refused, so a message never needs more than
+/// `4 + max` bytes of buffer.
+#[total]
+pub fn whole_message(buffer: &[u8], max: usize) -> Result<Option<usize>, Fault>
+    ensures whole {
+        (n : ℕ) → result ≡ Ok (Some n) → (4 ≤ n) × (n ≤ length buffer.now) × (n ≤ 4 + max)
+    }
+    ensures wait { result ≡ Ok None → length buffer.now < 4 + max }
+{
+    if buffer.len() < 4 {
+        return Ok(None);
+    }
+    let len = (buffer[1] as usize) * 65536 + (buffer[2] as usize) * 256 + buffer[3] as usize;
+    if len > max {
+        return Err(Fault::Protocol("handshake message too long"));
+    }
+    if buffer.len() - 4 >= len {
+        return Ok(Some(4 + len));
+    }
+    Ok(None)
+}
+
+/// What the ClientHello carries.
+#[derive(Clone, Copy, Drop)]
+pub struct Hello<'a> {
+    pub random: &'a [u8; 32],
+    pub session_id: &'a [u8; 32],
+    pub key_share: &'a [u8; 32],
+    /// The host for server_name, when it is a DNS name (section 3 of RFC 6066 forbids
+    /// addresses there), without a trailing dot.
+    pub server_name: Option<&'a [u8]>,
+    /// ALPN protocols to offer, if any.
+    pub alpn: &'a [&'a str],
+}
+
+/// The ClientHello message (section 4.1.2): one suite, one group, TLS 1.3 only.
+#[total]
+pub fn client_hello(h: &Hello<'_>) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_u16(&mut body, LEGACY_VERSION);
+    body.extend_from_slice(h.random);
+    body.push(32);
+    body.extend_from_slice(h.session_id);
+    put_vec16(&mut body, &be16(CHACHA20_POLY1305_SHA256));
+    body.push(1); // legacy_compression_methods: null
+    body.push(0);
+
+    let mut ext = Vec::new();
+    if let Some(name) = h.server_name {
+        let mut list = Vec::new();
+        list.push(0u8); // host_name
+        put_vec16(&mut list, name);
+        let mut e = Vec::new();
+        put_vec16(&mut e, &list);
+        put_extension(&mut ext, EXT_SERVER_NAME, &e);
+    }
+    let mut groups = Vec::new();
+    put_vec16(&mut groups, &be16(X25519));
+    put_extension(&mut ext, EXT_SUPPORTED_GROUPS, &groups);
+    let mut schemes = Vec::new();
+    for s in OFFERED_SCHEMES {
+        put_u16(&mut schemes, s);
+    }
+    let mut e = Vec::new();
+    put_vec16(&mut e, &schemes);
+    put_extension(&mut ext, EXT_SIGNATURE_ALGORITHMS, &e);
+    if !h.alpn.is_empty() {
+        let mut list = Vec::new();
+        for p in h.alpn {
+            let name = p.as_bytes();
+            // A name of 256 bytes or more wraps, as the twin's `as u8` does.
+            list.push((name.len() % 256) as u8);
+            list.extend_from_slice(name);
+        }
+        let mut e = Vec::new();
+        put_vec16(&mut e, &list);
+        put_extension(&mut ext, EXT_ALPN, &e);
+    }
+    put_extension(&mut ext, EXT_SUPPORTED_VERSIONS, &[2, 0x03, 0x04]);
+    let mut share = Vec::new();
+    put_u16(&mut share, X25519);
+    put_vec16(&mut share, h.key_share);
+    let mut e = Vec::new();
+    put_vec16(&mut e, &share);
+    put_extension(&mut ext, EXT_KEY_SHARE, &e);
+
+    put_vec16(&mut body, &ext);
+    message(CLIENT_HELLO, &body)
+}
+
+/// Reads an extension list into (type, body) pairs, refusing a type that repeats
+/// (section 4.2). Each pass reads at least four bytes, so `data.len()` passes are enough.
+#[total]
+fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault> {
+    let mut r = Reader::new(data);
+    let mut out: Vec<(u16, &'a [u8])> = Vec::new();
+    for _pass in 0..data.len() {
+        if r.is_empty() {
+            break;
+        }
+        let kind = r.u16()?;
+        let body = r.vec16()?;
+        for prev in &out {
+            if prev.0 == kind {
+                return Err(Fault::Protocol("repeated extension"));
+            }
+        }
+        out.push((kind, body));
+    }
+    r.finish()?;
+    Ok(out)
+}
+
+/// True when `a` and `b` hold the same bytes.
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What the ServerHello gives: the server's X25519 key.
+#[total]
+pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Fault> {
+    let mut r = Reader::new(body);
+    if r.u16()? != LEGACY_VERSION {
+        return Err(Fault::Unsupported("server does not speak TLS 1.3"));
+    }
+    let random = r.bytes(32)?;
+    if same(random, &RETRY_RANDOM) {
+        return Err(Fault::Unsupported(
+            "server sent a HelloRetryRequest (it wants a group other than X25519, or a cookie)",
+        ));
+    }
+    if !same(r.vec8()?, session_id) {
+        return Err(Fault::Protocol("ServerHello does not echo the session id"));
+    }
+    if r.u16()? != CHACHA20_POLY1305_SHA256 {
+        return Err(Fault::Protocol("server chose a cipher suite that was not offered"));
+    }
+    if r.u8()? != 0 {
+        return Err(Fault::Protocol("server chose a compression method"));
+    }
+    let list = r.vec16()?;
+    r.finish()?;
+    let mut version: Option<u16> = None;
+    let mut key: Option<[u8; 32]> = None;
+    let found = extensions(list)?;
+    for entry in &found {
+        let (kind, ext) = *entry;
+        let mut e = Reader::new(ext);
+        if kind == EXT_SUPPORTED_VERSIONS {
+            version = Some(e.u16()?);
+        } else if kind == EXT_KEY_SHARE {
+            if e.u16()? != X25519 {
+                return Err(Fault::Protocol("server chose a group that was not offered"));
+            }
+            let k = e.vec16()?;
+            if k.len() != 32 {
+                return Err(decode_error());
+            }
+            let mut out = [0u8; 32];
+            out.copy_from_slice(k);
+            key = Some(out);
+        } else {
+            return Err(Fault::Protocol("ServerHello has an extension that was not offered"));
+        }
+        e.finish()?;
+    }
+    if version != Some(TLS13) {
+        // Without supported_versions this is TLS 1.2 or older, which is refused.
+        return Err(Fault::Unsupported("server does not speak TLS 1.3"));
+    }
+    match key {
+        Some(k) => Ok(k),
+        None => Err(Fault::Protocol("ServerHello has no key share")),
+    }
+}
+
+/// True when `name` is one of `offered`.
+#[total]
+fn offered(offered: &[&str], name: &[u8]) -> bool {
+    for p in offered {
+        if same(p.as_bytes(), name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// EncryptedExtensions (section 4.3.1): only extensions the client offered and a server
+/// may answer with (section 4.2): server_name only if it was sent (`sni_sent`), ALPN only
+/// if protocols were offered. Returns the ALPN protocol chosen, if any.
+#[total]
+pub fn encrypted_extensions(
+    body: &[u8],
+    sni_sent: bool,
+    alpn: &[&str],
+) -> Result<Option<Vec<u8>>, Fault> {
+    let mut r = Reader::new(body);
+    let list = r.vec16()?;
+    r.finish()?;
+    let mut chosen: Option<Vec<u8>> = None;
+    let found = extensions(list)?;
+    for entry in &found {
+        let (kind, ext) = *entry;
+        if kind == EXT_SERVER_NAME && sni_sent {
+            if !ext.is_empty() {
+                return Err(decode_error());
+            }
+        } else if kind == EXT_SUPPORTED_GROUPS {
+            // The server's preferences, for later connections; nothing to do.
+        } else if kind == EXT_ALPN && !alpn.is_empty() {
+            let mut e = Reader::new(ext);
+            let mut names = Reader::new(e.vec16()?);
+            e.finish()?;
+            let name = names.vec8()?;
+            names.finish()?;
+            if !offered(alpn, name) {
+                return Err(Fault::Protocol(
+                    "server chose an ALPN protocol that was not offered",
+                ));
+            }
+            chosen = Some(name.to_vec());
+        } else {
+            return Err(Fault::Protocol(
+                "EncryptedExtensions has an extension that was not offered",
+            ));
+        }
+    }
+    Ok(chosen)
+}
+
+/// Certificate (section 4.4.2): the DER of each entry, leaf first. The context must be
+/// empty, as it is for a server. Entry extensions must answer ClientHello extensions,
+/// and the client asks for none (no status_request, no SCTs), so each entry's must be
+/// empty. Between 1 and `MAX_PRESENTED` entries, none of them empty.
+#[total]
+pub fn certificate<'a>(body: &'a [u8]) -> Result<Vec<&'a [u8]>, Fault>
+    ensures {
+        (chain : _) → result ≡ Ok chain
+            → (1 ≤ length chain) × (length chain ≤ specs.max_presented)
+    }
+{
+    let mut r = Reader::new(body);
+    if !r.vec8()?.is_empty() {
+        return Err(Fault::Protocol("server Certificate has a request context"));
+    }
+    let entries = r.vec24()?;
+    r.finish()?;
+    let mut list = Reader::new(entries);
+    let mut out: Vec<&'a [u8]> = Vec::new();
+    for _pass in 0..entries.len() {
+        if list.is_empty() {
+            break;
+        }
+        let der = list.vec24()?;
+        if der.is_empty() {
+            return Err(decode_error());
+        }
+        if !list.vec16()?.is_empty() {
+            return Err(Fault::Protocol(
+                "server Certificate entry has an extension that was not offered",
+            ));
+        }
+        if out.len() == MAX_PRESENTED {
+            return Err(Fault::Protocol("server sent too many certificates"));
+        }
+        out.push(der);
+    }
+    list.finish()?;
+    if out.is_empty() {
+        return Err(Fault::Protocol("server sent no certificate"));
+    }
+    Ok(out)
+}
+
+/// CertificateVerify (section 4.4.3): the scheme and the signature.
+#[total]
+pub fn certificate_verify<'a>(body: &'a [u8]) -> Result<(u16, &'a [u8]), Fault> {
+    let mut r = Reader::new(body);
+    let scheme = r.u16()?;
+    let signature = r.vec16()?;
+    r.finish()?;
+    Ok((scheme, signature))
+}
+
+/// CertificateRequest in the handshake (section 4.3.2): the context must be empty (it is
+/// only for post-handshake authentication, which the client does not offer) and the
+/// extensions must be well formed and hold signature_algorithms. The client declines,
+/// so their contents are not needed.
+#[total]
+pub fn certificate_request(body: &[u8]) -> Result<(), Fault> {
+    let mut r = Reader::new(body);
+    if !r.vec8()?.is_empty() {
+        return Err(Fault::Protocol("CertificateRequest in the handshake has a context"));
+    }
+    let list = r.vec16()?;
+    r.finish()?;
+    let found = extensions(list)?;
+    let mut signature_algorithms = false;
+    for entry in &found {
+        if entry.0 == EXT_SIGNATURE_ALGORITHMS {
+            signature_algorithms = true;
+        }
+    }
+    if !signature_algorithms {
+        return Err(Fault::Protocol("CertificateRequest has no signature_algorithms"));
+    }
+    Ok(())
+}
+
+/// The client's Certificate when it has none, in answer to a CertificateRequest in the
+/// handshake: an empty context and an empty list.
+#[total]
+pub fn empty_certificate() -> Vec<u8> {
+    message(CERTIFICATE, &[0, 0, 0, 0])
+}
+
+/// KeyUpdate (section 4.6.3): whether the server asks for an update back.
+#[total]
+pub fn key_update(body: &[u8]) -> Result<bool, Fault>
+    ensures not_requested { result ≡ Ok false → body.now ≡ [ 0 ] }
+    ensures requested { result ≡ Ok true → body.now ≡ [ 1 ] }
+    ensures refused { (e : _) → result ≡ Err e → (body.now ≢ [ 0 ]) × (body.now ≢ [ 1 ]) }
+{
+    if body.len() == 1 && body[0] == 0 {
+        Ok(false)
+    } else if body.len() == 1 && body[0] == 1 {
+        Ok(true)
+    } else {
+        Err(Fault::Protocol("malformed KeyUpdate"))
+    }
+}
+
+/// What CertificateVerify signs (section 4.4.3).
+#[total]
+pub fn verify_content(transcript_hash: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _space in 0..64 {
+        out.push(0x20u8);
+    }
+    out.extend_from_slice(b"TLS 1.3, server CertificateVerify");
+    out.push(0);
+    out.extend_from_slice(transcript_hash);
+    out
+}

@@ -1,0 +1,66 @@
+-- The definitions that the contracts of src/ use.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, List, cond, eqb, false, true, ◌*◌, ◌+◌, ◌≤◌
+from native.List use get_or
+from Rattle.exo_tls_rt.types use state-State, state-Event, state-Check
+
+-- Record content types (RFC 8446, section 5.1).
+abbrev pub alert : ℕ
+alert = 21
+
+abbrev pub handshake : ℕ
+handshake = 22
+
+abbrev pub application_data : ℕ
+application_data = 23
+
+-- Most plaintext in one record, and most bytes of a protected record's body.
+abbrev pub max_plaintext : ℕ
+max_plaintext = 16384
+
+abbrev pub max_ciphertext : ℕ
+max_ciphertext = 16640
+
+-- Most certificates a server may present.
+abbrev pub max_presented : ℕ
+max_presented = 16
+
+-- The body length that a record header announces: bytes 3 and 4, big-endian.
+abbrev pub header_len : List ℕ → ℕ
+header_len h = get_or h 3 0 * 256 + get_or h 4 0
+
+-- When a header announces a body that a record may have.
+abbrev pub header_ok : List ℕ → Type 0
+header_ok h =
+  cond (eqb (get_or h 0 0) application_data)
+    (header_len h ≤ max_ciphertext)
+    ((1 ≤ header_len h) × (header_len h ≤ max_plaintext))
+
+-- The handshake's state machine (src/state.rt): what each state waits for.
+abbrev pub on_message : state-State → ℕ → state-State
+on_message state-State.WaitServerHello k = cond (eqb k 2) state-State.WaitExtensions state-State.Failed
+on_message state-State.WaitExtensions k = cond (eqb k 8) state-State.WaitCertOrRequest state-State.Failed
+on_message state-State.WaitCertOrRequest k =
+  cond (eqb k 13) state-State.WaitCertificate (cond (eqb k 11) state-State.CheckChain state-State.Failed)
+on_message state-State.WaitCertificate k = cond (eqb k 11) state-State.CheckChain state-State.Failed
+on_message state-State.CheckChain _ = state-State.Failed
+on_message state-State.WaitVerify k = cond (eqb k 15) state-State.CheckSignature state-State.Failed
+on_message state-State.CheckSignature _ = state-State.Failed
+on_message state-State.WaitFinished k = cond (eqb k 20) state-State.CheckFinished state-State.Failed
+on_message state-State.CheckFinished _ = state-State.Failed
+on_message state-State.Connected _ = state-State.Failed
+on_message state-State.Failed _ = state-State.Failed
+
+abbrev pub on_verdict : state-State → state-Check → Bool → state-State
+on_verdict _ _ false = state-State.Failed
+on_verdict state-State.CheckChain state-Check.Chain true = state-State.WaitVerify
+on_verdict state-State.CheckSignature state-Check.Signature true = state-State.WaitFinished
+on_verdict state-State.CheckFinished state-Check.FinishedMac true = state-State.Connected
+on_verdict _ _ true = state-State.Failed
+
+abbrev pub step : state-State → state-Event → state-State
+step s (state-Event.Got k) = on_message s k
+step s (state-Event.Verdict c ok) = on_verdict s c ok
+step _ state-Event.AlertReceived = state-State.Failed
+step _ state-Event.Broken = state-State.Failed

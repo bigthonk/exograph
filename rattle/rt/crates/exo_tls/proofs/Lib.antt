@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_tls_rt.crate.needs use
+    keys-ct_eq-loop-i-preserved-goal, keys-ct_eq-returns-goal, wire-same-returns-goal
+from native.List use ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, length
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from RattleGenerated.Prelude use List, Some, bit_xor, eqb, inl, inr, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- Two lists are equal if they are as long and agree at each place.
+pub ext_get_elem : (s t : List ℕ) → length s ≡ length t
+    → ((j : ℕ) → j < length s → get_elem? s j ≡ get_elem? t j) → s ≡ t
+ext_get_elem s t e h = ext_get_or 0 s t e (λ j lt.
+    let a : get_elem? s j ≡ Some (get_or s j 0) = get_elem?-eq-get_or s 0 lt in
+    let b : get_elem? t j ≡ Some (get_or t j 0) = get_elem?-eq-get_or t 0 (omega) in
+    cc (a, b, h j lt))
+
+pub wire-same-returns {𝓁} : wire-same-returns-goal {𝓁}
+wire-same-returns known _ =
+    ext_get_elem _ _ known.loop-i.invariant.1
+        (λ j lt. known.loop-i.invariant.2 j (omega (known.loop-i-test.is, known.len-3.ensures.value)))
+
+pub keys-ct_eq-loop-i-preserved {𝓁} : keys-ct_eq-loop-i-preserved-goal {𝓁}
+keys-ct_eq-loop-i-preserved known =
+    ( omega (known.loop-i-test.is, known.len-3.ensures.value, known.i.is)
+    , known.loop-i.invariant.1
+    , λ zero_now j lt.
+        let parts : (known.loop-i.diff ≡ 0) × (bit_xor known.element-a.value known.element-b.value ≡ 0) =
+            (bit_or-eq-zero_iff _ _).0 (sym known.diff.is ∙ zero_now) in
+        let same : known.element-a.value ≡ known.element-b.value = (bit_xor-eq-zero_iff _ _).0 parts.1 in
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (known.i.is) in
+        elim cases
+          [ inl before ↦ known.loop-i.invariant.2 parts.0 j before
+          | inr here ↦ grind (known.element-a.is, known.element-b.is, same, here)
+          ]
+    )
+
+pub keys-ct_eq-returns {𝓁} : keys-ct_eq-returns-goal {𝓁}
+keys-ct_eq-returns known zero =
+    ext_get_elem _ _ known.loop-i.invariant.1
+        (λ j lt. known.loop-i.invariant.2 (grind zero) j (omega (known.loop-i-test.is, known.len-3.ensures.value)))

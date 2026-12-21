@@ -1,0 +1,31 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_tls (issue #10). The crate is called
+# exo_tls_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_tls_rt",
+    deps = [
+        "@rattle//library/std",
+        # The crypto and the chain checks are the Rust-dialect crates. Confined code
+        # cannot call a crate whose root is a .rs file, so their callers are
+        # #[unconfined]; the parsers and the state machine call none of them.
+        "//rust/crates/exo_chacha",
+        "//rust/crates/exo_ecdsa",
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_hkdf",
+        "//rust/crates/exo_trust",
+        "//rust/crates/exo_x25519",
+        "//rust/crates/exo_x509",
+    ],
+    # The differential tests in src/differential.rt run the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_tls"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): the twin's unit
+# tests and the differential tests against it.
+rattle_test(
+    name = "exo_tls_rt_test",
+    size = "medium",
+    crate = ":exo_tls_rt",
+)
