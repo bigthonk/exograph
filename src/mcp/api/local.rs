@@ -120,6 +120,10 @@ impl Local {
             session: "local".to_string(),
             access: RequestAccess::new(self.caller.clone(), Arc::new(config), self.pending.clone()),
             mode: Mode::Local,
+            recheck: super::events::Recheck::Local {
+                root_dir: self.root_dir.clone(),
+                caller: self.caller.clone(),
+            },
         };
         self.api.handle(request, caller).await
     }

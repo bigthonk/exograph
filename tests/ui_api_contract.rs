@@ -127,7 +127,7 @@ fn person(t: &TestRoot) -> Ctx {
 }
 
 #[test]
-fn the_routes_are_the_eight_tools_and_the_session() {
+fn the_routes_are_the_eight_tools_the_session_and_the_trace() {
     let contract = Contract::load();
     let tools_v2: Value = serde_json::from_str(exograph::mcp::TOOLS_V2_JSON).unwrap();
     let routes = contract.doc["routes"].as_object().unwrap();
@@ -178,6 +178,10 @@ fn the_routes_are_the_eight_tools_and_the_session() {
     assert_eq!(routes["session"]["method"], "GET");
     assert_eq!(routes["session"]["path"], "/api/session");
     assert_eq!(contract.response_of("session"), "Session");
+    assert_eq!(routes["trace"]["method"], "GET");
+    assert_eq!(routes["trace"]["path"], "/api/trace");
+    assert_eq!(contract.response_of("trace"), "TracePage");
+    assert_eq!(contract.doc["streams"]["events"]["path"], "/api/events");
     assert_eq!(contract.doc["version"], 1);
     assert_eq!(exograph::mcp::api::API_VERSION, 1);
     assert_eq!(contract.def("Session")["properties"]["api"]["const"], 1);
@@ -556,4 +560,205 @@ fn the_checker_refuses_what_the_contract_does_not_say() {
             .check("Loc", &json!({"repo": REPO, "commit": oid, "note": "x"}))
             .is_empty()
     );
+}
+
+/// `GET /api/events` frames carry `$defs/Event`: real calls of every tool, a write and
+/// a failure, recorded as the server records them and read back for the caller, are
+/// each checked strictly against it, and for what that tool's answer gives.
+#[test]
+fn live_events_are_values_of_the_event_type() {
+    use exograph::access::Chain;
+    use exograph::mcp::events::{Call, EventHub, Item, Transport, Viewer, record};
+
+    let f = fixture();
+    let mut ctx = person(&f.t);
+    let calls = [
+        ("search", json!({"query": "price", "verbosity": "detailed"})),
+        (
+            "read",
+            json!({"note": "pricing.md", "verbosity": "detailed"}),
+        ),
+        ("read", json!({"repo": REPO, "path": "src/price.rs"})),
+        ("links", json!({"note": "pricing.md", "direction": "both"})),
+        ("symbol", json!({"op": "definitions", "name": "price"})),
+        ("history", json!({"op": "log", "repo": [REPO]})),
+        ("map", json!({"verbosity": "detailed"})),
+        ("status", json!({})),
+        (
+            "note_append",
+            json!({"note": "cents.md", "title": "Cents", "observations": [
+                {"category": "fact", "text": "Prices are in cents", "provenance": "stated",
+                 "unsourced": "the owner said so"}]}),
+        ),
+        ("read", json!({"note": "nowhere.md"})),
+    ];
+    let caller = ctx.caller.clone();
+    let mut answered = Vec::new();
+    for (tool, args) in &calls {
+        let outcome = call_tool(&mut ctx, tool, args);
+        answered.push(outcome.is_ok());
+        record(
+            &f.t.root,
+            &Call {
+                tool,
+                args,
+                outcome: outcome.as_ref(),
+                caller: caller.as_ref(),
+                session: &ctx.session,
+                client: Some("contract-test 1"),
+                transport: Transport::Stdio,
+                via_ui: false,
+                elapsed: Duration::from_millis(3),
+                finished: std::time::SystemTime::now(),
+            },
+        );
+    }
+    let hub = EventHub::open(&f.t.root);
+    let chain = Chain::parse(&format!("person:{}", testkit::PRINCIPAL)).unwrap();
+    let viewer = Viewer::new(&f.t.root.config, &chain).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let events = loop {
+        let page = hub.replay(&viewer, None, 100).unwrap();
+        if page.items.len() == calls.len() {
+            break page.items;
+        }
+        assert!(Instant::now() < deadline, "the events were not recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut contract = Contract::load();
+    let me = format!("person:{}", testkit::PRINCIPAL);
+    for (n, (item, (tool, _))) in events.iter().zip(&calls).enumerate() {
+        let Item::Event { event, .. } = item else {
+            panic!("{item:?}");
+        };
+        assert_eq!(event.tool, *tool);
+        let value = serde_json::to_value(event).unwrap();
+        contract.assert_valid("Event", &value, tool);
+        // What each tool's event says, beyond its shape: who, the outcome, the timing,
+        // and the places, counts and subject that tool's answer gives.
+        assert_eq!(
+            event.chain.as_deref(),
+            Some(std::slice::from_ref(&me)),
+            "{value}"
+        );
+        assert_eq!((event.ok, event.ms), (answered[n], 3), "{value}");
+        let kinds = |kind: &str| {
+            event
+                .touched
+                .iter()
+                .filter(|p| serde_json::to_value(p).unwrap()["kind"] == kind)
+                .count()
+        };
+        let counts = event.counts.unwrap_or_default();
+        let subject = event
+            .subject
+            .as_ref()
+            .map(|p| serde_json::to_value(p).unwrap());
+        match n {
+            0 => {
+                assert!(counts.hits.is_some_and(|h| h > 0), "{value}");
+                assert!(kinds("note") > 0 && kinds("code") > 0, "{value}");
+                let ranks: Vec<u32> = event.touched.iter().filter_map(|p| p.rank).collect();
+                let expected: Vec<u32> = (1..=u32::try_from(ranks.len()).unwrap()).collect();
+                assert_eq!(ranks, expected, "{value}");
+            }
+            1 => {
+                let subject = subject.expect("a read names its note");
+                assert_eq!(
+                    (&subject["kind"], &subject["note"]),
+                    (&json!("note"), &json!("pricing.md"))
+                );
+                assert!(
+                    counts.lines.is_some_and(|l| l > 0) && kinds("note") > 0,
+                    "{value}"
+                );
+            }
+            2 => {
+                let subject = subject.expect("a read names its file");
+                assert_eq!(
+                    (&subject["kind"], &subject["repo"], &subject["path"]),
+                    (&json!("code"), &json!(REPO), &json!("src/price.rs"))
+                );
+            }
+            3 => assert!(
+                counts.edges.is_some_and(|e| e > 0) && !event.touched.is_empty(),
+                "{value}"
+            ),
+            4 => {
+                assert!(counts.hits.is_some_and(|h| h > 0), "{value}");
+                assert!(
+                    kinds("code") > 0 && kinds("code") == event.touched.len(),
+                    "{value}"
+                );
+            }
+            5 => {
+                assert!(kinds("commit") > 0, "{value}");
+                assert_eq!(
+                    counts.hits,
+                    Some(u32::try_from(kinds("commit")).unwrap()),
+                    "{value}"
+                );
+            }
+            6 => assert!(kinds("note") > 0 && kinds("code") > 0, "{value}"),
+            7 => assert!(
+                event.touched.is_empty() && event.counts.is_none(),
+                "{value}"
+            ),
+            8 => {
+                let write = event.write.as_ref().expect("a write is recorded");
+                assert_eq!((write.note.as_str(), write.line_ids.len()), ("cents.md", 1));
+                assert_eq!(counts.lines, Some(1));
+                assert!(
+                    !value.to_string().contains("in cents"),
+                    "the text is never kept"
+                );
+            }
+            9 => {
+                let error = event.error.as_ref().expect("a failure is recorded");
+                assert_eq!(error.code, "not_found");
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // The same events as `GET /api/trace` pages them for the same person: newest
+    // first, each page a `TracePage`, the next page from the last one's `older`.
+    let server = UiServer::start(f.t.root.dir(), &me);
+    let (status, body) = server.get("/api/trace?limit=4");
+    assert_eq!(status, 200, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    contract.assert_valid("TracePage", &page, "GET /api/trace");
+    let tools_of = |page: &Value| -> Vec<String> {
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["tool"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let newest_first: Vec<String> = calls.iter().rev().map(|(t, _)| t.to_string()).collect();
+    assert_eq!(tools_of(&page), newest_first[..4]);
+    let replayed: Vec<Value> = events
+        .iter()
+        .rev()
+        .map(|item| match item {
+            Item::Event { event, .. } => serde_json::to_value(event).unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(page["events"].as_array().unwrap()[..], replayed[..4]);
+    let older = page["older"].as_str().expect("older calls are kept");
+    let (status, body) = server.get(&format!("/api/trace?before={older}"));
+    assert_eq!(status, 200, "{body}");
+    let rest: Value = serde_json::from_str(&body).unwrap();
+    contract.assert_valid("TracePage", &rest, "GET /api/trace?before=");
+    assert_eq!(tools_of(&rest), newest_first[4..]);
+    assert!(rest.get("older").is_none(), "{rest}");
+    assert_eq!(page["newest"], rest["newest"]);
+    for name in ["Event", "EventCounts", "Place", "TracePage"] {
+        assert!(
+            contract.visited.contains(name),
+            "no answer went through $defs/{name}"
+        );
+    }
 }

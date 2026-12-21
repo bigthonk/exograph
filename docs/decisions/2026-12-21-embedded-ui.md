@@ -82,8 +82,8 @@ to the data would be a second place to get access wrong.
 ## Not decided here
 
 The aggregate endpoints the Atlas may need (a graph of notes and links in one call), and
-live events (`/api/events`, M4 of #34; the contract reserves the route). Each is a new
-route in `api-v1.json` with its own decision.
+live events (`/api/events`, M4 of #34). Each is a new route in `api-v1.json` with its own
+decision; live events have theirs, `2026-12-21-live-activity-events.md`.
 
 ## Contract
 

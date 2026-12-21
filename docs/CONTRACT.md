@@ -90,6 +90,7 @@ files.
 └── index/                           DERIVED. `rm -rf index/` is always safe.
     ├── lease.lock                   held by the one process that indexes; the rest read
     ├── catalog-v1.sqlite            section 2.2
+    ├── events-v1.sqlite             live activity (7.8 row 100), live history only
     └── shards/<repository id>-v1.sqlite        section 2.1, one file per repository
 ```
 
@@ -896,7 +897,8 @@ owner = "person:alice"
 ├── credentials/                     STATE. One file per credential, holding a hash of the
 │                                    token, never the token. Not truth, not derived, never in a vault
 ├── mirrors/                         as version 1
-└── index/                           as version 1, plus the vault of every note row
+└── index/                           as version 1, plus the vault of every note row, and
+                                     events-v1.sqlite (7.8 row 100)
 ```
 
 - A vault's id is its path under `vaults/`: `org`, `team/platform`, `person/alice`,
@@ -1050,7 +1052,9 @@ and a write is `refused`.
   data and need no token. `exograph ui --as person:<name>` serves the same pages and
   API to one person on their own machine: it binds `127.0.0.1` only, the bearer token
   is one it makes for the run, and the caller is that person with identity `local`, as
-  over stdio. It never commits a vault (7.7).
+  over stdio. It never commits a vault (7.7). `GET /api/events` streams the live
+  activity of the root to the caller as server-sent events, and `GET /api/trace` pages
+  back through it, newest first (row 100).
 - **Stopping.** A stdio server stops when its client closes standard input; either
   server stops on SIGTERM or SIGINT. It then takes no more requests and waits up to 35
   seconds for its tool calls, running or queued (a write waits up to 30 seconds for the
@@ -1345,6 +1349,7 @@ separate repository, so what is written there never enters a shared vault's hist
 | 97 | The descriptions in `tools-v2.json` are shortened (`docs/decisions/2026-12-17-shorter-tool-descriptions.md`): `tools/list` serves 12,205 characters for the eight tools instead of 15,276. A rule that only a description stated, and that a caller does not need to make a call, moves word for word to 3.1, which is as normative. No parameter, type, default, bound or pattern changes, nor any answer or error | 3.1 |
 | 98 | The web UI (`docs/decisions/2026-12-21-embedded-ui.md`): `serve --http --ui` and `exograph ui` serve its pages and the API of `docs/contract/api-v1.json` at `/api/*`, where each tool runs for the caller through the path of an MCP `tools/call`, with the same reach. On those routes an `Origin` that is the server itself is accepted and any other refused; `/mcp` and `/credential` refuse every `Origin` as before. `exograph ui` binds loopback only, serves one person with identity `local`, and never commits. No tool's arguments, answers or errors change | 1, 7.4, 7.7 |
 | 99 | The web UI's read routes (`docs/decisions/2026-12-21-api-read-routes.md`): `GET /api/graph` and `GET /api/review` answer the `Graph` and `Review` types of `docs/contract/api-v1.json`, from parameters in the query string. Each runs for the caller the server established, in the vaults that caller reads (7.3). A vault outside them is `not_found`, worded as for one that does not exist, and nothing of it is counted, named or linked. `graph` reads the index. `review` applies the queue rule of the UI spec (defects, drifted anchors, unreviewed inferences) to what `read` serves the caller. An answer is at most 256 KiB, and its cursor is the tools'. No tool's arguments, answers or errors change | 7.3, 7.8 |
+| 100 | Live activity (`docs/decisions/2026-12-21-live-activity-events.md`): every tool call a server runs, over stdio, `/mcp` or `/api/<tool>`, is recorded in `index/events-v1.sqlite`, a bounded file outside the catalog (1,000 events a session, 5,000 in all, 24 hours) that holds no note text and that no tool reads; deleting it loses live history only. `GET /api/events` (`api-v1.json`, `streams`) streams them as server-sent events to a caller who made the call, or is the person who owns the agent that did, cut to the vaults the caller reads by the reach of 7.3, with the caller checked again before each batch, before any event once the last check is a second old, and every 15 s; `GET /api/trace` pages back through the same events, cut the same way. No tool's arguments, answers or errors change | 1, 7.3, 7.4 |
 
 Still open, by the owner's choice: flagging lines written under a credential later
 revoked, whether `mixed` stays a kind or becomes a chain, roles inside a vault, and what

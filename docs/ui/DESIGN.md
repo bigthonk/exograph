@@ -936,37 +936,58 @@ and the chain starts with that agent. When the viewer's chain is longer
 than one, an event is delivered only when the event's chain equals the
 viewer's chain. Sharing a team-owned agent is not enough. Places in the
 event are cut to the viewer's current read reach. `note_append` text and
-`unsourced` are replaced by their length. Any other event is omitted: no
+`unsourced` are never recorded, only the count of new lines. Any other
+event is omitted: no
 grey pulse, no tool name, no time. A write into a vault the viewer reads
 may include the new line ids. A refusal is shown only for a call the
-viewer is allowed to see. Before each event, and at least at every 15s
-heartbeat, the server checks the credential, its parents, the chain and
-the reach again. On failure it ends the stream, and the page treats that
-as `401`. Reach cuts use the reach at send time.
+viewer is allowed to see. Before each batch of events it reads from the
+file (at most 256, read and cut together), before any event once its last
+check is a second old, and at least at every 15s heartbeat, the server
+checks the credential, its parents, the chain and the reach again. On
+failure it ends the stream, and the page treats that as `401`. Reach cuts
+use the reach of a check at most a second old: when it changed, what is
+queued is read and cut again.
 
-Each server process appends its calls to `index/events/<session>.jsonl`,
-mode 0600, capped at the last 1,000 events for that process. These files
-are not part of the rebuilt catalog. The UI process watches the directory
-and merges events by time, with a 100ms polling fallback if the watch
-fails. The UI process assigns `seq`, increasing across the merged files.
-A file is kept for 24 hours after its process ends, so a finished
-session can still be replayed after a reload, and is removed after that.
-`rm -rf index/` loses live history only; vault data is untouched.
-Recording does not wait on the UI. Each subscriber has a bounded queue; a
-slow subscriber is dropped and reconnects. The 500ms budget is measured
-from a stdio or HTTP call finishing to the first paint.
+Every server process of the root appends its calls to one SQLite file,
+`index/events-v1.sqlite`, mode 0600, beside the catalog and not part of it
+(`src/mcp/events`, decision note 2026-12-21-live-activity-events). It keeps
+the newest 1,000 events of each session and 5,000 in all, none older than
+24 hours, and holds no note text. `seq` is the file's own increasing key, so
+events of every process are in one order with no merge. The UI process
+looks at the file every 50ms while anyone watches, and at once for its own
+calls. `rm -rf index/` loses live history only; vault data is untouched, and
+an open stream is told `reset` and starts over with the new file.
+Recording does not wait on the UI or on the file: a call hands its event to
+a recorder thread and returns. Each subscriber reads the file at its own
+pace from its own cursor, so a slow one holds at most one batch in memory
+and misses only events pruned before it read them, which it is told about
+(`gap`). `GET /api/trace` gives the same events, cut the same way, newest
+first and paged back by cursor, for the Trace tab's history; its `newest`
+cursor is where `GET /api/events?from=` picks up with nothing missed or
+twice. The 500ms budget is measured from a stdio or HTTP call finishing
+to the first paint.
 
-Event fields: `seq`, `t`, `session`, `tool`, `ok`, `ms`, optional
-`via` (`ui` when the call came from this inspector), optional `chain`,
-optional `args_summary` (query or target, cut to 200 characters and to
-the viewer's reach), optional `counts` (`hits`, `edges`, `lines`),
+Event fields: `seq`, `t`, `session`, `tool`, `ok`, `ms`, `transport`
+(`stdio` or `http`), optional `via` (`ui` when the call came through this
+inspector's API), optional `chain`, optional `client` (the name and version the
+client reported), optional `error` (`code`, and `message` only for a viewer
+with the call's own chain),
+optional `args_summary` (query or target, cut to 200 characters, and
+shown only to a viewer who reads every vault the call named or, for a
+search, covered), optional `counts` (`hits`, `edges`, `lines`),
 optional `subject` and `touched` (kind, vault, note, line id, rank,
 repo, path, symbol), optional `write` (vault, note, new line ids).
 `links` sets `subject` to the note or code place the call started from.
-Calls with `via: "ui"` are hidden from Live and the trace unless the
-person turns on "Show my own calls". A heartbeat comment is sent every
+The viewer's own calls with `via: "ui"` are hidden from Live and the
+trace unless the person turns on "Show my own calls". Anyone else's calls
+through the API (an agent holding a token, say) are always shown. A heartbeat comment is sent every
 15s.
-`Last-Event-ID` resumes from `seq` when that event is still on disk.
+Each event's SSE id is its cursor, `<epoch>-<seq>`; `Last-Event-ID`
+resumes after it when that event is still kept. Besides `event: call`, the
+stream sends `event: reset` (the file was made anew), `event: gap` (events
+were pruned unread) and, before it ends because the viewer may no longer
+watch, `event: denied` with the error body. Counts are recounted over what
+the viewer reads, and search ranks renumbered, so nothing betrays a cut.
 Live pulses are capped at 3 per second in any one region of the atlas.
 
 | Tool | Atlas |
@@ -1471,6 +1492,7 @@ to the HTTP status of that error code.
 | `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
 | `GET /api/review` | Review | defects, drifted lines, unreviewed inferences |
 | `GET /api/events` | Live, Trace | server-sent events, filtered as in 8.6 |
+| `GET /api/trace` | Trace | the same events, newest first, paged back by cursor (`before`, `limit`); its `newest` is where a stream picks up |
 
 `GET` routes take their query object as query parameters.
 
@@ -1510,10 +1532,12 @@ type Review = { total: number; items: { kind: "defect" | "drift" | "inference"; 
                                         provenance: "stated" | "inferred" | "hunch" | null }[];
                 more: boolean; cursor?: string; cut?: true };
 
-type Place = { kind: string; vault?: string; note?: string; line_id?: string; rank?: number;
-               repo?: string; path?: string; symbol?: string };
+type Place = { kind: "note" | "code" | "commit" | "repo"; vault?: string; note?: string;
+               line_id?: string; rank?: number; repo?: string; path?: string; symbol?: string;
+               commit?: string };
 type Event = { seq: number; t: string; session: string; tool: string; ok: boolean; ms: number;
-               via?: "ui"; chain?: string[]; args_summary?: string;
+               transport: "stdio" | "http"; via?: "ui"; chain?: string[]; client?: string;
+               error?: { code: string; message?: string }; args_summary?: string;
                counts?: { hits?: number; edges?: number; lines?: number };
                subject?: Place; touched?: Place[];
                write?: { vault: string; note: string; line_ids: string[] } };

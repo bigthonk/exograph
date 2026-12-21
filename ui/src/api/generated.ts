@@ -212,6 +212,99 @@ export type StatusArgs = {
 
 // ---- answers: the $defs of api-v1.json ----
 
+/** GET /api/events: one tool call as the caller may see it. */
+export type Event = {
+  /** The event's place in the root's event file; with the file's epoch, its cursor. */
+  seq: number;
+  /** When the call finished: RFC 3339 in UTC, to the millisecond. */
+  t: string;
+  /** The write-log session of the call (contract 5.2). */
+  session: string;
+  tool: string;
+  ok: boolean;
+  /** How long the tool ran. */
+  ms: number;
+  transport: 'stdio' | 'http';
+  /** ui: a call made through this API (POST /api/<tool>). */
+  via?: 'ui';
+  /** The caller's chain, first the identity the work is for, last the actor. */
+  chain?: Array<string>;
+  /** The client's name and version as it reported them. */
+  client?: string;
+  /** The query or target, at most 200 characters; absent when it names a vault the caller does not read, or, for a search, covered one. */
+  args_summary?: string;
+  counts?: EventCounts;
+  subject?: Place;
+  /** What the answer served, at most 50 places, cut to the caller's reach. */
+  touched?: Array<Place>;
+  /** note_append: where it wrote and the new line ids, never the text. */
+  write?: {
+    vault: string;
+    note: string;
+    line_ids: Array<string>;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  /** A failed call: its code, and the message only to a caller with the call's own chain. */
+  error?: {
+    code: string;
+    message?: string;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** What a call found, counted over the vaults the caller reads. Which counts a tool has does not depend on what was found: search and history hits; symbol hits and edges; links edges; read and note_append lines. */
+export type EventCounts = {
+  hits?: number;
+  edges?: number;
+  lines?: number;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** A place an event names: a note (vault, note, maybe line_id), code (repo, path, maybe symbol), a commit (repo, commit) or a repository (repo). */
+export type Place = {
+  kind: 'note' | 'code' | 'commit' | 'repo';
+  vault?: string;
+  note?: string;
+  line_id?: string;
+  /** A search hit's rank among the hits the caller sees, from 1. */
+  rank?: number;
+  repo?: string;
+  path?: string;
+  symbol?: string;
+  commit?: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** GET /api/trace parameters. */
+export type TraceQuery = {
+  /** <epoch>-<seq>: the calls before that cursor (a page's older); absent: the newest. Anything else is 400 invalid_argument on before. */
+  before?: string;
+  /** Calls a page; 100 when absent. */
+  limit?: number;
+  /** Include the caller's own calls through this API (via: ui), hidden otherwise; anyone else's calls through it are always included. */
+  own?: '1' | 'true';
+};
+
+/** GET /api/trace: a page of the newest calls the caller may see. */
+export type TracePage = {
+  /** Newest first. */
+  events: Array<Event>;
+  /** The cursor the next, older page starts before (its before); absent when no older call is kept. */
+  older?: string;
+  /** The cursor of the newest call recorded when the page was read, seen or not: GET /api/events?from=<newest> goes on live from the top of this page, nothing missed or twice. Absent while the root has no event file. */
+  newest?: string;
+  /** before named an event file that is gone (the index was deleted): this page is of the new file, from its newest call. */
+  reset?: true;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
 /** A full commit or object id, lowercase hex: 40 digits (SHA-1) or 64 (SHA-256). */
 export type Oid = string;
 
@@ -1041,7 +1134,7 @@ export interface ToolResult {
 }
 
 /** The read routes of the views, each served at GET /api/<route> with its query in the query string. */
-export const GET_ROUTES = ['graph', 'review'] as const;
+export const GET_ROUTES = ['graph', 'review', 'trace'] as const;
 
 /** One of the read routes. */
 export type GetRouteName = (typeof GET_ROUTES)[number];
@@ -1050,12 +1143,14 @@ export type GetRouteName = (typeof GET_ROUTES)[number];
 export interface GetQuery {
   graph: GraphQuery;
   review: ReviewQuery;
+  trace: TraceQuery;
 }
 
 /** The answer of each read route. */
 export interface GetResult {
   graph: Graph;
   review: Review;
+  trace: TracePage;
 }
 
 /** The path of each route. */
@@ -1071,6 +1166,7 @@ export const ROUTES = {
   links: '/api/links',
   note_append: '/api/note_append',
   status: '/api/status',
+  trace: '/api/trace',
 } as const;
 
 /** The HTTP status the server gives each error code. */

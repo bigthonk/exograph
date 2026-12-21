@@ -157,6 +157,9 @@ pub(crate) struct RequestAccess {
     config: Arc<Config>,
     /// The vaults written since their last commit (contract 7.7).
     pending: Arc<Pending>,
+    /// A call of the web UI's own API (`/api/<tool>`), which its live activity marks
+    /// `via: "ui"`. Set only by the API, never from anything a client sends.
+    ui: bool,
 }
 
 impl RequestAccess {
@@ -168,7 +171,19 @@ impl RequestAccess {
             caller,
             config,
             pending,
+            ui: false,
         }
+    }
+
+    /// The same access, for a call of the web UI's own API.
+    pub(super) fn for_ui(mut self) -> RequestAccess {
+        self.ui = true;
+        self
+    }
+
+    /// True for a call of the web UI's own API.
+    pub(crate) fn is_ui(&self) -> bool {
+        self.ui
     }
 
     /// The caller of the request.
@@ -993,22 +1008,26 @@ impl Hosted {
         if let Some(api) = api {
             let caller = ApiCaller {
                 session: format!("credential:{}", credential.id),
-                access: RequestAccess {
-                    caller: credential.caller(),
-                    config: Arc::new(config),
-                    pending: self.pending.clone(),
-                },
+                access: RequestAccess::new(
+                    credential.caller(),
+                    Arc::new(config),
+                    self.pending.clone(),
+                ),
                 mode: api::Mode::Hosted,
+                recheck: api::events::Recheck::Hosted {
+                    root_dir: self.root_dir.clone(),
+                    token: token.unwrap_or_default(),
+                },
             };
             return api.handle(request, caller).await;
         }
         match request.uri().path() {
             MCP_PATH => {
-                request.extensions_mut().insert(RequestAccess {
-                    caller: credential.caller(),
-                    config: Arc::new(config),
-                    pending: self.pending.clone(),
-                });
+                request.extensions_mut().insert(RequestAccess::new(
+                    credential.caller(),
+                    Arc::new(config),
+                    self.pending.clone(),
+                ));
                 self.mcp_request(request, &credential, &top).await
             }
             EXCHANGE_PATH if request.method() == Method::POST => {
@@ -2059,6 +2078,7 @@ mod tests {
             },
             config: Arc::new(Config::load(root.dir()).unwrap()),
             pending: pending.clone(),
+            ui: false,
         };
         let committing = pending.writing();
         let write = call(

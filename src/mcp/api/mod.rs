@@ -4,6 +4,8 @@
 //!
 //! ```text
 //! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
+//! GET  /api/events      live activity: the calls the caller may see, as server-sent events
+//! GET  /api/trace       the newest of those calls, newest first, a page at a time
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
 //! GET  /api/graph       what the atlas draws: vaults, notes, sources, reefs, edges (graph)
@@ -34,14 +36,18 @@
 //! | File | Holds |
 //! |---|---|
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
+//! | [`events`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
 //! | [`graph`] | `GET /api/graph`, the atlas |
 //! | [`review`] | `GET /api/review`, the review inbox |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
+//! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
 pub mod assets;
+pub mod events;
 pub mod graph;
 pub mod local;
 pub mod review;
+pub mod trace;
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -147,6 +153,8 @@ pub(crate) struct ApiCaller {
     pub(crate) session: String,
     pub(crate) access: RequestAccess,
     pub(crate) mode: Mode,
+    /// How a live activity stream checks this caller again while it is open.
+    pub(crate) recheck: events::Recheck,
 }
 
 /// One API session, and when it last had a call.
@@ -165,6 +173,8 @@ pub(crate) struct Api {
     slots: Arc<CallSlots>,
     tools: Arc<Vec<Tool>>,
     sessions: Mutex<HashMap<String, ApiSession>>,
+    /// The root's live activity, for `GET /api/events` and `GET /api/trace`.
+    events: super::events::EventHub,
     /// Places for read-route requests ([`MAX_RUNNING_READ_ROUTES`]).
     read_places: Arc<Semaphore>,
 }
@@ -181,6 +191,7 @@ impl Api {
         tools: Arc<Vec<Tool>>,
     ) -> Api {
         Api {
+            events: super::events::EventHub::open(&root),
             root,
             base,
             signal,
@@ -208,6 +219,11 @@ impl Api {
                 _ => not_allowed("GET, HEAD"),
             };
         }
+        match name {
+            "events" => return events::serve(&self.events, &request, caller).await,
+            "trace" => return trace::serve(&self.events, &request, caller).await,
+            _ => {}
+        }
         if let Some((route, run)) = READ_ROUTES.iter().find(|(route, _)| *route == name) {
             return match *request.method() {
                 Method::GET => {
@@ -222,8 +238,8 @@ impl Api {
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
-                    "no API route {path}; the routes are /api/session, /api/{{{}}} and \
-                     /api/<tool> for the tools {}",
+                    "no API route {path}; the routes are /api/session, /api/events, \
+                     /api/trace, /api/{{{}}} and /api/<tool> for the tools {}",
                     reads.join(","),
                     TOOL_NAMES.join(", ")
                 )),
@@ -264,7 +280,7 @@ impl Api {
                 name.to_string(),
                 arguments,
                 Some(client),
-                Some(caller.access),
+                Some(caller.access.for_ui()),
                 // A call is not cancelled by a closed connection, as over MCP (7.4).
                 std::future::pending::<()>(),
             )
