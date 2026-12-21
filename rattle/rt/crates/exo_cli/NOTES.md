@@ -3,14 +3,16 @@
 The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Rattle
 (issue #10). Bazel target and crate name `exo_cli_rt` (`//rt/crates/exo_cli:exo_cli_rt`),
 so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
-Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_http`,
-`exo_json`, `exo_mcp` and `exo_write`. No other stream's `rt` crate is used.
+The command shell still depends on the Rust-dialect crates `exo_access`, `exo_config`,
+`exo_http`, `exo_json`, `exo_mcp` and `exo_write`. `add_server` also depends on the
+proved crate `exo_json_rt`.
 
 | Module | Holds | Proof |
 |---|---|---|
 | `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
-| `clients.rt` | `Client`, `shell_quote`, and the client registration that talks to the file system | `Client::{name,label,parse}` and `shell_quote` are `#[total]`; the rest is `#[unconfined]` |
+| `clients.rt` | `Client`, `shell_quote`, `add_server`, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::json_entry`, `refused_json` and `add_server` are `#[total]`; the file-system functions are `#[unconfined]` |
+| `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
 | `fit.rt`, `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | answer fitting, `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's 30 tests | Rust dialect, each test `#[unconfined]` |
 | `differential.rt` | parser and `run_main` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
@@ -70,12 +72,27 @@ which this crate does not state as contracts:
 - The exit code is 0, 1 or 2, and 2 exactly when `parse_args` or `utf8_args` failed.
   `run_main` is unconfined, so that claim is checked by the ported tests and by the
   differential output test, not by a contract.
-- `add_server` only adds keys.
+- `add_server` only adds keys. `add_server`, `Launch::json_entry` and the serde scan
+  are `#[total]`, so the merge returns for every input. The structural claim is not a
+  contract. `add_server` returns the text `exo_json_rt::to_string_pretty` prints, and
+  `exo_json_rt` records `parse(to_string(v)) == Ok(v)` as an open goal: float printing
+  and string unescaping have no specs that would close it. Without that round trip, a
+  contract cannot say that the printed text parses back to the old keys plus
+  `mcpServers.exograph`. The ported test `a_clients_json_config_gets_the_server_and_keeps_the_rest`
+  checks the pretty text, the serde error words, and that a second add returns
+  `Ok(None)`.
 - `shell_quote` round-trips through a POSIX shell. `shell_quote` is `#[total]`; the
   round-trip is the ported test `the_launch_line_and_its_quoting`.
 - `fit_answer` never grows an answer past its marks and never touches a location.
 - `SessionTools::call` serves at most 256 KiB, and no error names the root.
 - `init` on an existing root writes nothing under it.
+
+4. **`add_server` returns for every input.** `add_server`, `refused_json`,
+   `Launch::json_entry` and every function in `serde_text` are `#[total]`. The scan's
+   loops keep the cursor inside the input and move it forward, or close a container.
+   `proofs/Invariants.antt` holds those invariants. A refused document is reported in
+   the `serde_json` words when the scan finds the fault, and otherwise in
+   `exo_json_rt`'s own words.
 
 `parse_args` and `quote_debug` are proved against the specs named above. The
 differential corpus and the ported tests still compare the command and the error
@@ -88,8 +105,8 @@ A confined plain-Rattle function cannot call a crate whose root is a `.rs` file.
 crates, and `serve`, `init`, `call`, `sync` and the credential commands all call them.
 Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
 those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
-function in them is `#[unconfined]`. The parser, which is the part this stream proves
-total, stays plain Rattle.
+function in them is `#[unconfined]`. The parser, `add_server`, and the serde scan stay
+plain Rattle.
 
 `Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
 `OpenRoot` and `SessionInfo` hold a `Config`, `Session` holds a `Caller`, and
@@ -122,6 +139,17 @@ tests check it.
 - The skeleton binary `exograph-skeleton` is not part of this crate. The twin builds it
   from `skeleton/`, a separate package.
 
+## The process and IO edge
+
+`add_server` does no IO. It parses with `exo_json_rt`, inserts one key, and prints.
+The functions that still touch the process are the ones that read or write a client's
+config, look up a command, or start another program: `Env`, `find_on_path`,
+`stable_exe`, `register`, `register_in_json`, `write_replacing`, and `Launch::serve`.
+`json_error_text` stays `#[unconfined]` because `run.rt` still parses call arguments
+with the Rust-dialect `exo_json`. `init`, `run_main`, the servers, and `fit_answer`
+stay in the Rust dialect for the next slices. Those slices are the exit codes, the
+answer fit, the 256 KiB cap, and `init` on an existing root.
+
 ## Library gaps
 
 - `format!` and `Display` are not accepted inside a `#[total]` function. Search:
@@ -138,10 +166,10 @@ tests check it.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,722 |
+| Code (`src/*.rt` without tests) | 4,240 |
 | Tests (`tests.rt` and `differential.rt`) | 1,921 |
 | Specs (`specs/*.antt`) | 1,729 |
-| Proofs (`proofs/*.antt`) | 10,618 |
+| Proofs (`proofs/*.antt`) | 10,705 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
 (`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
@@ -149,9 +177,9 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.3 s, with
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 28.2 s, with
   Rattle's library already in the disk cache.
 - `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed, 0 failed. The
-  test itself took 4.3 s.
+  test itself took 2.9 s.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

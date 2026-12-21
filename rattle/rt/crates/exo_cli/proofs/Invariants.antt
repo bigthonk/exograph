@@ -4,7 +4,12 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.exo_cli_rt.crate.given use
     args-allowed-given, args-client_names-given, args-contains_name-given, args-dash_to_space-given,
     args-parse_args-given, args-push_unicode_escape-given, args-quote_debug-given, args-utf8_args-given,
-    clients-impl-Client-parse-given, clients-shell_quote-given, escaped-in_escaped_ranges-given
+    clients-impl-Client-parse-given, clients-impl-Launch-json_entry-given, clients-shell_quote-given,
+    escaped-in_escaped_ranges-given,
+    serde_text-error_text-given, serde_text-impl-Reader-digits-given, serde_text-impl-Reader-escape-given,
+    serde_text-impl-Reader-hex4-given, serde_text-impl-Reader-skip_space-given,
+    serde_text-impl-Reader-string-given, serde_text-impl-Reader-word-given, serde_text-located-given
+use Rattle.exo_cli_rt.crate.given as given
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
 from Rattle.core.specs.Text.Escape use hex_length
 from Rattle.exo_cli_rt.specs.Quote use quote_chars
@@ -126,6 +131,12 @@ escaped-in_escaped_ranges = record {
   loop-i-measure = λ now. 908 - now.i;
 }
 
+abbrev pub clients-impl-Launch-json_entry {𝓁} : clients-impl-Launch-json_entry-given {𝓁, _}
+clients-impl-Launch-json_entry = record {
+  loop-i = λ now. now.i ≤ length now.self.now.args;
+  loop-i-measure = λ now. length now.self.args - now.i;
+}
+
 abbrev pub clients-shell_quote {𝓁} : clients-shell_quote-given {𝓁, _}
 clients-shell_quote = record {
   loop-i = λ now. now.i ≤ length now.bytes.now;
@@ -133,3 +144,79 @@ clients-shell_quote = record {
   loop-chars = λ now. ⊤;
   loop-chars-measure = λ now. length now.chars;
 }
+
+-- The serde scan keeps the cursor inside the input and only moves it forward.
+-- Each loop moves that cursor, or closes a container, so the remaining bytes fall.
+abbrev pub serde_text-impl-Reader-skip_space {𝓁} : serde_text-impl-Reader-skip_space-given {𝓁, _}
+serde_text-impl-Reader-skip_space = record {
+  loop-self = λ now.
+    (now.self.old.text.now ≡ now.self-initial.old.text.now)
+      × (now.self-initial.old.at ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.text.now);
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-digits {𝓁} : serde_text-impl-Reader-digits-given {𝓁, _}
+serde_text-impl-Reader-digits = record {
+  loop-self = λ now.
+    (now.self.old.text.now ≡ now.self-initial.old.text.now)
+      × (now.self-initial.old.at ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.text.now);
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-string {𝓁} : serde_text-impl-Reader-string-given {𝓁, _}
+serde_text-impl-Reader-string = record {
+  loop-self = λ now.
+    (now.self.old.text.now ≡ now.self-initial.old.text.now)
+      × (now.self-initial.old.at ≤ now.self.old.at)
+      × (now.self.old.at ≤ length now.self.old.text.now);
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub serde_text-impl-Reader-word {𝓁} : serde_text-impl-Reader-word-given {𝓁, _}
+serde_text-impl-Reader-word = record {
+  loop-expected = λ now.
+    (now.self.old.text.now ≡ now.self-initial.old.text.now)
+      × (now.self-initial.old.at ≤ now.self.old.at)
+      × ((now.self-initial.old.at ≤ length now.self-initial.old.text.now)
+          → (now.self.old.at ≤ length now.self.old.text.now));
+}
+
+abbrev pub serde_text-impl-Reader-hex4 {𝓁} : serde_text-impl-Reader-hex4-given {𝓁, _}
+serde_text-impl-Reader-hex4 = record {
+  loop-digit = λ now. ⊤;
+}
+
+abbrev pub serde_text-impl-Reader-escape {𝓁} : serde_text-impl-Reader-escape-given {𝓁, _}
+serde_text-impl-Reader-escape = record {
+  loop-expected = λ now.
+    (now.self.old.text.now ≡ now.self-initial.old.text.now)
+      × (now.self-initial.old.at ≤ now.self.old.at)
+      × ((now.self-initial.old.at ≤ length now.self-initial.old.text.now)
+          → (now.self.old.at ≤ length now.self.old.text.now));
+}
+
+abbrev pub serde_text-located {𝓁} : serde_text-located-given {𝓁, _}
+serde_text-located = record {
+  loop-at = λ now. now.at ≤ length now.text.now;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub serde_text-error_text {𝓁} : serde_text-error_text-given {𝓁, _}
+serde_text-error_text = record {
+  loop-reader = λ now.
+    (now.reader.at ≤ length now.reader.text.now)
+      × (now.reader.text.now ≡ now.text.now)
+      × (length now.open ≤ 127);
+  loop-reader-measure = λ now. length now.text - now.reader.at;
+  loop-open = λ now.
+    (now.reader.at ≤ length now.reader.text.now)
+      × (now.reader.text.now ≡ now.text.now)
+      × (now.reader-initial.at ≤ now.reader.at)
+      × (length now.open ≤ 127);
+  loop-open-measure = λ now. length now.text - now.reader.at;
+}
+
+abbrev pub serde_text-push_usize-size {𝓁} : given.serde_text-push_usize-size-type {𝓁}
+serde_text-push_usize-size out n = n
