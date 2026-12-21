@@ -1,0 +1,67 @@
+-- `ct_eq a b` is true exactly when the slices are equal.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ct ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, Some, [], bit_or, bit_xor, eqb, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.exo_access_rt.crate.needs use ct-ct_eq-loop-i-preserved-goal, ct-ct_eq-returns-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, take_next
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.List use get_elem?, length-take_of_le, take, take-length, take_left
+from std.Path use ap, sym, ◌∙◌
+
+-- Appending one element to lists of the same length: equal results have equal parts.
+pub snoc-inj : (xs ys : List ℕ) (x y : ℕ) → length xs ≡ length ys → xs ++ [ x ] ≡ ys ++ [ y ] →
+    (xs ≡ ys) × (x ≡ y)
+snoc-inj xs ys x y same e =
+    let front : xs ≡ ys =
+        sym (take_left xs [ x ]) ∙ ap (λ l. take (length xs) l) e ∙ ap (λ n. take n (ys ++ [ y ])) same
+          ∙ take_left ys [ y ] in
+    let back : Some x ≡ Some y =
+        sym (at_end xs x) ∙ ap (λ l. get_elem? l (length xs)) e ∙ ap (λ n. get_elem? (ys ++ [ y ]) n) same
+          ∙ at_end ys y in
+    (front, cc (back))
+
+pub ct-ct_eq-loop-i-preserved {𝓁} : ct-ct_eq-loop-i-preserved-goal {𝓁}
+ct-ct_eq-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let x = known.element-a.value in
+    let y = known.element-b.value in
+    let d = known.loop-i.diff in
+    let bb = known.black_box.result in
+    let within : i + 1 ≤ length a = omega (known.loop-i-test.is, known.len-3.ensures.value) in
+    let ta : take (i + 1) a ≡ take i a ++ [ x ] = take_next a i known.element-a.is in
+    let tb : take (i + 1) b ≡ take i b ++ [ y ] = take_next b i known.element-b.is in
+    let la : length (take i a) ≡ i = length-take_of_le i a (omega inv.0) in
+    let lb : length (take i b) ≡ i = length-take_of_le i b (omega (inv.0, inv.1)) in
+    let new : known.diff.result ≡ bit_or d bb = known.diff.is in
+    let xor : bb ≡ bit_xor x y = known.black_box.ensures.value in
+    let forward : bit_or d bb ≡ 0 → take (i + 1) a ≡ take (i + 1) b = λ z.
+        let both = (bit_or-eq-zero_iff d bb).0 z in
+        let same : x ≡ y = (bit_xor-eq-zero_iff x y).0 (sym xor ∙ both.1) in
+        let before : take i a ≡ take i b = inv.3.0 both.0 in
+        ta ∙ ap (λ l. l ++ [ x ]) before ∙ ap (λ v. take i b ++ [ v ]) same ∙ sym tb in
+    let backward : take (i + 1) a ≡ take (i + 1) b → bit_or d bb ≡ 0 = λ e.
+        let parts = snoc-inj (take i a) (take i b) x y (la ∙ sym lb) (sym ta ∙ e ∙ tb) in
+        let zero_d : d ≡ 0 = inv.3.1 parts.0 in
+        let zero_bb : bb ≡ 0 = xor ∙ (bit_xor-eq-zero_iff x y).1 parts.1 in
+        (bit_or-eq-zero_iff d bb).1 (zero_d, zero_bb) in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    rw (next)
+      (omega within, inv.1, known.diff.range, (λ z. forward (sym new ∙ z), λ e. new ∙ backward e))
+
+pub ct-ct_eq-returns {𝓁} : ct-ct_eq-returns-goal {𝓁}
+ct-ct_eq-returns known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let all : i ≡ length a = omega (inv.0, known.loop-i-test.is, known.len-3.ensures.value) in
+    let wa : take i a ≡ a = ap (λ n. take n a) all ∙ take-length a in
+    let wb : take i b ≡ b = ap (λ n. take n b) (all ∙ inv.1) ∙ take-length b in
+    let d : known.black_box-2.result ≡ known.loop-i.diff = known.black_box-2.ensures.value in
+    (λ t. sym wa ∙ inv.3.0 (grind (t, d)) ∙ wb, λ e. grind (d, inv.3.1 (wa ∙ e ∙ sym wb)))

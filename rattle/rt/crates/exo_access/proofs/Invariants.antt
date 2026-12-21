@@ -2,6 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_access_rt.crate.given use
+    sha256-sha256-given, sha256-schedule-given, sha256-compress-given, hex-hex_encode-given,
+    hex-hex_decode_32-given, token-all_lower_hex-given, stored-skip_space-given, stored-uint-given,
+    stored-string-given, stored-read_fields-given, time-parse_rfc3339-given, credential-list_all-given,
+    store-impl-MemStore-plant-given, store-impl-MemStore-find-given, ct-ct_eq-given, credential-line_top-given, credential-state-given, credential-find-given,
     identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
     reach-insert_sorted-given, reach-keep-given, reach-narrow-given
@@ -12,7 +16,12 @@ from Rattle.exo_access_rt.specs.Access use
 from Rattle.exo_access_rt.types use identity-Identity as Identity, vault_id-VaultId as VaultId
 from Rattle.exo_access_rt.specs.Access use id_rank, same_id
 from native.List use get_elem?
-from RattleGenerated.Prelude use Some, eqb, false, length, ℕ, ◌<◌, true, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use Some, eqb, false, length, ℕ, ◌<◌, true, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌≡◌, ◌≤◌, ◌↔◌
+from native.List use take
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_access_rt.specs.Credential use Live, LineLive, find
+from RattleGenerated.Prelude use ◌⊎◌, ⊤
+from Rattle.exo_access_rt.specs.Token use all_digits, hex
 
 abbrev pub reach-holds {𝓁} : reach-holds-given {𝓁, _}
 reach-holds = record {
@@ -105,4 +114,125 @@ identity-impl-Chain-new = record {
           → get_elem? now.identities b ≡ Some y → same_id x y ≡ false)
       × ((a : ℕ) (x y : Identity) → a < now.j → get_elem? now.identities a ≡ Some x
           → get_elem? now.identities now.i ≡ Some y → same_id x y ≡ false);
+}
+
+-- The credential half.
+
+abbrev pub ct-ct_eq {𝓁} : ct-ct_eq-given {𝓁, _}
+ct-ct_eq = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now) × (now.diff < 256)
+      × ((now.diff ≡ 0) ↔ (take now.i now.a.now ≡ take now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub hex-hex_encode {𝓁} : hex-hex_encode-given {𝓁, _}
+hex-hex_encode = record {
+  loop-b = λ now. now.out ++ hex now.b-iterator ≡ hex now.bytes.now;
+}
+
+abbrev pub hex-hex_decode_32 {𝓁} : hex-hex_decode_32-given {𝓁, _}
+hex-hex_decode_32 = record {
+  loop-i = λ now. (now.i ≤ 32) × (length now.h.now ≡ 64) × (length now.out ≡ 32);
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub token-all_lower_hex {𝓁} : token-all_lower_hex-given {𝓁, _}
+token-all_lower_hex = record {
+  loop-c = λ now. all_digits now.s.now ≡ all_digits now.c-iterator;
+}
+
+abbrev pub sha256-sha256 {𝓁} : sha256-sha256-given {𝓁, _}
+sha256-sha256 = record {
+  loop-b = λ now. (now.filled < 64) × (length now.block ≡ 64) × (length now.state ≡ 8);
+  pad_block = λ now. (now.filled ≤ 64) × (length now.block ≡ 64) × (length now.state ≡ 8);
+  pad_block-measure = λ now. 64 - now.filled;
+  pad = λ now. (now.filled ≤ 56) × (length now.block ≡ 64) × (length now.state ≡ 8);
+  pad-measure = λ now. 56 - now.filled;
+  loop-i = λ now. (now.i ≤ 8) × (length now.block ≡ 64) × (length now.state ≡ 8) × (length now.length ≡ 8);
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub sha256-schedule {𝓁} : sha256-schedule-given {𝓁, _}
+sha256-schedule = record {
+  words = λ now. (now.t ≤ 16) × (length now.w ≡ 64);
+  words-measure = λ now. 16 - now.t;
+  expand = λ now. (16 ≤ now.t) × (now.t ≤ 64) × (length now.w ≡ 64);
+  expand-measure = λ now. 64 - now.t;
+}
+
+abbrev pub sha256-compress {𝓁} : sha256-compress-given {𝓁, _}
+sha256-compress = record {
+  rounds = λ now. (now.t ≤ 64) × (length now.w ≡ 64) × (length now.state.old ≡ 8);
+  rounds-measure = λ now. 64 - now.t;
+}
+
+abbrev pub stored-skip_space {𝓁} : stored-skip_space-given {𝓁, _}
+stored-skip_space = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.b.now);
+  loop-at-measure = λ now. length now.b - now.at;
+}
+
+abbrev pub stored-uint {𝓁} : stored-uint-given {𝓁, _}
+stored-uint = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.b.now);
+  loop-at-measure = λ now. length now.b - now.at;
+}
+
+abbrev pub stored-string {𝓁} : stored-string-given {𝓁, _}
+stored-string = record {
+  chars = λ now. (now.pos < now.at) × (now.at ≤ length now.b.now);
+  chars-measure = λ now. length now.b - now.at;
+}
+
+abbrev pub stored-read_fields {𝓁} : stored-read_fields-given {𝓁, _}
+stored-read_fields = record {
+  keys = λ now. (now.at ≤ length now.b.now) × (now.b.now ≡ now.text.now);
+  keys-measure = λ now. length now.b - now.at;
+}
+
+abbrev pub time-parse_rfc3339 {𝓁} : time-parse_rfc3339-given {𝓁, _}
+time-parse_rfc3339 = record {
+  loop-at = λ now.
+      (20 ≤ now.at) × (now.at ≤ length now.b.now) × (now.year < 10000) × (1 ≤ now.month) × (now.month ≤ 12)
+      × (1 ≤ now.day) × (now.day ≤ 31) × (now.hour ≤ 23) × (now.minute ≤ 59) × (now.second ≤ 60);
+  loop-at-measure = λ now. length now.b - now.at;
+}
+
+abbrev pub credential-list_all {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → credential-list_all-given {𝓁, _} generics
+credential-list_all generics = record {
+  loop-name = λ now. ⊤;
+  loop-id = λ now. ⊤;
+  loop-at = λ now. now.at ≤ length now.credentials;
+}
+
+abbrev pub store-impl-MemStore-plant {𝓁} : store-impl-MemStore-plant-given {𝓁, _}
+store-impl-MemStore-plant = record {
+  loop-at = λ now. now.at ≤ length now.self.old.files;
+}
+
+abbrev pub store-impl-MemStore-find {𝓁} : store-impl-MemStore-find-given {𝓁, _}
+store-impl-MemStore-find = record {
+  loop-i = λ now. now.i-end ≡ length now.self.now.files;
+}
+
+abbrev pub credential-find {𝓁} : credential-find-given {𝓁, _}
+credential-find = record {
+  loop-credential = λ now. find now.all.now now.id.now ≡ find now.credential-iterator now.id.now;
+}
+
+abbrev pub credential-line_top {𝓁} : credential-line_top-given {𝓁, _}
+credential-line_top = record {
+  loop-step = λ now.
+      (now.step-end ≡ 9)
+      × (now.step ≤ 8 → LineLive now.all.now now.current.now now.now (8 - now.step)
+          → LineLive now.all.now now.credential.now now.now 8);
+}
+
+abbrev pub credential-state {𝓁} : credential-state-given {𝓁, _}
+credential-state = record {
+  loop-step = λ now.
+      (now.step-end ≡ 9)
+      × (now.step ≤ 7 → LineLive now.all.now now.current.now now.now (7 - now.step)
+          → LineLive now.all.now now.credential.now now.now 7);
 }

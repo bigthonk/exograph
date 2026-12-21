@@ -1,0 +1,570 @@
+//! The text of a credential file (contract 7.4): one JSON object,
+//!
+//! ```json
+//! {"v":1,"id":"3f9a0c1d2b4e","chain":"person:alice > agent:alice-assistant",
+//!  "created":"2026-12-03T10:00:00Z","expires":"2026-12-04T10:00:00Z",
+//!  "parent":"0a1b2c3d4e5f","revoked":"2026-12-03T11:00:00Z",
+//!  "token_sha256":"<64 hex digits>"}
+//! ```
+//!
+//! written in that key order with `expires`, `parent` and `revoked` left out when they
+//! have no value. Reading takes exactly the JSON this shape needs: one object whose
+//! values are strings, `null` (for the three optional keys) or, for `v`, an unsigned
+//! integer. An unknown key, a key given twice and anything after the object are
+//! refused, as the reference's `serde` shape (`deny_unknown_fields`) refuses them.
+//!
+//! The reader is written as functions of a position: each takes the bytes and where to
+//! start, and returns what it read and where it stopped. Their contracts say that the
+//! position only moves forward and stays within the text, which is what proves that
+//! every loop ends; so `from_json` is total, whatever the text.
+
+use crate::credential::Credential;
+use crate::hex::{hex_decode_32, hex_encode, hex_val};
+use crate::identity::Chain;
+use crate::time::{format_rfc3339, parse_rfc3339};
+use crate::token::is_id;
+
+ghost { use Rattle.exo_access_rt.specs.Token as tk };
+
+/// The escape of a byte that JSON does not take as it is: `"`, `\` or a control
+/// character.
+#[total]
+fn push_escape(out: &mut String, c: u8) {
+    if c == b'"' {
+        out.push_str("\\\"");
+    } else if c == b'\\' {
+        out.push_str("\\\\");
+    } else if c == 8 {
+        out.push_str("\\b");
+    } else if c == 12 {
+        out.push_str("\\f");
+    } else if c == b'\n' {
+        out.push_str("\\n");
+    } else if c == b'\r' {
+        out.push_str("\\r");
+    } else if c == b'\t' {
+        out.push_str("\\t");
+    } else {
+        out.push_str("\\u00");
+        out.push(hex_digit(c / 16) as char);
+        out.push(hex_digit(c % 16) as char);
+    }
+}
+
+#[total]
+fn hex_digit(n: u8) -> u8 {
+    if n < 10 { n + 48 } else if n < 16 { n + 87 } else { b'0' }
+}
+
+/// Appends `text[from..to]`. The callers cut only next to an ASCII byte, which is a
+/// character boundary, so the text is always there.
+#[total]
+fn push_run(out: &mut String, text: &str, from: usize, to: usize) {
+    match text.get(from..to) {
+        Some(run) => out.push_str(run),
+        None => {}
+    }
+}
+
+/// `text` as a JSON string. The twin walks the characters; this walks the bytes, which
+/// escapes the same characters, since every byte of a character of more than one byte
+/// is 0x80 or more.
+#[total]
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    let b = text.as_bytes();
+    let mut start = 0;
+    for i in 0..b.len() {
+        let c = b[i];
+        if c == b'"' || c == b'\\' || c < 0x20 {
+            push_run(out, text, start, i);
+            push_escape(out, c);
+            start = i + 1;
+        }
+    }
+    push_run(out, text, start, b.len());
+    out.push('"');
+}
+
+#[total]
+fn push_field(out: &mut String, key: &str, value: &str) {
+    out.push_str(",\"");
+    out.push_str(key);
+    out.push_str("\":");
+    push_json_string(out, value);
+}
+
+/// The file's text for `credential`, without the final line feed. Byte for byte what
+/// the reference writes.
+pub fn to_json(credential: &Credential) -> String {
+    let mut out = String::with_capacity(256);
+    out.push_str("{\"v\":1");
+    push_field(&mut out, "id", credential.id.as_str());
+    push_field(&mut out, "chain", credential.chain.text().as_str());
+    push_field(&mut out, "created", format_rfc3339(credential.created).as_str());
+    match credential.expires {
+        Some(at) => push_field(&mut out, "expires", format_rfc3339(at).as_str()),
+        None => {}
+    }
+    match &credential.parent {
+        Some(parent) => push_field(&mut out, "parent", parent.as_str()),
+        None => {}
+    }
+    match credential.revoked {
+        Some(at) => push_field(&mut out, "revoked", format_rfc3339(at).as_str()),
+        None => {}
+    }
+    push_field(&mut out, "token_sha256", hex_encode(&credential.token_sha256).as_str());
+    out.push('}');
+    out
+}
+
+/// What the reader returns: a value, or why the text is not a credential file.
+type Parsed<T> = core::result::Result<T, &'static str>;
+
+/// The byte at `pos`, if there is one.
+#[total]
+fn peek(b: &[u8], pos: usize) -> Option<u8>
+    ensures { (c : ℕ) → result ≡ Some c → pos < length b.now }
+{
+    if pos < b.len() { Some(b[pos]) } else { None }
+}
+
+#[total]
+fn is_space(c: u8) -> bool {
+    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r'
+}
+
+/// Where the spaces at `pos` end.
+#[total]
+fn skip_space(b: &[u8], pos: usize) -> usize
+    requires { pos ≤ length b.now }
+    ensures { (pos ≤ result) × (result ≤ length b.now) }
+{
+    let mut at = pos;
+    while at < b.len() && is_space(b[at]) {
+        at += 1;
+    }
+    at
+}
+
+/// Takes `byte` if it is next: where it ends.
+#[total]
+fn eat(b: &[u8], pos: usize, byte: u8) -> Option<usize>
+    ensures { (p : ℕ) → result ≡ Some p → (p ≡ pos + 1) × (p ≤ length b.now) }
+{
+    if pos < b.len() && b[pos] == byte { Some(pos + 1) } else { None }
+}
+
+/// Takes `null` if it is next: where it ends.
+#[total]
+fn eat_null(b: &[u8], pos: usize) -> Option<usize>
+    ensures { (p : ℕ) → result ≡ Some p → (pos < p) × (p ≤ length b.now) }
+{
+    if pos < b.len() && b.len() - pos >= 4 && b[pos] == b'n' && b[pos + 1] == b'u' && b[pos + 2] == b'l'
+        && b[pos + 3] == b'l'
+    {
+        Some(pos + 4)
+    } else {
+        None
+    }
+}
+
+/// The value of the hex digit at `pos`, of either case.
+#[total]
+fn hex_at(b: &[u8], pos: usize) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → (v < 16) × (pos < length b.now) }
+{
+    if pos >= b.len() {
+        return None;
+    }
+    match hex_val(b[pos].to_ascii_lowercase()) {
+        Some(d) => Some(d as u32),
+        None => None,
+    }
+}
+
+/// Four hex digits, of either case: their value and where they end.
+#[total]
+fn hex4(b: &[u8], pos: usize) -> Parsed<(u32, usize)>
+    ensures { (v : _) → result ≡ Ok v → (v.0 < 65536) × (pos < v.1) × (v.1 ≤ length b.now) }
+{
+    let bad = "a \\u escape needs four hex digits";
+    let d0 = match hex_at(b, pos) {
+        Some(d) => d,
+        None => return Err(bad),
+    };
+    let d1 = match hex_at(b, pos + 1) {
+        Some(d) => d,
+        None => return Err(bad),
+    };
+    let d2 = match hex_at(b, pos + 2) {
+        Some(d) => d,
+        None => return Err(bad),
+    };
+    let d3 = match hex_at(b, pos + 3) {
+        Some(d) => d,
+        None => return Err(bad),
+    };
+    Ok((((d0 * 16 + d1) * 16 + d2) * 16 + d3, pos + 4))
+}
+
+#[total]
+fn is_low_surrogate(unit: u32) -> bool
+    ensures { result ≡ (leb 56320 unit && ltb unit 57344) }
+{
+    unit >= 0xDC00 && unit < 0xE000
+}
+
+/// The code point of a `\u` escape, after the `u`: one unit, or a surrogate pair. It is
+/// a scalar value: never a surrogate, and at most 0x10FFFF.
+#[total]
+fn escaped_code_point(b: &[u8], pos: usize) -> Parsed<(u32, usize)>
+    ensures { (v : _) → result ≡ Ok v → (v.0 ≤ 1114111) × (pos < v.1) × (v.1 ≤ length b.now) }
+{
+    let (unit, after) = match hex4(b, pos) {
+        Ok(read) => read,
+        Err(e) => return Err(e),
+    };
+    if is_low_surrogate(unit) {
+        return Err("a lone low surrogate in a string");
+    }
+    if !(unit >= 0xD800 && unit < 0xDC00) {
+        return Ok((unit, after));
+    }
+    let lone = "a lone high surrogate in a string";
+    let at = match eat(b, after, b'\\') {
+        Some(p) => p,
+        None => return Err(lone),
+    };
+    let at = match eat(b, at, b'u') {
+        Some(p) => p,
+        None => return Err(lone),
+    };
+    let (low, end) = match hex4(b, at) {
+        Ok(read) => read,
+        Err(e) => return Err(e),
+    };
+    if !is_low_surrogate(low) {
+        return Err(lone);
+    }
+    Ok((0x10000 + (unit - 0xD800) * 1024 + (low - 0xDC00), end))
+}
+
+/// Appends the UTF-8 of `code`, a scalar value (never a surrogate, at most 0x10FFFF).
+#[total]
+fn push_utf8(out: &mut Vec<u8>, code: u32)
+    requires { code ≤ 1114111 }
+{
+    if code < 0x80 {
+        out.push(code as u8);
+    } else if code < 0x800 {
+        out.push((0xC0 + code / 64) as u8);
+        out.push((0x80 + code % 64) as u8);
+    } else if code < 0x10000 {
+        out.push((0xE0 + code / 4096) as u8);
+        out.push((0x80 + code / 64 % 64) as u8);
+        out.push((0x80 + code % 64) as u8);
+    } else {
+        out.push((0xF0 + code / 262144) as u8);
+        out.push((0x80 + code / 4096 % 64) as u8);
+        out.push((0x80 + code / 64 % 64) as u8);
+        out.push((0x80 + code % 64) as u8);
+    }
+}
+
+/// The byte an escape `\e` stands for, other than `\u`.
+#[total]
+fn simple_escape(e: u8) -> Option<u8> {
+    if e == b'"' || e == b'\\' || e == b'/' {
+        Some(e)
+    } else if e == b'b' {
+        Some(8)
+    } else if e == b'f' {
+        Some(12)
+    } else if e == b'n' {
+        Some(b'\n')
+    } else if e == b'r' {
+        Some(b'\r')
+    } else if e == b't' {
+        Some(b'\t')
+    } else {
+        None
+    }
+}
+
+/// A JSON string at `pos`, and where it ends. The text is valid UTF-8 already, so bytes
+/// outside escapes are copied as they are.
+#[total]
+fn string(b: &[u8], pos: usize) -> Parsed<(String, usize)>
+    ensures { (v : _) → result ≡ Ok v → (pos < v.1) × (v.1 ≤ length b.now) }
+{
+    let mut at = match eat(b, pos, b'"') {
+        Some(p) => p,
+        None => return Err("expected a string"),
+    };
+    let mut out: Vec<u8> = Vec::new();
+    'chars: loop {
+        let c = match peek(b, at) {
+            Some(c) => c,
+            None => return Err("a string does not end"),
+        };
+        at += 1;
+        if c == b'"' {
+            break;
+        }
+        if c == b'\\' {
+            let e = match peek(b, at) {
+                Some(e) => e,
+                None => return Err("a string does not end"),
+            };
+            at += 1;
+            if e == b'u' {
+                let (code, end) = match escaped_code_point(b, at) {
+                    Ok(read) => read,
+                    Err(e) => return Err(e),
+                };
+                at = end;
+                push_utf8(&mut out, code);
+            } else {
+                match simple_escape(e) {
+                    Some(byte) => out.push(byte),
+                    None => return Err("an unknown escape in a string"),
+                }
+            }
+        } else if c < 0x20 {
+            return Err("a control character in a string");
+        } else {
+            out.push(c);
+        }
+    }
+    match String::from_utf8(out) {
+        Ok(text) => Ok((text, at)),
+        Err(_) => Err("a string is not UTF-8"),
+    }
+}
+
+/// An unsigned integer that fits a `u32`, written as JSON writes one, and where it
+/// ends.
+#[total]
+fn uint(b: &[u8], pos: usize) -> Parsed<(u32, usize)>
+    requires { pos ≤ length b.now }
+    ensures { (v : _) → result ≡ Ok v → (pos < v.1) × (v.1 ≤ length b.now) }
+{
+    let mut at = pos;
+    let mut n: u32 = 0;
+    while at < b.len() && b[at].is_ascii_digit() {
+        let digit = (b[at] - b'0') as u32;
+        n = match n.checked_mul(10) {
+            Some(tens) => match tens.checked_add(digit) {
+                Some(sum) => sum,
+                None => return Err("a number is too large"),
+            },
+            None => return Err("a number is too large"),
+        };
+        at += 1;
+    }
+    if at == pos {
+        return Err("expected an unsigned integer");
+    }
+    if at - pos > 1 && b[pos] == b'0' {
+        return Err("a number starts with 0");
+    }
+    if at < b.len() && (b[at] == b'.' || b[at] == b'e' || b[at] == b'E') {
+        return Err("expected an unsigned integer");
+    }
+    Ok((n, at))
+}
+
+/// The file's fields as written, before they are checked. For the three optional keys,
+/// `Some(None)` is a `null`.
+#[derive(Drop)]
+struct Fields {
+    v: Option<u32>,
+    id: Option<String>,
+    chain: Option<String>,
+    created: Option<String>,
+    expires: Option<Option<String>>,
+    parent: Option<Option<String>>,
+    revoked: Option<Option<String>>,
+    token_sha256: Option<String>,
+}
+
+#[total]
+fn set<T: Drop>(slot: &mut Option<T>, value: T) -> Parsed<()> {
+    if slot.is_some() {
+        return Err("a key is given twice");
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+/// `null` or a string, and where it ends.
+#[total]
+fn optional_string(b: &[u8], pos: usize) -> Parsed<(Option<String>, usize)>
+    ensures { (v : _) → result ≡ Ok v → (pos < v.1) × (v.1 ≤ length b.now) }
+{
+    match eat_null(b, pos) {
+        Some(end) => Ok((None, end)),
+        None => match string(b, pos) {
+            Ok((text, end)) => Ok((Some(text), end)),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+/// Reads the value of `key` at `pos` into `fields`: where it ends.
+#[total]
+fn read_value(b: &[u8], pos: usize, key: &str, fields: &mut Fields) -> Parsed<usize>
+    requires { pos ≤ length b.now }
+    ensures { (p : ℕ) → result ≡ Ok p → (pos < p) × (p ≤ length b.now) }
+{
+    if key == "v" {
+        let (v, end) = uint(b, pos)?;
+        set(&mut fields.v, v)?;
+        Ok(end)
+    } else if key == "id" {
+        let (text, end) = string(b, pos)?;
+        set(&mut fields.id, text)?;
+        Ok(end)
+    } else if key == "chain" {
+        let (text, end) = string(b, pos)?;
+        set(&mut fields.chain, text)?;
+        Ok(end)
+    } else if key == "created" {
+        let (text, end) = string(b, pos)?;
+        set(&mut fields.created, text)?;
+        Ok(end)
+    } else if key == "expires" {
+        let (text, end) = optional_string(b, pos)?;
+        set(&mut fields.expires, text)?;
+        Ok(end)
+    } else if key == "parent" {
+        let (text, end) = optional_string(b, pos)?;
+        set(&mut fields.parent, text)?;
+        Ok(end)
+    } else if key == "revoked" {
+        let (text, end) = optional_string(b, pos)?;
+        set(&mut fields.revoked, text)?;
+        Ok(end)
+    } else if key == "token_sha256" {
+        let (text, end) = string(b, pos)?;
+        set(&mut fields.token_sha256, text)?;
+        Ok(end)
+    } else {
+        Err("an unknown key")
+    }
+}
+
+#[total]
+fn read_fields(text: &str) -> Parsed<Fields> {
+    let b = text.as_bytes();
+    let mut fields = Fields {
+        v: None,
+        id: None,
+        chain: None,
+        created: None,
+        expires: None,
+        parent: None,
+        revoked: None,
+        token_sha256: None,
+    };
+    let mut at = skip_space(b, 0);
+    at = match eat(b, at, b'{') {
+        Some(p) => p,
+        None => return Err("expected an object"),
+    };
+    at = skip_space(b, at);
+    match eat(b, at, b'}') {
+        Some(p) => at = p,
+        None => {
+            'keys: loop {
+                at = skip_space(b, at);
+                let (key, end) = string(b, at)?;
+                at = skip_space(b, end);
+                at = match eat(b, at, b':') {
+                    Some(p) => p,
+                    None => return Err("expected ':' after a key"),
+                };
+                at = skip_space(b, at);
+                at = read_value(b, at, key.as_str(), &mut fields)?;
+                at = skip_space(b, at);
+                match eat(b, at, b',') {
+                    Some(p) => {
+                        at = p;
+                        continue;
+                    }
+                    None => {}
+                }
+                match eat(b, at, b'}') {
+                    Some(p) => {
+                        at = p;
+                        break;
+                    }
+                    None => return Err("expected ',' or '}'"),
+                }
+            }
+        }
+    }
+    at = skip_space(b, at);
+    if at != b.len() {
+        return Err("text after the object");
+    }
+    Ok(fields)
+}
+
+#[total]
+fn optional_time(field: Option<Option<String>>) -> Parsed<Option<i64>> {
+    match field {
+        Some(Some(text)) => match parse_rfc3339(text.as_str()) {
+            Some(at) => Ok(Some(at)),
+            None => Err("a time is not an RFC 3339 time"),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// The credential a file's text holds, or why it is not one. Its id, and its parent's
+/// if it names one, are credential ids ([`is_id`]), and so safe file names.
+pub fn from_json(text: &str) -> Parsed<Credential>
+    ensures id { (c : types.credential-Credential) → result ≡ Ok c → tk.is_id c.id ≡ true }
+    ensures parent {
+        (c : types.credential-Credential) (p : List ℕ) → result ≡ Ok c → c.parent ≡ Some p → tk.is_id p ≡ true
+    }
+{
+    let Fields { v, id, chain, created, expires, parent, revoked, token_sha256 } = read_fields(text)?;
+    let (v, id, chain, created, token_sha256) = match (v, id, chain, created, token_sha256) {
+        (Some(v), Some(id), Some(chain), Some(created), Some(hash)) => (v, id, chain, created, hash),
+        _ => return Err("a key is missing"),
+    };
+    let token_sha256: [u8; 32] = match hex_decode_32(token_sha256.as_str()) {
+        Some(hash) => hash,
+        None => return Err("token_sha256 is not 64 lowercase hex digits"),
+    };
+    if v != 1 {
+        return Err("v is not 1");
+    }
+    if !is_id(id.as_str()) {
+        return Err("id is not twelve lowercase hex digits");
+    }
+    let parent = match parent {
+        Some(Some(parent)) => {
+            if !is_id(parent.as_str()) {
+                return Err("parent is not twelve lowercase hex digits");
+            }
+            Some(parent)
+        }
+        _ => None,
+    };
+    let chain = match Chain::parse(chain.as_str()) {
+        Ok(chain) => chain,
+        Err(_) => return Err("chain is not a chain"),
+    };
+    let created = match parse_rfc3339(created.as_str()) {
+        Some(at) => at,
+        None => return Err("a time is not an RFC 3339 time"),
+    };
+    let expires = optional_time(expires)?;
+    let revoked = optional_time(revoked)?;
+    Ok(Credential { id, chain, created, expires, revoked, parent, token_sha256 })
+}

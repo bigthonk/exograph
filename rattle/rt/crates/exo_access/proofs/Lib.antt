@@ -11,9 +11,14 @@ from Rattle.exo_access_rt.crate.needs use
     reach-reach_never_grows-returns-clause-written-goal, reach-insert_sorted-returns-then-holds-goal,
     reach-reach_never_grows-returns-clause-decide_read-goal, reach-reach_never_grows-returns-clause-decide_write-goal,
     reach-reach_after-returns-clause-read-goal, reach-reach_after-returns-clause-written-goal,
-    identity-impl-Chain-new-invariant_of-result-2-goal
+    identity-impl-Chain-new-invariant_of-result-2-goal, credential-state-loop-step-preserved-goal,
+    credential-line_top-loop-step-preserved-goal
 
 pub mod Facts
+pub mod Ct
+pub mod Lines
+
+from Rattle.exo_access_rt.crate.proofs.Lines use line-step
 
 from Rattle.exo_access_rt.crate.proofs.Facts use
     has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
@@ -86,3 +91,24 @@ identity-impl-Chain-new-invariant_of-result-2 known =
         λ x get. grind only (known.is_team.ensures.value, known.if-is_team.is, known.element-value.is, elems, get),
         λ j x pos get. inv.2 j x pos (grind only (some_lt ids j x get, done)) get,
         λ a b x y lt ga gb. inv.3 a b x y lt (grind only (some_lt ids b y gb, done)) ga gb) }
+
+-- A step up the line of parents (proofs/Lines.antt).
+pub credential-state-loop-step-preserved {𝓁} : credential-state-loop-step-preserved-goal {𝓁}
+credential-state-loop-step-preserved known =
+    (omega only (known.loop-step.invariant.0),
+     line-step 7 known.args.all.now known.loop-step.current.now known.in-Some-find.field-0.now known.args.credential.now
+        known.args.now known.loop-step.step _ known.in-Some.field-0
+        (grind only (known.wide_words.address_space, known.target-width, known.loop-step-test.is))
+        ((known.is_live.ensures.value).0 known.if-not-is_live.is) known.in-Some.is
+        (grind only (known.find.ensures.value, known.as_str.ensures.value, known.in-Some-find.is))
+        known.loop-step.invariant.1)
+
+pub credential-line_top-loop-step-preserved {𝓁} : credential-line_top-loop-step-preserved-goal {𝓁}
+credential-line_top-loop-step-preserved known =
+    (omega only (known.loop-step.invariant.0),
+     line-step 8 known.args.all.now known.loop-step.current.now known.in-Some-find.field-0.now known.args.credential.now
+        known.args.now known.loop-step.step _ known.in-Some.field-0
+        (grind only (known.wide_words.address_space, known.target-width, known.loop-step-test.is))
+        ((known.is_live.ensures.value).0 known.if-not-is_live.is) known.in-Some.is
+        (grind only (known.find.ensures.value, known.as_str-in-Some.ensures.value, known.in-Some-find.is))
+        known.loop-step.invariant.1)

@@ -4,7 +4,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 # compare every answer with the Rust twin, //rust/crates/exo_access.
 rattle_library(
     name = "exo_access_rt",
-    test_deps = ["//rust/crates/exo_access"],
+    test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_hash",
+    ],
     visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
 )

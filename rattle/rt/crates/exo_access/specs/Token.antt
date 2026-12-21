@@ -1,0 +1,55 @@
+-- Tokens and credential ids (contract 7.4): the twins of src/hex.rt and src/token.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌||◌, ◌+◌,
+    ◌-◌, ◌++◌, ◌/◌, ◌∷◌, ◌≡◌, length
+from native.List use drop, get_elem?, take
+
+-- The lowercase digit of a nibble: `0-9` are 48 to 57, `a-f` are 97 to 102.
+abbrev pub digit : ℕ → ℕ
+digit n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- Two digits a byte, high nibble first.
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (b ∷ rest) = digit (b / 16) ∷ digit (b % 16) ∷ hex rest
+
+-- The value of a lowercase digit.
+abbrev pub val : ℕ → Option ℕ
+val c = cond (leb 48 c && leb c 57) (Some (c - 48)) (cond (leb 97 c && leb c 102) (Some (c - 87)) None)
+
+-- Whether a byte is a lowercase hex digit.
+abbrev pub is_digit : ℕ → Bool
+is_digit c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (c ∷ rest) = is_digit c && all_digits rest
+
+-- A credential id: twelve lowercase hex digits, and so a safe file name.
+abbrev pub is_id : List ℕ → Bool
+is_id s = eqb (length s) 12 && all_digits s
+
+-- "exg_"
+abbrev pub prefix : List ℕ
+prefix = [ 101, 120, 103, 95 ]
+
+-- The bytes `from` to `to` of a text.
+abbrev pub part : ℕ → ℕ → List ℕ → List ℕ
+part from to t = take (to - from) (drop from t)
+
+-- Whether byte `i` of a text is `c`.
+abbrev pub is_byte : Option ℕ → ℕ → Bool
+is_byte None _ = false
+is_byte (Some x) c = eqb x c
+
+abbrev pub byte_is : List ℕ → ℕ → ℕ → Bool
+byte_is t i c = is_byte (get_elem? t i) c
+
+-- `exg_<id>_<secret>`: 81 bytes, the prefix, twelve lowercase hex digits, `_`, and 64
+-- lowercase hex digits.
+abbrev pub is_token : List ℕ → Bool
+is_token t =
+    eqb (length t) 81 && byte_is t 0 101 && byte_is t 1 120 && byte_is t 2 103 && byte_is t 3 95
+    && byte_is t 16 95 && is_id (part 4 16 t) && all_digits (part 17 81 t)

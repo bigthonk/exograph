@@ -1,0 +1,21 @@
+-- The ranges that the calendar functions of src/time.rt work in. Copied from
+-- rattle/rt/crates/exo_vault/specs/Dates.antt, with `small_time` added.
+
+from RattleGenerated.Prelude use ℤ, pos, ◌-ℤ◌, ◌≤ℤ◌
+
+-- Within 2^20 of year 0, either way.
+abbrev pub small_year : ℤ → Type 0
+small_year y = (pos 0 -ℤ pos 1048576 ≤ℤ y) × (y ≤ℤ pos 1048576)
+
+-- Within 2^47 days of 1970-01-01, either way: any `i64` Unix time divided by 86,400 is.
+abbrev pub small_days : ℤ → Type 0
+small_days d = (pos 0 -ℤ pos 140737488355328 ≤ℤ d) × (d ≤ℤ pos 140737488355328)
+
+-- Within 2^29 days of 1970-01-01, either way: the days of any year in `small_year`.
+abbrev pub small_count : ℤ → Type 0
+small_count d = (pos 0 -ℤ pos 536870912 ≤ℤ d) × (d ≤ℤ pos 536870912)
+
+-- Within 2^46 seconds of 1970-01-01, either way: every time `parse_rfc3339` reads (its
+-- years are 0 to 9999), so that adding an hour or ten years to one cannot overflow.
+abbrev pub small_time : ℤ → Type 0
+small_time t = (pos 0 -ℤ pos 70368744177664 ≤ℤ t) × (t ≤ℤ pos 70368744177664)
