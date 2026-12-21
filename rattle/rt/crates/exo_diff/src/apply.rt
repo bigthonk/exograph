@@ -1,0 +1,95 @@
+//! Applying a line diff. `hunks_apply` is true only when the hunks are a well-formed
+//! edit of the old lines into the new lines: in order, separated by an unchanged line,
+//! inside both files, and the unchanged stretches agree.
+
+use crate::hunks::LineHunk;
+use crate::lines::split_lines;
+
+/// Whether `hunks` applied to the lines of `old` give the lines of `new`.
+pub fn hunks_apply(old: &[u8], new: &[u8], hunks: &[LineHunk]) -> bool
+    ensures { result ≡ specs.reconstructs old.now new.now hunks.now }
+{
+    let a = split_lines(old);
+    let b = split_lines(new);
+    let mut at_old = 1usize;
+    let mut at_new = 1usize;
+    let mut i = 0usize;
+    while i < hunks.len() {
+        let h = hunks[i];
+        let os = h.old_start as usize;
+        let ol = h.old_lines as usize;
+        let ns = h.new_start as usize;
+        let nl = h.new_lines as usize;
+        if ol == 0 && nl == 0 {
+            return false;
+        }
+        if i == 0 {
+            if os < at_old || ns < at_new {
+                return false;
+            }
+        } else if os <= at_old || ns <= at_new {
+            return false;
+        }
+        if os < at_old || ns < at_new {
+            return false;
+        }
+        if os - at_old != ns - at_new {
+            return false;
+        }
+        let gap = os - at_old;
+        if at_old - 1 + gap > a.len() || at_new - 1 + gap > b.len() {
+            return false;
+        }
+        let mut k = 0usize;
+        while k < gap {
+            if a[at_old - 1 + k] != b[at_new - 1 + k] {
+                return false;
+            }
+            k += 1;
+        }
+        if ol > a.len() || os - 1 > a.len() - ol {
+            return false;
+        }
+        if nl > b.len() || ns - 1 > b.len() - nl {
+            return false;
+        }
+        at_old = os + ol;
+        at_new = ns + nl;
+        i += 1;
+    }
+    if at_old == 0 || at_new == 0 {
+        return false;
+    }
+    if at_old - 1 > a.len() || at_new - 1 > b.len() {
+        return false;
+    }
+    if a.len() - (at_old - 1) != b.len() - (at_new - 1) {
+        return false;
+    }
+    let tail = a.len() - (at_old - 1);
+    let mut k = 0usize;
+    while k < tail {
+        if a[at_old - 1 + k] != b[at_new - 1 + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Byte equality, for the identity contract.
+pub fn same_bytes(old: &[u8], new: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes old.now new.now }
+{
+    if old.len() != new.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < old.len() {
+        if old[i] != new[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

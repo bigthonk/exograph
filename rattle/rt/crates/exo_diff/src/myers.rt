@@ -1,0 +1,787 @@
+//! The Myers diff of imara-diff (`gix-imara-diff` 0.3.4, `src/myers.rs`,
+//! `myers/preprocess.rs`, `myers/middle_snake.rs`), which is git's `xdiff`: the linear
+//! space variant with git's preprocessing and its two heuristics that cut a long search
+//! short. The histogram diff falls back on it for a region of frequent lines.
+//!
+//! The reference recurses on the lower half of each split and keeps its diagonals behind
+//! raw pointers. Here the halves wait on an explicit stack and the diagonals are one
+//! vector indexed through checked accessors.
+
+use crate::budget::{Budget, Stop, bump, elem, put};
+use crate::histogram::{Region, fill};
+
+/// Minimum edit cost before the snake heuristic applies.
+const HEUR_MIN_COST: u64 = 256;
+/// The least value of the cost at which a search settles for the furthest path.
+const MAX_COST_MIN: u64 = 256;
+/// A run of matches longer than this is a "good" snake.
+const SNAKE_CNT: i64 = 20;
+const K_HEUR: u64 = 4;
+/// A line occurring this often in the other side is "common", whatever the size.
+const MAX_EQLIMIT: u64 = 1024;
+/// Lines looked at on each side of a common line to decide whether to drop it.
+const WINDOW_SIZE: usize = 100;
+
+/// Scratch counts of each token in the two sides of a region, all zero between calls.
+#[derive(Drop)]
+pub(crate) struct Counts {
+    in_before: Vec<u32>,
+    in_after: Vec<u32>,
+}
+
+impl Counts {
+    pub(crate) fn new(num_tokens: usize) -> Counts {
+        Counts {
+            in_before: vec![0; num_tokens],
+            in_after: vec![0; num_tokens],
+        }
+    }
+}
+
+/// git's `xdl_bogosqrt`: a power of two near the square root, rounded up.
+pub(crate) fn bogo_sqrt(val: u64) -> u64 {
+    let nbits = (64 - val.leading_zeros()).div_ceil(2);
+    1u64 << nbits
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub(crate) enum Occ {
+    /// Not in the other side.
+    None,
+    /// In the other side.
+    Some,
+    /// In the other side very often.
+    Common,
+}
+
+/// A side after the lines that cannot match were dropped (and marked changed).
+#[derive(Drop)]
+struct Pruned {
+    tokens: Vec<u32>,
+    /// For each kept token, its position in the whole side.
+    indices: Vec<u32>,
+}
+
+/// Marks the lines of `region` that the Myers diff removes and adds.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn diff(
+    before: &[u32],
+    after: &[u32],
+    region: Region,
+    counts: &mut Counts,
+    removed: &mut [bool],
+    added: &mut [bool],
+    minimal: bool,
+    budget: &mut Budget,
+) -> Result<(), Stop> {
+    let mut r = region;
+    while r.b0 < r.b1 && r.a0 < r.a1 && elem(before, r.b0)? == elem(after, r.a0)? {
+        r.b0 = r.b0.checked_add(1).ok_or(Stop::Internal)?;
+        r.a0 = r.a0.checked_add(1).ok_or(Stop::Internal)?;
+    }
+    while r.b0 < r.b1 && r.a0 < r.a1 {
+        let old_at = r.b1.checked_sub(1).ok_or(Stop::Internal)?;
+        let new_at = r.a1.checked_sub(1).ok_or(Stop::Internal)?;
+        if elem(before, old_at)? != elem(after, new_at)? {
+            break;
+        }
+        r.b1 -= 1;
+        r.a1 -= 1;
+    }
+    if r.b0 == r.b1 {
+        fill(added, r.a0, r.a1)?;
+        return Ok(());
+    }
+    if r.a0 == r.a1 {
+        fill(removed, r.b0, r.b1)?;
+        return Ok(());
+    }
+    // As git does, count over the region before its common ends were trimmed.
+    let len_before = region.b1.checked_sub(region.b0).ok_or(Stop::Internal)?;
+    let len_after = region.a1.checked_sub(region.a0).ok_or(Stop::Internal)?;
+    budget.spend_len(len_before.checked_add(len_after).ok_or(Stop::Internal)?)?;
+    for i in region.b0..region.b1 {
+        let token = elem(before, i)? as usize;
+        bump(&mut counts.in_before, token)?;
+    }
+    for i in region.a0..region.a1 {
+        let token = elem(after, i)? as usize;
+        bump(&mut counts.in_after, token)?;
+    }
+    let file1 = prune(
+        before,
+        r.b0,
+        r.b1,
+        &counts.in_after,
+        eqlimit(len_before, minimal),
+        removed,
+    )?;
+    let file2 = prune(
+        after,
+        r.a0,
+        r.a1,
+        &counts.in_before,
+        eqlimit(len_after, minimal),
+        added,
+    )?;
+    for i in region.b0..region.b1 {
+        let token = elem(before, i)? as usize;
+        put(&mut counts.in_before, token, 0)?;
+    }
+    for i in region.a0..region.a1 {
+        let token = elem(after, i)? as usize;
+        put(&mut counts.in_after, token, 0)?;
+    }
+    let (len1, len2) = (file1.tokens.len(), file2.tokens.len());
+    let ndiags = len1
+        .checked_add(len2)
+        .and_then(|n| n.checked_add(3))
+        .ok_or(Stop::Internal)?;
+    let mut myers = Myers {
+        t1: &file1.tokens,
+        t2: &file2.tokens,
+        kvec: vec![
+            0;
+            ndiags
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(2))
+                .ok_or(Stop::Internal)?
+        ],
+        kforward: len2.checked_add(1).ok_or(Stop::Internal)?,
+        kbackward: ndiags
+            .checked_add(len2)
+            .and_then(|n| n.checked_add(1))
+            .ok_or(Stop::Internal)?,
+        max_cost: bogo_sqrt(ndiags as u64).max(MAX_COST_MIN),
+    };
+    let whole = Slice {
+        lo1: 0,
+        hi1: len1,
+        lo2: 0,
+        hi2: len2,
+        need_min: minimal,
+    };
+    myers.run(
+        whole,
+        &file1.indices,
+        &file2.indices,
+        removed,
+        added,
+        budget,
+    )
+}
+
+fn eqlimit(len: usize, minimal: bool) -> u64 {
+    if minimal {
+        u64::MAX
+    } else {
+        bogo_sqrt(len as u64).min(MAX_EQLIMIT)
+    }
+}
+
+/// Drops from `file[from..to]` the lines that do not occur in the other side, and the
+/// common lines that sit among such lines, marking each dropped line changed.
+fn prune(
+    file: &[u32],
+    from: usize,
+    to: usize,
+    other_counts: &[u32],
+    eqlimit: u64,
+    changed: &mut [bool],
+) -> Result<Pruned, Stop> {
+    let span = to.checked_sub(from).ok_or(Stop::Internal)?;
+    let mut status: Vec<Occ> = Vec::with_capacity(span);
+    for i in from..to {
+        let token = elem(file, i)? as usize;
+        let occurrences = u64::from(elem(other_counts, token)?);
+        status.push(if occurrences == 0 {
+            Occ::None
+        } else if occurrences >= eqlimit {
+            Occ::Common
+        } else {
+            Occ::Some
+        });
+    }
+    let mut out = Pruned {
+        tokens: Vec::new(),
+        indices: Vec::new(),
+    };
+    for i in from..to {
+        let at = i.checked_sub(from).ok_or(Stop::Internal)?;
+        let drop = match elem(&status, at)? {
+            Occ::None => true,
+            Occ::Some => false,
+            Occ::Common => should_prune_common_line(&status, at),
+        };
+        if drop {
+            put(changed, i, true)?;
+        } else {
+            out.tokens.push(elem(file, i)?);
+            out.indices.push(u32::try_from(i).map_err(|_| Stop::Internal)?);
+        }
+    }
+    Ok(out)
+}
+
+/// git's `xdl_clean_mmatch`: a common line is dropped when, in the runs of unmatched and
+/// common lines around it (up to [`WINDOW_SIZE`] each way), the unmatched lines number
+/// more than three times the common ones. The line itself counts twice, as in git.
+pub(crate) fn should_prune_common_line(status: &[Occ], pos: usize) -> bool {
+    let mut unmatched_before = 0usize;
+    let mut common_before = 1usize;
+    let start = pos.saturating_sub(WINDOW_SIZE);
+    let mut i = pos;
+    while i > start {
+        i -= 1;
+        match elem(status, i) {
+            Ok(Occ::None) => unmatched_before = unmatched_before.saturating_add(1),
+            Ok(Occ::Common) => common_before = common_before.saturating_add(1),
+            Ok(Occ::Some) => break,
+            Err(_) => return false,
+        }
+    }
+    if unmatched_before == 0 {
+        return false;
+    }
+    let end = status
+        .len()
+        .min(pos.saturating_add(WINDOW_SIZE).saturating_add(1));
+    let mut unmatched_after = 0usize;
+    let mut common_after = 0usize;
+    for j in pos..end {
+        match elem(status, j) {
+            Ok(Occ::None) => unmatched_after = unmatched_after.saturating_add(1),
+            Ok(Occ::Common) => common_after = common_after.saturating_add(1),
+            Ok(Occ::Some) => break,
+            Err(_) => return false,
+        }
+    }
+    if unmatched_after == 0 {
+        return false;
+    }
+    unmatched_before.saturating_add(unmatched_after)
+        > 3usize.saturating_mul(common_before.saturating_add(common_after))
+}
+
+/// A box of the pruned sides still to diff.
+#[derive(Clone, Copy, Drop)]
+struct Slice {
+    lo1: usize,
+    hi1: usize,
+    lo2: usize,
+    hi2: usize,
+    /// Search this box without the heuristics.
+    need_min: bool,
+}
+
+impl Slice {
+    fn len1(&self) -> Result<i64, Stop> {
+        let n = self.hi1.checked_sub(self.lo1).ok_or(Stop::Internal)?;
+        i64::try_from(n).map_err(|_| Stop::Internal)
+    }
+    fn len2(&self) -> Result<i64, Stop> {
+        let n = self.hi2.checked_sub(self.lo2).ok_or(Stop::Internal)?;
+        i64::try_from(n).map_err(|_| Stop::Internal)
+    }
+}
+
+#[derive(Drop)]
+struct Split {
+    idx1: usize,
+    idx2: usize,
+    minimized_lo: bool,
+    minimized_hi: bool,
+}
+
+#[derive(Drop)]
+struct Myers<'t> {
+    t1: &'t [u32],
+    t2: &'t [u32],
+    /// Furthest positions by diagonal, for the forward and then the backward search.
+    kvec: Vec<i32>,
+    /// Where diagonal 0 of the forward search is in `kvec`.
+    kforward: usize,
+    /// Where diagonal 0 of the backward search is in `kvec`.
+    kbackward: usize,
+    max_cost: u64,
+}
+
+/// One direction of the search for a middle snake: its diagonals in use.
+#[derive(Clone, Copy, Drop)]
+struct Search {
+    back: bool,
+    base: usize,
+    kmin: i64,
+    kmax: i64,
+    dmin: i64,
+    dmax: i64,
+}
+
+#[derive(Drop)]
+enum Step {
+    /// Nothing of note.
+    Nothing,
+    /// A good snake was seen.
+    Snake,
+    /// The two searches met here.
+    Found(i64, i64),
+}
+
+impl Myers<'_> {
+    fn read(&self, s: &Search, k: i64) -> Result<i64, Stop> {
+        let base = i64::try_from(s.base).map_err(|_| Stop::Internal)?;
+        let at = base.checked_add(k).ok_or(Stop::Internal)?;
+        let at = usize::try_from(at).map_err(|_| Stop::Internal)?;
+        match self.kvec.get(at) {
+            Some(x) => Ok(i64::from(*x)),
+            None => Err(Stop::Internal),
+        }
+    }
+
+    fn write(&mut self, s: &Search, k: i64, x: i64) -> Result<(), Stop> {
+        let base = i64::try_from(s.base).map_err(|_| Stop::Internal)?;
+        let at = base.checked_add(k).ok_or(Stop::Internal)?;
+        let at = usize::try_from(at).map_err(|_| Stop::Internal)?;
+        let x = i32::try_from(x).map_err(|_| Stop::Internal)?;
+        match self.kvec.get_mut(at) {
+            Some(cell) => {
+                *cell = x;
+                Ok(())
+            }
+            None => Err(Stop::Internal),
+        }
+    }
+
+    fn run(
+        &mut self,
+        whole: Slice,
+        indices1: &[u32],
+        indices2: &[u32],
+        removed: &mut [bool],
+        added: &mut [bool],
+        budget: &mut Budget,
+    ) -> Result<(), Stop> {
+        let mut stack: Vec<Slice> = vec![whole];
+        while let Some(start) = stack.pop() {
+            let mut s = start;
+            loop {
+                budget.spend(1)?;
+                while s.lo1 < s.hi1 && s.lo2 < s.hi2 && elem(self.t1, s.lo1)? == elem(self.t2, s.lo2)? {
+                    s.lo1 = s.lo1.checked_add(1).ok_or(Stop::Internal)?;
+                    s.lo2 = s.lo2.checked_add(1).ok_or(Stop::Internal)?;
+                }
+                while s.lo1 < s.hi1 && s.lo2 < s.hi2 {
+                    let old_at = s.hi1.checked_sub(1).ok_or(Stop::Internal)?;
+                    let new_at = s.hi2.checked_sub(1).ok_or(Stop::Internal)?;
+                    if elem(self.t1, old_at)? != elem(self.t2, new_at)? {
+                        break;
+                    }
+                    s.hi1 -= 1;
+                    s.hi2 -= 1;
+                }
+                if s.lo1 == s.hi1 {
+                    for i in s.lo2..s.hi2 {
+                        let at = elem(indices2, i)? as usize;
+                        put(added, at, true)?;
+                    }
+                    break;
+                }
+                if s.lo2 == s.hi2 {
+                    for i in s.lo1..s.hi1 {
+                        let at = elem(indices1, i)? as usize;
+                        put(removed, at, true)?;
+                    }
+                    break;
+                }
+                let split = self.split(&s, budget)?;
+                let span1 = s.hi1.checked_sub(s.lo1).ok_or(Stop::Internal)?;
+                let span2 = s.hi2.checked_sub(s.lo2).ok_or(Stop::Internal)?;
+                if split.idx1 > span1 || split.idx2 > span2 {
+                    return Err(Stop::Internal);
+                }
+                let mid1 = s.lo1.checked_add(split.idx1).ok_or(Stop::Internal)?;
+                let mid2 = s.lo2.checked_add(split.idx2).ok_or(Stop::Internal)?;
+                stack.push(Slice {
+                    lo1: s.lo1,
+                    hi1: mid1,
+                    lo2: s.lo2,
+                    hi2: mid2,
+                    need_min: split.minimized_lo,
+                });
+                s = Slice {
+                    lo1: mid1,
+                    hi1: s.hi1,
+                    lo2: mid2,
+                    hi2: s.hi2,
+                    need_min: split.minimized_hi,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn new_search(&mut self, s: &Slice, back: bool) -> Result<Search, Stop> {
+        let dmin = s.len2()?.checked_neg().ok_or(Stop::Internal)?;
+        let dmax = s.len1()?;
+        let kmid = if back {
+            dmin.checked_add(dmax).ok_or(Stop::Internal)?
+        } else {
+            0
+        };
+        let search = Search {
+            back,
+            base: if back { self.kbackward } else { self.kforward },
+            kmin: kmid,
+            kmax: kmid,
+            dmin,
+            dmax,
+        };
+        let start = if back { s.len1()? } else { 0 };
+        self.write(&search, kmid, start)?;
+        Ok(search)
+    }
+
+    /// Widens the diagonals in use by one each way, turning back at the box's edge.
+    fn next_d(&mut self, search: &mut Search) -> Result<(), Stop> {
+        let init = if search.back {
+            i64::from(i32::MAX)
+        } else {
+            i64::from(i32::MIN)
+        };
+        if search.kmin > search.dmin {
+            search.kmin = search.kmin.checked_sub(1).ok_or(Stop::Internal)?;
+            let edge = search.kmin.checked_sub(1).ok_or(Stop::Internal)?;
+            self.write(search, edge, init)?;
+        } else {
+            search.kmin = search.kmin.checked_add(1).ok_or(Stop::Internal)?;
+        }
+        if search.kmax < search.dmax {
+            search.kmax = search.kmax.checked_add(1).ok_or(Stop::Internal)?;
+            let edge = search.kmax.checked_add(1).ok_or(Stop::Internal)?;
+            self.write(search, edge, init)?;
+        } else {
+            search.kmax = search.kmax.checked_sub(1).ok_or(Stop::Internal)?;
+        }
+        Ok(())
+    }
+
+    /// Extends every diagonal of `search` by one edit and the snake after it. With
+    /// `other`, stops where the two searches overlap.
+    fn step(
+        &mut self,
+        s: &Slice,
+        search: &Search,
+        other: Option<&Search>,
+        budget: &mut Budget,
+    ) -> Result<Step, Stop> {
+        let (len1, len2) = (s.len1()?, s.len2()?);
+        let mut res = Step::Nothing;
+        let mut k = search.kmax;
+        while k >= search.kmin {
+            let below = self.read(search, k.checked_sub(1).ok_or(Stop::Internal)?)?;
+            let above = self.read(search, k.checked_add(1).ok_or(Stop::Internal)?)?;
+            let mut idx1 = if search.back {
+                if below < above {
+                    below
+                } else {
+                    above.checked_sub(1).ok_or(Stop::Internal)?
+                }
+            } else if below >= above {
+                below.checked_add(1).ok_or(Stop::Internal)?
+            } else {
+                above
+            };
+            let mut idx2 = idx1.checked_sub(k).ok_or(Stop::Internal)?;
+            let mut off = 0i64;
+            if search.back {
+                if idx1 > 0 && idx2 > 0 && idx1 <= len1 && idx2 <= len2 {
+                    let i0 = usize::try_from(idx1).map_err(|_| Stop::Internal)?;
+                    let j0 = usize::try_from(idx2).map_err(|_| Stop::Internal)?;
+                    let mut i = s.lo1.checked_add(i0).ok_or(Stop::Internal)?;
+                    let mut j = s.lo2.checked_add(j0).ok_or(Stop::Internal)?;
+                    while i > s.lo1 && j > s.lo2 {
+                        let left = i.checked_sub(1).ok_or(Stop::Internal)?;
+                        let right = j.checked_sub(1).ok_or(Stop::Internal)?;
+                        if elem(self.t1, left)? != elem(self.t2, right)? {
+                            break;
+                        }
+                        i -= 1;
+                        j -= 1;
+                        off = off.checked_add(1).ok_or(Stop::Internal)?;
+                    }
+                }
+            } else if idx1 >= 0 && idx2 >= 0 && idx1 < len1 && idx2 < len2 {
+                let i0 = usize::try_from(idx1).map_err(|_| Stop::Internal)?;
+                let j0 = usize::try_from(idx2).map_err(|_| Stop::Internal)?;
+                let mut i = s.lo1.checked_add(i0).ok_or(Stop::Internal)?;
+                let mut j = s.lo2.checked_add(j0).ok_or(Stop::Internal)?;
+                while i < s.hi1 && j < s.hi2 && elem(self.t1, i)? == elem(self.t2, j)? {
+                    i = i.checked_add(1).ok_or(Stop::Internal)?;
+                    j = j.checked_add(1).ok_or(Stop::Internal)?;
+                    off = off.checked_add(1).ok_or(Stop::Internal)?;
+                }
+            }
+            let steps = 1u64
+                .checked_add(u64::try_from(off).map_err(|_| Stop::Internal)?)
+                .ok_or(Stop::Internal)?;
+            budget.spend(steps)?;
+            if off > SNAKE_CNT {
+                res = Step::Snake;
+            }
+            if search.back {
+                idx1 = idx1.checked_sub(off).ok_or(Stop::Internal)?;
+                idx2 = idx2.checked_sub(off).ok_or(Stop::Internal)?;
+            } else {
+                idx1 = idx1.checked_add(off).ok_or(Stop::Internal)?;
+                idx2 = idx2.checked_add(off).ok_or(Stop::Internal)?;
+            }
+            self.write(search, k, idx1)?;
+            if let Some(other) = other {
+                if k >= other.kmin && k <= other.kmax {
+                    let theirs = self.read(other, k)?;
+                    let met = if search.back {
+                        idx1 <= theirs
+                    } else {
+                        theirs <= idx1
+                    };
+                    if met {
+                        return Ok(Step::Found(idx1, idx2));
+                    }
+                }
+            }
+            k = k.checked_sub(2).ok_or(Stop::Internal)?;
+        }
+        Ok(res)
+    }
+
+    /// The furthest point any diagonal of `search` reached: its distance from the corner
+    /// the search started at (as a sum of positions) and its position in the first side.
+    fn best_position(&self, s: &Slice, search: &Search) -> Result<(i64, i64), Stop> {
+        let (len1, len2) = (s.len1()?, s.len2()?);
+        let mut best_distance = if search.back { i64::MAX } else { -1 };
+        let mut best_idx1 = if search.back { i64::from(i32::MAX) } else { -1 };
+        let mut k = search.kmax;
+        while k >= search.kmin {
+            let mut idx1 = self.read(search, k)?;
+            if search.back {
+                idx1 = idx1.max(0);
+            } else {
+                idx1 = idx1.min(len1);
+            }
+            let mut idx2 = idx1.checked_sub(k).ok_or(Stop::Internal)?;
+            if search.back {
+                if idx2 < 0 {
+                    idx1 = k;
+                    idx2 = 0;
+                }
+            } else if idx2 > len2 {
+                idx1 = len2.checked_add(k).ok_or(Stop::Internal)?;
+                idx2 = len2;
+            }
+            let distance = idx1.checked_add(idx2).ok_or(Stop::Internal)?;
+            let better = if search.back {
+                distance < best_distance
+            } else {
+                distance > best_distance
+            };
+            if better {
+                best_distance = distance;
+                best_idx1 = idx1;
+            }
+            k = k.checked_sub(2).ok_or(Stop::Internal)?;
+        }
+        Ok((best_distance, best_idx1))
+    }
+
+    /// git's snake heuristic: among the diagonals of `search`, the point furthest along
+    /// (penalised by its distance from the main diagonal) that ends a run of
+    /// [`SNAKE_CNT`] matches, when it is far enough for the edit cost `ec`.
+    fn found_snake(&self, s: &Slice, search: &Search, ec: u64) -> Result<Option<(i64, i64)>, Stop> {
+        let (len1, len2) = (s.len1()?, s.len2()?);
+        let mut best_score = 0u64;
+        let mut best = (0i64, 0i64);
+        let mut k = search.kmax;
+        while k >= search.kmin {
+            let idx1 = self.read(search, k)?;
+            let idx2 = idx1.checked_sub(k).ok_or(Stop::Internal)?;
+            let snake = SNAKE_CNT as i64;
+            let inside = if search.back {
+                let short1 = len1.checked_sub(snake).ok_or(Stop::Internal)?;
+                let short2 = len2.checked_sub(snake).ok_or(Stop::Internal)?;
+                idx1 >= 0 && idx1 < short1 && idx2 >= 0 && idx2 < short2
+            } else {
+                idx1 >= snake && idx1 < len1 && idx2 >= snake && idx2 < len2
+            };
+            if inside {
+                let distance = if search.back {
+                    let back1 = len1.checked_sub(idx1).ok_or(Stop::Internal)?;
+                    let back2 = len2.checked_sub(idx2).ok_or(Stop::Internal)?;
+                    back1.checked_add(back2).ok_or(Stop::Internal)?
+                } else {
+                    idx1.checked_add(idx2).ok_or(Stop::Internal)?
+                };
+                let score = (distance as u64) + k.unsigned_abs();
+                let limit = K_HEUR.checked_mul(ec).ok_or(Stop::Internal)?;
+                if score > limit && score > best_score && self.is_snake(s, search, idx1, idx2) {
+                    best = (idx1, idx2);
+                    best_score = score;
+                }
+            }
+            k = k.checked_sub(2).ok_or(Stop::Internal)?;
+        }
+        if best_score > 0 {
+            Ok(Some(best))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Whether [`SNAKE_CNT`] matches lie at `(idx1, idx2)` in the direction the search
+    /// came from. The caller has checked that many lines exist.
+    ///
+    /// For the forward search the reference zips the two prefixes and reverses the zip,
+    /// which pairs lines by their distance from the *start* of the shorter prefix, not
+    /// from `(idx1, idx2)`: it compares the same positions of both sides. That decides
+    /// where a long search is cut, so it is kept.
+    fn is_snake(&self, s: &Slice, search: &Search, idx1: i64, idx2: i64) -> bool {
+        let count = SNAKE_CNT as usize;
+        if idx1 < 0 || idx2 < 0 {
+            return false;
+        }
+        if search.back {
+            let i0 = match usize::try_from(idx1) {
+                Ok(i0) => i0,
+                Err(_) => return false,
+            };
+            let j0 = match usize::try_from(idx2) {
+                Ok(j0) => j0,
+                Err(_) => return false,
+            };
+            let i = match s.lo1.checked_add(i0) {
+                Some(i) => i,
+                None => return false,
+            };
+            let j = match s.lo2.checked_add(j0) {
+                Some(j) => j,
+                None => return false,
+            };
+            for n in 0..count {
+                let at1 = match i.checked_add(n) {
+                    Some(at) => at,
+                    None => return false,
+                };
+                let at2 = match j.checked_add(n) {
+                    Some(at) => at,
+                    None => return false,
+                };
+                if at1 >= s.hi1 || at2 >= s.hi2 {
+                    break;
+                }
+                match (elem(self.t1, at1), elem(self.t2, at2)) {
+                    (Ok(left), Ok(right)) => {
+                        if left != right {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            true
+        } else {
+            let shorter = match usize::try_from(idx1.min(idx2)) {
+                Ok(shorter) => shorter,
+                Err(_) => return false,
+            };
+            for n in 0..count {
+                if n >= shorter {
+                    break;
+                }
+                let at = shorter.saturating_sub(1).saturating_sub(n);
+                let at1 = match s.lo1.checked_add(at) {
+                    Some(at1) => at1,
+                    None => return false,
+                };
+                let at2 = match s.lo2.checked_add(at) {
+                    Some(at2) => at2,
+                    None => return false,
+                };
+                match (elem(self.t1, at1), elem(self.t2, at2)) {
+                    (Ok(left), Ok(right)) => {
+                        if left != right {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            true
+        }
+    }
+
+    /// Where to cut the box in two: the middle snake, or a point a heuristic settles for.
+    fn split(&mut self, s: &Slice, budget: &mut Budget) -> Result<Split, Stop> {
+        let mut forward = self.new_search(s, false)?;
+        let mut backward = self.new_search(s, true)?;
+        let span = s.len2()?.checked_sub(s.len1()?).ok_or(Stop::Internal)?;
+        let is_odd = span & 1 != 0;
+        let mut ec = 0u64;
+        loop {
+            ec = ec.checked_add(1).ok_or(Stop::Internal)?;
+            let mut found_snake = false;
+            self.next_d(&mut forward)?;
+            let meet = if is_odd { Some(&backward) } else { None };
+            match self.step(s, &forward, meet, budget)? {
+                Step::Nothing => {}
+                Step::Snake => found_snake = true,
+                Step::Found(idx1, idx2) => return exact_split(idx1, idx2),
+            }
+            self.next_d(&mut backward)?;
+            let meet = if is_odd { None } else { Some(&forward) };
+            match self.step(s, &backward, meet, budget)? {
+                Step::Nothing => {}
+                Step::Snake => found_snake = true,
+                Step::Found(idx1, idx2) => return exact_split(idx1, idx2),
+            }
+            if s.need_min {
+                continue;
+            }
+            if found_snake && ec > HEUR_MIN_COST {
+                if let Some((idx1, idx2)) = self.found_snake(s, &forward, ec)? {
+                    return make_split(idx1, idx2, true, false);
+                }
+                if let Some((idx1, idx2)) = self.found_snake(s, &backward, ec)? {
+                    return make_split(idx1, idx2, false, true);
+                }
+            }
+            if ec >= self.max_cost {
+                break;
+            }
+        }
+        let (distance_forward, idx1_forward) = self.best_position(s, &forward)?;
+        let (distance_backward, idx1_backward) = self.best_position(s, &backward)?;
+        let both = s.len1()?.checked_add(s.len2()?).ok_or(Stop::Internal)?;
+        let rest = both.checked_sub(distance_backward).ok_or(Stop::Internal)?;
+        if distance_forward > rest {
+            let idx2 = distance_forward.checked_sub(idx1_forward).ok_or(Stop::Internal)?;
+            make_split(idx1_forward, idx2, true, false)
+        } else {
+            let idx2 = distance_backward
+                .checked_sub(idx1_backward)
+                .ok_or(Stop::Internal)?;
+            make_split(idx1_backward, idx2, false, true)
+        }
+    }
+}
+
+fn exact_split(idx1: i64, idx2: i64) -> Result<Split, Stop> {
+    make_split(idx1, idx2, true, true)
+}
+
+fn make_split(idx1: i64, idx2: i64, minimized_lo: bool, minimized_hi: bool) -> Result<Split, Stop> {
+    Ok(Split {
+        idx1: usize::try_from(idx1).map_err(|_| Stop::Internal)?,
+        idx2: usize::try_from(idx2).map_err(|_| Stop::Internal)?,
+        minimized_lo,
+        minimized_hi,
+    })
+}

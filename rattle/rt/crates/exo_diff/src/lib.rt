@@ -1,0 +1,93 @@
+//! exo_diff_rt: the line diff and the blame of the Exograph memory server, in plain Rattle.
+//!
+//! Same behaviour as `//rust/crates/exo_diff`. Contracts prove that applying a diff to
+//! the old lines gives the new lines, and that `diff_lines(a, a)` is empty.
+
+#![targets("x86_64-linux")]
+
+mod apply;
+mod blame;
+mod budget;
+mod histogram;
+mod hunks;
+mod lines;
+mod myers;
+mod ordmap;
+mod post;
+
+pub use apply::{hunks_apply, same_bytes};
+pub use blame::{
+    BLAME_MAX_COMMITS, BLAME_MAX_DIFF_LINES, BlameError, BlameHunk, BlameLimits, History, blame,
+    blame_since,
+};
+pub use hunks::{
+    Cut, Limits, LineDiff, LineHunk, LineMap, MAX_DIFF_WORK, MAX_DIFFED_LINES, count_lines,
+    diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
+    whole_file_hunks,
+};
+pub use lines::{Interned, intern, split_lines};
+
+#[cfg(test)]
+mod differential;
+#[cfg(test)]
+mod tests;
+
+/// Whether the two contents together have fewer than `i32::MAX` lines, so `intern` can number them.
+fn intern_fits(old: &[u8], new: &[u8]) -> bool
+    ensures { result ≡ specs.intern_fits old.now new.now }
+{
+    let old_lines = split_lines(old).len();
+    let new_lines = split_lines(new).len();
+    match old_lines.checked_add(new_lines) {
+        Some(total) => total < (i32::MAX as usize),
+        None => false,
+    }
+}
+
+/// The algorithm's hunks, replaced when they do not reconstruct `new` from `old`, and
+/// emptied when the contents are equal and `intern` can number their lines.
+fn checked_diff(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+    ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
+    ensures same {
+        specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
+    }
+{
+    let mut diff = hunks::diff_lines_limited(old, new, limits);
+    if same_bytes(old, new) && intern_fits(old, new) && !diff.hunks.is_empty() {
+        diff.hunks = Vec::new();
+        diff.cut = None;
+    }
+    if !hunks_apply(old, new, &diff.hunks) {
+        diff.hunks = whole_file_hunks(old, new);
+        diff.cut = Some(Cut::Internal);
+    }
+    diff
+}
+
+/// The line diff from `old` to `new`. Applying the hunks to the old lines gives the new
+/// lines. When the contents are equal and hold fewer than 2^31 lines together, the diff
+/// is empty.
+pub fn diff_lines(old: &[u8], new: &[u8]) -> Vec<LineHunk>
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+    ensures applied { specs.reconstructs old.now new.now result ≡ true }
+    ensures same {
+        specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result ≡ []
+    }
+{
+    checked_diff(old, new, Limits::DEFAULT).hunks
+}
+
+/// [`diff_lines`] under the given limits, saying whether a limit cut it.
+pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+    ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
+    ensures same {
+        specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
+    }
+{
+    checked_diff(old, new, limits)
+}

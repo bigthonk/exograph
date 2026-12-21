@@ -1,0 +1,563 @@
+//! The twin's public unit tests, checked against the same expected hunks and against
+//! `//rust/crates/exo_diff`.
+#![dialect(Rust)]
+
+use crate::blame::Heap;
+use crate::hunks::{
+    count_lines, diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
+    whole_file_hunks, Cut, Limits, LineHunk, LineMap,
+};
+use crate::lines::{intern, intern_hashed, intern_sorted, split_lines};
+use crate::myers::{bogo_sqrt, should_prune_common_line, Occ};
+use crate::ordmap::OrdMap;
+use crate::post::{indent_of_line, split_score, Indents};
+use crate::{diff_lines, diff_lines_limited};
+
+#[unconfined]
+fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineHunk {
+    LineHunk {
+        old_start,
+        old_lines,
+        new_start,
+        new_lines,
+    }
+}
+
+#[unconfined]
+fn tuples(hunks: &[LineHunk]) -> Vec<(u32, u32, u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+        i += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn line_diffs() {
+    let old = b"a\nb\nc\nd\n";
+    let new = b"a\nB\nc\nd\ne\n";
+    let hunks = diff_lines(old, new);
+    assert_eq!(
+        tuples(&hunks),
+        [(2, 1, 2, 1), (5, 0, 5, 1)]
+    );
+    assert_eq!(line_counts(&hunks), (2, 1));
+    assert!(diff_lines(old, old).is_empty());
+    assert_eq!(tuples(&diff_lines(b"", b"x\ny\n")), [(1, 0, 1, 2)]);
+    assert_eq!(tuples(&diff_lines(b"x\ny\n", b"")), [(1, 2, 1, 0)]);
+    assert!(is_binary(b"\x89PNG\x00\x01"));
+    assert!(!is_binary(b"plain text\n"));
+    assert!(!is_binary(b""));
+    assert_eq!(
+        tuples(&diff_lines(old, new)),
+        {
+            let twin = exo_diff::diff_lines(old, new);
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < twin.len() {
+                let h = twin[i];
+                out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+                i += 1;
+            }
+            out
+        }
+    );
+}
+
+#[test]
+#[unconfined]
+fn is_binary_looks_at_the_first_8000_bytes() {
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    while i < 9000 {
+        bytes.push(b'a');
+        i += 1;
+    }
+    bytes[8000] = 0;
+    assert!(!is_binary(&bytes));
+    bytes[7999] = 0;
+    assert!(is_binary(&bytes));
+    assert!(is_binary(&[0]));
+}
+
+#[test]
+#[unconfined]
+fn diff_work_counts_the_lines_between_the_common_ends() {
+    assert_eq!(diff_work(b"a\nb\nc\n", b"a\nx\ny\nc\n"), 3);
+    assert_eq!(diff_work(b"a\n", b"a\n"), 0);
+    assert_eq!(diff_work(b"a\na\n", b"a\n"), 1);
+    assert_eq!(diff_work(b"", b"a\n"), 1);
+    assert_eq!(diff_work(b"a\nb", b"a\nb\n"), 0);
+    assert_eq!(count_lines(b"a\nb\nc"), 3);
+    assert_eq!(count_lines(b""), 0);
+}
+
+#[test]
+#[unconfined]
+fn whole_file_hunks_cover_each_side() {
+    assert_eq!(tuples(&whole_file_hunks(b"", b"a\nb\n")), [(1, 0, 1, 2)]);
+    assert_eq!(tuples(&whole_file_hunks(b"a\nb\nc", b"")), [(1, 3, 1, 0)]);
+    assert_eq!(tuples(&whole_file_hunks(b"target", b"a\nb\n")), [(1, 1, 1, 2)]);
+    assert!(whole_file_hunks(b"", b"").is_empty());
+    assert_eq!(
+        tuples(&diff_lines(b"a\nb\nc\n", b"a\nB\nc\nd\n")),
+        [(2, 1, 2, 1), (4, 0, 4, 1)]
+    );
+    assert!(diff_lines(b"a\n", b"a\n").is_empty());
+}
+
+#[test]
+#[unconfined]
+fn overlaps_is_inclusive_and_does_not_overflow() {
+    assert!(overlaps(3, 1, &[(3, 3)]));
+    assert!(overlaps(1, 3, &[(3, 9)]));
+    assert!(!overlaps(1, 2, &[(3, 9)]));
+    assert!(!overlaps(10, 5, &[(3, 9)]));
+    assert!(overlaps(9, 5, &[(3, 9)]));
+    assert!(!overlaps(5, 0, &[(1, 9)]));
+    assert!(overlaps(u32::MAX, u32::MAX, &[(u32::MAX, u32::MAX)]));
+    assert!(!overlaps(u32::MAX, 1, &[(1, 5)]));
+    assert!(!hunks_touch(&[], &[(1, 2)], &[(1, 2)]));
+}
+
+#[test]
+#[unconfined]
+fn lines_keep_their_line_feed() {
+    assert!(split_lines(b"").is_empty());
+    let split = split_lines(b"a\nb");
+    assert_eq!(split.len(), 2);
+    assert_eq!(split[0], b"a\n");
+    assert_eq!(split[1], b"b");
+    let split = split_lines(b"a\nb\n");
+    assert_eq!(split[0], b"a\n");
+    assert_eq!(split[1], b"b\n");
+}
+
+#[test]
+#[unconfined]
+fn the_line_limit_counts_the_lines_between_the_common_ends() {
+    let limits = Limits {
+        max_lines: 10,
+        max_work: crate::MAX_DIFF_WORK,
+    };
+    let old = b"old 0\nold 1\nold 2\nold 3\nold 4\n";
+    let new = b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, None);
+    assert_eq!(tuples(&diff.hunks), [(1, 5, 1, 5)]);
+    let new = b"new 0\nnew 1\nnew 2\nnew 3\nnew 4\nnew 5\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, Some(Cut::Lines));
+    assert_eq!(tuples(&diff.hunks), [(1, 5, 1, 6)]);
+    let twin = exo_diff::diff_lines_limited(
+        old,
+        new,
+        exo_diff::Limits {
+            max_lines: 10,
+            max_work: exo_diff::MAX_DIFF_WORK,
+        },
+    );
+    assert_eq!(diff.cut.is_some(), twin.cut.is_some());
+    assert_eq!(diff.hunks.len(), twin.hunks.len());
+    let old = b"head 0\nhead 1\nhead 2\nhead 3\nold 0\nold 1\nold 2\nold 3\nold 4\nold 5\nold 6\nold 7\nold 8\nold 9\nold 10\nold 11\nold 12\nold 13\nold 14\nold 15\nold 16\nold 17\nold 18\nold 19\nold 20\nold 21\nold 22\nold 23\nold 24\nold 25\nold 26\nold 27\nold 28\nold 29\ntail 0\ntail 1\ntail 2\n";
+    let new = b"head 0\nhead 1\nhead 2\nhead 3\nnew 0\nnew 1\ntail 0\ntail 1\ntail 2\n";
+    let diff = diff_lines_limited(old, new, limits);
+    assert_eq!(diff.cut, Some(Cut::Lines));
+    assert_eq!(tuples(&diff.hunks), [(5, 30, 5, 2)]);
+    assert_eq!(diff_work(old, new), 32);
+}
+
+#[test]
+#[unconfined]
+fn hostile_bytes_are_ordinary_line_content() {
+    assert_eq!(tuples(&diff_lines(b"a\0b\nc\n", b"a\0b\nd\n")), [(2, 1, 2, 1)]);
+    assert_eq!(tuples(&diff_lines(b"\xff\xfe\n", b"\xff\n")), [(1, 1, 1, 1)]);
+    let old = b"a\nb\nc\nd\ne\nf\ng\nh\n";
+    let new = b"h\ng\nf\ne\nd\nc\nb\na\n";
+    let native = diff_lines(old, new);
+    let twin = exo_diff::diff_lines(old, new);
+    assert_eq!(native.len(), twin.len());
+    let limited = diff_lines_limited(
+        old,
+        new,
+        Limits {
+            max_lines: Limits::DEFAULT.max_lines,
+            max_work: 1,
+        },
+    );
+    assert_eq!(limited.cut, Some(Cut::Work));
+    assert!(limited.work <= 1);
+}
+
+#[test]
+#[unconfined]
+fn hunks_touch_symbols_as_the_reference_decides() {
+    let hunks = [hunk(10, 0, 10, 4), hunk(11, 1, 16, 1), hunk(13, 4, 18, 0)];
+    assert!(hunks_touch(&hunks, &[(10, 12)], &[(15, 17)]));
+    assert!(!hunks_touch(&hunks, &[(1, 3)], &[(1, 3)]));
+    assert!(!hunks_touch(&hunks, &[(5, 8)], &[(5, 8)]));
+    let one = [hunk(6, 1, 6, 1)];
+    assert!(hunks_touch(&one, &[(1, 20)], &[(1, 20)]));
+    assert!(hunks_touch(&one, &[(5, 8)], &[(5, 8)]));
+    assert!(!hunks_touch(&one, &[(10, 12)], &[(10, 12)]));
+    let inserted = [hunk(4, 0, 4, 2)];
+    assert!(!hunks_touch(&inserted, &[(1, 3)], &[(1, 3)]));
+    assert!(!hunks_touch(&inserted, &[(5, 7)], &[(7, 9)]));
+    assert!(hunks_touch(&[hunk(6, 0, 6, 1)], &[(5, 7)], &[(5, 8)]));
+    assert!(hunks_touch(&[hunk(2, 1, 2, 0)], &[(1, 3)], &[(1, 2)]));
+    assert!(!hunks_touch(&[hunk(2, 1, 2, 0)], &[(5, 7)], &[(4, 6)]));
+    assert!(hunks_touch(&[hunk(3, 3, 3, 0)], &[(1, 2), (4, 5)], &[(1, 2)]));
+    assert!(!hunks_touch(&[], &[(1, 2)], &[(1, 2)]));
+    assert!(!hunks_touch(&[hunk(1, 1, 1, 1)], &[], &[]));
+}
+
+#[test]
+#[unconfined]
+fn lines_map_across_a_diff_and_back() {
+    let hunks = [hunk(2, 1, 2, 3), hunk(6, 2, 8, 0)];
+    assert_eq!(new_to_old(&hunks, 1), Some(LineMap::Line(1)));
+    assert_eq!(new_to_old(&hunks, 2), Some(LineMap::Changed(0)));
+    assert_eq!(new_to_old(&hunks, 4), Some(LineMap::Changed(0)));
+    assert_eq!(new_to_old(&hunks, 5), Some(LineMap::Line(3)));
+    assert_eq!(new_to_old(&hunks, 7), Some(LineMap::Line(5)));
+    assert_eq!(new_to_old(&hunks, 8), Some(LineMap::Line(8)));
+    assert_eq!(old_to_new(&hunks, 6), Some(LineMap::Changed(1)));
+    assert_eq!(old_to_new(&hunks, 7), Some(LineMap::Changed(1)));
+    assert_eq!(old_to_new(&hunks, 8), Some(LineMap::Line(8)));
+    assert_eq!(new_to_old(&hunks, 0), None);
+    assert_eq!(old_to_new(&[], u32::MAX), Some(LineMap::Line(u32::MAX)));
+    assert_eq!(new_to_old(&[hunk(1, 0, 1, 5)], 3), Some(LineMap::Changed(0)));
+    assert_eq!(old_to_new(&[hunk(1, 0, 1, u32::MAX)], u32::MAX), None);
+}
+
+#[test]
+#[unconfined]
+fn tokens_number_lines_by_first_appearance() {
+    let input = intern(b"b\na\nb\nc", b"c\nc\nb\nd\n").unwrap();
+    assert_eq!(input.before, [0, 1, 0, 2]);
+    assert_eq!(input.after, [3, 3, 0, 4]);
+    assert_eq!(input.lines.len(), 5);
+    assert_eq!(input.lines[0], b"b\n");
+    assert_eq!(input.lines[1], b"a\n");
+    assert_eq!(input.lines[2], b"c");
+    assert_eq!(input.lines[3], b"c\n");
+    assert_eq!(input.lines[4], b"d\n");
+    let empty = intern(b"", b"").unwrap();
+    assert!(empty.before.is_empty() && empty.after.is_empty() && empty.lines.is_empty());
+}
+
+#[test]
+#[unconfined]
+fn literal_cases_match_the_reference() {
+    assert_eq!(
+        tuples(&diff_lines(
+            b"if x {\n    a();\n}\n",
+            b"if x {\n    a();\n}\nif y {\n    b();\n}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"fn f() {\n    if a {\n        one();\n    }\n}\n",
+            b"fn f() {\n    if b {\n        two();\n    }\n    if a {\n        one();\n    }\n}\n"
+        )),
+        [(2, 0, 2, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(b"a\nb\nc\n", b"a\r\nb\nc\r\n")),
+        [(1, 1, 1, 1), (3, 1, 3, 1)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(b"\na\n\n\nb\n", b"\na\n\n\n\nb\n")),
+        [(5, 0, 5, 1)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"one\ntwo\nthree\nfour\nfive\nsix\n",
+            b"four\nfive\nsix\none\ntwo\nthree\n"
+        )),
+        [(1, 3, 1, 0), (7, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"/// Doc a.\nfn a() {}\n\n/// Doc c.\nfn c() {}\n",
+            b"/// Doc a.\nfn a() {}\n\n/// Doc b.\nfn b() {}\n\n/// Doc c.\nfn c() {}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(
+        tuples(&diff_lines(
+            b"\tif a {\n\t    x\n\t}\n",
+            b"\tif a {\n\t    x\n\t}\n\tif b {\n\t    y\n\t}\n"
+        )),
+        [(4, 0, 4, 3)]
+    );
+    assert_eq!(tuples(&diff_lines(b"a\nb\n", b"c\nd\ne\n")), [(1, 2, 1, 3)]);
+    assert_eq!(tuples(&diff_lines(b"a\nb\n", b"")), [(1, 2, 1, 0)]);
+}
+
+#[test]
+#[unconfined]
+fn the_table_and_the_sort_give_the_same_tokens() {
+    let lines = split_lines(b"b\na\nb\nc\nc\nc\nb\nd\n");
+    let hashed = intern_hashed(&lines, 8 * lines.len() + 64).unwrap();
+    let sorted = intern_sorted(&lines).unwrap();
+    assert_eq!(hashed, sorted);
+    let mut i = 0;
+    while i < lines.len() {
+        let mut j = 0;
+        while j < lines.len() {
+            assert_eq!(hashed[i] == hashed[j], lines[i] == lines[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_flooded_table_gives_way_to_the_sort() {
+    let mut data = Vec::new();
+    let mut i = 0;
+    while i < 120 {
+        data.push(b'a' + ((i % 26) as u8));
+        data.push(b'0' + ((i / 26) as u8));
+        data.push(b'\n');
+        i += 1;
+    }
+    let lines = split_lines(&data);
+    assert!(lines.len() > 100);
+    assert_eq!(intern_hashed(&lines, lines.len() - 1), None);
+    assert_eq!(intern_hashed(&lines, 0), None);
+    assert_eq!(intern_hashed(&[], 0), Some(Vec::new()));
+    let sorted = intern_sorted(&lines).unwrap();
+    assert_eq!(sorted.len(), lines.len());
+    let input = intern(&data, b"").unwrap();
+    assert_eq!(input.before, sorted);
+}
+
+#[test]
+#[unconfined]
+fn the_ordered_map_is_a_map() {
+    let mut map: OrdMap<u32, u32> = OrdMap::new();
+    let mut keys = Vec::new();
+    let mut values = Vec::new();
+    let mut seed = 3u64;
+    let mut n = 0;
+    while n < 200 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let key = ((seed >> 33) % 80) as u32;
+        let value = ((seed >> 17) % 50) as u32;
+        let mut found = None;
+        let mut i = 0;
+        while i < keys.len() {
+            if keys[i] == key {
+                found = Some(values[i]);
+            }
+            i += 1;
+        }
+        assert_eq!(map.get(key), found);
+        let added = map.insert(key, value);
+        assert_eq!(added, found.is_none());
+        if found.is_none() {
+            keys.push(key);
+            values.push(value);
+        }
+        n += 1;
+    }
+    let mut key = 0;
+    while key < 90 {
+        let mut found = None;
+        let mut i = 0;
+        while i < keys.len() {
+            if keys[i] == key {
+                found = Some(values[i]);
+            }
+            i += 1;
+        }
+        assert_eq!(map.get(key), found);
+        key += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn common_line_pruning_ignores_distant_context() {
+    let mut status = Vec::new();
+    let mut i = 0;
+    while i < 700 {
+        if i >= 100 && i < 450 {
+            status.push(Occ::None);
+        } else if i >= 450 && i < 550 {
+            status.push(Occ::Common);
+        } else if i >= 550 && i < 600 {
+            status.push(Occ::None);
+        } else {
+            status.push(Occ::Some);
+        }
+        i += 1;
+    }
+    assert!(!should_prune_common_line(&status, 500));
+}
+
+#[test]
+#[unconfined]
+fn candidate_line_counts_exactly_twice() {
+    assert!(!prune_run(3, 3));
+    assert!(prune_run(3, 4));
+}
+
+#[unconfined]
+fn prune_run(before: usize, after: usize) -> bool {
+    let mut status = Vec::new();
+    let mut i = 0;
+    while i < 40 {
+        status.push(Occ::Some);
+        i += 1;
+    }
+    let pos = 20;
+    let mut k = pos - before;
+    while k < pos {
+        status[k] = Occ::None;
+        k += 1;
+    }
+    status[pos] = Occ::Common;
+    let mut k = pos + 1;
+    while k <= pos + after {
+        status[k] = Occ::None;
+        k += 1;
+    }
+    should_prune_common_line(&status, pos)
+}
+
+#[test]
+#[unconfined]
+fn forward_scan_reaches_a_hundred_lines_past_the_candidate() {
+    let pos = 120;
+    let mut status = Vec::new();
+    let mut i = 0;
+    while i < 300 {
+        status.push(Occ::Some);
+        i += 1;
+    }
+    let mut k = pos - 3;
+    while k < pos {
+        status[k] = Occ::None;
+        k += 1;
+    }
+    let mut k = pos;
+    while k < pos + 25 {
+        status[k] = Occ::Common;
+        k += 1;
+    }
+    let mut k = pos + 25;
+    while k <= pos + 100 {
+        status[k] = Occ::None;
+        k += 1;
+    }
+    assert!(should_prune_common_line(&status, pos));
+    status[pos + 100] = Occ::Some;
+    assert!(!should_prune_common_line(&status, pos));
+}
+
+#[test]
+#[unconfined]
+fn bogo_sqrt_is_gits() {
+    let cases = [
+        0u64,
+        1,
+        2,
+        3,
+        4,
+        5,
+        15,
+        16,
+        17,
+        255,
+        256,
+        1 << 20,
+        (1 << 20) + 1,
+        u32::MAX as u64,
+    ];
+    let mut c = 0;
+    while c < cases.len() {
+        let n = cases[c];
+        let (mut i, mut m) = (1u64, n);
+        while m > 0 {
+            i <<= 1;
+            m >>= 2;
+        }
+        assert_eq!(bogo_sqrt(n), i);
+        c += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn indents_are_gits() {
+    assert_eq!(indent_of_line(b"x\n"), 0);
+    assert_eq!(indent_of_line(b"   x\n"), 3);
+    assert_eq!(indent_of_line(b"\tx"), 8);
+    assert_eq!(indent_of_line(b"  \tx"), 8);
+    assert_eq!(indent_of_line(b"\t  x"), 10);
+    assert_eq!(indent_of_line(b"\r\n"), 255);
+    assert_eq!(indent_of_line(b" \t \x0c\n"), 255);
+    assert_eq!(indent_of_line(b""), 255);
+    let mut spaces = Vec::new();
+    let mut i = 0;
+    while i < 255 {
+        spaces.push(b' ');
+        i += 1;
+    }
+    assert_eq!(indent_of_line(&spaces), 200);
+    let mut tabs = Vec::new();
+    let mut i = 0;
+    while i < 40 {
+        tabs.push(b'\t');
+        i += 1;
+    }
+    assert_eq!(indent_of_line(&tabs), 200);
+    let lines: [&[u8]; 2] = [b"\n", b"code\n"];
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < 300 {
+        tokens.push(1u32);
+        i += 1;
+    }
+    tokens.push(0);
+    tokens.push(0);
+    tokens.push(0);
+    let mut indents = Indents::new(&lines);
+    let at_blanks = split_score(&tokens, tokens.len() - 4, &mut indents);
+    let in_code = split_score(&tokens, 100, &mut indents);
+    assert_eq!((in_code.indent, in_code.penalty), (0, 0));
+    assert_eq!((at_blanks.indent, at_blanks.penalty), (0, 0));
+    let on_blank = split_score(&tokens, tokens.len() - 3, &mut indents);
+    assert_eq!((on_blank.indent, on_blank.penalty), (-1, -30 * 3 + 6 * 3));
+}
+
+#[test]
+#[unconfined]
+fn the_heap_pops_equal_keys_in_a_fixed_order() {
+    let mut heap: Heap<i64, u32> = Heap::new();
+    heap.push(1, 0);
+    heap.push(3, 1);
+    heap.push(2, 2);
+    heap.push(3, 3);
+    heap.push(1, 4);
+    heap.push(3, 5);
+    heap.push(2, 6);
+    assert_eq!(heap.pop(), Some((3, 1)));
+    assert_eq!(heap.pop(), Some((3, 5)));
+    assert_eq!(heap.pop(), Some((3, 3)));
+    assert_eq!(heap.pop(), Some((2, 2)));
+    assert_eq!(heap.pop(), Some((2, 6)));
+    assert_eq!(heap.pop(), Some((1, 0)));
+    assert_eq!(heap.pop(), Some((1, 4)));
+    assert_eq!(heap.pop(), None);
+    assert!(heap.is_empty());
+}
