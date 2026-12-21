@@ -298,5 +298,6 @@ inflate-header = record {
       × Short now.length_lengths
       × (header (unread now.args.bits.old.word now.args.bits.old.count now.args.bits.old.next now.input.now)
           ≡ triples now.hlit now.hdist read (now.i-end - now.i)
-              (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now));
+              (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now))
+      × (now.bits.old.next ≤ length now.input.now);
 }

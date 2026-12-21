@@ -1,0 +1,139 @@
+-- The parser of a dynamic block's header (specs/Deflate.antt, `header`), step by step, and
+-- what its checks say of the two codes.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌, min
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use
+    Short, both_codes, no_triple, short-take, triples, with_code
+from Rattle.exo_inflate_rt.specs.Bits use number
+from Rattle.exo_inflate_rt.specs.Deflate use header, length_code, runs
+from Rattle.exo_inflate_rt.specs.Huffman use count, is_complete, is_empty, is_lone, used
+from Rattle.exo_inflate_rt.specs.Parser use and_then, pure, if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use drop, get_or, get_or-drop, take, take-take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the counts
+
+pub header-no-hlit : {s : List ℕ} → number 5 s ≡ none → header s ≡ none
+unfolding header and_then
+header-no-hlit e = rw e refl
+
+mod _ {s s1 : List ℕ} {hl : ℕ} (e1 : number 5 s ≡ some (hl, s1)) where
+  unfolding header and_then
+
+  pub header-no-hdist : number 5 s1 ≡ none → header s ≡ none
+  header-no-hdist e = rw (e1, e) refl
+
+  mod _ {s2 : List ℕ} {hd : ℕ} (e2 : number 5 s1 ≡ some (hd, s2)) where
+    pub header-no-hclen : number 4 s2 ≡ none → header s ≡ none
+    header-no-hclen e = rw (e1, e2, e) refl
+
+    mod _ {s3 : List ℕ} {hc : ℕ} (e3 : number 4 s2 ≡ some (hc, s3)) where
+      unfolding if◌then◌else◌ triples
+
+      pub header-bad-counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ false → header s ≡ none
+      header-bad-counts c = rw (e1, e2, e3, c) refl
+
+      pub header-counts :
+          (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true → header s ≡ triples hl hd [] (hc + 4) s3
+      header-counts c = rw (e1, e2, e3, c) refl
+
+-- ---- the code length code, and the lengths that it gives
+
+pub code-incomplete : {hl hd : ℕ} {code s : List ℕ}
+    → is_complete code ≡ false → with_code hl hd code s ≡ none
+unfolding and_then if◌then◌else◌
+code-incomplete e = rw e refl
+
+pub code-no-runs : {hl hd : ℕ} {code s : List ℕ}
+    → is_complete code ≡ true → runs code (hl + 257 + (hd + 1)) s ≡ none → with_code hl hd code s ≡ none
+unfolding and_then if◌then◌else◌
+code-no-runs c e = rw (c, e) refl
+
+pub code-runs : {hl hd : ℕ} {code s ls rest : List ℕ}
+    → is_complete code ≡ true
+    → runs code (hl + 257 + (hd + 1)) s ≡ some (ls, rest)
+    → with_code hl hd code s ≡ both_codes (take (hl + 257) ls) (drop (hl + 257) ls) rest
+unfolding and_then if◌then◌else◌
+code-runs c e = rw (c, e) refl
+
+-- the header, once its code length code is read
+pub has-code : {hl hd n : ℕ} {read ll s rest : List ℕ}
+    → ll ≡ length_code read
+    → header s ≡ triples hl hd read n rest
+    → n ≡ 0
+    → header s ≡ with_code hl hd ll rest
+has-code {hl} {hd} {n} {read} {rest = rest} code hdr none_left =
+    rw (sym code) at (hdr ∙ ap (λ p. p rest) (no_triple hl hd read n none_left))
+
+-- ---- the checks of both codes
+
+pub both-no-literals : {ls ds s : List ℕ}
+    → ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ false → both_codes ls ds s ≡ none
+unfolding and_then if◌then◌else◌
+both-no-literals e = rw e refl
+
+pub both-no-distances : {ls ds s : List ℕ}
+    → ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ true
+    → (is_complete ds || is_lone ds || is_empty ds) ≡ false
+    → both_codes ls ds s ≡ none
+unfolding and_then if◌then◌else◌
+both-no-distances c e = rw (c, e) refl
+
+pub both-ok : {ls ds s : List ℕ}
+    → ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ true
+    → (is_complete ds || is_lone ds || is_empty ds) ≡ true
+    → both_codes ls ds s ≡ some ((ls, ds), s)
+unfolding and_then if◌then◌else◌
+both-ok c e = rw (c, e) refl
+
+pub and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+and-left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-left true b _ = refl
+and-left false b e = absurd cc
+
+-- a complete or lone code fits Kraft's inequality
+pub used-two : (ls : List ℕ) → (is_complete ls || is_lone ls) ≡ true → used ls ≤ 2 ^ 15
+used-two ls e = by (is_complete ls) refl e
+  where
+    by : (b : Bool) → is_complete ls ≡ b → (b || is_lone ls) ≡ true → used ls ≤ 2 ^ 15
+    by true p _ = omega ((eqb-eq-true_iff (used ls) (2 ^ 15)).0 p)
+    by false _ q =
+        omega ((eqb-eq-true_iff (used ls) (2 ^ 14)).0 (and-left (eqb (used ls) (2 ^ 14)) _ q))
+
+-- and so does an empty one
+pub used-three : (ls : List ℕ) → (is_complete ls || is_lone ls || is_empty ls) ≡ true → used ls ≤ 2 ^ 15
+used-three ls e = by (is_complete ls || is_lone ls) refl e
+  where
+    by : (b : Bool) → (is_complete ls || is_lone ls) ≡ b → (b || is_empty ls) ≡ true → used ls ≤ 2 ^ 15
+    by true p _ = used-two ls p
+    by false _ q = omega ((eqb-eq-true_iff (used ls) 0).0 q)
+
+-- ---- lengths of no more than 15 bits
+
+pub take-prefix : (n m : ℕ) (L : List ℕ) → n ≤ m → take n (take m L) ≡ take n L
+take-prefix n m L le = let least : min n m ≡ n = omega in take-take n m L ∙ ap (λ k. take k L) least
+
+pub short-prefix : (n m : ℕ) (L : List ℕ) → n ≤ m → Short (take m L) → Short (take n L)
+short-prefix n m L le s = rw (take-prefix n m L le) at (short-take n (take m L) s)
+
+pub short-suffix : (n : ℕ) (L : List ℕ) → Short L → Short (drop n L)
+short-suffix n L s v = rw (get_or-drop n L v 0) (s (n + v))
+
+-- ---- binds
+
+pub then-none : {A X : Type 0} {d : Option (A × List ℕ)} {K : A → List ℕ → Option X}
+    → d ≡ none → and_then d K ≡ none
+unfolding and_then
+then-none e = rw e refl
+
+pub then-some : {A X : Type 0} {d : Option (A × List ℕ)} {K : A → List ℕ → Option X} {x : A} {r : List ℕ}
+    → d ≡ some (x, r) → and_then d K ≡ K x r
+unfolding and_then
+then-some e = rw e refl
