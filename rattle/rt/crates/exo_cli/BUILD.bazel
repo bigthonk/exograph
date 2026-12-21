@@ -2,8 +2,9 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # The native Rattle rewrite of //rust/crates/exo_cli (issue #10). The crate is called
 # exo_cli_rt so that its differential tests can link the Rust-dialect twin beside it.
-# The command shell still calls the Rust-dialect crates. `add_server` and `fit_answer`
-# call the proved `exo_json_rt` parser and printer. The exit-code decision is plain
+# The command shell calls the native crates; only src/twin_values.rt names the
+# Rust-dialect ones. `add_server` and `fit_answer` call the proved `exo_json_rt`
+# parser and printer. The exit-code decision is plain
 # Rattle, and so are the decisions and the report of `init`, the answer of `status`,
 # the texts of the tool seam and the servers, the caller decision, credential JSON
 # and lines of `run`, and every message the commands give.
@@ -14,21 +15,26 @@ rattle_library(
     const_eval = True,
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_config",
-        "//rust/crates/exo_http",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_mcp",
-        "//rust/crates/exo_write",
-        # The tool seam (src/tools.rt) is written in these native types, so that a
-        # native crate can implement it.
+        # The commands, the servers and the tool seam are written in the native crates.
         "//rt/crates/exo_access:exo_access_rt",
         "//rt/crates/exo_config:exo_config_rt",
+        "//rt/crates/exo_http:exo_http_rt",
         "//rt/crates/exo_json:exo_json_rt",
         "//rt/crates/exo_mcp:exo_mcp_rt",
+        "//rt/crates/exo_write:exo_write_rt",
+        # Only src/twin_values.rt: the twins' values as the native ones, for
+        # exo_tools_rt's Rust-dialect tools until it holds its own copies.
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
     ],
-    # The differential tests call the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_cli"],
+    # The differential tests call the twin on the same inputs, and build its inputs.
+    test_deps = [
+        "//rust/crates/exo_cli",
+        "//rust/crates/exo_config",
+        "//rust/crates/exo_http",
+        "//rust/crates/exo_write",
+    ],
     visibility = ["//visibility:public"],
 )
 

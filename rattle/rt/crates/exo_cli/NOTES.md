@@ -3,17 +3,16 @@
 The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Rattle
 (issue #10). Bazel target and crate name `exo_cli_rt` (`//rt/crates/exo_cli:exo_cli_rt`),
 so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
-The command shell still depends on the Rust-dialect crates `exo_access`, `exo_config`,
-`exo_http`, `exo_json`, `exo_mcp` and `exo_write`. `add_server` and `fit_answer` also
-depend on the proved crate `exo_json_rt`. The tool seam is written in the native types
-of `exo_json_rt`, `exo_access_rt`, `exo_config_rt` and `exo_mcp_rt` (see "The tool
-seam").
+The command shell is written in the native crates `exo_access_rt`, `exo_config_rt`,
+`exo_http_rt`, `exo_json_rt`, `exo_mcp_rt` and `exo_write_rt`; the Rust dialect is left
+only in `twin_values.rt`, which converts values to and from the twin's types for
+`exo_tools_rt` and the differential tests (see "The tool seam").
 
 | Module | Holds | Proof |
 |---|---|---|
 | `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
-| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `refused_json` and `add_server` are `#[total]`; the functions that look at the process, the file system or other programs, and `json_error_text`, are `#[unconfined]` |
+| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `refused_json` and `add_server` and `json_error_text` are `#[total]`; the functions that look at the process, the file system or other programs are `#[unconfined]` |
 | `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
 | `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128 |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `command_exit`, `exit_code`, `after_command` | plain Rattle; every function `#[total]`; `exit_code` ensures 2 exactly when the command line could not be read |
@@ -21,7 +20,8 @@ seam").
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args`, `no_such_repository`, `readable_order`, `refused_means_no_author` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
 | `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
 | `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
-| `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
+| `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | plain Rattle; the functions that touch the process, the file system, the clock or the network are `#[unconfined]` |
+| `twin_values.rt` | `value_to_rt`, `value_from_rt`, `map_to_rt`, `map_from_rt`, `caller_to_rt`, `caller_from_rt`, `tool_error_to_rt`, `tool_error_from_rt`, `request_id_to_rt` | `#![dialect(Rust)]`, every function `#[unconfined]`; only `exo_tools_rt` and the tests call it |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
 | `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer, the server refusals, `caller_of` and `credential_json` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
@@ -65,7 +65,7 @@ seam").
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 60 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 64 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -87,8 +87,8 @@ seam").
    invariants keep each index inside its map, list, or key list, keep the binary search
    ordered, and keep the shortening rounds and the list rounds inside their bounds.
    `fit_or_size` cuts at 256 KiB and returns the size when the answer is still over.
-   `SessionTools::call` converts the twin's value to `exo_json_rt`, calls `fit_or_size`,
-   and converts the result back. `differential_fit_answer_matches_the_twin` cuts the same
+   `SessionTools::call` calls `fit_or_size` on the answer itself.
+   `differential_fit_answer_matches_the_twin` cuts the same
    JSON with this crate and with the twin and requires the same cut flag and the same
    printed text. The corpus includes equal lists, a 300-byte content string of escapes
    that the cut shortens, a negative number, and a float with an exponent beside that
@@ -115,7 +115,7 @@ seam").
    when `config_exists` is false (`init` passes `Path::exists`, which is also false when
    the file cannot be looked at, as in the twin), `Refuse` when it is true and `--org`
    or a `--repo` was given, and `Keep` otherwise. `init` calls
-   `exo_config::init::write_config` only in the `Make` arm, and returns the refusal in
+   `exo_config_rt::write_config` only in the `Make` arm, and returns the refusal in
    the `Refuse` arm before it opens the root. `choose_person` ensures `result ≡
    specs.choose_person people name login`: `--name` when the root lists it, else
    `NotListed`; without `--name`, the root's only person, else the login's person when
@@ -143,7 +143,7 @@ seam").
 8. **The matching and the answer of `status` return for every input.** The matching, the
    ordering and the whole answer are in `status_plan.rt`, and every function there is
    `#[total]`. `status` and `run` in `status.rt` stay unconfined: they read `Config`,
-   the access rules and the session's author, and convert at the seam. `segment_match`,
+   the access rules and the session's author. `segment_match`,
    `segments`, `keep` and `push_segment` are exo_history_rt's copy of exo_search_rt's
    matcher: a row of flags per pattern prefix instead of the twin's backtracking, so it
    needs no measure. `proofs/Invariants.antt` keeps its indexes in bounds.
@@ -151,9 +151,9 @@ seam").
    returns the first entry without a `*` that selects nothing. `write_vault_order` puts
    the default vault first when the caller may write there. `status_json` and
    `author_json` build the answer with `exo_json_rt`, in the twin's member order, and
-   `status.rt` converts it with `value_from_rt`. `status_args` reads `repo` and
-   `verbosity` from the arguments converted with `map_to_rt`. `status.rt` keeps what
-   reads `Config`, the access rules (`reach`, `default_write_vault`) and `exo_write`'s
+   `status.rt` returns it. `status_args` reads `repo` and `verbosity` from the call's
+   arguments. `status.rt` keeps what
+   reads `Config`, the access rules (`reach`, `default_write_vault`) and `exo_write_rt`'s
    `session_author`. `differential_repo_globs_match_the_twin` compares `repo_glob_match`
    with the twin's on 30 patterns and 26 ids (stars at each end, `**`, `.` and empty
    segments, non-ASCII, brackets) and requires both answers to occur.
@@ -210,12 +210,12 @@ seam").
    and `Nobody` when neither flag is given. The contract does not state the `--for`
    half of `As`: that `joined_for` joins the identities as the twin's `join(" > ")` is
    checked by the tests, not proved. `caller_of` in `run.rt` matches on that
-   result and only asks `exo_access` whether the chain may act. `joined_for` joins the
+   result and only asks `exo_access_rt` whether the chain may act. `joined_for` joins the
    `--for` identities with ` > `. `credential_json` builds what `exograph credential`
    prints with `exo_json_rt`, in the twin's member order (`id`, `ref`, `chain`,
    `state`, `created`, `expires`, `revoked`, `parent`); `run.rt` writes the times as
-   RFC 3339 text first, because the clock format is `exo_access`'s, and converts the
-   value with `value_from_rt`. `with_token` adds the token to `credential issue`'s
+   RFC 3339 text first, because the clock format is `exo_access_rt`'s, and prints the
+   value. `with_token` adds the token to `credential issue`'s
    answer. `expires_at` is `checked_add`, so an `--expires` past the last second a clock
    holds is refused. The usage error, the error, `skipped` and output-failure lines,
    `--version`, `cannot start as`, and the `--expires` and `call` argument refusals are
@@ -239,8 +239,8 @@ seam").
    `http_serving_line`, `stopping_line`), of `status.rt` (`no_such_repository`) and of
    the client registration (`command_failed`, `could_not`, `refused_at`) are `#[total]`
    builders in `init_plan.rt`, `seam.rt`, `status_plan.rt` and `clients.rt`. The
-   dialect modules pass them text: a path as `display()` writes it, an error as
-   `to_string()` writes it, an address as `Display` writes it. `not_a_name` quotes with
+   unconfined modules pass them text: a path as `display()` writes it, an error as
+   its `message()` or `to_string()` writes it, an address as `Display` writes it. `not_a_name` quotes with
    `quote_debug` where the twin writes `{:?}`, and `removed_line` writes the count with
    `push_decimal`. `serve_args` builds the `serve --root … --as agent:… --for person:…`
    arguments, so `Launch::serve`, `shell_line`, `command_args`, `command_outcome` and
@@ -252,7 +252,7 @@ seam").
    `json_config_place`. A planted `may_not_act` with one space less failed the new
    test. A planted `serve_args` that put `--for` before `--as` failed six tests. A
    planted out-of-bounds index in `command_outcome` failed the build.
-   The small decisions left in the dialect moved too. `add_by_command` is the table of
+   The small decisions left in the command modules moved too. `add_by_command` is the table of
    the clients registered by a command of their own (the command, the words of
    `mcp add`, where the client keeps the server), which `register` and `installed`
    read. `refuses_arguments` ensures that `call` refuses its arguments exactly when the
@@ -318,7 +318,7 @@ which this crate does not state as contracts:
   unconfined, so that the whole command returns is shown by those tests, not proved.
 - `credential_json` is the twin's. It is `#[total]`, so it returns; the members and
   their order are checked by `differential_credential_json_matches_the_twin`, not by a
-  contract. `caller_of` is unconfined: that it refuses every chain `exo_access` refuses
+  contract. `caller_of` is unconfined: that it refuses every chain `exo_access_rt` refuses
   is the differential test, and `caller_flags` proves only which flags it reads.
 - The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
   shared glob crate would bring exo_search_rt's proof against `seg_match` along.
@@ -326,34 +326,43 @@ which this crate does not state as contracts:
 `parse_args` and `quote_debug` are proved against the specs named above. The
 differential corpus and the ported tests still compare the command and the error
 text with the twin. The serde scan in `serde_text.rt` is a third copy, beside
-`rust/crates/exo_mcp` and the Rust-dialect `exo_mcp_rt`. `json_error_text` still
-calls the dialect copy, because `run.rt` parses call arguments with `exo_json`.
+`rust/crates/exo_mcp` and `exo_mcp_rt`. `json_error_text` is
+`#[total]`: when the scan finds no fault it falls back to `parser_words`, the words
+for `exo_json_rt`'s own error.
 
-## Why the command modules are the Rust dialect
+## The command modules are plain Rattle
 
-A confined plain-Rattle function cannot call a crate whose root is a `.rs` file.
-`exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` and `exo_write` are such
-crates, and `serve`, `init`, `call`, `sync` and the credential commands all call them.
-Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
-those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
-function in them is `#[unconfined]`. The parser, `add_server`, the serde scan,
-`fit_answer`, the exit-code decision, the decisions, report and messages of `init`,
-the matching, answer and refusal of `status`, the texts of the tool seam and the
-servers, and the caller decision, credential JSON and lines of `run.rt` stay plain
-Rattle. `tools.rt` converts between `exo_json::Value` and `exo_json_rt::Value` because
-a confined function cannot name the dialect type.
+`init.rt`, `run.rt`, `serve.rt`, `status.rt` and `tools.rt` call only native crates:
+`exo_access_rt`, `exo_config_rt`, `exo_http_rt`, `exo_json_rt`, `exo_mcp_rt` and
+`exo_write_rt`. The functions that touch the process, the file system, the clock or
+the network, or call an unconfined function of those crates, are `#[unconfined]`.
+The parser, `add_server`, the serde scan, `fit_answer`, the exit-code decision, the
+decisions, report and messages of `init`, the matching, answer and refusal of
+`status`, the texts of the tool seam and the servers, and the caller decision,
+credential JSON and lines of `run.rt` are `#[total]`.
 
-`Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
-`OpenRoot` holds a `Config` (and the native one), `SessionInfo` an `exo_config_rt::Config`, `Session` holds a `Caller`, and
-`Failure` holds a `ToolError`; those derived `Debug` impls may do IO, or their
-contracts allow a panic. `SyncDone` holds a `Value`, whose derived `Debug`, `Clone`
-and `PartialEq` may panic or run forever. `InitOptions`, `InitEnv`, `InitReport`,
-`StderrLog`, `NoSignals` and `NoTools` keep the twin's `Debug`. `InitReport` now lives
-in `init_plan.rt` and is re-exported from the crate root as before. A derived `Drop` of a
-dialect type may panic, so `Failure`, `CliHost`, `HttpServer`, `HttpStopper`,
-`SyncDone` and `SessionTools` have a written `Drop` with no body: the fields still
-drop, and a pattern may name them. `HttpServer::run` destructures every field.
-`run_main` matches `&failure`. `Runner` has no `Drop` supertrait, as in the twin.
+A plain module asks a little more than the dialect did:
+
+- A type parameter held in a struct needs a `Drop` bound, so `ToolSet`, `ToolSource`,
+  `Log` and `Shutdown` have a `Drop` supertrait, and the stream parameters of
+  `serve_stdio`, `Prefixed` and `run_main` are `Read + Drop` or `Write + Drop`.
+  `Runner` stays without one; `Platform` bounds it with `+ Drop`.
+- A struct holding `Hosted<CliHost<S, L>>` says `where CliHost<S, L>: Host`
+  (`HttpServer`, `HttpStopper`); without it the bound was "not in scope".
+- `OpenRoot`, `InitOptions`, `InitEnv`, `Platform`, `Prefixed`, `CliHost`, `Over`,
+  `HttpStopper`, `SyncDone`, `NoTools` and `SessionTools` derive `Drop`. `HttpServer`
+  and `Failure` have a written `Drop` with no body, because the derived one would drop
+  an `exo_http_rt::Server` or an `io::Error`, whose drops are not total: the fields
+  still drop, and a pattern may name them. `HttpServer::run` destructures every field.
+- Rattle's `Mutex::lock` returns the guard, and the library has no `Condvar`, so the
+  HTTP prune timer polls a `Mutex<bool>` every `OVER_POLL` (50 ms), as `exo_mcp_rt`'s
+  HTTP transport polls with its 10 ms `POLL`.
+
+`Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`:
+they hold a `Config`, a `Caller`, a `ToolError` or a `Value`, whose derived `Debug`
+is not known to be total. `InitOptions`, `InitEnv`, `InitReport`, `StderrLog`,
+`NoSignals` and `NoTools` keep the twin's `Debug`. `InitReport` lives in
+`init_plan.rt` and is re-exported from the crate root.
 
 `args` also exports `quote_debug`, `looks_like_option`, `unknown_option_message`,
 `unexpected_argument_message` and `kept_as_positional`, which the twin keeps private.
@@ -364,38 +373,38 @@ The contracts and the pin test name them.
 `ToolSet`, `ToolSource`, `SessionInfo` and `SyncDone` (`tools.rt`) are written in the
 native types: arguments and answers are `exo_json_rt` values, the caller is
 `exo_access_rt`'s, the config `exo_config_rt`'s, and the call context and errors
-`exo_mcp_rt`'s. A tools crate can then implement the seam without naming a Rust-dialect
+`exo_mcp_rt`'s. A tools crate implements the seam without naming a Rust-dialect
 crate; `exo_tools_rt::Source` does.
 
-The server and the commands are still the dialect `exo_mcp`'s and read the dialect
-`exo_config`, so the crossing happens in this crate:
+The servers are `exo_mcp_rt`'s, so nothing crosses at the seam:
 
-- `init::load_config` reads `exograph.toml` once and parses the text with both
-  `exo_config` and `exo_config_rt`, so a session holds two configs of the same file.
-  `OpenRoot::native` and `SessionTools` hold the native one behind an `Arc`, since
-  `exo_config_rt::Config` has no `Clone`. `open_root` and every HTTP session read
-  through it; `HttpServer::bind` and `serve_http` take the native config only (the
-  dialect one was only ever given to the seam). An error of reading or of `exo_config`
-  is the twin's; a text `exo_config_rt` refused after `exo_config` took it would be a
-  config error (the two crates' differential tests say it does not happen).
-- `tools::call_set`, which `SessionTools` runs for each call, converts the arguments,
-  what the caller gave, the caller (by the chain text `a > b > c`, the trust and the
-  credential), the client and the request id to the native types, and the answer or
-  error back. A caller the native parser refused is never dropped: the call is
-  answered `internal` with `seam::CALLER_NOT_PASSED`.
-- `run.rt`'s `sync` converts the report back to print it, and its error to the twin's.
-- `caller_from_rt`, `tool_error_to_rt` and the four value conversions are public for a
-  tools crate whose tools are still in the Rust dialect (`exo_tools_rt::source`).
+- `init::load_config` reads `exograph.toml` with `exo_config_rt` and returns it in an
+  `Arc`, since `exo_config_rt::Config` has no `Clone`. `OpenRoot::config`, every stdio
+  and HTTP session and `SessionTools` share it.
+- `SessionTools` implements `exo_mcp_rt::Tools`. Its `call` hands the set the native
+  arguments, caller, client and request id, sorts the answer's keys, and cuts it with
+  `fit_or_size`.
+- `run.rt`'s `call` runs `exo_mcp_rt::session::run_tool`, and `sync` prints the native
+  report.
+- `twin_values.rt`, the only Rust-dialect module, keeps `caller_from_rt`,
+  `tool_error_to_rt` and the value conversions for `exo_tools_rt::source`, whose tools
+  are still in the Rust dialect, and for the differential tests. It goes when
+  `exo_tools_rt` holds its own copies.
 
 `the_seam_hands_the_set_the_call_in_native_types` checks what a set receives over
 stdio: the arguments and what the caller gave, a credential's caller (two steps, trust
 and credential, written out by hand), the client and protocol of
-`initialize`, a number and a string request id, and the native config's principal.
+`initialize`, a number and a string request id, and the config's principal.
 `the_seam_conversions_keep_every_field` converts callers (with and without a
 credential), an error with members and request ids both ways. `OneTool`, `HookSet` and
-the other test sets implement the native seam. A `call_set`
-that dropped the caller failed the first test, and a `caller_to_rt` that dropped the
-credential failed both.
+the other test sets implement the native seam.
+`session_tools_sort_cut_and_hide_the_root` calls `SessionTools::call` below the
+server: an unsorted answer that is not cut comes back sorted at two depths, a long
+one is cut to just under 256 KiB, and an error says `<root>`. A `call` without
+`sort_all_keys` failed it; `exo_mcp_rt` sorts the server's answer again, so its JSON
+cannot show the order, and adding `"cut"` sorts the top object anyway. `differential_public_error_matches_the_twin` compares
+`public_error` with the twin's on string, number, list and object members; a
+`public_error` that kept string members as they were failed it.
 
 ## Differences from the Rust twin
 
@@ -413,8 +422,8 @@ tests check it.
   client registration are built with `push_str` in total functions, where the twin
   uses `format!`.
 - `run.rt` prints the twin's lines through `run_plan.rt`'s `push_str` builders, and
-  `credential_json` builds an `exo_json_rt` value that `run.rt` converts, where the
-  twin uses `format!` and `exo_json` directly.
+  `credential_json` builds an `exo_json_rt` value, where the twin uses `format!` and
+  `exo_json` directly.
 - `init`'s report is built with `push_str` in `init_plan::report`. Each client's label
   is written out padded to 15 columns, which is what the twin's `{:<15}` prints for the
   four labels, and the repository count is printed by a total `push_decimal`. The
@@ -423,48 +432,46 @@ tests check it.
   not accepted inside a `#[total]` function. After the character walk it truncates only
   when the index is a character boundary. The walk is the twin's, and 0 is a boundary,
   so the cut matches the twin.
-- A JSON number crosses the tool seam as the same `u64`, `i64`, or float. A number that
-  is none of those becomes `0.0`. The twin's answers use the three forms.
+- `twin_values.rt` turns a JSON number into the same `u64`, `i64`, or float. A number
+  that is none of those becomes `0.0`. The twin's answers use the three forms.
+- The HTTP prune timer wakes every 50 ms to see whether the server stopped, where the
+  twin waits on a `Condvar`. A stop is noticed at most 50 ms later.
 - The skeleton binary `exograph-skeleton` is not part of this crate. The twin builds it
   from `skeleton/`, a separate package.
 
 ## The process and IO edge
 
 `add_server` does no IO. It parses with `exo_json_rt`, inserts one key, and prints.
-The functions that still touch the process are the ones that read or write a client's
+The functions that touch the process are the ones that read or write a client's
 config, look up a command, or start another program: `Env`, `find_on_path`,
 `stable_exe`, `installed`, `register`, `register_by_command`, `json_config_path`,
-`register_in_json`, `write_replacing` and `write_beside`. `Launch::serve` does no IO
-and is `#[total]`: `serve_args` builds the argument list. `json_error_text` stays `#[unconfined]`
-because `run.rt` still parses call arguments with the Rust-dialect `exo_json`.
-`fit_answer` does no IO. `exit_code` does no IO. Nothing in `init_plan.rt` does IO.
-`init.rt` keeps what reads or writes: whether `exograph.toml` exists, the name and
-repository checks that `exo_config` owns, `write_config`, `open_root`, the access check
-`caller_from_flags`, and the client registration. Nothing in `status_plan.rt` does IO;
-`status.rt` reads `Config`, the access rules and the session's author, which are types
-of crates whose roots are `.rs` files. Nothing in `seam.rt` does IO. `tools.rt` keeps
-the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
-`serve.rt` keeps the transports, the threads, the clock, name lookup and the writes.
-Nothing in `run_plan.rt` does IO. `run.rt` keeps `run_main`, `run_process`, the
-arguments and streams of the process, `open_root`, the clock, the credential store,
-`exo_access`'s access check and time format, `exo_json`'s parse of call arguments, the
-tool session, and `exo_write`'s sync. Those are the process and IO edge, or types of
-crates whose roots are `.rs` files. Every message the commands give is built by a
-plain `#[total]` function. What is left in the dialect modules is IO, the conversions
-between the dialect values and `exo_json_rt`, the calls into the `.rs`-root crates,
-the field and key names those crates' error and value builders take (`"name"`,
-`"arguments"`, `"not_built"`), a few fixed words such as the credential states
-`live` and `revoked`, the default role `reader`, the code `internal` and
-`SERVER_NAME`, and small reads of dialect values, such as whether sync's report has
-`ok: true`.
+`register_in_json`, `write_replacing` and `write_beside`. `Launch::serve`,
+`json_error_text`, `fit_answer` and `exit_code` do no IO and are `#[total]`. Nothing in
+`init_plan.rt`, `status_plan.rt`, `seam.rt` or `run_plan.rt` does IO.
+
+`init.rt` keeps what reads or writes: whether `exograph.toml` exists, `write_config`,
+`open_root`, the access check `caller_from_flags`, and the client registration.
+`status.rt` reads the config, the access rules and the session's author. `tools.rt`
+keeps the session over `exo_mcp_rt`'s `Tools` and `canonicalize`. `serve.rt` keeps
+the transports, the threads, the clock, name lookup and the writes. `run.rt` keeps
+`run_main`, `run_process`, the arguments and streams of the process, `open_root`, the
+clock, the credential store, the access check and its time format, the tool session,
+and the tool source's `sync`. Every message the commands give is built by a plain
+`#[total]` function. What is left in the unconfined functions is IO, the calls into
+the unconfined functions of the native crates, the field and key names those crates'
+error and value builders take (`"name"`, `"arguments"`, `"not_built"`), a few fixed
+words such as the credential states `live` and `revoked`, the default role `reader`,
+the code `internal` and `SERVER_NAME`, and small reads of values, such as whether
+sync's report has `ok: true`.
 
 ## Library gaps
 
 - `format!` and `Display` are not accepted inside a `#[total]` function. Search:
   the `.dev` check refused `format!` in `args.rt` until the messages used `push_str`.
 - A plain-Rattle module cannot name a type from a crate whose root is `.rs`, and cannot
-  use `==` on that crate's types. The command modules are the dialect for that reason.
-- A dialect trait bound cannot say `Drop`.
+  use `==` on that crate's types. `twin_values.rt` is the dialect for that reason.
+- A plain struct that holds `Hosted<T>` must repeat `where T: Host`.
+- There is no `Condvar`; a wait polls a `Mutex` and sleeps.
 - `Ok(())` cannot be written in a clause; this crate's parser contracts do not need it.
 - In a loop invariant a reference is written `.now`; in a measure the reference stands
   for what it points to, with no `.now`.
@@ -474,19 +481,19 @@ the field and key names those crates' error and value builders take (`"name"`,
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,512 |
-| Tests (`tests.rt` and `differential.rt`) | 3,074 |
+| Code (`src/*.rt` without tests) | 5,598 |
+| Tests (`tests.rt` and `differential.rt`) | 3,283 |
 | Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
-(`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
+(`args`, `Client`, `shell_quote`) and the command shell.
 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.1 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 60 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 64 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

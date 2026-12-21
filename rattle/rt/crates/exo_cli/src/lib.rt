@@ -9,8 +9,11 @@
 //! unconfined `init` that acts on it is tested, not proved. The matching and the answer
 //! of `status`, the texts of the tool seam and the servers, the caller decision,
 //! credential JSON and lines of the commands, and every message are total. The
-//! commands, the servers, and the IO of `init` and `status` still call crates whose
-//! roots are `.rs` files, so those functions are unconfined.
+//! commands, the servers, and the IO of `init` and `status` are plain Rattle over the
+//! native crates (`exo_access_rt`, `exo_config_rt`, `exo_http_rt`, `exo_json_rt`,
+//! `exo_mcp_rt`, `exo_write_rt`) and unconfined where they do IO. Only
+//! [`twin_values`] is the Rust dialect: it converts the twin's values for the tools
+//! that still use them.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -30,6 +33,7 @@ pub mod serve;
 pub mod status;
 pub mod status_plan;
 pub mod tools;
+pub mod twin_values;
 
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
 pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};

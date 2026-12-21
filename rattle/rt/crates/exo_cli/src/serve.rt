@@ -1,8 +1,6 @@
-#![dialect(Rust)]
-
-//! `exograph serve`: the stdio server and the HTTP server, wired to `exo_mcp`.
+//! `exograph serve`: the stdio server and the HTTP server, wired to `exo_mcp_rt`.
 //!
-//! Both give `exo_mcp` a [`SessionTools`] over whatever [`ToolSource`] the program was
+//! Both give `exo_mcp_rt` a [`SessionTools`] over whatever [`ToolSource`] the program was
 //! started with. What the reference's servers do besides (the indexer thread, the
 //! commit timer of hosted mode) belongs to the crates that index and write; see
 //! NOTES.md.
@@ -10,16 +8,16 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
-use exo_config::Config;
-use exo_http::policy::AllowedHost;
-use exo_http::{Server, Stopper};
-use exo_mcp::http::{Host, Hosted, Settings};
-use exo_mcp::stdio::{self, End};
-use exo_mcp::{Catalog, ServerInfo};
+use exo_access_rt::{Caller, DirStore, Error, Org, OsRandom, Result};
+use exo_config_rt::Config;
+use exo_http_rt::policy::AllowedHost;
+use exo_http_rt::{Server, Stopper};
+use exo_mcp_rt::http::{Host, Hosted, Settings};
+use exo_mcp_rt::stdio::{self, End};
+use exo_mcp_rt::{Catalog, ServerInfo};
 
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
@@ -57,19 +55,20 @@ pub fn server_info() -> ServerInfo {
 
 /// A writer that puts `exograph: ` before each line it is given, and writes a line
 /// only when it is whole.
-pub struct Prefixed<'a, W: Write> {
+#[derive(Drop)]
+pub struct Prefixed<'a, W: Write + Drop> {
     inner: &'a mut W,
     line: Vec<u8>,
 }
 
-impl<'a, W: Write> Prefixed<'a, W> {
+impl<'a, W: Write + Drop> Prefixed<'a, W> {
     #[unconfined]
     pub fn new(inner: &'a mut W) -> Prefixed<'a, W> {
         Prefixed { inner, line: Vec::new() }
     }
 }
 
-impl<W: Write> Write for Prefixed<'_, W> {
+impl<W: Write + Drop> Write for Prefixed<'_, W> {
     #[unconfined]
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         for byte in bytes {
@@ -93,10 +92,9 @@ impl<W: Write> Write for Prefixed<'_, W> {
 /// `Ok` when the client closed the input. A client that opens with anything but a
 /// request ends the session with `internal: the MCP handshake failed: ...`.
 #[unconfined]
-pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
+pub fn serve_stdio<S: ToolSource, R: Read + Drop, W: Write + Drop, L: Write + Drop>(
     root_dir: &Path,
-    config: Config,
-    native: Arc<exo_config_rt::Config>,
+    config: Arc<Config>,
     caller: Option<Caller>,
     source: &S,
     input: R,
@@ -104,11 +102,11 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
     log: &mut L,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
-    source.start_serving(root_dir, &native);
-    let set = source.open(root_dir, &native);
+    source.start_serving(root_dir, &config);
+    let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = log.write_all(crate::seam::serving_line(&root_dir.display().to_string(), set.role()).as_bytes());
-    let mut tools = SessionTools::new(catalog, root_dir, config, native, set);
+    let mut tools = SessionTools::new(catalog, root_dir, config, set);
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
     match ended {
@@ -123,7 +121,7 @@ pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
 // ---------------------------------------------------------------------------
 
 /// Where the lines of a running HTTP server go. Many threads write to one.
-pub trait Log: Send + Sync + 'static {
+pub trait Log: Send + Sync + Drop + 'static {
     /// One line, without `exograph: ` and without a line end.
     #[unconfined]
     fn line(&self, text: &str);
@@ -131,7 +129,7 @@ pub trait Log: Send + Sync + 'static {
 
 /// Standard error, each line starting `exograph: `. A line that cannot be written is
 /// dropped.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Drop)]
 pub struct StderrLog;
 
 impl Log for StderrLog {
@@ -146,7 +144,7 @@ impl Log for StderrLog {
 /// Rust's std cannot wait for a signal, and Rattle's can only through its own
 /// `std::signal::Signals`, which must be made before any thread starts. So the value
 /// is made by `main` and handed in. See NOTES.md, "Signals".
-pub trait Shutdown: Send + 'static {
+pub trait Shutdown: Send + Drop + 'static {
     /// Blocks until the server should stop, and gives the name of what asked, such as
     /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
     /// process is killed.
@@ -155,7 +153,7 @@ pub trait Shutdown: Send + 'static {
 }
 
 /// Nothing asks: the default disposition of SIGTERM and SIGINT ends the process.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Drop)]
 pub struct NoSignals;
 
 impl Shutdown for NoSignals {
@@ -206,9 +204,10 @@ pub fn allowed_hosts(values: &[String]) -> Result<Vec<AllowedHost>> {
     Ok(hosts)
 }
 
-/// What `exo_mcp`'s HTTP transport needs from this program: the clock, the
+/// What `exo_mcp_rt`'s HTTP transport needs from this program: the clock, the
 /// credentials of the root, `exograph.toml` read again for each request, and the tools
 /// of each new session.
+#[derive(Drop)]
 pub struct CliHost<S: ToolSource, L: Log> {
     root_dir: PathBuf,
     roots: Vec<String>,
@@ -248,18 +247,18 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     fn org(&self) -> std::result::Result<Org, String> {
         match Config::load(&self.root_dir) {
             Ok(config) => Ok(config.org),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(e.message()),
         }
     }
 
     #[unconfined]
     fn open(&self) -> SessionTools<S::Set> {
         match crate::init::load_config(&self.root_dir) {
-            Ok((config, native)) => {
-                let set = self.source.open(&self.root_dir, &native);
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, native, set)
+            Ok(config) => {
+                let set = self.source.open(&self.root_dir, &config);
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
             }
-            Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
+            Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.message()),
         }
     }
 
@@ -274,48 +273,43 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 }
 
-#[unconfined]
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
+/// How long the prune timer sleeps between looks at whether the server is over.
+const OVER_POLL: Duration = Duration::from_millis(50);
 
 /// Set when the server is over, so that the prune timer ends with it.
+#[derive(Drop)]
 struct Over {
     done: Mutex<bool>,
-    changed: Condvar,
 }
 
-/// Waits `period`, or until the server is over. True when it is over.
+/// Waits `period`, or until the server is over. True when it is over. Rattle's std has
+/// no condition variable, so this looks every [`OVER_POLL`], as `exo_mcp_rt` waits.
 #[unconfined]
 fn wait_over(over: &Over, period: Duration) -> bool {
     let started = std::time::Instant::now();
-    let mut done = lock(&over.done);
     loop {
-        if *done {
+        if *over.done.lock() {
             return true;
         }
         let left = period.saturating_sub(started.elapsed());
         if left.is_zero() {
             return false;
         }
-        done = match over.changed.wait_timeout(done, left) {
-            Ok((guard, _)) => guard,
-            Err(poisoned) => poisoned.into_inner().0,
-        };
+        std::thread::sleep(if left < OVER_POLL { left } else { OVER_POLL });
     }
 }
 
 /// A bound HTTP server that has not started to serve.
-pub struct HttpServer<S: ToolSource, L: Log> {
+pub struct HttpServer<S: ToolSource, L: Log>
+where
+    CliHost<S, L>: Host,
+{
     server: Server,
     hosted: Arc<Hosted<CliHost<S, L>>>,
     allow_remote: bool,
     root_dir: PathBuf,
     /// `exograph.toml` as `exo_config_rt` read it when the server was bound.
-    config: Arc<exo_config_rt::Config>,
+    config: Arc<Config>,
 }
 
 impl<S: ToolSource, L: Log> HttpServer<S, L> {
@@ -324,7 +318,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
     #[unconfined]
     pub fn bind(
         root_dir: &Path,
-        config: &Arc<exo_config_rt::Config>,
+        config: &Arc<Config>,
         addr: &str,
         allow_remote: bool,
         allowed: &[String],
@@ -397,7 +391,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
         source.start_serving(&root_dir, &config);
         let role = source.open(&root_dir, &config).role();
         hosted.host().log.line(&crate::seam::http_serving_line(&root_dir.display().to_string(), role, &local.to_string()));
-        let over = Arc::new(Over { done: Mutex::new(false), changed: Condvar::new() });
+        let over = Arc::new(Over { done: Mutex::new(false) });
 
         let waiting = HttpStopper { hosted: hosted.clone(), stopper: server.stopper() };
         let mut shutdown = shutdown;
@@ -419,17 +413,20 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             }
         });
 
-        server.serve(exo_http::Config::contract(allow_remote), hosted.clone());
+        server.serve(exo_http_rt::Config::contract(allow_remote), hosted.clone());
 
-        *lock(&over.done) = true;
-        over.changed.notify_all();
+        *over.done.lock() = true;
         let _ = timer.join();
         hosted.host().source.stop_serving();
     }
 }
 
 /// Stops one [`HttpServer`].
-pub struct HttpStopper<S: ToolSource, L: Log> {
+#[derive(Drop)]
+pub struct HttpStopper<S: ToolSource, L: Log>
+where
+    CliHost<S, L>: Host,
+{
     hosted: Arc<Hosted<CliHost<S, L>>>,
     stopper: Stopper,
 }
@@ -446,7 +443,7 @@ impl<S: ToolSource, L: Log> HttpStopper<S, L> {
 #[unconfined]
 pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     root_dir: &Path,
-    config: &Arc<exo_config_rt::Config>,
+    config: &Arc<Config>,
     addr: &str,
     allow_remote: bool,
     allowed: &[String],
@@ -459,20 +456,13 @@ pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
     Ok(())
 }
 
-impl<S: ToolSource, L: Log> Drop for CliHost<S, L> {
+impl<S: ToolSource, L: Log> Drop for HttpServer<S, L>
+where
+    CliHost<S, L>: Host,
+{
     #[unconfined]
     #[partial]
     fn drop(&mut self);
 }
 
-impl<S: ToolSource, L: Log> Drop for HttpServer<S, L> {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}
 
-impl<S: ToolSource, L: Log> Drop for HttpStopper<S, L> {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}
