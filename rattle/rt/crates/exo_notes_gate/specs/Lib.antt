@@ -11,7 +11,7 @@ from Rattle.exo_notes_gate_rt.types use gate-Gate as Gate
 from Rattle.exo_notes_rt.types use
     rows-AuthorRow as AuthorRow, rows-LinkRow as LinkRow, rows-NoteRow as NoteRow,
     rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-Parts as Parts,
-    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow
+    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -146,6 +146,13 @@ note_vis_opt g (Some r) = vis_at g r.vault
 
 abbrev pub note_vis : Gate → ℕ → Bool
 note_vis g id = note_vis_opt g (get_elem? (parts g).notes id)
+
+abbrev pub write_vis_opt : Gate → Option WriteRow → Bool
+write_vis_opt _ None = false
+write_vis_opt g (Some r) = vis_at g r.vault
+
+abbrev pub write_vis : Gate → ℕ → Bool
+write_vis g w = write_vis_opt g (get_elem? (parts g).writes w)
 
 -- A column summed over the vaults the gate shows, from `acc` (saturating at 2^64 - 1).
 abbrev pub sum_vaults : Gate → (VaultRow → ℕ) → ℕ → List VaultRow → ℕ

@@ -80,7 +80,8 @@ gate-impl-Gate-reads = record {
 abbrev pub gate-impl-Gate-incoming {𝓁} : gate-impl-Gate-incoming-given {𝓁, _}
 gate-impl-Gate-incoming = record {
   loop-k = λ now. all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × In (parts now.self.now).rels x.1
-    × NoteSeen now.self.now x.0.id) now.out;
+    × NoteSeen now.self.now x.0.id × NoteSeen now.self.now now.note.id) now.out
+    × NoteSeen now.self.now now.note.id;
 }
 
 abbrev pub gate-impl-Gate-obs_at {𝓁} : gate-impl-Gate-obs_at-given {𝓁, _}
@@ -98,7 +99,8 @@ gate-impl-Gate-authors = record {
 
 abbrev pub gate-impl-Gate-is_oversize {𝓁} : gate-impl-Gate-is_oversize-given {𝓁, _}
 gate-impl-Gate-is_oversize = record {
-  loop-row = λ now. Visible now.self.now now.vault.v;
+  loop-i = λ now. Visible now.self.now now.vault.v;
+  loop-i-measure = λ now. length now.p.oversize - now.i;
 }
 
 abbrev pub gate-impl-Gate-served {𝓁} : gate-impl-Gate-served-given {𝓁, _}

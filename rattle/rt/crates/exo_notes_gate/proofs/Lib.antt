@@ -10,7 +10,7 @@ use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
 from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256
-from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-at, all-snoc, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
 from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, eq-len, none-snoc, none-bound)

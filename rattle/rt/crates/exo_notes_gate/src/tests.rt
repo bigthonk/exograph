@@ -40,8 +40,10 @@ const CHAINS: [&str; 11] = [
     "person:bob > agent:claude-code",
 ];
 
-/// The configured repository ids, and the repositories `links_into` and `code_reads`
-/// are asked about: the configured one, a prefix of it, another, and none.
+/// The configured repository id, and the seven repositories `links_into` and
+/// `code_reads` are asked about: the configured one, a prefix of it, another, an
+/// extension of it by a path, the empty id, one past every id, and one that shares
+/// the configured id as a prefix without a slash.
 const REPO: &str = "example.test/acme/payments";
 const REPOS: [&str; 7] = [
     "example.test/acme/payments",
@@ -374,6 +376,8 @@ fn the_decision_is_the_twins() {
 fn the_snapshot_binds_what_the_twin_binds() {
     let bytes = twin_file();
     let docs = documents();
+    let keys = [snapshot_of(&bytes, true).words_key(), snapshot_of(&bytes, false).words_key()];
+    assert_ne!(keys[0], keys[1], "binding the texts changes the key");
     for with_texts in [true, false] {
         let mine = snapshot_of(&bytes, with_texts);
         let none: Vec<(String, String, Vec<u8>)> = Vec::new();
@@ -394,11 +398,19 @@ fn the_snapshot_binds_what_the_twin_binds() {
     let (vault, rel, content) = a_note();
     let wrong = vec![Document { vault: vault.as_bytes().to_vec(), path: rel.as_bytes().to_vec(), bytes: b"tampered".to_vec() }];
     let snap = Snapshot::bind(index, &wrong, Vec::new());
+    let wrong_rs = vec![(String::from(vault), String::from(rel), b"tampered".to_vec())];
+    let twin = twin_snapshot(&bytes, &wrong_rs);
     assert_eq!(snap.bound(), 0);
+    assert_eq!(snap.bound(), twin.bound());
+    assert_eq!(snap.words_key(), twin.words_key());
     let index = exo_notes_rt::codec::decode(&bytes).unwrap();
     let right = vec![Document { vault: vault.as_bytes().to_vec(), path: rel.as_bytes().to_vec(), bytes: content.as_bytes().to_vec() }];
     let snap = Snapshot::bind(index, &right, Vec::new());
+    let right_rs = vec![(String::from(vault), String::from(rel), content.as_bytes().to_vec())];
+    let twin = twin_snapshot(&bytes, &right_rs);
     assert_eq!(snap.bound(), 1);
+    assert_eq!(snap.bound(), twin.bound());
+    assert_eq!(snap.words_key(), twin.words_key());
 }
 
 #[test]
@@ -418,6 +430,7 @@ fn both_gates_show_the_same_rows() {
     let mut served_to = 0;
     let mut code_reads = 0;
     let mut links_into = 0;
+    let mut counted = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -425,17 +438,32 @@ fn both_gates_show_the_same_rows() {
         let ids: Vec<String> = gate.repo_ids().iter().map(|r| text(r)).collect();
         let ids_rs: Vec<String> = rs.repo_ids().iter().map(|r| String::from(*r)).collect();
         assert_eq!(ids, ids_rs, "{chain}");
-        assert_eq!(counts_text(&gate.counts()), counts_text_rs(&rs.counts()), "{chain}");
+        assert_eq!(ids, vec![String::from(REPO)], "{chain}");
+        let counts = gate.counts();
+        assert_eq!(counts_text(&counts), counts_text_rs(&rs.counts()), "{chain}");
+        if counts.notes > 0 && counts.lines > 0 && counts.anchors > 0 && counts.defects > 0 {
+            counted += 1;
+        }
         for repo in REPOS {
             let into: Vec<String> = gate
                 .links_into(repo.as_bytes())
                 .iter()
-                .map(|(n, l)| format!("{} {} {} {} {}", place(&gate, *n), l.line, l.ord, l.path, l.raw))
+                .map(|(n, l)| {
+                    format!(
+                        "{} {} {} {} {} {} {} {} {} {}",
+                        place(&gate, *n), l.note, l.line, l.ord, l.repo, l.repo_known, l.path, l.fragment, l.commit, l.raw
+                    )
+                })
                 .collect();
             let into_rs: Vec<String> = rs
                 .links_into(repo)
                 .iter()
-                .map(|(n, l)| format!("{} {} {} {} {}", place_rs(n), l.line, l.ord, l.path, l.raw))
+                .map(|(n, l)| {
+                    format!(
+                        "{} {} {} {} {} {} {} {} {} {}",
+                        place_rs(n), l.note, l.line, l.ord, l.repo, l.repo_known, l.path, l.fragment, l.commit, l.raw
+                    )
+                })
                 .collect();
             links_into += into.len();
             assert_eq!(into, into_rs, "{chain} {repo}");
@@ -640,6 +668,7 @@ fn both_gates_show_the_same_rows() {
     // author on every row here (`by_id` stays 0); the next test has such a pair.
     assert!(with_bytes > 0 && by_id == 0, "{with_bytes} {by_id}");
     assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
+    assert!(counted > 0, "no chain counts notes, lines, anchors and defects");
 }
 
 /// An index of one note in `org` whose lines are by `old-bot`, where the log holds a
@@ -734,9 +763,6 @@ fn a_refused_chain_sees_nothing() {
     for r in all.reads() {
         assert!(gate.served(r).is_none());
     }
-    // The snapshot comes back whole.
-    let snap = gate.into_snapshot();
-    assert!(snap.bound() > 0);
 }
 
 #[test]
@@ -791,6 +817,22 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
                 }
             }
         }
+        // What the index-wide lookups return lies in vaults the chain shows, and the
+        // counts are those of the notes and lines of those vaults.
+        let note_shows = |id: u32| (id as usize) < all.notes().len() && shows(all.notes()[id as usize].vault);
+        for repo in REPOS {
+            for (n, l) in gate.links_into(repo.as_bytes()) {
+                assert!(note_shows(n.id) && l.note == n.id, "{chain} {repo}");
+            }
+            for (n, o, _) in gate.code_reads(repo.as_bytes()) {
+                assert!(note_shows(n.id) && o.note == n.id, "{chain} {repo}");
+            }
+        }
+        let counts = gate.counts();
+        let notes = (0..all.notes().len() as u32).filter(|id| note_shows(*id)).count() as u64;
+        let lines = all.obs().iter().filter(|o| note_shows(o.note)).count() as u64;
+        let anchors = all.links().iter().filter(|l| note_shows(l.note)).count() as u64;
+        assert_eq!((counts.notes, counts.lines, counts.anchors), (notes, lines, anchors), "{chain}");
         for w in 0..all.writes().len() as u32 + 2 {
             let seen = (w as usize) < all.writes().len() && shows(all.writes()[w as usize].vault);
             let view = VWrite::at(w);

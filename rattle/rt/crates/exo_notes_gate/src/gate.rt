@@ -213,13 +213,6 @@ impl Gate {
         Gate { snap, read, seen }
     }
 
-    /// The snapshot back, to make another gate of it.
-    pub fn into_snapshot(self) -> Snapshot
-        ensures { result ≡ self.snap }
-    {
-        self.snap
-    }
-
     /// The decision for the vault at place `v` of the index.
     fn admit_at(&self, v: u32) -> bool
         ensures { result ≡ true → specs.Visible self.now v }
@@ -229,6 +222,32 @@ impl Gate {
             return false;
         }
         self.seen[i]
+    }
+
+    /// The decision for the vault at place `v` of the index, asked again.
+    pub(crate) fn admit_v(&self, v: u32) -> bool
+        ensures { result ≡ specs.vis_at self.now v }
+        ensures seen { result ≡ true → specs.Visible self.now v }
+    {
+        let p = self.snap.index.parts();
+        let i = v as usize;
+        if i >= p.vaults.len() {
+            return false;
+        }
+        admits(self.read.as_slice(), p.strings.get(p.vaults[i].name))
+    }
+
+    /// The decision for the vault of the note `id`, asked again.
+    pub(crate) fn admit_note(&self, id: u32) -> bool
+        ensures { result ≡ specs.note_vis self.now id }
+        ensures seen { result ≡ true → specs.NoteSeen self.now id }
+    {
+        let p = self.snap.index.parts();
+        let i = id as usize;
+        if i >= p.notes.len() {
+            return false;
+        }
+        self.admit_v(p.notes[i].vault)
     }
 
     /// The configured repository ids. They are configuration, not rows of a vault.
@@ -257,19 +276,29 @@ impl Gate {
     /// The vault with this id, when the caller may read it and the index holds it. A
     /// vault outside the reach is a vault that does not exist.
     pub fn vault(&self, name: &[u8]) -> Option<VVault>
-        ensures { (x : _) → result ≡ Some x → specs.Visible self.now x.v }
+        ensures {
+            (x : _) → result ≡ Some x
+            → specs.Visible self.now x.v
+              × ((r : _) × slice.HasAt (specs.parts self.now).vaults x.v r
+                 × (specs.string (specs.parts self.now) r.name ≡ name.now))
+        }
     {
+        let p = self.snap.index.parts();
         if !admits(self.read.as_slice(), name) {
             return None;
         }
         let v = self.snap.index.vault_named(name)?;
+        let i = v as usize;
+        if i >= p.vaults.len() || !bytes_eq(p.strings.get(p.vaults[i].name), name) {
+            return None;
+        }
         if self.admit_at(v) { Some(VVault { v }) } else { None }
     }
 
     /// The vault's id.
     pub fn vault_name(&self, vault: VVault) -> &[u8]
         ensures {
-            (result.now ≡ [])
+            ((result.now ≡ []) × (specs.vis_at self.now vault.v ≡ false))
             ⊎ (specs.Visible self.now vault.v
                × ((r : _) × slice.HasAt (specs.parts self.now).vaults vault.v r
                   × (result.now ≡ specs.string (specs.parts self.now) r.name)))
@@ -277,7 +306,7 @@ impl Gate {
     {
         let p = self.snap.index.parts();
         let i = vault.v as usize;
-        if !self.admit_at(vault.v) || i >= p.vaults.len() {
+        if i >= p.vaults.len() || !self.admit_v(vault.v) {
             return &[];
         }
         p.strings.get(p.vaults[i].name)
@@ -332,7 +361,12 @@ impl Gate {
 
     /// The note of a vault at a path.
     pub fn note_at(&self, vault: VVault, path: &[u8]) -> Option<VNote>
-        ensures { (x : _) → result ≡ Some x → specs.NoteOf self.now x.id vault.v }
+        ensures {
+            (x : _) → result ≡ Some x
+            → specs.NoteOf self.now x.id vault.v
+              × ((r : _) × slice.HasAt (specs.parts self.now).notes x.id r
+                 × (specs.string (specs.parts self.now) r.path ≡ path.now))
+        }
     {
         let p = self.snap.index.parts();
         if !self.admit_at(vault.v) {
@@ -340,12 +374,19 @@ impl Gate {
         }
         let id = self.snap.index.note_at(vault.v, path)?;
         let i = id as usize;
-        if i < p.notes.len() && p.notes[i].vault == vault.v { Some(VNote { id }) } else { None }
+        if i >= p.notes.len() || p.notes[i].vault != vault.v || !bytes_eq(p.strings.get(p.notes[i].path), path) {
+            return None;
+        }
+        Some(VNote { id })
     }
 
     /// The vault of a note.
     pub fn vault_of(&self, note: VNote) -> Option<VVault>
-        ensures { (x : _) → result ≡ Some x → specs.Visible self.now x.v }
+        ensures {
+            (x : _) → result ≡ Some x
+            → specs.Visible self.now x.v
+              × ((r : _) × slice.HasAt (specs.parts self.now).notes note.id r × (x.v ≡ r.vault))
+        }
     {
         match self.row(note) {
             Some(row) => Some(VVault { v: row.vault }),
@@ -356,31 +397,33 @@ impl Gate {
     /// A note's path relative to its vault.
     pub fn path(&self, note: VNote) -> &[u8]
         ensures {
-            (result.now ≡ [])
+            ((result.now ≡ []) × (specs.note_vis self.now note.id ≡ false))
             ⊎ ((r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
                × (result.now ≡ specs.string (specs.parts self.now) r.path))
         }
     {
         let p = self.snap.index.parts();
-        match self.row(note) {
-            Some(row) => p.strings.get(row.path),
-            None => &[],
+        let i = note.id as usize;
+        if i >= p.notes.len() || !self.admit_note(note.id) {
+            return &[];
         }
+        p.strings.get(p.notes[i].path)
     }
 
     /// A note's title.
     pub fn title(&self, note: VNote) -> &[u8]
         ensures {
-            (result.now ≡ [])
+            ((result.now ≡ []) × (specs.note_vis self.now note.id ≡ false))
             ⊎ ((r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
                × (result.now ≡ specs.string (specs.parts self.now) r.title))
         }
     {
         let p = self.snap.index.parts();
-        match self.row(note) {
-            Some(row) => p.strings.get(row.title),
-            None => &[],
+        let i = note.id as usize;
+        if i >= p.notes.len() || !self.admit_note(note.id) {
+            return &[];
         }
+        p.strings.get(p.notes[i].title)
     }
 
     /// The note's bytes, when the snapshot holds the bytes the index was built from:
@@ -389,7 +432,7 @@ impl Gate {
         ensures {
             (b : _) → result ≡ Some b
             → (r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
-              × (specs.sha256 b.now ≡ r.checksum)
+              × (specs.sha256 b.now ≡ r.checksum) × slice.HasAt self.now.snap.texts note.id (Some b.now)
         }
     {
         match self.row(note) {
@@ -522,7 +565,12 @@ impl Gate {
 
     /// The write a line came from: a write of the note's own vault, or nothing.
     pub fn write(&self, note: VNote, obs: &ObsRow) -> Option<VWrite>
-        ensures { (w : _) → result ≡ Some w → (w.w ≡ obs.now.write) × specs.WriteSeen self.now w.w }
+        ensures {
+            (w : _) → result ≡ Some w
+            → (w.w ≡ obs.now.write) × specs.WriteSeen self.now w.w
+              × ((r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
+                 × ((wr : _) × slice.HasAt (specs.parts self.now).writes w.w wr × (wr.vault ≡ r.vault)))
+        }
     {
         let p = self.snap.index.parts();
         let row = self.row(note)?;
@@ -542,7 +590,7 @@ impl Gate {
         ensures {
             specs.all
               (λ x. (x.1.to_note ≡ note.id) × (x.1.note ≡ x.0.id) × specs.In (specs.parts self.now).rels x.1
-                    × specs.NoteSeen self.now x.0.id)
+                    × specs.NoteSeen self.now x.0.id × specs.NoteSeen self.now note.id)
               result
         }
     {
@@ -615,7 +663,12 @@ impl Gate {
 
     /// The write of a vault with this id.
     pub fn write_at(&self, vault: VVault, id: &[u8]) -> Option<VWrite>
-        ensures { (w : _) → result ≡ Some w → specs.WriteSeen self.now w.w }
+        ensures {
+            (w : _) → result ≡ Some w
+            → specs.WriteSeen self.now w.w
+              × ((r : _) × slice.HasAt (specs.parts self.now).writes w.w r × (r.vault ≡ vault.v)
+                 × (specs.string (specs.parts self.now) r.id ≡ id.now))
+        }
     {
         let p = self.snap.index.parts();
         if !self.admit_at(vault.v) {
@@ -623,29 +676,45 @@ impl Gate {
         }
         let w = self.snap.index.write_at(vault.v, id)?;
         let i = w as usize;
-        if i < p.writes.len() && p.writes[i].vault == vault.v { Some(VWrite { w }) } else { None }
+        if i >= p.writes.len() || p.writes[i].vault != vault.v || !bytes_eq(p.strings.get(p.writes[i].id), id) {
+            return None;
+        }
+        Some(VWrite { w })
     }
 
     /// Whether a vault holds a note at this path that is over the size limit, and so is
     /// not indexed.
     pub fn is_oversize(&self, vault: VVault, path: &[u8]) -> bool
-        ensures { result ≡ true → specs.Visible self.now vault.v }
+        ensures {
+            result ≡ true
+            → specs.Visible self.now vault.v
+              × ((o : _) × specs.In (specs.parts self.now).oversize o × (o.vault ≡ vault.v)
+                 × (specs.string (specs.parts self.now) o.path ≡ path.now))
+        }
     {
         let p = self.snap.index.parts();
         if !self.admit_at(vault.v) {
             return false;
         }
-        for row in &p.oversize {
+        let mut i = 0;
+        while i < p.oversize.len() {
+            let row = p.oversize[i];
             if row.vault == vault.v && bytes_eq(p.strings.get(row.path), path) {
                 return true;
             }
+            i += 1;
         }
         false
     }
 
     /// The note a relation of this note resolves to: a note of the same vault.
     pub fn target(&self, note: VNote, rel: &RelRow) -> Option<VNote>
-        ensures { (x : _) → result ≡ Some x → specs.NoteSeen self.now x.id }
+        ensures {
+            (x : _) → result ≡ Some x
+            → specs.NoteSeen self.now x.id × (x.id ≡ rel.now.to_note)
+              × ((r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
+                 × ((t : _) × slice.HasAt (specs.parts self.now).notes x.id t × (t.vault ≡ r.vault)))
+        }
     {
         let row = self.row(note)?;
         if rel.to_note == NONE {
@@ -659,14 +728,14 @@ impl Gate {
     /// The id of a write, when the caller may read its vault.
     pub fn write_id(&self, write: VWrite) -> &[u8]
         ensures {
-            (result.now ≡ [])
+            ((result.now ≡ []) × (specs.write_vis self.now write.w ≡ false))
             ⊎ ((r : _) × slice.HasAt (specs.parts self.now).writes write.w r × specs.Visible self.now r.vault
                × (result.now ≡ specs.string (specs.parts self.now) r.id))
         }
     {
         let p = self.snap.index.parts();
         let i = write.w as usize;
-        if i >= p.writes.len() || !self.admit_at(p.writes[i].vault) {
+        if i >= p.writes.len() || !self.admit_v(p.writes[i].vault) {
             return &[];
         }
         p.strings.get(p.writes[i].id)
@@ -795,6 +864,7 @@ impl Gate {
               × ((vr : _) × slice.HasAt (specs.parts self.now).vaults r.vault vr
                  × (l.vault ≡ specs.string (specs.parts self.now) vr.name))
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
+              × (l.lines ≡ Some (line, line))
         }
     {
         let mut loc = self.loc(note)?;

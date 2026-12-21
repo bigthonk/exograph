@@ -26,11 +26,6 @@ drop-end _ [] _ = grind
 drop-end zero (_ ∷ _) h = absurd (omega only h)
 drop-end (suc i) (_ ∷ xs) h = grind (drop-end i xs (omega only h))
 
--- What holds at every index holds of every item.
-pub all-at : {A : Type 0} (f : A → Type 0) (xs : List A) → ((i : ℕ) (x : A) → HasAt xs i x → f x) → all f xs
-all-at _ [] _ = tt
-all-at f (x ∷ xs) h = (h 0 x refl, all-at f xs (λ i y e. h (suc i) y e))
-
 -- One more item that holds.
 pub all-snoc : {A : Type 0} (f : A → Type 0) (xs : List A) (x : A) → all f xs → f x → all f (xs ++ [ x ])
 all-snoc _ [] _ _ fx = (fx, tt)

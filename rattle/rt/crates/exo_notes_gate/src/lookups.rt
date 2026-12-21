@@ -83,30 +83,6 @@ fn insert_found(list: &mut Vec<Found>, x: Found) {
 }
 
 impl Gate {
-    /// The decision for the vault at place `v` of the index, asked again.
-    fn admit_v(&self, v: u32) -> bool
-        ensures { result ≡ specs.vis_at self.now v }
-    {
-        let p = self.snap.index.parts();
-        let i = v as usize;
-        if i >= p.vaults.len() {
-            return false;
-        }
-        admits(self.read.as_slice(), p.strings.get(p.vaults[i].name))
-    }
-
-    /// The decision for the vault of the note `id`, asked again.
-    fn admit_note(&self, id: u32) -> bool
-        ensures { result ≡ specs.note_vis self.now id }
-    {
-        let p = self.snap.index.parts();
-        let i = id as usize;
-        if i >= p.notes.len() {
-            return false;
-        }
-        self.admit_v(p.notes[i].vault)
-    }
-
     /// Every anchor into a repository in notes the caller may read, in (vault, path,
     /// line, position) order.
     pub fn links_into(&self, repo: &[u8]) -> Vec<(VNote, LinkRow)>
