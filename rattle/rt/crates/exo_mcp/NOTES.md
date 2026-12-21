@@ -47,10 +47,15 @@ closed with `proved = False` or by weakening a contract.
 - **A kept segment is within the budget.** `phase::fits(len, add, max)` is true
   exactly when `len + add ≤ max`, and then both `len` and `add` are at most `max`.
   `take_line` keeps a segment only when it is at most the budget it was given.
-- **A request is answered exactly once, unless the session has failed.**
+- **A decoded request is answered exactly once, unless the session has failed.**
   `phase::answers(phase, request)` is true exactly when `request` is true and the
-  phase is not `Failed`. A failed session answers nothing. A notification, a
-  response or an error response is not answered.
+  phase is not `Failed`. This is the rule for a message that reaches
+  `session::handle`. A failed session answers nothing there. A notification, a
+  response or an error response is not answered. `stdio::on_line` is outside that
+  rule, as in the twin: a line that is JSON but not a message is answered with
+  `-32600` without reading the phase, and a syntax error or an over-long line is
+  dropped with no answer. `serve` stops at the first fatal handshake error, so it
+  does not call `on_line` again on a failed session.
 - **Session phases move only along the named edges.** `phase::next` is `#[total]`.
   `Failed` stays `Failed`. `Open` stays `Open`. `Start` with a message that is not a
   request becomes `Failed`. `Start` with a request becomes `Open` or stays `Start`,
