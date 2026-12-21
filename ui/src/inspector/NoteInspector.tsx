@@ -303,21 +303,19 @@ export function NoteInspector({
     });
   };
 
-  // The palette's New observation: the composer, as `n`, or the reason it is off.
-  const onNewObservation = useRef<() => void>(() => undefined);
+  // The palette's New observation: the composer, as `n`, or the reason it is off. With
+  // no note shown (still loading, or not found), the palette opens the composer on its
+  // own instead.
+  const onNewObservation = useRef<() => boolean>(() => false);
   useEffect(() => {
     onNewObservation.current = () => {
+      if (!note) return false;
       if (gate.open) openComposer('new');
       else setAnnouncement(gate.hidden ? REASON_NOT_A_PERSON : gate.reason);
+      return true;
     };
   });
-  useEffect(
-    () =>
-      onNewObservationRequest(() => {
-        onNewObservation.current();
-      }),
-    [],
-  );
+  useEffect(() => onNewObservationRequest(() => onNewObservation.current()), []);
 
   const request: ComposeRequest | undefined =
     compose && note && gate.open && (compose === 'new' || current)
@@ -432,11 +430,12 @@ export function NoteInspector({
   const handedFocus = useRef(handedLine !== undefined);
   const handedShown =
     focusedProvisional === handedLine || selected?.line.loc.line_id === handedLine;
+  const listed = note !== undefined;
   useEffect(() => {
     if (!handedFocus.current || !handedShown || !listRef.current) return;
     handedFocus.current = false;
     listRef.current.focus();
-  }, [handedShown]);
+  }, [handedShown, listed]);
 
   // A provisional row is a line written now; a past day does not show it (spec 8.1).
   const provisional: ProvisionalRow[] =
@@ -513,6 +512,8 @@ export function NoteInspector({
   };
 
   // ---- render ----
+  // First in every state of the view, so it is one live region from the first render:
+  // text set while the note loads, a handed write's, is a change it reads out.
   const live = (
     <div aria-live="polite" className="sr-only">
       {said}
@@ -526,16 +527,17 @@ export function NoteInspector({
   if (query.error && query.reads.length === 0) {
     return (
       <div className="flex flex-col">
+        {live}
         {badDate}
         <NoteError error={query.error} asOf={asOf} onRetry={query.reload} />
         {bar}
-        {live}
       </div>
     );
   }
   if (!note) {
     return (
       <div className="flex flex-col">
+        {live}
         {badDate}
         <div className="rounded-lg border border-line bg-surface p-6">
           <LoadingState label="Loading the note" lines={6} />
@@ -618,6 +620,7 @@ export function NoteInspector({
 
   return (
     <div className="flex flex-col">
+      {live}
       {badDate}
       {asOf ? (
         <div
@@ -804,7 +807,6 @@ export function NoteInspector({
       {request ? (
         <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
       ) : null}
-      {live}
     </div>
   );
 }

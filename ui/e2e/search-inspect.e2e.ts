@@ -83,9 +83,15 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     await expect(page).toHaveURL(/agent=alice-assistant/);
     await expect(ai.first()).toBeVisible();
     await expect(stated).toHaveCount(0);
-    // The root's one defect: a line with no provenance tag.
+    // Defects: the root's one defect (a line with no provenance tag) stays, and a hit
+    // with none goes.
     await page.goto(world.alice.link('/search?q=staging+cluster&defect=1'));
     await expect(main.getByText(DEFECT.line).first()).toBeVisible();
+    await page.goto(world.alice.link('/search?q=Thursday+afternoons'));
+    await expect(main.getByText(HANDBOOK.line).first()).toBeVisible();
+    await page.goto(world.alice.link('/search?q=Thursday+afternoons&defect=1'));
+    await expect(main.getByText(/Filtered in this view from \d+ hits/)).toBeVisible();
+    await expect(main.getByText(HANDBOOK.line)).toHaveCount(0);
   });
 
   test('the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when', async ({

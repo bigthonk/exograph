@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { AppendResult, ReadResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
@@ -73,11 +74,16 @@ const WRITTEN: ReadResult = {
   ],
 };
 
-function setup(at: string, session: Session = WRITER) {
+function setup(
+  at: string,
+  session: Session = WRITER,
+  read: (written: boolean, args: Record<string, unknown>) => unknown = (written) =>
+    written ? WRITTEN : NOTE_READ,
+) {
   let written = false;
-  const client = scriptedClient((tool) => {
+  const client = scriptedClient((tool, args) => {
     if (tool === 'links') return { more: false, edges: [] };
-    if (tool === 'read') return written ? WRITTEN : NOTE_READ;
+    if (tool === 'read') return read(written, args);
     if (tool === 'search') return { hits: [], more: false };
     throw new Error(`unexpected ${tool}`);
   });
@@ -143,6 +149,46 @@ describe('the composer on its own', () => {
     // The composer's entry gave way to the note's: Back goes to where it was opened from.
     await act(() => router.navigate(-1));
     expect(router.state.location.pathname).toBe('/atlas');
+  });
+
+  it('reads the write out through a live region there from the first render', async () => {
+    const user = userEvent.setup();
+    let release: (() => void) | undefined;
+    const { write } = setup('/inspect?compose=new', WRITER, (written) =>
+      written
+        ? new Promise((resolve) => {
+            release = () => {
+              resolve(WRITTEN);
+            };
+          })
+        : NOTE_READ,
+    );
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    write();
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    // The note is loading: the region is there, empty, before the summary comes.
+    await screen.findByText('Loading the note', { exact: false });
+    const region = document.querySelector('[aria-live="polite"].sr-only');
+    expect(region).not.toBeNull();
+    expect(region).toHaveTextContent('');
+    act(() => {
+      release?.();
+    });
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    expect(document.querySelector('[aria-live="polite"].sr-only')).toBe(region);
+    expect(region).toHaveTextContent('Appended 1 line to Refund window.');
+  });
+
+  it('focuses the written line while it waits for the index', async () => {
+    const user = userEvent.setup();
+    // The note as first read does not list the new line yet.
+    setup('/inspect?compose=new');
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    const row = await screen.findByText('Appended (indexing…)');
+    const list = screen.getByRole('listbox', { name: 'Lines of Refund window' });
+    expect(list).toHaveFocus();
+    expect(list).toHaveAttribute('aria-activedescendant', row.closest('[role="option"]')?.id);
   });
 
   it('says nothing of the write again once the entry is read', async () => {
@@ -230,6 +276,18 @@ describe('the palette’s New observation and New note', () => {
     expect(document.querySelector('[aria-live="polite"].sr-only')).toHaveTextContent(
       REASON_READ_ONLY,
     );
+  });
+
+  it('New observation on a note that cannot be read opens the composer on its own', async () => {
+    const user = userEvent.setup();
+    const { router } = setup('/inspect?vault=org&note=missing.md', WRITER, () =>
+      Promise.reject(new ApiError(404, 'not_found', 'no note missing.md')),
+    );
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await runInPalette(user, 'New observation');
+    await screen.findByRole('dialog', { name: 'Stand-in composer' });
+    expect(params(router)).toEqual({ compose: 'new' });
   });
 
   it('New observation with no note shown opens the composer on its own', async () => {

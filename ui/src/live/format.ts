@@ -14,15 +14,21 @@ export type AgentTone = 'ai' | 'human' | 'accent';
 
 /**
  * Each actor's colour in the drawer (spec 8.6: steps named by agent as well as colour):
- * a person's is the human tone; agents take the two AI tones in turn, in the order
- * they first appear in `events`, so two agents seen together are told apart.
+ * a person's is the human tone; agents take the two AI tones in turn, in the order they
+ * first appear, so two agents seen together are told apart. `known` is kept: an actor
+ * keeps its colour while the drawer is open, even once its steps are pruned. The same
+ * map comes back when `events` brings no one new.
  */
-export function agentTones(events: readonly LiveEvent[]): ReadonlyMap<string, AgentTone> {
-  const tones = new Map<string, AgentTone>();
-  let agents = 0;
+export function agentTones(
+  known: ReadonlyMap<string, AgentTone>,
+  events: readonly LiveEvent[],
+): ReadonlyMap<string, AgentTone> {
+  let tones: Map<string, AgentTone> | null = null;
+  let agents = [...known.values()].filter((tone) => tone !== 'human').length;
   for (const event of events) {
     const name = agentName(event);
-    if (tones.has(name)) continue;
+    if ((tones ?? known).has(name)) continue;
+    tones ??= new Map(known);
     const chain = event.chain;
     const last = chain && chain.length > 0 ? chain[chain.length - 1] : undefined;
     if (last?.startsWith('person:')) tones.set(name, 'human');
@@ -31,7 +37,7 @@ export function agentTones(events: readonly LiveEvent[]): ReadonlyMap<string, Ag
       agents += 1;
     }
   }
-  return tones;
+  return tones ?? known;
 }
 
 function shortId(id: string): string {

@@ -19,6 +19,8 @@ interface Probe {
   palette: number[];
   /** Event Timing entries of 16 ms or more: input to the next paint. */
   events: Array<{ name: string; duration: number; start: number }>;
+  /** Every key press and click, from its event time to after the next paint. */
+  inputs: Array<{ name: string; ms: number }>;
   /** Times a frame was painted after the results list first held `expect`. */
   results: number[];
   expect: string | undefined;
@@ -27,14 +29,20 @@ interface Probe {
 declare global {
   interface Window {
     __budget: Probe;
-    __exographAtlasPerf?: { frames: number[]; crisp: number[]; ends: number[] };
+    __exographAtlasPerf?: {
+      frames: number[];
+      crisp: number[];
+      ends: number[];
+      updates: number[];
+      drawn: number[];
+    };
   }
 }
 
 /** After the next paint: a frame's callback runs before it, a task after it. */
 function installProbe(page: Page) {
   return page.addInitScript(() => {
-    const probe: Probe = { palette: [], events: [], results: [], expect: undefined };
+    const probe: Probe = { palette: [], events: [], inputs: [], results: [], expect: undefined };
     window.__budget = probe;
     performance.setResourceTimingBufferSize(100_000);
     const afterPaint = (then: (at: number) => void) => {
@@ -52,6 +60,18 @@ function installProbe(page: Page) {
       },
       true,
     );
+    // Every input, timed on its own: a positive measure, whatever Event Timing reports.
+    for (const type of ['keydown', 'click'] as const) {
+      window.addEventListener(
+        type,
+        (event) => {
+          const from = event.timeStamp;
+          const name = event instanceof KeyboardEvent ? `keydown ${event.key}` : 'click';
+          afterPaint((at) => probe.inputs.push({ name, ms: at - from }));
+        },
+        true,
+      );
+    }
     document.addEventListener(
       'focusin',
       (event) => {
@@ -88,10 +108,17 @@ function installProbe(page: Page) {
   });
 }
 
-const median = (values: number[]) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? Number.NaN;
-};
+/** Takes the inputs and Event Timing entries recorded so far, and starts afresh. */
+async function takeInputs(page: Page) {
+  // Let the last input's paint land.
+  await page.waitForTimeout(200);
+  return page.evaluate(() => {
+    const taken = { inputs: window.__budget.inputs, events: window.__budget.events };
+    window.__budget.inputs = [];
+    window.__budget.events = [];
+    return taken;
+  });
+}
 const fmt = (values: number[]) => values.map((v) => v.toFixed(1)).join(', ');
 
 test.describe('performance budgets (spec 12)', () => {
@@ -106,11 +133,11 @@ test.describe('performance budgets (spec 12)', () => {
       await page.keyboard.press('Escape');
       await expect(input).toHaveCount(0);
     }
-    // The first opening loads nothing more, but warms the page's code.
-    const times = (await page.evaluate(() => window.__budget.palette)).slice(1);
+    // Every opening, the first (cold) one too, within the budget.
+    const times = await page.evaluate(() => window.__budget.palette);
     test.info().annotations.push({ type: 'timing', description: `palette open ${fmt(times)} ms` });
-    expect(times).toHaveLength(5);
-    expect(median(times)).toBeLessThan(PALETTE_MS);
+    expect(times).toHaveLength(6);
+    expect(Math.max(...times)).toBeLessThan(PALETTE_MS);
   });
 
   test('search: results painted within 200 ms of the answer', async ({ page, world }) => {
@@ -168,22 +195,36 @@ test.describe('performance budgets (spec 12)', () => {
       const since = await page.evaluate(() => performance.now());
       await page.keyboard.press(key);
       await expect(slider).not.toHaveAttribute('aria-valuetext', before ?? '');
-      // Let the step's answers arrive and the atlas draw them.
-      await page.waitForTimeout(1500);
+      // Wait until the step's answers have all arrived: no new one for 600 ms.
+      await page.waitForFunction(
+        (from) => {
+          const graph = (
+            performance.getEntriesByType('resource') as PerformanceResourceTiming[]
+          ).filter((e) => e.name.includes('/api/graph') && e.startTime >= from);
+          const last = Math.max(0, ...graph.map((e) => e.responseEnd));
+          return graph.length > 0 && performance.now() - last > 600;
+        },
+        since,
+        { polling: 100 },
+      );
       const step = await page.evaluate((from) => {
         const answers = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
           .filter((e) => e.name.includes('/api/graph') && e.startTime >= from)
           .map((e) => e.responseEnd);
-        if (answers.length === 0) return null;
         const last = Math.max(...answers);
-        const ends = window.__exographAtlasPerf?.ends ?? [];
-        const drawn = ends.find((end) => end >= last);
-        return drawn === undefined ? null : drawn - last;
+        const perf = window.__exographAtlasPerf;
+        if (!perf) return null;
+        // The inputs the last answer brought, and the first frame that drew them.
+        const update = perf.updates.findIndex((at) => at >= last);
+        if (update === -1) return null;
+        const frame = perf.drawn.findIndex((n) => n >= update + 1);
+        const end = perf.ends[frame];
+        return end === undefined ? null : end - last;
       }, since);
-      if (step !== null) steps.push(step);
+      expect(step, `${key}: a frame drew what the step's last answer brought`).not.toBeNull();
+      steps.push(step ?? Number.NaN);
     }
     test.info().annotations.push({ type: 'timing', description: `scrubber step ${fmt(steps)} ms` });
-    // Now (End) reads the current graph again, so every step asked the server.
     expect(steps).toHaveLength(5);
     expect(Math.max(...steps)).toBeLessThan(SCRUBBER_STEP_MS);
   });
@@ -193,40 +234,60 @@ test.describe('performance budgets (spec 12)', () => {
     world,
   }) => {
     await installProbe(page);
+    const supported = await page.evaluate(() => PerformanceObserver.supportedEntryTypes);
+    expect(supported, 'Event Timing in this browser').toContain('event');
+    const report: string[] = [];
+    // Each kind of interaction is checked before the page moves on, as a new document
+    // starts the probe afresh.
+    const check = async (what: string, name: RegExp, count: number) => {
+      const { inputs, events } = await takeInputs(page);
+      const own = inputs.filter((i) => name.test(i.name));
+      expect(own.length, `${what}: every input timed`).toBe(count);
+      const worst = Math.max(...own.map((i) => i.ms), ...events.map((e) => e.duration));
+      report.push(`${what} worst ${worst.toFixed(0)} ms`);
+      expect(
+        own.filter((i) => i.ms >= INTERACTION_MS),
+        what,
+      ).toEqual([]);
+      expect(
+        events.filter((e) => e.duration >= INTERACTION_MS),
+        `${what}, Event Timing`,
+      ).toEqual([]);
+    };
     // Select: j and k over the lines of a note.
     await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(HANDBOOK.path)}`);
     const lines = page.getByRole('listbox').first();
     await expect(lines).toContainText(HANDBOOK.line);
     await lines.focus();
+    await takeInputs(page);
     for (const key of ['j', 'j', 'k', 'j']) {
       await page.keyboard.press(key);
       await expect(lines.getByRole('option', { selected: true })).toHaveCount(1);
     }
+    await check('select (j, k)', /^keydown [jk]$/, 4);
     // Facet toggle: a provenance chip on Search, on and off.
     await page.goto(world.alice.link('/search?q=Kestrelquill'));
     const chip = page.getByRole('button', { name: 'inferred', exact: true });
+    await expect(chip).toBeVisible();
+    await takeInputs(page);
     for (const pressed of ['true', 'false', 'true']) {
       await chip.click();
       await expect(chip).toHaveAttribute('aria-pressed', pressed);
     }
+    await check('facet toggle', /^click$/, 3);
     // Drawer: t opens and closes the live trace drawer, from the atlas tree (spec 6).
     await page.goto(world.alice.link('/atlas'));
     const vault = page.getByRole('treeitem', { name: /^org/ });
     await expect(vault).toBeVisible();
     await vault.focus();
+    await takeInputs(page);
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('t');
       await expect(page.locator('[data-trace-panel]')).toBeVisible();
       await page.keyboard.press('t');
       await expect(page.locator('[data-trace-panel]')).toHaveCount(0);
     }
-    await page.waitForTimeout(300);
-    const events = await page.evaluate(() => window.__budget.events);
-    const worst = Math.max(16, ...events.map((e) => e.duration));
-    test.info().annotations.push({
-      type: 'timing',
-      description: `interactions: worst input-to-paint ${worst.toFixed(0)} ms over ${events.length} entries of 16 ms or more`,
-    });
-    expect(events.filter((e) => e.duration >= INTERACTION_MS)).toEqual([]);
+    await check('drawer (t)', /^keydown t$/, 4);
+    test.info().annotations.push({ type: 'timing', description: report.join('; ') });
   });
 });

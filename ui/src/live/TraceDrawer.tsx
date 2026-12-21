@@ -2,7 +2,7 @@
 // 320px role=log list when open. Newest at the bottom. Pause stops following; replay
 // redraws recorded events 400ms apart (800ms after a write).
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
@@ -197,8 +197,11 @@ export function TraceDrawer({
     : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
-  // Every kept call, oldest first: an agent keeps its colour whichever session is shown.
-  const tones = useMemo(() => agentTones(trace.events), [trace.events]);
+  // Every call seen, oldest first: an agent keeps its colour whichever session is shown,
+  // and once its steps are pruned (spec 8.6).
+  const [knownTones, setKnownTones] = useState<ReadonlyMap<string, AgentTone>>(() => new Map());
+  const tones = agentTones(knownTones, trace.events);
+  if (tones !== knownTones) setKnownTones(tones);
 
   return (
     <div
