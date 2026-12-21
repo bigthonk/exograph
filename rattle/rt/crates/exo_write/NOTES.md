@@ -47,16 +47,18 @@ They do not compare two independent implementations.
   `.md`. So an accepted path is relative, has no `..`, `.` or empty segment, and
   names a `.md` file.
 - `insert_block`: the offset is within the original, the result is longer by the
-  inserted length, and `specs.one_run` holds. The result is the original prefix,
-  then the inserted slice, then the original suffix. Bytes outside that slice
-  are unchanged.
+  inserted length, and `specs.one_run` holds. Bytes before the offset and after
+  the original offset are unchanged. The last conjunct reconstructs the result
+  from that prefix, the slice at the offset, and that suffix. It follows from
+  the prefix and suffix facts.
 
 ## Open goals
 
 - The inserted slice equals the rendered heading and lines. `one_run` names the
-  slice by its place and length. It does not say those bytes are the lines the
-  caller passed. The differential `insert_block` test compares the bytes with
-  the twin.
+  slice by its place and length. `String::push_str` does ensure the appended
+  text, so the fact can be stated. Proving it needs a loop invariant over the
+  section scan and over `lines`, which is not written. The differential
+  `insert_block` test compares the bytes with the twin.
 - Writes of a note are atomic, and a reader of the note sees no partial note.
   `write_atomically` creates a temporary file, writes every byte, calls
   `sync_all`, and only then `rename`s onto the note. That order is in the body.
@@ -101,7 +103,8 @@ They do not compare two independent implementations.
   `library/core/src/str/split.rt`. The contract names whole-path prefixes and
   `contains` facts instead of the segment list.
 - Dialect dependencies export no functional contracts. Search:
-  `grep -n ensures rattle/rust/crates/exo_write/src/*.rs` finds none.
+  `grep -n ensures rattle/rust/crates/exo_access/src/*.rs rattle/rust/crates/exo_hash/src/*.rs rattle/rust/crates/exo_json/src/*.rs rattle/rust/crates/exo_vault/src/*.rs`
+  finds none.
 
 ## Verification
 
