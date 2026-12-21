@@ -10,7 +10,9 @@
 //! The graph invariant is the ghost fields of `Primary` and `Graph` (`specs/Csr.antt`): the
 //! string, file, forward and reverse offsets start at 0, ascend and end at the length of
 //! what they index, every edge target is a symbol, and the reverse rows are the transpose
-//! of the forward rows.
+//! of the forward rows. The derived rows carry theirs too: the enclosing rows hold exactly
+//! the sites inside each symbol, `by_name` holds each symbol once, the file rows `dep` and
+//! `use` are each other's transpose, and the directory tables are in range.
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
