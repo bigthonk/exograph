@@ -5,8 +5,8 @@ The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Ra
 so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
 The command shell is written in the native crates `exo_access_rt`, `exo_config_rt`,
 `exo_http_rt`, `exo_json_rt`, `exo_mcp_rt` and `exo_write_rt`; the Rust dialect is left
-only in `twin_values.rt`, which converts values to and from the twin's types for
-`exo_tools_rt` and the differential tests (see "The tool seam").
+only in the tests, where `twin_values.rt` converts values to and from the twin's types
+for the differential tests (see "The tool seam").
 
 | Module | Holds | Proof |
 |---|---|---|
@@ -21,7 +21,7 @@ only in `twin_values.rt`, which converts values to and from the twin's types for
 | `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
 | `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | plain Rattle; the functions that touch the process, the file system, the clock or the network are `#[unconfined]` |
-| `twin_values.rt` | `value_to_rt`, `value_from_rt`, `map_to_rt`, `map_from_rt`, `caller_to_rt`, `caller_from_rt`, `tool_error_to_rt`, `tool_error_from_rt`, `request_id_to_rt` | `#![dialect(Rust)]`, every function `#[unconfined]`; only `exo_tools_rt` and the tests call it |
+| `twin_values.rt` | `value_to_rt`, `value_from_rt`, `map_to_rt`, `map_from_rt`, `caller_to_rt`, `caller_from_rt`, `tool_error_to_rt`, `tool_error_from_rt`, `request_id_to_rt` | `#![dialect(Rust)]`, `#[cfg(test)]`, every function `#[unconfined]`; only the tests call it |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
 | `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer, the server refusals, `caller_of` and `credential_json` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
@@ -386,10 +386,10 @@ The servers are `exo_mcp_rt`'s, so nothing crosses at the seam:
   `fit_or_size`.
 - `run.rt`'s `call` runs `exo_mcp_rt::session::run_tool`, and `sync` prints the native
   report.
-- `twin_values.rt`, the only Rust-dialect module, keeps `caller_from_rt`,
-  `tool_error_to_rt` and the value conversions for `exo_tools_rt::source`, whose tools
-  are still in the Rust dialect, and for the differential tests. It goes when
-  `exo_tools_rt` holds its own copies.
+- `twin_values.rt` keeps the conversions between the twin's values and the native
+  ones for the differential tests, and is built only with them. `exo_tools_rt` holds
+  its own copies (`exo_tools_rt::twin`), with the `internal` error it gives when the
+  twin's parser refuses a native caller's chain.
 
 `the_seam_hands_the_set_the_call_in_native_types` checks what a set receives over
 stdio: the arguments and what the caller gave, a credential's caller (two steps, trust
@@ -432,8 +432,6 @@ tests check it.
   not accepted inside a `#[total]` function. After the character walk it truncates only
   when the index is a character boundary. The walk is the twin's, and 0 is a boundary,
   so the cut matches the twin.
-- `twin_values.rt` turns a JSON number into the same `u64`, `i64`, or float. A number
-  that is none of those becomes `0.0`. The twin's answers use the three forms.
 - The HTTP prune timer wakes every 50 ms to see whether the server stopped, where the
   twin waits on a `Condvar`. A stop is noticed at most 50 ms later.
 - The skeleton binary `exograph-skeleton` is not part of this crate. The twin builds it
@@ -469,7 +467,7 @@ sync's report has `ok: true`.
 - `format!` and `Display` are not accepted inside a `#[total]` function. Search:
   the `.dev` check refused `format!` in `args.rt` until the messages used `push_str`.
 - A plain-Rattle module cannot name a type from a crate whose root is `.rs`, and cannot
-  use `==` on that crate's types. `twin_values.rt` is the dialect for that reason.
+  use `==` on that crate's types. The tests are the dialect for that reason.
 - A plain struct that holds `Hosted<T>` must repeat `where T: Host`.
 - There is no `Condvar`; a wait polls a `Mutex` and sleeps.
 - `Ok(())` cannot be written in a clause; this crate's parser contracts do not need it.
@@ -481,8 +479,8 @@ sync's report has `ok: true`.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,598 |
-| Tests (`tests.rt` and `differential.rt`) | 3,283 |
+| Code (`src/*.rt` without tests) | 5,433 |
+| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,434 |
 | Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 

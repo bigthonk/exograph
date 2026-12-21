@@ -11,9 +11,8 @@
 //! credential JSON and lines of the commands, and every message are total. The
 //! commands, the servers, and the IO of `init` and `status` are plain Rattle over the
 //! native crates (`exo_access_rt`, `exo_config_rt`, `exo_http_rt`, `exo_json_rt`,
-//! `exo_mcp_rt`, `exo_write_rt`) and unconfined where they do IO. Only
-//! [`twin_values`] is the Rust dialect: it converts the twin's values for the tools
-//! that still use them.
+//! `exo_mcp_rt`, `exo_write_rt`) and unconfined where they do IO. Only the tests are
+//! the Rust dialect.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -33,8 +32,6 @@ pub mod serve;
 pub mod status;
 pub mod status_plan;
 pub mod tools;
-pub mod twin_values;
-
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
 pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
@@ -50,3 +47,6 @@ mod tests;
 
 #[cfg(test)]
 mod differential;
+
+#[cfg(test)]
+mod twin_values;

@@ -836,9 +836,9 @@ fn size(value: &Value) -> usize {
 /// value, so this converts, cuts, and converts back.
 #[unconfined]
 fn fit_answer_rt(answer: &mut Value, cap: usize) -> bool {
-    let mut rt = crate::tools::value_to_rt(answer);
+    let mut rt = crate::twin_values::value_to_rt(answer);
     let cut = fit_answer(&mut rt, cap);
-    *answer = crate::tools::value_from_rt(&rt);
+    *answer = crate::twin_values::value_from_rt(&rt);
     cut
 }
 
@@ -1085,7 +1085,7 @@ impl ToolSet for OneTool {
                 let mut answer = exo_json_rt::Map::new();
                 answer.insert("text", exo_json_rt::Value::String("x".repeat(400_000)));
                 answer.insert("b", exo_json_rt::Value::String(session.config.principal.clone()));
-                answer.insert("a", crate::tools::value_to_rt(&Value::from(1u64)));
+                answer.insert("a", crate::twin_values::value_to_rt(&Value::from(1u64)));
                 Some(Ok(exo_json_rt::Value::Object(answer)))
             }
             // Short and unsorted at two depths: nothing is cut, so only the sort orders it.
@@ -1134,7 +1134,7 @@ impl ToolSource for OneSource {
         if fetch {
             notes.push("no fetching here".to_string());
         }
-        let report = crate::tools::value_to_rt(&object(vec![("z", Value::from(root_dir.is_absolute())), ("ok", Value::Bool(ok))]));
+        let report = crate::twin_values::value_to_rt(&object(vec![("z", Value::from(root_dir.is_absolute())), ("ok", Value::Bool(ok))]));
         Some(Ok(crate::SyncDone { report, notes }))
     }
 }
@@ -1778,8 +1778,8 @@ impl ToolSet for EchoTool {
             exo_mcp_rt::RequestId::String(text) => Value::from(format!("text {text}")),
         };
         let answer = object(vec![
-            ("args", Value::Object(crate::tools::map_from_rt(args))),
-            ("given", Value::Object(crate::tools::map_from_rt(context.given))),
+            ("args", Value::Object(crate::twin_values::map_from_rt(args))),
+            ("given", Value::Object(crate::twin_values::map_from_rt(context.given))),
             ("caller", caller),
             ("client", client),
             ("protocol", Value::from(context.protocol_version.unwrap_or("none"))),
@@ -1787,7 +1787,7 @@ impl ToolSet for EchoTool {
             ("principal", Value::from(session.config.principal.as_str())),
             ("root", Value::from(session.root_dir.is_absolute())),
         ]);
-        Some(Ok(crate::tools::value_to_rt(&answer)))
+        Some(Ok(crate::twin_values::value_to_rt(&answer)))
     }
 }
 
@@ -1853,21 +1853,21 @@ fn the_seam_conversions_keep_every_field() {
         ("person:dan > agent:a > agent:b", exo_access::IdentityTrust::Credential, Some(String::new())),
     ] {
         let twin = exo_access::Caller { chain: exo_access::Chain::parse(chain).unwrap(), trust, credential: credential.clone() };
-        let native = crate::tools::caller_to_rt(&twin).unwrap();
+        let native = crate::twin_values::caller_to_rt(&twin).unwrap();
         assert_eq!(native.chain.text(), chain);
         assert_eq!(native.trust.as_str(), twin.trust.as_str());
         assert_eq!(native.credential, credential);
-        assert_eq!(crate::tools::caller_from_rt(&native), Some(twin));
+        assert_eq!(crate::twin_values::caller_from_rt(&native), Some(twin));
     }
     let error = exo_mcp::ToolError::invalid("path", "no such path").with("candidates", json("[\"a\",1,-2,2.5,null]"));
-    let native = crate::tools::tool_error_to_rt(&error);
+    let native = crate::twin_values::tool_error_to_rt(&error);
     assert_eq!((native.code.as_str(), native.message.as_str()), ("invalid_argument", "path: no such path"));
-    let back = crate::tools::tool_error_from_rt(&native);
+    let back = crate::twin_values::tool_error_from_rt(&native);
     assert_eq!(exo_json::to_string(&back.to_json()), exo_json::to_string(&error.to_json()));
     for (twin, native) in [
         (exo_mcp::RequestId::Number(-3), exo_mcp_rt::RequestId::Number(-3)),
         (exo_mcp::RequestId::String("s7".to_string()), exo_mcp_rt::RequestId::String("s7".to_string())),
     ] {
-        assert_eq!(crate::tools::request_id_to_rt(&twin), native);
+        assert_eq!(crate::twin_values::request_id_to_rt(&twin), native);
     }
 }

@@ -29,11 +29,6 @@ use exo_mcp_rt::{CallContext, Catalog, ToolError, ToolResult, Tools};
 use crate::fit;
 use crate::status;
 
-pub use crate::twin_values::{
-    caller_from_rt, caller_to_rt, map_from_rt, map_to_rt, request_id_to_rt, tool_error_from_rt, tool_error_to_rt,
-    value_from_rt, value_to_rt,
-};
-
 /// What a [`ToolSet`] is told about the session a call belongs to.
 #[derive(Clone, Copy)]
 pub struct SessionInfo<'a> {
