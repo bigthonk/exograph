@@ -1,0 +1,792 @@
+//! Where the index of a root lives on disk, and how a session opens it: a port of the
+//! twin's `store.rs` over the native crates, the read side only. The twin's `sync`
+//! writes the index, and keeps the indexer lease; a session only reads.
+//!
+//! ```text
+//! <root>/mirrors/<repo id>.git                  the bare repository (never written here)
+//! <root>/index/rattle-v1/
+//!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
+//!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
+//!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
+//!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode
+//!     repos/<repo id>/refs/<16 hex>/text-<commit>/     exo_text's trigram runs
+//!     vault/index                               exo_notes::codec::encode
+//!     vault/stamp                               the vault files the index was built from
+//! ```
+//!
+//! `<16 hex>` is the start of the SHA-256 of the full ref name. `state` is written
+//! last, by rename, so a reader sees a repository wholly at its old heads or wholly at
+//! its new ones: the files a head names carry its commit in their name.
+
+use std::path::{Path, PathBuf};
+
+use exo_code_rt::{BlobSource, CacheDir, Inputs, Options, Record, RecordCache};
+use exo_config_rt::Config;
+use exo_git_rt::{Oid, Repo};
+use exo_graph_rt::csr::Graph;
+use exo_history_rt::Lookup;
+use exo_history_rt::query::SymbolLookup;
+use exo_search_rt::{CodeIndex, RepoSource};
+use exo_text_rt::index::TrigramDir;
+use exo_text_rt::store::FileSource;
+
+use crate::shared::err::{Result, git, internal, not_found, not_indexed};
+
+/// The directory of this build's index under a root.
+pub fn index_dir(root_dir: &Path) -> PathBuf {
+    root_dir.join("index").join("rattle-v1")
+}
+
+/// A repository id as a relative path: its segments, none of them empty or a dot name.
+fn id_path(base: &Path, repo_id: &str) -> Option<PathBuf> {
+    let mut out = base.to_path_buf();
+    let mut any = false;
+    for segment in repo_id.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.contains('\\') {
+            return None;
+        }
+        out.push(segment);
+        any = true;
+    }
+    if any { Some(out) } else { None }
+}
+
+/// `<root>/mirrors/<repo id>.git`.
+pub fn mirror_path(root_dir: &Path, repo_id: &str) -> PathBuf {
+    let base = root_dir.join("mirrors");
+    match id_path(&base, repo_id) {
+        Some(_) => {
+            let mut with_git = String::from(repo_id);
+            with_git.push_str(".git");
+            match id_path(&base, with_git.as_str()) {
+                Some(path) => path,
+                None => base.join("\0invalid"),
+            }
+        }
+        None => base.join("\0invalid"),
+    }
+}
+
+/// The index directory of one repository.
+pub fn repo_dir(root_dir: &Path, repo_id: &str) -> PathBuf {
+    let base = index_dir(root_dir).join("repos");
+    match id_path(&base, repo_id) {
+        Some(path) => path,
+        None => base.join("\0invalid"),
+    }
+}
+
+/// The directory of one tracked ref inside a repository's index directory.
+pub fn ref_dir(repo_dir: &Path, ref_name: &str) -> PathBuf {
+    repo_dir.join("refs").join(exo_hash_rt::sha256_hex_prefix(ref_name.as_bytes(), 16))
+}
+
+fn named(dir: &Path, kind: &str, commit: &Oid) -> PathBuf {
+    let mut name = String::from(kind);
+    name.push('-');
+    name.push_str(commit.to_hex().as_str());
+    dir.join(name)
+}
+
+pub fn graph_path(ref_dir: &Path, commit: &Oid) -> PathBuf {
+    named(ref_dir, "graph", commit)
+}
+
+pub fn history_path(ref_dir: &Path, commit: &Oid) -> PathBuf {
+    named(ref_dir, "history", commit)
+}
+
+pub fn text_dir(ref_dir: &Path, commit: &Oid) -> PathBuf {
+    named(ref_dir, "text", commit)
+}
+
+pub fn facts_dir(repo_dir: &Path) -> PathBuf {
+    repo_dir.join("facts")
+}
+
+pub fn vault_index_path(root_dir: &Path) -> PathBuf {
+    index_dir(root_dir).join("vault").join("index")
+}
+
+pub fn vault_stamp_path(root_dir: &Path) -> PathBuf {
+    index_dir(root_dir).join("vault").join("stamp")
+}
+
+/// Unix time now; 0 when the clock is before 1970.
+#[unconfined]
+#[partial]
+pub fn now_unix() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => {
+            let secs = d.as_secs();
+            if secs > 9223372036854775807 { 9223372036854775807 } else { secs as i64 }
+        }
+        Err(_) => 0,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The state file of a repository
+// ---------------------------------------------------------------------------
+
+/// An indexed head: the reference's row of the shard's `head` table.
+#[derive(Clone, Drop)]
+pub struct Head {
+    /// Full ref name, such as `refs/heads/main`.
+    pub ref_name: String,
+    pub commit: Oid,
+    /// When the head was last written.
+    pub indexed_at: i64,
+}
+
+/// The counts `status` prints for a repository at `detailed`.
+#[derive(Clone, Copy, Drop, Default)]
+pub struct Counts {
+    pub blobs: u64,
+    pub text_bytes: u64,
+    pub symbols: u64,
+    pub commits: u64,
+    pub skipped_binary: u64,
+    pub skipped_oversize: u64,
+    pub skipped_not_utf8: u64,
+    pub skipped_commits: u64,
+}
+
+/// What `state` holds: the heads in tracked order (the default ref first) and the
+/// counts.
+#[derive(Clone, Drop)]
+pub struct RepoState {
+    pub heads: Vec<Head>,
+    pub counts: Counts,
+    /// `max_text_bytes` the index was built with.
+    pub max_text_bytes: u64,
+}
+
+/// The first line of a state file: this layout's version, and the extraction rules
+/// the graphs and history were derived under. A file that starts otherwise is of
+/// another version, and its repository counts as not indexed until the next sync.
+pub fn state_magic() -> String {
+    let mut out = String::from("exo_tools state 1 rules ");
+    out.push_str(exo_code_rt::RULES_VERSION.to_string().as_str());
+    out
+}
+
+/// A decimal `u64` as Rust's `str::parse` reads one: an optional `+`, then one digit
+/// or more, and no overflow.
+pub fn parse_u64(text: &str) -> Option<u64> {
+    let digits = match text.strip_prefix('+') {
+        Some(rest) => rest,
+        None => text,
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    for b in digits.bytes() {
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        value = match value.checked_mul(10) {
+            Some(v) => v,
+            None => return None,
+        };
+        value = match value.checked_add((b - b'0') as u64) {
+            Some(v) => v,
+            None => return None,
+        };
+    }
+    Some(value)
+}
+
+/// A decimal `i64` as Rust's `str::parse` reads one: an optional sign, then one digit
+/// or more, in range.
+pub fn parse_i64(text: &str) -> Option<i64> {
+    match text.strip_prefix('-') {
+        Some(rest) => {
+            if rest.starts_with('+') {
+                return None;
+            }
+            let magnitude = parse_u64(rest)?;
+            if magnitude > 9223372036854775808 {
+                None
+            } else if magnitude == 9223372036854775808 {
+                Some(-9223372036854775807 - 1)
+            } else {
+                Some(-(magnitude as i64))
+            }
+        }
+        None => {
+            let magnitude = parse_u64(text)?;
+            if magnitude > 9223372036854775807 { None } else { Some(magnitude as i64) }
+        }
+    }
+}
+
+fn number(text: Option<&str>) -> Option<u64> {
+    match text {
+        Some(text) => parse_u64(text),
+        None => None,
+    }
+}
+
+/// Reads a state file. `None` for anything that is not a whole state file of this
+/// version: such a repository is not indexed yet.
+pub fn decode_state(text: &str) -> Option<RepoState> {
+    let mut lines = text.split('\n');
+    let magic = state_magic();
+    match lines.next() {
+        Some(first) => {
+            if first != magic.as_str() {
+                return None;
+            }
+        }
+        None => return None,
+    }
+    if !text.ends_with("\nend\n") {
+        return None;
+    }
+    let mut state = RepoState { heads: Vec::new(), counts: Counts::default(), max_text_bytes: 0 };
+    let mut ended = false;
+    for line in lines {
+        if ended {
+            if !line.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        if line == "end" {
+            ended = true;
+            continue;
+        }
+        let (word, rest) = line.split_once(' ')?;
+        if word == "max_text_bytes" {
+            state.max_text_bytes = parse_u64(rest)?;
+        } else if word == "counts" {
+            let mut parts = rest.split(' ');
+            state.counts = Counts {
+                blobs: number(parts.next())?,
+                text_bytes: number(parts.next())?,
+                symbols: number(parts.next())?,
+                commits: number(parts.next())?,
+                skipped_binary: number(parts.next())?,
+                skipped_oversize: number(parts.next())?,
+                skipped_not_utf8: number(parts.next())?,
+                skipped_commits: number(parts.next())?,
+            };
+            if parts.next().is_some() {
+                return None;
+            }
+        } else if word == "head" {
+            let mut parts = rest.splitn(3, ' ');
+            let indexed_at = parse_i64(parts.next()?)?;
+            let commit = Oid::from_hex(parts.next()?)?;
+            let ref_name = parts.next()?;
+            if ref_name.is_empty() {
+                return None;
+            }
+            for head in state.heads.iter() {
+                if head.ref_name.as_str() == ref_name {
+                    return None;
+                }
+            }
+            state.heads.push(Head { ref_name: String::from(ref_name), commit, indexed_at });
+        } else {
+            return None;
+        }
+    }
+    if ended { Some(state) } else { None }
+}
+
+/// The state of a repository's index, or `None` when it has none that can be read.
+#[unconfined]
+#[partial]
+pub fn read_state(root_dir: &Path, repo_id: &str) -> Option<RepoState> {
+    let path = repo_dir(root_dir, repo_id).join("state");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => decode_state(text.as_str()),
+        Err(_) => None,
+    }
+}
+
+/// Picks the head a `Ref` argument names: `None` and `HEAD` are the first tracked
+/// ref; otherwise a full name, or a short one such as `main` or `v3.2`.
+pub fn find_head(heads: &[Head], wanted: Option<&str>) -> Option<usize> {
+    let name = match wanted {
+        None => return if heads.is_empty() { None } else { Some(0) },
+        Some(name) => name,
+    };
+    if name == "HEAD" {
+        return if heads.is_empty() { None } else { Some(0) };
+    }
+    for i in 0..heads.len() {
+        if heads[i].ref_name.as_str() == name {
+            return Some(i);
+        }
+    }
+    for i in 0..heads.len() {
+        for prefix in ["refs/heads/", "refs/tags/", "refs/remotes/", "refs/"] {
+            match heads[i].ref_name.as_str().strip_prefix(prefix) {
+                Some(rest) => {
+                    if rest == name {
+                        return Some(i);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// A repository opened for reading
+// ---------------------------------------------------------------------------
+
+/// The facts cache, read only: a session never writes the index.
+#[derive(Drop)]
+pub struct ReadOnlyCache {
+    pub inner: CacheDir,
+}
+
+impl RecordCache for ReadOnlyCache {
+    #[unconfined]
+    #[partial]
+    fn load(&mut self, oid: &Oid) -> Option<Record> {
+        self.inner.load(oid)
+    }
+
+    fn save(&mut self, _oid: &Oid, _record: &Record) {}
+}
+
+/// The history of one tracked ref, with the orders made from it.
+#[derive(Drop)]
+pub struct HistoryIndex {
+    pub index: exo_history_rt::model::Index,
+    pub lookup: Lookup,
+    pub symbols: SymbolLookup,
+}
+
+/// What a history query borrows of a [`RepoView`]: the index of one ref, and git.
+#[derive(Drop)]
+pub struct HistoryParts<'a> {
+    pub index: &'a exo_history_rt::model::Index,
+    pub lookup: &'a Lookup,
+    pub symbols: &'a SymbolLookup,
+    pub repo: &'a mut Repo,
+    pub repo_id: &'a str,
+    pub ref_name: &'a str,
+}
+
+/// Everything a read-only query against one repository needs: its mirror, its indexed
+/// heads, and (opened on first use, per head) the code index and the history index.
+pub struct RepoView {
+    pub repo_id: String,
+    /// The mirror, with the contents already read kept in memory.
+    pub git: RepoSource,
+    /// In tracked order; the first is the repository's default ref. Never empty.
+    pub heads: Vec<Head>,
+    pub counts: Counts,
+    pub max_text_bytes: u64,
+    dir: PathBuf,
+    code: Vec<Option<CodeIndex<FileSource>>>,
+    history: Vec<Option<HistoryIndex>>,
+}
+
+impl Drop for RepoView {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// What a file of the index is missing or damaged comes to: the repository is not
+/// indexed, and a sync builds the file again.
+fn damaged(repo_id: &str, what: &str, why: &str) -> exo_mcp_rt::ToolError {
+    let mut message = String::from("the index of repository ");
+    message.push_str(repo_id);
+    message.push_str(" cannot be read (");
+    message.push_str(what);
+    message.push_str(": ");
+    message.push_str(why);
+    message.push_str("); run `exograph sync` to build it again");
+    not_indexed(message.as_str())
+}
+
+/// The name of a graph decoding error, as the twin's derived `Debug` prints it.
+pub fn graph_error_name(error: exo_graph_rt::codec::DecodeError) -> &'static str {
+    match error {
+        exo_graph_rt::codec::DecodeError::Length => "Length",
+        exo_graph_rt::codec::DecodeError::Magic => "Magic",
+        exo_graph_rt::codec::DecodeError::Version => "Version",
+        exo_graph_rt::codec::DecodeError::Checksum => "Checksum",
+        exo_graph_rt::codec::DecodeError::Strings => "Strings",
+        exo_graph_rt::codec::DecodeError::Files => "Files",
+        exo_graph_rt::codec::DecodeError::Symbols => "Symbols",
+        exo_graph_rt::codec::DecodeError::Sites => "Sites",
+        exo_graph_rt::codec::DecodeError::Edges => "Edges",
+    }
+}
+
+impl RepoView {
+    /// Opens the mirror and the index state of a configured repository: `not_found`
+    /// when the repository is not in the config; `not_indexed` when it has no mirror,
+    /// no index or no indexed head yet.
+    #[unconfined]
+    #[partial]
+    pub fn open(root_dir: &Path, config: &Config, repo_id: &str) -> Result<RepoView> {
+        if config.repo(repo_id).is_none() {
+            return Err(not_found(format!("no such repository: {repo_id}").as_str()));
+        }
+        let mirror = mirror_path(root_dir, repo_id);
+        if !mirror.exists() {
+            return Err(not_indexed(format!("repository {repo_id} has not been fetched yet").as_str()));
+        }
+        let repo = match Repo::open(&mirror) {
+            Ok(repo) => repo,
+            Err(e) => return Err(git(&e)),
+        };
+        let state = match read_state(root_dir, repo_id) {
+            Some(state) => state,
+            None => return Err(not_indexed(format!("repository {repo_id} has not been indexed yet").as_str())),
+        };
+        if state.heads.is_empty() {
+            return Err(not_indexed(format!("repository {repo_id} has no indexed ref yet").as_str()));
+        }
+        let mut code: Vec<Option<CodeIndex<FileSource>>> = Vec::with_capacity(state.heads.len());
+        let mut history: Vec<Option<HistoryIndex>> = Vec::with_capacity(state.heads.len());
+        for _ in 0..state.heads.len() {
+            code.push(None);
+            history.push(None);
+        }
+        Ok(RepoView {
+            repo_id: String::from(repo_id),
+            git: RepoSource::new(repo, exo_search_rt::DEFAULT_CACHE_BYTES),
+            heads: state.heads,
+            counts: state.counts,
+            max_text_bytes: state.max_text_bytes,
+            dir: repo_dir(root_dir, repo_id),
+            code,
+            history,
+        })
+    }
+
+    /// The head a `Ref` argument names; `None` is the default ref. `not_found` when
+    /// the ref is not tracked.
+    #[partial]
+    pub fn head(&self, wanted: Option<&str>) -> Result<usize> {
+        match find_head(self.heads.as_slice(), wanted) {
+            Some(at) => Ok(at),
+            None => {
+                let name = match wanted {
+                    Some(name) => name,
+                    None => "HEAD",
+                };
+                Err(not_found(format!("repository {} does not track ref {}", self.repo_id, name).as_str()))
+            }
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn load_code(&mut self, head: usize) -> Result<()> {
+        let (commit, ref_name) = match self.heads.get(head) {
+            Some(h) => (h.commit, h.ref_name.clone()),
+            None => return Err(internal("no such head")),
+        };
+        let refs = ref_dir(&self.dir, ref_name.as_str());
+        let mut cache = ReadOnlyCache { inner: CacheDir::new(&facts_dir(&self.dir)) };
+        let options = Options { max_text_bytes: self.max_text_bytes };
+        let indexed = match exo_code_rt::index_commit(&mut self.git.repo, &commit, Inputs::default(), &mut cache, &options) {
+            Ok(indexed) => indexed,
+            Err(exo_code_rt::Error::Git(e)) => return Err(git(&e)),
+        };
+        let inputs = indexed.indexed.inputs;
+        let graph_file = graph_path(&refs, &commit);
+        let graph = match std::fs::read(&graph_file) {
+            Ok(bytes) => match exo_graph_rt::codec::decode(bytes.as_slice()) {
+                Ok(graph) => graph,
+                Err(e) => return Err(damaged(self.repo_id.as_str(), "graph", graph_error_name(e))),
+            },
+            Err(e) => return Err(damaged(self.repo_id.as_str(), "graph", e.to_string().as_str())),
+        };
+        let text = match TrigramDir::open(&text_dir(&refs, &commit)) {
+            Ok(dir) => match dir.index() {
+                Ok(text) => text,
+                Err(e) => return Err(damaged(self.repo_id.as_str(), "text", format!("{e:?}").as_str())),
+            },
+            Err(e) => return Err(damaged(self.repo_id.as_str(), "text", format!("{e:?}").as_str())),
+        };
+        let index = CodeIndex { repo: self.repo_id.clone(), commit, inputs, graph: Some(graph), text };
+        match self.code.get_mut(head) {
+            Some(slot) => *slot = Some(index),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// The code index of one head and the mirror, for a query that reads both.
+    #[unconfined]
+    #[partial]
+    pub fn code_parts(&mut self, head: usize) -> Result<(&mut CodeIndex<FileSource>, &mut RepoSource)> {
+        let loaded = match self.code.get(head) {
+            Some(slot) => slot.is_some(),
+            None => return Err(internal("no such head")),
+        };
+        if !loaded {
+            self.load_code(head)?;
+        }
+        match self.code.get_mut(head) {
+            Some(Some(index)) => Ok((index, &mut self.git)),
+            _ => Err(internal("the code index of a head did not load")),
+        }
+    }
+
+    /// The code index of one head.
+    #[unconfined]
+    #[partial]
+    pub fn code(&mut self, head: usize) -> Result<&mut CodeIndex<FileSource>> {
+        match self.code_parts(head) {
+            Ok((index, _)) => Ok(index),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The graph of one head and the mirror.
+    #[unconfined]
+    #[partial]
+    pub fn graph_parts(&mut self, head: usize) -> Result<(&Graph, &Inputs, &mut RepoSource)> {
+        let (index, git) = self.code_parts(head)?;
+        match &index.graph {
+            Some(graph) => Ok((graph, &index.inputs, git)),
+            None => Err(internal("the code index has no graph")),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn load_history(&mut self, head: usize) -> Result<()> {
+        let (commit, ref_name) = match self.heads.get(head) {
+            Some(h) => (h.commit, h.ref_name.clone()),
+            None => return Err(internal("no such head")),
+        };
+        let file = history_path(&ref_dir(&self.dir, ref_name.as_str()), &commit);
+        let index = match std::fs::read(&file) {
+            Ok(bytes) => match exo_history_rt::codec::decode(bytes.as_slice()) {
+                Ok(index) => index,
+                Err(e) => return Err(damaged(self.repo_id.as_str(), "history", format!("{e:?}").as_str())),
+            },
+            Err(e) => return Err(damaged(self.repo_id.as_str(), "history", e.to_string().as_str())),
+        };
+        let lookup = Lookup::new(&index.graph);
+        let symbols = SymbolLookup::new(&index);
+        match self.history.get_mut(head) {
+            Some(slot) => *slot = Some(HistoryIndex { index, lookup, symbols }),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// The history index of one head and git, as a history query takes them.
+    #[unconfined]
+    #[partial]
+    pub fn history_parts(&mut self, head: usize) -> Result<HistoryParts<'_>> {
+        let loaded = match self.history.get(head) {
+            Some(slot) => slot.is_some(),
+            None => return Err(internal("no such head")),
+        };
+        if !loaded {
+            self.load_history(head)?;
+        }
+        let ref_name = match self.heads.get(head) {
+            Some(h) => h.ref_name.as_str(),
+            None => return Err(internal("no such head")),
+        };
+        match self.history.get(head) {
+            Some(Some(history)) => Ok(HistoryParts {
+                index: &history.index,
+                lookup: &history.lookup,
+                symbols: &history.symbols,
+                repo: &mut self.git.repo,
+                repo_id: self.repo_id.as_str(),
+                ref_name,
+            }),
+            _ => Err(internal("the history index of a head did not load")),
+        }
+    }
+
+    /// True when the history index of any tracked ref holds `commit`.
+    #[unconfined]
+    #[partial]
+    pub fn commit_indexed(&mut self, commit: &Oid) -> Result<bool> {
+        let wanted = exo_history_rt::gitload::from_git(commit);
+        for head in 0..self.heads.len() {
+            let parts = self.history_parts(head)?;
+            if parts.index.commit_seq(&wanted).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Committer time of a commit, from git.
+    #[unconfined]
+    #[partial]
+    pub fn commit_time(&mut self, commit: &Oid) -> Result<i64> {
+        match self.git.repo.commit(commit) {
+            Ok(c) => Ok(c.time()),
+            Err(e) => Err(git(&e)),
+        }
+    }
+}
+
+/// A content of a repository, bounded: `Ok(None)` when it is larger than `max`.
+#[unconfined]
+#[partial]
+pub fn read_blob(source: &mut RepoSource, oid: &Oid, max: u64) -> Result<Option<Vec<u8>>> {
+    let size = match source.size(oid) {
+        Ok(size) => size,
+        Err(m) => return Err(internal(format!("git: {m}").as_str())),
+    };
+    if size > max {
+        return Ok(None);
+    }
+    match source.read(oid) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(m) => Err(internal(format!("git: {m}").as_str())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The repositories a session has open
+// ---------------------------------------------------------------------------
+
+/// What tells an index file that changed from one that did not: its length and its
+/// modification time in nanoseconds since 1970, when the system gives one.
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<u128>,
+}
+
+#[unconfined]
+#[partial]
+fn stamp(path: &Path) -> Option<Stamp> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            let modified = match meta.modified() {
+                Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
+                    Ok(d) => Some(d.as_nanos()),
+                    // Before 1970: told apart from any later time.
+                    Err(e) => Some(u128::MAX - e.duration().as_nanos()),
+                },
+                Err(_) => None,
+            };
+            Some(Stamp { len: meta.len(), modified })
+        }
+        Err(_) => None,
+    }
+}
+
+struct OpenRepo {
+    view: RepoView,
+    files: (Option<Stamp>, Option<Stamp>),
+    used: u64,
+}
+
+impl Drop for OpenRepo {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+/// The most repositories a session keeps open (the reference's `MAX_OPEN`).
+pub const MAX_OPEN: usize = 32;
+
+/// The repositories of one session, opened on first use and kept until their state
+/// file or their mirror's `HEAD` changes.
+pub struct Views {
+    repos: Vec<(String, OpenRepo)>,
+    clock: u64,
+    /// The edges between repositories, with the default heads they were derived from
+    /// (repository id and commit, sorted): `links` derives them again when those move.
+    pub xedges: Option<(Vec<(String, Oid)>, Vec<exo_code_rt::XEdge>)>,
+}
+
+impl Drop for Views {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl Views {
+    pub fn new() -> Views {
+        Views { repos: Vec::new(), clock: 0, xedges: None }
+    }
+
+    fn find(&self, repo_id: &str) -> Option<usize> {
+        for i in 0..self.repos.len() {
+            if self.repos[i].0.as_str() == repo_id {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// The view of a repository, as its index is now.
+    #[unconfined]
+    #[partial]
+    pub fn repo(&mut self, root_dir: &Path, config: &Config, repo_id: &str) -> Result<&mut RepoView> {
+        self.clock = self.clock.saturating_add(1);
+        let files = (
+            stamp(&repo_dir(root_dir, repo_id).join("state")),
+            stamp(&mirror_path(root_dir, repo_id).join("HEAD")),
+        );
+        let mut at = self.find(repo_id);
+        match at {
+            Some(i) => {
+                let current = match self.repos.get(i) {
+                    Some((_, open)) => open.files == files,
+                    None => false,
+                };
+                if !current {
+                    let _gone = self.repos.remove(i);
+                    at = None;
+                }
+            }
+            None => {}
+        }
+        if at.is_none() {
+            let view = RepoView::open(root_dir, config, repo_id)?;
+            if self.repos.len() >= MAX_OPEN {
+                let mut oldest = 0usize;
+                let mut oldest_used = u64::MAX;
+                for i in 0..self.repos.len() {
+                    if self.repos[i].1.used < oldest_used {
+                        oldest_used = self.repos[i].1.used;
+                        oldest = i;
+                    }
+                }
+                let _gone = self.repos.remove(oldest);
+            }
+            self.repos.push((String::from(repo_id), OpenRepo { view, files, used: self.clock }));
+            at = Some(self.repos.len() - 1);
+        }
+        let clock = self.clock;
+        match at {
+            Some(i) => match self.repos.get_mut(i) {
+                Some((_, open)) => {
+                    open.used = clock;
+                    Ok(&mut open.view)
+                }
+                None => Err(internal("an open repository left the cache")),
+            },
+            None => Err(internal("an open repository left the cache")),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    pub fn clear(&mut self) {
+        self.repos.clear();
+        self.xedges = None;
+    }
+}

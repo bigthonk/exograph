@@ -53,6 +53,7 @@ pub mod readset;
 pub mod request;
 pub mod rules;
 pub mod schema;
+pub mod shared;
 pub mod source;
 pub mod tools;
 pub mod twin;

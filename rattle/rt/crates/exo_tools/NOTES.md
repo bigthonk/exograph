@@ -39,6 +39,9 @@ which is written in the native types; `exograph_rt` runs with it. Its calls go t
 the native dispatch (`tools.rt`), one module per tool under `tools/`. See "The tools
 behind exo_cli_rt's seam" and "The native dispatch".
 
+The helpers the tool modules share are native, over the native crates, in `shared/`
+(see "The shared helpers"). No tool module uses them yet; each one still delegates.
+
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
 depth-bounded recursion with a size. The end of `lib.rt` converts between the arena
@@ -70,9 +73,19 @@ take); the tool modules under `tools/` reach the twin only through `tools::deleg
 Outside the tests, `source.rt`, `twin.rt` and `tools.rt` are the only files that name a
 dialect crate, and nothing of `exo_cli_rt` is used but its seam and its answer cut.
 
+The shared helpers (`shared/`) and the tool modules once they are ported take the
+native crates the twin's tools take the dialect ones of: `exo_code_rt` (the facts of
+blobs, and its record cache), `exo_graph_rt` (the call graph), `exo_history_rt`,
+`exo_text_rt` (trigram indexes), `exo_search_rt` (a commit's code index and the
+queries over it), `exo_notes_rt` (the vault index) and `exo_notes_gate_rt` (the gate
+over it), `exo_syntax_rt` (symbol spans), and, for tools not ported yet,
+`exo_diff_rt` and `exo_regex_rt` (`read`'s diffs, `search`'s patterns) and
+`exo_smart_rt`, `exo_fetch_rt` and `exo_trust_rt` (`status`'s word on a remote). All
+of them are deps of the crate now, so a tool's port adds no dependency.
+
 The tests also use these dialect crates as the twins the differential tests compare
-with and the executor they plug in; `exo_git`, `exo_history` and `exo_text`, which only
-the tests name, are `test_deps`.
+with and the executor they plug in; `exo_git`, `exo_history`, `exo_notes` and
+`exo_text`, which only the tests name, are `test_deps`.
 
 ## The tools behind exo_cli_rt's seam
 
@@ -119,10 +132,17 @@ the same twin. They are not yet what `Source` runs: the tool modules below are.
    after the cut.
 
 A session's `tools::State` holds the read set, the session id (twelve random hex
-digits, as the twin's), when it opened and its write count, all native, and the
-twin's state (`tools::Twin`: repository views, notes, drift cache and write-log
-state). `Ctx` carries the root, the config and the caller in both crates' values, the
-client, the role and that state.
+digits, as the twin's), when it opened and its write count, all native; the native
+per-session state of the tools (`shared::store::Views`, `shared::notes::NotesState`,
+`shared::drift::DriftCache` and `exo_write_rt`'s `RootState`); and the twin's copy of
+that state (`tools::Twin`) for the tools that delegate. `Ctx` carries the root, the
+config and the caller in both crates' values, the client, the role and both states.
+Its methods are the twin's `Ctx`'s: `repo(id)`, `reach()`, `readable_vaults()` and
+`repo_ids()`, plus `gate(snapshot)` and `drift_engine()`. `reach()` is `None` where
+the twin's is `Reach::default()` (no caller, or a chain the organisation refuses),
+because `exo_access_rt`'s `Reach` has no public empty value; `gate` then builds
+`exo_notes_gate_rt`'s `Gate::refused`, which shows no vault, as the twin's gate of an
+empty reach does.
 
 Every tool module still hands its call to the twin's module of the same name through
 `tools::delegate`, the one place the twin's context is built: it converts the call's
@@ -136,6 +156,40 @@ The twin's per-session state, the twin's copies of the config and caller in `Ctx
 and `source.rt`'s second read of `exograph.toml` go when the last tool that needs
 them is native.
 
+## The shared helpers
+
+`shared/` ports the twin's helpers that more than one tool uses, over the native
+crates:
+
+- `store.rt`: the read side of the twin's `store.rs`. The paths of the index, the
+  state file of a repository (`decode_state`, `read_state`, with integers read as
+  Rust's `str::parse` reads them), `find_head`, a repository opened for reading
+  (`RepoView`: its mirror as `exo_search_rt`'s `RepoSource`, its heads, and per head
+  the code index and the history index, loaded on first use) and the repositories a
+  session keeps open (`Views`, at most 32, opened again when the state file or the
+  mirror changes). The write side (`write_state`, the sync lease) is `sync`'s, which
+  is not one of the tools.
+- `notes.rt`: the notes of a session (`NotesState`): the vault index `sync` wrote
+  while the vault files are as it saw them, else an index built in memory, and the
+  bytes of every note. `exo_notes_rt`'s `Index` has no `Clone` and
+  `Snapshot::bind` takes one by value, so the state keeps the index encoded and each
+  `snapshot` decodes it; the twin binds a borrow.
+- `drift.rt`: drift of `code://` anchors (`DriftEngine`, with the session's
+  `DriftCache`), with the twin's `Target` and `Drift` of the dialect
+  `exo_notes::drift` ported here. Symbol spans are cached by the blob's id in bytes,
+  since `exo_git_rt::Oid` has no `Ord`.
+- `support.rt`: repository selection, the `resolved` list, revisions, the `when`
+  arguments (`since`, `until`, `as_of`) through `exo_history_rt`'s `resolve_when`, and
+  pages.
+- `out.rt` and `noteline.rt`: the JSON of locations and of observation lines.
+- `err.rt`: the error constructors, and the native crates' errors as tool errors.
+- `cursor.rt`: `CursorScope` and `Position` over `exo_json_rt` values, on the crate's
+  own cursor code (`cursor.rt` at the crate root).
+
+What reads the disk or git is `#[unconfined]` and `#[partial]`. A few functions that
+only format an error are `#[partial]` alone (`err::git`, `err::io`,
+`support::found_nothing_yet` and the like), and the rest is total.
+
 `catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
 inlined. Each regex `pattern` of the contract is matched by hand in
 `schema::matches`, and `schema::pattern_text` holds its source text. The test
@@ -147,7 +201,8 @@ That test fails if the contract file changes without the catalog.
 
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
-that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/`), there is no
+that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/`) and the
+functions of `shared/` that read the disk (see "The shared helpers"), there is no
 `#[unconfined]` or `#[partial]` in the library: that covers the three stages, the
 read set (`readset.rt`, whose walk has its size in `proofs/Invariants.antt`), the
 cut (`answer.rt`) and the call's accessors (`call.rt`). The checker shows every
@@ -222,7 +277,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 26 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 35 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -369,6 +424,63 @@ not record the answer failed `the_source_answers_through_the_native_seam_as_the_
 A one-character change to one rules message failed both corpus tests, so the corpus
 reaches the rules.
 
+The shared helpers (`src/shared/tests.rt`) are compared with the twin's on a root the
+twin's `sync` indexed: a mirror written object by object (a port of the twin's
+private `testkit`: two commits on `main` and one more on `feature`), a configured
+repository without a mirror, and a vault with a note that pins an anchor of every
+drift state and basis. Each outcome, value or error, must print alike:
+
+- **`the_state_file_reads_as_the_twin_reads_it`.** `read_state` of each repository;
+  `decode_state` of the stored file with each line dropped, doubled and with its last
+  word replaced (signs, leading zeros, overflow, other rules versions); `find_head` for
+  12 ways to name a ref; the integer parsers against Rust's `str::parse`.
+- **`a_view_opens_and_loads_as_the_twin`.** `Views::repo` of each repository, twice,
+  on the synced root and on one never synced; then per view its heads, `head` for the
+  same 12 names, the code, graph and history of each head, `commit_indexed` and
+  `commit_time` of commits and non-commits, and `read_blob` at four caps.
+- **`a_session_follows_a_sync_that_moved_a_head`.** One session's views, notes and
+  drift cache, before and after a new commit on `main` and a second `sync`: both
+  sides open the repository again, read the new head (asserted, so the check is not
+  two equally stale answers) and check every anchor against it, not from the cache.
+  The eviction past `MAX_OPEN` is not tested: which view it drops changes no answer.
+- **`a_damaged_index_is_reported_as_the_twin_reports_it`.** In 20 roots, one file of
+  the index damaged at one head: the graph cut, changed, replaced or gone, the
+  history gone or cut, the text index gone or its files cut, the facts gone, the
+  state file of other rules. Opening the repository and loading each head must fail
+  or succeed alike.
+- **`the_notes_load_as_the_twin_loads_them`.** The stamp, and `NotesState` after sync,
+  after a note changed, after a new note and one past `MAX_NOTE_BYTES`, and fresh:
+  whether the index is sync's, every document, and the snapshot's counts.
+- **`drift_and_note_lines_print_as_the_twin_prints_them`.** Every anchor's `Target`,
+  its drift checked twice (the second time from the cache) and its `drift_json`, the
+  count `drifted` gives, every observation line as `obs_line_json` prints it, and
+  `note_locs`.
+- **`revisions_and_dates_resolve_as_the_twin_resolves_them`.** 30 inputs (refs,
+  short, long and uppercase ids, ids of non-commits, dates and times) at each head
+  through `resolved_rev`, `resolved_ref`, `history_resolve_when` both ways and
+  `can_name_a_ref`; `tracked_ref_reaching`; `WhenArg` for `since`, `until` and `as_of`
+  with its `check` and the `resolved` list; `expand_repos`; `found_nothing_yet`.
+- **`cursors_and_locations_print_as_the_twin_prints_them`.** Cursors encoded at four
+  offsets and four states, then decoded, cut and extended, in their scope and in
+  scopes with other arguments, a moved head and another tool; `page` and `json_len`;
+  the JSON of locations; the error constructors.
+- **`the_crates_errors_convert_as_the_twin_converts_them`.** Every variant of
+  `exo_git_rt`'s, `exo_history_rt`'s, `exo_notes_gate_rt`'s (an ambiguity with real
+  candidates) and `exo_access_rt`'s errors, and `exo_search_rt`'s `SearchError` with
+  and without a field, through `err.rt` against the twin's `err.rs`.
+
+Planted in `shared/`, each failed the test named: a line comparison that took lines
+of different counts as equal, and a drift basis of `symbol` for a line span
+(`drift_and_note_lines_print_as_the_twin_prints_them`); `read_blob` refusing a blob
+exactly at the cap (`a_view_opens_and_loads_as_the_twin`); `resolved_rev` calling a
+commit a ref and a ref a commit
+(`revisions_and_dates_resolve_as_the_twin_resolves_them`); a sync-written vault index
+not called so (`the_notes_load_as_the_twin_loads_them`); `find_head` without the
+`refs/heads/` prefix (`the_state_file_reads_as_the_twin_reads_it` and two more); a
+page one item too long, and a decoded cursor one past its offset
+(`cursors_and_locations_print_as_the_twin_prints_them`); an author of unknown kind
+named `mixed` (`drift_and_note_lines_print_as_the_twin_prints_them`).
+
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor is the twin's
@@ -382,7 +494,9 @@ reaches the rules.
   the tool modules under `tools/` are the other such code: they run the twin's tools
   (through `tools::delegate`) and convert its values, and are tested, not proved.
 - **Every tool still runs in the twin.** See "The native dispatch": the dispatch,
-  the cut, the read set and the call are native, and each tool module delegates.
+  the cut, the read set and the call are native, and so are the helpers the tools
+  share (`shared/`), but each tool module delegates. The shared helpers do IO and are
+  tested against the twin, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only

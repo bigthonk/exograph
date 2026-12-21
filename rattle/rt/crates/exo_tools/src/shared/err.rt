@@ -1,0 +1,144 @@
+//! Failures of a tool, as `exo_mcp_rt`'s `ToolError`: the codes of contract 3.3 that
+//! `ToolError` has no constructor for, and the errors of the native crates turned
+//! into them with the reference's codes. A port of the twin's `err.rs`.
+
+use exo_json_rt::Value;
+use exo_mcp_rt::ToolError;
+
+pub type Result<T> = core::result::Result<T, ToolError>;
+
+/// Bytes the native crates hold as text, as a string: they are UTF-8 wherever the
+/// twin holds a `String`, and a byte that is not is replaced, as `from_utf8_lossy`
+/// does.
+pub fn text(bytes: &[u8]) -> String {
+    String::from(String::from_utf8_lossy(bytes))
+}
+
+pub fn invalid(field: &str, message: &str) -> ToolError {
+    ToolError::invalid(field, message)
+}
+
+pub fn not_found(message: &str) -> ToolError {
+    ToolError::not_found(message)
+}
+
+pub fn not_indexed(message: &str) -> ToolError {
+    ToolError::new("not_indexed", message)
+}
+
+pub fn refused(message: &str) -> ToolError {
+    ToolError::refused(message)
+}
+
+/// `internal`; the message reads `internal: message`.
+pub fn internal(message: &str) -> ToolError {
+    ToolError::internal(message)
+}
+
+pub fn cursor_expired(message: &str) -> ToolError {
+    ToolError::new("cursor_expired", message)
+}
+
+/// `ambiguous`, with each candidate's location.
+pub fn ambiguous(message: &str, candidates: Vec<Value>) -> ToolError {
+    ToolError::new("ambiguous", message).with("candidates", Value::Array(candidates))
+}
+
+pub fn is(error: &ToolError, code: &str) -> bool {
+    error.code.as_str() == code
+}
+
+/// The message of an error without the `field: ` an `invalid_argument` starts with
+/// and the `internal: ` an internal one does.
+pub fn bare_message(error: &ToolError) -> &str {
+    let message = error.message.as_str();
+    if error.code.as_str() == "internal" {
+        return match message.strip_prefix("internal: ") {
+            Some(rest) => rest,
+            None => message,
+        };
+    }
+    match error.field() {
+        Some(field) => match message.strip_prefix(field) {
+            Some(rest) => match rest.strip_prefix(": ") {
+                Some(rest) => rest,
+                None => message,
+            },
+            None => message,
+        },
+        None => message,
+    }
+}
+
+/// A failure of git as the reference words one: `not_found` stays, the rest is
+/// `internal` (its `Error::Git`).
+#[partial]
+pub fn git(error: &exo_git_rt::Error) -> ToolError {
+    match error {
+        exo_git_rt::Error::NotFound(m) => not_found(m.as_str()),
+        exo_git_rt::Error::Ambiguous(m) => not_found(m.as_str()),
+        exo_git_rt::Error::Unsupported(m) => not_found(m.as_str()),
+        other => internal(format!("git: {other}").as_str()),
+    }
+}
+
+pub fn history(error: &exo_history_rt::Error) -> ToolError {
+    match error {
+        exo_history_rt::Error::NotFound(m) => not_found(m.as_str()),
+        exo_history_rt::Error::NotIndexed(m) => not_indexed(m.as_str()),
+        exo_history_rt::Error::Invalid { field, message } => invalid(field.as_str(), message.as_str()),
+        exo_history_rt::Error::CursorExpired(m) => cursor_expired(m.as_str()),
+        exo_history_rt::Error::Internal(m) => internal(m.as_str()),
+    }
+}
+
+pub fn search(error: &exo_search_rt::SearchError) -> ToolError {
+    match error.field {
+        Some(field) => {
+            let mut prefix = String::from(field);
+            prefix.push_str(": ");
+            let bare = match error.message.as_str().strip_prefix(prefix.as_str()) {
+                Some(rest) => rest,
+                None => error.message.as_str(),
+            };
+            invalid(field, bare)
+        }
+        None => {
+            if error.code == "internal" {
+                internal(error.message.as_str())
+            } else {
+                ToolError::new(error.code, error.message.as_str())
+            }
+        }
+    }
+}
+
+/// A failure of a note query: its code, message and field, and an ambiguity's
+/// candidates as note locations.
+pub fn notes(error: &exo_notes_gate_rt::Error) -> ToolError {
+    match error {
+        exo_notes_gate_rt::Error::NotFound(m) => not_found(text(m.as_slice()).as_str()),
+        exo_notes_gate_rt::Error::InvalidArgument { field, message } => {
+            invalid(text(field.as_slice()).as_str(), text(message.as_slice()).as_str())
+        }
+        exo_notes_gate_rt::Error::NotIndexed(m) => not_indexed(text(m.as_slice()).as_str()),
+        exo_notes_gate_rt::Error::Ambiguous { message, candidates } => {
+            let mut list: Vec<Value> = Vec::with_capacity(candidates.len());
+            for candidate in candidates.iter() {
+                list.push(crate::shared::out::note_loc(candidate));
+            }
+            ambiguous(text(message.as_slice()).as_str(), list)
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+pub fn access(error: &exo_access_rt::Error) -> ToolError {
+    exo_cli_rt::tools::tool_error(error)
+}
+
+#[partial]
+pub fn io(context: &str, error: &std::io::Error) -> ToolError {
+    internal(format!("{context}: {error}").as_str())
+}

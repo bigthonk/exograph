@@ -1,0 +1,164 @@
+//! The JSON of an observation line, shared by `read` (detailed lines) and `search`
+//! (note hits), so that the two serve one line the same way: the reference's
+//! `ObsLine` and `Author` (`src/mcp/types.rs`), each anchor with its drift
+//! (`crate::shared::drift`), `none` included. A port of the twin's `noteline.rs`.
+
+use exo_json_rt::{Map, ObjectBuilder, Value};
+use exo_notes_gate_rt::{AuthorOut, NoteLoc, ObsLine};
+use exo_notes_rt::codes::{AuthorKind, AuthorOrigin, IdentityTrust, Provenance, Trust};
+
+use crate::shared::drift::{DriftEngine, drift_json};
+use crate::shared::err::text;
+use crate::shared::out;
+
+pub fn author_kind_name(kind: AuthorKind) -> &'static str {
+    match kind {
+        AuthorKind::Human => "human",
+        AuthorKind::Ai => "ai",
+        AuthorKind::Mixed => "mixed",
+        AuthorKind::Unknown => "unknown",
+    }
+}
+
+pub fn trust_name(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Configured => "configured",
+        Trust::ClientReported => "client-reported",
+    }
+}
+
+pub fn identity_trust_name(trust: IdentityTrust) -> &'static str {
+    match trust {
+        IdentityTrust::Credential => "credential",
+        IdentityTrust::Local => "local",
+    }
+}
+
+pub fn origin_name(origin: AuthorOrigin) -> &'static str {
+    match origin {
+        AuthorOrigin::Record => "record",
+        AuthorOrigin::Implicit => "implicit",
+    }
+}
+
+pub fn provenance_name(provenance: Provenance) -> &'static str {
+    match provenance {
+        Provenance::Stated => "stated",
+        Provenance::Inferred => "inferred",
+        Provenance::Hunch => "hunch",
+    }
+}
+
+pub fn author_json(author: &AuthorOut) -> Value {
+    let mut owners = Map::new();
+    for owner in author.owners.iter() {
+        let _old = owners.insert(text(owner.0.as_slice()), Value::from(text(owner.1.as_slice())));
+    }
+    let mut out = ObjectBuilder::new()
+        .field("id", text(author.id.as_slice()))
+        .field("kind", author_kind_name(author.kind))
+        .field("actor", text(author.actor.as_slice()))
+        .field("chain", out::byte_strings(author.chain.as_slice()))
+        .field("owners", Value::Object(owners))
+        .field("identity_trust", identity_trust_name(author.identity_trust));
+    match &author.model {
+        Some(model) => out = out.field("model", text(model.as_slice())),
+        None => {}
+    }
+    match author.model_trust {
+        Some(trust) => out = out.field("model_trust", trust_name(trust)),
+        None => {}
+    }
+    match &author.harness {
+        Some(harness) => out = out.field("harness", text(harness.as_slice())),
+        None => {}
+    }
+    match author.harness_trust {
+        Some(trust) => out = out.field("harness_trust", trust_name(trust)),
+        None => {}
+    }
+    out.field("origin", origin_name(author.origin)).build()
+}
+
+pub fn note_locs(locs: &[NoteLoc]) -> Value {
+    let mut list: Vec<Value> = Vec::with_capacity(locs.len());
+    for loc in locs.iter() {
+        list.push(out::note_loc(loc));
+    }
+    Value::Array(list)
+}
+
+/// One observation line in full. `anchors` gives every anchor of the line with its
+/// drift, `none` included.
+#[unconfined]
+#[partial]
+pub fn obs_line_json(line: &ObsLine, engine: &mut DriftEngine<'_>) -> Value {
+    let provenance = match line.provenance {
+        Some(p) => Value::from(provenance_name(p)),
+        None => Value::Null,
+    };
+    let mut out = ObjectBuilder::new()
+        .field("loc", out::note_loc(&line.loc))
+        .field("category", text(line.category.as_slice()))
+        .field("provenance", provenance)
+        .field("author", author_json(&line.author));
+    match &line.written {
+        Some(written) => out = out.field("written", text(written.as_slice())),
+        None => {}
+    }
+    match &line.date {
+        Some(date) => out = out.field("date", text(date.as_slice())),
+        None => {}
+    }
+    match &line.valid {
+        Some(valid) => {
+            let mut v = ObjectBuilder::new().field("from", text(valid.from.as_slice()));
+            match &valid.to {
+                Some(to) => v = v.field("to", text(to.as_slice())),
+                None => {}
+            }
+            out = out.field("valid", v.build());
+        }
+        None => {}
+    }
+    let mut sources: Vec<Value> = Vec::with_capacity(line.sources.len());
+    for source in line.sources.iter() {
+        let mut s = ObjectBuilder::new().field("target", text(source.target.as_slice()));
+        match &source.at {
+            Some(at) => s = s.field("at", text(at.as_slice())),
+            None => {}
+        }
+        sources.push(s.field("resolved", source.resolved).build());
+    }
+    out = out.field("sources", Value::Array(sources));
+    match &line.unsourced {
+        Some(unsourced) => out = out.field("unsourced", text(unsourced.as_slice())),
+        None => {}
+    }
+    let mut pointers: Vec<Value> = Vec::with_capacity(line.pointers.len());
+    for pointer in line.pointers.iter() {
+        pointers.push(
+            ObjectBuilder::new()
+                .field("type", text(pointer.type_.as_str()))
+                .field("target", text(pointer.target.as_slice()))
+                .field("line_id", text(pointer.line_id.as_slice()))
+                .field("resolved", pointer.resolved)
+                .build(),
+        );
+    }
+    out = out.field("pointers", Value::Array(pointers));
+    let mut anchors: Vec<Value> = Vec::with_capacity(line.anchors.len());
+    for anchor in line.anchors.iter() {
+        let drift = engine.of(anchor);
+        anchors.push(drift_json(anchor, &drift));
+    }
+    out = out.field("anchors", Value::Array(anchors));
+    match &line.write_id {
+        Some(write_id) => out = out.field("write_id", text(write_id.as_slice())),
+        None => {}
+    }
+    if !line.superseded_by.is_empty() {
+        out = out.field("superseded_by", note_locs(line.superseded_by.as_slice()));
+    }
+    out.build()
+}

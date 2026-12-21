@@ -1,0 +1,475 @@
+//! Drift of `code://` anchors (contract 4.3): the target at the pinned commit against
+//! the same path at the indexed head of the repository's first tracked ref. A port of
+//! the twin's `drift.rs` over [`RepoView`], with the note side of the dialect
+//! `exo_notes::drift` that `exo_notes_rt` does not have ([`Target`], [`Drift`]); the
+//! comparisons of bytes and the names of the states are `exo_notes_rt::drift`'s.
+//!
+//! The reference checks every anchor when it indexes the vaults and stores the
+//! answer; a session reads the stored answer for a note that did not change and checks
+//! a changed note's anchors on the spot. Here nothing is stored: a session checks an
+//! anchor when a tool first serves it and keeps the answer for as long as the
+//! repository's indexed head stays the one it was checked against. After a sync the
+//! two give the same answers; they part only where the reference's stored answers are
+//! older than its repository index, which its own next sync mends.
+//!
+//! A target that is missing is never an error: that is `unresolved` or `gone`. Neither
+//! is a mirror that cannot be read.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use exo_code_rt::BlobSource;
+use exo_config_rt::Config;
+use exo_git_rt::{Oid, TreeEntry};
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_notes_gate_rt::AnchorAt;
+use exo_notes_rt::drift::{DriftBasis, DriftState, drift_basis_name, drift_state_name, line_span, symbol_bytes};
+use exo_vault_rt::Fragment;
+
+use crate::shared::err::text;
+use crate::shared::store::{RepoView, Views};
+
+/// Answers a session keeps before the cache is emptied.
+const CACHE_ENTRIES: usize = 200_000;
+/// Symbol tables a call keeps before they are emptied.
+const SPAN_ENTRIES: usize = 512;
+
+/// The symbols of a content: qualified name, first byte and end byte.
+pub type Spans = Vec<(Vec<u8>, u32, u32)>;
+
+/// The result of checking one anchor.
+#[derive(Clone, Drop)]
+pub struct Drift {
+    pub state: DriftState,
+    pub basis: DriftBasis,
+    /// The head the flag was computed against, in full lowercase hex; `None` when the
+    /// repository has none.
+    pub head: Option<String>,
+    /// The pinned commit in full, when the repository has it.
+    pub commit: Option<String>,
+}
+
+/// What of an anchor a check reads: its parts, as the index holds them.
+#[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Target {
+    pub repo: String,
+    /// False when `repo` is not a configured repository; drift is then `unresolved`.
+    pub repo_known: bool,
+    /// Empty for a whole-commit anchor.
+    pub path: String,
+    /// The fragment as text, without its `#`.
+    pub fragment: Option<String>,
+    /// The commit as written: 7 to 64 hex digits.
+    pub commit: String,
+}
+
+/// The basis a fragment implies.
+pub fn natural_basis(fragment: Option<&Fragment>) -> DriftBasis {
+    match fragment {
+        None => DriftBasis::Blob,
+        Some(Fragment::Lines(_, _)) => DriftBasis::Lines,
+        Some(Fragment::Symbol(_)) => DriftBasis::Symbol,
+    }
+}
+
+impl Target {
+    /// The target of an anchor a note query returned.
+    pub fn of_anchor(anchor: &AnchorAt) -> Target {
+        Target {
+            repo: text(anchor.repo.as_slice()),
+            repo_known: anchor.repo_known,
+            path: text(anchor.path.as_slice()),
+            fragment: match &anchor.fragment {
+                Some(fragment) => Some(text(fragment.as_slice())),
+                None => None,
+            },
+            commit: text(anchor.commit.as_slice()),
+        }
+    }
+
+    /// The fragment, read as the reference reads the stored text.
+    pub fn parsed_fragment(&self) -> Option<Fragment> {
+        match &self.fragment {
+            Some(text) => Some(Fragment::from_text(text.as_str())),
+            None => None,
+        }
+    }
+
+    /// The basis the anchor's form implies, used when nothing could be compared.
+    pub fn natural_basis(&self) -> DriftBasis {
+        natural_basis(self.parsed_fragment().as_ref())
+    }
+
+    /// What an anchor that could not be compared is: `unresolved`, by its natural
+    /// basis. `head` is the head it would have been compared against, when there is
+    /// one.
+    pub fn unresolved(&self, head: Option<String>) -> Drift {
+        Drift { state: DriftState::Unresolved, basis: self.natural_basis(), head, commit: None }
+    }
+}
+
+/// Whether a drift state is `none`.
+pub fn is_none(state: DriftState) -> bool {
+    match state {
+        DriftState::None => true,
+        _ => false,
+    }
+}
+
+/// The checks of a session: per anchor target, the default head of its repository
+/// when it was checked (`None`: the repository could not be opened) and the answer.
+pub struct DriftCache {
+    checked: BTreeMap<Target, (Option<Oid>, Drift)>,
+}
+
+impl Drop for DriftCache {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl DriftCache {
+    pub fn new() -> DriftCache {
+        DriftCache { checked: BTreeMap::new() }
+    }
+}
+
+/// Something of the repository could not be read: the anchor is `unresolved`.
+#[derive(Drop)]
+struct Unreadable;
+
+type Check<T> = core::result::Result<T, Unreadable>;
+
+fn same_head(a: &Option<Oid>, b: &Option<Oid>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => *a == *b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The full id of a pinned commit, if the mirror holds that commit.
+#[unconfined]
+#[partial]
+fn resolve_commit(view: &mut RepoView, written: &str) -> Option<Oid> {
+    match Oid::from_hex(written) {
+        Some(oid) => {
+            if view.git.repo.has_commit(&oid) {
+                Some(oid)
+            } else {
+                None
+            }
+        }
+        // An abbreviation of 7 or more digits, accepted when reading.
+        None => match view.git.repo.resolve_rev(written) {
+            Ok(oid) => Some(oid),
+            Err(_) => None,
+        },
+    }
+}
+
+/// The file at `path` in a commit's tree, as the reference's `entry_at` finds it:
+/// `None` when the path is absent, or names a directory or a submodule. Empty
+/// segments of the path are passed over.
+#[unconfined]
+#[partial]
+fn file_at(view: &mut RepoView, commit: &Oid, path: &str) -> Check<Option<TreeEntry>> {
+    let mut clean = String::with_capacity(path.len());
+    for segment in path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        if !clean.is_empty() {
+            clean.push('/');
+        }
+        clean.push_str(segment);
+    }
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    match view.git.repo.entry_at(commit, clean.as_bytes()) {
+        Ok(Some(entry)) => {
+            if entry.is_tree() || entry.is_gitlink() {
+                Ok(None)
+            } else {
+                Ok(Some(entry))
+            }
+        }
+        Ok(None) => Ok(None),
+        Err(_) => Err(Unreadable),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn size(view: &mut RepoView, oid: &Oid) -> Check<u64> {
+    match view.git.size(oid) {
+        Ok(size) => Ok(size),
+        Err(_) => Err(Unreadable),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn read(view: &mut RepoView, oid: &Oid) -> Check<Vec<u8>> {
+    match view.git.read(oid) {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(Unreadable),
+    }
+}
+
+fn same(unchanged: bool) -> DriftState {
+    if unchanged { DriftState::None } else { DriftState::Changed }
+}
+
+fn lines_equal(a: &Vec<&[u8]>, b: &Vec<&[u8]>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks anchors against the repositories of a root.
+pub struct DriftEngine<'a> {
+    root_dir: &'a Path,
+    config: &'a Config,
+    views: &'a mut Views,
+    cache: &'a mut DriftCache,
+    /// The symbols of contents parsed in this call, by (repository, content, path);
+    /// `None` for a content that cannot be parsed.
+    spans: BTreeMap<(String, Vec<u8>, String), Option<Spans>>,
+}
+
+impl Drop for DriftEngine<'_> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl<'a> DriftEngine<'a> {
+    pub fn new(root_dir: &'a Path, config: &'a Config, views: &'a mut Views, cache: &'a mut DriftCache) -> DriftEngine<'a> {
+        DriftEngine { root_dir, config, views, cache, spans: BTreeMap::new() }
+    }
+
+    /// The drift of an anchor a note query returned.
+    #[unconfined]
+    #[partial]
+    pub fn of(&mut self, anchor: &AnchorAt) -> Drift {
+        self.check(&Target::of_anchor(anchor))
+    }
+
+    /// Checks one anchor.
+    #[unconfined]
+    #[partial]
+    pub fn check(&mut self, target: &Target) -> Drift {
+        if !target.repo_known {
+            return target.unresolved(None);
+        }
+        // Not configured, not fetched, not indexed yet, or not readable: no view.
+        let head = match self.views.repo(self.root_dir, self.config, target.repo.as_str()) {
+            Ok(view) => match view.heads.first() {
+                Some(head) => Some(head.commit),
+                None => None,
+            },
+            Err(_) => None,
+        };
+        match self.cache.checked.get(target) {
+            Some((seen, drift)) => {
+                if same_head(seen, &head) {
+                    return drift.clone();
+                }
+            }
+            None => {}
+        }
+        let drift = match head {
+            Some(head) => match self.compare(target, head) {
+                Ok(drift) => drift,
+                Err(Unreadable) => target.unresolved(None),
+            },
+            None => target.unresolved(None),
+        };
+        if self.cache.checked.len() >= CACHE_ENTRIES {
+            self.cache.checked.clear();
+        }
+        let _old = self.cache.checked.insert(target.clone(), (head, drift.clone()));
+        drift
+    }
+
+    /// The symbols of a file content, or `None` when it cannot be parsed: no parser, a
+    /// failed parse, or a content over `max_bytes`.
+    #[unconfined]
+    #[partial]
+    fn spans(&mut self, repo_id: &str, oid: &Oid, path: &str, max_bytes: u64) -> Check<Option<Spans>> {
+        let key = (String::from(repo_id), oid.as_bytes().to_vec(), String::from(path));
+        match self.spans.get(&key) {
+            Some(spans) => return Ok(spans.clone()),
+            None => {}
+        }
+        let view = match self.views.repo(self.root_dir, self.config, repo_id) {
+            Ok(view) => view,
+            Err(_) => return Err(Unreadable),
+        };
+        let spans = if size(view, oid)? > max_bytes {
+            None
+        } else {
+            let bytes = read(view, oid)?;
+            match exo_code_rt::detect_lang(path, bytes.as_slice()) {
+                Some(lang) => match exo_syntax_rt::extract(lang.name(), bytes.as_slice()) {
+                    Ok(extracted) => {
+                        let mut spans: Spans = Vec::with_capacity(extracted.syms.len());
+                        for sym in extracted.syms.iter() {
+                            spans.push((sym.qname.as_bytes().to_vec(), sym.start_byte, sym.end_byte));
+                        }
+                        Some(spans)
+                    }
+                    Err(_) => None,
+                },
+                None => None,
+            }
+        };
+        if self.spans.len() >= SPAN_ENTRIES {
+            self.spans.clear();
+        }
+        let _old = self.spans.insert(key, spans.clone());
+        Ok(spans)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn compare(&mut self, target: &Target, head: Oid) -> Check<Drift> {
+        let basis = target.natural_basis();
+        let head_hex = head.to_hex();
+        let max_bytes = self.config.max_text_bytes;
+        let view = match self.views.repo(self.root_dir, self.config, target.repo.as_str()) {
+            Ok(view) => view,
+            Err(_) => return Err(Unreadable),
+        };
+        let pinned = match resolve_commit(view, target.commit.as_str()) {
+            Some(pinned) => pinned,
+            None => return Ok(target.unresolved(Some(head_hex))),
+        };
+        let pinned_hex = pinned.to_hex();
+
+        if target.path.is_empty() {
+            // A whole commit: the tree it names against the tree at the head.
+            let unchanged = if pinned == head {
+                true
+            } else {
+                let old_tree = match view.git.repo.commit(&pinned) {
+                    Ok(commit) => commit.tree,
+                    Err(_) => return Err(Unreadable),
+                };
+                let new_tree = match view.git.repo.commit(&head) {
+                    Ok(commit) => commit.tree,
+                    Err(_) => return Err(Unreadable),
+                };
+                old_tree == new_tree
+            };
+            return Ok(done(same(unchanged), DriftBasis::Blob, &head_hex, &pinned_hex));
+        }
+        let old = file_at(view, &pinned, target.path.as_str())?;
+        let new = match file_at(view, &head, target.path.as_str())? {
+            Some(new) => new,
+            None => return Ok(done(DriftState::Gone, basis, &head_hex, &pinned_hex)),
+        };
+        let whole_file = same(match &old {
+            Some(old) => old.oid == new.oid,
+            None => false,
+        });
+        match target.parsed_fragment() {
+            None => Ok(done(whole_file, DriftBasis::Blob, &head_hex, &pinned_hex)),
+            Some(Fragment::Lines(first, last)) => {
+                let old = match old {
+                    Some(old) => old,
+                    None => return Ok(done(DriftState::Changed, DriftBasis::Lines, &head_hex, &pinned_hex)),
+                };
+                if old.oid == new.oid {
+                    return Ok(done(DriftState::None, DriftBasis::Lines, &head_hex, &pinned_hex));
+                }
+                // A content too large to index is not read for a comparison either.
+                if size(view, &old.oid)? > max_bytes || size(view, &new.oid)? > max_bytes {
+                    return Ok(done(DriftState::Changed, DriftBasis::Blob, &head_hex, &pinned_hex));
+                }
+                let old_bytes = read(view, &old.oid)?;
+                let new_bytes = read(view, &new.oid)?;
+                let unchanged = lines_equal(
+                    &line_span(old_bytes.as_slice(), first, last),
+                    &line_span(new_bytes.as_slice(), first, last),
+                );
+                Ok(done(same(unchanged), DriftBasis::Lines, &head_hex, &pinned_hex))
+            }
+            Some(Fragment::Symbol(qname)) => {
+                let repo_id = target.repo.as_str();
+                let new_spans = self.spans(repo_id, &new.oid, target.path.as_str(), max_bytes)?;
+                let old_spans = match &old {
+                    Some(old) => self.spans(repo_id, &old.oid, target.path.as_str(), max_bytes)?,
+                    None => None,
+                };
+                let new_spans = match new_spans {
+                    Some(spans) => spans,
+                    None => return Ok(done(whole_file, DriftBasis::Blob, &head_hex, &pinned_hex)),
+                };
+                if old.is_some() && old_spans.is_none() {
+                    return Ok(done(whole_file, DriftBasis::Blob, &head_hex, &pinned_hex));
+                }
+                let view = match self.views.repo(self.root_dir, self.config, repo_id) {
+                    Ok(view) => view,
+                    Err(_) => return Err(Unreadable),
+                };
+                let new_bytes = read(view, &new.oid)?;
+                let new_symbol = match symbol_bytes(new_bytes.as_slice(), new_spans.as_slice(), qname.as_bytes()) {
+                    Some(bytes) => bytes.to_vec(),
+                    None => return Ok(done(DriftState::Gone, DriftBasis::Symbol, &head_hex, &pinned_hex)),
+                };
+                let (old, old_spans) = match (old, old_spans) {
+                    (Some(old), Some(old_spans)) => (old, old_spans),
+                    // The path did not exist at the pinned commit.
+                    _ => return Ok(done(DriftState::Changed, DriftBasis::Symbol, &head_hex, &pinned_hex)),
+                };
+                let old_bytes = read(view, &old.oid)?;
+                let unchanged = match symbol_bytes(old_bytes.as_slice(), old_spans.as_slice(), qname.as_bytes()) {
+                    Some(bytes) => bytes == new_symbol.as_slice(),
+                    None => false,
+                };
+                Ok(done(same(unchanged), DriftBasis::Symbol, &head_hex, &pinned_hex))
+            }
+        }
+    }
+}
+
+fn done(state: DriftState, basis: DriftBasis, head_hex: &String, pinned_hex: &String) -> Drift {
+    Drift { state, basis, head: Some(head_hex.clone()), commit: Some(pinned_hex.clone()) }
+}
+
+/// How many of these anchors have drifted: every state but `none`.
+#[unconfined]
+#[partial]
+pub fn drifted(engine: &mut DriftEngine<'_>, targets: &[Target]) -> u64 {
+    let mut count = 0u64;
+    for target in targets.iter() {
+        if !is_none(engine.check(target).state) {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// `Drift` of the contract: the anchor as written, the line of the note that holds
+/// it, the state, the basis, and the head it was checked against when there is one.
+pub fn drift_json(anchor: &AnchorAt, drift: &Drift) -> Value {
+    let mut out = ObjectBuilder::new()
+        .field("anchor", text(anchor.anchor.as_slice()))
+        .field("line", anchor.line)
+        .field("drift", drift_state_name(drift.state))
+        .field("basis", drift_basis_name(drift.basis));
+    match &drift.head {
+        Some(head) => out = out.field("head", head.as_str()),
+        None => {}
+    }
+    out.build()
+}

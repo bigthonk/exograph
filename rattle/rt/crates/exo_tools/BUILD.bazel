@@ -36,6 +36,26 @@ rattle_library(
         "//rt/crates/exo_git:exo_git_rt",
         "//rt/crates/exo_vault:exo_vault_rt",
         "//rt/crates/exo_write:exo_write_rt",
+        # The native tools (src/tools/*.rt) and the helpers they share (src/shared/):
+        # the indexes a synced root holds (exo_code_rt's facts, exo_graph_rt's call
+        # graph, exo_history_rt's history, exo_text_rt's trigrams, exo_notes_rt's
+        # vault index, bound by exo_notes_gate_rt), exo_search_rt's queries over them,
+        # exo_syntax_rt for symbol spans, exo_diff_rt and exo_regex_rt for read's
+        # diffs and search's patterns, and exo_smart_rt, exo_fetch_rt and
+        # exo_trust_rt for what status says of a repo's remote.
+        "//rt/crates/exo_code:exo_code_rt",
+        "//rt/crates/exo_diff:exo_diff_rt",
+        "//rt/crates/exo_fetch:exo_fetch_rt",
+        "//rt/crates/exo_graph:exo_graph_rt",
+        "//rt/crates/exo_history:exo_history_rt",
+        "//rt/crates/exo_notes:exo_notes_rt",
+        "//rt/crates/exo_notes_gate:exo_notes_gate_rt",
+        "//rt/crates/exo_regex:exo_regex_rt",
+        "//rt/crates/exo_search:exo_search_rt",
+        "//rt/crates/exo_smart:exo_smart_rt",
+        "//rt/crates/exo_syntax:exo_syntax_rt",
+        "//rt/crates/exo_text:exo_text_rt",
+        "//rt/crates/exo_trust:exo_trust_rt",
         # ... and the tools themselves, which are still Rust-dialect: exo_tools, the
         # dialect exo_cli whose copy of the seam it implements, exo_config and
         # exo_access for the config it runs on, exo_json and exo_mcp for the values
@@ -50,12 +70,15 @@ rattle_library(
         "//rust/crates/exo_write",
     ],
     # Crates only the tests name, beside the dialect deps above: the tests
-    # (src/tests.rt, src/differential.rt) also use exo_git, exo_history and exo_text.
+    # (src/tests.rt, src/differential.rt, src/shared/tests.rt) also use exo_git,
+    # exo_history, exo_notes, exo_search and exo_text.
     # The twins they compare with (exo_tools, exo_mcp's validation, exo_cli's answer
     # cut, exo_config, exo_json values and exo_mcp errors) are deps already.
     test_deps = [
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
+        "//rust/crates/exo_notes",
+        "//rust/crates/exo_search",
         "//rust/crates/exo_text",
     ],
     visibility = ["//visibility:public"],
