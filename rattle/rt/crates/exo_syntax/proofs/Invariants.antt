@@ -732,3 +732,232 @@ go_scan-impl-Go-a-later_function = record {
   tokens = λ now. ⊤;
   tokens-measure = λ now. now.n - now.q;
 }
+
+-- The Java lexer and scanner (`java_lex.rt`, `java_scan.rt`). The type reader's two
+-- functions recurse on `depth`, and each passes on `depth + 1` only below
+-- `MAX_DEPTH` (40). The main loop may stand still for two turns in a row, which its
+-- measure counts.
+
+abbrev pub java_lex-lex {𝓁} : given.java_lex-lex-given {𝓁, _}
+java_lex-lex = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub java_lex-token {𝓁} : given.java_lex-token-given {𝓁, _}
+java_lex-token = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+  block = λ now. ⊤;
+  block-measure = λ now. length now.src - now.end;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub java_scan-impl-Java-a-ty-size {𝓁} : given.java_scan-impl-Java-a-ty-size-type {𝓁}
+java_scan-impl-Java-a-ty-size _ _ _ depth = 2 * (41 - depth) + 1
+
+abbrev pub java_scan-impl-Java-a-type_args-size {𝓁} : given.java_scan-impl-Java-a-type_args-size-type {𝓁}
+java_scan-impl-Java-a-type_args-size _ _ _ depth = 2 * (41 - depth)
+
+abbrev pub java_scan-impl-Java-a-run {𝓁} : given.java_scan-impl-Java-a-run-given {𝓁, _}
+java_scan-impl-Java-a-run = record {
+  tokens = λ now. now.stalled ≤ 2;
+  tokens-measure = λ now. 3 * (now.n - now.i) + 2 - now.stalled;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+}
+
+abbrev pub java_scan-impl-Java-a-end_scopes {𝓁} : given.java_scan-impl-Java-a-end_scopes-given {𝓁, _}
+java_scan-impl-Java-a-end_scopes = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+}
+
+abbrev pub java_scan-impl-Java-a-skip_from {𝓁} : given.java_scan-impl-Java-a-skip_from-given {𝓁, _}
+java_scan-impl-Java-a-skip_from = record {
+  ranges = λ now. ⊤;
+  ranges-measure = λ now. length now.self.skips - now.self.skip_at;
+}
+
+abbrev pub java_scan-impl-Java-a-skip {𝓁} : given.java_scan-impl-Java-a-skip-given {𝓁, _}
+java_scan-impl-Java-a-skip = record {
+  place = λ now. ⊤;
+  place-measure = λ now. now.at;
+}
+
+abbrev pub java_scan-impl-Java-a-close_frames {𝓁} : given.java_scan-impl-Java-a-close_frames-given {𝓁, _}
+java_scan-impl-Java-a-close_frames = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. length now.self.frames;
+}
+
+abbrev pub java_scan-impl-Java-a-punct {𝓁} : given.java_scan-impl-Java-a-punct-given {𝓁, _}
+java_scan-impl-Java-a-punct = record {
+  dots = λ now. ⊤;
+  dots-measure = λ now. now.n - now.p;
+}
+
+abbrev pub java_scan-impl-Java-a-ident {𝓁} : given.java_scan-impl-Java-a-ident-given {𝓁, _}
+java_scan-impl-Java-a-ident = record {
+  chain = λ now. ⊤;
+  chain-measure = λ now. now.n - now.last;
+  dims = λ now. ⊤;
+  dims-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-creation {𝓁} : given.java_scan-impl-Java-a-creation-given {𝓁, _}
+java_scan-impl-Java-a-creation = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.n - now.last;
+}
+
+abbrev pub java_scan-impl-Java-a-open {𝓁} : given.java_scan-impl-Java-a-open-given {𝓁, _}
+java_scan-impl-Java-a-open = record {
+  bodies = λ now. ⊤;
+  bodies-measure = λ now. length now.self.bodies;
+}
+
+abbrev pub java_scan-impl-Java-a-cast {𝓁} : given.java_scan-impl-Java-a-cast-given {𝓁, _}
+java_scan-impl-Java-a-cast = record {
+  bounds = λ now. ⊤;
+  bounds-measure = λ now. now.n - now.q;
+  emit = λ now. ⊤;
+  emit-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-after_annotations {𝓁} : given.java_scan-impl-Java-a-after_annotations-given {𝓁, _}
+java_scan-impl-Java-a-after_annotations = record {
+  annotations = λ now. (now.p ≤ now.q) × (now.p < now.q → now.q ≤ now.n + 1);
+  annotations-measure = λ now. now.n + 2 - now.q;
+  dots = λ now. (now.q-initial ≤ now.q) × (now.q ≤ now.n) × (now.p < now.q);
+  dots-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-ty {𝓁} : given.java_scan-impl-Java-a-ty-given {𝓁, _}
+java_scan-impl-Java-a-ty = record {
+  name = λ now. ⊤;
+  name-measure = λ now. now.n - now.last;
+  dims = λ now. ⊤;
+  dims-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-type_args {𝓁} : given.java_scan-impl-Java-a-type_args-given {𝓁, _}
+java_scan-impl-Java-a-type_args = record {
+  entries = λ now. now.p < now.q;
+  entries-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-type_params {𝓁} : given.java_scan-impl-Java-a-type_params-given {𝓁, _}
+java_scan-impl-Java-a-type_params = record {
+  params = λ now. ⊤;
+  params-measure = λ now. now.n - now.q;
+  bounds = λ now. now.q-initial ≤ now.q;
+  bounds-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-type_list {𝓁} : given.java_scan-impl-Java-a-type_list-given {𝓁, _}
+java_scan-impl-Java-a-type_list = record {
+  types = λ now. now.p ≤ now.q;
+  types-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-parameters {𝓁} : given.java_scan-impl-Java-a-parameters-given {𝓁, _}
+java_scan-impl-Java-a-parameters = record {
+  params = λ now. ⊤;
+  params-measure = λ now. now.close - now.p;
+  modifiers = λ now. now.p ≤ now.s;
+  modifiers-measure = λ now. now.n + 2 - now.s;
+  dots = λ now. ⊤;
+  dots-measure = λ now. now.n - now.q;
+  next = λ now. now.q-initial ≤ now.q;
+  next-measure = λ now. now.close - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-file_start {𝓁} : given.java_scan-impl-Java-a-file_start-given {𝓁, _}
+java_scan-impl-Java-a-file_start = record {
+  name = λ now. ⊤;
+  name-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-import {𝓁} : given.java_scan-impl-Java-a-import-given {𝓁, _}
+java_scan-impl-Java-a-import = record {
+  path = λ now. ⊤;
+  path-measure = λ now. now.n - now.q;
+  dots = λ now. now.keep ≤ length now.bytes.now;
+  dots-measure = λ now. now.keep;
+}
+
+abbrev pub java_scan-impl-Java-a-modifiers {𝓁} : given.java_scan-impl-Java-a-modifiers-given {𝓁, _}
+java_scan-impl-Java-a-modifiers = record {
+  modifiers = λ now. ⊤;
+  modifiers-measure = λ now. now.n + 1 - now.q;
+  dots = λ now. (now.r-initial ≤ now.r) × (now.r ≤ now.n);
+  dots-measure = λ now. now.n - now.r;
+}
+
+abbrev pub java_scan-impl-Java-a-member {𝓁} : given.java_scan-impl-Java-a-member-given {𝓁, _}
+java_scan-impl-Java-a-member = record {
+  dots = λ now. ⊤;
+  dots-measure = λ now. now.n - now.q;
+}
+
+abbrev pub java_scan-impl-Java-a-type_decl {𝓁} : given.java_scan-impl-Java-a-type_decl-given {𝓁, _}
+java_scan-impl-Java-a-type_decl = record {
+  header = λ now. ⊤;
+  header-measure = λ now. now.limit - now.body;
+  clauses = λ now. ⊤;
+  clauses-measure = λ now. now.body - now.h;
+}
+
+abbrev pub java_scan-impl-Java-a-mapping_method {𝓁} : given.java_scan-impl-Java-a-mapping_method-given {𝓁, _}
+java_scan-impl-Java-a-mapping_method = record {
+  annotations = λ now. ⊤;
+  annotations-measure = λ now. length now.annotations - now.k;
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.close - now.p;
+  argument = λ now. now.p ≤ now.q;
+  argument-measure = λ now. now.close - now.q;
+  piece = λ now. now.from ≤ length now.text.now;
+  piece-measure = λ now. now.from;
+}
+
+abbrev pub java_scan-impl-Java-a-routes {𝓁} : given.java_scan-impl-Java-a-routes-given {𝓁, _}
+java_scan-impl-Java-a-routes = record {
+  annotations = λ now. ⊤;
+  annotations-measure = λ now. length now.annotations - now.at;
+  slashes = λ now. now.end ≤ length now.prefix.now;
+  slashes-measure = λ now. now.end;
+  leading = λ now. ⊤;
+  leading-measure = λ now. length now.bytes - now.from;
+}
+
+abbrev pub java_scan-impl-Java-a-method {𝓁} : given.java_scan-impl-Java-a-method-given {𝓁, _}
+java_scan-impl-Java-a-method = record {
+  header = λ now. ⊤;
+  header-measure = λ now. now.limit - now.e;
+  default = λ now. now.e-initial ≤ now.e;
+  default-measure = λ now. now.limit - now.e;
+  throws = λ now. ⊤;
+  throws-measure = λ now. now.stop - now.h;
+}
+
+abbrev pub java_scan-impl-Java-a-declarators {𝓁} : given.java_scan-impl-Java-a-declarators-given {𝓁, _}
+java_scan-impl-Java-a-declarators = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.limit - now.e;
+}
+
+abbrev pub java_scan-impl-Java-a-field {𝓁} : given.java_scan-impl-Java-a-field-given {𝓁, _}
+java_scan-impl-Java-a-field = record {
+  syms = λ now. ⊤;
+  syms-measure = λ now. length now.names - now.k;
+}
+
+abbrev pub java_scan-impl-Java-a-catch_head {𝓁} : given.java_scan-impl-Java-a-catch_head-given {𝓁, _}
+java_scan-impl-Java-a-catch_head = record {
+  types = λ now. ⊤;
+  types-measure = λ now. now.n - now.q;
+  emit = λ now. ⊤;
+  emit-measure = λ now. now.n - now.q;
+}

@@ -16,7 +16,7 @@ use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BY
 
 /// The fixtures of the twin's tests for the ported languages, copied from its
 /// `src/tests/fixtures`. Each is read as a file of every ported language.
-const FIXTURES: [&str; 8] = [
+const FIXTURES: [&str; 11] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -25,13 +25,16 @@ const FIXTURES: [&str; 8] = [
     include_str!("fixtures/typestmt.py"),
     include_str!("fixtures/sample.go"),
     include_str!("fixtures/edge.go"),
+    include_str!("fixtures/Sample.java"),
+    include_str!("fixtures/Edge.java"),
+    include_str!("fixtures/Patterns.java"),
 ];
 
 /// Languages that are ported, and so must agree with the twin.
-const PORTED: [&str; 2] = ["go", "python"];
+const PORTED: [&str; 3] = ["go", "java", "python"];
 
 /// Languages of the twin that are not ported yet: here they give `Unsupported`.
-const NOT_PORTED: [&str; 9] = ["c", "c_sharp", "cpp", "java", "javascript", "ruby", "rust", "tsx", "typescript"];
+const NOT_PORTED: [&str; 8] = ["c", "c_sharp", "cpp", "javascript", "ruby", "rust", "tsx", "typescript"];
 
 fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
@@ -331,6 +334,26 @@ const GO_PIECES: &[&str] = &[
     "x.y.z.w(", "embed.FS", "`json:\"a\"`", "A, B int", "func(a int) (b, c string)", "a.b[c].d(", "T{a: 1}",
 ];
 
+/// Pieces of Java, and of what is not Java, for token soup.
+const JAVA_PIECES: &[&str] = &[
+    "package a.b;\n", "import java.util.List;\n", "import static a.B.c;\n", "import a.*;\n", "class ", "interface ",
+    "enum ", "record ", "@interface ", "class A {\n", "class K<T extends Comparable<? super T>> extends B implements C, D {\n",
+    "public ", "private ", "protected ", "static ", "final ", "abstract ", "default ", "sealed ", "non-sealed ", "permits ",
+    "extends ", "implements ", "throws ", "void ", "int ", "String ", "var ", "new ", "new A<>(", "new int[3]", "new B() {",
+    "this", "super", "return ", "if (", "else ", "for (", "while (", "do ", "try (", "catch (", "finally ", "switch (",
+    "case ", "default:", "->", "yield ", "instanceof ", "throw ", "x", "y", "T", "A", "List<String>", "Map<K, V>", "?",
+    "<", ">", ">>", ">>>", "<<", "(", ")", "[", "]", "{", "}", ",", ".", ";", ":", "::", "=", "==", "+", "*", "&", "|",
+    "&&", "!", "~", "@", "...", "\n", "\n    ", "\t", " ", "// c\n", "/** Doc. */\n", "/* c */", "/*", "*/", "\"",
+    "'", "\"s\\\"\"", "'x'", "'\\''", "\"\"\"\n text\n\"\"\"", "1", "0x1F", "1_000L", "1e-5f", ".5", "0b101",
+    "@Override\n", "@GetMapping(\"/v1/x\")\n", "@RequestMapping(value = \"/a\", method = RequestMethod.POST)\n",
+    "@PostMapping(path = {\"/b\", \"/c\"})\n", "@SuppressWarnings({\"a\", \"b\"})\n", "@A(@B(1))", "a.b.c(",
+    "client.get(\"https://a.test/b\")", "restTemplate.getForObject(\"/x\", T.class)", "List.<T>of(", "A::new", "x -> x",
+    "(a, b) -> {", "(String) o", "(List<T>) (Object) o", "int[] a", "String... rest", "T[][] m", "é", "\r\n", "\u{feff}",
+    "void m(int a, String b) {", "A(int x) { this.x = x; }", "static {", "enum E { A, B(1), C { void m() {} }; int f; }",
+    "record P(int x, int y) {", "catch (A | B e)", "for (var e : list)", "case A a when a.ok() ->", "label:", "assert ",
+    "synchronized (", "throws IOException, E", "<T> T id(T t)", "int x = 1, y[] = {2}, z;", "Outer.Inner", "a.new B()",
+];
+
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for _ in 0..count {
@@ -369,6 +392,15 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         go_nested.push_str(source);
         go_nested.push_str("\n}\n");
         t.all(go_nested.as_bytes());
+        let mut java_wrapped = String::from("package p;\n\nclass Before {}\n");
+        java_wrapped.push_str(source);
+        java_wrapped.push_str("\nclass After { void m() {} }\n");
+        t.all(java_wrapped.as_bytes());
+        let mut java_nested =
+            String::from("class Outer {\n    /** Doc. */\n    @GetMapping(\"/m\")\n    void m(int a) {\n        ");
+        java_nested.push_str(source);
+        java_nested.push_str("\n    }\n    int after;\n}\n");
+        t.all(java_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.rows > 10000);
@@ -398,7 +430,13 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
     let mut t = Tally::new();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (index, source) in FIXTURES.iter().enumerate() {
-        let pieces = if index >= 6 { GO_PIECES } else { PY_PIECES };
+        let pieces = if index >= 8 {
+            JAVA_PIECES
+        } else if index >= 6 {
+            GO_PIECES
+        } else {
+            PY_PIECES
+        };
         let bytes = source.as_bytes();
         for _ in 0..300 {
             let a = rng.below(bytes.len() + 1);
@@ -435,6 +473,11 @@ fn same_rows_as_the_twin_on_token_soup() {
         t.all(&source);
         if round % 10 == 0 {
             t.same("go", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, JAVA_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("java", &source, rng.below(4), rng.below(8));
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
@@ -621,8 +664,77 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
             t.all(source.as_bytes());
         }
     }
+    // And in Java: a package, imports, nested classes, fields, constants, methods, calls,
+    // a class route prefix with a method route, and a client URL of `n` bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("package ");
+        source.push_str(&name);
+        source.push_str(";\n\nimport ");
+        source.push_str(&name);
+        source.push_str(".B;\nimport static b.");
+        source.push_str(&name);
+        source.push_str(";\n\n@RequestMapping(\"/");
+        source.push_str(&repeated("q", n / 2));
+        source.push_str("\")\nclass ");
+        source.push_str(&name);
+        source.push_str(" extends ");
+        source.push_str(&name);
+        source.push_str(" {\n    static final int ");
+        source.push_str(&name);
+        source.push_str(" = 1;\n    ");
+        source.push_str(&name);
+        source.push_str(" f;\n    interface ");
+        source.push_str(&name);
+        source.push_str(" { int K = 1; }\n    @GetMapping(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\")\n    void ");
+        source.push_str(&name);
+        source.push_str("(");
+        source.push_str(&name);
+        source.push_str(" x) {\n        ");
+        source.push_str(&name);
+        source.push_str("();\n        x.");
+        source.push_str(&name);
+        source.push_str("();\n        new ");
+        source.push_str(&name);
+        source.push_str("();\n        client.get(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\");\n    }\n}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let mut source = String::from("class K<");
+            source.push_str(&repeated(piece, n));
+            source.push_str("T> {\n    void f(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) {}\n    K(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) throws A {}\n}\nrecord R(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) {}\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str(" {\n    int x = f();\n");
+        }
+        source.push_str(&repeated("}\n", depth));
+        t.all(source.as_bytes());
+    }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 148 && t.rows > t.cases);
+    assert!(t.cases >= 148 + 4 + 24 + 6 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -640,14 +752,9 @@ fn lines_of(piece: &str, n: usize) -> String {
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes and
 /// the content is read; checks that it is.
-fn readable(source: String) -> String {
-    let mut out = source;
-    let mut lines = out.bytes().filter(|&b| b == b'\n').count();
-    while out.len() > 150 * lines.max(1) {
-        out.push('\n');
-        lines += 1;
-    }
-    assert!(extract("go", out.as_bytes()).is_ok(), "not read:\n{out}");
+fn readable(language: &str, source: String) -> String {
+    let out = readable_or_not(source);
+    assert!(extract(language, out.as_bytes()).is_ok(), "not read:\n{out}");
     out
 }
 
@@ -659,24 +766,24 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
     let mut deep = String::from("package p\nvar v ");
     deep.push_str(&lines_of("[]*", 3000));
     deep.push_str("T\n");
-    t.all(readable(deep).as_bytes());
+    t.all(readable("go", deep).as_bytes());
     let mut nested = String::from("package p\ntype T ");
     nested.push_str(&repeated("struct{ F\n", 2000));
     nested.push_str("int");
     nested.push_str(&repeated("\n}", 2000));
     nested.push('\n');
-    t.all(readable(nested).as_bytes());
+    t.all(readable("go", nested).as_bytes());
     let mut generic = String::from("package p\nfunc f() {\n\tv := a");
     generic.push_str(&lines_of("[b", 1500));
     generic.push_str(&lines_of("]", 1500));
     generic.push_str("\n}\n");
-    t.all(readable(generic).as_bytes());
+    t.all(readable("go", generic).as_bytes());
     let mut wide = String::from("package p\nfunc f(");
     for i in 0..5000 {
         wide.push_str(&format!("a{i} T{i},\n"));
     }
     wide.push_str(") {}\n");
-    t.all(readable(wide).as_bytes());
+    t.all(readable("go", wide).as_bytes());
     let mut calls = String::from("package p\nfunc f() {\n\tx");
     calls.push_str(&repeated(".m()", 3000));
     calls.push_str("\n}\n");
@@ -709,7 +816,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
                  z := x.({ty})\n\tswitch q := z.(type) {{\n\tcase {ty}, int:\n\t}}\n\tw := new({ty})\n\tu := make({ty}, 1)\n\t\
                  return N[{ty}](x), nil\n}}\n"
             );
-            t.all(readable(source).as_bytes());
+            t.all(readable("go", source).as_bytes());
         }
         // Brackets after a name that read as type arguments, as an index, or neither.
         let mut probe = String::from("package p\nfunc f() {\n\tv := a");
@@ -719,8 +826,81 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         probe.push_str(&repeated("[[]b", depth));
         probe.push_str(&repeated("]", depth));
         probe.push_str("{}\n}\n");
-        t.all(readable(probe).as_bytes());
+        t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
     assert!(t.cases >= 2 * (5 + 14 * 11) && t.rows > t.cases);
+}
+
+/// `source` with blank lines after it, so that its lines average at most 150 bytes.
+fn readable_or_not(source: String) -> String {
+    let mut out = source;
+    let mut lines = out.bytes().filter(|&b| b == b'\n').count();
+    while out.len() > 150 * lines.max(1) {
+        out.push('\n');
+        lines += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_java() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_nesting_and_long_lists_are_bounded`), with
+    // line breaks so that they are read.
+    let opens = [
+        "(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x -> {", "new Object() { void m() {", "class A { class B {",
+        "@A(@B(", "case A -> {", "if (x) {", "A<B<",
+    ];
+    for open in opens {
+        // 1,500 rounds stay under the bracket limit (`MAX_NESTING`) and are read; the
+        // twin's 3,000 may not, and then both refuse them.
+        let mut deep = String::from("class C { void m() { Object v = ");
+        deep.push_str(&lines_of(open, 1500));
+        t.all(readable("java", deep).as_bytes());
+        let mut deeper = String::from("class C { void m() { Object v = ");
+        deeper.push_str(&lines_of(open, 3000));
+        t.all(readable_or_not(deeper).as_bytes());
+    }
+    let mut wide = String::from("class Wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i} = g{i}();\n"));
+    }
+    wide.push_str("}\n");
+    t.all(readable("java", wide).as_bytes());
+    let mut params = String::from("class P {\n  void f(");
+    for i in 0..5000 {
+        params.push_str(&format!("final T{i}<A> a{i},\n"));
+    }
+    params.push_str("int z) {}\n}\n");
+    t.all(readable("java", params).as_bytes());
+    // Types nested from just under to just over the type reader's depth (`MAX_DEPTH`,
+    // 40), in each place a type is read: fields, locals, parameters, results, bounds,
+    // `extends` and `implements`, `throws`, casts, `new`, `instanceof`, explicit type
+    // arguments of a call, and catch clauses.
+    let kinds: [(&str, &str); 6] = [
+        ("List<", ">"),
+        ("Map<K, ", ">"),
+        ("a.b.G<? extends ", ">"),
+        ("G<? super ", "[]>"),
+        ("@A G<", ">"),
+        ("G<T, ", " , U>"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "class A<X extends {ty}> extends {ty} implements {ty} {{\n    {ty} f = null;\n    \
+                 <Y extends {ty}> {ty} m({ty} a, {ty}... b) throws {ty} {{\n        {ty} x = ({ty}) a;\n        \
+                 var y = new {ty}();\n        if (x instanceof {ty} z) {{}}\n        this.<{ty}>m(x);\n        \
+                 try {{}} catch ({ty} | E e) {{}}\n        return null;\n    }}\n    int after;\n}}\n"
+            );
+            t.all(readable("java", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 2 * (30 + 14 * 6) && t.rows > t.cases);
 }
