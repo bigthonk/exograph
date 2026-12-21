@@ -5,6 +5,7 @@ import { InspectorIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState } from '../components/states';
 import { CodeReader } from '../provenance';
+import { AsOfBar } from './AsOfBar';
 import { NoteInspector } from './NoteInspector';
 
 const DESCRIPTION =
@@ -16,7 +17,7 @@ const DESCRIPTION =
  * (8.2, 13.15).
  */
 export default function InspectorPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const anchor = params.get('anchor');
   const note = params.get('note');
   const vault = params.get('vault') ?? undefined;
@@ -34,6 +35,23 @@ export default function InspectorPage() {
     setView((v) => ({ ...v, resolved: JSON.stringify([vaultId, path]) }));
   }, []);
 
+  // The bar is always on the Inspector (spec 4); with no note there are no ticks, and
+  // the date field and Now still set `as_of`.
+  const bar = (
+    <AsOfBar
+      ticks={[]}
+      asOf={asOf}
+      onChange={(next) => {
+        setParams((current) => {
+          const changed = new URLSearchParams(current);
+          if (next) changed.set('as_of', next);
+          else changed.delete('as_of');
+          return changed;
+        });
+      }}
+    />
+  );
+
   if (anchor) {
     return (
       <Page
@@ -42,6 +60,7 @@ export default function InspectorPage() {
         wide
       >
         <CodeReader anchor={anchor} asOf={asOf} />
+        {bar}
       </Page>
     );
   }
@@ -65,6 +84,7 @@ export default function InspectorPage() {
             Open a note from the Atlas or Search, or find one in the command palette.
           </EmptyState>
         </div>
+        {bar}
       </Page>
     );
   }

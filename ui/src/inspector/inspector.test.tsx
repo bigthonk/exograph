@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { ApiClient } from '../api/client';
@@ -24,6 +24,7 @@ import {
 } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
+import { setViewportWidth } from './viewport';
 import { REASON_AS_OF, REASON_READ_ONLY } from './gate';
 
 const ADA_SESSION: Session = {
@@ -51,11 +52,12 @@ function server(
   options: {
     session?: Session;
     read?: (args: Record<string, unknown>) => unknown;
+    links?: (args: Record<string, unknown>) => unknown;
   } = {},
 ) {
   const client = scriptedClient((tool, args) => {
     if (tool === 'read') return options.read ? options.read(args) : NOTE_READ;
-    if (tool === 'links') return { more: false, edges: [] };
+    if (tool === 'links') return options.links ? options.links(args) : { more: false, edges: [] };
     throw new Error(`unexpected ${tool}`);
   });
   const session = options.session ?? ADA_SESSION;
@@ -71,17 +73,29 @@ async function listbox() {
 }
 
 describe('the inspector', () => {
-  it('asks for a note when none is given', async () => {
-    renderApp(server(), '/inspect');
+  beforeEach(() => {
+    setViewportWidth(1280);
+  });
+
+  it('asks for a note when none is given, with the time-travel bar', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), '/inspect');
     expect(await screen.findByRole('heading', { name: 'Inspector', level: 1 })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Pick a note to inspect.' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open Search' })).toHaveAttribute('href', '/search');
+    // The bar is always there (spec 4): no ticks yet, and the date field sets as_of.
+    expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('As of date'), { target: { value: '2026-11-15' } });
+    expect(params(router).get('as_of')).toBe('2026-11-15');
+    await user.click(screen.getByRole('button', { name: 'Now' }));
+    expect(params(router).get('as_of')).toBeNull();
   });
 
   it('reads the note at detailed and lists every observation and relation in file order', async () => {
     const client = server();
     renderApp(client, HREF);
     expect(await screen.findByText('Loading the note')).toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeInTheDocument();
     const list = await listbox();
     expect(client.calls[0]).toEqual({
       tool: 'read',
@@ -113,7 +127,17 @@ describe('the inspector', () => {
   });
 
   it('selects the line the address names and shows its lineage', async () => {
-    const client = server();
+    const citing = {
+      kind: 'relation' as const,
+      name: 'endorses',
+      from: { vault: 'org', note: 'reviews/q4.md', checksum: CHECKSUM, line_id: 'dddddddddddd' },
+      to: { vault: VAULT, note: NOTE, checksum: CHECKSUM, line_id: '7eb7bae91f7a' },
+      depth: 1,
+    };
+    const client = server({
+      links: (args) =>
+        args['direction'] === 'in' ? { more: false, edges: [citing] } : { more: false, edges: [] },
+    });
     renderApp(client, `${HREF}&line=7eb7bae91f7a`);
     const list = await listbox();
     const option = within(list).getAllByRole('option')[1];
@@ -127,6 +151,18 @@ describe('the inspector', () => {
     await waitFor(() => {
       expect(client.calls.filter((c) => c.tool === 'links')).toHaveLength(2);
     });
+    const cited = within(lineage).getByRole('region', { name: 'Cited by' });
+    expect(await within(cited).findByText('endorses')).toBeInTheDocument();
+    expect(within(cited).getByRole('link', { name: /q4/ })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=reviews%2Fq4.md&line=dddddddddddd',
+    );
+    expect(client.calls.filter((c) => c.tool === 'links').map((c) => c.args)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ line_id: '7eb7bae91f7a', kind: ['evidence'], direction: 'out' }),
+        expect.objectContaining({ line_id: '7eb7bae91f7a', direction: 'in' }),
+      ]),
+    );
   });
 
   it('moves with j and k and the arrow keys, and keeps the line in the address', async () => {
@@ -166,6 +202,12 @@ describe('the inspector', () => {
     await user.keyboard('{Escape}');
     await user.keyboard('{ArrowDown}');
     expect(params(router).get('line')).toBe('d7e2abc9b87a');
+    await user.keyboard('{Escape}');
+    await user.keyboard('k');
+    expect(params(router).get('line')).toBe('0f1e2d3c4b5a');
+    await user.keyboard('{Escape}');
+    await user.keyboard('j');
+    expect(params(router).get('line')).toBe('d7e2abc9b87a');
   });
 
   it('keeps each line in the history, so Back returns to the last one', async () => {
@@ -204,6 +246,60 @@ describe('the inspector', () => {
     screen.getByLabelText('As of date').focus();
     await user.keyboard('{Escape}');
     expect(params(router).get('line')).toBe('d7e2abc9b87a');
+  });
+
+  it('clears with Escape a line the address names that this note or day does not show', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), `${HREF}&line=ffffffffffff`);
+    await listbox();
+    expect(screen.getByText(/is not in this note/)).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(params(router).get('line')).toBeNull();
+    // Line 9 starts on 2026-11-20, so on 2026-11-15 it is not shown.
+    await act(async () => {
+      await router.navigate(`${HREF}&line=7eb7bae91f7a&as_of=2026-11-15`);
+    });
+    expect(await screen.findByText(/is not in this note on 2026-11-15/)).toBeInTheDocument();
+    (await listbox()).focus();
+    await user.keyboard('{Escape}');
+    expect(params(router).get('line')).toBeNull();
+  });
+
+  it('opens the lineage as a modal drawer below 1100px, and gives the focus back', async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup();
+    const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
+    const list = await listbox();
+    // No side column; the selected line's lineage opens on Enter, a click, or the button.
+    expect(screen.queryByRole('complementary', { name: 'Lineage' })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Lineage of line d7e2abc9b87a' }),
+    ).toBeInTheDocument();
+    list.focus();
+    await user.keyboard('j');
+    expect(params(router).get('line')).toBe('7eb7bae91f7a');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    const drawer = await screen.findByRole('dialog', { name: 'Lineage' });
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    expect(drawer).toHaveFocus();
+    expect(within(drawer).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    // The inspector's keys are off while it is open; Tab stays inside.
+    await user.keyboard('j');
+    expect(params(router).get('line')).toBe('7eb7bae91f7a');
+    for (let i = 0; i < 12; i += 1) {
+      await user.tab();
+      expect(drawer.contains(document.activeElement)).toBe(true);
+    }
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(list).toHaveFocus();
+    // The selection stays; a click on a line opens it too.
+    expect(params(router).get('line')).toBe('7eb7bae91f7a');
+    await user.click(within(list).getAllByRole('option')[0] as HTMLElement);
+    expect(await screen.findByRole('dialog', { name: 'Lineage' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('puts the vault and path into the address once the note is found by its title', async () => {
@@ -381,6 +477,7 @@ describe('the inspector', () => {
     expect(
       await screen.findByRole('heading', { name: 'That note is not in a vault you can read.' }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeInTheDocument();
   });
 
   it('lets the person pick among the candidates of an ambiguous name', async () => {
@@ -561,6 +658,7 @@ describe('the inspector', () => {
     renderApp(client, `/inspect?anchor=${encodeURIComponent(ANCHOR)}`);
     expect(await screen.findByRole('heading', { name: 'src/refund.rs' })).toBeInTheDocument();
     expect(screen.getByText('This span has no citing notes.')).toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'View the brain as of' })).toBeInTheDocument();
   });
 
   it('lists its keys in the keyboard map', async () => {

@@ -24,6 +24,7 @@ import {
 } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
+import { setViewportWidth } from './viewport';
 import { INDEX_POLL_MS, INDEX_WAIT_MS } from './NoteInspector';
 
 const written = vi.hoisted(() => ({ request: undefined as ComposerProps['request'] | undefined }));
@@ -116,6 +117,7 @@ function setup(indexAfter: number, readMs = 0) {
 
 describe('after an append', () => {
   beforeEach(() => {
+    setViewportWidth(1280);
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });
   afterEach(() => {
@@ -147,6 +149,16 @@ describe('after an append', () => {
     expect(within(list).getAllByRole('option', { selected: true })).toEqual([option]);
     expect(screen.getByText('Superseded (indexing…)')).toBeInTheDocument();
     expect(screen.getByText('Appended 1 line to Refund window.')).toBeInTheDocument();
+    // The lineage and the actions follow the focused row: the new line, not yet listed.
+    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
+    expect(
+      within(lineage).getByText(
+        'This line is written and waits for the index. Its lineage appears once it is listed.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Supersede|Correct|Endorse)/ })).toBeNull();
+    await user.keyboard('c');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
 
     // Re-read once a second until the line is listed and the original names it.
@@ -158,6 +170,32 @@ describe('after an append', () => {
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
     expect(within(list).getAllByRole('option')).toHaveLength(6);
     expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('catches up at a past day too, and shows no pending rows there', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { router } = setup(2);
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    // Move to a past day: the line written now, and the indexing marks, are not shown.
+    await act(async () => {
+      await router.navigate(
+        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}&as_of=2026-11-25`,
+      );
+    });
+    expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Superseded (indexing…)')).not.toBeInTheDocument();
+    // The index lists the line on the third re-read, in the whole note: the wait ends.
+    await tick(4);
+    await act(async () => {
+      await router.navigate(
+        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}`,
+      );
+    });
+    expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('re-reads a second after each read settles, and lets a slow read finish', async () => {

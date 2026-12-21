@@ -33,11 +33,17 @@ export function LineList({
   activeProvisional,
   supersedingFor,
   onClear,
+  clearable,
+  onOpen,
   asOf,
   startOf,
 }: {
   /** Escape: the selection is cleared (spec 6). */
   onClear: () => void;
+  /** Something is selected or named in the address, so Escape has something to clear. */
+  clearable: boolean;
+  /** Below 1100px: Enter or a click opens the selected line's lineage drawer. */
+  onOpen: (() => void) | undefined;
   listRef: RefObject<HTMLUListElement | null>;
   title: string;
   rows: readonly NoteRow[];
@@ -70,7 +76,11 @@ export function LineList({
       target = selectable[at < 0 ? selectable.length - 1 : Math.max(at - 1, 0)];
     else if (event.key === 'Home') target = selectable[0];
     else if (event.key === 'End') target = selectable[selectable.length - 1];
-    else if (event.key === 'Escape' && selected !== undefined) {
+    else if (event.key === 'Enter' && onOpen && selected !== undefined) {
+      event.preventDefault();
+      onOpen();
+      return;
+    } else if (event.key === 'Escape' && clearable) {
       event.preventDefault();
       onClear();
       return;
@@ -108,6 +118,7 @@ export function LineList({
               onSelect(row.number);
               // The list keeps the focus, so its keys work after a click.
               listRef.current?.focus({ preventScroll: true });
+              onOpen?.();
             }}
             className={`relative cursor-pointer rounded-md border px-4 py-3 transition-colors duration-(--duration-fast) ${
               row.number === selected && activeProvisional === undefined

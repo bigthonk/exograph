@@ -30,8 +30,10 @@ import { ComposerHost } from './ComposerHost';
 import { writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
+import { LineageDrawer } from './LineageDrawer';
 import { isAsOf, noteTicks } from './ticks';
 import { useNote } from './useNote';
+import { useWide } from './useWide';
 
 /** How long the page waits for the index to list an appended line (spec 8.4). */
 export const INDEX_WAIT_MS = 15_000;
@@ -203,7 +205,23 @@ export function NoteInspector({
   const selected: Observation | undefined =
     observations.find((o) => o.number === selectedNumber && o.line.loc.line_id === lineParam) ??
     observations.find((o) => o.line.loc.line_id === lineParam);
+  // The line the lineage and the actions are about: none while a just-written line,
+  // not yet indexed, holds the focus (spec 7, 8.3).
+  const current: Observation | undefined = activeProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
+
+  // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
+  // Lineage button; j and k only move the selection (spec 4, 11).
+  const wide = useWide();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  if (drawerOpen && current === undefined) setDrawerOpen(false);
+  const drawerShown = !wide && drawerOpen && current !== undefined;
+  const openDrawer = useCallback(() => {
+    setDrawerOpen(true);
+  }, []);
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
 
   const update = useCallback(
     (change: (next: URLSearchParams) => void, replace = false) => {
@@ -255,21 +273,21 @@ export function NoteInspector({
 
   const openComposer = (kind: ComposeKind) => {
     if (!gate.open || !note) return;
-    if (kind !== 'new' && !selected) return;
+    if (kind !== 'new' && !current) return;
     update((next) => {
       next.set('compose', kind);
     });
   };
 
   const request: ComposeRequest | undefined =
-    compose && note && gate.open && (compose === 'new' || selected)
+    compose && note && gate.open && (compose === 'new' || current)
       ? {
           kind: compose,
           vault: note.vault ?? vault ?? '',
           note: note.path,
           title: note.title,
           checksum: note.checksum,
-          ...(compose !== 'new' && selected ? { line: selected.line, raw: selected.raw } : {}),
+          ...(compose !== 'new' && current ? { line: current.line, raw: current.raw } : {}),
         }
       : undefined;
 
@@ -291,7 +309,7 @@ export function NoteInspector({
     const ids = result.written.map((w) => w.line_id);
     setPending({
       ids,
-      replaced: compose === 'replace' ? selected?.line.loc.line_id : undefined,
+      replaced: compose === 'replace' ? current?.line.loc.line_id : undefined,
       text: result.text,
       timedOut: false,
     });
@@ -303,13 +321,15 @@ export function NoteInspector({
     query.reload();
   };
 
-  // Caught up: every appended line is listed, and a replaced line names its replacement.
-  const listedIds = new Set(observations.map((o) => o.line.loc.line_id));
+  // Caught up: every appended line is listed, and a replaced line names its replacement,
+  // in the whole note, whatever day is shown.
+  const allObservations = allRows.filter((r): r is Observation => r.kind === 'observation');
+  const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
   const caughtUp =
     pending !== undefined &&
     pending.ids.every((id) => listedIds.has(id)) &&
     (pending.replaced === undefined ||
-      observations.some(
+      allObservations.some(
         (o) =>
           o.line.loc.line_id === pending.replaced &&
           (o.line.superseded_by ?? []).some((s) => s.line_id && pending.ids.includes(s.line_id)),
@@ -370,11 +390,12 @@ export function NoteInspector({
           .map((id, i) => ({ line_id: id, text: pending.text?.[i] }))
           .filter((p) => !listedIds.has(p.line_id))
       : [];
-  const supersedingFor = new Set(pending?.replaced ? [pending.replaced] : []);
+  // At a past day the replaced line shows as it held then, unmarked (spec 8.1).
+  const supersedingFor = new Set(pending?.replaced && !asOf ? [pending.replaced] : []);
 
   // ---- keys (spec 6) ----
   useCharacterKeys(
-    compose
+    compose || drawerShown
       ? {}
       : {
           j: () => {
@@ -400,9 +421,11 @@ export function NoteInspector({
 
   // Escape clears the selection wherever the focus is on the page, when no dialog is open
   // and nothing is being typed into (spec 6). The list handles it first when focused.
-  const hasSelection = selected !== undefined || activeProvisional !== undefined;
+  // A line named in the address counts, even one this day or this note does not show.
+  const hasSelection =
+    selected !== undefined || activeProvisional !== undefined || lineParam !== undefined;
   useEffect(() => {
-    if (overlayOpen || compose || !hasSelection) return;
+    if (overlayOpen || compose || drawerShown || !hasSelection) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (isTyping(event.target)) return;
@@ -413,7 +436,7 @@ export function NoteInspector({
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [overlayOpen, compose, hasSelection, clearSelection]);
+  }, [overlayOpen, compose, drawerShown, hasSelection, clearSelection]);
 
   // The scrubber never covers a focused control (spec 7).
   useEffect(() => {
@@ -491,6 +514,68 @@ export function NoteInspector({
     defects: observations.filter((o) => isDefect(o.line)).length,
   };
 
+  const lineage = (
+    <>
+      {current ? (
+        <div className="flex flex-col gap-6">
+          <header className="flex flex-col gap-3">
+            <h2 className="text-lg text-fg">
+              Line{' '}
+              <span className="font-mono">
+                {current.line.loc.line_id ?? `at ${String(current.number)}`}
+              </span>
+            </h2>
+            {gate.open || !gate.hidden ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <ActionButton
+                    gate={gate}
+                    variant="primary"
+                    label={replacementAction(current.line.provenance)}
+                    shortcut="c"
+                    reasonId={`${reasonId}-line`}
+                    onClick={() => {
+                      openComposer('replace');
+                    }}
+                  />
+                  <ActionButton
+                    gate={gate}
+                    label="Endorse"
+                    shortcut="e"
+                    reasonId={`${reasonId}-line`}
+                    onClick={() => {
+                      openComposer('endorse');
+                    }}
+                  />
+                </div>
+                <GateReason gate={gate} id={`${reasonId}-line`} />
+              </div>
+            ) : null}
+          </header>
+          <LineagePanel line={current.line} raw={current.raw} asOf={asOf} />
+        </div>
+      ) : activeProvisional ? (
+        <p className="text-md text-fg-muted">
+          This line is written and waits for the index. Its lineage appears once it is listed.
+        </p>
+      ) : lineParam ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-md text-fg">
+            Line <span className="font-mono">{lineParam}</span> is not in this note
+            {asOf ? ` on ${asOf}` : ''}.
+          </p>
+          <p className="text-md text-fg-muted">
+            Select a line to see who wrote it, on what evidence, and what replaced it.
+          </p>
+        </div>
+      ) : (
+        <p className="text-md text-fg-muted">
+          Select a line to see who wrote it, on what evidence, and what replaced it.
+        </p>
+      )}
+    </>
+  );
+
   return (
     <div className="flex flex-col">
       {badDate}
@@ -557,6 +642,11 @@ export function NoteInspector({
                 ) : null}
               </p>
             </div>
+            {!wide && current ? (
+              <Button variant="secondary" onClick={openDrawer}>
+                Lineage of line {current.line.loc.line_id ?? current.number}
+              </Button>
+            ) : null}
             {gate.open || !gate.hidden ? (
               <div className="flex flex-col items-end gap-2">
                 <ActionButton
@@ -583,6 +673,8 @@ export function NoteInspector({
             ) : (
               <LineList
                 onClear={clearSelection}
+                clearable={hasSelection}
+                onOpen={wide ? undefined : openDrawer}
                 listRef={listRef}
                 title={note.title}
                 rows={rows}
@@ -633,73 +725,24 @@ export function NoteInspector({
           </div>
         </section>
 
-        {/* The lineage of the selected line */}
-        <aside
-          aria-label="Lineage"
-          className="min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:max-h-[calc(100dvh-160px)] min-[1100px]:overflow-y-auto"
-        >
-          {selected ? (
-            <div className="flex flex-col gap-6">
-              <header className="flex flex-col gap-3">
-                <h2 className="text-lg text-fg">
-                  Line{' '}
-                  <span className="font-mono">
-                    {selected.line.loc.line_id ?? `at ${String(selected.number)}`}
-                  </span>
-                </h2>
-                {gate.open || !gate.hidden ? (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap gap-2">
-                      <ActionButton
-                        gate={gate}
-                        variant="primary"
-                        label={replacementAction(selected.line.provenance)}
-                        shortcut="c"
-                        reasonId={`${reasonId}-line`}
-                        onClick={() => {
-                          openComposer('replace');
-                        }}
-                      />
-                      <ActionButton
-                        gate={gate}
-                        label="Endorse"
-                        shortcut="e"
-                        reasonId={`${reasonId}-line`}
-                        onClick={() => {
-                          openComposer('endorse');
-                        }}
-                      />
-                    </div>
-                    <GateReason gate={gate} id={`${reasonId}-line`} />
-                  </div>
-                ) : null}
-              </header>
-              <LineagePanel line={selected.line} raw={selected.raw} asOf={asOf} />
-            </div>
-          ) : activeProvisional ? (
-            <p className="text-md text-fg-muted">
-              This line is written and waits for the index. Its lineage appears once it is listed.
-            </p>
-          ) : lineParam ? (
-            <div className="flex flex-col gap-2">
-              <p className="text-md text-fg">
-                Line <span className="font-mono">{lineParam}</span> is not in this note
-                {asOf ? ` on ${asOf}` : ''}.
-              </p>
-              <p className="text-md text-fg-muted">
-                Select a line to see who wrote it, on what evidence, and what replaced it.
-              </p>
-            </div>
-          ) : (
-            <p className="text-md text-fg-muted">
-              Select a line to see who wrote it, on what evidence, and what replaced it.
-            </p>
-          )}
-        </aside>
+        {/* The lineage of the selected line: beside the note from 1100px. */}
+        {wide ? (
+          <aside
+            aria-label="Lineage"
+            className="min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:max-h-[calc(100dvh-248px)] min-[1100px]:overflow-y-auto"
+          >
+            {lineage}
+          </aside>
+        ) : null}
       </div>
 
       {bar}
 
+      {drawerShown ? (
+        <LineageDrawer onClose={closeDrawer} returnFocus={listRef}>
+          {lineage}
+        </LineageDrawer>
+      ) : null}
       {request ? (
         <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
       ) : null}
