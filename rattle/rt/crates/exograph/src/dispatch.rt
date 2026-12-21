@@ -48,7 +48,7 @@ pub enum Answer {
 pub enum Route {
     /// Answered here.
     Answer(Answer),
-    /// Handed to `exo_cli`, which reads the rest of the line.
+    /// Handed to `exo_cli_rt`, which reads the rest of the line.
     Run(Word),
 }
 
@@ -102,7 +102,7 @@ pub fn route(args: &[String]) -> Route
 }
 
 /// Dispatch reads at most the first two words: whatever follows them, the route is the
-/// same, and `exo_cli` alone reads the rest. A function that does nothing when it runs;
+/// same, and `exo_cli_rt` alone reads the rest. A function that does nothing when it runs;
 /// its contract is the theorem, which the build checks.
 #[total]
 pub fn route_reads_two_words(first: &str, second: &str)

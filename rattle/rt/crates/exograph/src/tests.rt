@@ -370,12 +370,23 @@ fn a_usage_answer_writes_the_message_then_the_usage() {
     assert_eq!(String::from_utf8(err).unwrap(), expected);
 }
 
-/// Commands go to exo_cli with exo_tools behind it, as in the Rust binary: the same
-/// output and exit code as `run_main` with `exo_tools::Source`, on paths that need no
-/// root.
+/// The Rust binary's `exo_cli::run_main` with `exo_tools::Source` behind it, over
+/// `args` (those after the program name).
+#[unconfined]
+fn twin_with_tools(args: &[&str]) -> Ran {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let platform = exo_cli::Platform { tools: exo_tools::Source::new(), runner: exo_cli::NoRunner, shutdown: exo_cli::NoSignals };
+    let code = exo_cli::run_main(os(args), exo_config::init::default_root(), platform, &b""[..], &mut out, &mut err);
+    Ran { code, out, err }
+}
+
+/// Commands go to exo_cli_rt with exo_tools behind it, as in the Rust binary they go
+/// to exo_cli: the same output and exit code as `exo_cli::run_main` with
+/// `exo_tools::Source`, on paths that need no root.
 #[test]
 #[unconfined]
-fn commands_are_handed_to_exo_cli_with_the_tools() {
+fn commands_are_handed_to_exo_cli_rt_with_the_tools() {
     let missing = "/nonexistent/exograph-rt-test-root";
     let lines: [&[&str]; 6] = [
         &["serve", "--root", missing],
@@ -387,12 +398,47 @@ fn commands_are_handed_to_exo_cli_with_the_tools() {
     ];
     for words in lines {
         let ours = native(argv(words));
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let platform =
-            exo_cli::Platform { tools: exo_tools::Source::new(), runner: exo_cli::NoRunner, shutdown: exo_cli::NoSignals };
-        let code = exo_cli::run_main(os(words), exo_config::init::default_root(), platform, &b""[..], &mut out, &mut err);
-        assert_eq!(ours, Ran { code, out, err }, "{words:?}");
+        assert_eq!(ours, twin_with_tools(words), "{words:?}");
         assert_ne!(ours.code, EXIT_OK, "{words:?}");
     }
+}
+
+/// The tools run through `crate::tools` as they run behind exo_cli: in a new root,
+/// `init`, `sync` (all repositories, and one that is not there), and `call`s of
+/// `status` (whose `server.role` is the tool set's), of a tool that refuses its
+/// arguments and of one that is not there print the same and exit the same. Both runs
+/// use the same directory, made afresh, so the paths they print are the same.
+#[test]
+#[unconfined]
+fn the_tools_answer_through_exo_cli_rt_as_through_exo_cli() {
+    let dir = std::env::temp_dir().join(format!("exograph-rt-tools-{}", std::process::id()));
+    let root = dir.join("r");
+    let shown = root.to_string_lossy().into_owned();
+    let lines: [&[&str]; 8] = [
+        &["init", "--root", &shown, "--no-clients"],
+        &["sync", "--root", &shown],
+        &["sync", "--root", &shown, "--repo", "nosuch"],
+        &["call", "--root", &shown, "status"],
+        &["call", "--root", &shown, "status", "{\"nope\":1}"],
+        &["call", "--root", &shown, "read", "{}"],
+        &["call", "--root", &shown, "nosuch", "{}"],
+        &["credential", "list", "--root", &shown],
+    ];
+    let mut runs: Vec<Vec<Ran>> = Vec::new();
+    for native_side in [true, false] {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ran = Vec::new();
+        for words in lines {
+            ran.push(if native_side { native(argv(words)) } else { twin_with_tools(words) });
+        }
+        runs.push(ran);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    for (i, words) in lines.iter().enumerate() {
+        assert_eq!(runs[0][i], runs[1][i], "{words:?}");
+    }
+    // The root was made, and a status call answered from it.
+    assert_eq!((runs[0][0].code, runs[0][3].code), (EXIT_OK, EXIT_OK));
+    assert!(String::from_utf8_lossy(&runs[0][3].out).contains("\"role\""));
 }

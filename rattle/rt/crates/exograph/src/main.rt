@@ -7,14 +7,16 @@
 //! Startup ([`startup`]) and argument dispatch ([`dispatch`]) are `#[total]` and carry
 //! contracts tied to their AnTT twins in `specs/Exograph.antt`; so do the exit codes of
 //! the command lines this crate answers itself ([`exit`]). The commands themselves
-//! (`init`, `serve`, `sync`, `call`, `credential ...`) are handed to
-//! `//rust/crates/exo_cli` with `//rust/crates/exo_tools` plugged into its seam, as the
-//! Rust binary hands them (`shell`). See NOTES.md.
+//! (`init`, `serve`, `sync`, `call`, `credential ...`) are handed to the native
+//! `exo_cli_rt` (`//rt/crates/exo_cli`) with the Rust-dialect `//rust/crates/exo_tools`
+//! plugged into its seam ([`tools`], the IO shell), as the Rust binary hands them to
+//! `exo_cli` (`shell`). See NOTES.md.
 
 pub mod dispatch;
 pub mod exit;
 mod shell;
 pub mod startup;
+pub mod tools;
 
 #[cfg(test)]
 mod tests;
