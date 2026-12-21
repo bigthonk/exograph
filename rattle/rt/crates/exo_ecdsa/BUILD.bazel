@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_ecdsa (issue #10). The crate is called
+# exo_ecdsa_rt so that its differential tests can link the Rust-dialect twin beside it.
+# It does its own field arithmetic (src/field.rt): exo_bignum is a Rust-dialect crate
+# whose functions have no contract, so a #[total] function cannot call it.
+rattle_library(
+    name = "exo_ecdsa_rt",
+    deps = ["@rattle//library/std"],
+    # src/differential.rt checks the API against the twin and the field against exo_bignum.
+    test_deps = [
+        "//rust/crates/exo_bignum",
+        "//rust/crates/exo_ecdsa",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_ecdsa_rt_test",
+    size = "medium",
+    crate = ":exo_ecdsa_rt",
+)

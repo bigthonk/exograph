@@ -1,0 +1,30 @@
+-- Two lemmas that let proofs/Kat.antt compute a scalar multiplication in parts. AnTT
+-- checks each declaration within 50,000,000 steps, and one P-384 multiplication of the
+-- spec takes more, so Kat.antt proves each 200 steps of the ladder as a declaration of its
+-- own and joins them with these.
+
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use
+    Ladder, Point, Which, accepts, add, base, mul, run, step, u1, u2, verifies
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Nat use suc-add, zero-add
+from std.Bool use Bool
+from std.List use List
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- a + b steps are a steps and then b.
+pub run-add : (c : Which) (a b : ℕ) (l : Ladder) → run c (a + b) l ≡ run c b (run c a l)
+run-add c zero b l = ap (λ n. run c n l) (zero-add b)
+run-add c (suc a) b l = ap (λ n. run c n l) (suc-add a b) ∙ run-add c a b (step c l)
+
+-- If a steps from l give m, then a + b steps from l are b steps from m.
+pub run-part : (c : Which) (a b : ℕ) (l m : Ladder) → run c a l ≡ m → run c (a + b) l ≡ run c b m
+run-part c a b l m h = run-add c a b l ∙ ap (λ x. run c b x) h
+
+-- A check whose two multiplications are known.
+pub verifies-by :
+    (c : Which) (q : Point) (digest : List ℕ) (r s : ℕ) (p1 p2 : Point)
+    → mul c (u1 c digest s) (base c) ≡ p1
+    → mul c (u2 c r s) q ≡ p2
+    → verifies c q digest r s ≡ accepts c r s (add c p1 p2)
+verifies-by c q digest r s p1 p2 h1 h2 =
+  ap (λ x. accepts c r s (add c x (mul c (u2 c r s) q))) h1 ∙ ap (λ y. accepts c r s (add c p1 y)) h2

@@ -1,0 +1,370 @@
+//! Differential tests: this crate and its Rust twins give the same answers on the same
+//! inputs. `exo_ecdsa` (the Rust-dialect twin) is the oracle for the public API, and
+//! `exo_bignum` for the field arithmetic of `field.rt`. Both crates' roots are `.rs`
+//! files, so they are unconfined, and these tests are too.
+
+#![dialect(Rust)]
+
+use crate::field::{Field, Limbs};
+use crate::tests::{add_big, curve_of, der_int, der_sig, h, sub_big, tail, two_g, P256_N, P384_N};
+use crate::vectors;
+use crate::*;
+
+/// xorshift64: the same inputs at each run.
+struct Rng(u64);
+
+impl Rng {
+    #[partial]
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    #[partial]
+    fn bytes(&mut self, len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            out.push(self.next() as u8);
+        }
+        out
+    }
+
+    #[partial]
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+}
+
+#[partial]
+fn twin_curve(curve: Curve) -> exo_ecdsa::Curve {
+    match curve {
+        Curve::P256 => exo_ecdsa::Curve::P256,
+        Curve::P384 => exo_ecdsa::Curve::P384,
+    }
+}
+
+#[partial]
+fn same_error(native: Result<(), EcdsaError>, rust: Result<(), exo_ecdsa::EcdsaError>) -> bool {
+    match (native, rust) {
+        (Ok(()), Ok(())) => true,
+        (Err(EcdsaError::BadKey), Err(exo_ecdsa::EcdsaError::BadKey)) => true,
+        (Err(EcdsaError::BadSignature), Err(exo_ecdsa::EcdsaError::BadSignature)) => true,
+        _ => false,
+    }
+}
+
+/// Both crates' keys of the same bytes: both refuse, or both accept.
+#[partial]
+#[unconfined]
+fn keys(curve: Curve, bytes: &[u8]) -> Option<(PublicKey, exo_ecdsa::PublicKey)> {
+    let native = PublicKey::from_sec1(curve, bytes);
+    let rust = exo_ecdsa::PublicKey::from_sec1(twin_curve(curve), bytes);
+    match (native, rust) {
+        (Ok(a), Ok(b)) => Some((a, b)),
+        (Err(EcdsaError::BadKey), Err(exo_ecdsa::EcdsaError::BadKey)) => None,
+        _ => panic!("from_sec1 differs from the twin"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_verify(native: &PublicKey, rust: &exo_ecdsa::PublicKey, digest: &[u8], der: &[u8]) -> bool {
+    let a = verify(native, digest, der);
+    assert!(same_error(a, exo_ecdsa::verify(rust, digest, der)));
+    a.is_ok()
+}
+
+#[partial]
+#[unconfined]
+fn check_raw(native: &PublicKey, rust: &exo_ecdsa::PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> bool {
+    let a = verify_raw(native, digest, r, s);
+    assert!(same_error(a, exo_ecdsa::verify_raw(rust, digest, r, s)));
+    a.is_ok()
+}
+
+#[partial]
+#[unconfined]
+fn check_parse(der: &[u8]) {
+    let a = parse_signature(der).map(|(r, s)| (r.to_vec(), s.to_vec()));
+    let b = exo_ecdsa::parse_signature(der).map(|(r, s)| (r.to_vec(), s.to_vec()));
+    assert_eq!(a, b);
+}
+
+/// Every vector; each signature byte with bit 0 or bit 7 flipped, each digest byte with
+/// bit 6 flipped; the digest at every length up to its own plus 8 bytes; another key.
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_every_change_of_the_vectors() {
+    let mut accepted = 0;
+    for (curve, pk, digest, sig) in vectors::VALID {
+        let (native, rust) = match keys(curve_of(curve), &h(pk)) {
+            Some(pair) => pair,
+            None => panic!("a vector's key is refused"),
+        };
+        let d = h(digest);
+        let s = h(sig);
+        if check_verify(&native, &rust, &d, &s) {
+            accepted += 1;
+        }
+        for pos in 0..s.len() {
+            for flip in [0x01u8, 0x80] {
+                let mut t = s.clone();
+                t[pos] ^= flip;
+                check_verify(&native, &rust, &d, &t);
+                check_parse(&t);
+            }
+        }
+        for pos in 0..d.len() {
+            let mut t = d.clone();
+            t[pos] ^= 0x40;
+            check_verify(&native, &rust, &t, &s);
+        }
+        let mut longer = d.clone();
+        longer.extend_from_slice(&[0x5a; 8]);
+        for len in 0..longer.len() + 1 {
+            check_verify(&native, &rust, &longer[..len], &s);
+        }
+        // Under another key on the same curve.
+        let (other, other_rust) = match keys(curve_of(curve), &two_g(curve)) {
+            Some(pair) => pair,
+            None => panic!("2G is refused"),
+        };
+        check_verify(&other, &other_rust, &d, &s);
+    }
+    assert_eq!(accepted, vectors::VALID.len());
+}
+
+/// Each one-bit change of each key: both crates refuse it, or both accept it and then
+/// agree on every vector of that curve. Keys of every length, the other curve's key, and
+/// coordinates equal to p, too.
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_changed_keys() {
+    for curve in ["P256", "P384"] {
+        let mut pk = None;
+        for (c, k, _, _) in vectors::VALID {
+            if *c == curve {
+                pk = Some(h(k));
+            }
+        }
+        let good = match pk {
+            Some(good) => good,
+            None => panic!("no key"),
+        };
+        let mut accepted = 0;
+        for pos in 0..good.len() {
+            for bit in 0..8 {
+                let flip = 1u8 << bit;
+                let mut t = good.clone();
+                t[pos] ^= flip;
+                if let Some((native, rust)) = keys(curve_of(curve), &t) {
+                    accepted += 1;
+                    for (c, _, digest, sig) in vectors::VALID {
+                        if *c == curve {
+                            check_verify(&native, &rust, &h(digest), &h(sig));
+                        }
+                    }
+                }
+            }
+        }
+        // A one-bit change almost never leaves a point on the curve.
+        assert!(accepted <= 1);
+        for len in 0..good.len() + 2 {
+            let mut t = good.clone();
+            t.resize(len, 0);
+            keys(curve_of(curve), &t);
+        }
+        // The other curve's encoding, and a key with x = p or y = p.
+        keys(curve_of(if curve == "P256" { "P384" } else { "P256" }), &good);
+        let size = curve_of(curve).size();
+        let p = tail(&context(curve_of(curve)).p.m, size);
+        let mut x_is_p = good.clone();
+        x_is_p[1..1 + size].copy_from_slice(&p);
+        keys(curve_of(curve), &x_is_p);
+        let mut y_is_p = good.clone();
+        y_is_p[1 + size..].copy_from_slice(&p);
+        keys(curve_of(curve), &y_is_p);
+    }
+}
+
+/// r and s at and around the edges of [1, n - 1], with leading zeros, too long, and
+/// random, for both curves.
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_raw_r_and_s() {
+    let mut rng = Rng(0x9e3779b97f4a7c15);
+    for (curve, pk, digest, sig) in vectors::VALID {
+        let (native, rust) = match keys(curve_of(curve), &h(pk)) {
+            Some(pair) => pair,
+            None => panic!("a vector's key is refused"),
+        };
+        let d = h(digest);
+        let (r, s) = match parse_signature(&h(sig)) {
+            Some((r, s)) => (r.to_vec(), s.to_vec()),
+            None => panic!("a vector's signature does not parse"),
+        };
+        let n = h(if *curve == "P256" { P256_N } else { P384_N });
+        let one = vec![1u8];
+        let n_minus_1 = sub_big(&n, &one);
+        let n_plus_1 = add_big(&n, &one);
+        let neg_s = sub_big(&n, &s);
+        let mut padded = vec![0u8; 30];
+        padded.extend_from_slice(&s);
+        let edges: [Vec<u8>; 11] = [
+            vec![],
+            vec![0],
+            one.clone(),
+            n_minus_1,
+            n.clone(),
+            n_plus_1,
+            add_big(&n, &s),
+            neg_s.clone(),
+            padded,
+            vec![0xff; 49],
+            vec![0xff; 48],
+        ];
+        for e in &edges {
+            check_raw(&native, &rust, &d, &r, e);
+            check_raw(&native, &rust, &d, e, &s);
+            check_parse(&der_sig(&r, e));
+        }
+        assert!(check_raw(&native, &rust, &d, &r, &neg_s));
+        for _ in 0..6 {
+            let len = rng.below(52);
+            let x = rng.bytes(len);
+            check_raw(&native, &rust, &d, &r, &x);
+            check_raw(&native, &rust, &d, &x, &s);
+        }
+    }
+}
+
+/// Random byte strings, and random changes of well-formed signatures, through both
+/// parsers.
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_der() {
+    let mut rng = Rng(0x0123456789abcdef);
+    for _ in 0..3000 {
+        let len = rng.below(110);
+        let mut t = rng.bytes(len);
+        // Make most of them start like a signature, so the deeper checks run.
+        if len >= 2 && rng.below(4) != 0 {
+            t[0] = 0x30;
+            t[1] = (len - 2) as u8;
+        }
+        if len >= 4 && rng.below(3) != 0 {
+            t[2] = 0x02;
+            t[3] = rng.below(52) as u8;
+        }
+        check_parse(&t);
+    }
+    for _ in 0..500 {
+        let r_len = rng.below(50);
+        let r = rng.bytes(r_len);
+        let s_len = rng.below(50);
+        let s = rng.bytes(s_len);
+        let good = der_sig(&r, &s);
+        check_parse(&good);
+        let mut t = good.clone();
+        let pos = rng.below(t.len());
+        t[pos] = rng.next() as u8;
+        check_parse(&t);
+        check_parse(&der_int(&r));
+    }
+}
+
+/// This crate's field against exo_bignum's Modulus, on random numbers modulo both
+/// curves' p and n: products, sums, differences, inverses, powers, reductions, and
+/// which numbers are accepted.
+#[test]
+#[partial]
+#[unconfined]
+fn field_agrees_with_exo_bignum() {
+    let mut rng = Rng(0x243f6a8885a308d3);
+    for curve in [Curve::P256, Curve::P384] {
+        let ctx = context(curve);
+        let size = curve.size();
+        for f in [ctx.p, ctx.n] {
+            let m_bytes = tail(&f.m, size);
+            let modulus = match exo_bignum::Modulus::new(&m_bytes) {
+                Ok(m) => m,
+                Err(_) => panic!("exo_bignum refuses a curve's modulus"),
+            };
+            assert_eq!(modulus.byte_len(), f.len());
+            for round in 0..40 {
+                let a_bytes = rng.bytes(64);
+                let b_bytes = rng.bytes(size);
+                let a = f.elem_reduced(&a_bytes);
+                let b = f.elem_reduced(&b_bytes);
+                let ea = modulus.elem_reduced(&a_bytes);
+                let eb = modulus.elem_reduced(&b_bytes);
+                assert_eq!(out(&f, &a), modulus.to_be_bytes(&ea));
+                assert_eq!(out(&f, &b), modulus.to_be_bytes(&eb));
+                assert_eq!(out(&f, &f.mul(&a, &b)), modulus.to_be_bytes(&modulus.mul(&ea, &eb)));
+                assert_eq!(out(&f, &f.add(&a, &b)), modulus.to_be_bytes(&modulus.add(&ea, &eb)));
+                assert_eq!(out(&f, &f.sub(&a, &b)), modulus.to_be_bytes(&modulus.sub(&ea, &eb)));
+                assert_eq!(out(&f, &f.sub(&b, &a)), modulus.to_be_bytes(&modulus.sub(&eb, &ea)));
+                {
+                    assert_eq!(
+                        out(&f, &f.inverse_prime(&a)),
+                        modulus.to_be_bytes(&modulus.inverse_prime(&ea))
+                    );
+                    let exp_len = rng.below(49);
+                    let exp = rng.bytes(exp_len);
+                    let exp_limbs = match crate::field::limbs_of(&exp) {
+                        Some(limbs) => limbs,
+                        None => panic!("an exponent is too long"),
+                    };
+                    assert_eq!(
+                        out(&f, &f.pow(&a, &exp_limbs)),
+                        modulus.to_be_bytes(&modulus.pow(&ea, &exp))
+                    );
+                }
+                // elem: the same numbers are accepted, near m and at random.
+                let near = if round % 2 == 0 {
+                    add_big(&m_bytes, &rng.bytes(1))
+                } else {
+                    sub_big(&m_bytes, &rng.bytes(1))
+                };
+                let x_len = rng.below(60);
+                let random = rng.bytes(x_len);
+                for x in [near, a_bytes.clone(), b_bytes.clone(), random] {
+                    let native = f.elem(&x).map(|e| out(&f, &e));
+                    let rust = modulus.elem(&x).ok().map(|e| modulus.to_be_bytes(&e));
+                    assert_eq!(native, rust);
+                }
+                assert_eq!(crate::field::is_zero(&a), modulus.is_zero(&ea));
+            }
+            assert_eq!(out(&f, &f.small(0)), modulus.to_be_bytes(&modulus.small(0)));
+            assert_eq!(out(&f, &f.small(255)), modulus.to_be_bytes(&modulus.small(255)));
+        }
+    }
+}
+
+/// The errors print as the twin's do.
+#[test]
+#[partial]
+#[unconfined]
+fn errors_print_as_the_twin() {
+    assert_eq!(EcdsaError::BadKey.to_string(), exo_ecdsa::EcdsaError::BadKey.to_string());
+    assert_eq!(
+        EcdsaError::BadSignature.to_string(),
+        exo_ecdsa::EcdsaError::BadSignature.to_string()
+    );
+    assert_eq!(EcdsaError::BadKey.to_string(), "unacceptable ECDSA public key");
+}
+
+/// The plain big-endian value of a number in Montgomery form, in the modulus's length.
+#[partial]
+fn out(f: &Field, a: &Limbs) -> Vec<u8> {
+    let (bytes, start) = f.to_be_bytes(a);
+    bytes[start..].to_vec()
+}
