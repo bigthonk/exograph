@@ -98,7 +98,9 @@ pub fn lower(pattern: &str) -> Result<Lowered, Error> {
 }
 
 /// Parses and lowers `pattern`.
-pub fn lower_with(pattern: &str, config: &Config) -> Result<Lowered, Error> {
+pub fn lower_with(pattern: &str, config: &Config) -> Result<Lowered, Error>
+    ensures below { elim result [ Ok l ↦ specs.ClassesBelow (length l.classes) l.hir | Err _ ↦ ⊤ ] }
+{
     let ast = parse_with(pattern, config)?;
     let mut lowering = Lowering {
         pattern,
@@ -162,7 +164,10 @@ impl Lowering<'_> {
 
     /// A node for one character out of `set`.
     #[total]
-    fn class(&mut self, set: ClassSet) -> Hir {
+    fn class(&mut self, set: ClassSet) -> Hir
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { specs.ClassesBelow (length self.new.classes) result }
+    {
         if let Some(c) = set.as_single() {
             return Hir::Char(c);
         }
@@ -178,7 +183,10 @@ impl Lowering<'_> {
 
     /// Lowers one node. The recursion is as deep as the tree, which the parser bounds.
     #[total]
-    fn lower(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error> {
+    fn lower(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         match ast {
             Ast::Repetition(repetition) => self.repetition(repetition, flags),
             Ast::Group(group) => self.group(group, flags),
@@ -190,7 +198,10 @@ impl Lowering<'_> {
 
     /// Lowers a node without nodes below it.
     #[total]
-    fn leaf(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error> {
+    fn leaf(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         match ast {
             Ast::Empty => Ok(Hir::Empty),
             Ast::Flags(items) => {
@@ -221,7 +232,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn repetition(&mut self, repetition: &Repetition, flags: &mut Flags) -> Result<Hir, Error> {
+    fn repetition(&mut self, repetition: &Repetition, flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         let sub = self.lower(&repetition.ast, flags)?;
         let (min, max) = repetition.kind.bounds();
         Ok(Hir::Repeat {
@@ -233,7 +247,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn group(&mut self, group: &Group, flags: &mut Flags) -> Result<Hir, Error> {
+    fn group(&mut self, group: &Group, flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         // Flags set inside a group end with it.
         let outer = *flags;
         if let GroupKind::NonCapturing(items) = &group.kind {
@@ -258,7 +275,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn concat(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error> {
+    fn concat(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         let mut parts: Vec<Hir> = Vec::new();
         for i in 0..items.len() {
             let part = self.lower(&items[i], flags)?;
@@ -277,7 +297,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn alternation(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error> {
+    fn alternation(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         // A flag set in one branch holds in the branches after it.
         let mut branches: Vec<Hir> = Vec::new();
         for i in 0..items.len() {
@@ -294,7 +317,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn literal(&mut self, literal: &Literal, flags: &Flags) -> Result<Hir, Error> {
+    fn literal(&mut self, literal: &Literal, flags: &Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         let c = literal.c;
         if !flags.unicode && is_hex_byte(literal.kind) && (c as u32) > 0x7F {
             // A lone byte above 0x7F is not UTF-8, and a `&str` never holds one.
@@ -313,7 +339,10 @@ impl Lowering<'_> {
     }
 
     #[total]
-    fn dot(&mut self, span: Span, flags: &Flags) -> Result<Hir, Error> {
+    fn dot(&mut self, span: Span, flags: &Flags) -> Result<Hir, Error>
+        ensures grows { length self.old.classes ≤ length self.new.classes }
+        ensures below { elim result [ Ok h ↦ specs.ClassesBelow (length self.new.classes) h | Err _ ↦ ⊤ ] }
+    {
         if !flags.unicode {
             // Any byte: could match half a character.
             return Err(self.error(ErrorKind::InvalidUtf8, span));

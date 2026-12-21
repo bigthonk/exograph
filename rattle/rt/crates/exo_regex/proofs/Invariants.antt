@@ -7,6 +7,7 @@ from Rattle.exo_regex_rt.crate.given use
     hir-impl-Lowering-group-size-type, hir-impl-Lowering-concat-size-type,
     hir-impl-Lowering-alternation-size-type, hir-impl-Lowering-bracketed-size-type,
     hir-impl-Lowering-class_set-size-type, hir-impl-Lowering-class_item-size-type,
+    hir-impl-Lowering-concat-given, hir-impl-Lowering-alternation-given,
     class-case_fold_partners-given, class-impl-ClassSet-intersect-given, class-fold_run-given,
     compile-first_bytes-given, compile-impl-Compiler-emit_concat-given,
     compile-impl-Compiler-emit_alt-given, compile-impl-Compiler-emit_repeat-given,
@@ -18,7 +19,7 @@ from Rattle.exo_regex_rt.crate.given use
     utf8-next_boundary-given, vm-add_thread-given, vm-search-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AllIn, Step, Within, hir_size, sizes, unmarked, unseen
+    AllIn, ListBelow, Step, Within, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from native.List use take
 from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -133,6 +134,19 @@ compile-impl-Compiler-emit_repeat = record {
 abbrev pub compile-impl-Compiler-emit_at_least {𝓁} : compile-impl-Compiler-emit_at_least-given {𝓁, _}
 compile-impl-Compiler-emit_at_least = record {
   copies = λ now. Step now.args.self.old now.self.old;
+}
+
+-- The parts lowered so far refer only to classes already collected, which only grow.
+abbrev pub hir-impl-Lowering-concat {𝓁} : hir-impl-Lowering-concat-given {𝓁, _}
+hir-impl-Lowering-concat = record {
+  loop-i = λ now. (length now.args.self.old.classes ≤ length now.self.old.classes)
+    × ListBelow (length now.self.old.classes) now.parts;
+}
+
+abbrev pub hir-impl-Lowering-alternation {𝓁} : hir-impl-Lowering-alternation-given {𝓁, _}
+hir-impl-Lowering-alternation = record {
+  loop-i = λ now. (length now.args.self.old.classes ≤ length now.self.old.classes)
+    × ListBelow (length now.self.old.classes) now.branches;
 }
 
 abbrev pub compile-impl-Compiler-emit_concat {𝓁} : compile-impl-Compiler-emit_concat-given {𝓁, _}
