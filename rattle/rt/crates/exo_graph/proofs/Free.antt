@@ -1,0 +1,230 @@
+-- The derived rows are fixed by the arrays that define a graph (csr.rt: derived_free).
+-- Rows that ascend strictly are fixed by what they hold (`csr_unique`): the reverse rows by
+-- the transpose of the forward rows, the enclosing rows by each site's `enclosing`, `dep` by
+-- `Joins` and `use` as its transpose. `by_name` ascends strictly by `(name, node)` and holds
+-- each symbol, and `dir_file` ascends strictly by directory name and holds the smallest file
+-- of each directory, so `strict_unique` fixes both; `file_dir` then follows from `DirsNamed`.
+from RattleGenerated.Prelude use ThisTarget
+mod Free ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_graph_rt.crate.needs use csr-derived_free-returns-goal
+from Rattle.exo_graph_rt.crate.proofs.Dirs use before_self, before_trans
+from Rattle.exo_graph_rt.crate.proofs.Normal use found, strict_unique
+from Rattle.exo_graph_rt.crate.proofs.Order use get_none
+from Rattle.exo_graph_rt.crate.proofs.Packed use field_here
+from Rattle.exo_graph_rt.crate.proofs.Unique use csr_unique, ext
+from Rattle.exo_graph_rt.specs use
+    AllBelow, DirsNamed, Has, InRow, Joins, NameBefore, RowsAscend, TextBefore, Transposed, dir_of_file, field_of
+from native.Bridge use le_prop
+from native.List use get_elem?
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- The row of an entry is a row of the table.
+row_bound : (o v : List ℕ) (n k x : ℕ) → length o ≡ n + 1 → InRow o v k x → k < n
+row_bound o v n k x len h = ∥∥₁_elim h le_prop (λ w. let b = at_bound o (k + 1) w.4 in omega (b, len))
+
+-- An index found in a truncated `Has` (equality of words is decidable).
+has_at : (xs : List ℕ) (y : ℕ) → Has xs y → (m : ℕ) × (get_elem? xs m ≡ Some y)
+has_at xs y h =
+    let r = found xs (λ x. x ≡ y) (λ x. omega) (∥∥₁_map h (λ w. (w.0, y, w.1, refl))) in
+    (r.0, subst (λ z. get_elem? xs r.0 ≡ Some z) r.3 r.2)
+
+-- ---- by_name
+
+abbrev ByName : {Y : Type 0} → List Y → (Y → ℕ) → ℕ → ℕ → Type 0
+ByName {Y} syms name a b = (a < length syms) × (b < length syms) × NameBefore syms name a b
+
+by_name_irr : {Y : Type 0} (syms : List Y) (name : Y → ℕ) (a : ℕ) → ByName syms name a a → ⊥
+by_name_irr {Y} syms name a h =
+    let s = has_some syms a h.0 in
+    let f = field_here syms a name s.0 s.1 in
+    omega (h.2 (name s.0) (name s.0) f f)
+
+by_name_trans : {Y : Type 0} (syms : List Y) (name : Y → ℕ) (a b c : ℕ) → ByName syms name a b → ByName syms name b c
+    → ByName syms name a c
+by_name_trans {Y} syms name a b c ab bc =
+    ( ab.0, bc.1
+    , λ na nc ha hc.
+        let s = has_some syms b ab.1 in
+        let f = field_here syms b name s.0 s.1 in
+        omega (ab.2 na (name s.0) ha f, bc.2 (name s.0) nc f hc) )
+
+by_name_unique : {Y : Type 0} (syms : List Y) (name : Y → ℕ) (b1 b2 : List ℕ)
+    → AllBelow b1 (length syms) → AllBelow b2 (length syms)
+    → ((node : ℕ) → node < length syms → Has b1 node) → ((node : ℕ) → node < length syms → Has b2 node)
+    → ((i j a b : ℕ) → i < j → get_elem? b1 i ≡ Some a → get_elem? b1 j ≡ Some b → NameBefore syms name a b)
+    → ((i j a b : ℕ) → i < j → get_elem? b2 i ≡ Some a → get_elem? b2 j ≡ Some b → NameBefore syms name a b)
+    → b1 ≡ b2
+by_name_unique {Y} syms name b1 b2 below1 below2 has1 has2 up1 up2 =
+    strict_unique (ByName syms name) (by_name_irr syms name) (by_name_trans syms name) b1 b2
+      (λ i j x y lt hx hy. (below1 i x hx, below1 j y hy, up1 i j x y lt hx hy))
+      (λ i j x y lt hx hy. (below2 i x hx, below2 j y hy, up2 i j x y lt hx hy))
+      (λ j y hy. has_at b2 y (has2 y (below1 j y hy)))
+      (λ j y hy. has_at b1 y (has1 y (below2 j y hy)))
+
+-- ---- dir_file, file_dir
+
+-- `dir_file` ascends strictly by directory name.
+dirs_strict : {F : Type 0} (off text : List ℕ) (files : List F) (path : F → ℕ) (fd df : List ℕ)
+    → DirsNamed off text files path fd df
+    → (i j : ℕ) (x y : ℕ) → i < j → get_elem? df i ≡ Some x → get_elem? df j ≡ Some y
+    → TextBefore (dir_of_file off text files path x) (dir_of_file off text files path y)
+dirs_strict {F} off text files path fd df named i j x y lt hx hy =
+    let fx = named.1 i x hx in
+    let fy = named.1 j y hy in
+    (named.0 x y i j fx fy).2 lt
+
+-- Each directory's smallest file in the one `dir_file` is in the other.
+dirs_cover : {F : Type 0} (off text : List ℕ) (files : List F) (path : F → ℕ) (fd1 df1 fd2 df2 : List ℕ)
+    → length fd1 ≡ length files → length fd2 ≡ length files
+    → AllBelow df1 (length files) → AllBelow df2 (length files) → AllBelow fd2 (length df2)
+    → DirsNamed off text files path fd1 df1 → DirsNamed off text files path fd2 df2
+    → ((d f g : ℕ) → get_elem? df1 d ≡ Some f → get_elem? fd1 g ≡ Some d → f ≤ g)
+    → ((d f g : ℕ) → get_elem? df2 d ≡ Some f → get_elem? fd2 g ≡ Some d → f ≤ g)
+    → (j x : ℕ) → get_elem? df1 j ≡ Some x → (m : ℕ) × (get_elem? df2 m ≡ Some x)
+dirs_cover {F} off text files path fd1 df1 fd2 df2 l1 l2 b1 b2 b3 n1 n2 min1 min2 j x hx =
+    let x_lt = b1 j x hx in
+    let fx1 = n1.1 j x hx in
+    let c = has_some fd2 x (omega (x_lt, l2)) in
+    let y = has_some df2 c.0 (b3 x c.0 c.1) in
+    let fy2 = n2.1 c.0 y.0 y.1 in
+    let same_dir = (n2.0 y.0 x c.0 c.0 fy2 c.1).0 refl in
+    let y_lt = b2 c.0 y.0 y.1 in
+    let e = has_some fd1 y.0 (omega (y_lt, l1)) in
+    let je : j ≡ e.0 = (n1.0 x y.0 j e.0 fx1 e.1).1 (sym same_dir) in
+    let fy1 = subst (λ k. get_elem? fd1 y.0 ≡ Some k) (sym je) e.1 in
+    let x_le = min1 j x y.0 hx fy1 in
+    let y_le = min2 c.0 y.0 x y.1 c.1 in
+    let xy : y.0 ≡ x = omega (x_le, y_le) in
+    (c.0, subst (λ z. get_elem? df2 c.0 ≡ Some z) xy y.1)
+
+-- With the same `dir_file`, `file_dir` is fixed too.
+file_dir_unique : {F : Type 0} (off text : List ℕ) (files : List F) (path : F → ℕ) (fd1 df1 fd2 df2 : List ℕ)
+    → length fd1 ≡ length files → length fd2 ≡ length files → AllBelow fd1 (length df1)
+    → DirsNamed off text files path fd1 df1 → DirsNamed off text files path fd2 df2 → df1 ≡ df2 → fd1 ≡ fd2
+file_dir_unique {F} off text files path fd1 df1 fd2 df2 l1 l2 b1 n1 n2 same = ext fd1 fd2 (λ f.
+    let cases : (f < length files) ⊎ (length files ≤ f) = omega in
+    elim cases [
+    | inl lt ↦
+        let c = has_some fd1 f (omega (lt, l1)) in
+        let e = has_some fd2 f (omega (lt, l2)) in
+        let x = has_some df1 c.0 (b1 f c.0 c.1) in
+        let fx1 = n1.1 c.0 x.0 x.1 in
+        let dx = (n1.0 x.0 f c.0 c.0 fx1 c.1).0 refl in
+        let x2 = subst (λ l. get_elem? l c.0 ≡ Some x.0) same x.1 in
+        let fx2 = n2.1 c.0 x.0 x2 in
+        let ce : c.0 ≡ e.0 = (n2.0 x.0 f c.0 e.0 fx2 e.1).1 dx in
+        c.1 ∙ ap Some ce ∙ sym e.1
+    | inr ge ↦ get_none fd1 f (omega (ge, l1)) ∙ sym (get_none fd2 f (omega (ge, l2)))
+    ])
+
+-- ---- The whole graph
+
+pub csr-derived_free-returns {𝓁} : csr-derived_free-returns-goal {𝓁}
+csr-derived_free-returns known =
+    let G = known.args.g.now in
+    let H = known.args.h.now in
+    let ig = known.ranges.g-invariant in
+    let ih = known.ranges.h-invariant in
+    let r = known.requires in
+    let e_so : G.str_off ≡ H.str_off = r.unnamed-1 in
+    let e_st : G.str_text ≡ H.str_text = r.unnamed-2 in
+    let e_fi : G.files ≡ H.files = r.unnamed-3 in
+    let e_sy : G.syms ≡ H.syms = r.unnamed-6 in
+    let e_si : G.sites ≡ H.sites = r.unnamed-7 in
+    let e_fo : G.fwd_off ≡ H.fwd_off = r.unnamed-8 in
+    let e_fd : G.fwd_dst ≡ H.fwd_dst = r.unnamed-9 in
+    let n_sy : length H.syms ≡ length G.syms = ap length (sym e_sy) in
+    let n_fi : length H.files ≡ length G.files = ap length (sym e_fi) in
+    -- Reverse rows: the transpose of the same forward rows.
+    let fwd_up : RowsAscend G.fwd_off G.fwd_dst = r.unnamed-11 in
+    let fwd_upH : RowsAscend H.fwd_off H.fwd_dst =
+        subst (λ o. RowsAscend o H.fwd_dst) e_fo (subst (λ d. RowsAscend G.fwd_off d) e_fd fwd_up) in
+    let tH : Transposed G.fwd_off G.fwd_dst H.rev_off H.rev_src =
+        subst (λ o. Transposed o G.fwd_dst H.rev_off H.rev_src) (sym e_fo)
+          (subst (λ d. Transposed H.fwd_off d H.rev_off H.rev_src) (sym e_fd) ih.transposed) in
+    let rev = csr_unique (length G.syms) G.rev_off G.rev_src H.rev_off H.rev_src ig.reverse.1 (ih.reverse.1 ∙ ap (λ n. n + 1) n_sy)
+        ig.reverse.0 ih.reverse.0 (ig.pinned.0 fwd_up) (ih.pinned.0 fwd_upH)
+        (λ k x h. (tH x k).0 ((ig.transposed x k).1 h))
+        (λ k x h. (ig.transposed x k).0 ((tH x k).1 h)) in
+    -- Enclosing rows: each site's `enclosing`.
+    let enc_inH : (s d : ℕ) → InRow H.enc_off H.enc_site d s → field_of (get_elem? G.sites s) (λ q. q.enclosing) ≡ Some d =
+        λ s d h. subst (λ l. field_of (get_elem? l s) (λ q. q.enclosing) ≡ Some d) (sym e_si) (ih.enclosing.3 s d h) in
+    let enc = csr_unique (length G.syms) G.enc_off G.enc_site H.enc_off H.enc_site ig.enclosing.0
+        (ih.enclosing.0 ∙ ap (λ n. n + 1) n_sy) ig.enclosing.1 ih.enclosing.1 ig.pinned.1 ih.pinned.1
+        (λ k x h.
+          let lt = row_bound G.enc_off G.enc_site (length G.syms) k x ig.enclosing.0 h in
+          ih.enclosing.4 x k (subst (λ l. field_of (get_elem? l x) (λ q. q.enclosing) ≡ Some k) e_si (ig.enclosing.3 x k h))
+            (omega (lt, n_sy)))
+        (λ k x h.
+          let lt = row_bound H.enc_off H.enc_site (length H.syms) k x ih.enclosing.0 h in
+          ig.enclosing.4 x k (enc_inH x k h) (omega (lt, n_sy))) in
+    -- `dep`: the pairs of files an edge joins.
+    let jGH : (f g : ℕ) → Joins G.sites (λ q. q.file) G.syms (λ q. q.file) G.fwd_off G.fwd_dst f g
+          → Joins H.sites (λ q. q.file) H.syms (λ q. q.file) H.fwd_off H.fwd_dst f g =
+        λ f g j.
+          subst (λ l. Joins H.sites (λ q. q.file) H.syms (λ q. q.file) H.fwd_off l f g) e_fd
+          (subst (λ l. Joins H.sites (λ q. q.file) H.syms (λ q. q.file) l G.fwd_dst f g) e_fo
+          (subst (λ l. Joins H.sites (λ q. q.file) l (λ q. q.file) G.fwd_off G.fwd_dst f g) e_sy
+          (subst (λ l. Joins l (λ q. q.file) G.syms (λ q. q.file) G.fwd_off G.fwd_dst f g) e_si j))) in
+    let jHG : (f g : ℕ) → Joins H.sites (λ q. q.file) H.syms (λ q. q.file) H.fwd_off H.fwd_dst f g
+          → Joins G.sites (λ q. q.file) G.syms (λ q. q.file) G.fwd_off G.fwd_dst f g =
+        λ f g j.
+          subst (λ l. Joins G.sites (λ q. q.file) G.syms (λ q. q.file) G.fwd_off l f g) (sym e_fd)
+          (subst (λ l. Joins G.sites (λ q. q.file) G.syms (λ q. q.file) l H.fwd_dst f g) (sym e_fo)
+          (subst (λ l. Joins G.sites (λ q. q.file) l (λ q. q.file) H.fwd_off H.fwd_dst f g) (sym e_sy)
+          (subst (λ l. Joins l (λ q. q.file) H.syms (λ q. q.file) H.fwd_off H.fwd_dst f g) (sym e_si) j))) in
+    let dep = csr_unique (length G.files) G.dep_off G.dep_dst H.dep_off H.dep_dst ig.files.0
+        (ih.files.0 ∙ ap (λ n. n + 1) n_fi) ig.files.1 ih.files.1 ig.files.9 ih.files.9
+        (λ f g h. ih.files.8 f g (jGH f g (ig.files.7 f g h)))
+        (λ f g h. ig.files.8 f g (jHG f g (ih.files.7 f g h))) in
+    -- `use`: the transpose of `dep`.
+    let uses = csr_unique (length G.files) G.use_off G.use_src H.use_off H.use_src ig.files.3
+        (ih.files.3 ∙ ap (λ n. n + 1) n_fi) ig.files.4 ih.files.4 ig.pinned.3 ih.pinned.3
+        (λ k x h.
+          let d1 = (ig.files.6 x k).1 h in
+          let d2 = subst (λ l. InRow l H.dep_dst x k) dep.0 (subst (λ l. InRow G.dep_off l x k) dep.1 d1) in
+          (ih.files.6 x k).0 d2)
+        (λ k x h.
+          let d1 = (ih.files.6 x k).1 h in
+          let d2 = subst (λ l. InRow l G.dep_dst x k) (sym dep.0) (subst (λ l. InRow H.dep_off l x k) (sym dep.1) d1) in
+          (ig.files.6 x k).0 d2) in
+    -- `by_name`.
+    let names = by_name_unique G.syms (λ q. q.name) G.by_name H.by_name ig.names.1
+        (λ i v h. omega (ih.names.1 i v h, n_sy))
+        ig.names.2
+        (λ node lt. ih.names.2 node (omega (lt, n_sy)))
+        ig.pinned.2
+        (λ i j a b lt ha hb. subst (λ l. NameBefore l (λ q. q.name) a b) (sym e_sy) (ih.pinned.2 i j a b lt ha hb)) in
+    -- `dir_file` and `file_dir`.
+    let dnH : DirsNamed G.str_off G.str_text G.files (λ q. q.path) H.file_dir H.dir_file =
+        subst (λ l. DirsNamed l G.str_text G.files (λ q. q.path) H.file_dir H.dir_file) (sym e_so)
+        (subst (λ l. DirsNamed H.str_off l G.files (λ q. q.path) H.file_dir H.dir_file) (sym e_st)
+        (subst (λ l. DirsNamed H.str_off H.str_text l (λ q. q.path) H.file_dir H.dir_file) (sym e_fi) ih.dirs.4)) in
+    let lfdH : length H.file_dir ≡ length G.files = ih.dirs.0 ∙ n_fi in
+    let dfbH : AllBelow H.dir_file (length G.files) = λ i v h. omega (ih.dirs.2 i v h, n_fi) in
+    let D = λ (x : ℕ). dir_of_file G.str_off G.str_text G.files (λ q. q.path) x in
+    let dir_file = strict_unique (λ (a : ℕ) (b : ℕ). TextBefore (D a) (D b)) (λ a. before_self (D a))
+        (λ a b c. before_trans (D a) (D b) (D c)) G.dir_file H.dir_file
+        (dirs_strict G.str_off G.str_text G.files (λ q. q.path) G.file_dir G.dir_file ig.dirs.4)
+        (dirs_strict G.str_off G.str_text G.files (λ q. q.path) H.file_dir H.dir_file dnH)
+        (dirs_cover G.str_off G.str_text G.files (λ q. q.path) G.file_dir G.dir_file H.file_dir H.dir_file
+          ig.dirs.0 lfdH ig.dirs.2 dfbH ih.dirs.3 ig.dirs.4 dnH ig.pinned.4 ih.pinned.4)
+        (dirs_cover G.str_off G.str_text G.files (λ q. q.path) H.file_dir H.dir_file G.file_dir G.dir_file
+          lfdH ig.dirs.0 dfbH ig.dirs.2 ig.dirs.3 dnH ig.dirs.4 ih.pinned.4 ig.pinned.4) in
+    let file_dir = file_dir_unique G.str_off G.str_text G.files (λ q. q.path) G.file_dir G.dir_file H.file_dir H.dir_file
+        ig.dirs.0 lfdH ig.dirs.3 ig.dirs.4 dnH dir_file in
+    λ i. record {
+      str_off = e_so i; str_text = e_st i; files = e_fi i; file_sym = r.unnamed-4 i; file_site = r.unnamed-5 i;
+      syms = e_sy i; sites = e_si i; fwd_off = e_fo i; fwd_dst = e_fd i; fwd_res = r.unnamed-10 i;
+      rev_off = rev.0 i; rev_src = rev.1 i; enc_off = enc.0 i; enc_site = enc.1 i; by_name = names i;
+      dep_off = dep.0 i; dep_dst = dep.1 i; use_off = uses.0 i; use_src = uses.1 i;
+      file_dir = file_dir i; dir_file = dir_file i;
+    }

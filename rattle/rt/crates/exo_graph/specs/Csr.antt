@@ -92,6 +92,12 @@ RowsAscend off vals =
     (k a b j1 j2 x y : ℕ) → get_elem? off k ≡ Some a → get_elem? off (k + 1) ≡ Some b → a ≤ j1 → j1 < j2 → j2 < b
   → get_elem? vals j1 ≡ Some x → get_elem? vals j2 ≡ Some y → x < y
 
+-- Symbol `a` comes before symbol `b` in `by_name`: by name id, then by node id.
+abbrev pub NameBefore : {Y : Type 0} → List Y → (Y → ℕ) → ℕ → ℕ → Type 0
+NameBefore {Y} syms name a b =
+    (na nb : ℕ) → field_of (get_elem? syms a) name ≡ Some na → field_of (get_elem? syms b) name ≡ Some nb
+  → na * 4294967296 + a < nb * 4294967296 + b
+
 -- File `f` uses file `g`: an edge goes from a site of `f` to a symbol of `g`, and `f ≢ g`.
 abbrev pub Joins : {S Y : Type 0} → List S → (S → ℕ) → List Y → (Y → ℕ) → List ℕ → List ℕ → ℕ → ℕ → Type 0
 Joins {S} {Y} sites sfile syms yfile off dst f g =

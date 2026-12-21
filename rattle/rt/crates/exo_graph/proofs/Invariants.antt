@@ -222,7 +222,10 @@ csr-edge_pairs = record {
     × ((x : ℕ) → get_elem? now.fwd_off.now now.site ≡ Some x → length now.pairs ≡ x)
     × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
         → (key_of v < now.sym_count) × InRow now.fwd_off.now now.fwd_dst.now (value_of v) (key_of v))
-    × ((s d : ℕ) → s < now.site → InRow now.fwd_off.now now.fwd_dst.now s d → Has now.pairs (d * 4294967296 + s));
+    × ((s d : ℕ) → s < now.site → InRow now.fwd_off.now now.fwd_dst.now s d → Has now.pairs (d * 4294967296 + s))
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
+        → (a b : ℕ) × (get_elem? now.fwd_off.now (value_of v) ≡ Some a) × (get_elem? now.fwd_off.now (value_of v + 1) ≡ Some b)
+          × (a ≤ i) × (i < b) × (get_elem? now.fwd_dst.now i ≡ Some (key_of v)));
   loop-site-measure = λ now. length now.fwd_off - now.site;
   loop-at = λ now. (now.site + 1 < length now.fwd_off.now)
     × (get_elem? now.fwd_off.now now.site ≡ Some now.start)
@@ -232,7 +235,10 @@ csr-edge_pairs = record {
         → (key_of v < now.sym_count) × InRow now.fwd_off.now now.fwd_dst.now (value_of v) (key_of v))
     × ((s d : ℕ) → s < now.site → InRow now.fwd_off.now now.fwd_dst.now s d → Has now.pairs (d * 4294967296 + s))
     × ((j d : ℕ) → now.start ≤ j → j < now.at → get_elem? now.fwd_dst.now j ≡ Some d
-        → Has now.pairs (d * 4294967296 + now.site));
+        → Has now.pairs (d * 4294967296 + now.site))
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
+        → (a b : ℕ) × (get_elem? now.fwd_off.now (value_of v) ≡ Some a) × (get_elem? now.fwd_off.now (value_of v + 1) ≡ Some b)
+          × (a ≤ i) × (i < b) × (get_elem? now.fwd_dst.now i ≡ Some (key_of v)));
   loop-at-measure = λ now. now.stop - now.at;
 }
 
@@ -243,14 +249,17 @@ csr-enclosed_pairs = record {
     × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
         → (key_of v < now.sym_count) × (field_of (get_elem? now.sites.now (value_of v)) (λ r. r.enclosing) ≡ Some (key_of v)))
     × ((s d : ℕ) → s < now.site → field_of (get_elem? now.sites.now s) (λ r. r.enclosing) ≡ Some d → d < now.sym_count
-        → Has now.pairs (d * 4294967296 + s));
+        → Has now.pairs (d * 4294967296 + s))
+    × ((i j a b : ℕ) → i < j → get_elem? now.pairs i ≡ Some a → get_elem? now.pairs j ≡ Some b → value_of a < value_of b)
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v → value_of v < now.site);
   loop-site-measure = λ now. length now.sites - now.site;
 }
 
 abbrev pub csr-named_pairs {𝓁} : csr-named_pairs-given {𝓁, _}
 csr-named_pairs = record {
   loop-node = λ now. (now.node ≤ length now.syms.now) × (length now.pairs ≡ now.node)
-    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v → value_of v ≡ i);
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v → value_of v ≡ i)
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v → field_of (get_elem? now.syms.now i) (λ r. r.name) ≡ Some (key_of v));
   loop-node-measure = λ now. length now.syms - now.node;
 }
 
@@ -277,7 +286,11 @@ csr-directories = record {
     × ((x : _) (f : ℕ) → 0 < now.k → get_elem? now.in_dirs (now.k - 1) ≡ Some x
         → get_elem? now.dir_file (length now.dir_file - 1) ≡ Some f → dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f ≡ x.0.now)
     × ((j : ℕ) (x : _) (c : ℕ) → j < now.k → get_elem? now.in_dirs j ≡ Some x → get_elem? now.file_dir x.1 ≡ Some c
-        → (c < length now.dir_file) × ((f : ℕ) → get_elem? now.dir_file c ≡ Some f → dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f ≡ x.0.now));
+        → (c < length now.dir_file) × ((f : ℕ) → get_elem? now.dir_file c ≡ Some f → dir_of_file now.str_off.now now.str_text.now now.files.now (λ r. r.path) f ≡ x.0.now))
+    × ((j : ℕ) (x : _) (c f : ℕ) → j < now.k → get_elem? now.in_dirs j ≡ Some x → get_elem? now.file_dir x.1 ≡ Some c
+        → get_elem? now.dir_file c ≡ Some f → f ≤ x.1)
+    × ((f : ℕ) → get_elem? now.dir_file (length now.dir_file - 1) ≡ Some f
+        → (j : ℕ) × (j < now.k) × (field_of (get_elem? now.in_dirs j) (λ y. y.1) ≡ Some f));
   loop-k-2-measure = λ now. length now.in_dirs - now.k;
 }
 
