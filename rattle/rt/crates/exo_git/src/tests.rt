@@ -877,10 +877,12 @@ fn pack_and_entry_headers() {
     let mut overflow = vec![0x60, 0x80];
     overflow.extend_from_slice(&[0xfe; 8]);
     overflow.extend_from_slice(&[0xff, 0x00]);
-    assert!(matches!(
-        parse_entry_header(&overflow, HashKind::Sha1),
-        Err(Error::Corrupt("pack entry: base distance does not fit 64 bits"))
-    ));
+    match parse_entry_header(&overflow, HashKind::Sha1) {
+        Err(Error::Corrupt(text)) => {
+            assert_eq!(text.as_str(), "pack entry: base distance does not fit 64 bits");
+        }
+        other => panic!("overflow distance: {other:?}"),
+    }
 }
 
 #[test]

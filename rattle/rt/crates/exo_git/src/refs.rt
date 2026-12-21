@@ -108,11 +108,11 @@ pub fn parse_ref_file(data: &[u8]) -> Result<RefValue, Error>
                 return Ok(RefValue::Symbolic(owned(name)));
             }
         }
-        return Err(Error::Corrupt("ref: a symbolic ref without a name"));
+        return Err(Error::corrupt("ref: a symbolic ref without a name"));
     }
     match leading_oid(data) {
         Some((id, _)) => Ok(RefValue::Direct(id)),
-        None => Err(Error::Corrupt("ref: neither `ref: <name>` nor an object id")),
+        None => Err(Error::corrupt("ref: neither `ref: <name>` nor an object id")),
     }
 }
 
@@ -140,7 +140,7 @@ pub fn parse_packed_refs(data: &[u8]) -> Result<Vec<PackedRef>, Error>
         if line[0] == b'^' {
             let id = match Oid::from_hex_bytes(&line[1..]) {
                 Some(id) => id,
-                None => return Err(Error::Corrupt("packed-refs: bad peeled id")),
+                None => return Err(Error::corrupt("packed-refs: bad peeled id")),
             };
             if last_kept {
                 if let Some(last) = refs.last_mut() {
@@ -151,13 +151,13 @@ pub fn parse_packed_refs(data: &[u8]) -> Result<Vec<PackedRef>, Error>
         }
         let (oid, rest) = match leading_oid(line) {
             Some(found) => found,
-            None => return Err(Error::Corrupt("packed-refs: a line without an id")),
+            None => return Err(Error::corrupt("packed-refs: a line without an id")),
         };
         let name = trim_start(rest);
         match std::str::from_utf8(name) {
             Ok(name) => {
                 if name.is_empty() {
-                    return Err(Error::Corrupt("packed-refs: a line without a name"));
+                    return Err(Error::corrupt("packed-refs: a line without a name"));
                 }
                 refs.push(PackedRef { name: owned(name), oid, peeled: None });
                 last_kept = true;

@@ -1,0 +1,988 @@
+//! The object database: loose objects and packs of one repository and its alternates.
+//!
+//! This is the IO layer. It reads whole small files (loose objects, pack indexes) and
+//! ranges of packs by seek and read, and hands the bytes to the pure parsers. Delta
+//! chains are followed in a loop, never by recursion, to a depth limit. The functions
+//! that touch the disk are `#[unconfined]` and `#[partial]`.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use crate::error::{Error, Limits};
+use crate::id::{HashKind, Kind, Oid, Prefix};
+use crate::index::Index;
+use crate::io::{io_error, read_file, read_range};
+use crate::codec::hash_object;
+use crate::loose::{loose_path, parse_loose};
+use crate::pack::{
+    EntryHeader, EntryKind, MAX_ENTRY_HEADER, apply_delta, delta_sizes, parse_entry_header,
+    parse_pack_header,
+};
+
+/// How many candidates an abbreviation lookup gathers: two already mean "ambiguous".
+const PREFIX_CANDIDATES: usize = 8;
+
+#[partial]
+#[derive(Drop)]
+struct PackFile {
+    /// Which object directory it is in.
+    dir: usize,
+    /// The file name without `.idx` or `.pack`.
+    stem: String,
+    path: PathBuf,
+    index: Index,
+    /// Opened, measured and checked on first use.
+    file: Option<File>,
+    /// Where the entries end: the file's length less the trailing checksum.
+    data_end: u64,
+    /// Every entry's offset, ascending; filled with `file`.
+    offsets: Vec<u64>,
+}
+
+/// Where an object is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loc {
+    Pack { pack: usize, offset: u64 },
+    Loose { dir: usize },
+}
+
+#[derive(Drop)]
+struct CacheEntry {
+    pack: usize,
+    offset: u64,
+    kind: Kind,
+    data: Vec<u8>,
+}
+
+/// Delta bases kept between reads, oldest dropped first.
+#[derive(Drop)]
+struct BaseCache {
+    entries: Vec<CacheEntry>,
+    bytes: usize,
+    max_bytes: usize,
+    max_entries: usize,
+}
+
+impl BaseCache {
+    fn find(&self, pack: usize, offset: u64) -> Option<&CacheEntry> {
+        let mut i = 0;
+        while i < self.entries.len() {
+            let entry = &self.entries[i];
+            if entry.pack == pack && entry.offset == offset {
+                return Some(entry);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn put(&mut self, pack: usize, offset: u64, kind: Kind, data: Vec<u8>) {
+        if self.max_entries == 0 || data.len() > self.max_bytes / 4 {
+            return;
+        }
+        if self.find(pack, offset).is_some() {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.max_entries
+                || self.bytes.saturating_add(data.len()) > self.max_bytes)
+        {
+            let old = self.entries.remove(0);
+            self.bytes = self.bytes.saturating_sub(old.data.len());
+        }
+        self.bytes = self.bytes.saturating_add(data.len());
+        self.entries.push(CacheEntry {
+            pack,
+            offset,
+            kind,
+            data,
+        });
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+/// The objects of one repository.
+#[partial]
+#[derive(Drop)]
+pub struct Odb {
+    /// `objects` directories: the repository's own first, then its alternates.
+    dirs: Vec<PathBuf>,
+    packs: Vec<PackFile>,
+    hash: HashKind,
+    limits: Limits,
+    cache: BaseCache,
+}
+
+fn has_text(items: &Vec<String>, key: &str) -> bool {
+    let mut i = 0;
+    while i < items.len() {
+        if items[i].as_str() == key {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn has_oid(items: &Vec<Oid>, id: &Oid) -> bool {
+    let mut i = 0;
+    while i < items.len() {
+        if items[i] == *id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The lines of an `info/alternates` file: one directory each, `#` for comments.
+/// Quoted paths (git's C-style quoting) are not read.
+fn push_alternate(out: &mut Vec<String>, line: &[u8]) {
+    if let Ok(text) = std::str::from_utf8(line) {
+        let text = text.trim_end_matches('\r');
+        if !text.is_empty() && !text.starts_with('#') && !text.starts_with('"') {
+            out.push(String::from(text));
+        }
+    }
+}
+
+fn alternates_lines(data: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let n = data.len();
+    while i < n {
+        if data[i] == b'\n' {
+            push_alternate(&mut out, &data[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    push_alternate(&mut out, &data[start..n]);
+    out
+}
+
+/// `path` without `.` and `..` parts and doubled slashes, worked out on the text alone:
+/// two spellings of one directory compare equal, which is what ends alternates that
+/// name one another. (No symbolic link is resolved; a loop through links ends at the
+/// limit on alternates instead.)
+fn normalize(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    let bytes = path.as_bytes();
+    let n = bytes.len();
+    let mut start = 0;
+    let mut i = 0;
+    while i < n {
+        if bytes[i] == b'/' {
+            if let Ok(part) = std::str::from_utf8(&bytes[start..i]) {
+                if part.is_empty() || part == "." {
+                    // skip
+                } else if part == ".." {
+                    let climbs = match parts.last() {
+                        Some(last) => *last != "..",
+                        None => false,
+                    };
+                    if climbs {
+                        parts.pop();
+                    } else if !absolute {
+                        parts.push(part);
+                    }
+                } else {
+                    parts.push(part);
+                }
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if let Ok(part) = std::str::from_utf8(&bytes[start..n]) {
+        if part.is_empty() || part == "." {
+            // skip
+        } else if part == ".." {
+            let climbs = match parts.last() {
+                Some(last) => *last != "..",
+                None => false,
+            };
+            if climbs {
+                parts.pop();
+            } else if !absolute {
+                parts.push(part);
+            }
+        } else {
+            parts.push(part);
+        }
+    }
+    let mut joined = String::new();
+    let mut p = 0;
+    let parts_len = parts.len();
+    while p < parts_len {
+        if p > 0 {
+            joined.push('/');
+        }
+        joined.push_str(parts[p]);
+        p += 1;
+    }
+    if absolute {
+        let mut out = String::from("/");
+        out.push_str(joined.as_str());
+        out
+    } else if joined.is_empty() {
+        String::from(".")
+    } else {
+        joined
+    }
+}
+
+/// `objects` and every directory its `info/alternates` files lead to, breadth first.
+#[unconfined]
+#[partial]
+fn object_dirs(objects: &Path, limits: &Limits) -> Result<Vec<PathBuf>, Error> {
+    let mut dirs: Vec<PathBuf> = vec![objects.to_path_buf()];
+    let mut seen: Vec<String> = Vec::new();
+    if let Some(text) = objects.to_str() {
+        seen.push(normalize(text));
+    }
+    let mut next = 0usize;
+    while next < dirs.len() {
+        let dir = dirs[next].clone();
+        next += 1;
+        let alternates = dir.join("info").join("alternates");
+        let Some(data) = read_file(alternates.as_path(), 1 << 20)? else {
+            continue;
+        };
+        let lines = alternates_lines(&data);
+        let mut li = 0;
+        while li < lines.len() {
+            let path = dir.join(lines[li].as_str());
+            if let Some(text) = path.to_str() {
+                let key = normalize(text);
+                if has_text(&seen, key.as_str()) {
+                    li += 1;
+                    continue;
+                }
+                seen.push(key);
+            }
+            if dirs.len() > limits.max_alternates {
+                return Err(Error::Limit(format!(
+                    "{}: more than {} alternates",
+                    objects.display(),
+                    limits.max_alternates
+                )));
+            }
+            dirs.push(path);
+            li += 1;
+        }
+    }
+    Ok(dirs)
+}
+
+/// The stems (`pack-<hex>`) of the indexes in `dir/pack` that have a pack beside them,
+/// sorted.
+#[unconfined]
+#[partial]
+fn pack_stems(dir: &Path) -> Result<Vec<String>, Error> {
+    let pack_dir = dir.join("pack");
+    let mut listing = match std::fs::read_dir(pack_dir.as_path()) {
+        Ok(l) => l,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut names: Vec<String> = Vec::new();
+    loop {
+        match listing.next() {
+            None => break,
+            Some(Err(e)) => return Err(io_error("list", pack_dir.as_path(), &e)),
+            Some(Ok(entry)) => {
+                let name = entry.file_name();
+                if let Some(name) = name.to_str() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    let mut stems: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < names.len() {
+        if let Some(stem) = names[i].strip_suffix(".idx") {
+            let mut pack = String::from(stem);
+            pack.push_str(".pack");
+            if has_text(&names, pack.as_str()) {
+                stems.push(stem.to_string());
+            }
+        }
+        i += 1;
+    }
+    stems.as_mut_slice().sort_unstable();
+    Ok(stems)
+}
+
+/// Puts the file's name in front of an error's text.
+#[unconfined]
+#[partial]
+fn in_file(path: &Path, e: Error) -> Error {
+    let at = path.display();
+    match e {
+        Error::Io(m) => Error::Io(format!("{at}: {m}")),
+        Error::NotFound(m) => Error::NotFound(format!("{at}: {m}")),
+        Error::Ambiguous(m) => Error::Ambiguous(format!("{at}: {m}")),
+        Error::Corrupt(m) => Error::Corrupt(format!("{at}: {m}")),
+        Error::TooLarge(m) => Error::TooLarge(format!("{at}: {m}")),
+        Error::Limit(m) => Error::Limit(format!("{at}: {m}")),
+        Error::Unsupported(m) => Error::Unsupported(format!("{at}: {m}")),
+    }
+}
+
+fn sort_oids(ids: &mut Vec<Oid>) {
+    let mut i = 1;
+    while i < ids.len() {
+        let mut j = i;
+        while j > 0 {
+            let prev = j - 1;
+            if ids[prev].as_bytes() > ids[j].as_bytes() {
+                let tmp = ids[prev];
+                ids[prev] = ids[j];
+                ids[j] = tmp;
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
+}
+
+impl Odb {
+    /// Opens the object database at `objects`, a repository's `objects` directory.
+    #[unconfined]
+    #[partial]
+    pub fn open(objects: &Path, hash: HashKind, limits: Limits) -> Result<Odb, Error> {
+        let dirs = object_dirs(objects, &limits)?;
+        let mut odb = Odb {
+            dirs,
+            packs: Vec::new(),
+            hash,
+            limits,
+            cache: BaseCache {
+                entries: Vec::new(),
+                bytes: 0,
+                max_bytes: limits.cache_bytes,
+                max_entries: limits.cache_entries,
+            },
+        };
+        odb.refresh()?;
+        Ok(odb)
+    }
+
+    pub fn hash(&self) -> HashKind {
+        self.hash
+    }
+
+    /// How many packs are open.
+    pub fn pack_count(&self) -> usize {
+        self.packs.len()
+    }
+
+    /// Lists the pack directories again and loads the packs that are new. True when
+    /// the set of packs changed. A reader calls this when an object is missing: a fetch
+    /// or a `gc` by another process may have written a pack since.
+    #[unconfined]
+    #[partial]
+    pub fn refresh(&mut self) -> Result<bool, Error> {
+        let mut wanted: Vec<(usize, String)> = Vec::new();
+        let mut d = 0;
+        while d < self.dirs.len() {
+            let stems = pack_stems(self.dirs[d].as_path())?;
+            let mut s = 0;
+            while s < stems.len() {
+                wanted.push((d, stems[s].clone()));
+                s += 1;
+            }
+            d += 1;
+        }
+        if wanted.len() > self.limits.max_packs {
+            return Err(Error::Limit(format!(
+                "{} packs, more than the {} allowed",
+                wanted.len(),
+                self.limits.max_packs
+            )));
+        }
+        let mut same = wanted.len() == self.packs.len();
+        if same {
+            let mut i = 0;
+            while i < self.packs.len() {
+                if self.packs[i].dir != wanted[i].0 || self.packs[i].stem.as_str() != wanted[i].1.as_str() {
+                    same = false;
+                }
+                i += 1;
+            }
+        }
+        if same {
+            return Ok(false);
+        }
+        let mut old: Vec<PackFile> = Vec::new();
+        std::mem::swap(&mut old, &mut self.packs);
+        self.cache.clear();
+        let mut w = 0;
+        while w < wanted.len() {
+            let dir_index = wanted[w].0;
+            let stem = wanted[w].1.clone();
+            let mut found = None;
+            let mut i = 0;
+            while i < old.len() {
+                if old[i].dir == dir_index && old[i].stem.as_str() == stem.as_str() {
+                    found = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            if let Some(at) = found {
+                self.packs.push(old.swap_remove(at));
+                w += 1;
+                continue;
+            }
+            if dir_index >= self.dirs.len() {
+                w += 1;
+                continue;
+            }
+            let pack_dir = self.dirs[dir_index].join("pack");
+            let idx_path = pack_dir.join(format!("{stem}.idx"));
+            let Some(bytes) = read_file(idx_path.as_path(), self.limits.max_index_bytes)? else {
+                w += 1;
+                continue;
+            };
+            let index = match Index::parse(bytes, self.hash) {
+                Ok(index) => index,
+                Err(e) => return Err(in_file(idx_path.as_path(), e)),
+            };
+            self.packs.push(PackFile {
+                dir: dir_index,
+                path: pack_dir.join(format!("{stem}.pack")),
+                stem,
+                index,
+                file: None,
+                data_end: 0,
+                offsets: Vec::new(),
+            });
+            w += 1;
+        }
+        Ok(true)
+    }
+
+    fn loose_file(&self, dir: usize, id: &Oid) -> Option<PathBuf> {
+        let (sub, file) = loose_path(id);
+        if dir >= self.dirs.len() {
+            return None;
+        }
+        Some(self.dirs[dir].join(sub.as_str()).join(file.as_str()))
+    }
+
+    /// Where `id` is: packs first, then loose, as git looks.
+    #[unconfined]
+    #[partial]
+    fn locate(&self, id: &Oid) -> Result<Option<Loc>, Error> {
+        let mut p = 0;
+        while p < self.packs.len() {
+            if let Some(i) = self.packs[p].index.find(id) {
+                let offset = match self.packs[p].index.offset_at(i) {
+                    Ok(offset) => offset,
+                    Err(e) => return Err(in_file(self.packs[p].path.as_path(), e)),
+                };
+                return Ok(Some(Loc::Pack { pack: p, offset }));
+            }
+            p += 1;
+        }
+        let mut d = 0;
+        while d < self.dirs.len() {
+            if let Some(path) = self.loose_file(d, id) {
+                if let Ok(meta) = std::fs::metadata(path.as_path()) {
+                    if meta.is_file() {
+                        return Ok(Some(Loc::Loose { dir: d }));
+                    }
+                }
+            }
+            d += 1;
+        }
+        Ok(None)
+    }
+
+    /// [`Odb::locate`], looking for new packs once when the object is not found.
+    #[unconfined]
+    #[partial]
+    fn locate_fresh(&mut self, id: &Oid) -> Result<Option<Loc>, Error> {
+        if id.kind() != self.hash {
+            return Ok(None);
+        }
+        if let Some(loc) = self.locate(id)? {
+            return Ok(Some(loc));
+        }
+        if self.refresh()? {
+            return self.locate(id);
+        }
+        Ok(None)
+    }
+
+    #[unconfined]
+    #[partial]
+    pub fn contains(&mut self, id: &Oid) -> Result<bool, Error> {
+        Ok(self.locate_fresh(id)?.is_some())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn read_loose(&self, dir: usize, id: &Oid) -> Result<(Kind, Vec<u8>), Error> {
+        let Some(path) = self.loose_file(dir, id) else {
+            return Err(Error::NotFound(format!("no object {}", id.to_hex())));
+        };
+        let max = self.limits.max_object_bytes;
+        let max_file = max.saturating_add(max / 8).saturating_add(1024);
+        let Some(raw) = read_file(path.as_path(), max_file)? else {
+            return Err(Error::NotFound(format!("no object {}", id.to_hex())));
+        };
+        let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
+        let inflated = match exo_inflate::decompress_to_vec(&raw, limit) {
+            Ok(v) => v,
+            Err(exo_inflate::Error::TooSmall) => {
+                return Err(Error::TooLarge(format!(
+                    "{}: more than {max} bytes",
+                    path.display()
+                )));
+            }
+            Err(exo_inflate::Error::Invalid) => {
+                return Err(Error::Corrupt(format!(
+                    "{}: not a zlib stream",
+                    path.display()
+                )));
+            }
+        };
+        let (kind, body) = match parse_loose(&inflated) {
+            Ok(parsed) => parsed,
+            Err(e) => return Err(in_file(path.as_path(), e)),
+        };
+        Ok((kind, body.to_vec()))
+    }
+
+    /// Opens pack `p` if it is not open yet: checks its header against the index and
+    /// sorts the index's offsets.
+    #[unconfined]
+    #[partial]
+    fn prepare(&mut self, p: usize) -> Result<(), Error> {
+        let hash_len = self.hash.byte_len() as u64;
+        if p >= self.packs.len() {
+            return Err(Error::corrupt("pack: no such pack"));
+        }
+        if self.packs[p].file.is_some() {
+            return Ok(());
+        }
+        let path = self.packs[p].path.clone();
+        let mut file = match File::open(path.as_path()) {
+            Ok(f) => f,
+            Err(e) => return Err(io_error("open", path.as_path(), &e)),
+        };
+        let len = match file.metadata() {
+            Ok(meta) => meta.len(),
+            Err(e) => return Err(io_error("inspect", path.as_path(), &e)),
+        };
+        if len < 12 + hash_len {
+            return Err(Error::Corrupt(format!(
+                "{}: shorter than a pack's header and checksum",
+                path.display()
+            )));
+        }
+        let header = read_range(&mut file, path.as_path(), 0, 12)?;
+        let count = match parse_pack_header(&header) {
+            Ok(count) => count,
+            Err(e) => return Err(in_file(path.as_path(), e)),
+        };
+        if u64::from(count) != self.packs[p].index.count() {
+            return Err(Error::Corrupt(format!(
+                "{}: holds {count} objects, its index {}",
+                path.display(),
+                self.packs[p].index.count()
+            )));
+        }
+        let data_end = len - hash_len;
+        let offsets = match self.packs[p].index.sorted_offsets(data_end) {
+            Ok(offsets) => offsets,
+            Err(e) => return Err(in_file(path.as_path(), e)),
+        };
+        self.packs[p].offsets = offsets;
+        self.packs[p].data_end = data_end;
+        self.packs[p].file = Some(file);
+        Ok(())
+    }
+
+    /// The bytes of the entry of pack `p` at `offset`: at most `want` of them when
+    /// given, else all, up to where the next entry starts.
+    #[unconfined]
+    #[partial]
+    fn entry_bytes(&mut self, p: usize, offset: u64, want: Option<usize>) -> Result<Vec<u8>, Error> {
+        self.prepare(p)?;
+        let max = self.limits.max_object_bytes;
+        if p >= self.packs.len() {
+            return Err(Error::corrupt("pack: no such pack"));
+        }
+        let at = match self.packs[p].offsets.as_slice().binary_search(&offset) {
+            Ok(at) => at,
+            Err(_) => {
+                return Err(Error::Corrupt(format!(
+                    "{}: no entry starts at offset {offset}",
+                    self.packs[p].path.display()
+                )));
+            }
+        };
+        let end = if at + 1 < self.packs[p].offsets.len() {
+            self.packs[p].offsets[at + 1]
+        } else {
+            self.packs[p].data_end
+        };
+        let len = end.saturating_sub(offset);
+        let allowed = max
+            .saturating_add(max / 8)
+            .saturating_add(1024 + MAX_ENTRY_HEADER as u64);
+        if want.is_none() && len > allowed {
+            return Err(Error::TooLarge(format!(
+                "{}: the entry at offset {offset} takes {len} bytes",
+                self.packs[p].path.display()
+            )));
+        }
+        let mut n = usize::try_from(len).unwrap_or(usize::MAX);
+        if let Some(want) = want {
+            if want < n {
+                n = want;
+            }
+        }
+        let path = self.packs[p].path.clone();
+        let Some(file) = self.packs[p].file.as_mut() else {
+            return Err(Error::corrupt("pack: not open"));
+        };
+        read_range(file, path.as_path(), offset, n)
+    }
+
+    /// Reads and inflates the entry of pack `p` at `offset`: its header and the object
+    /// or delta it holds, whose length is checked against the header.
+    #[unconfined]
+    #[partial]
+    fn read_entry(&mut self, p: usize, offset: u64) -> Result<(EntryHeader, Vec<u8>), Error> {
+        let bytes = self.entry_bytes(p, offset, None)?;
+        let header = match parse_entry_header(&bytes, self.hash) {
+            Ok(header) => header,
+            Err(e) => return Err(self.in_pack(p, e)),
+        };
+        if header.size > self.limits.max_object_bytes {
+            return Err(Error::TooLarge(format!(
+                "pack entry at offset {offset} declares {} bytes, more than the {} allowed",
+                header.size, self.limits.max_object_bytes
+            )));
+        }
+        let size = usize::try_from(header.size).unwrap_or(usize::MAX);
+        let stream = if header.header_len <= bytes.len() {
+            &bytes[header.header_len..]
+        } else {
+            &bytes[bytes.len()..]
+        };
+        let data = match exo_inflate::decompress_prefix_to_vec(stream, size) {
+            Ok((data, _)) => data,
+            Err(_) => {
+                return Err(self.in_pack(
+                    p,
+                    Error::corrupt("pack entry: its data is cut short, damaged or longer than declared"),
+                ));
+            }
+        };
+        if data.len() != size {
+            return Err(self.in_pack(p, Error::corrupt("pack entry: shorter than its header says")));
+        }
+        Ok((header, data))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn in_pack(&self, p: usize, e: Error) -> Error {
+        if p < self.packs.len() {
+            in_file(self.packs[p].path.as_path(), e)
+        } else {
+            e
+        }
+    }
+
+    /// The location of the base of a delta entry at `offset` of pack `p`.
+    #[unconfined]
+    #[partial]
+    fn base_of(&mut self, p: usize, offset: u64, kind: EntryKind) -> Result<(Loc, Option<Oid>), Error> {
+        match kind {
+            EntryKind::OfsDelta { distance } => match offset.checked_sub(distance) {
+                Some(base) => Ok((
+                    Loc::Pack {
+                        pack: p,
+                        offset: base,
+                    },
+                    None,
+                )),
+                None => Err(self.in_pack(p, Error::corrupt("pack entry: its base lies before the pack"))),
+            },
+            EntryKind::RefDelta { base } => match self.locate_fresh(&base)? {
+                Some(loc) => Ok((loc, Some(base))),
+                None => Err(Error::Corrupt(format!("delta base {} is missing", base.to_hex()))),
+            },
+            EntryKind::Base(_) => Err(Error::corrupt("pack entry: not a delta")),
+        }
+    }
+
+    /// Reads the object at `loc`, following its delta chain to a base and applying the
+    /// deltas from the base up.
+    #[unconfined]
+    #[partial]
+    fn read_at(&mut self, loc: Loc, id: &Oid) -> Result<(Kind, Vec<u8>), Error> {
+        let mut deltas: Vec<Vec<u8>> = Vec::new();
+        let mut results: Vec<Loc> = Vec::new();
+        let mut held: u64 = 0;
+        let mut cur = loc;
+        let mut cur_id = *id;
+        let (kind, mut data) = loop {
+            let (p, offset) = match cur {
+                Loc::Loose { dir } => break self.read_loose(dir, &cur_id)?,
+                Loc::Pack { pack, offset } => (pack, offset),
+            };
+            if let Some(hit) = self.cache.find(p, offset) {
+                break (hit.kind, hit.data.clone());
+            }
+            let (header, payload) = self.read_entry(p, offset)?;
+            if let EntryKind::Base(kind) = header.kind {
+                break (kind, payload);
+            }
+            if deltas.len() >= self.limits.max_delta_depth {
+                return Err(Error::Limit(format!(
+                    "object {}: a delta chain deeper than {}",
+                    id.to_hex(),
+                    self.limits.max_delta_depth
+                )));
+            }
+            held = held.saturating_add(payload.len() as u64);
+            if held > self.limits.max_chain_bytes {
+                return Err(Error::TooLarge(format!(
+                    "object {}: its delta chain holds more than {} bytes",
+                    id.to_hex(),
+                    self.limits.max_chain_bytes
+                )));
+            }
+            let (base, base_id) = self.base_of(p, offset, header.kind)?;
+            deltas.push(payload);
+            results.push(cur);
+            cur = base;
+            if let Some(base_id) = base_id {
+                cur_id = base_id;
+            }
+        };
+        while !deltas.is_empty() && !results.is_empty() {
+            let delta = deltas.pop().unwrap();
+            let result = results.pop().unwrap();
+            let out = apply_delta(&data, &delta, self.limits.max_object_bytes)?;
+            if let Loc::Pack { pack, offset } = cur {
+                self.cache.put(pack, offset, kind, data);
+            }
+            data = out;
+            cur = result;
+        }
+        Ok((kind, data))
+    }
+
+    /// The kind and size of the object at `loc`, without rebuilding it when it is
+    /// packed: the size comes from the entry's header, or from the head of its delta,
+    /// and the kind from the base of its chain.
+    #[unconfined]
+    #[partial]
+    fn header_at(&mut self, loc: Loc, id: &Oid) -> Result<(Kind, u64), Error> {
+        let mut size: Option<u64> = None;
+        let mut depth = 0usize;
+        let mut cur = loc;
+        let mut cur_id = *id;
+        loop {
+            let (p, offset) = match cur {
+                Loc::Loose { dir } => {
+                    let (kind, data) = self.read_loose(dir, &cur_id)?;
+                    return Ok((kind, size.unwrap_or(data.len() as u64)));
+                }
+                Loc::Pack { pack, offset } => (pack, offset),
+            };
+            if let Some(hit) = self.cache.find(p, offset) {
+                return Ok((hit.kind, size.unwrap_or(hit.data.len() as u64)));
+            }
+            let head = self.entry_bytes(p, offset, Some(MAX_ENTRY_HEADER))?;
+            let header = match parse_entry_header(&head, self.hash) {
+                Ok(header) => header,
+                Err(e) => return Err(self.in_pack(p, e)),
+            };
+            if let EntryKind::Base(kind) = header.kind {
+                return Ok((kind, size.unwrap_or(header.size)));
+            }
+            if size.is_none() {
+                let (_, delta) = self.read_entry(p, offset)?;
+                size = Some(delta_sizes(&delta)?.result);
+            }
+            depth = match depth.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    return Err(Error::Limit(format!(
+                        "object {}: a delta chain deeper than {}",
+                        id.to_hex(),
+                        self.limits.max_delta_depth
+                    )));
+                }
+            };
+            if depth > self.limits.max_delta_depth {
+                return Err(Error::Limit(format!(
+                    "object {}: a delta chain deeper than {}",
+                    id.to_hex(),
+                    self.limits.max_delta_depth
+                )));
+            }
+            let (base, base_id) = self.base_of(p, offset, header.kind)?;
+            cur = base;
+            if let Some(base_id) = base_id {
+                cur_id = base_id;
+            }
+        }
+    }
+
+    /// The kind and content of `id`; `None` when the repository has no such object.
+    #[unconfined]
+    #[partial]
+    pub fn read(&mut self, id: &Oid) -> Result<Option<(Kind, Vec<u8>)>, Error> {
+        let Some(loc) = self.locate_fresh(id)? else {
+            return Ok(None);
+        };
+        match self.read_at(loc, id) {
+            Ok(found) => Ok(Some(found)),
+            Err(Error::Io(m)) => {
+                if !self.refresh()? {
+                    return Err(Error::Io(m));
+                }
+                match self.locate(id)? {
+                    Some(loc) => Ok(Some(self.read_at(loc, id)?)),
+                    None => Ok(None),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// [`Odb::read`], then a check that the content hashes to `id`.
+    #[unconfined]
+    #[partial]
+    pub fn read_verified(&mut self, id: &Oid) -> Result<Option<(Kind, Vec<u8>)>, Error> {
+        let Some((kind, data)) = self.read(id)? else {
+            return Ok(None);
+        };
+        if hash_object(kind, &data) != *id {
+            return Err(Error::Corrupt(format!(
+                "object {}: its content hashes to another id",
+                id.to_hex()
+            )));
+        }
+        Ok(Some((kind, data)))
+    }
+
+    /// The kind and size of `id` without its content, where the storage allows.
+    #[unconfined]
+    #[partial]
+    pub fn header(&mut self, id: &Oid) -> Result<Option<(Kind, u64)>, Error> {
+        let Some(loc) = self.locate_fresh(id)? else {
+            return Ok(None);
+        };
+        match self.header_at(loc, id) {
+            Ok(found) => Ok(Some(found)),
+            Err(Error::Io(m)) => {
+                if !self.refresh()? {
+                    return Err(Error::Io(m));
+                }
+                match self.locate(id)? {
+                    Some(loc) => Ok(Some(self.header_at(loc, id)?)),
+                    None => Ok(None),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Appends the loose objects of `dir` that start with `prefix`.
+    #[unconfined]
+    #[partial]
+    fn loose_prefix(&self, dir: &Path, prefix: &Prefix, out: &mut Vec<Oid>) -> Result<(), Error> {
+        let hex = prefix.to_hex();
+        let bytes = hex.as_bytes();
+        let hex_len = bytes.len();
+        if hex_len < 2 {
+            return Ok(());
+        }
+        let sub = match std::str::from_utf8(&bytes[..2]) {
+            Ok(text) => text,
+            Err(_) => return Ok(()),
+        };
+        let rest = match std::str::from_utf8(&bytes[2..]) {
+            Ok(text) => text,
+            Err(_) => return Ok(()),
+        };
+        let sub_dir = dir.join(sub);
+        let mut listing = match std::fs::read_dir(sub_dir.as_path()) {
+            Ok(l) => l,
+            Err(_) => return Ok(()),
+        };
+        loop {
+            if out.len() >= PREFIX_CANDIDATES {
+                return Ok(());
+            }
+            match listing.next() {
+                None => return Ok(()),
+                Some(Err(e)) => return Err(io_error("list", sub_dir.as_path(), &e)),
+                Some(Ok(entry)) => {
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    if !name.starts_with(rest) {
+                        continue;
+                    }
+                    let mut full = String::from(sub);
+                    full.push_str(name);
+                    let Some(id) = Oid::from_hex(full.as_str()) else {
+                        continue;
+                    };
+                    if id.kind() == self.hash && !has_oid(out, &id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The objects whose id starts with `prefix`: none, one, or several.
+    #[unconfined]
+    #[partial]
+    pub fn find_prefix(&mut self, prefix: &Prefix) -> Result<Vec<Oid>, Error> {
+        let mut out: Vec<Oid> = Vec::new();
+        let mut round = 0;
+        while round < 2 {
+            let mut p = 0;
+            while p < self.packs.len() {
+                self.packs[p].index.find_prefix(prefix, &mut out, PREFIX_CANDIDATES);
+                p += 1;
+            }
+            let mut d = 0;
+            while d < self.dirs.len() {
+                let dir = self.dirs[d].clone();
+                self.loose_prefix(dir.as_path(), prefix, &mut out)?;
+                d += 1;
+            }
+            if !out.is_empty() || !self.refresh()? {
+                break;
+            }
+            round += 1;
+        }
+        sort_oids(&mut out);
+        Ok(out)
+    }
+}

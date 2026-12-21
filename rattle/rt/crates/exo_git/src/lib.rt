@@ -4,15 +4,15 @@
 //! tree that the twin's diffs walk. It gives the same answers as the twin on the same
 //! inputs; the differential tests check it.
 //!
-//! Everything here is pure and total except `hash_object` and `inflate_loose`, which call
-//! the Rust-dialect crates `exo_hash` (SHA-1) and `exo_inflate` (zlib) and so are
-//! unconfined. The crate is `#![total]`: no parser panics or loops on any input, and plain
+//! The parsers are pure and total. `hash_object` and `inflate_loose` call the
+//! Rust-dialect crates `exo_hash` (SHA-1) and `exo_inflate` (zlib) and so are
+//! unconfined. The object database (`io`, `odb`) reads the disk and is unconfined and
+//! partial. The crate is `#![total]`: no parser panics or loops on any input, and plain
 //! Rattle makes every index, slice and sum a proof obligation, so none reads out of bounds
 //! or overflows. See `NOTES.md` for what each contract says and what is left open.
 //!
-//! The pack index and the pack parsers (`index`, `pack`) are here too. The IO layers of
-//! the twin (the object database, repository discovery, revisions and walks) stay in
-//! `//rust/crates/exo_git`.
+//! The pack index, the pack parsers and the object database are here too. Repository
+//! discovery, revisions and walks stay in `//rust/crates/exo_git`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -21,8 +21,10 @@ mod codec;
 mod error;
 mod id;
 mod index;
+mod io;
 mod loose;
 mod object;
+mod odb;
 mod order;
 mod pack;
 mod refs;
@@ -32,6 +34,7 @@ pub use error::{Error, Limits};
 pub use id::{HashKind, Kind, MIN_PREFIX_HEX, Oid, Prefix, SHA1_LEN, SHA256_LEN};
 pub use index::Index;
 pub use loose::{loose_path, parse_loose, parse_loose_header};
+pub use odb::Odb;
 pub use object::{
     Commit, MODE_GITLINK, MODE_SYMLINK, MODE_TREE, Signature, Tag, TreeEntry, parse_commit,
     parse_signature, parse_tag, parse_tree,

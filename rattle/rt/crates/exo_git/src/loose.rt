@@ -21,22 +21,22 @@ pub fn parse_loose_header(data: &[u8]) -> Result<(Kind, u64, usize), Error>
         nul += 1;
     }
     if nul >= limit {
-        return Err(Error::Corrupt("loose object: no header"));
+        return Err(Error::corrupt("loose object: no header"));
     }
     let mut space = 0;
     while space < nul && data[space] != b' ' {
         space += 1;
     }
     if space >= nul {
-        return Err(Error::Corrupt("loose object: no header"));
+        return Err(Error::corrupt("loose object: no header"));
     }
     let kind = match Kind::from_name(&data[..space]) {
         Some(k) => k,
-        None => return Err(Error::Corrupt("loose object: unknown kind")),
+        None => return Err(Error::corrupt("loose object: unknown kind")),
     };
     let size = match parse_decimal(&data[space + 1..nul]) {
         Some(s) => s,
-        None => return Err(Error::Corrupt("loose object: bad size")),
+        None => return Err(Error::corrupt("loose object: bad size")),
     };
     Ok((kind, size, nul + 1))
 }
@@ -68,7 +68,7 @@ pub fn parse_loose(data: &[u8]) -> Result<(Kind, &[u8]), Error>
     let (kind, size, header) = parse_loose_header(data)?;
     let body = &data[header..];
     if body.len() as u64 != size {
-        return Err(Error::Corrupt("loose object: size differs from its header"));
+        return Err(Error::corrupt("loose object: size differs from its header"));
     }
     Ok((kind, body))
 }

@@ -1,17 +1,31 @@
 //! Errors and limits.
 
-/// Why a read failed. The text says what was being read. `Corrupt` keeps a
-/// `&'static str` so that making one allocates nothing; `TooLarge` and `Unsupported`
-/// hold a `String` because the twin formats a size or a version into those texts, and
-/// the differential tests compare the texts.
+/// Why a read failed. The text says what was being read. Every case holds a `String`,
+/// as the twin's does, because the IO layers put a path or an id into the text and the
+/// differential tests compare the texts.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// The operating system refused a read.
+    Io(String),
+    /// No such repository, object, ref or revision.
+    NotFound(String),
+    /// An abbreviated id that more than one object starts with.
+    Ambiguous(String),
     /// Bytes that are not what git writes.
-    Corrupt(&'static str),
+    Corrupt(String),
     /// Something larger than the caller's limit.
     TooLarge(String),
+    /// A depth or a count in [`Limits`] was reached.
+    Limit(String),
     /// A repository or a pack layout this crate does not read.
     Unsupported(String),
+}
+
+impl Error {
+    /// A corrupt-input error whose text is a fixed message, as the parsers raise.
+    pub fn corrupt(text: &str) -> Error {
+        Error::Corrupt(String::from(text))
+    }
 }
 
 /// The bounds on what one repository may make this crate allocate or walk. A repository
