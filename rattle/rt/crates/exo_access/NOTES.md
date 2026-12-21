@@ -16,7 +16,7 @@ Rust twin `//rust/crates/exo_access` beside it.
 | `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read`, `first_bounds` | each tied to its twin in `specs/Access.antt`; a `Reach`'s lists are sorted with no repeats (point 11) |
 | `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `token_hash` is SHA-256; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret`, and its id is an `is_id` |
 | `time.rt` | `format_rfc3339`, `parse_rfc3339`, `rfc3339_round_trip`; the calendar arithmetic and digit readers copied from `exo_vault_rt` | total; a parsed time is within 2^46 s of 1970; `parse_rfc3339(format_rfc3339(t)) ≡ Some t` for the years 0 to 9999 (point 13) |
-| `stored.rt` | the credential file's JSON: `to_json` (an `exo_json_rt` object, printed by its `to_string`), `from_json` (`read_written` by `exo_json_rt::parse`, then `read_any`, a reader for exactly that shape), `json_round_trip`, `writable` | `from_json` is total for every text; what it reads has an `is_id` id, and an `is_id` parent if any; `from_json(to_json(c)) ≡ Ok c` for every `js.Writable c` (point 14) |
+| `stored.rt` | the credential file's JSON: `to_json` (an `exo_json_rt` object, printed by its `to_string`), `file_text` (it and a line feed, what the store holds), `from_json` (`read_written` by `exo_json_rt::parse` on the text without its final line feed, then `read_any`, a reader for exactly that shape), `json_round_trip`, `writable` | `from_json` is total for every text; what it reads has an `is_id` id, and an `is_id` parent if any; `from_json(file_text(c)) ≡ Ok c` for every `js.Writable c` (point 14) |
 | `store.rt` | `CredentialStore`, `DirStore` (`#[unconfined]` methods), `MemStore` | `MemStore::find` stays in bounds |
 | `credential.rt` | `Credential`, `Issued`, `Listing`, `load`, `list_all`, `list`, `check_expiry`, `issue`, `revoke`, `authenticate`, `authenticate_line`, `line_top`, `state`, `exchange_expiry`, `exchange`, `is_prunable`, `prune`, `parse_duration` | see "What is proved", points 6 to 9 |
 | `tests.rt`, `credential_tests.rt` | the twin's tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |
@@ -110,7 +110,8 @@ it.
    returns where it stopped, and its contract says the position moves forward and
    stays in the text, which gives each loop its measure. A credential it reads has an id that `is_id`
    accepts, and so has its parent, if it names one; its chain is a `Chain`, so it
-   keeps `IsChain`. `load(store, id)` returns only the credential named `id`, and
+   keeps `IsChain`. Besides `read_any`, `from_json` calls exo_json_rt's `parse`, `Map`
+   and `to_string` (point 14), which are total too. `load(store, id)` returns only the credential named `id`, and
    only for an `id` that `is_id` accepts (`c.id ≡ id`).
 8. **The rules of contract 7.4** (`credential.rt`), each over any store and any random
    source:
@@ -223,20 +224,26 @@ it.
    time, `hex` of the hash). Clause `json` of `to_json` says `js.JsonOf c result`: the
    text `Shows` that value, `Fits` the parser's depth 127, and parses to no other
    value; and the fields read back (`IsChain` of the chain, `Stamp t (rfc_text t)` for
-   each time, `unhex_exact 32 (hex h) ≡ Some h`). `from_json`'s clause `round_trip`
-   says `Writable c → JsonOf c text → result ≡ Ok c`, and `json_round_trip(c)`, which
-   returns `from_json(&to_json(c))`, has the contract `Writable c → result ≡ Ok c`;
+   each time, `unhex_exact 32 (hex h) ≡ Some h`). A file holds that text and a line
+   feed: `file_text(c)`, what `issue`, `exchange` (`new_credential`) and `revoke`
+   write, has the clause `json`
+   (`Writable c → (t) × JsonOf c t × (result ≡ t ++ [10])`). `from_json`'s clause
+   `round_trip` says `Writable c → JsonOf c t → text ≡ t ++ [10] → result ≡ Ok c`, and
+   `json_round_trip(c)`, which returns `from_json(&file_text(c))`, has the contract
+   `Writable c → result ≡ Ok c`: the file the crate writes for `c` reads back as `c`.
    `writable(c)` checks `Writable` (its `true` implies it), and the tests call
    `json_round_trip` on the credentials it accepts.
    `to_json` builds an `exo_json_rt` `Map` (`put_text`, `put_time`, `put_parent`, each
    with the clause that the map is the old one with the key inserted, and that key and
    text are UTF-8) and prints it with `to_string`, whose clauses give `Shows`, `Fits`
    for a `Plain` value of UTF-8 texts no deeper than 127, and `reparses` (a text that
-   `Shows` a plain value parses only to it). `from_json` first tries `read_written`:
-   `exo_json_rt::parse`, then each field from the object by its key (`text_at`,
+   `Shows` a plain value parses only to it). `from_json` first takes off a final line
+   feed (`without_line_feed`, a cut at an ASCII byte) and tries `read_written` on the
+   rest: `exo_json_rt::parse`, then each field from the object by its key (`text_at`,
    `time_at`, `parent_at`), `Chain::parse`, `parse_rfc3339` and `hex_decode_array`,
    and it returns the credential only if `to_json` of it is the text byte for byte.
-   Otherwise `read_any`, the twin's reader, gives the answer and its error messages.
+   Otherwise `read_any`, the twin's reader, gives the answer and its error messages,
+   on the whole text.
    On a written text, `parse`'s clause `complete` (from `Fits`) gives a value, and
    `grammar` with `reparses` makes it `json_value c`; the lookups (`lookup-id` …
    `lookup-rest`) give each field; the round trips of `Chain::parse` (point 10),
@@ -273,8 +280,10 @@ the year, `format_rfc3339` writing the year 10000 as a stamp, `zone_offset` read
 as 1 s, `in_years` one second longer, and `is_leap` taking every 200th year each left
 goals. For the credential file (point 14): `to_json` writing `parent` before `expires`
 or `v` as 2, `read_written` swapping `expires` and `revoked` or looking up the hash
-under another key, `writable`'s year check one second longer or taking any parent, and
-`from_json` always calling `read_any` each left goals.
+under another key, `writable`'s year check one second longer or taking any parent,
+`from_json` always calling `read_any` or giving `read_written` the whole text,
+`without_line_feed` keeping the line feed, and `file_text` ending with a space each
+left goals.
 
 ## How the proof is built
 
@@ -328,9 +337,10 @@ under another key, `writable`'s year check one second longer or taking any paren
   than 1 and of UTF-8 texts, `plain-json`, `utf8-json`) and the 13 goals of
   `read_written`'s `round_trip`, one for each way it returns: each `None` contradicts
   a lookup or a field's round trip, and the last, `Some`, uses `fields-same`,
-  `shows-unique` and `text_eq-eq`. `put_text`, `put_time`, `put_parent`, the readers
-  `text_at`, `time_at`, `parent_at`, `writable`, `from_json`'s `round_trip` and
-  `json_round_trip` fell to the default tactic, as did the formulas of
+  `shows-unique` and `text_eq-eq`; and `without_line_feed`'s clause (the cut is a
+  boundary, `before_ascii`, and keeps `t`, `lf-take`). `put_text`, `put_time`,
+  `put_parent`, the readers `text_at`, `time_at`, `parent_at`, `writable`, `file_text`,
+  `from_json`'s `round_trip` and `json_round_trip` fell to the default tactic, as did the formulas of
   `civil_from_days` and `format_rfc3339`'s `exact`.
 - Runs: about a dozen `.dev` checks from the first compile to "passes its trial" for
   the access half, and about fifteen for the credential half. Most of its goals fell to
@@ -359,9 +369,10 @@ No goal is open. What the contracts leave unsaid:
   name what the next `read` returns; `state` and `line_top`, over a list, do say it).
   The order of a `Listing`, and what `prune` removes from the store.
 - **`from_json` is the twin's reader.** Point 14 proves that `from_json` reads back
-  what `to_json` writes, not that its first reader (`read_written`) never changes an
-  answer: `read_written` keeps only a credential whose own text is the input, and on
-  such a text `read_any` (the twin's reader) gives the same credential, but that is
+  what `file_text` writes, not that its first reader (`read_written`) never changes an
+  answer: `read_written` keeps only a credential whose own `to_json` is the input
+  (less one final line feed), and on such a text `read_any` (the twin's reader, which
+  allows whitespace after the object) gives the same credential, but that is
   differential-tested (every file text the tests make, its variants, cuts and changed
   bytes), not proved. `to_json` of a credential outside `js.Writable` (a time outside
   the years 0 to 9999, an id that is not `is_id`) has no contract.
@@ -408,8 +419,9 @@ Behaviour is the Rust twin's unless listed here; the differential tests check it
   twin writes the text by hand; the key order and the escapes are the same (`\"`,
   `\\`, `\n`, `\r`, `\t`, `\b`, `\f` and `\u00xx` in lowercase hex), so the text
   is the same byte for byte (differential test).
-- `from_json` reads a text with `exo_json_rt::parse` first (`read_written`) and keeps
-  the credential only when the text is exactly its `to_json`; any other text goes to
+- `from_json` reads a text with `exo_json_rt::parse` first (`read_written`, on the text
+  less one final line feed) and keeps the credential only when that is exactly its
+  `to_json`; any other text goes to
   the twin's reader (`read_any`), which takes and returns positions instead of a
   `Reader` struct. The answer is the twin's either way (see "Open goals").
 - `format_rfc3339` uses `div_euclid`/`rem_euclid` where the twin divides by hand; both
@@ -544,10 +556,10 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 4,228 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 2,167, `stored.rt` 709, `time.rt` 335) |
+| Code (`src/*.rt` without tests) | 4,258 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 2,197, `stored.rt` 741, `time.rt` 335) |
 | Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,328 (1,192 and 2,136) |
 | Specs (`specs/*.antt`) | 855 (`Texts.antt` 192, `Time.antt` 172, `Json.antt` 85) |
-| Proofs (`proofs/*.antt`) | 2,204 (`Json.antt` 619, `Texts.antt` 211, `Time.antt` 209, `Order.antt` 201, `Bounds.antt` 126, `Calendar.antt` 60, answers in `Lib.antt`) |
+| Proofs (`proofs/*.antt`) | 2,249 (`Json.antt` 664, `Texts.antt` 211, `Time.antt` 209, `Order.antt` 201, `Bounds.antt` 126, `Calendar.antt` 60, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is

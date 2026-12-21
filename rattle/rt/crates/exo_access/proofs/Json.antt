@@ -50,6 +50,12 @@ from Rattle.exo_access_rt.crate.needs use
 from RattleGenerated.Prelude use ◌⊎◌
 from Rattle.exo_access_rt.specs.Texts use chain_text
 from Rattle.exo_access_rt.specs.Token use hex
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Lemmas.Text.Str use before_ascii
+from RattleGenerated.Prelude use take
+from native.List use get_elem?
+from Rattle.exo_access_rt.crate.needs use stored-without_line_feed-returns-goal
 
 -- ---- The lookups of a credential's object
 
@@ -616,4 +622,43 @@ stored-read_written-returns-clause-round_trip known c w j =
   elim known.if-eq.branch [
       inl way ↦ way.value-is ∙ ap Some eqc
     | inr way ↦ absurd (grind (way.if-eq.is, same))
+    ]
+
+-- ---- A credential file is the object's text and a line feed
+
+pub lf-at : (t : List ℕ) → get_elem? (t ++ [ 10 ]) (length t) ≡ Some 10
+lf-at [] = refl
+lf-at (x ∷ xs) = let more = lf-at xs in grind (more)
+
+pub lf-take : (t : List ℕ) → take (length t) (t ++ [ 10 ]) ≡ t
+lf-take [] = refl
+lf-take (x ∷ xs) = let more = lf-take xs in grind (more)
+
+pub lf-length : (t : List ℕ) → length (t ++ [ 10 ]) ≡ suc (length t)
+lf-length [] = refl
+lf-length (x ∷ xs) = let more = lf-length xs in grind (more)
+
+pub gets-some : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) (a : A) → Gets F P r → r ≡ Some a → F × P a
+gets-some r a g e = subst (Gets _ _) e g
+
+pub gets-none : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) → Gets F P r → r ≡ None → F → ⊥
+gets-none r g e = subst (Gets _ _) e g
+
+pub stored-without_line_feed-returns {𝓁} : stored-without_line_feed-returns-goal {𝓁}
+stored-without_line_feed-returns known t h =
+  let len : known.len-n.result ≡ suc (length t) = grind (known.len-n.ensures.value, h, lf-length t) in
+  let at : get_elem? known.args.text.now (length t) ≡ Some 10 = grind (h, lf-at t) in
+  elim known.after-if-n-gt0.branch [
+      inl way ↦ elim way.match-get.branch [
+          inl w ↦
+            let g = gets-some way.get.result w.in-Some.field-0 way.get.ensures.value w.in-Some.is in
+            grind (way.value-is, w.value-is, g.1, len, h, lf-take t)
+        | inr w ↦
+            let bound : IsBoundary known.args.text.now (length t) = before_ascii known.args.text.now (length t) 10 at grind in
+            absurd (gets-none way.get.result way.get.ensures.value w.in-None.is (grind (bound, len)))
+        ]
+    | inr way ↦ elim way.not-then-n-gt0.branch [
+          inl w ↦ absurd (grind (w.if-n-gt0.is, len))
+        | inr w ↦ absurd (w.if-as_bytes-eq10.is (grind (w.element-value.is, w.as_bytes.ensures.same, at, len)))
+        ]
     ]

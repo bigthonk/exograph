@@ -14,18 +14,20 @@
 //! refused, as the reference's `serde` shape (`deny_unknown_fields`) refuses them.
 //!
 //! The text is the object printed by exo_json_rt (`to_string`), which writes it byte
-//! for byte as the reference does: the same key order, the same escapes. A text is read
-//! twice over. First by exo_json_rt's `parse`, keeping the credential only when the
-//! text is exactly what [`to_json`] writes for it ([`read_written`]); that is how a
-//! credential's own file reads back, and the clause `round_trip` proves it from exo_json_rt's
-//! contracts. Any other text goes to the reader of the reference's shape
-//! ([`read_any`]), which gives the reference's answer and its error messages; on a text
-//! that `to_json` writes, it gives the same credential.
+//! for byte as the reference does: the same key order, the same escapes; a file holds it
+//! and a line feed ([`file_text`]). A text is read twice over. First, without that line
+//! feed, by exo_json_rt's `parse`, keeping the credential only when the text is exactly
+//! what [`to_json`] writes for it ([`read_written`]); that is how a credential's own
+//! file reads back, and the clause `round_trip` proves it from exo_json_rt's contracts.
+//! Any other text goes to the reader of the reference's shape ([`read_any`]), which
+//! gives the reference's answer and its error messages; on a text that `file_text` or
+//! `to_json` writes, it gives the same credential.
 //!
 //! That reader is written as functions of a position: each takes the bytes and where to
 //! start, and returns what it read and where it stopped. Their contracts say that the
 //! position only moves forward and stays within the text, which is what proves that
-//! every loop ends; so `from_json` is total, whatever the text.
+//! every loop ends; with exo_json_rt's `parse`, `Map` and `to_string`, which are total
+//! too, `from_json` is total, whatever the text.
 
 use crate::credential::Credential;
 use crate::identity::Chain;
@@ -97,6 +99,17 @@ pub fn to_json(credential: &Credential) -> String
     put_time(&mut map, "revoked", credential.revoked);
     put_text(&mut map, "token_sha256", hex_encode(&credential.token_sha256));
     to_string(&Value::Object(map))
+}
+
+/// A credential file's whole text: [`to_json`]'s, and a line feed. For a credential
+/// whose ids are credential ids and whose times are of the years 0 to 9999, the text
+/// before the line feed is the object's (`json`).
+pub(crate) fn file_text(credential: &Credential) -> String
+    ensures json { js.Writable credential.now → (t : List ℕ) × js.JsonOf credential.now t × (result ≡ t ++ [ 10 ]) }
+{
+    let mut text = to_json(credential);
+    text.push('\n');
+    text
 }
 
 /// What the reader returns: a value, or why the text is not a credential file.
@@ -506,18 +519,37 @@ fn optional_time(field: Option<Option<String>>) -> Parsed<Option<i64>> {
 
 /// The credential a file's text holds, or why it is not one. Its id, and its parent's
 /// if it names one, are credential ids ([`is_id`]), and so safe file names. It reads back
-/// what [`to_json`] writes (`round_trip`): the text of a credential whose ids are
-/// credential ids and whose times are of the years 0 to 9999 gives that credential.
+/// the files this crate writes ([`file_text`], clause `round_trip`): the file of a
+/// credential whose ids are credential ids and whose times are of the years 0 to 9999
+/// gives that credential.
 pub fn from_json(text: &str) -> Parsed<Credential>
     ensures id { (c : types.credential-Credential) → result ≡ Ok c → tk.is_id c.id ≡ true }
     ensures parent {
         (c : types.credential-Credential) (p : List ℕ) → result ≡ Ok c → c.parent ≡ Some p → tk.is_id p ≡ true
     }
-    ensures round_trip { (c : types.credential-Credential) → js.Writable c → js.JsonOf c text.now → result ≡ Ok c }
+    ensures round_trip {
+        (c : types.credential-Credential) (t : List ℕ) → js.Writable c → js.JsonOf c t → text.now ≡ t ++ [ 10 ] → result ≡ Ok c
+    }
 {
-    match read_written(text) {
+    match read_written(without_line_feed(text)) {
         Some(credential) => Ok(credential),
         None => read_any(text),
+    }
+}
+
+/// `text` without its last byte when that is a line feed, as a credential file ends.
+#[total]
+fn without_line_feed(text: &str) -> &str
+    ensures { (t : List ℕ) → text.now ≡ t ++ [ 10 ] → result.now ≡ t }
+{
+    let n = text.len();
+    if n > 0 && text.as_bytes()[n - 1] == b'\n' {
+        match text.get(..n - 1) {
+            Some(body) => body,
+            None => text,
+        }
+    } else {
+        text
     }
 }
 
@@ -698,12 +730,12 @@ fn maybe_in_years(t: Option<i64>) -> bool
     }
 }
 
-/// [`from_json`] of [`to_json`]: the credential again, for every credential whose ids
+/// [`from_json`] of [`file_text`]: the credential again, for every credential whose ids
 /// are credential ids and whose times are of the years 0 to 9999. A function that its
 /// contract makes a theorem: the build proves that it returns `Ok` of the credential.
 pub(crate) fn json_round_trip(credential: &Credential) -> Parsed<Credential>
     requires { js.Writable credential.now }
     ensures { result ≡ Ok credential.now }
 {
-    from_json(to_json(credential).as_str())
+    from_json(file_text(credential).as_str())
 }
