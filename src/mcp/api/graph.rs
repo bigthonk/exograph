@@ -137,6 +137,10 @@ pub fn answer(ctx: &mut Ctx, query: &GraphQuery) -> Result<Value> {
         }
     };
     let folder = query.folder.as_deref().map(folder_prefix).transpose()?;
+    let resolved = day
+        .as_ref()
+        .zip(query.as_of.as_ref())
+        .map(|(day, input)| json!({ "input": input, "date": day.first_day() }));
     let catalog = ctx.views.catalog(&ctx.root)?;
     let mut answer = match vault {
         None => overview(catalog, &readable, day.as_ref())?,
@@ -146,22 +150,26 @@ pub fn answer(ctx: &mut Ctx, query: &GraphQuery) -> Result<Value> {
                 Some(text) => usize::try_from(scope.decode(text)?.offset).unwrap_or(usize::MAX),
                 None => 0,
             };
+            let page = Page {
+                start,
+                scope: &scope,
+                resolved: resolved.clone(),
+            };
             one_vault(
                 catalog,
                 &readable,
                 &vault,
                 folder.as_deref(),
                 day.as_ref(),
-                start,
-                &scope,
+                &page,
             )?
         }
     };
-    if let (Some(day), Some(input)) = (&day, &query.as_of) {
-        answer["resolved"] = json!({ "input": input, "date": day.first_day() });
+    if let Some(resolved) = resolved {
+        answer["resolved"] = resolved;
     }
-    // The overview is never paged, and `resolved` came after the page was measured: the
-    // whole answer is held to the cap once more.
+    // The overview is never paged; a vault page was measured with `resolved` in it, so
+    // this only ever shortens the overview.
     super::fit(&mut answer, &KEEP)?;
     Ok(answer)
 }
@@ -353,9 +361,9 @@ fn one_vault(
     vault: &str,
     folder: Option<&str>,
     day: Option<&NoteDate>,
-    start: usize,
-    scope: &CursorScope,
+    page: &Page<'_>,
 ) -> Result<Value> {
+    let (start, scope) = (page.start, page.scope);
     let mut notes = Vec::new();
     let mut sources = Vec::new();
     let mut paths: HashMap<i64, (String, String)> = HashMap::new();
@@ -562,10 +570,10 @@ fn one_vault(
     // The page: as many notes as fit, at most PAGE_NOTES.
     let mut take = PAGE_NOTES.min(notes.len() - start);
     loop {
-        let page = &notes[start..start + take];
-        let on_page: HashMap<i64, &str> = page.iter().map(|n| (n.id, n.path.as_str())).collect();
+        let shown = &notes[start..start + take];
+        let on_page: HashMap<i64, &str> = shown.iter().map(|n| (n.id, n.path.as_str())).collect();
         let mut folders: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-        for note in page {
+        for note in shown {
             folders
                 .entry(top_folder(&note.path))
                 .or_default()
@@ -601,6 +609,9 @@ fn one_vault(
         });
         if more {
             answer["cursor"] = json!(scope.encode(&Position::at(end as u64)));
+        }
+        if let Some(resolved) = &page.resolved {
+            answer["resolved"] = resolved.clone();
         }
         let size = answer.to_string().len();
         if size <= READ_ANSWER_LIMIT {
@@ -675,6 +686,14 @@ fn superseded_lines(
         .into_iter()
         .map(|(note, ids)| (note, ids.len() as u64))
         .collect())
+}
+
+/// Where a vault page starts, the scope of its cursor, and the `resolved` it carries,
+/// which is measured with the page so that a note is dropped before anything is cut.
+struct Page<'a> {
+    start: usize,
+    scope: &'a CursorScope,
+    resolved: Option<Value>,
 }
 
 /// The scope of a vault page's cursor: the call's `vault`, `folder` and `as_of`, and the
