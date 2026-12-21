@@ -46,7 +46,9 @@ fn two_digits_at(bytes: &[u8], at: usize, k: usize) -> bool
 }
 
 #[total]
-pub(crate) fn is_lower_hex_byte(b: u8) -> bool {
+pub(crate) fn is_lower_hex_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_digit b }
+{
     (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
 }
 

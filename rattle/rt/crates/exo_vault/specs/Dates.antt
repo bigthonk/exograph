@@ -1,7 +1,10 @@
 -- The ranges that the calendar functions of src/date.rt work in, and what a parsed date
 -- holds.
 
-from RattleGenerated.Prelude use List, None, Option, Some, ℕ, ℤ, pos, ⊤, ◌-ℤ◌, ◌<◌, ◌≤◌, ◌≤ℤ◌
+from RattleGenerated.Prelude use
+    List, None, Option, Some, cond, leb, ltb, ℕ, ℤ, pos, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌,
+    ◌≤◌, ◌≤ℤ◌
+from RattleIntegers.Integer use leb_ℤ, ◌/ℤ◌
 
 -- Within 2^20 of year 0, either way.
 abbrev pub small_year : ℤ → Type 0
@@ -28,3 +31,34 @@ valid_day (Some _) (Some d) = (1 ≤ d) × (d ≤ 31)
 -- 31, and no day without a month.
 abbrev pub valid_date : ℕ → Option ℕ → Option ℕ → Type 0
 valid_date year month day = (year < 10000) × valid_month month × valid_day month day
+
+-- ---- The calendar, as `date::days_from_civil` computes it in `i64` (division rounds
+-- toward zero, as Rust's does): days since 1970-01-01 of a proleptic Gregorian date.
+-- Eras are 400 years (146,097 days) and years start on March 1, so that the leap day
+-- is the last day of a year.
+
+-- The year that holds the date, when years start on March 1.
+abbrev pub march_year : ℤ → ℕ → ℤ
+march_year year month = cond (leb month 2) (year -ℤ pos 1) year
+
+-- The era of a March year: floor division by 400.
+abbrev pub era_of : ℤ → ℤ
+era_of y = cond (leb_ℤ (pos 0) y) y (y -ℤ pos 399) /ℤ pos 400
+
+-- The month counted from March: 0 for March, 11 for February.
+abbrev pub march_month : ℕ → ℕ
+march_month month = cond (ltb 2 month) (month - 3) (month + 9)
+
+-- The day of the March year, from 0.
+abbrev pub day_of_year : ℕ → ℕ → ℤ
+day_of_year month day = pos ((153 * march_month month + 2) / 5 + day) -ℤ pos 1
+
+-- The day of the era, from 0, given the year of the era.
+abbrev pub day_of_era : ℤ → ℤ → ℤ
+day_of_era yoe doy = yoe *ℤ pos 365 +ℤ yoe /ℤ pos 4 -ℤ yoe /ℤ pos 100 +ℤ doy
+
+abbrev pub days_from_civil : ℤ → ℕ → ℕ → ℤ
+days_from_civil year month day =
+    let y = march_year year month in
+    let era = era_of y in
+    era *ℤ pos 146097 +ℤ day_of_era (y -ℤ era *ℤ pos 400) (day_of_year month day) -ℤ pos 719468

@@ -2,11 +2,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Note
+pub mod Anchor
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
+from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
+from Rattle.exo_vault_rt.crate.needs use anchor-parse-returns-clause-commit-goal
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, ids12-snoc)
+
+-- The commit is the run of digits `commit_marker` vouches for, copied by `String::from`.
+pub anchor-parse-returns-clause-commit {𝓁} : anchor-parse-returns-clause-commit-goal {𝓁}
+anchor-parse-returns-clause-commit known =
+  let m = known.in_ok-at.field-0 in
+  let marker = known.commit_marker-at.ensures.value m known.in_ok-at.is in
+  let digits = known.commit_marker-at.ensures.digits m known.in_ok-at.is in
+  grind (commit-digits known.in_ok-token.field-0.now m.0 m.1 marker.0 marker.1 digits)

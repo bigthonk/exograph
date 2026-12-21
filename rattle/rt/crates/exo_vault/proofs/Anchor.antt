@@ -1,0 +1,26 @@
+-- Why the commit that `anchor::parse` returns is lowercase hex.
+
+from RattleGenerated.Prelude use List, ℕ, true, [], ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, drop, take, length
+from Rattle.exo_vault_rt.specs use all_digits, is_lower_hex
+from native.List use drop-take, length-take_of_le, length-drop
+from std.Path use ap, ◌∙◌
+
+-- A run of at least one lowercase digit is lowercase hex.
+pub all_digits-lower_hex : (l : List ℕ) → 1 ≤ length l → all_digits l ≡ true → is_lower_hex l ≡ true
+all_digits-lower_hex [] n _ = absurd (omega n)
+all_digits-lower_hex (c ∷ rest) _ h = h
+
+-- The commit's digits, as `token.get(at + 1..at + 1 + digits)` picks them, when
+-- `commit_marker` found the marker at `at` with `digits` of them.
+pub commit-digits : (token : List ℕ) (at digits : ℕ) → 7 ≤ digits → at + 1 + digits ≤ length token
+  → all_digits (take digits (drop (at + 1) token)) ≡ true
+  → is_lower_hex (drop (at + 1) (take (at + 1 + digits) token)) ≡ true
+commit-digits token at digits seven fits h =
+  let k : at + 1 + digits - (at + 1) ≡ digits = omega in
+  let e : drop (at + 1) (take (at + 1 + digits) token) ≡ take digits (drop (at + 1) token) =
+    drop-take (at + 1) (at + 1 + digits) token ∙ ap (λ n. take n (drop (at + 1) token)) k in
+  let room : digits ≤ length (drop (at + 1) token) =
+    let d = length-drop (at + 1) token in omega in
+  let len : length (take digits (drop (at + 1) token)) ≡ digits =
+    length-take_of_le digits (drop (at + 1) token) room in
+  rw e (all_digits-lower_hex (take digits (drop (at + 1) token)) (omega len) h)

@@ -16,6 +16,7 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64
     requires { specs.small_year year }
     requires { (month ≤ 1000) × (day ≤ 1000) }
     ensures { specs.small_count result }
+    ensures calendar { result ≡ specs.days_from_civil year month day }
 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -28,22 +29,61 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64
 
 /// The proleptic Gregorian date of a day count since 1970-01-01, which is within 2^47
 /// days of it (any Unix time divided by 86,400 is). The month is 1 to 12 and the day
-/// 1 to 31.
+/// 1 to 31, and [`days_from_civil`] of the date is `days` again (`round_trip`).
 #[total]
 pub fn civil_from_days(days: i64) -> (i64, u32, u32)
     requires { specs.small_days days }
     ensures { (1 ≤ result.1) × (result.1 ≤ 12) × (1 ≤ result.2) × (result.2 ≤ 31) }
+    ensures round_trip { specs.days_from_civil result.0 result.1 result.2 ≡ days }
+{
+    let (era, doe) = era_of_days(days);
+    let (yoe, doy) = year_of_era(doe);
+    let y = yoe + era * 400;
+    let (m, d) = month_day(doy);
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// The era (400 years, 146,097 days) of a day count since 1970-01-01, and the day of
+/// that era: `days + 719_468`, the count since 0000-03-01, divided by 146,097 rounding
+/// down, and the remainder.
+#[total]
+fn era_of_days(days: i64) -> (i64, i64)
+    requires { specs.small_days days }
+    ensures { (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 146096) }
+    ensures sum { result.0 *ℤ pos 146097 +ℤ result.1 ≡ days +ℤ pos 719468 }
+    ensures small { (pos 0 -ℤ pos 1000000000 ≤ℤ result.0) × (result.0 ≤ℤ pos 1000000000) }
 {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
+    (era, doe)
+}
+
+/// The year of the era (0 to 399) and the day of that year (0 to 365) of a day of the
+/// era, where years start on March 1.
+#[total]
+fn year_of_era(doe: i64) -> (i64, i64)
+    requires { (pos 0 ≤ℤ doe) × (doe ≤ℤ pos 146096) }
+    ensures { (pos 0 ≤ℤ result.0) × (result.0 ≤ℤ pos 399) × (pos 0 ≤ℤ result.1) × (result.1 ≤ℤ pos 365) }
+    ensures sum { doe ≡ specs.day_of_era result.0 result.1 }
+{
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    (yoe, doy)
+}
+
+/// The month (1 to 12) and the day of the month (1 to 31) of a day of a year that
+/// starts on March 1.
+#[total]
+fn month_day(doy: i64) -> (u32, u32)
+    requires { (pos 0 ≤ℤ doy) × (doy ≤ℤ pos 365) }
+    ensures { (1 ≤ result.0) × (result.0 ≤ 12) × (1 ≤ result.1) × (result.1 ≤ 31) }
+    ensures day { specs.day_of_year result.0 result.1 ≡ doy }
+{
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    (m, d)
 }
 
 #[total]

@@ -6,8 +6,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
-    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop
-from Rattle.exo_vault_rt.specs use lines_after, Ids12
+    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
+from Rattle.exo_vault_rt.specs use lines_after, Ids12, all_digits
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-char_before-given, text-find_bytes-given,
     word-is_word_char-given,
@@ -202,7 +202,8 @@ anchor-decode_with_hashes = record {
 abbrev pub anchor-commit_marker {𝓁} : anchor-commit_marker-given {𝓁, _}
 anchor-commit_marker = record {
   loop-at = λ now.
-    (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now);
+    (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now)
+    × (now.bytes.now ≡ now.token.now) × (all_digits (take now.digits (drop now.at now.bytes.now)) ≡ true);
   loop-at-measure = λ now. now.at;
 }
 
