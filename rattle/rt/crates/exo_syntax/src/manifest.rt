@@ -1,8 +1,29 @@
-//! Manifest names, from `manifest_kind` in `manifest.rs` of the Rust twin, and the two
-//! escape helpers of that file the JSON reader of `npm.rt` uses (`hex_digit`,
-//! `push_code`). The manifest readers themselves are not ported yet.
+//! Package manifests into `dep` rows, from `manifest.rs` of the Rust twin: what a
+//! manifest provides and what it requires.
+//!
+//! A manifest is recognised by its file name ([`manifest_kind`]). All ten of the
+//! reference's formats are read: `Cargo.toml` here, with a small TOML reader (tables,
+//! dotted keys, inline tables, strings and arrays of strings, which is all the rows are
+//! made of), `package.json` in `npm.rt`, `go.mod` in `gomod.rt`, `pyproject.toml`
+//! (through the TOML reader), `requirements*.txt` and `setup.cfg` in `pypi.rt`,
+//! `pom.xml` and `*.csproj` in `xmlman.rt`, `Gemfile` and `*.gemspec` in `gem.rt`.
+//! Anything unreadable gives no rows rather than an error, as in the reference.
+//!
+//! Every function is total. The TOML reader's loops that call its own `&mut self`
+//! methods count their turns: each turn moves past at least one byte or ends the loop,
+//! so the cut-off at one more turn than the text has bytes is never reached first.
 
+use crate::model::{Dep, Error};
+use crate::out::u32_of;
 use crate::route::same_bytes;
+use crate::text::{at, char_len, sub, trim};
+
+/// Deeper bracket nesting than this is not a manifest anyone wrote.
+pub const MAX_MANIFEST_NESTING: usize = 64;
+/// At most this many `dep` rows per manifest.
+pub const MAX_DEPS_PER_FILE: usize = 20000;
+/// A package name or version longer than this is not kept.
+pub const MAX_FIELD_BYTES: usize = 200;
 
 /// Where the last part of a path starts: just after its last `/`, or 0. The twin walks
 /// back from the end; walking forward and keeping the last `/` gives the same index.
@@ -149,5 +170,1040 @@ pub(crate) fn push_code(out: &mut String, code: u32) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// The packages the manifest at `path` names, in file order: every format the
+/// reference reads (`Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`,
+/// `requirements*.txt`, `setup.cfg`, `pom.xml`, `*.csproj`, `Gemfile`, `*.gemspec`). No
+/// rows for a path that is no manifest, and none for content that cannot be read.
+/// Never an error today; the `Result` stays for a format that might not be read.
+#[total]
+pub fn manifest(path: &str, source: &[u8]) -> Result<Vec<Dep>, Error> {
+    let kind = match manifest_kind(path) {
+        Some(kind) => kind.as_bytes(),
+        None => return Ok(Vec::new()),
+    };
+    if source.len() > crate::MAX_PARSE_BYTES || core::str::from_utf8(source).is_err() {
+        return Ok(Vec::new());
+    }
+    let mut found: Vec<Dep> = Vec::new();
+    if kind == b"npm" {
+        crate::npm::npm(source, &mut found);
+    } else if kind == b"go.mod" {
+        crate::gomod::go_mod(source, &mut found);
+    } else if kind == b"pyproject" {
+        crate::pypi::pyproject(source, &mut found);
+    } else if kind == b"requirements" {
+        crate::pypi::requirements(source, base_name(path.as_bytes()), &mut found);
+    } else if kind == b"setup.cfg" {
+        crate::pypi::setup_cfg(source, &mut found);
+    } else if kind == b"pom" {
+        crate::xmlman::pom(source, &mut found);
+    } else if kind == b"csproj" {
+        crate::xmlman::csproj(source, &mut found);
+    } else if kind == b"gemfile" {
+        crate::gem::gemfile(source, &mut found);
+    } else if kind == b"gemspec" {
+        crate::gem::gemspec(source, &mut found);
+    } else {
+        cargo(source, &mut found);
+    }
+    // File order; rows of one line keep the order they were found in.
+    let mut order: Vec<(u32, usize)> = Vec::new();
+    let mut i = 0;
+    'rows: while i < found.len() {
+        let version_ok = match &found[i].version {
+            Some(version) => version.len() <= MAX_FIELD_BYTES,
+            None => true,
+        };
+        let package = found[i].package.len();
+        if package > 0 && package <= MAX_FIELD_BYTES && version_ok {
+            let line = match found[i].line {
+                Some(line) => line,
+                None => 0,
+            };
+            order.push((line, i));
+        }
+        i += 1;
+    }
+    order.as_mut_slice().sort_unstable();
+    let mut deps: Vec<Dep> = Vec::new();
+    let mut k = 0;
+    'kept: while k < order.len() && k < MAX_DEPS_PER_FILE {
+        let index = order[k].1;
+        if index < found.len() {
+            let mut dep = found[index].clone();
+            dep.local_id = u32_of(k);
+            deps.push(dep);
+        }
+        k += 1;
+    }
+    Ok(deps)
+}
+
+/// True when brackets nest deeper than [`MAX_MANIFEST_NESTING`]. Counts every bracket,
+/// also those inside strings, which only makes it stricter.
+#[total]
+pub(crate) fn too_nested(text: &[u8]) -> bool {
+    let mut depth: usize = 0;
+    'bytes: for &byte in text {
+        if byte == b'[' || byte == b'{' {
+            if depth >= MAX_MANIFEST_NESTING {
+                return true;
+            }
+            depth += 1;
+        } else if byte == b']' || byte == b'}' {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// TOML
+// ---------------------------------------------------------------------------
+
+/// The deepest key a row is made of has five parts
+/// (`target.<name>.dependencies.<package>.version`).
+const MAX_KEY_PARTS: usize = 8;
+
+#[derive(Clone, Drop)]
+pub(crate) enum Value {
+    Str(String),
+    Bool(bool),
+    /// A table: a `[header]` or `{ ... }`, whatever is in it.
+    Table,
+    /// An array: its strings that stand directly in it, each with the line its quote
+    /// is on. Other items (numbers, tables, arrays) are left out.
+    Array(Vec<(String, u32)>),
+    /// A number, a date.
+    Other,
+}
+
+/// One key of the document with its value: the full path of the key, and for each part
+/// of the path the line it was written on.
+#[derive(Drop)]
+pub(crate) struct Entry {
+    pub(crate) path: Vec<String>,
+    pub(crate) lines: Vec<u32>,
+    pub(crate) value: Value,
+}
+
+/// The line part `k` of an entry's key was written on. The reader writes a line for
+/// every part, so the 0 is never given.
+#[total]
+pub(crate) fn line_of(entry: &Entry, k: usize) -> u32 {
+    if k < entry.lines.len() {
+        entry.lines[k]
+    } else {
+        0
+    }
+}
+
+/// Part `k` of an entry's key is `word`.
+#[total]
+pub(crate) fn part_is(entry: &Entry, k: usize, word: &[u8]) -> bool {
+    k < entry.path.len() && entry.path[k].as_bytes() == word
+}
+
+/// An open inline table.
+#[derive(Clone, Copy)]
+struct Inline {
+    /// How long the path was before the table's key.
+    base: usize,
+    /// How many entries there were before the table.
+    mark: usize,
+    /// Its key was read; when not, nothing in it is kept.
+    keep: bool,
+    /// A value was read and no comma after it yet.
+    need_comma: bool,
+}
+
+#[derive(Drop)]
+struct Toml<'a> {
+    src: &'a [u8],
+    i: usize,
+    line: u32,
+    /// The path of the table being filled, then of the key being read.
+    path: Vec<String>,
+    lines: Vec<u32>,
+    entries: Vec<Entry>,
+}
+
+/// Reads a TOML document into its keys. A line that cannot be read is left out and
+/// reading goes on with the next.
+#[total]
+pub(crate) fn read_toml(src: &[u8]) -> Vec<Entry> {
+    let mut toml = Toml {
+        src,
+        i: 0,
+        line: 1,
+        path: Vec::new(),
+        lines: Vec::new(),
+        entries: Vec::new(),
+    };
+    if at(src, 0) == 0xEF && at(src, 1) == 0xBB && at(src, 2) == 0xBF {
+        toml.i = 3;
+    }
+    toml.run();
+    toml.entries
+}
+
+/// A blank inside a line: space, tab, carriage return.
+#[total]
+fn is_blank(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\r'
+}
+
+impl<'a> Toml<'a> {
+    #[total]
+    fn peek(&self) -> u8 {
+        at(self.src, self.i)
+    }
+
+    /// Skips blanks; with `lines`, also line ends and comments.
+    #[total]
+    fn skip(&mut self, lines: bool) {
+        let src = self.src;
+        let mut i = self.i;
+        let mut line = self.line;
+        'blanks: while i < src.len() {
+            let b = src[i];
+            if is_blank(b) {
+                i += 1;
+            } else if lines && b == b'\n' {
+                line = line.saturating_add(1);
+                i += 1;
+            } else if lines && b == b'#' {
+                // The `#`, then the rest of the line.
+                i += 1;
+                'comment: while i < src.len() && src[i] != b'\n' {
+                    i += 1;
+                }
+            } else {
+                break 'blanks;
+            }
+        }
+        self.i = i;
+        self.line = line;
+    }
+
+    /// To the line end (not past it).
+    #[total]
+    fn skip_line(&mut self) {
+        let src = self.src;
+        let mut i = self.i;
+        'rest: while i < src.len() && src[i] != b'\n' {
+            i += 1;
+        }
+        self.i = i;
+    }
+
+    #[total]
+    fn cut(&mut self, len: usize) {
+        'path: while self.path.len() > len {
+            self.path.pop();
+        }
+        'lines: while self.lines.len() > len {
+            self.lines.pop();
+        }
+    }
+
+    /// Keeps the key being read with its value. No row is made of a key deeper than
+    /// [`MAX_KEY_PARTS`]: such a key is kept cut, as something in a table, so that a
+    /// long header cannot be copied once for every key under it.
+    #[total]
+    fn emit(&mut self, value: Value) {
+        let mut path: Vec<String> = Vec::new();
+        let mut lines: Vec<u32> = Vec::new();
+        let mut k = 0;
+        'parts: while k < self.path.len() && k < MAX_KEY_PARTS {
+            path.push(self.path[k].clone());
+            lines.push(if k < self.lines.len() { self.lines[k] } else { self.line });
+            k += 1;
+        }
+        let value = if self.path.len() > MAX_KEY_PARTS { Value::Other } else { value };
+        self.entries.push(Entry { path, lines, value });
+    }
+
+    #[total]
+    fn run(&mut self) {
+        let mut inline: Vec<Inline> = Vec::new();
+        let whole = self.src;
+        let mut turns: usize = 0;
+        'turns: while self.i < self.src.len() {
+            // Never reached: every turn moves past a byte or ends the loop.
+            if turns > whole.len() {
+                return;
+            }
+            turns += 1;
+            self.skip(true);
+            if self.i >= self.src.len() {
+                break 'turns;
+            }
+            let b = self.peek();
+            let depth = inline.len();
+            if depth > 0 {
+                if b == b'}' {
+                    self.i += 1;
+                    self.close(&mut inline, false);
+                    continue 'turns;
+                }
+                if b == b',' {
+                    self.i += 1;
+                    inline[depth - 1].need_comma = false;
+                    continue 'turns;
+                }
+                if inline[depth - 1].need_comma {
+                    // A key with no comma before it: the table is given up, to its end.
+                    self.skip_inline();
+                    self.close(&mut inline, true);
+                    continue 'turns;
+                }
+            } else if b == b'[' {
+                self.cut(0);
+                if self.header() {
+                    self.emit(Value::Table);
+                } else {
+                    // Keys under a header that cannot be read belong to no table.
+                    self.cut(0);
+                    self.path.push(String::from("\u{0}"));
+                    self.lines.push(self.line);
+                }
+                self.skip_line();
+                continue 'turns;
+            }
+            let base = self.path.len();
+            let mut keep = self.keys();
+            if keep {
+                self.skip(false);
+                keep = self.peek() == b'=';
+            }
+            if !keep {
+                // Not a key: what is before the next `=` is left out with its value.
+                self.cut(base);
+                let src = self.src;
+                let mut i = self.i;
+                let mut line = self.line;
+                'unkeyed: while i < src.len() && src[i] != b'=' {
+                    if src[i] == b'\n' {
+                        line = line.saturating_add(1);
+                    }
+                    i += 1;
+                }
+                self.i = i;
+                self.line = line;
+                if self.i >= self.src.len() {
+                    break 'turns;
+                }
+            }
+            self.i = self.i.saturating_add(1);
+            self.skip(false);
+            let b = self.peek();
+            if b == b'{' {
+                self.i = self.i.saturating_add(1);
+                let mark = self.entries.len();
+                if keep {
+                    self.emit(Value::Table);
+                }
+                inline.push(Inline { base, mark, keep, need_comma: false });
+                continue 'turns;
+            }
+            let value = if b == b'"' || b == b'\'' {
+                Value::Str(self.string())
+            } else if b == b'[' {
+                Value::Array(self.array())
+            } else {
+                let src = self.src;
+                let start = self.i;
+                let mut i = start;
+                'word: while i < src.len() && src[i] != b'\n' && src[i] != b',' && src[i] != b'}' && src[i] != b'#' {
+                    i += 1;
+                }
+                self.i = i;
+                let word = trim(sub(src, start, i));
+                if word == b"true" {
+                    Value::Bool(true)
+                } else if word == b"false" {
+                    Value::Bool(false)
+                } else {
+                    Value::Other
+                }
+            };
+            if keep {
+                self.emit(value);
+            }
+            self.cut(base);
+            let depth = inline.len();
+            if depth > 0 {
+                inline[depth - 1].need_comma = true;
+            } else {
+                // Whatever else is on the line is not read.
+                self.skip_line();
+            }
+        }
+    }
+
+    /// The innermost inline table ends. With `empty`, or when its key could not be
+    /// read, what it held is left out.
+    #[total]
+    fn close(&mut self, inline: &mut Vec<Inline>, empty: bool) {
+        let frame = match inline.pop() {
+            Some(frame) => frame,
+            None => return,
+        };
+        let keep = if frame.keep { frame.mark.saturating_add(1) } else { frame.mark };
+        if empty || !frame.keep {
+            'drop: while self.entries.len() > keep {
+                self.entries.pop();
+            }
+        }
+        self.cut(frame.base);
+        let depth = inline.len();
+        if depth > 0 {
+            inline[depth - 1].need_comma = true;
+        } else {
+            self.skip_line();
+        }
+    }
+
+    /// From inside an inline table to after its `}`, or to the end.
+    #[total]
+    fn skip_inline(&mut self) {
+        let mut depth: usize = 0;
+        let whole = self.src;
+        let mut turns: usize = 0;
+        'turns: while self.i < self.src.len() {
+            // Never reached: every turn moves past a byte.
+            if turns > whole.len() {
+                return;
+            }
+            turns += 1;
+            let b = self.peek();
+            if b == b'"' || b == b'\'' {
+                self.string();
+                continue 'turns;
+            }
+            if b == b'\n' {
+                self.line = self.line.saturating_add(1);
+            } else if b == b'#' {
+                self.skip_line();
+                continue 'turns;
+            } else if b == b'{' || b == b'[' {
+                depth = depth.saturating_add(1);
+            } else if b == b'}' || b == b']' {
+                if depth == 0 {
+                    self.i = self.i.saturating_add(1);
+                    return;
+                }
+                depth -= 1;
+            }
+            self.i = self.i.saturating_add(1);
+        }
+    }
+
+    /// `[a.b]` or `[[a.b]]`, from its `[`. The path is set to the table's.
+    #[total]
+    fn header(&mut self) -> bool {
+        self.i = self.i.saturating_add(1);
+        let array = self.peek() == b'[';
+        if array {
+            self.i = self.i.saturating_add(1);
+        }
+        if !self.keys() {
+            return false;
+        }
+        self.skip(false);
+        if self.peek() != b']' {
+            return false;
+        }
+        self.i = self.i.saturating_add(1);
+        if array {
+            if self.peek() != b']' {
+                return false;
+            }
+            self.i = self.i.saturating_add(1);
+            // The tables of an array are not the table of that name: their keys go
+            // under a name nothing asks for.
+            let mut path: Vec<String> = Vec::new();
+            let mut lines: Vec<u32> = Vec::new();
+            path.push(String::from("\u{0}"));
+            lines.push(self.line);
+            let mut k = 0;
+            'parts: while k < self.path.len() {
+                path.push(self.path[k].clone());
+                lines.push(self.line);
+                k += 1;
+            }
+            self.path = path;
+            self.lines = lines;
+        }
+        self.skip(false);
+        let b = self.peek();
+        self.i >= self.src.len() || b == b'\n' || b == b'#'
+    }
+
+    /// A dotted key, added to the path.
+    #[total]
+    fn keys(&mut self) -> bool {
+        let mut first = true;
+        let whole = self.src;
+        let mut turns: usize = 0;
+        'parts: loop {
+            // Never reached: every turn but the last moves past a `.`.
+            if turns > whole.len() {
+                return true;
+            }
+            turns += 1;
+            self.skip(false);
+            let b = self.peek();
+            let key = if b == b'"' || b == b'\'' {
+                self.string()
+            } else {
+                let src = self.src;
+                let start = self.i;
+                let mut i = start;
+                'bare: while i < src.len() && (src[i].is_ascii_alphanumeric() || src[i] == b'_' || src[i] == b'-') {
+                    i += 1;
+                }
+                self.i = i;
+                if i == start && first {
+                    return false;
+                }
+                // After a dot, a key that is not there is an empty one.
+                let mut key = String::new();
+                push(&mut key, src, start, i);
+                key
+            };
+            self.path.push(key);
+            self.lines.push(self.line);
+            self.skip(false);
+            if self.peek() != b'.' {
+                return true;
+            }
+            self.i = self.i.saturating_add(1);
+            first = false;
+        }
+    }
+
+    /// A string, from its quote: basic or literal, on one line or with three quotes.
+    /// One that is not closed ends with its line, or with the text when it has three
+    /// quotes.
+    #[total]
+    fn string(&mut self) -> String {
+        let src = self.src;
+        let quote = self.peek();
+        let basic = quote == b'"';
+        // Every caller is at a `"` or a `'`.
+        let quote_code: u32 = if basic { 34 } else { 39 };
+        let triple = at(src, self.i.saturating_add(1)) == quote && at(src, self.i.saturating_add(2)) == quote;
+        self.i = self.i.saturating_add(if triple { 3 } else { 1 });
+        if triple {
+            // A line end directly after the quotes is not part of the string.
+            if self.peek() == b'\r' && at(src, self.i.saturating_add(1)) == b'\n' {
+                self.i = self.i.saturating_add(1);
+            }
+            if self.peek() == b'\n' {
+                self.line = self.line.saturating_add(1);
+                self.i = self.i.saturating_add(1);
+            }
+        }
+        let mut out = String::new();
+        let mut turns: usize = 0;
+        'chars: while self.i < self.src.len() {
+            // Never reached: every turn moves past a byte or returns.
+            if turns > src.len() {
+                return out;
+            }
+            turns += 1;
+            let b = self.peek();
+            if b == quote {
+                if !triple {
+                    self.i = self.i.saturating_add(1);
+                    return out;
+                }
+                if at(src, self.i.saturating_add(1)) == quote && at(src, self.i.saturating_add(2)) == quote {
+                    self.i = self.i.saturating_add(3);
+                    // Up to two more quotes belong to the string.
+                    let mut extra: usize = 0;
+                    'extra: while extra < 2 && self.peek() == quote {
+                        push_code(&mut out, quote_code);
+                        self.i = self.i.saturating_add(1);
+                        extra += 1;
+                    }
+                    return out;
+                }
+                push_code(&mut out, quote_code);
+                self.i = self.i.saturating_add(1);
+            } else if b == b'\n' {
+                if !triple {
+                    return out;
+                }
+                push_code(&mut out, 10);
+                self.line = self.line.saturating_add(1);
+                self.i = self.i.saturating_add(1);
+            } else if b == b'\\' && basic {
+                self.i = self.i.saturating_add(1);
+                self.escape(&mut out, triple);
+            } else {
+                let len = char_len(b);
+                push(&mut out, src, self.i, self.i.saturating_add(len));
+                self.i = self.i.saturating_add(len);
+            }
+        }
+        out
+    }
+
+    /// The escape after a backslash in a basic string. One that is no escape stands
+    /// as it is written; a code that is no character is U+FFFD.
+    #[total]
+    fn escape(&mut self, out: &mut String, triple: bool) {
+        let b = self.peek();
+        let code: u32 = if b == b'b' {
+            8
+        } else if b == b't' {
+            9
+        } else if b == b'n' {
+            10
+        } else if b == b'f' {
+            12
+        } else if b == b'r' {
+            13
+        } else if b == b'e' {
+            27
+        } else if b == b'"' {
+            34
+        } else if b == b'\\' {
+            92
+        } else {
+            0
+        };
+        if code != 0 {
+            self.i = self.i.saturating_add(1);
+            push_code(out, code);
+            return;
+        }
+        if b == b'u' || b == b'U' || b == b'x' {
+            let digits: usize = if b == b'u' {
+                4
+            } else if b == b'U' {
+                8
+            } else {
+                2
+            };
+            let mut code: u32 = 0;
+            let mut k: usize = 0;
+            'digits: while k < digits {
+                match hex_digit(at(self.src, self.i.saturating_add(1).saturating_add(k))) {
+                    Some(digit) => code = code.saturating_mul(16).saturating_add(digit),
+                    None => break 'digits,
+                }
+                k += 1;
+            }
+            if k == digits {
+                self.i = self.i.saturating_add(1 + digits);
+                if !push_code(out, code) {
+                    push_code(out, 0xFFFD);
+                }
+                return;
+            }
+        }
+        if triple && (b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
+            // A backslash at the end of a line joins it to the next text.
+            let src = self.src;
+            let mut i = self.i;
+            let mut line = self.line;
+            'join: while i < src.len() && (src[i] == b' ' || src[i] == b'\t' || src[i] == b'\r' || src[i] == b'\n') {
+                if src[i] == b'\n' {
+                    line = line.saturating_add(1);
+                }
+                i += 1;
+            }
+            self.i = i;
+            self.line = line;
+            return;
+        }
+        push_code(out, 92);
+    }
+
+    /// An array, from its `[`: read past, strings and comments in it too. Returns the
+    /// strings that stand directly in it, with their lines.
+    #[total]
+    fn array(&mut self) -> Vec<(String, u32)> {
+        let mut items: Vec<(String, u32)> = Vec::new();
+        let mut depth: usize = 0;
+        let whole = self.src;
+        let mut turns: usize = 0;
+        'turns: while self.i < self.src.len() {
+            // Never reached: every turn moves past a byte or returns.
+            if turns > whole.len() {
+                return items;
+            }
+            turns += 1;
+            let b = self.peek();
+            if b == b'"' || b == b'\'' {
+                let line = self.line;
+                let text = self.string();
+                if depth == 1 {
+                    items.push((text, line));
+                }
+                continue 'turns;
+            }
+            if b == b'#' {
+                self.skip_line();
+                continue 'turns;
+            }
+            if b == b'\n' {
+                self.line = self.line.saturating_add(1);
+            } else if b == b'[' || b == b'{' {
+                depth = depth.saturating_add(1);
+            } else if b == b']' || b == b'}' {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    self.i = self.i.saturating_add(1);
+                    return items;
+                }
+            }
+            self.i = self.i.saturating_add(1);
+        }
+        items
+    }
+}
+
+/// Appends `src[start..end]` when it is in bounds and whole characters.
+#[total]
+pub(crate) fn push(out: &mut String, src: &[u8], start: usize, end: usize) {
+    if start <= end && end <= src.len() {
+        match core::str::from_utf8(&src[start..end]) {
+            Ok(text) => out.push_str(text),
+            Err(_) => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cargo.toml
+// ---------------------------------------------------------------------------
+
+/// The scope of a dependency table's name.
+#[total]
+fn scope_of(key: &[u8]) -> Option<&'static str> {
+    if key == b"dependencies" {
+        Some("runtime")
+    } else if key == b"dev-dependencies" {
+        Some("dev")
+    } else if key == b"build-dependencies" {
+        Some("build")
+    } else {
+        None
+    }
+}
+
+/// Where the name of a dependency stands in the path of a key, and its scope: under
+/// `dependencies` and its kin at the root, in `workspace` and in `target.<name>`.
+#[total]
+fn dependency_of(path: &Vec<String>) -> Option<(usize, &'static str)> {
+    if path.len() == 0 {
+        return None;
+    }
+    let first = path[0].as_bytes();
+    let at: usize = if first == b"workspace" {
+        1
+    } else if first == b"target" {
+        2
+    } else {
+        0
+    };
+    if path.len() < at + 2 {
+        return None;
+    }
+    match scope_of(path[at].as_bytes()) {
+        Some(scope) => Some((at + 1, scope)),
+        None => None,
+    }
+}
+
+#[total]
+fn is_path(entry: &Entry, a: &[u8], b: &[u8]) -> bool {
+    entry.path.len() == 2 && part_is(entry, 0, a) && part_is(entry, 1, b)
+}
+
+/// The text without white space at its ends.
+#[total]
+fn clean(text: &str) -> String {
+    let mut out = String::new();
+    let trimmed = trim(text.as_bytes());
+    push(&mut out, trimmed, 0, trimmed.len());
+    out
+}
+
+/// A key that belongs to a dependency: `index` is its entry, `at` where the
+/// dependency's name stands in its path (at most 3).
+#[derive(Clone, Copy)]
+struct Keyed {
+    index: usize,
+    at: usize,
+    scope: &'static str,
+}
+
+/// Part `i` of the key of `k`'s entry when `i` is at most `k.at`.
+#[total]
+fn keyed_part<'e>(entries: &'e Vec<Entry>, k: Keyed, i: usize) -> Option<&'e [u8]> {
+    if i > k.at || k.index >= entries.len() {
+        return None;
+    }
+    let path = &entries[k.index].path;
+    if i < path.len() {
+        Some(path[i].as_bytes())
+    } else {
+        None
+    }
+}
+
+/// By the path up to the dependency's name, then by place in the file. The twin loops
+/// until both paths have run out; `at` is at most 3, so by part 8 they have.
+#[total]
+fn keyed_order(entries: &Vec<Entry>, a: Keyed, b: Keyed) -> core::cmp::Ordering {
+    let mut i = 0;
+    'parts: while i < 8 {
+        match (keyed_part(entries, a, i), keyed_part(entries, b, i)) {
+            (None, None) => return a.index.cmp(&b.index),
+            (None, Some(_)) => return core::cmp::Ordering::Less,
+            (Some(_), None) => return core::cmp::Ordering::Greater,
+            (Some(l), Some(r)) => match l.cmp(r) {
+                core::cmp::Ordering::Equal => {}
+                other => return other,
+            },
+        }
+        i += 1;
+    }
+    a.index.cmp(&b.index)
+}
+
+/// The same dependency: the same `at` and the same path up to it.
+#[total]
+fn same_dependency(entries: &Vec<Entry>, a: Keyed, b: Keyed) -> bool {
+    if a.at != b.at {
+        return false;
+    }
+    let mut i = 0;
+    'parts: while i <= a.at && i < 8 {
+        match (keyed_part(entries, a, i), keyed_part(entries, b, i)) {
+            (Some(l), Some(r)) => {
+                if l != r {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn cargo(text: &[u8], out: &mut Vec<Dep>) {
+    if too_nested(text) {
+        return;
+    }
+    let entries = read_toml(text);
+    // The package: its name, and its version when that is written here.
+    let mut name: Option<usize> = None;
+    let mut version: Option<usize> = None;
+    let mut i = 0;
+    'own: while i < entries.len() {
+        match &entries[i].value {
+            Value::Str(_) => {
+                if is_path(&entries[i], b"package", b"name") && name.is_none() {
+                    name = Some(i);
+                } else if is_path(&entries[i], b"package", b"version") && version.is_none() {
+                    version = Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    match name {
+        Some(n) => {
+            let version_text = match version {
+                Some(v) => text_at(&entries, v),
+                None => None,
+            };
+            match text_at(&entries, n) {
+                Some(text) => {
+                    let line = if n < entries.len() { line_of(&entries[n], 1) } else { 0 };
+                    out.push(dep("cargo", "provides", text, version_text, None, line));
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    // The keys of each dependency, together.
+    let mut keyed: Vec<Keyed> = Vec::new();
+    let mut i = 0;
+    'keys: while i < entries.len() {
+        match dependency_of(&entries[i].path) {
+            Some((at, scope)) => keyed.push(Keyed { index: i, at, scope }),
+            None => {}
+        }
+        i += 1;
+    }
+    keyed.as_mut_slice().sort_unstable_by(|a: &Keyed, b: &Keyed| keyed_order(&entries, *a, *b));
+    let mut k = 0;
+    'dependencies: while k < keyed.len() {
+        let first = keyed[k];
+        let at = first.at;
+        let scope = first.scope;
+        let name_index = first.index;
+        let mut line = u32::MAX;
+        let mut string: Option<usize> = None;
+        let mut table = false;
+        let mut version: Option<usize> = None;
+        let mut package: Option<usize> = None;
+        let mut optional = false;
+        let mut end = k;
+        'keys: while end < keyed.len() && same_dependency(&entries, first, keyed[end]) {
+            let index = keyed[end].index;
+            end += 1;
+            if index >= entries.len() {
+                continue 'keys;
+            }
+            let entry = &entries[index];
+            let part_line = line_of(entry, at);
+            if part_line < line {
+                line = part_line;
+            }
+            let rest = entry.path.len().saturating_sub(at).saturating_sub(1);
+            match &entry.value {
+                Value::Str(_) => {
+                    // Of a key written twice the first is kept.
+                    if rest == 0 {
+                        if string.is_none() {
+                            string = Some(index);
+                        }
+                    } else {
+                        table = true;
+                        if rest == 1 && part_is(entry, at + 1, b"version") {
+                            if version.is_none() {
+                                version = Some(index);
+                            }
+                        } else if rest == 1 && part_is(entry, at + 1, b"package") && package.is_none() {
+                            package = Some(index);
+                        }
+                    }
+                }
+                Value::Bool(flag) => {
+                    if rest > 0 {
+                        table = true;
+                        if rest == 1 && part_is(entry, at + 1, b"optional") {
+                            optional = *flag;
+                        }
+                    }
+                }
+                Value::Table => table = true,
+                Value::Other => {
+                    if rest > 0 {
+                        table = true;
+                    }
+                }
+                Value::Array(_) => {
+                    if rest > 0 {
+                        table = true;
+                    }
+                }
+            }
+        }
+        // `keyed[k]` is the same dependency as itself, so `end` is past `k`; the
+        // `max` only makes that plain to the prover.
+        k = if end > k { end } else { k + 1 };
+        if name_index >= entries.len() || at >= entries[name_index].path.len() {
+            continue 'dependencies;
+        }
+        let name = entries[name_index].path[at].as_str();
+        let string_text = match string {
+            Some(s) => text_at(&entries, s),
+            None => None,
+        };
+        match string_text {
+            Some(version) => {
+                out.push(dep("cargo", "requires", name, Some(version), Some(scope), line));
+            }
+            None => {
+                if table {
+                    // `package = "real-name"` renames; `optional = true` is a scope.
+                    let scope = if optional && scope.as_bytes() == b"runtime" { "optional" } else { scope };
+                    let package = match package {
+                        Some(p) => match text_at(&entries, p) {
+                            Some(text) => text,
+                            None => name,
+                        },
+                        None => name,
+                    };
+                    let version = match version {
+                        Some(v) => text_at(&entries, v),
+                        None => None,
+                    };
+                    out.push(dep("cargo", "requires", package, version, Some(scope), line));
+                }
+            }
+        }
+    }
+}
+
+/// The text of the entry at `index`, when it is a string.
+#[total]
+pub(crate) fn text_at(entries: &Vec<Entry>, index: usize) -> Option<&str> {
+    if index < entries.len() {
+        str_of(&entries[index].value)
+    } else {
+        None
+    }
+}
+
+/// The text of a string value.
+#[total]
+pub(crate) fn str_of(value: &Value) -> Option<&str> {
+    match value {
+        Value::Str(text) => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// One `dep` row, its package and version cleaned of white space at the ends; an empty
+/// version is none.
+#[total]
+pub(crate) fn dep(
+    ecosystem: &str,
+    role: &str,
+    package: &str,
+    version: Option<&str>,
+    scope: Option<&str>,
+    line: u32,
+) -> Dep {
+    let version = match version {
+        Some(version) => {
+            let version = clean(version);
+            if version.is_empty() {
+                None
+            } else {
+                Some(version)
+            }
+        }
+        None => None,
+    };
+    Dep {
+        local_id: 0,
+        ecosystem: String::from(ecosystem),
+        role: String::from(role),
+        package: clean(package),
+        version,
+        scope: match scope {
+            Some(scope) => Some(String::from(scope)),
+            None => None,
+        },
+        line: Some(line),
     }
 }

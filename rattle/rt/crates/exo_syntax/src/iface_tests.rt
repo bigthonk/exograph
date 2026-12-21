@@ -44,7 +44,7 @@ const PATHS: [&str; 23] = [
 ];
 
 /// The fixtures of the scanner tests (`scan_tests.rt`), read here as interface files.
-const FIXTURES: [&str; 34] = [
+pub(crate) const FIXTURES: [&str; 34] = [
     include_str!("fixtures/sample.py"),
     include_str!("fixtures/edge.py"),
     include_str!("fixtures/lex.py"),
@@ -184,7 +184,7 @@ const DOCS: &[&str] = &[
     "syntax=\"proto2\";package p;service S{rpc M(A)returns(B);rpc N(A)returns(B){option x=1;}}",
 ];
 
-fn num(n: u64) -> String {
+pub(crate) fn num(n: u64) -> String {
     let mut digits: Vec<u8> = Vec::new();
     let mut n = n;
     loop {
@@ -349,10 +349,10 @@ impl Tally {
 }
 
 /// A small generator, so that runs repeat.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -361,11 +361,11 @@ impl Rng {
         x
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
 
-    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+    pub(crate) fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
     }
 }
@@ -411,7 +411,7 @@ fn same_rows_as_the_twin_on_every_prefix() {
 
 /// Cuts, repeats and splices a text at character boundaries: the twin's `damage`
 /// (`tests/odd.rs`), with this file's generator.
-fn damage(source: &str, rng: &mut Rng) -> String {
+pub(crate) fn damage(source: &str, rng: &mut Rng) -> String {
     const SPLICES: [&str; 26] = [
         "{", "}", "(", ")", "\"", "'", "<", ">", "é", "日本", "\u{feff}", "\0", "\r\n", "/*", "#",
         "https://é.test/ü/{x}", "\"\"\"", "\t", "\\\n", "r#\"", "\\u", "\\ud83d", ": ", "\n  ", "1e999", ",",

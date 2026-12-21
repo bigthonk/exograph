@@ -1,7 +1,14 @@
-//! Line and search helpers from `pypi.rs` of the Rust twin, which `iface.rt` reads YAML
-//! and JSON with. The Python manifest readers of that file are not ported yet.
+//! Python manifests into `dep` rows (ecosystem `pypi`), from `pypi.rs` of the Rust twin:
+//! `pyproject.toml` (PEP 621 `[project]`, `[build-system]`, `[dependency-groups]` and
+//! Poetry's `[tool.poetry]`), `requirements*.txt` and `setup.cfg`; and the line and
+//! search helpers the other readers and `iface.rt` use.
+//!
+//! `pyproject.toml` goes through the TOML reader of `manifest.rt`; the other two are
+//! read line by line, as the reference reads them.
 
-use crate::text::{sub, ws_len};
+use crate::manifest::{dep, read_toml, text_at, too_nested, Entry, Value};
+use crate::model::Dep;
+use crate::text::{at, lower, string_of, sub, trim, ws_len};
 
 /// The lines of a text as `str::lines` gives them: split at `\n`, one `\r` before it
 /// dropped, no empty line after a final line end. Each line as its byte span and its
@@ -80,4 +87,517 @@ pub(crate) fn find_byte(hay: &[u8], byte: u8) -> Option<usize> {
 #[total]
 pub(crate) fn contains(hay: &[u8], needle: &[u8]) -> bool {
     find(hay, needle).is_some()
+}
+
+/// A PEP 508 requirement: the name, and the version part as written. `None` for an
+/// option line, a URL or a path.
+#[total]
+pub(crate) fn parse_requirement(raw: &[u8]) -> Option<(String, Option<String>)> {
+    let line = match find_byte(raw, b';') {
+        Some(cut) => trim(sub(raw, 0, cut)),
+        None => trim(raw),
+    };
+    let mut name_end = 0;
+    'name: while name_end < line.len() {
+        let b = line[name_end];
+        if !(b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') {
+            break 'name;
+        }
+        name_end += 1;
+    }
+    let name = sub(line, 0, name_end);
+    if name.is_empty() || !name[0].is_ascii_alphanumeric() {
+        return None;
+    }
+    let mut rest = trim_start(sub(line, name_end, line.len()));
+    // Extras: name[extra1,extra2]
+    if at(rest, 0) == b'[' && !rest.is_empty() {
+        let after = sub(rest, 1, rest.len());
+        rest = match find_byte(after, b']') {
+            Some(close) => trim_start(sub(after, close.saturating_add(1), after.len())),
+            None => &[],
+        };
+    }
+    if !rest.is_empty() && (rest[0] == b'/' || rest[0] == b':' || rest[0] == b'\\') {
+        // A path or a URL that happened to start with letters.
+        return None;
+    }
+    let version = trim(rest);
+    let mut start = 0;
+    'lparen: while start < version.len() && version[start] == b'(' {
+        start += 1;
+    }
+    let mut end = version.len();
+    'rparen: while end > start && version[end - 1] == b')' {
+        end -= 1;
+    }
+    let version = trim(sub(version, start, end));
+    let version = if version.is_empty() { None } else { Some(string_of(version)) };
+    Some((string_of(name), version))
+}
+
+/// The version of a parsed requirement, borrowed.
+#[total]
+fn version_of(version: &Option<String>) -> Option<&str> {
+    match version {
+        Some(v) => Some(v.as_str()),
+        None => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// requirements*.txt
+// ---------------------------------------------------------------------------
+
+#[total]
+pub(crate) fn requirements(text: &[u8], file_name: &[u8], out: &mut Vec<Dep>) {
+    let mut lowered: Vec<u8> = Vec::new();
+    'name: for &byte in file_name {
+        lowered.push(lower(byte));
+    }
+    let lowered = lowered.as_slice();
+    let mut scope = "runtime";
+    if contains(lowered, b"dev") || contains(lowered, b"test") || contains(lowered, b"lint") || contains(lowered, b"doc") {
+        scope = "dev";
+    }
+    let lines = lines_of(text);
+    let mut k = 0;
+    'lines: while k < lines.len() {
+        let (start, end, number) = lines[k];
+        k += 1;
+        let raw = sub(text, start, end);
+        // A comment starts the line or follows a blank.
+        let line = match find(raw, b" #") {
+            Some(cut) => sub(raw, 0, cut),
+            None => raw,
+        };
+        let line = trim(line);
+        let mut end = line.len();
+        'continued: while end > 0 && line[end - 1] == b'\\' {
+            end -= 1;
+        }
+        let line = trim(sub(line, 0, end));
+        if line.is_empty() || line[0] == b'#' || line[0] == b'-' {
+            continue 'lines;
+        }
+        match parse_requirement(line) {
+            Some((name, version)) => {
+                out.push(dep("pypi", "requires", name.as_str(), version_of(&version), Some(scope), number));
+            }
+            None => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// setup.cfg
+// ---------------------------------------------------------------------------
+
+/// `[metadata]` name and version, and the requirement lists of `[options]` and
+/// `[options.extras_require]`, one requirement per line.
+#[total]
+pub(crate) fn setup_cfg(text: &[u8], out: &mut Vec<Dep>) {
+    let mut section: Vec<u8> = Vec::new();
+    // The list a continuation line belongs to.
+    let mut list_scope: Option<&'static str> = None;
+    let mut name: Option<(String, u32)> = None;
+    let mut version: Option<String> = None;
+    let mut needs: Vec<Dep> = Vec::new();
+    let lines = lines_of(text);
+    let mut k = 0;
+    'lines: while k < lines.len() {
+        let (start, end, line_no) = lines[k];
+        k += 1;
+        let raw = sub(text, start, end);
+        let trimmed = trim(raw);
+        if trimmed.is_empty() || trimmed[0] == b'#' || trimmed[0] == b';' {
+            continue 'lines;
+        }
+        let continuation = !raw.is_empty() && (raw[0] == b' ' || raw[0] == b'\t');
+        if continuation {
+            match list_scope {
+                Some(scope) => match parse_requirement(trimmed) {
+                    Some((package, version)) => {
+                        needs.push(dep("pypi", "requires", package.as_str(), version_of(&version), Some(scope), line_no));
+                    }
+                    None => {}
+                },
+                None => {}
+            }
+            continue 'lines;
+        }
+        list_scope = None;
+        if trimmed[0] == b'[' {
+            let header = sub(trimmed, 1, trimmed.len());
+            let mut end = header.len();
+            'brackets: while end > 0 && header[end - 1] == b']' {
+                end -= 1;
+            }
+            section = trim(sub(header, 0, end)).to_vec();
+            continue 'lines;
+        }
+        let mut split: Option<usize> = None;
+        let mut j = 0;
+        'split: while j < trimmed.len() {
+            if trimmed[j] == b'=' || trimmed[j] == b':' {
+                split = Some(j);
+                break 'split;
+            }
+            j += 1;
+        }
+        let split = match split {
+            Some(split) => split,
+            None => continue 'lines,
+        };
+        let key = trim(sub(trimmed, 0, split));
+        let value = trim(sub(trimmed, split.saturating_add(1), trimmed.len()));
+        let section_text = section.as_slice();
+        if section_text == b"metadata" && key == b"name" {
+            name = Some((string_of(value), line_no));
+        } else if section_text == b"metadata" && key == b"version" {
+            version = Some(string_of(value));
+        } else if section_text == b"options" && key == b"install_requires" {
+            list_scope = Some("runtime");
+        } else if section_text == b"options" && key == b"setup_requires" {
+            list_scope = Some("build");
+        } else if section_text == b"options" && key == b"tests_require" {
+            list_scope = Some("dev");
+        } else if section_text == b"options.extras_require" {
+            list_scope = Some("optional");
+        }
+        // A list may start on the key's own line.
+        match list_scope {
+            Some(scope) => match parse_requirement(value) {
+                Some((package, version)) => {
+                    needs.push(dep("pypi", "requires", package.as_str(), version_of(&version), Some(scope), line_no));
+                }
+                None => {}
+            },
+            None => {}
+        }
+    }
+    match name {
+        Some((name, line)) => {
+            // `attr:` and `file:` versions are computed elsewhere.
+            let version = match version {
+                Some(v) => {
+                    if contains(v.as_bytes(), b":") {
+                        None
+                    } else {
+                        Some(v)
+                    }
+                }
+                None => None,
+            };
+            out.push(dep("pypi", "provides", name.as_str(), version_of(&version), None, line));
+        }
+        None => {}
+    }
+    'needs: for r in needs {
+        out.push(r);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// pyproject.toml
+// ---------------------------------------------------------------------------
+
+/// The entry's path starts with `prefix`.
+#[total]
+fn starts_with_path(entry: &Entry, prefix: &[&str]) -> bool {
+    if entry.path.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    'parts: while i < prefix.len() {
+        if i >= entry.path.len() || entry.path[i].as_bytes() != prefix[i].as_bytes() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when the entry's path is `prefix` followed by exactly `extra` more parts.
+#[total]
+fn under(entry: &Entry, prefix: &[&str], extra: usize) -> bool {
+    entry.path.len() == prefix.len().saturating_add(extra) && starts_with_path(entry, prefix)
+}
+
+/// True when the entry's path starts with `prefix` and goes on.
+#[total]
+fn below(entry: &Entry, prefix: &[&str]) -> bool {
+    entry.path.len() > prefix.len() && starts_with_path(entry, prefix)
+}
+
+/// The first entry at exactly `path` whose value is a string: its index.
+#[total]
+fn string_at(entries: &Vec<Entry>, path: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    'entries: while i < entries.len() {
+        if under(&entries[i], path, 0) {
+            match &entries[i].value {
+                Value::Str(_) => return Some(i),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The line of the last key part of the entry at `index`.
+#[total]
+fn last_line_at(entries: &Vec<Entry>, index: usize) -> u32 {
+    if index < entries.len() {
+        last_line(&entries[index])
+    } else {
+        1
+    }
+}
+
+/// The line of an entry's last key part (1 when it has none).
+#[total]
+fn last_line(entry: &Entry) -> u32 {
+    let n = entry.lines.len();
+    if n > 0 {
+        entry.lines[n - 1]
+    } else {
+        1
+    }
+}
+
+/// True when anything is written at or below `path`.
+#[total]
+fn has_table(entries: &Vec<Entry>, path: &[&str]) -> bool {
+    let mut i = 0;
+    'entries: while i < entries.len() {
+        let entry = &entries[i];
+        if under(entry, path, 0) {
+            match &entry.value {
+                Value::Table => return true,
+                _ => {}
+            }
+        } else if below(entry, path) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The requirement strings of the first array at exactly `path`.
+#[total]
+fn requirement_array(entries: &Vec<Entry>, path: &[&str], scope: &str, out: &mut Vec<Dep>) {
+    let mut i = 0;
+    'entries: while i < entries.len() {
+        let entry = &entries[i];
+        i += 1;
+        if !under(entry, path, 0) {
+            continue 'entries;
+        }
+        match &entry.value {
+            Value::Array(items) => {
+                let mut k = 0;
+                'items: while k < items.len() {
+                    let (text, line) = (&items[k].0, items[k].1);
+                    k += 1;
+                    match parse_requirement(text.as_bytes()) {
+                        Some((name, version)) => {
+                            out.push(dep("pypi", "requires", name.as_str(), version_of(&version), Some(scope), line));
+                        }
+                        None => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+}
+
+/// The names of the keys directly under `path`, each once, in file order.
+#[total]
+fn keys_under(entries: &Vec<Entry>, path: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    'entries: while i < entries.len() {
+        let entry = &entries[i];
+        i += 1;
+        if below(entry, path) && path.len() < entry.path.len() {
+            let name = entry.path[path.len()].as_bytes();
+            let mut known = false;
+            let mut k = 0;
+            'seen: while k < names.len() {
+                if names[k].as_bytes() == name {
+                    known = true;
+                }
+                k += 1;
+            }
+            if !known {
+                names.push(entry.path[path.len()].clone());
+            }
+        }
+    }
+    names
+}
+
+/// Poetry's dependency tables: `name = "^1"` or `name = { version = "^1", optional =
+/// true }`, the key's line; `python` is not a package.
+#[total]
+fn poetry_table(entries: &Vec<Entry>, path: &[&str], scope: &str, out: &mut Vec<Dep>) {
+    let names = keys_under(entries, path);
+    let at = path.len();
+    let mut n = 0;
+    'names: while n < names.len() {
+        let name = names[n].as_str();
+        n += 1;
+        if name.as_bytes() == b"python" {
+            continue 'names;
+        }
+        let mut line = u32::MAX;
+        let mut string: Option<usize> = None;
+        let mut table = false;
+        let mut version: Option<usize> = None;
+        let mut optional = false;
+        let mut i = 0;
+        'entries: while i < entries.len() {
+            let index = i;
+            let entry = &entries[i];
+            i += 1;
+            if !below(entry, path) || !crate::manifest::part_is(entry, at, name.as_bytes()) {
+                continue 'entries;
+            }
+            if at < entry.lines.len() && entry.lines[at] < line {
+                line = entry.lines[at];
+            }
+            let rest = entry.path.len().saturating_sub(at).saturating_sub(1);
+            match &entry.value {
+                Value::Str(_) => {
+                    if rest == 0 {
+                        if string.is_none() {
+                            string = Some(index);
+                        }
+                    } else {
+                        table = true;
+                        if rest == 1 && crate::manifest::part_is(entry, at.saturating_add(1), b"version") && version.is_none() {
+                            version = Some(index);
+                        }
+                    }
+                }
+                Value::Bool(flag) => {
+                    if rest > 0 {
+                        table = true;
+                        if rest == 1 && crate::manifest::part_is(entry, at.saturating_add(1), b"optional") {
+                            optional = *flag;
+                        }
+                    }
+                }
+                Value::Table => table = true,
+                Value::Other => {
+                    if rest > 0 {
+                        table = true;
+                    }
+                }
+                Value::Array(_) => {
+                    if rest > 0 {
+                        table = true;
+                    }
+                }
+            }
+        }
+        if line == u32::MAX {
+            continue 'names;
+        }
+        let string_text = match string {
+            Some(s) => text_at(entries, s),
+            None => None,
+        };
+        match string_text {
+            Some(version) => {
+                out.push(dep("pypi", "requires", name, Some(version), Some(scope), line));
+            }
+            None => {
+                if table {
+                    let scope = if optional && scope.as_bytes() == b"runtime" { "optional" } else { scope };
+                    let version = match version {
+                        Some(v) => text_at(entries, v),
+                        None => None,
+                    };
+                    out.push(dep("pypi", "requires", name, version, Some(scope), line));
+                }
+            }
+        }
+    }
+}
+
+#[total]
+pub(crate) fn pyproject(text: &[u8], out: &mut Vec<Dep>) {
+    if too_nested(text) {
+        return;
+    }
+    let entries = read_toml(text);
+    let has_project = has_table(&entries, &["project"]);
+    let has_poetry = has_table(&entries, &["tool", "poetry"]);
+    // The package itself: `[project]`, else `[tool.poetry]`.
+    let mut provided = false;
+    if has_project {
+        match string_at(&entries, &["project", "name"]) {
+            Some(n) => {
+                let version = match string_at(&entries, &["project", "version"]) {
+                    Some(v) => text_at(&entries, v),
+                    None => None,
+                };
+                match text_at(&entries, n) {
+                    Some(name) => {
+                        out.push(dep("pypi", "provides", name, version, None, last_line_at(&entries, n)));
+                        provided = true;
+                    }
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+    if !provided && has_poetry {
+        match string_at(&entries, &["tool", "poetry", "name"]) {
+            Some(n) => {
+                let version = match string_at(&entries, &["tool", "poetry", "version"]) {
+                    Some(v) => text_at(&entries, v),
+                    None => None,
+                };
+                match text_at(&entries, n) {
+                    Some(name) => out.push(dep("pypi", "provides", name, version, None, last_line_at(&entries, n))),
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+    if has_project {
+        requirement_array(&entries, &["project", "dependencies"], "runtime", out);
+        let extras = keys_under(&entries, &["project", "optional-dependencies"]);
+        let mut k = 0;
+        'extras: while k < extras.len() {
+            requirement_array(&entries, &["project", "optional-dependencies", extras[k].as_str()], "optional", out);
+            k += 1;
+        }
+    }
+    requirement_array(&entries, &["build-system", "requires"], "build", out);
+    let groups = keys_under(&entries, &["dependency-groups"]);
+    let mut k = 0;
+    'groups: while k < groups.len() {
+        requirement_array(&entries, &["dependency-groups", groups[k].as_str()], "dev", out);
+        k += 1;
+    }
+    if has_poetry {
+        poetry_table(&entries, &["tool", "poetry", "dependencies"], "runtime", out);
+        poetry_table(&entries, &["tool", "poetry", "dev-dependencies"], "dev", out);
+        let groups = keys_under(&entries, &["tool", "poetry", "group"]);
+        let mut k = 0;
+        'poetry: while k < groups.len() {
+            poetry_table(&entries, &["tool", "poetry", "group", groups[k].as_str(), "dependencies"], "dev", out);
+            k += 1;
+        }
+    }
 }

@@ -170,6 +170,24 @@ pub struct Api {
     pub line: Option<u32>,
 }
 
+/// A package named by a manifest: one `dep` row.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Dep {
+    /// Position in the manifest's rows, from 0.
+    pub local_id: u32,
+    /// `cargo`, `npm`, `pypi`, `go`, `maven`, `nuget` or `gem`.
+    pub ecosystem: String,
+    /// `provides` or `requires`.
+    pub role: String,
+    pub package: String,
+    /// The version as written.
+    pub version: Option<String>,
+    /// For `requires`: `runtime`, `dev`, `build` or `optional`.
+    pub scope: Option<String>,
+    /// 1-based line of the key that names the package.
+    pub line: Option<u32>,
+}
+
 /// Everything found in one file content, in file order.
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Extracted {
@@ -193,4 +211,20 @@ pub enum Error {
     TooLarge,
     NestsTooDeep,
     LongLines,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::UnknownLanguage => f.write_str("unknown language"),
+            Error::Unsupported(lang) => {
+                f.write_str("no scanner for ")?;
+                f.write_str(lang)
+            }
+            Error::NotUtf8 => f.write_str("content is not UTF-8"),
+            Error::TooLarge => f.write_str("content is too large"),
+            Error::NestsTooDeep => f.write_str("content nests too deep"),
+            Error::LongLines => f.write_str("content has very long lines"),
+        }
+    }
 }
