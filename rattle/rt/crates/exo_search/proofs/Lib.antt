@@ -20,8 +20,9 @@ from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
 from native.Nat use mod-eq_of_lt, suc-ne-zero
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_search_rt.crate.proofs.Glob use
-    and-false-right, between-end, boundary-end, boundary-slash, boundary-zero, bytes_of_refs-append,
+    and-false-right, between-end, boundary-end, boundary-slash, boundary-zero, boundary-line-start, boundary-line-end, bytes_of_refs-append,
     bytes_of_refs-snoc,
     collapse-snoc-eq, collapse_snoc-is,
     drop-at-slash, drop-between, falses-snoc, flags-snoc, get_or-of-found, is_starstar-false,
@@ -1672,15 +1673,17 @@ matcher-impl-Matcher-line_pass-lines-preserved known =
   let ins : NoLf text start (next - 1) =
     subst (λ t. NoLf t start (next - 1)) bt (known.next_line.ensures.inside end next known.in-Some.is) in
   let num-new : known.number.result ≡ lf_count (take start text) + 1 = omega (known.number.is, here.1) in
+  let utf8 : IsUtf8 text = known.as_bytes-bytes.ensures.is_utf8 in
   let P : ℕ → Type 0 = λ p. LineHolds (TermHolds known.args.term.now.needle known.args.term.now.regex.program) text p in
-  let H : ℕ → Type 0 = λ p. LineHolds (TermHits known.args.term.now.needle known.args.term.now.regex.program) text p in
+  let H : ℕ → Type 0 = λ p. LineHolds (TermHits known.args.term.now.needle known.args.term.now.regex) text p in
   let C : List (ℕ × ℕ) → Type 0 = λ f.
     (p : ℕ) → p < next → H p → (i : ℕ) × (length o ≤ i) × (get_elem? f i ≡ Some (line_of text p, bit)) in
   -- The line at `start` is hit only where `line_at_matches` says so: its end is `end`.
   let at-start : H start → known.line_at_matches.result ≡ true = λ h.
     let e : (h.1).0 ≡ end = end-unique text start (h.1).0 end (h.1).1 le in
-    let hits = subst (λ j. TermHits known.args.term.now.needle known.args.term.now.regex.program (between text start j)) e (h.1).2 in
-    known.line_at_matches.ensures.complete hits some.0 (omega (some.0, some.1, some.3, lens)) in
+    let hits = subst (λ j. TermHits known.args.term.now.needle known.args.term.now.regex (between text start j)) e (h.1).2 in
+    known.line_at_matches.ensures.complete hits some.0 (omega (some.0, some.1, some.3, lens))
+      (boundary-line-start text start utf8 here.0) (boundary-line-end text start end le) in
   let after : next < length bytes → LineStart text next × (known.number.result ≡ lf_count (take next text)) =
     λ nlt.
       let n2 = ln (omega (nlt, lens)) in

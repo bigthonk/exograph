@@ -1,0 +1,301 @@
+//! Differential tests of the remote file `status` reads ([`super::remote`]) against the
+//! twin's `exo_tools::remote`: decoding (whole files, their cuts and damaged ones),
+//! the file of a repository on disk, and the lag of a ref. A state is compared by the
+//! text the twin's `encode` and ours make of it.
+
+#![dialect(Rust)]
+
+use super::remote;
+use exo_tools::remote as twin;
+
+/// A small deterministic generator (xorshift64*).
+struct Rng(u64);
+
+impl Rng {
+    #[unconfined]
+    #[partial]
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    #[unconfined]
+
+    #[partial]
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % (n as u64)) as usize
+    }
+}
+
+const HEX1: &str = "0101010101010101010101010101010101010101";
+const HEX2: &str = "02020202020202020202020202020202020202020202020202020202020202ab";
+
+/// Good files, the twin's refused ones, and their edges.
+const FILES: &[&str] = &[
+    "exo_tools remote 1\nend\n",
+    "exo_tools remote 1\nerror 30 git: HTTP 503: unavailable\nref 90 - 0101010101010101010101010101010101010101 refs/heads/main\nref 95 40 0202020202020202020202020202020202020202 refs/tags/v 1\nend\n",
+    "exo_tools remote 1\nerror -5\nend\n",
+    "exo_tools remote 1\nerror 7 \nend\n",
+    "exo_tools remote 1\nerror +7 a b  c\nend\n",
+    "exo_tools remote 1\nerror -9223372036854775808 x\nend\n",
+    "exo_tools remote 1\nerror 9223372036854775808 x\nend\n",
+    "exo_tools remote 1\nref 1 - 02020202020202020202020202020202020202020202020202020202020202ab a\nend\n",
+    "exo_tools remote 1\nref 1 - 0202020202020202020202020202020202020202020202020202020202020202AB a\nend\n",
+    "exo_tools remote 1\nref 9223372036854775807 -9223372036854775808 0101010101010101010101010101010101010101 r é\nend\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a\nref 2 - 0101010101010101010101010101010101010101 b\nend\n\n\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a\nend\n\nx\n",
+    "exo_tools remote 1\nref 1 -  0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101\nend\n",
+    "exo_tools remote 1\nref 1  - 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref\nend\n",
+    "exo_tools remote 1\nref \nend\n",
+    "exo_tools remote 1\nerror\nend\n",
+    "exo_tools remote 1\n\nend\n",
+    "exo_tools remote 1\nend\nend\n",
+    "exo_tools remote 1\nend",
+    "exo_tools remote 1\r\nend\n",
+    "exo_tools remote 2\nend\n",
+    "exo_tools remote 1\nref 1 - nothex refs/heads/main\nend\n",
+    "exo_tools remote 1\nref x - 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+    "exo_tools remote 1\nref 1 y 0101010101010101010101010101010101010101 refs/heads/main\nend\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 \nend\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a\nref 2 - 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nerror 1 a\nerror 2 b\nend\n",
+    "exo_tools remote 1\nerror x a\nend\n",
+    "exo_tools remote 1\nwhat 1\nend\n",
+    "exo_tools remote 1\nend\nmore\n",
+    "exo_tools remote 1\nerror - x\nend\n",
+    "exo_tools remote 1\nerror + x\nend\n",
+    "exo_tools remote 1\nerror -0 x\nend\n",
+    "exo_tools remote 1\nerror 007 x\nend\n",
+    "exo_tools remote 1\nerror +-1 x\nend\n",
+    "exo_tools remote 1\nerror 1\tx\nend\n",
+    "exo_tools remote 1\nref +1 -0 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref 01 +0 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref -1 -1 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref 1 -- 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref 1 + 0101010101010101010101010101010101010101 a\nend\n",
+    "exo_tools remote 1\nref 1 - 0101010101010101010101010101010101010101 a b \nend\n",
+    "", "\n", "end\n", "exo_tools remote 1", "exo_tools remote 1\n",
+];
+
+/// Characters a damaged file is made of.
+const FILE_CHARS: &[char] = &['0', '1', '9', 'a', 'f', 'A', '-', '+', ' ', '\n', 'r', 'e', 'x', 'é'];
+
+#[unconfined]
+
+#[partial]
+
+fn files(rng: &mut Rng) -> Vec<String> {
+    let mut out: Vec<String> = FILES.iter().map(|f| f.to_string()).collect();
+    for file in FILES {
+        let chars: Vec<char> = file.chars().collect();
+        for cut in 0..chars.len() {
+            out.push(chars[..cut].iter().collect());
+        }
+        for _ in 0..200 {
+            let mut changed = chars.clone();
+            for _ in 0..1 + rng.below(2) {
+                let at = rng.below(changed.len() + 1);
+                let c = FILE_CHARS[rng.below(FILE_CHARS.len())];
+                match rng.below(3) {
+                    0 if at < changed.len() => changed[at] = c,
+                    1 if at < changed.len() => {
+                        changed.remove(at);
+                    }
+                    _ => changed.insert(at, c),
+                }
+            }
+            out.push(changed.into_iter().collect());
+        }
+    }
+    out
+}
+
+/// Ours and the twin's decoding of `text`, each printed back by its own `encode`.
+#[unconfined]
+#[partial]
+fn both(text: &str) -> (Option<String>, Option<String>) {
+    (remote::decode(text).map(|s| remote::encode(&s)), twin::decode(text).map(|s| twin::encode(&s)))
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn remote_files_decode_as_the_twins() {
+    let mut rng = Rng(0x0BAD_CAFE_1234_5678);
+    let mut read = 0usize;
+    for text in files(&mut rng) {
+        let (ours, theirs) = both(&text);
+        if ours != theirs {
+            eprintln!("decode differs on {text:?}: {ours:?} vs {theirs:?}");
+        }
+        assert_eq!(ours, theirs, "{text:?}");
+        if let Some(ours) = ours {
+            read += 1;
+            // What a file reads as is a file that reads as the same.
+            assert_eq!(both(&ours), (Some(ours.clone()), Some(ours.clone())), "{text:?}");
+        }
+    }
+    assert!(read > 100, "{read}");
+}
+
+/// A twin state with these fields, and ours with the same.
+#[unconfined]
+#[partial]
+fn states(rng: &mut Rng) -> Vec<(remote::RemoteState, twin::RemoteState)> {
+    let mut out = Vec::new();
+    let names = ["refs/heads/main", "refs/tags/v 1", "HEAD", "refs/heads/é", "a", "refs/heads/main "];
+    let times = [i64::MIN, -1, 0, 1, 40, 90, 1_700_000_000, i64::MAX];
+    for _ in 0..200 {
+        let mut ours = remote::RemoteState::default();
+        let mut theirs = twin::RemoteState::default();
+        if rng.below(2) == 0 {
+            let since = times[rng.below(times.len())];
+            let message = ["", "git: HTTP 503: unavailable", " a  b ", "é"][rng.below(4)];
+            ours.error = Some((since, message.to_string()));
+            theirs.error = Some((since, message.to_string()));
+        }
+        for _ in 0..rng.below(4) {
+            let name = names[rng.below(names.len())];
+            if ours.find(name).is_some() {
+                continue;
+            }
+            let hex = [HEX1, HEX2][rng.below(2)];
+            let checked_at = times[rng.below(times.len())];
+            let behind_since = if rng.below(2) == 0 { None } else { Some(times[rng.below(times.len())]) };
+            ours.refs.push(remote::RemoteRef {
+                ref_name: name.to_string(),
+                remote: exo_git_rt::Oid::from_hex(hex).unwrap(),
+                checked_at,
+                behind_since,
+            });
+            theirs.refs.push(twin::RemoteRef {
+                ref_name: name.to_string(),
+                remote: exo_git::Oid::from_hex(hex).unwrap(),
+                checked_at,
+                behind_since,
+            });
+        }
+        out.push((ours, theirs));
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn remote_files_encode_and_round_trip_as_the_twins() {
+    let mut rng = Rng(0x7777_0000_1111_2222);
+    for (ours, theirs) in states(&mut rng) {
+        let text = remote::encode(&ours);
+        assert_eq!(text, twin::encode(&theirs));
+        assert_eq!(remote::decode(&text), Some(ours.clone()), "{text:?}");
+        let (a, b) = both(&text);
+        assert_eq!(a, b);
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn lag_is_the_twins() {
+    let mut rng = Rng(0x1357_9BDF_2468_ACE0);
+    let times = [i64::MIN, i64::MIN + 1, -100, -1, 0, 1, 40, 90, 100, i64::MAX - 1, i64::MAX];
+    let pick = |rng: &mut Rng| -> i64 {
+        if rng.below(3) == 0 { rng.next() as i64 } else { times[rng.below(times.len())] }
+    };
+    for _ in 0..3000 {
+        let since = pick(&mut rng);
+        let now = pick(&mut rng);
+        assert_eq!(remote::seconds_since(since, now), twin::seconds_since(since, now), "{since} {now}");
+        let indexed = [HEX1, HEX2][rng.below(2)];
+        let seen = [HEX1, HEX2][rng.below(2)];
+        let checked_at = pick(&mut rng);
+        let behind_since = if rng.below(2) == 0 { None } else { Some(pick(&mut rng)) };
+        let ours = remote::RemoteRef {
+            ref_name: String::from("r"),
+            remote: exo_git_rt::Oid::from_hex(seen).unwrap(),
+            checked_at,
+            behind_since,
+        };
+        let theirs = twin::RemoteRef {
+            ref_name: String::from("r"),
+            remote: exo_git::Oid::from_hex(seen).unwrap(),
+            checked_at,
+            behind_since,
+        };
+        let ours_indexed = exo_git_rt::Oid::from_hex(indexed).unwrap();
+        let theirs_indexed = exo_git::Oid::from_hex(indexed).unwrap();
+        assert_eq!(
+            remote::lag_seconds(&ours_indexed, Some(&ours), now),
+            twin::lag_seconds(&theirs_indexed, Some(&theirs), now),
+        );
+        // A ref whose remote was never checked.
+        assert_eq!(remote::lag_seconds(&ours_indexed, None, now), twin::lag_seconds(&theirs_indexed, None, now));
+    }
+}
+
+/// A twin state that says `k`: failing since `k`, one ref checked at `k`.
+#[unconfined]
+#[partial]
+fn marked(k: i64) -> twin::RemoteState {
+    twin::RemoteState {
+        refs: vec![twin::RemoteRef {
+            ref_name: format!("refs/heads/b{k}"),
+            remote: exo_git::Oid::from_hex(HEX1).unwrap(),
+            checked_at: k,
+            behind_since: None,
+        }],
+        error: Some((k, format!("failed {k}"))),
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_repositorys_file_is_read_as_the_twin_reads_it() {
+    let dir = std::env::temp_dir().join(format!("exo-tools-rt-remote-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The twin's writer puts a state of its own (a failure since `k`, one ref checked
+    // at `k`) where both readers look for each of these ids.
+    let ids = ["example.test/acme/tiny", "example.test/acme/empty", "bad", "a", "a/b/c", "x"];
+    for (k, id) in ids.iter().enumerate() {
+        twin::write(&dir, id, &marked(k as i64 + 1)).unwrap();
+    }
+    let repos = dir.join("index").join("rattle-v1").join("repos");
+    std::fs::write(repos.join("bad").join("remote"), "exo_tools remote 1\nwhat\nend\n").unwrap();
+    std::fs::write(repos.join("a").join("remote"), [0xFFu8, 0xFE, b'\n']).unwrap();
+    // Each good file is read, and read as the state written there; "x" is also where
+    // an id with a bad segment would land if its segments were joined.
+    for (k, id) in ids.iter().enumerate() {
+        if *id == "bad" || *id == "a" {
+            continue;
+        }
+        let read = remote::read(&dir, id);
+        assert_eq!(read.error, Some((k as i64 + 1, format!("failed {}", k + 1))), "{id:?}");
+        assert_eq!(read.refs.len(), 1, "{id:?}");
+    }
+    // Files where two bad ids would land if their segments were joined: `x\` and
+    // `x/..` (the twin's reader refuses both ids, and reads neither).
+    std::fs::create_dir_all(repos.join("x\\")).unwrap();
+    std::fs::write(repos.join("x\\").join("remote"), twin::encode(&marked(41))).unwrap();
+    std::fs::write(repos.join("remote"), twin::encode(&marked(42))).unwrap();
+    let mut asked: Vec<&str> = ids.to_vec();
+    asked.extend([
+        "", "/", "./x", "x/.", "x/..", "../repos/x", "x//", "x\\", "/x", "missing", "example.test/acme",
+        "example.test/acme/tiny/", "example.test//acme/tiny", "\u{0}invalid",
+    ]);
+    for id in asked {
+        let ours = remote::encode(&remote::read(&dir, id));
+        let theirs = twin::encode(&twin::read(&dir, id));
+        assert_eq!(ours, theirs, "{id:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

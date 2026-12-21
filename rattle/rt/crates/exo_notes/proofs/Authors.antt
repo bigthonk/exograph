@@ -1,0 +1,221 @@
+-- Goals of the authors of the vault pass (src/build.rt, specs/Authors.antt) that the
+-- default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Authors {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, ℕ, [], inl, inr, false, true, ◌≡◌, ◌++◌, ◌<◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from std.List use append_assoc, append-nil
+from std.Path use subst, sym, ◌∙◌
+from native.List use drop_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+from Rattle.exo_notes_rt.crate.proofs.Order use list_eqb-iff, not_true
+from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use past_end
+from Rattle.exo_notes_rt.crate.proofs.Reads {𝓁} use nil_of_length
+from Rattle.exo_write_rt.types use types-Author as Author, store-Config as Config
+use Rattle.exo_write_rt.specs as ws
+use Rattle.exo_notes_rt.specs.Authors as au
+from RattleGenerated.Prelude use ⊤
+from Rattle.core.specs.Derive.Clones use law_from
+from Rattle.exo_write_rt.contracts use
+    types-Author-impl-Clone-members, types-AuthorKind-impl-Clone-members, types-AuthorOrigin-impl-Clone-members,
+    types-Trust-impl-Clone-members
+from Rattle.exo_access_rt.contracts use identity-IdentityTrust-impl-Clone-members
+from Rattle.alloc.contracts use vec-impl-Clone-for-Vec-T-A-members, alloc-impl-Allocator-for-Global-members
+from Rattle.core.contracts use option-Option-impl-Clone-members, clone-impl-ExactClone-for-T-members
+from Rattle.std.contracts use
+    string-impl-Clone-for-String-members, collections-btree_map-impl-Clone-for-BTreeMap-K-V-members,
+    string-impl-PartialEq-for-String-members, string-impl-Eq-for-String-members,
+    string-impl-PartialOrd-for-String-members, string-impl-Ord-for-String-members
+from Rattle.exo_notes_rt.crate.needs {𝓁} use build-implicit_or_record-returns-goal,
+    build-line_author-returns-then-same_text-goal, build-line_author-returns-goal, build-chain_text-loop-k-preserved-goal, build-chain_text-returns-goal, build-position_of-returns-then-same_author-goal, build-position_of-loop-i-preserved-goal, build-place_lines-loop-k-preserved-goal, build-collect_authors-loop-i-preserved-goal, build-shadow_rows-loop-k-preserved-goal, build-shadow_rows-returns-goal, build-author_rows-returns-goal, build-obs_of-returns-goal
+
+-- `ImplicitAuthor` allows one author.
+pub implicit_is : (a : Author) (c : Config) (n : List ℕ) → ws.ImplicitAuthor a c n → a ≡ au.implicit_of c n
+implicit_is a c n h =
+    grind (h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10)
+
+-- A clone of an author is the author.
+pub author_clone : (a c : Author) → (types-Author-impl-Clone-members {𝓁}).is_clone a c → c ≡ a
+author_clone a c h =
+    let text = law_from (string-impl-Clone-for-String-members {𝓁}).exact tt ⊤ in
+    let kind = law_from (types-AuthorKind-impl-Clone-members {𝓁}).exact tt ⊤ in
+    let chain = law_from (vec-impl-Clone-for-Vec-T-A-members _ _ (string-impl-Clone-for-String-members {𝓁})
+        (alloc-impl-Allocator-for-Global-members {𝓁})).exact tt ⊤ in
+    let owners = law_from (collections-btree_map-impl-Clone-for-BTreeMap-K-V-members _ _
+        (string-impl-PartialEq-for-String-members {𝓁}) (string-impl-Eq-for-String-members {𝓁})
+        (string-impl-PartialOrd-for-String-members {𝓁}) (string-impl-Ord-for-String-members {𝓁})
+        (string-impl-Clone-for-String-members {𝓁}) (clone-impl-ExactClone-for-T-members {𝓁} _)
+        (string-impl-Clone-for-String-members {𝓁})).exact tt ⊤ in
+    let trust = law_from (identity-IdentityTrust-impl-Clone-members {𝓁}).exact tt ⊤ in
+    let named = law_from (option-Option-impl-Clone-members _ (string-impl-Clone-for-String-members {𝓁})).exact tt ⊤ in
+    let trusted = law_from (option-Option-impl-Clone-members _ (types-Trust-impl-Clone-members {𝓁})).exact tt ⊤ in
+    let origin = law_from (types-AuthorOrigin-impl-Clone-members {𝓁}).exact tt ⊤ in
+    h.1 (text, (kind, (chain, (owners, (trust, (named, (trusted, origin)))))))
+
+pub build-implicit_or_record-returns : build-implicit_or_record-returns-goal
+build-implicit_or_record-returns known =
+    let imp = implicit_is known.implicit_author-implicit.result known.args.config.now known.args.name.now
+        known.implicit_author-implicit.ensures.value in
+    elim known.match-get.branch [
+      | inl way ↦
+          let found = rw way.in-Some.is at known.get.ensures.value in
+          elim way.if-same_fields.branch [
+            | inl w ↦
+                let c = author_clone way.in-Some.field-0.now w.clone.result w.clone.ensures.value in
+                grind (imp, c, found, w.value-is, w.if-same_fields.is, way.same_fields.ensures.value)
+            | inr w ↦ grind (imp, found, w.value-is, w.if-same_fields.is, way.same_fields.ensures.value)
+          ]
+      | inr way ↦
+          let missing = rw way.in-None.is at known.get.ensures.value in
+          grind (imp, missing, way.value-is)
+    ]
+
+-- The parts of a joined chain: the first as it is, each after it after ` > `.
+pub part_pos : (k : ℕ) (x : List ℕ) → 0 < k → au.part k x ≡ (32 ∷ 62 ∷ 32 ∷ []) ++ x
+part_pos zero x lt = absurd (omega lt)
+part_pos (suc j) x _ = λ i. au.part (suc j) x
+
+pub build-line_author-returns-then-same_text : build-line_author-returns-then-same_text-goal
+build-line_author-returns-then-same_text known =
+    let found = rw known.in-Some-get.is at known.get.ensures.value in
+    let c = author_clone known.in-Some-get.field-0.now known.clone.result known.clone.ensures.value in
+    let named : ws.name_part known.in-Some-get.field-0.now.actor ≡ known.in-Some.field-0.name =
+      grind (known.same_text.ensures.value.0 known.if-same_text.is, known.actor_name.ensures.value,
+             known.deref.ensures.value) in
+    let same = (list_eqb-iff (ws.name_part known.in-Some-get.field-0.now.actor) known.in-Some.field-0.name).1 named in
+    grind (found, c, same, known.in-Some.is, known.in-Some-author_id.is)
+
+pub build-line_author-returns : build-line_author-returns-goal
+build-line_author-returns known =
+    elim known.match-stamp.branch [
+      | inl way ↦
+          let s = way.in-Some.field-0 in
+          let ior = way.implicit_or_record.ensures.value in
+          elim way.after-match-author_id.branch [
+            | inl w ↦ elim w.after-match-get.branch [
+                | inl v ↦
+                    let found = rw v.in-Some-get.is at w.get.ensures.value in
+                    let r = v.in-Some-get.field-0.now in
+                    let differ : list_eqb (ws.name_part r.actor) s.name ≡ false =
+                      not_true (list_eqb (ws.name_part r.actor) s.name) (λ same.
+                        let e = list_eqb-iff (ws.name_part r.actor) s.name in
+                        grind (v.same_text.ensures.value.1 (grind (e.0 same, v.actor_name.ensures.value,
+                                 v.deref.ensures.value)), v.if-same_text.is)) in
+                    grind (way.value-is, ior, way.in-Some.is, w.in-Some-author_id.is, found, differ)
+                | inr v ↦
+                    let missing = rw v.in-None-get.is at w.get.ensures.value in
+                    grind (way.value-is, ior, way.in-Some.is, w.in-Some-author_id.is, missing)
+              ]
+            | inr w ↦ grind (way.value-is, ior, way.in-Some.is, w.in-None.is)
+          ]
+      | inr way ↦ elim way.match-note_author.branch [
+          | inl w ↦ grind (way.value-is, way.in-None-stamp.is, w.in-Some-note_author.is, w.name-is,
+                           w.as_str-name.ensures.value, way.implicit_or_record-in-None.ensures.value)
+          | inr w ↦ grind (way.value-is, way.in-None-stamp.is, w.in-None-note_author.is, w.name-is,
+                           way.implicit_or_record-in-None.ensures.value)
+        ]
+    ]
+
+pub build-chain_text-loop-k-preserved : build-chain_text-loop-k-preserved-goal
+build-chain_text-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let chain = known.args.chain.now in
+    let x = known.element-chain.value in
+    let at = drop_next chain k known.element-chain.is in
+    let step : known.if-k-gt0.out ++ x ≡ known.loop-k.out ++ au.part k x =
+      elim known.if-k-gt0.branch [
+        | inl way ↦ grind (way.out-is, way.push_str.ensures.value, part_pos k x way.if-k-gt0.is, append_assoc)
+        | inr way ↦ let z : k ≡ 0 = omega (way.if-k-gt0.is) in grind (way.out-is, z)
+      ] in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , grind (inv.1, at, step, known.push_str-2.ensures.value, known.deref.ensures.value, known.k.is, append_assoc) )
+
+pub build-chain_text-returns : build-chain_text-returns-goal
+build-chain_text-returns known =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.chain.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-position_of-returns-then-same_author : build-position_of-returns-then-same_author-goal
+build-position_of-returns-then-same_author known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.list.now known.loop-i.i known.element-list.is in
+    grind (inv.1, at, known.if-same_author.is, known.same_author.ensures.value)
+
+pub build-position_of-loop-i-preserved : build-position_of-loop-i-preserved-goal
+build-position_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.list.now known.loop-i.i known.element-list.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, known.if-same_author.is, known.same_author.ensures.value, known.i.is) )
+
+pub build-place_lines-loop-k-preserved : build-place_lines-loop-k-preserved-goal
+build-place_lines-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    let placed = known.place-shadow.ensures.value known.in_ok-shadow.field-0 known.in_ok-shadow.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , grind (inv.1, at, placed, known.line_author-author.ensures.value, known.clone-id.ensures.value,
+             known.push.ensures.value, known.k.is) )
+
+pub build-collect_authors-loop-i-preserved : build-collect_authors-loop-i-preserved-goal
+build-collect_authors-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let placed = known.place_lines-ids.ensures.value known.in_ok-ids.field-0 known.in_ok-ids.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , grind (inv.1, at, placed, known.note_author_in.ensures.value, known.push.ensures.value,
+             known.deref.ensures.value, known.i.is) )
+
+pub build-shadow_rows-loop-k-preserved : build-shadow_rows-loop-k-preserved-goal
+build-shadow_rows-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.list.now known.loop-k.k known.element-list.is in
+    let number = known.shadow_no-shadow.ensures.number known.in_ok-shadow.field-0 known.in_ok-shadow.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , grind (inv.1, at, number, known.author_row.ensures.value, known.push.ensures.value, known.k.is,
+             append_assoc) )
+
+pub build-shadow_rows-returns : build-shadow_rows-returns-goal
+build-shadow_rows-returns known rows same =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.list.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    let e : known.loop-k.out ≡ rows = cc same in
+    subst (λ r. r ≡ au.shadow_rows known.args.vault.now 0 known.args.list.now) e (grind (inv.1, gone, append-nil))
+
+pub build-author_rows-returns : build-author_rows-returns-goal
+build-author_rows-returns known rows same =
+    let inv = known.loop-id.invariant in
+    let ended = (rw known.in-None-next.is at known.next.ensures.value).lower in
+    let empty : known.loop-id.id-iterator.left ≡ [] =
+      elim ended.0 [
+        | inl z ↦ nil_of_length known.loop-id.id-iterator.left (omega (z, inv.0))
+        | inr e ↦ e
+      ] in
+    let e : known.loop-id.out ≡ rows = cc same in
+    subst (λ r. r ≡ au.author_rows known.args.vault.now known.args.authors.now) e
+        (grind (inv.1, empty, append-nil))
+
+pub build-obs_of-returns : build-obs_of-returns-goal
+build-obs_of-returns known =
+    let ids = known.args.ids.now in
+    let k = known.args.k in
+    let who : (known.match-get-2.value-field-0 ≡ (au.author_in ids k).0) × (known.match-get-2.value-field-1 ≡ (au.author_in ids k).1) =
+      elim known.match-get-2.branch [
+        | inl way ↦
+            let found = rw way.in-Some-get-2.is at known.get-2.ensures.value in
+            ( grind (way.value-field-0-is, way.clone-in-Some.ensures.value, found)
+            , grind (way.value-field-1-is, found) )
+        | inr way ↦
+            let gone = past_end ids k (rw way.in-None-get-2.is at known.get-2.ensures.value) in
+            ( grind (way.value-field-0-is, way.new.ensures.value, gone)
+            , grind (way.value-field-1-is, gone) )
+      ] in
+    grind (auto, who.0, who.1)

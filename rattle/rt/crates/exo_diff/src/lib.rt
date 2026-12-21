@@ -39,10 +39,7 @@ fn intern_fits(old: &[u8], new: &[u8]) -> bool
 {
     let old_lines = split_lines(old).len();
     let new_lines = split_lines(new).len();
-    match old_lines.checked_add(new_lines) {
-        Some(total) => total < (i32::MAX as usize),
-        None => false,
-    }
+    old_lines + new_lines < (i32::MAX as usize)
 }
 
 /// The algorithm's hunks, emptied when the contents are equal and `intern` can number

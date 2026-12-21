@@ -39,8 +39,8 @@ pub struct Interned<'a> {
 /// Slots tried per line, on average, before the table is given up for the sort.
 const PROBES_PER_LINE: usize = 8;
 
-/// Interns the lines of both contents. `None` when there are 2^31 lines or more in all,
-/// which no token can number (the reference's limit).
+/// Interns the lines of both contents. `None` when there are `i32::MAX` (2^31 - 1) lines
+/// or more in all, which no token can number (the reference's limit).
 pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
     ensures sized {
         (input : _) → result ≡ Some input →
@@ -53,6 +53,13 @@ pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
     ensures sound {
         (input : _) → result ≡ Some input →
             specs.tokens_sound (specs.split_lines old.now ++ specs.split_lines new.now) (input.before ++ input.after)
+    }
+    ensures below {
+        (input : _) → result ≡ Some input →
+            specs.toks_below input.before (length input.lines) × specs.toks_below input.after (length input.lines)
+    }
+    ensures small {
+        (input : _) → result ≡ Some input → length input.before + length input.after < 2147483647
     }
 {
     let old_lines = split_lines(old);
@@ -73,15 +80,9 @@ pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
     };
     let mut lines: Vec<&'a [u8]> = Vec::new();
     for i in 0..all.len() {
-        let token = match elem(&tokens, i) {
-            Ok(token) => token,
-            Err(_) => return None,
-        };
+        let token = tokens[i];
         if token as usize == lines.len() {
-            match all.get(i) {
-                Some(line) => lines.push(*line),
-                None => return None,
-            }
+            lines.push(all[i]);
         }
     }
     let mut before = tokens;
@@ -126,6 +127,7 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
     ensures sound {
         (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
     }
+    ensures numbered { (tokens : List ℕ) → result ≡ Some tokens → specs.numbered tokens 0 ≡ true }
 {
     let mut capacity = 16usize;
     while capacity < all.len().saturating_mul(2) {
@@ -201,6 +203,7 @@ pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
     ensures sound {
         (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
     }
+    ensures numbered { (tokens : List ℕ) → result ≡ Some tokens → specs.numbered tokens 0 ≡ true }
 {
     let mut order: Vec<u32> = Vec::with_capacity(all.len());
     // `first[i]`: the first line equal to line `i`. Each line starts as its own.

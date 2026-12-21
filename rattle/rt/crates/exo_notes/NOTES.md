@@ -178,9 +178,10 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   - `links` is exactly `link_rows 0 notes`: one row per anchor, note by note,
     numbered by the note's place, every field, with the fragment's text as
     `exo_vault_rt`'s `Fragment::as_text` states it (`fragment_text`).
-  - `obs` is `obs_rows 0 notes written entries closes` up to `obs_shape`: one row
-    per observation, note by note, with every field but the author and shadow that
-    `Authors::place` gives the line. The dates are exact: `by_date` and `obs_date`
+  - `obs` is exactly `obs_rows 0 notes written entries closes ids`: one row per
+    observation, note by note, with every field. The author and shadow of line `k`
+    are `author_in ids k`, where `ids` is what `au.collect` gives each note (below).
+    The dates are exact: `by_date` and `obs_date`
     are `NoteDate::text` (`date_text`, the `Display` form the twin writes),
     `valid_from` is the first day (`first_day_text`) of the `@effective` start, else
     of the observation date, and `valid_to` is the first day of the `@effective`
@@ -207,6 +208,22 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
     the vault itself) and tools in key order with the count in decimal
     (`u64::to_string`, which std states as `of_natural`), numbered from 0. Their
     answers are in `proofs/Reads.antt`.
+  - `authors` is exactly `author_rows vault st`, where `st` is the first half of
+    `au.collect config records notes` (`specs/Authors.antt`). This is the twin's
+    walk in `build.rs` (`vault_pass`), over `exo_write::authors`: the log's records, then note by note the note's
+    author (put in unless its id has a row), then each line's author
+    (`line_author`: of a stamped line, the record the stamp names if that record's
+    actor has the stamp's name, else the implicit author of the stamp's name; of an
+    unstamped line, the implicit author of the note's author, else of `unknown`; an
+    implicit author is replaced by the record with its id when `same_fields` holds)
+    placed by `Authors::place`. `place` gives 0 to a new id or the same author as the id's
+    row (`same_author`), else the number after the first shadow that is the same
+    author, else a new last shadow. The rows are id by id in key order, each
+    row followed by its shadows numbered from 1, with `chain` joined by ` > ` and
+    `owners` as `exo_write_rt`'s `owners_text`. The second half of `au.collect`
+    gives each line's id and number to the `obs` rows. Like every clause, it is
+    about an `Ok` (past 255 shadows of an id the pass gives `TooManyShadows`), and
+    it needs no UTF-8 or trim premise. Its answers are in `proofs/Authors.antt`.
   Each row clause is proved by a loop invariant of the form
   `out ++ rows (drop i xs) ≡ rows xs` (`proofs/Invariants/Build.antt`), with
   answers in `proofs/Build.antt`.
@@ -498,11 +515,8 @@ a part not ported yet. No goal is closed by weakening a contract.
    `parse_run (encode_run d)` returns `d`.
 
 10. **What the vault pass computes, beyond what is stated.** `vault_pass` states its
-    `note`, `oversize`, `link`, `rel`, `write` and `write_read` rows exactly, its `obs`
-    rows but for their author, and `ignored_writes` exactly (see What is proved). Not
-    stated yet: the `author` rows, and the author and shadow of an `obs` row
-    (`Authors::place`). Those need contracts on `exo_write_rt`'s `same_fields` and
-    `same_author`. The `obs`, `ignored_writes`, `write` and `write_read` clauses assume
+    `note`, `oversize`, `link`, `obs`, `rel`, `author`, `write` and `write_read` rows
+    and `ignored_writes` exactly (see What is proved). The `obs`, `ignored_writes`, `write` and `write_read` clauses assume
     the lines the pass reads are UTF-8, because `String::from_utf8_lossy` has no
     contract, and the clauses that take `trim` or `trim_end` rest on core's
     `Trims`/`TrimsEnd` being met (no AnTT witness is proved). The `vault` rows are made
@@ -589,9 +603,9 @@ which is what reads them.
   The differential test compares one such message. Non-ASCII escapes are open goal 6.
   The quoted name is absent from the vault list, so the ASCII rule on vault names
   does not limit this message. Both seals still agree on success or refusal.
-- `exo_write_rt` gap (not a Rattle library gap): `implicit_author`,
-  `same_fields` and `in_write_order` are not `#[total]` there, so this crate has
-  its own copies (open goal 13). The plain port of `build.rt` and `load.rt`
+- `exo_write_rt` gap, since closed (goal 13): `implicit_author`, `same_fields`,
+  `same_author` and `in_write_order` were not `#[total]` there at first, so this
+  crate had its own copies. At first the plain port of `build.rt` and `load.rt`
   needed no hand-written proof: the default tactic closed every goal, including
   the clauses on `to_u32`, `line_no`, `shadow_no`, `read_line_ord`, `vault_entry`
   and `vault_log`.

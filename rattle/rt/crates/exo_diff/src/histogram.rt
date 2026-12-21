@@ -8,7 +8,7 @@
 //! the parts wait on an explicit stack, and each is independent of the others, so the
 //! marks are the same.
 
-use crate::budget::{Budget, Stop, bump, elem, put};
+use crate::budget::{Budget, Stop, put};
 use crate::myers;
 
 /// A line occurring more often than this in the old side of a region cannot anchor it.
@@ -38,42 +38,46 @@ struct Occurrences {
 }
 
 impl Occurrences {
-    fn populate(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+    fn populate(&mut self, before: &[u32], b0: usize, b1: usize)
         requires { specs.all_none self.old.first }
-        requires { b0 ≤ b1 }
-        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        requires { (b0 ≤ b1) × (b1 ≤ length before.now) × (length before.now < 2147483647) }
+        requires { specs.occ_fit self.old.first self.old.count self.old.next before.now }
         ensures placed {
-            result ≡ Ok tt →
-                specs.firsts_in self.new.first before.now b0 b1 × specs.nexts_in self.new.next before.now b0 b0 b1
+            specs.firsts_in self.new.first before.now b0 b1 × specs.nexts_in self.new.next before.now b0 b0 b1
+        }
+        ensures fit {
+            specs.occ_fit self.new.first self.new.count self.new.next before.now
+                × (length self.new.first ≡ length self.old.first)
         }
     {
         let mut i = b1;
         while i > b0 {
             i -= 1;
-            let token = elem(before, i)? as usize;
-            let first = elem(&self.first, token)?;
-            put(&mut self.next, i, first)?;
-            let at = u32::try_from(i).map_err(|_| Stop::Internal)?;
-            put(&mut self.first, token, at)?;
-            if elem(&self.count, token)? <= MAX_CHAIN_LEN {
-                bump(&mut self.count, token)?;
+            let token = before[i] as usize;
+            let first = self.first[token];
+            self.next[i] = first;
+            self.first[token] = i as u32;
+            if self.count[token] <= MAX_CHAIN_LEN {
+                self.count[token] += 1;
             }
         }
-        Ok(())
     }
 
-    fn clear(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+    fn clear(&mut self, before: &[u32], b0: usize, b1: usize)
         requires { specs.firsts_in self.old.first before.now b0 b1 }
-        requires { b0 ≤ b1 }
-        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
-        ensures emptied { result ≡ Ok tt → specs.all_none self.new.first }
+        requires { (b0 ≤ b1) × (b1 ≤ length before.now) }
+        requires { specs.occ_fit self.old.first self.old.count self.old.next before.now }
+        ensures emptied { specs.all_none self.new.first }
+        ensures fit {
+            specs.occ_fit self.new.first self.new.count self.new.next before.now
+                × (length self.new.first ≡ length self.old.first)
+        }
     {
         for i in b0..b1 {
-            let token = elem(before, i)? as usize;
-            put(&mut self.first, token, NONE)?;
-            put(&mut self.count, token, 0)?;
+            let token = before[i] as usize;
+            self.first[token] = NONE;
+            self.count[token] = 0;
         }
-        Ok(())
     }
 }
 
@@ -108,6 +112,9 @@ pub(crate) fn diff(
     requires {
         specs.diff_ready removed.old added.old before.now after.now region.b0 region.b1 region.a0 region.a1
     }
+    requires { (length removed.old ≡ length before.now) × (length added.old ≡ length after.now) }
+    requires { specs.toks_below before.now num_tokens × specs.toks_below after.now num_tokens }
+    requires { length before.now + length after.now < 2147483647 }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     ensures paired {
@@ -125,19 +132,17 @@ pub(crate) fn diff(
         let mut r = start;
         loop {
             if r.b0 == r.b1 {
-                fill(added, r.a0, r.a1)?;
+                fill_in(added, r.a0, r.a1);
                 break;
             }
             if r.a0 == r.a1 {
-                fill(removed, r.b0, r.b1)?;
+                fill_in(removed, r.b0, r.b1);
                 break;
             }
-            let before_len = r.b1.checked_sub(r.b0).ok_or(Stop::Internal)?;
-            let after_len = r.a1.checked_sub(r.a0).ok_or(Stop::Internal)?;
-            budget.spend_len(before_len.checked_add(after_len).ok_or(Stop::Internal)?)?;
-            occurrences.populate(before, r.b0, r.b1)?;
+            budget.spend_len((r.b1 - r.b0) + (r.a1 - r.a0))?;
+            occurrences.populate(before, r.b0, r.b1);
             let found = find_lcs(before, after, r, &occurrences, budget);
-            occurrences.clear(before, r.b0, r.b1)?;
+            occurrences.clear(before, r.b0, r.b1);
             match found? {
                 None => {
                     // Every common line is frequent: the histogram's quadratic case.
@@ -147,13 +152,11 @@ pub(crate) fn diff(
                 Some(lcs) => {
                     if lcs.len == 0 {
                         // Nothing in common.
-                        fill(added, r.a0, r.a1)?;
-                        fill(removed, r.b0, r.b1)?;
+                        fill_in(added, r.a0, r.a1);
+                        fill_in(removed, r.b0, r.b1);
                         break;
                     }
                     // `find_lcs` keeps the stretch inside `r` (`stretch`).
-                    let b_past = lcs.before_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
-                    let a_past = lcs.after_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
                     stack.push(Region {
                         b0: r.b0,
                         b1: lcs.before_start,
@@ -161,9 +164,9 @@ pub(crate) fn diff(
                         a1: lcs.after_start,
                     });
                     r = Region {
-                        b0: b_past,
+                        b0: lcs.before_start + lcs.len,
                         b1: r.b1,
-                        a0: a_past,
+                        a0: lcs.after_start + lcs.len,
                         a1: r.a1,
                     };
                 }
@@ -173,6 +176,20 @@ pub(crate) fn diff(
     Ok(())
 }
 
+/// Marks `from..to`.
+fn fill_in(flags: &mut [bool], from: usize, to: usize)
+    requires { (from ≤ to) × (to ≤ length flags.old) }
+    ensures filled {
+        (length flags.new ≡ length flags.old) × specs.same_below flags.old flags.new from
+            × specs.same_from flags.old flags.new to × specs.run_true flags.new from to
+    }
+{
+    for i in from..to {
+        flags[i] = true;
+    }
+}
+
+/// [`fill_in`] for the Myers diff: `Stop::Internal` when `from..to` is not inside `flags`.
 pub(crate) fn fill(flags: &mut [bool], from: usize, to: usize) -> Result<(), Stop>
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
     ensures filled {
@@ -199,6 +216,11 @@ fn find_lcs(
     requires { specs.firsts_in occ.now.first before.now r.b0 r.b1 }
     requires { specs.nexts_in occ.now.next before.now r.b0 r.b0 r.b1 }
     requires { (r.b0 ≤ r.b1) × (r.a0 ≤ r.a1) }
+    requires {
+        specs.occ_fit occ.now.first occ.now.count occ.now.next before.now
+            × specs.toks_below after.now (length occ.now.first)
+            × (r.b1 ≤ length before.now) × (r.a1 ≤ length after.now)
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     ensures stretch {
@@ -218,8 +240,8 @@ fn find_lcs(
     let mut pos = r.a0;
     while pos < r.a1 {
         budget.spend(1)?;
-        let token = elem(after, pos)? as usize;
-        let count = elem(&occ.count, token)?;
+        let token = after[pos] as usize;
+        let count = occ.count[token];
         if count != 0 {
             search.found_cs = true;
             if count <= search.min_occurrences {
@@ -259,6 +281,11 @@ fn update_lcs(
         specs.stretch_ok before.now after.now r.b0 r.b1 r.a0 r.a1
             search.old.lcs.before_start search.old.lcs.after_start search.old.lcs.len
     }
+    requires {
+        specs.occ_fit occ.now.first occ.now.count occ.now.next before.now
+            × specs.toks_below after.now (length occ.now.first)
+            × (r.b1 ≤ length before.now) × (r.a1 ≤ length after.now)
+    }
     ensures ahead { (n : ℕ) → result ≡ Ok n → n > after_pos }
     ensures stretch {
         (n : ℕ) → result ≡ Ok n →
@@ -268,45 +295,41 @@ fn update_lcs(
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {
-    let mut next_after = after_pos.checked_add(1).ok_or(Stop::Internal)?;
-    let mut anchor = elem(&occ.first, token)?;
+    let mut next_after = after_pos + 1;
+    let mut anchor = occ.first[token];
     // Anchors still to take after this one: the occurrences the reference keeps.
-    let mut anchors_left = elem(&occ.count, token)?.saturating_sub(1);
+    let mut anchors_left = occ.count[token].saturating_sub(1);
     while anchor != NONE {
         budget.spend(1)?;
         let anchor_pos = anchor as usize;
-        let mut occurrences = elem(&occ.count, token)?;
+        let mut occurrences = occ.count[token];
         let mut start1 = anchor_pos;
         let mut start2 = after_pos;
         while start1 > r.b0 && start2 > r.a0 {
-            let left = start1.checked_sub(1).ok_or(Stop::Internal)?;
-            let right = start2.checked_sub(1).ok_or(Stop::Internal)?;
-            if elem(before, left)? != elem(after, right)? {
+            if before[start1 - 1] != after[start2 - 1] {
                 break;
             }
             budget.spend(1)?;
             start1 -= 1;
             start2 -= 1;
             if occurrences > 1 {
-                let seen = elem(before, start1)? as usize;
-                occurrences = occurrences.min(elem(&occ.count, seen)?);
+                occurrences = occurrences.min(occ.count[before[start1] as usize]);
             }
         }
-        let mut end1 = anchor_pos.checked_add(1).ok_or(Stop::Internal)?;
-        let mut end2 = after_pos.checked_add(1).ok_or(Stop::Internal)?;
-        while end1 < r.b1 && end2 < r.a1 && elem(before, end1)? == elem(after, end2)? {
+        let mut end1 = anchor_pos + 1;
+        let mut end2 = after_pos + 1;
+        while end1 < r.b1 && end2 < r.a1 && before[end1] == after[end2] {
             budget.spend(1)?;
             if occurrences > 1 {
-                let seen = elem(before, end1)? as usize;
-                occurrences = occurrences.min(elem(&occ.count, seen)?);
+                occurrences = occurrences.min(occ.count[before[end1] as usize]);
             }
-            end1 = end1.checked_add(1).ok_or(Stop::Internal)?;
-            end2 = end2.checked_add(1).ok_or(Stop::Internal)?;
+            end1 += 1;
+            end2 += 1;
         }
         if next_after < end2 {
             next_after = end2;
         }
-        let len = end2.checked_sub(start2).ok_or(Stop::Internal)?;
+        let len = end2 - start2;
         if search.lcs.len < len || search.min_occurrences > occurrences {
             search.min_occurrences = occurrences;
             search.lcs = Lcs {
@@ -318,20 +341,19 @@ fn update_lcs(
         // The next anchor is the next occurrence past the stretch. The reference compares
         // the old position with the end of the stretch in the *new* side, both counted
         // from the start of the region; the hunks depend on it, so it is kept.
-        let limit = end2.checked_sub(r.a0).ok_or(Stop::Internal)?;
+        let limit = end2 - r.a0;
         loop {
             if anchors_left == 0 {
                 anchor = NONE;
                 break;
             }
             anchors_left -= 1;
-            anchor = elem(&occ.next, anchor as usize)?;
+            anchor = occ.next[anchor as usize];
             if anchor == NONE {
                 break;
             }
             budget.spend(1)?;
-            let ahead = (anchor as usize).checked_sub(r.b0).ok_or(Stop::Internal)?;
-            if ahead > limit {
+            if (anchor as usize) - r.b0 > limit {
                 break;
             }
         }

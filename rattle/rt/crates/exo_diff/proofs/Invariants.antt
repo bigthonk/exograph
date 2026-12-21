@@ -7,17 +7,17 @@ from Rattle.exo_diff_rt.crate.given use
     blame-process_changes-given, ordmap-merge-given, blame-walk-given, ordmap-impl-OrdMap-K-V-insert-given,
     blame-impl-Heap-K-V-sift_down_to_bottom-given, ordmap-impl-OrdMap-K-V-get-given,
     blame-impl-Heap-K-V-sift_up-given, post-impl-Post-run-given, post-impl-Post-next_hunk-given,
-    blame-blame_since-given, hunks-raw_diff-given, hunks-diff_work-given, myers-diff-given,
+    blame-blame_since-given, hunks-raw_diff-given, hunks-diff_work-given, hunks-map_line-given, myers-diff-given,
     lines-intern_hashed-given, myers-impl-Myers-found_snake-given, myers-impl-Myers-run-given,
     post-find_hunk_start-given, histogram-diff-given, histogram-find_lcs-given,
     myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
     myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
-    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given,
+    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given, histogram-fill-given, histogram-fill_in-given,
     myers-prune-given, hunks-diff_lines_limited-given, histogram-impl-Occurrences-clear-given
 from Rattle.exo_diff_rt.specs use
-    below_upto, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
-    all_none, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
+    below_upto, numbered, fresh_after, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
+    all_none, raw_bounded, occ_fit, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
     falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -258,10 +258,16 @@ hunks-raw_diff = record {
 
 abbrev pub hunks-diff_work {𝓁} : hunks-diff_work-given {𝓁, _}
 hunks-diff_work = record {
-  loop-prefix = λ now. now.prefix ≤ length now.a;
+  loop-prefix = λ now. (now.prefix ≤ length now.a) × (now.prefix ≤ length now.b);
   loop-prefix-measure = λ now. length now.a - now.prefix;
-  loop-suffix = λ now. ⊤;
+  loop-suffix = λ now. (now.prefix + now.suffix ≤ length now.a) × (now.prefix + now.suffix ≤ length now.b);
   loop-suffix-measure = λ now. length now.a - now.suffix;
+}
+
+-- A shift is a difference of two sums of `u32`s.
+abbrev pub hunks-map_line {𝓁} : hunks-map_line-given {𝓁, _}
+hunks-map_line = record {
+  loop-index = λ now. ((pos 0 -ℤ pos 8589934592) ≤ℤ now.shift) × (now.shift ≤ℤ pos 8589934592);
 }
 
 abbrev pub myers-diff {𝓁} : myers-diff-given {𝓁, _}
@@ -298,9 +304,11 @@ lines-intern_hashed = record {
   loop-capacity = λ now. 0 < now.capacity;
   loop-capacity-measure = λ now. (length now.all * 2 + 1) - now.capacity;
   loop-i = λ now. (length now.tokens ≡ now.i) × (now.i ≤ length now.all.now)
-    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
+    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token);
   loop-probes_left = λ now. (length now.tokens ≡ now.i)
-    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
+    × (numbered now.tokens 0 ≡ true) × (fresh_after now.tokens 0 ≡ now.next_token);
   loop-probes_left-measure = λ now. now.probes_left;
 }
 
@@ -345,7 +353,10 @@ histogram-diff = record {
   loop-stack = λ now. (now.budget.old.left ≤ now.args.budget.old.left)
       × ((fb fa : ℕ) × frontier now.removed.old now.added.old now.before.now now.after.now fb fa
           × chain now.stack (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) now.before.now now.after.now 0 0 fb fa)
-      × all_none now.occurrences.first;
+      × all_none now.occurrences.first
+      × ((length now.removed.old ≡ length now.before.now) × (length now.added.old ≡ length now.after.now)
+          × occ_fit now.occurrences.first now.occurrences.count now.occurrences.next now.before.now
+          × (length now.occurrences.first ≡ now.num_tokens));
   loop-stack-measure = λ now. now.budget.left + length now.stack;
   loop-r = λ now.
       (now.budget.old.left ≤ now.args.budget.old.left)
@@ -354,12 +365,22 @@ histogram-diff = record {
       × ((fb fa : ℕ) × frontier now.removed.old now.added.old now.before.now now.after.now fb fa
           × chain now.stack (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) now.before.now now.after.now 0 0 now.r.b0 now.r.a0
           × in_box now.r.b0 now.r.b1 now.r.a0 now.r.a1 now.before.now now.after.now fb fa)
-      × all_none now.occurrences.first;
+      × all_none now.occurrences.first
+      × ((length now.removed.old ≡ length now.before.now) × (length now.added.old ≡ length now.after.now)
+          × occ_fit now.occurrences.first now.occurrences.count now.occurrences.next now.before.now
+          × (length now.occurrences.first ≡ now.num_tokens));
   loop-r-measure = λ now. now.budget.left;
 }
 
 abbrev pub histogram-fill {𝓁} : histogram-fill-given {𝓁, _}
 histogram-fill = record {
+  loop-i = λ now. (length now.flags.old ≡ length now.args.flags.old)
+      × same_below now.args.flags.old now.flags.old now.from
+      × same_from now.args.flags.old now.flags.old now.i × run_true now.flags.old now.from now.i;
+}
+
+abbrev pub histogram-fill_in {𝓁} : histogram-fill_in-given {𝓁, _}
+histogram-fill_in = record {
   loop-i = λ now. (length now.flags.old ≡ length now.args.flags.old)
       × same_below now.args.flags.old now.flags.old now.from
       × same_from now.args.flags.old now.flags.old now.i × run_true now.flags.old now.from now.i;
@@ -457,7 +478,10 @@ abbrev pub histogram-impl-Occurrences-populate {𝓁} : histogram-impl-Occurrenc
 histogram-impl-Occurrences-populate = record {
   loop-i = λ now. (now.b0 ≤ now.i) × (now.i ≤ now.b1)
       × firsts_in now.self.old.first now.before.now now.i now.b1
-      × nexts_in now.self.old.next now.before.now now.i now.i now.b1;
+      × nexts_in now.self.old.next now.before.now now.i now.i now.b1
+      × (length now.self.old.first ≡ length now.args.self.old.first)
+      × (length now.self.old.count ≡ length now.args.self.old.first)
+      × (length now.self.old.next ≡ length now.before.now);
   loop-i-measure = λ now. now.i;
 }
 
@@ -492,7 +516,8 @@ histogram-update_lcs = record {
 
 abbrev pub lines-intern {𝓁} : lines-intern-given {𝓁, _}
 lines-intern = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (length now.tokens ≡ length now.all) × (numbered now.tokens 0 ≡ true)
+    × (fresh_after (take now.i now.tokens) 0 ≡ length now.lines) × below_upto now.tokens now.i (length now.lines);
 }
 
 abbrev pub lines-intern_sorted {𝓁} : lines-intern_sorted-given {𝓁, _}
@@ -501,7 +526,8 @@ lines-intern_sorted = record {
   loop-n = λ now. (length now.first ≡ length now.all.now) × firsts_sound (lines_now now.all.now) now.first;
   loop-i-2 = λ now. (length now.tokens ≡ length now.all.now)
     × firsts_sound (lines_now now.all.now) now.first
-    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token
+    × (numbered (take now.i now.tokens) 0 ≡ true) × (fresh_after (take now.i now.tokens) 0 ≡ now.next_token);
 }
 
 abbrev pub post-find_next_change {𝓁} : post-find_next_change-given {𝓁, _}
@@ -511,10 +537,12 @@ post-find_next_change = record {
 
 abbrev pub hunks-diff_lines_limited {𝓁} : hunks-diff_lines_limited-given {𝓁, _}
 hunks-diff_lines_limited = record {
-  loop-k = λ now. now.hunks ≡ map line_hunk (take now.k now.raw);
+  loop-k = λ now. (now.hunks ≡ map line_hunk (take now.k now.raw)) × raw_bounded now.raw;
 }
 
 abbrev pub histogram-impl-Occurrences-clear {𝓁} : histogram-impl-Occurrences-clear-given {𝓁, _}
 histogram-impl-Occurrences-clear = record {
-  loop-i = λ now. firsts_in now.self.old.first now.before.now now.i now.b1;
+  loop-i = λ now. firsts_in now.self.old.first now.before.now now.i now.b1
+      × (length now.self.old.first ≡ length now.args.self.old.first)
+      × (length now.self.old.count ≡ length now.args.self.old.first);
 }

@@ -1,0 +1,329 @@
+//! Differential tests of `delta::SyntaxExtractor` against the twin's: the same path and
+//! bytes give the same symbols (name, kind, lines), in the same order. A corpus of
+//! snippets in the eleven languages is read under every path of [`PATHS`] (so each
+//! parser also reads the other languages), then mangled at random, and the limits of
+//! `exo_syntax_rt` (size, nesting, long lines, UTF-8) are crossed. The ingest with this
+//! extractor is compared in `differential_rows.rt`.
+
+#![dialect(Rust)]
+
+use crate::delta::{Extractor, NoSymbols, SymbolSpan, SyntaxExtractor};
+use crate::tests::Rng;
+
+/// Paths of every extension and well-known name `exo_code_rt` detects, extensions in
+/// upper case too, well-known names in another case (not detected), and paths it does
+/// not detect (no extension: the `#!` line decides).
+const PATHS: [&str; 54] = [
+    "a.c", "src/a.h", "A.C", "a.cc", "a.cpp", "a.cxx", "a.c++", "a.hpp", "a.hh", "a.hxx", "a.h++", "a.ipp", "a.tpp",
+    "a.inl", "a.cs", "a.go", "a.java", "a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx", "a.TS",
+    "a.py", "a.pyi", "a.pyw", "a.rb", "a.rake", "a.gemspec", "Rakefile", "Gemfile", "sub/Guardfile", "Vagrantfile",
+    "a.rs", "src/lib.RS", "bin/tool", "tool", ".hidden", "a.txt", "a.md", "a.unknown", "Makefile", "a.", "dir.rs/x",
+    "x.Py", "x.JAVA", "x.Go", "x.CS", "rakefile", "GEMFILE", "sub/gemfile",
+];
+
+const C: &str = "#include <stdio.h>\nstruct point { int x; int y; };\ntypedef struct node { struct node *next; } node_t;\nenum color { RED, GREEN };\nstatic int add(int a, int b) {\n    return a + b;\n}\nint main(void) {\n    printf(\"%d\\n\", add(1, 2));\n    return 0;\n}\n";
+const CPP: &str = "namespace geo {\nclass Shape {\npublic:\n    virtual double area() const = 0;\n    void move(int dx) { x += dx; }\nprivate:\n    int x;\n};\nstruct Box : Shape {\n    double area() const override { return 1.0; }\n};\ntemplate <typename T> T max(T a, T b) { return a > b ? a : b; }\n}\nint geo_main() { return 0; }\n";
+const CS: &str = "using System;\nnamespace Shop {\n    public interface IPrice { decimal Price(); }\n    public class Cart : IPrice {\n        private int count;\n        public decimal Price() { return 0m; }\n        public void Add(int n) { count += n; }\n        public enum Kind { A, B }\n    }\n    public struct Item { public int Id; }\n}\n";
+const GO: &str = "package shop\n\nimport \"fmt\"\n\ntype Cart struct {\n\titems []int\n}\n\ntype Pricer interface {\n\tPrice() int\n}\n\nfunc (c *Cart) Price() int {\n\treturn len(c.items)\n}\n\nfunc New() *Cart {\n\tfmt.Println(\"new\")\n\treturn &Cart{}\n}\n";
+const JAVA: &str = "package shop;\nimport java.util.List;\npublic class Cart implements Pricer {\n    private List<Integer> items;\n    public Cart() { }\n    public int price() { return items.size(); }\n    static class Line { int qty; }\n    enum Kind { A, B }\n}\ninterface Pricer { int price(); }\n";
+const JS: &str = "import { fetch } from './net.js';\nexport function price(items) {\n  return items.length;\n}\nclass Cart {\n  constructor() { this.items = []; }\n  add(item) { this.items.push(item); }\n}\nconst total = (xs) => xs.reduce((a, b) => a + b, 0);\nmodule.exports = { Cart };\n";
+const TS: &str = "interface Pricer { price(): number }\nexport class Cart implements Pricer {\n  private items: number[] = [];\n  price(): number { return this.items.length; }\n}\nexport function total(xs: number[]): number {\n  return xs.reduce((a, b) => a + b, 0);\n}\ntype Id = string;\nenum Kind { A, B }\nnamespace Shop { export const x = 1; }\n";
+const TSX: &str = "import React from 'react';\nexport function Button(props: { label: string }) {\n  return <button>{props.label}</button>;\n}\nexport const List = () => <ul><li>one</li></ul>;\nclass Panel extends React.Component {\n  render() { return <div />; }\n}\n";
+const PY: &str = "import os\n\nclass Cart:\n    def __init__(self):\n        self.items = []\n\n    def price(self):\n        return len(self.items)\n\n    class Line:\n        pass\n\ndef total(xs):\n    def inner(x):\n        return x\n    return sum(inner(x) for x in xs)\n\nasync def fetch(url):\n    return url\n";
+const RB: &str = "require 'json'\nmodule Shop\n  class Cart\n    def initialize\n      @items = []\n    end\n\n    def price\n      @items.size\n    end\n\n    def self.build\n      new\n    end\n  end\nend\n\ndef total(xs)\n  xs.sum\nend\n";
+const RS: &str = "use std::fmt;\npub struct Cart { items: Vec<u32> }\npub enum Kind { A, B }\npub trait Price { fn price(&self) -> u32; }\nimpl Price for Cart {\n    fn price(&self) -> u32 { self.items.len() as u32 }\n}\nimpl Cart {\n    pub fn new() -> Cart { Cart { items: Vec::new() } }\n}\nmod inner {\n    pub fn helper() {}\n}\nmacro_rules! m { () => {} }\nfn main() {}\n";
+const SHEBANG_PY: &str = "#!/usr/bin/env python\ndef f():\n    pass\n";
+const SHEBANG_NODE: &str = "#!/usr/bin/env node\nfunction f() {}\n";
+const SHEBANG_RUBY: &str = "#!/usr/bin/ruby -w\ndef f\nend\n";
+const SHEBANG_PYPY: &str = "#! /usr/local/bin/pypy3\nclass A:\n    pass\n";
+
+const SNIPPETS: [&str; 15] = [C, CPP, CS, GO, JAVA, JS, TS, TSX, PY, RB, RS, SHEBANG_PY, SHEBANG_NODE, SHEBANG_RUBY, SHEBANG_PYPY];
+
+/// Pieces a mangled snippet gets: brackets, quotes, comments, keywords, line ends,
+/// non-ASCII, a byte that is not UTF-8, NUL.
+const PIECES: [&[u8]; 24] = [
+    b"{", b"}", b"(", b")", b"\n", b"    ", b"class X", b"def ", b"fn ", b"\"", b"'", b"/*", b"*/", b"//", b"#", b"<",
+    b">", b"end\n", b"\xc3\xa9", b"\xff", b"\0", b"\r\n", b"\t", b"`",
+];
+
+/// The twin's symbols, as this crate's.
+#[unconfined]
+#[partial]
+fn twin_symbols(path: &str, bytes: &[u8]) -> Vec<SymbolSpan> {
+    let mut out = Vec::new();
+    for s in exo_history::Extractor::symbols(&mut exo_history::SyntaxExtractor, path, bytes) {
+        out.push(SymbolSpan { qname: s.qname, kind: s.kind, start_line: s.start_line, end_line: s.end_line });
+    }
+    out
+}
+
+/// Both extractors on one content; how many symbols they found.
+#[unconfined]
+#[partial]
+fn same_symbols(path: &str, bytes: &[u8], what: &str) -> usize {
+    let ours = SyntaxExtractor.symbols(path, bytes);
+    let theirs = twin_symbols(path, bytes);
+    assert_eq!(ours, theirs, "{what}: {path} {:?}", String::from_utf8_lossy(bytes));
+    ours.len()
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn the_twins_extractor_tests_pass() {
+    // The twin's unit test of `SyntaxExtractor`.
+    let mut extract = SyntaxExtractor;
+    let rust = extract.symbols("src/a.rs", b"struct A;\nfn f() {\n}\n");
+    let names: Vec<(&str, &str, u32, u32)> =
+        rust.iter().map(|s| (s.qname.as_str(), s.kind.as_str(), s.start_line, s.end_line)).collect();
+    assert_eq!(names, [("A", "struct", 1, 1), ("f", "function", 2, 3)]);
+    assert_eq!(extract.symbols("a.py", b"def f():\n    pass\n").len(), 1);
+    assert!(extract.symbols("a.unknown", b"fn f() {}\n").is_empty());
+    assert!(extract.symbols("notes.txt", b"fn f() {}\n").is_empty());
+    assert!(extract.symbols("a.rs", b"\xff\xfe").is_empty());
+    // The tags name the extractors as the twin's do.
+    assert_eq!(SyntaxExtractor.tag(), exo_history::Extractor::tag(&exo_history::SyntaxExtractor));
+    assert_eq!(NoSymbols.tag(), exo_history::Extractor::tag(&exo_history::NoSymbols));
+}
+
+/// Every snippet under every path, then 6,000 mangled ones under random paths.
+#[test]
+#[partial]
+#[unconfined]
+fn symbols_are_the_twins() {
+    // The languages that gave symbols, by `exo_code_rt`'s name.
+    let mut found: Vec<&str> = Vec::new();
+    let mut symbols = 0usize;
+    for snippet in SNIPPETS {
+        for path in PATHS {
+            let n = same_symbols(path, snippet.as_bytes(), "snippet");
+            symbols += n;
+            if n > 0 {
+                if let Some(lang) = exo_code_rt::detect_lang(path, snippet.as_bytes()) {
+                    if !found.contains(&lang.name()) {
+                        found.push(lang.name());
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(found, exo_syntax_rt::LANGUAGES, "every language gives symbols");
+    assert!(symbols > 1_000, "{symbols}");
+    let mut rng = Rng(0x7379_6d73);
+    let mut mangled_symbols = 0usize;
+    for round in 0..6_000 {
+        let snippet = SNIPPETS[rng.below(SNIPPETS.len())];
+        let mut bytes = snippet.as_bytes().to_vec();
+        for _ in 0..1 + rng.below(3) {
+            match rng.below(5) {
+                0 => {
+                    let at = rng.below(bytes.len() + 1);
+                    bytes.truncate(at);
+                }
+                1 => {
+                    let at = rng.below(bytes.len() + 1);
+                    let piece = PIECES[rng.below(PIECES.len())];
+                    bytes.splice(at..at, piece.iter().copied());
+                }
+                2 => {
+                    if !bytes.is_empty() {
+                        let from = rng.below(bytes.len());
+                        let to = (from + rng.below(20)).min(bytes.len());
+                        bytes.drain(from..to);
+                    }
+                }
+                3 => {
+                    // A line repeated.
+                    let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+                    let at = rng.below(lines.len());
+                    let mut out = Vec::new();
+                    for (i, line) in lines.iter().enumerate() {
+                        out.extend_from_slice(line);
+                        out.push(b'\n');
+                        if i == at {
+                            out.extend_from_slice(line);
+                            out.push(b'\n');
+                        }
+                    }
+                    bytes = out;
+                }
+                _ => {
+                    // Another snippet's lines spliced in at a line start.
+                    let other = SNIPPETS[rng.below(SNIPPETS.len())].as_bytes();
+                    let at = match bytes.iter().position(|b| *b == b'\n') {
+                        Some(p) if rng.below(2) == 0 => p + 1,
+                        _ => 0,
+                    };
+                    let take = rng.below(other.len() + 1);
+                    bytes.splice(at..at, other[..take].iter().copied());
+                }
+            }
+        }
+        let path = PATHS[rng.below(PATHS.len())];
+        mangled_symbols += same_symbols(path, &bytes, &format!("round {round}"));
+    }
+    assert!(mangled_symbols > 5_000, "{mangled_symbols}");
+}
+
+/// The contents `exo_syntax_rt` refuses, at and past each limit, and the empty one.
+#[test]
+#[partial]
+#[unconfined]
+fn symbols_at_the_limits_are_the_twins() {
+    let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+    cases.push(("a.rs", Vec::new()));
+    cases.push(("a.py", b"\n\n\n".to_vec()));
+    // A line around the longest length read, among short lines (so that the mean is
+    // small).
+    for extra in [-2i64, -1, 0, 1, 2] {
+        let mut text = Vec::new();
+        for i in 0..40 {
+            text.extend_from_slice(format!("fn h{i:02}() {{}}\n").as_bytes());
+        }
+        let start = text.len();
+        text.extend_from_slice(b"// ");
+        text.resize(start + (exo_syntax_rt::MAX_LINE_BYTES as i64 + extra) as usize, b'x');
+        text.extend_from_slice(b"\nfn g() {}\n");
+        cases.push(("a.rs", text));
+    }
+    // Lines of 205 bytes (a mean past 200) in content of 4,094 to 4,097 bytes: the mean
+    // is looked at from 4,096.
+    for total in 4_094..4_098 {
+        let mut text = Vec::new();
+        for i in 0..19 {
+            text.extend_from_slice(format!("def f{i:02}(): return '{}'\n", "y".repeat(205 - 21)).as_bytes());
+        }
+        let last = total - text.len();
+        text.extend_from_slice(format!("def g(): return '{}'\n", "y".repeat(last - 19)).as_bytes());
+        assert_eq!(text.len(), total);
+        cases.push(("a.py", text));
+    }
+    // Lines of 195 to 205 bytes, and content around the size at which their mean is
+    // looked at.
+    for width in 195..206 {
+        for lines in [19, 20, 21, 22] {
+            let mut text = Vec::new();
+            for i in 0..lines {
+                let mut line = format!("def f{i:02}(): return '");
+                while line.len() + 2 < width {
+                    line.push('y');
+                }
+                line.push_str("'\n");
+                text.extend_from_slice(line.as_bytes());
+            }
+            cases.push(("a.py", text));
+        }
+    }
+    // Brackets nested around the limit, one to a line.
+    for depth in [exo_syntax_rt::MAX_NESTING as usize - 1, exo_syntax_rt::MAX_NESTING as usize, exo_syntax_rt::MAX_NESTING as usize + 1] {
+        let mut text = b"fn f() ".to_vec();
+        for _ in 0..depth {
+            text.extend_from_slice(b"{\n");
+        }
+        for _ in 0..depth {
+            text.extend_from_slice(b"}\n");
+        }
+        text.extend_from_slice(b"fn g() {}\n");
+        cases.push(("a.rs", text));
+        // The same in Python's brackets.
+        let mut text = b"def f():\n    x = ".to_vec();
+        for _ in 0..depth {
+            text.extend_from_slice(b"(\n");
+        }
+        for _ in 0..depth {
+            text.extend_from_slice(b")\n");
+        }
+        text.extend_from_slice(b"def g():\n    pass\n");
+        cases.push(("a.py", text));
+    }
+    // The largest content read, and one byte more.
+    for extra in [0, 1] {
+        let mut text = b"fn f() {}\n".to_vec();
+        text.resize(exo_syntax_rt::MAX_PARSE_BYTES + extra, b'\n');
+        cases.push(("a.rs", text));
+    }
+    // A mean of exactly 200, and just past it (the remainder decides): 20 lines of 200
+    // bytes and one of 200 to 210, the last line ended or not.
+    for last in [200, 201, 210] {
+        for ended in [true, false] {
+            let mut text = Vec::new();
+            for i in 0..21 {
+                let width = if i == 20 { last } else { 200 };
+                let mut line = format!("def f{i:02}(): return '");
+                while line.len() + 2 < width {
+                    line.push('y');
+                }
+                line.push_str("'\n");
+                text.extend_from_slice(line.as_bytes());
+            }
+            if !ended {
+                text.pop();
+            }
+            cases.push(("a.py", text));
+        }
+    }
+    // Angle brackets nested around the limit (counted apart, started again at `;`, `{`
+    // and `}`, never below zero), one to a line.
+    for (before, depth, reset) in [(0, 4_999, false), (0, 5_000, false), (0, 5_001, false), (10, 5_001, false), (0, 6_000, true)] {
+        let mut text = b"function f() {}\nlet x = a".to_vec();
+        for _ in 0..before {
+            text.extend_from_slice(b">\n");
+        }
+        for i in 0..depth {
+            if reset && i == depth / 2 {
+                text.extend_from_slice(b";\n");
+            }
+            text.extend_from_slice(b"<\n");
+        }
+        text.extend_from_slice(b";\nfunction g() {}\n");
+        cases.push(("a.ts", text));
+    }
+    // Qualified names around their longest length (`MAX_QNAME_BYTES` is 1,000):
+    // functions in modules of 200-byte names nested three to five deep, and in four with
+    // a function name of 196 and 197 bytes (qualified names of exactly 1,000 and 1,001).
+    for (depth, last) in [(3, 200), (4, 196), (4, 197), (4, 200), (5, 200)] {
+        let name = "q".repeat(exo_syntax_rt::MAX_NAME_BYTES);
+        let mut text = Vec::new();
+        for _ in 0..depth {
+            text.extend_from_slice(format!("mod {name} {{\n").as_bytes());
+        }
+        text.extend_from_slice(format!("fn {}() {{}}\n", "f".repeat(last)).as_bytes());
+        for _ in 0..depth {
+            text.extend_from_slice(b"}\n");
+        }
+        cases.push(("a.rs", text));
+    }
+    // Up to the most symbols kept from one content (`MAX_SYMS_PER_FILE`), and one more.
+    for count in [exo_syntax_rt::MAX_SYMS_PER_FILE, exo_syntax_rt::MAX_SYMS_PER_FILE + 1] {
+        let mut text = Vec::new();
+        for i in 0..count {
+            text.extend_from_slice(format!("fn f{i:05}() {{}}\n").as_bytes());
+        }
+        cases.push(("a.rs", text));
+    }
+    // Names around their longest length.
+    for extra in [-1i64, 0, 1] {
+        let name = "n".repeat((exo_syntax_rt::MAX_NAME_BYTES as i64 + extra) as usize);
+        cases.push(("a.rs", format!("fn {name}() {{}}\nmod {name} {{\n    mod {name} {{\n        fn {name}() {{}}\n    }}\n}}\n").into_bytes()));
+    }
+    // Not UTF-8, in the middle of a symbol.
+    cases.push(("a.rs", b"fn f() {}\nfn \xe9() {}\n".to_vec()));
+    cases.push(("a.py", b"\xef\xbb\xbfdef f():\n    pass\n".to_vec()));
+    // How many contents gave symbols, and how many none (refused, or read with none:
+    // the empty content and the blank lines); the most symbols one gave.
+    let mut some = 0usize;
+    let mut none = 0usize;
+    let mut most = 0usize;
+    for (path, bytes) in &cases {
+        let n = same_symbols(path, bytes, "limits");
+        if n > 0 {
+            some += 1;
+        } else {
+            none += 1;
+        }
+        most = most.max(n);
+    }
+    assert!(some > 30 && none > 15, "some {some}, none {none}");
+    assert_eq!(most, exo_syntax_rt::MAX_SYMS_PER_FILE);
+}

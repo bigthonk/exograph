@@ -172,18 +172,53 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   `compress_to_vec-then-decompress_prefix_to_vec`: the `_to_vec` decoders on the
   vector, under a `limit` at least the data's length, give the data.
 - The round trip is against this crate's spec, which departs from the RFC text in the
-  ways listed below. The encoder writes only stored blocks and fixed-code blocks (by
-  reading the code: no path writes BTYPE 10), so the departures about dynamic blocks
-  do not bear on it, and the FDICT one makes the spec stricter. That leaves two: the
-  window one (below, with how the encoder keeps to it) and the length-258 one.
-  `length_symbol` has `ensures last { len ≡ 258 → result ≡ 28 }`, and its
-  only caller, `emit`, writes symbol `257 + result`, so by reading the code length 258 is
-  written as symbol 285, never as 284 with extra bits 31. The proved round trip does not
-  need this, since the spec accepts both.
+  ways listed below. The encoder writes either stored blocks or one fixed-code block
+  (`blocks`, next section), so the departures about dynamic blocks do not bear on it,
+  and the FDICT one makes the spec stricter. That leaves two, the window and the
+  length-258 ones, and `blocks` proves that the encoder keeps to the RFC on both. Like
+  the decoder's spec, `blocks` reads the length and distance tables from
+  `src/tables.rt` (`specs/Tables.antt`); those values are the tables of RFC 1951 3.2.5.
 - FLG `0x9d` for `0x9c` at level 6, CMF `0x79` for `0x78`, the trailer written with
   `to_le_bytes` (with the proof's field renamed to match), and `length_symbol`'s search
   started at symbol 284 each made the build fail. So did a false conclusion (`Ok []`)
   planted in `compress_to_vec-then-decompress_to_vec`.
+
+### What the encoder writes: no dynamic blocks, and matches within the window
+
+- `specs/Encoder.antt` states the shape of what the encoder writes:
+  - `Token`: a literal byte, or a match given by its length symbol (257 + l), the
+    extra bits, its distance symbol and those extra bits. `token_bits` gives its bits in
+    the fixed codes (3.2.6), with Huffman codes most significant bit first and extra
+    bits least significant first (3.1.1).
+  - `TokenOk`: a literal is below 256. A match has a length symbol below 286 and a
+    distance symbol below 30, with extra bits that fit. It never gives length 258 as
+    symbol 284 (RFC 1951 3.2.5 gives 284 lengths 227 to 257). Its distance,
+    `distance_base d + de`, is at most 32768, the window that CINFO 7 declares. That
+    bound is stated outright, though the distance code's range already implies it
+    (symbol 29 with 13 extra bits reaches 24577 + 8191 = 32768): with CINFO 7, the
+    largest window, a valid distance code cannot leave the window. So the new content of
+    `blocks` is the block types (no BTYPE 10 or 11), the symbol and extra-bit ranges,
+    and the length-258 rule; the window bound comes with them.
+  - `FixedBlock stream`: the bits of `stream` are BFINAL 1 and BTYPE 01, then tokens that
+    each meet `TokenOk`, the end-of-block code and zeros up to the byte.
+  - `StoredOrFixed content stream`: `stream` is `stored_stream content` (blocks of BTYPE
+    00) or a `FixedBlock`, and so never a block of BTYPE 10 or 11.
+- `emit`'s `decodes` also gives the token that it wrote, with `TokenOk`. The match's
+  distance bound comes from `is_match`'s `window`, and the length-258 rule from
+  `length_symbol`'s `last` (`proofs/EmitCode.antt`, with `match-token` in
+  `proofs/Tokens.antt`). `fixed`'s loop invariant keeps the list of tokens behind the
+  block's body.
+- `fixed` has `ensures blocks { Some n → specs.FixedBlock (take n out.new) }`; the
+  default tactic proves it from the loop invariant and the `writes` of
+  `literal_or_length` and `finish`. `deflate` has `ensures blocks { 2 ≤ result →
+  specs.StoredOrFixed data.now (take result out.new) }`.
+- `compress` has `ensures blocks`: when it writes a stream, the first byte is CMF 0x78
+  (CM 8, CINFO 7: a 32 KiB window), and the bytes between the two header bytes and the
+  4-byte trailer are `StoredOrFixed` for the data. `compress_to_vec` has the same
+  clause on its vector (`proofs/CompressCode.antt`).
+- BTYPE 10 written for 01 (`sink.put(2, 2)`) made the build fail at `fixed`'s `blocks`.
+  So did `is_match` accepting a distance of 32769 with its `window` clause dropped,
+  which fails `emit`'s token and `distance_symbol`'s `requires`.
 
 ### Prefix independence
 
@@ -249,8 +284,7 @@ from a literal reading of the RFCs:
 - HDIST is at most 29 (30 distance codes), as in zlib and the twin. RFC 1951 3.2.7 allows
   up to 32 codes, of which codes 30 and 31 never occur in data.
 - Length code 284 with extra bits 31 decodes to length 258, as in zlib. RFC 1951 3.2.5
-  lists 284 as lengths 227 to 257. The encoder never writes it (`length_symbol`'s
-  `last`).
+  lists 284 as lengths 227 to 257. The encoder never writes it (`blocks`: `TokenOk`).
 - Like zlib's `inftrees.c`, a literal/length or distance code may be incomplete only
   when it is one code of length 1. A distance code may also be empty. The
   code-length code must be complete. RFC 1951 does not state a rule for incomplete
@@ -259,18 +293,16 @@ from a literal reading of the RFCs:
   never uses one, and neither does the twin.
 - A match distance is checked only against the data decoded so far, not against the
   window that CINFO declares. RFC 1950 says a stream must not refer back further than
-  that window. `compress` declares CINFO 7 (32 KiB), and `is_match` ensures
-  `window { result ≡ true → distance ≤ 32768 }`; `emit` writes a match only when
-  `is_match` holds, so by reading the code no match it writes refers back further. The
-  proved round trip does not carry this bound.
+  that window. `compress` declares CINFO 7 (32 KiB), and its `blocks` proves that no
+  match it writes refers back further (`TokenOk`).
 
 ## Open goals
 
 - The encoder's bytes are not proved to be the Rust twin's; the differential tests
   check that at levels 0, 1, 3, 6 and 9. Nothing is proved about how well they
-  compress. By reading the code, the encoder never writes dynamic blocks. (Its
-  totality, bounds and round trip at every level are proved: see Proved. The
-  round-trip unit tests also check the round trip at levels 0 to 10.)
+  compress. (Its totality, bounds, round trip at every level and block types are
+  proved: see Proved. The round-trip unit tests also check the round trip at levels
+  0 to 10.)
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
   spec here is adapted from that example's spec, but this crate does not depend on the
   example (see Library gaps).

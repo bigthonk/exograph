@@ -9,9 +9,10 @@ mod FixedCode {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
 from Rattle.exo_inflate_rt.crate.proofs.Turns use fixed-deflates, runs-start, runs-step
+from Rattle.exo_inflate_rt.crate.proofs.Tokens use ok-snoc, tokens-snoc
 from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
 from Rattle.exo_inflate_rt.specs.Deflate use fixed_lengths
-from Rattle.exo_inflate_rt.specs.Encoder use sink_bits
+from Rattle.exo_inflate_rt.specs.Encoder use FixedBlock, sink_bits, tokens_bits
 from Rattle.exo_inflate_rt.specs.Huffman use word
 from native.List use drop, length, length-append, take, take-append_of_le, take-length
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
@@ -24,7 +25,8 @@ deflate-fixed-loop-at-init known =
     let p = known.put-2.ensures in
     (omega, known.new-chains.ensures.value.0, known.new-chains.ensures.value.1, omega p.value.0, p.value.1,
      p.fits.0, refl,
-     λ kept. (kept, ([], 0, omega, sym (append-nil (sink_bits s.out.old s.at s.word s.count)), runs-start)))
+     λ kept. (kept, ([], 0, omega, sym (append-nil (sink_bits s.out.old s.at s.word s.count)), runs-start,
+                     ([], tt, refl))))
 
 pub deflate-fixed-loop-at-preserved : needs.deflate-fixed-loop-at-preserved-goal
 deflate-fixed-loop-at-preserved known =
@@ -37,14 +39,18 @@ deflate-fixed-loop-at-preserved known =
     (walked.3, walked.6, walked.7, omega em.sink.0, em.sink.1, em.fits.0, em.keeps ∙ inv.6,
      λ kept.
        let e = em.decodes kept in
-       let (written, long, added, turn) = e.1 in
+       let (written, long, added, turn, tk) = e.1 in
+       let (tok, tok_ok, tok_is) = tk in
        let old = inv.7 e.0 in
-       let (body, turns, few, bits0, runs) = old.1 in
+       let (body, turns, few, bits0, runs, tl) = old.1 in
+       let (toks, all_ok, body_is) = tl in
        (old.0,
         (body ++ written, turns + 1, omega (few, long, length-append body written),
          added ∙ ap (λ l. l ++ written) bits0
          ∙ append_assoc (sink_bits start.out.old start.at start.word start.count) body written,
-         rw at_is (runs-step runs turn))))
+         rw at_is (runs-step runs turn),
+         (toks ++ [ tok ], ok-snoc toks tok all_ok tok_ok,
+          ap (λ x. x ++ written) body_is ∙ ap (λ x. tokens_bits toks ++ x) tok_is ∙ sym (tokens-snoc toks tok)))))
 
 pub deflate-fixed-returns-clause-decodes : needs.deflate-fixed-returns-clause-decodes-goal
 deflate-fixed-returns-clause-decodes known =
@@ -59,7 +65,7 @@ deflate-fixed-returns-clause-decodes known =
               let lw = known.literal_or_length.ensures.writes fw.0 in
               let inv = known.loop-at.invariant in
               let old = inv.7 lw.0 in
-              let (body, turns, few, bits0, runs) = old.1 in
+              let (body, turns, few, bits0, runs, tl) = old.1 in
               let p2 = known.put-2.ensures.writes old.0 in
               let p1 = known.put.ensures.writes p2.0 in
               let xs = known.args.data.now in
@@ -100,3 +106,17 @@ deflate-deflate-returns-then-len-bound-2-clause-decodes known = λ two.
       ap (take n) (known.end-out ∙ lent.1 ∙ ap (λ l. l ++ drop end known.args.out.old) known.end-room)
       ∙ take-append_of_le n wrote (drop end known.args.out.old) within in
     rw same (rw known.in-Some.is at known.fixed.ensures.decodes)
+
+-- ... and then what it wrote is the fixed block.
+pub deflate-deflate-returns-then-len-bound-2-clause-blocks :
+    needs.deflate-deflate-returns-then-len-bound-2-clause-blocks-goal
+deflate-deflate-returns-then-len-bound-2-clause-blocks known = λ two.
+    let n = known.in-Some.field-0 in
+    let wrote = known.borrow-fixed.new in
+    let lent = known.index-room.ensures.value in
+    let end = known.saturating_add-stored_len.result - 1 in
+    let within : n ≤ length wrote = rw known.borrow-fixed.length (rw known.in-Some.is at known.fixed.ensures.value) in
+    let same : take n known.args.out.new ≡ take n wrote =
+      ap (take n) (known.end-out ∙ lent.1 ∙ ap (λ l. l ++ drop end known.args.out.old) known.end-room)
+      ∙ take-append_of_le n wrote (drop end known.args.out.old) within in
+    rw same (inr (rw known.in-Some.is at known.fixed.ensures.blocks))

@@ -1,0 +1,43 @@
+-- The tokens of a fixed-code block (specs/Encoder.antt): appending one, and the bits of a
+-- match as `emit` writes them (`match_bits`, proofs/Turns.antt) as a token.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.exo_inflate_rt.crate.proofs.Turns use match_bits
+from Rattle.exo_inflate_rt.specs.Encoder use AllOk, Token, TokenOk, token_bits, tokens_bits
+from Rattle.exo_inflate_rt.specs.Tables use
+    distance_base, distance_bases, distance_extra, distance_extras, length_extra, length_extras
+from Rattle.exo_inflate_rt.types use
+    tables-DISTANCE_BASES, tables-DISTANCE_EXTRAS, tables-LENGTH_BASES, tables-LENGTH_EXTRAS
+
+from native.List use get_or
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub tokens-snoc : (ts : List Token) (t : Token) → tokens_bits (ts ++ [ t ]) ≡ tokens_bits ts ++ token_bits t
+tokens-snoc [] t = append-nil (token_bits t)
+tokens-snoc (u ∷ us) t =
+    ap (λ x. token_bits u ++ x) (tokens-snoc us t) ∙ sym (append_assoc (token_bits u) (tokens_bits us) (token_bits t))
+
+pub ok-snoc : (ts : List Token) (t : Token) → AllOk ts → TokenOk t → AllOk (ts ++ [ t ])
+ok-snoc [] t a k = (k, tt)
+ok-snoc (u ∷ us) t a k = (a.0, ok-snoc us t a.1 k)
+
+-- the spec's tables are the code's
+pub length_extra-is : (l : ℕ) → length_extra l ≡ get_or tables-LENGTH_EXTRAS l 0
+unfolding length_extra length_extras
+length_extra-is l = refl
+
+pub distance_extra-is : (d : ℕ) → distance_extra d ≡ get_or tables-DISTANCE_EXTRAS d 0
+unfolding distance_extra distance_extras
+distance_extra-is d = refl
+
+pub distance_base-is : (d : ℕ) → distance_base d ≡ get_or tables-DISTANCE_BASES d 0
+unfolding distance_base distance_bases
+distance_base-is d = refl
+
+-- a match as `emit` writes it is the token of its symbols and extra bits
+pub match-token : (l len d dist : ℕ)
+    → match_bits l len d dist
+      ≡ token_bits (inr (l, len - get_or tables-LENGTH_BASES l 0, d, dist - get_or tables-DISTANCE_BASES d 0))
+match-token l len d dist = rw (length_extra-is l, distance_extra-is d) refl

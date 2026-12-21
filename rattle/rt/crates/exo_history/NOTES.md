@@ -7,8 +7,9 @@ signals, trailers, `.mailmap`, `CODEOWNERS`), the index's other rows and their b
 (the codec), the run postings, the git-ai notes, the ingest that writes an index's rows from a
 repository (`build`, `extend`, `refresh_notes`), and the queries that answer from an
 index (`log`, `commit`, `signals`, `activity`, `churn`, `owners`, `resolve_when`), and
-the two that read file contents again (`blame`, `pickaxe`). The
-port goes on in a series of PRs; see "Port status". It is written in plain
+the two that read file contents again (`blame`, `pickaxe`), with the symbols of eleven
+languages (`SyntaxExtractor`, on `exo_code_rt` and `exo_syntax_rt`). The
+port was done in a series of PRs; see "Port status". It is written in plain
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_history_rt`, so that its differential tests can link the Rust twin beside it.
 
@@ -34,7 +35,7 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `model.rt`: `PARSER_SET`, `AI_NOTES_REF`, `DEFAULT_MAX_TEXT_BYTES`, `Strings` (`len`, `is_empty`, `get`, `push`, and `find`), `People`, `ChangeStatus`, `ChangeRow`, `SymKey`, `Touch` (`letter`, `code`, `from_code`), `TouchRow`, `ContribRow`, `AttrRow`, `NoteRows`, `Index` (`new`, `head`, `commit_seq`, `parents_of`, `changes_of`, `change_at`, `touches_of`, `trailers_of`, `note_contribs_of`, `attrs_of`, `symkey`, `cmp_symkeys`) | `model.rs` | The index's rows, the string pool and the lookups by commit |
 | `codec.rt`: `FORMAT_VERSION`, `CodecError` (`message`), `encode`, `decode`, `fnv1a` | `codec.rs` (with `exo_text::run::fnv1a`) | The index as bytes, the same bytes as the twin's, and every check of `decode` |
 | `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`) | `postings.rs` | The commits of a path or a symbol as sorted-run postings |
-| `delta.rt`: `SymbolSpan`, `Extractor`, `NoSymbols`, `Opaque`, `Content`, `Contents` (`new`, `sides`, `text`, `delta`), `MAX_DIFF_BYTES`, `Delta` (`none`), `is_binary`, `line_hunks`, `symbol_touches` | `delta.rs` | One changed path's two contents, line counts and touched symbols, with `exo_diff_rt`'s line diff |
+| `delta.rt`: `SymbolSpan`, `Extractor`, `NoSymbols`, `SyntaxExtractor`, `Opaque`, `Content`, `Contents` (`new`, `sides`, `text`, `delta`), `MAX_DIFF_BYTES`, `Delta` (`none`), `is_binary`, `line_hunks`, `symbol_touches` | `delta.rs` | One changed path's two contents, line counts and touched symbols, with `exo_diff_rt`'s line diff |
 | `query.rt`: `CHURN_DAYS`, `DETAIL_MAX_FILES`, `DETAIL_MAX_SYMBOLS`, `SymbolLookup`, `View`, `AuthorFilter`, `HistoryQuery`, `FileChange`, `SymbolTouch`, `Contrib`, `Commit`, `Signals`, `ActivityGroup`, `ActivityTally`, `Churn`, `ResolvedAs`, `Resolved`, `WhenBound`, `resolve_when`, `range_of`, `range_of_log`, `walk_source`, `walk_of`, `PathSpec`, `changes_matching`, `author_filter_unsupported`, `person_key`, `Filter` (`build`, `kind_of`, `has_signal`, `accepts_symbol`, `accepts_author`, `accepts_scope`, `accepts`, `accepts_scope_any_parent`, `accepts_any_parent`, `person`), `bound_detail`, `without_detail`, `to_commit`, `commit`, `log`, `signals`, `activity_tallies`, `activity`, `churn`, `owners`, `author_keys` | `query.rs` | The queries: a `When` resolved, the filters of a `history` call, and the answers built from index rows |
 | `rows.rt`: `RefStats`, `build`, `extend`, `refresh_notes` | `ingest.rs` | The whole index from a `Repository` and an `Extractor`: the graph (by `ingest.rt`), then each new commit's people, changes, symbol touches, trailer rows, the sorted symbol keys and the note rows |
 | `blame.rt`: `FileHistory` (an `exo_diff_rt::History`), `BlameSpan`, `blame_hunks`, `blame` | `blame.rs` | Which commit last changed each line of a file, with `exo_diff_rt::blame` |
@@ -52,19 +53,19 @@ with `GitRepository`, `delta.rs` with `NoSymbols`, and the queries of `query.rs`
 `exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`) (PR #169), the rest of
 `ingest.rs` (`rows.rt`: `build`, `extend` and `refresh_notes` fill every row of the
 index, with `NoSymbols` or any `Extractor`; PR #215), the diffing functions made total
-once `exo_diff_rt` was (PR #226), and in this PR `blame.rs` and `pickaxe.rs`. Every
-public function of the twin has a counterpart here but `source::reachable` (which
-nothing in the twin calls) and `postings::encoded_len`, and of its public types all but
-`SyntaxExtractor` (see below) and `RepoSource` (here `GitRepository`). Its `testkit`
-(the in-memory `MemRepo`) has none either: the tests here use the twin's. The twin's
+once `exo_diff_rt` was (PR #226), `blame.rs` and `pickaxe.rs` (PR #276), and in this
+PR the twin's `SyntaxExtractor`: the language of a path (or of a `#!` line) from
+`exo_code_rt::detect_lang` (`//rt/crates/exo_code:exo_code_rt`) and the definitions
+from `exo_syntax_rt::extract` (`//rt/crates/exo_syntax:exo_syntax_rt`, all eleven
+languages since its PR #186), where the twin reads the Rust `exo_code` and
+`exo_syntax`. Until this PR the ingest here was tested with the twin's extractor
+wrapped as an `Extractor` (decided with the coordinator, issue #10). With it the port
+is complete: every public function of the twin has a counterpart here but
+`source::reachable` (which nothing in the twin calls) and `postings::encoded_len`, and
+every public type but `RepoSource` (here `GitRepository`). Its `testkit` (the
+in-memory `MemRepo`) has none either: the tests here use the twin's. The twin's
 `ingest::build` and `extend` are `rows::build` and `extend` here; `ingest.rt` keeps
-the commit graph's numbering, which they call. Still to come:
-
-- symbols: the twin's `SyntaxExtractor` reads eleven languages with the Rust
-  `exo_syntax`, and `exo_syntax_rt` now reads all eleven too (PR #186). An extractor
-  over it plugs into `Extractor` (same shape as the twin's trait), so that the index's
-  symbol rows are the twin's. Until it lands the deltas here find no symbols (decided
-  with the coordinator, issue #10).
+the commit graph's numbering, which they call.
 
 `gitload` reads repositories with `exo_git_rt` (`//rt/crates/exo_git:exo_git_rt`), and
 the change rows use its `ChangeStatus` (PR #128). Ids stay this crate's `oid::Oid`, a
@@ -77,7 +78,9 @@ queries, the deltas, the ingest (`build`, `extend`, `refresh_notes`), `load_thro
 and `load_new` are written over the `Repository` trait and are total over any
 implementation, with `exo_diff_rt`'s line diff, which is total too (it was not when
 the deltas and the queries were ported, so the diffing functions were `#[partial]`
-until PR #226). `blame` and `pickaxe` are total over any `Repository` too.
+until PR #226). `blame` and `pickaxe` are total over any `Repository` too, and
+`SyntaxExtractor` is total, as `exo_code_rt::detect_lang` and `exo_syntax_rt::extract`
+are.
 
 ## What is proved
 
@@ -325,8 +328,8 @@ With a contract it also proves:
   but no clause carries that through the loop), and neither does `annotated_commit`.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
   `src/tests_text.rt`, `src/differential_text.rt`, `src/differential_codec.rt`,
-  `src/differential_notes.rt`, `src/differential_queries.rt`, `src/differential_rows.rt` and
-  `src/differential_blame.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
+  `src/differential_notes.rt`, `src/differential_queries.rt`, `src/differential_rows.rt`,
+  `src/differential_blame.rt` and `src/differential_symbols.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -427,8 +430,11 @@ except where a point below names an input on which they differ.
   ids (`OidTable`), and the twin's cache of the last 4,096 symbol lists is not kept: an
   extractor is pure, so it changes only the work. `is_binary` is `exo_diff_rt`'s, as
   the twin's is `exo_diff`'s. `by_key` orders spans by binary
-  insertion, and `symbol_touches` merges with explicit positions. Only `NoSymbols` is
-  here (see Port status).
+  insertion, and `symbol_touches` merges with explicit positions. `SyntaxExtractor`
+  reads the language and the definitions with `exo_code_rt` and `exo_syntax_rt`, which
+  are tested against the Rust `exo_code` and `exo_syntax` in their own crates; their
+  differences, if any, are theirs (see their NOTES), and the tests here compare the
+  symbols that come out.
 - **Queries.** The twin's `HashMap`s and `HashSet`s become sorted lists searched by
   halving: the activity groups are kept sorted by key as they arrive (the twin sorts its
   arrival-order list at the end, so the results are the same), each group's authors are
@@ -505,7 +511,7 @@ except where a point below names an input on which they differ.
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 95 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 98 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -720,8 +726,8 @@ second parent is lost, and ignoring the second parent (by
   twin's story, 24 random histories of `MemRepo` (the codec tests' corpus: trees past
   the budget, notes in both path forms, a notes commit past the budget), the story with
   `b2` (a merge's second parent) lost and the story with its root lost. A build from
-  every commit each reaches, with the twin's `SyntaxExtractor` (wrapped as an
-  `Extractor` here, so with symbol rows) and `NoSymbols` at the default text limit, and
+  every commit each reaches, with `SyntaxExtractor` on each side (this crate's here,
+  the twin's there, so with symbol rows) and `NoSymbols` at the default text limit, and
   with symbols at 16 bytes: over 300 indexes, over 100 with touches, over 20 with notes
   and over 20 with skipped commits, and heads the repository lost refused alike. Then
   `extend` from every story commit to every other (in all three stories), and 12
@@ -878,6 +884,42 @@ empty (each by `scans_and_blames_with_a_blob_lost_since_the_index_are_the_twins`
 after a fourth, a commit with no matching line kept when the pattern has no
 expressions (the same test).
 
+- `src/differential_symbols.rt` (3), `SyntaxExtractor` against the twin's (the
+  symbols' names, kinds and lines, in order). `the_twins_extractor_tests_pass`: the
+  twin's unit test, and the tags of both extractors. `symbols_are_the_twins`: fifteen
+  snippets (classes, nested functions, methods, enums, interfaces, modules and
+  templates in the eleven languages, and four files read by their `#!` line) each
+  under 54 paths (every extension and well-known name `exo_code_rt` detects, some
+  extensions in upper case, well-known names in another case, which it does not
+  detect, and other paths it does not detect), so that every parser also reads the other languages;
+  all eleven languages give symbols, over 1,000 in all. Then 6,000 snippets mangled
+  one to three times (cut, spliced with brackets, quotes, comments, keywords, CRLF,
+  non-ASCII, a byte that is not UTF-8 and NUL, a span dropped, a line repeated, lines of
+  another snippet spliced in) under a random path: over 5,000 symbols.
+  `symbols_at_the_limits_are_the_twins`: the empty content, a line of 4,094 to 4,098
+  bytes (`MAX_LINE_BYTES` is 4,096), lines of 205 bytes in contents of 4,094 to 4,097
+  bytes (a mean line length past 200 is refused from 4,096 bytes: 4,094 and 4,095 are
+  read, 4,096 and 4,097 not), lines of 195 to 205 bytes in contents of 19 to 22 lines
+  (widths 200 and 201 straddle the mean), a mean of exactly 200 and just past it (the
+  remainder decides; the last line ended or not), brackets nested 4,999 to 5,001 deep
+  in Rust and in Python, angle brackets nested 4,999 to 5,001 deep in TypeScript
+  (after closing ones, and 6,000 with a `;` halfway, which starts them again),
+  functions in modules nested three to five deep with 200-byte names, and with
+  qualified names of exactly 1,000 and 1,001 bytes (`MAX_QNAME_BYTES` is 1,000), contents of exactly `MAX_PARSE_BYTES` and one byte more, 50,000 and
+  50,001 functions (`MAX_SYMS_PER_FILE`: both give 50,000), names of 199 to 201 bytes
+  (`MAX_NAME_BYTES` is 200) in nested modules, a byte that is not UTF-8 and a BOM:
+  over 30 give symbols and over 15 none (refused, or blank), alike.
+  The ingest tests of `differential_rows.rt` build with this extractor on this side
+  and the twin's on the other (they used the twin's on both until this PR), so the
+  symbol keys and touches of over 300 indexes are compared too.
+
+Each of these bugs, planted alone in `SyntaxExtractor`, was caught: another tag (by the
+extractor tests and seven ingest tests), the name for the qualified name, the `#!` line
+not read (each by `symbols_are_the_twins`), the start and end lines swapped (by all
+three symbol tests and four ingest tests) and the first symbol dropped (by all three
+and six ingest tests); after review, the symbols past the 45,000th dropped
+(`symbols_at_the_limits_are_the_twins`).
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -936,29 +978,30 @@ expressions (the same test).
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (26 files, tests aside) | 9,500 | 7,641 |
+| Code | `src/` (26 files, tests aside) | 9,536 | 7,671 |
 | Specs | `specs/*.antt` | 177 | 112 |
 | Proofs | `proofs/*.antt` | 1,100 | 905 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 6,368 | 5,624 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 6,676 | 5,884 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
 `mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
-crate, `exo_history_text_rt`, once the queries that read them are ported here and the
-dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
+crate, `exo_history_text_rt`, which this crate (the ingest and the queries read them)
+would then depend on. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
 all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,705
 lines of code, 19 of specs, 66 of proofs and 761 of tests; they read the commit graph's
 rows, so they stay in this crate. The notes are 640 lines of code, 10 of specs, 65 of
 proofs and 375 of tests. The `Repository` trait, the deltas and the queries
-(`repository.rt`, `delta.rt`, `query.rt`) are 2,400 lines of code, 92 of proofs (loop
-invariants) and 1,270 of tests; the queries read every part of the crate, so they stay.
-The ingest (`rows.rt`) is 610 lines of code, 48 of proofs (loop invariants) and 869 of
+(`repository.rt`, `delta.rt`, `query.rt`) are 2,434 lines of code, 92 of proofs (loop
+invariants) and 1,276 of tests; the queries read every part of the crate, so they stay.
+The ingest (`rows.rt`) is 610 lines of code, 48 of proofs (loop invariants) and 848 of
 tests; it writes every row, so it stays too. Blame and the pickaxe (`blame.rt`,
 `pickaxe.rt`) are 566 lines of code, 18 of proofs (loop invariants) and 730 of tests;
-they answer from the index and the repository, as the queries do.
+they answer from the index and the repository, as the queries do. `SyntaxExtractor`
+adds 34 lines to `delta.rt`; its tests are 329 lines.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 100 s and runs the 95 tests in about 12 seconds. A `.dev` run
+the test harness in about 40 to 100 s and runs the 98 tests in about 10 seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

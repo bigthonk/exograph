@@ -8,7 +8,9 @@ pub struct Span {
 }
 
 impl Span {
-    pub fn new(start: usize, end: usize) -> Span {
+    pub fn new(start: usize, end: usize) -> Span
+        ensures { (result.start ≡ start) × (result.end ≡ end) }
+    {
         Span { start, end }
     }
 

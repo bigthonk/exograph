@@ -10,7 +10,7 @@ from RattleLanguage.Target use address_space
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], cond, false, length, refl, true, ℕ, ⊤,
     ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
-from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, replicate, set
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, replicate, set, length-set
 from std.Option use some-injective
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
@@ -19,10 +19,9 @@ from Rattle.exo_diff_rt.crate.proofs use get_or_some
 from Rattle.exo_diff_rt.crate.proofs.Keep use seg_add, seg_cons, seg_snoc
 from Rattle.exo_diff_rt.crate.needs use
     histogram-impl-Occurrences-populate-loop-i-preserved-goal, histogram-impl-Occurrences-clear-loop-i-preserved-goal,
-    histogram-find_lcs-loop-pos-init-goal, histogram-update_lcs-loop-anchor-init-goal,
-    histogram-update_lcs-loop-start1-init-goal, histogram-update_lcs-loop-start1-preserved-goal,
-    histogram-update_lcs-loop-end1-init-goal, histogram-update_lcs-loop-end1-preserved-goal,
-    histogram-update_lcs-loop-anchors_left-preserved-goal, histogram-update_lcs-loop-anchor-preserved-goal
+    histogram-find_lcs-loop-pos-init-goal, histogram-update_lcs-loop-start1-init-goal,
+    histogram-update_lcs-loop-start1-preserved-goal, histogram-update_lcs-loop-end1-init-goal,
+    histogram-update_lcs-loop-end1-preserved-goal, histogram-update_lcs-loop-anchor-preserved-goal
 
 -- ---- Small tools
 
@@ -153,38 +152,47 @@ histogram-impl-Occurrences-populate-loop-i-preserved known =
     let lt0 : known.args.b0 < known.loop-i.i = known.loop-i-test.is in
     let up : known.loop-i.i ≡ i + 1 = omega in
     let tok = known.token.result in
-    let x = known.in_ok-elem.field-0 in
-    let bt : get_or B i 0 ≡ tok =
-      get_or_some B i x (known.elem.ensures.got x known.in_ok-elem.is) ∙ sym known.token.is in
+    let x = known.element-before.value in
+    let bt : get_or B i 0 ≡ tok = get_or_some B i x known.element-before.is ∙ sym known.token.is in
     let F0 = known.loop-i.self-first in
     let N0 = known.loop-i.self-next in
-    let f = known.in_ok-first.field-0 in
+    let C0 = known.loop-i.self-count in
+    let f = known.element-value.value in
     let gf : get_elem? F0 tok ≡ Some f =
-      subst (λ xs. get_elem? xs tok ≡ Some f) known.deref.ensures.value
-        (known.elem-first.ensures.got f known.in_ok-first.is) in
+      subst (λ xs. get_elem? xs tok ≡ Some f) known.deref-first.ensures.value known.element-value.is in
     let ff : get_or F0 tok 4294967295 ≡ f = got_any F0 tok f 4294967295 gf in
-    let wn : known.deref_mut.result.new ≡ set known.deref_mut.result.old i f =
-      known.put.ensures.written known.in_ok-put.is in
     let N1 : known.borrow-deref_mut.new ≡ set N0 i f =
-      sym known.deref_mut.ensures.after ∙ wn ∙ ap (λ l. set l i f) known.deref_mut.ensures.before in
-    let nl : i < length N0 =
-      subst (λ l. i < length l) known.deref_mut.ensures.before (known.put.ensures.inside known.in_ok-put.is) in
-    let at = known.in_ok-at.field-0 in
-    let at_is : at ≡ i = grind (known.try_from.ensures.value, known.map_err-at.ensures.value, known.in_ok-at.is) in
-    let wf : known.deref_mut-2.result.new ≡ set known.deref_mut-2.result.old tok at =
-      known.put-2.ensures.written known.in_ok-put-2.is in
-    let F1 : known.borrow-deref_mut-2.new ≡ set F0 tok at =
-      sym known.deref_mut-2.ensures.after ∙ wf ∙ ap (λ l. set l tok at) known.deref_mut-2.ensures.before in
-    let tl : tok < length F0 =
-      subst (λ l. tok < length l) known.deref_mut-2.ensures.before (known.put-2.ensures.inside known.in_ok-put-2.is) in
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l i f) known.deref_mut.ensures.before in
+    let q = known.requires.unnamed-2 in
+    let qb : b1 ≤ length B = q.1 in
+    let top0 : known.loop-i.i ≤ b1 = inv.1 in
+    let iB : i < length B = omega in
+    let n6 : length N0 ≡ length B = inv.6 in
+    let nl : i < length N0 = omega in
+    let F1 : known.borrow-deref_mut-2.new ≡ set F0 tok i =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l tok i) known.deref_mut-2.ensures.before in
+    let tb : get_or B i 0 < length known.args.self.old.first = known.requires.unnamed-3.2 i iB in
+    let f4 : length F0 ≡ length known.args.self.old.first = inv.4 in
+    let tl : tok < length F0 = omega in
     let fin : firsts_in F0 B (i + 1) b1 = subst (λ k. firsts_in F0 B k b1) up inv.2 in
     let nin : nexts_in N0 B (i + 1) (i + 1) b1 = subst (λ k. nexts_in N0 B k k b1) up inv.3 in
     let top : known.loop-i.i ≤ b1 = inv.1 in
     let ib : i < b1 = omega in
-    let st = pop_step F0 N0 B i b1 tok f at fin nin ib bt ff tl nl at_is in
+    let st = pop_step F0 N0 B i b1 tok f i fin nin ib bt ff tl nl refl in
+    let cl : length known.if-deref-le63.self-count ≡ length C0 =
+      elim known.if-deref-le63.branch [
+      | inl way ↦
+          ap length (way.self-count-is ∙ sym way.deref_mut-then-deref-le63.ensures.after ∙ way.end-value-3)
+            ∙ length-set way.deref_mut-then-deref-le63.result.old tok (way.element-value-5.value + 1)
+            ∙ ap length way.deref_mut-then-deref-le63.ensures.before
+      | inr way ↦ ap length way.self-count-is
+      ] in
+    let fl : length known.borrow-deref_mut-2.new ≡ length F0 = ap length F1 ∙ length-set F0 tok i in
+    let nl2 : length known.borrow-deref_mut.new ≡ length N0 = ap length N1 ∙ length-set N0 i f in
     (omega, omega,
       subst (λ l. firsts_in l B i b1) (sym F1) st.0,
-      subst (λ l. nexts_in l B i i b1) (sym N1) st.1)
+      subst (λ l. nexts_in l B i i b1) (sym N1) st.1,
+      fl ∙ inv.4, cl ∙ inv.5, nl2 ∙ inv.6)
 
 pub histogram-impl-Occurrences-clear-loop-i-preserved {𝓁} :
     histogram-impl-Occurrences-clear-loop-i-preserved-goal {𝓁}
@@ -192,26 +200,34 @@ histogram-impl-Occurrences-clear-loop-i-preserved known =
     let B = known.args.before.now in
     let b1 = known.args.b1 in
     let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
     let tok = known.token.result in
-    let x = known.in_ok-elem.field-0 in
-    let bt : get_or B i 0 ≡ tok =
-      get_or_some B i x (known.elem.ensures.got x known.in_ok-elem.is) ∙ sym known.token.is in
+    let x = known.element-before.value in
+    let bt : get_or B i 0 ≡ tok = get_or_some B i x known.element-before.is ∙ sym known.token.is in
     let F0 = known.loop-i.self-first in
-    let wf : known.deref_mut.result.new ≡ set known.deref_mut.result.old tok 4294967295 =
-      known.put.ensures.written known.in_ok-put.is in
+    let C0 = known.loop-i.self-count in
     let F1 : known.borrow-deref_mut.new ≡ set F0 tok 4294967295 =
-      sym known.deref_mut.ensures.after ∙ wf ∙ ap (λ l. set l tok 4294967295) known.deref_mut.ensures.before in
-    let tl : tok < length F0 =
-      subst (λ l. tok < length l) known.deref_mut.ensures.before (known.put.ensures.inside known.in_ok-put.is) in
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ l. set l tok 4294967295) known.deref_mut.ensures.before in
+    let C1 : known.borrow-deref_mut-2.new ≡ set C0 tok 0 =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l tok 0) known.deref_mut-2.ensures.before in
     let lt : i < b1 = known.loop-i-test.is in
+    let qb : b1 ≤ length B = known.requires.unnamed-2.1 in
+    let iB : i < length B = omega in
+    let tb : get_or B i 0 < length known.args.self.old.first = known.requires.unnamed-3.2 i iB in
+    let f1 : length F0 ≡ length known.args.self.old.first = inv.1 in
+    let tl : tok < length F0 = omega in
     let rb = known.ranges.b1 in
     let aw = known.wide_words.address_space in
     let r64 : b1 < 2 ^ 64 = omega in
     let im : (i + 1) % 2 ^ 64 ≡ i + 1 = omega in
     let ii : (i + 1) % address_space known.target ≡ i + 1 = ap (λ M. (i + 1) % M) aw ∙ im in
-    subst (λ l. firsts_in l B ((i + 1) % address_space known.target) b1) (sym F1)
+    let fl : length known.borrow-deref_mut.new ≡ length F0 = ap length F1 ∙ length-set F0 tok 4294967295 in
+    let cl : length known.borrow-deref_mut-2.new ≡ length C0 = ap length C1 ∙ length-set C0 tok 0 in
+    (subst (λ l. firsts_in l B ((i + 1) % address_space known.target) b1) (sym F1)
       (subst (λ k. firsts_in (set F0 tok 4294967295) B k b1) (sym ii)
-        (clear_step F0 B i b1 tok known.loop-i.invariant bt tl))
+        (clear_step F0 B i b1 tok inv.0 bt tl)),
+     fl ∙ inv.1, cl ∙ inv.2)
 
 -- ---- Stretches
 
@@ -285,22 +301,6 @@ histogram-find_lcs-loop-pos-init known =
     let qa : known.args.r.a0 ≤ known.args.r.a1 = q.1 in
     (omega, omega, (omega, omega, omega, omega, refl))
 
-pub histogram-update_lcs-loop-anchor-init {𝓁} : histogram-update_lcs-loop-anchor-init-goal {𝓁}
-histogram-update_lcs-loop-anchor-init known =
-    let B = known.args.before.now in
-    let tok = known.args.token in
-    let x = known.in_ok-anchor.field-0 in
-    let g : get_elem? known.args.occ.now.first tok ≡ Some x =
-      subst (λ xs. get_elem? xs tok ≡ Some x) known.deref.ensures.value
-        (known.elem-anchor.ensures.got x known.in_ok-anchor.is) in
-    let fx : get_or known.args.occ.now.first tok 4294967295 ≡ x = got_any _ tok x 4294967295 g in
-    let na : known.in_ok-next_after.field-0 ≡ known.args.after_pos + 1 =
-      grind (known.checked_add.ensures.value, known.ok_or-next_after.ensures.value, known.in_ok-next_after.is) in
-    (omega, omega, known.requires.unnamed-4, λ ne.
-      let r = known.requires.unnamed-1 tok (λ e. ne (sym fx ∙ e)) in
-      (subst (λ k. known.args.r.b0 ≤ k) fx r.0, subst (λ k. k < known.args.r.b1) fx r.1,
-        ap (λ k. get_or B k 0) (sym fx) ∙ r.2))
-
 pub histogram-update_lcs-loop-start1-init {𝓁} : histogram-update_lcs-loop-start1-init-goal {𝓁}
 histogram-update_lcs-loop-start1-init known =
     let ne : known.loop-anchor.anchor ≢ 4294967295 = known.loop-anchor-test.is in
@@ -323,18 +323,11 @@ histogram-update_lcs-loop-start1-preserved known =
     let T = known.args.after_pos in
     let c1 : known.args.r.b0 < s1 = known.if-start1-b0.is in
     let c2 : known.args.r.a0 < s2 = known.if-start2-a0.is in
-    let l = known.in_ok-left.field-0 in
-    let l_is : l ≡ s1 - 1 =
-      grind (known.checked_sub.ensures.value, known.ok_or-left.ensures.value, known.in_ok-left.is) in
-    let rr = known.in_ok-right.field-0 in
-    let r_is : rr ≡ s2 - 1 =
-      grind (known.checked_sub-then-start2-a0.ensures.value, known.ok_or-right.ensures.value, known.in_ok-right.is) in
-    let x = known.in_ok-elem-2.field-0 in
-    let y = known.in_ok-elem-3.field-0 in
-    let bx : get_or B l 0 ≡ x = get_or_some B l x (known.elem-then-start2-a0.ensures.got x known.in_ok-elem-2.is) in
-    let ay : get_or A rr 0 ≡ y = get_or_some A rr y (known.elem-then-start2-a0-2.ensures.got y known.in_ok-elem-3.is) in
-    let hd : get_or B (s1 - 1) 0 ≡ get_or A (s2 - 1) 0 =
-      ap (λ k. get_or B k 0) (sym l_is) ∙ bx ∙ known.if-elem-elem.is ∙ sym ay ∙ ap (λ k. get_or A k 0) r_is in
+    let x = known.element-before.value in
+    let y = known.element-after.value in
+    let bx : get_or B (s1 - 1) 0 ≡ x = get_or_some B (s1 - 1) x known.element-before.is in
+    let ay : get_or A (s2 - 1) 0 ≡ y = get_or_some A (s2 - 1) y known.element-after.is in
+    let hd : get_or B (s1 - 1) 0 ≡ get_or A (s2 - 1) 0 = bx ∙ known.if-before-after.is ∙ sym ay in
     let b0 : known.loop-start1.budget.left ≤ known.borrow-spend.new.left = inv.0 in
     let b1 : known.borrow-spend-then-start2-a0.new.left ≤ known.loop-start1.budget.left =
       known.spend-then-start2-a0.ensures.kept in
@@ -359,12 +352,10 @@ histogram-update_lcs-loop-end1-init known =
     let e : known.anchor_pos.result ≡ known.loop-anchor.anchor = known.anchor_pos.is in
     let q = known.requires.unnamed-3 in
     let q1 : known.args.after_pos < known.args.r.a1 = q.1 in
-    let e1 : known.in_ok-end1.field-0 ≡ known.anchor_pos.result + 1 =
-      grind (known.checked_add-2.ensures.value, known.ok_or-end1.ensures.value, known.in_ok-end1.is) in
-    let e2 : known.in_ok-end2.field-0 ≡ known.args.after_pos + 1 =
-      grind (known.checked_add-3.ensures.value, known.ok_or-end2.ensures.value, known.in_ok-end2.is) in
+    let e1 : known.end1.result ≡ known.anchor_pos.result + 1 = known.end1.is in
+    let e2 : known.end2.result ≡ known.args.after_pos + 1 = known.end2.is in
     (omega, omega, omega, omega, omega, omega,
-      seg_zero2 known.args.before.now known.args.after.now known.in_ok-end1.field-0 known.in_ok-end2.field-0)
+      seg_zero2 known.args.before.now known.args.after.now known.end1.result known.end2.result)
 
 pub histogram-update_lcs-loop-end1-preserved {𝓁} : histogram-update_lcs-loop-end1-preserved-goal {𝓁}
 histogram-update_lcs-loop-end1-preserved known =
@@ -373,52 +364,30 @@ histogram-update_lcs-loop-end1-preserved known =
     let inv = known.loop-end1.invariant in
     let e1 = known.loop-end1.end1 in
     let e2 = known.loop-end1.end2 in
-    let i1 = known.in_ok-end1.field-0 in
-    let i2 = known.in_ok-end2.field-0 in
+    let i1 = known.end1.result in
+    let i2 = known.end2.result in
     let c1 : e1 < known.args.r.b1 = known.if-end1-b1.is in
     let c2 : e2 < known.args.r.a1 = known.if-end2-a1.is in
-    let x = known.in_ok-elem-6.field-0 in
-    let y = known.in_ok-elem-7.field-0 in
-    let bx : get_or B e1 0 ≡ x = get_or_some B e1 x (known.elem-then-end2-a1.ensures.got x known.in_ok-elem-6.is) in
-    let ay : get_or A e2 0 ≡ y = get_or_some A e2 y (known.elem-then-end2-a1-2.ensures.got y known.in_ok-elem-7.is) in
-    let mid : get_or B e1 0 ≡ get_or A e2 0 = bx ∙ known.if-elem-elem-then-end2-a1.is ∙ sym ay in
-    let n1 : known.in_ok-end1-2.field-0 ≡ e1 + 1 =
-      grind (known.checked_add-then-elem-elem.ensures.value, known.ok_or-end1-then-elem-elem.ensures.value,
-        known.in_ok-end1-2.is) in
-    let n2 : known.in_ok-end2-2.field-0 ≡ e2 + 1 =
-      grind (known.checked_add-then-elem-elem-2.ensures.value, known.ok_or-end2-then-elem-elem.ensures.value,
-        known.in_ok-end2-2.is) in
+    let x = known.element-before.value in
+    let y = known.element-after.value in
+    let bx : get_or B e1 0 ≡ x = get_or_some B e1 x known.element-before.is in
+    let ay : get_or A e2 0 ≡ y = get_or_some A e2 y known.element-after.is in
+    let mid : get_or B e1 0 ≡ get_or A e2 0 = bx ∙ known.if-before-after-then-end2-a1.is ∙ sym ay in
+    let n1 : known.end1-2.result ≡ e1 + 1 = known.end1-2.is in
+    let n2 : known.end2-2.result ≡ e2 + 1 = known.end2-2.is in
     let b0 : known.loop-end1.budget.left ≤ known.loop-start1.budget.left = inv.0 in
-    let b1 : known.borrow-spend-then-elem-elem.new.left ≤ known.loop-end1.budget.left =
-      known.spend-then-elem-elem.ensures.kept in
+    let b1 : known.borrow-spend-then-before-after.new.left ≤ known.loop-end1.budget.left =
+      known.spend-then-before-after.ensures.kept in
     let j1 : i1 ≤ e1 = inv.1 in
     let j2 : e1 ≤ known.args.r.b1 = inv.2 in
     let j3 : i2 ≤ e2 = inv.3 in
     let j4 : e2 ≤ known.args.r.a1 = inv.4 in
     let j5 : e1 - i1 ≡ e2 - i2 = inv.5 in
     let sg = fwd_step B A i1 i2 e1 e2 j1 j3 j5 inv.6 mid in
-    let sg2 : seg B i1 (known.in_ok-end1-2.field-0 - i1) ≡ seg A i2 (known.in_ok-end2-2.field-0 - i2) =
-      subst (λ k. seg B i1 (k - i1) ≡ seg A i2 (known.in_ok-end2-2.field-0 - i2)) (sym n1)
+    let sg2 : seg B i1 (known.end1-2.result - i1) ≡ seg A i2 (known.end2-2.result - i2) =
+      subst (λ k. seg B i1 (k - i1) ≡ seg A i2 (known.end2-2.result - i2)) (sym n1)
         (subst (λ k. seg B i1 ((e1 + 1) - i1) ≡ seg A i2 (k - i2)) (sym n2) sg) in
     (omega, omega, omega, omega, omega, omega, sg2)
-
-pub histogram-update_lcs-loop-anchors_left-preserved {𝓁} :
-    histogram-update_lcs-loop-anchors_left-preserved-goal {𝓁}
-histogram-update_lcs-loop-anchors_left-preserved known =
-    let B = known.args.before.now in
-    let inv = known.loop-anchors_left.invariant in
-    let p = known.loop-anchors_left.anchor in
-    let x = known.in_ok-anchor-2.field-0 in
-    let ne : x ≢ 4294967295 = known.if-anchor-eq4294967295.is in
-    let g : get_elem? known.args.occ.now.next p ≡ Some x =
-      subst (λ xs. get_elem? xs p ≡ Some x) known.deref-4.ensures.value
-        (known.elem-anchor-2.ensures.got x known.in_ok-anchor-2.is) in
-    let nx : get_or known.args.occ.now.next p 4294967295 ≡ x = got_any _ p x 4294967295 g in
-    let r = known.requires.unnamed-2 p inv.1 inv.2 (λ e. ne (sym nx ∙ e)) in
-    let b0 : known.loop-anchors_left.budget.left ≤ known.loop-end1.budget.left = inv.0 in
-    let b1 : known.borrow-spend-2.new.left ≤ known.loop-anchors_left.budget.left = known.spend-2.ensures.kept in
-    (omega, subst (λ k. known.args.r.b0 ≤ k) nx r.0, subst (λ k. k < known.args.r.b1) nx r.1,
-      ap (λ k. get_or B k 0) (sym nx) ∙ r.2 ∙ inv.3)
 
 pub histogram-update_lcs-loop-anchor-preserved {𝓁} : histogram-update_lcs-loop-anchor-preserved-goal {𝓁}
 histogram-update_lcs-loop-anchor-preserved known =
@@ -467,14 +436,12 @@ histogram-update_lcs-loop-anchor-preserved known =
     let T = known.args.after_pos in
     let e1 = known.loop-end1.end1 in
     let e2 = known.loop-end1.end2 in
-    let i1 = known.in_ok-end1.field-0 in
-    let i2 = known.in_ok-end2.field-0 in
-    let n1 : i1 ≡ S + 1 =
-      grind (known.checked_add-2.ensures.value, known.ok_or-end1.ensures.value, known.in_ok-end1.is) in
-    let n2 : i2 ≡ T + 1 =
-      grind (known.checked_add-3.ensures.value, known.ok_or-end2.ensures.value, known.in_ok-end2.is) in
-    let L = known.in_ok-len.field-0 in
-    let L_is : L ≡ e2 - s2 = grind (known.checked_sub-2.ensures.value, known.ok_or-len.ensures.value, known.in_ok-len.is) in
+    let i1 = known.end1.result in
+    let i2 = known.end2.result in
+    let n1 : i1 ≡ S + 1 = known.end1.is in
+    let n2 : i2 ≡ T + 1 = known.end2.is in
+    let L = known.len.result in
+    let L_is : L ≡ e2 - s2 = known.len.is in
     let bS : get_or B S 0 ≡ tok = ap (λ k. get_or B k 0) ap_is ∙ v.2 in
     let aT : get_or A T 0 ≡ tok = get_or_some A T tok q.2 in
     let s_1 : r.b0 ≤ s1 = is.1 in
@@ -514,11 +481,10 @@ histogram-update_lcs-loop-anchor-preserved known =
           elim way2 [
           | inl way ↦ absurd (an (way.anchor-is ∙ way.if-anchor-eq4294967295.is))
           | inr way ↦
-              let x = way.in_ok-anchor-2.field-0 in
+              let x = way.element-value-4.value in
               let xn : x ≢ 4294967295 = way.if-anchor-eq4294967295.is in
               let g : get_elem? known.args.occ.now.next p ≡ Some x =
-                subst (λ xs. get_elem? xs p ≡ Some x) way.deref-4.ensures.value
-                  (way.elem-anchor-2.ensures.got x way.in_ok-anchor-2.is) in
+                subst (λ xs. get_elem? xs p ≡ Some x) way.deref-anchor-2.ensures.value way.element-value-4.is in
               let nx : get_or known.args.occ.now.next p 4294967295 ≡ x = got_any _ p x 4294967295 g in
               let rr = known.requires.unnamed-2 p il.1 il.2 (λ e. xn (sym nx ∙ e)) in
               let w : known.after-loop-anchors_left.anchor ≡ get_or known.args.occ.now.next p 4294967295 =
