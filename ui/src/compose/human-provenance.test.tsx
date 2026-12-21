@@ -103,8 +103,8 @@ describe('every write from the UI', () => {
     }
   });
 
-  it('ends the write session when the person cancels', async () => {
-    const { api, user } = app();
+  it('ends the write session when the person cancels, and no frame key drops the draft', async () => {
+    const { api, router, user } = app();
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
     await user.keyboard('gr');
     await user.click(await screen.findByRole('button', { name: 'Endorse' }));
@@ -112,6 +112,11 @@ describe('every write from the UI', () => {
     await waitFor(() => {
       expect(api.opened).toEqual(['w1']);
     });
+    within(dialog).getByRole('button', { name: 'Cancel' }).focus();
+    await user.keyboard('ga');
+    expect(router.state.location.pathname).toBe('/review');
+    expect(dialog).toBeInTheDocument();
+    expect(api.closed).toEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(api.closed).toEqual(['w1']);
     expect(api.calls.filter((c) => c.tool === 'note_append')).toEqual([]);

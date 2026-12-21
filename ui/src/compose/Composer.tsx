@@ -21,6 +21,7 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
+import { useOverlay } from '../keyboard/useOverlay';
 import type { ComposerProps } from '../provenance';
 import {
   AuthorChip,
@@ -112,6 +113,8 @@ function noteStatus(note: NoteState, kind: Draft['kind']): ReactNode {
 }
 
 export function Composer({ request, onDone, onCancel }: ComposerProps) {
+  // The frame's keys stay quiet while the composer is open; a `g` chord would drop the draft.
+  useOverlay(true);
   const session = useReadySession();
   const composer = useComposer(request);
   const { draft, setDraft, phase, note, openProblem, writeProblem } = composer;
