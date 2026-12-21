@@ -5,10 +5,13 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌+◌, ◌++◌, ◌∷◌
 from Rattle.exo_notes_rt.types use
     build-NoteRef as NoteRef, tables-TLink as TLink, tables-TNote as TNote, tables-TObs as TObs,
-    tables-TRel as TRel
+    tables-TRead as TRead, tables-TRel as TRel, tables-TWrite as TWrite
+from Rattle.exo_write_rt.types use types-NoteRead as NoteRead
+from Rattle.std.specs.Collections.BTree use entries
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from native.List use get_elem?, get_or, length
 use Rattle.exo_vault_rt.types as vt
 from Rattle.exo_write_rt.types use logline-Entry as Entry
-from native.List use get_or
 use Rattle.exo_notes_rt.specs.Writes as wr
 
 -- `crate::codes::Layer`'s code of an `exo_vault_rt` layer.
@@ -179,3 +182,87 @@ abbrev pub rel_rows : ℕ → List NoteRef → List (List (Option ℕ × Bool)) 
 rel_rows i [] targets = []
 rel_rows i (n ∷ ns) targets =
     note_rels i 0 n.doc.now.parsed.pointers (get_or targets i []) ++ rel_rows (i + 1) ns targets
+
+-- ---- The write and read rows
+
+-- `to_u32`: a count, clamped to `u32::MAX`.
+abbrev pub clamp_u32 : ℕ → ℕ
+clamp_u32 n = cond (ltb 4294967295 n) 4294967295 n
+
+-- The `write` row of entry `e` of vault `vault`.
+abbrev pub write_row : List ℕ → Entry → TWrite
+write_row vault e = record {
+    vault = vault;
+    id = e.id;
+    author_id = e.author;
+    session = e.session;
+    time = e.time;
+    note_path = e.note;
+    n_lines = clamp_u32 (length e.lines)
+}
+
+-- The `write_read` row `ord` of entry `e`: `kind` is `ReadKind`'s code.
+abbrev pub read_row :
+    List ℕ → Entry → ℕ → ℕ → List ℕ → Option (List ℕ) → Option (List ℕ) → TRead ℕ
+read_row vault e ord kind target pin note_vault = record {
+    vault = vault;
+    write_id = e.id;
+    ord = ord;
+    kind = kind;
+    target = target;
+    pin = pin;
+    note_vault = note_vault
+}
+
+-- Anchors served to entry `e`, read as `kind`, numbered from `ord`.
+abbrev pub anchor_reads : List ℕ → Entry → ℕ → ℕ → List (List ℕ) → List (TRead ℕ)
+anchor_reads vault e kind ord [] = []
+anchor_reads vault e kind ord (a ∷ rest) =
+    read_row vault e ord kind a None None ∷ anchor_reads vault e kind (ord + 1) rest
+
+-- The vault a note read names: `vault` when it names none (a version 1 entry).
+abbrev pub vault_or : List ℕ → List ℕ → List ℕ
+vault_or vault [] = vault
+vault_or vault (c ∷ cs) = c ∷ cs
+
+-- Notes served to entry `e`, numbered from `ord`.
+abbrev pub note_reads : List ℕ → Entry → ℕ → List NoteRead → List (TRead ℕ)
+note_reads vault e ord [] = []
+note_reads vault e ord (n ∷ rest) =
+    read_row vault e ord 2 n.path (Some n.checksum) (Some (vault_or vault n.vault))
+      ∷ note_reads vault e (ord + 1) rest
+
+-- Tools called for entry `e`, in the map's key order, each with its count in decimal,
+-- numbered from `ord`.
+abbrev pub tool_reads : List ℕ → Entry → ℕ → List (List ℕ × ℕ) → List (TRead ℕ)
+tool_reads vault e ord [] = []
+tool_reads vault e ord (t ∷ rest) =
+    read_row vault e ord 3 t.0 (Some (of_natural t.1)) None ∷ tool_reads vault e (ord + 1) rest
+
+-- The `write_read` rows of entry `e`: its code anchors, commits, notes and tools, in that
+-- order, numbered from 0.
+abbrev pub entry_reads : List ℕ → Entry → List (TRead ℕ)
+entry_reads vault e =
+    anchor_reads vault e 0 0 e.served.code
+    ++ anchor_reads vault e 1 (length e.served.code) e.served.commits
+    ++ note_reads vault e (length e.served.code + length e.served.commits) e.served.notes
+    ++ tool_reads vault e (length e.served.code + length e.served.commits + length e.served.notes)
+         (entries e.served.tools)
+
+abbrev pub write_at : List ℕ → Option Entry → List TWrite
+write_at vault None = []
+write_at vault (Some e) = [ write_row vault e ]
+
+abbrev pub reads_at : List ℕ → Option Entry → List (TRead ℕ)
+reads_at vault None = []
+reads_at vault (Some e) = entry_reads vault e
+
+-- The `write` rows of the entries `order` names, in that order.
+abbrev pub write_rows : List ℕ → List Entry → List ℕ → List TWrite
+write_rows vault es [] = []
+write_rows vault es (j ∷ rest) = write_at vault (get_elem? es j) ++ write_rows vault es rest
+
+-- The `write_read` rows of the entries `order` names, entry by entry.
+abbrev pub read_rows : List ℕ → List Entry → List ℕ → List (TRead ℕ)
+read_rows vault es [] = []
+read_rows vault es (j ∷ rest) = reads_at vault (get_elem? es j) ++ read_rows vault es rest

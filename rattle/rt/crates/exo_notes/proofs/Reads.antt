@@ -1,0 +1,229 @@
+-- Goals of src/build.rt about the write and read rows that the default tactic does not
+-- close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Reads {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, inl, inr, refl, true, ℕ, ◌+◌, ◌++◌,
+    ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from std.List use append_assoc, append-nil
+from std.Path use subst, sym
+from native.List use drop, drop_of_length-le, get_elem?, length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.std.specs.Collections.BTree use entries, values
+from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use lt_or_ge, past_end
+use Rattle.exo_notes_rt.specs.Build as pass
+use Rattle.exo_notes_rt.specs.Writes as wr
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    build-write_order-loop-t-preserved-goal, build-write_order-returns-goal,
+    build-write_rows-loop-k-preserved-goal, build-write_rows-returns-goal,
+    build-read_rows-loop-k-preserved-goal, build-read_rows-returns-goal,
+    build-entry_reads-loop-k-preserved-goal, build-entry_reads-loop-c-preserved-goal,
+    build-entry_reads-loop-q-init-goal, build-entry_reads-loop-q-preserved-goal,
+    build-entry_reads-loop-tool-init-goal, build-entry_reads-returns-goal
+
+-- The vault a note read names, when it names one or not.
+vault_or_empty : (vault v : List ℕ) → eqb (length v) 0 ≡ true → pass.vault_or vault v ≡ vault
+vault_or_empty vault [] _ = refl
+vault_or_empty vault (_ ∷ _) h = absurd (grind (h))
+
+vault_or_full : (vault v : List ℕ) → eqb (length v) 0 ≡ false → pass.vault_or vault v ≡ v
+vault_or_full vault [] h = absurd (grind (h))
+vault_or_full vault (_ ∷ _) _ = refl
+
+-- What `bump` gives when it gives a number.
+bump_is : {E : Type 0} (n m : ℕ) (r : Result ℕ E)
+    → (n < 18446744073709551615 → r ≡ Ok (n + 1))
+    → (18446744073709551615 ≤ n → (why : E) × (r ≡ Err why))
+    → r ≡ Ok m → m ≡ n + 1
+bump_is n m r below above ok =
+    elim (lt_or_ge n 18446744073709551615) [
+      | inl lt ↦ grind (below lt, ok)
+      | inr ge ↦
+          let (why, err) = above ge in
+          absurd (grind (err, ok))
+    ]
+
+nil_of_length : {A : Type 0} (xs : List A) → length xs ≤ 0 → xs ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ _) long = absurd (omega (long))
+
+-- ---- The order of the write rows
+
+pub build-write_order-loop-t-preserved : build-write_order-loop-t-preserved-goal
+build-write_order-loop-t-preserved known =
+    let inv = known.loop-t.invariant in
+    let at = drop_next known.args.landed.now known.loop-t.t known.element-landed.is in
+    ( omega (inv.0, known.loop-t-test.is, known.len.ensures.value, known.t.is)
+    , elim known.match-get.branch [
+        | inl way ↦
+            grind (inv.1, at, way.by_id-is, way.insert-_old.ensures.value.1.1, way.clone.ensures.value,
+                   way.in-Some.is, known.get.ensures.value, known.t.is)
+        | inr way ↦
+            let gone = past_end known.args.entries.now known.element-landed.value.0
+                (rw way.in-None.is at known.get.ensures.value) in
+            grind (inv.1, at, gone, way.by_id-is, known.t.is)
+      ] )
+
+pub build-write_order-returns : build-write_order-returns-goal
+build-write_order-returns known =
+    let inv = known.loop-t.invariant in
+    let gone = drop_of_length-le known.args.landed.now {i = known.loop-t.t}
+        (omega (inv.0, known.loop-t-test.is, known.len.ensures.value)) in
+    let empty : entries known.loop-by_id.by_id ≡ [] =
+      nil_of_length (entries known.loop-by_id.by_id)
+        (grind (known.loop-by_id-test.is, known.len-3.ensures.value)) in
+    grind (inv.1, gone, empty, known.loop-by_id.invariant, append-nil)
+
+-- ---- The write rows
+
+pub build-write_rows-loop-k-preserved : build-write_rows-loop-k-preserved-goal
+build-write_rows-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let order = known.args.order.now in
+    let at = drop_next order k known.element-order.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , elim known.match-get.branch [
+        | inl way ↦
+            let more = append_assoc known.loop-k.out [ way.write_row.result ]
+                (pass.write_rows known.args.vault.now known.args.entries.now (drop (k + 1) order)) in
+            grind (inv.1, at, more, way.write_row.ensures.value, way.push.ensures.value, way.out-is,
+                   way.in-Some.is, known.get.ensures.value, known.k.is)
+        | inr way ↦
+            let gone = past_end known.args.entries.now known.element-order.value
+                (rw way.in-None.is at known.get.ensures.value) in
+            grind (inv.1, at, gone, way.out-is, known.k.is)
+      ] )
+
+pub build-write_rows-returns : build-write_rows-returns-goal
+build-write_rows-returns known =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.order.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+-- ---- The read rows
+
+pub build-read_rows-loop-k-preserved : build-read_rows-loop-k-preserved-goal
+build-read_rows-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let order = known.args.order.now in
+    let at = drop_next order k known.element-order.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , elim known.match-get.branch [
+        | inl way ↦
+            let rows = way.entry_reads-rows.ensures.value way.in_ok-rows.field-0 way.in_ok-rows.is in
+            let more = append_assoc known.loop-k.out way.in_ok-rows.field-0
+                (pass.read_rows known.args.vault.now known.args.entries.now (drop (k + 1) order)) in
+            grind (inv.1, at, more, rows, way.append.ensures.elements, way.out-is,
+                   way.in-Some.is, known.get.ensures.value, known.k.is)
+        | inr way ↦
+            let gone = past_end known.args.entries.now known.element-order.value
+                (rw way.in-None.is at known.get.ensures.value) in
+            grind (inv.1, at, gone, way.out-is, known.k.is)
+      ] )
+
+pub build-read_rows-returns : build-read_rows-returns-goal
+build-read_rows-returns known rows same =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.order.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len.ensures.value)) in
+    let e : known.loop-k.out ≡ rows = grind (same) in
+    subst (λ r. r ≡ pass.read_rows known.args.vault.now known.args.entries.now known.args.order.now) e
+        (grind (inv.1, gone, append-nil))
+
+-- ---- The read rows of one entry
+
+pub build-entry_reads-loop-k-preserved : build-entry_reads-loop-k-preserved-goal
+build-entry_reads-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let code = known.args.entry.now.served.code in
+    let at = drop_next known.deref.result.now k known.element-value.is in
+    let next = bump_is known.loop-k.ord known.in_ok-ord.field-0 known.bump-ord.result
+        known.bump-ord.ensures.value known.bump-ord.ensures.full known.in_ok-ord.is in
+    let more = append_assoc known.loop-k.out [ known.read_row.result ]
+        (pass.anchor_reads known.args.vault.now known.args.entry.now 0 known.in_ok-ord.field-0 (drop (k + 1) code)) in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , omega (inv.1, next, known.k.is)
+    , grind (inv.2, inv.1, at, more, next, known.deref.ensures.value, known.read_row.ensures.value,
+             known.push.ensures.value, known.k.is) )
+
+pub build-entry_reads-loop-c-preserved : build-entry_reads-loop-c-preserved-goal
+build-entry_reads-loop-c-preserved known =
+    let inv = known.loop-c.invariant in
+    let c = known.loop-c.c in
+    let commits = known.args.entry.now.served.commits in
+    let at = drop_next known.deref-3.result.now c known.element-value.is in
+    let next = bump_is known.loop-c.ord known.in_ok-ord-2.field-0 known.bump-ord-2.result
+        known.bump-ord-2.ensures.value known.bump-ord-2.ensures.full known.in_ok-ord-2.is in
+    let more = append_assoc known.loop-c.out [ known.read_row-2.result ]
+        (pass.anchor_reads known.args.vault.now known.args.entry.now 1 known.in_ok-ord-2.field-0 (drop (c + 1) commits)) in
+    ( omega (inv.0, known.loop-c-test.is, known.len-2.ensures.value, known.c.is)
+    , omega (inv.1, next, known.c.is)
+    , grind (inv.2, inv.1, at, more, next, known.deref-3.ensures.value, known.read_row-2.ensures.value,
+             known.push-2.ensures.value, known.c.is) )
+
+pub build-entry_reads-loop-q-init : build-entry_reads-loop-q-init-goal
+build-entry_reads-loop-q-init known =
+    let inv = known.loop-c.invariant in
+    let commits = known.args.entry.now.served.commits in
+    let all : known.loop-c.c ≡ length commits =
+      omega (inv.0, known.loop-c-test.is, known.len-2.ensures.value) in
+    let gone = drop_of_length-le commits {i = known.loop-c.c} (omega (all)) in
+    ( omega
+    , omega (inv.1, all)
+    , grind (inv.2, inv.1, all, gone, append-nil) )
+
+pub build-entry_reads-loop-q-preserved : build-entry_reads-loop-q-preserved-goal
+build-entry_reads-loop-q-preserved known =
+    let inv = known.loop-q.invariant in
+    let q = known.loop-q.q in
+    let vault = known.args.vault.now in
+    let note = known.element-value.value in
+    let notes = known.args.entry.now.served.notes in
+    let at = drop_next known.deref-note.result.now q known.element-value.is in
+    let next = bump_is known.loop-q.ord known.in_ok-ord-3.field-0 known.bump-ord-3.result
+        known.bump-ord-3.ensures.value known.bump-ord-3.ensures.full known.in_ok-ord-3.is in
+    let of : known.from.result ≡ pass.vault_or vault note.vault =
+      elim known.if-is_empty.branch [
+        | inl way ↦
+            grind (vault_or_empty vault note.vault (grind (known.is_empty.ensures.value, way.if-is_empty.is)),
+                   way.of-is, known.from.ensures.value)
+        | inr way ↦
+            grind (vault_or_full vault note.vault (grind (known.is_empty.ensures.value, way.if-is_empty.is)),
+                   way.of-is, way.as_str-of.ensures.value, known.from.ensures.value)
+      ] in
+    let more = append_assoc known.loop-q.out [ known.read_row-3.result ]
+        (pass.note_reads vault known.args.entry.now known.in_ok-ord-3.field-0 (drop (q + 1) notes)) in
+    ( omega (inv.0, known.loop-q-test.is, known.len-3.ensures.value, known.q.is)
+    , omega (inv.1, next, known.q.is)
+    , grind (inv.2, inv.1, at, more, next, of, known.deref-note.ensures.value, known.deref-5.ensures.value,
+             known.clone.ensures.value, known.read_row-3.ensures.value, known.push-3.ensures.value, known.q.is) )
+
+pub build-entry_reads-loop-tool-init : build-entry_reads-loop-tool-init-goal
+build-entry_reads-loop-tool-init known =
+    let inv = known.loop-q.invariant in
+    let notes = known.args.entry.now.served.notes in
+    let all : known.loop-q.q ≡ length notes =
+      omega (inv.0, known.loop-q-test.is, known.len-3.ensures.value) in
+    let gone = drop_of_length-le notes {i = known.loop-q.q} (omega (all)) in
+    ( grind (known.iter.ensures.all)
+    , grind (inv.1, all, known.iter.ensures.all)
+    , grind (inv.2, inv.1, all, gone, append-nil, known.iter.ensures.all) )
+
+pub build-entry_reads-returns : build-entry_reads-returns-goal
+build-entry_reads-returns known rows same =
+    let inv = known.loop-tool.invariant in
+    let ended = (rw known.in-None.is at known.next.ensures.value).lower in
+    let empty : known.loop-tool.tool-iterator.left ≡ [] =
+      elim ended.0 [
+        | inl z ↦ nil_of_length known.loop-tool.tool-iterator.left (omega (z, inv.0))
+        | inr e ↦ e
+      ] in
+    let e : known.loop-tool.out ≡ rows = grind (same) in
+    subst (λ r. r ≡ pass.entry_reads known.args.vault.now known.args.entry.now) e
+        (grind (inv.2, empty, append-nil))

@@ -4,9 +4,9 @@
 //! Plain Rattle over `exo_access_rt`, `exo_hash_rt`, `exo_vault_rt` and `exo_write_rt`.
 //! Every function here is `#[total]`: the pass ends, and no index, cast or arithmetic
 //! step can panic. Nothing here reads a file; `load.rt` is the file-system edge.
-//! `vault_pass` states its note, oversize, link, obs and rel rows and its ignored writes
-//! against the models in `specs/Build.antt` and `specs/Writes.antt`; NOTES.md says which
-//! fields that leaves out.
+//! `vault_pass` states its note, oversize, link, obs, rel, write and read rows and its
+//! ignored writes against the models in `specs/Build.antt` and `specs/Writes.antt`;
+//! NOTES.md says which fields that leaves out.
 
 pub use std::collections::BTreeMap;
 pub use std::collections::BTreeSet;
@@ -1144,6 +1144,20 @@ fn vault_pass(
         → (rows : _) → result ≡ Ok rows
         → rows.ignored_writes ≡ (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).0
     }
+    ensures writes {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        → (rows : _) → result ≡ Ok rows
+        → rows.tables.writes
+            ≡ pass.write_rows vault.now log.now.entries
+                (wr.write_order log.now.entries (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).1)
+    }
+    ensures reads {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        → (rows : _) → result ≡ Ok rows
+        → rows.tables.reads
+            ≡ pass.read_rows vault.now log.now.entries
+                (wr.write_order log.now.entries (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).1)
+    }
     ensures rels {
         (trim : _) → rs.TrimLaw trim → (rows : _) → result ≡ Ok rows
         → rows.tables.rels ≡ pass.rel_rows 0 notes.now (wr.targets trim notes.now)
@@ -1161,12 +1175,7 @@ fn vault_pass(
     let possible = possible_writes(&log.entries, &resolver, &sums);
     let (ignored_writes, landed) = landed_writes(notes, &resolver, &lines, log, &possible)?;
     let written = all_claims(&lines, &log.entries, &landed);
-    let mut writes: BTreeMap<&str, &Entry> = BTreeMap::new();
-    for (j, _) in &landed {
-        if let Some(entry) = log.entries.get(*j) {
-            writes.insert(entry.id.as_str(), entry);
-        }
-    }
+    let order = write_order(&log.entries, &landed);
 
     // Authors of notes and lines.
     let mut authors = Authors {
@@ -1243,56 +1252,8 @@ fn vault_pass(
             }
         }
     }
-    for entry in writes.values() {
-        t.writes.push(TWrite {
-            vault: bytes_of(vault),
-            id: bytes_of(&entry.id),
-            author_id: bytes_of(&entry.author),
-            session: bytes_of(&entry.session),
-            time: entry.time,
-            note_path: bytes_of(&entry.note),
-            n_lines: to_u32(entry.lines.len()),
-        });
-        let set = &entry.served;
-        let mut ord: u64 = 0;
-        for anchor in &set.code {
-            t.reads.push(read_row(vault, entry, ord, ReadKind::Code, anchor, None, None));
-            ord = bump(ord, "the read-set of a write")?;
-        }
-        for anchor in &set.commits {
-            t.reads.push(read_row(vault, entry, ord, ReadKind::Commit, anchor, None, None));
-            ord = bump(ord, "the read-set of a write")?;
-        }
-        for note in &set.notes {
-            let of: &str = if note.vault.is_empty() {
-                vault
-            } else {
-                note.vault.as_str()
-            };
-            t.reads.push(read_row(
-                vault,
-                entry,
-                ord,
-                ReadKind::Note,
-                &note.path,
-                Some(note.checksum.clone()),
-                Some(String::from(of)),
-            ));
-            ord = bump(ord, "the read-set of a write")?;
-        }
-        for (tool, n) in set.tools.iter() {
-            t.reads.push(read_row(
-                vault,
-                entry,
-                ord,
-                ReadKind::Tool,
-                tool,
-                Some(format!("{}", *n)),
-                None,
-            ));
-            ord = bump(ord, "the read-set of a write")?;
-        }
-    }
+    t.writes = write_rows(vault, &log.entries, &order);
+    t.reads = read_rows(vault, &log.entries, &order)?;
     t.notes = note_rows(vault, notes);
     t.obs = obs_rows(notes, &obs_authors, &closes, &written, &log.entries)?;
     t.rels = rel_rows(notes, &targets)?;
@@ -1596,6 +1557,139 @@ fn note_rows(vault: &str, notes: &[NoteRef<'_>]) -> Vec<TNote>
     out
 }
 
+/// The landed writes in the order of their ids. As in the twin, each landed entry is put
+/// in a map under its id, and the map is read in key order.
+#[total]
+fn write_order(entries: &[Entry], landed: &[(usize, usize)]) -> Vec<usize>
+    ensures { result ≡ wr.write_order entries.now landed.now }
+{
+    let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    let mut t = 0usize;
+    while t < landed.len() {
+        let (j, _) = landed[t];
+        match entries.get(j) {
+            Some(entry) => {
+                let _old = by_id.insert(entry.id.clone(), j);
+            }
+            None => {}
+        }
+        t += 1;
+    }
+    let mut out: Vec<usize> = Vec::with_capacity(by_id.len());
+    while by_id.len() > 0 {
+        match by_id.pop_first() {
+            Some((_, j)) => out.push(j),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The `write` row of `entry`, of vault `vault`.
+#[total]
+fn write_row(vault: &str, entry: &Entry) -> TWrite
+    ensures { result ≡ pass.write_row vault.now entry.now }
+{
+    TWrite {
+        vault: bytes_of(vault),
+        id: bytes_of(&entry.id),
+        author_id: bytes_of(&entry.author),
+        session: bytes_of(&entry.session),
+        time: entry.time,
+        note_path: bytes_of(&entry.note),
+        n_lines: to_u32(entry.lines.len()),
+    }
+}
+
+/// The `write` rows of the entries `order` names, in that order.
+#[total]
+fn write_rows(vault: &str, entries: &[Entry], order: &[usize]) -> Vec<TWrite>
+    ensures { result ≡ pass.write_rows vault.now entries.now order.now }
+{
+    let mut out: Vec<TWrite> = Vec::with_capacity(order.len());
+    let mut k = 0usize;
+    while k < order.len() {
+        match entries.get(order[k]) {
+            Some(entry) => out.push(write_row(vault, entry)),
+            None => {}
+        }
+        k += 1;
+    }
+    out
+}
+
+/// What an overflow of a write's read-set names.
+const READS: &str = "the read-set of a write";
+
+/// The `write_read` rows of `entry`: its code anchors, commits, notes and tools, in that
+/// order, numbered from 0.
+#[total]
+fn entry_reads(vault: &str, entry: &Entry) -> Result<Vec<TRead>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ pass.entry_reads vault.now entry.now }
+{
+    let set = &entry.served;
+    let mut out: Vec<TRead> = Vec::new();
+    let mut ord: u64 = 0;
+    let mut k = 0usize;
+    while k < set.code.len() {
+        out.push(read_row(vault, entry, ord, ReadKind::Code, &set.code[k], None, None));
+        ord = bump(ord, READS)?;
+        k += 1;
+    }
+    let mut c = 0usize;
+    while c < set.commits.len() {
+        out.push(read_row(vault, entry, ord, ReadKind::Commit, &set.commits[c], None, None));
+        ord = bump(ord, READS)?;
+        c += 1;
+    }
+    let mut q = 0usize;
+    while q < set.notes.len() {
+        let note = &set.notes[q];
+        let of: &str = if note.vault.is_empty() {
+            vault
+        } else {
+            note.vault.as_str()
+        };
+        out.push(read_row(
+            vault,
+            entry,
+            ord,
+            ReadKind::Note,
+            &note.path,
+            Some(note.checksum.clone()),
+            Some(String::from(of)),
+        ));
+        ord = bump(ord, READS)?;
+        q += 1;
+    }
+    for (tool, n) in set.tools.iter() {
+        let count: u64 = *n;
+        out.push(read_row(vault, entry, ord, ReadKind::Tool, tool, Some(count.to_string()), None));
+        ord = bump(ord, READS)?;
+    }
+    Ok(out)
+}
+
+/// The `write_read` rows of the entries `order` names, entry by entry.
+#[total]
+fn read_rows(vault: &str, entries: &[Entry], order: &[usize]) -> Result<Vec<TRead>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ pass.read_rows vault.now entries.now order.now }
+{
+    let mut out: Vec<TRead> = Vec::new();
+    let mut k = 0usize;
+    while k < order.len() {
+        match entries.get(order[k]) {
+            Some(entry) => {
+                let mut rows = entry_reads(vault, entry)?;
+                out.append(&mut rows);
+            }
+            None => {}
+        }
+        k += 1;
+    }
+    Ok(out)
+}
+
 #[total]
 fn read_row(
     vault: &str,
@@ -1605,7 +1699,11 @@ fn read_row(
     target: &str,
     pin: Option<String>,
     note_vault: Option<String>,
-) -> TRead {
+) -> TRead
+    ensures {
+        result ≡ pass.read_row vault.now entry.now ord kind target.now pin note_vault
+    }
+{
     TRead {
         vault: bytes_of(vault),
         write_id: bytes_of(&entry.id),

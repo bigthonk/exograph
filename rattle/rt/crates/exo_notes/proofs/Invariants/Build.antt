@@ -7,6 +7,8 @@ from std.List use map
 from Rattle.exo_notes_rt.specs.Build use
     link_rows, link_shape, note_links, note_obs, note_rels, note_rows, obs_rows, obs_shape, oversize_rows,
     rel_rows
+use Rattle.exo_notes_rt.specs.Build as pass
+from Rattle.std.specs.Collections.BTree use entries, values
 use Rattle.exo_notes_rt.specs.Writes as wr
 use Rattle.exo_notes_rt.specs.Resolve as rs
 from Rattle.exo_notes_rt.specs.Drift use lines_of
@@ -282,4 +284,63 @@ build-sums_of = record {
   loop-i = λ now. (now.i ≤ length now.notes.now)
       × (now.out ++ wr.sums (drop now.i now.notes.now) ≡ wr.sums now.notes.now);
   loop-i-measure = λ now. length now.notes - now.i;
+}
+
+-- ---- The write and read rows
+
+abbrev pub build-write_order : given.build-write_order-given
+build-write_order = record {
+  loop-t = λ now. (now.t ≤ length now.landed.now)
+      × (wr.write_map now.entries.now (drop now.t now.landed.now) now.by_id
+          ≡ wr.write_map now.entries.now now.landed.now []);
+  loop-t-measure = λ now. length now.landed - now.t;
+  loop-by_id = λ now. now.out ++ values (entries now.by_id) ≡ values (entries now.by_id-initial);
+  loop-by_id-measure = λ now. length (entries now.by_id);
+}
+
+abbrev pub build-write_rows : given.build-write_rows-given
+build-write_rows = record {
+  loop-k = λ now. (now.k ≤ length now.order.now)
+      × (now.out ++ pass.write_rows now.vault.now now.entries.now (drop now.k now.order.now)
+          ≡ pass.write_rows now.vault.now now.entries.now now.order.now);
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub build-read_rows : given.build-read_rows-given
+build-read_rows = record {
+  loop-k = λ now. (now.k ≤ length now.order.now)
+      × (now.out ++ pass.read_rows now.vault.now now.entries.now (drop now.k now.order.now)
+          ≡ pass.read_rows now.vault.now now.entries.now now.order.now);
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub build-entry_reads : given.build-entry_reads-given
+build-entry_reads = record {
+  loop-k = λ now. (now.k ≤ length now.entry.now.served.code) × (now.ord ≡ now.k)
+      × (now.out ++ pass.anchor_reads now.vault.now now.entry.now 0 now.ord (drop now.k now.entry.now.served.code)
+          ≡ pass.anchor_reads now.vault.now now.entry.now 0 0 now.entry.now.served.code);
+  loop-k-measure = λ now. length now.entry.served.code - now.k;
+  loop-c = λ now. (now.c ≤ length now.entry.now.served.commits)
+      × (now.ord ≡ length now.entry.now.served.code + now.c)
+      × (now.out ++ pass.anchor_reads now.vault.now now.entry.now 1 now.ord (drop now.c now.entry.now.served.commits)
+          ≡ pass.anchor_reads now.vault.now now.entry.now 0 0 now.entry.now.served.code
+            ++ pass.anchor_reads now.vault.now now.entry.now 1 (length now.entry.now.served.code)
+                 now.entry.now.served.commits);
+  loop-c-measure = λ now. length now.entry.served.commits - now.c;
+  loop-q = λ now. (now.q ≤ length now.entry.now.served.notes)
+      × (now.ord ≡ length now.entry.now.served.code + length now.entry.now.served.commits + now.q)
+      × (now.out ++ pass.note_reads now.vault.now now.entry.now now.ord (drop now.q now.entry.now.served.notes)
+          ≡ pass.anchor_reads now.vault.now now.entry.now 0 0 now.entry.now.served.code
+            ++ pass.anchor_reads now.vault.now now.entry.now 1 (length now.entry.now.served.code)
+                 now.entry.now.served.commits
+            ++ pass.note_reads now.vault.now now.entry.now
+                 (length now.entry.now.served.code + length now.entry.now.served.commits)
+                 now.entry.now.served.notes);
+  loop-q-measure = λ now. length now.entry.served.notes - now.q;
+  loop-tool = λ now. (now.tool-iterator.len ≡ length now.tool-iterator.left)
+      × (now.ord + length now.tool-iterator.left
+          ≡ length now.entry.now.served.code + length now.entry.now.served.commits
+            + length now.entry.now.served.notes + length (entries now.entry.now.served.tools))
+      × (now.out ++ pass.tool_reads now.vault.now now.entry.now now.ord now.tool-iterator.left
+          ≡ pass.entry_reads now.vault.now now.entry.now);
 }
