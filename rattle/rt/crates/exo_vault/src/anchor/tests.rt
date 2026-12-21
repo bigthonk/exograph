@@ -222,6 +222,53 @@ fn format_and_parse_round_trip() {
     }
 }
 
+/// What the `reads_back` clauses promise, on every character the writer escapes and on
+/// the characters the reader cuts at: the 25 whitespace code points, `%`, `#`, `@`, `/`,
+/// `L`, `-`, and a two-, three- and four-byte character, each inside the repository's
+/// path, a symbol and a symbol's first letter, under a configured and an unknown
+/// repository.
+#[test]
+#[unconfined]
+fn every_escaped_or_cutting_character_reads_back() {
+    let mut chars: Vec<char> = vec![
+        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{85}', '\u{a0}', '\u{1680}', '\u{2028}',
+        '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}', '%', '#', '@', '/', 'L', '-', 'é',
+        '€', '😀',
+    ];
+    chars.extend(('\u{2000}'..='\u{200a}').collect::<Vec<char>>());
+    let repos = ["h/o/r", "configured/repo"];
+    for c in chars {
+        // Between two letters, so that a `/` makes no empty segment.
+        let path = format!("dir/a{c}b.rs");
+        let fragments = [
+            None,
+            Some(Fragment::Lines(1, 1)),
+            Some(Fragment::Lines(9, 4_294_967_295)),
+            Some(Fragment::Symbol(format!("s{c}t"))),
+            Some(Fragment::Symbol(format!("{c}x"))),
+            Some(Fragment::Symbol(format!("L1{c}"))),
+            // `L1-L2` for `-`: a symbol that reads as a line span, so its `L` is escaped.
+            Some(Fragment::Symbol(format!("L1{c}L2"))),
+        ];
+        for repo in ["h/o/r", "unknown.test/a/b"] {
+            for fragment in &fragments {
+                let text = format_code(repo, &path, fragment.as_ref(), &oid());
+                let anchor = parse(&text, &repos).unwrap_or_else(|| panic!("{text:?} does not parse"));
+                assert_eq!(anchor.raw, text);
+                assert_eq!(anchor.repo, repo, "{text}");
+                assert_eq!(anchor.repo_known, repo == "h/o/r", "{text}");
+                assert_eq!(anchor.path, path, "{text}");
+                assert_eq!(&anchor.fragment, fragment, "{text}");
+                assert_eq!(anchor.commit, COMMIT);
+                assert_eq!(format_anchor(&anchor), text);
+            }
+            let whole = format_commit(repo, &oid());
+            let anchor = parse(&whole, &repos).unwrap();
+            assert_eq!((anchor.repo.as_str(), anchor.path.as_str(), anchor.raw.as_str()), (repo, "", whole.as_str()));
+        }
+    }
+}
+
 #[test]
 
 #[unconfined]

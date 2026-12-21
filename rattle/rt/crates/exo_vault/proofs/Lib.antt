@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use ThisTarget, inl, inr, eqb, false, length, ◌≡◌, ◌-◌, ◌≤◌, [], ◌∷◌, take
+from RattleGenerated.Prelude use ThisTarget, inl, inr, eqb, false, length, ◌≡◌, ◌-◌, ◌≤◌, [], ◌∷◌, take, List, ℕ
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Note
@@ -10,6 +10,7 @@ pub mod Word
 pub mod Reader
 pub mod Suffixes
 pub mod Write
+pub mod Format
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -120,6 +121,16 @@ from std.Path use ap, sym, subst, refl, ◌∙◌
 from std.Option use some, none
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
+
+from Rattle.exo_vault_rt.crate.needs use
+    anchor-push_escaped-loop-k-preserved-goal, anchor-push_escaped-returns-goal,
+    anchor-encode_into-loop-ch-preserved-goal, anchor-encode_into-returns-clause-utf8-goal,
+    anchor-format_parts-returns-clause-reads_back-goal, anchor-format_code-returns-clause-reads_back-goal,
+    anchor-format_commit-returns-clause-reads_back-goal, anchor-impl-Fragment-from_text-returns-clause-back-goal
+from Rattle.exo_vault_rt.crate.proofs.Format use took, escape-one, escape_all-append, encode-turn, reads-back, oid-commit,
+    readable-of, stored-back
+from Rattle.exo_vault_rt.specs use escape_all, encode_char, escaped, encoded, is_lower_hex
+from Rattle.core.specs.Text.Utf8 use encode
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_next, written_next, drop_of_length-le, ids12-snoc, newlines-snoc)
 
@@ -1707,3 +1718,107 @@ text-push_padded-loop-written-preserved known =
       ∙ append_assoc known.args.out.old (replicate (wr - c) 48) (48 ∷ [])
       ∙ ap (λ r. known.args.out.old ++ r) (sym (replicate-snoc (wr - c) 48))
       ∙ ap (λ k. known.args.out.old ++ replicate k 48) (sym more ∙ ap (λ n. n - c) (sym known.written.is)) )
+
+-- ---- The anchor writers
+
+
+-- One byte more escaped.
+pub anchor-push_escaped-loop-k-preserved {𝓁} : anchor-push_escaped-loop-k-preserved-goal {𝓁}
+anchor-push_escaped-loop-k-preserved known =
+  let inv = known.loop-k.invariant in
+  let k = known.loop-k.k in
+  let bs = known.args.bytes.now in
+  let b = known.element-bytes.value in
+  let start = known.args.out.old in
+  let tk : take (k + 1) bs ≡ take k bs ++ (b ∷ []) = take_next bs k known.element-bytes.is in
+  let pushes : known.borrow-push-3.new
+      ≡ ((known.loop-k.out ++ encode 37) ++ encode known.upper_digit.result) ++ encode known.upper_digit-2.result =
+    grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value) in
+  let one = escape-one known.loop-k.out b known.upper_digit.result known.upper_digit-2.result
+      (grind (known.ranges-byte.byte))
+      (grind (known.upper_digit.ensures.value)) (grind (known.upper_digit-2.ensures.value)) in
+  ( grind (known.k.is, known.loop-k-test.is, known.len.ensures.value)
+  , pushes ∙ one ∙ ap (λ o. o ++ escape_all (b ∷ [])) inv.1
+      ∙ append_assoc start (escape_all (take k bs)) (escape_all (b ∷ []))
+      ∙ ap (λ t. start ++ t) (sym (escape_all-append (take k bs) (b ∷ [])) ∙ ap escape_all (sym tk))
+      ∙ ap (λ j. start ++ escape_all (take j bs)) (sym known.k.is) )
+
+pub anchor-push_escaped-returns {𝓁} : anchor-push_escaped-returns-goal {𝓁}
+anchor-push_escaped-returns known =
+  let inv = known.loop-k.invariant in
+  let all : take known.loop-k.k known.args.bytes.now ≡ known.args.bytes.now =
+    take_of_length-le known.args.bytes.now {i = known.loop-k.k} (grind (known.loop-k-test.is, known.len.ensures.value)) in
+  grind (known.end-out, inv.1, all)
+
+-- One character more: escaped when it is whitespace, `%` or (with `encode_hash`) `#`.
+pub anchor-encode_into-loop-ch-preserved {𝓁} : anchor-encode_into-loop-ch-preserved-goal {𝓁}
+anchor-encode_into-loop-ch-preserved known =
+  let c = known.in-Some.field-0 in
+  let h = known.args.encode_hash in
+  let iter = known.loop-ch.ch-iterator in
+  let rest = known.borrow-next.new in
+  let first = took iter rest known.next.result c known.in-Some.is known.next.ensures.value.lower in
+  let out = known.loop-ch.out in
+  let wrote : known.after-if-is_whitespace.out ≡ out ++ encode_char h c =
+    elim known.after-if-is_whitespace.branch [
+      inl way ↦
+        let esc : escaped h c ≡ true = elim way.after-if-is_whitespace-2.branch [
+            inl w ↦ elim w.after-if-is_whitespace-3.branch [
+                inl v ↦ grind (v.if-is_whitespace.is, known.is_whitespace.ensures.value)
+              | inr v ↦ grind (v.if-ch-eq37.is)
+              ]
+          | inr w ↦ grind (w.if-encode_hash.is, w.if-ch-eq35.is)
+          ] in
+        let ch : encode_char h c ≡ escape_all (encode c) = grind (esc) in
+        let bytes : way.as_bytes.result.now ≡ encode c =
+          grind (way.as_bytes.ensures.same, way.encode_utf8-encoded.ensures.value) in
+        way.out-is ∙ grind (way.push_escaped.ensures.value) ∙ ap (λ b. out ++ escape_all b) bytes
+          ∙ ap (λ t. out ++ t) (sym ch)
+    | inr way ↦
+        let esc : escaped h c ≡ false = elim way.not-then-encode_hash.branch [
+            inl w ↦ grind (way.if-is_whitespace.is, known.is_whitespace.ensures.value, way.if-ch-eq37.is, w.if-encode_hash.is)
+          | inr w ↦ grind (way.if-is_whitespace.is, known.is_whitespace.ensures.value, way.if-ch-eq37.is, w.if-ch-eq35.is)
+          ] in
+        let ch : encode_char h c ≡ encode c = grind (esc) in
+        way.out-is ∙ grind (way.push.ensures.value) ∙ ap (λ t. out ++ t) (sym ch)
+    ] in
+  encode-turn h known.args.text.now iter rest out known.after-if-is_whitespace.out known.args.out.old c
+    first known.loop-ch.invariant.0 wrote known.loop-ch.invariant.1
+
+pub anchor-encode_into-returns-clause-utf8 {𝓁} : anchor-encode_into-returns-clause-utf8-goal {𝓁}
+anchor-encode_into-returns-clause-utf8 known = test_in known.chars.ensures.is_utf8
+
+-- What `write_parts` wrote reads back (`proofs/Format.antt`, `reads-back`).
+pub anchor-format_parts-returns-clause-reads_back {𝓁} : anchor-format_parts-returns-clause-reads_back-goal {𝓁}
+anchor-format_parts-returns-clause-reads_back known = λ ids k r.
+  let it = reads-back (λ s. s) ids _ _ k _ _ known.write_parts.ensures.utf8 r in
+  grind (known.write_parts.ensures.written, it)
+
+-- The commit `to_hex` wrote is 40 or 64 lowercase hex digits, so `format_parts` reads back.
+pub anchor-format_code-returns-clause-reads_back {𝓁} : anchor-format_code-returns-clause-reads_back-goal {𝓁}
+anchor-format_code-returns-clause-reads_back known = λ ids k p.
+  let c = known.args.commit.now in
+  let ok = oid-commit c.len c.bytes known.ranges.commit-bytes-length known.ranges.commit-bytes-items in
+  let text : known.deref.result.now ≡ known.to_hex.result = grind (known.deref.ensures.value) in
+  let ok2 = subst (λ t. (7 ≤ length t) × (length t ≤ 64) × (is_lower_hex t ≡ true))
+    (sym (text ∙ known.to_hex.ensures.value)) ok in
+  let it = known.format_parts.ensures.reads_back ids k
+    (readable-of {S = List ℕ} {txt = λ s. s} {ids = ids} {repo = known.args.repo.now} {path = known.args.path.now} {known = k} p ok2) in
+  grind (it, text, known.to_hex.ensures.value)
+
+pub anchor-format_commit-returns-clause-reads_back {𝓁} : anchor-format_commit-returns-clause-reads_back-goal {𝓁}
+anchor-format_commit-returns-clause-reads_back known = λ ids k p.
+  let c = known.args.commit.now in
+  let ok = oid-commit c.len c.bytes known.ranges.commit-bytes-length known.ranges.commit-bytes-items in
+  let text : known.deref.result.now ≡ known.to_hex.result = grind (known.deref.ensures.value) in
+  let ok2 = subst (λ t. (7 ≤ length t) × (length t ≤ 64) × (is_lower_hex t ≡ true))
+    (sym (text ∙ known.to_hex.ensures.value)) ok in
+  let it = known.format_parts.ensures.reads_back ids k
+    (readable-of {S = List ℕ} {txt = λ s. s} {ids = ids} {repo = known.args.repo.now} {path = []} {known = k} {fragment = none} p ok2) in
+  grind (it, text, known.to_hex.ensures.value)
+
+-- `from_text` after `as_text` (`proofs/Format.antt`, `stored-back`).
+pub anchor-impl-Fragment-from_text-returns-clause-back {𝓁} : anchor-impl-Fragment-from_text-returns-clause-back-goal {𝓁}
+anchor-impl-Fragment-from_text-returns-clause-back known = λ f st text.
+  let it = stored-back f st in
+  grind (known.read_fragment.ensures.value, text, it)

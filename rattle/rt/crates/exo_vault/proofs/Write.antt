@@ -5,7 +5,13 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌++◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌/◌, cond, ltb
 from native.List use replicate, replicate-append-replicate
 from std.Path use ap, sym, ◌∙◌, refl
-from Rattle.exo_vault_rt.specs use width, width_n
+from Rattle.exo_vault_rt.specs use width, width_n, decimal, padded, digits_value, run_digits, dec_digits, number
+from RattleGenerated.Prelude use ◌^◌, ◌%◌, ◌*◌, true, length
+from native.Nat use pow-suc, mul-div_cancel, div-div-eq-div-mul, div-lt_iff_lt-mul
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use subst
 
 -- More steps give the same count, once there are at least `n` of them.
 pub width-fuel : (f g n : ℕ) → n ≤ f → n ≤ g → width_n f n ≡ width_n g n
@@ -27,3 +33,90 @@ width-step (suc f) h =
 pub replicate-snoc : (k a : ℕ) → replicate (k + 1) a ≡ replicate k a ++ (a ∷ [])
 unfolding replicate
 replicate-snoc k a = sym (replicate-append-replicate k 1 a)
+
+-- ---- Reading back what `padded 0` writes
+
+-- The digits of `n` from the place 10^k down are those of `n / 10`, then its last.
+pub decimal-snoc : (k n : ℕ) → decimal (suc k) (10 ^ k) n ≡ decimal k (10 ^ k / 10) (n / 10) ++ ((48 + n % 10) ∷ [])
+decimal-snoc zero n = grind
+decimal-snoc (suc j) n =
+  let p : 10 ^ suc j ≡ 10 ^ j * 10 = pow-suc 10 j in
+  let down : 10 ^ suc j / 10 ≡ 10 ^ j = ap (λ t. t / 10) p ∙ mul-div_cancel (10 ^ j) {n = 10} (omega) in
+  let same : n / 10 / 10 ^ j ≡ n / 10 ^ suc j =
+    div-div-eq-div-mul n 10 (10 ^ j) ∙ ap (λ t. n / t) (omega (p)) in
+  let ih = decimal-snoc j n in
+  let left : decimal (suc (suc j)) (10 ^ suc j) n ≡ (48 + n / 10 ^ suc j % 10) ∷ decimal (suc j) (10 ^ j) n =
+    grind (down) in
+  let right : decimal (suc j) (10 ^ suc j / 10) (n / 10) ≡ (48 + n / 10 ^ suc j % 10) ∷ decimal j (10 ^ j / 10) (n / 10) =
+    grind (down, same) in
+  left ∙ ap (λ t. (48 + n / 10 ^ suc j % 10) ∷ t) ih ∙ ap (λ t. t ++ ((48 + n % 10) ∷ [])) (sym right)
+
+pub digits-snoc : (acc : ℕ) (xs : List ℕ) (d : ℕ)
+  → digits_value acc (xs ++ (d ∷ [])) ≡ digits_value acc xs * 10 + (d - 48)
+digits-snoc acc [] d = refl
+digits-snoc acc (x ∷ xs) d = digits-snoc (acc * 10 + (x - 48)) xs d
+
+pub decimal-value : (k n : ℕ) → n < 10 ^ suc k → digits_value 0 (decimal (suc k) (10 ^ k) n) ≡ n
+decimal-value zero n h = grind (h)
+decimal-value (suc j) n h =
+  let p : 10 ^ suc j ≡ 10 ^ j * 10 = pow-suc 10 j in
+  let down : 10 ^ suc j / 10 ≡ 10 ^ j = ap (λ t. t / 10) p ∙ mul-div_cancel (10 ^ j) {n = 10} (omega) in
+  let q : 10 ^ suc (suc j) ≡ 10 ^ suc j * 10 = pow-suc 10 (suc j) in
+  let small : n / 10 < 10 ^ suc j = (div-lt_iff_lt-mul {k = 10} (omega)).1 (omega (h, q)) in
+  let ih = decimal-value j (n / 10) small in
+  ap (digits_value 0) (decimal-snoc (suc j) n)
+  ∙ digits-snoc 0 (decimal (suc j) (10 ^ suc j / 10) (n / 10)) (48 + n % 10)
+  ∙ ap (λ t. digits_value 0 (decimal (suc j) t (n / 10)) * 10 + (48 + n % 10 - 48)) down
+  ∙ ap (λ t. t * 10 + (48 + n % 10 - 48)) ih
+  ∙ omega
+
+pub decimal-length : (k p n : ℕ) → length (decimal k p n) ≡ k
+decimal-length zero p n = refl
+decimal-length (suc k) p n = grind (decimal-length k (p / 10) n)
+
+pub decimal-digits : (k p n : ℕ) → run_digits (decimal k p n) ≡ true
+decimal-digits zero p n = refl
+decimal-digits (suc k) p n =
+  let d : n / p % 10 < 10 = omega in
+  grind (d, decimal-digits k (p / 10) n)
+
+-- `n` has fewer digits than 10 to the power of its width.
+pub width-bound : (f n : ℕ) → n ≤ f → n < 10 ^ width n
+width-bound zero n h = grind (h)
+width-bound (suc f) n h = elim (bool-cases (ltb n 10)) [
+    inl small ↦ let one : width n ≡ 1 = grind (small, width-fuel n n n (omega) (omega)) in
+      grind (small, one)
+  | inr big ↦
+      let step = width-step n (grind (big)) in
+      let ten : 10 ≤ n = grind (big) in
+      let ih = width-bound f (n / 10) (omega (h, ten)) in
+      let p : 10 ^ suc (width (n / 10)) ≡ 10 ^ width (n / 10) * 10 = pow-suc 10 (width (n / 10)) in
+      let lt : n < 10 ^ width (n / 10) * 10 = (div-lt_iff_lt-mul {k = 10} (omega)).0 ih in
+      grind (step, p, lt)
+  ]
+
+pub width-pos : (n : ℕ) → 1 ≤ width n
+width-pos zero = grind
+width-pos (suc f) = grind
+
+-- What `padded 0` writes is digits, and `number` reads it back.
+pub padded-zero : (n : ℕ) → padded 0 n ≡ decimal (width n) (10 ^ (width n - 1)) n
+unfolding replicate
+padded-zero n = grind
+
+pub padded-digits : (n : ℕ) → dec_digits (padded 0 n) ≡ true
+padded-digits n =
+  let len = decimal-length (width n) (10 ^ (width n - 1)) n in
+  grind (padded-zero n, len, width-pos n, decimal-digits (width n) (10 ^ (width n - 1)) n)
+
+pub padded-value : (n : ℕ) → digits_value 0 (padded 0 n) ≡ n
+padded-value n =
+  let w = width n in
+  let e : w ≡ suc (w - 1) = omega (width-pos n) in
+  let below : n < 10 ^ suc (w - 1) = subst (λ t. n < 10 ^ t) e (width-bound n n (omega)) in
+  ap (digits_value 0) (padded-zero n)
+  ∙ ap (λ t. digits_value 0 (decimal t (10 ^ (w - 1)) n)) e
+  ∙ decimal-value (w - 1) n below
+
+pub padded-number : (n : ℕ) → n < 4294967296 → number (padded 0 n) ≡ some n
+padded-number n h = grind (padded-digits n, padded-value n, h)

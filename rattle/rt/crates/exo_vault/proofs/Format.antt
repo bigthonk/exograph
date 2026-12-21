@@ -1,0 +1,667 @@
+-- Why the anchor writers write what `specs/Format.antt` says, and why it reads back.
+-- The first lemmas follow a loop over `chars()`: the characters of a text whose first
+-- character is c are c, then those of the rest (as in exo_write_rt's proofs/Chars.antt).
+
+from RattleGenerated.Prelude use Bool, List, Option, ℕ, ◌∷◌, ◌++◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌/◌, ◌%◌, drop, [], cond, ltb
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, IsUtf8, Takes, encode, encode_all
+from std.Option use some
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, utf8_after
+from std.Path use ap, subst, sym, refl, ◌∙◌
+from std.List use append_assoc
+from Rattle.exo_vault_rt.specs use escape_all, upper_hex, encode_char, encoded, misses, small, upto, is_space, space_at
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use AreScalars
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Str use test_out, test_in
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.exo_vault_rt.specs use escaped, encode_chars, starts
+from std.Logic use inl, inr
+from std.List use append-nil
+from native.List use take, drop_left, length-append
+from Rattle.exo_hash_rt.specs.Hex use all_digits, is_digit
+from native.List use get_elem?
+from Rattle.exo_vault_rt.specs use run_len, marker_below, commit_marker, byte_is
+from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
+from native.List use take_of_length-le
+from Rattle.exo_vault_rt.specs use place_of, fragment_part, parse_anchor, after_scheme, body_of, anchor_of, token_of,
+    scheme, written
+from Rattle.exo_vault_rt.types use model-Fragment as Fragment
+from std.Option use Option
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_before, utf8_append
+from Rattle.exo_vault_rt.specs use empty_segment, place_in, NameUtf8, FragmentOk, fragment_raw, PartsUtf8, Readable, body_raw
+from Rattle.exo_vault_rt.specs use Stored, fragment_from, fragment_text
+from Rattle.exo_hash_rt.specs.Hex use is_lower_hex, hex
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleGenerated.Prelude use ◌^◌
+from native.List use length-take_of_le
+from Rattle.exo_vault_rt.specs use oid_bytes, PlaceOk
+from Rattle.exo_vault_rt.crate.proofs.Anchor use all_digits-lower_hex
+from Rattle.exo_vault_rt.specs use quiet, run_digits, dec_digits, number, dash_l, has_dash_l, lines_of, fragment_of,
+    symbol_of, decoded, looks_like_span, line_span, symbol_raw, lines_text, padded
+from Rattle.exo_vault_rt.types use Lines, Symbol
+from Rattle.exo_vault_rt.crate.proofs.Write use padded-digits, padded-number
+from std.Option use none
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_vault_rt.specs use decode, decode_n, escape, hex_value, hex_pair, no_percent
+from Rattle.exo_vault_rt.crate.proofs.Anchor use decode-fuel
+from RattleGenerated.Prelude use length, true, false, ◌&&◌, ◌||◌, eqb, leb, ◌*◌
+
+pub chars_first : (c : ℕ) (rest : List ℕ) → IsScalar c → IsUtf8 rest
+    → characters_of (encode c ++ rest) ≡ c ∷ characters_of rest
+chars_first c rest scalar (cs, scalars, same) =
+    ap (λ r. characters_of (encode c ++ r)) same
+    ∙ characters_back (c ∷ cs) (scalar, scalars)
+    ∙ ap (λ r. c ∷ r) (sym (ap characters_of same ∙ characters_back cs scalars))
+
+pub chars_step : {text : List ℕ} (c : ℕ) (rest : List ℕ) → IsFirst text c rest → IsUtf8 rest
+    → characters_of text ≡ c ∷ characters_of rest
+chars_step c rest first later = ap characters_of first.1 ∙ chars_first c rest first.0 later
+
+-- What `Chars::next` gave, when it gave a character.
+pub took : (old new : List ℕ) (r : Option ℕ) (c : ℕ) → r ≡ some c → Takes IsFirst old r new
+    → IsFirst old c new
+took old new r c is t = subst (λ x. Takes IsFirst old x new) is t
+
+-- ---- Escaping
+
+pub escape_all-append : (a b : List ℕ) → escape_all (a ++ b) ≡ escape_all a ++ escape_all b
+escape_all-append [] b = refl
+escape_all-append (x ∷ a) b = grind (escape_all-append a b)
+
+-- The hex digit of a nibble is ASCII.
+pub upper-small : (n : ℕ) → n < 16 → upper_hex n < 128
+upper-small n h = grind (h)
+
+-- One byte escaped, as three pushes write it.
+pub escape-one : (out : List ℕ) (b : ℕ) (u v : ℕ) → b < 256 → u ≡ upper_hex (b / 16) → v ≡ upper_hex (b % 16)
+    → ((out ++ encode 37) ++ encode u) ++ encode v ≡ out ++ escape_all (b ∷ [])
+escape-one out b u v byte hu hv =
+    let su : u < 128 = grind (hu, upper-small (b / 16) (omega (byte))) in
+    let sv : v < 128 = grind (hv, upper-small (b % 16) (omega)) in
+    let e0 : encode 37 ≡ 37 ∷ [] = encode_ascii (omega) in
+    let e1 : encode u ≡ u ∷ [] = encode_ascii su in
+    let e2 : encode v ≡ v ∷ [] = encode_ascii sv in
+    grind (e0, e1, e2, hu, hv, append_assoc out (37 ∷ []) (u ∷ []), append_assoc out (37 ∷ u ∷ []) (v ∷ []))
+
+-- ---- Encoding
+
+pub encoded-step : (hash : Bool) (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst text c rest → IsUtf8 text
+    → encoded hash text ≡ encode_char hash c ++ encoded hash rest
+encoded-step hash text c rest first whole =
+    let later = utf8_after c rest first whole in
+    let cs = chars_step c rest first later in
+    grind (cs)
+
+-- One turn of `encode_into`'s loop: one character more written, one fewer to write.
+pub encode-turn : (hash : Bool) (whole iter rest out wrote start : List ℕ) (c : ℕ)
+    → IsFirst iter c rest → IsUtf8 iter
+    → wrote ≡ out ++ encode_char hash c
+    → out ++ encoded hash iter ≡ start ++ encoded hash whole
+    → IsUtf8 rest × (wrote ++ encoded hash rest ≡ start ++ encoded hash whole)
+encode-turn hash whole iter rest out wrote start c first utf8 w inv =
+    ( utf8_after c rest first utf8
+    , ap (λ o. o ++ encoded hash rest) w
+      ∙ append_assoc out (encode_char hash c) (encoded hash rest)
+      ∙ ap (λ t. out ++ t) (sym (encoded-step hash iter c rest first utf8))
+      ∙ inv )
+
+-- ---- Where a search stops
+
+pub upto-misses : (p : List ℕ → Bool) (a rest : List ℕ) → misses p a rest ≡ true
+    → upto p (a ++ rest) ≡ length a + upto p rest
+upto-misses p [] rest h = omega
+upto-misses p (x ∷ a) rest h =
+    let ih = upto-misses p a rest (grind (h)) in
+    grind (h, ih)
+
+pub misses-append : (p : List ℕ → Bool) (a b rest : List ℕ)
+    → misses p a (b ++ rest) ≡ true → misses p b rest ≡ true → misses p (a ++ b) rest ≡ true
+misses-append p [] b rest ha hb = hb
+misses-append p (x ∷ a) b rest ha hb =
+    let ih = misses-append p a b rest (grind (ha)) hb in
+    let e : x ∷ ((a ++ b) ++ rest) ≡ x ∷ (a ++ (b ++ rest)) = ap (λ t. x ∷ t) (append_assoc a b rest) in
+    grind (ha, ih, e)
+
+pub escape-space : (bs rest : List ℕ) → small bs ≡ true → misses is_space (escape_all bs) rest ≡ true
+escape-space [] rest h = refl
+escape-space (b ∷ bs) rest h =
+    let ih = escape-space bs rest (grind (h)) in
+    let lt : b < 256 = grind (h) in
+    grind (ih, lt, upper-small (b / 16) (omega (lt)), upper-small (b % 16) (omega))
+
+pub encode-small : (c : ℕ) → c < 1114112 → small (encode c) ≡ true
+encode-small c h = grind (h)
+
+pub char-space : (c : ℕ) (rest : List ℕ) → c < 1114112 → is_whitespace c ≡ false
+    → misses is_space (encode c) rest ≡ true
+char-space c rest h w = grind (h, w)
+
+pub scalar-below : (c : ℕ) → IsScalar c → c < 1114112
+scalar-below c h = grind (h)
+
+-- No encoded character holds whitespace: it is escaped, or it is not whitespace.
+pub char-misses-space : (hash : Bool) (c : ℕ) (rest : List ℕ) → IsScalar c
+    → misses is_space (encode_char hash c) rest ≡ true
+char-misses-space hash c rest scalar =
+    let below = scalar-below c scalar in
+    elim (bool-cases (escaped hash c)) [
+      inl hit ↦ grind (hit, escape-space (encode c) rest (encode-small c below))
+    | inr miss ↦ grind (miss, char-space c rest below (grind (miss)))
+    ]
+
+pub chars-misses-space : (hash : Bool) (cs rest : List ℕ) → AreScalars cs
+    → misses is_space (encode_chars hash cs) rest ≡ true
+chars-misses-space hash [] rest _ = refl
+chars-misses-space hash (c ∷ cs) rest scalars =
+    misses-append is_space (encode_char hash c) (encode_chars hash cs) rest
+      (char-misses-space hash c (encode_chars hash cs ++ rest) scalars.0)
+      (chars-misses-space hash cs rest scalars.1)
+
+pub encoded-misses-space : (hash : Bool) (text rest : List ℕ) → is_utf8 text ≡ true
+    → misses is_space (encoded hash text) rest ≡ true
+encoded-misses-space hash text rest utf8 =
+    chars-misses-space hash (characters_of text) rest (has_its_characters text (test_out text utf8)).0
+
+-- Nor a `#`, when `#` is escaped.
+pub escape-hash : (bs rest : List ℕ) → misses (starts (35 ∷ [])) (escape_all bs) rest ≡ true
+escape-hash [] rest = refl
+escape-hash (b ∷ bs) rest = grind (escape-hash bs rest)
+
+pub char-hash : (c : ℕ) (rest : List ℕ) → c < 1114112 → eqb c 35 ≡ false
+    → misses (starts (35 ∷ [])) (encode c) rest ≡ true
+char-hash c rest h n = grind (h, n)
+
+pub char-misses-hash : (c : ℕ) (rest : List ℕ) → IsScalar c
+    → misses (starts (35 ∷ [])) (encode_char true c) rest ≡ true
+char-misses-hash c rest scalar =
+    let below = scalar-below c scalar in
+    elim (bool-cases (escaped true c)) [
+      inl hit ↦ grind (hit, escape-hash (encode c) rest)
+    | inr miss ↦ grind (miss, char-hash c rest below (grind (miss)))
+    ]
+
+pub chars-misses-hash : (cs rest : List ℕ) → AreScalars cs
+    → misses (starts (35 ∷ [])) (encode_chars true cs) rest ≡ true
+chars-misses-hash [] rest _ = refl
+chars-misses-hash (c ∷ cs) rest scalars =
+    misses-append (starts (35 ∷ [])) (encode_char true c) (encode_chars true cs) rest
+      (char-misses-hash c (encode_chars true cs ++ rest) scalars.0)
+      (chars-misses-hash cs rest scalars.1)
+
+pub encoded-misses-hash : (text rest : List ℕ) → is_utf8 text ≡ true
+    → misses (starts (35 ∷ [])) (encoded true text) rest ≡ true
+encoded-misses-hash text rest utf8 =
+    chars-misses-hash (characters_of text) rest (has_its_characters text (test_out text utf8)).0
+
+-- ---- Decoding what was encoded
+
+pub decode-plain-byte : (x : ℕ) (r : List ℕ) → eqb x 37 ≡ false → decode (x ∷ r) ≡ x ∷ decode r
+decode-plain-byte x r n =
+    let gone : escape (x ∷ r) ≡ none = grind (n) in
+    grind (gone)
+
+pub hex-upper : (n : ℕ) → n < 16 → hex_value (upper_hex n) ≡ some n
+hex-upper n h = grind (h)
+
+pub decode-escaped-byte : (b : ℕ) (r : List ℕ) → b < 256
+    → decode (escape_all (b ∷ []) ++ r) ≡ b ∷ decode r
+decode-escaped-byte b r small =
+    let hi = hex-upper (b / 16) (omega (small)) in
+    let lo = hex-upper (b % 16) (omega) in
+    let whole : b / 16 * 16 + b % 16 ≡ b = omega in
+    let found : escape (37 ∷ upper_hex (b / 16) ∷ upper_hex (b % 16) ∷ r) ≡ some b = grind (hi, lo, whole) in
+    let u = upper_hex (b / 16) in
+    let v = upper_hex (b % 16) in
+    let step : decode_n (suc (suc (suc (length r)))) (37 ∷ u ∷ v ∷ r) ≡ b ∷ decode_n (suc (suc (length r))) r =
+      grind (found) in
+    let fuel = decode-fuel (suc (suc (length r))) r (omega) in
+    step ∙ ap (λ t. b ∷ t) fuel
+
+pub decode-escape-all : (bs r : List ℕ) → small bs ≡ true → decode (escape_all bs ++ r) ≡ bs ++ decode r
+decode-escape-all [] r _ = refl
+decode-escape-all (b ∷ bs) r h =
+    let ih = decode-escape-all bs r (grind (h)) in
+    let e : escape_all (b ∷ bs) ++ r ≡ escape_all (b ∷ []) ++ (escape_all bs ++ r) = grind in
+    ap decode e ∙ decode-escaped-byte b (escape_all bs ++ r) (grind (h)) ∙ ap (λ t. b ∷ t) ih
+
+pub decode-no-percent : (bs r : List ℕ) → no_percent bs ≡ true → decode (bs ++ r) ≡ bs ++ decode r
+decode-no-percent [] r _ = refl
+decode-no-percent (b ∷ bs) r h =
+    let ih = decode-no-percent bs r (grind (h)) in
+    decode-plain-byte b (bs ++ r) (grind (h)) ∙ ap (λ t. b ∷ t) ih
+
+pub encode-no-percent : (c : ℕ) → c < 1114112 → eqb c 37 ≡ false → no_percent (encode c) ≡ true
+encode-no-percent c h n = grind (h, n)
+
+pub decode-char : (hash : Bool) (c : ℕ) (r : List ℕ) → IsScalar c
+    → decode (encode_char hash c ++ r) ≡ encode c ++ decode r
+decode-char hash c r scalar =
+    let below = scalar-below c scalar in
+    elim (bool-cases (escaped hash c)) [
+      inl hit ↦
+        let e : encode_char hash c ≡ escape_all (encode c) = grind (hit) in
+        ap (λ t. decode (t ++ r)) e ∙ decode-escape-all (encode c) r (encode-small c below)
+    | inr miss ↦
+        let e : encode_char hash c ≡ encode c = grind (miss) in
+        ap (λ t. decode (t ++ r)) e ∙ decode-no-percent (encode c) r (encode-no-percent c below (grind (miss)))
+    ]
+
+pub decode-chars : (hash : Bool) (cs r : List ℕ) → AreScalars cs
+    → decode (encode_chars hash cs ++ r) ≡ encode_all cs ++ decode r
+decode-chars hash [] r _ = refl
+decode-chars hash (c ∷ cs) r scalars =
+    let ih = decode-chars hash cs r scalars.1 in
+    ap decode (append_assoc (encode_char hash c) (encode_chars hash cs) r)
+    ∙ decode-char hash c (encode_chars hash cs ++ r) scalars.0
+    ∙ ap (λ t. encode c ++ t) ih
+    ∙ sym (append_assoc (encode c) (encode_all cs) (decode r))
+
+pub decode-encoded : (hash : Bool) (text r : List ℕ) → is_utf8 text ≡ true
+    → decode (encoded hash text ++ r) ≡ text ++ decode r
+decode-encoded hash text r utf8 =
+    let has = has_its_characters text (test_out text utf8) in
+    decode-chars hash (characters_of text) r has.0 ∙ ap (λ t. t ++ decode r) (sym has.1)
+
+-- ---- Lists
+
+pub take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take-front [] b = refl
+take-front (x ∷ a) b = grind (take-front a b)
+
+pub drop-two : (a b : List ℕ) (x y : ℕ) → drop (length a + 2) (a ++ (x ∷ y ∷ b)) ≡ b
+drop-two [] b x y = refl
+drop-two (z ∷ a) b x y = grind (drop-two a b x y)
+
+pub quiet-space : (xs r : List ℕ) → quiet xs ≡ true → misses is_space xs r ≡ true
+quiet-space [] r _ = refl
+quiet-space (x ∷ xs) r h = grind (h, quiet-space xs r (grind (h)))
+
+pub quiet-hex : (xs : List ℕ) → all_digits xs ≡ true → quiet xs ≡ true
+quiet-hex [] _ = refl
+quiet-hex (x ∷ xs) h = grind (h, quiet-hex xs (grind (h)))
+
+pub quiet-run : (xs : List ℕ) → run_digits xs ≡ true → quiet xs ≡ true
+quiet-run [] _ = refl
+quiet-run (x ∷ xs) h = grind (h, quiet-run xs (grind (h)))
+
+pub quiet-append : (a b : List ℕ) → quiet a ≡ true → quiet b ≡ true → quiet (a ++ b) ≡ true
+quiet-append [] b _ hb = hb
+quiet-append (x ∷ a) b ha hb = grind (ha, quiet-append a b (grind (ha)) hb)
+
+pub upto-whole : (p : List ℕ → Bool) (a : List ℕ) → ((r : List ℕ) → misses p a r ≡ true) → upto p a ≡ length a
+upto-whole p a h = ap (upto p) (sym (append-nil a)) ∙ upto-misses p a [] (h []) ∙ omega
+
+pub misses-both : (p : List ℕ → Bool) (a b : List ℕ)
+    → ((r : List ℕ) → misses p a r ≡ true) → ((r : List ℕ) → misses p b r ≡ true)
+    → (r : List ℕ) → misses p (a ++ b) r ≡ true
+misses-both p a b ha hb r = misses-append p a b r (ha (b ++ r)) (hb r)
+
+-- ---- The fragment reads back
+
+pub digits-no-dash : (xs r : List ℕ) → run_digits xs ≡ true → misses (starts (45 ∷ 76 ∷ [])) xs r ≡ true
+digits-no-dash [] r _ = refl
+digits-no-dash (x ∷ xs) r h = grind (h, digits-no-dash xs r (grind (h)))
+
+-- A line span as written has the form of one, and reads as its first and last line.
+pub lines-facts : (first last : ℕ) → first ≤ last → last < 4294967296
+    → (looks_like_span (lines_text first last) ≡ true) × (line_span (lines_text first last) ≡ some (first, last))
+lines-facts first last le big =
+    let pf = padded 0 first in
+    let df : dec_digits pf ≡ true = padded-digits first in
+    let rf : run_digits pf ≡ true = grind (df) in
+    let nf : number pf ≡ some first = padded-number first (omega (le, big)) in
+    elim (bool-cases (eqb first last)) [
+      inl same ↦
+        let eq : first ≡ last = grind (same) in
+        let text : lines_text first last ≡ 76 ∷ pf = grind (same, append-nil pf) in
+        let at : dash_l pf ≡ length pf = upto-whole (starts (45 ∷ 76 ∷ [])) pf (λ r. digits-no-dash pf r rf) in
+        (ap looks_like_span text ∙ grind (at, df), ap line_span text ∙ grind (at, nf, eq))
+    | inr differ ↦
+        let pl = padded 0 last in
+        let dl : dec_digits pl ≡ true = padded-digits last in
+        let nl : number pl ≡ some last = padded-number last big in
+        let rest = pf ++ (45 ∷ 76 ∷ pl) in
+        let text : lines_text first last ≡ 76 ∷ rest = grind (differ) in
+        let at : dash_l rest ≡ length pf =
+          upto-misses (starts (45 ∷ 76 ∷ [])) pf (45 ∷ 76 ∷ pl) (digits-no-dash pf (45 ∷ 76 ∷ pl) rf) ∙ omega in
+        let front : take (length pf) rest ≡ pf = take-front pf (45 ∷ 76 ∷ pl) in
+        let back : drop (length pf + 2) rest ≡ pl = drop-two pf pl 45 76 in
+        let len : length rest ≡ length pf + suc (suc (length pl)) = length-append pf (45 ∷ 76 ∷ pl) in
+        let has : has_dash_l rest ≡ true = grind (at, len) in
+        (ap looks_like_span text ∙ grind (at, has, front, back, df, dl), ap line_span text ∙ grind (at, has, front, back, nf, nl))
+    ]
+
+pub lines-back : (first last : ℕ) → 1 ≤ first → first ≤ last → last < 4294967296
+    → fragment_of (lines_text first last) ≡ some (Lines first last)
+lines-back first last one le big =
+    let facts = lines-facts first last le big in
+    let l : lines_of (some (first, last)) ≡ some (Lines first last) = grind (one, le) in
+    let nonempty : eqb (length (lines_text first last)) 0 ≡ false = grind in
+    grind (facts.0, facts.1, l, nonempty)
+
+-- `Fragment::from_text` after `as_text` gives the fragment back, when it is stored
+-- (`specs.Stored`).
+pub stored-back : (f : Fragment) → Stored f → fragment_from (fragment_text f) ≡ f
+stored-back (Lines first last) st =
+    let facts = lines-facts first last st.1 st.2 in
+    grind (facts.1, st.0, st.1)
+stored-back (Symbol name) st = grind (st)
+
+-- A symbol whose encoded name reads as a line span has its `L` escaped, which decodes
+-- back to the `L`.
+pub span-symbol : (e name : List ℕ) → decode e ≡ name → is_utf8 name ≡ true → looks_like_span e ≡ true
+    → fragment_of (symbol_raw e) ≡ some (Symbol name)
+span-symbol [] name _ _ span = absurd (grind (span))
+span-symbol (x ∷ tail) name back utf8 span =
+    let x76 : x ≡ 76 = grind (span) in
+    let raw : symbol_raw (x ∷ tail) ≡ 37 ∷ 52 ∷ 67 ∷ tail = grind (span) in
+    let d1 : decode (37 ∷ 52 ∷ 67 ∷ tail) ≡ 76 ∷ decode tail = grind (decode-escaped-byte 76 tail (omega)) in
+    let d2 : decode (x ∷ tail) ≡ 76 ∷ decode tail =
+      decode-plain-byte x tail (grind (x76)) ∙ ap (λ t. t ∷ decode tail) x76 in
+    let same : decode (37 ∷ 52 ∷ 67 ∷ tail) ≡ name = d1 ∙ sym d2 ∙ back in
+    ap fragment_of raw ∙ grind (same, utf8)
+
+pub symbol-back : (name : List ℕ) → is_utf8 name ≡ true → 1 ≤ length name
+    → fragment_of (symbol_raw (encoded false name)) ≡ some (Symbol name)
+symbol-back name utf8 long =
+    let e = encoded false name in
+    let back : decode e ≡ name = ap decode (sym (append-nil e)) ∙ decode-encoded false name [] utf8 ∙ append-nil name in
+    elim (bool-cases (looks_like_span e)) [
+      inl span ↦ span-symbol e name back utf8 span
+    | inr plain ↦
+        let raw : symbol_raw e ≡ e = grind (plain) in
+        let nonempty : eqb (length e) 0 ≡ false = grind (back, long) in
+        ap fragment_of raw ∙ grind (plain, nonempty, back, utf8)
+    ]
+
+-- ---- The commit's `@` is the last marker
+
+pub run-all : (c : List ℕ) → all_digits c ≡ true → run_len is_digit c ≡ length c
+run-all [] _ = refl
+run-all (x ∷ c) h = grind (h, run-all c (grind (h)))
+
+pub get-after : (b c : List ℕ) (i : ℕ) → get_elem? (b ++ (64 ∷ c)) (length b + 1 + i) ≡ get_elem? c i
+get-after [] c i = grind
+get-after (x ∷ b) c i = grind (get-after b c i)
+
+pub get-at : (b c : List ℕ) → get_elem? (b ++ (64 ∷ c)) (length b) ≡ some 64
+get-at [] c = refl
+get-at (x ∷ b) c = grind (get-at b c)
+
+pub drop-at : (b c : List ℕ) → drop (length b + 1) (b ++ (64 ∷ c)) ≡ c
+drop-at [] c = refl
+drop-at (x ∷ b) c = grind (drop-at b c)
+
+pub digit-at : (c : List ℕ) (i d : ℕ) → all_digits c ≡ true → get_elem? c i ≡ some d → is_digit d ≡ true
+digit-at [] i d _ got = absurd (grind (got))
+digit-at (x ∷ c) zero d h got = grind (h, got)
+digit-at (x ∷ c) (suc i) d h got = digit-at c i d (grind (h)) got
+
+pub marker-up : (b c : List ℕ) (m : ℕ) → m ≤ length c → all_digits c ≡ true → 7 ≤ length c
+    → marker_below (b ++ (64 ∷ c)) (suc (length b + m)) ≡ some (length b, length c)
+marker-up b c zero le d seven =
+    let at = get-at b c in
+    let rest = drop-at b c in
+    let run = run-all c d in
+    grind (at, rest, run, seven)
+marker-up b c (suc m) le d seven =
+    let ih = marker-up b c m (omega (le)) d seven in
+    elim (opt-cases (get_elem? c m)) [
+      inl gone ↦ absurd (inside-some c m (omega (le)) gone)
+    | inr got ↦
+        let dig = digit-at c m got.0 d got.1 in
+        let here : get_elem? (b ++ (64 ∷ c)) (length b + 1 + m) ≡ some got.0 = get-after b c m ∙ got.1 in
+        let idx : suc (length b + m) ≡ length b + 1 + m = omega in
+        let here2 : get_elem? (b ++ (64 ∷ c)) (suc (length b + m)) ≡ some got.0 = ap (get_elem? (b ++ (64 ∷ c))) idx ∙ here in
+        grind (ih, here2, dig)
+    ]
+
+pub marker-commit : (b c : List ℕ) → all_digits c ≡ true → 7 ≤ length c
+    → commit_marker (b ++ (64 ∷ c)) ≡ some (length b, length c)
+marker-commit b c d seven =
+    let len : length (b ++ (64 ∷ c)) ≡ suc (length b + length c) = length-append b (64 ∷ c) ∙ omega in
+    ap (marker_below (b ++ (64 ∷ c))) len ∙ marker-up b c (length c) (omega) d seven
+
+-- ---- What is written reads back
+
+pub reads-back-body : {S : Type 0} (txt : S → List ℕ) (ids : List S) (b commit repo path : List ℕ) (known : Bool)
+    (fragment : Option Fragment)
+    → ((r : List ℕ) → misses is_space b r ≡ true)
+    → place_of txt ids (take (upto (starts (35 ∷ [])) b) b) ≡ some (repo, known, path)
+    → fragment_part
+        (cond (ltb (upto (starts (35 ∷ [])) b) (length b)) (some (drop (upto (starts (35 ∷ [])) b + 1) b)) none) path
+      ≡ some fragment
+    → all_digits commit ≡ true → 7 ≤ length commit → length commit ≤ 64
+    → parse_anchor txt ids (scheme ++ (b ++ (64 ∷ commit)))
+      ≡ some (written (scheme ++ (b ++ (64 ∷ commit))) repo path known fragment commit)
+reads-back-body txt ids b commit repo path known fragment sp pl fp d seven most =
+    let t = b ++ (64 ∷ commit) in
+    let tail-quiet : (r : List ℕ) → misses is_space (64 ∷ commit) r ≡ true =
+      λ r. quiet-space (64 ∷ commit) r (grind (quiet-hex commit d)) in
+    let up : upto is_space t ≡ length t = upto-whole is_space t (misses-both is_space b (64 ∷ commit) sp tail-quiet) in
+    let tok : token_of t ≡ t = ap (λ n. take n t) up ∙ take_of_length-le t {i = length t} (omega) in
+    let mk = marker-commit b commit d seven in
+    let tk : take (length b) t ≡ b = take-front b (64 ∷ commit) in
+    let len : length t ≡ length b + 1 + length commit = length-append b (64 ∷ commit) ∙ omega in
+    let whole : take (length b + 1 + length commit) t ≡ t =
+      ap (λ n. take n t) (sym len) ∙ take_of_length-le t {i = length t} (omega) in
+    let cm : drop (length b + 1) (take (length b + 1 + length commit) t) ≡ commit =
+      ap (drop (length b + 1)) whole ∙ drop-at b commit in
+    let st : starts scheme (scheme ++ t) ≡ true = grind in
+    let dr : drop 7 (scheme ++ t) ≡ t = drop_left scheme t in
+    let s1 : parse_anchor txt ids (scheme ++ t) ≡ after_scheme txt ids t = grind (st, dr) in
+    let s2 : after_scheme txt ids t ≡ body_of txt ids t (length b) (length commit) = grind (tok, mk, most) in
+    let s3 : body_of txt ids t (length b) (length commit)
+        ≡ anchor_of t (length b) (length commit) (repo, known, path) (some fragment) = grind (tk, pl, fp) in
+    let s4 : anchor_of t (length b) (length commit) (repo, known, path) (some fragment)
+        ≡ some (written (scheme ++ t) repo path known fragment commit) = grind (whole, cm) in
+    s1 ∙ s2 ∙ s3 ∙ s4
+
+-- ---- The place: the repository id, `/` and the path
+
+pub decode-whole : (hash : Bool) (text : List ℕ) → is_utf8 text ≡ true → decode (encoded hash text) ≡ text
+decode-whole hash text u =
+    ap decode (sym (append-nil (encoded hash text))) ∙ decode-encoded hash text [] u ∙ append-nil text
+
+pub decode-core : (repo path : List ℕ) → is_utf8 repo ≡ true → is_utf8 path ≡ true
+    → decode (encoded true repo ++ (47 ∷ encoded true path)) ≡ repo ++ (47 ∷ path)
+decode-core repo path ur up =
+    let tail : decode (47 ∷ encoded true path) ≡ 47 ∷ path =
+      decode-plain-byte 47 (encoded true path) refl ∙ ap (λ t. 47 ∷ t) (decode-whole true path up) in
+    decode-encoded true repo (47 ∷ encoded true path) ur ∙ ap (λ t. repo ++ t) tail
+
+pub utf8-core : (repo path : List ℕ) → is_utf8 repo ≡ true → is_utf8 path ≡ true
+    → is_utf8 (repo ++ (47 ∷ path)) ≡ true
+utf8-core repo path ur up =
+    let slash : IsUtf8 (47 ∷ path) = utf8_before 47 path (inl (omega), refl) (test_out path up) in
+    test_in (utf8_append (test_out repo ur) slash)
+
+pub core-space : (repo path : List ℕ) → is_utf8 repo ≡ true → is_utf8 path ≡ true
+    → (r : List ℕ) → misses is_space (encoded true repo ++ (47 ∷ encoded true path)) r ≡ true
+core-space repo path ur up =
+    misses-both is_space (encoded true repo) (47 ∷ encoded true path)
+      (λ r. encoded-misses-space true repo r ur)
+      (λ r. grind (encoded-misses-space true path r up))
+
+pub core-hash : (repo path : List ℕ) → is_utf8 repo ≡ true → is_utf8 path ≡ true
+    → (r : List ℕ) → misses (starts (35 ∷ [])) (encoded true repo ++ (47 ∷ encoded true path)) r ≡ true
+core-hash repo path ur up =
+    misses-both (starts (35 ∷ [])) (encoded true repo) (47 ∷ encoded true path)
+      (λ r. encoded-misses-hash repo r ur)
+      (λ r. grind (encoded-misses-hash path r up))
+
+pub place-core : {S : Type 0} (txt : S → List ℕ) (ids : List S) (repo path : List ℕ) (known : Bool)
+    → is_utf8 repo ≡ true → is_utf8 path ≡ true
+    → empty_segment true (repo ++ (47 ∷ path)) ≡ false
+    → place_in txt ids (repo ++ (47 ∷ path)) ≡ some (repo, known, path)
+    → place_of txt ids (encoded true repo ++ (47 ∷ encoded true path)) ≡ some (repo, known, path)
+place-core txt ids repo path known ur up empty pin =
+    let dec = decode-core repo path ur up in
+    let u = utf8-core repo path ur up in
+    grind (dec, u, empty, pin)
+
+pub place-bare : {S : Type 0} (txt : S → List ℕ) (ids : List S) (repo : List ℕ) (known : Bool)
+    → is_utf8 repo ≡ true
+    → empty_segment true repo ≡ false
+    → place_in txt ids repo ≡ some (repo, known, [])
+    → place_of txt ids (encoded true repo) ≡ some (repo, known, [])
+place-bare txt ids repo known ur empty pin =
+    let dec = decode-whole true repo ur in
+    grind (dec, ur, empty, pin)
+
+-- ---- The fragment, written after the path
+
+pub misses-drop1 : (p : List ℕ → Bool) (xs r : List ℕ) → misses p xs r ≡ true → misses p (drop 1 xs) r ≡ true
+misses-drop1 p [] r h = h
+misses-drop1 p (x ∷ xs) r h = grind (h)
+
+pub lines-quiet : (first last : ℕ) → quiet (lines_text first last) ≡ true
+lines-quiet first last =
+    let qf = quiet-run (padded 0 first) (grind (padded-digits first)) in
+    let ql = quiet-run (padded 0 last) (grind (padded-digits last)) in
+    let tail : quiet (cond (eqb first last) [] (45 ∷ 76 ∷ padded 0 last)) ≡ true =
+      elim (bool-cases (eqb first last)) [ inl s ↦ grind (s) | inr d ↦ grind (d, ql) ] in
+    grind (quiet-append (76 ∷ padded 0 first) (cond (eqb first last) [] (45 ∷ 76 ∷ padded 0 last)) (grind (qf)) tail)
+
+pub fragment-space : (f : Fragment) → NameUtf8 f → (r : List ℕ) → misses is_space (fragment_raw f) r ≡ true
+fragment-space (Lines first last) _ r = quiet-space (lines_text first last) r (lines-quiet first last)
+fragment-space (Symbol name) u r =
+    let e = encoded false name in
+    let whole = encoded-misses-space false name r u in
+    elim (bool-cases (looks_like_span e)) [
+      inl span ↦
+        let raw : symbol_raw e ≡ 37 ∷ 52 ∷ 67 ∷ drop 1 e = grind (span) in
+        let rest = misses-drop1 is_space e r whole in
+        grind (raw, rest)
+    | inr plain ↦
+        let raw : symbol_raw e ≡ e = grind (plain) in
+        grind (raw, whole)
+    ]
+
+pub fragment-back : (path : List ℕ) (f : Fragment) → NameUtf8 f → FragmentOk path (some f)
+    → fragment_of (fragment_raw f) ≡ some f
+fragment-back path (Lines first last) _ ok = lines-back first last ok.1 ok.2 ok.3
+fragment-back path (Symbol name) u ok = symbol-back name u ok.1
+
+-- ---- The anchor
+
+pub lower-all : (c : List ℕ) → is_lower_hex c ≡ true → all_digits c ≡ true
+lower-all [] h = absurd (grind (h))
+lower-all (x ∷ c) h = h
+
+pub drop-past : (b c : List ℕ) (x : ℕ) → drop (length b + 1) (b ++ (x ∷ c)) ≡ c
+drop-past [] c x = refl
+drop-past (y ∷ b) c x = grind (drop-past b c x)
+
+-- What `format_parts` writes reads back as its parts, when they are readable.
+pub reads-back : {S : Type 0} (txt : S → List ℕ) (ids : List S) (repo path : List ℕ) (known : Bool)
+    (fragment : Option Fragment) (commit : List ℕ)
+    → PartsUtf8 repo path fragment → Readable txt ids repo path known fragment commit
+    → parse_anchor txt ids (scheme ++ (body_raw repo path fragment ++ (64 ∷ commit)))
+      ≡ some (written (scheme ++ (body_raw repo path fragment ++ (64 ∷ commit))) repo path known fragment commit)
+reads-back txt ids repo [] known none commit u r =
+    let b = encoded true repo in
+    let hash : upto (starts (35 ∷ [])) b ≡ length b = upto-whole (starts (35 ∷ [])) b (λ x. encoded-misses-hash repo x u) in
+    let tk : take (length b) b ≡ b = take_of_length-le b {i = length b} (omega) in
+    let pl : place_of txt ids (take (upto (starts (35 ∷ [])) b) b) ≡ some (repo, known, []) =
+      ap (λ n. place_of txt ids (take n b)) hash ∙ ap (place_of txt ids) tk ∙ place-bare txt ids repo known u r.0 r.1 in
+    let fp : fragment_part
+        (cond (ltb (upto (starts (35 ∷ [])) b) (length b)) (some (drop (upto (starts (35 ∷ [])) b + 1) b)) none) []
+      ≡ some none = grind (hash) in
+    reads-back-body txt ids b commit repo [] known none (λ x. encoded-misses-space true repo x u) pl fp
+      (lower-all commit r.5) r.3 r.4
+reads-back txt ids repo [] known (some (Lines first last)) commit u r = absurd (omega (r.2.0))
+reads-back txt ids repo [] known (some (Symbol name)) commit u r = absurd (omega (r.2.0))
+reads-back txt ids repo (p ∷ ps) known none commit u r =
+    let core = encoded true repo ++ (47 ∷ encoded true (p ∷ ps)) in
+    let shape : body_raw repo (p ∷ ps) none ≡ core = grind (append-nil (encoded true (p ∷ ps))) in
+    let hash : upto (starts (35 ∷ [])) core ≡ length core =
+      upto-whole (starts (35 ∷ [])) core (core-hash repo (p ∷ ps) u.0 u.1) in
+    let tk : take (length core) core ≡ core = take_of_length-le core {i = length core} (omega) in
+    let pl : place_of txt ids (take (upto (starts (35 ∷ [])) core) core) ≡ some (repo, known, p ∷ ps) =
+      ap (λ n. place_of txt ids (take n core)) hash ∙ ap (place_of txt ids) tk
+      ∙ place-core txt ids repo (p ∷ ps) known u.0 u.1 r.0 r.1 in
+    let fp : fragment_part
+        (cond (ltb (upto (starts (35 ∷ [])) core) (length core)) (some (drop (upto (starts (35 ∷ [])) core + 1) core)) none)
+        (p ∷ ps)
+      ≡ some none = grind (hash) in
+    let it = reads-back-body txt ids core commit repo (p ∷ ps) known none (core-space repo (p ∷ ps) u.0 u.1) pl fp
+      (lower-all commit r.5) r.3 r.4 in
+    subst (λ x. parse_anchor txt ids (scheme ++ (x ++ (64 ∷ commit)))
+        ≡ some (written (scheme ++ (x ++ (64 ∷ commit))) repo (p ∷ ps) known none commit))
+      (sym shape) it
+reads-back txt ids repo (p ∷ ps) known (some f) commit u r =
+    let core = encoded true repo ++ (47 ∷ encoded true (p ∷ ps)) in
+    let fr = fragment_raw f in
+    let b = core ++ (35 ∷ fr) in
+    let shape : body_raw repo (p ∷ ps) (some f) ≡ b =
+      grind (append_assoc (encoded true repo) (47 ∷ encoded true (p ∷ ps)) (35 ∷ fr)) in
+    let sp = misses-both is_space core (35 ∷ fr) (core-space repo (p ∷ ps) u.0 u.1)
+      (λ x. grind (fragment-space f u.2 x)) in
+    let hash : upto (starts (35 ∷ [])) b ≡ length core =
+      upto-misses (starts (35 ∷ [])) core (35 ∷ fr) (core-hash repo (p ∷ ps) u.0 u.1 (35 ∷ fr)) ∙ grind in
+    let tk : take (length core) b ≡ core = take-front core (35 ∷ fr) in
+    let len : length b ≡ length core + suc (length fr) = length-append core (35 ∷ fr) in
+    let after : drop (length core + 1) b ≡ fr = drop-past core fr 35 in
+    let pl : place_of txt ids (take (upto (starts (35 ∷ [])) b) b) ≡ some (repo, known, p ∷ ps) =
+      ap (λ n. place_of txt ids (take n b)) hash ∙ ap (place_of txt ids) tk
+      ∙ place-core txt ids repo (p ∷ ps) known u.0 u.1 r.0 r.1 in
+    let back = fragment-back (p ∷ ps) f u.2 r.2 in
+    let fp : fragment_part
+        (cond (ltb (upto (starts (35 ∷ [])) b) (length b)) (some (drop (upto (starts (35 ∷ [])) b + 1) b)) none)
+        (p ∷ ps)
+      ≡ some (some f) = grind (hash, len, after, back) in
+    let it = reads-back-body txt ids b commit repo (p ∷ ps) known (some f) sp pl fp
+      (lower-all commit r.5) r.3 r.4 in
+    subst (λ x. parse_anchor txt ids (scheme ++ (x ++ (64 ∷ commit)))
+        ≡ some (written (scheme ++ (x ++ (64 ∷ commit))) repo (p ∷ ps) known (some f) commit))
+      (sym shape) it
+
+-- ---- A commit id as `Oid::to_hex` writes it
+
+-- Two digits a byte (as in exo_hash_rt's proofs/Hex.antt).
+pub hex-length : (bytes : List ℕ) → length (hex bytes) ≡ 2 * length bytes
+hex-length [] = refl
+hex-length (_ ∷ rest) = grind (hex-length rest)
+
+pub hex-digits-take : (n : ℕ) (bytes : List ℕ) → EachItem ℕ (λ item. item < 2 ^ 8) bytes
+    → all_digits (hex (take n bytes)) ≡ true
+hex-digits-take n [] _ = grind
+hex-digits-take zero (b ∷ rest) _ = grind
+hex-digits-take (suc n) (b ∷ rest) each =
+    let small : b < 2 ^ 8 = each zero b refl in
+    let hi : b / 16 < 16 = omega (small) in
+    let lo : b % 16 < 16 = omega in
+    grind (hi, lo, hex-digits-take n rest (λ j x e. each (suc j) x e))
+
+-- The hex of an id's bytes: 40 or 64 lowercase hex digits.
+pub oid-commit : (len : ℕ) (bytes : List ℕ) → length bytes ≡ 32 → EachItem ℕ (λ item. item < 2 ^ 8) bytes
+    → (7 ≤ length (hex (oid_bytes len bytes))) × (length (hex (oid_bytes len bytes)) ≤ 64)
+      × (is_lower_hex (hex (oid_bytes len bytes)) ≡ true)
+oid-commit len bytes l32 each =
+    let all : take 32 bytes ≡ bytes = take_of_length-le bytes {i = 32} (omega (l32)) in
+    elim (bool-cases (eqb len 20)) [
+      inl twenty ↦
+        let o : oid_bytes len bytes ≡ take 20 bytes = grind (twenty) in
+        let l : length (take 20 bytes) ≡ 20 = length-take_of_le 20 bytes (omega (l32)) in
+        let hl = hex-length (take 20 bytes) in
+        let d = hex-digits-take 20 bytes each in
+        let lh : length (hex (oid_bytes len bytes)) ≡ 40 = grind (o, l, hl) in
+        (omega (lh), omega (lh), all_digits-lower_hex (hex (oid_bytes len bytes)) (omega (lh)) (grind (o, d)))
+    | inr other ↦
+        let o : oid_bytes len bytes ≡ bytes = grind (other) in
+        let hl = hex-length bytes in
+        let d : all_digits (hex bytes) ≡ true = ap (λ t. all_digits (hex t)) (sym all) ∙ hex-digits-take 32 bytes each in
+        let lh : length (hex (oid_bytes len bytes)) ≡ 64 = grind (o, l32, hl) in
+        (omega (lh), omega (lh), all_digits-lower_hex (hex (oid_bytes len bytes)) (omega (lh)) (grind (o, d)))
+    ]
+
+pub readable-of : {S : Type 0} {txt : S → List ℕ} {ids : List S} {repo path : List ℕ} {known : Bool}
+    {fragment : Option Fragment} {commit : List ℕ}
+    → PlaceOk txt ids repo path known fragment
+    → (7 ≤ length commit) × (length commit ≤ 64) × (is_lower_hex commit ≡ true)
+    → Readable txt ids repo path known fragment commit
+readable-of p c = (p.0, p.1, p.2, c.0, c.1, c.2)
