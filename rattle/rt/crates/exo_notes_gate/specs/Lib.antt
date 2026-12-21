@@ -15,11 +15,16 @@ from Rattle.exo_notes_rt.types use
     text-WordDoc as WordDoc
 from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
 from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine, out-ReadResult as ReadResult
+from Rattle.exo_notes_gate_rt.types use out-LinkKind as LinkKind
 from Rattle.exo_notes_gate_rt.types use out-LinkEnd as LinkEnd, out-CodeLoc as CodeLoc, out-Link as Link, out-By as By, out-Hit as Hit
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_notes_rt.specs.Codes use below, zero_or_below
+from Rattle.exo_vault_rt.specs.Anchors use parse_anchor
+from Rattle.exo_vault_rt.types use model-Anchor as Anchor
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleOwnership.References use RefValue
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
 from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
 use Rattle.exo_access_rt.types as access_types
@@ -442,6 +447,38 @@ ByOf g b =
     → (r : AuthorRow) × In (parts g).authors r × Visible g r.vault
       × (x.actor ≡ string (parts g) r.actor) × (x.kind ≡ kind_col r.kind)
 
+-- The configured repository ids that are UTF-8, in order, after `acc`: the ids
+-- `exo_vault_rt`'s anchor parser is handed (it takes `&str`).
+abbrev pub utf8_from : List (List ℕ) → List (List ℕ) → List (List ℕ)
+utf8_from acc [] = acc
+utf8_from acc (x ∷ rest) = utf8_from (cond (is_utf8 x) (acc ++ (x ∷ [])) acc) rest
+
+-- The bytes of borrowed texts.
+abbrev pub texts : List (RefValue (List ℕ)) → List (List ℕ)
+texts xs = map (λ s. s.now) xs
+
+-- The anchor the text `t` spells: what `exo_vault_rt`'s `parse_anchor` (proved equal
+-- to its spec) gives for it, handed the gate's configured ids that are UTF-8.
+abbrev pub Spells : Gate → List ℕ → Anchor → Type 0
+Spells g t a =
+    (ids : List (RefValue (List ℕ))) × (texts ids ≡ utf8_from [] g.snap.repo_ids)
+    × (parse_anchor (λ s. s.now) ids t ≡ Some a)
+
+-- An evidence link's end: it is of a read-set row of a write the gate shows, and an
+-- end in code is in the repository and at the path of the anchor that row's target
+-- spells.
+abbrev pub EvidenceEnd : Gate → LinkEnd → Type 0
+EvidenceEnd g e =
+    (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write
+    × (CodeEnd e → (a : Anchor) × Spells g (string (parts g) r.target) a × EndCols a.repo a.path e)
+
+-- What a link of kind `k` claims of its end beyond `EndShown`: an evidence link's is
+-- `EvidenceEnd`.
+abbrev pub KindEnd : Gate → LinkKind → LinkEnd → Type 0
+KindEnd g LinkKind.Evidence e = EvidenceEnd g e
+KindEnd g LinkKind.Anchor e = ⊤
+KindEnd g LinkKind.Relation e = ⊤
+
 -- A link a query answers with: it starts at a place the gate shows, of a note; ends at
 -- one or in code (an anchor's in its repository and at its path); and its name,
 -- anchor, author and text are of rows and notes the gate shows.
@@ -450,6 +487,7 @@ LinkOf g l =
     Shown g l.from × ((id : ℕ) × NoteAt g id l.from) × EndShown g l.to × AnchorEnd l.anchor l.to
     × NameOf g l.name × AnchorOpt g l.anchor × ByOf g l.by
     × ((t : List ℕ) → l.text ≡ Some t → (id : ℕ) × NoteSeen g id × NoteAt g id l.from × TextOf g id t)
+    × KindEnd g l.kind l.to
 
 -- `author`.
 abbrev pub author_text : List ℕ

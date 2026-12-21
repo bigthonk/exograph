@@ -30,7 +30,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group`, `Hit`; `name_of` | `name_of`'s result is a run of the identity (`Within`); otherwise each query's clause covers its answer |
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
-| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf`; keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
+| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf` (an evidence link's code end is where its read-set row's target points, as `anchor::parse` reads it); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
 | `search.rt` | `search`, `search_partial`, `search_groups`, and with the caller's matchers `search_with`, `search_groups_with` (`Matcher`, `Literal`, `matchers`, `NoteQuery`); `rank_with` and `Ranking` (`sort`, `sort_by_share`, `truncate`, `page`, `Ranked`), `partial_floor`, `MAX_RANKED_HITS` | every hit is `HitOf`; every group key is `SearchKey` |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
 | `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt`, `tests/read.rt`, `tests/links.rt`, `tests/search.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
@@ -232,6 +232,14 @@ module, no axiom.
      id, or the place `served` gives for a read-set row; any other end is in code;
    - an anchor link ends in its anchor's repository and, in code, at its path
      (`AnchorEnd`, `EndCols`): the columns of the same link row;
+   - an evidence link is of a read-set row of a `WriteSeen` write, and when it ends in
+     code, it ends in the repository and at the path of the anchor that row's target
+     spells (`KindEnd`, `EvidenceEnd`, `Spells`): what `exo_vault_rt`'s
+     `anchor::parse` gives for the target (it is proved equal to its spec
+     `parse_anchor`), handed the configured repository ids that are UTF-8, in order
+     (`utf8_from`). Planted bugs refused: an evidence end's repository set to its
+     path; half of the configured ids skipped, when they are listed or when they are
+     handed to the parser; a relation link given the kind `evidence`;
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
      anchor is `AnchorOf`, and its author is the actor and the kind of one author row
      of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
@@ -313,12 +321,17 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
 - `links.rt` sorts links by moving them (`Vec::pop`, `Vec::insert`), not by copying
   them, so `LinkOf` follows each link through `all-take`, `all-insert` and `all-at`
   (`proofs/Facts.antt`, in the tactic's rules); the keys of groups are followed by
-  membership (`In`, `all-in-at`). `link_parts`' eight clauses are named (`start`,
-  `place`, `end`, `ends`, `name`, `anchor`, `by`, `text`), and `link` puts them
-  together as one `LinkOf`, so that the loops that push links meet one fact. Two hand
-  answers: `link_parts`' `start` (the tactic does not connect `indexed_line`'s clause
-  to the field) and `link_groups`' clause (a case
-  on the branch by author).
+  membership (`In`, `all-in-at`). `link_parts`' nine clauses are named (`start`,
+  `place`, `end`, `ends`, `name`, `anchor`, `by`, `evidence`, `text`), and `link` puts
+  them together as one `LinkOf`, so that the loops that push links meet one fact.
+  `evidence_link` makes the evidence links of the three loops that find them; the
+  loops carry the gate's facts of their read-set rows, which `evidence_end` requires.
+  An evidence end calls `exo_vault_rt::anchor::parse` itself: the crate root's
+  `parse_anchor` calls it but has no contract. Three hand answers: `link_parts`'
+  `start` (the tactic does not connect `indexed_line`'s clause to the field),
+  `link_groups`' clause (a case on the branch by author), and the step of
+  `repo_strs`' loop (a UTF-8 id moves to the ids handed to the parser: `split_first`'s
+  `Gets`, `from_utf8`'s clause, `test_in`/`test_out`, and `texts-snoc`).
 - `search.rt` builds a hit clause by clause in `hit_parts` (`place`, `note`, `by`,
   `text`, `line`, `superseded`), and `hit_of` puts them together as one `HitOf`. A
   scan's sink keeps `SearchKey`s: `Sink::met` requires that a hit's category is a
@@ -395,11 +408,11 @@ No goal is open. What the contracts leave unsaid:
   anchors, superseded lines and lines are those of the span, or all of them. The
   differential tests compare all of it.
 - **The links beyond their rows.** Not claimed: where a code end's commit, lines and
-  symbol come from (an anchor link's are its link row's columns, as its repository
-  and path are proved to be), nor any of an evidence link's code end (parsed from
-  the target of a read-set row of a `WriteSeen` write by `exo_vault_rt::parse_anchor`,
-  which has no contract on them); a link's kind
-  and depth; that its author is its line's author (`LinkOf` has only the actor and kind
+  symbol come from (an anchor link's are its link row's columns, and an evidence
+  link's are the parsed anchor's, as their repositories and paths are proved to be);
+  that an evidence link's read-set row is one of its line's write (only of a
+  `WriteSeen` write); a link's kind (only that a link of the kind
+  `evidence` has an `EvidenceEnd`) and depth; that its author is its line's author (`LinkOf` has only the actor and kind
   of one visible author row; `line_by`, which gives it, also states that the row is
   the one `author_by_id` finds: the note's vault's, with shadow 0 and the id of the
   row at the line's `author`); the order, that repeats are dropped, that a walk reports each link
@@ -782,17 +795,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,340 |
+| Code (`src/*.rt` without tests) | 6,365 |
 | Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,446 |
-| Specs (`specs/*.antt`) | 493 |
-| Proofs (`proofs/*.antt`) | 1,167 |
+| Specs (`specs/*.antt`) | 531 |
+| Proofs (`proofs/*.antt`) | 1,240 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in sixteen modules; `links.rt` is
-1,306, `search.rt` 1,043, `gate.rt` 1,020 and `lines.rt` 886. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,331, `search.rt` 1,050, `gate.rt` 1,020 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt`, `links.rt` and `search.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,

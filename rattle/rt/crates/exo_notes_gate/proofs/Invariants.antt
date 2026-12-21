@@ -32,7 +32,7 @@ from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
     Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within,
-    NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf, HitOf, SearchKey
+    NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf, HitOf, SearchKey, utf8_from, texts
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -629,7 +629,14 @@ links-code_links = record {
     × all (λ x. (x.1.note ≡ x.0.id) × In (parts now.gate.now).links x.1 × NoteSeen now.gate.now x.0.id
                 × (string (parts now.gate.now) x.1.repo ≡ now.repo.now)) now.into;
   loop-i-measure = λ now. length now.into - now.i;
-  loop-k = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-k = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all
+        (λ x. (x.1.note ≡ x.0.id) × In (parts now.gate.now).obs x.1 × NoteSeen now.gate.now x.0.id
+              × WriteSeen now.gate.now x.1.write × (x.2.write ≡ x.1.write)
+              × In (parts now.gate.now).reads x.2
+              × CodeRead (parts now.gate.now) now.repo.now x.2)
+        now.reads;
   loop-k-measure = λ now. length now.reads - now.k;
 }
 
@@ -647,14 +654,23 @@ links-links_of_note = record {
   loop-r-measure = λ now. length now.rels - now.r;
   loop-o = λ now. all (λ l. LinkOf now.gate.now l) now.links;
   loop-o-measure = λ now. length now.obs - now.o;
-  loop-k = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-k = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ o. (o.write ≡ now.write.w) × In (parts now.gate.now).reads o × WriteSeen now.gate.now now.write.w) now.reads;
   loop-k-measure = λ now. length now.reads - now.k;
   loop-i-then-incoming = λ now.
     all (λ l. LinkOf now.gate.now l) now.links
     × all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × In (parts now.gate.now).rels x.1
                 × NoteSeen now.gate.now x.0.id × NoteSeen now.gate.now now.note.id) now.into;
   loop-i-then-incoming-measure = λ now. length now.into - now.i;
-  loop-s = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-s = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all
+        (λ x. (x.1.note ≡ x.0.id) × In (parts now.gate.now).obs x.1 × NoteSeen now.gate.now x.0.id
+              × WriteSeen now.gate.now x.1.write × (x.2.write ≡ x.1.write)
+              × In (parts now.gate.now).reads x.2
+              × NamesNote now.gate.now now.note.id x.2)
+        now.served;
   loop-s-measure = λ now. length now.served - now.s;
 }
 
@@ -691,8 +707,8 @@ links-has_key = record {
 
 abbrev pub links-repo_strs {𝓁} : links-repo_strs-given {𝓁, _}
 links-repo_strs = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.ids - now.i;
+  ids = λ now. utf8_from [] now.gate.now.snap.repo_ids ≡ utf8_from (texts now.out) now.rest.now;
+  ids-measure = λ now. length now.rest;
 }
 
 abbrev pub links-pointed_at {𝓁} : links-pointed_at-given {𝓁, _}

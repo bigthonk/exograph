@@ -11,9 +11,13 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
 from std.Path use ◌∙◌, subst, sym
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey
-from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at
-from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible, Shown, AuthorKey, all, In, SearchKey, utf8_from, texts
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Lemmas.Text.Str use test_in
+from std.Path use ap
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step, all-take, all-drop, all-append, all-insert, all-in-at, gets-some, texts-snoc, utf8-no
+from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, false, cond, Ok, Err, ◌++◌, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound, all-take, all-insert)
 
@@ -132,3 +136,33 @@ search-search_groups_with-returns generics known gs is =
     let same : known.group_keys.result ≡ gs = cc is in
     subst (λ r. all (λ x. SearchKey g x.key) r) same
       (all-in-at (λ k. SearchKey g k) (λ x. x.key) known.borrow-scan.new.keys known.group_keys.result keys-ok in-keys)
+
+-- One configured id more: a UTF-8 one moves to the ids handed to the anchor parser.
+pub links-repo_strs-ids-preserved {𝓁} : needs.links-repo_strs-ids-preserved-goal {𝓁}
+links-repo_strs-ids-preserved known =
+  let pair = known.in-Some.field-0 in
+  let split : known.ids.rest.now ≡ pair.0.now ∷ pair.1.now =
+      gets-some _ (λ it. known.ids.rest.now ≡ it.0.now ∷ it.1.now)
+        known.split_first.result pair known.split_first.ensures.value known.in-Some.is in
+  let step : utf8_from [] known.args.gate.now.snap.repo_ids
+      ≡ utf8_from (cond (is_utf8 pair.0.now) (texts known.ids.out ++ (pair.0.now ∷ [])) (texts known.ids.out)) pair.1.now =
+      known.ids.invariant ∙ ap (λ r. utf8_from (texts known.ids.out) r) split in
+  elim known.after-match-from_utf8.branch [
+    | inl way ↦
+      let ok = subst (λ r. elim r [ | Ok t ↦ IsUtf8 known.as_slice.result.now × (t.now ≡ known.as_slice.result.now) | Err _ ↦ IsUtf8 known.as_slice.result.now → ⊥ ])
+          way.in-Ok.is known.from_utf8.ensures.value in
+      let yes : is_utf8 pair.0.now ≡ true = subst (λ b. is_utf8 b ≡ true) known.as_slice.ensures.value (test_in ok.0) in
+      let same : way.in-Ok.field-0.now ≡ pair.0.now = ok.1 ∙ known.as_slice.ensures.value in
+      let outs : texts known.after-match-from_utf8.out ≡ texts known.ids.out ++ (pair.0.now ∷ []) =
+          ap texts (way.out-is ∙ way.push.ensures.value) ∙ texts-snoc known.ids.out way.in-Ok.field-0
+          ∙ ap (λ x. texts known.ids.out ++ (x ∷ [])) same in
+      step ∙ ap (λ b. utf8_from (cond b (texts known.ids.out ++ (pair.0.now ∷ [])) (texts known.ids.out)) pair.1.now) yes
+        ∙ ap (λ o. utf8_from o pair.1.now) (sym outs)
+    | inr way ↦
+      let bad = subst (λ r. elim r [ | Ok t ↦ IsUtf8 known.as_slice.result.now × (t.now ≡ known.as_slice.result.now) | Err _ ↦ IsUtf8 known.as_slice.result.now → ⊥ ])
+          way.in-Err.is known.from_utf8.ensures.value in
+      let isnt : is_utf8 pair.0.now ≡ false =
+          utf8-no pair.0.now (λ u. bad (subst IsUtf8 (sym known.as_slice.ensures.value) u)) in
+      step ∙ ap (λ b. utf8_from (cond b (texts known.ids.out ++ (pair.0.now ∷ [])) (texts known.ids.out)) pair.1.now) isnt
+        ∙ ap (λ o. utf8_from (texts o) pair.1.now) (sym way.out-is)
+  ]
