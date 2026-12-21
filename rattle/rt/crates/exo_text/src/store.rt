@@ -19,6 +19,7 @@
 ghost { use Rattle.exo_text_rt.specs.Store as stwin };
 ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
 
+use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -32,10 +33,14 @@ use crate::run::{
 pub const DEFAULT_SECTION_LIMIT: u64 = 1 << 30;
 
 /// Why a run could not be read or written.
-#[derive(Debug, Drop)]
+// `#[total]`, so its derived `Drop` is total, and its `Debug` is written out below: an
+// `std::io::Error` is not kept, only its `{:?}` text, so printing the error never calls
+// into the operating system's error and is total.
+#[total]
+#[derive(Drop)]
 pub enum StoreError {
-    /// The operating system refused.
-    Io(std::io::Error),
+    /// The operating system refused: the `{:?}` text of its `std::io::Error`.
+    Io(String),
     /// The bytes are not a valid run.
     Run(RunError),
     /// The `CURRENT` file of a directory is damaged.
@@ -52,7 +57,29 @@ impl From<RunError> for StoreError {
 impl From<std::io::Error> for StoreError {
     #[unconfined]
     fn from(error: std::io::Error) -> StoreError {
-        StoreError::Io(error)
+        StoreError::Io(format!("{error:?}"))
+    }
+}
+
+// The derived text for `{:?}`. Under `{:#?}` the text of an `Io` error stays on one line.
+impl fmt::Debug for StoreError {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StoreError::Io(text) => {
+                if f.alternate() {
+                    f.write_str("Io(\n    ")?;
+                    f.write_str(text)?;
+                    f.write_str(",\n)")
+                } else {
+                    f.write_str("Io(")?;
+                    f.write_str(text)?;
+                    f.write_str(")")
+                }
+            }
+            StoreError::Run(error) => f.debug_tuple("Run").field(error).finish(),
+            StoreError::BadCurrent => f.write_str("BadCurrent"),
+        }
     }
 }
 
@@ -445,7 +472,7 @@ impl RunDir {
                 if error.kind() == std::io::ErrorKind::NotFound {
                     (0, 0)
                 } else {
-                    return Err(StoreError::Io(error));
+                    return Err(StoreError::from(error));
                 }
             }
         };

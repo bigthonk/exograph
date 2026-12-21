@@ -17,6 +17,7 @@
 //! proofs) can state them: [`index_equals_scan`] and [`history_merges_to_canonical`].
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use crate::fold::FOLD_VERSION;
@@ -35,12 +36,25 @@ ghost { from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all };
 pub const TRIGRAM_KIND: u32 = 0x5452_0000 | FOLD_VERSION;
 
 /// Why the index could not be written or asked.
-#[derive(Debug, Drop)]
+// `#[total]`, so its derived `Drop` is total; `Debug` is written out below.
+#[total]
+#[derive(Drop)]
 pub enum IndexError {
     /// The content of this document is not UTF-8. Such a content is not text and is
     /// not indexed (the reference skips it the same way).
     NotUtf8(u64),
     Store(StoreError),
+}
+
+// The derived text, written out.
+impl fmt::Debug for IndexError {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IndexError::NotUtf8(doc) => f.debug_tuple("NotUtf8").field(doc).finish(),
+            IndexError::Store(error) => f.debug_tuple("Store").field(error).finish(),
+        }
+    }
 }
 
 impl From<StoreError> for IndexError {

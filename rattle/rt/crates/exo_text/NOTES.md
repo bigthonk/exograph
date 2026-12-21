@@ -29,8 +29,11 @@ tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
 `paging`, `current`, `found` and `digits` are the pure parts of `rank`, `store`, `index`
 and `plan`, split out earlier so that they could carry contracts. `store` re-exports
 `encode_current`, `parse_current` and the `CURRENT` constants, and every module keeps
-the twin's public interface. One field became `pub(crate)`, for the tests only:
-`Run::source`, whose read counters a test checks.
+the twin's public interface, with two exceptions. One field became `pub(crate)`, for the
+tests only: `Run::source`, whose read counters a test checks. And `StoreError::Io` holds
+a `String`, the `{:?}` text of the `std::io::Error`, where the twin holds the error
+itself, so that `StoreError`'s and `IndexError`'s `Debug` are total (see "Totality of
+the builders" below).
 
 `trigram` keeps its query type and re-exports the key functions, which live in the
 plain `keys` module. The crate is confined. A module-level `#![unconfined]` is rejected
@@ -232,6 +235,19 @@ are `#[total]` now, with everything they call. The public API is unchanged.
     only; its text is checked by this test, which also passes width and precision
     flags and a writer that fails part way. The hash model writes a list's length in eight
     bytes, as `write_usize` does on a 64-bit target.
+  - The types `exo_search_rt` derives over are `#[total]`, so their derived `Clone`,
+    `Default`, `PartialEq`, `Eq`, `Hash` and `Drop` are total: `SearchMode` and `Pattern`
+    (`plan`), `SymSpan`, `FileLine`, `FileMatch`, `CodeSearch`, `GroupBy` and `Group`
+    (`rank`), `RunError` and `Section` (`ids`), `StoreError` and `IndexError`. A derived
+    `Debug` under a total type is refused, so each has its `Debug` written out and
+    `#[total]`, with the derived text (`debug_struct` and `debug_tuple` over fields whose
+    `Debug` is total). `StoreError::Io` keeps the `{:?}` text of the `std::io::Error`
+    instead of the error, whose `Debug` is not total; under `{:#?}` that text stays on
+    one line. The differential test `written_out_debugs_agree` compares `{:?}` and
+    `{:#?}` of every variant and of 200 random searches with the twin's derived text.
+    With these, `exo_search_rt`'s `CodeQuery`, `Found`, `Request` and `SearchResult`
+    check as total without their `#[partial]` (tried locally; that crate is left as
+    it is here).
   - `plan`: `regex_query` and the reader's recursion (`alternation`, `concat`, `group`)
     are `#[total]`, with sizes `3 * (32 - depth) + 2`, `+ 1` and `+ 0`: a group's content
     is read one level deeper, and groups stop at `MAX_DEPTH`. The loops of `alternation`,
@@ -393,7 +409,7 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 19 differential against it), but a test only samples inputs.
+(66 ported from the twin, 20 differential against it), but a test only samples inputs.
 
 - **The planner in regex mode, and `needs_query`**: literal and words mode are proved
   (see "The planner never under-selects" above). Regex mode is conditional on a
@@ -479,8 +495,8 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,363 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,908 |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,559 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,996 |
 | Specs (`specs/*.antt`) | 1,372 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, and 579 `specs/Index.antt`, the completeness lemmas) |
 | Proofs (`proofs/*.antt`) | 4,875 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, and 136 the index's, in `proofs/Index.antt`) |
 

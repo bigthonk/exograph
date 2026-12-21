@@ -18,6 +18,7 @@
 //! [`Needs`] is the type to hand over and [`needs_query`] turns it into a query.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use crate::digits::read_number;
 use crate::trigram::{MAX_TERMS, TrigramQuery};
@@ -30,7 +31,10 @@ ghost { from std.List use map };
 const MAX_DEPTH: usize = 32;
 
 /// How the `query` of a search is read (tools-v2.json, `search.mode`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Drop)]
+// `#[total]`, so its derives are total; `Debug` is written out below, since a derived
+// `Debug` under a total type is refused. The same holds for `Pattern`.
+#[total]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Drop)]
 pub enum SearchMode {
     /// Ranked match on all the words.
     #[default]
@@ -54,11 +58,35 @@ impl SearchMode {
 }
 
 /// What to look for: the part of a `search` call every scope shares.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, Default, PartialEq, Eq, Drop)]
 pub struct Pattern {
     pub query: String,
     pub mode: SearchMode,
     pub case_sensitive: bool,
+}
+
+// The derived text, written out.
+impl fmt::Debug for SearchMode {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SearchMode::Words => "Words",
+            SearchMode::Literal => "Literal",
+            SearchMode::Regex => "Regex",
+        })
+    }
+}
+
+impl fmt::Debug for Pattern {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pattern")
+            .field("query", &self.query)
+            .field("mode", &self.mode)
+            .field("case_sensitive", &self.case_sensitive)
+            .finish()
+    }
 }
 
 /// The longest `query` a search takes, in bytes.

@@ -478,7 +478,7 @@ plan-impl-Parser-group = record {
 }
 
 -- A stack keeps a shadow per run.
-abbrev pub store-impl-Stack-S-new {𝓁} : (generics : _) → store-impl-Stack-S-new-given {𝓁, _} generics
+abbrev pub store-impl-Stack-S-new {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → store-impl-Stack-S-new-given {𝓁, _} generics
 store-impl-Stack-S-new generics = record {
   loop-shadows = λ now. length now.shadows ≡ now.for-counter;
   loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
@@ -508,13 +508,13 @@ index-eval generics = record {
 }
 
 -- A lookup and a merge read the runs in turn; reading one keeps their number.
-abbrev pub store-impl-Stack-S-lookup {𝓁} : (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
+abbrev pub store-impl-Stack-S-lookup {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
 store-impl-Stack-S-lookup generics = record {
   loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
   loop-i-measure = λ now. length now.self.runs - now.i;
 }
 
-abbrev pub store-impl-Stack-S-merged {𝓁} : (generics : _) → store-impl-Stack-S-merged-given {𝓁, _} generics
+abbrev pub store-impl-Stack-S-merged {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → store-impl-Stack-S-merged-given {𝓁, _} generics
 store-impl-Stack-S-merged generics = record {
   loop-i = λ now. length now.self.old.runs ≡ length now.args.self.old.runs;
   loop-i-measure = λ now. length now.self.runs - now.i;

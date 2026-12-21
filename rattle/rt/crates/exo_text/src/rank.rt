@@ -31,6 +31,7 @@ use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt;
 
 /// BM25 term-frequency saturation.
 pub const K1: f64 = 1.2;
@@ -45,8 +46,13 @@ pub const DEFINITION_BOOST: f64 = 5.0;
 /// How fast the further lines of one file lose weight.
 pub const LINE_DECAY: f64 = 0.5;
 
+// `SymSpan`, `FileLine`, `FileMatch`, `CodeSearch`, `GroupBy` and `Group` are `#[total]`,
+// so their derives are total; their `Debug` is written out (with the derived text) at
+// the end of the module, since a derived `Debug` under a total type is refused.
+
 /// A definition in a file, as much as ranking and grouping need.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, PartialEq, Eq, Drop)]
 pub struct SymSpan {
     /// Position among the file's definitions in file order.
     pub local_id: u32,
@@ -60,7 +66,8 @@ pub struct SymSpan {
 }
 
 /// One matching line of a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
 pub struct FileLine {
     /// 1-based.
     pub line: u32,
@@ -82,7 +89,8 @@ impl FileLine {
 }
 
 /// A file with at least one verified matching line.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, PartialEq, Eq, Drop)]
 pub struct FileMatch {
     pub path: String,
     pub lang: Option<String>,
@@ -101,7 +109,8 @@ pub struct FileMatch {
 }
 
 /// Every verified match of one query in one repository at one commit.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, PartialEq, Eq, Drop)]
 pub struct CodeSearch {
     pub repo: String,
     /// The number of expressions in the pattern.
@@ -333,7 +342,8 @@ pub fn page(ranked: &[Ranked], offset: usize, limit: usize) -> (&[Ranked], bool)
 }
 
 /// What `search` can count code hits by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
+#[total]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Drop)]
 pub enum GroupBy {
     /// The repository id.
     Repo,
@@ -363,7 +373,8 @@ impl GroupBy {
 pub const NO_GROUP: &str = "none";
 
 /// One group of hits and how many it has.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[total]
+#[derive(Clone, PartialEq, Eq, Drop)]
 pub struct Group {
     pub key: String,
     pub count: u64,
@@ -425,4 +436,80 @@ pub fn groups(searches: &[CodeSearch], by: GroupBy) -> Vec<Group> {
     // Keys are ascending already, and the sort is stable.
     groups.sort_by(|a, b| b.count.cmp(&a.count));
     groups
+}
+
+// The derived `Debug` text of the types above, written out.
+
+impl fmt::Debug for SymSpan {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SymSpan")
+            .field("local_id", &self.local_id)
+            .field("kind", &self.kind)
+            .field("name", &self.name)
+            .field("qname", &self.qname)
+            .field("start_line", &self.start_line)
+            .field("end_line", &self.end_line)
+            .field("signature", &self.signature)
+            .finish()
+    }
+}
+
+impl fmt::Debug for FileLine {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileLine")
+            .field("line", &self.line)
+            .field("terms", &self.terms)
+            .field("def", &self.def)
+            .field("named", &self.named)
+            .field("symbol", &self.symbol)
+            .finish()
+    }
+}
+
+impl fmt::Debug for FileMatch {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileMatch")
+            .field("path", &self.path)
+            .field("lang", &self.lang)
+            .field("total_lines", &self.total_lines)
+            .field("term_lines", &self.term_lines)
+            .field("lines", &self.lines)
+            .field("symbols", &self.symbols)
+            .field("name_terms", &self.name_terms)
+            .field("path_terms", &self.path_terms)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CodeSearch {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CodeSearch")
+            .field("repo", &self.repo)
+            .field("terms", &self.terms)
+            .field("files", &self.files)
+            .finish()
+    }
+}
+
+impl fmt::Debug for GroupBy {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            GroupBy::Repo => "Repo",
+            GroupBy::Path => "Path",
+            GroupBy::Lang => "Lang",
+            GroupBy::Kind => "Kind",
+        })
+    }
+}
+
+impl fmt::Debug for Group {
+    #[total]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Group").field("key", &self.key).field("count", &self.count).finish()
+    }
 }
