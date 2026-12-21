@@ -19,7 +19,7 @@ use crate::word::is_word_char;
 
 /// The byte at `at + k`, if there is one.
 #[total]
-fn byte_at(bytes: &[u8], at: usize, k: usize) -> Option<u8>
+pub(crate) fn byte_at(bytes: &[u8], at: usize, k: usize) -> Option<u8>
     ensures { (b : ℕ) → result ≡ Some b → at + k < length bytes.now }
     ensures byte { result ≡ specs.byte bytes.now (at + k) }
 {

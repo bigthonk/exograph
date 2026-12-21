@@ -11,7 +11,14 @@ from std.Path use sym, subst, refl
 from native.List use drop-drop
 from native.List use get_elem?
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.exo_vault_rt.specs use escape, decode_n, decode
+from Rattle.exo_vault_rt.specs use escape, decode_n, decode, starts, prefixes, longest_id, segments_end, is_slash,
+    run_end, run_len, byte_is, holds_at
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.exo_vault_rt.crate.proofs.Scan use run_end-passes, run_end-fails
+from native.List use get_elem?-eq-none
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii
+from RattleGenerated.Prelude use Bool, cond, eqb, ltb, leb, ◌&&◌, ◌||◌, None, Some, ◌⊎◌
 from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
 
 -- A run of at least one lowercase digit is lowercase hex.
@@ -85,4 +92,97 @@ decode-escape xs i v inside found = elim (opt-cases (get_elem? xs i)) [
         decode-fuel (length rest) (drop 2 rest) (let d = length-drop 2 rest in omega d) in
       subst (λ ys. escape ys ≡ some v → decode ys ≡ v ∷ decode (drop (i + 3) xs)) (sym split)
         (λ f. grind (f, fuel, later)) found
+  ]
+
+-- ---- The place
+
+pub starts-length : (ys xs : List ℕ) → starts ys xs ≡ true → length ys ≤ length xs
+starts-length [] xs _ = omega
+starts-length (y ∷ ys) [] h = absurd (grind (h))
+starts-length (y ∷ ys) (x ∷ xs) h = let ih = starts-length ys xs (grind (h)) in omega ih
+
+-- What a whole-segment prefix says of the byte after it.
+pub prefix-ends : (id location : List ℕ) → prefixes id location ≡ true
+  → (length id ≤ length location) × ((length id ≡ length location) ⊎ (byte_is location (length id) 47 ≡ true))
+prefix-ends id location h =
+  let fits = starts-length id location (grind (h)) in
+  elim (bool-cases (eqb (length location) (length id))) [
+    inl same ↦ (fits, inl (grind (same)))
+  | inr other ↦ (fits, inr (grind (h, other)))
+  ]
+
+-- The id `longest_id` picks is a whole-segment prefix, when the one it started with was.
+pub longest-prefixes : {S : Type 0} (txt : S → List ℕ) (ids : List S) (location : List ℕ) (best : Option S) (s : S)
+  → ((b : S) → best ≡ Some b → prefixes (txt b) location ≡ true)
+  → longest_id txt ids location best ≡ Some s → prefixes (txt s) location ≡ true
+longest-prefixes txt [] location best s good h = good s h
+longest-prefixes txt (t ∷ rest) location best s good h =
+  let pick = (ltb 0 (length (txt t)) && prefixes (txt t) location)
+      && elim best [ None ↦ true | Some b ↦ leb (length (txt b)) (length (txt t)) ] in
+  elim (bool-cases pick) [
+    inl taken ↦
+      longest-prefixes txt rest location (Some t) s
+        (λ b e. let same : t ≡ b = cc in subst (λ c. prefixes (txt c) location ≡ true) same (grind (taken)))
+        (grind (h, taken))
+  | inr kept ↦ longest-prefixes txt rest location best s good (grind (h, kept))
+  ]
+
+-- The third segment ends at a `/`, or at the end.
+pub segments-end-at : (k : ℕ) (xs : List ℕ)
+  → (segments_end k xs ≡ length xs) ⊎ (byte_is xs (segments_end k xs) 47 ≡ true)
+segments-end-at k [] = inl refl
+segments-end-at k (x ∷ xs) = elim (bool-cases (eqb x 47)) [
+    inl slash ↦ elim (bool-cases (eqb k 1)) [
+        inl last ↦ inr (grind (slash, last))
+      | inr more ↦ elim (segments-end-at (k - 1) xs) [
+            inl at_end ↦ inl (grind (slash, more, at_end))
+          | inr at_slash ↦ inr (grind (slash, more, at_slash))
+          ]
+      ]
+  | inr other ↦ elim (segments-end-at k xs) [
+        inl at_end ↦ inl (grind (other, at_end))
+      | inr at_slash ↦ inr (grind (other, at_slash))
+      ]
+  ]
+
+-- A run of `/` from `a`, where `a` holds a `/` or is the end, ends at a character
+-- boundary: after a `/`, or at the end.
+pub slashes-boundary : (xs : List ℕ) (a : ℕ) → is_utf8 xs ≡ true → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a 47 ≡ true) → IsBoundary xs (run_end is_slash xs a)
+slashes-boundary xs a utf8 fits at = elim (bool-cases (ltb a (run_end is_slash xs a))) [
+    inl moved ↦
+      let p = run_end is_slash xs a in
+      let lt : a < p = grind (moved) in
+      let last = run_end-passes is_slash xs a (p - 1) (omega lt) (omega lt) in
+      elim (opt-cases (get_elem? xs (p - 1))) [
+        inl gone ↦ absurd (grind (last, gone))
+      | inr got ↦
+          let slash : got.0 ≡ 47 = grind (last, got.1) in
+          let found : get_elem? xs (p - 1) ≡ some 47 = got.1 ∙ ap some slash in
+          subst (λ q. IsBoundary xs q) (omega lt) (after_ascii xs (p - 1) 47 utf8 found (omega))
+      ]
+  | inr still ↦
+      let same : run_end is_slash xs a ≡ a = grind (still) in
+      elim at [
+        inl at_end ↦
+          let e : run_end is_slash xs a ≡ length xs = same ∙ at_end in
+          subst (λ q. IsBoundary xs q) (sym e)
+            (omega, λ byte _ got. absurd (grind (got, get_elem?-eq-none)))
+      | inr slash ↦
+          let runs = run_end-fails is_slash xs a in
+          absurd (grind (runs, same, slash))
+      ]
+  ]
+
+-- A `/`, or the end, is a character boundary.
+pub slash-boundary : (xs : List ℕ) (a : ℕ) → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a 47 ≡ true) → IsBoundary xs a
+slash-boundary xs a fits at = elim at [
+    inl at_end ↦ (fits, λ byte _ got. absurd (grind (got, get_elem?-eq-none, at_end)))
+  | inr slash ↦ elim (opt-cases (get_elem? xs a)) [
+        inl gone ↦ absurd (grind (slash, gone))
+      | inr got ↦
+          let is : got.0 ≡ 47 = grind (slash, got.1) in
+          before_ascii xs a 47 (got.1 ∙ ap some is) (omega)
+      ]
   ]

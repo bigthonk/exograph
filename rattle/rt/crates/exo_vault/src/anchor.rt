@@ -17,7 +17,7 @@
 
 use crate::ids::Oid;
 use crate::model::{Anchor, CodeLoc, Fragment};
-use crate::scan::is_lower_hex_byte;
+use crate::scan::{byte_at, is_lower_hex_byte};
 use crate::text::{find_bytes, find_whitespace};
 
 /// The scheme every anchor starts with.
@@ -425,12 +425,16 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
 }
 
 /// True when a `/`-separated text has an empty segment: it is empty, starts or ends
-/// with `/`, or holds `//`.
+/// with `/`, or holds `//` (`specs.empty_segment`).
 #[total]
-fn has_empty_segment(location: &str) -> bool {
+fn has_empty_segment(location: &str) -> bool
+    ensures { result ≡ specs.empty_segment true location.now }
+{
+    let bytes = location.as_bytes();
     let mut segment_start = true;
-    for &b in location.as_bytes() {
-        if b == b'/' {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' {
             if segment_start {
                 return true;
             }
@@ -438,13 +442,23 @@ fn has_empty_segment(location: &str) -> bool {
         } else {
             segment_start = false;
         }
+        i += 1;
     }
     segment_start
 }
 
+/// The end of the run of `/` at `at` (`trim_start_matches('/')` from there).
 #[total]
-fn without_leading_slashes(s: &str) -> &str {
-    s.trim_start_matches('/')
+fn slashes_end(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { result ≡ specs.run_end specs.is_slash bytes.now at }
+{
+    let mut end = at;
+    while end < bytes.len() && bytes[end] == b'/' {
+        end += 1;
+    }
+    end
 }
 
 /// The end of the third `/`-separated segment of `bytes`, or its length when it has
@@ -452,62 +466,90 @@ fn without_leading_slashes(s: &str) -> &str {
 #[total]
 fn third_segment_end(bytes: &[u8]) -> usize
     ensures { result ≤ length bytes.now }
+    ensures segments { result ≡ specs.segments_end 3 bytes.now }
 {
     let mut slashes = 0usize;
-    for i in 0..bytes.len() {
+    let mut i = 0;
+    while i < bytes.len() {
         if bytes[i] == b'/' {
             slashes += 1;
             if slashes == 3 {
                 return i;
             }
         }
+        i += 1;
     }
     bytes.len()
 }
 
+/// True when `hay` starts with `needle` (`specs.starts`).
+#[total]
+fn starts_with_bytes(hay: &[u8], needle: &[u8]) -> bool
+    ensures { result ≡ specs.starts needle.now hay.now }
+{
+    let mut i = 0;
+    while i < needle.len() {
+        if i >= hay.len() || hay[i] != needle[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The longest configured id that `location` starts with, whole segments only: the id
+/// is followed by `/` or by the end. Of two of the same length, the later.
+#[total]
+fn longest_id<'a>(location: &str, repo_ids: &[&'a str]) -> Option<&'a str>
+    ensures { result ≡ specs.longest_id (λ s. s.now) repo_ids.now location.now None }
+{
+    let bytes = location.as_bytes();
+    let mut best: Option<&'a str> = None;
+    let mut k = 0;
+    while k < repo_ids.len() {
+        let id = repo_ids[k];
+        let n = id.len();
+        if n > 0 && starts_with_bytes(bytes, id.as_bytes()) && (n == bytes.len() || byte_at(bytes, n, 0) == Some(b'/')) {
+            let longer = match best {
+                Some(b) => n >= b.len(),
+                None => true,
+            };
+            if longer {
+                best = Some(id);
+            }
+        }
+        k += 1;
+    }
+    best
+}
+
 /// The repository id, whether it is a configured one, and the path of an anchor, read
 /// from the raw text between `code://` and the fragment or the commit. `None` when they
-/// are not well-formed.
+/// are not well-formed (`specs.place_of`).
 #[total]
-fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)> {
+fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
+    ensures { result ≡ specs.place_of (λ s. s.now) repo_ids.now location.now }
+{
     let location = decode(location)?;
     if has_empty_segment(&location) {
         return None;
     }
-
-    // The longest configured id that the location starts with, whole segments only,
-    // and what follows it.
-    let mut known: Option<(&str, &str)> = None;
-    for &id in repo_ids {
-        if id.is_empty() {
-            continue;
+    let place = location.as_str();
+    let bytes = place.as_bytes();
+    match longest_id(place, repo_ids) {
+        Some(id) => {
+            let from = slashes_end(bytes, id.len());
+            Some((String::from(id), true, String::from(place.get(from..)?)))
         }
-        match location.strip_prefix(id) {
-            Some(after) => {
-                if after.is_empty() || after.starts_with('/') {
-                    let longer = match known {
-                        Some((best, _)) => id.len() >= best.len(),
-                        None => true,
-                    };
-                    if longer {
-                        known = Some((id, after));
-                    }
-                }
-            }
-            None => {}
-        }
-    }
-    match known {
-        Some((id, after)) => Some((String::from(id), true, String::from(without_leading_slashes(after)))),
         None => {
             // The end of the third segment, or of the text when it has fewer.
-            let end = third_segment_end(location.as_bytes());
-            let repo = location.get(..end)?;
-            if repo.is_empty() {
+            let end = third_segment_end(bytes);
+            if end == 0 {
                 return None;
             }
-            let path = String::from(without_leading_slashes(location.get(end..)?));
-            Some((String::from(repo), false, path))
+            let repo = place.get(..end)?;
+            let from = slashes_end(bytes, end);
+            Some((String::from(repo), false, String::from(place.get(from..)?)))
         }
     }
 }

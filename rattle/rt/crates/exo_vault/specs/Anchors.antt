@@ -10,7 +10,7 @@ from native.List use drop
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.exo_hash_rt.specs.Hex use is_digit
 from Rattle.exo_vault_rt.specs.Patterns use byte_is, is_dec
-from Rattle.exo_vault_rt.specs.Scans use run_len
+from Rattle.exo_vault_rt.specs.Scans use run_len, run_end
 from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment
 use Rattle.exo_vault_rt.types as types
 
@@ -101,9 +101,9 @@ abbrev pub empty_segment : Bool → List ℕ → Bool
 empty_segment start [] = start
 empty_segment start (x ∷ xs) = cond (eqb x 47) (cond start true (empty_segment true xs)) (empty_segment false xs)
 
-abbrev pub without_slashes : List ℕ → List ℕ
-without_slashes [] = []
-without_slashes (x ∷ xs) = cond (eqb x 47) (without_slashes xs) (x ∷ xs)
+-- `/`
+abbrev pub is_slash : ℕ → Bool
+is_slash c = eqb c 47
 
 -- The end of the third segment, or the length when there are fewer; `k` slashes to go.
 abbrev pub segments_end : ℕ → List ℕ → ℕ
@@ -118,23 +118,23 @@ prefixes id location =
 
 -- The longest configured id that is a whole-segment prefix of `location`; among ids of
 -- the same length, the last (they are then the same text).
-abbrev pub longest_id : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ) → Option (List ℕ)
+abbrev pub longest_id : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option S → Option S
 longest_id txt [] location best = best
 longest_id txt (s ∷ rest) location best =
     longest_id txt rest location
       (cond ((ltb 0 (length (txt s)) && prefixes (txt s) location)
-          && elim best [ None ↦ true | Some b ↦ leb (length b) (length (txt s)) ])
-        (Some (txt s)) best)
+          && elim best [ None ↦ true | Some b ↦ leb (length (txt b)) (length (txt s)) ])
+        (Some s) best)
 
 -- The repository id, whether it is a configured one, and the path, of a decoded place
--- with no empty segment.
+-- with no empty segment. The path is what follows the id, without the `/` before it.
 abbrev pub place_in : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ × Bool × List ℕ)
 place_in txt ids location =
     elim (longest_id txt ids location None) [
-      Some id ↦ Some (id, true, without_slashes (drop (length id) location))
+      Some id ↦ Some (txt id, true, drop (run_end is_slash location (length (txt id))) location)
     | None ↦ cond (eqb (segments_end 3 location) 0) None
         (Some (take (segments_end 3 location) location, false,
-          without_slashes (drop (segments_end 3 location) location)))
+          drop (run_end is_slash location (segments_end 3 location)) location))
     ]
 
 abbrev pub place_of : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ × Bool × List ℕ)
