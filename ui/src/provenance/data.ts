@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import type { ApiClient, ApiError } from '../api/client';
+import { ApiError, type ApiClient } from '../api/client';
 import type { Link, LinksArgs, NoteLoc, ObsLine, ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
 import { rawLine } from './note';
@@ -170,9 +170,9 @@ async function findLine(
 }
 
 function failure(error: unknown): ApiError {
-  return error instanceof Error && 'code' in error
-    ? (error as ApiError)
-    : (new Error(String(error)) as ApiError);
+  return error instanceof ApiError
+    ? error
+    : new ApiError(0, 'network', error instanceof Error ? error.message : String(error));
 }
 
 /** A line given by where the index located it (a `superseded_by` entry). */
