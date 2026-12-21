@@ -168,6 +168,8 @@ pub struct Graph {
       × specs.AllBelow file_dir (length dir_file)
       × specs.DirsNamed str_off str_text files (λ r. r.path) file_dir dir_file
     },
+    // The order inside the derived rows and the file that stands for each directory. With
+    // the fields above, these fix every derived row from the ten arrays (`derived_free`).
     ghost pinned: {
         (specs.RowsAscend fwd_off fwd_dst → specs.RowsAscend rev_off rev_src) × specs.RowsAscend enc_off enc_site
       × ((i j a b : ℕ) → i < j → get_elem? by_name i ≡ Some a → get_elem? by_name j ≡ Some b
@@ -689,6 +691,28 @@ pub fn finish(p: Primary) -> Graph
     }
 }
 
+/// The derived rows are fixed by the arrays that define a graph: two graphs with the same ten
+/// arrays are equal when the forward rows ascend strictly, which `decode` checks
+/// (`targets_ok`). Each derived table is pinned by `Graph`'s invariant: the rows by what they
+/// hold and their strict order, `by_name` by `(name, node)`, and `dir_file[d]` as the smallest
+/// file of directory `d`. A proof only: nothing calls it.
+#[total]
+fn derived_free(g: &Graph, h: &Graph)
+    requires { g.now.str_off ≡ h.now.str_off }
+    requires { g.now.str_text ≡ h.now.str_text }
+    requires { g.now.files ≡ h.now.files }
+    requires { g.now.file_sym ≡ h.now.file_sym }
+    requires { g.now.file_site ≡ h.now.file_site }
+    requires { g.now.syms ≡ h.now.syms }
+    requires { g.now.sites ≡ h.now.sites }
+    requires { g.now.fwd_off ≡ h.now.fwd_off }
+    requires { g.now.fwd_dst ≡ h.now.fwd_dst }
+    requires { g.now.fwd_res ≡ h.now.fwd_res }
+    requires { specs.RowsAscend g.now.fwd_off g.now.fwd_dst }
+    ensures { g.now ≡ h.now }
+{
+}
+
 /// A count below `2 ^ 32`: the graph's counts all are.
 #[total]
 fn clamp_len(count: usize) -> usize
@@ -750,8 +774,7 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
 /// Which files depend on which, both ways: row `f` of `dep` holds the files that `f` has
 /// an edge into, and row `g` of `use` the files with an edge into `g`, each once and in
 /// ascending order. The two are each other's transpose. The contract states what `dep`
-/// holds, that its rows ascend strictly, and the transpose; that `use` rows ascend is not
-/// stated (it holds because they are cut from sorted distinct words).
+/// holds, the transpose, and that the rows of both ascend strictly.
 #[total]
 fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
     ensures { length result.0 ≡ length p.now.files + 1 }
@@ -930,8 +953,7 @@ fn named_pairs(syms: &[SymRec]) -> Vec<u64>
 }
 
 /// Directories, numbered in name order: each file's number, and the first file of each.
-/// The contract states that `dir_file[d]` is a file of directory `d`, not that it is the
-/// first (smallest-numbered) one.
+/// The contract states that `dir_file[d]` is the smallest-numbered file of directory `d`.
 #[total]
 fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>)
     requires { length files.now < 4294967295 }

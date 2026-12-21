@@ -11,6 +11,7 @@ pub mod Codec
 pub mod Derived
 pub mod Dirs
 pub mod Files
+pub mod Free
 pub mod Ids
 pub mod Normal
 pub mod Offsets
@@ -22,6 +23,7 @@ pub mod Rows
 pub mod Transpose
 pub mod Unique
 pub mod Words
+pub from Rattle.exo_graph_rt.crate.proofs.Free use csr-derived_free-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Pinned use
     csr-by_name-returns-clause-unnamed-4, csr-edge_pairs-returns-clause-unnamed-4,
     csr-enclosed_pairs-returns-clause-unnamed-4, csr-enclosing_rows-returns-clause-unnamed-6,

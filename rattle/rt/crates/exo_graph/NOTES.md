@@ -41,6 +41,9 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Derived.antt` | `by_name` holds each symbol once, and the bounds of the directory tables. |
 | `proofs/Dirs.antt` | `string_at`, `dir_of`, `same_text`, `files_by_dir` and `directories`: each file's directory, and the directories numbered in name order. |
 | `proofs/Files.antt` | `file_pairs` and `distinct`: the file pairs an edge joins, each once. `file_rows`: `dep` holds exactly those pairs, each row ascends strictly, and `use` is its transpose. |
+| `proofs/Unique.antt` | `csr_unique`: rows that ascend strictly are fixed by what they hold. List lemmas on `Memᴰ`, `Nodup` and `Distinct` (`distinct_perm`, `ascending_of`). |
+| `proofs/Pinned.antt` | The order inside the derived rows: the packed words each builder sorts are distinct, so the reverse, enclosing and `use` rows ascend strictly, and `by_name` ascends by `(name, node)`. |
+| `proofs/Free.antt` | `derived_free`: two graphs with the same ten arrays, whose forward rows ascend strictly, are equal. |
 | `proofs/Normal.antt` | `order_by_id`, `in_order`, `normal_blob`, `slot_of` and `normalise`: the accepted lists, sorted and matched to the input. The uniqueness lemmas (`strict_unique`, `sorted_rel_unique`, `keysorted_unique`, `prefix_unique`, `slot_unique`) and `order_free`. |
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
@@ -83,8 +86,8 @@ length (see Differences).
     `InRow` is membership. Together with the equal lengths above, the reverse rows hold the
     same pairs as the forward rows, with the same total count. `decode` checks, and the linker
     ensures, that no forward row names a target twice. Given that, no reverse row names a
-    site twice either. The invariant does not state that, nor that each reverse row ascends.
-    Both hold by construction, because the rows come from sorted words.
+    site twice either. `pinned` states that each reverse row ascends strictly whenever each
+    forward row does.
   - `enclosing`: `enc_off` has one entry more than there are symbols and ascends to the
     length of `enc_site`, every entry of `enc_site` is a site, and site `s` is in row `d`
     exactly when its `enclosing` field is `d` (and `d` is a symbol).
@@ -106,6 +109,10 @@ length (see Differences).
     `dir f = dir g`, and `file_dir[f] < file_dir[g]` exactly when `dir f` comes first in byte
     order (`text_cmp`). `dir_file[d]` is a file whose `file_dir` is `d`. So the directories are
     numbered in name order, one number per distinct directory.
+  - `pinned`: the order inside the derived rows and the file chosen for each directory. Each
+    enclosing and `use` row ascends strictly, and so does each reverse row when each forward
+    row does (`specs.RowsAscend`). `by_name` ascends strictly by `name * 2^32 + node`
+    (`specs.NameBefore`). `dir_file[d]` is the smallest file of directory `d`.
 
   All of these state content as well as shape.
 
@@ -212,6 +219,32 @@ length (see Differences).
   Planted bugs fail the proved build: a reversed blob order in `normalise`'s clause,
   `slot_of` returning 1 for a missing blob, a `blob` off by one in `normal_blob`'s clause, and a
   non-strict blob order in one of `order_free`'s requires.
+- **The derived rows are fixed by the ten arrays** (`derived_free` in `csr.rt`,
+  `proofs/Free.antt`). Two graphs with the same ten arrays, whose forward rows ascend strictly,
+  are equal: all 21 fields. The forward condition is the one `decode` checks (`targets_ok`).
+  - `csr_unique` (`proofs/Unique.antt`): two sets of rows with the same number of rows, each
+    `Ascends` to its values and each row ascending strictly, that hold the same `InRow` pairs
+    are equal, offsets and values. It is applied to the reverse rows (both transpose the same
+    forward rows), the enclosing rows (both hold the sites by `enclosing`), `dep` (both hold
+    `Joins`) and `use` (both transpose `dep`).
+  - `by_name`: both hold every symbol and ascend strictly by `(name, node)`, so
+    `strict_unique` makes them equal.
+  - `dir_file`: both ascend strictly by directory name, and each holds the smallest file of
+    each directory, so each holds the other's entries and `strict_unique` makes them equal.
+    `file_dir` follows from `DirsNamed`.
+
+  The builders prove the order (`proofs/Pinned.antt`). The words each one sorts are distinct:
+  `edge_pairs` keeps each pair at its edge's place in `fwd_dst`, so two equal pairs would
+  repeat a target within a forward row; `enclosed_pairs` pushes one pair per site, in site
+  order; the `use` words are the `dep` words turned round, which loses nothing below `2^32`;
+  `named_pairs` holds one word per node. A sorted permutation of distinct words ascends strictly
+  (`distinct_perm`, `ascending_of`), and so do the rows cut from it (`rows_ascend`).
+  `directories` keeps, for each new directory, the first file in `files_by_dir`'s order, which
+  sorts by directory name and then by file (the sort's tie order, which the default tactic
+  proves as `TextBefore x.0 y.0 ⊎ x.1 ≤ y.1`).
+
+  Planted bugs fail the proved build: `RowsAscend` of the forward rows weakened to `Ascends` in
+  `derived_free`'s requires, and `dir_file`'s minimality weakened to `f ≤ g + 1` in `pinned`.
 - `fnv1a` computes `specs.fnv`, the FNV-1a hash of the bytes.
 - `edge_pairs` gives exactly one packed word per forward edge, so `length rev_src = length fwd_dst`.
 - `ascends_to(offsets, total) = true` implies `Ascends offsets total`. `all_below` likewise
@@ -230,9 +263,8 @@ length (see Differences).
     `Graph`'s invariant or `build`'s contract. `Primary`'s `counts` bounds the files, symbols and
     sites but not the strings, and `Graph` does not keep it.
   - `decode` returns `finish` of the arrays, so `Ok(g)` needs `g`'s derived rows to be the ones
-    `finish` computes. The derived rows are not pinned down that far: the order within the
-    reverse, enclosing and `use` rows and `by_name`'s order are not stated (What the derived rows
-    mean, below), and `DirsNamed` lets `dir_file[d]` be any file of directory `d`.
+    `finish` computes. This part is closed: `derived_free` proves that the ten arrays fix the
+    derived rows when the forward rows ascend strictly.
 
   These tests check the whole-graph round trip against the twin:
   - `a_graph_survives_encoding_and_decoding`
@@ -256,17 +288,6 @@ length (see Differences).
   `the_same_input_in_any_order_builds_the_same_bytes` shuffles the hand-written inputs and 40
   generated ones, five times each, and checks that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
   the linker's edges and the bytes in all eight language families.
-- **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
-  (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
-  not state:
-  - that a row of the enclosing, reverse or `use` rows names each entry once, or ascends. The
-    `dep` rows are proved to (`RowsAscend`); `use`, their transpose, holds the same pairs but
-    its order is not stated;
-  - that `by_name` ascends by `(name, node)`.
-
-  The differential tests compare every row with the twin's accessors. For `by_name`, which the twin keeps private, the test checks that it ascends strictly
-  by `(name id, node id)` and has one entry per symbol.
-
 ## Differences from the twin
 
 - **Small enums are numbers.** The twin's private `Family`, `Kind` and `RefKind` are `u8`
