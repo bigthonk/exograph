@@ -24,7 +24,7 @@ manifest tables) through `test_deps`.
 ## Layout
 
 Every module except the two test modules (`tests.rt`, `differential.rt`, in the
-dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (1072 lines), the cross-repository join `derive`,
+dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (1073 lines), the cross-repository join `derive`,
 moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
 `route_is_specific`, `routes_match`), and is total, as are the facts it reads
 (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and `segments` in
@@ -35,7 +35,7 @@ Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for iss
 
 | | before (PR 46) | before PR 230 | PR 230 | PR 237 | PR 264 | PR 291 | now |
 |---|---|---|---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5307 |
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5308 |
 | `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 | 222 |
 | `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 | 10 |
 | fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 | 0 |

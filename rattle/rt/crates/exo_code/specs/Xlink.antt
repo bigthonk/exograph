@@ -53,9 +53,9 @@ unfoldable pub contains : List ℕ → ℕ → Bool
 contains [] _ = false
 contains (x ∷ xs) want = cond (eqb x want) true (contains xs want)
 
--- The repositories a route's edges may go to: walking the matches in order, their repository each one not
--- `kept` is added while fewer than `cap` are kept; the walk stops at the first new one
--- past the cap.
+-- The repositories a route's edges may go to: walking the matches in order, each one's
+-- repository, when not yet `kept`, is added while fewer than `cap` are kept; the walk
+-- stops at the first new one past the cap.
 unfoldable pub capped : ℕ → List ℕ → List types.xlink-Provider → List ℕ
 capped _ kept [] = kept
 capped cap kept (p ∷ ps) =
