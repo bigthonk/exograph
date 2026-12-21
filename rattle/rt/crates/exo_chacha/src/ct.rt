@@ -29,8 +29,8 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool
     black_box(diff) == 0
 }
 
-/// True when two 16-byte tags are equal. The lengths are fixed, so every call reads
-/// every byte of both tags.
+/// True when `b` equals the 16-byte tag `a`. A different length returns false at once.
+/// When `b` is 16 bytes, every byte of both tags is read.
 #[total]
 pub fn ct_eq_tag(a: &[u8; 16], b: &[u8]) -> bool
     ensures { (result ≡ true) ↔ (b.now ≡ a.now) }
