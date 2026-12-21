@@ -1,0 +1,326 @@
+-- A checked normalizer for polynomial congruences modulo p. An expression (`Ex`) over
+-- numbered variables evaluates to a number; `norm` turns it into a sorted list of
+-- monomials with coefficients reduced modulo p, and `norm-ok` proves the two congruent.
+-- So two expressions with the same normal form are congruent, and `check` adds
+-- hypotheses: l + Σ c·hr and r + Σ c·hl with equal normal forms give l ≡ r when each
+-- hl ≡ hr. The kernel computes the normal forms.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use mod-mod, pow-add, pow-suc, pow-zero
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cadd, cadd-l, ccancel, cmod, cmul, cmul-l, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.Fermat use fermat-p
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A term: a coefficient and the exponents of the variables in order.
+pub data Tm : Type 0 where
+  tm : ℕ → List ℕ → Tm
+
+pub data Ex : Type 0 where
+  ev : ℕ → Ex
+  ek : ℕ → Ex
+  ea : Ex → Ex → Ex
+  em : Ex → Ex → Ex
+  eP : List Tm → Ex
+
+pub data Cmp : Type 0 where
+  cl : Cmp
+  ce : Cmp
+  cg : Cmp
+
+abbrev pub hd : List ℕ → ℕ
+hd [] = 0
+hd (x ∷ xs) = x
+
+abbrev pub tl : List ℕ → List ℕ
+tl [] = []
+tl (x ∷ xs) = xs
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at env zero = hd env
+at env (suc i) = at (tl env) i
+
+abbrev pub mono : List ℕ → List ℕ → ℕ
+mono env [] = 1
+mono env (e ∷ es) = hd env ^ e * mono (tl env) es
+
+abbrev pub evalP : List ℕ → List Tm → ℕ
+evalP env [] = 0
+evalP env (tm c m ∷ ps) = c * mono env m + evalP env ps
+
+abbrev pub eval : List ℕ → Ex → ℕ
+eval env (ev i) = at env i
+eval env (ek c) = c
+eval env (ea x y) = eval env x + eval env y
+eval env (em x y) = eval env x * eval env y
+eval env (eP ps) = evalP env ps
+
+abbrev pub madd : List ℕ → List ℕ → List ℕ
+madd [] n = n
+madd (e ∷ es) [] = e ∷ es
+madd (e ∷ es) (f ∷ fs) = (e + f) ∷ madd es fs
+
+abbrev pub mcmp : List ℕ → List ℕ → Cmp
+mcmp [] [] = ce
+mcmp [] (f ∷ fs) = cl
+mcmp (e ∷ es) [] = cg
+mcmp (e ∷ es) (f ∷ fs) = cond (ltb e f) cl (cond (ltb f e) cg (mcmp es fs))
+
+-- c · x^a in front of r, unless c is 0.
+abbrev pub consnz : ℕ → List ℕ → List Tm → List Tm
+consnz c a r = cond (eqb c 0) r (tm c a ∷ r)
+
+abbrev pub pstep : (List Tm → List Tm → List Tm) → ℕ → List ℕ → List Tm → ℕ → List ℕ → List Tm →
+    Cmp → List Tm
+pstep rec c a ps d b qs cl = tm c a ∷ rec ps (tm d b ∷ qs)
+pstep rec c a ps d b qs cg = tm d b ∷ rec (tm c a ∷ ps) qs
+pstep rec c a ps d b qs ce = consnz ((c + d) % p) a (rec ps qs)
+
+-- The sum, merging sorted lists; the first number bounds the steps.
+abbrev pub padd : ℕ → List Tm → List Tm → List Tm
+padd zero ps qs = ps ++ qs
+padd (suc f) [] qs = qs
+padd (suc f) (t ∷ ps) [] = t ∷ ps
+padd (suc f) (tm c a ∷ ps) (tm d b ∷ qs) = pstep (padd f) c a ps d b qs (mcmp a b)
+
+abbrev pub fuel : ℕ
+fuel = 1000000000
+
+abbrev pub pmt : ℕ → List ℕ → List Tm → List Tm
+pmt c a [] = []
+pmt c a (tm d b ∷ qs) = tm (c * d % p) (madd a b) ∷ pmt c a qs
+
+abbrev pub pmul : List Tm → List Tm → List Tm
+pmul [] qs = []
+pmul (tm c a ∷ ps) qs = padd fuel (pmt c a qs) (pmul ps qs)
+
+abbrev pub unit : ℕ → List ℕ
+unit zero = 1 ∷ []
+unit (suc i) = 0 ∷ unit i
+
+abbrev pub canon : List Tm → List Tm
+canon [] = []
+canon (tm c a ∷ ps) = padd fuel (consnz (c % p) a []) (canon ps)
+
+abbrev pub norm : Ex → List Tm
+norm (ev i) = tm 1 (unit i) ∷ []
+norm (ek c) = consnz (c % p) [] []
+norm (ea x y) = padd fuel (norm x) (norm y)
+norm (em x y) = pmul (norm x) (norm y)
+norm (eP ps) = canon ps
+
+-- Soundness.
+
+pub mono-madd : (env a b : List ℕ) → mono env (madd a b) ≡ mono env a * mono env b
+mono-madd env [] b = let e : mono env b ≡ 1 * mono env b = omega in e
+mono-madd env (e ∷ es) [] =
+  let k : mono env (e ∷ es) ≡ mono env (e ∷ es) * 1 = omega in k
+mono-madd env (e ∷ es) (f ∷ fs) =
+  let x = hd env in
+  let ih = mono-madd (tl env) es fs in
+  let r : x ^ e * x ^ f * (mono (tl env) es * mono (tl env) fs)
+      ≡ x ^ e * mono (tl env) es * (x ^ f * mono (tl env) fs) = omega in
+  ap (λ t. t * mono (tl env) (madd es fs)) (pow-add x e f)
+    ∙ ap (λ t. x ^ e * x ^ f * t) ih ∙ r
+
+abbrev cmp-ce : Cmp → ℕ
+cmp-ce cl = 0
+cmp-ce ce = 1
+cmp-ce cg = 0
+
+ce-step : (b1 b2 : Bool) (r : Cmp) → cond b1 cl (cond b2 cg r) ≡ ce →
+    (b1 ≡ false) × (b2 ≡ false) × (r ≡ ce)
+ce-step true b2 r h = let x : 0 ≡ 1 = ap cmp-ce h in let z : ⊥ = omega in absurd z
+ce-step false true r h = let x : 0 ≡ 1 = ap cmp-ce h in let z : ⊥ = omega in absurd z
+ce-step false false r h = (refl, refl, h)
+
+pub mcmp-eq : (a b : List ℕ) → mcmp a b ≡ ce → a ≡ b
+mcmp-eq [] [] h = refl
+mcmp-eq [] (f ∷ fs) h = let x : 0 ≡ 1 = ap cmp-ce h in let z : ⊥ = omega in absurd z
+mcmp-eq (e ∷ es) [] h = let x : 0 ≡ 1 = ap cmp-ce h in let z : ⊥ = omega in absurd z
+mcmp-eq (e ∷ es) (f ∷ fs) h =
+  let (n1, n2, r) = ce-step (ltb e f) (ltb f e) (mcmp es fs) h in
+  let a : ¬ (e < f) = λ l. let w = (ltb-eq-false_iff e f).0 n1 in omega in
+  let b : ¬ (f < e) = λ l. let w = (ltb-eq-false_iff f e).0 n2 in omega in
+  let ef : e ≡ f = omega in
+  subst (λ t. e ∷ es ≡ t ∷ fs) ef (ap (λ t. e ∷ t) (mcmp-eq es fs r))
+
+consnz-go : (env : List ℕ) (c : ℕ) (a : List ℕ) (r : List Tm) (b : Bool) → eqb c 0 ≡ b →
+    evalP env (cond b r (tm c a ∷ r)) ≡ c * mono env a + evalP env r
+consnz-go env c a r true e =
+  let z : c ≡ 0 = (eqb-eq-true_iff c 0).0 e in
+  let k : evalP env r ≡ 0 * mono env a + evalP env r = omega in
+  subst (λ t. evalP env r ≡ t * mono env a + evalP env r) (sym z) k
+consnz-go env c a r false e = refl
+
+pub consnz-ok : (env : List ℕ) (c : ℕ) (a : List ℕ) (r : List Tm) →
+    evalP env (consnz c a r) ≡ c * mono env a + evalP env r
+consnz-ok env c a r = consnz-go env c a r (eqb c 0) refl
+
+pub evalP-app : (env : List ℕ) (ps qs : List Tm) → evalP env (ps ++ qs) ≡ evalP env ps + evalP env qs
+evalP-app env [] qs = let k : evalP env qs ≡ 0 + evalP env qs = omega in k
+evalP-app env (tm c a ∷ ps) qs =
+  let ih = evalP-app env ps qs in
+  let k : c * mono env a + (evalP env ps + evalP env qs)
+      ≡ c * mono env a + evalP env ps + evalP env qs = omega in
+  ap (λ t. c * mono env a + t) ih ∙ k
+
+abbrev Sound : List ℕ → (List Tm → List Tm → List Tm) → Type 0
+Sound env rec = (x y : List Tm) → C p (evalP env (rec x y)) (evalP env x + evalP env y)
+
+pstep-ok : (env : List ℕ) (rec : List Tm → List Tm → List Tm) → Sound env rec →
+    (c : ℕ) (a : List ℕ) (ps : List Tm) (d : ℕ) (b : List ℕ) (qs : List Tm) (k : Cmp) →
+    mcmp a b ≡ k →
+    C p (evalP env (pstep rec c a ps d b qs k))
+      (c * mono env a + evalP env ps + (d * mono env b + evalP env qs))
+pstep-ok env rec h c a ps d b qs cl e =
+  let s = h ps (tm d b ∷ qs) in
+  let u : evalP env (pstep rec c a ps d b qs cl) ≡ c * mono env a + evalP env (rec ps (tm d b ∷ qs)) = refl in
+  let v : evalP env (tm d b ∷ qs) ≡ d * mono env b + evalP env qs = refl in
+  omega
+pstep-ok env rec h c a ps d b qs cg e =
+  let s = h (tm c a ∷ ps) qs in
+  let u : evalP env (pstep rec c a ps d b qs cg) ≡ d * mono env b + evalP env (rec (tm c a ∷ ps) qs) = refl in
+  let v : evalP env (tm c a ∷ ps) ≡ c * mono env a + evalP env ps = refl in
+  omega
+pstep-ok env rec h c a ps d b qs ce e =
+  let ab : a ≡ b = mcmp-eq a b e in
+  let s = h ps qs in
+  let k = consnz-ok env ((c + d) % p) a (rec ps qs) in
+  let m : C p ((c + d) % p * mono env a) ((c + d) * mono env a) = cmul-r (cmod p (c + d)) (mono env a) in
+  let mb : mono env b ≡ mono env a = ap (λ t. mono env t) (sym ab) in
+  let u : evalP env (pstep rec c a ps d b qs ce) ≡ evalP env (consnz ((c + d) % p) a (rec ps qs)) = refl in
+  let w : d * mono env b ≡ d * mono env a = ap (λ t. d * t) mb in
+  omega
+
+pub padd-ok : (env : List ℕ) (f : ℕ) → Sound env (padd f)
+padd-ok env zero ps qs = cof (evalP-app env ps qs)
+padd-ok env (suc f) [] qs = let k : evalP env qs ≡ 0 + evalP env qs = omega in cof k
+padd-ok env (suc f) (t ∷ ps) [] =
+  let k : evalP env (t ∷ ps) ≡ evalP env (t ∷ ps) + 0 = omega in cof k
+padd-ok env (suc f) (tm c a ∷ ps) (tm d b ∷ qs) =
+  pstep-ok env (padd f) (padd-ok env f) c a ps d b qs (mcmp a b) refl
+
+pub pmt-ok : (env : List ℕ) (c : ℕ) (a : List ℕ) (qs : List Tm) →
+    C p (evalP env (pmt c a qs)) (c * mono env a * evalP env qs)
+pmt-ok env c a [] = let k : 0 ≡ c * mono env a * 0 = omega in cof k
+pmt-ok env c a (tm d b ∷ qs) =
+  let ih = pmt-ok env c a qs in
+  let mm = mono-madd env a b in
+  let m : C p (c * d % p * mono env (madd a b)) (c * d * mono env (madd a b)) =
+    cmul-r (cmod p (c * d)) (mono env (madd a b)) in
+  let r : c * d * (mono env a * mono env b) ≡ c * mono env a * (d * mono env b) = omega in
+  let m2 : c * d * mono env (madd a b) ≡ c * mono env a * (d * mono env b) = ap (λ t. c * d * t) mm ∙ r in
+  let u1 : evalP env (pmt c a (tm d b ∷ qs)) ≡ c * d % p * mono env (madd a b) + evalP env (pmt c a qs) = refl in
+  let u2 : evalP env (tm d b ∷ qs) ≡ d * mono env b + evalP env qs = refl in
+  omega
+
+pub pmul-ok : (env : List ℕ) (ps qs : List Tm) →
+    C p (evalP env (pmul ps qs)) (evalP env ps * evalP env qs)
+pmul-ok env [] qs = let k : 0 ≡ 0 * evalP env qs = omega in cof k
+pmul-ok env (tm c a ∷ ps) qs =
+  let s = padd-ok env fuel (pmt c a qs) (pmul ps qs) in
+  let t = pmt-ok env c a qs in
+  let ih = pmul-ok env ps qs in
+  let u : evalP env (pmul (tm c a ∷ ps) qs) ≡ evalP env (padd fuel (pmt c a qs) (pmul ps qs)) = refl in
+  let v : evalP env (tm c a ∷ ps) ≡ c * mono env a + evalP env ps = refl in
+  let w : (c * mono env a + evalP env ps) * evalP env qs
+      ≡ c * mono env a * evalP env qs + evalP env ps * evalP env qs = omega in
+  omega
+
+pub unit-ok : (env : List ℕ) (i : ℕ) → mono env (unit i) ≡ at env i
+unit-ok env zero =
+  let k : hd env ^ 0 * hd env * 1 ≡ hd env = let z = pow-zero (hd env) in omega in
+  ap (λ t. t * 1) (pow-suc (hd env) 0) ∙ k
+unit-ok env (suc i) =
+  let k : 1 * at (tl env) i ≡ at (tl env) i = omega in
+  ap (λ t. t * mono (tl env) (unit i)) (pow-zero (hd env)) ∙ ap (λ t. 1 * t) (unit-ok (tl env) i) ∙ k
+
+pub canon-ok : (env : List ℕ) (ps : List Tm) → C p (evalP env (canon ps)) (evalP env ps)
+canon-ok env [] = refl
+canon-ok env (tm c a ∷ ps) =
+  let s = padd-ok env fuel (consnz (c % p) a []) (canon ps) in
+  let k = consnz-ok env (c % p) a [] in
+  let m : C p (c % p * mono env a) (c * mono env a) = cmul-r (cmod p c) (mono env a) in
+  let ih = canon-ok env ps in
+  let u : evalP env (canon (tm c a ∷ ps)) ≡ evalP env (padd fuel (consnz (c % p) a []) (canon ps)) = refl in
+  let v : evalP env (tm c a ∷ ps) ≡ c * mono env a + evalP env ps = refl in
+  let z : evalP env [] ≡ 0 = refl in
+  omega
+
+pub norm-ok : (env : List ℕ) (e : Ex) → C p (evalP env (norm e)) (eval env e)
+norm-ok env (ev i) = let u = unit-ok env i in cof (let k : 1 * mono env (unit i) + 0 ≡ at env i = omega in k)
+norm-ok env (ek c) =
+  let k = consnz-ok env (c % p) [] [] in
+  let m = cmod p c in
+  let u : mono env [] ≡ 1 = refl in
+  let z : evalP env [] ≡ 0 = refl in
+  let v : eval env (ek c) ≡ c = refl in
+  let w : evalP env (norm (ek c)) ≡ evalP env (consnz (c % p) [] []) = refl in
+  omega
+norm-ok env (ea x y) =
+  let s = padd-ok env fuel (norm x) (norm y) in
+  let a = norm-ok env x in
+  let b = norm-ok env y in
+  let u : evalP env (norm (ea x y)) ≡ evalP env (padd fuel (norm x) (norm y)) = refl in
+  let v : eval env (ea x y) ≡ eval env x + eval env y = refl in
+  omega
+norm-ok env (em x y) =
+  let s = pmul-ok env (norm x) (norm y) in
+  s ∙ cmul (norm-ok env x) (norm-ok env y)
+norm-ok env (eP ps) = canon-ok env ps
+
+-- Two expressions with the same normal form are congruent.
+pub same : (env : List ℕ) (l r : Ex) → norm l ≡ norm r → C p (eval env l) (eval env r)
+same env l r e = sym (norm-ok env l) ∙ ap (λ t. evalP env t % p) e ∙ norm-ok env r
+
+-- Hypotheses hl ≡ hr, each with a cofactor.
+pub data Hy : Type 0 where
+  hy : Ex → Ex → Ex → Hy
+
+abbrev pub Holds : List ℕ → List Hy → Type 0
+Holds env [] = (0 ≤ 0)
+Holds env (hy c l r ∷ hs) = C p (eval env l) (eval env r) × Holds env hs
+
+abbrev pub sumL : List Hy → Ex
+sumL [] = ek 0
+sumL (hy c l r ∷ hs) = ea (em c l) (sumL hs)
+
+abbrev pub sumR : List Hy → Ex
+sumR [] = ek 0
+sumR (hy c l r ∷ hs) = ea (em c r) (sumR hs)
+
+sums : (env : List ℕ) (hs : List Hy) → Holds env hs → C p (eval env (sumR hs)) (eval env (sumL hs))
+sums env [] z = refl
+sums env (hy c l r ∷ hs) (h, rest) = cadd (cmul-l (eval env c) (sym h)) (sums env hs rest)
+
+pub check : (env : List ℕ) (l r : Ex) (hs : List Hy) → Holds env hs →
+    norm (ea l (sumR hs)) ≡ norm (ea r (sumL hs)) → C p (eval env l) (eval env r)
+check env l r hs h e =
+  let s = same env (ea l (sumR hs)) (ea r (sumL hs)) e in
+  let t = sums env hs h in
+  let pos : 0 < p = omega in
+  ccancel {p = p} {a = eval env l} {b = eval env r} {c = eval env (sumR hs)} pos
+    (s ∙ cadd-l (eval env r) (sym t))
+
+-- The inverse of a nonzero residue, from Fermat, and cancelling a nonzero factor.
+pub inv-of : (w : ℕ) → ¬ (w % p ≡ 0) → C p (w * w ^ (p - 2)) 1
+inv-of w nz =
+  let s : w * w ^ (p - 2) ≡ w ^ (p - 2) * w = omega in
+  let ex : suc (p - 2) ≡ p - 1 = omega in
+  cof (s ∙ sym (pow-suc w (p - 2)) ∙ ap (λ t. w ^ t) ex) ∙ fermat-p w nz
+
+pub cancel-l : {x y : ℕ} (w : ℕ) → ¬ (w % p ≡ 0) → C p (w * x) (w * y) → C p x y
+cancel-l {x} {y} w nz h =
+  let i = w ^ (p - 2) in
+  let iv : C p (w * i) 1 = inv-of w nz in
+  let ax : C p (w * i * x) x =
+    let o : 1 * x ≡ x = omega in cmul-r iv x ∙ cof o in
+  let ay : C p (w * i * y) y =
+    let o : 1 * y ≡ y = omega in cmul-r iv y ∙ cof o in
+  let rx : w * i * x ≡ i * (w * x) = omega in
+  let ry : i * (w * y) ≡ w * i * y = omega in
+  sym ax ∙ cof rx ∙ cmul-l i h ∙ cof ry ∙ ay

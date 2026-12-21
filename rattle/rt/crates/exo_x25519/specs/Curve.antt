@@ -6,10 +6,10 @@
 --
 -- Scalar multiplication is the textbook double-and-add on the bits of the clamped
 -- scalar, from bit 254 down to bit 0. In a group (that is, with `Assoc`) that is P added
--- to itself k times; the proofs use only the double-and-add form. The contracts state
--- the result under one hypothesis, `Assoc`: the chord-tangent law is associative, which
--- the library does not prove (NOTES.md). `Inverts` (a^(p-2) inverts every nonzero
--- residue) is proved from a Pratt certificate for p (proofs/Fermat.antt).
+-- to itself k times; the proofs use only the double-and-add form. `Assoc` (the
+-- chord-tangent law is associative) is proved for the curve and the twist through a
+-- complete Edwards model (proofs/Phi.antt), and `Inverts` (a^(p-2) inverts every nonzero
+-- residue) from a Pratt certificate for p (proofs/Fermat.antt).
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -154,23 +154,23 @@ abbrev pub scalar_u : ℕ → ℕ → ℕ → List ℕ → ℕ
 scalar_u b u v k = u_of (scalar_mul b (affine u v) k)
 
 -- The chord-tangent law is associative on the points of the curve. That is the
--- classical theorem that makes these points a group. The library does not prove it, so
--- the theorem below takes it as a hypothesis (NOTES.md).
--- Closure, commutativity, the identity and inverses are proved in proofs/Group.antt.
+-- classical theorem that makes these points a group. It is proved for B = 1 and B = 2
+-- in proofs/Phi.antt (`assoc-curve`, `assoc-twist`). Closure, commutativity, the
+-- identity and inverses are proved in proofs/Group.antt.
 abbrev pub Assoc : ℕ → Type 0
 Assoc b =
     (q r s : Point) → OnC b q → OnC b r → OnC b s → add b (add b q r) s ≡ add b q (add b r s)
 
--- `r` is the u-coordinate of scalar multiplication by the clamped scalar, under `Assoc`:
--- on the curve when u lifts to it, and on the twist when u lifts to the twist. u always
--- lifts to one of the two (`Lifts`, proved as `lifts` in proofs/Fermat.antt), so the
--- statement is never empty. A u-coordinate of an order-2 point lifts to both.
+-- `r` is the u-coordinate of scalar multiplication by the clamped scalar: on the curve
+-- when u lifts to it, and on the twist when u lifts to the twist. u always lifts to one
+-- of the two (`Lifts`, proved as `lifts` in proofs/Fermat.antt), so the statement is
+-- never empty. A u-coordinate of an order-2 point lifts to both.
 abbrev pub is_mul_result : List ℕ → List ℕ → ℕ → Type 0
 is_mul_result scalar u r =
     Lifts (u_coordinate u)
-      × (Assoc curve_b → (v : ℕ) → on_curve curve_b (u_coordinate u) v →
+      × ((v : ℕ) → on_curve curve_b (u_coordinate u) v →
         r ≡ scalar_u curve_b (u_coordinate u) v (clamp scalar))
-      × (Assoc twist_b → (v : ℕ) → on_curve twist_b (u_coordinate u) v →
+      × ((v : ℕ) → on_curve twist_b (u_coordinate u) v →
         r ≡ scalar_u twist_b (u_coordinate u) v (clamp scalar))
 
 -- The RFC ladder's output is that u-coordinate (proofs/Scalar.antt, `x25519-is-mul`).
