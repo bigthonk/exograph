@@ -1,0 +1,127 @@
+-- Scalar multiplication: the code's right-to-left ladder, one bit at a time, keeps a
+-- triple for each point of the spec's ladder (specs/Ecdsa.antt, `run`), so it ends
+-- with a triple that stands for the spec's `mul`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-lt
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Ladder, Point, Which, add, infinity, ladder, mul, prime, result, run, step
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use pos
+from Rattle.exo_ecdsa_rt.crate.proofs.Group use add-rep, dbl-rep
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts, Jac, Rep, jac, jadd, jdbl, jinf
+from Rattle.exo_ecdsa_rt.crate.proofs.Ladder use run-add
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The ladder's scalar.
+abbrev pub lk : Ladder → ℕ
+lk (ladder k _ _) = k
+
+-- Two triples stand for a ladder's state: the sum always, the doubled point while k is
+-- not 0 (afterwards the spec stops doubling, and the code doubles a point it won't use).
+abbrev pub RepL : Which → Jac → Jac → Ladder → Type 0
+RepL c jp ja (ladder k p a) = Rep c ja a × (¬ (k ≡ 0) → Rep c jp p)
+
+pub add-rep-j : (c : Which) → Inverts c → (J K : Jac) (P Q : Point)
+    → Rep c J P → Rep c K Q → Rep c (jadd (prime c) J K) (add c P Q)
+add-rep-j c inv (jac X1 Y1 Z1) (jac X2 Y2 Z2) P Q = add-rep c inv X1 Y1 Z1 X2 Y2 Z2 P Q
+
+pub dbl-rep-j : (c : Which) → Inverts c → (J : Jac) (P : Point) → Rep c J P → Rep c (jdbl (prime c) J) (add c P P)
+dbl-rep-j c inv (jac X Y Z) P = dbl-rep c inv X Y Z P
+
+pub lk-step : (c : Which) (L : Ladder) → lk (step c L) ≡ lk L / 2
+lk-step c (ladder k p a) = lk-step-at c k p a (eqb k 0) refl (eqb (k % 2) 1) refl
+  where
+    lk-step-at : (c : Which) (k : ℕ) (p a : Point) (b : Bool) → eqb k 0 ≡ b → (o : Bool) → eqb (k % 2) 1 ≡ o
+        → lk (step c (ladder k p a)) ≡ k / 2
+    lk-step-at c k p a true e o f = rw e (omega ((eqb-eq-true_iff k 0).0 e))
+    lk-step-at c k p a false e true f = rw (e, f) refl
+    lk-step-at c k p a false e false f = rw (e, f) refl
+
+-- One step of the ladder, when the bit that k loses is 1: the code adds and doubles.
+pub step-odd : (c : Which) → Inverts c → (jp ja : Jac) (L : Ladder)
+    → RepL c jp ja L → lk L % 2 ≡ 1 → RepL c (jdbl (prime c) jp) (jadd (prime c) ja jp) (step c L)
+step-odd c inv jp ja (ladder k p a) r o =
+  let kn : ¬ (k ≡ 0) = λ z. omega (z, o) in
+  let rp : Rep c jp p = r.1 kn in
+  let ek : eqb k 0 ≡ false = (eqb-eq-false_iff k 0).1 kn in
+  let eo : eqb (k % 2) 1 ≡ true = (eqb-eq-true_iff (k % 2) 1).1 o in
+  rw (ek, eo) (add-rep-j c inv ja jp a p r.0 rp, λ _. dbl-rep-j c inv jp p rp)
+
+-- And when it is 0: the code only doubles.
+pub step-even : (c : Which) → Inverts c → (jp ja : Jac) (L : Ladder)
+    → RepL c jp ja L → lk L % 2 ≡ 0 → RepL c (jdbl (prime c) jp) ja (step c L)
+step-even c inv jp ja (ladder k p a) r o = even-at (eqb k 0) refl
+  where
+    even-at : (b : Bool) → eqb k 0 ≡ b → RepL c (jdbl (prime c) jp) ja (step c (ladder k p a))
+    even-at true e = rw e (r.0, λ n. absurd (n ((eqb-eq-true_iff k 0).0 e)))
+    even-at false e =
+      let kn : ¬ (k ≡ 0) = (eqb-eq-false_iff k 0).0 e in
+      let eo : eqb (k % 2) 1 ≡ false = (eqb-eq-false_iff (k % 2) 1).1 (λ z. omega (z, o)) in
+      rw (e, eo) (r.0, λ _. dbl-rep-j c inv jp p (r.1 kn))
+
+pub run-succ : (c : Which) (s : ℕ) (l : Ladder) → run c (s + 1) l ≡ step c (run c s l)
+run-succ c s l = run-add c s 1 l
+
+pub step-fixed : (c : Which) (l : Ladder) → lk l ≡ 0 → step c l ≡ l
+step-fixed c (ladder k p a) z = rw ((eqb-eq-true_iff k 0).1 z) refl
+
+pub run-fixed : (c : Which) (n : ℕ) (l : Ladder) → lk l ≡ 0 → run c n l ≡ l
+run-fixed c zero l z = refl
+run-fixed c (suc n) l z = ap (run c n) (step-fixed c l z) ∙ run-fixed c n l z
+
+pub result-rep : (c : Which) (jp ja : Jac) (L : Ladder) → RepL c jp ja L → Rep c ja (result L)
+result-rep c jp ja (ladder k p a) r = r.0
+
+-- What the code's loops keep: for every curve whose p is the modulus v, under the
+-- hypothesis, and every point P that the triple J stands for, the triples stand for the
+-- state of the spec's ladder for K P after s steps, whose scalar is kk.
+abbrev pub LadderAt : ℕ → Jac → ℕ → Jac → Jac → ℕ → ℕ → Type 0
+LadderAt v J K ja jp s kk =
+  (c : Which) → Inverts c → v ≡ prime c → (P : Point) → Rep c J P
+    → RepL c jp ja (run c s (ladder K P infinity)) × (lk (run c s (ladder K P infinity)) ≡ kk)
+
+pub ladder-start : (v : ℕ) (J : Jac) (K : ℕ) → LadderAt v J K (jinf v) J 0 K
+ladder-start v J K c inv e P r =
+  let l : 1 % v < prime c = subst (λ w. 1 % w < prime c) (sym e) (mod-lt 1 (pos c)) in
+  (((l, l, refl), λ _. r), refl)
+
+pub ladder-odd : (v : ℕ) (J : Jac) (K : ℕ) (ja jp : Jac) (s kk : ℕ)
+    → LadderAt v J K ja jp s kk → kk % 2 ≡ 1 → LadderAt v J K (jadd v ja jp) (jdbl v jp) (s + 1) (kk / 2)
+ladder-odd v J K ja jp s kk h o c inv e P r =
+  let L = run c s (ladder K P infinity) in
+  let hc = h c inv e P r in
+  let st = step-odd c inv jp ja L hc.0 (ap (λ w. w % 2) hc.1 ∙ o) in
+  let st2 = subst (λ w. RepL c (jdbl w jp) (jadd w ja jp) (step c L)) (sym e) st in
+  (subst (λ M. RepL c (jdbl v jp) (jadd v ja jp) M) (sym (run-succ c s (ladder K P infinity))) st2,
+   ap lk (run-succ c s (ladder K P infinity)) ∙ lk-step c L ∙ ap (λ w. w / 2) hc.1)
+
+pub ladder-even : (v : ℕ) (J : Jac) (K : ℕ) (ja jp : Jac) (s kk : ℕ)
+    → LadderAt v J K ja jp s kk → kk % 2 ≡ 0 → LadderAt v J K ja (jdbl v jp) (s + 1) (kk / 2)
+ladder-even v J K ja jp s kk h o c inv e P r =
+  let L = run c s (ladder K P infinity) in
+  let hc = h c inv e P r in
+  let st = step-even c inv jp ja L hc.0 (ap (λ w. w % 2) hc.1 ∙ o) in
+  let st2 = subst (λ w. RepL c (jdbl w jp) ja (step c L)) (sym e) st in
+  (subst (λ M. RepL c (jdbl v jp) ja M) (sym (run-succ c s (ladder K P infinity))) st2,
+   ap lk (run-succ c s (ladder K P infinity)) ∙ lk-step c L ∙ ap (λ w. w / 2) hc.1)
+
+pub ladder-end : (v : ℕ) (J : Jac) (K : ℕ) (ja jp : Jac) (s : ℕ)
+    → LadderAt v J K ja jp s 0 → s ≤ 400
+    → (c : Which) → Inverts c → v ≡ prime c → (P : Point) → Rep c J P → Rep c ja (mul c K P)
+ladder-end v J K ja jp s h le c inv e P r =
+  let l0 = ladder K P infinity in
+  let hc = h c inv e P r in
+  let sp : 400 ≡ s + (400 - s) = omega in
+  let ev : run c 400 l0 ≡ run c s l0 =
+    ap (λ n. run c n l0) sp ∙ run-add c s (400 - s) l0 ∙ run-fixed c (400 - s) (run c s l0) hc.1 in
+  subst (λ M. Rep c ja (result M)) (sym ev) (result-rep c jp ja (run c s l0) hc.0)
+
+-- LadderAt at equal arguments.
+pub ladder-cong : {v : ℕ} {J : Jac} {K : ℕ} {ja ja' jp jp' : Jac} {s s' kk kk' : ℕ}
+    → LadderAt v J K ja jp s kk → ja ≡ ja' → jp ≡ jp' → s ≡ s' → kk ≡ kk' → LadderAt v J K ja' jp' s' kk'
+ladder-cong {v} {J} {K} {ja} {ja'} {jp} {jp'} {s} {s'} {kk} {kk'} h a p e q =
+  let h1 = subst (λ x. LadderAt v J K x jp s kk) a h in
+  let h2 = subst (λ x. LadderAt v J K ja' x s kk) p h1 in
+  let h3 = subst (λ x. LadderAt v J K ja' jp' x kk) e h2 in
+  subst (λ x. LadderAt v J K ja' jp' s' x) q h3

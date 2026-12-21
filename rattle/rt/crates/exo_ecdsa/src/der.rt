@@ -3,7 +3,8 @@
 //!
 //! Each function's `ensures` says that it computes its twin in `specs/Der.antt`, so the
 //! build proves that `parse_signature` accepts exactly the strict DER that the spec
-//! describes, and gives the spec's r and s.
+//! describes, and gives the spec's r and s. An INTEGER's content is read by exo_der_rt's
+//! `unsigned_integer`, whose contract gives exo_der_rt's spec of it.
 
 /// The longest content of either INTEGER: a 384-bit number and a leading zero.
 const MAX_INTEGER: usize = 49;
@@ -13,23 +14,6 @@ fn magnitude(body: &[u8]) -> &[u8]
     ensures { result.now ≡ specs.magnitude body.now }
 {
     if body.len() > 0 && body[0] == 0 { &body[1..] } else { body }
-}
-
-/// Whether an INTEGER's content is strict DER: at least one byte, not negative, and no
-/// needless leading zero.
-fn minimal(body: &[u8]) -> bool
-    ensures { result ≡ specs.minimal body.now }
-{
-    if body.len() == 0 {
-        return false;
-    }
-    if body[0] & 0x80 != 0 {
-        return false; // negative
-    }
-    if body.len() > 1 && body[0] == 0 && body[1] & 0x80 == 0 {
-        return false; // a leading zero that is not needed
-    }
-    true
 }
 
 /// One INTEGER at the front of `der`: its magnitude (without the sign byte) and the bytes
@@ -47,10 +31,10 @@ fn integer(der: &[u8]) -> Option<(&[u8], &[u8])>
         return None;
     }
     let (body, after) = rest.split_at(len);
-    if !minimal(body) {
-        return None;
+    match exo_der_rt::unsigned_integer(body) {
+        Ok(m) => Some((magnitude(m), after)),
+        Err(_) => None,
     }
-    Some((magnitude(body), after))
 }
 
 /// r and s of a DER signature, or None unless the whole input is exactly one strict

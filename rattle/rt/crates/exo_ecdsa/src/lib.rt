@@ -7,16 +7,16 @@
 //! and a result at infinity are all refused.
 //!
 //! Every function is total (`#![total]`): the build proves that none panics, overflows,
-//! indexes out of bounds or runs forever, on any input. The arithmetic is this crate's
-//! own (`field.rt`): `exo_bignum` is a Rust-dialect crate, whose functions carry no
-//! contract and so may panic, so a total function cannot call it. The tests use it as
-//! the oracle for this arithmetic, and the Rust twin as the oracle for the whole API.
+//! indexes out of bounds or runs forever, on any input. The arithmetic is exo_bignum_rt's
+//! (Montgomery multiplication, inverses), whose contracts give each result's plain value
+//! modulo p or n. On top of them, `from_sec1` is proved to compute SEC 1's `key_of`, and
+//! `verify_raw` to accept exactly when the spec's `verifies` (FIPS 186-5, 6.4.2) is
+//! true (`specs/Ecdsa.antt`), given that p is prime (`specs.Inverts`; see `NOTES.md`).
 
 #![targets("x86_64-linux")]
 #![total]
 
 mod der;
-mod field;
 mod point;
 
 #[cfg(test)]
@@ -26,8 +26,7 @@ mod tests;
 #[cfg(test)]
 mod vectors;
 
-use field::{be_bytes, is_zero, same};
-use point::Ctx;
+use point::{Ctx, JPoint};
 
 pub use der::parse_signature;
 
@@ -73,36 +72,59 @@ impl std::fmt::Display for EcdsaError {
 
 impl std::error::Error for EcdsaError {}
 
-/// An ECDSA public key: a point on a curve, checked when made.
-#[derive(Clone, Copy, Debug)]
+/// An ECDSA public key: a point on a curve, checked when made, with its curve's context.
+#[derive(Clone, Debug, Drop)]
 pub struct PublicKey {
-    curve: Curve,
-    /// The point, decoded once.
-    q: point::Point,
+    ctx: Ctx,
+    /// The point, decoded once, in Jacobian coordinates (Z = 1).
+    q: JPoint,
+    ghost fit: { specs.Fits3 ctx.p q.x q.y q.z },
 }
 
 impl PublicKey {
     /// The key of a SEC 1 uncompressed point (04 || X || Y). Refuses any other form
     /// (compressed points, the point at infinity), coordinates not below p, and a point
-    /// not on the curve.
-    pub fn from_sec1(curve: Curve, bytes: &[u8]) -> Result<PublicKey, EcdsaError> {
-        match Ctx::new(curve).decode(bytes) {
-            Some(q) => Ok(PublicKey { curve, q }),
+    /// not on the curve. Its contract: exactly the keys of `specs.key_of`, and the key
+    /// holds the point that `key_of` gives.
+    pub fn from_sec1(curve: Curve, bytes: &[u8]) -> Result<PublicKey, EcdsaError>
+        ensures ok {
+            (k : _) → result ≡ Ok k
+            → (k.ctx.curve ≡ curve) × specs.KeyAt (specs.which curve) k.ctx.p k.q.x k.q.y k.q.z bytes.now
+        }
+        ensures err {
+            (e : _) → result ≡ Err e → (e ≡ types.BadKey) × (specs.key_of (specs.which curve) bytes.now ≡ None)
+        }
+    {
+        let ctx = match Ctx::new(curve) {
+            Some(c) => c,
+            None => return Err(EcdsaError::BadKey),
+        };
+        match point::decode(&ctx, bytes) {
+            Some(q) => Ok(PublicKey { ctx, q }),
             None => Err(EcdsaError::BadKey),
         }
     }
 
     pub fn curve(&self) -> Curve {
-        self.curve
+        self.ctx.curve
     }
 }
 
 /// Checks a DER-encoded ECDSA signature (`Ecdsa-Sig-Value`, RFC 3279) of `digest` under
 /// `key`. Its contract: an input that is not strict DER (`specs/Der.antt`) is refused,
-/// and a key, checked when it was made, is never refused here.
+/// a key, checked when it was made, is never refused here, and a strict DER signature
+/// (r, s) is accepted exactly when `specs.verifies` accepts it, given that p is prime.
 pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<(), EcdsaError>
     ensures strict { specs.der_signature signature_der.now ≡ None → result ≡ Err types.BadSignature }
     ensures key_kept { result ≢ Err types.BadKey }
+    ensures sec1 {
+        (r s : List ℕ) → specs.der_signature signature_der.now ≡ Some (r, s)
+        → (P : specs.Point)
+        → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
+        → specs.Inverts (specs.which key.now.ctx.curve)
+        → ((result ≡ Err types.BadSignature)
+           ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r) (specs.be s) ≡ false))
+    }
 {
     match parse_signature(signature_der) {
         Some((r, s)) => verify_raw(key, digest, r, s),
@@ -111,44 +133,52 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
 }
 
 /// Checks a signature given as r and s (big-endian, leading zeros allowed) of `digest`
-/// under `key` (FIPS 186-5, section 6.4.2). Its contract: never `BadKey`.
+/// under `key` (FIPS 186-5, section 6.4.2). Its contract: never `BadKey`, and refused
+/// exactly when `specs.verifies` is false of the key's point, given that p is prime
+/// (`specs.Inverts`).
 pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<(), EcdsaError>
     ensures key_kept { result ≢ Err types.BadKey }
+    ensures sec1 {
+        (P : specs.Point)
+        → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
+        → specs.Inverts (specs.which key.now.ctx.curve)
+        → ((result ≡ Err types.BadSignature)
+           ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r.now) (specs.be s.now) ≡ false))
+    }
 {
-    let ctx = Ctx::new(key.curve);
+    let ctx = &key.ctx;
     let n = &ctx.n;
     // r and s in [1, n - 1].
-    let r_elem = n.elem(r);
-    let s_elem = n.elem(s);
-    let (r_elem, s_elem) = match (r_elem, s_elem) {
-        (Some(r), Some(s)) => (r, s),
-        _ => return Err(EcdsaError::BadSignature),
+    let r_elem = match n.elem(r) {
+        Ok(v) => v,
+        Err(_) => return Err(EcdsaError::BadSignature),
     };
-    if is_zero(&r_elem) || is_zero(&s_elem) {
+    let s_elem = match n.elem(s) {
+        Ok(v) => v,
+        Err(_) => return Err(EcdsaError::BadSignature),
+    };
+    if n.is_zero(&r_elem) {
+        return Err(EcdsaError::BadSignature);
+    }
+    if n.is_zero(&s_elem) {
         return Err(EcdsaError::BadSignature);
     }
     // e: the leftmost bits of the digest, as many as n has (both orders are whole bytes).
     let size = ctx.size;
-    let e_bytes = if digest.len() > size { &digest[..size] } else { digest };
-    let e = n.elem_reduced(e_bytes);
+    let len = if digest.len() > size { size } else { digest.len() };
+    let e = n.elem_reduced(&digest[..len]);
     let w = n.inverse_prime(&s_elem);
-    let u1 = n.from_mont(&n.mul(&e, &w));
-    let u2 = n.from_mont(&n.mul(&r_elem, &w));
-    let sum = ctx.double_scalar_mul(&u1, &ctx.generator(), &u2, &key.q);
-    let x = match ctx.affine_x(&sum) {
-        Some(x) => x,
-        None => return Err(EcdsaError::BadSignature),
-    };
-    // x is below p; v = x mod n, compared with r.
-    let bytes = be_bytes(&x);
-    if !same(&n.elem_reduced(&bytes[48 - size..]), &r_elem) {
-        return Err(EcdsaError::BadSignature);
+    // u1 = e / s and u2 = r / s, as big-endian scalars.
+    let u1 = n.to_be_bytes(&n.mul(&e, &w));
+    let u2 = n.to_be_bytes(&n.mul(&r_elem, &w));
+    let sum = point::add(
+        &ctx.p,
+        &point::scalar_mul(&ctx.p, &u1, &point::generator(ctx)),
+        &point::scalar_mul(&ctx.p, &u2, &key.q),
+    );
+    if point::x_matches(ctx, &sum, &r_elem) {
+        Ok(())
+    } else {
+        Err(EcdsaError::BadSignature)
     }
-    Ok(())
-}
-
-/// For tests of the point arithmetic.
-#[cfg(test)]
-pub(crate) fn context(curve: Curve) -> Ctx {
-    Ctx::new(curve)
 }

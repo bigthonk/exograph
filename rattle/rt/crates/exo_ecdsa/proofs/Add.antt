@@ -1,0 +1,163 @@
+-- Addition: the code's add-2007-bl (specs/Jacobian.antt, `jadd`) on triples that stand for
+-- P and Q gives a triple that stands for P + Q, the spec's affine group law.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mod-lt, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cadd-l, cadd-r, ccancel, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Which, affine, inverse, prime, sub_mod, through
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use below, inv-c, nz-below, nz-mul, nz-two, pos, sub-c
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts, Rep, am, jac, jchord, jh, js, mm
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- U2 - U1 = (x2 - x1) Z1^2 Z2^2 and S2 - S1 = (y2 - y1) Z1^3 Z2^3.
+pub diffs : (c : Which) (X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 : ℕ)
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2)
+    → C (prime c) (jh (prime c) X1 Z1 X2 Z2) (sub_mod (prime c) x2 x1 * (Z1 * Z1 * (Z2 * Z2)))
+      × C (prime c) (js (prime c) Y1 Z1 Y2 Z2) (sub_mod (prime c) y2 y1 * (Z1 * Z1 * Z1 * (Z2 * Z2 * Z2)))
+diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let W2 = Z1 * Z1 * (Z2 * Z2) in
+  let W3 = Z1 * Z1 * Z1 * (Z2 * Z2 * Z2) in
+  let z1z1 = mm p Z1 Z1 in
+  let z2z2 = mm p Z2 Z2 in
+  let u1 = mm p X1 z2z2 in
+  let u2 = mm p X2 z1z1 in
+  let s1 = mm p (mm p Y1 Z2) z2z2 in
+  let s2 = mm p (mm p Y2 Z1) z1z1 in
+  let d = sub_mod p x2 x1 in
+  let e = sub_mod p y2 y1 in
+  let hX1 : C p X1 (x1 * (Z1 * Z1)) = cof r1.6 ∙ cmod p (x1 * (Z1 * Z1)) in
+  let hX2 : C p X2 (x2 * (Z2 * Z2)) = cof r2.6 ∙ cmod p (x2 * (Z2 * Z2)) in
+  let hY1 : C p Y1 (y1 * (Z1 * Z1 * Z1)) = cof r1.7 ∙ cmod p (y1 * (Z1 * Z1 * Z1)) in
+  let hY2 : C p Y2 (y2 * (Z2 * Z2 * Z2)) = cof r2.7 ∙ cmod p (y2 * (Z2 * Z2 * Z2)) in
+  let hu1 : C p u1 (x1 * W2) = cmod p (X1 * z2z2) ∙ cmul hX1 (cmod p (Z2 * Z2)) ∙ to (x1 * W2) omega in
+  let hu2 : C p u2 (x2 * W2) = cmod p (X2 * z1z1) ∙ cmul hX2 (cmod p (Z1 * Z1)) ∙ to (x2 * W2) omega in
+  let hs1 : C p s1 (y1 * W3) =
+    cmod p (mm p Y1 Z2 * z2z2) ∙ cmul (cmod p (Y1 * Z2) ∙ cmul-r hY1 Z2) (cmod p (Z2 * Z2)) ∙ to (y1 * W3) omega in
+  let hs2 : C p s2 (y2 * W3) =
+    cmod p (mm p Y2 Z1 * z1z1) ∙ cmul (cmod p (Y2 * Z1) ∙ cmul-r hY2 Z1) (cmod p (Z1 * Z1)) ∙ to (y2 * W3) omega in
+  let hd : C p (d + x1) x2 = sub-c p x2 x1 ps in
+  let he : C p (e + y1) y2 = sub-c p y2 y1 ps in
+  let hh : C p (jh p X1 Z1 X2 Z2 + x1 * W2) (d * W2 + x1 * W2) =
+    cadd-l (jh p X1 Z1 X2 Z2) (sym hu1) ∙ sub-c p u2 u1 ps ∙ hu2 ∙ cmul-r (sym hd) W2 ∙ to (d * W2 + x1 * W2) omega in
+  let hs : C p (js p Y1 Z1 Y2 Z2 + y1 * W3) (e * W3 + y1 * W3) =
+    cadd-l (js p Y1 Z1 Y2 Z2) (sym hs1) ∙ sub-c p s2 s1 ps ∙ hs2 ∙ cmul-r (sym he) W3 ∙ to (e * W3 + y1 * W3) omega in
+  (ccancel ps hh, ccancel ps hs)
+
+-- The chord, for x1 ≠ x2.
+pub add-chord : (c : Which) → Inverts c → (X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 : ℕ)
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2) → ¬ (x1 ≡ x2)
+    → Rep c (jchord (prime c) X1 Y1 Z1 X2 Y2 Z2)
+        (through c (sub_mod (prime c) y2 y1 * inverse (prime c) (sub_mod (prime c) x2 x1) % prime c) x1 y1 x2)
+add-chord c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 ne =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let W2 = Z1 * Z1 * (Z2 * Z2) in
+  let W3 = Z1 * Z1 * Z1 * (Z2 * Z2 * Z2) in
+  let V = W2 * W2 * W2 in
+  let z1z1 = mm p Z1 Z1 in
+  let z2z2 = mm p Z2 Z2 in
+  let u1 = mm p X1 z2z2 in
+  let s1 = mm p (mm p Y1 Z2) z2z2 in
+  let h = jh p X1 Z1 X2 Z2 in
+  let sd = js p Y1 Z1 Y2 Z2 in
+  let h2 = am p h h in
+  let i = mm p h2 h2 in
+  let j = mm p h i in
+  let r = am p sd sd in
+  let v = mm p u1 i in
+  let v2 = am p v v in
+  let t1 = sub_mod p (mm p r r) j in
+  let x3 = sub_mod p t1 v2 in
+  let s1j = mm p s1 j in
+  let g = sub_mod p v x3 in
+  let y3 = sub_mod p (mm p r g) (am p s1j s1j) in
+  let zs = am p Z1 Z2 in
+  let z3' = sub_mod p (sub_mod p (mm p zs zs) z1z1) z2z2 in
+  let z3 = mm p z3' h in
+  -- the spec's values
+  let d = sub_mod p x2 x1 in
+  let e = sub_mod p y2 y1 in
+  let iv = inverse p d in
+  let lam = e * iv % p in
+  let sx3 = sub_mod p (lam * lam) (x1 + x2) in
+  let k = sub_mod p x1 sx3 in
+  let sy3 = sub_mod p (lam * k) y1 in
+  -- the representation
+  let ds = diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 in
+  let hh : C p h (d * W2) = ds.0 in
+  let hsd : C p sd (e * W3) = ds.1 in
+  let hX1 : C p X1 (x1 * (Z1 * Z1)) = cof r1.6 ∙ cmod p (x1 * (Z1 * Z1)) in
+  let hY1 : C p Y1 (y1 * (Z1 * Z1 * Z1)) = cof r1.7 ∙ cmod p (y1 * (Z1 * Z1 * Z1)) in
+  let hu1 : C p u1 (x1 * W2) = cmod p (X1 * z2z2) ∙ cmul hX1 (cmod p (Z2 * Z2)) ∙ to (x1 * W2) omega in
+  let hs1 : C p s1 (y1 * W3) =
+    cmod p (mm p Y1 Z2 * z2z2) ∙ cmul (cmod p (Y1 * Z2) ∙ cmul-r hY1 Z2) (cmod p (Z2 * Z2)) ∙ to (y1 * W3) omega in
+  let hd : C p (d + x1) x2 = sub-c p x2 x1 ps in
+  let hi : C p i (4 * d * d * (W2 * W2)) =
+    cmod p (h2 * h2) ∙ cmul (cmod p (h + h)) (cmod p (h + h)) ∙ to (4 * (h * h)) omega
+      ∙ cmul-l 4 (cmul hh hh) ∙ to (4 * d * d * (W2 * W2)) omega in
+  let hj : C p j (4 * d * d * d * V) = cmod p (h * i) ∙ cmul hh hi ∙ to (4 * d * d * d * V) omega in
+  let hr : C p r (2 * e * W3) = cmod p (sd + sd) ∙ cadd hsd hsd ∙ to (2 * e * W3) omega in
+  let hv : C p v (4 * x1 * d * d * V) = cmod p (u1 * i) ∙ cmul hu1 hi ∙ to (4 * x1 * d * d * V) omega in
+  let hv2 : C p v2 (8 * x1 * d * d * V) = cmod p (v + v) ∙ cadd hv hv ∙ to (8 * x1 * d * d * V) omega in
+  let hx3 : C p (x3 + v2 + j) (4 * e * e * V) =
+    cadd-r (sub-c p t1 v2 ps) j ∙ sub-c p (mm p r r) j ps ∙ cmod p (r * r) ∙ cmul hr hr
+      ∙ to (4 * e * e * V) omega in
+  let hz' : C p z3' (2 * Z1 * Z2) =
+    ccancel ps (ccancel ps (
+      cadd (cadd-l z3' (sym (cmod p (Z2 * Z2)))) (sym (cmod p (Z1 * Z1)))
+        ∙ cadd-r (sub-c p (sub_mod p (mm p zs zs) z1z1) z2z2 ps) z1z1
+        ∙ sub-c p (mm p zs zs) z1z1 ps ∙ cmod p (zs * zs) ∙ cmul (cmod p (Z1 + Z2)) (cmod p (Z1 + Z2))
+        ∙ to (2 * Z1 * Z2 + Z2 * Z2 + Z1 * Z1) omega)) in
+  let hz3 : C p z3 (2 * d * (Z1 * Z2 * W2)) = cmod p (z3' * h) ∙ cmul hz' hh ∙ to (2 * d * (Z1 * Z2 * W2)) omega in
+  -- the spec's chord
+  let nd : ¬ (d % p ≡ 0) = λ dz.
+    let c2 : C p x2 x1 = sym hd ∙ cadd-r (dz ∙ sym (zero-mod p)) x1 ∙ to x1 omega in
+    ne (sym (below r1.4) ∙ sym c2 ∙ below r2.4) in
+  let hinv : C p (d * iv) 1 = inv-c c inv d nd in
+  let hlam : C p lam (e * iv) = cmod p (e * iv) in
+  let hsx3 : C p (sx3 + (x1 + x2)) (lam * lam) = sub-c p (lam * lam) (x1 + x2) ps in
+  let hk : C p (k + sx3) x1 = sub-c p x1 sx3 ps in
+  let hsy3 : C p (sy3 + y1) (lam * k) = sub-c p (lam * k) y1 ps in
+  -- X3 = x3' Z3^2
+  let hzz : C p (z3 * z3) (4 * d * d * V) = cmul hz3 hz3 ∙ to (4 * d * d * V) omega in
+  let xa : C p (sx3 * (z3 * z3) + 8 * x1 * d * d * V + 4 * d * d * d * V) (4 * e * e * V) =
+    cadd-r (cadd-r (cmul-l sx3 hzz) (8 * x1 * d * d * V)) (4 * d * d * d * V)
+      ∙ to ((sx3 + (x1 + (d + x1))) * (4 * d * d * V)) omega
+      ∙ cmul-r (cadd-l sx3 (cadd-l x1 hd)) (4 * d * d * V)
+      ∙ cmul-r hsx3 (4 * d * d * V) ∙ cmul-r (cmul hlam hlam) (4 * d * d * V)
+      ∙ to (4 * e * e * V * ((d * iv) * (d * iv))) omega
+      ∙ cmul-l (4 * e * e * V) (cmul hinv hinv) ∙ to (4 * e * e * V) omega in
+  let xb : C p (x3 + 8 * x1 * d * d * V + 4 * d * d * d * V) (4 * e * e * V) =
+    cadd (cadd-l x3 (sym hv2)) (sym hj) ∙ hx3 in
+  let hX3 : C p (sx3 * (z3 * z3)) x3 = ccancel ps (ccancel ps (xa ∙ sym xb)) in
+  -- Y3 = y3' Z3^3
+  let hg : C p g (4 * d * d * V * k) =
+    ccancel ps (sub-c p v x3 ps ∙ hv ∙ to (x1 * (4 * d * d * V)) omega ∙ cmul-r (sym hk) (4 * d * d * V)
+      ∙ to (4 * d * d * V * k + sx3 * (4 * d * d * V)) omega
+      ∙ cadd-l (4 * d * d * V * k) (cmul-l sx3 (sym hzz) ∙ hX3)) in
+  let hs1j : C p (am p s1j s1j) (8 * y1 * d * d * d * (W3 * V)) =
+    cmod p (s1j + s1j) ∙ cadd (cmod p (s1 * j)) (cmod p (s1 * j)) ∙ to (2 * (s1 * j)) omega
+      ∙ cmul-l 2 (cmul hs1 hj) ∙ to (8 * y1 * d * d * d * (W3 * V)) omega in
+  let hy3 : C p (y3 + am p s1j s1j) (r * g) = sub-c p (mm p r g) (am p s1j s1j) ps ∙ cmod p (r * g) in
+  let hzzz : C p (z3 * z3 * z3) (8 * d * d * d * (W3 * V)) = cmul hzz hz3 ∙ to (8 * d * d * d * (W3 * V)) omega in
+  let ya : C p (sy3 * (z3 * z3 * z3) + 8 * y1 * d * d * d * (W3 * V)) (8 * e * d * d * k * (W3 * V)) =
+    cadd-r (cmul-l sy3 hzzz) (8 * y1 * d * d * d * (W3 * V)) ∙ to ((sy3 + y1) * (8 * d * d * d * (W3 * V))) omega
+      ∙ cmul-r hsy3 (8 * d * d * d * (W3 * V)) ∙ cmul-r (cmul-r hlam k) (8 * d * d * d * (W3 * V))
+      ∙ to (8 * e * d * d * k * (W3 * V) * (d * iv)) omega
+      ∙ cmul-l (8 * e * d * d * k * (W3 * V)) hinv ∙ to (8 * e * d * d * k * (W3 * V)) omega in
+  let yb : C p (y3 + 8 * y1 * d * d * d * (W3 * V)) (8 * e * d * d * k * (W3 * V)) =
+    cadd-l y3 (sym hs1j) ∙ hy3 ∙ cmul hr hg ∙ to (8 * e * d * d * k * (W3 * V)) omega in
+  let hY3 : C p (sy3 * (z3 * z3 * z3)) y3 = ccancel ps (ya ∙ sym yb) in
+  -- Z3 is not 0
+  let n1 : ¬ (Z1 % p ≡ 0) = nz-below c Z1 r1.2 r1.3 in
+  let n2 : ¬ (Z2 % p ≡ 0) = nz-below c Z2 r2.2 r2.3 in
+  let n12 : ¬ (Z1 * Z2 % p ≡ 0) = nz-mul c inv Z1 Z2 n1 n2 in
+  let nW2 : ¬ (W2 % p ≡ 0) = nz-mul c inv (Z1 * Z1) (Z2 * Z2) (nz-mul c inv Z1 Z1 n1 n1) (nz-mul c inv Z2 Z2 n2 n2) in
+  let nzz : ¬ (2 * d * (Z1 * Z2 * W2) % p ≡ 0) =
+    nz-mul c inv (2 * d) (Z1 * Z2 * W2) (nz-mul c inv 2 d (nz-two c) nd) (nz-mul c inv (Z1 * Z2) W2 n12 nW2) in
+  let nz3 : ¬ (z3 ≡ 0) = λ e0. nzz (sym hz3 ∙ ap (λ w. w % p) e0 ∙ zero-mod p) in
+  let lx3 : x3 < p = mod-lt _ ps in
+  let ly3 : y3 < p = mod-lt _ ps in
+  (lx3, ly3, mod-lt _ ps, nz3, mod-lt _ ps, mod-lt _ ps, sym (below lx3) ∙ sym hX3, sym (below ly3) ∙ sym hY3)

@@ -1,0 +1,260 @@
+-- Arithmetic facts behind the contracts of decode, x_matches and verify_raw: modular
+-- powers (the spec's pow_mod, so its inverse, is b^e mod m), affine x from Jacobian
+-- coordinates, the curve equation as the code computes it, and the shape of `accepts`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, pow-add, pow-le-pow_right, pow-suc, pow-zero, two-pow-succ
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, ccancel, cadd-l, cadd-r, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, affine, coeff_b, infinity, inverse, on_curve, order, p256, p384, pow_mod, prime, size, x_is
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use below, inv-c, nz-below, pos
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts, Rep, jac
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌, ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Powers
+
+pub sq-pow : (b k : ℕ) → (b * b) ^ k ≡ b ^ k * b ^ k
+sq-pow b zero =
+  let z1 = pow-zero (b * b) in
+  let z2 = pow-zero b in
+  let z3 : b ^ zero * b ^ zero ≡ 1 = ap (λ w. w * w) z2 in
+  z1 ∙ sym z3
+sq-pow b (suc k) =
+  let e1 = pow-suc (b * b) k in
+  let e2 = ap (λ w. w * (b * b)) (sq-pow b k) in
+  let e3 = ap (λ w. w * w) (pow-suc b k) in
+  omega (e1, e2, e3)
+
+-- (a mod m)^k ≡ a^k, modulo m.
+pub pow-mod-base : (a m k : ℕ) → C m ((a % m) ^ k) (a ^ k)
+pow-mod-base a m zero = ap (λ w. w % m) (pow-zero (a % m) ∙ sym (pow-zero a))
+pow-mod-base a m (suc k) =
+  let s : C m ((a % m) ^ k * (a % m)) (a ^ k * a) = cmul (pow-mod-base a m k) (cmod m a) in
+  ap (λ w. w % m) (pow-suc (a % m) k) ∙ s ∙ ap (λ w. w % m) (sym (pow-suc a k))
+
+odd-pow : (b e : ℕ) → e % 2 ≡ 1 → b ^ e ≡ b ^ (e / 2) * b ^ (e / 2) * b
+odd-pow b e o =
+  ap (λ x. b ^ x) {x = e} {y = suc (e / 2 + e / 2)} (omega (o))
+    ∙ pow-suc b (e / 2 + e / 2) ∙ ap (λ w. w * b) (pow-add b (e / 2) (e / 2))
+
+even-pow : (b e : ℕ) → e % 2 ≡ 0 → b ^ e ≡ b ^ (e / 2) * b ^ (e / 2)
+even-pow b e z = ap (λ x. b ^ x) {x = e} {y = e / 2 + e / 2} (omega (z)) ∙ pow-add b (e / 2) (e / 2)
+
+zero-of : (v : ℕ) → v % 2 ≢ 1 → v % 2 ≡ 0
+zero-of v h =
+  let small = mod-lt v {m = 2} (omega only) in
+  let cases : (v % 2 ≡ 0) ⊎ (v % 2 ≡ 1) = omega (small) in
+  elim cases [ inl z ↦ z | inr o ↦ absurd (h o) ]
+
+pow-step : (f m b e : ℕ) → e < 2 ^ suc f → ((b' e' : ℕ) → e' < 2 ^ f → pow_mod f m b' e' ≡ b' ^ e' % m)
+    → pow_mod (suc f) m b e ≡ b ^ e % m
+pow-step f m b e h ih0 = at (eqb e 0) refl (eqb (e % 2) 1) refl
+  where
+    at : (z : Bool) → eqb e 0 ≡ z → (o : Bool) → eqb (e % 2) 1 ≡ o → pow_mod (suc f) m b e ≡ b ^ e % m
+    at true z o q =
+      rw z (sym (ap (λ x. b ^ x % m) ((eqb-eq-true_iff e 0).0 z) ∙ ap (λ w. w % m) (pow-zero b)))
+    at false z true q =
+      let t = two-pow-succ f in
+      let hh : e / 2 < 2 ^ f = omega (h, t) in
+      let ih = ih0 (b * b % m) (e / 2) hh in
+      let o : e % 2 ≡ 1 = (eqb-eq-true_iff (e % 2) 1).0 q in
+      let K = e / 2 in
+      let s1 : pow_mod f m (b * b % m) K * b % m ≡ (b * b % m) ^ K % m * b % m = ap (λ w. w * b % m) ih in
+      let s2 : (b * b % m) ^ K % m * b % m ≡ (b * b % m) ^ K * b % m = mod-mul-mod ((b * b % m) ^ K) b m in
+      let s3 : C m ((b * b % m) ^ K * b) ((b * b) ^ K * b) = cmul-r (pow-mod-base (b * b) m K) b in
+      let s4 : (b * b) ^ K * b % m ≡ b ^ e % m =
+        ap (λ w. w * b % m) (sq-pow b K) ∙ ap (λ w. w % m) (sym (odd-pow b e o)) in
+      rw (z, q) (s1 ∙ s2 ∙ s3 ∙ s4)
+    at false z false q =
+      let t = two-pow-succ f in
+      let hh : e / 2 < 2 ^ f = omega (h, t) in
+      let ih = ih0 (b * b % m) (e / 2) hh in
+      let ev : e % 2 ≡ 0 = zero-of e ((eqb-eq-false_iff (e % 2) 1).0 q) in
+      let s3 : C m ((b * b % m) ^ (e / 2)) ((b * b) ^ (e / 2)) = pow-mod-base (b * b) m (e / 2) in
+      rw (z, q) (ih ∙ s3 ∙ ap (λ w. w % m) (sq-pow b (e / 2) ∙ sym (even-pow b e ev)))
+
+-- The spec's pow_mod is b^e mod m, for e below 2^fuel.
+pub pow-mod-is : (f m b e : ℕ) → e < 2 ^ f → pow_mod f m b e ≡ b ^ e % m
+pow-mod-is zero m b e h =
+  let e0 : e ≡ 0 = omega (h, pow-zero 2) in
+  sym (ap (λ x. b ^ x % m) e0 ∙ ap (λ w. w % m) (pow-zero b))
+pow-mod-is (suc f) m b e h = pow-step f m b e h (λ b' e' h'. pow-mod-is f m b' e' h')
+
+pub p-small : (c : Which) → prime c - 2 < 2 ^ 400
+p-small p256 = omega
+p-small p384 = omega
+
+pub n-small : (c : Which) → order c - 2 < 2 ^ 400
+n-small p256 = omega
+n-small p384 = omega
+
+-- The spec's inverse modulo the curve's p and n is a^(m-2) mod m.
+pub inverse-p : (c : Which) (a : ℕ) → inverse (prime c) a ≡ (a % prime c) ^ (prime c - 2) % prime c
+inverse-p c a = pow-mod-is 400 (prime c) (a % prime c) (prime c - 2) (p-small c)
+
+pub inverse-n : (c : Which) (a : ℕ) → inverse (order c) a ≡ (a % order c) ^ (order c - 2) % order c
+inverse-n c a = pow-mod-is 400 (order c) (a % order c) (order c - 2) (n-small c)
+
+-- ---- Bit lengths of the moduli
+
+-- A number in [2^(k-1), 2^k) has k bits.
+pub bitlen-is : (N b k : ℕ) → 0 < k → 2 ^ (k - 1) ≤ N → N < 2 ^ k → N < 2 ^ b → (0 < b → 2 ^ (b - 1) ≤ N) → b ≡ k
+bitlen-is N b k kp lo hi hb lb =
+  let cases : (b < k) ⊎ ((b ≡ k) ⊎ (k < b)) = omega only in
+  elim cases [
+    inl l ↦
+      let m : 2 ^ b ≤ 2 ^ (k - 1) = pow-le-pow_right {n = 2} (omega only) {i = b} {j = k - 1} (omega (l)) in
+      absurd (omega (m, lo, hb))
+  | inr r ↦ elim r [
+      inl e ↦ e
+    | inr g ↦
+        let m : 2 ^ k ≤ 2 ^ (b - 1) = pow-le-pow_right {n = 2} (omega only) {i = k} {j = b - 1} (omega (g)) in
+        absurd (omega (m, lb (omega (g)), hi)) ] ]
+
+pub p-bits : (c : Which) (b : ℕ) → prime c < 2 ^ b → (0 < b → 2 ^ (b - 1) ≤ prime c) → b ≡ 8 * size c
+p-bits p256 b hb lb = bitlen-is (prime p256) b 256 (omega only) (omega only) (omega only) hb lb
+p-bits p384 b hb lb = bitlen-is (prime p384) b 384 (omega only) (omega only) (omega only) hb lb
+
+pub n-bits : (c : Which) (b : ℕ) → order c < 2 ^ b → (0 < b → 2 ^ (b - 1) ≤ order c) → b ≡ 8 * size c
+n-bits p256 b hb lb = bitlen-is (order p256) b 256 (omega only) (omega only) (omega only) hb lb
+n-bits p384 b hb lb = bitlen-is (order p384) b 384 (omega only) (omega only) (omega only) hb lb
+
+-- ---- Comparing by subtraction
+
+-- d = a - b modulo M is 0 exactly when b = a, for numbers below M.
+pub sub-zero : (M d b a : ℕ) → d < M → b < M → a < M → (d + b) % M ≡ a → (d ≡ 0) ↔ (b ≡ a)
+sub-zero M d b a dl bl al h =
+  let mp : 0 < M = omega (dl) in
+  (λ z. let e : (0 + b) % M ≡ a = ap (λ x. (x + b) % M) (sym z) ∙ h in
+        sym (mod-eq_of_lt bl) ∙ ap (λ x. x % M) {x = b} {y = 0 + b} (omega only) ∙ e,
+   λ e.
+     let c1 : C M (d + b) (0 + b) = h ∙ sym e ∙ sym (mod-eq_of_lt bl) ∙ ap (λ x. x % M) {x = b} {y = 0 + b} (omega only) in
+     let c2 : C M d 0 = ccancel mp c1 in
+     sym (mod-eq_of_lt dl) ∙ c2 ∙ omega (zero-mod-of M))
+  where
+    zero-mod-of : (M : ℕ) → 0 % M ≡ 0
+    zero-mod-of M = native.Nat.zero-mod M
+
+-- ---- Affine x
+
+-- X / Z^2 is x, for a Jacobian X ≡ x Z^2 and the code's zi = Z^(p-2).
+pub affine-x : (c : Which) → Inverts c → (X Z x zi : ℕ) → Z < prime c → ¬ (Z ≡ 0) → x < prime c
+    → X ≡ x * (Z * Z) % prime c → zi ≡ Z ^ (prime c - 2) % prime c → X * (zi * zi % prime c) % prime c ≡ x
+affine-x c inv X Z x zi zl zn xl hx hz =
+  let p = prime c in
+  let iv : C p (Z * inverse p Z) 1 = inv-c c inv Z (nz-below c Z zl zn) in
+  let ie : inverse p Z ≡ zi = inverse-p c Z ∙ ap (λ w. w ^ (p - 2) % p) (below zl) ∙ sym hz in
+  let czi : C p (Z * zi) 1 = subst (λ w. C p (Z * w) 1) ie iv in
+  let s1 : C p (X * (zi * zi % p)) (X * (zi * zi)) = cmul-l X (cmod p (zi * zi)) in
+  let s2 : C p (X * (zi * zi)) (x * (Z * Z) % p * (zi * zi)) = cmul-r (cof {p = p} hx) (zi * zi) in
+  let s3 : C p (x * (Z * Z) % p * (zi * zi)) (x * (Z * Z) * (zi * zi)) = cmul-r (cmod p (x * (Z * Z))) (zi * zi) in
+  let s4 : C p (x * (Z * Z) * (zi * zi)) (x * ((Z * zi) * (Z * zi))) = to (x * ((Z * zi) * (Z * zi))) (omega only) in
+  let s5 : C p (x * ((Z * zi) * (Z * zi))) (x * (1 * 1)) = cmul-l x (cmul czi czi) in
+  let s6 : C p (x * (1 * 1)) x = to x (omega only) in
+  s1 ∙ s2 ∙ s3 ∙ s4 ∙ s5 ∙ s6 ∙ below xl
+
+-- ---- The curve equation as the code computes it
+
+-- The code computes L = y^2, X3 = x^3, T = 3x, S = X3 - T, R = S + b and D = L - R, and
+-- checks D = 0: exactly the spec's on_curve.
+pub on-curve-is : (c : Which) (x y L X3 T S R D : ℕ) → x < prime c → y < prime c
+    → L ≡ y * y % prime c → X3 ≡ x * x % prime c * x % prime c → T ≡ ((x + x) % prime c + x) % prime c
+    → S < prime c → (S + T) % prime c ≡ X3 → R ≡ (S + coeff_b c) % prime c
+    → D < prime c → (D + R) % prime c ≡ L
+    → (D ≡ 0) ↔ (on_curve c x y ≡ true)
+on-curve-is c x y L X3 T S R D xl yl hL hX hT sl hS hR dl hD =
+  let p = prime c in
+  let pp = pos c in
+  let V = (x * x * x + coeff_b c + 3 * p - 3 * x) % p in
+  let Rl : R < p = subst (λ w. w < p) (sym hR) (mod-lt (S + coeff_b c) pp) in
+  let Ll : L < p = subst (λ w. w < p) (sym hL) (mod-lt (y * y) pp) in
+  let X3l : X3 < p = subst (λ w. w < p) (sym hX) (mod-lt (x * x % p * x) pp) in
+  let Vl : V < p = mod-lt (x * x * x + coeff_b c + 3 * p - 3 * x) pp in
+  -- R + 3x ≡ x^3 + b and V + 3x ≡ x^3 + b, modulo p.
+  let cT : C p T (3 * x) = cof {p = p} hT ∙ mod-mod ((x + x) % p + x) p ∙ cadd-r (cmod p (x + x)) x ∙ to (3 * x) (omega only) in
+  let cX : C p X3 (x * x * x) = cof {p = p} hX ∙ mod-mod (x * x % p * x) p ∙ cmul-r (cmod p (x * x)) x in
+  let cR : C p (R + 3 * x) (x * x * x + coeff_b c) =
+    cadd-r (cof {p = p} hR ∙ mod-mod (S + coeff_b c) p) (3 * x)
+      ∙ to (S + 3 * x + coeff_b c) (omega only)
+      ∙ cadd-r (cadd-l S (sym cT)) (coeff_b c)
+      ∙ cadd-r (hS ∙ sym (below X3l)) (coeff_b c)
+      ∙ cadd-r cX (coeff_b c) in
+  let cV : C p (V + 3 * x) (x * x * x + coeff_b c) =
+    cadd-r (cmod p (x * x * x + coeff_b c + 3 * p - 3 * x)) (3 * x)
+      ∙ to (x * x * x + coeff_b c + p * 3) (omega (xl))
+      ∙ cplus-of p (x * x * x + coeff_b c) 3 in
+  let RV : R ≡ V = sym (below Rl) ∙ ccancel pp (cR ∙ sym cV) ∙ below Vl in
+  let sz = sub-zero p D R L dl Rl Ll hD in
+  (λ z. (eqb-eq-true_iff (y * y % p) V).1 (sym hL ∙ sym (sz.0 z) ∙ RV),
+   λ t. sz.1 (RV ∙ sym ((eqb-eq-true_iff (y * y % p) V).0 t) ∙ sym hL))
+  where
+    cplus-of : (p a q : ℕ) → C p (a + p * q) a
+    cplus-of p a q = Rattle.exo_ecdsa_rt.crate.proofs.Cong.cplus p a q
+
+-- ---- The shape of `accepts`
+
+pub acc-1 : (a b c d e : Bool) → a ≡ false → (a && b && c && d && e) ≡ false
+acc-1 a b c d e h = rw h refl
+
+pub acc-2 : (a b c d e : Bool) → b ≡ false → (a && b && c && d && e) ≡ false
+acc-2 true b c d e h = rw h refl
+acc-2 false b c d e h = refl
+
+pub acc-3 : (a b c d e : Bool) → c ≡ false → (a && b && c && d && e) ≡ false
+acc-3 true true c d e h = rw h refl
+acc-3 true false c d e h = refl
+acc-3 false b c d e h = refl
+
+pub acc-4 : (a b c d e : Bool) → d ≡ false → (a && b && c && d && e) ≡ false
+acc-4 true true true d e h = rw h refl
+acc-4 true true false d e h = refl
+acc-4 true false c d e h = refl
+acc-4 false b c d e h = refl
+
+pub acc-5 : (a b c d e : Bool) → a ≡ true → b ≡ true → c ≡ true → d ≡ true → (a && b && c && d && e) ≡ e
+acc-5 a b c d e ha hb hc hd = rw (ha, hb, hc, hd) refl
+
+-- ---- The same, for a modulus M known to be the curve's p
+
+pub on-curve-at : (c : Which) (M : ℕ) → M ≡ prime c → (x y L X3 T S R D : ℕ) → x < M → y < M
+    → L ≡ y * y % M → X3 ≡ x * x % M * x % M → T ≡ ((x + x) % M + x) % M
+    → S < M → (S + T) % M ≡ X3 → R ≡ (S + coeff_b c) % M
+    → D < M → (D + R) % M ≡ L
+    → (D ≡ 0) ↔ (on_curve c x y ≡ true)
+on-curve-at c M e =
+  subst (λ K. (x y L X3 T S R D : ℕ) → x < K → y < K
+      → L ≡ y * y % K → X3 ≡ x * x % K * x % K → T ≡ ((x + x) % K + x) % K
+      → S < K → (S + T) % K ≡ X3 → R ≡ (S + coeff_b c) % K
+      → D < K → (D + R) % K ≡ L
+      → (D ≡ 0) ↔ (on_curve c x y ≡ true)) (sym e) (on-curve-is c)
+
+-- What x_matches computes: X / Z^2 reduced modulo n, compared with R by subtraction.
+pub xm-core : (c : Which) → Inverts c → (M N : ℕ) → M ≡ prime c → N ≡ order c
+    → (X Y Z zi xm v d R : ℕ) (P : Point) → Rep c (jac X Y Z) P → ¬ (Z ≡ 0)
+    → zi ≡ Z ^ (M - 2) % M → xm ≡ X * (zi * zi % M) % M → v ≡ xm % N
+    → d < N → R < N → (d + R) % N ≡ v
+    → (d ≡ 0) ↔ (x_is (order c) R P ≡ true)
+xm-core c inv M N eM eN X Y Z zi xm v d R infinity rep nz hz hx hv dl rl hd = absurd (nz rep.2)
+xm-core c inv M N eM eN X Y Z zi xm v d R (affine x y) rep nz hz hx hv dl rl hd =
+  let hz2 : zi ≡ Z ^ (prime c - 2) % prime c = subst (λ K. zi ≡ Z ^ (K - 2) % K) eM hz in
+  let hx2 : xm ≡ X * (zi * zi % prime c) % prime c = subst (λ K. xm ≡ X * (zi * zi % K) % K) eM hx in
+  let xe : xm ≡ x = hx2 ∙ affine-x c inv X Z x zi rep.2 rep.3 rep.4 rep.6 hz2 in
+  let np : 0 < N = omega (dl) in
+  let vl : v < N = subst (λ w. w < N) (sym hv) (mod-lt xm np) in
+  let hv2 : v ≡ x % order c = hv ∙ ap (λ w. w % N) xe ∙ ap (λ K. x % K) eN in
+  let sz = sub-zero N d R v dl rl vl hd in
+  (λ z. (eqb-eq-true_iff (x % order c) R).1 (sym (sz.0 z ∙ hv2)),
+   λ t. sz.1 (sym ((eqb-eq-true_iff (x % order c) R).0 t) ∙ sym hv2))
+
+-- The code's u = E / S modulo n is the spec's u1 and u2.
+pub u-is : (c : Which) (N : ℕ) → N ≡ order c → (E S W m : ℕ) → S < N → W ≡ S ^ (N - 2) % N
+    → m ≡ E * W % N → m ≡ E * inverse (order c) S % order c
+u-is c N e E S W m sl hw hm =
+  let sl2 : S < order c = subst (λ K. S < K) e sl in
+  let hw2 : W ≡ S ^ (order c - 2) % order c = subst (λ K. W ≡ S ^ (K - 2) % K) e hw in
+  let hm2 : m ≡ E * W % order c = subst (λ K. m ≡ E * W % K) e hm in
+  let wi : W ≡ inverse (order c) S =
+    hw2 ∙ sym (inverse-n c S ∙ ap (λ s. s ^ (order c - 2) % order c) (mod-eq_of_lt sl2)) in
+  hm2 ∙ ap (λ w. E * w % order c) wi

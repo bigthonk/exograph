@@ -1,0 +1,29 @@
+-- The loop predicates of src/point.rt.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.specs use Mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Scalar use LadderAt
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Fits3, jplain
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use get_or, length, take
+from std.List use List
+
+-- scalar_mul after the last `length k - i` bytes of k: 8 (length k - i) steps of the
+-- spec's ladder, whose scalar is then the number of the first i bytes.
+abbrev pub IsLadderAt : (md : Mod) (ax ay az k cx cy cz px py pz : List ℕ) (i : ℕ) → Type 0
+IsLadderAt md ax ay az k cx cy cz px py pz i =
+  (i ≤ length k)
+  × (Fits3 md ax ay az
+     → Fits3 md cx cy cz × Fits3 md px py pz
+       × LadderAt md.value (jplain md ax ay az) (of_big_endian k) (jplain md cx cy cz)
+           (jplain md px py pz) (8 * (length k - i)) (of_big_endian (take i k)))
+
+-- Within byte i, after its lowest `bit` bits.
+abbrev pub IsLadderBitAt : (md : Mod) (ax ay az k cx cy cz px py pz : List ℕ) (i bit : ℕ) → Type 0
+IsLadderBitAt md ax ay az k cx cy cz px py pz i bit =
+  (i < length k) × (bit ≤ 8)
+  × (Fits3 md ax ay az
+     → Fits3 md cx cy cz × Fits3 md px py pz
+       × LadderAt md.value (jplain md ax ay az) (of_big_endian k) (jplain md cx cy cz)
+           (jplain md px py pz) (8 * (length k - 1 - i) + bit)
+           (of_big_endian (take i k) * 2 ^ (8 - bit) + get_or k i 0 / 2 ^ bit))

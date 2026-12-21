@@ -1,0 +1,31 @@
+-- What the code's contracts say about its curve constants and keys, in terms of the
+-- spec (Ecdsa.antt), the Jacobian representation (Jacobian.antt) and exo_bignum_rt's
+-- plain values.
+
+from Prim.Native.Nat use ℕ, ◌*◌
+from Rattle.exo_bignum_rt.specs use Fits, Mod, plain
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, base_x, base_y, coeff_b, key_of, order, prime, size
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Rep, jplain
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- A curve's constants in the code, big-endian bytes, are the spec's numbers (SEC 2).
+abbrev pub ParamsAre : Which → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → Type 0
+ParamsAre c p n b gx gy len =
+  (of_big_endian p ≡ prime c) × (of_big_endian n ≡ order c) × (of_big_endian b ≡ coeff_b c)
+    × (of_big_endian gx ≡ base_x c) × (of_big_endian gy ≡ base_y c) × (len ≡ size c)
+
+-- The invariant of a `Ctx`: its moduli are the curve's p and n, each of `8 size` bits,
+-- and b, G_x and G_y, in Montgomery form modulo p, are the curve's.
+abbrev pub CtxOf : Which → Mod → Mod → ℕ → List ℕ → List ℕ → List ℕ → Type 0
+CtxOf c p n len b gx gy =
+  (p.value ≡ prime c) × (n.value ≡ order c) × (p.bits ≡ 8 * size c) × (n.bits ≡ 8 * size c)
+    × (len ≡ size c) × Fits p b × (plain p b ≡ coeff_b c) × Fits p gx × (plain p gx ≡ base_x c)
+    × Fits p gy × (plain p gy ≡ base_y c)
+
+-- The Jacobian point (x, y, z) modulo p is the key of `bytes` (SEC 1): `key_of` decodes
+-- the bytes to a point, and (x, y, z) represents it.
+abbrev pub KeyAt : Which → Mod → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+KeyAt c p x y z bytes = (P : Point) × (key_of c bytes ≡ some P) × Rep c (jplain p x y z) P

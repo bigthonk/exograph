@@ -1,0 +1,458 @@
+-- The goals of Ctx::new's helper, decode, on_curve, x_matches, verify_raw and verify
+-- (src/point.rt, src/lib.rt): the code computes SEC 1's key_of and FIPS 186-5's
+-- verification (specs/Ecdsa.antt), given that p is prime (Inverts).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Verify ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use drop, get_elem?, length, take, take_of_length-le
+from native.Nat use mod-eq_of_lt, mod-lt, mod-mul-mod, pow-suc, pow-zero
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.exo_bignum_rt.specs use Fits, Mod, byte_len, plain
+from Rattle.exo_ecdsa_rt.crate.needs use
+    point-build-returns-then-bits-size-clause-some-goal, point-on_curve-returns-goal,
+    point-decode-returns-in-Err-clause-none-goal, point-decode-returns-in-Err-2-clause-none-goal,
+    point-decode-returns-then-not-on_curve-clause-none-goal, point-decode-returns-clause-some-goal,
+    point-x_matches-returns-goal,
+    verify_raw-returns-in-Err-clause-sec1-goal, verify_raw-returns-in-Err-2-clause-sec1-goal,
+    verify_raw-returns-then-is_zero-clause-sec1-goal, verify_raw-returns-then-is_zero-2-clause-sec1-goal,
+    verify_raw-returns-clause-sec1-goal, verify-returns-clause-sec1-goal
+from Rattle.exo_ecdsa_rt.crate.proofs.Accept use
+    acc-1, acc-2, acc-3, acc-4, acc-5, n-bits, on-curve-at, p-bits, u-is, xm-core
+from Rattle.exo_ecdsa_rt.crate.proofs.Bytes use of_big_endian-big_endian
+from Rattle.exo_ecdsa_rt.crate.proofs.Elems use fits-pos, plain-lt
+from Rattle.exo_ecdsa_rt.crate.proofs.Scalar use add-rep-j
+from Rattle.exo_ecdsa_rt.specs use which
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use
+    Point, Which, add, affine, base, be, be_from, coeff_b, digest_number, key_of, mul, on_curve, order, p256, p384,
+    prime, size, u1, u2, verifies, x_is
+from Rattle.exo_ecdsa_rt.specs.Der use Parsed
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Fits3, Inverts, Rep, jac, jadd, jplain
+from Rattle.exo_ecdsa_rt.specs.Verify use KeyAt
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Logic use inl, inr
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers of bytes
+
+be_from-is : (acc : ℕ) (l : List ℕ) → be_from acc l ≡ acc * 256 ^ length l + of_big_endian l
+be_from-is acc [] = omega (pow-zero 256)
+be_from-is acc (x ∷ rest) =
+  let ih = be_from-is (acc * 256 + x) rest in
+  let w = ap (λ v. acc * v) (pow-suc 256 (length rest)) in
+  omega (ih, w)
+
+-- The spec's `be` is the core library's `of_big_endian`.
+pub be-is : (l : List ℕ) → be l ≡ of_big_endian l
+be-is l = be_from-is 0 l ∙ omega only
+
+size-le : (c : Which) → size c ≤ 48
+size-le p256 = omega only
+size-le p384 = omega only
+
+n-below : (c : Which) → order c < 256 ^ size c
+n-below p256 = omega only
+n-below p384 = omega only
+
+p-below : (c : Which) → prime c < 256 ^ size c
+p-below p256 = omega only
+p-below p384 = omega only
+
+prime-big : (c : Which) → 1 < prime c
+prime-big p256 = omega only
+prime-big p384 = omega only
+
+-- A number below 256^size, as `byte_len` big-endian bytes and back, for a modulus of
+-- 8 size bits.
+round-trip : (md : Mod) (c : Which) (v : ℕ) → md.bits ≡ 8 * size c → v < 256 ^ size c
+    → of_big_endian (big_endian (byte_len md) v) ≡ v
+round-trip md c v hb hv =
+  let bl : byte_len md ≡ size c = omega (hb) in
+  of_big_endian-big_endian (byte_len md) v ∙ ap (λ k. v % 256 ^ k) bl ∙ mod-eq_of_lt hv
+
+tf : (b : Bool) → b ≡ true → b ≡ false → ⊥
+tf b t f = cc
+
+not-true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not-true true h = absurd (h refl)
+not-true false h = refl
+
+-- ---- Keys
+
+-- A key's bytes with the right length and tag 4: key_of checks the coordinates.
+key-shape : (c : Which) (bytes : List ℕ) (s t : ℕ) → s ≡ size c → length bytes ≡ 1 + 2 * s
+    → get_elem? bytes 0 ≡ some t → t ≡ 4
+    → key_of c bytes
+      ≡ cond (ltb (of_big_endian (drop 1 (take (1 + s) bytes))) (prime c)
+              && ltb (of_big_endian (drop (1 + s) bytes)) (prime c)
+              && on_curve c (of_big_endian (drop 1 (take (1 + s) bytes))) (of_big_endian (drop (1 + s) bytes)))
+          (some (affine (of_big_endian (drop 1 (take (1 + s) bytes))) (of_big_endian (drop (1 + s) bytes))))
+          none
+key-shape c [] s t hs hl hg h4 = absurd (omega (hl))
+key-shape c (b0 ∷ rest) s t hs hl hg h4 =
+  let bt : b0 ≡ t = cc in
+  let lr : length rest ≡ 2 * size c = omega (hl, hs) in
+  let e1 : native.Bool.eqb b0 4 ≡ true = (native.Bool.eqb-eq-true_iff b0 4).1 (bt ∙ h4) in
+  let e2 : native.Bool.eqb (length rest) (2 * size c) ≡ true = (native.Bool.eqb-eq-true_iff (length rest) (2 * size c)).1 lr in
+  let d1 : drop 1 (take (1 + s) (b0 ∷ rest)) ≡ take (size c) rest =
+    ap (λ k. drop 1 (take k (b0 ∷ rest))) {x = 1 + s} {y = suc (size c)} (omega (hs)) in
+  let d2 : drop (1 + s) (b0 ∷ rest) ≡ drop (size c) rest =
+    ap (λ k. drop k (b0 ∷ rest)) {x = 1 + s} {y = suc (size c)} (omega (hs)) in
+  rw (d1, d2, e1, e2) (rw (be-is (take (size c) rest), be-is (drop (size c) rest)) refl)
+
+pub point-build-returns-then-bits-size-clause-some {𝓁} : point-build-returns-then-bits-size-clause-some-goal {𝓁}
+point-build-returns-then-bits-size-clause-some known =
+  let c = which known.args.curve in
+  let req = known.requires in
+  let pm = known.in-Ok.field-0 in
+  let nm = known.in-Ok-new.field-0 in
+  let mp = known.new.ensures.ok pm known.in-Ok.is in
+  let mn = known.new-2.ensures.ok nm known.in-Ok-new.is in
+  let bp : pm.bits ≡ 8 * size c =
+    p-bits c pm.bits (subst (λ v. v < 2 ^ pm.bits) req.0 mp.width.0)
+      (λ h. subst (λ v. 2 ^ (pm.bits - 1) ≤ v) req.0 (mp.width.1 h)) in
+  let bn : nm.bits ≡ 8 * size c =
+    n-bits c nm.bits (subst (λ v. v < 2 ^ nm.bits) req.1 mn.width.0)
+      (λ h. subst (λ v. 2 ^ (nm.bits - 1) ≤ v) req.1 (mn.width.1 h)) in
+  let sl : known.args.size ≡ size c = req.5 in
+  λ _. elim known.after-if-size-gt48-2.branch [
+    inl w ↦ elim w.after-if-size-gt48-3.branch [
+        inl v ↦ absurd (omega (v.if-size-gt48.is, sl, size-le c))
+      | inr v ↦ v.if-bits-size.is (v.bits.ensures.value ∙ bp ∙ ap (λ k. 8 * k) (sym sl)) ]
+  | inr w ↦ w.if-bits-size-else-bits-size.is (w.bits-else-bits-size.ensures.value ∙ bn ∙ ap (λ k. 8 * k) (sym sl)) ]
+
+pub point-on_curve-returns {𝓁} : point-on_curve-returns-goal {𝓁}
+point-on_curve-returns known fx fy =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let p = ctx.p in
+  let c = which ctx.curve in
+  let x = known.args.x.now in
+  let y = known.args.y.now in
+  let L = known.mul-lhs.ensures.value fy fy in
+  let XX = known.mul.ensures.value fx fx in
+  let X3 = known.mul-x3.ensures.value XX.0 fx in
+  let A = known.add.ensures.value fx fx in
+  let T = known.add-three_x.ensures.value A.0 fx in
+  let S = known.sub.ensures.value X3.0 T.0 in
+  let R = known.add-rhs.ensures.value S.0 cv.5 in
+  let D = known.sub-2.ensures.value L.0 R.0 in
+  let z = known.is_zero.ensures.value D.0 in
+  let hT : plain p known.add-three_x.result ≡ ((plain p x + plain p x) % p.value + plain p x) % p.value =
+    T.1 ∙ ap (λ w. (w + plain p x) % p.value) A.1 in
+  let hX : plain p known.mul-x3.result ≡ plain p x * plain p x % p.value * plain p x % p.value =
+    X3.1 ∙ ap (λ w. w * plain p x % p.value) XX.1 in
+  let hR : plain p known.add-rhs.result ≡ (plain p known.sub.result + coeff_b c) % p.value =
+    R.1 ∙ ap (λ w. (plain p known.sub.result + w) % p.value) cv.6 in
+  let oc = on-curve-at c p.value cv.0 (plain p x) (plain p y) (plain p known.mul-lhs.result)
+    (plain p known.mul-x3.result) (plain p known.add-three_x.result) (plain p known.sub.result)
+    (plain p known.add-rhs.result) (plain p known.sub-2.result)
+    (plain-lt p x x fx) (plain-lt p y y fy) L.1 hX hT (plain-lt p x known.sub.result fx) S.1 hR
+    (plain-lt p x known.sub-2.result fx) D.1 in
+  (λ t. oc.0 (z.0 t), λ o. z.1 (oc.1 o))
+
+-- ---- decode
+
+pub point-decode-returns-in-Err-clause-none {𝓁} : point-decode-returns-in-Err-clause-none-goal {𝓁}
+point-decode-returns-in-Err-clause-none known _ =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let c = which ctx.curve in
+  let bytes = known.args.bytes.now in
+  let ks = key-shape c bytes ctx.size known.element-bytes.value cv.4
+    (sym known.len.ensures.value ∙ known.if-len-size.is) known.element-bytes.is known.if-bytes-ne4.is in
+  let ix : known.index.result.now ≡ drop 1 (take (1 + ctx.size) bytes) = known.index.ensures.value in
+  let er = known.elem.ensures.err known.in-Err.field-0 known.in-Err.is in
+  let ge : prime c ≤ of_big_endian (drop 1 (take (1 + ctx.size) bytes)) =
+    subst (λ v. v ≤ of_big_endian (drop 1 (take (1 + ctx.size) bytes))) cv.0
+      (subst (λ l. ctx.p.value ≤ of_big_endian l) ix er.1) in
+  let xf = (ltb-eq-false_iff (of_big_endian (drop 1 (take (1 + ctx.size) bytes))) (prime c)).1 ge in
+  ks ∙ rw xf refl
+
+pub point-decode-returns-in-Err-2-clause-none {𝓁} : point-decode-returns-in-Err-2-clause-none-goal {𝓁}
+point-decode-returns-in-Err-2-clause-none known _ =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let c = which ctx.curve in
+  let p = ctx.p in
+  let bytes = known.args.bytes.now in
+  let ks = key-shape c bytes ctx.size known.element-bytes.value cv.4
+    (sym known.len.ensures.value ∙ known.if-len-size.is) known.element-bytes.is known.if-bytes-ne4.is in
+  let X = of_big_endian (drop 1 (take (1 + ctx.size) bytes)) in
+  let Y = of_big_endian (drop (1 + ctx.size) bytes) in
+  let ix : known.index.result.now ≡ drop 1 (take (1 + ctx.size) bytes) = known.index.ensures.value in
+  let iy : known.index-2.result.now ≡ drop (1 + ctx.size) bytes = known.index-2.ensures.value in
+  let ok = known.elem.ensures.ok known.in-Ok.field-0 known.in-Ok.is in
+  let hx : plain p known.in-Ok.field-0 ≡ X = subst (λ l. plain p known.in-Ok.field-0 ≡ of_big_endian l) ix ok.1 in
+  let xl : X < prime c = subst (λ v. X < v) cv.0
+    (subst (λ v. v < p.value) hx (plain-lt p known.in-Ok.field-0 known.in-Ok.field-0 ok.0)) in
+  let er = known.elem-2.ensures.err known.in-Err-elem.field-0 known.in-Err-elem.is in
+  let ge : prime c ≤ Y = subst (λ v. v ≤ Y) cv.0 (subst (λ l. p.value ≤ of_big_endian l) iy er.1) in
+  let xt = (ltb-eq-true_iff X (prime c)).1 xl in
+  let yf = (ltb-eq-false_iff Y (prime c)).1 ge in
+  ks ∙ rw (xt, yf) refl
+
+pub point-decode-returns-then-not-on_curve-clause-none {𝓁} : point-decode-returns-then-not-on_curve-clause-none-goal {𝓁}
+point-decode-returns-then-not-on_curve-clause-none known _ =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let c = which ctx.curve in
+  let p = ctx.p in
+  let bytes = known.args.bytes.now in
+  let ks = key-shape c bytes ctx.size known.element-bytes.value cv.4
+    (sym known.len.ensures.value ∙ known.if-len-size.is) known.element-bytes.is known.if-bytes-ne4.is in
+  let X = of_big_endian (drop 1 (take (1 + ctx.size) bytes)) in
+  let Y = of_big_endian (drop (1 + ctx.size) bytes) in
+  let ix : known.index.result.now ≡ drop 1 (take (1 + ctx.size) bytes) = known.index.ensures.value in
+  let iy : known.index-2.result.now ≡ drop (1 + ctx.size) bytes = known.index-2.ensures.value in
+  let x = known.in-Ok.field-0 in
+  let y = known.in-Ok-elem.field-0 in
+  let okx = known.elem.ensures.ok x known.in-Ok.is in
+  let oky = known.elem-2.ensures.ok y known.in-Ok-elem.is in
+  let hx : plain p x ≡ X = subst (λ l. plain p x ≡ of_big_endian l) ix okx.1 in
+  let hy : plain p y ≡ Y = subst (λ l. plain p y ≡ of_big_endian l) iy oky.1 in
+  let xl : X < prime c = subst (λ v. X < v) cv.0 (subst (λ v. v < p.value) hx (plain-lt p x x okx.0)) in
+  let yl : Y < prime c = subst (λ v. Y < v) cv.0 (subst (λ v. v < p.value) hy (plain-lt p y y oky.0)) in
+  let oc0 : on_curve c (plain p x) (plain p y) ≡ false =
+    not-true _ (λ t. tf known.on_curve.result ((known.on_curve.ensures.value okx.0 oky.0).1 t) known.if-not-on_curve.is) in
+  let oc : on_curve c X Y ≡ false =
+    subst (λ v. on_curve c X v ≡ false) hy (subst (λ v. on_curve c v (plain p y) ≡ false) hx oc0) in
+  ks ∙ rw ((ltb-eq-true_iff X (prime c)).1 xl, (ltb-eq-true_iff Y (prime c)).1 yl, oc) refl
+
+pub point-decode-returns-clause-some {𝓁} : point-decode-returns-clause-some-goal {𝓁}
+point-decode-returns-clause-some known q e =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let c = which ctx.curve in
+  let p = ctx.p in
+  let bytes = known.args.bytes.now in
+  let ks = key-shape c bytes ctx.size known.element-bytes.value cv.4
+    (sym known.len.ensures.value ∙ known.if-len-size.is) known.element-bytes.is known.if-bytes-ne4.is in
+  let X = of_big_endian (drop 1 (take (1 + ctx.size) bytes)) in
+  let Y = of_big_endian (drop (1 + ctx.size) bytes) in
+  let ix : known.index.result.now ≡ drop 1 (take (1 + ctx.size) bytes) = known.index.ensures.value in
+  let iy : known.index-2.result.now ≡ drop (1 + ctx.size) bytes = known.index-2.ensures.value in
+  let x = known.in-Ok.field-0 in
+  let y = known.in-Ok-elem.field-0 in
+  let z = known.small.result in
+  let okx = known.elem.ensures.ok x known.in-Ok.is in
+  let oky = known.elem-2.ensures.ok y known.in-Ok-elem.is in
+  let hx : plain p x ≡ X = subst (λ l. plain p x ≡ of_big_endian l) ix okx.1 in
+  let hy : plain p y ≡ Y = subst (λ l. plain p y ≡ of_big_endian l) iy oky.1 in
+  let xl : X < prime c = subst (λ v. X < v) cv.0 (subst (λ v. v < p.value) hx (plain-lt p x x okx.0)) in
+  let yl : Y < prime c = subst (λ v. Y < v) cv.0 (subst (λ v. v < p.value) hy (plain-lt p y y oky.0)) in
+  let oc0 : on_curve c (plain p x) (plain p y) ≡ true = (known.on_curve.ensures.value okx.0 oky.0).0 known.if-not-on_curve.is in
+  let oc : on_curve c X Y ≡ true =
+    subst (λ v. on_curve c X v ≡ true) hy (subst (λ v. on_curve c v (plain p y) ≡ true) hx oc0) in
+  let key : key_of c bytes ≡ some (affine X Y) =
+    ks ∙ rw ((ltb-eq-true_iff X (prime c)).1 xl, (ltb-eq-true_iff Y (prime c)).1 yl, oc) refl in
+  let sm = known.small.ensures.value in
+  let z1 : plain p z ≡ 1 = sm.1 ∙ ap (λ v. 1 % v) cv.0 ∙ mod-eq_of_lt (prime-big c) in
+  let xr : X ≡ X * (1 * 1) % prime c = sym (ap (λ w. w % prime c) {x = X * (1 * 1)} {y = X} (omega only) ∙ mod-eq_of_lt xl) in
+  let yr : Y ≡ Y * (1 * 1 * 1) % prime c = sym (ap (λ w. w % prime c) {x = Y * (1 * 1 * 1)} {y = Y} (omega only) ∙ mod-eq_of_lt yl) in
+  let rep : Rep c (jac (plain p x) (plain p y) (plain p z)) (affine X Y) =
+    rw z1 (subst (λ v. v < prime c) (sym hx) xl, subst (λ v. v < prime c) (sym hy) yl, prime-big c,
+           (λ h. absurd (omega (h))), xl, yl, hx ∙ xr, hy ∙ yr) in
+  let qe : record { x = x; y = y; z = z } ≡ q = cc in
+  subst (λ w. Fits3 p w.x w.y w.z × KeyAt c p w.x w.y w.z bytes) qe
+    ((okx.0, oky.0, sm.0), (affine X Y, key, rep))
+
+-- ---- x_matches
+
+pub point-x_matches-returns {𝓁} : point-x_matches-returns-goal {𝓁}
+point-x_matches-returns known fa fr inv P rep =
+  let ctx = known.args.ctx.now in
+  let cv = known.ranges.ctx-invariant.valid in
+  let p = ctx.p in
+  let n = ctx.n in
+  let c = which ctx.curve in
+  let a = known.args.a.now in
+  let r = known.args.r.now in
+  let nz : plain p a.z ≡ 0 → ⊥ =
+    λ z0. tf known.is_zero.result ((known.is_zero.ensures.value fa.2).1 z0) known.if-is_zero.is in
+  let zi = known.inverse_prime-zi.ensures.value fa.2 in
+  let m = known.mul.ensures.value zi.0 zi.0 in
+  let mx = known.mul-x.ensures.value fa.0 m.0 in
+  let xm = known.mul-x.result in
+  let hd : known.deref.result.now ≡ known.to_be_bytes.result = known.deref.ensures.value in
+  let hb : known.to_be_bytes.result ≡ big_endian (byte_len p) (plain p xm) = known.to_be_bytes.ensures.value mx.0 in
+  let xl : plain p xm < 256 ^ size c =
+    let l0 : plain p xm < prime c = subst (λ v. plain p xm < v) cv.0 (plain-lt p a.x xm fa.0) in
+    omega (l0, p-below c) in
+  let rt = round-trip p c (plain p xm) cv.2 xl in
+  let v = known.elem_reduced-v.ensures.value in
+  let hv : plain n known.elem_reduced-v.result ≡ plain p xm % n.value =
+    v.1 ∙ ap (λ l. of_big_endian l % n.value) (hd ∙ hb) ∙ ap (λ w. w % n.value) rt in
+  let d = known.sub.ensures.value v.0 fr in
+  let core = xm-core c inv p.value n.value cv.0 cv.1 (plain p a.x) (plain p a.y) (plain p a.z)
+    (plain p known.inverse_prime-zi.result) (plain p xm) (plain n known.elem_reduced-v.result)
+    (plain n known.sub.result) (plain n r) P rep nz zi.1 (mx.1 ∙ ap (λ w. plain p a.x * w % p.value) m.1) hv
+    (plain-lt n r known.sub.result fr) (plain-lt n r r fr) d.1 in
+  let z = known.is_zero-2.ensures.value d.0 in
+  (λ t. core.0 (z.0 t), λ o. z.1 (core.1 o))
+
+-- ---- verify_raw and verify
+
+pub verify_raw-returns-in-Err-clause-sec1 {𝓁} : verify_raw-returns-in-Err-clause-sec1-goal {𝓁}
+verify_raw-returns-in-Err-clause-sec1 known P rep inv =
+  let cv = known.ranges.key-ctx-invariant.valid in
+  let c = which known.args.key.now.ctx.curve in
+  let R = be known.args.r.now in
+  let S = be known.args.s.now in
+  let er = known.elem.ensures.err known.in-Err.field-0 known.in-Err.is in
+  let ge : order c ≤ R = subst (λ v. v ≤ R) cv.1 (subst (λ v. known.args.key.now.ctx.n.value ≤ v) (sym (be-is known.args.r.now)) er.1) in
+  let vf : verifies c P known.args.digest.now R S ≡ false =
+    acc-2 (ltb 0 R) (ltb R (order c)) (ltb 0 S) (ltb S (order c))
+      (x_is (order c) R (add c (mul c (u1 c known.args.digest.now S) (base c)) (mul c (u2 c R S) P)))
+      ((ltb-eq-false_iff R (order c)).1 ge) in
+  (λ _. vf, λ _. refl)
+
+pub verify_raw-returns-in-Err-2-clause-sec1 {𝓁} : verify_raw-returns-in-Err-2-clause-sec1-goal {𝓁}
+verify_raw-returns-in-Err-2-clause-sec1 known P rep inv =
+  let cv = known.ranges.key-ctx-invariant.valid in
+  let c = which known.args.key.now.ctx.curve in
+  let R = be known.args.r.now in
+  let S = be known.args.s.now in
+  let er = known.elem-2.ensures.err known.in-Err-elem.field-0 known.in-Err-elem.is in
+  let ge : order c ≤ S = subst (λ v. v ≤ S) cv.1 (subst (λ v. known.args.key.now.ctx.n.value ≤ v) (sym (be-is known.args.s.now)) er.1) in
+  let vf : verifies c P known.args.digest.now R S ≡ false =
+    acc-4 (ltb 0 R) (ltb R (order c)) (ltb 0 S) (ltb S (order c))
+      (x_is (order c) R (add c (mul c (u1 c known.args.digest.now S) (base c)) (mul c (u2 c R S) P)))
+      ((ltb-eq-false_iff S (order c)).1 ge) in
+  (λ _. vf, λ _. refl)
+
+pub verify_raw-returns-then-is_zero-clause-sec1 {𝓁} : verify_raw-returns-then-is_zero-clause-sec1-goal {𝓁}
+verify_raw-returns-then-is_zero-clause-sec1 known P rep inv =
+  let c = which known.args.key.now.ctx.curve in
+  let n = known.args.key.now.ctx.n in
+  let R = be known.args.r.now in
+  let S = be known.args.s.now in
+  let ok = known.elem.ensures.ok known.in-Ok.field-0 known.in-Ok.is in
+  let z0 : plain n known.in-Ok.field-0 ≡ 0 = (known.is_zero.ensures.value ok.0).0 known.if-is_zero.is in
+  let r0 : R ≡ 0 = be-is known.args.r.now ∙ sym ok.1 ∙ z0 in
+  let vf : verifies c P known.args.digest.now R S ≡ false =
+    acc-1 (ltb 0 R) (ltb R (order c)) (ltb 0 S) (ltb S (order c))
+      (x_is (order c) R (add c (mul c (u1 c known.args.digest.now S) (base c)) (mul c (u2 c R S) P)))
+      ((ltb-eq-false_iff 0 R).1 (omega (r0))) in
+  (λ _. vf, λ _. refl)
+
+pub verify_raw-returns-then-is_zero-2-clause-sec1 {𝓁} : verify_raw-returns-then-is_zero-2-clause-sec1-goal {𝓁}
+verify_raw-returns-then-is_zero-2-clause-sec1 known P rep inv =
+  let c = which known.args.key.now.ctx.curve in
+  let n = known.args.key.now.ctx.n in
+  let R = be known.args.r.now in
+  let S = be known.args.s.now in
+  let ok = known.elem-2.ensures.ok known.in-Ok-elem.field-0 known.in-Ok-elem.is in
+  let z0 : plain n known.in-Ok-elem.field-0 ≡ 0 = (known.is_zero-2.ensures.value ok.0).0 known.if-is_zero-2.is in
+  let s0 : S ≡ 0 = be-is known.args.s.now ∙ sym ok.1 ∙ z0 in
+  let vf : verifies c P known.args.digest.now R S ≡ false =
+    acc-3 (ltb 0 R) (ltb R (order c)) (ltb 0 S) (ltb S (order c))
+      (x_is (order c) R (add c (mul c (u1 c known.args.digest.now S) (base c)) (mul c (u2 c R S) P)))
+      ((ltb-eq-false_iff 0 S).1 (omega (s0))) in
+  (λ _. vf, λ _. refl)
+
+pub verify_raw-returns-clause-sec1 {𝓁} : verify_raw-returns-clause-sec1-goal {𝓁}
+verify_raw-returns-clause-sec1 known P rep inv =
+  let key = known.args.key.now in
+  let ctx = key.ctx in
+  let cv = known.ranges.key-ctx-invariant.valid in
+  let fq = known.ranges.key-invariant.fit in
+  let p = ctx.p in
+  let n = ctx.n in
+  let c = which ctx.curve in
+  let digest = known.args.digest.now in
+  let R = be known.args.r.now in
+  let S = be known.args.s.now in
+  let re = known.in-Ok.field-0 in
+  let se = known.in-Ok-elem.field-0 in
+  let okr = known.elem.ensures.ok re known.in-Ok.is in
+  let oks = known.elem-2.ensures.ok se known.in-Ok-elem.is in
+  let hr : plain n re ≡ R = okr.1 ∙ sym (be-is known.args.r.now) in
+  let hs : plain n se ≡ S = oks.1 ∙ sym (be-is known.args.s.now) in
+  let rl : R < order c = subst (λ v. v < order c) hr (subst (λ v. plain n re < v) cv.1 (plain-lt n re re okr.0)) in
+  let sl : S < order c = subst (λ v. v < order c) hs (subst (λ v. plain n se < v) cv.1 (plain-lt n se se oks.0)) in
+  let rn : R ≡ 0 → ⊥ = λ r0. tf known.is_zero.result ((known.is_zero.ensures.value okr.0).1 (hr ∙ r0)) known.if-is_zero.is in
+  let sn : S ≡ 0 → ⊥ = λ s0. tf known.is_zero-2.result ((known.is_zero-2.ensures.value oks.0).1 (hs ∙ s0)) known.if-is_zero-2.is in
+  -- e, w, u1 and u2.
+  let E = digest_number c digest in
+  let L = known.if-len-size.len in
+  let tk : take L digest ≡ take (size c) digest =
+    elim known.if-len-size.branch [
+      inl w ↦ ap (λ k. take k digest) (w.len-is ∙ cv.4)
+    | inr w ↦
+        let l1 : length digest ≤ L = omega (w.len-is, w.len-len.ensures.value) in
+        let l2 : length digest ≤ size c = omega (w.len-is, w.len-len.ensures.value, w.if-len-size.is, known.len.ensures.value, cv.4) in
+        take_of_length-le digest l1 ∙ sym (take_of_length-le digest l2) ] in
+  let ix : known.index.result.now ≡ take L digest = known.index.ensures.value in
+  let ee = known.elem_reduced-e.ensures.value in
+  let he : plain n known.elem_reduced-e.result ≡ E % n.value =
+    ee.1 ∙ ap (λ l. of_big_endian l % n.value) (ix ∙ tk) ∙ ap (λ v. v % n.value) (sym (be-is (take (size c) digest))) in
+  let ww = known.inverse_prime-w.ensures.value oks.0 in
+  let hw : plain n known.inverse_prime-w.result ≡ S ^ (n.value - 2) % n.value = ww.1 ∙ ap (λ v. v ^ (n.value - 2) % n.value) hs in
+  let m1 = known.mul.ensures.value ee.0 ww.0 in
+  let m2 = known.mul-2.ensures.value okr.0 ww.0 in
+  let W = plain n known.inverse_prime-w.result in
+  let hm1 : plain n known.mul.result ≡ E * W % n.value =
+    m1.1 ∙ ap (λ v. v * W % n.value) he ∙ mod-mul-mod E W n.value in
+  let hm2 : plain n known.mul-2.result ≡ R * W % n.value = m2.1 ∙ ap (λ v. v * W % n.value) hr in
+  let U1 : plain n known.mul.result ≡ u1 c digest S = u-is c n.value cv.1 E S W (plain n known.mul.result) (subst (λ v. S < v) (sym cv.1) sl) hw hm1 in
+  let U2 : plain n known.mul-2.result ≡ u2 c R S = u-is c n.value cv.1 R S W (plain n known.mul-2.result) (subst (λ v. S < v) (sym cv.1) sl) hw hm2 in
+  let below-n : (v : ℕ) → v < n.value → v < 256 ^ size c = λ v h. omega (h, cv.1, n-below c) in
+  let k1 : of_big_endian known.deref.result.now ≡ u1 c digest S =
+    ap of_big_endian (known.deref.ensures.value ∙ known.to_be_bytes-u1.ensures.value m1.0)
+      ∙ round-trip n c (plain n known.mul.result) cv.3 (below-n _ (plain-lt n re known.mul.result okr.0)) ∙ U1 in
+  let k2 : of_big_endian known.deref-2.result.now ≡ u2 c R S =
+    ap of_big_endian (known.deref-2.ensures.value ∙ known.to_be_bytes-u2.ensures.value m2.0)
+      ∙ round-trip n c (plain n known.mul-2.result) cv.3 (below-n _ (plain-lt n re known.mul-2.result okr.0)) ∙ U2 in
+  -- The two products and their sum.
+  let g = known.generator in
+  let s1 = known.scalar_mul.ensures.value g.ensures.fits in
+  let s2 = known.scalar_mul-2.ensures.value fq in
+  let a1 = known.scalar_mul.result in
+  let a2 = known.scalar_mul-2.result in
+  let P1 = mul c (u1 c digest S) (base c) in
+  let P2 = mul c (u2 c R S) P in
+  let r1 : Rep c (jplain p a1.x a1.y a1.z) P1 =
+    subst (λ k. Rep c (jplain p a1.x a1.y a1.z) (mul c k (base c))) k1 (s1.1 c inv cv.0 (base c) g.ensures.value) in
+  let r2 : Rep c (jplain p a2.x a2.y a2.z) P2 =
+    subst (λ k. Rep c (jplain p a2.x a2.y a2.z) (mul c k P)) k2 (s2.1 c inv cv.0 P rep) in
+  let sm = known.add-sum.ensures.value s1.0 s2.0 in
+  let sum = known.add-sum.result in
+  let rs : Rep c (jplain p sum.x sum.y sum.z) (add c P1 P2) =
+    subst (λ J. Rep c J (add c P1 P2)) (sym (sm.1 ∙ ap (λ v. jadd v (jplain p a1.x a1.y a1.z) (jplain p a2.x a2.y a2.z)) cv.0))
+      (add-rep-j c inv (jplain p a1.x a1.y a1.z) (jplain p a2.x a2.y a2.z) P1 P2 r1 r2) in
+  let xm = known.x_matches.ensures.value sm.0 okr.0 inv (add c P1 P2) rs in
+  let ve : verifies c P digest R S ≡ x_is (order c) R (add c P1 P2) =
+    acc-5 (ltb 0 R) (ltb R (order c)) (ltb 0 S) (ltb S (order c)) (x_is (order c) R (add c P1 P2))
+      ((ltb-eq-true_iff 0 R).1 (omega (rn))) ((ltb-eq-true_iff R (order c)).1 rl)
+      ((ltb-eq-true_iff 0 S).1 (omega (sn))) ((ltb-eq-true_iff S (order c)).1 sl) in
+  elim known.if-x_matches.branch [
+    inl w ↦
+      let vt : verifies c P digest R S ≡ true = ve ∙ subst (λ v. x_is (order c) v (add c P1 P2) ≡ true) hr (xm.0 w.if-x_matches.is) in
+      (λ h. let v = w.value-is in let b : ⊥ = cc in absurd b,
+       λ f. absurd (tf (verifies c P digest R S) vt f))
+  | inr w ↦
+      let xf : x_is (order c) (plain n re) (add c P1 P2) ≡ false =
+        not-true _ (λ t. tf known.x_matches.result (xm.1 t) w.if-x_matches.is) in
+      let vf : verifies c P digest R S ≡ false = ve ∙ subst (λ v. x_is (order c) v (add c P1 P2) ≡ false) hr xf in
+      (λ _. vf, λ _. w.value-is) ]
+
+pub verify-returns-clause-sec1 {𝓁} : verify-returns-clause-sec1-goal {𝓁}
+verify-returns-clause-sec1 known r s hd P rep inv =
+  let p0 = known.parse_signature.ensures.value in
+  let p1 = subst (λ o. Parsed o (λ it. (it.0.now, it.1.now)) known.parse_signature.result) hd p0 in
+  elim known.match-parse_signature.branch [
+    inl w ↦
+      let f = w.in-Some.field-0 in
+      let p2 = subst (λ o. Parsed (some (r, s)) (λ it. (it.0.now, it.1.now)) o) w.in-Some.is p1 in
+      let pe : (f.0.now, f.1.now) ≡ (r, s) = p2 in
+      let r1 : f.0.now ≡ r = cc in
+      let s1 : f.1.now ≡ s = cc in
+      rw (w.value-is, sym r1, sym s1) (w.verify_raw.ensures.sec1 P rep inv)
+  | inr w ↦
+      let p2 = subst (λ o. Parsed (some (r, s)) (λ it. (it.0.now, it.1.now)) o) w.in-None.is p1 in
+      absurd p2 ]

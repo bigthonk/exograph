@@ -2,26 +2,25 @@
 --
 -- Der.antt: strict DER of a signature, which src/der.rt is proved to compute.
 -- Ecdsa.antt: ECDSA verification on P-256 and P-384 as mathematics (FIPS 186-5), which
--- proofs/Kat.antt computes on the known-answer vectors.
+-- proofs/Kat.antt computes on the known-answer vectors, and which verify_raw is proved
+-- to compute.
+-- Jacobian.antt: the code's Jacobian formulas on plain numbers, and what it means for
+-- Jacobian coordinates to represent an affine point.
+-- Verify.antt: the curve constants, the context invariant and keys, as contracts say.
 
 pub mod Der
 pub mod Ecdsa
+pub mod Jacobian
+pub mod Verify
 
 pub from Der use *
 pub from Ecdsa use *
+pub from Jacobian use *
+pub from Verify use *
 
-from Prim.Native.Nat use ℕ
 from Rattle.exo_ecdsa_rt.types use Curve, P256, P384
-from std.List use List
-from std.Path use ◌≡◌
 
 -- The spec's name of the code's curve.
 abbrev pub which : Curve → Which
 which P256 = p256
 which P384 = p384
-
--- A curve's constants in the code (six little-endian limbs each) are the spec's numbers.
-abbrev pub ParamsAre : Which → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → Type 0
-ParamsAre c p n b gx gy len =
-  (limbs p ≡ prime c) × (limbs n ≡ order c) × (limbs b ≡ coeff_b c)
-    × (limbs gx ≡ base_x c) × (limbs gy ≡ base_y c) × (len ≡ size c)

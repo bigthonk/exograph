@@ -1,0 +1,178 @@
+-- The code's point formulas compute the spec's group law, in every case.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from std.Logic use ◌↔◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-lt, mod_self, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cadd-l, cadd-r, ccancel, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, affine, double_at, infinity, inverse, prime, sub_mod, tangent, through
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use below, inv-c, nz-below, nz-mul, pos, sub-c
+from Rattle.exo_ecdsa_rt.crate.proofs.Dbl use add-self, dbl-tangent
+from Rattle.exo_ecdsa_rt.crate.proofs.Add use add-chord, diffs
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts, Rep, am, jac, jadd, jchord, jdbl, jh, jinf, js, jz, mm
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Z3 = 2 Y Z, whatever the triple.
+pub dbl-z : (p X Y Z : ℕ) → 0 < p → C p (jz (jdbl p (jac X Y Z))) (2 * Y * Z)
+dbl-z p X Y Z ps =
+  let delta = mm p Z Z in
+  let gamma = mm p Y Y in
+  let yz = am p Y Z in
+  let z3 = sub_mod p (sub_mod p (mm p yz yz) gamma) delta in
+  let hz1 : C p (z3 + delta + gamma) ((Y + Z) * (Y + Z)) =
+    cadd-r (sub-c p (sub_mod p (mm p yz yz) gamma) delta ps) gamma
+      ∙ sub-c p (mm p yz yz) gamma ps ∙ cmod p (yz * yz) ∙ cmul (cmod p (Y + Z)) (cmod p (Y + Z)) in
+  let hz2 : C p (z3 + Z * Z + Y * Y) (2 * Y * Z + Z * Z + Y * Y) =
+    cadd (cadd-l z3 (sym (cmod p (Z * Z)))) (sym (cmod p (Y * Y))) ∙ hz1 ∙ to (2 * Y * Z + Z * Z + Y * Y) omega in
+  ccancel ps (ccancel ps hz2)
+
+-- A Z that is 2 Y Z modulo p, for Y or Z zero, is zero.
+zero-of : (p z Y Z : ℕ) → z < p → C p z (2 * Y * Z) → 2 * Y * Z ≡ 0 → z ≡ 0
+zero-of p z Y Z l h e = sym (below l) ∙ h ∙ ap (λ w. w % p) e ∙ zero-mod p
+
+dbl-at : (c : Which) → Inverts c → (X Y Z x y : ℕ) → Rep c (jac X Y Z) (affine x y)
+    → (b : Bool) → eqb (y % prime c) 0 ≡ b
+    → Rep c (jdbl (prime c) (jac X Y Z)) (cond b infinity (through c (tangent c x y) x y x))
+dbl-at c inv X Y Z x y rep true e =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let y0 : y ≡ 0 = sym (below rep.5) ∙ (eqb-eq-true_iff (y % p) 0).0 e in
+  let z0 : 0 * (Z * Z * Z) ≡ 0 = omega in
+  let Y0 : Y ≡ 0 = rep.7 ∙ ap (λ w. w * (Z * Z * Z) % p) y0 ∙ ap (λ w. w % p) z0 ∙ zero-mod p in
+  let l : jz (jdbl p (jac X Y Z)) < p = mod-lt _ ps in
+  (mod-lt _ ps, mod-lt _ ps,
+    zero-of p (jz (jdbl p (jac X Y Z))) Y Z l (dbl-z p X Y Z ps) (ap (λ w. 2 * w * Z) Y0 ∙ omega))
+dbl-at c inv X Y Z x y rep false e =
+  let n : ¬ (y % prime c ≡ 0) = (eqb-eq-false_iff (y % prime c) 0).0 e in
+  dbl-tangent c inv X Y Z x y rep (λ y0. n (ap (λ w. w % prime c) y0 ∙ zero-mod (prime c)))
+
+-- 2P.
+pub dbl-rep : (c : Which) → Inverts c → (X Y Z : ℕ) (P : Point)
+    → Rep c (jac X Y Z) P → Rep c (jdbl (prime c) (jac X Y Z)) (add c P P)
+dbl-rep c inv X Y Z infinity rep =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let l : jz (jdbl p (jac X Y Z)) < p = mod-lt _ ps in
+  (mod-lt _ ps, mod-lt _ ps,
+    zero-of p (jz (jdbl p (jac X Y Z))) Y Z l (dbl-z p X Y Z ps) (ap (λ w. 2 * Y * w) rep.2 ∙ omega))
+dbl-rep c inv X Y Z (affine x y) rep =
+  subst (λ q. Rep c (jdbl (prime c) (jac X Y Z)) q) (sym (add-self c x y))
+    (dbl-at c inv X Y Z x y rep (eqb (y % prime c) 0) refl)
+
+-- d W ≡ 0 with W not: d ≡ 0.
+cancel-nz : (c : Which) → Inverts c → (d W : ℕ) → ¬ (W % prime c ≡ 0) → C (prime c) (d * W) 0 → C (prime c) d 0
+cancel-nz c inv d W nW h =
+  let p = prime c in
+  let iw = inverse p W in
+  to (d * 1) omega ∙ cmul-l d (sym (inv-c c inv W nW)) ∙ to (d * W * iw) omega ∙ cmul-r h iw ∙ to 0 omega
+
+-- A number h that is (a - b) W modulo p, W not 0, is 0 exactly when a and b are equal.
+pub zero-diff : (c : Which) → Inverts c → (h a b W : ℕ)
+    → h < prime c → a < prime c → b < prime c → ¬ (W % prime c ≡ 0)
+    → C (prime c) h (sub_mod (prime c) a b * W) → (h ≡ 0) ↔ (b ≡ a)
+zero-diff c inv h a b W lh la lb nW hd =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let fwd : h ≡ 0 → b ≡ a = λ h0.
+    let dz : C p (sub_mod p a b * W) 0 = sym hd ∙ ap (λ w. w % p) h0 in
+    let d0 : C p (sub_mod p a b) 0 = cancel-nz c inv (sub_mod p a b) W nW dz in
+    let ba : C p b a = to (0 + b) omega ∙ cadd-r (sym d0) b ∙ sub-c p a b ps in
+    sym (below lb) ∙ ba ∙ below la in
+  let bwd : b ≡ a → h ≡ 0 = λ e.
+    let ea : a % p ≡ a = below la in
+    let eb : b % p ≡ a = below lb ∙ e in
+    let o1 : a + p - a ≡ p = omega in
+    let o2 : 0 * W ≡ 0 = omega in
+    let s0 : sub_mod p a b ≡ 0 = ap (λ w. (w + p - b % p) % p) ea ∙ ap (λ w. (a + p - w) % p) eb
+      ∙ ap (λ w. w % p) o1 ∙ mod_self p in
+    sym (below lh) ∙ hd ∙ ap (λ w. w * W % p) s0 ∙ ap (λ w. w % p) o2 ∙ zero-mod p in
+  (fwd, bwd)
+
+nz-w2 : (c : Which) → Inverts c → (Z1 Z2 : ℕ) → {X1 Y1 x1 y1 X2 Y2 x2 y2 : ℕ}
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2)
+    → ¬ (Z1 * Z1 * (Z2 * Z2) % prime c ≡ 0)
+nz-w2 c inv Z1 Z2 r1 r2 =
+  let n1 = nz-below c Z1 r1.2 r1.3 in
+  let n2 = nz-below c Z2 r2.2 r2.3 in
+  nz-mul c inv (Z1 * Z1) (Z2 * Z2) (nz-mul c inv Z1 Z1 n1 n1) (nz-mul c inv Z2 Z2 n2 n2)
+
+nz-w3 : (c : Which) → Inverts c → (Z1 Z2 : ℕ) → {X1 Y1 x1 y1 X2 Y2 x2 y2 : ℕ}
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2)
+    → ¬ (Z1 * Z1 * Z1 * (Z2 * Z2 * Z2) % prime c ≡ 0)
+nz-w3 c inv Z1 Z2 r1 r2 =
+  let n1 = nz-below c Z1 r1.2 r1.3 in
+  let n2 = nz-below c Z2 r2.2 r2.3 in
+  nz-mul c inv (Z1 * Z1 * Z1) (Z2 * Z2 * Z2)
+    (nz-mul c inv (Z1 * Z1) Z1 (nz-mul c inv Z1 Z1 n1 n1) n1) (nz-mul c inv (Z2 * Z2) Z2 (nz-mul c inv Z2 Z2 n2 n2) n2)
+
+-- Both affine, with x1 = x2: doubled, or infinity.
+add-same-x : (c : Which) → Inverts c → (X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 : ℕ)
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2)
+    → (b : Bool) → eqb y1 y2 ≡ b
+    → Rep c (cond (eqb (js (prime c) Y1 Z1 Y2 Z2) 0) (jdbl (prime c) (jac X1 Y1 Z1)) (jinf (prime c)))
+        (cond b (double_at c x1 y1) infinity)
+add-same-x c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 true e =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let ds = diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 in
+  let y12 : y1 ≡ y2 = (eqb-eq-true_iff y1 y2).0 e in
+  let s0 : js p Y1 Z1 Y2 Z2 ≡ 0 =
+    (zero-diff c inv (js p Y1 Z1 Y2 Z2) y2 y1 (Z1 * Z1 * Z1 * (Z2 * Z2 * Z2)) (mod-lt _ ps) r2.5 r1.5
+      (nz-w3 c inv Z1 Z2 r1 r2) ds.1).1 y12 in
+  let es : eqb (js p Y1 Z1 Y2 Z2) 0 ≡ true = (eqb-eq-true_iff _ 0).1 s0 in
+  rw es (subst (λ q. Rep c (jdbl p (jac X1 Y1 Z1)) q) (add-self c x1 y1)
+    (dbl-rep c inv X1 Y1 Z1 (affine x1 y1) r1))
+add-same-x c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 false e =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let ds = diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 in
+  let n12 : ¬ (y1 ≡ y2) = (eqb-eq-false_iff y1 y2).0 e in
+  let sn : ¬ (js p Y1 Z1 Y2 Z2 ≡ 0) = λ s0.
+    n12 ((zero-diff c inv (js p Y1 Z1 Y2 Z2) y2 y1 (Z1 * Z1 * Z1 * (Z2 * Z2 * Z2)) (mod-lt _ ps) r2.5 r1.5
+      (nz-w3 c inv Z1 Z2 r1 r2) ds.1).0 s0) in
+  let es : eqb (js p Y1 Z1 Y2 Z2) 0 ≡ false = (eqb-eq-false_iff _ 0).1 sn in
+  rw es (mod-lt _ ps, mod-lt _ ps, refl)
+
+-- Both affine.
+add-at : (c : Which) → Inverts c → (X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 : ℕ)
+    → Rep c (jac X1 Y1 Z1) (affine x1 y1) → Rep c (jac X2 Y2 Z2) (affine x2 y2)
+    → (b : Bool) → eqb x1 x2 ≡ b
+    → Rep c
+        (cond (eqb (jh (prime c) X1 Z1 X2 Z2) 0)
+          (cond (eqb (js (prime c) Y1 Z1 Y2 Z2) 0) (jdbl (prime c) (jac X1 Y1 Z1)) (jinf (prime c)))
+          (jchord (prime c) X1 Y1 Z1 X2 Y2 Z2))
+        (cond b (cond (eqb y1 y2) (double_at c x1 y1) infinity)
+          (through c (sub_mod (prime c) y2 y1 * inverse (prime c) (sub_mod (prime c) x2 x1) % prime c) x1 y1 x2))
+add-at c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 true e =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let ds = diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 in
+  let x12 : x1 ≡ x2 = (eqb-eq-true_iff x1 x2).0 e in
+  let h0 : jh p X1 Z1 X2 Z2 ≡ 0 =
+    (zero-diff c inv (jh p X1 Z1 X2 Z2) x2 x1 (Z1 * Z1 * (Z2 * Z2)) (mod-lt _ ps) r2.4 r1.4
+      (nz-w2 c inv Z1 Z2 r1 r2) ds.0).1 x12 in
+  let eh : eqb (jh p X1 Z1 X2 Z2) 0 ≡ true = (eqb-eq-true_iff _ 0).1 h0 in
+  rw eh (add-same-x c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 (eqb y1 y2) refl)
+add-at c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 false e =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let ds = diffs c X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 in
+  let n12 : ¬ (x1 ≡ x2) = (eqb-eq-false_iff x1 x2).0 e in
+  let hn : ¬ (jh p X1 Z1 X2 Z2 ≡ 0) = λ h0.
+    n12 ((zero-diff c inv (jh p X1 Z1 X2 Z2) x2 x1 (Z1 * Z1 * (Z2 * Z2)) (mod-lt _ ps) r2.4 r1.4
+      (nz-w2 c inv Z1 Z2 r1 r2) ds.0).0 h0) in
+  let eh : eqb (jh p X1 Z1 X2 Z2) 0 ≡ false = (eqb-eq-false_iff _ 0).1 hn in
+  rw eh (add-chord c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 n12)
+
+-- P + Q.
+pub add-rep : (c : Which) → Inverts c → (X1 Y1 Z1 X2 Y2 Z2 : ℕ) (P Q : Point)
+    → Rep c (jac X1 Y1 Z1) P → Rep c (jac X2 Y2 Z2) Q
+    → Rep c (jadd (prime c) (jac X1 Y1 Z1) (jac X2 Y2 Z2)) (add c P Q)
+add-rep c inv X1 Y1 Z1 X2 Y2 Z2 infinity Q r1 r2 =
+  rw ((eqb-eq-true_iff Z1 0).1 r1.2) r2
+add-rep c inv X1 Y1 Z1 X2 Y2 Z2 (affine x1 y1) infinity r1 r2 =
+  rw ((eqb-eq-false_iff Z1 0).1 r1.3, (eqb-eq-true_iff Z2 0).1 r2.2) r1
+add-rep c inv X1 Y1 Z1 X2 Y2 Z2 (affine x1 y1) (affine x2 y2) r1 r2 =
+  rw ((eqb-eq-false_iff Z1 0).1 r1.3, (eqb-eq-false_iff Z2 0).1 r2.3)
+    (add-at c inv X1 Y1 Z1 x1 y1 X2 Y2 Z2 x2 y2 r1 r2 (eqb x1 x2) refl)

@@ -1,0 +1,31 @@
+-- exo_bignum_rt's elements as plain numbers: the goals of the wrappers in src/point.rt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Elems ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Nat use mod-lt
+from Rattle.exo_bignum_rt.specs use Fits, Mod, plain
+from Rattle.exo_ecdsa_rt.crate.needs use point-sub-returns-goal
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use sub-is
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use sub_mod
+from std.List use List
+from std.Path use ◌≡◌
+
+-- A modulus with an element that fits is above 0, and plain values are below it.
+pub fits-pos : (md : Mod) (a : List ℕ) → Fits md a → 0 < md.value
+fits-pos md a f = omega (f.1)
+
+pub plain-lt : (md : Mod) (a e : List ℕ) → Fits md a → plain md e < md.value
+plain-lt md a e f = mod-lt _ (fits-pos md a f)
+
+pub sub-plain : (md : Mod) (r a b : List ℕ) → Fits md a
+    → (plain md r + plain md b) % md.value ≡ plain md a
+    → plain md r ≡ sub_mod md.value (plain md a) (plain md b)
+sub-plain md r a b f e =
+  sub-is md.value (plain md r) (plain md a) (plain md b) (plain-lt md a r f) (plain-lt md a a f) (plain-lt md a b f) e
+
+pub point-sub-returns {𝓁} : point-sub-returns-goal {𝓁}
+point-sub-returns known = λ fa fb.
+  let s = known.sub.ensures.value fa fb in
+  (s.0, sub-plain known.args.m.now known.sub.result known.args.a.now known.args.b.now fa s.1)

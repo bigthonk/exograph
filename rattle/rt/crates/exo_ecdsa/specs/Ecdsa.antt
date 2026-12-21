@@ -56,11 +56,6 @@ be_from acc (x ∷ rest) = be_from (acc * 256 + x) rest
 abbrev pub be : List ℕ → ℕ
 be bytes = be_from 0 bytes
 
--- The number of little-endian 64-bit limbs.
-abbrev pub limbs : List ℕ → ℕ
-limbs [] = 0
-limbs (x ∷ rest) = x + 0x10000000000000000 * limbs rest
-
 -- ---- Arithmetic modulo m
 
 -- b^e modulo m, by halving e; `fuel` bounds the steps (one per bit of e).
