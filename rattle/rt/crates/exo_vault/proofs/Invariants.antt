@@ -4,13 +4,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from std.List use map
+
 from native.List use get_elem?
 from RattleGenerated.Prelude use Option
 from Rattle.exo_vault_rt.types use model-Stamp as Stamp, date-NoteDate as NoteDate
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take, ◌∷◌, []
-from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
+from Rattle.exo_vault_rt.specs use strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
     is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
 from Rattle.exo_vault_rt.crate.given use
     text-count_lines-given, text-split_lines-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
@@ -26,7 +28,7 @@ from Rattle.exo_vault_rt.crate.given use
     anchor-decode_bytes-given, anchor-decode_with_hashes-given, anchor-commit_marker-given,
     anchor-third_segment_end-given, anchor-has_empty_segment-given, anchor-slashes_end-given,
     anchor-longest_id-given, anchor-starts_with_bytes-given, anchor-all_digits-given, anchor-number-given,
-    anchor-dash_l-given, anchor-hash_at-given, text-space_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
+    anchor-dash_l-given, anchor-hash_at-given, anchor-first_from-given, text-space_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
     anchor-impl-Fragments-is_utf8_after-given,
     parse-run_of-given, parse-title_of-given, parse-read_anchors-given, parse-read_links-given,
     parse-first_not_before-given, parse-blank_spans-given, parse-parse_text-given
@@ -43,7 +45,11 @@ text-count_lines = record {
 abbrev pub text-split_lines {𝓁} : text-split_lines-given {𝓁, _}
 text-split_lines = record {
   loop-i = λ now.
-    (now.i ≤ now.end) × (now.end ≤ length now.bytes.now) × (length now.lines ≡ newlines (take now.i now.bytes.now));
+    (now.i ≤ now.end) × (now.end ≤ length now.bytes.now) × (length now.lines ≡ newlines (take now.i now.bytes.now))
+    × (now.start ≤ now.i) × ((now.start ≡ 0) ⊎ (byte_is now.bytes.now (now.start - 1) 10 ≡ true))
+    × (map (λ l. l.now) now.lines
+        ++ map strip_cr (prepend (drop now.start (take now.i now.bytes.now)) (pieces (drop now.i (take now.end now.bytes.now))))
+      ≡ map strip_cr (pieces (take now.end now.bytes.now)));
   loop-i-measure = λ now. now.end - now.i;
 }
 
@@ -249,7 +255,9 @@ abbrev pub anchor-decode_with_hashes {𝓁} : anchor-decode_with_hashes-given {�
 anchor-decode_with_hashes = record {
   loop-i = λ now.
     (now.i ≤ length now.bytes.now) × (length now.out ≤ now.i) × (length now.hashes ≤ now.i)
-    × (length now.bytes.now ≡ length now.text.now);
+    × (now.bytes.now ≡ now.text.now)
+    × (now.out ++ decode (drop now.i now.bytes.now) ≡ decode now.bytes.now)
+    × HashesBelow now.bytes.now now.base now.i now.hashes;
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
@@ -326,6 +334,14 @@ anchor-hash_at = record {
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
+abbrev pub anchor-first_from {𝓁} : anchor-first_from-given {𝓁, _}
+anchor-first_from = record {
+  loop-i = λ now. (now.from ≤ now.i)
+    × (now.from + upto (starts now.needle.now) (drop now.from now.bytes.now)
+      ≡ now.i + upto (starts now.needle.now) (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
 abbrev pub anchor-longest_id {𝓁} : anchor-longest_id-given {𝓁, _}
 anchor-longest_id = record {
   loop-k = λ now. (now.k ≤ length now.repo_ids.now) × (now.bytes.now ≡ now.location.now)
@@ -343,7 +359,8 @@ anchor-plain_start = record {
 abbrev pub anchor-utf8_suffixes {𝓁} : anchor-utf8_suffixes-given {𝓁, _}
 anchor-utf8_suffixes = record {
   loop-j = λ now.
-    (now.j ≤ now.n) × (now.n ≡ length now.decoded.now) × (length now.utf8_from ≡ now.n + 1);
+    (now.j ≤ now.n) × (now.n ≡ length now.decoded.now) × (length now.utf8_from ≡ now.n + 1)
+    × SuffixesFrom now.decoded.now now.j now.utf8_from;
   loop-j-measure = λ now. now.j;
 }
 

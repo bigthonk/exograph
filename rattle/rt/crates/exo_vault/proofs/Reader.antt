@@ -1,0 +1,241 @@
+-- Why `LineAnchors` answers what `anchor::parse` answers: facts about searches that start
+-- later, and about tokens read from a later offset.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, length, take, ltb, leb, cond, true, false, inl, inr, ◌⊎◌
+from native.List use drop, get_elem?, drop_of_length-le, drop-drop, length-take_of_le
+from std.Option use none, some
+from std.Path use ap, sym, subst, refl, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_vault_rt.specs use upto, starts, decode_n, escape, empty_segment, place_of, is_space, token_of,
+    marker_below, commit_marker, byte_is, run_len, is_digit, decode
+from native.List use drop-take, length-drop
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleGenerated.Prelude use None, Some, ◌++◌, ◌&&◌
+from Rattle.exo_vault_rt.crate.proofs.Scan use get-drop-at
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
+from Rattle.exo_vault_rt.crate.proofs.Anchor use starts-length
+
+-- ---- The first position whose suffix passes `p`
+
+-- Where the suffix fails, the search goes on to the next byte.
+pub upto-step : (p : List ℕ → Bool) (xs : List ℕ) (i : ℕ) → i < length xs → p (drop i xs) ≡ false
+  → upto p (drop i xs) ≡ suc (upto p (drop (i + 1) xs))
+upto-step p xs i lt miss = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (inside-some xs i lt gone)
+  | inr got ↦
+      let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+      grind (split, miss)
+  ]
+
+-- Where it passes, the search stops.
+pub upto-stop : (p : List ℕ → Bool) (xs : List ℕ) (i : ℕ) → i < length xs → p (drop i xs) ≡ true
+  → upto p (drop i xs) ≡ 0
+upto-stop p xs i lt hit = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (inside-some xs i lt gone)
+  | inr got ↦
+      let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+      grind (split, hit)
+  ]
+
+-- Past the end there is nothing to search.
+pub upto-end : (p : List ℕ → Bool) (xs : List ℕ) (i : ℕ) → length xs ≤ i → upto p (drop i xs) ≡ 0
+upto-end p xs i le = let e : drop i xs ≡ [] = drop_of_length-le xs le in grind (e)
+
+-- A search from `k` positions later, before what was found, finds the same.
+pub upto-drop : (p : List ℕ → Bool) (ys : List ℕ) (k : ℕ) → k ≤ upto p ys → k + upto p (drop k ys) ≡ upto p ys
+upto-drop p ys zero _ = grind
+upto-drop p [] (suc k) le = absurd (grind (le))
+upto-drop p (y ∷ r) (suc k) le = elim (bool-cases (p (y ∷ r))) [
+    inl hit ↦ absurd (grind (le, hit))
+  | inr miss ↦
+      let ih = upto-drop p r k (grind (le, miss)) in
+      grind (ih, miss)
+  ]
+
+-- The same, at offsets of `xs`: from `s` between `f` and what the search from `f` found.
+pub upto-later : (p : List ℕ → Bool) (xs : List ℕ) (f s : ℕ) → f ≤ s → s ≤ f + upto p (drop f xs)
+  → s + upto p (drop s xs) ≡ f + upto p (drop f xs)
+upto-later p xs f s lo hi =
+  let k = s - f in
+  let at : drop s xs ≡ drop k (drop f xs) =
+    let e : f + k ≡ s = omega lo in subst (λ n. drop n xs ≡ drop k (drop f xs)) e (sym (drop-drop k f xs)) in
+  let d = upto-drop p (drop f xs) k (omega hi) in
+  grind (at, d, lo)
+
+-- ---- A search in the first `k` bytes
+
+-- A text that starts with `n` keeps it in its first `k` bytes, when `n` fits.
+pub starts-take : (n ys : List ℕ) (k : ℕ) → starts n ys ≡ true → length n ≤ k → starts n (take k ys) ≡ true
+starts-take [] ys k _ _ = refl
+starts-take (m ∷ ms) [] k h _ = absurd (grind (h))
+starts-take (m ∷ ms) (y ∷ r) zero _ le = absurd (grind (le))
+starts-take (m ∷ ms) (y ∷ r) (suc k) h le =
+  let ih = starts-take ms r k (grind (h)) (grind (le)) in grind (h, ih)
+
+-- What the first `k` bytes start with, the text does.
+pub starts-take-up : (n ys : List ℕ) (k : ℕ) → starts n (take k ys) ≡ true → starts n ys ≡ true
+starts-take-up [] ys k _ = refl
+starts-take-up (m ∷ ms) [] k h = absurd (grind (h))
+starts-take-up (m ∷ ms) (y ∷ r) zero h = absurd (grind (h))
+starts-take-up (m ∷ ms) (y ∷ r) (suc k) h =
+  let ih = starts-take-up ms r k (grind (h)) in grind (h, ih)
+
+-- The first `n` in the first `k` bytes: the first `n` when it ends by `k`, else `k`.
+pub upto-take : (n ys : List ℕ) (k : ℕ) → 1 ≤ length n → k ≤ length ys
+  → upto (starts n) (take k ys) ≡ cond (leb (upto (starts n) ys + length n) k) (upto (starts n) ys) k
+upto-take n ys zero one _ = grind (one)
+upto-take n [] (suc k) one le = absurd (grind (le))
+upto-take n (y ∷ r) (suc k) one le =
+  let ih = upto-take n r k one (grind (le)) in
+  elim (bool-cases (starts n (y ∷ r))) [
+    inl hit ↦ elim (bool-cases (leb (length n) (suc k))) [
+        inl fits ↦
+          let kept : starts n (y ∷ take k r) ≡ true = starts-take n (y ∷ r) (suc k) hit (grind (fits)) in
+          grind (hit, kept, fits)
+      | inr long ↦
+          let lost : starts n (y ∷ take k r) ≡ false = elim (bool-cases (starts n (y ∷ take k r))) [
+              inl h ↦ absurd (
+                let l = starts-length n (y ∷ take k r) h in
+                let lt = length-take_of_le k r (grind (le)) in
+                grind (l, long, lt))
+            | inr h ↦ h
+            ] in
+          grind (hit, lost, long, ih)
+      ]
+  | inr miss ↦
+      let lost : starts n (y ∷ take k r) ≡ false = elim (bool-cases (starts n (y ∷ take k r))) [
+          inl h ↦ absurd (grind (miss, starts-take-up n (y ∷ r) (suc k) h))
+        | inr h ↦ h
+        ] in
+      grind (miss, lost, ih)
+  ]
+
+-- The first `a` bytes of the first `b`, when `a ≤ b`.
+pub take-le : (a b : ℕ) (xs : List ℕ) → a ≤ b → take a (take b xs) ≡ take a xs
+take-le zero b xs _ = grind
+take-le (suc a) zero xs le = absurd (grind (le))
+take-le (suc a) (suc b) [] _ = grind
+take-le (suc a) (suc b) (x ∷ r) le = let ih = take-le a b r (grind (le)) in grind (ih)
+
+-- ---- A `//` makes an empty segment
+
+-- Neither `/` of a `//` can be part of an escape, so the decoded bytes hold it too.
+pub decode-slashes : (n : ℕ) (xs : List ℕ) (s : ℕ) → length xs ≤ n → starts (47 ∷ 47 ∷ []) (drop s xs) ≡ true
+  → (a : List ℕ) × (b : List ℕ) × (decode_n n xs ≡ a ++ 47 ∷ 47 ∷ b)
+decode-slashes zero xs s le h = absurd (let e : xs ≡ [] = grind (le) in grind (e, h))
+decode-slashes (suc n) [] s le h = absurd (grind (h))
+decode-slashes (suc n) (x ∷ []) zero le h = absurd (grind (h))
+decode-slashes (suc zero) (x ∷ y ∷ more) zero le h = absurd (grind (le))
+decode-slashes (suc (suc m)) (x ∷ y ∷ more) zero le h = ([], decode_n m more, grind (h))
+decode-slashes (suc n) (x ∷ rest) (suc zero) le h = elim (opt-cases (escape (x ∷ rest))) [
+    inl gone ↦ (let ih = decode-slashes n rest 0 (grind (le)) (grind (h)) in
+          (x ∷ ih.0, ih.1, grind (gone, ih.2)))
+  | inr found ↦ absurd (grind (found.1, h))
+  ]
+decode-slashes (suc n) (x ∷ rest) (suc (suc zero)) le h = elim (opt-cases (escape (x ∷ rest))) [
+    inl gone ↦ (let ih = decode-slashes n rest 1 (grind (le)) (grind (h)) in
+          (x ∷ ih.0, ih.1, grind (gone, ih.2)))
+  | inr found ↦ absurd (grind (found.1, h))
+  ]
+decode-slashes (suc n) (x ∷ rest) (suc (suc (suc s))) le h = elim (opt-cases (escape (x ∷ rest))) [
+    inl gone ↦ (let ih = decode-slashes n rest (suc (suc s)) (grind (le)) (grind (h)) in
+          (x ∷ ih.0, ih.1, grind (gone, ih.2)))
+  | inr found ↦
+      let two : 2 + s ≡ suc (suc s) = omega in
+      let at : drop s (drop 2 rest) ≡ drop (suc (suc s)) rest = drop-drop s 2 rest ∙ ap (λ k. drop k rest) two in
+      let ih = decode-slashes n (drop 2 rest) s (let l = length-drop 2 rest in grind (le, l)) (grind (h, at)) in
+      (found.0 ∷ ih.0, ih.1, grind (found.1, ih.2))
+  ]
+
+-- Bytes that hold `//` have an empty segment.
+pub empty-slashes : (start : Bool) (a b : List ℕ) → empty_segment start (a ++ 47 ∷ 47 ∷ b) ≡ true
+empty-slashes start [] b = grind
+empty-slashes start (x ∷ a) b =
+  let t = empty-slashes true a b in
+  let f = empty-slashes false a b in
+  grind (t, f)
+
+-- A place that holds `//` is not one.
+pub slashes-none : {S : Type 0} (txt : S → List ℕ) (ids : List S) (xs : List ℕ) (s : ℕ)
+  → starts (47 ∷ 47 ∷ []) (drop s xs) ≡ true → place_of txt ids xs ≡ None
+slashes-none txt ids xs s h =
+  let d = decode-slashes (length xs) xs s (omega) h in
+  let e = empty-slashes true d.0 d.1 in
+  elim (bool-cases (is_utf8 (decode xs))) [
+    inl good ↦ grind (good, d.2, e)
+  | inr bad ↦ grind (bad)
+  ]
+
+-- ---- The token and its marker from a later offset
+
+-- What the token read from `t0` holds from `s` on is the token read from `s`.
+pub token-later : (line : List ℕ) (t0 s e : ℕ) → e ≡ t0 + upto is_space (drop t0 line) → t0 ≤ s → s ≤ e
+  → (e ≡ s + upto is_space (drop s line)) × (drop s (take e line) ≡ token_of (drop s line))
+token-later line t0 s e is lo hi =
+  let later = upto-later is_space line t0 s lo (omega (is, hi)) in
+  let e2 : e ≡ s + upto is_space (drop s line) = is ∙ sym later in
+  let u : e - s ≡ upto is_space (drop s line) = omega e2 in
+  (e2, drop-take s e line ∙ ap (λ n. take n (drop s line)) u)
+
+-- Either no marker or one.
+pub marker-cases : (o : Option (ℕ × ℕ)) → (o ≡ None) ⊎ ((m : ℕ × ℕ) × (o ≡ Some m))
+marker-cases None = inl refl
+marker-cases (Some m) = inr (m, refl)
+
+-- The commit marker that ends below `m + k` and starts at `k` or later, from `k`.
+abbrev pub cut_marker : ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)
+cut_marker k None = None
+cut_marker k (Some m) = cond (leb k m.0) (Some (m.0 - k, m.1)) None
+
+-- A marker found below `n` is below `n`.
+pub marker-below : (xs : List ℕ) (n : ℕ) (m : ℕ × ℕ) → marker_below xs n ≡ Some m → m.0 < n
+marker-below xs zero m h = absurd (grind (h))
+marker-below xs (suc k) m h =
+  elim (bool-cases (byte_is xs k 64 && leb 7 (run_len is_digit (drop (k + 1) xs)))) [
+    inl hit ↦ grind (h, hit)
+  | inr miss ↦ let ih = marker-below xs k m (grind (h, miss)) in omega ih
+  ]
+
+-- The markers of the bytes from `k` are those of all the bytes at `k` or later.
+pub below-drop : (xs : List ℕ) (k m : ℕ) → marker_below (drop k xs) m ≡ cut_marker k (marker_below xs (m + k))
+below-drop xs k zero = elim (marker-cases (marker_below xs k)) [
+    inl gone ↦ grind (gone)
+  | inr got ↦ let lt = marker-below xs k got.0 got.1 in grind (got.1, lt)
+  ]
+below-drop xs k (suc m) =
+  let ih = below-drop xs k m in
+  let at = get-drop-at xs k m in
+  let sum : k + (m + 1) ≡ m + k + 1 = omega in
+  let rest : drop (m + 1) (drop k xs) ≡ drop (m + k + 1) xs = drop-drop (m + 1) k xs ∙ ap (λ n. drop n xs) sum in
+  let n : suc m + k ≡ suc (m + k) = omega in
+  elim (bool-cases (byte_is xs (m + k) 64 && leb 7 (run_len is_digit (drop (m + k + 1) xs)))) [
+    inl hit ↦ grind (hit, at, rest, n)
+  | inr miss ↦ grind (miss, at, rest, n, ih)
+  ]
+
+-- The same for the whole bytes from `k`.
+pub marker-drop : (xs : List ℕ) (k : ℕ) → k ≤ length xs
+  → commit_marker (drop k xs) ≡ cut_marker k (commit_marker xs)
+marker-drop xs k le =
+  let d = below-drop xs k (length xs - k) in
+  let l = length-drop k xs in
+  let n : length xs - k + k ≡ length xs = omega le in
+  grind (d, l, n)
+
+-- ---- Slices of slices
+
+-- The first `a` bytes from `s` are the bytes from `s` of the first `s + a`.
+pub take-drop-at : (a s : ℕ) (xs : List ℕ) → take a (drop s xs) ≡ drop s (take (s + a) xs)
+take-drop-at a s xs =
+  let e : s + a - s ≡ a = omega in
+  sym (drop-take s (s + a) xs ∙ ap (λ n. take n (drop s xs)) e)
+
+-- A byte before `k` is the same in the first `k` bytes.
+pub take-get : (k i : ℕ) (xs : List ℕ) → i < k → get_elem? (take k xs) i ≡ get_elem? xs i
+take-get zero i xs lt = absurd (grind (lt))
+take-get (suc k) i [] _ = grind
+take-get (suc k) zero (x ∷ r) _ = grind
+take-get (suc k) (suc i) (x ∷ r) lt = let ih = take-get k i r (grind (lt)) in grind (ih)

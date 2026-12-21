@@ -6,7 +6,15 @@ from Rattle.exo_vault_rt.specs use count_lines, lines_after, newlines
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from native.List use get_elem?, take-length
 from std.Option use some
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, sym, ◌∙◌, subst, refl
+from Rattle.exo_vault_rt.specs use prepend, onto, byte_is
+from std.List use map
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use ◌⊎◌, inl, inr, ◌<◌
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii
+from Rattle.exo_vault_rt.crate.proofs.Anchor use byte-at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 
 pub newlines-snoc : (xs : List ℕ) (x : ℕ) → newlines (xs ++ x ∷ []) ≡ newlines xs + cond (eqb x 10) 1 0
 newlines-snoc [] x = grind
@@ -49,3 +57,34 @@ count-other xs x ne found other =
   let e = last-split xs x ne found in
   ap (lines_after false) e ∙ lines_after-other false (take (length xs - 1) xs) x other
     ∙ ap (λ l. l + 1) (grind (newlines-snoc (take (length xs - 1) xs) x, other, e, take-length xs))
+
+-- ---- Why `text::split_lines` gives `text_lines`: the bytes read since the last line feed
+-- go in front of the first piece of the rest.
+
+-- A line feed ends the run.
+pub prepend-open : (cur : List ℕ) (ps : List (List ℕ)) → prepend cur ([] ∷ ps) ≡ cur ∷ ps
+prepend-open [] ps = refl
+prepend-open (x ∷ cur) ps = ap (onto x) (prepend-open cur ps)
+
+-- Another byte joins it.
+pub prepend-snoc : (cur : List ℕ) (x : ℕ) (ps : List (List ℕ)) → prepend (cur ++ x ∷ []) ps ≡ prepend cur (onto x ps)
+prepend-snoc [] x ps = refl
+prepend-snoc (y ∷ cur) x ps = ap (onto y) (prepend-snoc cur x ps)
+
+pub map-snoc : {A B : Type 0} (f : A → B) (xs : List A) (x : A) → map f (xs ++ x ∷ []) ≡ map f xs ++ f x ∷ []
+map-snoc f [] x = refl
+map-snoc f (a ∷ rest) x = ap (λ l. f a ∷ l) (map-snoc f rest x)
+
+-- The start of the text, or just after a line feed, is a character boundary.
+pub nl-boundary : (xs : List ℕ) (s : ℕ) → is_utf8 xs ≡ true → s ≤ length xs
+  → (s ≡ 0) ⊎ (byte_is xs (s - 1) 10 ≡ true) → IsBoundary xs s
+nl-boundary xs s utf fits at = elim at [
+    inl zero_ ↦ (fits, λ byte pos got. absurd (omega (pos, zero_)))
+  | inr nl ↦ elim (same_or_not s 0) [
+      inl zero_ ↦ (fits, λ byte pos got. absurd (omega (pos, zero_)))
+    | inr more ↦
+        let b = after_ascii xs (s - 1) 10 utf (byte-at xs (s - 1) 10 nl) (omega) in
+        let e : suc (s - 1) ≡ s = omega (more) in
+        subst (λ k. IsBoundary xs k) e b
+    ]
+  ]

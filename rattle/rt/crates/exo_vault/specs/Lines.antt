@@ -1,7 +1,9 @@
 -- Counting lines, the twin of `text::count_lines`.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌+◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌+◌, ◌∷◌, ◌-◌, ltb, ◌&&◌, length, take
+from std.List use map
+from Rattle.exo_vault_rt.specs.Patterns use byte_is
 
 -- The lines of `bytes` when `started` says whether a line has started and no line feed
 -- (byte 10) has ended it yet: each line feed ends one, and an open line at the end
@@ -19,3 +21,37 @@ count_lines bytes = lines_after false bytes
 abbrev pub newlines : List ℕ → ℕ
 newlines [] = 0
 newlines (b ∷ rest) = cond (eqb b 10) 1 0 + newlines rest
+
+-- ---- `text::split_lines`
+
+-- `xs` ends with the byte `b`.
+abbrev pub ends_with : List ℕ → ℕ → Bool
+ends_with xs b = ltb 0 (length xs) && byte_is xs (length xs - 1) b
+
+-- `line` without one `\r` (byte 13) at its end.
+abbrev pub strip_cr : List ℕ → List ℕ
+strip_cr line = cond (ends_with line 13) (take (length line - 1) line) line
+
+-- The byte `b` put in front of the first piece.
+abbrev pub onto : ℕ → List (List ℕ) → List (List ℕ)
+onto b [] = (b ∷ []) ∷ []
+onto b (l ∷ ls) = (b ∷ l) ∷ ls
+
+-- The pieces of `bytes` between line feeds (byte 10): one more than it has line feeds.
+abbrev pub pieces : List ℕ → List (List ℕ)
+pieces [] = [] ∷ []
+pieces (b ∷ rest) = cond (eqb b 10) ([] ∷ pieces rest) (onto b (pieces rest))
+
+-- The bytes `cur` put in front of the first piece.
+abbrev pub prepend : List ℕ → List (List ℕ) → List (List ℕ)
+prepend [] ps = ps
+prepend (x ∷ cur) ps = onto x (prepend cur ps)
+
+-- Where the text's last line ends: before the line feed the text ends with, if it does.
+abbrev pub body_end : List ℕ → ℕ
+body_end xs = cond (ends_with xs 10) (length xs - 1) (length xs)
+
+-- The lines of a text: none for empty text; else the pieces of the text up to `body_end`,
+-- each without a `\r` at its end.
+abbrev pub text_lines : List ℕ → List (List ℕ)
+text_lines xs = cond (eqb (length xs) 0) [] (map strip_cr (pieces (take (body_end xs) xs)))

@@ -37,6 +37,37 @@ fn split_lines_matches_the_line_count() {
 #[test]
 
 #[unconfined]
+fn split_lines_is_the_text_split_at_line_feeds() {
+    // Every text of up to six characters from `a`, `\n`, `\r` and `é`, against the
+    // reference reading of `specs.text_lines`: no lines for empty text, else the text
+    // without one last `\n`, split at `\n`, each line without one last `\r`.
+    let alphabet = ["a", "\n", "\r", "é"];
+    let mut texts = vec![String::new()];
+    let mut all = vec![String::new()];
+    for _ in 0..6 {
+        let mut longer = Vec::new();
+        for text in &texts {
+            for c in alphabet {
+                longer.push(format!("{text}{c}"));
+            }
+        }
+        all.extend(longer.iter().cloned());
+        texts = longer;
+    }
+    for text in &all {
+        let expected: Vec<&str> = if text.is_empty() {
+            Vec::new()
+        } else {
+            let body = text.strip_suffix('\n').unwrap_or(text);
+            body.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
+        };
+        assert_eq!(split_lines(text), expected, "{text:?}");
+    }
+}
+
+#[test]
+
+#[unconfined]
 fn characters_around_an_offset() {
     let s = "aé日😀z";
     assert_eq!(char_at(s, 0), Some('a'));

@@ -1,5 +1,7 @@
 //! Lines of a text, and the small scanning helpers the readers share.
 
+ghost { from std.List use map };
+
 /// The number of lines in a file content: the number of `\n` bytes, plus one when the
 /// content does not end with one. Empty content has 0. (The reference's
 /// `text::count_lines`.)
@@ -28,19 +30,30 @@ pub fn count_lines(bytes: &[u8]) -> u64
 
 /// `line` without one `\r` at its end.
 #[total]
-fn without_cr(line: &str) -> &str {
-    match line.strip_suffix('\r') {
-        Some(kept) => kept,
-        None => line,
+fn without_cr(line: &str) -> &str
+    ensures { result.now ≡ specs.strip_cr line.now }
+{
+    let bytes = line.as_bytes();
+    let n = bytes.len();
+    if n > 0 && bytes[n - 1] == b'\r' {
+        // `\r` is one byte of its own in UTF-8, so the cut is a character boundary.
+        match line.get(..n - 1) {
+            Some(kept) => kept,
+            None => line,
+        }
+    } else {
+        line
     }
 }
 
 /// Splits text into lines the way line numbers count them: at `\n`, without the line
 /// end and without a `\r` before it. Text that ends with a line feed has no empty last
-/// line, so the number of lines equals [`count_lines`] (proved).
+/// line, so the number of lines equals [`count_lines`] (proved), and the lines are
+/// `specs.text_lines` of the text (proved).
 #[total]
 pub fn split_lines(text: &str) -> Vec<&str>
     ensures { length result ≡ specs.count_lines text.now }
+    ensures lines { map (λ l. l.now) result ≡ specs.text_lines text.now }
 {
     let mut lines = Vec::new();
     let bytes = text.as_bytes();
