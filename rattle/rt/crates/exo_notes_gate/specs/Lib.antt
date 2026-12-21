@@ -540,8 +540,8 @@ CodeReadEnd g r e =
 --   it ends at the code the row names (`row_end`);
 -- - a relation link's is a relation row of that line: its name is the row's type, and
 --   it ends at a place of the note the row points at, with the row's line id;
--- - an evidence link's is the observation row of that line and a row of the read-set of
---   that line's write, which the gate shows: it ends at the note a `note` read names or
+-- - an evidence link's is an observation row of that line and a row of the read-set of
+--   that row's write, which the gate shows: it ends at the note a `note` read names or
 --   at the code a `code` or `commit` read's target spells.
 abbrev pub RowOf : Gate → LinkKind → ℕ → ℕ → LinkEnd → Option (List ℕ) → Option AnchorAt → Type 0
 RowOf g LinkKind.Anchor id line e name anchor =

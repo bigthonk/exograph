@@ -245,7 +245,7 @@ module, no axiom.
        it has no anchor, and it ends at a place of the note the row points at
        (`NoteAt` of `to_note`) with the row's line id (`opt_str` of `to_line_id`:
        none when the row names no line);
-     - an evidence link from the observation row of that line and a row of the
+     - an evidence link from an observation row of that line and a row of the
        read-set of that row's write (`r.write ≡ o.write`), which is `WriteSeen`; it
        has no name and no anchor, and its end is either the note a `note` read names,
        as a whole (its vault, path and pin; `NoteReadEnd`), or the end in code of the
@@ -692,8 +692,8 @@ In `tests/queries.rt`:
 - `PathGlob` matches what the twin's matches; `is_note_path` agrees with the twin's;
   `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
   doubled at the end, and on mixed cases; `fragment_lines` agrees with
-  `exo_vault::Fragment::from_text` on 22 fragments (empty numbers, zero, reversed,
-  three parts, `u32::MAX` and one past it, leading zeros, lower case, a non-ASCII
+  `exo_vault::Fragment::from_text` on 24 fragments (empty numbers, zero, reversed,
+  three parts, `u32::MAX` and one past it, in either number of a span, leading zeros, lower case, a non-ASCII
   digit), and gives no span for five byte strings that are not UTF-8.
 
 And for every chain:

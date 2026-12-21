@@ -99,7 +99,7 @@ fn names_paths_and_trims_are_the_twins() {
 fn fragment_lines_is_the_twins() {
     for f in [
         "L", "L0", "L1", "L5-L3", "L3-L5", "L1-", "L-L2", "L1-L2-L3", "L4294967295", "L4294967296",
-        "L4294967295-L4294967295", "L42949672950", "l1", "L01", "L1-L01", "L+1", "L1-L1", "x", "", "L1 ", "LL1",
+        "L4294967295-L4294967295", "L1-L4294967296", "L4294967296-L5", "L42949672950", "l1", "L01", "L1-L01", "L+1", "L1-L1", "x", "", "L1 ", "LL1",
         "L\u{661}",
     ] {
         let twin = match exo_vault::Fragment::from_text(f) {
