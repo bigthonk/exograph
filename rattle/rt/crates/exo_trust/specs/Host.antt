@@ -86,8 +86,8 @@ v4 out cur (c ∷ cs) =
       (cond (eqb c 46 && ltb (length out) 3 && part_ok cur) (v4 (out ++ [ dec_value cur ]) [] cs)
         None)
 
--- The 4 bytes that dotted-decimal text spells (RFC 791's dotted form, without the
--- shorter and octal forms some parsers take).
+-- The 4 bytes that dotted-decimal text spells (RFC 3986, section 3.2.2's IPv4address:
+-- not the shorter or octal forms some parsers take).
 abbrev pub ipv4 : List ℕ → Option (List ℕ)
 ipv4 s = v4 [] [] s
 

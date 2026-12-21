@@ -260,7 +260,7 @@ New in the second follow-up. Each of these was refused by the proved build. The
 New in the third follow-up. Each of these was refused by the proved build:
 
 - `names_host`'s IP case reading `any_dns` (`check_leaf`'s `passes`);
-- `v6_end` allowing 7 groups with a `::` (`ltb 12` for `ltb 14`);
+- `v6_end` refusing 7 groups with a `::` (`ltb 12` for `ltb 14`);
 - `part_ok` allowing a leading zero on two digits (`ltb 2` for `ltb 1`: `part`'s `none`);
 - `v6` reading an IPv4 tail from after the dot rather than from the group's start
   (`ipv6`).
@@ -295,7 +295,7 @@ public signatures, and `verify_server` and `from_pem` do not reach them.
 The host readers differ from the twin's in shape, not in answers. The twin indexes,
 scans each part ahead, and stops early (a fourth digit, a ninth group). These walk
 the text once with `split_first`. They keep the part or group being read and check it
-when a separator or the end comes. They check the group count once, at the end. Both
+when a separator or the end comes. `ipv6` checks its group count once, at the end. Both
 refuse the same inputs, since a count over the limit stays over it. The random
 differential test checks this.
 

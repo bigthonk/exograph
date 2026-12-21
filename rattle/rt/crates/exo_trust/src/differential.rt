@@ -129,7 +129,7 @@ fn random_address(rng: &mut Lcg) -> String {
             if wrote {
                 out.push(':');
             }
-            out.push_str(GROUPS[rng.below(GROUPS.len() - 2)]);
+            out.push_str(GROUPS[rng.below(GROUPS.len())]);
             wrote = true;
             k += 1;
         }
@@ -172,6 +172,17 @@ fn random_hosts_agree_with_the_twin() {
         }
         assert_eq!(format!("{:?}", ours), format!("{:?}", exo_trust::parse_host(&host)), "{host}");
         round += 1;
+    }
+    // Names around the 253-byte limit, with and without a trailing dot.
+    let mut len = 248;
+    while len < 258 {
+        let mut name = "a.".repeat(len / 2);
+        name.truncate(len);
+        for host in [name.clone(), format!("{name}."), format!("{name}x"), format!("{name}..")] {
+            let theirs = exo_trust::parse_host(&host);
+            assert_eq!(format!("{:?}", parse_host(&host)), format!("{:?}", theirs), "{host}");
+        }
+        len += 1;
     }
     // The generators reach both kinds of host often, so the comparison is not vacuous.
     assert!(ips > 2000, "{ips} addresses");
