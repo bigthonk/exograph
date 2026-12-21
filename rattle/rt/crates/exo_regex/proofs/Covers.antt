@@ -1,0 +1,508 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Covers ⦃this_target : ThisTarget⦄ where
+
+-- Fragments of a program the other way (`specs.Covers`): every pair of a relation is a
+-- run through the fragment, put together from the runs through its parts.
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, ℕ, ⊤, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from native.List use get_elem?, take
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use
+    CharAt, ClassInst, CharInst, Copies, CopiesBetween, Covers, Covers2, HirMatches, InClass, InTurn, InTurnL, LookInst,
+    Means, Moves, MovesBy, OneOf, OneOfL, RepeatMeans, RunsIn, TablesHave, Times, forks
+from Rattle.exo_regex_rt.types use
+    Jump, Match, Split, class-ClassSet, compile-Inst, compile-Program, hir-Hir, hir-Hir-list-back, hir-Look
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+
+-- ---- Runs
+
+-- Two runs that stay inside, one after the other (the trace is newest first).
+pub runs-in-append : (p : compile-Program) (text : List ℕ) (lo hi pc at : ℕ) (t1 : List (ℕ × ℕ)) (q x : ℕ)
+    (t2 : List (ℕ × ℕ)) (pc' at' : ℕ)
+    → RunsIn p text lo hi pc at t1 q x → RunsIn p text lo hi q x t2 pc' at'
+    → RunsIn p text lo hi pc at (t2 ++ t1) pc' at'
+runs-in-append p text lo hi pc at t1 q x [] pc' at' first second =
+  subst (λ (y : ℕ). RunsIn p text lo hi pc at t1 y at') (sym second.0)
+    (subst (λ (y : ℕ). RunsIn p text lo hi pc at t1 q y) (sym second.1) first)
+runs-in-append p text lo hi pc at t1 q x (state ∷ t2) pc' at' first second =
+  ( runs-in-append p text lo hi pc at t1 q x t2 state.0 state.1 first second.0
+  , second.1, second.2, second.3 )
+
+-- A run that stays inside a range stays inside a wider one.
+pub runs-in-widen : (p : compile-Program) (text : List ℕ) (lo hi lo' hi' pc at : ℕ) (trace : List (ℕ × ℕ))
+    (pc' at' : ℕ) → lo' ≤ lo → hi ≤ hi' → RunsIn p text lo hi pc at trace pc' at'
+    → RunsIn p text lo' hi' pc at trace pc' at'
+runs-in-widen p text lo hi lo' hi' pc at [] pc' at' low high run = run
+runs-in-widen p text lo hi lo' hi' pc at (state ∷ trace) pc' at' low high run =
+  ( runs-in-widen p text lo hi lo' hi' pc at trace state.0 state.1 low high run.0
+  , omega (low, run.1), omega (high, run.2), run.3 )
+
+-- One move from `a` inside `a..a + 1`.
+pub run-one : (p : compile-Program) (text : List ℕ) (a i a' j : ℕ) → Moves p text a i a' j
+    → RunsIn p text a (a + 1) a i ((a, i) ∷ []) a' j
+run-one p text a i a' j moved = ((refl, refl), omega, omega, moved)
+
+-- The instruction the program has where the code has it.
+pub read-inst : (p : compile-Program) (insts : List compile-Inst) (a : ℕ) (inst : compile-Inst)
+    → p.insts ≡ insts → get_elem? insts a ≡ Some inst → get_elem? p.insts a ≡ Some inst
+read-inst p insts a inst same read = subst (λ (l : List compile-Inst). get_elem? l a ≡ Some inst) (sym same) read
+
+-- ---- Fragments
+
+-- No instruction: the empty span.
+pub covers-empty : (insts : List compile-Inst) (a : ℕ)
+    → Covers insts a a (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
+covers-empty insts a classes p text same have i j e = ([], (refl, e))
+
+-- What a relation implies, a fragment that covers it covers too.
+pub covers-weaken : (insts : List compile-Inst) (a b : ℕ) (M M' : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → ((classes : List class-ClassSet) (text : List ℕ) (i j : ℕ) → M' classes text i j → M classes text i j)
+    → Covers insts a b M → Covers insts a b M'
+covers-weaken insts a b M M' implies covers classes p text same have i j m =
+  covers classes p text same have i j (implies classes text i j m)
+
+-- One instruction at `a` whose move goes on to `a + 1` for every pair of `M`.
+pub covers-one : (insts : List compile-Inst) (a : ℕ) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → ((classes : List class-ClassSet) (p : compile-Program) (text : List ℕ) → p.insts ≡ insts
+        → TablesHave p classes → (i j : ℕ) → M classes text i j → Moves p text a i (a + 1) j)
+    → Covers insts a (a + 1) M
+covers-one insts a M step classes p text same have i j m =
+  ((a, i) ∷ [], run-one p text a i (a + 1) j (step classes p text same have i j m))
+
+-- Two fragments one after the other.
+pub covers-seq : (insts : List compile-Inst) (a m b : ℕ) (M1 M2 : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → a ≤ m → m ≤ b → Covers insts a m M1 → Covers insts m b M2
+    → Covers insts a b (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (k : ℕ) × M1 classes text i k × M2 classes text k j)
+covers-seq insts a m b M1 M2 am mb first second classes p text same have i j pair =
+  let r1 = first classes p text same have i pair.0 pair.1 in
+  let r2 = second classes p text same have pair.0 j pair.2 in
+  ( r2.0 ++ r1.0
+  , runs-in-append p text a b a i r1.0 m pair.0 r2.0 b j
+      (runs-in-widen p text a m a b a i r1.0 m pair.0 omega mb r1.1)
+      (runs-in-widen p text m b a b m pair.0 r2.0 b j am omega r2.1) )
+
+-- ---- Leaves
+
+pub covers-char : (insts : List compile-Inst) (a c : ℕ) → CharInst insts a c
+    → Covers insts a (a + 1) (Means (hir-Hir.Char c))
+covers-char insts a c read = covers-one insts a (Means (hir-Hir.Char c))
+  (λ classes p text same have i j m.
+    (compile-Inst.Char c, read-inst p insts a (compile-Inst.Char c) same read, (refl, m.0, m.1, m.2)))
+
+pub covers-class : (insts : List compile-Inst) (a index : ℕ) → ClassInst insts a index
+    → Covers insts a (a + 1) (Means (hir-Hir.Class index))
+covers-class insts a index read = covers-one insts a (Means (hir-Hir.Class index))
+  (λ classes p text same have i j m.
+    ( compile-Inst.Class index, read-inst p insts a (compile-Inst.Class index) same read
+    , (refl, m.0, m.1.0, m.1.1, have index m.0 m.2 m.3 m.4, m.1.2) ))
+
+pub covers-look : (insts : List compile-Inst) (a : ℕ) (look : hir-Look) → LookInst insts a look
+    → Covers insts a (a + 1) (Means (hir-Hir.Look look))
+covers-look insts a look read = covers-one insts a (Means (hir-Hir.Look look))
+  (λ classes p text same have i j m.
+    ( compile-Inst.Look look, read-inst p insts a (compile-Inst.Look look) same read
+    , (refl, m.0, m.1, m.2, m.3, m.4) ))
+
+-- ---- Runs, put together
+
+-- Some run inside `lo..hi` from `pc` at byte `i` to `pc'` at byte `j`.
+abbrev pub RunIn : compile-Program → List ℕ → (lo hi pc i pc' j : ℕ) → Type 0
+RunIn p text lo hi pc i pc' j = (trace : List (ℕ × ℕ)) × RunsIn p text lo hi pc i trace pc' j
+
+pub run-then : (p : compile-Program) (text : List ℕ) (lo hi pc i q x pc' j : ℕ)
+    → RunIn p text lo hi pc i q x → RunIn p text lo hi q x pc' j → RunIn p text lo hi pc i pc' j
+run-then p text lo hi pc i q x pc' j first second =
+  (second.0 ++ first.0, runs-in-append p text lo hi pc i first.0 q x second.0 pc' j first.1 second.1)
+
+pub run-wider : (p : compile-Program) (text : List ℕ) (lo hi lo' hi' pc i pc' j : ℕ) → lo' ≤ lo → hi ≤ hi'
+    → RunIn p text lo hi pc i pc' j → RunIn p text lo' hi' pc i pc' j
+run-wider p text lo hi lo' hi' pc i pc' j low high run =
+  (run.0, runs-in-widen p text lo hi lo' hi' pc i run.0 pc' j low high run.1)
+
+pub run-move : (p : compile-Program) (text : List ℕ) (lo hi pc i pc' j : ℕ) → lo ≤ pc → pc < hi
+    → Moves p text pc i pc' j → RunIn p text lo hi pc i pc' j
+run-move p text lo hi pc i pc' j low high moved = ((pc, i) ∷ [], ((refl, refl), low, high, moved))
+
+-- A run that ends at byte `x` ends at any byte equal to it.
+pub run-at : (p : compile-Program) (text : List ℕ) (lo hi pc i pc' x j : ℕ) → j ≡ x
+    → RunIn p text lo hi pc i pc' x → RunIn p text lo hi pc i pc' j
+run-at p text lo hi pc i pc' x j same run = subst (λ (y : ℕ). RunIn p text lo hi pc i pc' y) (sym same) run
+
+-- A split goes to either of its places, and a jump to its target, reading nothing.
+pub fork-moves : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (pc i x y : ℕ) (inst : compile-Inst)
+    → p.insts ≡ insts → get_elem? insts pc ≡ Some inst → forks x y inst
+    → Moves p text pc i x i × Moves p text pc i y i
+fork-moves p insts text pc i x y (Split f g) same read fork =
+  let here = read-inst p insts pc (Split f g) same read in
+  elim fork [
+      inl e ↦ ((Split f g, here, (inl (sym e.0), refl)), (Split f g, here, (inr (sym e.1), refl)))
+    | inr e ↦ ((Split f g, here, (inr (sym e.1), refl)), (Split f g, here, (inl (sym e.0), refl))) ]
+fork-moves p insts text pc i x y (Jump t) same read fork = absurd fork
+fork-moves p insts text pc i x y (compile-Inst.Look l) same read fork = absurd fork
+fork-moves p insts text pc i x y (compile-Inst.Char ch) same read fork = absurd fork
+fork-moves p insts text pc i x y (compile-Inst.Class index) same read fork = absurd fork
+fork-moves p insts text pc i x y Match same read fork = absurd fork
+fork-moves p insts text pc i x y compile-Inst.Fail same read fork = absurd fork
+
+pub split-moves : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (pc i x y : ℕ)
+    → p.insts ≡ insts → get_elem? insts pc ≡ Some (Split x y)
+    → Moves p text pc i x i × Moves p text pc i y i
+split-moves p insts text pc i x y same read =
+  fork-moves p insts text pc i x y (Split x y) same read (inl (refl, refl))
+
+pub jump-moves : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (pc i t : ℕ)
+    → p.insts ≡ insts → get_elem? insts pc ≡ Some (Jump t) → Moves p text pc i t i
+jump-moves p insts text pc i t same read = (Jump t, read-inst p insts pc (Jump t) same read, (refl, refl))
+
+-- A run inside the empty range `b..b` from `b` does not move.
+pub runs-in-none : (p : compile-Program) (text : List ℕ) (b i : ℕ) (trace : List (ℕ × ℕ)) (j : ℕ)
+    → RunsIn p text b b b i trace b j → j ≡ i
+runs-in-none p text b i [] j run = run.1
+runs-in-none p text b i (state ∷ trace) j run = absurd (omega (run.1, run.2))
+
+-- ---- Lists of nodes and repetitions, taken apart
+
+pub take-snoc : (xs : List hir-Hir) (k : ℕ) (x : hir-Hir) → get_elem? xs k ≡ Some x
+    → take (k + 1) xs ≡ take k xs ++ [ x ]
+take-snoc [] k x found = absurd (grind_qf)
+take-snoc (y ∷ ys) zero x found = grind
+take-snoc (y ∷ ys) (suc k) x found = grind (take-snoc ys k x found)
+
+pub take-zero : (xs : List hir-Hir) → take 0 xs ≡ []
+take-zero [] = grind
+take-zero (y ∷ ys) = grind
+
+pub in-turn-unsnoc : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s e : ℕ)
+    → InTurnL (xs ++ [ x ]) classes text s e
+    → (m : ℕ) × InTurnL xs classes text s m × HirMatches classes text x m e
+in-turn-unsnoc classes text [] x s e m =
+  (s, refl, subst (λ (y : ℕ). HirMatches classes text x s y) (sym m.2) m.1)
+in-turn-unsnoc classes text (y ∷ ys) x s e m =
+  let rest = in-turn-unsnoc classes text ys x m.0 e m.2 in
+  (rest.0, (m.0, m.1, rest.1), rest.2)
+
+pub one-of-unsnoc : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s e : ℕ)
+    → OneOfL (xs ++ [ x ]) classes text s e → OneOfL xs classes text s e ⊎ HirMatches classes text x s e
+one-of-unsnoc classes text [] x s e m = elim m [ inl here ↦ inr here | inr none ↦ absurd none ]
+one-of-unsnoc classes text (y ∷ ys) x s e m = elim m [
+    inl first ↦ inl (inl first)
+  | inr rest ↦ elim (one-of-unsnoc classes text ys x s e rest) [
+        inl old ↦ inl (inr old)
+      | inr here ↦ inr here ] ]
+
+-- The tree's lists, read as slices.
+pub in-turn-view : (classes : List class-ClassSet) (text : List ℕ) (l : List hir-Hir) (s e : ℕ)
+    → InTurn classes text (hir-Hir-list-back l) s e → InTurnL l classes text s e
+in-turn-view classes text [] s e m = m
+in-turn-view classes text (x ∷ rest) s e m = (m.0, m.1, in-turn-view classes text rest m.0 e m.2)
+
+pub one-of-view : (classes : List class-ClassSet) (text : List ℕ) (l : List hir-Hir) (s e : ℕ)
+    → OneOf classes text (hir-Hir-list-back l) s e → OneOfL l classes text s e
+one-of-view classes text [] s e m = m
+one-of-view classes text (x ∷ rest) s e m = elim m [
+    inl here ↦ inl here
+  | inr later ↦ inr (one-of-view classes text rest s e later) ]
+
+-- The last of `n + 1` repetitions, and `a + b` of them as `a` and then `b`.
+pub times-unsnoc : (R : ℕ → ℕ → Type 0) (n s e : ℕ) → Times R (suc n) s e → (y : ℕ) × Times R n s y × R y e
+times-unsnoc R zero s e t = (s, refl, subst (λ (y : ℕ). R s y) (sym t.2) t.1)
+times-unsnoc R (suc n) s e t =
+  let rest = times-unsnoc R n t.0 e t.2 in
+  (rest.0, (t.0, t.1, rest.1), rest.2)
+
+pub times-unsnoc1 : (R : ℕ → ℕ → Type 0) (n s e : ℕ) → Times R (n + 1) s e → (y : ℕ) × Times R n s y × R y e
+times-unsnoc1 R n s e t =
+  let same : n + 1 ≡ suc n = omega in
+  times-unsnoc R n s e (subst (λ (k : ℕ). Times R k s e) same t)
+
+pub times-split : (R : ℕ → ℕ → Type 0) (a b s e : ℕ) → Times R (a + b) s e
+    → (y : ℕ) × Times R a s y × Times R b y e
+times-split R zero b s e t =
+  let same : 0 + b ≡ b = omega in
+  (s, refl, subst (λ (k : ℕ). Times R k s e) same t)
+times-split R (suc a) b s e t =
+  let same : suc a + b ≡ suc (a + b) = omega in
+  let t' : Times R (suc (a + b)) s e = subst (λ (k : ℕ). Times R k s e) same t in
+  let rest = times-split R a b t'.0 e t'.2 in
+  (rest.0, (t'.0, t'.1, rest.1), rest.2)
+
+-- Repetitions of what matches only the empty span match only the empty span.
+pub times-null : (R : ℕ → ℕ → Type 0) → ((x y : ℕ) → R x y → y ≡ x) → (n i j : ℕ) → Times R n i j → j ≡ i
+times-null R null zero i j t = t
+times-null R null (suc n) i j t = times-null R null n t.0 j t.2 ∙ null i t.0 t.1
+
+-- Fewer than one repetition is none.
+pub times-none : (R : ℕ → ℕ → Type 0) (n i j : ℕ) → n < 1 → Times R n i j → j ≡ i
+times-none R zero i j lt t = t
+times-none R (suc n) i j lt t = absurd (omega (lt))
+
+-- ---- Fragments, the other way
+
+-- A fragment's end, and what a node means, may be named by anything equal to them.
+pub covers-end : (insts : List compile-Inst) (a b b' : ℕ) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → b ≡ b' → Covers insts a b M → Covers insts a b' M
+covers-end insts a b b' M same covers = subst (λ (n : ℕ). Covers insts a n M) same covers
+
+pub covers-of : (insts : List compile-Inst) (a b : ℕ) (h h' : hir-Hir) → h ≡ h'
+    → Covers insts a b (Means h') → Covers insts a b (Means h)
+covers-of insts a b h h' same covers = subst (λ (x : hir-Hir). Covers insts a b (Means x)) (sym same) covers
+
+-- A fragment with no instructions matches only the empty span.
+pub covers-null : (insts : List compile-Inst) (b : ℕ) (M : List class-ClassSet → List ℕ → ℕ → ℕ → Type 0)
+    → Covers insts b b M → (classes : List class-ClassSet) (p : compile-Program) (text : List ℕ)
+    → p.insts ≡ insts → TablesHave p classes → (i j : ℕ) → M classes text i j → j ≡ i
+covers-null insts b M covers classes p text same have i j m =
+  let run = covers classes p text same have i j m in
+  runs-in-none p text b i run.0 j run.1
+
+-- One more part of a sequence.
+pub covers-concat-step : (insts : List compile-Inst) (a m b k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → get_elem? xs k ≡ Some x → a ≤ m → m ≤ b → Covers insts a m (InTurnL (take k xs))
+    → Covers insts m b (Means x) → Covers insts a b (InTurnL (take (k + 1) xs))
+covers-concat-step insts a m b k xs x found am mb first second =
+  subst (λ (l : List hir-Hir). Covers insts a b (InTurnL l)) (sym (take-snoc xs k x found))
+    (covers-weaken insts a b
+      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+        (y : ℕ) × InTurnL (take k xs) classes text i y × Means x classes text y j)
+      (InTurnL (take k xs ++ [ x ]))
+      (λ classes text i j m. in-turn-unsnoc classes text (take k xs) x i j m)
+      (covers-seq insts a m b (InTurnL (take k xs)) (Means x) am mb first second))
+
+-- The branches of a choice checked so far: a run reaches the next split without moving,
+-- and one that matches one of them leaves at `e`.
+pub covers-alt-start : (insts : List compile-Inst) (a e : ℕ) (xs : List hir-Hir)
+    → Covers2 insts a a e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take 0 xs))
+covers-alt-start insts a e xs classes p text same have i j =
+  ( λ stay. ([], (refl, stay))
+  , λ one. absurd (subst (λ (l : List hir-Hir). OneOfL l classes text i j) (take-zero xs) one) )
+
+pub covers-alt-step : (insts : List compile-Inst) (a s m n e k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → Covers2 insts a s e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take k xs))
+    → get_elem? insts s ≡ Some (Split (s + 1) n) → get_elem? xs k ≡ Some x → a ≤ s → s + 1 ≤ m
+    → Covers insts (s + 1) m (Means x) → get_elem? insts m ≡ Some (Jump e) → n ≡ m + 1
+    → Covers2 insts a n e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take (k + 1) xs))
+covers-alt-step insts a s m n e k xs x first split found a_s sm branch jump next classes p text same have i j =
+  let ways = split-moves p insts text s i (s + 1) n same split in
+  let to_s : RunIn p text a n a i s i =
+    run-wider p text a s a n a i s i (omega) (omega (sm, next)) ((first classes p text same have i i).0 refl) in
+  ( λ stay. run-at p text a n a i n i j stay
+      (run-then p text a n a i s i n i to_s (run-move p text a n s i n i a_s (omega (sm, next)) ways.1))
+  , λ one. elim (one-of-unsnoc classes text (take k xs) x i j
+        (subst (λ (l : List hir-Hir). OneOfL l classes text i j) (take-snoc xs k x found) one)) [
+        inl old ↦ run-wider p text a s a n a i e j (omega) (omega (sm, next)) ((first classes p text same have i j).1 old)
+      | inr here ↦
+          run-then p text a n a i s i e j to_s
+            (run-then p text a n s i (s + 1) i e j (run-move p text a n s i (s + 1) i a_s (omega (sm, next)) ways.0)
+              (run-then p text a n (s + 1) i m j e j
+                (run-wider p text (s + 1) m a n (s + 1) i m j (omega (a_s)) (omega (next))
+                  (branch classes p text same have i j here))
+                (run-move p text a n m j e j (omega (a_s, sm)) (omega (next)) (jump-moves p insts text m j e same jump)))) ] )
+
+pub covers-alt-last : (insts : List compile-Inst) (a s e k : ℕ) (xs : List hir-Hir) (x : hir-Hir)
+    → Covers2 insts a s e (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take k xs))
+    → get_elem? xs k ≡ Some x → a ≤ s → s ≤ e → Covers insts s e (Means x)
+    → Covers insts a e (OneOfL (take (k + 1) xs))
+covers-alt-last insts a s e k xs x first found a_s se last classes p text same have i j one =
+  elim (one-of-unsnoc classes text (take k xs) x i j
+      (subst (λ (l : List hir-Hir). OneOfL l classes text i j) (take-snoc xs k x found) one)) [
+      inl old ↦ run-wider p text a s a e a i e j (omega) se ((first classes p text same have i j).1 old)
+    | inr here ↦
+        run-then p text a e a i s i e j
+          (run-wider p text a s a e a i s i (omega) se ((first classes p text same have i i).0 refl))
+          (run-wider p text s e a e s i e j a_s (omega) (last classes p text same have i j here)) ]
+
+-- ---- Repetitions, the other way
+
+-- A repetition whose body has no code: every match is empty.
+pub covers-repeat-null : (insts : List compile-Inst) (a b min : ℕ) (max : Option ℕ) (sub : hir-Hir)
+    → Covers insts b b (Means sub) → Covers insts a a (RepeatMeans min max sub)
+covers-repeat-null insts a b min max sub body classes p text same have i j m =
+  ( []
+  , ( refl
+    , times-null (λ (x y : ℕ). HirMatches classes text sub x y)
+        (λ x y found. covers-null insts b (Means sub) body classes p text same have x y found) m.0 i j m.3 ) )
+
+-- The first copy of `sub{min,max}`, when it may not be left out.
+pub covers-repeat-start-plain : (insts : List compile-Inst) (a b e min : ℕ) (sub : hir-Hir)
+    → Covers insts a b (Means sub) → 1 ≤ min
+    → Covers2 insts a b e (Copies sub 1) (CopiesBetween sub min 1)
+covers-repeat-start-plain insts a b e min sub body low classes p text same have i j =
+  ( λ one. run-at p text a b a i b one.0 j one.2 (body classes p text same have i one.0 one.1)
+  , λ fewer. absurd (omega (low, fewer.1, fewer.2)) )
+
+-- The first copy, after a split that may leave to `e`.
+pub covers-repeat-start-exit : (insts : List compile-Inst) (a b e : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some inst → forks (a + 1) e inst → a + 1 ≤ b
+    → Covers insts (a + 1) b (Means sub)
+    → Covers2 insts a b e (Copies sub 1) (CopiesBetween sub 0 1)
+covers-repeat-start-exit insts a b e inst sub read fork ab body classes p text same have i j =
+  let ways = fork-moves p insts text a i (a + 1) e inst same read fork in
+  ( λ one.
+      run-then p text a b a i (a + 1) i b j (run-move p text a b a i (a + 1) i (omega) (omega (ab)) ways.0)
+        (run-wider p text (a + 1) b a b (a + 1) i b j (omega) (omega)
+          (run-at p text (a + 1) b (a + 1) i b one.0 j one.2 (body classes p text same have i one.0 one.1)))
+  , λ none.
+      run-at p text a b a i e i j
+        (times-none (λ (x y : ℕ). HirMatches classes text sub x y) none.0 i j none.2 none.3)
+        (run-move p text a b a i e i (omega) (omega (ab)) ways.1) )
+
+-- One more copy, after a split that may leave to `e`, once there are `min` of them.
+pub covers-repeat-step-exit : (insts : List compile-Inst) (a c d e min n : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → Covers2 insts a c e (Copies sub n) (CopiesBetween sub min n) → a ≤ c
+    → get_elem? insts c ≡ Some inst → forks (c + 1) e inst → min ≤ n
+    → Covers insts (c + 1) d (Means sub) → c + 1 ≤ d
+    → Covers2 insts a d e (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+covers-repeat-step-exit insts a c d e min n inst sub first ac read fork low body cd classes p text same have i j =
+  let R : ℕ → ℕ → Type 0 = λ (x y : ℕ). HirMatches classes text sub x y in
+  ( λ more.
+      let parts = times-unsnoc1 R n i j more in
+      let ways = fork-moves p insts text c parts.0 (c + 1) e inst same read fork in
+      run-then p text a d a i c parts.0 d j
+        (run-wider p text a c a d a i c parts.0 (omega) (omega (cd)) ((first classes p text same have i parts.0).0 parts.1))
+        (run-then p text a d c parts.0 (c + 1) parts.0 d j
+          (run-move p text a d c parts.0 (c + 1) parts.0 ac (omega (cd)) ways.0)
+          (run-wider p text (c + 1) d a d (c + 1) parts.0 d j (omega (ac)) (omega) (body classes p text same have parts.0 j parts.2)))
+  , λ fewer. elim (lt-or-ge fewer.0 n) [
+        inl lt ↦
+          run-wider p text a c a d a i e j (omega) (omega (cd))
+            ((first classes p text same have i j).1 (fewer.0, fewer.1, lt, fewer.3))
+      | inr ge ↦
+          let all : Copies sub n classes text i j =
+            subst (λ (k : ℕ). Copies sub k classes text i j) (omega (ge, fewer.2)) fewer.3 in
+          let ways = fork-moves p insts text c j (c + 1) e inst same read fork in
+          run-then p text a d a i c j e j
+            (run-wider p text a c a d a i c j (omega) (omega (cd)) ((first classes p text same have i j).0 all))
+            (run-move p text a d c j e j ac (omega (cd)) ways.1) ] )
+
+-- One more copy that may not be left out.
+pub covers-repeat-step-plain : (insts : List compile-Inst) (a c d e min n : ℕ) (sub : hir-Hir)
+    → Covers2 insts a c e (Copies sub n) (CopiesBetween sub min n) → a ≤ c → n < min
+    → Covers insts c d (Means sub) → c ≤ d
+    → Covers2 insts a d e (Copies sub (n + 1)) (CopiesBetween sub min (n + 1))
+covers-repeat-step-plain insts a c d e min n sub first ac lt body cd classes p text same have i j =
+  ( λ more.
+      let parts = times-unsnoc1 (λ (x y : ℕ). HirMatches classes text sub x y) n i j more in
+      run-then p text a d a i c parts.0 d j
+        (run-wider p text a c a d a i c parts.0 (omega) cd ((first classes p text same have i parts.0).0 parts.1))
+        (run-wider p text c d a d c parts.0 d j ac (omega) (body classes p text same have parts.0 j parts.2))
+  , λ fewer. absurd (omega (lt, fewer.1, fewer.2)) )
+
+-- All `max` copies, whose exits go to their end.
+pub covers-repeat-close : (insts : List compile-Inst) (a e min max : ℕ) (sub : hir-Hir)
+    → Covers2 insts a e e (Copies sub max) (CopiesBetween sub min max)
+    → Covers insts a e (RepeatMeans min (Some max) sub)
+covers-repeat-close insts a e min max sub both classes p text same have i j m =
+  elim (lt-or-ge m.0 max) [
+      inl lt ↦ (both classes p text same have i j).1 (m.0, m.1, lt, m.3)
+    | inr ge ↦
+        (both classes p text same have i j).0
+          (subst (λ (k : ℕ). Copies sub k classes text i j) (omega (ge, m.2)) m.3) ]
+
+-- One more copy that may not be left out, with no exits.
+pub covers-copies-step : (insts : List compile-Inst) (a m b n : ℕ) (sub : hir-Hir) → a ≤ m → m ≤ b
+    → Covers insts a m (Copies sub n) → Covers insts m b (Means sub) → Covers insts a b (Copies sub (n + 1))
+covers-copies-step insts a m b n sub am mb first body =
+  covers-weaken insts a b
+    (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ).
+      (y : ℕ) × Copies sub n classes text i y × Means sub classes text y j)
+    (Copies sub (n + 1))
+    (λ classes text i j more. times-unsnoc1 (λ (x y : ℕ). HirMatches classes text sub x y) n i j more)
+    (covers-seq insts a m b (Copies sub n) (Means sub) am mb first body)
+
+-- `M+`: the body `a..m`, then a split back to `a` or on to `m + 1`, runs any number of
+-- times but none.
+pub plus-run : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (a m : ℕ) (inst : compile-Inst)
+    (R : ℕ → ℕ → Type 0) → p.insts ≡ insts → get_elem? insts m ≡ Some inst → forks a (m + 1) inst → a ≤ m
+    → ((x y : ℕ) → R x y → RunIn p text a m a x m y)
+    → (k i j : ℕ) → Times R (suc k) i j → RunIn p text a (m + 1) a i (m + 1) j
+plus-run p insts text a m inst R same read fork am body zero i j t =
+  let ways = fork-moves p insts text m t.0 a (m + 1) inst same read fork in
+  run-then p text a (m + 1) a i m t.0 (m + 1) j
+    (run-wider p text a m a (m + 1) a i m t.0 (omega) (omega) (body i t.0 t.1))
+    (run-at p text a (m + 1) m t.0 (m + 1) t.0 j t.2 (run-move p text a (m + 1) m t.0 (m + 1) t.0 am (omega) ways.1))
+plus-run p insts text a m inst R same read fork am body (suc k) i j t =
+  let ways = fork-moves p insts text m t.0 a (m + 1) inst same read fork in
+  run-then p text a (m + 1) a i m t.0 (m + 1) j
+    (run-wider p text a m a (m + 1) a i m t.0 (omega) (omega) (body i t.0 t.1))
+    (run-then p text a (m + 1) m t.0 a t.0 (m + 1) j (run-move p text a (m + 1) m t.0 a t.0 am (omega) ways.0)
+      (plus-run p insts text a m inst R same read fork am body k t.0 j t.2))
+
+-- `M*` as a loop: a split at `a` into the body `a + 1..l` or out to `b`, and a jump back.
+pub star-run : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (a l b : ℕ) (inst : compile-Inst)
+    (R : ℕ → ℕ → Type 0) → p.insts ≡ insts → get_elem? insts a ≡ Some inst → forks (a + 1) b inst
+    → a + 1 ≤ l → get_elem? insts l ≡ Some (Jump a) → b ≡ l + 1
+    → ((x y : ℕ) → R x y → RunIn p text (a + 1) l (a + 1) x l y)
+    → (k i j : ℕ) → Times R k i j → RunIn p text a b a i b j
+star-run p insts text a l b inst R same read fork al jump next body zero i j t =
+  let ways = fork-moves p insts text a i (a + 1) b inst same read fork in
+  run-at p text a b a i b i j t (run-move p text a b a i b i (omega) (omega (al, next)) ways.1)
+star-run p insts text a l b inst R same read fork al jump next body (suc k) i j t =
+  let ways = fork-moves p insts text a i (a + 1) b inst same read fork in
+  run-then p text a b a i (a + 1) i b j (run-move p text a b a i (a + 1) i (omega) (omega (al, next)) ways.0)
+    (run-then p text a b (a + 1) i l t.0 b j
+      (run-wider p text (a + 1) l a b (a + 1) i l t.0 (omega) (omega (next)) (body i t.0 t.1))
+      (run-then p text a b l t.0 a t.0 b j
+        (run-move p text a b l t.0 a t.0 (omega (al)) (omega (next)) (jump-moves p insts text l t.0 a same jump))
+        (star-run p insts text a l b inst R same read fork al jump next body k t.0 j t.2)))
+
+-- `(M+)?`: a split into `M+` or out.
+pub opt-plus-run : (p : compile-Program) (insts : List compile-Inst) (text : List ℕ) (a l : ℕ) (first last : compile-Inst)
+    (R : ℕ → ℕ → Type 0) → p.insts ≡ insts → get_elem? insts a ≡ Some first → forks (a + 1) (l + 1) first
+    → a + 1 ≤ l → get_elem? insts l ≡ Some last → forks (a + 1) (l + 1) last
+    → ((x y : ℕ) → R x y → RunIn p text (a + 1) l (a + 1) x l y)
+    → (k i j : ℕ) → Times R k i j → RunIn p text a (l + 1) a i (l + 1) j
+opt-plus-run p insts text a l first last R same read1 fork1 al read2 fork2 body zero i j t =
+  let ways = fork-moves p insts text a i (a + 1) (l + 1) first same read1 fork1 in
+  run-at p text a (l + 1) a i (l + 1) i j t (run-move p text a (l + 1) a i (l + 1) i (omega) (omega (al)) ways.1)
+opt-plus-run p insts text a l first last R same read1 fork1 al read2 fork2 body (suc k) i j t =
+  let ways = fork-moves p insts text a i (a + 1) (l + 1) first same read1 fork1 in
+  run-then p text a (l + 1) a i (a + 1) i (l + 1) j
+    (run-move p text a (l + 1) a i (a + 1) i (omega) (omega (al)) ways.0)
+    (run-wider p text (a + 1) (l + 1) a (l + 1) (a + 1) i (l + 1) j (omega) (omega)
+      (plus-run p insts text (a + 1) l last R same read2 fork2 al body k i j t))
+
+-- `sub*` as a loop.
+pub covers-at-least-star : (insts : List compile-Inst) (a l b : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some inst → forks (a + 1) b inst → a + 1 ≤ l → Covers insts (a + 1) l (Means sub)
+    → get_elem? insts l ≡ Some (Jump a) → b ≡ l + 1
+    → Covers insts a b (RepeatMeans 0 None sub)
+covers-at-least-star insts a l b inst sub read fork al body jump next classes p text same have i j m =
+  star-run p insts text a l b inst (λ (x y : ℕ). HirMatches classes text sub x y) same read fork al jump next
+    (λ x y found. body classes p text same have x y found) m.0 i j m.3
+
+-- `(sub+)?`.
+pub covers-at-least-opt-plus : (insts : List compile-Inst) (a l : ℕ) (first last : compile-Inst) (sub : hir-Hir)
+    → get_elem? insts a ≡ Some first → forks (a + 1) (l + 1) first → a + 1 ≤ l
+    → Covers insts (a + 1) l (Means sub) → get_elem? insts l ≡ Some last → forks (a + 1) (l + 1) last
+    → Covers insts a (l + 1) (RepeatMeans 0 None sub)
+covers-at-least-opt-plus insts a l first last sub read1 fork1 al body read2 fork2 classes p text same have i j m =
+  opt-plus-run p insts text a l first last (λ (x y : ℕ). HirMatches classes text sub x y) same read1 fork1 al
+    read2 fork2 (λ x y found. body classes p text same have x y found) m.0 i j m.3
+
+-- `min - 1` copies, then `sub+`.
+pub covers-at-least-close : (insts : List compile-Inst) (a m l min : ℕ) (inst : compile-Inst) (sub : hir-Hir)
+    → Covers insts a m (Copies sub (min - 1)) → 1 ≤ min → a ≤ m → m ≤ l
+    → Covers insts m l (Means sub) → get_elem? insts l ≡ Some inst → forks m (l + 1) inst
+    → Covers insts a (l + 1) (RepeatMeans min None sub)
+covers-at-least-close insts a m l min inst sub first low am ml body read fork classes p text same have i j rm =
+  let R : ℕ → ℕ → Type 0 = λ (x y : ℕ). HirMatches classes text sub x y in
+  let count : rm.0 ≡ min - 1 + suc (rm.0 - min) = omega (low, rm.1) in
+  let parts = times-split R (min - 1) (suc (rm.0 - min)) i j (subst (λ (k : ℕ). Times R k i j) count rm.3) in
+  run-then p text a (l + 1) a i m parts.0 (l + 1) j
+    (run-wider p text a m a (l + 1) a i m parts.0 (omega) (omega (ml)) (first classes p text same have i parts.0 parts.1))
+    (run-wider p text m (l + 1) a (l + 1) m parts.0 (l + 1) j am (omega)
+      (plus-run p insts text m l inst R same read fork ml (λ x y found. body classes p text same have x y found)
+        (rm.0 - min) parts.0 j parts.2))
+
+-- A choice of one branch is that branch.
+pub one-of-single : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s e : ℕ)
+    → get_elem? xs 0 ≡ Some x → length xs ≡ 1 → OneOfL xs classes text s e → HirMatches classes text x s e
+one-of-single classes text [] x s e found len m = absurd m
+one-of-single classes text (y ∷ []) x s e found len m = elim m [
+    inl here ↦
+      let same : y ≡ x = cc found in
+      subst (λ (h : hir-Hir). HirMatches classes text h s e) same here
+  | inr none ↦ absurd none ]
+one-of-single classes text (y ∷ z ∷ zs) x s e found len m = absurd (omega (len))

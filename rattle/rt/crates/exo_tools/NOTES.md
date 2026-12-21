@@ -47,7 +47,7 @@ too.
 
 ## Dependencies
 
-The three stages and everything else outside `source.rt` use only the native
+The three stages and everything else outside `source.rt` and `twin.rt` use only the native
 `exo_json_rt`, `exo_hash_rt` and `exo_mcp_rt`, all plain `#![total]` crates. (`exo_mcp_rt`
 stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
 
@@ -55,10 +55,13 @@ stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
 `exo_access_rt` (its types), and the Rust-dialect crates that are the tools themselves:
 `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements, through which its
 `Source` opens sessions, syncs and serves), `exo_config` (the config the tools run on)
-and `exo_access` (its errors). Nothing else in the crate names them.
+and `exo_access` (its errors). `twin.rt`, the conversions it uses, also names
+`exo_json` and `exo_mcp`. Outside the tests, nothing else in the crate names a
+dialect crate, and nothing of `exo_cli_rt` is used but its seam.
 
-The twins `//rust/crates/exo_json`, `exo_mcp` and the rest are `test_deps`: they are
-the references of the differential tests, and the executor the tests plug in.
+The tests also use these dialect crates as the twins the differential tests compare
+with and the executor they plug in; `exo_git`, `exo_history` and `exo_text`, which only
+the tests name, are `test_deps`.
 
 ## The tools behind exo_cli_rt's seam
 
@@ -67,7 +70,7 @@ the references of the differential tests, and the executor the tests plug in.
 `exo_tools::Tools` that source opens:
 
 - `call` converts the arguments, what the caller gave and the caller to the twin's
-  values (`exo_cli_rt::tools`), gives the client as its harness string, runs the
+  values (`twin.rt`), gives the client as its harness string, runs the
   twin's whole `Tools::run` (the tool, the sort and cut, and the read set, which records
   what was served after the cut), and converts the answer or error back. That is what
   the dialect seam's `call` runs, so a program serves what the Rust binary serves. A
@@ -171,7 +174,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 21 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 22 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -188,9 +191,9 @@ Unit tests (`src/tests.rt`):
 - search plans;
 - the answer cut.
 
-Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo_tools`,
-`exo_cli`, `exo_config`, `exo_git`, `exo_history`, `exo_json`, `exo_mcp` and
-`exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
+Differential tests (`src/differential.rt`), using the dialect `exo_tools`, `exo_cli`,
+`exo_config`, `exo_json` and `exo_mcp` (deps of the crate, for `source.rt` and
+`twin.rt`) and the test_deps `exo_git`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
 values and errors across the executor seam to and from `exo_json_rt` and `exo_mcp_rt`
 through their JSON text, which both JSON crates print alike. The tests are:
 
@@ -271,6 +274,10 @@ through their JSON text, which both JSON crates print alike. The tests are:
   through `Source`'s `Set` behind `exo_cli_rt`'s seam, with no caller, a local one and
   a credential's two-step chain (each built on both sides by hand), and must print as
   the twin's `Tools::run` prints on the same root.
+- **`the_twin_conversions_keep_every_field`.** `twin.rt`'s callers (with and without a
+  credential, built on both sides by hand), an error with members, and JSON with the
+  largest `u64`, the smallest `i64`, floats, a non-ASCII string and key order, both
+  ways.
 - **`a_config_that_changed_while_opening_is_not_used`.** `same_config` holds for one
   file (with an agent and without) and fails for a changed organisation, list of refs
   or agent ceiling. A set opened on a changed file answers `internal` with the reason;
@@ -279,7 +286,9 @@ through their JSON text, which both JSON crates print alike. The tests are:
 
 Planted in `source.rt`: dropping the caller failed
 `the_source_answers_through_the_native_seam_as_the_twin`, and a `same_config` that
-always held failed `a_config_that_changed_while_opening_is_not_used`.
+always held failed `a_config_that_changed_while_opening_is_not_used`. In `twin.rt`, a
+`caller_from_rt` that dropped the credential, and a `map_from_rt` that reversed the
+keys, each failed `the_twin_conversions_keep_every_field`.
 
 A one-character change to one rules message failed both corpus tests, so the corpus
 reaches the rules.
@@ -293,8 +302,8 @@ reaches the rules.
   compared on real indexes; the twin's own tests cover that.
 - **The executor is the only code that may do IO, panic or loop.** An impl that reads
   the index marks its method `#[unconfined]` and `#[partial]`. Whenever `run` returns,
-  its text is bounded. `source.rt` is the other such code: it runs the twin's tools,
-  and is tested, not proved.
+  its text is bounded. `source.rt` and `twin.rt` are the other such code: they run the
+  twin's tools and convert its values, and are tested, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only

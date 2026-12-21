@@ -18,7 +18,7 @@ from RattleLanguage.Target use address_space
 from std.Path use refl, subst, sym, ◌∙◌
 from Rattle.exo_regex_rt.specs use
     Accepts, AsciiOk, CompiledFrom, Confined, InRanges, MatchInst, Runs, TablesOk, CharInst, ClassInst, Copies, CopiesBetween, LookInst, HirMatches, InTurn, InTurnL, Means, OneOf, OneOfL,
-    RepeatMeans, Times, Frag, Frag2, RunsIn, UpTo, forks
+    RepeatMeans, Times, Frag, Frag2, RunsIn, UpTo, forks, Covers, Covers2, AsciiFull, AsciiFullTo
 from Rattle.exo_regex_rt.types use
     class-ClassSet, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-back, hir-Hir-list-cons, hir-Hir-list-nil,
     hir-Look, Jump, Match, Split, compile-Program
@@ -26,6 +26,9 @@ from Rattle.exo_regex_rt.crate.proofs.Fragments use
     frag-empty, frag-one, frag-plus, frag-seq, frag-star, frag-weaken, frag2-branch, frag2-close, frag2-exit,
     frag2-of-frag, frag2-seq, lt-or-ge, moved-by, moves-within, runs-keep
 from Rattle.exo_regex_rt.crate.proofs.Pattern use times-append, times-snoc
+from Rattle.exo_regex_rt.crate.proofs.Covers use
+    take-snoc, covers-alt-step, covers-concat-step, covers-copies-step, covers-repeat-start-exit,
+    covers-repeat-start-plain, covers-repeat-step-exit, covers-repeat-step-plain
 from Rattle.exo_regex_rt.crate.needs use compile-inst_at-returns-goal, compile-check_hir-returns-clause-frag-goal,
     compile-check_concat-parts-preserved-goal, compile-check_concat-returns-clause-frag-goal,
     compile-check_alt-branches-preserved-goal, compile-check_alt-returns-clause-frag-goal,
@@ -34,7 +37,8 @@ from Rattle.exo_regex_rt.crate.needs use compile-inst_at-returns-goal, compile-c
     compile-check_at_least-returns-then-nullable-clause-frag-goal, compile-check_at_least-returns-then-min-eq0-clause-frag-goal,
     compile-check_at_least-returns-then-pos-at-clause-frag-goal, compile-check_at_least-returns-then-pos-at-2-clause-frag-goal,
     compile-check_at_least-copies-preserved-goal, compile-check_at_least-returns-clause-frag-goal,
-    compile-ascii_table-codes-preserved-goal, Regex-impl-Clone-clone-invariant_of-result-goal,
+    compile-ascii_table-codes-preserved-goal, compile-ascii_table-returns-clause-full-goal,
+    compile-reads_back-returns-clause-read-goal, Regex-impl-Clone-clone-invariant_of-result-goal,
     impl-Regex-find_at_with-returns-clause-pattern-goal, impl-Regex-is_match_with-returns-clause-pattern-goal
 
 -- ---- Small facts
@@ -88,12 +92,6 @@ frag-look insts a look read =
     (λ classes p text tables i q' j moved. (moved.0, (moved.1, moved.2, moved.3, moved.4, moved.5)))
 
 -- ---- Lists of nodes
-
-pub take-snoc : (xs : List hir-Hir) (k : ℕ) (x : hir-Hir) → get_elem? xs k ≡ Some x
-    → take (k + 1) xs ≡ take k xs ++ [ x ]
-take-snoc [] k x found = absurd (grind_qf)
-take-snoc (y ∷ ys) zero x found = grind
-take-snoc (y ∷ ys) (suc k) x found = grind (take-snoc ys k x found)
 
 pub in-turn-snoc : (classes : List class-ClassSet) (text : List ℕ) (xs : List hir-Hir) (x : hir-Hir) (s m e : ℕ)
     → InTurnL xs classes text s m → HirMatches classes text x m e → InTurnL (xs ++ [ x ]) classes text s e
@@ -402,6 +400,31 @@ ascii-push classes ascii k code v all len_is lt member index c small found =
       , subst (λ (n : ℕ). get_elem? classes n ≡ Some m.0) (sym same_k) m.1
       , subst (λ (n : ℕ). InRanges m.0.ranges n) (sym same_c) m.2 ) ]
 
+-- One more entry of the table: true for a member of the class `k`, as entry `code`.
+pub ascii-push-full : (classes : List class-ClassSet) (ascii : List Bool) (k code : ℕ) (v : Bool)
+    → AsciiFullTo classes ascii → length ascii ≡ k * 128 + code → code < 128
+    → ((set : class-ClassSet) → get_elem? classes k ≡ Some set → InRanges set.ranges code → v ≡ true)
+    → AsciiFullTo classes (ascii ++ [ v ])
+ascii-push-full classes ascii k code v full len_is lt every index c set small below found inside =
+  let len = length-append ascii [ v ] in
+  let cases : (index * 128 + c < length ascii) ⊎ (index * 128 + c ≡ length ascii) = omega (below, len) in
+  elim cases [
+    inl before ↦ at_front ascii [ v ] (index * 128 + c) before ∙ full index c set small before found inside
+  | inr here ↦
+      let same_k : index ≡ k = omega (here, len_is, small, lt) in
+      let same_c : c ≡ code = omega (here, len_is, small, lt) in
+      let is_true : v ≡ true =
+        every set (subst (λ (n : ℕ). get_elem? classes n ≡ Some set) same_k found)
+          (subst (λ (n : ℕ). InRanges set.ranges n) same_c inside) in
+      grind (at_end ascii v, here, is_true) ]
+
+-- A table with all `128 * length classes` entries.
+pub ascii-full : (classes : List class-ClassSet) (ascii : List Bool) → AsciiFullTo classes ascii
+    → length classes * 128 ≤ length ascii → AsciiFull classes ascii
+ascii-full classes ascii full enough index c set small found inside =
+  let bound = at_bound classes index found in
+  full index c set small (omega (bound, enough, small)) found inside
+
 -- ---- What the program matches, the pattern matches
 
 -- The ASCII table of a compiled program gives the tables of its classes.
@@ -515,14 +538,20 @@ compile-check_hir-returns-clause-frag known b some =
 -- Each part of a sequence: its code follows the code of those before.
 pub compile-check_concat-parts-preserved {𝓁} : compile-check_concat-parts-preserved-goal {𝓁}
 compile-check_concat-parts-preserved known =
+  let insts = known.args.insts.now in
   let parts = known.args.parts.now in
+  let d = known.in_ok-pos.field-0 in
+  let inv = known.parts.invariant in
   let next : (known.parts.i + 1) % address_space known.target ≡ known.parts.i + 1 =
     mod-eq_of_lt (omega (known.parts-test.is, known.len.range)) in
-  subst (λ (n : ℕ). Frag known.args.insts.now known.args.at known.in_ok-pos.field-0 (InTurnL (take n parts)))
-    (sym next)
-    (concat-step known.args.insts.now known.args.at known.parts.pos known.in_ok-pos.field-0 known.parts.i parts
-      known.element-parts.value known.element-parts.is known.parts.invariant
-      (known.check_hir-pos.ensures.frag known.in_ok-pos.field-0 known.in_ok-pos.is))
+  let frag = known.check_hir-pos.ensures.frag d known.in_ok-pos.is in
+  ( subst (λ (n : ℕ). Frag insts known.args.at d (InTurnL (take n parts))) (sym next)
+      (concat-step insts known.args.at known.parts.pos d known.parts.i parts
+        known.element-parts.value known.element-parts.is inv.0 frag)
+  , subst (λ (n : ℕ). Covers insts known.args.at d (InTurnL (take n parts))) (sym next)
+      (covers-concat-step insts known.args.at known.parts.pos d known.parts.i parts
+        known.element-parts.value known.element-parts.is inv.0.0 frag.0 inv.1
+        (known.check_hir-pos.ensures.covers d known.in_ok-pos.is)) )
 
 pub compile-check_concat-returns-clause-frag {𝓁} : compile-check_concat-returns-clause-frag-goal {𝓁}
 compile-check_concat-returns-clause-frag known b some =
@@ -531,7 +560,7 @@ compile-check_concat-returns-clause-frag known b some =
     take_of_length-le parts (omega (known.parts-test.is, known.len.ensures.value)) in
   subst (λ (l : List hir-Hir). Frag known.args.insts.now known.args.at b (InTurnL l)) whole
     (frag-end known.args.insts.now known.args.at known.parts.pos b (InTurnL (take known.parts.i parts))
-      (some-inj known.parts.pos b some) known.parts.invariant)
+      (some-inj known.parts.pos b some) known.parts.invariant.0)
 
 -- Each branch of a choice but the last: a split into it or on, and a jump to the end.
 pub compile-check_alt-branches-preserved {𝓁} : compile-check_alt-branches-preserved-goal {𝓁}
@@ -549,17 +578,26 @@ compile-check_alt-branches-preserved known =
       known.if-first-body.is, body_is) in
   let branch : Frag insts (pos + 1) jump (Means x) =
     subst (λ (n : ℕ). Frag insts n jump (Means x)) body_is (known.check_hir-jump.ensures.frag jump known.in_ok-jump.is) in
+  let branch_all : Covers insts (pos + 1) jump (Means x) =
+    subst (λ (n : ℕ). Covers insts n jump (Means x)) body_is
+      (known.check_hir-jump.ensures.covers jump known.in_ok-jump.is) in
+  let inv = known.branches.invariant in
   let to_end : get_elem? insts jump ≡ Some (Jump end) =
     grind (known.inst_at-3.ensures.value, known.in-Some-inst_at-3.is, known.in-Jump-inst_at.is, known.if-target-end.is) in
   let after : next ≡ jump + 1 =
     grind (known.checked_add-after.ensures.value, known.in_ok-after.is, known.if-next-after.is) in
   let i_next : (known.branches.i + 1) % address_space known.target ≡ known.branches.i + 1 =
     mod-eq_of_lt (omega (known.branches-test.is, known.len-count.range)) in
-  subst (λ (n : ℕ). Frag2 insts known.args.at next end
-      (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take n known.args.branches.now)))
-    (sym i_next)
-    (alt-step insts known.args.at pos jump next end known.branches.i known.args.branches.now x
-      known.branches.invariant split known.element-branches.is branch to_end after known.if-next-end.is)
+  ( subst (λ (n : ℕ). Frag2 insts known.args.at next end
+        (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take n known.args.branches.now)))
+      (sym i_next)
+      (alt-step insts known.args.at pos jump next end known.branches.i known.args.branches.now x
+        inv.0 split known.element-branches.is branch to_end after known.if-next-end.is)
+  , subst (λ (n : ℕ). Covers2 insts known.args.at next end
+        (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i) (OneOfL (take n known.args.branches.now)))
+      (sym i_next)
+      (covers-alt-step insts known.args.at pos jump next end known.branches.i known.args.branches.now x
+        inv.1 split known.element-branches.is inv.0.0 branch.0 branch_all to_end after) )
 
 -- The last branch ends where the jumps go.
 pub compile-check_alt-returns-clause-frag {𝓁} : compile-check_alt-returns-clause-frag-goal {𝓁}
@@ -576,7 +614,7 @@ compile-check_alt-returns-clause-frag known b some =
       (OneOfL (take (count - 1) xs)) =
     subst (λ (n : ℕ). Frag2 insts at pos end (λ (classes : List class-ClassSet) (text : List ℕ) (i j : ℕ). j ≡ i)
         (OneOfL (take n xs)))
-      k_is known.branches.invariant in
+      k_is known.branches.invariant.0 in
   let last : Frag insts pos end (Means x) =
     frag-end insts pos known.in_ok-last.field-0 end (Means x) known.if-last-end.is
       (known.check_hir-last.ensures.frag known.in_ok-last.field-0 known.in_ok-last.is) in
@@ -614,23 +652,29 @@ compile-check_repeat-copies-init known =
   let first = known.in_ok-first.field-0 in
   let end = known.in_ok-end.field-0 in
   let copy : Frag insts body first (Means sub) = known.check_hir-first.ensures.frag first known.in_ok-first.is in
+  let copy_all : Covers insts body first (Means sub) = known.check_hir-first.ensures.covers first known.in_ok-first.is in
   elim known.not-then-min-eq0.branch [
       inl way ↦
         let body_at : body ≡ at = elim known.if-min-eq0.branch [
             inl w ↦ absurd (way.if-min-eq0-2.is w.if-min-eq0.is)
           | inr w ↦ w.body-is ] in
-        repeat-start-plain insts at first end min sub
-          (subst (λ (n : ℕ). Frag insts n first (Means sub)) body_at copy) known.if-first-end.is
+        ( repeat-start-plain insts at first end min sub
+            (subst (λ (n : ℕ). Frag insts n first (Means sub)) body_at copy) known.if-first-end.is
+        , covers-repeat-start-plain insts at first end min sub
+            (subst (λ (n : ℕ). Covers insts n first (Means sub)) body_at copy_all) (omega (way.if-min-eq0-2.is)) )
     | inr way ↦
         let body_at : body ≡ at + 1 = elim known.if-min-eq0.branch [
             inl w ↦ w.body-is ∙ grind (w.checked_add-body.ensures.value, w.in_ok-body.is)
           | inr w ↦ absurd (w.if-min-eq0.is way.if-min-eq0-2.is) ] in
         let fork = way.is_fork.ensures.fork way.if-not-is_fork.is in
         let copy' : Frag insts (at + 1) first (Means sub) = subst (λ (n : ℕ). Frag insts n first (Means sub)) body_at copy in
-        subst (λ (m : ℕ). Frag2 insts at first end (Copies sub 1) (CopiesBetween sub m 1)) (sym way.if-min-eq0-2.is)
-          (repeat-start-exit insts at first end fork.0 sub fork.1
-            (forks-at body end (at + 1) end fork.0 body_at refl fork.2)
-            (omega (copy'.0, known.if-first-end.is)) copy' known.if-first-end.is) ]
+        let fork' = forks-at body end (at + 1) end fork.0 body_at refl fork.2 in
+        subst (λ (m : ℕ). Frag2 insts at first end (Copies sub 1) (CopiesBetween sub m 1)
+            × Covers2 insts at first end (Copies sub 1) (CopiesBetween sub m 1)) (sym way.if-min-eq0-2.is)
+          ( repeat-start-exit insts at first end fork.0 sub fork.1 fork'
+              (omega (copy'.0, known.if-first-end.is)) copy' known.if-first-end.is
+          , covers-repeat-start-exit insts at first end fork.0 sub fork.1 fork' copy'.0
+              (subst (λ (n : ℕ). Covers insts n first (Means sub)) body_at copy_all) ) ]
 
 -- One more copy, after an exit once there are `min` of them.
 pub compile-check_repeat-copies-preserved {𝓁} : compile-check_repeat-copies-preserved-goal {𝓁}
@@ -644,18 +688,25 @@ compile-check_repeat-copies-preserved known =
   let i = known.copies.i in
   let d = known.in_ok-pos.field-0 in
   let copy : Frag insts known.if-i-min.pos d (Means sub) = known.check_hir-pos.ensures.frag d known.in_ok-pos.is in
+  let copy_all : Covers insts known.if-i-min.pos d (Means sub) = known.check_hir-pos.ensures.covers d known.in_ok-pos.is in
+  let inv = known.copies.invariant in
   let i_next : (i + 1) % (2 ^ 32) ≡ i + 1 = mod-eq_of_lt (omega (known.copies-test.is, known.ranges-max.max)) in
-  subst (λ (n : ℕ). Frag2 insts at d end (Copies sub n) (CopiesBetween sub min n)) (sym i_next)
+  subst (λ (n : ℕ). Frag2 insts at d end (Copies sub n) (CopiesBetween sub min n)
+      × Covers2 insts at d end (Copies sub n) (CopiesBetween sub min n)) (sym i_next)
     (elim known.if-i-min.branch [
         inl way ↦
           let fork = way.is_fork-else-pos-end.ensures.fork way.if-not-is_fork-else-pos-end.is in
           let at_next : known.if-i-min.pos ≡ pos + 1 = way.pos-is ∙ way.pos.is in
-          repeat-step-exit insts at pos d end min i fork.0 sub known.copies.invariant fork.1 fork.2
-            way.if-pos-end.is way.if-i-min.is
-            (subst (λ (n : ℕ). Frag insts n d (Means sub)) at_next copy) known.if-pos-end-2.is
+          let copy' : Frag insts (pos + 1) d (Means sub) = subst (λ (n : ℕ). Frag insts n d (Means sub)) at_next copy in
+          ( repeat-step-exit insts at pos d end min i fork.0 sub inv.0 fork.1 fork.2
+              way.if-pos-end.is way.if-i-min.is copy' known.if-pos-end-2.is
+          , covers-repeat-step-exit insts at pos d end min i fork.0 sub inv.1 inv.0.0 fork.1 fork.2 way.if-i-min.is
+              (subst (λ (n : ℕ). Covers insts n d (Means sub)) at_next copy_all) copy'.0 )
       | inr way ↦
-          repeat-step-plain insts at pos d end min i sub known.copies.invariant
-            (subst (λ (n : ℕ). Frag insts n d (Means sub)) way.pos-is copy) known.if-pos-end-2.is ])
+          let copy' : Frag insts pos d (Means sub) = subst (λ (n : ℕ). Frag insts n d (Means sub)) way.pos-is copy in
+          ( repeat-step-plain insts at pos d end min i sub inv.0 copy' known.if-pos-end-2.is
+          , covers-repeat-step-plain insts at pos d end min i sub inv.1 inv.0.0 (omega (way.if-i-min.is))
+              (subst (λ (n : ℕ). Covers insts n d (Means sub)) way.pos-is copy_all) copy'.0 ) ])
 
 -- All `max` copies end where the exits go.
 pub compile-check_repeat-returns-clause-frag {𝓁} : compile-check_repeat-returns-clause-frag-goal {𝓁}
@@ -673,7 +724,7 @@ compile-check_repeat-returns-clause-frag known b some =
   let i_is : i ≡ max = omega (i_le, known.copies-test.is) in
   let at_end : Frag2 insts at end end (Copies sub i) (CopiesBetween sub min i) =
     subst (λ (n : ℕ). Frag2 insts at n end (Copies sub i) (CopiesBetween sub min i)) known.if-pos-end-3.is
-      known.copies.invariant in
+      known.copies.invariant.0 in
   let all : Frag2 insts at end end (Copies sub max) (CopiesBetween sub min max) =
     subst (λ (n : ℕ). Frag2 insts at end end (Copies sub n) (CopiesBetween sub min n)) i_is at_end in
   frag-end insts at end b (RepeatMeans min known.args.max sub) (some-inj end b some)
@@ -759,9 +810,13 @@ compile-check_at_least-copies-preserved known =
   let next = known.in_ok-next.field-0 in
   let wrapped : (c + 1) % (2 ^ 32) ≡ c + 1 = mod-eq_of_lt (omega (known.copies-test.is, known.ranges.min)) in
   let n_is : c - 1 + 1 ≡ (c + 1) % (2 ^ 32) - 1 = omega (wrapped, known.copies.is-between.0) in
-  subst (λ (n : ℕ). Frag insts at next (Copies sub n)) n_is
-    (copies-step insts at known.copies.pos next (c - 1) sub known.copies.invariant
-      (known.check_hir-next.ensures.frag next known.in_ok-next.is))
+  let inv = known.copies.invariant in
+  let body = known.check_hir-next.ensures.frag next known.in_ok-next.is in
+  ( subst (λ (n : ℕ). Frag insts at next (Copies sub n)) n_is
+      (copies-step insts at known.copies.pos next (c - 1) sub inv.0 body)
+  , subst (λ (n : ℕ). Covers insts at next (Copies sub n)) n_is
+      (covers-copies-step insts at known.copies.pos next (c - 1) sub inv.0.0 body.0 inv.1
+        (known.check_hir-next.ensures.covers next known.in_ok-next.is)) )
 
 -- `min - 1` copies, then `sub+`.
 pub compile-check_at_least-returns-clause-frag {𝓁} : compile-check_at_least-returns-clause-frag-goal {𝓁}
@@ -779,7 +834,7 @@ compile-check_at_least-returns-clause-frag known b some =
     | inr ge ↦ omega (ge, known.copies-test.is, known.if-min-eq0.is) ] in
   let c_is : c ≡ min = omega (c_le, known.copies-test.is) in
   let before : Frag insts at pos (Copies sub (min - 1)) =
-    subst (λ (n : ℕ). Frag insts at pos (Copies sub (n - 1))) c_is known.copies.invariant in
+    subst (λ (n : ℕ). Frag insts at pos (Copies sub (n - 1))) c_is known.copies.invariant.0 in
   let end_is : end ≡ last + 1 = grind (known.checked_add-end-2.ensures.value, known.in_ok-end-3.is) in
   let fork = known.is_fork-2.ensures.fork known.if-not-is_fork-2.is in
   frag-end insts at (last + 1) b (RepeatMeans min None sub) (sym end_is ∙ some-inj end b some)
@@ -793,17 +848,44 @@ compile-ascii_table-codes-preserved known =
   let inv = known.codes.invariant in
   let k = known.sets.index in
   let c = known.codes.code in
-  let v = known.in_ranges.result in
+  let v = known.in_ranges_scan.result in
   let wrapped : (c + 1) % (2 ^ 32) ≡ c + 1 = mod-eq_of_lt (omega (known.codes-test.is)) in
   let pushed : known.borrow-push.new ≡ known.codes.ascii ++ [ v ] = known.push.ensures.value in
   let len = length-append known.codes.ascii [ v ] in
   let ranges_is : known.deref.result.now ≡ known.element-classes.value.ranges = grind (known.deref.ensures.value) in
   let member : v ≡ true → (set : class-ClassSet) × (get_elem? known.args.classes.now k ≡ Some set) × InRanges set.ranges c =
     λ yes. ( known.element-classes.value, known.element-classes.is
-           , subst (λ (r : List (ℕ × ℕ)). InRanges r c) ranges_is (known.in_ranges.ensures.found yes) ) in
+           , subst (λ (r : List (ℕ × ℕ)). InRanges r c) ranges_is (known.in_ranges_scan.ensures.found yes) ) in
+  let every : (set : class-ClassSet) → get_elem? known.args.classes.now k ≡ Some set → InRanges set.ranges c → v ≡ true =
+    λ set found inside.
+      let same : set ≡ known.element-classes.value = cc (sym found ∙ known.element-classes.is) in
+      known.in_ranges_scan.ensures.every
+        (subst (λ (r : List (ℕ × ℕ)). InRanges r c) (sym ranges_is)
+          (subst (λ (x : class-ClassSet). InRanges x.ranges c) same inside)) in
   ( subst (λ (l : List Bool). length l ≡ k * 128 + (c + 1) % (2 ^ 32)) (sym pushed) (omega (len, inv.0, wrapped))
   , subst (λ (l : List Bool). AsciiOk known.args.classes.now l) (sym pushed)
-      (ascii-push known.args.classes.now known.codes.ascii k c v inv.1 inv.0 known.codes-test.is member) )
+      (ascii-push known.args.classes.now known.codes.ascii k c v inv.1 inv.0 known.codes-test.is member)
+  , subst (λ (l : List Bool). AsciiFullTo known.args.classes.now l) (sym pushed)
+      (ascii-push-full known.args.classes.now known.codes.ascii k c v inv.2 inv.0 known.codes-test.is every) )
+
+-- At the end, the table has every entry, and so is full.
+pub compile-ascii_table-returns-clause-full {𝓁} : compile-ascii_table-returns-clause-full-goal {𝓁}
+compile-ascii_table-returns-clause-full known =
+  let inv = known.sets.invariant in
+  ascii-full known.args.classes.now known.sets.ascii inv.2
+    (omega (inv.0, known.sets-test.is, known.sets.is-between, known.len.ensures.value))
+
+-- The code reads back: what it matches, and every match.
+pub compile-reads_back-returns-clause-read {𝓁} : compile-reads_back-returns-clause-read-goal {𝓁}
+compile-reads_back-returns-clause-read known matched = elim known.match-check_hir.branch [
+    inl way ↦ elim way.after-if-b-end.branch [
+        inl w ↦
+          let b = way.in-Some.field-0 in
+          ( b, known.check_hir.ensures.frag b way.in-Some.is
+          , subst (λ (n : ℕ). MatchInst known.args.insts.now n) (sym w.if-b-end.is) (w.is_match.ensures.found w.if-is_match.is)
+          , known.check_hir.ensures.covers b way.in-Some.is )
+      | inr w ↦ absurd (grind (matched, way.value-is, w.value-is)) ]
+  | inr way ↦ absurd (grind (matched, way.value-is)) ]
 
 pub Regex-impl-Clone-clone-invariant_of-result {𝓁} : Regex-impl-Clone-clone-invariant_of-result-goal {𝓁}
 Regex-impl-Clone-clone-invariant_of-result known =

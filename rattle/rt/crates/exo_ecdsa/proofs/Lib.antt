@@ -28,7 +28,12 @@ pub mod Fermat
 pub mod Pocklington
 pub mod Certs
 pub mod Curves
+pub mod Solver
 pub mod Multiples
+pub mod Fp
+pub mod Slopes
+pub mod AssocIds
+pub mod Assoc
 pub mod Verdict
 
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use

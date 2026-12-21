@@ -9,6 +9,8 @@ pub mod Pattern
 pub mod Fragments
 pub mod Checker
 pub mod Same
+pub mod Covers
+pub mod Complete
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

@@ -9,19 +9,26 @@ from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, get_elem?, set, take
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.exo_json_rt.types use
-    Array, Fields, Float, Items, Keyed, Neg, Object, Opened, Pos, Whole, make, map-Map as Map,
+    Array, Fields, Float, Items, Keyed, Neg, Object, Opened, Pos, Whole, make, map-Map as Map, More, Close, parse-After as After,
     number-Repr as Repr, parse-Begun as Begun, parse-Frame as Frame, value-Value as Value,
     value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil,
     value-Value-list-back, value-Value-list-view, number-Number as Number, Null, Bool as Flag, String as Text,
     Number as Numeric, decode-FieldError as FieldError
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌, reverse
+from std.Logic use ◌⊎◌
 from Prim.Native.Nat use suc, zero
+from native.Bool use leb
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from RattleIntegers.Integer use negsuc
+from Rattle.core.specs.Numbers.FloatText use float_of
+from RattleIeee.Float use binary64
 from RattleIntegers.Integer use magnitude
 from std.Option use Option-elim
 from RattleIeee.Float use Float as F64
 pub use Rattle.core.specs.Numbers.F64.Plain as plain_floats
 pub use Rattle.core.specs.Traits.Iterator as iter
 pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Text.Utf8 as utf8
 pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
 pub from Rattle.core.specs.Numbers.F64 use rounded as f64_rounded
 
@@ -138,6 +145,10 @@ first_unknown (key ∷ keys) known = cond (is_known key known) (first_unknown ke
 abbrev pub Distinct : List (List ℕ) → Type 0
 Distinct [] = ⊤
 Distinct (key ∷ rest) = (index_of key rest ≡ None) × Distinct rest
+
+-- The key at a position, if there is one.
+abbrev pub key_at : List (List ℕ) → ℕ → Option (List ℕ)
+key_at keys index = get_elem? keys index
 
 -- A map's keys are unique.
 abbrev pub Unique : Map → Type 0
@@ -709,3 +720,309 @@ follow bound value (token ∷ rest) = Option-elim (step bound value token) None 
 -- The value a pointer points to, with indexes below `bound`.
 abbrev pub at_pointer : ℕ → Value → List ℕ → Option Value
 at_pointer bound value pointer = Option-elim (pointer_path pointer) None (λ path. follow bound value path)
+
+-- ---- Parsing (RFC 8259)
+
+-- Insignificant whitespace (§2): space, tab, line feed and carriage return.
+abbrev pub is_ws : ℕ → Bool
+is_ws b = eqb b 32 || eqb b 9 || eqb b 10 || eqb b 13
+
+-- Text with its leading whitespace dropped.
+abbrev pub skip_ws : List ℕ → List ℕ
+skip_ws [] = []
+skip_ws (b ∷ rest) = cond (is_ws b) (skip_ws rest) (b ∷ rest)
+
+-- The byte at an index, if there is one.
+abbrev pub byte_at : List ℕ → ℕ → Option ℕ
+byte_at bytes index = get_elem? bytes index
+
+-- A byte that stands for itself in a string (§7): not a quote, a backslash or a control.
+abbrev pub is_plain : ℕ → Bool
+is_plain b = not (eqb b 34 || eqb b 92 || ltb b 32)
+
+abbrev pub AllPlain : List ℕ → Type 0
+AllPlain [] = ⊤
+AllPlain (b ∷ rest) = (is_plain b ≡ true) × AllPlain rest
+
+-- The bytes from `start` up to `end`.
+abbrev pub run_of : List ℕ → ℕ → ℕ → List ℕ
+run_of bytes start end = drop start (take end bytes)
+
+-- How many plain bytes a text starts with.
+abbrev pub plain_count : List ℕ → ℕ
+plain_count [] = 0
+plain_count (b ∷ rest) = cond (is_plain b) (suc (plain_count rest)) 0
+
+-- Text that doesn't go on with a plain byte: it ends, or its first byte isn't plain.
+abbrev pub StopsPlain : List ℕ → Type 0
+StopsPlain [] = ⊤
+StopsPlain (b ∷ _) = is_plain b ≡ false
+
+-- A hex digit's value.
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit b = cond (leb 48 b && leb b 57) (Some (b - 48))
+    (cond (leb 97 b && leb b 102) (Some (b - 87)) (cond (leb 65 b && leb b 70) (Some (b - 55)) None))
+
+-- Four hex digits' value.
+abbrev pub hex4_of : List ℕ → Option ℕ
+hex4_of (a ∷ b ∷ c ∷ d ∷ _) =
+    Option-elim (hex_digit a) None (λ x. Option-elim (hex_digit b) None (λ y.
+      Option-elim (hex_digit c) None (λ z. Option-elim (hex_digit d) None (λ w.
+        Some (x * 4096 + y * 256 + z * 16 + w)))))
+hex4_of _ = None
+
+-- The byte a one-letter escape stands for: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`.
+abbrev pub short_escape : ℕ → Option ℕ
+short_escape c = cond (eqb c 34) (Some 34) (cond (eqb c 92) (Some 92) (cond (eqb c 47) (Some 47)
+    (cond (eqb c 98) (Some 8) (cond (eqb c 102) (Some 12) (cond (eqb c 110) (Some 10)
+      (cond (eqb c 114) (Some 13) (cond (eqb c 116) (Some 9) None)))))))
+
+-- Whether a code is a leading (high) or trailing (low) surrogate.
+abbrev pub is_high : ℕ → Bool
+is_high code = leb 55296 code && leb code 56319
+
+abbrev pub is_low : ℕ → Bool
+is_low code = leb 56320 code && leb code 57343
+
+-- The second half of a surrogate pair, after the first: `\u` and a trailing surrogate.
+abbrev pub pair_text : ℕ → List ℕ → Option (List ℕ × List ℕ)
+pair_text first (a ∷ b ∷ rest) = cond (eqb a 92 && eqb b 117) (Option-elim (hex4_of rest) None (λ second.
+    cond (is_low second) (Some (encode (65536 + (first - 55296) * 1024 + (second - 56320)), drop 4 rest)) None)) None
+pair_text _ _ = None
+
+-- `\uXXXX`, after the `u`: a character outside the surrogates, or a leading surrogate and
+-- then the trailing one, which together make one character.
+abbrev pub unicode_text : List ℕ → Option (List ℕ × List ℕ)
+unicode_text text = Option-elim (hex4_of text) None (λ first.
+    cond (is_low first) None (cond (is_high first) (pair_text first (drop 4 text)) (Some (encode first, drop 4 text))))
+
+-- An escape after its backslash (§7): what it stands for, as UTF-8, and the text after it.
+abbrev pub escape_text : List ℕ → Option (List ℕ × List ℕ)
+escape_text [] = None
+escape_text (c ∷ rest) = cond (eqb c 117) (unicode_text rest)
+    (Option-elim (short_escape c) None (λ b. Some ([ b ], rest)))
+
+-- A string's body after its opening quote (§7): runs of plain bytes, each valid UTF-8, and
+-- escapes, up to the closing quote. `out` is the text it stands for, and `rest` follows
+-- the quote. A run goes on as long as it can.
+pub data StrBody : List ℕ → List ℕ → List ℕ → Type 0 where
+  str_end : {input out rest : List ℕ} → input ≡ 34 ∷ rest → out ≡ [] → StrBody input out rest
+  str_run : {input run tail more out rest : List ℕ}
+      → input ≡ run ++ tail → (run ≡ [] → ⊥) → AllPlain run → StopsPlain tail → IsUtf8 run
+      → StrBody tail more rest → out ≡ run ++ more → StrBody input out rest
+  str_escape : {input after chars tail more out rest : List ℕ}
+      → input ≡ 92 ∷ after → escape_text after ≡ Some (chars, tail)
+      → StrBody tail more rest → out ≡ chars ++ more → StrBody input out rest
+
+-- ---- Numbers (§6)
+
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with _ [] = false
+starts_with b (c ∷ _) = eqb c b
+
+-- How many digits a text starts with.
+abbrev pub digit_count : List ℕ → ℕ
+digit_count [] = 0
+digit_count (b ∷ rest) = cond (is_digit b) (suc (digit_count rest)) 0
+
+-- The integer part's length: `0` alone, or digits that don't start with `0`.
+abbrev pub int_len : List ℕ → Option ℕ
+int_len text = cond (starts_with 48 text) (cond (ltb 0 (digit_count (drop 1 text))) None (Some 1))
+    (cond (ltb 0 (digit_count text)) (Some (digit_count text)) None)
+
+-- The fraction's length: none, or `.` and one or more digits.
+abbrev pub frac_len : List ℕ → Option ℕ
+frac_len text = cond (starts_with 46 text)
+    (cond (ltb 0 (digit_count (drop 1 text))) (Some (1 + digit_count (drop 1 text))) None) (Some 0)
+
+-- The exponent's length: none, or `e` or `E`, a sign or not, and one or more digits.
+abbrev pub exp_sign : List ℕ → ℕ
+exp_sign text = cond (starts_with 43 text || starts_with 45 text) 1 0
+
+abbrev pub exp_len : List ℕ → Option ℕ
+exp_len text = cond (starts_with 101 text || starts_with 69 text)
+    (cond (ltb 0 (digit_count (drop (1 + exp_sign (drop 1 text)) text)))
+      (Some (1 + exp_sign (drop 1 text) + digit_count (drop (1 + exp_sign (drop 1 text)) text))) None)
+    (Some 0)
+
+-- An integer with no fraction and no exponent, if it fits: any magnitude below 2^64, or a
+-- negative one down to -2^63. `-0` is not one: it reads as the float `-0.0`.
+abbrev pub int_repr : Bool → ℕ → Option Repr
+int_repr false m = Some (Pos m)
+int_repr true m = cond (eqb m 0) None (cond (leb m 9223372036854775808) (Some (Neg (negsuc (m - 1)))) None)
+
+-- What `str::parse::<f64>` reads from a number's text.
+abbrev pub f64_text : List ℕ → Option F64
+f64_text token = float_of binary64 token
+
+-- The nearest finite `f64`, or none if it rounds to an infinity.
+abbrev pub float_repr : List ℕ → Option Repr
+float_repr token = Option-elim (f64_text token) None (λ x. cond (plain_floats.is_finite x) (Some (Float x)) None)
+
+abbrev pub whole_repr : Bool → List ℕ → Option Repr
+whole_repr negative digits = Option-elim (digits_value 18446744073709551616 0 digits) None (λ m. int_repr negative m)
+
+-- The number a text starts with and the text after it: an integer when it has no fraction
+-- or exponent and fits, and otherwise the nearest float.
+abbrev pub number_parts : Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → Option (Repr × List ℕ)
+number_parts negative sign il fl el input =
+    Option-elim (cond (eqb (fl + el) 0) (whole_repr negative (take il (drop sign input))) None)
+      (Option-elim (float_repr (take (sign + il + fl + el) input)) None (λ r. Some (r, drop (sign + il + fl + el) input)))
+      (λ r. Some (r, drop (sign + il + fl + el) input))
+
+abbrev pub number_text : List ℕ → Option (Repr × List ℕ)
+number_text input =
+    Option-elim (int_len (drop (cond (starts_with 45 input) 1 0) input)) None (λ il.
+      Option-elim (frac_len (drop (cond (starts_with 45 input) 1 0 + il) input)) None (λ fl.
+        Option-elim (exp_len (drop (cond (starts_with 45 input) 1 0 + il + fl) input)) None (λ el.
+          number_parts (starts_with 45 input) (cond (starts_with 45 input) 1 0) il fl el input)))
+
+-- ---- Values (§3–§5)
+
+-- What `Map::from_lists` makes of an object's members. With no repeated key it is the
+-- members in order; with repeats it is left open here.
+abbrev pub Collects : List (List ℕ) → List Value → Map → Type 0
+Collects keys values map = Distinct keys → length keys ≡ length values → map ≡ map_of keys values
+
+mutual
+  -- A value at the start of `input` (no whitespace before it), and the text after it.
+  pub data Val : List ℕ → Value → List ℕ → Type 0 where
+    val_null : {input rest : List ℕ} {value : Value}
+        → input ≡ [ 110, 117, 108, 108 ] ++ rest → value ≡ Null → Val input value rest
+    val_true : {input rest : List ℕ} {value : Value}
+        → input ≡ [ 116, 114, 117, 101 ] ++ rest → value ≡ Flag true → Val input value rest
+    val_false : {input rest : List ℕ} {value : Value}
+        → input ≡ [ 102, 97, 108, 115, 101 ] ++ rest → value ≡ Flag false → Val input value rest
+    val_number : {input rest : List ℕ} {value : Value} {repr : Repr} {number : Number}
+        → number_text input ≡ Some (repr, rest) → number.repr ≡ repr → value ≡ Numeric number
+        → Val input value rest
+    val_string : {input body text rest : List ℕ} {value : Value}
+        → input ≡ 34 ∷ body → StrBody body text rest → value ≡ Text text → Val input value rest
+    val_empty_array : {input after rest : List ℕ} {value : Value}
+        → input ≡ 91 ∷ after → skip_ws after ≡ 93 ∷ rest → value ≡ Array (value-Value-list-back [])
+        → Val input value rest
+    val_array : {input after rest : List ℕ} {items : List Value} {value : Value}
+        → input ≡ 91 ∷ after → Elements (skip_ws after) items rest → value ≡ Array (value-Value-list-back items)
+        → Val input value rest
+    val_empty_object : {input after rest : List ℕ} {map : Map} {value : Value}
+        → input ≡ 123 ∷ after → skip_ws after ≡ 125 ∷ rest → keys_of map ≡ [] → values_of map ≡ []
+        → value ≡ Object map → Val input value rest
+    val_object : {input after rest : List ℕ} {keys : List (List ℕ)} {values : List Value} {map : Map} {value : Value}
+        → input ≡ 123 ∷ after → Members (skip_ws after) keys values rest → Collects keys values map
+        → value ≡ Object map → Val input value rest
+
+  -- An array's elements (§5): values parted by commas, then the closing bracket. Each value
+  -- starts after the whitespace before it; `rest` follows the bracket.
+  pub data Elements : List ℕ → List Value → List ℕ → Type 0 where
+    last_item : {input mid rest : List ℕ} {value : Value} {items : List Value}
+        → Val input value mid → skip_ws mid ≡ 93 ∷ rest → items ≡ [ value ] → Elements input items rest
+    more_items : {input mid after rest : List ℕ} {value : Value} {tail items : List Value}
+        → Val input value mid → skip_ws mid ≡ 44 ∷ after → Elements (skip_ws after) tail rest
+        → items ≡ value ∷ tail → Elements input items rest
+
+  -- An object's members (§4): a string key, a colon and a value, parted by commas, then the
+  -- closing brace.
+  pub data Members : List ℕ → List (List ℕ) → List Value → List ℕ → Type 0 where
+    last_member : {input body key mid after value_end rest : List ℕ} {value : Value}
+        {keys : List (List ℕ)} {values : List Value}
+        → input ≡ 34 ∷ body → StrBody body key mid → skip_ws mid ≡ 58 ∷ after
+        → Val (skip_ws after) value value_end → skip_ws value_end ≡ 125 ∷ rest
+        → keys ≡ [ key ] → values ≡ [ value ] → Members input keys values rest
+    more_members : {input body key mid after value_end next rest : List ℕ} {value : Value}
+        {tail_keys keys : List (List ℕ)} {tail_values values : List Value}
+        → input ≡ 34 ∷ body → StrBody body key mid → skip_ws mid ≡ 58 ∷ after
+        → Val (skip_ws after) value value_end → skip_ws value_end ≡ 44 ∷ next
+        → Members (skip_ws next) tail_keys tail_values rest
+        → keys ≡ key ∷ tail_keys → values ≡ value ∷ tail_values → Members input keys values rest
+
+-- A JSON text (§2): one value, with only whitespace around it.
+abbrev pub Parses : List ℕ → Value → Type 0
+Parses text value = (rest : List ℕ) × Val (skip_ws text) value rest × (skip_ws rest ≡ [])
+
+-- ---- The parser's steps
+
+-- What `begin_value` reads from `input`: a whole value, or an opening bracket, or an opening
+-- brace with the first key and its colon. `rest` is the text after what it read.
+abbrev pub KeyColon : List ℕ → List ℕ → List ℕ → Type 0
+KeyColon input key rest =
+    (body : List ℕ) × (mid : List ℕ) × (skip_ws input ≡ 34 ∷ body) × StrBody body key mid × (skip_ws mid ≡ 58 ∷ rest)
+
+abbrev pub Begins : List ℕ → Begun → List ℕ → Type 0
+Begins input (Whole value) rest = Val (skip_ws input) value rest
+Begins input Opened rest = (after : List ℕ) × (skip_ws input ≡ 91 ∷ after) × (rest ≡ skip_ws after)
+Begins input (Keyed key) rest = (after : List ℕ) × (skip_ws input ≡ 123 ∷ after) × KeyColon (skip_ws after) key rest
+
+-- What `after_element` reads after an element: the closing byte, or a comma and the whitespace after it.
+abbrev pub Follows : ℕ → List ℕ → After → List ℕ → Type 0
+Follows close input Close rest = skip_ws input ≡ close ∷ rest
+Follows _ input More rest = (after : List ℕ) × (skip_ws input ≡ 44 ∷ after) × (rest ≡ skip_ws after)
+
+-- After an element: the closing bracket, or a comma and more elements.
+abbrev pub ElementsAfter : List ℕ → List Value → List ℕ → Type 0
+ElementsAfter input items rest =
+    ((skip_ws input ≡ 93 ∷ rest) × (items ≡ []))
+    ⊎ ((after : List ℕ) × (skip_ws input ≡ 44 ∷ after) × Elements (skip_ws after) items rest)
+
+-- After a member: the closing brace, or a comma and more members.
+abbrev pub MembersAfter : List ℕ → List (List ℕ) → List Value → List ℕ → Type 0
+MembersAfter input keys values rest =
+    ((skip_ws input ≡ 125 ∷ rest) × (keys ≡ []) × (values ≡ []))
+    ⊎ ((after : List ℕ) × (skip_ws input ≡ 44 ∷ after) × Members (skip_ws after) keys values rest)
+
+-- How the open containers, innermost first, end the text once `value` is done and `input`
+-- is left: each takes the elements or members still to come and closes, and the outermost
+-- value, `whole`, has only whitespace after it.
+abbrev pub Closing : List Frame → Value → List ℕ → Value → Type 0
+Closing [] value input whole = (skip_ws input ≡ []) × (whole ≡ value)
+Closing (Items items ∷ outer) value input whole =
+    (more : List Value) × (rest : List ℕ) × ElementsAfter input more rest
+    × Closing outer (Array (value-Value-list-back (items ++ value ∷ more))) rest whole
+Closing (Fields keys values key ∷ outer) value input whole =
+    (more_keys : List (List ℕ)) × (more_values : List Value) × (rest : List ℕ) × (map : Map)
+    × MembersAfter input more_keys more_values rest
+    × Collects (keys ++ key ∷ more_keys) (values ++ value ∷ more_values) map
+    × Closing outer (Object map) rest whole
+
+-- The same for the parser's stack, whose last frame is the innermost.
+abbrev pub Closes : List Frame → Value → List ℕ → Value → Type 0
+Closes stack value input whole = Closing (reverse stack) value input whole
+
+-- With `text` read up to `pos`: if a value and then the stack's closing follow, `text`
+-- parses; and if the stack's closing follows `value`, `text` parses.
+abbrev pub ParsesFrom : List ℕ → ℕ → List Frame → Type 0
+ParsesFrom text at stack =
+    (whole value : Value) (rest : List ℕ) → Val (skip_ws (drop at text)) value rest → Closes stack value rest whole
+    → Parses text whole
+
+abbrev pub ClosesFrom : List ℕ → ℕ → List Frame → Value → Type 0
+ClosesFrom text at stack value = (whole : Value) → Closes stack value (drop at text) whole → Parses text whole
+
+-- ---- Values that print and read back the same
+
+-- A number that prints as an integer that reads back as itself: no float, and in the
+-- range the parser reads as an integer.
+abbrev pub PlainRepr : Repr → Type 0
+PlainRepr (Pos value) = value < 18446744073709551616
+PlainRepr (Neg value) = (value <ℤ pos 0) × (magnitude value ≤ 9223372036854775808)
+PlainRepr (Float _) = ⊥
+
+-- A value with no float, whose objects each have distinct keys and a value for each key.
+abbrev mutual
+  pub Plain : Value → Type 0
+  Plain Null = ⊤
+  Plain (Flag _) = ⊤
+  Plain (Numeric number) = PlainRepr number.repr
+  Plain (Text _) = ⊤
+  Plain (Array items) = PlainItems items
+  Plain (Object map) = PlainMap map
+
+  pub PlainItems : Values → Type 0
+  PlainItems nil = ⊤
+  PlainItems (cons value rest) = Plain value × PlainItems rest
+
+  pub PlainMap : Map → Type 0
+  PlainMap (make keys values) =
+      Distinct keys × (length keys ≡ length (value-Value-list-view values)) × PlainItems values

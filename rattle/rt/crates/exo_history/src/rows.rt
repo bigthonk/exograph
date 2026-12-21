@@ -8,8 +8,8 @@
 //! brought in line with `refs/notes/ai`. An index extended push by push is the index
 //! built from nothing, as in the twin.
 //!
-//! Partial: the rows of a change are counted with `exo_diff_rt`'s line diff
-//! ([`Contents::delta`]), which is not total. Everything else here is.
+//! Total over any `Repository` whose methods return, like the rest of the crate but
+//! the disk reads.
 
 use crate::contrib::{Signal, signal_code};
 use crate::delta::{Contents, Extractor};
@@ -246,7 +246,6 @@ fn by_key(touched: &[TouchRow]) -> Vec<TouchRow> {
 /// Adds the rows of commit `seq`: its people, its changes with their symbol touches,
 /// and its trailers, interning strings and keys in the twin's order. Returns whether the
 /// commit was skipped (its change past the tree budget).
-#[partial]
 fn add_rows<R: Repository, E: Extractor>(
     index: &mut Index,
     pool: &mut Pool,
@@ -392,7 +391,6 @@ fn merge_symkeys(index: &Index, keys_before: usize) -> Vec<u32> {
 }
 
 /// Builds the index of the ref whose head is `head`.
-#[partial]
 pub fn build<R: Repository, E: Extractor>(
     repo: &mut R,
     extract: &mut E,
@@ -407,7 +405,6 @@ pub fn build<R: Repository, E: Extractor>(
 /// lacks are added, and the chain is extended. The result is the index [`build`] gives
 /// for `new_head`. The note rows are brought in line with `refs/notes/ai` as well.
 /// `invalid_argument` when the extractor is not the one the index was built with.
-#[partial]
 pub fn extend<R: Repository, E: Extractor>(
     index: Index,
     repo: &mut R,

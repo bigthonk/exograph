@@ -1,0 +1,74 @@
+-- The numbers modulo p as a ring that the solver (proofs/Solver) works in: the numbers
+-- below p (native `Fin p`), each operation reduced modulo p. `e` takes a number to its
+-- residue (proofs/Assoc.antt shows that it adds, multiplies and subtracts as `+`, `*` and
+-- the spec's `sub_mod` do).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from native.Fin use Fin, is_lt, mk, val_path
+from native.Nat use mod-eq_of_lt, mod-lt, mod_self, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cmod, cmul, to
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Algebra use Ring
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (p : ℕ) (ps : 0 < p) where
+  -- The residue of a number.
+  abbrev pub e : ℕ → Fin p
+  e a = mk (a % p) (mod-lt a ps)
+
+  abbrev pub plus : Fin p → Fin p → Fin p
+  plus a b = e (a.val + b.val)
+
+  abbrev pub times : Fin p → Fin p → Fin p
+  times a b = e (a.val * b.val)
+
+  abbrev pub minus : Fin p → Fin p
+  minus a = e (p - a.val)
+
+  abbrev pub power : Fin p → ℕ → Fin p
+  power a zero = e 1
+  power a (suc n) = times (power a n) a
+
+  -- Residues of congruent numbers are equal, and conversely.
+  pub e-eq : {a b : ℕ} → C p a b → e a ≡ e b
+  e-eq h = val_path h
+
+  pub e-val : {a b : ℕ} → e a ≡ e b → C p a b
+  e-val h = ap (λ z. z.val) h
+
+  -- An element is the residue of its number.
+  pub back : (a : Fin p) → e a.val ≡ a
+  back a = val_path (mod-eq_of_lt (is_lt a))
+
+  abbrev pub ring : Ring (Fin p)
+  ring = record {
+    semiring = record {
+      𝟘 = e 0;
+      𝟙 = e 1;
+      ◌+◌ = plus;
+      ◌*◌ = times;
+      ◌^◌ = power;
+      nat = e;
+      recip = λ a. a;
+      add_assoc = λ x y z. e-eq (cadd (cmod p (x.val + y.val)) refl ∙ to (x.val + (y.val + z.val)) omega
+        ∙ sym (cadd refl (cmod p (y.val + z.val))));
+      add_comm = λ x y. e-eq (to (y.val + x.val) omega);
+      add-zero = λ x. e-eq (cadd refl (cmod p 0) ∙ to x.val omega) ∙ back x;
+      mul_assoc = λ x y z. e-eq (cmul (cmod p (x.val * y.val)) refl ∙ to (x.val * (y.val * z.val)) omega
+        ∙ sym (cmul refl (cmod p (y.val * z.val))));
+      mul_comm = λ x y. e-eq (to (y.val * x.val) omega);
+      mul-one = λ x. e-eq (cmul refl (cmod p 1) ∙ to x.val omega) ∙ back x;
+      mul-zero = λ x. e-eq (cmul refl (cmod p 0) ∙ to 0 omega);
+      mul-add = λ x y z. e-eq (cmul refl (cmod p (y.val + z.val)) ∙ to (x.val * y.val + x.val * z.val) omega
+        ∙ sym (cadd (cmod p (x.val * y.val)) (cmod p (x.val * z.val))));
+      pow-zero = λ x. refl;
+      pow-suc = λ x n. refl;
+      nat-zero = refl;
+      nat-suc = λ n. e-eq (to (n + 1) omega ∙ sym (cadd (cmod p n) (cmod p 1)));
+    };
+    neg = minus;
+    ◌-◌ = λ a b. plus a (minus b);
+    add-neg = λ x.
+      let l : x.val < p = is_lt x in
+      e-eq (cadd refl (cmod p (p - x.val)) ∙ to p omega ∙ mod_self p ∙ sym (zero-mod p));
+    sub-eq = λ x y. refl;
+  }

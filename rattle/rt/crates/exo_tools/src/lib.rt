@@ -47,6 +47,7 @@ pub mod request;
 pub mod rules;
 pub mod schema;
 pub mod source;
+pub mod twin;
 
 pub use source::Source;
 

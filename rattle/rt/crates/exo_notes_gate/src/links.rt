@@ -1,0 +1,1306 @@
+//! The edges of the vault tables: kinds `anchor`, `relation` and `evidence`, at a
+//! note, a line or a piece of code: the twin's `links.rs` (the reference's
+//! `note_links`, `code_links`, `links_walk_impl`, `link_groups_impl` and
+//! `line_texts_impl`).
+//!
+//! An edge that would end at a note of a vault the caller cannot read is left out, so
+//! that the vault does not show.
+
+use exo_notes_rt::codes::kind_code;
+use exo_notes_rt::drift::{DriftState, drift_state_name};
+use exo_notes_rt::rows::{LinkRow, ReadRow};
+use exo_notes_rt::strings::{NONE, bytes_eq};
+use exo_vault_rt::{Fragment, Oid, parse_anchor};
+
+use crate::citing::{at_or_below, fragment_lines};
+use crate::error::Error;
+use crate::gate::{Gate, NoteLoc, READ_CODE, READ_COMMIT, READ_NOTE, VNote, copy_bytes};
+use crate::lines::line_by;
+use crate::msg::{push_debug, push_decimal, same_lines, same_opt, same_place};
+use crate::names::named;
+use crate::out::{By, CodeLoc, Group, Link, LinkEnd, LinkKind, name_of};
+use crate::read::{piece, text_of};
+use crate::readset::{AnchorAt, anchor_at};
+
+/// The subject of a `links` call that the vault tables can answer.
+#[derive(Drop)]
+pub enum LinkSubject {
+    /// A note by path or title, optionally one observation line of it; in `vault`
+    /// when it is given, else in the one vault that holds a note of that name.
+    Note { vault: Option<Vec<u8>>, note: Vec<u8>, line_id: Option<Vec<u8>> },
+    /// Code: a repository, optionally a path and a symbol in it.
+    Code { repo: Vec<u8>, path: Option<Vec<u8>>, symbol: Option<Vec<u8>> },
+}
+
+fn opt_bytes(s: Option<&[u8]>) -> Option<Vec<u8>> {
+    match s {
+        Some(s) => Some(copy_bytes(s)),
+        None => None,
+    }
+}
+
+/// The location an anchor names, as one end of a link: `lines` or `symbol` is its
+/// fragment. An anchor whose commit is not known in full has no location, only its
+/// repository.
+fn anchor_end(
+    repo: &[u8],
+    path: &[u8],
+    lines: Option<(u32, u32)>,
+    symbol: Option<&[u8]>,
+    commit: Option<Vec<u8>>,
+) -> LinkEnd
+    ensures { specs.CodeEnd result }
+    ensures cols { specs.EndCols repo.now path.now result }
+{
+    let commit = match commit {
+        Some(commit) => commit,
+        None => return LinkEnd::Repo(copy_bytes(repo)),
+    };
+    if path.len() == 0 {
+        return LinkEnd::Commit { repo: copy_bytes(repo), commit };
+    }
+    LinkEnd::Code(CodeLoc {
+        repo: copy_bytes(repo),
+        path: copy_bytes(path),
+        commit,
+        lines,
+        symbol: opt_bytes(symbol),
+    })
+}
+
+/// The commit of a `link` row in full, when the digits written are a whole id. The
+/// reference stores the digits padded with a zero to whole bytes and takes 20 or 32
+/// bytes for an id, so 39 and 63 digits count too.
+fn full_commit(written: &[u8]) -> Option<Vec<u8>> {
+    let mut hex = copy_bytes(written);
+    if hex.len() % 2 == 1 {
+        hex.push(b'0');
+    }
+    if hex.len() == 40 || hex.len() == 64 { Some(hex) } else { None }
+}
+
+/// `(repository, vault, path, line)` of one end, for ordering.
+#[derive(Drop)]
+struct EndKey {
+    repo: Vec<u8>,
+    vault: Vec<u8>,
+    path: Vec<u8>,
+    line: u32,
+}
+
+fn end_key(end: &LinkEnd) -> EndKey {
+    match end {
+        LinkEnd::Repo(repo) => EndKey { repo: copy_bytes(repo.as_slice()), vault: Vec::new(), path: Vec::new(), line: 0 },
+        LinkEnd::Commit { repo, commit: _ } => {
+            EndKey { repo: copy_bytes(repo.as_slice()), vault: Vec::new(), path: Vec::new(), line: 0 }
+        }
+        LinkEnd::Code(c) => EndKey {
+            repo: copy_bytes(c.repo.as_slice()),
+            vault: Vec::new(),
+            path: copy_bytes(c.path.as_slice()),
+            line: match c.lines {
+                Some((first, _)) => first,
+                None => 0,
+            },
+        },
+        LinkEnd::Note(n) => note_key(n),
+    }
+}
+
+fn note_key(n: &NoteLoc) -> EndKey {
+    EndKey { repo: Vec::new(), vault: copy_bytes(n.vault()), path: copy_bytes(n.note()), line: n.first_line() }
+}
+
+fn push_hex4(out: &mut Vec<u8>, c: u8) {
+    let digits: &[u8] = b"0123456789abcdef";
+    out.push(b'0');
+    out.push(b'0');
+    out.push(digits[(c / 16) as usize]);
+    out.push(digits[(c % 16) as usize]);
+}
+
+/// `s` as a JSON string. Every byte from 0x80 up is copied: a string of the index is
+/// UTF-8, whose bytes below 0x80 are whole characters.
+pub(crate) fn json_string(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(b'"');
+    let mut i = 0usize;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c == b'"' {
+            out.extend_from_slice(b"\\\"");
+        } else if c == b'\\' {
+            out.extend_from_slice(b"\\\\");
+        } else if c == b'\n' {
+            out.extend_from_slice(b"\\n");
+        } else if c == b'\r' {
+            out.extend_from_slice(b"\\r");
+        } else if c == b'\t' {
+            out.extend_from_slice(b"\\t");
+        } else if c == 8 {
+            out.extend_from_slice(b"\\b");
+        } else if c == 12 {
+            out.extend_from_slice(b"\\f");
+        } else if c < 32 {
+            out.extend_from_slice(b"\\u");
+            push_hex4(out, c);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push(b'"');
+}
+
+fn json_lines(out: &mut Vec<u8>, lines: Option<(u32, u32)>) {
+    if let Some((first, last)) = lines {
+        out.extend_from_slice(b",\"lines\":[");
+        push_decimal(out, first as u64);
+        out.push(b',');
+        push_decimal(out, last as u64);
+        out.push(b']');
+    }
+}
+
+/// One end as the reference's JSON spells it: the last part of the order of links,
+/// which makes it total.
+fn end_json(end: &LinkEnd) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    match end {
+        LinkEnd::Repo(repo) => {
+            out.extend_from_slice(b"{\"repo\":");
+            json_string(&mut out, repo.as_slice());
+        }
+        LinkEnd::Commit { repo, commit } => {
+            out.extend_from_slice(b"{\"repo\":");
+            json_string(&mut out, repo.as_slice());
+            out.extend_from_slice(b",\"commit\":");
+            json_string(&mut out, commit.as_slice());
+        }
+        LinkEnd::Code(c) => {
+            out.extend_from_slice(b"{\"repo\":");
+            json_string(&mut out, c.repo.as_slice());
+            out.extend_from_slice(b",\"path\":");
+            json_string(&mut out, c.path.as_slice());
+            out.extend_from_slice(b",\"commit\":");
+            json_string(&mut out, c.commit.as_slice());
+            json_lines(&mut out, c.lines);
+            if let Some(symbol) = &c.symbol {
+                out.extend_from_slice(b",\"symbol\":");
+                json_string(&mut out, symbol.as_slice());
+            }
+        }
+        LinkEnd::Note(n) => {
+            out.extend_from_slice(b"{\"vault\":");
+            json_string(&mut out, n.vault());
+            out.extend_from_slice(b",\"note\":");
+            json_string(&mut out, n.note());
+            out.extend_from_slice(b",\"checksum\":");
+            json_string(&mut out, n.checksum());
+            json_lines(&mut out, n.lines());
+            if let Some(id) = n.line_id() {
+                out.extend_from_slice(b",\"line_id\":");
+                json_string(&mut out, id);
+            }
+        }
+    }
+    out.push(b'}');
+    out
+}
+
+/// The order of links (contract 3.2): depth, then repository, path and line
+/// ascending. The rest of the key makes the order total.
+#[derive(Drop)]
+struct LinkKey {
+    depth: u32,
+    from: EndKey,
+    kind: Vec<u8>,
+    to: EndKey,
+    name: Vec<u8>,
+    last: Vec<u8>,
+}
+
+fn link_key(link: &Link) -> LinkKey {
+    LinkKey {
+        depth: link.depth,
+        from: note_key(&link.from),
+        kind: copy_bytes(link.kind.as_str()),
+        to: end_key(&link.to),
+        name: match &link.name {
+            Some(name) => copy_bytes(name.as_slice()),
+            None => Vec::new(),
+        },
+        last: match &link.anchor {
+            Some(a) => copy_bytes(a.anchor.as_slice()),
+            None => end_json(&link.to),
+        },
+    }
+}
+
+/// -1, 0 or 1 as `a` is before, equal to or after `b`, byte by byte.
+fn bytes_order(a: &[u8], b: &[u8]) -> i8 {
+    let mut i = 0usize;
+    while i < a.len() && i < b.len() {
+        if a[i] < b[i] {
+            return -1;
+        }
+        if a[i] > b[i] {
+            return 1;
+        }
+        i += 1;
+    }
+    if a.len() < b.len() {
+        -1
+    } else if a.len() > b.len() {
+        1
+    } else {
+        0
+    }
+}
+
+fn u32_order(a: u32, b: u32) -> i8 {
+    if a < b {
+        -1
+    } else if a > b {
+        1
+    } else {
+        0
+    }
+}
+
+fn end_order(a: &EndKey, b: &EndKey) -> i8 {
+    let o = bytes_order(a.repo.as_slice(), b.repo.as_slice());
+    if o != 0 {
+        return o;
+    }
+    let o = bytes_order(a.vault.as_slice(), b.vault.as_slice());
+    if o != 0 {
+        return o;
+    }
+    let o = bytes_order(a.path.as_slice(), b.path.as_slice());
+    if o != 0 {
+        return o;
+    }
+    u32_order(a.line, b.line)
+}
+
+fn key_order(a: &LinkKey, b: &LinkKey) -> i8 {
+    let o = u32_order(a.depth, b.depth);
+    if o != 0 {
+        return o;
+    }
+    let o = end_order(&a.from, &b.from);
+    if o != 0 {
+        return o;
+    }
+    let o = bytes_order(a.kind.as_slice(), b.kind.as_slice());
+    if o != 0 {
+        return o;
+    }
+    let o = end_order(&a.to, &b.to);
+    if o != 0 {
+        return o;
+    }
+    let o = bytes_order(a.name.as_slice(), b.name.as_slice());
+    if o != 0 {
+        return o;
+    }
+    bytes_order(a.last.as_slice(), b.last.as_slice())
+}
+
+fn same_end(a: &LinkEnd, b: &LinkEnd) -> bool {
+    match (a, b) {
+        (LinkEnd::Note(x), LinkEnd::Note(y)) => same_place(x, y),
+        (LinkEnd::Code(x), LinkEnd::Code(y)) => {
+            bytes_eq(x.repo.as_slice(), y.repo.as_slice())
+                && bytes_eq(x.path.as_slice(), y.path.as_slice())
+                && bytes_eq(x.commit.as_slice(), y.commit.as_slice())
+                && same_lines(x.lines, y.lines)
+                && same_opt(&x.symbol, &y.symbol)
+        }
+        (LinkEnd::Commit { repo: r1, commit: c1 }, LinkEnd::Commit { repo: r2, commit: c2 }) => {
+            bytes_eq(r1.as_slice(), r2.as_slice()) && bytes_eq(c1.as_slice(), c2.as_slice())
+        }
+        (LinkEnd::Repo(x), LinkEnd::Repo(y)) => bytes_eq(x.as_slice(), y.as_slice()),
+        _ => false,
+    }
+}
+
+fn same_anchor(a: &Option<AnchorAt>, b: &Option<AnchorAt>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            bytes_eq(x.anchor.as_slice(), y.anchor.as_slice())
+                && x.line == y.line
+                && bytes_eq(x.repo.as_slice(), y.repo.as_slice())
+                && x.repo_known == y.repo_known
+                && bytes_eq(x.path.as_slice(), y.path.as_slice())
+                && same_opt(&x.fragment, &y.fragment)
+                && bytes_eq(x.commit.as_slice(), y.commit.as_slice())
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn same_by(a: &Option<By>, b: &Option<By>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => bytes_eq(x.actor.as_slice(), y.actor.as_slice()) && kind_code(x.kind) == kind_code(y.kind),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Two links are the same link (the twin's `Link: PartialEq`).
+fn same_link(a: &Link, b: &Link) -> bool {
+    a.kind.code() == b.kind.code()
+        && same_place(&a.from, &b.from)
+        && same_end(&a.to, &b.to)
+        && a.depth == b.depth
+        && same_opt(&a.name, &b.name)
+        && same_anchor(&a.anchor, &b.anchor)
+        && same_by(&a.by, &b.by)
+        && same_opt(&a.text, &b.text)
+}
+
+/// `links` in reverse order.
+fn reversed(gate: &Gate, mut links: Vec<Link>) -> Vec<Link>
+    requires { specs.all (λ l. specs.LinkOf gate.now l) links }
+    ensures { specs.all (λ l. specs.LinkOf gate.now l) result }
+{
+    let mut out: Vec<Link> = Vec::new();
+    while links.len() > 0 {
+        let link = match links.pop() {
+            Some(link) => link,
+            None => break,
+        };
+        out.push(link);
+    }
+    out
+}
+
+/// `links` in the order of their keys, stable, with a link equal to the one before it
+/// left out (the twin sorts by key and drops repeats).
+fn sort_links(gate: &Gate, mut links: Vec<Link>) -> Vec<Link>
+    requires { specs.all (λ l. specs.LinkOf gate.now l) links }
+    ensures { specs.all (λ l. specs.LinkOf gate.now l) result }
+{
+    // Taken from the end, each link goes before every link whose key is not less than
+    // its own, so links of one key keep their order.
+    let mut sorted: Vec<Link> = Vec::new();
+    let mut keys: Vec<LinkKey> = Vec::new();
+    while links.len() > 0 {
+        let link = match links.pop() {
+            Some(link) => link,
+            None => break,
+        };
+        let key = link_key(&link);
+        let mut at = keys.len();
+        let mut j = 0usize;
+        while j < keys.len() {
+            if key_order(&keys[j], &key) >= 0 {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        if at > sorted.len() {
+            at = sorted.len();
+        }
+        if at > keys.len() {
+            at = keys.len();
+        }
+        sorted.insert(at, link);
+        keys.insert(at, key);
+    }
+    // Repeats, from the end; then the order again.
+    let mut kept: Vec<Link> = Vec::new();
+    while sorted.len() > 0 {
+        let link = match sorted.pop() {
+            Some(link) => link,
+            None => break,
+        };
+        let n = kept.len();
+        if n == 0 || !same_link(&kept[n - 1], &link) {
+            kept.push(link);
+        }
+    }
+    reversed(gate, kept)
+}
+
+/// A line of a note as one end of a link, as the index has it.
+fn indexed_line(gate: &Gate, note: VNote, line: u32) -> Option<NoteLoc>
+    ensures { (l : _) → result ≡ Some l → specs.Shown gate.now l }
+    ensures note { (l : _) → result ≡ Some l → specs.NoteAt gate.now note.id l }
+{
+    match gate.obs_at(note, line) {
+        Some(obs) => gate.line_loc(note, line, Some(gate.string(obs.line_id))),
+        None => gate.line_loc(note, line, None),
+    }
+}
+
+/// The `line`th line (from 1) of `text`, as the twin's `split_lines` cuts it: without
+/// its line feed and a carriage return before it.
+fn nth_line(text: &[u8], line: u32) -> Option<Vec<u8>>
+    ensures { (t : _) → result ≡ Some t → specs.Within text.now t }
+{
+    let n = text.len();
+    if n == 0 || line == 0 {
+        return None;
+    }
+    let body = if text[n - 1] == b'\n' { n - 1 } else { n };
+    let mut k: u32 = 1;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i <= body {
+        if i == body || text[i] == b'\n' {
+            if k == line {
+                let mut end = i;
+                if end > start && text[end - 1] == b'\r' {
+                    end -= 1;
+                }
+                return Some(piece(text, start, end));
+            }
+            k += 1;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The text of a line of a note.
+fn line_text(gate: &Gate, note: VNote, line: u32) -> Option<Vec<u8>>
+    ensures { (t : _) → result ≡ Some t → specs.NoteSeen gate.now note.id × specs.TextOf gate.now note.id t }
+{
+    let bytes = gate.bytes(note)?;
+    let text = text_of(bytes);
+    nth_line(text.as_slice(), line)
+}
+
+/// A link from line `line` of `from_note`, with its author and, at `detailed`, its
+/// text.
+fn link(
+    gate: &Gate,
+    kind: LinkKind,
+    from_note: VNote,
+    line: u32,
+    to: LinkEnd,
+    name: Option<Vec<u8>>,
+    anchor: Option<AnchorAt>,
+    detailed: bool,
+) -> Result<Link, Error>
+    requires {
+        specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
+        × specs.AnchorOpt gate.now anchor
+    }
+    ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
+{
+    link_parts(gate, kind, from_note, line, to, name, anchor, detailed)
+}
+
+/// `link`, clause by clause.
+fn link_parts(
+    gate: &Gate,
+    kind: LinkKind,
+    from_note: VNote,
+    line: u32,
+    to: LinkEnd,
+    name: Option<Vec<u8>>,
+    anchor: Option<AnchorAt>,
+    detailed: bool,
+) -> Result<Link, Error>
+    requires {
+        specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
+        × specs.AnchorOpt gate.now anchor
+    }
+    ensures start { (l : _) → result ≡ Ok l → specs.Shown gate.now l.from }
+    ensures place { (l : _) → result ≡ Ok l → (id : ℕ) × specs.NoteAt gate.now id l.from }
+    ensures end { (l : _) → result ≡ Ok l → specs.EndShown gate.now l.to }
+    ensures ends { (l : _) → result ≡ Ok l → specs.AnchorEnd l.anchor l.to }
+    ensures name { (l : _) → result ≡ Ok l → specs.NameOf gate.now l.name }
+    ensures anchor { (l : _) → result ≡ Ok l → specs.AnchorOpt gate.now l.anchor }
+    ensures by { (l : _) → result ≡ Ok l → specs.ByOf gate.now l.by }
+    ensures text {
+        (l : _) → result ≡ Ok l → (t : _) → l.text ≡ Some t
+        → (id : ℕ) × specs.NoteSeen gate.now id × specs.NoteAt gate.now id l.from × specs.TextOf gate.now id t
+    }
+{
+    let from = match indexed_line(gate, from_note, line) {
+        Some(from) => from,
+        None => return Err(Error::NotIndexed(copy_bytes(b"a line has no place"))),
+    };
+    let by = match gate.obs_at(from_note, line) {
+        Some(obs) => line_by(gate, from_note, &obs),
+        None => None,
+    };
+    let text = if detailed { line_text(gate, from_note, line) } else { None };
+    Ok(Link { kind, from, to, depth: 1, name, anchor, by, text })
+}
+
+/// The anchor of a link row as a link.
+fn anchor_link(gate: &Gate, note: VNote, row: &LinkRow, detailed: bool) -> Result<Link, Error>
+    requires { specs.In (specs.parts gate.now).links row.now × specs.NoteSeen gate.now row.now.note }
+    ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
+{
+    let (lines, symbol) = match gate.opt_string(row.fragment) {
+        Some(text) => match fragment_lines(text) {
+            Some(span) => (Some(span), None),
+            None => (None, Some(text)),
+        },
+        None => (None, None),
+    };
+    let to = anchor_end(
+        gate.string(row.repo),
+        gate.string(row.path),
+        lines,
+        symbol,
+        full_commit(gate.string(row.commit)),
+    );
+    link(gate, LinkKind::Anchor, note, row.line, to, None, Some(anchor_at(gate, row)), detailed)
+}
+
+/// The anchor of an anchor edge whose commit is not written in full: an abbreviation,
+/// which only the repository can spell out. A caller that has the repository resolves
+/// the abbreviation and calls [`pin_anchor`].
+pub fn abbreviated_anchor(link: &Link) -> Option<&AnchorAt> {
+    if link.kind.code() != LinkKind::Anchor.code() {
+        return None;
+    }
+    let anchor = match &link.anchor {
+        Some(anchor) => anchor,
+        None => return None,
+    };
+    if anchor.commit.len() == 40 || anchor.commit.len() == 64 {
+        return None;
+    }
+    Some(anchor)
+}
+
+/// Ends an anchor edge at `commit`, the full id of the commit its anchor abbreviates:
+/// the code location, or the whole commit, at that id. Any other link is left alone.
+pub fn pin_anchor(link: &mut Link, commit: &[u8]) {
+    if link.kind.code() != LinkKind::Anchor.code() {
+        return;
+    }
+    let to = match &link.anchor {
+        Some(anchor) => {
+            let (lines, symbol) = match &anchor.fragment {
+                Some(text) => match fragment_lines(text.as_slice()) {
+                    Some(span) => (Some(span), None),
+                    None => (None, Some(text.as_slice())),
+                },
+                None => (None, None),
+            };
+            anchor_end(anchor.repo.as_slice(), anchor.path.as_slice(), lines, symbol, Some(copy_bytes(commit)))
+        }
+        None => return,
+    };
+    link.to = to;
+}
+
+/// The configured repository ids as `&str`, for `exo_vault_rt`'s anchor parser.
+fn repo_strs(gate: &Gate) -> Vec<&str> {
+    let ids = gate.repo_ids();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0usize;
+    while i < ids.len() {
+        if let Ok(s) = core::str::from_utf8(ids[i].as_slice()) {
+            out.push(s);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The anchor a read-set row's target spells, if it is one.
+fn parsed(gate: &Gate, read: &ReadRow) -> Option<exo_vault_rt::Anchor> {
+    let ids = repo_strs(gate);
+    let target = match core::str::from_utf8(gate.string(read.target)) {
+        Ok(target) => target,
+        Err(_) => return None,
+    };
+    parse_anchor(target, ids.as_slice())
+}
+
+/// The fragment of a parsed anchor as `(lines, symbol)`.
+fn fragment_parts(fragment: &Option<Fragment>) -> (Option<(u32, u32)>, Option<&[u8]>) {
+    match fragment {
+        Some(Fragment::Lines(first, last)) => (Some((*first, *last)), None),
+        Some(Fragment::Symbol(name)) => (None, Some(name.as_bytes())),
+        None => (None, None),
+    }
+}
+
+/// The end a read-set entry names. A note in a vault the caller cannot read is no end
+/// at all: the edge is left out, so that the vault does not show.
+fn evidence_end(gate: &Gate, read: &ReadRow) -> Option<LinkEnd>
+    ensures { (e : _) → result ≡ Some e → specs.EndShown gate.now e }
+{
+    if read.kind == READ_NOTE {
+        return match gate.served(read) {
+            Some(loc) => Some(LinkEnd::Note(loc)),
+            None => None,
+        };
+    }
+    if read.kind != READ_CODE && read.kind != READ_COMMIT {
+        return None;
+    }
+    let anchor = parsed(gate, read)?;
+    let commit = match Oid::from_hex(anchor.commit.as_str()) {
+        Some(_) => Some(copy_bytes(anchor.commit.as_bytes())),
+        None => None,
+    };
+    let (lines, symbol) = fragment_parts(&anchor.fragment);
+    Some(anchor_end(anchor.repo.as_bytes(), anchor.path.as_bytes(), lines, symbol, commit))
+}
+
+/// A note, or the line of it with id `line_id`, as the far end of a relation. `None`
+/// when no line of the note has that id: such a pointer does not resolve.
+fn pointed_at(gate: &Gate, note: VNote, line_id: Option<&[u8]>) -> Option<NoteLoc>
+    ensures { (l : _) → result ≡ Some l → specs.Shown gate.now l }
+{
+    let id = match line_id {
+        Some(id) => id,
+        None => return gate.loc_with(note, None, None),
+    };
+    let obs = gate.obs(note);
+    let mut i = 0usize;
+    while i < obs.len() {
+        let o = obs[i];
+        i += 1;
+        if bytes_eq(gate.string(o.line_id), id) {
+            return gate.loc_with(note, Some((o.line, o.line)), Some(gate.string(o.line_id)));
+        }
+    }
+    None
+}
+
+fn has_line(lines: &[u32], line: u32) -> bool {
+    let mut i = 0usize;
+    while i < lines.len() {
+        if lines[i] == line {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `line` is one of `only`, or `only` is every line.
+fn wanted(only: &Option<Vec<u32>>, line: u32) -> bool {
+    match only {
+        Some(lines) => has_line(lines.as_slice(), line),
+        None => true,
+    }
+}
+
+fn links_of_note(
+    gate: &Gate,
+    note: VNote,
+    line_id: Option<&[u8]>,
+    outgoing: bool,
+    incoming: bool,
+    detailed: bool,
+) -> Result<Vec<Link>, Error>
+    requires { specs.NoteSeen gate.now note.id }
+    ensures { (ls : _) → result ≡ Ok ls → specs.all (λ l. specs.LinkOf gate.now l) ls }
+{
+    // The lines a line id names; `None` means every line of the note.
+    let only: Option<Vec<u32>> = match line_id {
+        None => None,
+        Some(id) => {
+            let obs = gate.obs(note);
+            let mut lines: Vec<u32> = Vec::new();
+            let mut i = 0usize;
+            while i < obs.len() {
+                let o = obs[i];
+                i += 1;
+                if bytes_eq(gate.string(o.line_id), id) && !has_line(lines.as_slice(), o.line) {
+                    lines.push(o.line);
+                }
+            }
+            if lines.len() == 0 {
+                let mut m = copy_bytes(b"note ");
+                push_debug(&mut m, gate.path(note));
+                m.extend_from_slice(b" has no observation line with id ");
+                m.extend_from_slice(id);
+                return Err(Error::NotFound(m));
+            }
+            Some(lines)
+        }
+    };
+    let mut links: Vec<Link> = Vec::new();
+
+    if outgoing {
+        let rows = gate.links(note);
+        let mut i = 0usize;
+        while i < rows.len() {
+            let row = rows[i];
+            i += 1;
+            if wanted(&only, row.line) {
+                links.push(anchor_link(gate, note, &row, detailed)?);
+            }
+        }
+        let rels = gate.rels(note);
+        let mut r = 0usize;
+        while r < rels.len() {
+            let rel = rels[r];
+            r += 1;
+            if rel.to_note == NONE || !wanted(&only, rel.line) {
+                continue;
+            }
+            let target = match gate.target(note, &rel) {
+                Some(target) => target,
+                None => continue,
+            };
+            let to = match pointed_at(gate, target, gate.opt_string(rel.to_line_id)) {
+                Some(to) => to,
+                // A pointer at a line the note no longer holds does not resolve.
+                None => continue,
+            };
+            let name = Some(copy_bytes(gate.string(rel.type_)));
+            links.push(link(gate, LinkKind::Relation, note, rel.line, LinkEnd::Note(to), name, None, detailed)?);
+        }
+        let obs = gate.obs(note);
+        let mut o = 0usize;
+        while o < obs.len() {
+            let line = obs[o];
+            o += 1;
+            if !wanted(&only, line.line) {
+                continue;
+            }
+            let write = match gate.write(note, &line) {
+                Some(write) => write,
+                None => continue,
+            };
+            let reads = gate.reads(write);
+            let mut k = 0usize;
+            while k < reads.len() {
+                let read = reads[k];
+                k += 1;
+                if let Some(to) = evidence_end(gate, &read) {
+                    links.push(link(gate, LinkKind::Evidence, note, line.line, to, None, None, detailed)?);
+                }
+            }
+        }
+    }
+
+    if incoming {
+        let into = gate.incoming(note);
+        let mut i = 0usize;
+        while i < into.len() {
+            let (from, rel) = into[i];
+            i += 1;
+            let to_line_id = gate.opt_string(rel.to_line_id);
+            if let Some(id) = line_id {
+                let same = match to_line_id {
+                    Some(t) => bytes_eq(t, id),
+                    None => false,
+                };
+                if !same {
+                    continue;
+                }
+            }
+            let to = match pointed_at(gate, note, to_line_id) {
+                Some(to) => to,
+                None => continue,
+            };
+            let name = Some(copy_bytes(gate.string(rel.type_)));
+            links.push(link(gate, LinkKind::Relation, from, rel.line, LinkEnd::Note(to), name, None, detailed)?);
+        }
+        // Lines whose author was served this note before writing them. That is about
+        // the note as a whole, so it is left out when one line is asked for.
+        if line_id.is_none() {
+            let served = gate.served_to(note);
+            let mut s = 0usize;
+            while s < served.len() {
+                let (from, obs, read) = served[s];
+                s += 1;
+                if let Some(to) = evidence_end(gate, &read) {
+                    links.push(link(gate, LinkKind::Evidence, from, obs.line, to, None, None, detailed)?);
+                }
+            }
+        }
+    }
+    Ok(sort_links(gate, links))
+}
+
+/// Whether an anchored `path` with fragment symbol `symbol` (none for a line span or
+/// none at all) is cited by a call for `path_at` and `symbol_at`.
+fn cites(path_at: Option<&[u8]>, symbol_at: Option<&[u8]>, path: &[u8], symbol: Option<&[u8]>) -> bool {
+    let path_ok = match path_at {
+        Some(p) => at_or_below(path, p),
+        None => true,
+    };
+    let symbol_ok = match symbol_at {
+        Some(s) => match symbol {
+            Some(name) => bytes_eq(name, s),
+            None => false,
+        },
+        None => true,
+    };
+    path_ok && symbol_ok
+}
+
+fn code_links(
+    gate: &Gate,
+    repo: &[u8],
+    path: Option<&[u8]>,
+    symbol: Option<&[u8]>,
+    incoming: bool,
+    detailed: bool,
+) -> Result<Vec<Link>, Error>
+    ensures { (ls : _) → result ≡ Ok ls → specs.all (λ l. specs.LinkOf gate.now l) ls }
+{
+    let mut links: Vec<Link> = Vec::new();
+    // Nothing in the vault tables points from code to a note.
+    if !incoming {
+        return Ok(links);
+    }
+    let into = gate.links_into(repo);
+    let mut i = 0usize;
+    while i < into.len() {
+        let (note, row) = into[i];
+        i += 1;
+        let frag_symbol = match gate.opt_string(row.fragment) {
+            Some(text) => match fragment_lines(text) {
+                Some(_) => None,
+                None => Some(text),
+            },
+            None => None,
+        };
+        if cites(path, symbol, gate.string(row.path), frag_symbol) {
+            links.push(anchor_link(gate, note, &row, detailed)?);
+        }
+    }
+    // Lines whose author was served this code before writing them.
+    let reads = gate.code_reads(repo);
+    let mut k = 0usize;
+    while k < reads.len() {
+        let (note, obs, read) = reads[k];
+        k += 1;
+        let anchor = match parsed(gate, &read) {
+            Some(anchor) => anchor,
+            None => continue,
+        };
+        let (_, frag_symbol) = fragment_parts(&anchor.fragment);
+        if !bytes_eq(anchor.repo.as_bytes(), repo) || !cites(path, symbol, anchor.path.as_bytes(), frag_symbol) {
+            continue;
+        }
+        if let Some(to) = evidence_end(gate, &read) {
+            links.push(link(gate, LinkKind::Evidence, note, obs.line, to, None, None, detailed)?);
+        }
+    }
+    Ok(sort_links(gate, links))
+}
+
+/// Edges of kind `anchor`, `relation` and `evidence` at one subject, one hop, in
+/// contract order. `outgoing` and `incoming` choose directions.
+pub fn links(gate: &Gate, subject: &LinkSubject, outgoing: bool, incoming: bool, detailed: bool) -> Result<Vec<Link>, Error>
+    ensures { (ls : _) → result ≡ Ok ls → specs.all (λ l. specs.LinkOf gate.now l) ls }
+{
+    match subject {
+        LinkSubject::Note { vault, note, line_id } => {
+            let vault: Option<&[u8]> = match vault {
+                Some(v) => Some(v.as_slice()),
+                None => None,
+            };
+            let line_id: Option<&[u8]> = match line_id {
+                Some(id) => Some(id.as_slice()),
+                None => None,
+            };
+            let found = named(gate, vault, note.as_slice())?;
+            links_of_note(gate, found, line_id, outgoing, incoming, detailed)
+        }
+        LinkSubject::Code { repo, path, symbol } => {
+            let path: Option<&[u8]> = match path {
+                Some(p) => Some(p.as_slice()),
+                None => None,
+            };
+            let symbol: Option<&[u8]> = match symbol {
+                Some(s) => Some(s.as_slice()),
+                None => None,
+            };
+            code_links(gate, repo.as_slice(), path, symbol, incoming, detailed)
+        }
+    }
+}
+
+/// Puts `(vault, path)` into the sorted set `set`.
+fn set_add(set: &mut Vec<(Vec<u8>, Vec<u8>)>, vault: &[u8], path: &[u8]) {
+    let mut at = set.len();
+    let mut i = 0usize;
+    while i < set.len() {
+        let o = bytes_order(set[i].0.as_slice(), vault);
+        let o = if o != 0 { o } else { bytes_order(set[i].1.as_slice(), path) };
+        if o == 0 {
+            return;
+        }
+        if o > 0 {
+            at = i;
+            break;
+        }
+        i += 1;
+    }
+    if at > set.len() {
+        at = set.len();
+    }
+    set.insert(at, (copy_bytes(vault), copy_bytes(path)));
+}
+
+fn set_has(set: &[(Vec<u8>, Vec<u8>)], vault: &[u8], path: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < set.len() {
+        if bytes_eq(set[i].0.as_slice(), vault) && bytes_eq(set[i].1.as_slice(), path) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The notes at the ends of `link` that `seen` does not hold, put into `next`.
+fn add_ends(next: &mut Vec<(Vec<u8>, Vec<u8>)>, seen: &[(Vec<u8>, Vec<u8>)], link: &Link) {
+    if !set_has(seen, link.from.vault(), link.from.note()) {
+        set_add(next, link.from.vault(), link.from.note());
+    }
+    if let LinkEnd::Note(n) = &link.to {
+        if !set_has(seen, n.vault(), n.note()) {
+            set_add(next, n.vault(), n.note());
+        }
+    }
+}
+
+/// A link's key without its depth.
+fn identity(link: &Link) -> LinkKey {
+    let mut key = link_key(link);
+    key.depth = 0;
+    key
+}
+
+fn has_key(keys: &[LinkKey], key: &LinkKey) -> bool {
+    let mut i = 0usize;
+    while i < keys.len() {
+        if key_order(&keys[i], key) == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn keep(kinds: &[LinkKind], link: &Link) -> bool {
+    if kinds.len() == 0 {
+        return true;
+    }
+    let mut i = 0usize;
+    while i < kinds.len() {
+        if kinds[i].code() == link.kind.code() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The deepest walk [`links_walk`] makes.
+pub const MAX_DEPTH: u32 = 5;
+
+/// [`links`] followed for up to `depth` hops (1 to [`MAX_DEPTH`]), breadth first: the
+/// links of the subject at depth 1, then the links of every note at their far ends at
+/// depth 2, and so on. Each link is reported once, at the depth it was first reached,
+/// and a note is expanded once. `kinds` keeps only links of those kinds, and only they
+/// are followed; empty means every kind.
+pub fn links_walk(
+    gate: &Gate,
+    subject: &LinkSubject,
+    outgoing: bool,
+    incoming: bool,
+    kinds: &[LinkKind],
+    depth: u32,
+    detailed: bool,
+) -> Result<Vec<Link>, Error>
+    ensures { (ls : _) → result ≡ Ok ls → specs.all (λ l. specs.LinkOf gate.now l) ls }
+{
+    let mut all: Vec<Link> = Vec::new();
+    let mut first = reversed(gate, links(gate, subject, outgoing, incoming, detailed)?);
+    while first.len() > 0 {
+        let link = match first.pop() {
+            Some(link) => link,
+            None => break,
+        };
+        if keep(kinds, &link) {
+            all.push(link);
+        }
+    }
+    let mut seen: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    if let LinkSubject::Note { vault, note, line_id: _ } = subject {
+        let vault: Option<&[u8]> = match vault {
+            Some(v) => Some(v.as_slice()),
+            None => None,
+        };
+        let start = named(gate, vault, note.as_slice())?;
+        let v = match gate.vault_of(start) {
+            Some(v) => v,
+            None => return Err(Error::NotIndexed(copy_bytes(b"a note has no vault"))),
+        };
+        set_add(&mut seen, gate.vault_name(v), gate.path(start));
+    }
+    let mut reported: Vec<LinkKey> = Vec::new();
+    let mut frontier: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut a = 0usize;
+    while a < all.len() {
+        reported.push(identity(&all[a]));
+        add_ends(&mut frontier, seen.as_slice(), &all[a]);
+        a += 1;
+    }
+    let depth = if depth < 1 {
+        1
+    } else if depth > MAX_DEPTH {
+        MAX_DEPTH
+    } else {
+        depth
+    };
+    let mut level: u32 = 2;
+    while level <= depth {
+        if frontier.len() == 0 {
+            break;
+        }
+        let mut f = 0usize;
+        while f < frontier.len() {
+            set_add(&mut seen, frontier[f].0.as_slice(), frontier[f].1.as_slice());
+            f += 1;
+        }
+        let mut next: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut f = 0usize;
+        while f < frontier.len() {
+            let vault = frontier[f].0.as_slice();
+            let path = frontier[f].1.as_slice();
+            f += 1;
+            // A note that is an end of a link but not in the index, such as one a
+            // read-set names and that was since deleted, has no links of its own.
+            let note = match gate.vault(vault) {
+                Some(v) => match gate.note_at(v, path) {
+                    Some(note) => note,
+                    None => continue,
+                },
+                None => continue,
+            };
+            let mut hop = reversed(gate, links_of_note(gate, note, None, outgoing, incoming, detailed)?);
+            while hop.len() > 0 {
+                let mut link = match hop.pop() {
+                    Some(link) => link,
+                    None => break,
+                };
+                if !keep(kinds, &link) {
+                    continue;
+                }
+                let id = identity(&link);
+                if has_key(reported.as_slice(), &id) {
+                    continue;
+                }
+                reported.push(id);
+                link.depth = level;
+                add_ends(&mut next, seen.as_slice(), &link);
+                all.push(link);
+            }
+        }
+        frontier = next;
+        level += 1;
+    }
+    Ok(sort_links(gate, all))
+}
+
+/// The groups of `keys`: each key once, with how many times it occurs, in contract
+/// order (count descending, then key).
+pub(crate) fn group_keys(keys: &[Vec<u8>]) -> Vec<Group>
+    ensures { specs.all (λ g. specs.In keys.now g.key) result }
+{
+    // Each key once, in key order.
+    let mut uniq: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0usize;
+    while i < keys.len() {
+        let key = copy_bytes(keys[i].as_slice());
+        i += 1;
+        let mut at = uniq.len();
+        let mut fresh = true;
+        let mut j = 0usize;
+        while j < uniq.len() {
+            let o = bytes_order(uniq[j].as_slice(), key.as_slice());
+            if o == 0 {
+                fresh = false;
+                break;
+            }
+            if o > 0 {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        if fresh {
+            if at > uniq.len() {
+                at = uniq.len();
+            }
+            uniq.insert(at, key);
+        }
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut u = 0usize;
+    while u < uniq.len() {
+        let key = copy_bytes(uniq[u].as_slice());
+        u += 1;
+        let mut count: u64 = 0;
+        let mut k = 0usize;
+        while k < keys.len() {
+            if bytes_eq(keys[k].as_slice(), key.as_slice()) {
+                count = count.saturating_add(1);
+            }
+            k += 1;
+        }
+        let mut at = groups.len();
+        let mut j = 0usize;
+        while j < groups.len() {
+            let g = &groups[j];
+            if g.count < count || (g.count == count && bytes_order(g.key.as_slice(), key.as_slice()) > 0) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        if at > groups.len() {
+            at = groups.len();
+        }
+        groups.insert(at, Group { key, count });
+    }
+    groups
+}
+
+/// Counts links per group: `"kind"`, `"repo"` (the repository of the code end),
+/// `"tier"` (no vault link has one) or `"author"` (the author of the note line a link
+/// starts at, keyed `agent@id`). A link without the attribute is counted under the
+/// empty key. `"drift"` needs the repositories: the caller that has them checks each
+/// anchor and calls [`link_groups_by_drift`]; asked here it is `not_indexed`.
+pub fn link_groups(gate: &Gate, links: &[Link], group_by: &[u8]) -> Result<Vec<Group>, Error>
+    ensures {
+        (gs : _) → result ≡ Ok gs → group_by.now ≡ specs.author_text → specs.all (λ g. specs.AuthorKey gate.now g.key) gs
+    }
+{
+    if bytes_eq(group_by, b"drift") {
+        return Err(Error::NotIndexed(copy_bytes(
+            b"the drift of an anchor is computed from the repository, not from the note index",
+        )));
+    }
+    let by_kind = bytes_eq(group_by, b"kind");
+    let by_repo = bytes_eq(group_by, b"repo");
+    let by_tier = bytes_eq(group_by, b"tier");
+    let by_author = bytes_eq(group_by, b"author");
+    if !by_kind && !by_repo && !by_tier && !by_author {
+        let mut m = copy_bytes(b"links are grouped by kind, repo, tier, drift or author, not by ");
+        push_debug(&mut m, group_by);
+        return Err(Error::invalid(b"group_by", m));
+    }
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    if by_author {
+        let mut i = 0usize;
+        while i < links.len() {
+            keys.push(author_of_line(gate, &links[i].from));
+            i += 1;
+        }
+    } else {
+        let mut i = 0usize;
+        while i < links.len() {
+            let link = &links[i];
+            i += 1;
+            let key: Vec<u8> = if by_kind {
+                copy_bytes(link.kind.as_str())
+            } else if by_repo {
+                match &link.to {
+                    LinkEnd::Repo(repo) => copy_bytes(repo.as_slice()),
+                    LinkEnd::Code(c) => copy_bytes(c.repo.as_slice()),
+                    LinkEnd::Commit { repo, commit: _ } => copy_bytes(repo.as_slice()),
+                    LinkEnd::Note(_) => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+            keys.push(key);
+        }
+    }
+    Ok(group_keys(keys.as_slice()))
+}
+
+/// [`link_groups`] by `"drift"`: `states[i]` is the drift of the anchor of
+/// `links[i]`, `None` for a link that is no anchor (or past the end of `states`). Keys
+/// are the contract's names (`none`, `changed`, `gone`, `unresolved`) and the empty key
+/// for the rest.
+pub fn link_groups_by_drift(links: &[Link], states: &[Option<DriftState>]) -> Vec<Group> {
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0usize;
+    while i < links.len() {
+        let key: Vec<u8> = if i < states.len() {
+            match states[i] {
+                Some(state) => copy_bytes(drift_state_name(state).as_bytes()),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        i += 1;
+        keys.push(key);
+    }
+    group_keys(keys.as_slice())
+}
+
+/// `name@id` of the author of the line `at` starts at, or empty.
+fn author_of_line(gate: &Gate, at: &NoteLoc) -> Vec<u8>
+    ensures { specs.AuthorKey gate.now result }
+{
+    let line = match at.lines() {
+        Some((first, _)) => first,
+        None => return Vec::new(),
+    };
+    let note = match gate.vault(at.vault()) {
+        Some(v) => match gate.note_at(v, at.note()) {
+            Some(note) => note,
+            None => return Vec::new(),
+        },
+        None => return Vec::new(),
+    };
+    let obs = match gate.obs_at(note, line) {
+        Some(obs) => obs,
+        None => return Vec::new(),
+    };
+    match gate.author_by_id(note, &obs) {
+        Some(row) => {
+            let mut key = copy_bytes(name_of(gate.string(row.actor)));
+            key.push(b'@');
+            key.extend_from_slice(gate.string(row.id));
+            key
+        }
+        None => Vec::new(),
+    }
+}
+
+/// The text of each given line of a note, exactly what [`links`] puts into
+/// `Link.text` at `detailed`: `None` for a place that is not a line of a note the
+/// caller may read.
+pub fn line_texts(gate: &Gate, lines: &[NoteLoc]) -> Vec<Option<Vec<u8>>>
+    ensures {
+        specs.all (λ o. (t : _) → o ≡ Some t → (id : ℕ) × specs.NoteSeen gate.now id × specs.TextOf gate.now id t) result
+    }
+{
+    let mut out: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let loc = &lines[i];
+        i += 1;
+        let text = match (gate.vault(loc.vault()), loc.lines()) {
+            (Some(v), Some((first, _))) => match gate.note_at(v, loc.note()) {
+                Some(note) => line_text(gate, note, first),
+                None => None,
+            },
+            _ => None,
+        };
+        out.push(text);
+    }
+    out
+}

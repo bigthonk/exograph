@@ -1160,8 +1160,7 @@ fn by_path(changes: &[crate::repository::Change]) -> Vec<crate::repository::Chan
 
 /// One commit as tools return it. `not_found` when the repository has no such commit; a
 /// commit the index has no row for is built from git alone, with `symbols` and `contrib`
-/// left out. Partial: such a commit's files are diffed with `exo_diff_rt`.
-#[partial]
+/// left out.
 pub fn commit<R: Repository>(view: &mut View<'_, R>, oid: &Oid, detailed: bool) -> Result<Commit> {
     if let Some(seq) = view.index.commit_seq(oid) {
         return to_commit(view, seq, detailed);

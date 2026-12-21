@@ -46,9 +46,10 @@ Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), t
 model's rows, the codec and the postings (PR #109), `gitload` on `exo_git_rt` (PR #128),
 the git-ai notes (PR #135, reading JSON with `exo_json_rt`), the `Repository` trait
 with `GitRepository`, `delta.rs` with `NoSymbols`, and the queries of `query.rs` (with
-`exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`) (PR #169), and in this PR
-the rest of `ingest.rs` (`rows.rt`): `build`, `extend` and `refresh_notes` fill every
-row of the index, with `NoSymbols` or any `Extractor`. Every public function of the
+`exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`) (PR #169), the rest of
+`ingest.rs` (`rows.rt`: `build`, `extend` and `refresh_notes` fill every row of the
+index, with `NoSymbols` or any `Extractor`; PR #215), and in this PR the diffing
+functions, now total since `exo_diff_rt` is. Every public function of the
 twin has a counterpart here but `blame.rs`, `pickaxe.rs`, `source::reachable` (which
 nothing in the twin calls) and `postings::encoded_len`, and of its public types all but
 `SyntaxExtractor` (see below) and `RepoSource` (here `GitRepository`). The twin's
@@ -57,10 +58,10 @@ the commit graph's numbering, which they call. Still to come, one PR at a time:
 
 - `blame` and `pickaxe`;
 - symbols: the twin's `SyntaxExtractor` reads eleven languages with the Rust
-  `exo_syntax`; `exo_syntax_rt` reads five so far. An extractor over it plugs into
-  `Extractor` (same shape as the twin's trait) once it covers all eleven, so that the
-  index's symbol rows stay the twin's. Until then the deltas here find no symbols
-  (decided with the coordinator, issue #10).
+  `exo_syntax`, and `exo_syntax_rt` now reads all eleven too (PR #186). An extractor
+  over it plugs into `Extractor` (same shape as the twin's trait), so that the index's
+  symbol rows are the twin's. Until it lands the deltas here find no symbols (decided
+  with the coordinator, issue #10).
 
 `gitload` reads repositories with `exo_git_rt` (`//rt/crates/exo_git:exo_git_rt`), and
 the change rows use its `ChangeStatus` (PR #128). Ids stay this crate's `oid::Oid`, a
@@ -69,20 +70,18 @@ private fields, no `Ord`, and no clause about its bytes beyond their length, so 
 order proofs here (`oid_cmp` is `text_cmp` on the key) could not be stated over it
 without a contract in `exo_git_rt`. `Repo`'s reads are `#[unconfined] #[partial]` in
 `exo_git_rt`, so `GitRepository`'s methods, `load` and `load_from` are so too. The
-queries, `load_through`, `load_new` and `refresh_notes` are written over the
-`Repository` trait and are total over any implementation; only the diffing functions
-(`delta::line_hunks`, `symbol_touches`, `Contents::delta`, `query::commit`, which
-diffs a commit the index has no row for, and `rows::build` and `extend`, which diff
-every change they add) are `#[partial]`, because none of `exo_diff_rt`'s functions are
-total (see Library gaps).
+queries, the deltas, the ingest (`build`, `extend`, `refresh_notes`), `load_through`
+and `load_new` are written over the `Repository` trait and are total over any
+implementation, with `exo_diff_rt`'s line diff, which is total too (it was not when
+the deltas and the queries were ported, so the diffing functions were `#[partial]`
+until this PR).
 
 ## What is proved
 
 `bazel build //rt/crates/exo_history:exo_history_rt` proves all of the following, with
 no goal left open and no `proved = False`, `unproved` or axiom. That covers every
 function but `gitload::load` and `load_from` and `GitRepository`'s methods, which are
-`#[unconfined] #[partial]`, and the diffing functions, which are `#[partial]` (see
-Not proved).
+`#[unconfined] #[partial]` (see Not proved).
 
 - **Every walk ends, on any input.** The crate is `#![total]`, so every function in
   `oid`, `order`, `source`, `graph`, `ingest`, `lookup` and `walk` is total: no panic,
@@ -200,8 +199,8 @@ the lemma `inside-snoc`) and loop invariants, it also proves:
 
 ### The queries, the deltas and the `Repository` functions
 
-`repository.rt` (but `GitRepository`'s methods), `gitload::load_through`, `query.rt` but
-`commit`, and `delta.rt` but `line_hunks`, `symbol_touches` and `Contents::delta` are total over any `Repository`, given that its methods return: whatever they return (ids the
+`repository.rt` (but `GitRepository`'s methods), `gitload::load_through`, `query.rt`
+and `delta.rt` are total over any `Repository`, given that its methods return: whatever they return (ids the
 index does not hold, cycles, parents that are missing, huge blobs), no query panics,
 overflows, reads out of bounds or runs forever. Every walk of a query is bounded by the
 length of the graph; `load_through` finds at most `limit + 1` commits (the last is the
@@ -209,8 +208,11 @@ limit error), and between two finds its pops (`next_commit`) are bounded by the 
 length. The queries call it with `limit` = `usize::MAX`, so there the proof gives an end
 but no useful bound: in practice each id is read once, so it reads the commits `since`
 reaches, as the twin's `ancestors` does, and the reads of parents the repository lacks
-are not counted. Also bounded: the open-addressing table of `Contents` by its size, and the sums of lines
-saturate. With loop invariants, it also proves:
+are not counted. Also bounded: the open-addressing table of `Contents` by its size,
+the merge of `symbol_touches` by the two span lists (`(length old - i) + (length new -
+j)`), and the sums of lines saturate. The line diff is `exo_diff_rt`'s, called within
+its `requires` (both contents under 2^32 - 1 bytes, which `Contents` ensures by treating
+a longer blob as over the size limit). With loop invariants, it also proves:
 
 - **`tally_at` returns the position of its group** (`result < length groups`), and
   `known_at`'s halving search returns `Ok` only within the cache and `Err` at most at its
@@ -220,9 +222,9 @@ saturate. With loop invariants, it also proves:
 
 ### The ingest (`rows.rt`)
 
-`refresh_notes`, `load_new` and every helper of `rows.rt` but `add_rows` (which diffs)
-are total over any `Repository`, given that its methods return; `build`, `extend` and
-`add_rows` are `#[partial]` (see Not proved). Every loop has a measure: the binary
+All of `rows.rt` (`build`, `extend`, `refresh_notes` and their helpers) and `load_new`
+are total over any `Repository` and `Extractor`, given that their methods return. Every
+loop has a measure: the binary
 insertions of `by_path`, `by_key` and `merge_symkeys` halve `hi - lo`, and the merge of
 the sorted symbol keys moves one of its two positions each pass
 (`(length sorted - i) + (length fresh - j)`). `load_new` is `load_through`'s walk with
@@ -249,10 +251,7 @@ saturate. With contracts it also proves:
   graph) and of `rows::extend` (every row). It is checked by the tests (from every build
   to every head, and for the rows from every story commit to every other and on random
   pairs), not proved.
-- **`rows::build`, `extend` and `add_rows`** are `#[partial]`: each change they add is
-  diffed with `Contents::delta`, whose `exo_diff_rt` calls are not total. They are
-  memory safe; that they end is not proved. The rows they write have no functional
-  spec: that strings and symbol keys are numbered by first use, that `symkeys_sorted`
+- **The rows `rows::build` and `extend` write have no functional spec**: that strings and symbol keys are numbered by first use, that `symkeys_sorted`
   is sorted by `cmp_symkeys` and holds every key once, that `by_path` and `by_key`
   sort stably, and that the note rows are those of `refs/notes/ai` are tested against
   the twin (compared as the codec's bytes), not proved. `Pool` keeps its ids sorted by
@@ -275,11 +274,6 @@ saturate. With contracts it also proves:
   `Oid::from_raw` refuses (none should be: every `exo_git_rt::Oid` is 20 or 32 bytes) is
   an `internal` error wherever `load_from` and `GitRepository` read one (`checked`), not
   the zero id; `GitRepository::resolve_ref` reads it as no ref.
-- **The diffing functions** (`line_hunks`, `symbol_touches`, `Contents::delta`,
-  `query::commit`) are `#[partial]`: they are memory safe, as all code here is, but that
-  they end and do not panic is not proved, since `exo_diff_rt`'s functions they call are
-  not total. `line_hunks` requires both contents under 2^32 - 1 bytes, which `Contents`
-  ensures by treating a longer blob as over the size limit.
 - **The queries have no functional spec.** Which commits `log` returns, in which order,
   what `Filter` accepts, how `activity` groups and orders, and what `resolve_when`
   resolves are tested against the twin, not proved; the proofs cover totality and the
@@ -403,8 +397,8 @@ except where a point below names an input on which they differ.
   the twin diffs any size under its limit (the default limit is far below). The twin's
   `HashMap<Oid, Content>` of kept contents is an open-addressing table of this crate's
   ids (`OidTable`), and the twin's cache of the last 4,096 symbol lists is not kept: an
-  extractor is pure, so it changes only the work. `is_binary` is written here (NUL in the
-  first 8,000 bytes), as `exo_diff_rt`'s is not total. `by_key` orders spans by binary
+  extractor is pure, so it changes only the work. `is_binary` is `exo_diff_rt`'s, as
+  the twin's is `exo_diff`'s. `by_key` orders spans by binary
   insertion, and `symbol_touches` merges with explicit positions. Only `NoSymbols` is
   here (see Port status).
 - **Queries.** The twin's `HashMap`s and `HashSet`s become sorted lists searched by
@@ -655,8 +649,8 @@ Planting three bugs in `query.rt` (500 files cut at 499, a `since` date taking a
 at the instant, ties in `activity` in descending key order) failed exactly the three
 tests that cover them (`commits_churn_owners_and_author_keys_are_the_twins`,
 `whens_resolve_as_the_twins_do`, `logs_signals_and_activity_are_the_twins`). Three more
-(the agent filter ignored, `body_of` not skipping `\r`, `is_binary` looking at 7,999
-bytes) failed `logs_signals_and_activity_are_the_twins`,
+(the agent filter ignored, `body_of` not skipping `\r`, `is_binary`, then written here,
+looking at 7,999 bytes) failed `logs_signals_and_activity_are_the_twins`,
 `subjects_and_bodies_are_the_twins` and `symbol_touches_and_line_hunks_are_the_twins`.
 In `repository.rt`, a symbolic link read by `small_file` failed
 `logs_signals_and_activity_are_the_twins` and
@@ -766,10 +760,6 @@ each failed `note_refreshes_are_the_twins`.
 - **Slicing a `str` (`&s[a..b]`) asks for a proof that both ends are character
   boundaries**, which no lemma about `find` or a byte scan gives, so `notes.rt` slices
   with `str::get` (an `Option`) and `split_once`.
-- **`exo_diff_rt` is not total.** None of its functions (`diff_lines`,
-  `whole_file_hunks`, `line_counts`, `hunks_touch`, `is_binary`) are, so the four diffing functions here
-  are `#[partial]` and `is_binary` is written again. A total `exo_diff_rt` would make the
-  whole crate but the disk reads total.
 - **`Display` of `exo_git_rt::Error` is not total**, so `repository::map_err` writes
   the messages out.
 - **A closure that returns a tuple, or a call with a `requires` clause, leaves goals
@@ -803,9 +793,9 @@ each failed `note_refreshes_are_the_twins`.
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (24 files, tests aside) | 8,943 | 7,201 |
+| Code | `src/` (24 files, tests aside) | 8,930 | 7,188 |
 | Specs | `specs/*.antt` | 177 | 112 |
-| Proofs | `proofs/*.antt` | 1,081 | 890 |
+| Proofs | `proofs/*.antt` | 1,082 | 891 |
 | Tests | `src/tests*.rt`, `src/differential*.rt` | 5,632 | 4,977 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
@@ -813,13 +803,13 @@ along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers
 `mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
 crate, `exo_history_text_rt`, once the queries that read them are ported here and the
 dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
-all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
-lines of code, 19 of specs, 66 of proofs and 749 of tests; they read the commit graph's
+all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,705
+lines of code, 19 of specs, 66 of proofs and 761 of tests; they read the commit graph's
 rows, so they stay in this crate. The notes are 640 lines of code, 10 of specs, 65 of
 proofs and 375 of tests. The `Repository` trait, the deltas and the queries
-(`repository.rt`, `delta.rt`, `query.rt`) are 2,410 lines of code, 91 of proofs (loop
-invariants) and 1,255 of tests; the queries read every part of the crate, so they stay.
-The ingest (`rows.rt`) is 613 lines of code, 48 of proofs (loop invariants) and 869 of
+(`repository.rt`, `delta.rt`, `query.rt`) are 2,400 lines of code, 92 of proofs (loop
+invariants) and 1,270 of tests; the queries read every part of the crate, so they stay.
+The ingest (`rows.rt`) is 610 lines of code, 48 of proofs (loop invariants) and 869 of
 tests; it writes every row, so it stays too.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks

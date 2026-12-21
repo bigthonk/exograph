@@ -10,12 +10,12 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_json_rt.specs use
     Distinct, Unique, index_of, inserted, keys_of, map_of, next, put_at, removed, removed_at, values_of, without
 from Rattle.exo_json_rt.types use map-Map as Map, value-Value as Value, value-Value-list-view-back
-from native.List use drop, length, set, take
+from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from RattleGenerated.Prelude use eqb, ltb
+from RattleGenerated.Prelude use eqb, ltb, inl, inr
 from Rattle.core.specs.Lemmas.Auto use auto
 
 -- Either branch of a `cond` has the property, so the `cond` has it.
@@ -128,3 +128,49 @@ pub map-impl-Map-remove-returns-clause-unique {𝓁} : needs.map-impl-Map-remove
 map-impl-Map-remove-returns-clause-unique known unique =
     let map : known.args.self.new ≡ removed known.args.self.old known.args.key.now = grind (auto, value-Value-list-view-back) in
     subst Unique (sym map) (removed-unique known.args.self.old known.args.key.now unique)
+
+-- ---- Repeats
+
+-- A key missing from a list is at none of its positions.
+pub none-at : (key : List ℕ) (list : List (List ℕ)) (index : ℕ)
+    → index_of key list ≡ none → get_elem? list index ≡ some key → ⊥
+none-at key [] _ _ found = cc
+none-at key (first ∷ rest) zero missing found =
+    let parts = none-cons key first rest missing in
+    let same : first ≡ key = cc found in
+    let self : text_eq key key ≡ true = (text_eq-eq key key).1 refl in
+    let flipped : text_eq first key ≡ true = subst (λ z. text_eq z key ≡ true) (sym same) self in
+    cc
+none-at key (first ∷ rest) (suc index) missing found = none-at key rest index (none-cons key first rest missing).1 found
+
+-- Distinct keys sit at one position each.
+pub distinct-at : (keys : List (List ℕ)) (a b : ℕ) (key : List ℕ) → Distinct keys
+    → get_elem? keys a ≡ some key → get_elem? keys b ≡ some key → a ≡ b
+distinct-at [] _ _ _ _ found _ = cc
+distinct-at (first ∷ rest) zero zero _ _ _ _ = refl
+distinct-at (first ∷ rest) zero (suc b) key distinct at_a at_b =
+    let same : first ≡ key = cc at_a in
+    absurd (none-at key rest b (subst (λ z. index_of z rest ≡ none) same distinct.0) at_b)
+distinct-at (first ∷ rest) (suc a) zero key distinct at_a at_b =
+    let same : first ≡ key = cc at_b in
+    absurd (none-at key rest a (subst (λ z. index_of z rest ≡ none) same distinct.0) at_a)
+distinct-at (first ∷ rest) (suc a) (suc b) key distinct at_a at_b = ap suc (distinct-at rest a b key distinct.1 at_a at_b)
+
+pub map-same_key-returns-clause-same {𝓁} : needs.map-same_key-returns-clause-same-goal {𝓁}
+map-same_key-returns-clause-same known is = elim known.after-match.branch [
+    inl w ↦
+      let both : text_eq w.as_str.result.now w.as_str-in-Some.result.now ≡ true =
+        sym w.eq.ensures.value ∙ sym w.value-is ∙ is in
+      let same : w.as_str.result.now ≡ w.as_str-in-Some.result.now = (text_eq-eq _ _).0 both in
+      let left = rw w.in-Some.is at known.get.ensures.value in
+      let right = rw w.in-Some-2.is at known.get-2.ensures.value in
+      let key = w.in-Some.field-0.now in
+      let keys_same : key ≡ w.in-Some-2.field-0.now =
+        sym w.as_str.ensures.value ∙ same ∙ w.as_str-in-Some.ensures.value in
+      (key, left.1, right.1 ∙ ap some (sym keys_same))
+  | inr w ↦ absurd (cc (sym w.value-is ∙ is)) ]
+
+pub map-has_repeat-returns-then-same_key-clause-distinct {𝓁} : needs.map-has_repeat-returns-then-same_key-clause-distinct-goal {𝓁}
+map-has_repeat-returns-then-same_key-clause-distinct known distinct =
+    let found = known.same_key.ensures.same known.if-same_key.is in
+    absurd (known.if-before-at.is (distinct-at known.args.keys.now _ _ found.0 distinct found.1 found.2))

@@ -9,13 +9,15 @@ from Rattle.exo_smart_rt.crate.given use
     protocol-fetch_response-given, http-read_response-given, http-impl-Body-R-raw_byte-given,
     http-impl-Body-R-line-given, http-impl-Read-for-Body-R-read-given, protocol-capabilities-given,
     remove_dot_segments-given, drop_segment-given, url-first_byte-given, url-last_byte-given,
-    url-scheme_end-given, url-is_absolute-given
+    url-scheme_end-given, url-is_absolute-given, protocol-is_listable_name-given,
+    protocol-is_oid-given, protocol-ref_line-given
 from Rattle.exo_smart_rt.specs use
     pack_of, prefix_lines, want_lines, have_lines, bytes_of, ls_refs_head, fetch_head,
     Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded,
-    dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute
+    dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute,
+    printable, all_hex_lower, ref_shaped, all_shaped
 from Rattle.std.contracts use string-String-read-Hidden
-from RattleGenerated.Prelude use List, drop, take, length, eqb, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
+from RattleGenerated.Prelude use List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
 -- The pack so far, and what the lines left will add, is the whole pack.
 abbrev pub sideband-demux {𝓁} : sideband-demux-given {𝓁, _}
@@ -123,7 +125,7 @@ protocol-fetch_request = record {
 
 abbrev pub protocol-ls_refs_response_within {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-ls_refs_response_within-given {𝓁, _} generics
 protocol-ls_refs_response_within _ = record {
-  loop-r = λ now. length now.refs ≤ now.args.max_refs;
+  loop-r = λ now. (length now.refs ≤ now.args.max_refs) × (all_shaped now.refs ≡ true);
   loop-r-measure = λ now. now.args.max_refs - length now.refs;
 }
 
@@ -235,4 +237,23 @@ url-is_absolute = record {
   bytes = λ now.
       (now.i ≤ length now.b.now) × (is_absolute (drop now.i now.b.now) ≡ is_absolute now.b.now);
   bytes-measure = λ now. length now.b - now.i;
+}
+
+-- The bytes read so far are printable, so the name is when the rest is.
+abbrev pub protocol-is_listable_name {𝓁} : protocol-is_listable_name-given {𝓁, _}
+protocol-is_listable_name = record {
+  loop-c = λ now.
+      (printable now.name.now ≡ printable now.c-iterator)
+    × (0 < length now.name.now) × (length now.name.now ≤ 4096);
+}
+
+abbrev pub protocol-is_oid {𝓁} : protocol-is_oid-given {𝓁, _}
+protocol-is_oid = record {
+  loop-c = λ now. (all_hex_lower now.s.now ≡ all_hex_lower now.c-iterator) × (length now.s.now ≡ 40);
+}
+
+-- The ref read so far has its shape.
+abbrev pub protocol-ref_line {𝓁} : protocol-ref_line-given {𝓁, _}
+protocol-ref_line = record {
+  loop-attr = λ now. ref_shaped now.entry ≡ true;
 }

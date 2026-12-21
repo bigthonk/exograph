@@ -527,7 +527,8 @@ delta-span_order = record {
 
 abbrev pub delta-symbol_touches {𝓁} : delta-symbol_touches-given {𝓁, _}
 delta-symbol_touches = record {
-  merge = λ now. ⊤;
+  merge = λ now. (now.i ≤ length now.old) × (now.j ≤ length now.new);
+  merge-measure = λ now. (length now.old - now.i) + (length now.new - now.j);
 }
 
 -- ---- Queries (src/query.rt)

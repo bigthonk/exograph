@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes, text_eq-eq
 from Rattle.core.specs.Text.Str.Pattern use EndsWith, drop_last
-from Rattle.exo_smart_rt.crate.contracts use ADVERTISEMENT-value
+from Rattle.exo_smart_rt.crate.contracts use ADVERTISEMENT-value, POST-value, REQUEST_TYPE-value, RESULT_TYPE-value
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.exo_smart_rt.crate.contracts use pktline-DELIM-value, pktline-FLUSH-value
 from Rattle.exo_smart_rt.specs use
@@ -19,7 +19,8 @@ from Rattle.exo_smart_rt.specs use
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.core.specs.Text.Str use IsBoundary, in_lowercase
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
-from Rattle.std.specs.System.Io.Streams use Writing
+from Rattle.std.specs.System.Io.Streams use Giving, Writing
+from RattleOwnership.References use RefValue
 from Rattle.std.specs.System.Io.Memory use AppendsAll
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -36,10 +37,13 @@ from Rattle.exo_smart_rt.crate.needs use
     remove_dot_segments-returns-clause-rfc-goal,
     resolve_location-index-path-requires-goal, resolve_location-index-requires-goal,
     protocol-ls_refs_request-loop-p-init-goal,
-    http-request_bytes-returns-goal,
+    http-request_bytes-returns-goal, protocol-ls_refs_response_within-loop-r-preserved-goal,
+    impl-Remote-C-post-returns-clause-sent-goal,
     redirect_base-returns-goal, url-percent_decode-returns-then-i-len-clause-refused-goal, carry_credentials-returns-clause-same_host-goal
 from Rattle.std.contracts use string-String-read-Hidden
 from native.List use get_elem?, length-append, length-drop, take-append-drop
+from Rattle.exo_smart_rt.specs use host_header_of, credentials_of, ref_shaped, all_shaped, Posted, request_of, post_method, upload_pack, result_type, request_type
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
 from Rattle.exo_smart_rt.types use PackData, Progress, HeadFlush, HeadDelim, HeadEnd, HeadData, Line, pktline-Pkt, Data, Flush, Delim, ResponseEnd, Write, Skip
 from std.List use append-nil, append_assoc
 
@@ -545,3 +549,50 @@ resolve_location-index-requires known =
     (λ e. elim known.match-first_byte.branch [
         | inl way ↦ grind (way.in-Some.is, e)
         | inr way ↦ grind (way.q-is, way.len-q.ensures.value) ])
+
+-- A list of shaped refs with one more shaped ref after it.
+pub all_shaped-push :
+    (xs : List protocol-RemoteRef) (y : protocol-RemoteRef)
+    → all_shaped xs ≡ true → ref_shaped y ≡ true → all_shaped (xs ++ [ y ]) ≡ true
+all_shaped-push [] y h e = grind e
+all_shaped-push (x ∷ xs) y h e = grind (h, all_shaped-push xs y (grind h) e)
+
+pub protocol-ls_refs_response_within-loop-r-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-ls_refs_response_within-loop-r-preserved-goal {𝓁}
+protocol-ls_refs_response_within-loop-r-preserved generics known =
+  let inv = known.loop-r.invariant in
+  let e = known.ref_line-entry.ensures.shaped known.in_ok-entry.field-0 known.in_ok-entry.is in
+  let grown = known.push.ensures.value in
+  ( grind (inv.0, grown, known.if-len-max_refs.is, length-append known.loop-r.refs [ known.in_ok-entry.field-0.0 ])
+  , subst (λ l. all_shaped l ≡ true) (sym grown)
+      (all_shaped-push known.loop-r.refs known.in_ok-entry.field-0.0 inv.1 e) )
+
+-- A request with the method, target and types of a command is `Posted`.
+pub posted-of :
+    {S : Type 0} (w : Writing S (Unit {0})) (f : Giving S (Unit {0}))
+    (host path : List ℕ) (creds : Option (List ℕ)) (body : List ℕ)
+    (s0 written s1 : S) (method target accept : List ℕ) (typed : RefValue (List ℕ) × RefValue (List ℕ))
+    → w s0 (request_of host method target accept creds (Some typed)) (Ok tt) written
+    → f written (Ok tt) s1
+    → method ≡ post_method → target ≡ path ++ upload_pack → accept ≡ result_type
+    → typed.0.now ≡ request_type → typed.1.now ≡ body
+    → Posted w f host path creds body
+posted-of w f host path creds body s0 written s1 method target accept typed hw hf em et ea e0 e1 =
+  let eq : request_of host method target accept creds (Some typed)
+         ≡ request_of host post_method (path ++ upload_pack) result_type creds (Some typed) =
+    grind (em, et, ea) in
+  (s0, written, s1, typed, subst (λ b. w s0 b (Ok tt) written) eq hw, hf, e0, e1)
+
+-- The stream `post` opened got the request `write_request` wrote.
+pub impl-Remote-C-post-returns-clause-sent {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → impl-Remote-C-post-returns-clause-sent-goal {𝓁}
+impl-Remote-C-post-returns-clause-sent generics known r e =
+  let s = known.write_request.ensures.sent (grind known.in_ok-write_request.is) in
+  let tgt : known.deref-2.result.now ≡ known.args.self.old.url.path ++ upload_pack =
+    grind (known.deref-2.ensures.value, known.push_str-2.ensures.value, known.push_str.ensures.value,
+           known.deref.ensures.value, known.new-target.ensures.value) in
+  let url = known.args.self.old.url in
+  posted-of generics.C-Stream-Write.write_all_gives generics.C-Stream-Write.flush_gives
+    (host_header_of url.secure url.host url.port) url.path (credentials_of url.user url.password)
+    known.args.body.now known.in_ok-stream.field-0 s.0 known.borrow-write_request.new
+    (POST-value {𝓁}).now known.deref-2.result.now (RESULT_TYPE-value {𝓁}).now
+    (REQUEST_TYPE-value {𝓁}, known.args.body)
+    s.1 s.2 grind tgt grind grind refl

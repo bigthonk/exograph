@@ -44,6 +44,12 @@ use std::time::{Duration, SystemTime};
 pub const MAX_REDIRECTS: usize = 5;
 /// The advertisement's path and query after a repository's path.
 const ADVERTISEMENT: &str = "/info/refs?service=git-upload-pack";
+/// What a command is sent with: `POST` to `<repo>/git-upload-pack`, its body of
+/// `REQUEST_TYPE`, accepting `RESULT_TYPE`.
+const POST: &str = "POST";
+const UPLOAD_PACK: &str = "/git-upload-pack";
+const REQUEST_TYPE: &str = "application/x-git-upload-pack-request";
+const RESULT_TYPE: &str = "application/x-git-upload-pack-result";
 
 /// Why talking to a remote failed.
 #[derive(Drop)]
@@ -601,26 +607,28 @@ impl<C: Connector + Drop> Remote<C> {
         &self.caps
     }
 
-    /// Sends a command and checks the response's status and type.
+    /// Sends a command and checks the response's status and type. `sent`: `specs.Posted`
+    /// of the request (`POST <repo>/git-upload-pack` with `body`), a statement about the
+    /// stream type, not about the connection (see `specs/Http.antt`).
     #[unconfined]
-    fn post(&mut self, body: &[u8]) -> Result<Response<C::Stream>, FetchError> {
+    fn post(&mut self, body: &[u8]) -> Result<Response<C::Stream>, FetchError>
+        ensures sent {
+            (r : _) → result ≡ Ok r
+              → specs.Posted C-Stream-Write.write_all_gives C-Stream-Write.flush_gives
+                  (specs.host_header_of self.old.url.secure self.old.url.host self.old.url.port)
+                  self.old.url.path (specs.credentials_of self.old.url.user self.old.url.password) body.now
+        }
+    {
         let mut stream = self.connector.connect(&self.url)?;
-        write_request(
-            &mut stream,
-            &self.url,
-            "POST",
-            &format!("{}/git-upload-pack", self.url.path),
-            "application/x-git-upload-pack-result",
-            Some(("application/x-git-upload-pack-request", body)),
-        )?;
+        let mut target = String::new();
+        target.push_str(&self.url.path);
+        target.push_str(UPLOAD_PACK);
+        write_request(&mut stream, &self.url, POST, &target, RESULT_TYPE, Some((REQUEST_TYPE, body)))?;
         let response = read_response(stream)?;
         if response.status != 200 {
             return Err(status_error(&self.url, response.status));
         }
-        if !is_media_type(
-            response.header("content-type"),
-            "application/x-git-upload-pack-result",
-        ) {
+        if !is_media_type(response.header("content-type"), RESULT_TYPE) {
             return Err(FetchError::Protocol(
                 "a command response of another type".to_string(),
             ));
@@ -631,8 +639,23 @@ impl<C: Connector + Drop> Remote<C> {
     /// The refs under `prefixes` (`refs/heads/`, ...) and `HEAD`, with `HEAD`'s target and
     /// tags' peeled objects. A prefix must fit one pkt-line and hold no space or control
     /// character.
+    ///
+    /// On `Ok`: at most `MAX_REFS` refs (`bounded`), each with a listable name and
+    /// symref target and object ids of 40 lower-case hex digits (`shaped`), and
+    /// `specs.Posted` of the `ls-refs` request for `prefixes` (`sent`), which is about the
+    /// stream type, not the connection (see `specs/Http.antt`).
     #[unconfined]
-    pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, FetchError> {
+    pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, FetchError>
+        ensures bounded { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ 1000000 }
+        ensures shaped { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → specs.all_shaped refs ≡ true }
+        ensures sent {
+            (refs : List types.protocol-RemoteRef) → result ≡ Ok refs
+              → specs.Posted C-Stream-Write.write_all_gives C-Stream-Write.flush_gives
+                  (specs.host_header_of self.old.url.secure self.old.url.host self.old.url.port)
+                  self.old.url.path (specs.credentials_of self.old.url.user self.old.url.password)
+                  (specs.ls_refs_of self.old.caps.object_format self.old.caps.unborn (specs.bytes_of prefixes.now))
+        }
+    {
         for p in prefixes {
             if !is_prefix(p) {
                 return Err(FetchError::Unsupported(format!(

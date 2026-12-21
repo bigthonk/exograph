@@ -6,6 +6,7 @@
 
 mod fixture;
 mod lines;
+mod links;
 mod read;
 mod queries;
 mod word_index;
@@ -211,6 +212,27 @@ fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
     out.push(("team/platform", String::from("misc/empty.md"), Vec::new()));
     out.push(("team/platform", String::from("misc/open.md"), b"# Open\n\nThe last line has no feed".to_vec()));
     out.push(("team/platform", String::from("misc/blank.md"), b"\n\n\n".to_vec()));
+    // Links that differ only past the first parts of their order: one line cites a note
+    // and mentions it (two relation types), another anchors one line of one file at
+    // two commits.
+    out.push((
+        "team/platform",
+        String::from("misc/ties.md"),
+        b"# Ties\n\n- [fact] Per src:[[Chain 00]] and [[Chain 00]] #stated (2026-01-01)\n- [fact] At code://example.test/acme/payments/src/a.rs#L1@2222222222222222222222222222222222222222 and code://example.test/acme/payments/src/a.rs#L1@1111111111111111111111111111111111111111 #stated (2026-01-01)\n- [fact] Read at two commits #stated (2026-01-01)\n".to_vec(),
+    ));
+    // A write of that last line, which read one line of one file at two commits: two
+    // evidence links that only their ends' JSON orders.
+    let a1 = "1111111111111111111111111111111111111111";
+    let a2 = "2222222222222222222222222222222222222222";
+    out.push((
+        "team/platform",
+        String::from(".exograph/writes/2026-12/f6f6f6f6f6f6.jsonl"),
+        format!(
+            "{{\"v\":1,\"id\":\"f6f6f6f6f6f6.1\",\"order\":1,\"time\":\"2026-12-01T00:00:00Z\",\"session\":\"f6f6f6f6f6f6\",\"author\":\"5d4553b9\",\"vault\":\"team/platform\",\"note\":\"misc/ties.md\",\"before\":null,\"after\":\"sha256:{}\",\"lines\":[\"- [fact] Read at two commits #stated (2026-01-01)\"],\"served\":{{\"code\":[\"code://example.test/acme/payments/src/a.rs#L3@{a2}\",\"code://example.test/acme/payments/src/a.rs#L3@{a1}\"],\"commits\":[],\"notes\":[],\"tools\":{{\"read\":2}}}}}}\n",
+            "0".repeat(64)
+        )
+        .into_bytes(),
+    ));
     out
 }
 
