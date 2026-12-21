@@ -9,8 +9,9 @@ from native.List use get_elem?, length-append, length-set, set, take, take-appen
     take-set_of_le, take-take, take_left
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set, at_take, same_or_not
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_regex_rt.specs use unseen, AtMost, Closed, Compiled, Grows, Step, Within, hir_size, hirs_size, sizes, targets_at_most
-from Rattle.exo_regex_rt.types use Jump, Match, Split, compile-Compiler, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons, hir-Hir-list-nil, hir-Hir-list-view, hir-Hir-list-back
+from Rattle.exo_regex_rt.specs use ast_size, ast_sizes, asts_size, item_size, item_sizes, items_size, unseen, AtMost, Closed, Compiled, Grows, Step, Within, hir_size, hirs_size, sizes, targets_at_most
+from Rattle.exo_regex_rt.types use ast-Ast, ast-Ast-list-back, ast-ClassSetItem, ast-ClassSetItem-list-back,
+    Jump, Match, Split, compile-Compiler, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons, hir-Hir-list-nil, hir-Hir-list-view, hir-Hir-list-back
 from Rattle.exo_regex_rt.crate.needs use compile-compile-returns-clause-program-goal
 
 -- A part of a list of nodes is no larger than all of them.
@@ -26,6 +27,25 @@ sizes-view (hir-Hir-list-cons x rest) = grind (sizes-view rest)
 pub sizes-back : (xs : List hir-Hir) → hirs_size (hir-Hir-list-back xs) ≡ sizes xs
 sizes-back [] = refl
 sizes-back (x ∷ rest) = grind (sizes-back rest)
+
+pub ast_sizes-at : (xs : List ast-Ast) (i : ℕ) (x : ast-Ast) → get_elem? xs i ≡ Some x → ast_size x ≤ ast_sizes xs
+ast_sizes-at [] i x found = absurd (grind_qf)
+ast_sizes-at (y ∷ ys) zero x found = grind
+ast_sizes-at (y ∷ ys) (suc i) x found = grind (ast_sizes-at ys i x found)
+
+pub ast_sizes-back : (xs : List ast-Ast) → asts_size (ast-Ast-list-back xs) ≡ ast_sizes xs
+ast_sizes-back [] = refl
+ast_sizes-back (x ∷ rest) = grind (ast_sizes-back rest)
+
+pub item_sizes-at : (xs : List ast-ClassSetItem) (i : ℕ) (x : ast-ClassSetItem) → get_elem? xs i ≡ Some x
+    → item_size x ≤ item_sizes xs
+item_sizes-at [] i x found = absurd (grind_qf)
+item_sizes-at (y ∷ ys) zero x found = grind
+item_sizes-at (y ∷ ys) (suc i) x found = grind (item_sizes-at ys i x found)
+
+pub item_sizes-back : (xs : List ast-ClassSetItem) → items_size (ast-ClassSetItem-list-back xs) ≡ item_sizes xs
+item_sizes-back [] = refl
+item_sizes-back (x ∷ rest) = grind (item_sizes-back rest)
 
 pub targets-mono : (n m : ℕ) (x : compile-Inst) → targets_at_most n x → n ≤ m → targets_at_most m x
 targets-mono n m (Split a b) t le = (omega, omega)

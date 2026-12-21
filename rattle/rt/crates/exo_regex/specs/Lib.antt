@@ -7,7 +7,10 @@ from Rattle.core.specs.Traits.Iterator use Lifted
 from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
     Alt, Capture, Concat, Jump, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
-    hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches
+    hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches, ast-Ast, ast-Ast-list,
+    ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
+    ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
+    ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -101,3 +104,48 @@ mod _ {ℓ} where
 
   abbrev pub matches_remaining : Remaining (Lifted {ℓ} MatchesStep)
   matches_remaining = record { at_most = matches_left; shrinks = λ before x after step _. step.lower }
+
+abbrev mutual
+  pub ast_size : ast-Ast → ℕ
+  ast_size (ast-Ast.Repetition r) = repetition_size r + 1
+  ast_size (ast-Ast.Group g) = group_size g + 1
+  ast_size (Alternation items) = asts_size items + 1
+  ast_size (ast-Ast.Concat items) = asts_size items + 1
+  ast_size _ = 1
+
+  pub repetition_size : ast-Repetition → ℕ
+  repetition_size (ast-Repetition::make _ _ sub) = ast_size sub
+
+  pub group_size : ast-Group → ℕ
+  group_size (ast-Group::make _ sub) = ast_size sub
+
+  pub asts_size : ast-Ast-list → ℕ
+  asts_size ast-Ast-list-nil = 0
+  asts_size (ast-Ast-list-cons first rest) = ast_size first + asts_size rest
+
+-- The same sum over a slice of nodes.
+abbrev pub ast_sizes : List ast-Ast → ℕ
+ast_sizes [] = 0
+ast_sizes (first ∷ rest) = ast_size first + ast_sizes rest
+
+-- The nodes of a bracketed class: what the lowering of classes takes apart.
+abbrev mutual
+  pub bracketed_size : ast-ClassBracketed → ℕ
+  bracketed_size (make _ _ set) = node_size set + 1
+
+  pub node_size : ast-ClassSetNode → ℕ
+  node_size (ast-ClassSetNode.Item item) = item_size item + 1
+  node_size (ast-ClassSetNode.BinaryOp _ lhs rhs) = node_size lhs + node_size rhs + 1
+
+  pub item_size : ast-ClassSetItem → ℕ
+  item_size (ast-ClassSetItem.Bracketed class) = bracketed_size class + 1
+  item_size (ast-ClassSetItem.Union items) = items_size items + 1
+  item_size _ = 1
+
+  pub items_size : ast-ClassSetItem-list → ℕ
+  items_size ast-ClassSetItem-list-nil = 0
+  items_size (ast-ClassSetItem-list-cons first rest) = item_size first + items_size rest
+
+abbrev pub item_sizes : List ast-ClassSetItem → ℕ
+item_sizes [] = 0
+item_sizes (first ∷ rest) = item_size first + item_sizes rest

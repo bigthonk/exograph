@@ -97,42 +97,20 @@ pub enum ErrorKind {
 pub struct Error {
     /// Boxed so that a `Result` with this error is one word wide: the parser and the
     /// compiler return many of them from deep in a nested pattern.
-    inner: Box<ErrorInner>,
+    pub(crate) inner: Box<ErrorInner>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ErrorInner {
-    kind: ErrorKind,
+pub(crate) struct ErrorInner {
+    pub(crate) kind: ErrorKind,
     /// The pattern; empty for the two limit errors that are not about one place.
-    pattern: String,
-    start: usize,
-    end: usize,
-    aux: Option<(usize, usize)>,
+    pub(crate) pattern: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) aux: Option<(usize, usize)>,
 }
 
 impl Error {
-    pub(crate) fn new(kind: ErrorKind, pattern: &str, start: usize, end: usize) -> Error {
-        Error {
-            inner: Box::new(ErrorInner {
-                kind,
-                pattern: pattern.to_string(),
-                start,
-                end,
-                aux: None,
-            }),
-        }
-    }
-
-    pub(crate) fn with_aux(mut self, start: usize, end: usize) -> Error {
-        self.inner.aux = Some((start, end));
-        self
-    }
-
-    /// An error that is about the whole pattern. The pattern is not kept.
-    pub(crate) fn limit(kind: ErrorKind) -> Error {
-        Error::new(kind, "", 0, 0)
-    }
-
     /// What is wrong.
     pub fn kind(&self) -> &ErrorKind {
         &self.inner.kind

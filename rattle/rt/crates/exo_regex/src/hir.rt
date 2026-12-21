@@ -1,9 +1,12 @@
-#![dialect(Rust)]
 //! A pattern with its flags applied: what it matches, no longer how it was written.
 //!
 //! Lowering resolves `(?i)` into classes, `.` `\d` `[..]` `\p{..}` into sets of code
 //! points, `^` `$` `\b` into one of the [`Look`] assertions, and the `U` flag into the
 //! greediness of each repetition.
+//!
+//! Plain Rattle. Lowering a tree is `#[total]`: the recursion takes the tree apart
+//! (sizes from `specs.ast_size` and `specs.bracketed_size`), and every class index in
+//! the result is below the number of classes (`specs.ClassesBelow`).
 
 use crate::ast::{
     AssertionKind, Ast, ClassBracketed, ClassPerl, ClassPerlKind, ClassSetItem, ClassSetNode,
@@ -15,8 +18,9 @@ use crate::error::{Error, ErrorKind};
 use crate::parse::{Config, parse_with};
 use crate::unicode::{self, PropertyError};
 
-/// A zero-width assertion.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A zero-width assertion. `Debug` is written out in `show.rt`, as for [`Hir`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[total]
 pub enum Look {
     /// The start of the text.
     Start,
@@ -45,7 +49,11 @@ pub enum Look {
 }
 
 /// One node of a lowered pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Debug` and `PartialEq` are written out in `show.rt`: a derived `Debug` isn't covered
+/// by `#[total]`, which the lowering needs to drop a node, and a derived `==` would recur
+/// through `Box` and `Vec` with no proof that it ends.
+#[derive(Clone, Drop)]
+#[total]
 pub enum Hir {
     /// Matches the empty string.
     Empty,
@@ -77,7 +85,8 @@ pub enum Hir {
 }
 
 /// A lowered pattern: the tree and the classes it refers to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `PartialEq` is written out in `show.rt`, as for [`Hir`].
+#[derive(Clone, Debug, Drop)]
 pub struct Lowered {
     pub hir: Hir,
     pub classes: Vec<ClassSet>,
@@ -121,6 +130,7 @@ struct Flags {
 }
 
 impl Flags {
+    #[total]
     fn apply(&mut self, items: &[FlagItem]) {
         let mut enable = true;
         for item in items {
@@ -138,24 +148,27 @@ impl Flags {
     }
 }
 
+#[derive(Drop)]
 struct Lowering<'p> {
     pattern: &'p str,
     classes: Vec<ClassSet>,
 }
 
 impl Lowering<'_> {
+    #[total]
     fn error(&self, kind: ErrorKind, span: Span) -> Error {
         Error::new(kind, self.pattern, span.start, span.end)
     }
 
     /// A node for one character out of `set`.
+    #[total]
     fn class(&mut self, set: ClassSet) -> Hir {
         if let Some(c) = set.as_single() {
             return Hir::Char(c);
         }
         // The same set written twice (`\w+\s\w+`) is kept once.
         for index in 0..self.classes.len() {
-            if self.classes[index] == set {
+            if same_set(&self.classes[index], &set) {
                 return Hir::Class(index);
             }
         }
@@ -164,6 +177,7 @@ impl Lowering<'_> {
     }
 
     /// Lowers one node. The recursion is as deep as the tree, which the parser bounds.
+    #[total]
     fn lower(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error> {
         match ast {
             Ast::Repetition(repetition) => self.repetition(repetition, flags),
@@ -175,6 +189,7 @@ impl Lowering<'_> {
     }
 
     /// Lowers a node without nodes below it.
+    #[total]
     fn leaf(&mut self, ast: &Ast, flags: &mut Flags) -> Result<Hir, Error> {
         match ast {
             Ast::Empty => Ok(Hir::Empty),
@@ -205,6 +220,7 @@ impl Lowering<'_> {
         }
     }
 
+    #[total]
     fn repetition(&mut self, repetition: &Repetition, flags: &mut Flags) -> Result<Hir, Error> {
         let sub = self.lower(&repetition.ast, flags)?;
         let (min, max) = repetition.kind.bounds();
@@ -216,6 +232,7 @@ impl Lowering<'_> {
         })
     }
 
+    #[total]
     fn group(&mut self, group: &Group, flags: &mut Flags) -> Result<Hir, Error> {
         // Flags set inside a group end with it.
         let outer = *flags;
@@ -240,12 +257,14 @@ impl Lowering<'_> {
         })
     }
 
+    #[total]
     fn concat(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error> {
         let mut parts: Vec<Hir> = Vec::new();
-        for item in items {
-            let part = self.lower(item, flags)?;
-            if part != Hir::Empty {
-                parts.push(part);
+        for i in 0..items.len() {
+            let part = self.lower(&items[i], flags)?;
+            match part {
+                Hir::Empty => {}
+                part => parts.push(part),
             }
         }
         if parts.len() <= 1 {
@@ -257,11 +276,13 @@ impl Lowering<'_> {
         Ok(Hir::Concat(parts))
     }
 
+    #[total]
     fn alternation(&mut self, items: &[Ast], flags: &mut Flags) -> Result<Hir, Error> {
         // A flag set in one branch holds in the branches after it.
         let mut branches: Vec<Hir> = Vec::new();
-        for item in items {
-            branches.push(self.lower(item, flags)?);
+        for i in 0..items.len() {
+            let branch = self.lower(&items[i], flags)?;
+            branches.push(branch);
         }
         if branches.len() <= 1 {
             return Ok(match branches.pop() {
@@ -272,9 +293,10 @@ impl Lowering<'_> {
         Ok(Hir::Alt(branches))
     }
 
+    #[total]
     fn literal(&mut self, literal: &Literal, flags: &Flags) -> Result<Hir, Error> {
         let c = literal.c;
-        if !flags.unicode && literal.kind == LiteralKind::HexByte && (c as u32) > 0x7F {
+        if !flags.unicode && is_hex_byte(literal.kind) && (c as u32) > 0x7F {
             // A lone byte above 0x7F is not UTF-8, and a `&str` never holds one.
             return Err(self.error(ErrorKind::InvalidUtf8, literal.span));
         }
@@ -290,6 +312,7 @@ impl Lowering<'_> {
         Ok(self.class(set))
     }
 
+    #[total]
     fn dot(&mut self, span: Span, flags: &Flags) -> Result<Hir, Error> {
         if !flags.unicode {
             // Any byte: could match half a character.
@@ -306,6 +329,7 @@ impl Lowering<'_> {
         Ok(self.class(set))
     }
 
+    #[total]
     fn perl_class(&self, class: &ClassPerl, flags: &Flags) -> Result<ClassSet, Error> {
         if flags.unicode {
             let mut set = match class.kind {
@@ -330,6 +354,7 @@ impl Lowering<'_> {
         Ok(ClassSet::from_ranges(ranges))
     }
 
+    #[total]
     fn unicode_class(&self, class: &ClassUnicode, flags: &Flags) -> Result<ClassSet, Error> {
         if !flags.unicode {
             return Err(self.error(ErrorKind::UnicodeNotAllowed, class.span));
@@ -340,9 +365,9 @@ impl Lowering<'_> {
                 name.push(*c);
                 unicode::property_class(&name, None)
             }
-            ClassUnicodeKind::Named(name) => unicode::property_class(name, None),
+            ClassUnicodeKind::Named(name) => unicode::property_class(name.as_str(), None),
             ClassUnicodeKind::NamedValue { name, value, .. } => {
-                unicode::property_class(name, Some(value))
+                unicode::property_class(name.as_str(), Some(value.as_str()))
             }
         };
         let mut set = match found {
@@ -365,6 +390,7 @@ impl Lowering<'_> {
 
     /// Case folding and negation of a class, in that order. Where `(?-u)` holds the
     /// class is a set of bytes and must stay within ASCII.
+    #[total]
     fn fold_and_negate(
         &self,
         set: &mut ClassSet,
@@ -395,6 +421,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    #[total]
     fn bracketed(&self, class: &ClassBracketed, flags: &Flags) -> Result<ClassSet, Error> {
         let mut set = self.class_set(&class.set, flags)?;
         self.fold_and_negate(&mut set, class.negated, class.span, flags)?;
@@ -402,6 +429,7 @@ impl Lowering<'_> {
     }
 
     /// The members of a class set. The recursion is as deep as the class is nested.
+    #[total]
     fn class_set(&self, node: &ClassSetNode, flags: &Flags) -> Result<ClassSet, Error> {
         match node {
             ClassSetNode::Item(item) => self.class_item(item, flags),
@@ -428,18 +456,20 @@ impl Lowering<'_> {
     }
 
     /// The code point a literal stands for inside a class.
+    #[total]
     fn class_literal(&self, literal: &Literal, flags: &Flags) -> Result<u32, Error> {
         let code = literal.c as u32;
         if flags.unicode || code <= 0x7F {
             return Ok(code);
         }
-        if literal.kind == LiteralKind::HexByte {
+        if is_hex_byte(literal.kind) {
             // A byte that is not ASCII.
             return Err(self.error(ErrorKind::InvalidUtf8, literal.span));
         }
         Err(self.error(ErrorKind::UnicodeNotAllowed, literal.span))
     }
 
+    #[total]
     fn class_item(&self, item: &ClassSetItem, flags: &Flags) -> Result<ClassSet, Error> {
         match item {
             ClassSetItem::Empty => Ok(ClassSet::new()),
@@ -466,9 +496,9 @@ impl Lowering<'_> {
             ClassSetItem::Bracketed(class) => self.bracketed(class, flags),
             ClassSetItem::Union(items) => {
                 let mut ranges: Vec<(u32, u32)> = Vec::new();
-                for item in items {
-                    let set = self.class_item(item, flags)?;
-                    ranges.extend_from_slice(set.ranges());
+                for i in 0..items.len() {
+                    let set = self.class_item(&items[i], flags)?;
+                    ranges.extend_from_slice(&set.ranges);
                 }
                 Ok(ClassSet::from_vec(ranges))
             }
@@ -476,6 +506,7 @@ impl Lowering<'_> {
     }
 }
 
+#[total]
 fn look(kind: AssertionKind, flags: &Flags) -> Look {
     let unicode = flags.unicode;
     match kind {
@@ -506,4 +537,30 @@ fn look(kind: AssertionKind, flags: &Flags) -> Look {
         AssertionKind::WordStartHalf => Look::WordStartHalf { unicode },
         AssertionKind::WordEndHalf => Look::WordEndHalf { unicode },
     }
+}
+
+/// Whether a literal was written as `\x` with two digits. A `match`, since the derived
+/// `==` isn't proved to end.
+#[total]
+fn is_hex_byte(kind: LiteralKind) -> bool {
+    match kind {
+        LiteralKind::HexByte => true,
+        _ => false,
+    }
+}
+
+/// Whether two sets have the same ranges.
+#[total]
+fn same_set(a: &ClassSet, b: &ClassSet) -> bool {
+    if a.ranges.len() != b.ranges.len() {
+        return false;
+    }
+    for i in 0..a.ranges.len() {
+        let (a_lo, a_hi) = a.ranges[i];
+        let (b_lo, b_hi) = b.ranges[i];
+        if a_lo != b_lo || a_hi != b_hi {
+            return false;
+        }
+    }
+    true
 }

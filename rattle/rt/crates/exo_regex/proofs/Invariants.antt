@@ -2,6 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_regex_rt.crate.given use
+    hir-Hir-impl-Drop-drop-size-type, hir-Hir-impl-Clone-clone-size-type,
+    hir-impl-Lowering-lower-size-type, hir-impl-Lowering-repetition-size-type,
+    hir-impl-Lowering-group-size-type, hir-impl-Lowering-concat-size-type,
+    hir-impl-Lowering-alternation-size-type, hir-impl-Lowering-bracketed-size-type,
+    hir-impl-Lowering-class_set-size-type, hir-impl-Lowering-class_item-size-type,
     class-case_fold_partners-given, class-impl-ClassSet-intersect-given, class-fold_run-given,
     compile-first_bytes-given, compile-impl-Compiler-emit_concat-given,
     compile-impl-Compiler-emit_alt-given, compile-impl-Compiler-emit_repeat-given,
@@ -11,7 +16,9 @@ from Rattle.exo_regex_rt.crate.given use
     compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
     ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
     utf8-next_boundary-given, vm-add_thread-given, vm-search-given
-from Rattle.exo_regex_rt.specs use AllIn, Step, Within, hir_size, sizes, unmarked, unseen
+from Rattle.exo_regex_rt.specs use
+    ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
+    AllIn, Step, Within, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from native.List use take
 from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -152,3 +159,37 @@ class-fold_run = record {
   step = λ _. ⊤;
   step-measure = λ now. now.last + 2 - now.c;
 }
+
+-- Lowering takes the syntax tree apart: each method that passes a node on to `lower`
+-- adds 1 to the measure of that node, and `lower` itself adds 1 to the node's own.
+abbrev pub hir-impl-Lowering-lower-size {𝓁} : hir-impl-Lowering-lower-size-type {𝓁}
+hir-impl-Lowering-lower-size self ast flags = 2 * ast_size ast.now + 1
+
+abbrev pub hir-impl-Lowering-repetition-size {𝓁} : hir-impl-Lowering-repetition-size-type {𝓁}
+hir-impl-Lowering-repetition-size self repetition flags = 2 * repetition_size repetition.now + 2
+
+abbrev pub hir-impl-Lowering-group-size {𝓁} : hir-impl-Lowering-group-size-type {𝓁}
+hir-impl-Lowering-group-size self group flags = 2 * group_size group.now + 2
+
+abbrev pub hir-impl-Lowering-concat-size {𝓁} : hir-impl-Lowering-concat-size-type {𝓁}
+hir-impl-Lowering-concat-size self items flags = 2 * ast_sizes items.now + 2
+
+abbrev pub hir-impl-Lowering-alternation-size {𝓁} : hir-impl-Lowering-alternation-size-type {𝓁}
+hir-impl-Lowering-alternation-size self items flags = 2 * ast_sizes items.now + 2
+
+-- The classes inside a bracketed class, likewise.
+abbrev pub hir-impl-Lowering-bracketed-size {𝓁} : hir-impl-Lowering-bracketed-size-type {𝓁}
+hir-impl-Lowering-bracketed-size self class flags = 2 * bracketed_size class.now + 1
+
+abbrev pub hir-impl-Lowering-class_set-size {𝓁} : hir-impl-Lowering-class_set-size-type {𝓁}
+hir-impl-Lowering-class_set-size self node flags = 2 * node_size node.now
+
+abbrev pub hir-impl-Lowering-class_item-size {𝓁} : hir-impl-Lowering-class_item-size-type {𝓁}
+hir-impl-Lowering-class_item-size self item flags = 2 * item_size item.now
+
+-- Dropping a node drops the nodes below it.
+abbrev pub hir-Hir-impl-Drop-drop-size {𝓁} : hir-Hir-impl-Drop-drop-size-type {𝓁}
+hir-Hir-impl-Drop-drop-size hir = hir_size hir
+
+abbrev pub hir-Hir-impl-Clone-clone-size {𝓁} : hir-Hir-impl-Clone-clone-size-type {𝓁}
+hir-Hir-impl-Clone-clone-size self = hir_size self.now
