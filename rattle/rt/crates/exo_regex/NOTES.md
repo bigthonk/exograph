@@ -19,7 +19,8 @@ plain Rattle too: the class sets, the Unicode lookups, the syntax tree's helpers
 error constructors are `#[total]`, with no contract beyond that. The constant tables
 they read are not plain. The parser, the error type
 and the tables are the twin's code, carried over in `.rt` files that say
-`#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no contracts), and
+`#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no contracts; only
+`parse::is_meta_character` is marked `#[total]`), and
 so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` and
 `lower_with` call the parser and are plain but not `#[total]`.
 
@@ -54,8 +55,9 @@ Changes from the twin's code, none of them visible from outside:
   present within one closure, which gives the closure its measure.
 - `compile.rs` became `compile.rt` in plain Rattle. `compile` takes the tree by
   reference and the classes by value, and returns `Err(TooBig)`, which
-  `Regex::with_config` turns into the twin's `ProgramTooBig` error (the dialect's `Error`
-  constructors can't be called from total code). `Concat` is emitted by its own method,
+  `Regex::with_config` turns into the twin's `ProgramTooBig` error (when `compile.rt`
+  became plain, the `Error` constructors were dialect code, which total code can't
+  call; they are plain now, in `raise.rt`, but the compiler's error stays its own). `Concat` is emitted by its own method,
   `emit_concat`, as `Alt` already was; loops over parts index them; `first_bytes` reads a
   class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table calls
   `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which calls the
@@ -177,7 +179,7 @@ Changes from the twin's code, none of them visible from outside:
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
-the dialect function `escape`, all fail the build at the expected goals. So do a `Split`
+`escape`, all fail the build at the expected goals. So do a `Split`
 in `emit_alt` that jumps one past its target (`next + 1`), a limit check in `emit` that
 lets the program grow one past its limit (`>` for `>=`), a `next` that forgets where
 the last match ended (`last_end = None`), which could return the same empty match
@@ -287,8 +289,9 @@ a series of pull requests, each after the previous one merges:
   `all_in-widen` and `unmarked-set` are proved here.
 - `char::is_ascii_alphanumeric` was not used in plain code (written as comparisons), to
   keep `word.rt` independent of the library's Unicode tables.
-- A dialect function, even a constructor such as `Error::limit`, can't be called from
-  total code, so `compile` returns its own `TooBig` and its caller builds the `Error`.
+- A dialect function, even a constructor such as `Error::limit` was, can't be called
+  from total code: `compile` returns its own `TooBig` and its caller builds the `Error`,
+  and the constructors moved to a plain module (`raise.rt`) for the lowering.
 - `char as u32` on a `char` read out of a slice (`Inst::Char(c)` from `insts[pc]`) leaves
   the goal `c < 2^32`, since an element read from a slice carries no range fact; it is
   done in a small total function (`code_of`) whose parameter does.
@@ -297,8 +300,8 @@ a series of pull requests, each after the previous one merges:
   goals about their `==`; both are written out in a dialect module (`show.rt`).
   A derived `==` on a plain enum, called from total code, leaves goals too; a `match`
   does not.
-- `for x in &vec` over a field of a dialect type (`classes[i].ranges`) left `remaining`
-  goals of the slice iterator; an index loop has none.
+- `for x in &vec` over a field of a dialect type (`classes[i].ranges`, while `ClassSet`
+  was dialect code) left `remaining` goals of the slice iterator; an index loop has none.
 
 ## Size
 
