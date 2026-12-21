@@ -117,9 +117,11 @@ differential tests against `//rust/crates/exo_notes`:
   (`person/aB`) is read alike. A row rule broken in the file, with both checksums made
   right, is `BadRows` with the twin's message.
 - `vault_named`, `notes_of_vault`, `writes_of_vault`, `note_at` and `write_at` agree
-  with the twin's on every decoded fixture, including a name, a path and a write id
-  that the index does not hold, and a vault index past the end. Those calls read the
-  vault note and write offsets.
+  with the twin's on every decoded fixture. Each vault is asked for every note path
+  and every write id, including ones that belong to another vault, so a miss still
+  searches that vault's span. The same calls run for a vault index past the end, and
+  `vault_named` is asked for a note path that is in the table and is not a vault.
+  Those calls read the vault note and write offsets.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
   `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
   same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
@@ -160,6 +162,15 @@ a part not ported yet. No goal is closed by weakening a contract.
    and `links_into`. The derived orders `rels_in`, `obs_by_write`, `reads_by_target`
    and `links_by_repo` are built by `seal`, and nothing ported reads them, so they
    are unchecked.
+
+## Split
+
+The crate is past a thousand lines of `.rt`, and a build reproves the whole crate
+after any edit. This stream may change only this directory, so the split is not made
+here. When a later change may add crates, the clean split is: the row types and
+`Index::seal` in one crate, `codec` in another, and the differential tests in a test
+crate that depends on both. `strings`, `header` and `drift` can stay with the codec,
+which is what reads them.
 
 ## Rattle notes
 

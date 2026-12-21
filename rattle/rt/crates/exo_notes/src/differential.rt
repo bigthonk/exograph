@@ -1427,22 +1427,20 @@ fn lookups_agree(bytes: &[u8]) {
         let ours_writes = ours.writes_of_vault(vault);
         let twin_writes = twin.writes_of_vault(vault);
         assert!(ours_writes.0 == twin_writes.0 && ours_writes.1 == twin_writes.1);
+        // Every path and write id, including ones that belong to another vault, so a
+        // miss still runs the search inside this vault's span.
         let mut n = 0usize;
         while n < note_count && n < twin_notes_all.len() {
             assert!(n < twin_notes_all.len());
-            if twin_notes_all[n].vault == vault {
-                let path = twin.strings().get(twin_notes_all[n].path);
-                same_opt(ours.note_at(vault, path.as_bytes()), twin.note_at(vault, path));
-            }
+            let path = twin.strings().get(twin_notes_all[n].path);
+            same_opt(ours.note_at(vault, path.as_bytes()), twin.note_at(vault, path));
             n += 1;
         }
         let mut w = 0usize;
         while w < write_count && w < twin_writes_all.len() {
             assert!(w < twin_writes_all.len());
-            if twin_writes_all[w].vault == vault {
-                let id = twin.strings().get(twin_writes_all[w].id);
-                same_opt(ours.write_at(vault, id.as_bytes()), twin.write_at(vault, id));
-            }
+            let id = twin.strings().get(twin_writes_all[w].id);
+            same_opt(ours.write_at(vault, id.as_bytes()), twin.write_at(vault, id));
             w += 1;
         }
         same_opt(ours.note_at(vault, b"missing.md"), twin.note_at(vault, "missing.md"));
@@ -1457,6 +1455,25 @@ fn lookups_agree(bytes: &[u8]) {
     let ours_writes = ours.writes_of_vault(past);
     let twin_writes = twin.writes_of_vault(past);
     assert!(ours_writes.0 == twin_writes.0 && ours_writes.1 == twin_writes.1);
+    let past_notes = twin.notes();
+    let past_note_count = past_notes.len();
+    let mut n = 0usize;
+    while n < past_note_count && n < past_notes.len() {
+        assert!(n < past_notes.len());
+        let path = twin.strings().get(past_notes[n].path);
+        same_opt(ours.note_at(past, path.as_bytes()), twin.note_at(past, path));
+        same_opt(ours.vault_named(path.as_bytes()), twin.vault_named(path));
+        n += 1;
+    }
+    let past_writes = twin.writes();
+    let past_write_count = past_writes.len();
+    let mut w = 0usize;
+    while w < past_write_count && w < past_writes.len() {
+        assert!(w < past_writes.len());
+        let id = twin.strings().get(past_writes[w].id);
+        same_opt(ours.write_at(past, id.as_bytes()), twin.write_at(past, id));
+        w += 1;
+    }
 }
 
 #[test]
