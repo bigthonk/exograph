@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# Native Rattle rewrite of //rust/crates/exo_mcp (issue #10). The crate is exo_mcp_rt
+# so the differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_mcp_rt",
+    # HTTP and limit constants call Duration::from_secs / from_millis.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_http",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_regex",
+    ],
+    test_deps = [
+        "//rust/crates/exo_mcp",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "exo_mcp_rt_test",
+    size = "medium",
+    crate = ":exo_mcp_rt",
+    tags = ["needs_loopback"],
+)

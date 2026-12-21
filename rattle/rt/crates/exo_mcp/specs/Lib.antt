@@ -1,0 +1,16 @@
+-- Framing facts the contracts of exo_mcp_rt name. The contracts themselves state the
+-- bounds; these names are here so a later clause can cite them.
+
+from RattleGenerated.Prelude use ℕ, List, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, Some
+from native.List use get_elem?, length
+
+abbrev pub max_line : ℕ
+max_line = 16777216
+
+-- No newline in bs from at up to, but not including, upto.
+abbrev pub no_nl : List ℕ → ℕ → ℕ → Type 0
+no_nl bs at upto = (i : ℕ) → at ≤ i → i < upto → get_elem? bs i ≢ Some 10
+
+-- The newline that ends the line at at is at i, and nowhere earlier.
+abbrev pub first_nl : List ℕ → ℕ → ℕ → Type 0
+first_nl bs at i = at ≤ i × i < length bs × get_elem? bs i ≡ Some 10 × no_nl bs at i

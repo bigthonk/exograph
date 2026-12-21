@@ -1,0 +1,44 @@
+//! exo_mcp_rt: the MCP server layer of `rattle/rust/crates/exo_mcp`, in native Rattle.
+//!
+//! JSON-RPC messages, the tool schemas and their validator, the session state machine,
+//! and the stdio and streamable-HTTP transports. The tools sit behind [`Tools`].
+//!
+//! Message framing lives in [`frame`], and the session phase in [`phase`], both in
+//! plain Rattle. Their contracts say that stripping a line, scanning a JSON string or
+//! value, and taking the next stdio line are total and stay inside the input; that a
+//! kept line is never longer than the limit. [`phase::answers`] and [`phase::next`]
+//! are the decision table: a request is answered unless the session has failed, and
+//! the phase moves only along the edges `next` names. That [`session::handle`] follows
+//! that table is tested, not proved: `handle` is dialect code. The other modules are the twin's, in the Rust dialect, because they call
+//! `//rust/crates/exo_json`, `exo_regex`, `exo_access` and `exo_http`, whose `.rs`
+//! roots make those functions unconfined.
+//!
+//! See `NOTES.md`.
+
+#![targets("x86_64-linux")]
+// The dialect modules call `//rust/crates/exo_json` and the other `.rs` crates, whose
+// functions are unconfined. A dialect root makes this library unconfined too, so those
+// calls are allowed. `frame` opts back into plain Rattle and keeps its contracts.
+#![dialect(Rust)]
+
+pub mod contract;
+pub mod error;
+pub mod frame;
+pub mod http;
+pub mod http_checks;
+pub mod jsonrpc;
+pub mod limits;
+pub mod phase;
+pub mod rules;
+pub mod schema;
+pub mod serde_text;
+pub mod session;
+pub mod stdio;
+
+pub use error::ToolError;
+pub use jsonrpc::{Incoming, Outgoing, RequestId, RpcError};
+pub use schema::{Catalog, TOOL_NAMES, ToolDef};
+pub use session::{CallContext, ClientInfo, ServerInfo, Session, Step, ToolResult, Tools, handle};
+
+#[cfg(test)]
+mod tests;
