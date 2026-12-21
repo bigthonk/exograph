@@ -43,11 +43,11 @@ shorter than `2^32 − 1`, which is what `encode` needs to cast a length to `u32
 
 `Tables` holds the same rows with their text. `Tables::seal` collects the strings,
 looks each name up, and calls `Index::seal`. A vault, author or write is found by a
-  forward scan that keeps the last match, which is what the twin's map keeps. The scan
-  returns no row when the list is too long to name a row with a `u32`. `Tables::seal`
-  refuses such a list first, with `a table has too many rows`, which the twin does not
-  say: the twin casts the index and lets `Index::seal` refuse the rows. A list that
-  long cannot be built in a test. `Index::tables` is the inverse on a sealed index:
+forward scan that keeps the last match, which is what the twin's map keeps. The scan
+returns no row when the list is too long to name a row with a `u32`. `Tables::seal`
+refuses such a list first, with `a table has too many rows`, which the twin does not
+say: the twin casts the index and lets `Index::seal` refuse the rows. A list that
+long cannot be built in a test. `Index::tables` is the inverse on a sealed index:
 a missing author is the empty id and shadow 0, a missing write is `None`, and a bad
 code takes the twin's fallback.
 
