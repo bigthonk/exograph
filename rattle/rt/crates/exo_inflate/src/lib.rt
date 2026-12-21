@@ -62,14 +62,18 @@ pub fn compress_bound(len: usize) -> usize
 /// longer and usually give fewer bytes.
 ///
 /// `out` must have `compress_bound(data.len())` bytes. If it has fewer, nothing is
-/// written and the result is 0, which is the length of no stream. If it has that many,
-/// the result is a stream, never 0 (`fits`).
+/// written and the result is 0, which is the length of no stream (`short`). If it has
+/// that many, the result is at least 8, never 0 (`fits`).
 #[total]
 pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.compress_bound (length data.now) }
     ensures room { result ≤ length out.old }
     ensures zero_or_stream { result ≡ 0 ⊎ 8 ≤ result }
     ensures fits { specs.compress_bound (length data.now) ≤ length out.old → 8 ≤ result }
+    ensures short {
+        specs.compress_bound (length data.now) < 18446744073709551616
+            → length out.old < specs.compress_bound (length data.now) → result ≡ 0
+    }
 {
     if out.len() < compress_bound(data.len()) {
         return 0;
