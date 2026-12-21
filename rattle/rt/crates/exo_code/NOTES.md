@@ -1,69 +1,202 @@
 # exo_code_rt
 
-Native Rattle port of `rattle/rust/crates/exo_code` (issue #10). The Bazel target and
-crate name are `exo_code_rt`.
+This is the native Rattle port of `rattle/rust/crates/exo_code` (issue #10). The Bazel
+target and the crate are both named `exo_code_rt`.
 
-Dependencies: `//rust/crates/exo_git`, `//rust/crates/exo_graph`, `//rust/crates/exo_syntax`.
-Differential tests link `//rust/crates/exo_code` through `test_deps`.
+## Dependencies
+
+| Dependency | Used for | Status |
+|---|---|---|
+| `//rt/crates/exo_git:exo_git_rt` | `Oid`, tree listings, opening and reading repositories | native, merged |
+| `//rt/crates/exo_graph:exo_graph_rt` | fact rows, `BlobMeta`, `Snapshot`, `build` | native, merged |
+| `//rust/crates/exo_syntax` | `extract`, `ExtractOptions`, the route helpers | **twin**: `exo_syntax_rt` is still in flight |
+
+`exo_text` is not a direct dependency. `classify` uses the standard library's
+`core::str::from_utf8`. `exo_regex` is reached only through `exo_syntax`. Once
+`exo_syntax_rt` merges, switch the last dependency and move the code listed under
+"Open goals" to plain Rattle.
+
+The differential tests link `//rust/crates/exo_code`, `//rust/crates/exo_git` and
+`//rust/crates/exo_graph` through `test_deps`.
+
+## Layout
+
+Every module except these three is plain Rattle:
+
+- `xlink.rt` (573 lines) is in `#![dialect(Rust)]`. It holds the cross-repository join
+  `derive`, which calls `exo_syntax`'s route helpers (`grpc_method`,
+  `normalized_route`, `route_is_specific`, `routes_match`).
+- `tests.rt` is in the dialect.
+- `differential.rt` is in the dialect.
+
+The facts that `derive` reads are plain and total: `RepoFacts::from_inputs`,
+`package_key`, `is_proto_path` and `segments` in `xedge.rt`.
+
+Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
+
+| | before (PR 46) | now |
+|---|---|---|
+| lines in the dialect | 1797 of 3695 | 573 of 4376 (`xlink.rt`) |
+| `#[total]` fns | 73 | 146 |
+| `#[unconfined]` fns | 41 | 22 |
+| fns without a totality clause | 54 | 11 |
+
+The 22 unconfined fns fall into these groups:
+
+- The IO edges. `repo.rt` has `size`, `read`, `index_commit`, `update_repo` and
+  `index_repo`, which open and read git objects. `store.rt` has `new`, `place`,
+  `disk_usage`, `load` and `save`, which read and write files.
+- The four `RecordCache` impls. The trait methods are declared `#[unconfined]` so that
+  a cache can do IO. `MemCache`'s own `find`, `get` and `put` are total.
+- Everything that calls `exo_syntax`: `analyze`, the four `*_fact` converters,
+  `extract`, `update` and `xlink::derive`.
+
+The 11 fns without a clause are `analyze`, the four converters, and the six `xlink`
+dialect fns.
 
 ## Proved
 
-`bazel build //rt/crates/exo_code:exo_code_rt` proves the crate. No goal is left open,
-no contract was weakened to close one, and nothing uses `proved = False`.
+`bazel build //rt/crates/exo_code:exo_code_rt` proves the crate:
 
-- Memory safety of the native modules, including the tests crate.
-- Detection is total: `detect_lang`, `shebang_lang`, `basename`, `extension_lang`, and
-  the helpers they call. `next_word` returns `Some (start, end)` only when
-  `from ≤ start < end ≤ length`. A shebang interpreter is at most 256 bytes.
-- Classification is total. `is_binary` is true exactly when `specs.has_nul_in` finds a
-  zero byte in the first 8000 bytes. `classify` returns `Oversize` above the limit and
-  `Binary` when that scan finds a NUL. `count_lines` is 0 on empty input and at most
-  one more than the byte length.
-- The codec reader stays inside its slice. A successful `varint`, `u32`, `text`,
-  `kind`, `flag`, or `link` advances the position. `encode_record` writes at least the
-  32-byte header.
-- The payload row loops in `Reader::syms`, `refs`, `deps`, and `apis` are `#[total]`.
-  Each successful row advances the reader, and the loop measure is the bytes still
-  unread. Those readers return native rows, whose drop is total. `decode_record`
-  converts them to `exo_graph` rows and stays `#[unconfined]` because dropping those
-  rows may do IO.
-- `decode_record` refuses a short header with `Length`. A successful key is at most 64
-  bytes, and each row list is no longer than the input.
-- `package_key`, `is_proto_path`, and `segments` are total.
+- No goal is left open.
+- No contract was weakened to close a goal.
+- Nothing uses `proved = False`.
+- Each `#[total]` loop has an invariant and a measure in `proofs/Invariants.antt`.
+
+### Totality
+
+Every plain fn outside the groups above is `#[total]`:
+
+- Detection: `detect_lang`, `shebang_lang`, `basename`, `extension_lang`,
+  `ManifestKind::of_path`, `recipe` and `manifest_name`.
+- The codec reader and writer. `decode_record` is now total, because the fact rows of
+  `exo_graph_rt` have a total drop.
+- In `index.rt`: `build`, `snapshot`, `unique_paths`, `distinct_contents`,
+  `colliding`, `without_losers`, `reuse_previous`, `facts_of`, `fits`, `blob_id`, and
+  the byte orders `bytes_cmp` and `oid_cmp`.
+- `report::summary`.
+- `repo::listing_of`.
+- `RepoFacts::from_inputs` and the `xedge` key and path helpers.
+- The hand-written `copy` and `same` helpers for records, inputs and runs.
+
+### Functional contracts
+
+Each contract below is stated against a spec in `specs/Lib.antt`, which follows the
+twin's code.
+
+- `classify(bytes, max)` is fully characterized:
+  - `Oversize` exactly when `max < length bytes`.
+  - Otherwise `Binary` exactly when `specs.has_nul_in` finds a NUL in the first 8000
+    bytes.
+  - Otherwise `Text` exactly when the bytes are UTF-8 (`specs.utf8.IsUtf8`).
+  - Otherwise `NotUtf8`.
+- `count_lines(bytes) ≡ specs.line_count bytes`. That is the number of `\n` bytes, plus
+  one when bytes follow the last `\n`. The count is 0 on empty input and at most
+  `length bytes`.
+- `be_prefix` gives the big-endian value of the first 8 bytes, with zeros past the end
+  (`specs.be_prefix`, through `u64::from_be_bytes`). `blob_id(oid)` is
+  `be_prefix(oid.as_bytes())`.
+- `package_key_bytes(ecosystem, name)` equals `specs.package_key_bytes` for every
+  ecosystem and name:
+  - `pypi`: PEP 503. Lowercase ASCII. Each inner run of `-`, `_` and `.` becomes one
+    `-`, and leading and trailing runs are dropped.
+  - `cargo`: `_` becomes `-`.
+  - `nuget`: lowercase ASCII.
+  - Every other ecosystem (npm, go, ...): the name is unchanged.
+- `package_key(ecosystem, name)` equals that byte key when the key is UTF-8, and gives
+  back `name` otherwise.
+- `listing_of(tree)` places every tree entry in exactly one place:
+  `length files + skipped_non_utf8 + submodules ≡ length entries`. It copies
+  `skipped_malformed`.
+- `summary(inputs)` has `files ≡ length inputs.files` and
+  `contents ≡ length inputs.oids`.
+- `search_oids`, `MemCache::find` and `Inputs::blob_index` return indices in range.
+  `snapshot` has one entry per file. `lang_slot` and `manifest_slot` return a valid
+  slot.
+- The detection and codec contracts carried over from PR 46:
+  - The `next_word` and `ws_len` bounds.
+  - Short inputs have no shebang.
+  - The reader advances on success and stays inside its slice.
+  - `decode_record` refuses a short header. A successful key is at most 64 bytes, and
+    each row list is no longer than the input.
+- `analyze` records `meta.size ≡ length bytes`.
 
 ## Open goals
 
-- Totality of every function that calls `exo_git`, `exo_graph`, or `exo_syntax`. Those
-  crate roots are `.rs` files, so their functions are unconfined and the callers cannot
-  be `#[total]`. That includes `analyze`, `recipe`, `ManifestKind::of_path`, the index
-  pipeline, the repository edge, the cache directory, and `decode_record`.
-- Agreement with the Rust twin is checked by the differential tests, not by a theorem
-  that names both implementations. The twin has no contracts to cite.
-- `analyze` records `meta.size` as the input length. The rest of extraction depends on
-  `exo_syntax`, which has no contract.
+- **`exo_syntax`-dependent code stays unconfined:** `analyze`, the `*_fact` converters,
+  `extract`, `update`, and `xlink::derive` (which is in the dialect). That crate root is
+  still a `.rs` twin. When `exo_syntax_rt` merges:
+  1. Switch the dependency.
+  2. Port `xlink.rt` to plain Rattle. It needs the sorted-vector maps it already uses,
+     with the derived `Ord` on `Key` replaced by hand-written comparisons.
+  3. Make `update` and `extract` `#[total]` over the trait methods.
+- **No theorem names the twin.** The twin has no contracts to cite, so the specs
+  restate its code. Agreement with the twin itself is checked by the differential
+  tests (below).
+- **`manifest_name` is a copy of `exo_syntax::manifest_kind`.** `ManifestKind::of_path`
+  and `recipe` call this copy so that they can be total. The `manifests` differential
+  test compares the copy with the twin on every manifest path and every test path.
+- **Not proved:**
+  - That `package_key` keeps a UTF-8 name UTF-8. It does: each step maps ASCII to
+    ASCII. When the key is not UTF-8, the fn falls back to `name`, and the fallback is
+    proved.
+  - Contracts for `unique_paths`, `colliding` and `without_losers` beyond totality.
+    The tests check that they agree with the twin.
+- **Library gaps:**
+  - `exo_graph_rt`'s rows (`SymFact`, `RefFact`, `DepFact`, `ApiFact`, `BlobFacts`)
+    derive only `Drop`. Record and inputs comparison and copying are therefore
+    hand-written (`same_*`, `copy_*`).
+  - `exo_git_rt::Oid` has no `Ord`. Ids are ordered with `oid_cmp`, which is byte order
+    and the same as the twin's derived `Ord` on `[u8; 20]`.
+  - Derived `PartialEq` and `Default` on plain types leave `eq-ends` and `allowed`
+    goals. Plain code compares with `same_lang`, `same_manifest`, `class_code` and so
+    on, and builds explicit struct literals.
 
 ## Deliberate differences from the twin
 
+- `Record` and `Inputs` have no `Clone` or `PartialEq` (see the library gaps). They
+  have `copy` and `same`. The `same_tells_records_and_inputs_apart` test checks that
+  `same` notices a change in any single field.
+- Counters in `RunStats`, `CacheDir` and `Summary` use `saturating_add`, where the
+  twin uses `+=`. They cannot overflow on real input.
+- `count_lines` is a single walk with a pending-line flag. `package_key` works on
+  bytes, then turns the result back into a `String`. Both give the twin's results.
 - Interface `local_id` values use `u32::try_from` and stop if the count does not fit,
-  where the twin writes `as u32`. On every input the tests use, the counts fit.
-- `next_word` starts the word at `start + 1` after the skip loop. The skip has already
-  stopped on a byte that is not white space, so the word is the same as the twin's.
-- `Record` derives `Drop` and `Clone` only. The twin also derives comparisons, which
-  the dialect's loose equality does not meet for plain Rattle.
-- `Listing` does not derive `Debug`, because `Listed` has no `Debug`.
-- Dialect modules (`index`, `report`, `store`, `repo`, `xedge`, tests) stay in
-  `#![dialect(Rust)]` so they can call the twin crates and use dialect equality.
+  where the twin writes `as u32`.
+- `next_word` starts the word at `start + 1` after the skip loop. The word is the same
+  as the twin's.
 
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs the twin's unit tests: detection,
-classification, extraction, the codec, the in-memory pipeline, the cache directory, and
-the cross-repository edges. The round-trip test covers `sample_records`, including the
-odd record with ids out of order, an unlisted kind, an empty kind, and `u32::MAX` links.
-The codec test reseals damaged payloads, so the reader behind the header sees hostile
-counts, lengths, and varints. Four differential tests compare detection and
-classification, analyze and the codec (including resealed hostile payloads and a cross
-decode), `package_key`, and a small pipeline whose encoded graphs match.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 41 tests.
+
+The 32 ported unit tests cover:
+
+- Detection, classification and extraction.
+- The codec, including resealed hostile payloads.
+- The in-memory pipeline and incremental runs.
+- Collisions and file trouble.
+- The cache directory.
+- Listings.
+- The cross-repository edges.
+
+`same_tells_records_and_inputs_apart` checks that the hand-written equality notices a
+change in any single field.
+
+The 9 differential tests run the native code and the twin on the same inputs and
+compare the results:
+
+- `detect_and_classify`: per path and per content.
+- `analyze_and_codec`: records field by field, encoded bytes, and hostile payloads.
+- `package_key`: every ecosystem, with odd names.
+- `pipeline`: 25 files including a duplicate path, in several list orders, at limits
+  of 16, 64 and 4096 bytes. It compares files, ids, metas, facts, run stats, errors,
+  summaries and the encoded graph bytes.
+- `incremental_runs`: the cache contents, byte for byte.
+- `trouble_and_collisions`: unreadable files and colliding short ids.
+- `listing`: a tree with submodules, non-UTF-8 paths and malformed entries.
+- `manifests`: `manifest_name` against `exo_syntax::manifest_kind`.
+- `xedges`: all three edge kinds, and mirrored repositories.
 
 ## Build
 
@@ -73,8 +206,9 @@ From `rattle/`:
 bazel build //rt/crates/exo_code:exo_code_rt
 bazel test //rt/crates/exo_code:exo_code_rt_test
 bazel run //rt/crates/exo_code:exo_code_rt.dev
-bazel run //rt/crates/exo_code:exo_code_rt.tests.dev
 ```
 
-The proved build of this crate took 8 seconds on a warm output base. The test target
-passed, 35 tests.
+On a warm output base, with the dependencies already built:
+
+- The proved build of the crate took about 8 seconds.
+- The test target took about 22 seconds and passed all 41 tests.
