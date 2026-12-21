@@ -146,9 +146,11 @@ the tests theorem. No goal uses `proved = False`.
   part of `parse_toml` after the lexer, ensures (`flat`)
   `specs.Lexes input.now tokens.now → result ≡ Ok table → specs.Parses input.now table`:
   when the tokens are those of the lines (`flat_tokens`), an `Ok` table holds what
-  the lines say. It is auto-proved from two layers. `lex` ensures (`flat`)
-  `specs.Lexes input.now result`, so `parse_toml` itself ensures (`parses`)
-  `result ≡ Ok table → specs.Parses input.now table`, with no premise.
+  the lines say. It is auto-proved from two layers, the event parser and the
+  builder. Before them, `lex` ensures (`flat`) `specs.Lexes input.now result`, so
+  `parse_toml` itself ensures (`parses`)
+  `result ≡ Ok table → specs.Parses input.now table`, with no premise. The three
+  parts are below.
   - *The lexer.* `next_token`, the body of `lex`'s loop, says which token starts
     at `at` when the bytes from `at` are a key and a space (`key`), a space and
     `=` or `'` (`space_equals`, `space_quote`), `=` (`equals`), a literal string
@@ -158,11 +160,11 @@ the tests theorem. No goal uses `proved = False`.
     `space`), `literal_string_end` (`closed`) and loop invariants for the
     white-space, comment and atom scans. `lex`'s loop keeps "the tokens are the
     first `i` of `flat_tokens lines 0` and `at` is where token `i` starts";
-    `lex_step` (`proofs/Lex.antt`) splits `i` into line `i / 6` and token `i % 6`
-    of it and turns `next_token`'s clauses into "the token is token `i`". The text
-    of lines does not start with a byte order mark (`no_bom`), and the loop ends
-    at token `6 n`, the end (`start_below`). The hand answers are in
-    `proofs/Lex.antt`.
+    `lex_step` (`proofs/Lex.antt`) splits `i` into line `d` and token `j` of it,
+    `i = 6 d + j`, and turns `next_token`'s clauses into "the token is token
+    `i`". The text of lines does not start with a byte order mark (`no_bom`),
+    and the loop ends at token `6 n`, the end (`start_below`). The hand answers
+    are in `proofs/Lex.antt`.
   - *The event parser.* `parse_events` ensures (`flat`) that the tokens of lines
     give the events of lines (`flat_events`), span for span. `Parser::document`'s
     loop keeps "at `6 d`, `d ≤ length lines`, the events of the first `d` lines

@@ -4,7 +4,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use ThisTarget
 mod Lex {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.exo_config_rt.crate.needs use
     lexer-starts_with-returns-clause-prefix-goal,
     lexer-literal_string_end-returns-then-bytes-eq39-clause-closed-goal,
@@ -23,13 +23,13 @@ from Rattle.exo_config_rt.crate.needs use
     lexer-lex-loop-at-init-goal,
     lexer-lex-loop-at-preserved-goal,
     lexer-lex-returns-clause-flat-goal
-from Rattle.exo_config_rt.types use error-Span, lexer-Token
+from Rattle.exo_config_rt.types use lexer-Token
 use Rattle.exo_config_rt.types as types
 from Rattle.exo_config_rt.specs use AllBytes, FlatLine, FlatOk, bare_byte, text_byte, render, render_line, line_length,
     flat_tokens, line_tokens, token_at
 from Rattle.exo_config_rt.crate.proofs.Tokens use line_token, tokens_end
 from Rattle.exo_config_rt.crate.proofs.Flat use drop_app, drop_app', take_suc_get, take_all, get_below, render_at, line_len, within, beyond, gets_some, gets_none, get_app_lt, get_app_ge, len_app, app_assoc
-from RattleGenerated.Prelude use Bool, Option, Some, false, inl, inr, true, ◌⊎◌
+from RattleGenerated.Prelude use Bool, false, inl, inr, true, ◌⊎◌
 from native.List use drop, get_elem?, length, take
 from std.Option use none, none-ne-some, some
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -39,21 +39,21 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Bytes at a place
 
-pub drop_get : {A : Type 0} (xs : List A) (s k : ℕ) → get_elem? (drop s xs) k ≡ get_elem? xs (s + k)
+drop_get : {A : Type 0} (xs : List A) (s k : ℕ) → get_elem? (drop s xs) k ≡ get_elem? xs (s + k)
 drop_get xs zero k = ap (get_elem? xs) (let z : k ≡ 0 + k = omega in z)
 drop_get [] (suc _) _ = refl
 drop_get (x ∷ xs) (suc s) k = drop_get xs s k ∙ ap (get_elem? (x ∷ xs)) (let z : suc (s + k) ≡ suc s + k = omega in z)
 
 -- The byte `k` places after `s`, when the bytes from `s` are `ys`.
-pub byte_after : (xs ys : List ℕ) (s k : ℕ) → drop s xs ≡ ys → get_elem? xs (s + k) ≡ get_elem? ys k
+byte_after : (xs ys : List ℕ) (s k : ℕ) → drop s xs ≡ ys → get_elem? xs (s + k) ≡ get_elem? ys k
 byte_after xs ys s k is = sym (drop_get xs s k) ∙ ap (λ l. get_elem? l k) is
 
-pub all_at : (ok : ℕ → Bool) (xs : List ℕ) (k c : ℕ) → AllBytes ok xs → get_elem? xs k ≡ some c → ok c ≡ true
+all_at : (ok : ℕ → Bool) (xs : List ℕ) (k c : ℕ) → AllBytes ok xs → get_elem? xs k ≡ some c → ok c ≡ true
 all_at _ [] _ c _ found = absurd (none-ne-some c found)
 all_at ok (x ∷ _) zero c all found = let same : x ≡ c = cc found in subst (λ b. ok b ≡ true) same all.0
 all_at ok (_ ∷ rest) (suc k) c all found = all_at ok rest k c all.1 found
 
-pub lt_or_eq : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
+lt_or_eq : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
 lt_or_eq zero zero _ = inr refl
 lt_or_eq zero (suc _) _ = inl omega
 lt_or_eq (suc _) zero le = let no : ⊥ = omega in absurd no
@@ -65,7 +65,7 @@ lt_or_eq (suc d) (suc n) le = elim (lt_or_eq d n omega) [
 -- ---- A literal string
 
 -- Inside a literal string `'text'`: a byte of the text, then the closing quote.
-pub in_literal : (bytes text rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
+in_literal : (bytes text rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
     → AllBytes text_byte text → k < length text → get_elem? bytes (s + 1 + k) ≡ some c → text_byte c ≡ true
 in_literal bytes text rest s k c d all small got =
     let here = byte_after bytes _ s (suc k) d in
@@ -73,7 +73,7 @@ in_literal bytes text rest s k c d all small got =
     let index : s + 1 + k ≡ s + suc k = omega in
     all_at text_byte text k c all (sym inside ∙ sym here ∙ ap (get_elem? bytes) (sym index) ∙ got)
 
-pub closing_quote : (bytes text rest : List ℕ) (s : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
+closing_quote : (bytes text rest : List ℕ) (s : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
     → get_elem? bytes (s + 1 + length text) ≡ some 39
 closing_quote bytes text rest s d =
     let here = byte_after bytes _ s (suc (0 + length text)) d in
@@ -174,7 +174,7 @@ lexer-starts_with-returns-clause-prefix known holds = elim known.match-get.branc
 
 -- ---- One token
 
-pub first_byte : (bytes ys : List ℕ) (at c : ℕ) → drop at bytes ≡ c ∷ ys → get_elem? bytes at ≡ some c
+first_byte : (bytes ys : List ℕ) (at c : ℕ) → drop at bytes ≡ c ∷ ys → get_elem? bytes at ≡ some c
 first_byte bytes ys at c d = ap (get_elem? bytes) (let z : at ≡ at + 0 = omega in z) ∙ byte_after bytes (c ∷ ys) at 0 d
 
 pub lexer-byte_at-returns-clause-got : lexer-byte_at-returns-clause-got-goal {𝓁}
@@ -225,16 +225,16 @@ lexer-next_token-returns-clause-space_quote known rest d =
     grind (auto, kind, end, known.new.ensures.value)
 
 -- The bytes of a key, then the space after it.
-pub in_key : (bytes key rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
+in_key : (bytes key rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
     → AllBytes bare_byte key → k < length key → get_elem? bytes (s + k) ≡ some c → bare_byte c ≡ true
 in_key bytes key rest s k c d all small got =
     let here = byte_after bytes _ s k d in
     let inside = get_app_lt {𝓁} key (32 ∷ rest) k small in
     all_at bare_byte key k c all (sym inside ∙ sym here ∙ got)
 
-pub after_key : (bytes key rest : List ℕ) (s : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
+space_after_key : (bytes key rest : List ℕ) (s : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
     → get_elem? bytes (s + length key) ≡ some 32
-after_key bytes key rest s d =
+space_after_key bytes key rest s d =
     let here = byte_after bytes _ s (0 + length key) d in
     ap (get_elem? bytes) (let z : s + length key ≡ s + (0 + length key) = omega in z) ∙ here
       ∙ get_app_ge {𝓁} key (32 ∷ rest) 0
@@ -267,7 +267,7 @@ lexer-next_token-loop-end-in-Atom-preserved known =
        elim (lt_or_eq known.loop-end-in-Atom.end (known.args.at + length key) up) [
          | inl small ↦ omega
          | inr same ↦
-             let space = after_key known.args.bytes.now key rest known.args.at d in
+             let space = space_after_key known.args.bytes.now key rest known.args.at d in
              let is32 : v ≡ 32 = cc (sym known.element-bytes-2.is ∙ ap (get_elem? known.args.bytes.now) same ∙ space) in
              let holds = known.starts_a_token.ensures.space is32 in
              absurd (cc (sym holds ∙ known.if-not-starts_a_token.is))
@@ -281,7 +281,7 @@ lexer-next_token-returns-clause-key known key rest d nonempty all =
         in_key bytes key rest at 0 known.element-bytes.value d all nonempty
           (ap (get_elem? bytes) (let z : at + 0 ≡ at = omega in z) ∙ known.element-bytes.is) in
     let kind : known.match-b.kind ≡ types.lexer-TokenKind.Atom = grind (auto, first) in
-    let space = after_key bytes key rest at d in
+    let space = space_after_key bytes key rest at d in
     let long : at + length key < length bytes = within {𝓁} bytes (at + length key) 32 space in
     let end : known.match-kind.end ≡ at + length key = elim known.match-kind.branch [
       | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
@@ -312,7 +312,7 @@ lexer-next_token-returns-clause-key known key rest d nonempty all =
     grind (auto, kind, end, known.new.ensures.value)
 
 -- A literal string is not the start of a multi-line one.
-pub not_three : (bytes text rest : List ℕ) (at : ℕ) → drop at bytes ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest)))
+not_three : (bytes text rest : List ℕ) (at : ℕ) → drop at bytes ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest)))
     → AllBytes text_byte text → take 3 (drop at bytes) ≡ 39 ∷ (39 ∷ (39 ∷ [])) → ⊥
 not_three bytes [] rest at d _ three = let same : 39 ∷ (39 ∷ (10 ∷ [])) ≡ 39 ∷ (39 ∷ (39 ∷ [])) = ap (take 3) (sym d) ∙ three in cc same
 not_three bytes (t ∷ text) rest at d all three =
@@ -485,7 +485,7 @@ at_line lines bytes d j at t r (key, text) found ok is small got start next =
       next.0 next.1 next.2 next.3 next.4 next.5
 
 -- `next_token` at the start of token `i` gives token `i`.
-pub lex_step : (lines : List FlatLine) (bytes : List ℕ) (i at : ℕ) (t r : lexer-Token)
+lex_step : (lines : List FlatLine) (bytes : List ℕ) (i at : ℕ) (t r : lexer-Token)
     → FlatOk lines → bytes ≡ render lines → i < 6 * length lines
     → get_elem? (flat_tokens lines 0) i ≡ some t → at ≡ t.span.start → NextAt bytes at r → r ≡ t
 lex_step lines bytes i at t r ok is small got start next =
@@ -496,7 +496,7 @@ lex_step lines bytes i at t r ok is small got start next =
     let line = get_below {𝓁} lines s.0 below in
     at_line lines bytes s.0 s.1 at t r line.0 line.1 ok is j_small (ap (get_elem? (flat_tokens lines 0)) (sym i_is) ∙ got) start next
 
-pub tokens_len : (lines : List FlatLine) (o : ℕ) → length (flat_tokens lines o) ≡ 6 * length lines + 1
+tokens_len : (lines : List FlatLine) (o : ℕ) → length (flat_tokens lines o) ≡ 6 * length lines + 1
 tokens_len [] o = refl
 tokens_len ((k, x) ∷ rest) o =
     let r = tokens_len rest (o + line_length (k, x)) in
@@ -510,7 +510,7 @@ first_start ((k, x) ∷ rest) o t found =
     let same : token_at types.lexer-TokenKind.Atom o (o + length k) ≡ t = cc found in ap (λ (x : lexer-Token). x.span.start) (sym same)
 
 -- Each token ends where the next starts.
-pub chain : (lines : List FlatLine) (o i : ℕ) (t t' : lexer-Token) → get_elem? (flat_tokens lines o) i ≡ some t
+chain : (lines : List FlatLine) (o i : ℕ) (t t' : lexer-Token) → get_elem? (flat_tokens lines o) i ≡ some t
     → get_elem? (flat_tokens lines o) (suc i) ≡ some t' → t.span.end ≡ t'.span.start
 chain [] o zero t t' a b = absurd (none-ne-some t' b)
 chain [] o (suc _) t t' a b = absurd (none-ne-some t a)
@@ -541,7 +541,7 @@ chain ((k, x) ∷ rest) o (suc (suc (suc (suc (suc zero))))) t t' a b =
 chain ((k, x) ∷ rest) o (suc (suc (suc (suc (suc (suc i)))))) t t' a b = chain rest (o + line_length (k, x)) i t t' a b
 
 -- The tokens before the end start inside the text.
-pub start_below : (lines : List FlatLine) (o i : ℕ) (t : lexer-Token) → i < 6 * length lines
+start_below : (lines : List FlatLine) (o i : ℕ) (t : lexer-Token) → i < 6 * length lines
     → get_elem? (flat_tokens lines o) i ≡ some t → t.span.start < o + length (render lines)
 start_below [] o i t small _ = let no : ⊥ = omega in absurd no
 start_below ((k, x) ∷ rest) o zero t small a =
@@ -587,7 +587,7 @@ start_below ((k, x) ∷ rest) o (suc (suc (suc (suc (suc (suc i)))))) t small a 
     omega
 
 -- Lines of the subset do not start with a byte order mark.
-pub no_bom : (lines : List FlatLine) → FlatOk lines → take 3 (render lines) ≡ 239 ∷ (187 ∷ (191 ∷ [])) → ⊥
+no_bom : (lines : List FlatLine) → FlatOk lines → take 3 (render lines) ≡ 239 ∷ (187 ∷ (191 ∷ [])) → ⊥
 no_bom [] _ is = cc is
 no_bom (([], x) ∷ rest) ok is = let a = ok.0 in omega
 no_bom (((c ∷ k), x) ∷ rest) ok is =
