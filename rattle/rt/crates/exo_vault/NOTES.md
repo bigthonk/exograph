@@ -88,8 +88,13 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    clause and the copy loop of `from_bytes`), and `to_hex` equals
    `hex (oid_bytes self)`.
 8. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
-   is proved to return one inside its text (`key_colon` and `trailing_backslashes` got
-   their clauses in this version), and the loops that call them always move forward.
+   into the text it is given is proved to return one inside that text (`key_colon` and
+   `trailing_backslashes` got their clauses in this version), and the loops that call
+   them always move forward. `frontmatter::least_indent` is not one of them: it returns
+   the least indentation over several lines and has no bound clause. Its one use,
+   `line.get(indent..)` in `block_scalar` (as in the twin), falls back to `trim_start`
+   when the indent is not a character boundary of the line. It never passes the end of
+   the non-blank lines it is applied to, since it is at most each one's indentation.
 
 The proved contracts are not vacuous. Each one was checked by planting a bug or a false
 clause and watching the build fail:
