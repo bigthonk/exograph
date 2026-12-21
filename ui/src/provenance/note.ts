@@ -3,6 +3,7 @@
 // answers at `detailed` (a long note arrives in spans, spec 8.3).
 
 import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
+import { frontmatterText, parseFrontmatter } from './frontmatter';
 import { parseRelation } from './model';
 
 export type NoteRow =
@@ -42,16 +43,6 @@ export function rawLine(read: ReadResult, line: Pick<ObsLine, 'loc'>): string | 
   return number === undefined ? undefined : textByLine(read).get(number);
 }
 
-/** How many leading lines are frontmatter: `---` first, up to a later `---` or `...`. */
-function frontmatterLines(lines: readonly string[]): number {
-  if (lines[0]?.replace(/^\uFEFF/, '').trimEnd() !== '---') return 0;
-  for (let i = 1; i < lines.length; i += 1) {
-    const line = lines[i]?.trimEnd();
-    if (line === '---' || line === '...') return i + 1;
-  }
-  return 0;
-}
-
 /**
  * A fence line, as the server reads one (`fence_of`, src/vault/parse.rs): three or more
  * backticks or tildes, the character and run length, and whether anything follows
@@ -71,7 +62,7 @@ export function fenceOf(line: string): { char: string; length: number; info: boo
 
 /** Each line's kind, as the server's `classify`: frontmatter, fenced code, or text. */
 export function lineKinds(lines: readonly string[]): ('front' | 'fence' | 'text')[] {
-  const front = frontmatterLines(lines);
+  const front = parseFrontmatter(lines).lines;
   let open: { char: string; length: number } | undefined;
   return lines.map((line, i) => {
     if (i < front) return 'front';
@@ -113,21 +104,11 @@ export function headingText(line: string): string | undefined {
  */
 export function noteTitle(text: Map<number, string>, path: string): string {
   const lines = [...text.entries()].sort(([a], [b]) => a - b).map(([, t]) => t);
-  const kinds = text.has(1) ? lineKinds(lines) : lines.map(() => 'text' as const);
-  const front = kinds.filter((k) => k === 'front').length;
-  for (let i = 1; i < front - 1; i += 1) {
-    const match = /^title:[ \t]*(.*)$/.exec(lines[i] ?? '');
-    if (match) {
-      const value = (match[1] ?? '')
-        .trim()
-        .replace(/^(['"])(.*)\1$/, '$2')
-        .split(/\s+/)
-        .join(' ')
-        .trim();
-      if (value) return value;
-      break;
-    }
+  if (text.has(1)) {
+    const title = frontmatterText(parseFrontmatter(lines), 'title');
+    if (title) return title;
   }
+  const kinds = text.has(1) ? lineKinds(lines) : lines.map(() => 'text' as const);
   for (const [i, line] of lines.entries()) {
     if (kinds[i] !== 'text') continue;
     const heading = headingText(line);

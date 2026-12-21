@@ -101,6 +101,15 @@ describe('a line row (spec 8.3)', () => {
     expect(screen.getByText('AI')).toBeInTheDocument();
   });
 
+  it('does not mark a line replaced on a day before its replacement', () => {
+    const raw = rawLine(NOTE_READ, line(0));
+    const { rerender } = render(<LineRow line={line(0)} raw={raw} asOf="2026-11-10" />);
+    expect(screen.queryByText('superseded')).not.toBeInTheDocument();
+    expect(screen.getByText('The refund window is 30 days')).not.toHaveClass('line-through');
+    rerender(<LineRow line={line(0)} raw={raw} asOf="2026-11-28" />);
+    expect(screen.getByText('superseded')).toBeInTheDocument();
+  });
+
   it('says when the text of a line was not read', () => {
     render(<LineRow line={line(0)} raw={undefined} />);
     expect(screen.getByText('The text of this line was not read.')).toBeInTheDocument();
@@ -174,6 +183,43 @@ describe('the lineage panel (spec 8.3)', () => {
     expect(
       within(author).getByText('No author record: taken from the stamp or the note.'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the day shown on every inspector link it builds', async () => {
+    const seen = noteLoc(3, 'aaaaaaaaaaaa', 'team/platform', 'sources/pricing-review.md');
+    const client = lineageClient({
+      evidence: [
+        evidenceEdge(line(1).loc, seen),
+        {
+          kind: 'evidence',
+          from: line(1).loc,
+          to: { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT },
+          depth: 1,
+        },
+      ],
+    });
+    render(
+      withSession(
+        <LineagePanel line={line(1)} raw={rawLine(NOTE_READ, line(1))} asOf="2026-11-15" />,
+        client,
+      ),
+    );
+    const evidence = screen.getByRole('region', { name: 'Evidence' });
+    const read = await within(evidence).findByRole('list', { name: 'Had read' });
+    expect(within(read).getByRole('link', { name: 'pricing-review' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=sources%2Fpricing-review.md&line=aaaaaaaaaaaa&as_of=2026-11-15',
+    );
+    expect(within(read).getByRole('link', { name: 'src/refund.rs' }).getAttribute('href')).toMatch(
+      /&as_of=2026-11-15$/,
+    );
+    expect(
+      within(evidence)
+        .getByRole('link', {
+          name: 'example.test/acme/payments/src/refund.rs#RefundService.check_window',
+        })
+        .getAttribute('href'),
+    ).toMatch(/&as_of=2026-11-15$/);
   });
 
   it('says a local identity is applied, not proved', () => {
@@ -659,6 +705,24 @@ describe('the code reader (spec 8.2, 13.15)', () => {
       tool: 'read',
       args: { anchor: ANCHOR, verbosity: 'detailed' },
     });
+  });
+
+  it('keeps the day shown on the links to citing lines', async () => {
+    const many = Array.from({ length: 13 }, (_, i) =>
+      noteLoc(9, '7eb7bae91f7a', 'team/platform', `n${String(i)}.md`),
+    );
+    const client = scriptedClient((_tool, args) =>
+      args['anchor'] ? { ...SPAN, cited_by: many } : NOTE_READ,
+    );
+    render(withSession(<CodeReader anchor={ANCHOR} asOf="2026-11-15" />, client));
+    expect(await screen.findByRole('link', { name: 'n0' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=n0.md&line=7eb7bae91f7a&as_of=2026-11-15',
+    );
+    expect(screen.getByRole('link', { name: 'n12.md' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=n12.md&line=7eb7bae91f7a&as_of=2026-11-15',
+    );
   });
 
   it('reads a citing line with no span, and shows a citing read that fails', async () => {

@@ -29,7 +29,7 @@ const CITED_DETAIL = 12;
  * One citing line: its note, vault, provenance and author, read on its own (its span
  * when the server gave one, else the note). A failed read shows the server's error.
  */
-function CitingLine({ loc }: { loc: NoteLoc }) {
+function CitingLine({ loc, asOf }: { loc: NoteLoc; asOf: string | undefined }) {
   const { data, error, reload } = useToolQuery('read', {
     note: loc.note,
     vault: loc.vault,
@@ -43,7 +43,7 @@ function CitingLine({ loc }: { loc: NoteLoc }) {
     <li className="flex flex-col gap-1 py-2">
       <span className="flex flex-wrap items-center gap-2">
         <RouterLink
-          to={inspectHref({ vault: loc.vault, note: loc.note, line: loc.line_id })}
+          to={inspectHref({ vault: loc.vault, note: loc.note, line: loc.line_id, as_of: asOf })}
           className="rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover"
         >
           {name}
@@ -98,12 +98,25 @@ function Span({ text, first, caption }: { text: string; first: number; caption: 
  * Reads `anchor` (a `code://` anchor) and shows its span and the lines that cite it.
  * `onClose`, when given, adds a Close button (Search's panel).
  */
-export function CodeReader(props: { anchor: string; onClose?: () => void }) {
+export function CodeReader(props: {
+  anchor: string;
+  onClose?: () => void;
+  /** The day the inspector shows, kept on the links to citing lines. */
+  asOf?: string | undefined;
+}) {
   // A new anchor is a new reader: nothing of the last span shows while the next loads.
   return <Reader key={props.anchor} {...props} />;
 }
 
-function Reader({ anchor, onClose }: { anchor: string; onClose?: (() => void) | undefined }) {
+function Reader({
+  anchor,
+  onClose,
+  asOf,
+}: {
+  anchor: string;
+  onClose?: (() => void) | undefined;
+  asOf?: string | undefined;
+}) {
   const headingId = useId();
   const [lines, setLines] = useState<Lines | undefined>(undefined);
   const query = useToolQuery('read', {
@@ -193,6 +206,7 @@ function Reader({ anchor, onClose }: { anchor: string; onClose?: (() => void) | 
                   <CitingLine
                     key={`${cited.vault}/${cited.note}#${cited.line_id ?? String(i)}`}
                     loc={cited}
+                    asOf={asOf}
                   />
                 ))}
                 {citedBy.slice(CITED_DETAIL).map((cited, i) => (
@@ -202,6 +216,7 @@ function Reader({ anchor, onClose }: { anchor: string; onClose?: (() => void) | 
                         vault: cited.vault,
                         note: cited.note,
                         line: cited.line_id,
+                        as_of: asOf,
                       })}
                       className="rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover"
                     >

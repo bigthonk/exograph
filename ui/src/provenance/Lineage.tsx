@@ -229,8 +229,11 @@ function MoreButton({ links, label }: { links: PagedLinks; label: string }) {
 export function EvidenceSection({
   line,
   evidence,
+  asOf,
 }: {
   line: ObsLine;
+  /** The day the view shows, kept on every inspector link. */
+  asOf?: string | undefined;
   /** `links` evidence edges out of the line. */
   evidence: PagedLinks;
 }) {
@@ -282,7 +285,7 @@ export function EvidenceSection({
                   <span className="flex min-w-0 items-baseline gap-2">
                     <CodeGlyph className="shrink-0 self-center text-edge-anchor" />
                     <RouterLink
-                      to={codeReaderHref(anchor.anchor)}
+                      to={codeReaderHref(anchor.anchor, asOf)}
                       className={`${LINK} min-w-0 break-all font-mono text-mono`}
                     >
                       {place
@@ -336,7 +339,12 @@ export function EvidenceSection({
                 return (
                   <li key={`n-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
                     <RouterLink
-                      to={inspectHref({ vault: to.vault, note: to.note, line: to.line_id })}
+                      to={inspectHref({
+                        vault: to.vault,
+                        note: to.note,
+                        line: to.line_id,
+                        as_of: asOf,
+                      })}
                       className={`${LINK} min-w-0 truncate`}
                     >
                       {noteName(to)}
@@ -351,7 +359,7 @@ export function EvidenceSection({
                   <li key={`c-${String(i)}`} className="flex min-w-0 items-baseline gap-2">
                     <CodeGlyph className="shrink-0 self-center text-edge-anchor" />
                     <RouterLink
-                      to={codeReaderHref(anchorFor(to))}
+                      to={codeReaderHref(anchorFor(to), asOf)}
                       className={`${LINK} min-w-0 break-all font-mono text-mono`}
                     >
                       {to.path}
@@ -684,7 +692,7 @@ export function LineagePanel({
   return (
     <div className="flex flex-col gap-6">
       <AuthorSection author={line.author} />
-      <EvidenceSection line={line} evidence={evidence} />
+      <EvidenceSection line={line} evidence={evidence} asOf={asOf} />
       <TimeSection line={line} raw={raw} />
       <ReplacementSection line={line} raw={raw} asOf={asOf} cache={cache} />
       <CitedBySection citedBy={citedBy} asOf={asOf} />

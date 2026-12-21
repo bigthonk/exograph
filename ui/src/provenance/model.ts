@@ -151,6 +151,23 @@ export function holdsOn(line: { valid?: { from: string; to?: string } | undefine
   return line.valid.from <= day && (line.valid.to === undefined || day < line.valid.to);
 }
 
+/**
+ * How many lines had replaced `line` by `date` (a day or an RFC 3339 time), or by now
+ * when `date` is undefined. A line replaced only after the day a view shows still held
+ * then, so it counts no replacement; its `valid` range ends when it was replaced.
+ */
+export function replacedCount(
+  line: {
+    superseded_by?: readonly NoteLoc[] | undefined;
+    valid?: { from: string; to?: string } | undefined;
+  },
+  date?: string,
+): number {
+  const count = line.superseded_by?.length ?? 0;
+  if (count === 0 || date === undefined || !line.valid) return count;
+  return line.valid.to !== undefined && line.valid.to <= date.slice(0, 10) ? count : 0;
+}
+
 /** The first file line of a line's span, if the server gave one. */
 export function lineNumber(loc: Pick<NoteLoc, 'lines'>): number | undefined {
   return loc.lines?.[0];
@@ -220,6 +237,24 @@ function observationHead(raw: string): { category: string; start: number } | und
 }
 
 /**
+ * A real date in one of the three forms of a note line: `YYYY`, `YYYY-MM` or
+ * `YYYY-MM-DD` (the server's `NoteDate::parse`); `2026-13` and `2026-02-30` are not.
+ */
+export function isNoteDate(text: string): boolean {
+  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text);
+  if (!m) return false;
+  const year = Number(m[1]);
+  if (m[2] === undefined) return true;
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return false;
+  if (m[3] === undefined) return true;
+  const day = Number(m[3]);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+  return day >= 1 && day <= days;
+}
+
+/**
  * The note a wiki link names, as the server reads it: the text before `|`, trimmed,
  * without a `#^<line id>`. Empty for a link that names nothing.
  */
@@ -233,7 +268,7 @@ function linkTarget(inner: string): string {
 
 /** `text` with the spans of every match of `pattern` blanked, so later tokens skip them. */
 function blank(text: string, pattern: RegExp): string {
-  return text.replace(pattern, (m) => '\u0000'.repeat(m.length));
+  return text.replace(pattern, (m) => ' '.repeat(m.length));
 }
 
 /**
@@ -263,7 +298,9 @@ export function parseLine(raw: string): ParsedLine {
     const before = rest.slice(0, m.index);
     if (!before.endsWith('src:') || /[\p{L}\p{N}_]$/u.test(before.slice(0, -4))) continue;
     let end = m.index + m[0].length;
-    const locator = SOURCE_AT.exec(rest.slice(end));
+    let locator = SOURCE_AT.exec(rest.slice(end));
+    // A locator with an impossible date is no locator.
+    if (locator?.[2] !== undefined && !isNoteDate(locator[2])) locator = null;
     const at = locator?.[1] ?? locator?.[2] ?? locator?.[3];
     if (locator) end += locator[0].length;
     sources.push({ target, ...(at ? { at } : {}) });
@@ -271,21 +308,27 @@ export function parseLine(raw: string): ParsedLine {
   }
   let masked = noAnchors;
   for (const [start, end] of remove) {
-    masked = masked.slice(0, start) + '\u0000'.repeat(end - start) + masked.slice(end);
+    masked = masked.slice(0, start) + ' '.repeat(end - start) + masked.slice(end);
   }
   masked = blank(masked, WIKI_TOKEN);
 
-  const all = (pattern: RegExp) => {
-    const found = [...masked.matchAll(pattern)];
+  // Every match of a token whose dates are real is read and removed; a match with an
+  // impossible date stays text, as on the server, and never hides an earlier good one.
+  const all = (pattern: RegExp, valid: (m: RegExpExecArray) => boolean = () => true) => {
+    const found = [...masked.matchAll(pattern)].filter(valid);
     for (const m of found) remove.push([m.index, m.index + m[0].length]);
     return found;
   };
-  const effectives = all(EFFECTIVE);
+  const effectives = all(EFFECTIVE, (m) =>
+    [m[1], m[2], m[3]].every((d) => d === undefined || isNoteDate(d)),
+  );
   const provenances = all(PROVENANCE_TOKEN);
-  const stamps = all(STAMP);
-  const unsourceds = all(UNSOURCED);
-  const dateMatch = OBS_DATE.exec(masked);
-  if (dateMatch) remove.push([dateMatch.index, dateMatch.index + dateMatch[0].length]);
+  const stamps = all(STAMP, (m) => isNoteDate(m[3] ?? ''));
+  const unsourceds = all(UNSOURCED, (m) => (m[1] ?? '').trim() !== '');
+  const dateMatch = OBS_DATE.exec(masked.trimEnd());
+  if (dateMatch && isNoteDate(dateMatch[1] ?? '')) {
+    remove.push([dateMatch.index, dateMatch.index + dateMatch[0].length]);
+  }
 
   const lastEffective = effectives[effectives.length - 1];
   const effectiveFrom = lastEffective?.[1] ?? lastEffective?.[2];
@@ -314,8 +357,8 @@ export function parseLine(raw: string): ParsedLine {
     provenance: provenances[provenances.length - 1]?.[1] as ProvenanceTag | undefined,
     stamp,
     sources,
-    unsourced: unsourceds[unsourceds.length - 1]?.[1],
-    date: dateMatch?.[1],
+    unsourced: unsourceds[unsourceds.length - 1]?.[1]?.trim(),
+    date: dateMatch && isNoteDate(dateMatch[1] ?? '') ? dateMatch[1] : undefined,
   };
 }
 
@@ -332,9 +375,11 @@ export function pointerText(noteTitle: string, lineId: string): string {
 /** A relation line, `- depends_on [[Claims Intake]]` (contract 4.2). */
 const RELATION = /^\s*- ([a-z][A-Za-z0-9_]*) \[\[([^[\]]+)\]\]/;
 
+/** The type and target of a relation line; the target named as the server names a link's. */
 export function parseRelation(raw: string): { type: string; target: string } | undefined {
   const match = RELATION.exec(raw);
-  return match?.[1] && match[2] ? { type: match[1], target: match[2] } : undefined;
+  const target = linkTarget(match?.[2] ?? '');
+  return match?.[1] && target ? { type: match[1], target } : undefined;
 }
 
 /**
@@ -392,9 +437,12 @@ export function inspectLineHref(loc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>
   return inspectHref({ vault: loc.vault, note: loc.note, line: loc.line_id, as_of: asOf });
 }
 
-/** The Inspector's code reader for a `code://` anchor (spec 8.2, 13.15). */
-export function codeReaderHref(anchor: string): string {
-  return `/inspect?${new URLSearchParams({ anchor }).toString()}`;
+/**
+ * The Inspector's code reader for a `code://` anchor (spec 8.2, 13.15). `asOf` is kept
+ * on the address, so a note opened from the reader shows the same day.
+ */
+export function codeReaderHref(anchor: string, asOf?: string): string {
+  return `/inspect?${new URLSearchParams(asOf ? { anchor, as_of: asOf } : { anchor }).toString()}`;
 }
 
 /** The parts of a `code://` anchor a reader shows before the server answers. */

@@ -13,6 +13,8 @@ import {
   driftLabel,
   hasDrift,
   holdsOn,
+  isNoteDate,
+  replacedCount,
   identityName,
   inspectHref,
   inspectLineHref,
@@ -28,7 +30,18 @@ import {
   worstDrift,
 } from './model';
 import { buildNote, noteTitle, rawLine, textByLine } from './note';
-import { ADA, ANCHOR, CHECKSUM, COMMIT, CURSOR, LINES, NOTE, NOTE_READ, VAULT } from './testing';
+import {
+  ADA,
+  ANCHOR,
+  CHECKSUM,
+  COMMIT,
+  CURSOR,
+  LINES,
+  NOTE,
+  NOTE_READ,
+  VAULT,
+  noteLoc,
+} from './testing';
 
 // The contract's own example lines (contract 4.2, 4.4).
 const DECISION =
@@ -132,6 +145,41 @@ describe('parseLine', () => {
       `- [fact] Uses code://example.test/r/src:[[A]]@${'c'.repeat(40)}`,
     );
     expect(srcInAnchor.sources).toEqual([]);
+  });
+
+  it('reads a token only when its date is a real date, as the server does', () => {
+    expect(isNoteDate('2026')).toBe(true);
+    expect(isNoteDate('2026-02')).toBe(true);
+    expect(isNoteDate('2024-02-29')).toBe(true);
+    expect(isNoteDate('2026-02-29')).toBe(false);
+    expect(isNoteDate('1900-02-29')).toBe(false);
+    expect(isNoteDate('2026-13')).toBe(false);
+    expect(isNoteDate('2026-11-31')).toBe(false);
+    expect(isNoteDate('2026-00-10')).toBe(false);
+
+    const bad = parseLine(
+      '- [fact] X @effective:2026-13 (by:claude 2026-02-30) src:[[S]] @2026-13-40 (2026-11-31)',
+    );
+    expect(bad.effective).toBeUndefined();
+    expect(bad.stamp).toBeUndefined();
+    expect(bad.sources).toEqual([{ target: 'S' }]);
+    expect(bad.date).toBeUndefined();
+    expect(bad.body).toBe('X @effective:2026-13 (by:claude 2026-02-30) @2026-13-40 (2026-11-31)');
+
+    // A later malformed token does not hide an earlier good one.
+    const later = parseLine(
+      '- [a] t (by:claude 2026-10-01) @effective:2026-06 (by:alex 2026-99-99) @effective[2026-07,2026-13)',
+    );
+    expect(later.stamp).toEqual({ name: 'claude', date: '2026-10-01' });
+    expect(later.effective).toEqual({ from: '2026-06' });
+    expect(
+      parseLine('- [a] t (unsourced - owner fiat,  ) (unsourced - owner fiat, desk )').unsourced,
+    ).toBe('desk');
+  });
+
+  it('reads tokens beside a link as the server does, the link blanked to spaces', () => {
+    expect(parseLine('- [a] t [[A]]#stated').provenance).toBe('stated');
+    expect(parseLine('- [a] t (2026-01-02) [[A]]').date).toBe('2026-01-02');
   });
 
   it('cites only with src: not glued to a word, and names the target before |, trimmed', () => {
@@ -261,6 +309,16 @@ describe('the shared rules', () => {
     expect(holdsOn({}, '2030-01-01')).toBe(true);
   });
 
+  it('counts a replacement only from the day it ended the line', () => {
+    const by = [noteLoc(10, 'a1b2c3d4e5f6')];
+    const line = { superseded_by: by, valid: { from: '2026-11-01', to: '2026-11-28' } };
+    expect(replacedCount(line)).toBe(1);
+    expect(replacedCount(line, '2026-11-27')).toBe(0);
+    expect(replacedCount(line, '2026-11-28T00:00:00Z')).toBe(1);
+    expect(replacedCount({ superseded_by: by }, '2020-01-01')).toBe(1);
+    expect(replacedCount({ valid: { from: '2026-01-01' } }, '2030-01-01')).toBe(0);
+  });
+
   it('shortens a checksum', () => {
     expect(shortChecksum(CHECKSUM)).toBe('sha256:ab12cd34…');
   });
@@ -278,6 +336,9 @@ describe('addresses', () => {
       'as_of=2026-01-01',
     );
     expect(codeReaderHref(ANCHOR)).toBe(`/inspect?anchor=${encodeURIComponent(ANCHOR)}`);
+    expect(codeReaderHref(ANCHOR, '2026-11-15')).toBe(
+      `/inspect?anchor=${encodeURIComponent(ANCHOR)}&as_of=2026-11-15`,
+    );
   });
 
   it('writes and reads code anchors as contract 4.3 spells them', () => {
@@ -355,6 +416,10 @@ describe('a note from read answers', () => {
     expect(title('#\n## Real\n')).toBe('Real');
     expect(title('---\ntitle:   Two   words \n---\n# Heading\n')).toBe('Two words');
     expect(title('---\ntitle: "Quoted"\n...\n# Heading\n')).toBe('Quoted');
+    expect(title("---\ntitle: 'It''s: wrapped\n  over'\n---\n# Heading\n")).toBe(
+      "It's: wrapped over",
+    );
+    expect(title('---\ntitle: ~\n---\n# Heading\n')).toBe('Heading');
     expect(title('---\nowner: x\n---\n# Heading\n')).toBe('Heading');
     expect(title('---\n# not frontmatter, never closed\n')).toBe('not frontmatter, never closed');
   });
@@ -390,5 +455,11 @@ describe('a note from read answers', () => {
     });
     expect(parseRelation('- [fact] not a relation')).toBeUndefined();
     expect(parseRelation('- ownedBy_2 [[Team]]')).toEqual({ type: 'ownedBy_2', target: 'Team' });
+    expect(parseRelation('- depends_on [[ Team | the team ]]')).toEqual({
+      type: 'depends_on',
+      target: 'Team',
+    });
+    expect(parseRelation('- depends_on [[Team#^aaaaaaaaaaaa]]')?.target).toBe('Team');
+    expect(parseRelation('- depends_on [[ | x]]')).toBeUndefined();
   });
 });
