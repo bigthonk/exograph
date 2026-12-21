@@ -48,23 +48,27 @@ too.
 
 ## Dependencies
 
-The three stages and everything else outside `source.rt` and `twin.rt` use only the native
-`exo_json_rt`, `exo_hash_rt` and `exo_mcp_rt`, all plain `#![total]` crates. (`exo_mcp_rt`
-stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
+The three stages, the cursor, page and plan helpers and `call.rt` use only the native
+`exo_json_rt`, `exo_hash_rt` and `exo_mcp_rt`, all plain `#![total]` crates.
+(`exo_mcp_rt` stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and
+`exo_regex_rt`.)
+
+The native dispatch's helpers also need, all native: `exo_cli_rt` for its answer cut
+(`fit::fit_or_size`, in `answer.rt`), and `exo_write_rt` (the `ReadSet` a session
+keeps), `exo_git_rt` (object ids) and `exo_vault_rt` (anchors) for `readset.rt`. The
+session id (`tools.rt`) takes `exo_write_rt`'s `random_hex` over `exo_access_rt`'s
+`OsRandom`, or `exo_hash_rt`'s digest.
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
-`exo_access_rt` (its types). The native dispatch (`tools.rt`) and its helpers need
-`exo_cli_rt` (its answer cut, `fit_or_size`), `exo_write_rt` (the `ReadSet` a session
-keeps, and `random_hex` for the session id), `exo_access_rt` (`OsRandom`) and
-`exo_hash_rt` (the digest a session id falls back on), `exo_git_rt` (object ids) and
-`exo_vault_rt` (anchors), all native. Then come the Rust-dialect crates that are the
-tools themselves:
-`exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements, through which its
-`Source` opens sessions, syncs and serves), `exo_config` (the config the tools run on)
-and `exo_access` (its errors). `twin.rt`, the conversions it uses, also names
-`exo_json` and `exo_mcp`, and `tools.rt` names `exo_write` (the twin's read set and
-write-log state, which the twin's tools take). Outside the tests, nothing else in the crate names a
-dialect crate, and nothing of `exo_cli_rt` is used but its seam.
+`exo_access_rt` (its types). Then come the Rust-dialect crates that are the tools
+themselves: `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements,
+through which its `Source` opens sessions, syncs and serves), `exo_config` (the config
+the tools run on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
+also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `tools.rt`
+names `exo_tools` and `exo_write` (the twin's per-session state, which the twin's tools
+take); the tool modules under `tools/` reach the twin only through `tools::delegate`.
+Outside the tests, `source.rt`, `twin.rt` and `tools.rt` are the only files that name a
+dialect crate, and nothing of `exo_cli_rt` is used but its seam and its answer cut.
 
 The tests also use these dialect crates as the twins the differential tests compare
 with and the executor they plug in; `exo_git`, `exo_history` and `exo_text`, which only
@@ -73,8 +77,9 @@ the tests name, are `test_deps`.
 ## The tools behind exo_cli_rt's seam
 
 `exo_cli_rt`'s `ToolSet` and `ToolSource` take native values; the tools are the twin's.
-`source::Source` wraps `exo_tools::Source`, and the `Set` it opens wraps the
-`exo_tools::Tools` that source opens:
+`source::Source` wraps `exo_tools::Source`, and the `Set` it opens holds the native
+dispatch's session state and keeps, for its role, the `exo_tools::Tools` that source
+opens:
 
 - `call` converts the caller to the twin's (`twin.rt`), gives the client as its
   harness string, and runs the native dispatch (`tools::run`, below), which does

@@ -8,7 +8,7 @@
 //! code, message and members.
 //!
 //! Copied from `exo_cli_rt`'s `tools.rt`, which held them while its seam converted the
-//! twin's calls, so that this crate names nothing of `exo_cli_rt` but the seam.
+//! twin's calls, so that the conversions live in this crate.
 
 use exo_access::Caller;
 use exo_json::{Map, Value};
