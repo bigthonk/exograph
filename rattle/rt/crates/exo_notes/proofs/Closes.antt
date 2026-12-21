@@ -1,0 +1,62 @@
+-- Goals of where validity closes (src/build.rt `all_closes`) that the default tactic does
+-- not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Closes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use [], inl, inr, ◌≡◌
+from native.List use get_elem?-eq-get_or, get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use get_or_past, past_end
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    build-line_from-returns-then-line-line-goal, build-line_from-loop-k-preserved-goal,
+    build-target_to-returns-goal, build-note_closes-loop-k-preserved-goal,
+    build-all_closes-loop-i-preserved-goal
+
+pub build-line_from-returns-then-line-line : build-line_from-returns-then-line-line-goal
+build-line_from-returns-then-line-line known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    grind (inv.1, at, known.if-line-line.is, known.supersedes_from.ensures.value)
+
+pub build-line_from-loop-k-preserved : build-line_from-loop-k-preserved-goal
+build-line_from-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , grind (inv.1, at, known.if-line-line.is, known.k.is) )
+
+pub build-target_to-returns : build-target_to-returns-goal
+build-target_to-returns known =
+    elim known.match-get.branch [
+      | inl way ↦ grind (way.value-is, way.in-Some.is, known.get.ensures.value)
+      | inr way ↦
+          let gone = past_end known.args.targets.now known.args.k (rw way.in-None.is at known.get.ensures.value) in
+          grind (way.value-is, gone)
+    ]
+
+pub build-note_closes-loop-k-preserved : build-note_closes-loop-k-preserved-goal
+build-note_closes-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.pointers.now known.loop-k.k known.element-pointers.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , grind (inv.1, at, known.k.is, known.close_pointer.ensures.value, known.target_to.ensures.value) )
+
+pub build-all_closes-loop-i-preserved : build-all_closes-loop-i-preserved-goal
+build-all_closes-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let targets = known.args.targets.now in
+    let at = drop_next known.args.notes.now i known.element-notes.is in
+    let these : known.match-get.value.now ≡ get_or targets i [] =
+      elim known.match-get.branch [
+        | inl way ↦
+            grind (way.value-is, way.deref-these.ensures.value, way.in-Some.is, known.get.ensures.value,
+                   get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past targets i [] (rw way.in-None.is at known.get.ensures.value) in
+            grind (way.value-is, way.deref-these-in-None.ensures.value, known.new-none.ensures.value, gone)
+      ] in
+    ( omega (inv.0, known.loop-i-test.is, known.len-3.ensures.value, known.i.is)
+    , grind (inv.1, at, these, known.i.is, known.note_closes.ensures.value, known.deref.ensures.value,
+             known.deref-2.ensures.value) )

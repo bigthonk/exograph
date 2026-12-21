@@ -7,10 +7,14 @@ from Rattle.exo_notes_rt.types use
     build-NoteRef as NoteRef, tables-TLink as TLink, tables-TNote as TNote, tables-TObs as TObs,
     tables-TRead as TRead, tables-TRel as TRel, tables-TWrite as TWrite
 from Rattle.exo_write_rt.types use types-NoteRead as NoteRead
-from Rattle.std.specs.Collections.BTree use entries
+from Rattle.std.specs.Collections.BTree use BTreeMap, altered, entries, lookup
 from Rattle.core.specs.Numbers.Decimal use of_natural
-from native.List use get_elem?, get_or, length
+from native.List use get_elem?, get_or, length, set
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_notes_rt.specs.Strings use lex_lt, list_eqb
+from Rattle.core.specs.Traits.Cmp use text_cmp
 use Rattle.exo_vault_rt.types as vt
+use Rattle.exo_vault_rt.specs as vs
 from Rattle.exo_write_rt.types use logline-Entry as Entry
 use Rattle.exo_notes_rt.specs.Writes as wr
 
@@ -42,28 +46,13 @@ abbrev pub note_rows : List ℕ → List NoteRef → List (TNote ℕ)
 note_rows vault [] = []
 note_rows vault (n ∷ ns) = note_row vault n ∷ note_rows vault ns
 
--- What the pass says of an optional text it does not model: whether there is one.
-abbrev pub mark : {A : Type 0} → Option A → Option (List ℕ)
-mark None = None
-mark (Some _) = Some []
+-- A fragment as `link.fragment` stores it (`Fragment::as_text`), if there is one.
+abbrev pub fragment_of : Option vt.model-Fragment → Option (List ℕ)
+fragment_of None = None
+fragment_of (Some f) = Some (vs.fragment_text f)
 
--- A `link` row with its fragment's text left out: `Fragment::as_text` of
--- `exo_vault_rt` has no contract, so the pass says only whether there is a fragment.
-abbrev pub link_shape : TLink → TLink
-link_shape l = record {
-    note = l.note;
-    line = l.line;
-    ord = l.ord;
-    repo = l.repo;
-    repo_known = l.repo_known;
-    path = l.path;
-    fragment = mark l.fragment;
-    commit = l.commit;
-    raw = l.raw
-}
-
--- The `link` row (shape) of anchor `a` on line `a.0`, at `a.1` in the line, of note
--- number `note`.
+-- The `link` row of anchor `a` on line `a.0`, at `a.1` in the line, of note number
+-- `note`.
 abbrev pub link_row : ℕ → (ℕ × ℕ × vt.model-Anchor) → TLink
 link_row note a = record {
     note = note;
@@ -72,17 +61,17 @@ link_row note a = record {
     repo = a.2.repo;
     repo_known = a.2.repo_known;
     path = a.2.path;
-    fragment = mark a.2.fragment;
+    fragment = fragment_of a.2.fragment;
     commit = a.2.commit;
     raw = a.2.raw
 }
 
--- The `link` rows (shapes) of a note's anchors, in order.
+-- The `link` rows of a note's anchors, in order.
 abbrev pub note_links : ℕ → List (ℕ × ℕ × vt.model-Anchor) → List TLink
 note_links note [] = []
 note_links note (a ∷ rest) = link_row note a ∷ note_links note rest
 
--- The `link` rows (shapes) of the notes, numbered from `i`, note by note.
+-- The `link` rows of the notes, numbered from `i`, note by note.
 abbrev pub link_rows : ℕ → List NoteRef → List TLink
 link_rows i [] = []
 link_rows i (n ∷ ns) = note_links i n.doc.now.parsed.anchors ++ link_rows (i + 1) ns
@@ -102,10 +91,132 @@ abbrev pub opt_provenance : Option vt.model-Provenance → Option ℕ
 opt_provenance None = None
 opt_provenance (Some p) = Some (provenance_code p)
 
--- An `obs` row with what the pass does not model here left out: the author `place`
--- gave the line, the text of its dates (`NoteDate::text` and `first_day` have no
--- contract), and the end of its validity. Whether there is a stamp date and an
--- observation date stays.
+-- ---- Dates
+
+-- `NoteDate::text` of a date, if there is one: its `Display` form, which the twin writes
+-- with `to_string`.
+abbrev pub date_of : Option vt.date-NoteDate → Option (List ℕ)
+date_of None = None
+date_of (Some d) = Some (vs.date_text d)
+
+-- `NoteDate::text` of a stamp's date: `obs.by_date`.
+abbrev pub stamp_date : Option vt.model-Stamp → Option (List ℕ)
+stamp_date None = None
+stamp_date (Some s) = Some (vs.date_text s.date)
+
+-- `NoteDate::first_day` of a date, if there is one.
+abbrev pub first_of : Option vt.date-NoteDate → Option (List ℕ)
+first_of None = None
+first_of (Some d) = Some (vs.first_day_text d)
+
+-- `valid_from`: the first day of the `@effective` start, else of the observation date.
+abbrev pub from_effective : Option (vt.date-NoteDate × Option vt.date-NoteDate) → Option vt.date-NoteDate → Option (List ℕ)
+from_effective None d = first_of d
+from_effective (Some e) d = Some (vs.first_day_text e.0)
+
+abbrev pub valid_from : vt.model-Observation → Option (List ℕ)
+valid_from o = from_effective o.effective o.obs_date
+
+-- `effective_end`: the first day of the `@effective` end, if the line gives one.
+abbrev pub effective_end : Option (vt.date-NoteDate × Option vt.date-NoteDate) → Option (List ℕ)
+effective_end None = None
+effective_end (Some e) = first_of e.1
+
+-- The first of two options that is there.
+abbrev pub or_else : {A : Type 0} → Option A → Option A → Option A
+or_else None b = b
+or_else (Some a) b = Some a
+
+-- `supersedes_from`: `valid_from`, else the first day of the stamp's date.
+abbrev pub stamp_day : Option vt.model-Stamp → Option (List ℕ)
+stamp_day None = None
+stamp_day (Some s) = Some (vs.first_day_text s.date)
+
+abbrev pub supersedes_from : vt.model-Observation → Option (List ℕ)
+supersedes_from o = or_else (valid_from o) (stamp_day o.stamp)
+
+-- ---- Where validity closes
+
+-- Of each note, by line id, the earliest day from which a `supersedes` pointer that
+-- resolved to the note and names the line id closes that line's validity (whether the
+-- note holds such a line is not asked, as in the twin). The twin keeps one map keyed by
+-- note and line id; this keeps a map per note, with the same lookups.
+abbrev pub Closes : Type 0
+Closes = List (BTreeMap (List ℕ) (List ℕ))
+
+-- An empty map for each of `n` notes.
+abbrev pub empties : ℕ → Closes
+empties zero = []
+empties (suc n) = empties n ++ [ [] ]
+
+-- Whether `from` is earlier than the day already recorded, if one is.
+abbrev pub earlier : List ℕ → Option (List ℕ) → Bool
+earlier from None = true
+earlier from (Some day) = lex_lt from day
+
+-- `close_at`: record `from` for line `id` of note `to`, unless an earlier or equal day
+-- is recorded. A note past the list is left out, as no row looks it up.
+abbrev pub put_close : ℕ → List ℕ → List ℕ → Closes → Closes
+put_close to id from cs =
+    cond (ltb to (length cs))
+        (cond (earlier from (lookup (text_cmp id) (entries (get_or cs to []))))
+            (set cs to (altered (text_cmp id) (Some (id, from)) (Some from) (get_or cs to [])))
+            cs)
+        cs
+
+-- `line_from`: `supersedes_from` of the first observation on line `line`.
+abbrev pub line_from : List vt.model-Observation → ℕ → Option (List ℕ)
+line_from [] line = None
+line_from (o ∷ rest) line = cond (eqb o.line line) (supersedes_from o) (line_from rest line)
+
+-- What a pointer closes, when it resolved to a note, names a line id, and its line
+-- gives a day.
+abbrev pub close_to : Option ℕ → Option (List ℕ) → Option (List ℕ) → Closes → Closes
+close_to None id from cs = cs
+close_to (Some to) None from cs = cs
+close_to (Some to) (Some id) None cs = cs
+close_to (Some to) (Some id) (Some from) cs = put_close to id from cs
+
+-- The `supersedes` pointer type.
+abbrev pub supersedes : List ℕ
+supersedes = 115 ∷ 117 ∷ 112 ∷ 101 ∷ 114 ∷ 115 ∷ 101 ∷ 100 ∷ 101 ∷ 115 ∷ []
+
+-- The note a pointer resolved to, from its target.
+abbrev pub target_to : List (Option ℕ × Bool) → ℕ → Option ℕ
+target_to ts k = elim (get_elem? ts k) [
+    | Some t ↦ t.0
+    | None ↦ None
+  ]
+
+-- `close_pointer`: what pointer `p`, with target `to`, of a note with observations
+-- `obs` closes.
+abbrev pub pointer_close : vt.model-Pointer → Option ℕ → List vt.model-Observation → Closes → Closes
+pointer_close p to obs cs =
+    cond (list_eqb p.type_ supersedes) (close_to to p.to_line_id (line_from obs p.line) cs) cs
+
+-- `note_closes`: the pointers of a note from number `k`, in order, with their targets
+-- (`note_closes` starts at 0; `k` is its loop counter).
+abbrev pub note_closes : List vt.model-Pointer → List (Option ℕ × Bool) → ℕ → List vt.model-Observation → Closes → Closes
+note_closes [] ts k obs cs = cs
+note_closes (p ∷ ps) ts k obs cs = note_closes ps ts (k + 1) obs (pointer_close p (target_to ts k) obs cs)
+
+-- `all_closes`: the notes from number `i`, note by note.
+abbrev pub closes_from : List NoteRef → List (List (Option ℕ × Bool)) → ℕ → Closes → Closes
+closes_from [] targets i cs = cs
+closes_from (n ∷ ns) targets i cs =
+    closes_from ns targets (i + 1)
+        (note_closes n.doc.now.parsed.pointers (get_or targets i []) 0 n.doc.now.parsed.observations cs)
+
+abbrev pub closes_of : List NoteRef → List (List (Option ℕ × Bool)) → Closes
+closes_of notes targets = closes_from notes targets 0 (empties (length notes))
+
+-- `obs.valid_to`: the `@effective` end, else the day the line's validity closes.
+abbrev pub valid_to : vt.model-Observation → BTreeMap (List ℕ) (List ℕ) → Option (List ℕ)
+valid_to o closed = or_else (effective_end o.effective) (lookup (text_cmp o.line_id) (entries closed))
+
+-- ---- Obs rows
+
+-- An `obs` row with the author `Authors::place` gave the line left out.
 abbrev pub obs_shape : TObs ℕ → TObs ℕ
 obs_shape o = record {
     note = o.note;
@@ -115,19 +226,20 @@ obs_shape o = record {
     provenance = o.provenance;
     author_id = [];
     author_shadow = 0;
-    by_date = mark o.by_date;
-    obs_date = mark o.obs_date;
-    valid_from = None;
-    valid_to = None;
+    by_date = o.by_date;
+    obs_date = o.obs_date;
+    valid_from = o.valid_from;
+    valid_to = o.valid_to;
     write_id = o.write_id;
     unsourced = o.unsourced;
     has_evidence = o.has_evidence
 }
 
--- The `obs` row (shape) of observation `o` of note number `note`, of whose lines `slots`
--- says which entry of the log put each there.
-abbrev pub obs_row : ℕ → vt.model-Observation → List (Option ℕ) → List Entry → TObs ℕ
-obs_row note o slots entries = record {
+-- The `obs` row of observation `o` of note number `note`, with the author left out as
+-- `obs_shape` leaves it out; `slots` says which entry of the log put each line of the
+-- note there, and `closed` where validity closes.
+abbrev pub obs_row : ℕ → vt.model-Observation → List (Option ℕ) → List Entry → BTreeMap (List ℕ) (List ℕ) → TObs ℕ
+obs_row note o slots entries closed = record {
     note = note;
     line = o.line;
     line_id = o.line_id;
@@ -135,25 +247,29 @@ obs_row note o slots entries = record {
     provenance = opt_provenance o.provenance;
     author_id = [];
     author_shadow = 0;
-    by_date = mark o.stamp;
-    obs_date = mark o.obs_date;
-    valid_from = None;
-    valid_to = None;
+    by_date = stamp_date o.stamp;
+    obs_date = date_of o.obs_date;
+    valid_from = valid_from o;
+    valid_to = valid_to o closed;
     write_id = wr.write_at entries slots o.line;
     unsourced = o.unsourced;
     has_evidence = o.has_evidence
 }
 
-abbrev pub note_obs : ℕ → List vt.model-Observation → List (Option ℕ) → List Entry → List (TObs ℕ)
-note_obs note [] slots entries = []
-note_obs note (o ∷ rest) slots entries = obs_row note o slots entries ∷ note_obs note rest slots entries
+abbrev pub note_obs :
+    ℕ → List vt.model-Observation → List (Option ℕ) → List Entry → BTreeMap (List ℕ) (List ℕ) → List (TObs ℕ)
+note_obs note [] slots entries closed = []
+note_obs note (o ∷ rest) slots entries closed =
+    obs_row note o slots entries closed ∷ note_obs note rest slots entries closed
 
--- The `obs` rows (shapes) of the notes, numbered from `i`, note by note; `written` says
--- of each line of each note which entry put it there.
-abbrev pub obs_rows : ℕ → List NoteRef → List (List (Option ℕ)) → List Entry → List (TObs ℕ)
-obs_rows i [] written entries = []
-obs_rows i (n ∷ ns) written entries =
-    note_obs i n.doc.now.parsed.observations (get_or written i []) entries ++ obs_rows (i + 1) ns written entries
+-- The `obs` rows (author left out) of the notes, numbered from `i`, note by note;
+-- `written` says of each line of each note which entry put it there, and `closes` where
+-- validity closes.
+abbrev pub obs_rows : ℕ → List NoteRef → List (List (Option ℕ)) → List Entry → Closes → List (TObs ℕ)
+obs_rows i [] written entries closes = []
+obs_rows i (n ∷ ns) written entries closes =
+    note_obs i n.doc.now.parsed.observations (get_or written i []) entries (get_or closes i [])
+        ++ obs_rows (i + 1) ns written entries closes
 
 -- The `rel` row of pointer `p` of note number `note`, which goes where `target` says:
 -- the note its target names, and whether that note holds the line it names.
