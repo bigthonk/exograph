@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
 from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
-from Rattle.exo_inflate_rt.specs.Deflate use inflate
-from Rattle.exo_inflate_rt.specs.Parser use if◌then◌else◌, ◌≤?◌
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths, inflate, next_symbol
+from Rattle.exo_inflate_rt.specs.Parser use again, if◌then◌else◌, ◌≤?◌
 from native.List use drop, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
@@ -42,3 +42,12 @@ stored_stream input = stored_from (length input) input
 -- first, then the `count` low bits of `word` that are not yet a whole byte.
 abbrev pub sink_bits : (out : List ℕ) (at word count : ℕ) → List ℕ
 sink_bits out at word count = bits (take at out) ++ lsb count word
+
+-- ---- one block with the fixed codes (3.2.5, 3.2.6)
+
+-- `written` is one turn of the decoder's symbol loop in the fixed codes: whatever bits
+-- follow it, it takes the bytes decoded so far from `before` to `after`.
+abbrev pub FixedTurn : (before after written : List ℕ) → Type 0
+FixedTurn before after written =
+    (rest : List ℕ)
+    → next_symbol fixed_lengths fixed_distances before (written ++ rest) ≡ some (again after, rest)

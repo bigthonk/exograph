@@ -1,0 +1,126 @@
+-- The goal of `emit` (src/deflate.rt): what it writes is one turn of the fixed block's
+-- symbol loop, which takes the bytes decoded so far from those before `at` to those
+-- before `at + result` (proofs/Turns.antt).
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod EmitCode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.crate.contracts {𝓁} use
+    tables-DISTANCE_BASES-value, tables-DISTANCE_EXTRAS-value, tables-LENGTH_BASES-value,
+    tables-LENGTH_EXTRAS-value
+from Rattle.exo_inflate_rt.crate.proofs.Building use read
+from Rattle.exo_inflate_rt.crate.proofs.FixedWords use fixed-distance
+from Rattle.exo_inflate_rt.crate.proofs.Turns use
+    copy-run, distance-extra-most, fixed-word-long, length-extra-most, literal-turn, match-long, match-turn,
+    match_bits
+from Rattle.exo_inflate_rt.specs.Bits use lsb
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths
+from Rattle.exo_inflate_rt.specs.Encoder use FixedTurn, sink_bits
+from Rattle.exo_inflate_rt.specs.Huffman use word
+from Rattle.exo_inflate_rt.types use
+    tables-DISTANCE_BASES, tables-DISTANCE_EXTRAS, tables-LENGTH_BASES, tables-LENGTH_EXTRAS
+from native.List use get_or, length, length-take_of_le, take, take-suc
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- the bits, in the order that the sink got them
+assoc4 : (s a b c d : List ℕ) → (((s ++ a) ++ b) ++ c) ++ d ≡ s ++ (((a ++ b) ++ c) ++ d)
+assoc4 s a b c d =
+    ap (λ l. (l ++ c) ++ d) (append_assoc s a b)
+    ∙ ap (λ l. l ++ d) (append_assoc s (a ++ b) c)
+    ∙ append_assoc s ((a ++ b) ++ c) d
+
+pub deflate-emit-returns-clause-decodes : needs.deflate-emit-returns-clause-decodes-goal
+deflate-emit-returns-clause-decodes known = λ kept.
+    let xs = known.args.data.now in
+    let at = known.args.at in
+    let len = known.args.len in
+    let dist = known.args.distance in
+    let s0 = known.args.sink.old in
+    let before = take at xs in
+    let inside : at < length xs = known.requires.unnamed-1.0 in
+    elim known.if-is_match.branch [
+      | inl way ↦
+          let yes = way.if-is_match.is in
+          let v = known.is_match.ensures.value yes in
+          let rp = known.is_match.ensures.repeats yes in
+          let l = way.length_symbol-l.result in
+          let lf = way.length_symbol-l.ensures in
+          let d = way.distance_symbol-d.result in
+          let df = way.distance_symbol-d.ensures in
+          let base_is : way.element-value.value ≡ get_or tables-LENGTH_BASES l 0 =
+            read tables-LENGTH_BASES-value l way.element-value.is in
+          let extra_is : way.element-value-2.value ≡ get_or tables-LENGTH_EXTRAS l 0 =
+            read tables-LENGTH_EXTRAS-value l way.element-value-2.is in
+          let dbase_is : way.element-value-3.value ≡ get_or tables-DISTANCE_BASES d 0 =
+            read tables-DISTANCE_BASES-value d way.element-value-3.is in
+          let dextra_is : way.element-value-4.value ≡ get_or tables-DISTANCE_EXTRAS d 0 =
+            read tables-DISTANCE_EXTRAS-value d way.element-value-4.is in
+          elim way.after-if-base-len.branch [
+            | inr ruled ↦ absurd (elim ruled.not-then-base-len.branch [
+                | inl n ↦ omega (n.if-base-len.is, base_is, lf.fits.0)
+                | inr n ↦ omega (n.if-extra-le32.is, extra_is, length-extra-most l lf.value)
+              ])
+            | inl p ↦ elim way.after-if-dbase-distance.branch [
+                | inr ruled ↦ absurd (elim ruled.not-then-dbase-distance.branch [
+                    | inl n ↦ omega (n.if-dbase-distance.is, dbase_is, df.fits.0)
+                    | inr n ↦ omega (n.if-dextra-le32.is, dextra_is, distance-extra-most d df.value)
+                  ])
+                | inl q ↦ elim way.after-if-len.branch [
+                    | inr ruled ↦ absurd (elim ruled.not-then-len.branch [
+                        | inl n ↦ omega (n.if-len.is, v.0)
+                        | inr n ↦ omega (n.if-at-len.is, n.len.ensures.value, v.3)
+                      ])
+                    | inl r ↦
+                        let s1 = way.borrow-literal_or_length.new in
+                        let s2 = way.after-if-base-len.sink in
+                        let s3 = way.borrow-put-then-is_match.new in
+                        let w4 = q.put-then-dextra-le32.ensures.writes kept in
+                        let w3 = way.put-then-is_match.ensures.writes w4.0 in
+                        let w2 = p.put.ensures.writes (rw p.sink-is at w3.0) in
+                        let w1 = way.literal_or_length.ensures.writes w2.0 in
+                        let a = word fixed_lengths (257 + l) in
+                        let b = lsb way.element-value-2.value (len - way.element-value.value) in
+                        let c = lsb 5 way.reversed.result in
+                        let e = lsb way.element-value-4.value (dist - way.element-value-3.value) in
+                        let w2b : sink_bits s2.out.old s2.at s2.word s2.count
+                            ≡ sink_bits s1.out.old s1.at s1.word s1.count ++ b =
+                          rw p.sink-is w2.1 in
+                        let c_is : c ≡ word fixed_distances d =
+                          way.reversed.ensures.bits ∙ sym (fixed-distance d (omega df.value)) in
+                        let pieces : ((a ++ b) ++ c) ++ e ≡ match_bits l len d dist =
+                          rw (base_is, extra_is, dbase_is, dextra_is, c_is) refl in
+                        let front = sink_bits s0.out.old s0.at s0.word s0.count in
+                        let added =
+                          w4.1
+                          ∙ ap (λ x. x ++ e) w3.1
+                          ∙ ap (λ x. (x ++ c) ++ e) w2b
+                          ∙ ap (λ x. ((x ++ b) ++ c) ++ e) w1.1
+                          ∙ assoc4 front a b c e
+                          ∙ ap (λ x. front ++ x) pieces in
+                        let size : length before ≡ at = length-take_of_le at xs (omega inside) in
+                        let copied = copy-run xs at len dist v.2 rp.0 v.3 rp.1 in
+                        let turn : FixedTurn before (take (at + len) xs) (match_bits l len d dist) =
+                          rw (sym copied)
+                            (match-turn before l len d dist lf.value lf.fits.0 lf.fits.1 df.value df.fits.0
+                              df.fits.1 (rw size rp.0)) in
+                        rw (way.value-is, r.value-is)
+                          (w1.0, (match_bits l len d dist, match-long l len d dist lf.value, added, turn))
+                  ]
+              ]
+          ]
+      | inr way ↦
+          let b = way.element-data.value in
+          let small : b < 256 = omega way.ranges-data.value in
+          let w = way.literal_or_length-else-is_match.ensures.writes kept in
+          let b_is : b ≡ get_or xs at 0 = read xs at way.element-data.is in
+          let next : suc at ≡ at + 1 = omega in
+          let one : before ++ [ b ] ≡ take (at + 1) xs =
+            ap (λ x. before ++ [ x ]) b_is ∙ sym (take-suc xs at 0 inside) ∙ ap (λ j. take j xs) next in
+          let turn : FixedTurn before (take (at + 1) xs) (word fixed_lengths b) =
+            rw (sym one) (literal-turn before b small) in
+          rw way.value-is (w.0, (word fixed_lengths b, omega (fixed-word-long b (omega small)), w.1, turn))
+    ]

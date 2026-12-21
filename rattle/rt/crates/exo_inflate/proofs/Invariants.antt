@@ -31,6 +31,7 @@ from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, msb, number
 from Rattle.exo_inflate_rt.specs.Deflate use blocks, copy_back, header, length_code, next_block, next_run, next_symbol, runs, stored, symbols
 from Rattle.exo_inflate_rt.specs.Parser use and_then, pure, times
 from Rattle.exo_inflate_rt.crate.proofs.Parsing use Looping
+from Rattle.exo_inflate_rt.crate.proofs.Turns use Runs
 from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, triples
 from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
 from std.List use List, ◌++◌
@@ -181,7 +182,16 @@ deflate-fixed = record {
       × (length now.chains.before ≡ 32768)
       × (now.sink.count < 32)
       × (now.sink.at ≤ length now.sink.out.old)
-      × (now.sink.word < 2 ^ now.sink.count);
+      × (now.sink.word < 2 ^ now.sink.count)
+      × (now.sink.out.new ≡ now.sink-initial.out.new)
+      × (now.sink.full ≡ false
+          → (now.sink-initial.full ≡ false)
+            × ((body : List ℕ) × (turns : ℕ) × (turns ≤ length body)
+               × (sink_bits now.sink.out.old now.sink.at now.sink.word now.sink.count
+                   ≡ sink_bits now.sink-initial.out.old now.sink-initial.at now.sink-initial.word
+                       now.sink-initial.count
+                     ++ body)
+               × Runs turns (take now.at now.data.now) body));
   loop-at-measure = λ now. length now.data - now.at + 1;
   loop-data = λ now.
       (now.at ≡ now.at-initial + now.for-counter)
@@ -233,7 +243,10 @@ deflate-is_match = record {
   loop-i = λ now.
       (now.i ≤ now.args.len)
       × (now.args.at + now.args.len ≤ length now.data.now)
-      × (now.args.distance ≤ now.args.at);
+      × (now.args.distance ≤ now.args.at)
+      × ((j : ℕ) → j < now.i
+          → get_or now.data.now (now.args.at + j) 0
+            ≡ get_or now.data.now (now.args.at + j - now.args.distance) 0);
 }
 
 -- ---- src/inflate.rt: each loop follows its parser, `Looping` with turns to spare, and

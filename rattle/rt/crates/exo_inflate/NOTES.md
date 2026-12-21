@@ -80,9 +80,9 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   of the data it has not reached, is `stored_stream data` (`proofs/StoredCode.antt`).
   The header bytes are written with one `copy_from_slice` of a 5-byte array, and the
   bytes with another, so both writes are lent slices (`two-lends`).
-- `deflate` has `ensures stores` and `ensures stored_decodes`: at level 0 a nonzero
-  result is `take result out.new ≡ specs.stored_stream data.now`, and
-  `specs.Deflates data.now (take result out.new)`.
+- `deflate` has `ensures stores`: at level 0 a nonzero result is
+  `take result out.new ≡ specs.stored_stream data.now`. When `deflate` stores, at any
+  level, the stream decodes to the data by `stored-deflates`.
 - A non-final block marked final in the code, and a wrong NLEN in the spec, each made
   the build fail.
 
@@ -101,7 +101,7 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   `proofs/FixedWords.antt` works out that code from the spec's canonical codes (3.2.2):
   `fixed-literal`, `fixed-high`, `fixed-end` and `fixed-top` give the word for each
   range of the table in 3.2.6, and `fixed-distance` gives each distance symbol's 5 bits
-  (not used yet: the next step connects it to the distance that `emit` writes).
+  (used for the distance that `emit` writes, below).
   `run-word` gives consecutive codes to a run of words of one length.
 - `length_symbol` and `distance_symbol` give a symbol whose base is at most the length
   or distance, with the rest below `2 ^ extra`, so the extra bits that `emit` writes
@@ -109,6 +109,32 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 - The proofs of the goals are in `proofs/SinkCode.antt`.
 - A literal code of `0x31 + symbol` for `0x30 + symbol`, `>=` for `>` in
   `length_symbol`'s search, and `>>= 7` for `>>= 8` in `byte` each made the build fail.
+
+### The fixed block decodes to the data
+
+- `specs/Encoder.antt`, `FixedTurn before after written`: whatever bits follow
+  `written`, one turn of the spec's symbol loop in the fixed codes (`next_symbol`,
+  3.2.5) takes the bytes decoded so far from `before` to `after`.
+- `emit` has `ensures decodes`: unless a byte was dropped, it appends to `sink_bits` some
+  `written`, at least 1 bit, with `FixedTurn (take at data) (take (at + result) data)
+  written`. A literal's word adds that byte (`literal-turn`). A match's length symbol,
+  extra bits, distance symbol and extra bits read back as its length and distance, and
+  the spec's `copy_back` then gives the next bytes of the data (`match-turn`,
+  `copy-run`), because `is_match` has `ensures repeats`: each of those bytes equals the
+  one `distance` back, and `distance ≤ at`. These are in `proofs/Turns.antt`, and the
+  goal is answered in `proofs/EmitCode.antt`.
+- `fixed`'s loop invariant says that, unless a byte was dropped, the sink has the block's
+  header bits and then a `body` that runs the symbol loop from no bytes to
+  `take at data`, with no more turns than bits (`Runs`, `runs-start`, `runs-step`). After
+  the loop `at` is the data's length; then come the end-of-block word (symbol 256,
+  `end-turn`) and the zeros up to the byte. `fixed-deflates` reads that as one final
+  block of type 01 that decodes to the data, and `fixed` has `ensures decodes`:
+  `Some n → specs.Deflates data.now (take n out.new)` (`proofs/FixedCode.antt`).
+- `deflate` has `ensures decodes { 2 ≤ result → specs.Deflates data.now (take result
+  out.new) }` at every level: either the fixed block, which `fixed` wrote at the front of
+  `out[..stored_len - 1]`, or stored blocks.
+- `is_match` checking a match from its second byte, the distance symbol written without
+  `reversed`, and the block ended with symbol 257 each made the build fail.
 
 ### Prefix independence
 
@@ -153,12 +179,13 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 - Given the room they ask for, they never return 0 (`fits`): an `out` of at least
   `specs.deflate_bound` / `specs.compress_bound` bytes gives a result of at least 2 / 8.
   With less room they return 0 (`short`), so, whenever the spec bound fits in a
-  `usize`, the room condition is an "if and only if". Before `fits`, a function that
-  always returned 0 met every clause. A function that returned 2 or 8 without writing
-  anything still would: no clause says what the bytes are (see Open goals). The proof
-  is `stored`'s: its loop invariant says that every block before the last holds 65535
-  bytes (`from % 65535 ≡ 0`) and that `to ≡ from + 5 (from / 65535)`, so the room
-  check never fails when `out` has `n + 5 (n / 65535 + 1)` bytes. `compress_to_vec`
+  `usize`, the room condition is an "if and only if". Without `fits`, a function that
+  always returned 0 would meet every clause. `deflate`'s `decodes` says that its bytes
+  decode to the data; a `compress` that returned 8 without writing anything would
+  still meet its clauses (see Open goals). The proof of `fits` is `stored`'s: its loop
+  invariant says that every block before the last holds 65535 bytes
+  (`from % 65535 ≡ 0`) and that `to ≡ from + 5 (from / 65535)`, so the room check never
+  fails when `out` has `n + 5 (n / 65535 + 1)` bytes. `compress_to_vec`
   gets the same (`nonempty`: at least 8 bytes) whenever `specs.compress_bound` fits in
   a `usize`, which holds for any real slice.
 - `deflate_bound` is at least 5 and at most the spec bound, and equal to it when the spec
@@ -187,15 +214,12 @@ from a literal reading of the RFCs:
 - The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
   their bounds. `deflate` and `compress` are proved to return a nonzero length exactly
   when given the room (when the spec bound fits in a `usize`), and `compress_to_vec` a
-  vector of at least 8 bytes. At level 0, `deflate` is proved to write
-  `specs.stored_stream`, which decodes to the data (see above). At any level above 0
-  it may write one block with the fixed codes instead. The bit sink and the
-  literal/length words that `literal_or_length` writes are proved (see above), but not
-  yet what `emit` and `fixed` write as a whole, nor that the block decodes to the
-  data, nor anything about the stored fallback at those levels; `compress` and
-  `compress_to_vec` have no round-trip clause yet. By reading the code, the encoder
-  never writes dynamic blocks. The round-trip unit tests check the round trip at
-  levels 0 to 10, and the differential tests at levels 0, 1, 3, 6 and 9.
+  vector of at least 8 bytes. `deflate` is proved to write a deflate stream that
+  decodes to the data, at every level (see above). `compress` and `compress_to_vec`
+  have no round-trip clause yet: the zlib header and the Adler-32 trailer around that
+  stream are not proved. By reading the code, the encoder never writes dynamic blocks.
+  The round-trip unit tests check the round trip at levels 0 to 10, and the
+  differential tests at levels 0, 1, 3, 6 and 9.
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
   spec here is adapted from that example's spec, but this crate does not depend on the
   example (see Library gaps).
