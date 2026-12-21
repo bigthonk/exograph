@@ -35,8 +35,8 @@ from Rattle.exo_config_rt.crate.needs use
     value-impl-Drop-for-Array-drop-drop-value-items-ends-goal,
     value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal
 from Rattle.exo_config_rt.specs use
-    ArrayWithin, EntriesWithin, EntryEmpty, ItemEmpty, ItemsWithin, KeyUnset, TableWithin, ValueWithin, entries_cons,
-    fetch_key, hosted_key, index_key, items_cons, make_entry, make_item,
+    ArrayWithin, EntriesWithin, EntryEmpty, EntryString, ItemEmpty, ItemString, ItemsWithin, KeyString, KeyUnset, TableWithin, ValueWithin, entries_cons,
+    fetch_key, hosted_key, index_key, organisation_key, VString, VInteger, VFloat, VBoolean, VDatetime, VArray, VTable, items_cons, make_entry, make_item,
     entries_of, items_of, make_array, make_table, size_entries, size_entry, size_item, size_items,
     size_array, size_table, size_value
 from std.List use IsSuffix, IsSuffix-trans, List, suffix-cons, [], ◌++◌, ◌∷◌
@@ -47,6 +47,12 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Shape
 pub mod Builder
 pub mod Repos
+pub mod Nest
+pub mod Read
+pub from Rattle.exo_config_rt.crate.proofs.Nest use
+    document-impl-Builder-a-next-returns-clause-nest, events-impl-Parser-a-push-returns-clause-nest
+pub from Rattle.exo_config_rt.crate.proofs.Read use
+    config-impl-Config-from_table-returns-2-clause-organisation, config-impl-Config-parse-returns-clause-read
 pub from Rattle.exo_config_rt.crate.proofs.Repos use config-impl-Config-from_table-loop-r-preserved
 pub from Rattle.exo_config_rt.crate.proofs.Builder use
     document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape,
@@ -454,6 +460,28 @@ unset_suffix-front name (first ∷ front) all left joined unset =
         subst (λ entries. KeyUnset name (entries_of entries)) (sym joined) unset in
     unset_suffix-front name front (front ++ left) left refl here.1
 
+-- The same for a key that holds a string.
+string_suffix-front : (name text : List ℕ) (front all left : List (List ℕ × value-Entry-Value))
+    → front ++ left ≡ all
+    → KeyString name text (entries_of all)
+    → KeyString name text (entries_of left)
+string_suffix-front name text [] all left joined keyed =
+    subst (λ entries. KeyString name text (entries_of entries)) (sym joined) keyed
+string_suffix-front name text (first ∷ front) all left joined keyed =
+    let here : KeyString name text (entries_of (first ∷ (front ++ left))) =
+        subst (λ entries. KeyString name text (entries_of entries)) (sym joined) keyed in
+    string_suffix-front name text front (front ++ left) left refl here.1
+
+-- An item is at most one string.
+item_string_same : (a b : List ℕ) (item : value-Item-Value) → ItemString a item → ItemString b item → a ≡ b
+item_string_same a b (make_item _ (VString found)) is_a is_b = sym is_a ∙ is_b
+item_string_same _ _ (make_item _ (VInteger _)) never _ = absurd never
+item_string_same _ _ (make_item _ (VFloat _)) never _ = absurd never
+item_string_same _ _ (make_item _ (VBoolean _)) never _ = absurd never
+item_string_same _ _ (make_item _ (VDatetime _)) never _ = absurd never
+item_string_same _ _ (make_item _ (VArray _)) never _ = absurd never
+item_string_same _ _ (make_item _ (VTable _)) never _ = absurd never
+
 pub raw-read_config-loop-key-preserved : raw-read_config-loop-key-preserved-goal {𝓁}
 raw-read_config-loop-key-preserved known =
     let stepped = subst
@@ -489,56 +517,80 @@ raw-read_config-loop-key-preserved known =
   | inl way ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inl way) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inl way)) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has.
+        let (front, joined) = invariant.0 in
+        let left_keyed = string_suffix-front organisation_key name front all known.loop-key.key-iterator.left joined keyed in
+        let head : KeyString organisation_key name (entries_of ((key, entry) ∷ rest)) =
+            subst (λ entries. KeyString organisation_key name (entries_of entries)) yielded left_keyed in
+        let same_key : known.as_str.result.now ≡ key = known.as_str.ensures.value in
+        let equal : text_eq key organisation_key ≡ true =
+            subst (λ t. text_eq t organisation_key ≡ true) same_key
+              (sym way.eq-else-eq-2.ensures.value ∙ way.if-eq-else-eq-2.is) in
+        let named : ItemString name known.fields_of-entry.item =
+            subst (EntryString name) known.fields_of-entry.is (head.0 equal) in
+        let read = way.read_string-then-eq.ensures.string way.in_ok-read_string-2.field-0 way.in_ok-read_string-2.is in
+        let got : way.in_ok-read_string-2.field-0 ≡ text = cc (sym way.raw-organisation-is ∙ has) in
+        sym got ∙ item_string_same _ _ known.fields_of-entry.item read named)
   | inr (inr (inr (inl way))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inl way)))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is
         ∙ cc (sym (way.read_one_u64-max_text_bytes.ensures.empty
               (hit index_key unset _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is))
             ∙ way.in_ok-max_text_bytes.is),
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inl way))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is
         ∙ cc (sym (way.read_one_u64-poll_seconds.ensures.empty
               (hit fetch_key unset _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is))
             ∙ way.in_ok-poll_seconds.is),
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
       λ unset. way.raw-commit_seconds-is
         ∙ cc (sym (way.read_one_u64-commit_seconds.ensures.empty
               (hit hosted_key unset _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is))
-            ∙ way.in_ok-commit_seconds.is))
+            ∙ way.in_ok-commit_seconds.is),
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
   | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ (suffix,
       λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
       λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset)
+      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
     ]
 
 -- The plain-table check `check_value`, the same steps as `value_within`.

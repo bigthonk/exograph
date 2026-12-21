@@ -213,6 +213,13 @@ struct Builder<'a> {
 
 impl<'a> Builder<'a> {
     fn next(&mut self) -> Option<Event>
+        requires { specs.EventsNest self.old.events.now }
+        ensures nest {
+            (event : _) → result ≡ Some event →
+                (specs.open_at self.new.events.now self.new.at
+                    ≡ specs.nest_step (specs.open_at self.old.events.now self.old.at) event.kind)
+                × (specs.open_at self.new.events.now self.new.at ≤ 80)
+        }
         ensures some { (event : _) → result ≡ Some event → (self.new.at ≡ self.old.at + 1) × (self.old.at < length self.old.events.now) }
         ensures none { result ≡ None → self.new.at ≡ self.old.at }
         ensures kept { self.new.events.now ≡ self.old.events.now }
@@ -265,6 +272,8 @@ impl<'a> Builder<'a> {
 
     /// The key that starts with `first`: the keys before its last dot, and the last.
     fn on_key(&mut self, first: Event) -> Result<(Vec<Key>, Key), TomlError>
+        requires { specs.EventsNest self.old.events.now }
+        ensures nest { specs.open_at self.new.events.now self.new.at ≡ specs.open_at self.old.events.now self.old.at }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
@@ -283,7 +292,14 @@ impl<'a> Builder<'a> {
                         }
                     }
                     EventKind::KeySep => self.close_key(&mut current, &mut path, &mut last)?,
-                    _ => {}
+                    EventKind::Whitespace => {}
+                    // A key is keys, dots and white space. Anything else is the
+                    // caller's, so it is read again there and a key never moves the
+                    // nesting of the events.
+                    _ => {
+                        self.at -= 1;
+                        break;
+                    }
                 }
             }
         }
@@ -299,6 +315,7 @@ impl<'a> Builder<'a> {
     }
 
     fn on_table(&mut self, open: Event) -> Result<Header, TomlError>
+        requires { specs.EventsNest self.old.events.now }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
@@ -340,9 +357,13 @@ impl<'a> Builder<'a> {
     }
 
     /// The value the next event starts. `depth` counts the arrays and inline tables
-    /// it is inside. The events nest at most [`DEPTH_LIMIT`] of them, so `depth` is
-    /// below it at an array or inline table.
+    /// it is inside, and the events before it leave at least that many open. The
+    /// events never leave more than [`DEPTH_LIMIT`] open (`parse_events`), so `depth`
+    /// is below it at an array or inline table.
     fn value(&mut self, depth: u32) -> Result<Item, TomlError>
+        requires {
+            specs.EventsNest self.old.events.now × (depth ≤ specs.open_at self.old.events.now self.old.at)
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
@@ -367,7 +388,15 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// The array that `open` opened. The events so far leave it and the `depth`
+    /// arrays and inline tables around it open, and no more than [`DEPTH_LIMIT`].
     fn on_array(&mut self, open: Event, depth: u32) -> Result<Item, TomlError>
+        requires {
+            specs.EventsNest self.old.events.now
+            × (depth + 1 ≤ specs.open_at self.old.events.now self.old.at)
+            × (specs.open_at self.old.events.now self.old.at ≤ 80)
+        }
+        ensures nest { (item : _) → result ≡ Ok item → depth ≤ specs.open_at self.new.events.now self.new.at }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
@@ -375,10 +404,6 @@ impl<'a> Builder<'a> {
             (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
         }
     {
-        // The events refuse an 81st array or inline table, so this refuses nothing.
-        if depth >= DEPTH_LIMIT {
-            return Err(TomlError::custom("recursion limit".to_string(), None));
-        }
         let mut items: Vec<Item> = Vec::new();
         let mut close_span = open.span;
         let mut current: Option<Item> = None;
@@ -408,7 +433,14 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// The inline table that `open` opened, as in `on_array`.
     fn on_inline_table(&mut self, open: Event, depth: u32) -> Result<Item, TomlError>
+        requires {
+            specs.EventsNest self.old.events.now
+            × (depth + 1 ≤ specs.open_at self.old.events.now self.old.at)
+            × (specs.open_at self.old.events.now self.old.at ≤ 80)
+        }
+        ensures nest { (item : _) → result ≡ Ok item → depth ≤ specs.open_at self.new.events.now self.new.at }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
@@ -416,10 +448,6 @@ impl<'a> Builder<'a> {
             (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
         }
     {
-        // As in `on_array`, this refuses nothing.
-        if depth >= DEPTH_LIMIT {
-            return Err(TomlError::custom("recursion limit".to_string(), None));
-        }
         let mut result = Table {
             entries: Default::default(),
             implicit: false,
@@ -439,11 +467,12 @@ impl<'a> Builder<'a> {
                 }
                 EventKind::ArrayOpen => current_value = Some(self.on_array(event, depth + 1)?),
                 EventKind::Scalar => current_value = Some(self.on_scalar(event)?),
-                EventKind::ValueSep | EventKind::InlineTableClose => {
+                EventKind::ValueSep => {
                     close_entry(&mut result, &mut current_key, &mut current_value)?;
-                    if event.kind == EventKind::InlineTableClose {
-                        break;
-                    }
+                }
+                EventKind::InlineTableClose => {
+                    close_entry(&mut result, &mut current_key, &mut current_value)?;
+                    break;
                 }
                 EventKind::Whitespace | EventKind::Comment | EventKind::Newline => {}
                 _ => break,
@@ -462,6 +491,7 @@ impl<'a> Builder<'a> {
     /// The root table of the document. The tables that headers name are filled one
     /// at a time in `current_table`, and put in place by the next header or the end.
     fn document(&mut self) -> Result<Table, TomlError>
+        requires { specs.EventsNest self.old.events.now }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }

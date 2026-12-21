@@ -3,7 +3,7 @@
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
-from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, document-Header, error-Span, value-Integer
+from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, events-Event, events-EventKind, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
@@ -11,6 +11,8 @@ from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
 from Rattle.core.specs.Text.Utf8 use IsFirst
 from std.Logic use inl, inr, ◌⊎◌
 from std.List use ◌++◌
+from native.List use take
+use Rattle.exo_config_rt.types as types
 
 -- Defaults of a schema-2 file that omits the optional tables.
 abbrev pub default_max_text_bytes : ℕ
@@ -285,6 +287,9 @@ fetch_key = 102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []
 abbrev pub hosted_key : List ℕ
 hosted_key = 104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []
 
+abbrev pub organisation_key : List ℕ
+organisation_key = 111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
 -- A table with no keys, as `[index]` alone on its line makes.
 abbrev pub TableEmpty : TableM → Type 0
 TableEmpty (make_table entries_nil _ _ _) = ⊤
@@ -330,6 +335,79 @@ UniqueAfter seen (repo ∷ rest) = IdFresh repo.id seen × UniqueAfter (seen ++ 
 abbrev pub IdsUnique : List config-RepoConfig → Type 0
 IdsUnique repos = UniqueAfter [] repos
 
+-- A value that is the string `text`.
+abbrev pub ValueString : List ℕ → ValueM → Type 0
+ValueString text (VString found) = found ≡ text
+ValueString _ (VInteger _) = ⊥
+ValueString _ (VFloat _) = ⊥
+ValueString _ (VBoolean _) = ⊥
+ValueString _ (VDatetime _) = ⊥
+ValueString _ (VArray _) = ⊥
+ValueString _ (VTable _) = ⊥
+
+abbrev pub ItemString : List ℕ → ItemM → Type 0
+ItemString text (make_item _ value) = ValueString text value
+
+abbrev pub EntryString : List ℕ → EntryM → Type 0
+EntryString text (make_entry _ item) = ItemString text item
+
+-- Every entry with the key `name` holds the string `text`.
+abbrev pub KeyString : List ℕ → List ℕ → Entries → Type 0
+KeyString _ _ entries_nil = ⊤
+KeyString name text (entries_cons key entry rest) =
+    (text_eq key name ≡ true → EntryString text entry) × KeyString name text rest
+
+-- The key `name` of the table holds the string `text`. (A table without the key
+-- satisfies it for every `text`, so a contract that concludes `x ≡ text` from it
+-- also says the key is there.)
+abbrev pub TableString : List ℕ → List ℕ → TableM → Type 0
+TableString name text (make_table entries _ _ _) = KeyString name text entries
+
 -- `text` holds no line feed.
 abbrev pub SingleLine : List ℕ → Type 0
 SingleLine text = NoneStarts (EndIs IsFirst (λ it. it ≡ 10)) text 0 (length text + 1)
+
+-- ---- How deep the events nest
+
+-- The arrays and inline tables open after an event of `kind`, when `k` were open
+-- before it. Table headers are not counted: they do not nest.
+abbrev pub nest_step : ℕ → events-EventKind → ℕ
+nest_step k types.events-EventKind.StdTableOpen = k
+nest_step k types.events-EventKind.StdTableClose = k
+nest_step k types.events-EventKind.ArrayTableOpen = k
+nest_step k types.events-EventKind.ArrayTableClose = k
+nest_step k types.events-EventKind.InlineTableOpen = suc k
+nest_step k types.events-EventKind.InlineTableClose = k - 1
+nest_step k types.events-EventKind.ArrayOpen = suc k
+nest_step k types.events-EventKind.ArrayClose = k - 1
+nest_step k types.events-EventKind.SimpleKey = k
+nest_step k types.events-EventKind.KeySep = k
+nest_step k types.events-EventKind.KeyValSep = k
+nest_step k types.events-EventKind.Scalar = k
+nest_step k types.events-EventKind.ValueSep = k
+nest_step k types.events-EventKind.Whitespace = k
+nest_step k types.events-EventKind.Comment = k
+nest_step k types.events-EventKind.Newline = k
+
+-- The arrays and inline tables open after `events`, when `k` were open before them.
+abbrev pub open_after : ℕ → List events-Event → ℕ
+open_after k [] = k
+open_after k (event ∷ rest) = open_after (nest_step k event.kind) rest
+
+-- No event of `events` leaves more than 80 open, `k` open before them.
+abbrev pub NestBounded : ℕ → List events-Event → Type 0
+NestBounded _ [] = ⊤
+NestBounded k (event ∷ rest) = (nest_step k event.kind ≤ 80) × NestBounded (nest_step k event.kind) rest
+
+-- The contract of `parse_events`: no prefix of the events leaves more than 80 arrays
+-- and inline tables open.
+abbrev pub EventsNest : List events-Event → Type 0
+EventsNest events = NestBounded 0 events
+
+-- The event parser's state: `depth` counts what the events so far leave open.
+abbrev pub Nested : List events-Event → ℕ → Type 0
+Nested events depth = (open_after 0 events ≡ depth) × (depth ≤ 80) × NestBounded 0 events
+
+-- What the first `at` events leave open.
+abbrev pub open_at : List events-Event → ℕ → ℕ
+open_at events at = open_after 0 (take at events)

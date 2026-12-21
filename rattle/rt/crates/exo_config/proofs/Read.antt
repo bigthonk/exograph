@@ -1,0 +1,41 @@
+-- What `Config::parse` reads from the table it parsed (src/config.rt): `from_table`
+-- names the table in `config.document`, and `parse` restates its contracts on it.
+from RattleGenerated.Prelude use ThisTarget
+mod Read {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_config_rt.crate.needs use
+    config-impl-Config-from_table-returns-2-clause-organisation-goal, config-impl-Config-parse-returns-clause-read-goal
+from Rattle.exo_config_rt.specs use
+    TableString, TableUnset, TableWithin, default_commit_seconds, default_max_text_bytes, default_poll_seconds,
+    fetch_key, hosted_key, index_key, organisation_key, table_depth_limit
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- The organisation is what `single_line` let through of what `read_config` read,
+-- which is the string under the key.
+pub config-impl-Config-from_table-returns-2-clause-organisation :
+    config-impl-Config-from_table-returns-2-clause-organisation-goal {𝓁}
+config-impl-Config-from_table-returns-2-clause-organisation known config ok name keyed =
+    let raw = known.in-Ok.field-0 in
+    let v = known.in_ok-principal.field-0 in
+    let given : raw.organisation ≡ some v = known.single_line-principal.ensures.given v known.in_ok-principal.is in
+    let same : v ≡ name = known.read_config.ensures.organisation raw known.in-Ok.is name v keyed given in
+    let principal : config.principal ≡ v = cc ok in
+    principal ∙ same
+
+-- `from_table`'s contracts, on the table it names, and `document::parse`'s depth.
+pub config-impl-Config-parse-returns-clause-read : config-impl-Config-parse-returns-clause-read-goal {𝓁}
+config-impl-Config-parse-returns-clause-read known config ok =
+    let table = known.in-Ok.field-0 in
+    let built = known.from_table.ensures in
+    let source : config.document.1 ≡ table = built.source config ok in
+    let deep : TableWithin table_depth_limit table = known.parse.ensures.depth table known.in-Ok.is in
+    let defaults = built.defaults config ok in
+    subst
+      (λ t. TableWithin table_depth_limit t
+        × (TableUnset index_key t → config.max_text_bytes ≡ default_max_text_bytes)
+        × (TableUnset fetch_key t → config.poll_seconds ≡ default_poll_seconds)
+        × (TableUnset hosted_key t → config.commit_seconds ≡ default_commit_seconds)
+        × ((name : _) → TableString organisation_key name t → config.principal ≡ name))
+      (sym source)
+      (deep, defaults.0, defaults.1, defaults.2, built.organisation config ok)

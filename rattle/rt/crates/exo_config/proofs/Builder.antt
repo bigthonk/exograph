@@ -289,7 +289,8 @@ document-impl-Builder-a-on_array-returns-clause-written known item ok n le =
     ] in
     let budget : value_budget d ≡ 80 * (80 - d) = refl in
     let deeper : m ≡ 80 * (80 - (d + 1)) = refl in
-    let shallow : d < 80 = known.if-depth-ge80.is in
+    -- The events before it leave the arrays and inline tables around it open, at most 80.
+    let shallow : d < 80 = omega only (known.requires.1, known.requires.2) in
     let made : make_item known.new.result (VArray (make_array (items_of items) false)) ≡ item = cc ok in
     subst (λ it. ItemWritten n it) made
       (refl,
@@ -303,13 +304,15 @@ document-impl-Builder-a-on_inline_table-returns-clause-written known item ok n l
     let inv = known.loop-self.invariant in
     let d = known.args.depth in
     let budget : value_budget d ≡ 80 * (80 - d) = refl in
-    let shallow : d < 80 = known.if-depth-ge80.is in
+    -- The events before it leave the arrays and inline tables around it open, at most 80.
+    let shallow : d < 80 = omega only (known.requires.1, known.requires.2) in
     let room : 80 ≤ value_budget d = omega only (budget, shallow) in
     let result = known.after-loop-self.result in
     let within : TableWithin (value_budget d) result = elim known.after-loop-self.branch [
       | inl way ↦
           subst (λ t. TableWithin (value_budget d) t) (sym way.result-is)
-            (way.close_entry.ensures.within (value_budget d) way.in_ok-close_entry.is room inv.2 inv.3 inv.4)
+            (way.close_entry-in-InlineTableClose.ensures.within (value_budget d) way.in_ok-close_entry-2.is
+              room inv.2 inv.3 inv.4)
       | inr rest ↦ elim rest [
           | inl way ↦ subst (λ t. TableWithin (value_budget d) t) (sym way.result-is) inv.2
           | inr way ↦ subst (λ t. TableWithin (value_budget d) t) (sym way.result-is) inv.2

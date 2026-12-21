@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,088 lines of code besides the tests (1,067), the differential tests
-(807) and the corpus (1,287). The specs are 335 lines and the proofs 2,110. A later
+The crate is 6,210 lines of code besides the tests (1,067), the differential tests
+(807) and the corpus (1,287). The specs are 413 lines and the proofs 2,313. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -36,6 +36,21 @@ the tests theorem. No goal uses `proved = False`.
   ensures `TableShape 0 root`, and `root_within` (`proofs/Shape.antt`) shows every
   table of shape 0 is within 6,640. The section below has the count and the
   contracts that carry it.
+- **The nesting of the events, and no depth guard in the builder.**
+  `parse_events` ensures `specs.EventsNest events`: no prefix of the events
+  leaves more than 80 arrays and inline tables open (`open_after`, `NestBounded`
+  in `specs/Lib.antt`). Apart from `push`, `plain`, `open` and `close`, every
+  method of the event parser keeps `specs.Nested events depth`: its `depth`
+  counter is the count the events leave open, at most 80, and every prefix was
+  within 80. `push` and `plain` move the
+  count by the event's step and leave `depth` alone; `open` and `close` push their
+  event and move `depth` to match. `Parser::open` refuses before it pushes the
+  81st. The builder requires `EventsNest`. `Builder::next` ensures that reading
+  an event moves `open_at events at` by that event's step and leaves it at most
+  80 (`proofs/Nest.antt`). `on_array` and `on_inline_table` require
+  `depth + 1 ≤ open_at events at ≤ 80`, which makes `depth < 80` a theorem, so
+  they have no depth check. Their loops keep `depth + 1 ≤ open_at`, and they
+  return with `depth ≤ open_at`. `on_key` leaves `open_at` as it found it.
 - **Defaults, on the functions that apply them.** `default_max_text_bytes`,
   `default_poll_seconds` and `default_commit_seconds` each ensure
   `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`. A present
@@ -51,8 +66,18 @@ the tests theorem. No goal uses `proved = False`.
   `proofs/Invariants.antt`; `raw-read_config-loop-key-preserved` in
   `proofs/Lib.antt` shows that the arm for `"index"`, `"fetch"` or `"hosted"` reads
   `None` from an unset table.
-- **`Config::parse`.** It ensures that a configuration it returns has
-  `specs.SingleLine config.principal` (no line feed, from `single_line`'s `line`
+- **`Config::parse`, about the table it read.** `Config` carries
+  `document: Seen<Table>`, which takes no space and holds nothing at run time.
+  `from_table` sets it to the table it read (`ensures source`). The field is
+  public like the others, so only a `Config` from `parse` or `from_table` is known
+  to hold its source table. `Config::parse`
+  ensures (`read`) that `config.document.1` is within `TABLE_DEPTH_LIMIT`, that
+  an unset `[index]`, `[fetch]` or `[hosted]` in it gives the default, and that
+  `config.principal` is the string under its `organisation` key
+  (`specs.TableString`). That last fact is carried by `read_string` (`ensures
+  string`), a fifth part of `read_config`'s loop invariant, `single_line`
+  (`ensures given`), and `proofs/Read.antt`. Two clauses are about the output
+  only: `specs.SingleLine config.principal` (no line feed, from `single_line`'s `line`
   contract and `str::contains`) and `specs.IdsUnique config.repos`: each
   repository's id differs, by `text_eq`, from every id before it. The repo loop of
   `from_table` keeps `IdsUnique` of the list so far; the inner loop that checks the
@@ -97,10 +122,10 @@ refuses the 82nd, with "cannot recurse further; max recursion depth met".
 `Builder::on_key` then refuses a key whose path already holds 80 segments, which
 is an 81-segment key, with "recursion limit". A key of 80 segments is accepted.
 `key_depth` resets at every `=`.
-`Builder::on_array` and `Builder::on_inline_table` return `Err` when their
-`depth` argument is 80 or more. The builder's `depth` is one less than the
-events' nesting, which the events cap at 80, so the guard refuses nothing the
-events let through; it gives the proof `depth < 80`.
+The 81-segment refusal of `on_key` is the twin's: `toml` refuses the same key,
+and the differential tests check it. `Builder::on_array` and
+`Builder::on_inline_table` have no depth check: `parse_events`' nesting contract
+proves their `depth` is below 80 (above).
 
 The finished table can be deeper than 80, because these limits add up. The
 most a path from the root can pass, counting tables and arrays and the root, is
@@ -202,21 +227,28 @@ dump of the values, including spans and the table flags.
 
 No goal uses `proved = False`. These are things the contracts do not say:
 
-- **That the builder's own guards never fire is argued, not proved.** The depth
-  bound on the result is proved whatever they do. The guards are the `depth >= 80`
-  check of `on_array` and `on_inline_table`, and the 80-segment check of
-  `on_key`. If one fired on a document the twin accepts, `parse_toml` would refuse
-  it. They do not fire because the events nest at most 80 values and keys at most
-  81 segments, which `Parser::open` and `Parser::simple_key` enforce. No contract
-  of `parse_events` states that nesting yet. The differential tests check nesting
-  of 0, 1, 79, 80, 81, 82 and 200 against the twin, and `differential_depth_bound`
-  the deepest document and one step past it.
-- **`Config::parse`'s contracts do not name the text.** No spec says which table a
-  text parses to, so the defaults contract is on `Config::from_table`, which
-  `Config::parse` calls with the table `document::parse` returned.
-  `Config::parse` states what holds of every configuration it returns: a one-line
-  organisation and unique repository ids. `differential_defaults` checks the
-  settings against the twin for every mix of missing, empty and set tables.
+- **The settings that are set are not stated.** `Config::parse` says what an
+  unset `[index]`, `[fetch]` or `[hosted]` gives, but not what a set
+  `max_text_bytes`, `poll_seconds` or `commit_seconds` gives. The integer goes
+  through `Integer::to_i64`/`to_u64` and `from_str_radix`, which have no contract
+  here that names the number. `differential_defaults` checks every mix of
+  missing, empty and set tables against the twin.
+- **The table is not tied to the text by a spec.** `config.document` is the
+  table `document::parse` returned for the text, but no spec says which table a
+  text parses to (there is no TOML grammar in `specs/`). The differential tests
+  compare that table with the twin's on the corpus.
+- **`on_key`'s `None` arm is argued, not proved.** After `close_key` there is
+  always a last key, since `current` held the first one, but `close_key` has no
+  contract that says so; the arm returns a "recursion limit" error.
+- **That the `organisation` key is present is implied, not stated.** The `read`
+  clause holds for every `name` with `TableString organisation_key name`, and
+  that premise holds for every `name` when the key is absent, so two different
+  names make it say the key is there. A separate presence clause would be easier for callers.
+- **`on_key` steps back over an event that is not part of a key.** Inside keys
+  the event parser emits only `SimpleKey`, `KeySep` and `Whitespace`, so on its
+  events this never happens and the builder reads what it read before. It lets
+  `on_key` leave the nesting count unchanged. No contract of `parse_events` states
+  the shape of a key; the corpus and the differential tests cover keys.
 
 ## Library gaps
 
