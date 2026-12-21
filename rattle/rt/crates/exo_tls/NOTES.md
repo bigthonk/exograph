@@ -51,6 +51,7 @@ checks them against `//rust/crates/exo_hkdf`.
 - `proofs/Keys.antt`: the HMAC key block and pads, and `expand_one` (HKDF-Expand of at
   most 32 bytes is the front of T(1)).
 - `proofs/Alpn.antt`: the ALPN choice is offered.
+- `proofs/Handshake.antt`: `handshake`'s `keyed` clause.
 - `proofs/Invariants.antt`, `proofs/Lib.antt`: loop invariants and answers.
 - `src/tests.rt`, `src/tests/*.rt`: the twin's tests and new ones.
 - `src/differential.rt`: differential tests against the twin.
@@ -107,16 +108,26 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
   (section 7.3).
 - `Transcript::current ≡ specs.transcript_hash messages`, SHA-256 of every message
   added, in order (`add` appends the message's bytes).
-- `handshake`'s `keyed` clause: on `Ok d`, `specs.ecdhe d.shared entropy.key d.server_share`
-  (the shared secret is the canonical encoding of RFC 7748's X25519 of our key and the
-  server's share, from `exo_x25519_rt::shared_secret`), and
-  `d.client_secret ≡ specs.client_application_traffic_secret d.shared d.transcript.1.messages`,
-  likewise for the server's. `d.transcript` is a `Seen` snapshot (no runtime cost) of
-  the transcript that the secrets were derived over, ClientHello to server Finished.
+- `handshake`'s `keyed` clause, on `Ok d`:
+  - `specs.ecdhe d.shared.1 entropy.key d.server_share.1`: the shared secret is the
+    canonical encoding of RFC 7748's X25519 of our key and the server's key share
+    (`exo_x25519_rt::shared_secret`'s contract);
+  - the client and server handshake traffic secrets are
+    `specs.{client,server}_handshake_traffic_secret d.shared.1 (ClientHello ++ ServerHello)`;
+  - `d.client_secret` and `d.server_secret` are
+    `specs.{client,server}_application_traffic_secret d.shared.1 (ClientHello ++ ServerHello ++ EncryptedExtensions ++ CertificateRequest ++ Certificate ++ CertificateVerify ++ server Finished)`,
+    with `CertificateRequest` empty when the server sent none.
+
+  Each message in `d` is a `Seen` snapshot (no runtime cost) of the bytes that the
+  driver read and added to the transcript, and the ClientHello is the one it wrote.
+  The transcript is the driver's own variable, and `read_message`'s `added` clause says
+  that each message read is appended to it. `proofs/Handshake.antt` follows it message
+  by message.
 - Planted-bug checks: changing opad to 93 in `specs.hmac`, or one byte of the
   `s hs traffic` label, fails the build at `keys-hmac` and
   `keys-impl-Schedule-handshake_traffic`; swapping the client's and the server's secret
-  in `keyed` fails it at `handshake`.
+  in `keyed` fails it at `handshake`, and so does leaving the CertificateRequest out of
+  the application secrets' transcript (there the error is grind's, on the proof).
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
@@ -154,11 +165,13 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   `exo_x509::verify_signature` for `Verdict(Signature, ..)`, call Rust-dialect crates
   with no contracts. The proofs show that `Connected` needs three passing verdicts, not
   that the chain and signature checks are right.
-- The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, and
-  `ct_eq` returning true implies equal bytes, but `handshake`'s contract does not state
-  that the server's Finished equals `verify_data` of the server handshake secret over
-  the transcript. It would need the verdict's boolean tied to the trace, beside the
-  `authenticated` clause.
+- The Finished MAC in a contract. `finished_mac` equals `specs.verify_data`, `ct_eq`
+  returning true implies equal bytes, and `keyed` names the server handshake secret, but
+  `handshake`'s contract does not state that the server's Finished body equals
+  `verify_data` of that secret over the transcript up to CertificateVerify. It would need
+  the verdict's boolean tied to the trace, beside the `authenticated` clause.
+- That the server's key share in `keyed` is the one in the ServerHello bytes:
+  `wire::server_hello` has no contract on the key it returns.
 - Totality of the driver (`handshake`, `connect_with`, `recv`, `send`, `Keys::seal`/
   `open`): they do IO or call the dialect crates above.
 - The received alert is not recorded in the trace. A handshake alert stops the driver
@@ -188,6 +201,8 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
 - `hkdf_label`, `expand_label` and `derive_secret` require lengths that fit their fields
   (output < 2^16 and at most 32, label ≤ 249, context ≤ 255), where the twin truncates
   with `as` casts. Every caller is within them.
+- The transcript is a local of `handshake`, passed to `read_message`, rather than a
+  field of the reader, so that the contract can follow it.
 - `TlsError` is `#[partial]`, because `exo_trust_rt::TrustError`'s derived `Drop` is.
 - `unix_now` clamps a clock past `i64::MAX` seconds to `i64::MAX`. The twin's `as i64`
   wraps there.
@@ -217,10 +232,13 @@ It carries to `handshake` (`alpn_offered`), `connect_with` (`alpn_offered`: the 
   hostile servers, cut and changed streams.
 - New tests for record headers, alerts, every state-machine transition, the 16-entry
   certificate limit, chains of 1 to 16 entries, and an alert after the handshake.
-- `differential_hmac_and_hkdf`: `keys.rt`'s HMAC, HKDF-Extract, HKDF-Expand (every
-  length 0 to 32), HKDF-Expand-Label and Derive-Secret against `//rust/crates/exo_hkdf`,
-  on keys and texts of 0 to 200 bytes around the 64-byte block, and the empty salt
-  against 32 zero bytes.
+- `differential_hmac_and_hkdf`: `keys.rt`'s HMAC, HKDF-Extract and HKDF-Expand (every
+  length 0 to 32) against `//rust/crates/exo_hkdf`, on keys and texts of 0 to 200 bytes
+  around the 64-byte block, and the empty salt against 32 zero bytes. For each of the
+  schedule's nine labels, `hkdf_label` is compared with the HkdfLabel bytes written out
+  in the test from RFC 8446 section 7.1, and `expand_label` (and `derive_secret` once)
+  with the twin's HKDF-Expand over those bytes. The RFC 8448 test checks the whole
+  schedule against the published secrets.
 - Six differential tests that run both crates on the same bytes and compare the outcome.
   On success they compare every byte written, the response, the chosen ALPN, and a read
   after `close`. On failure they compare the error text, every byte written, and what a

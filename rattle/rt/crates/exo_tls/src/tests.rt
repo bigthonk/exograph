@@ -1005,7 +1005,6 @@ fn certificate_chains_hold_1_to_16_entries() {
 fn handshake_reading(mock: &mut Mock) -> Handshake<'_, Mock> {
     Handshake {
         stream: mock,
-        transcript: Transcript::new(),
         buffer: Vec::new(),
         read_keys: None,
         ccs_dropped: 0,

@@ -396,12 +396,11 @@ pub struct TlsStream<S: Read + Write + Drop> {
     ghost within: { pending_at ≤ length pending },
 }
 
-/// The handshake in progress: the stream, the transcript and the handshake bytes read
-/// but not yet used.
+/// The handshake in progress: the stream and the handshake bytes read but not yet used.
+/// The transcript is the driver's own, so that its contract can follow it.
 #[derive(Drop)]
 struct Handshake<'a, S: Read + Write + Drop> {
     stream: &'a mut S,
-    transcript: Transcript,
     buffer: Vec<u8>,
     read_keys: Option<Keys>,
     /// How many ChangeCipherSpec records were dropped (section 5).
@@ -462,16 +461,19 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
         Ok(())
     }
 
-    /// Reads the next message and returns it whole. Adds it to the transcript.
+    /// Reads the next message and returns it whole. Adds it to `transcript`.
     #[unconfined]
-    fn read_message(&mut self) -> Result<(u8, Vec<u8>), TlsError>
+    fn read_message(&mut self, transcript: &mut Transcript) -> Result<(u8, Vec<u8>), TlsError>
         ensures whole {
             (m : _) → result ≡ Ok m
                 → (4 ≤ length m.1) × (length m.1 ≤ 4 + 131072) × (get_elem? m.1 0 ≡ Some m.0)
         }
+        ensures added {
+            (m : _) → result ≡ Ok m → transcript.new.messages ≡ transcript.old.messages ++ m.1
+        }
     {
         let (kind, message) = self.next_message()?;
-        self.transcript.add(&message);
+        transcript.add(&message);
         Ok((kind, message))
     }
 
@@ -558,12 +560,21 @@ struct Done {
     state: State,
     /// Every event of the handshake, in order.
     trace: Vec<Event>,
-    /// The X25519 shared secret and the server's key share it came from.
-    shared: keys::Secret,
-    server_share: [u8; 32],
-    /// The transcript that the application secrets were derived over: ClientHello up to
-    /// the server's Finished. Only the contracts see it.
-    transcript: Seen<Transcript>,
+    /// For the contracts only (a `Seen` takes no space): the X25519 shared secret and
+    /// the server's key share, the handshake traffic secrets, and each handshake message
+    /// as it went into the transcript (`certificate_request` is empty when the server
+    /// sent none).
+    shared: Seen<keys::Secret>,
+    server_share: Seen<[u8; 32]>,
+    client_handshake: Seen<keys::Secret>,
+    server_handshake: Seen<keys::Secret>,
+    client_hello: Seen<Vec<u8>>,
+    server_hello: Seen<Vec<u8>>,
+    encrypted_extensions: Seen<Vec<u8>>,
+    certificate_request: Seen<Vec<u8>>,
+    certificate: Seen<Vec<u8>>,
+    certificate_verify: Seen<Vec<u8>>,
+    server_finished: Seen<Vec<u8>>,
 }
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
@@ -609,9 +620,21 @@ fn handshake<S: Read + Write + Drop>(
     }
     ensures keyed {
         (d : _) → result ≡ Ok d
-            → specs.ecdhe d.shared entropy.now.key d.server_share
-              × (d.client_secret ≡ specs.client_application_traffic_secret d.shared d.transcript.1.messages)
-              × (d.server_secret ≡ specs.server_application_traffic_secret d.shared d.transcript.1.messages)
+            → specs.ecdhe d.shared.1 entropy.now.key d.server_share.1
+              × (d.client_handshake.1
+                  ≡ specs.client_handshake_traffic_secret d.shared.1 (d.client_hello.1 ++ d.server_hello.1))
+              × (d.server_handshake.1
+                  ≡ specs.server_handshake_traffic_secret d.shared.1 (d.client_hello.1 ++ d.server_hello.1))
+              × (d.client_secret
+                  ≡ specs.client_application_traffic_secret d.shared.1
+                      (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                        ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                        ++ d.server_finished.1))
+              × (d.server_secret
+                  ≡ specs.server_application_traffic_secret d.shared.1
+                      (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                        ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                        ++ d.server_finished.1))
     }
     ensures alpn_offered {
         (d : _) (p : List ℕ) → result ≡ Ok d → d.alpn ≡ Some p → specs.Offered config.now.alpn.now p
@@ -641,20 +664,17 @@ fn handshake<S: Read + Write + Drop>(
 
     let mut state = State::WaitServerHello;
     let mut trace: Vec<Event> = Vec::new();
-    let mut h = Handshake {
-        stream,
-        transcript: Transcript::new(),
-        buffer: Vec::new(),
-        read_keys: None,
-        ccs_dropped: 0,
-    };
-    h.transcript.add(&hello);
+    let mut h = Handshake { stream, buffer: Vec::new(), read_keys: None, ccs_dropped: 0 };
+    let mut transcript = Transcript::new();
+    transcript.add(&hello);
+    let client_hello = Seen::of(&hello);
 
     // ServerHello.
-    let (kind, server_hello) = h.read_message()?;
+    let (kind, server_hello) = h.read_message(&mut transcript)?;
     if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
+    let server_hello_seen = Seen::of(&server_hello);
     let server_key = lift(wire::server_hello(&server_hello[4..], &entropy.session_id))?;
     h.at_boundary()?;
     let shared = match exo_x25519_rt::shared_secret(&entropy.key, &server_key) {
@@ -662,33 +682,40 @@ fn handshake<S: Read + Write + Drop>(
         Err(_) => return Err(TlsError::Protocol("server's X25519 key is of small order")),
     };
     let schedule = Schedule::new(&shared);
-    let (client_hs, server_hs) = schedule.handshake_traffic(&h.transcript.current());
+    let (client_hs, server_hs) = schedule.handshake_traffic(&transcript.current());
+    let client_handshake = Seen::of(&client_hs);
+    let server_handshake = Seen::of(&server_hs);
     h.read_keys = Some(Keys::new(&server_hs));
     *write_keys = Some(Keys::new(&client_hs));
 
     // EncryptedExtensions.
-    let (kind, extensions) = h.read_message()?;
+    let (kind, extensions) = h.read_message(&mut transcript)?;
     if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
+    let encrypted_extensions = Seen::of(&extensions);
     let alpn = lift(wire::encrypted_extensions(&extensions[4..], sni.is_some(), config.alpn))?;
 
     // CertificateRequest, if any, then Certificate.
-    let (mut kind, mut message) = h.read_message()?;
+    let (mut kind, mut message) = h.read_message(&mut transcript)?;
     let mut requested = false;
+    let no_request: Vec<u8> = Vec::new();
+    let mut certificate_request = Seen::of(&no_request);
     if kind == wire::CERTIFICATE_REQUEST {
         if !advance(&mut state, &mut trace, Event::Got(kind)) {
             return Err(TlsError::Protocol("unexpected handshake message"));
         }
         lift(wire::certificate_request(&message[4..]))?;
         requested = true;
-        let next = h.read_message()?;
+        certificate_request = Seen::of(&message);
+        let next = h.read_message(&mut transcript)?;
         kind = next.0;
         message = next.1;
     }
     if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
+    let certificate = Seen::of(&message);
     let chain = lift(wire::certificate(&message[4..]))?;
     let trusted = exo_trust::verify_server(config.store, &chain, host, now);
     let passed = trusted.is_ok();
@@ -704,11 +731,12 @@ fn handshake<S: Read + Write + Drop>(
     };
 
     // CertificateVerify, over the transcript up to the Certificate.
-    let signed_hash = h.transcript.current();
-    let (kind, verify) = h.read_message()?;
+    let signed_hash = transcript.current();
+    let (kind, verify) = h.read_message(&mut transcript)?;
     if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
+    let certificate_verify = Seen::of(&verify);
     let (scheme, signature) = lift(wire::certificate_verify(&verify[4..]))?;
     let algorithm = lift(verify_algorithm(scheme, &leaf.public_key))?;
     let content = wire::verify_content(&signed_hash);
@@ -719,11 +747,12 @@ fn handshake<S: Read + Write + Drop>(
     }
 
     // The server's Finished, over the transcript up to CertificateVerify.
-    let finished_hash = h.transcript.current();
-    let (kind, finished) = h.read_message()?;
+    let finished_hash = transcript.current();
+    let (kind, finished) = h.read_message(&mut transcript)?;
     if !advance(&mut state, &mut trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
+    let server_finished = Seen::of(&finished);
     let expected = keys::finished_mac(&server_hs, &finished_hash);
     let mac_ok = keys::ct_eq(&finished[4..], &expected);
     if !advance(&mut state, &mut trace, Event::Verdict(Check::FinishedMac, mac_ok)) {
@@ -733,8 +762,7 @@ fn handshake<S: Read + Write + Drop>(
     if state != State::Connected {
         return Err(TlsError::Protocol("handshake did not finish"));
     }
-    let transcript = Seen::of(&h.transcript);
-    let (client_ap, server_ap) = schedule.application_traffic(&h.transcript.current());
+    let (client_ap, server_ap) = schedule.application_traffic(&transcript.current());
 
     // The client's flight: ChangeCipherSpec for middleboxes (appendix D.4), then, if
     // asked, an empty Certificate, then Finished, under the handshake keys.
@@ -744,11 +772,11 @@ fn handshake<S: Read + Write + Drop>(
         None => return Err(TlsError::Protocol("no handshake keys")),
     };
     if requested {
-        let certificate = wire::empty_certificate();
-        h.transcript.add(&certificate);
-        flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &certificate))?);
+        let empty = wire::empty_certificate();
+        transcript.add(&empty);
+        flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &empty))?);
     }
-    let mac = keys::finished_mac(&client_hs, &h.transcript.current());
+    let mac = keys::finished_mac(&client_hs, &transcript.current());
     flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &wire::message(wire::FINISHED, &mac)))?);
     if let Err(e) = h.stream.write_all(&flight) {
         return Err(TlsError::Io(e));
@@ -762,9 +790,17 @@ fn handshake<S: Read + Write + Drop>(
         alpn,
         state,
         trace,
-        shared,
-        server_share: server_key,
-        transcript,
+        shared: Seen::of(&shared),
+        server_share: Seen::of(&server_key),
+        client_handshake,
+        server_handshake,
+        client_hello,
+        server_hello: server_hello_seen,
+        encrypted_extensions,
+        certificate_request,
+        certificate,
+        certificate_verify,
+        server_finished,
     })
 }
 
@@ -803,7 +839,15 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     trace: _,
                     shared: _,
                     server_share: _,
-                    transcript: _,
+                    client_handshake: _,
+                    server_handshake: _,
+                    client_hello: _,
+                    server_hello: _,
+                    encrypted_extensions: _,
+                    certificate_request: _,
+                    certificate: _,
+                    certificate_verify: _,
+                    server_finished: _,
                 } = done;
                 Ok(TlsStream {
                     stream,

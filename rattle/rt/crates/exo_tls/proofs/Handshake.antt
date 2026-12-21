@@ -1,0 +1,108 @@
+-- handshake's `keyed` clause: the secrets are RFC 8446's, of the X25519 output and of
+-- the messages in the order they went into the transcript.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Handshake ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, [], inl, inr, ℕ, ◌≡◌, ◌++◌
+from Rattle.exo_tls_rt.crate.needs use handshake-returns-2-clause-keyed-goal
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_tls_rt.specs.Keys use ecdhe
+from Rattle.exo_x25519_rt.specs.Ladder use shared_secret_ok
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+pub handshake-returns-2-clause-keyed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-keyed-goal {𝓁}
+handshake-returns-2-clause-keyed _ known d ok =
+    let done = ap (unok d) ok in
+    -- The transcript, message by message.
+    let hello : List ℕ = known.client_hello-hello.result in
+    let sh : List ℕ = known.in_ok-kind.field-0.1 in
+    let ee : List ℕ = known.in_ok-kind-2.field-0.1 in
+    let third : List ℕ = known.in_ok-kind-3.field-0.1 in
+    let cr : List ℕ = known.if-kind-eq13.certificate_request.1 in
+    let cert : List ℕ = known.if-kind-eq13.message in
+    let cv : List ℕ = known.in_ok-kind-4.field-0.1 in
+    let fin : List ℕ = known.in_ok-kind-5.field-0.1 in
+    let m0 : known.borrow-add.new.messages ≡ hello =
+        grind (known.add.ensures.value, known.new-transcript.ensures.value, known.deref-3.ensures.value) in
+    let m1 : known.borrow-read_message.new.messages ≡ hello ++ sh =
+        known.read_message-kind.ensures.added _ known.in_ok-kind.is ∙ ap (λ t. t ++ sh) m0 in
+    let m2 : known.borrow-read_message-3.new.messages ≡ hello ++ sh ++ ee =
+        known.read_message-kind-2.ensures.added _ known.in_ok-kind-2.is ∙ ap (λ t. t ++ ee) m1 in
+    let m3 : known.borrow-read_message-5.new.messages ≡ hello ++ sh ++ ee ++ third =
+        known.read_message-kind-3.ensures.added _ known.in_ok-kind-3.is ∙ ap (λ t. t ++ third) m2 in
+    let m4 : known.if-kind-eq13.transcript.messages ≡ hello ++ sh ++ ee ++ cr ++ cert = elim known.if-kind-eq13.branch
+      [ inl way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ way.read_message-next.ensures.added _ way.in_ok-next.is
+          ∙ ap (λ t. t ++ way.in_ok-next.field-0.1) m3
+          ∙ grind (way.certificate_request-is, way.of-certificate_request-then-kind-eq13.ensures.value,
+                   way.message-is)
+      | inr way ↦
+          ap (λ t. t.messages) way.transcript-is
+          ∙ m3
+          ∙ ap (λ t. t ++ third) (sym (append-nil (hello ++ sh ++ ee)))
+          ∙ grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                   known.new-no_request.ensures.value, way.message-is)
+      ] in
+    let m5 : known.borrow-read_message-7.new.messages ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv =
+        known.read_message-kind-4.ensures.added _ known.in_ok-kind-4.is ∙ ap (λ t. t ++ cv) m4 in
+    let m6 : known.borrow-read_message-9.new.messages ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin =
+        known.read_message-kind-5.ensures.added _ known.in_ok-kind-5.is ∙ ap (λ t. t ++ fin) m5 in
+    -- What `d` holds.
+    let s : List ℕ = known.in-Ok-shared_secret.field-0 in
+    let d_shared : d.shared.1 ≡ s = sym (ap (λ x. x.shared.1) done) ∙ known.of.ensures.value in
+    let d_share : d.server_share.1 ≡ known.in_ok-server_key.field-0 =
+        sym (ap (λ x. x.server_share.1) done) ∙ known.of-2.ensures.value in
+    let d_hello : d.client_hello.1 ≡ hello =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_sh : d.server_hello.1 ≡ sh =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_ee : d.encrypted_extensions.1 ≡ ee =
+        sym (ap (λ x. x.encrypted_extensions.1) done) ∙ known.of-encrypted_extensions.ensures.value in
+    let d_cr : d.certificate_request.1 ≡ cr = sym (ap (λ x. x.certificate_request.1) done) in
+    let d_cert : d.certificate.1 ≡ cert =
+        sym (ap (λ x. x.certificate.1) done) ∙ known.of-certificate.ensures.value in
+    let d_cv : d.certificate_verify.1 ≡ cv =
+        sym (ap (λ x. x.certificate_verify.1) done) ∙ known.of-certificate_verify.ensures.value in
+    let d_fin : d.server_finished.1 ≡ fin =
+        sym (ap (λ x. x.server_finished.1) done) ∙ known.of-server_finished.ensures.value in
+    let d_chs : d.client_handshake.1 ≡ known.handshake_traffic-client_hs.result.0 =
+        sym (ap (λ x. x.client_handshake.1) done) ∙ known.of-client_handshake.ensures.value in
+    let d_shs : d.server_handshake.1 ≡ known.handshake_traffic-client_hs.result.1 =
+        sym (ap (λ x. x.server_handshake.1) done) ∙ known.of-server_handshake.ensures.value in
+    let d_cap : d.client_secret ≡ known.application_traffic-client_ap.result.0 =
+        sym (ap (λ x. x.client_secret) done) in
+    let d_sap : d.server_secret ≡ known.application_traffic-client_ap.result.1 =
+        sym (ap (λ x. x.server_secret) done) in
+    let hello_msgs : d.client_hello.1 ++ d.server_hello.1 ≡ hello ++ sh =
+        grind (d_hello, d_sh) in
+    let all_msgs : d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                     ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                     ++ d.server_finished.1
+                   ≡ hello ++ sh ++ ee ++ cr ++ cert ++ cv ++ fin =
+        grind (d_hello, d_sh, d_ee, d_cr, d_cert, d_cv, d_fin) in
+    -- The X25519 output.
+    let x : shared_secret_ok (Ok s) known.args.entropy.now.key known.in_ok-server_key.field-0 =
+        subst (λ r. shared_secret_ok r known.args.entropy.now.key known.in_ok-server_key.field-0)
+            known.in-Ok-shared_secret.is known.shared_secret.ensures.value in
+    let dh : ecdhe s known.args.entropy.now.key known.in_ok-server_key.field-0 = (x.0, x.2) in
+    ( subst (λ y. ecdhe d.shared.1 known.args.entropy.now.key y) (sym d_share)
+        (subst (λ z. ecdhe z known.args.entropy.now.key known.in_ok-server_key.field-0) (sym d_shared) dh)
+    , grind (d_chs, known.handshake_traffic-client_hs.ensures.value, known.new-schedule.ensures.value,
+             known.current.ensures.value, m1, hello_msgs, d_shared)
+    , grind (d_shs, known.handshake_traffic-client_hs.ensures.value, known.new-schedule.ensures.value,
+             known.current.ensures.value, m1, hello_msgs, d_shared)
+    , grind (d_cap, known.application_traffic-client_ap.ensures.value, known.new-schedule.ensures.value,
+             known.current-2.ensures.value, m6, all_msgs, d_shared)
+    , grind (d_sap, known.application_traffic-client_ap.ensures.value, known.new-schedule.ensures.value,
+             known.current-2.ensures.value, m6, all_msgs, d_shared)
+    )
