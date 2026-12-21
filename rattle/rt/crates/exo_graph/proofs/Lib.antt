@@ -47,7 +47,8 @@ pub from Rattle.exo_graph_rt.crate.proofs.Normal use
     facts-normalise-returns-clause-unnamed-3, facts-normalise-returns-clause-unnamed-4,
     facts-normalise-returns-clause-unnamed-5, facts-normalise-slot_of-slot-requires, facts-slot_of-loop-low-init,
     facts-slot_of-returns,
-    facts-order_by_id-loop-i-preserved, facts-order_by_id-loop-k-preserved, facts-order_by_id-returns
+    facts-order_by_id-loop-i-preserved, facts-order_by_id-loop-k-preserved, facts-order_by_id-returns,
+    facts-order_free-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Ids use csr-files_ok-returns, csr-sites_ok-returns, csr-syms_ok-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Packed use
     csr-enclosed_pairs-loop-site-preserved, csr-enclosed_pairs-returns-clause-unnamed-3,

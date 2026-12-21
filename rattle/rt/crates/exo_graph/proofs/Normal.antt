@@ -20,13 +20,15 @@ from Rattle.exo_graph_rt.crate.needs use
     facts-normalise-returns-clause-unnamed-2-goal, facts-normalise-returns-clause-unnamed-3-goal,
     facts-normalise-returns-clause-unnamed-4-goal, facts-normalise-returns-clause-unnamed-5-goal,
     facts-normalise-slot_of-slot-requires-goal, facts-slot_of-loop-low-init-goal, facts-slot_of-returns-goal,
-    facts-order_by_id-loop-i-preserved-goal, facts-order_by_id-loop-k-preserved-goal, facts-order_by_id-returns-goal
+    facts-order_by_id-loop-i-preserved-goal, facts-order_by_id-loop-k-preserved-goal, facts-order_by_id-returns-goal,
+    facts-order_free-returns-goal
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use is_eq, text_cmp
 from Rattle.exo_graph_rt.crate.proofs.Dirs use before_of_at_most, before_self, before_trans, gets_none, gets_some, ordering_cases
 from Rattle.exo_graph_rt.crate.proofs.Order use get_none
 from Rattle.exo_graph_rt.crate.proofs.Derived use each_perm, pushed
-from Rattle.exo_graph_rt.specs use Distinct, Has, KeyPrefix, KeySorted, OrderOf, Picked, SlotOf, SortedRel, TextAtMost, TextBefore, same_opt
+from Rattle.exo_graph_rt.specs use Distinct, Has, KeyPrefix, KeySorted, OrderOf, Picked, SameElems, SlotOf, SortedRel, TextAtMost, TextBefore, same_opt
+from RattleOwnership.References use RefValue
 from native.Bridge use le_prop
 from native.List use Perm-length-eq, get_elem?, length-append
 from std.List use Perm
@@ -918,3 +920,231 @@ facts-normalise-returns-clause-unnamed-5 known = λ n h.
         let both2 : Some w.2 ≡ Some en = sym he2 ∙ he in
         let ee : w.2 ≡ en = cc both2 in
         (t.0, there.0, there.1, rw (sym ee) (w.5, w.6, w.7, w.8)) )
+
+-- ---- Order does not matter: an accepted input's lists are fixed by its elements
+
+abbrev Strict : {S : Type 0} → (S → S → Type 0) → List S → Type 0
+Strict {S} Lt ys = (i j : ℕ) (x y : S) → i < j → get_elem? ys i ≡ Some x → get_elem? ys j ≡ Some y → Lt x y
+
+abbrev Covered : {S : Type 0} → List S → List S → Type 0
+Covered {S} ys zs = (j : ℕ) (y : S) → get_elem? ys j ≡ Some y → (m : ℕ) × (get_elem? zs m ≡ Some y)
+
+pub ref_inj : {A : Type 0} (a b : RefValue A) → a.now ≡ b.now → a ≡ b
+ref_inj {A} a b e = λ i. record { now = e i }
+
+head_or_after : {S : Type 0} (Lt : S → S → Type 0) (z : S) (zs : List S) (y : S) → Strict Lt (z ∷ zs)
+    → (m : ℕ) → get_elem? (z ∷ zs) m ≡ Some y → (z ≡ y) ⊎ Lt z y
+head_or_after {S} Lt z zs y s zero h = let e : z ≡ y = cc h in inl e
+head_or_after {S} Lt z zs y s (suc m) h = inr (s zero (suc m) z y (omega) refl h)
+
+tail_cov : {S : Type 0} (Lt : S → S → Type 0) → ((a : S) → Lt a a → ⊥) → (y : S) (ys : List S) (z : S) (zs : List S)
+    → y ≡ z → Strict Lt (y ∷ ys) → (j : ℕ) (w : S) → get_elem? ys j ≡ Some w
+    → (m : ℕ) → get_elem? (z ∷ zs) m ≡ Some w → (m2 : ℕ) × (get_elem? zs m2 ≡ Some w)
+tail_cov {S} Lt irr y ys z zs e s j w hw zero hz =
+    let zw : z ≡ w = cc hz in
+    let lt : Lt y w = s zero (suc j) y w (omega) refl hw in
+    absurd (irr y (subst (λ v. Lt y v) (sym (e ∙ zw)) lt))
+tail_cov {S} Lt irr y ys z zs e s j w hw (suc m) hz = (m, hz)
+
+-- Two lists in strictly ascending order with the same elements are equal.
+pub strict_unique : {S : Type 0} (Lt : S → S → Type 0) → ((a : S) → Lt a a → ⊥) → ((a b c : S) → Lt a b → Lt b c → Lt a c)
+    → (ys zs : List S) → Strict Lt ys → Strict Lt zs → Covered ys zs → Covered zs ys → ys ≡ zs
+strict_unique {S} Lt irr tr [] [] sy sz c1 c2 = refl
+strict_unique {S} Lt irr tr [] (z ∷ zs) sy sz c1 c2 =
+    let w = c2 zero z refl in
+    let none : get_elem? [] w.0 ≡ None = get_none [] w.0 (omega) in
+    let bad : None ≡ Some z = sym none ∙ w.1 in
+    absurd (cc bad)
+strict_unique {S} Lt irr tr (y ∷ ys) [] sy sz c1 c2 =
+    let w = c1 zero y refl in
+    let none : get_elem? [] w.0 ≡ None = get_none [] w.0 (omega) in
+    let bad : None ≡ Some y = sym none ∙ w.1 in
+    absurd (cc bad)
+strict_unique {S} Lt irr tr (y ∷ ys) (z ∷ zs) sy sz c1 c2 =
+    let a = c1 zero y refl in
+    let b = c2 zero z refl in
+    let e : y ≡ z = elim (head_or_after Lt z zs y sz a.0 a.1) [
+        | inl zy ↦ sym zy
+        | inr zlt ↦ elim (head_or_after Lt y ys z sy b.0 b.1) [
+            | inl yz ↦ yz
+            | inr ylt ↦ absurd (irr y (tr y z y ylt zlt))
+            ]
+        ] in
+    let rest : ys ≡ zs = strict_unique Lt irr tr ys zs
+        (λ i j x w lt hx hw. sy (suc i) (suc j) x w (omega lt) hx hw)
+        (λ i j x w lt hx hw. sz (suc i) (suc j) x w (omega lt) hx hw)
+        (λ j w hw. let t = c1 (suc j) w hw in tail_cov Lt irr y ys z zs e sy j w hw t.0 t.1)
+        (λ j w hw. let t = c2 (suc j) w hw in tail_cov Lt irr z zs y ys (sym e) sz j w hw t.0 t.1) in
+    λ i. e i ∷ rest i
+
+-- What one sorted match lists, the other does, when the inputs pair up and a match is fixed
+-- by its input.
+pub cov_of : {S T U : Type 0} (xs : List T) (zs : List U) (ys1 ys2 : List S)
+    (R1 : T → S → Type 0) (R2 : U → S → Type 0) (Lt : S → S → Type 0) (Same : T → U → Type 0)
+    → SortedRel R1 Lt xs ys1 → SortedRel R2 Lt zs ys2
+    → ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (u : U) × (get_elem? zs j ≡ Some u) × Same x u)
+    → ((x : T) (u : U) (y z : S) → Same x u → R1 x y → R2 u z → y ≡ z)
+    → Covered ys1 ys2
+cov_of {S} {T} {U} xs zs ys1 ys2 R1 R2 Lt Same s1 s2 same det = λ j y hy.
+    let a = s1.1 j y hy in
+    let b = same a.0 a.1 a.2 in
+    let c = s2.2 b.0 b.1 b.2 in
+    (c.0, subst (λ w. get_elem? ys2 c.0 ≡ Some w) (sym (det a.1 b.1 y c.1 b.3 a.3 c.3)) c.2)
+
+pub sorted_rel_unique : {S T U : Type 0} (xs : List T) (zs : List U) (ys1 ys2 : List S)
+    (R1 : T → S → Type 0) (R2 : U → S → Type 0) (Lt : S → S → Type 0) (Same : T → U → Type 0)
+    → SortedRel R1 Lt xs ys1 → SortedRel R2 Lt zs ys2
+    → ((a : S) → Lt a a → ⊥) → ((a b c : S) → Lt a b → Lt b c → Lt a c)
+    → ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (u : U) × (get_elem? zs j ≡ Some u) × Same x u)
+    → ((j : ℕ) (u : U) → get_elem? zs j ≡ Some u → (i : ℕ) × (x : T) × (get_elem? xs i ≡ Some x) × Same x u)
+    → ((x : T) (u : U) (y z : S) → Same x u → R1 x y → R2 u z → y ≡ z)
+    → ys1 ≡ ys2
+sorted_rel_unique {S} {T} {U} xs zs ys1 ys2 R1 R2 Lt Same s1 s2 irr tr fwd back det =
+    strict_unique Lt irr tr ys1 ys2 s1.0 s2.0
+      (cov_of xs zs ys1 ys2 R1 R2 Lt Same s1 s2 fwd det)
+      (cov_of zs xs ys2 ys1 R2 R1 Lt (λ u x. Same x u) s2 s1
+        (λ j u hu. let w = back j u hu in (w.0, w.1, w.2, w.3))
+        (λ u x z y s r2 r1. sym (det x u y z s r1 r2)))
+
+pub keysorted_unique : {S T : Type 0} (xs zs : List T) (ys1 ys2 : List S) (view : S → T) (key : T → ℕ)
+    → ((a b : S) → view a ≡ view b → a ≡ b) → SameElems xs zs
+    → KeySorted view key xs ys1 → KeySorted view key zs ys2 → ys1 ≡ ys2
+keysorted_unique {S} {T} xs zs ys1 ys2 view key inj same k1 k2 =
+    sorted_rel_unique xs zs ys1 ys2 (λ x y. view y ≡ x) (λ x y. view y ≡ x) (λ a b. key (view a) < key (view b)) (λ x u. x ≡ u)
+      k1.0 k2.0 (λ a lt. omega lt) (λ a b c ab bc. omega (ab, bc))
+      (λ i x hx. let w = same.0 i x hx in (w.0, x, w.1, refl))
+      (λ j u hu. let w = same.1 j u hu in (w.0, u, w.1, refl))
+      (λ x u y z xu r1 r2. inj y z (r1 ∙ xu ∙ sym r2))
+
+pub prefix_unique : {S T : Type 0} (xs zs : List T) (ys1 ys2 : List S) (view : S → T) (key : T → ℕ)
+    → ((a b : S) → view a ≡ view b → a ≡ b) → SameElems xs zs
+    → KeyPrefix view key xs ys1 → KeyPrefix view key zs ys2 → ys1 ≡ ys2
+prefix_unique {S} {T} xs zs ys1 ys2 view key inj same p1 p2 =
+    let strict : (ys : List S) → ((j : ℕ) (y : S) → get_elem? ys j ≡ Some y → key (view y) ≡ j)
+        → Strict (λ a b. key (view a) < key (view b)) ys =
+        λ ys at i j x y lt hx hy. let a = at i x hx in let b = at j y hy in omega (a, b, lt) in
+    -- One prefix is covered by the other, when their keys come from lists with the same elements.
+    let cover : (ua ub : List S) (xa xb : List T) → SameElems xa xb → KeyPrefix view key xa ua → KeyPrefix view key xb ub
+        → Covered ua ub =
+        λ ua ub xa xb sm pa pb j y hy.
+          let ky = pa.0 j y hy in
+          let ina = pa.1 j y hy in
+          let inb = sm.0 ina.0 (view y) ina.1 in
+          let c : (j < length ub) ⊎ (length ub ≤ j) = omega in
+          elim c [
+          | inl lt ↦
+              let there = has_some ub j lt in
+              let kz = pb.0 j there.0 there.1 in
+              let inz = pb.1 j there.0 there.1 in
+              let same_pos = pb.3 inb.0 inz.0 (view y) (view there.0) inb.1 inz.1 (ky ∙ sym kz) in
+              let moved = subst (λ m. get_elem? xb m ≡ Some (view there.0)) (sym same_pos) inz.1 in
+              let vv : view y ≡ view there.0 = let both : Some (view y) ≡ Some (view there.0) = sym inb.1 ∙ moved in cc both in
+              (j, subst (λ w. get_elem? ub j ≡ Some w) (sym (inj y there.0 vv)) there.1)
+          | inr ge ↦
+              -- `ua` reaches past the end of `ub`: its element at `length ub` is in `xb`, with that key.
+              let ba = at_bound ua j hy in
+              let there = has_some ua (length ub) (omega (ge, ba)) in
+              let kn = pa.0 (length ub) there.0 there.1 in
+              let inn = pa.1 (length ub) there.0 there.1 in
+              let inbn = sm.0 inn.0 (view there.0) inn.1 in
+              absurd (pb.2 inbn.0 (view there.0) inbn.1 kn)
+          ] in
+    strict_unique (λ a b. key (view a) < key (view b)) (λ a lt. omega lt) (λ a b c ab bc. omega (ab, bc)) ys1 ys2
+      (strict ys1 p1.0) (strict ys2 p2.0)
+      (cover ys1 ys2 xs zs same p1 p2)
+      (cover ys2 ys1 zs xs (same.1, same.0) p2 p1)
+
+pub same_opt_unique : {S T : Type 0} (a b : Option S) (e1 e2 : Option T) (view : S → T)
+    → ((x y : S) → view x ≡ view y → x ≡ y) → e1 ≡ e2 → same_opt view a e1 → same_opt view b e2 → a ≡ b
+same_opt_unique {S} {T} None None e1 e2 view inj ee ha hb = refl
+same_opt_unique {S} {T} None (Some b) None None view inj ee ha hb = absurd hb
+same_opt_unique {S} {T} None (Some b) None (Some v) view inj ee ha hb = absurd (cc ee)
+same_opt_unique {S} {T} None (Some b) (Some u) e2 view inj ee ha hb = absurd ha
+same_opt_unique {S} {T} (Some a) None None e2 view inj ee ha hb = absurd ha
+same_opt_unique {S} {T} (Some a) None (Some u) None view inj ee ha hb = absurd (cc ee)
+same_opt_unique {S} {T} (Some a) None (Some u) (Some v) view inj ee ha hb = absurd hb
+same_opt_unique {S} {T} (Some a) (Some b) None e2 view inj ee ha hb = absurd ha
+same_opt_unique {S} {T} (Some a) (Some b) (Some u) None view inj ee ha hb = absurd hb
+same_opt_unique {S} {T} (Some a) (Some b) (Some u) (Some v) view inj ee ha hb =
+    let uv : u ≡ v = cc ee in
+    ap Some (inj a b (ha ∙ uv ∙ sym hb))
+
+pub slot_unique : {B : Type 0} (key : B → ℕ) (bl1 bl2 : List B) (b1 b2 s1 s2 : ℕ) → bl1 ≡ bl2 → b1 ≡ b2
+    → ((i j : ℕ) (x y : B) → 1 ≤ i → i < j → get_elem? bl1 i ≡ Some x → get_elem? bl1 j ≡ Some y → key x < key y)
+    → SlotOf key bl1 b1 s1 → SlotOf key bl2 b2 s2 → s1 ≡ s2
+slot_unique {B} key bl1 bl2 b1 b2 s1 s2 el eb strict h1 h2 =
+    let h2b : SlotOf key bl1 b1 s2 = subst (λ l. SlotOf key l b1 s2) (sym el) (subst (λ v. SlotOf key bl2 v s2) (sym eb) h2) in
+    elim h1 [
+    | inl a ↦ elim h2b [
+        | inl b ↦ a.0 ∙ sym b.0
+        | inr b ↦ absurd (a.1 s2 b.1 b.0 b.2 b.3)
+        ]
+    | inr a ↦ elim h2b [
+        | inl b ↦ absurd (b.1 s1 a.1 a.0 a.2 a.3)
+        | inr b ↦
+            let c : (s1 < s2) ⊎ ((s2 < s1) ⊎ (s1 ≡ s2)) = omega in
+            elim c [
+            | inl lt ↦ absurd (omega (strict s1 s2 a.1 b.1 a.0 lt a.2 b.2, a.3, b.3))
+            | inr d ↦ elim d [
+                | inl gt ↦ absurd (omega (strict s2 s1 b.1 a.1 b.0 gt b.2 a.2, a.3, b.3))
+                | inr e ↦ e
+                ]
+            ]
+        ]
+    ]
+
+-- Strictly ascending after the first place.
+pub strict_after : {B : Type 0} (key : B → ℕ) (l : List B)
+    → ((i j : ℕ) (x y : B) → i < j → get_elem? (drop 1 l) i ≡ Some x → get_elem? (drop 1 l) j ≡ Some y → key x < key y)
+    → (i j : ℕ) (x y : B) → 1 ≤ i → i < j → get_elem? l i ≡ Some x → get_elem? l j ≡ Some y → key x < key y
+strict_after {B} key l s i j x y one lt hx hy =
+    let ii : i ≡ suc (i - 1) = omega one in
+    let jj : j ≡ suc (j - 1) = omega (one, lt) in
+    s (i - 1) (j - 1) x y (omega (one, lt))
+      (drop1_at l (i - 1) ∙ subst (λ m. get_elem? l m ≡ Some x) ii hx)
+      (drop1_at l (j - 1) ∙ subst (λ m. get_elem? l m ≡ Some y) jj hy)
+
+pub cons_drop : {A : Type 0} (l : List A) (x : A) → get_elem? l 0 ≡ Some x → l ≡ x ∷ drop 1 l
+cons_drop {A} [] x h = let bad : None ≡ Some x = sym (get_none [] 0 (omega)) ∙ h in absurd (cc bad)
+cons_drop {A} (y ∷ ys) x h = let e : y ≡ x = cc h in λ i. e i ∷ ys
+
+pub facts-order_free-returns {𝓁} : facts-order_free-returns-goal {𝓁}
+facts-order_free-returns known =
+    let r = known.requires in
+    let N1 = known.args.normal.now in
+    let N2 = known.args.normal_2.now in
+    let F1 = known.args.facts.now in
+    let F2 = known.args.facts_2.now in
+    let E1 = known.args.snapshot.now.entries in
+    let E2 = known.args.snapshot_2.now.entries in
+    let h1 = r.unnamed-3 in
+    let h2 = r.unnamed-8 in
+    let tails : drop 1 N1.blobs ≡ drop 1 N2.blobs =
+        sorted_rel_unique F1 F2 (drop 1 N1.blobs) (drop 1 N2.blobs) _ _ _
+          (λ f g. (f.blob ≡ g.blob) × SameElems f.syms g.syms × SameElems f.refs g.refs × SameElems f.deps g.deps)
+          r.unnamed-5 r.unnamed-10 (λ a lt. omega lt) (λ a b c ab bc. omega (ab, bc))
+          r.unnamed-2.0 r.unnamed-2.1
+          (λ f g y z s r1 r2.
+            let pb : y.blob ≡ z.blob = r1.0 ∙ s.0 ∙ sym r2.0 in
+            let ps = prefix_unique f.syms g.syms y.syms z.syms (λ v. v.now) (λ v. v.local_id) (λ a b e. ref_inj a b e) s.1 r1.1 r2.1 in
+            let pr = keysorted_unique f.refs g.refs y.refs z.refs (λ v. v.now) (λ v. v.local_id) (λ a b e. ref_inj a b e) s.2 r1.2 r2.2 in
+            let pd = keysorted_unique f.deps g.deps y.deps z.deps (λ v. v.now) (λ v. v.local_id) (λ a b e. ref_inj a b e) s.3 r1.3 r2.3 in
+            λ i. record { blob = pb i; syms = ps i; refs = pr i; deps = pd i }) in
+    let heads : h1.0 ≡ h2.0 =
+        λ i. record { blob = (h1.2 ∙ sym h2.2) i; syms = (h1.3 ∙ sym h2.3) i; refs = (h1.4 ∙ sym h2.4) i; deps = (h1.5 ∙ sym h2.5) i } in
+    let blobs : N1.blobs ≡ N2.blobs =
+        cons_drop N1.blobs h1.0 h1.1 ∙ (λ i. heads i ∷ tails i) ∙ sym (cons_drop N2.blobs h2.0 h2.1) in
+    let strict1 = strict_after (λ b. b.blob) N1.blobs r.unnamed-5.0 in
+    let files : N1.files ≡ N2.files =
+        sorted_rel_unique E1 E2 N1.files N2.files _ _ _ (λ x u. x ≡ u)
+          r.unnamed-7 r.unnamed-12 (λ a lt. before_self a.path.now lt) (λ a b c ab bc. before_trans a.path.now b.path.now c.path.now ab bc)
+          (λ i x hx. let w = r.unnamed-1.0 i x hx in (w.0, x, w.1, refl))
+          (λ j u hu. let w = r.unnamed-1.1 j u hu in (w.0, u, w.1, refl))
+          (λ e u fl fl2 eu r1 r2.
+            let pp : fl.path ≡ fl2.path = ref_inj fl.path fl2.path (r1.0 ∙ ap (λ w. w.path) eu ∙ sym r2.0) in
+            let pb : fl.blob ≡ fl2.blob = r1.1 ∙ ap (λ w. w.blob) eu ∙ sym r2.1 in
+            let pl : fl.lang ≡ fl2.lang = same_opt_unique fl.lang fl2.lang e.lang u.lang (λ v. v.now) (λ a b q. ref_inj a b q)
+                (ap (λ w. w.lang) eu) r1.2 r2.2 in
+            let ps : fl.slot ≡ fl2.slot = slot_unique (λ b. b.blob) N1.blobs N2.blobs fl.blob fl2.blob fl.slot fl2.slot blobs pb strict1 r1.3 r2.3 in
+            λ i. record { path = pp i; lang = pl i; blob = pb i; slot = ps i }) in
+    λ i. record { files = files i; blobs = blobs i }

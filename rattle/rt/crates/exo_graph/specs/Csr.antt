@@ -218,3 +218,15 @@ same_opt {S} {T} view None None = ⊤
 same_opt {S} {T} view (Some a) (Some b) = view a ≡ b
 same_opt {S} {T} view (Some a) None = ⊥
 same_opt {S} {T} view None (Some b) = ⊥
+
+-- Each element of one list is an element of the other.
+abbrev pub SameElems : {T : Type 0} → List T → List T → Type 0
+SameElems {T} xs ys =
+    ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (get_elem? ys j ≡ Some x))
+  × ((j : ℕ) (y : T) → get_elem? ys j ≡ Some y → (i : ℕ) × (get_elem? xs i ≡ Some y))
+
+-- Each element of one list has a partner in the other, by `R`.
+abbrev pub SameUpTo : {T : Type 0} → (T → T → Type 0) → List T → List T → Type 0
+SameUpTo {T} R xs ys =
+    ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (y : T) × (get_elem? ys j ≡ Some y) × R x y)
+  × ((j : ℕ) (y : T) → get_elem? ys j ≡ Some y → (i : ℕ) × (x : T) × (get_elem? xs i ≡ Some x) × R x y)

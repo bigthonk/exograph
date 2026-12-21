@@ -435,3 +435,67 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
     }
     Ok(Normal { files, blobs })
 }
+
+/// What `normalise` ensures of an accepted input fixes its result: two inputs whose lists hold
+/// the same elements (the facts of a blob compared list by list, as sets) give the same
+/// `Normal`. Each `requires` group below is `normalise`'s `ensures` for one of them. A proof
+/// only: nothing calls it.
+#[total]
+fn order_free<'a>(
+    snapshot: &'a Snapshot,
+    facts: &'a [BlobFacts],
+    normal: &Normal<'a>,
+    snapshot_2: &'a Snapshot,
+    facts_2: &'a [BlobFacts],
+    normal_2: &Normal<'a>,
+)
+    requires { specs.SameElems snapshot.now.entries snapshot_2.now.entries }
+    requires {
+        specs.SameUpTo
+          (λ (f : _) (g : _). (f.blob ≡ g.blob) × specs.SameElems f.syms g.syms
+            × specs.SameElems f.refs g.refs × specs.SameElems f.deps g.deps)
+          facts.now facts_2.now
+    }
+    requires {
+        (b : _) × (get_elem? normal.now.blobs 0 ≡ Some b) × (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ [])
+    }
+    requires { specs.Distinct (λ (f : _). f.blob) facts.now }
+    requires {
+        specs.SortedRel
+          (λ (f : _) (b : _). (b.blob ≡ f.blob)
+            × specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+          (λ (a : _) (b : _). a.blob < b.blob) facts.now (drop 1 normal.now.blobs)
+    }
+    requires { specs.Distinct (λ (e : _). e.path) snapshot.now.entries }
+    requires {
+        specs.SortedRel
+          (λ (e : _) (f : _). (f.path.now ≡ e.path) × (f.blob ≡ e.blob)
+            × specs.same_opt (λ (l : _). l.now) f.lang e.lang
+            × specs.SlotOf (λ (b : _). b.blob) normal.now.blobs f.blob f.slot)
+          (λ (a : _) (b : _). specs.TextBefore a.path.now b.path.now) snapshot.now.entries normal.now.files
+    }
+    requires {
+        (b : _) × (get_elem? normal_2.now.blobs 0 ≡ Some b) × (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ [])
+    }
+    requires { specs.Distinct (λ (f : _). f.blob) facts_2.now }
+    requires {
+        specs.SortedRel
+          (λ (f : _) (b : _). (b.blob ≡ f.blob)
+            × specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+            × specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+          (λ (a : _) (b : _). a.blob < b.blob) facts_2.now (drop 1 normal_2.now.blobs)
+    }
+    requires { specs.Distinct (λ (e : _). e.path) snapshot_2.now.entries }
+    requires {
+        specs.SortedRel
+          (λ (e : _) (f : _). (f.path.now ≡ e.path) × (f.blob ≡ e.blob)
+            × specs.same_opt (λ (l : _). l.now) f.lang e.lang
+            × specs.SlotOf (λ (b : _). b.blob) normal_2.now.blobs f.blob f.slot)
+          (λ (a : _) (b : _). specs.TextBefore a.path.now b.path.now) snapshot_2.now.entries normal_2.now.files
+    }
+    ensures { normal.now ≡ normal_2.now }
+{
+}
