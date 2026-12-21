@@ -68,6 +68,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const seen = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
+  const replayingRef = useRef(false);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -96,6 +97,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);
+          if (seen.current.size > MAX_EVENTS * 2) {
+            seen.current = new Set([...seen.current].slice(seen.current.size - MAX_EVENTS));
+          }
           setEvents((prev) => {
             const next = [...prev, event].sort((a, b) => {
               if (a.t !== b.t) return a.t < b.t ? -1 : 1;
@@ -105,7 +109,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           });
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
           if (!hiddenOwn) {
-            if (!pausedRef.current && !sessionLocked.current) setSession(event.session);
+            if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
+              setSession(event.session);
+            }
             if (opened.current && pausedRef.current) setHeld((n) => n + 1);
             if (opened.current) {
               const now = Date.now();
@@ -177,6 +183,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       window.clearTimeout(replayTimer.current);
       replayTimer.current = null;
     }
+    replayingRef.current = false;
     setReplaying(false);
     setReplayed(null);
   }, []);
@@ -185,12 +192,14 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     stopReplay();
     const steps = visibleOf(events, showOwn, session);
     if (steps.length === 0) return;
+    replayingRef.current = true;
     setReplaying(true);
     setReplayed([]);
     let i = 0;
     const play = () => {
       const step = steps[i];
       if (!step) {
+        replayingRef.current = false;
         setReplaying(false);
         setReplayed(null);
         replayTimer.current = null;

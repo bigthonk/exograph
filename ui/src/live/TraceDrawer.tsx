@@ -90,7 +90,7 @@ export function TraceDrawer({
   const panelId = `${titleId}-panel`;
   const handleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLOListElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -136,10 +136,10 @@ export function TraceDrawer({
 
   useEffect(() => {
     if (!open || trace.paused || trace.visible.length === 0) return;
-    const list = listRef.current;
-    if (!list) return;
-    list.scrollTop = list.scrollHeight;
-  }, [open, trace.paused, trace.visible.length]);
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
 
   const latest = trace.latest;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
@@ -228,7 +228,7 @@ export function TraceDrawer({
               </Button>
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
@@ -248,7 +248,7 @@ export function TraceDrawer({
               />
             ) : (
               <div role="log" aria-live="off" aria-label="Live trace">
-                <ol ref={listRef} className="flex flex-col">
+                <ol className="flex flex-col">
                   {trace.visible.map((event) => {
                     const key = `${event.session}-${String(event.seq)}`;
                     return (

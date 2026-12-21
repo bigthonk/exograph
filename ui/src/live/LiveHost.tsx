@@ -62,10 +62,9 @@ export function LiveHost({
 
   const select = useCallback(
     (event: LiveEvent) => {
-      trace.setSession(event.session);
       onSelect?.(event);
     },
-    [onSelect, trace],
+    [onSelect],
   );
 
   if (!served) return null;
