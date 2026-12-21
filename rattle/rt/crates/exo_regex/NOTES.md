@@ -19,11 +19,11 @@ plain Rattle too: the class sets, the Unicode lookups, the syntax tree's helpers
 error constructors are `#[total]`, with no contract beyond that. Every function from
 the text of a pattern to its matches is `#[total]`, `Regex::new` included. The error
 type is plain Rattle too, and its text (`Error::text`, what `Display` writes) is
-`#[total]`; so are the constant tables, and `Debug` for the trees (`show.rt`). The one
-module left in the Rust dialect (`#![dialect(Rust)]`: proved free of undefined
-behaviour and of IO, no contracts) is `equal.rt`, `PartialEq` for the syntax tree and
-the lowered tree, until its laws are proved (see the plan); the tests are dialect code
-too, since they call the twin.
+`#[total]`; the constant tables and `Debug` for the trees (`show.rt`) are plain Rattle
+too. The one module left in the Rust dialect (`#![dialect(Rust)]`: proved free of
+undefined behaviour and of IO, no contracts) is `equal.rt`, `PartialEq` for the syntax
+tree and the lowered tree, until its laws are proved (see the plan); the tests are
+dialect code too, since they call the twin.
 
 | File | Dialect | What |
 |---|---|---|
