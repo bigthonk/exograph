@@ -199,7 +199,8 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
 
 ## Deliberate differences from the twin
 
-The differential tests check that these give the same results on the same inputs.
+The differential tests check that these give the same results on the same inputs,
+except where a point below names an input on which they differ.
 
 - **`Source` is a list, not a trait.** The twin reads commits on demand through its
   `Source` trait (git on disk, or `MemRepo`). Here a `Source` holds the commits up front,
@@ -214,10 +215,13 @@ The differential tests check that these give the same results on the same inputs
   position in the source (`Vec<bool>`) and sorted lists searched by halving, so the
   walks' measures are counts of clear flags.
 - **Sorting by binary insertion.** The twin sorts with `sort_by` and `sort_unstable`.
-  Here every sorted list is built by `insert_sorted`/`insert_new` into a list that is
+  Here every sorted list of the commit graph (`order.rt`, `ingest.rt`, `lookup.rt`) is built by `insert_sorted`/`insert_new` into a list that is
   sorted at each step, which is what the proofs reason about. That is O(n log n)
   comparisons but O(n²) element moves; `std` has no verified O(n log n) sort yet (see
   Library gaps). `extend` re-sorts all of `by_oid` rather than merging the new numbers in.
+  The codec's search for repeated strings and `postings::run_from` call `std`'s
+  `sort_unstable` (no contract is needed of it there: its output is only compared, and
+  the tests check it against the twin).
 - **2^32 - 1 commits, not 2^32.** The twin numbers a commit 0xffff_ffff, which is also
   its `NONE`; here numbering stops one short, and a source of more commits is refused.
 - **Ids are 33 bytes.** `Oid` is the 32 bytes padded with zeros and then the kind (0 for
