@@ -452,6 +452,37 @@ fn differential_defaults()
     }
 }
 
+/// Integer settings written every way TOML allows, and some it does not: the same
+/// value or the same refusal from both crates. These go through `Integer::to_natural`,
+/// the digit reader whose contract names the number.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_integer_settings()
+    panics_only_if { ⊤ }
+{
+    let numbers = [
+        "0", "+0", "-0", "-00", "7", "+7", "-1", "-7", "1_000", "+1_000_000", "007", "0x1F", "0xff",
+        "0xDEAD_beef", "0XFF", "0x", "-0x1", "+0x1", "0o17", "0o8", "0b101", "0b2", "0b_1",
+        "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+        "-9223372036854775809", "18446744073709551615", "18446744073709551616",
+        "0xFFFFFFFFFFFFFFFF", "0x1_0000_0000_0000_0000", "0o1777777777777777777777",
+        "0o2000000000000000000000", "0b1111111111111111111111111111111111111111111111111111111111111111",
+        "170141183460469231731687303715884105727", "340282366920938463463374607431768211456",
+        "4294967295", "4294967296", "1e3", "1.0", "\"9\"", "true", "[]", "[7]", "[7, 8]", "[\"7\"]",
+        "{}", "{max_text_bytes = 3}",
+    ];
+    for number in numbers {
+        let base = "schema = 2\norganisation = \"alex\"\n";
+        same_doc(&format!("{base}[index]\nmax_text_bytes = {number}\n"));
+        same_doc(&format!("{base}[fetch]\npoll_seconds = {number}\n"));
+        same_doc(&format!("{base}[hosted]\ncommit_seconds = {number}\n"));
+        same_doc(&format!("{base}index = [{number}]\n"));
+        same_doc(&format!("{base}index = {number}\n"));
+        same_doc(&format!("schema = {number}\norganisation = \"alex\"\n"));
+    }
+}
+
 /// Hostile mutations of a few seeds: both crates accept or refuse together.
 #[test]
 #[partial]

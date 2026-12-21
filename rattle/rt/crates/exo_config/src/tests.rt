@@ -543,6 +543,33 @@ kind = "human"
 #[test]
 #[partial]
 #[unconfined]
+fn integer_settings_read_every_radix() {
+    let cases = [
+        ("0xff", 255u64),
+        ("0o17", 15),
+        ("0b101", 5),
+        ("+7", 7),
+        ("-0", 0),
+        ("1_000", 1000),
+        ("0xDEAD_beef", 0xdead_beef),
+        ("18446744073709551615", u64::MAX),
+        ("0xFFFFFFFFFFFFFFFF", u64::MAX),
+    ];
+    let base = "schema = 2\norganisation = \"alex\"\n";
+    for (text, want) in cases {
+        let c = Config::parse(&format!("{base}[fetch]\npoll_seconds = {text}\n")).unwrap();
+        assert_eq!(c.poll_seconds, want, "{text}");
+        let c = Config::parse(&format!("{base}index = [{text}]\n")).unwrap();
+        assert_eq!(c.max_text_bytes, want, "{text}");
+    }
+    for text in ["-1", "18446744073709551616", "0x1_0000_0000_0000_0000"] {
+        assert!(Config::parse(&format!("{base}[fetch]\npoll_seconds = {text}\n")).is_err(), "{text}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
 fn hosted_commit_seconds_is_a_schema_2_setting() {
     let c = Config::parse(&format!("{SCHEMA_2_EXAMPLE}[hosted]\ncommit_seconds = 5\n")).unwrap();
     assert_eq!(c.commit_seconds, 5);

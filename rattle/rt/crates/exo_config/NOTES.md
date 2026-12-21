@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,210 lines of code besides the tests (1,067), the differential tests
-(807) and the corpus (1,287). The specs are 413 lines and the proofs 2,313. A later
+The crate is 6,329 lines of code besides the tests (1,094), the differential tests
+(838) and the corpus (1,287). The specs are 511 lines and the proofs 2,505. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -66,6 +66,31 @@ the tests theorem. No goal uses `proved = False`.
   `proofs/Invariants.antt`; `raw-read_config-loop-key-preserved` in
   `proofs/Lib.antt` shows that the arm for `"index"`, `"fetch"` or `"hosted"` reads
   `None` from an unset table.
+- **The value of each setting, set or not.** `Config::parse` ensures
+  (`settings`) that `config.max_text_bytes` is
+  `or_default (table_setting index_key max_text_bytes_key config.document.1)
+  default_max_text_bytes`, and the same for `poll_seconds` under `[fetch]` and
+  `commit_seconds` under `[hosted]`. `table_setting` (`specs/Lib.antt`) folds over
+  the root's entries as `read_config` does: the last `index` entry's struct, whose
+  value is the number under its `max_text_bytes` key, or its first element when
+  it is written as an array; a missing or empty struct gives none, and then the
+  default. The number is `specs.natural_of radix digits`: an optional `+`, or `-`
+  for `-0` only, and then at least one digit of the radix, read as
+  `char::to_digit` reads them. `Integer::to_natural` (`src/value.rt`) reads it
+  digit by digit with `checked_mul`/`checked_add`, in place of `toml`'s
+  `i64::from_str_radix` and then `u64::from_str_radix`, and ensures
+  `Some v → natural_of radix digits ≡ Some v`. `read_unsigned` and `read_u64`
+  ensure `Ok v → item_natural item ≡ Some v`, `read_one_u64` ensures
+  `Ok r → r ≡ item_setting field item`, and `read_config` ensures each raw
+  setting is `table_setting` of the root. Their loops carry the fold over the
+  entries still to read (`last_of … whole ≡ last_of … value left`) and that the
+  iterator counts them, so the loop ends with every entry read. The only hand
+  answer is `read_config`'s loop step (`proofs/Lib.antt`, `step_setting`,
+  `skip_cond`, `hit_cond`, `other_key`): each arm's key is one literal, which is
+  or is not the setting's key. `differential_integer_settings` compares the value
+  or the refusal with the twin for 48 integer texts (every radix, signs, `_`,
+  the `i64` and `u64` limits and one past them, `i128`/`u128` sizes, and
+  non-integers) in the three tables, the array form and `schema`.
 - **`Config::parse`, about the table it read.** `Config` carries
   `document: Seen<Table>`, which takes no space and holds nothing at run time.
   `from_table` sets it to the table it read (`ensures source`). The field is
@@ -207,7 +232,7 @@ dump of the values, including spans and the table flags.
 
 ## Differences from the twin
 
-- `Integer::to_i64`, `to_u64`, `to_i128` and `to_u128` return `None` when
+- `Integer::to_natural`, `to_i64`, `to_u64`, `to_i128` and `to_u128` return `None` when
   `radix` is outside 2–36. The twin calls `from_str_radix`, which panics there.
   `Integer`'s fields are public, so a caller can build such a value. A panic
   aborts in Rattle, so the native functions return `None`. Every integer the
@@ -227,12 +252,11 @@ dump of the values, including spans and the table flags.
 
 No goal uses `proved = False`. These are things the contracts do not say:
 
-- **The settings that are set are not stated.** `Config::parse` says what an
-  unset `[index]`, `[fetch]` or `[hosted]` gives, but not what a set
-  `max_text_bytes`, `poll_seconds` or `commit_seconds` gives. The integer goes
-  through `Integer::to_i64`/`to_u64` and `from_str_radix`, which have no contract
-  here that names the number. `differential_defaults` checks every mix of
-  missing, empty and set tables against the twin.
+- **`natural_of` is `from_str_radix` by reading, not by proof.** The library's
+  `from_str_radix` has no contract, so nothing proves that `to_natural` gives what
+  `toml` gives. `differential_integer_settings` checks them against each other.
+  `schema` goes through the same reader, but no contract states its value beyond
+  `schema = 2` being required.
 - **The table is not tied to the text by a spec.** `config.document` is the
   table `document::parse` returned for the text, but no spec says which table a
   text parses to (there is no TOML grammar in `specs/`). The differential tests
@@ -279,4 +303,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 49 passed, 0 failed.
+The proved build completed successfully. The test run passed: 51 passed, 0 failed.

@@ -38,6 +38,8 @@ from Rattle.exo_config_rt.crate.given use
     plain-check_value-given,
     raw-read_agents-given,
     raw-read_config-given,
+    raw-read_one_u64-given,
+    value-digits_value-given,
     raw-read_legacy-given,
     raw-read_people-given,
     scalar-impl-Raw-a-datetime_or_number-given,
@@ -60,6 +62,8 @@ use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
     EntriesWithin, IdFresh, IdsUnique, KeyString, Nested, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
+    commit_seconds_key, digits_value, entry_natural, entry_setting, last_of, max_text_bytes_key,
+    poll_seconds_key,
     size_array, size_entry, size_item, size_table, size_value
 from native.List use drop
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
@@ -449,11 +453,34 @@ abbrev pub raw-read_config {𝓁} : raw-read_config-given {𝓁, _}
 raw-read_config = record {
   loop-key = λ now.
     IsSuffix now.key-iterator.left now.fields_of-root.entries
+    × (now.key-iterator.len ≡ length now.key-iterator.left)
     × (KeyUnset index_key (entries_of now.fields_of-root.entries) → now.raw.max_text_bytes ≡ None)
     × (KeyUnset fetch_key (entries_of now.fields_of-root.entries) → now.raw.poll_seconds ≡ None)
     × (KeyUnset hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None)
     × ((name text : List ℕ) → KeyString organisation_key name (entries_of now.fields_of-root.entries)
-        → now.raw.organisation ≡ Some text → text ≡ name);
+        → now.raw.organisation ≡ Some text → text ≡ name)
+    × (last_of index_key (entry_setting max_text_bytes_key) None (entries_of now.fields_of-root.entries)
+        ≡ last_of index_key (entry_setting max_text_bytes_key) now.raw.max_text_bytes (entries_of now.key-iterator.left))
+    × (last_of fetch_key (entry_setting poll_seconds_key) None (entries_of now.fields_of-root.entries)
+        ≡ last_of fetch_key (entry_setting poll_seconds_key) now.raw.poll_seconds (entries_of now.key-iterator.left))
+    × (last_of hosted_key (entry_setting commit_seconds_key) None (entries_of now.fields_of-root.entries)
+        ≡ last_of hosted_key (entry_setting commit_seconds_key) now.raw.commit_seconds (entries_of now.key-iterator.left));
+}
+
+-- What is left of a struct of one setting gives the last value of its key.
+abbrev pub raw-read_one_u64 {𝓁} : raw-read_one_u64-given {𝓁, _}
+raw-read_one_u64 = record {
+  loop-key = λ now.
+    (now.key-iterator.len ≡ length now.key-iterator.left)
+    × (last_of now.field.now entry_natural None (entries_of now.fields_of-table.entries)
+        ≡ last_of now.field.now entry_natural now.value (entries_of now.key-iterator.left));
+}
+
+-- The digits read so far are `value`; the rest go on from it.
+abbrev pub value-digits_value {𝓁} : value-digits_value-given {𝓁, _}
+value-digits_value = record {
+  digits = λ now. digits_value now.radix 0 now.digits.now ≡ digits_value now.radix now.value now.rest.now;
+  digits-measure = λ now. length now.rest;
 }
 
 abbrev pub raw-read_people {𝓁} : raw-read_people-given {𝓁, _}

@@ -5,7 +5,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
 from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, events-Event, events-EventKind, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, true, length, ⊤, [], ◌&&◌,
+    ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
 from Rattle.core.specs.Text.Utf8 use IsFirst
@@ -290,6 +291,15 @@ hosted_key = 104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []
 abbrev pub organisation_key : List ℕ
 organisation_key = 111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
 
+abbrev pub max_text_bytes_key : List ℕ
+max_text_bytes_key = 109 ∷ 97 ∷ 120 ∷ 95 ∷ 116 ∷ 101 ∷ 120 ∷ 116 ∷ 95 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+abbrev pub poll_seconds_key : List ℕ
+poll_seconds_key = 112 ∷ 111 ∷ 108 ∷ 108 ∷ 95 ∷ 115 ∷ 101 ∷ 99 ∷ 111 ∷ 110 ∷ 100 ∷ 115 ∷ []
+
+abbrev pub commit_seconds_key : List ℕ
+commit_seconds_key = 99 ∷ 111 ∷ 109 ∷ 109 ∷ 105 ∷ 116 ∷ 95 ∷ 115 ∷ 101 ∷ 99 ∷ 111 ∷ 110 ∷ 100 ∷ 115 ∷ []
+
 -- A table with no keys, as `[index]` alone on its line makes.
 abbrev pub TableEmpty : TableM → Type 0
 TableEmpty (make_table entries_nil _ _ _) = ⊤
@@ -362,6 +372,94 @@ KeyString name text (entries_cons key entry rest) =
 -- also says the key is there.)
 abbrev pub TableString : List ℕ → List ℕ → TableM → Type 0
 TableString name text (make_table entries _ _ _) = KeyString name text entries
+
+-- ---- The number an integer writes
+
+-- The value of a byte as a digit, as `char::to_digit` reads it: `0`-`9` are 0 to 9,
+-- `a`-`z` and `A`-`Z` are 10 to 35. Any other byte is 36, a digit of no radix.
+abbrev pub digit_value : ℕ → ℕ
+digit_value c =
+    cond (leb 48 c && leb c 57) (c - 48)
+      (cond (leb 97 c && leb c 122) (c - 87)
+        (cond (leb 65 c && leb c 90) (c - 55) 36))
+
+-- The number `digits` write in `radix` after `acc`, most significant first; `None`
+-- when a byte is no digit of the radix.
+abbrev pub digits_value : ℕ → ℕ → List ℕ → Option ℕ
+digits_value _ acc [] = Some acc
+digits_value radix acc (c ∷ rest) =
+    cond (ltb (digit_value c) radix) (digits_value radix (acc * radix + digit_value c) rest) None
+
+-- At least one digit, as `from_str_radix` wants after a sign.
+abbrev pub magnitude : ℕ → List ℕ → Option ℕ
+magnitude _ [] = None
+magnitude radix (c ∷ rest) = digits_value radix 0 (c ∷ rest)
+
+-- A negative number is a natural number only when it is `-0`.
+abbrev pub only_zero : Option ℕ → Option ℕ
+only_zero None = None
+only_zero (Some n) = cond (eqb n 0) (Some 0) None
+
+-- The natural number that the digits of an integer (sign kept, `_` and the radix
+-- prefix removed) write in `radix`: `+` (43) or `-` (45) and then at least one
+-- digit, or digits alone. `-0` is 0; any other negative number is none.
+abbrev pub natural_of : ℕ → List ℕ → Option ℕ
+natural_of _ [] = None
+natural_of radix (c ∷ rest) =
+    cond (eqb c 43) (magnitude radix rest)
+      (cond (eqb c 45) (only_zero (magnitude radix rest)) (digits_value radix 0 (c ∷ rest)))
+
+-- The natural number a value is, if it is an integer that writes one.
+abbrev pub natural_value : ValueM → Option ℕ
+natural_value (VInteger integer) = natural_of integer.radix integer.digits
+natural_value (VString _) = None
+natural_value (VFloat _) = None
+natural_value (VBoolean _) = None
+natural_value (VDatetime _) = None
+natural_value (VArray _) = None
+natural_value (VTable _) = None
+
+abbrev pub item_natural : ItemM → Option ℕ
+item_natural (make_item _ value) = natural_value value
+
+abbrev pub entry_natural : EntryM → Option ℕ
+entry_natural (make_entry _ item) = item_natural item
+
+-- What `read` gives for the last entry of `entries` whose key is `name`, or `acc`
+-- when no entry has the key. (A table has each key once.)
+abbrev pub last_of : List ℕ → (EntryM → Option ℕ) → Option ℕ → Entries → Option ℕ
+last_of _ _ acc entries_nil = acc
+last_of name read acc (entries_cons key entry rest) =
+    last_of name read (cond (text_eq key name) (read entry) acc) rest
+
+-- The setting `field` of a struct of one setting, as `read_one_u64` reads it: the
+-- number under the key `field` of a table, or the first element of an array. An
+-- empty table gives none.
+abbrev pub value_setting : List ℕ → ValueM → Option ℕ
+value_setting field (VTable (make_table entries _ _ _)) = last_of field entry_natural None entries
+value_setting _ (VArray (make_array items_nil _)) = None
+value_setting _ (VArray (make_array (items_cons first _) _)) = item_natural first
+value_setting _ (VString _) = None
+value_setting _ (VInteger _) = None
+value_setting _ (VFloat _) = None
+value_setting _ (VBoolean _) = None
+value_setting _ (VDatetime _) = None
+
+abbrev pub item_setting : List ℕ → ItemM → Option ℕ
+item_setting field (make_item _ value) = value_setting field value
+
+abbrev pub entry_setting : List ℕ → EntryM → Option ℕ
+entry_setting field (make_entry _ item) = item_setting field item
+
+-- The setting `field` of the root table's struct `name`: `None` when the struct is
+-- missing or empty.
+abbrev pub table_setting : List ℕ → List ℕ → TableM → Option ℕ
+table_setting name field (make_table entries _ _ _) = last_of name (entry_setting field) None entries
+
+-- A setting, or its default when it is not set.
+abbrev pub or_default : Option ℕ → ℕ → ℕ
+or_default (Some found) _ = found
+or_default None fallback = fallback
 
 -- `text` holds no line feed.
 abbrev pub SingleLine : List ℕ → Type 0
