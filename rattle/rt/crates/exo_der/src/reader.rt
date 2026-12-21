@@ -122,7 +122,8 @@ impl<'a> Reader<'a> {
         }
         ensures err {
             (e : _) → result ≡ Err e
-            → (specs.first (drop self.old.pos self.old.bytes.now) ≡ Some want)
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.first (drop self.old.pos self.old.bytes.now) ≡ Some want)
               × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
         }
     {

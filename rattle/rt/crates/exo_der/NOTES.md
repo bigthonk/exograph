@@ -52,7 +52,6 @@ open, no contract was weakened to close one, and nothing uses `proved = False`,
   them, but not where `pos` is. As in the twin, each byte read before the error is
   consumed; the differential tests check this against the twin by reading on after every
   error (see Tests).
-
 - **`time` has no functional contract.** It is proved total and free of overflow, and the
   differential tests check it against the twin on every UTCTime date from 00 to 99 (months
   00 to 13, days 00 to 32, at midnight and at a clock that moves with the date, past the
