@@ -9,8 +9,8 @@ from Rattle.exo_graph_rt.crate.given use
     world-defs_in_file-given, world-impl-World-a-file-given
 from Rattle.exo_graph_rt.crate.given use
     imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
-from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeysBelow, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
-from RattleGenerated.Prelude use Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeyPrefix, KeySorted, KeysBelow, SlotOf, same_opt, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
+from RattleGenerated.Prelude use [], Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from Prim.Native.Nat use suc
 from native.List use get_elem?
 
@@ -52,19 +52,41 @@ facts-normal_blob = record {
 
 abbrev pub facts-slot_of {𝓁} : facts-slot_of-given {𝓁, _}
 facts-slot_of = record {
-  loop-low = λ now. now.high ≤ length now.blobs.now;
+  loop-low = λ now. (1 ≤ now.low) × (now.high ≤ length now.blobs.now)
+    × ((j : ℕ) (b : _) → 1 ≤ j → j < now.low → get_elem? now.blobs.now j ≡ Some b → b.blob < now.blob)
+    × ((j : ℕ) (b : _) → now.high ≤ j → get_elem? now.blobs.now j ≡ Some b → now.blob ≤ b.blob);
   loop-low-measure = λ now. now.high - now.low;
 }
 
 abbrev pub facts-normalise {𝓁} : facts-normalise-given {𝓁, _}
 facts-normalise = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.facts.now) × (length now.by_blob ≡ now.i)
+    × ((j : ℕ) (x : _) → get_elem? now.by_blob j ≡ Some x
+        → (x.1 ≡ j) × ((f : _) → get_elem? now.facts.now x.1 ≡ Some f → x.0 ≡ f.blob));
   loop-i-measure = λ now. length now.facts - now.i;
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ length now.by_blob) × (length now.blobs ≡ now.k + 1)
+    × ((b : _) → get_elem? now.blobs 0 ≡ Some b → (b.blob ≡ 0) × (b.syms ≡ []) × (b.refs ≡ []) × (b.deps ≡ []))
+    × ((j : ℕ) (b : _) → get_elem? now.blobs (suc j) ≡ Some b
+        → (x : _) × (get_elem? now.by_blob j ≡ Some x) × (f : _) × (get_elem? now.facts.now x.1 ≡ Some f)
+          × (x.0 ≡ f.blob) × (b.blob ≡ f.blob)
+          × KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) f.syms b.syms
+          × KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.refs b.refs
+          × KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) f.deps b.deps)
+    × ((j1 j2 : ℕ) (x y : _) → j1 < j2 → j2 < now.k → get_elem? now.by_blob j1 ≡ Some x → get_elem? now.by_blob j2 ≡ Some y
+        → x.0 < y.0);
   loop-k-measure = λ now. length now.by_blob - now.k;
-  loop-i-2 = λ now. ⊤;
+  loop-i-2 = λ now. (now.i ≤ length now.snapshot.now.entries) × (length now.by_path ≡ now.i)
+    × ((j : ℕ) (x : _) → get_elem? now.by_path j ≡ Some x
+        → (x.1 ≡ j) × ((e : _) → get_elem? now.snapshot.now.entries x.1 ≡ Some e → x.0.now ≡ e.path));
   loop-i-2-measure = λ now. length now.snapshot.entries - now.i;
-  loop-k-2 = λ now. ⊤;
+  loop-k-2 = λ now. (now.k ≤ length now.by_path) × (length now.files ≡ now.k)
+    × ((j : ℕ) (fl : _) → get_elem? now.files j ≡ Some fl
+        → (x : _) × (get_elem? now.by_path j ≡ Some x) × (e : _) × (get_elem? now.snapshot.now.entries x.1 ≡ Some e)
+          × (x.0.now ≡ e.path) × (fl.path.now ≡ e.path) × (fl.blob ≡ e.blob)
+          × same_opt (λ (l : _). l.now) fl.lang e.lang
+          × SlotOf (λ (b : _). b.blob) now.blobs fl.blob fl.slot)
+    × ((j1 j2 : ℕ) (x y : _) → j1 < j2 → j2 < now.k → get_elem? now.by_path j1 ≡ Some x → get_elem? now.by_path j2 ≡ Some y
+        → TextBefore x.0.now y.0.now);
   loop-k-2-measure = λ now. length now.by_path - now.k;
 }
 

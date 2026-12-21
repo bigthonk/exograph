@@ -205,11 +205,12 @@ Picked {S} {T} view xs ids ys =
     (order : List ℕ) × OrderOf ids order × (length ys ≡ length order)
   × ((k i : ℕ) (y : S) → get_elem? order k ≡ Some i → get_elem? ys k ≡ Some y → get_elem? xs i ≡ Some (view y))
 
--- `slot` is `j + 1` for the place `j` of `blobs` whose key is `blob`, or 0 when there is none.
+-- `slot` is the place, from 1 on, of the element of `blobs` whose key is `blob`, or 0 when
+-- there is none (place 0 is left out).
 abbrev pub SlotOf : {B : Type 0} → (B → ℕ) → List B → ℕ → ℕ → Type 0
 SlotOf {B} key blobs blob slot =
-    ((slot ≡ 0) × ((j : ℕ) (b : B) → get_elem? blobs j ≡ Some b → key b ≡ blob → ⊥))
-  ⊎ ((j : ℕ) × (b : B) × (slot ≡ j + 1) × (get_elem? blobs j ≡ Some b) × (key b ≡ blob))
+    ((slot ≡ 0) × ((j : ℕ) (b : B) → 1 ≤ j → get_elem? blobs j ≡ Some b → key b ≡ blob → ⊥))
+  ⊎ ((1 ≤ slot) × (b : B) × (get_elem? blobs slot ≡ Some b) × (key b ≡ blob))
 
 -- Two options that are both empty, or hold values that agree through `view`.
 abbrev pub same_opt : {S T : Type 0} → (S → T) → Option S → Option T → Type 0

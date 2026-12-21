@@ -15,11 +15,19 @@ from Rattle.exo_graph_rt.crate.needs use
     facts-normal_blob-loop-i-3-preserved-goal, facts-normal_blob-loop-i-preserved-goal,
     facts-normal_blob-loop-k-preserved-goal, facts-normal_blob-returns-clause-unnamed-2-goal,
     facts-normal_blob-returns-clause-unnamed-3-goal, facts-normal_blob-returns-clause-unnamed-4-goal,
+    facts-normalise-loop-i-2-preserved-goal, facts-normalise-loop-i-preserved-goal,
+    facts-normalise-loop-k-2-preserved-goal, facts-normalise-loop-k-preserved-goal,
+    facts-normalise-returns-clause-unnamed-2-goal, facts-normalise-returns-clause-unnamed-3-goal,
+    facts-normalise-returns-clause-unnamed-4-goal, facts-normalise-returns-clause-unnamed-5-goal,
+    facts-normalise-slot_of-slot-requires-goal, facts-slot_of-loop-low-init-goal, facts-slot_of-returns-goal,
     facts-order_by_id-loop-i-preserved-goal, facts-order_by_id-loop-k-preserved-goal, facts-order_by_id-returns-goal
-from Rattle.exo_graph_rt.crate.proofs.Dirs use gets_none, gets_some
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use is_eq, text_cmp
+from Rattle.exo_graph_rt.crate.proofs.Dirs use before_of_at_most, before_self, before_trans, gets_none, gets_some, ordering_cases
 from Rattle.exo_graph_rt.crate.proofs.Order use get_none
 from Rattle.exo_graph_rt.crate.proofs.Derived use each_perm, pushed
-from Rattle.exo_graph_rt.specs use Distinct, Has, KeyPrefix, KeySorted, OrderOf, Picked, SortedRel
+from Rattle.exo_graph_rt.specs use Distinct, Has, KeyPrefix, KeySorted, OrderOf, Picked, SlotOf, SortedRel, TextAtMost, TextBefore, same_opt
+from native.Bridge use le_prop
 from native.List use Perm-length-eq, get_elem?, length-append
 from std.List use Perm
 use std.List.Permᴰ
@@ -455,3 +463,458 @@ facts-normal_blob-returns-clause-unnamed-4 known = λ nb h.
       (let p0 = known.in_order-3.ensures.value ys known.in-Some-in_order-2.is in
        let p1 = subst (λ l. Picked (λ r. r.now) l known.deref-8.result.now ys) known.deref-7.ensures.value p0 in
        subst (λ l. Picked (λ r. r.now) known.args.facts.now.deps l ys) known.deref-8.ensures.value p1))
+
+-- ---- slot_of
+
+pub facts-slot_of-loop-low-init {𝓁} : facts-slot_of-loop-low-init-goal {𝓁}
+facts-slot_of-loop-low-init known =
+    ( omega
+    , omega known.len-high.ensures.value
+    , λ j b one lt h. absurd (omega (one, lt))
+    , λ j b le h. let bd = at_bound known.args.blobs.now j h in absurd (omega (bd, le, known.len-high.ensures.value)) )
+
+pub facts-slot_of-returns {𝓁} : facts-slot_of-returns-goal {𝓁}
+facts-slot_of-returns known =
+    let inv = known.loop-low.invariant in
+    let B = known.args.blobs.now in
+    let low = known.loop-low.low in
+    elim known.after-if-low-len.branch [
+    | inl way ↦ rw way.value-is (inr (inv.0, way.element-blobs.value, way.element-blobs.is, way.if-blob-blob-then-low-len.is))
+    | inr way ↦ rw way.value-is (inl (refl, λ j b one hb eq.
+        let c : (j < low) ⊎ (low ≤ j) = omega in
+        elim c [
+        | inl lt ↦ let below = inv.2 j b one lt hb in omega (below, eq)
+        | inr ge ↦ elim way.not-then-low-len.branch [
+            | inl w ↦ let bd = at_bound B j hb in absurd (omega (bd, ge, w.if-low-len.is, known.len.ensures.value))
+            | inr w ↦
+                let v = w.element-blobs.value in
+                let c2 : (j ≡ low) ⊎ (low < j) = omega ge in
+                elim c2 [
+                | inl e ↦
+                    let hb2 = subst (λ m. get_elem? B m ≡ Some b) e hb in
+                    let both : Some b ≡ Some v = sym hb2 ∙ w.element-blobs.is in
+                    let same : b ≡ v = cc both in
+                    w.if-blob-blob-then-low-len.is (sym (ap (λ z. z.blob) same) ∙ eq)
+                | inr gt ↦
+                    let ge2 = inv.3 low v known.loop-low-test.is w.element-blobs.is in
+                    let st = known.requires low j v b inv.0 gt w.element-blobs.is hb in
+                    omega (ge2, st, eq)
+                ]
+            ]
+        ] ))
+    ]
+
+-- ---- normalise
+
+-- Text at most another, which is before a third, is before the third.
+pub at_most_before : (a b c : List ℕ) → TextAtMost a b → TextBefore b c → TextBefore a c
+at_most_before a b c ab bc = elim (ordering_cases (text_cmp a b)) [
+    | inl lt ↦ before_trans a b c lt bc
+    | inr rest ↦ elim rest [
+        | inl eq ↦ let same : a ≡ b = (text_eq-eq a b).0 (ap is_eq eq) in subst (λ z. TextBefore z c) (sym same) bc
+        | inr gt ↦ absurd (ab gt)
+        ]
+    ]
+
+-- What is known to be there can be found, when its property is decided.
+found_tail : {A : Type 0} (x : A) (xs : List A) (P : A → Type 0) → (P x → ⊥) → (i : ℕ) (y : A)
+    → get_elem? (x ∷ xs) i ≡ Some y → P y → (j : ℕ) × (z : A) × (get_elem? xs j ≡ Some z) × P z
+found_tail {A} x xs P np zero y h p = let e : x ≡ y = cc h in absurd (np (subst P (sym e) p))
+found_tail {A} x xs P np (suc i) y h p = (i, y, h, p)
+
+pub found : {A : Type 0} (xs : List A) (P : A → Type 0) → ((a : A) → P a ⊎ (P a → ⊥))
+    → ∥ ((i : ℕ) × (x : A) × (get_elem? xs i ≡ Some x) × P x) ∥₁ → (i : ℕ) × (x : A) × (get_elem? xs i ≡ Some x) × P x
+found {A} [] P dec h =
+    absurd (∥∥₁_elim h hlevel (λ w. let none : get_elem? [] w.0 ≡ None = get_none [] w.0 (omega) in
+        let bad : None ≡ Some w.1 = sym none ∙ w.2 in cc bad))
+found {A} (x ∷ xs) P dec h = elim (dec x) [
+    | inl p ↦ (zero, x, refl, p)
+    | inr np ↦
+        let t = ∥∥₁_map h (λ w. found_tail x xs P np w.0 w.1 w.2 w.3) in
+        let r = found xs P dec t in
+        (suc r.0, r.1, r.2, r.3)
+    ]
+
+-- Place `i` of a list numbered by place, after a permutation.
+pub place_of : {X : Type 0} (K S : List X) (place : X → ℕ) (i : ℕ) → Perm K S → i < length K
+    → ((j : ℕ) (x : X) → get_elem? K j ≡ Some x → place x ≡ j)
+    → (m : ℕ) × (x : X) × (get_elem? S m ≡ Some x) × (place x ≡ i)
+place_of {X} K S place i perm lt idx =
+    let there = has_some K i lt in
+    found S (λ y. place y ≡ i) (λ y. omega)
+      (∥∥₁_map perm (λ d. let w = moves_to d i there.0 there.1 in (w.0, there.0, w.1, idx i there.0 there.1)))
+
+pub drop1_at : {A : Type 0} (l : List A) (j : ℕ) → get_elem? (drop 1 l) j ≡ get_elem? l (suc j)
+drop1_at {A} [] j = get_none [] j (omega) ∙ sym (get_none [] (suc j) (omega))
+drop1_at {A} (x ∷ xs) j = refl
+
+pub facts-normalise-loop-i-preserved {𝓁} : facts-normalise-loop-i-preserved-goal {𝓁}
+facts-normalise-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let push = known.push.ensures.value in
+    let old = known.loop-i.by_blob in
+    let new = known.borrow-push.new in
+    let i = known.loop-i.i in
+    let f = known.element-facts.value in
+    let F = known.args.facts.now in
+    let len_new : length new ≡ length old + 1 = rw push (length-append old _) in
+    ( omega (known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , omega (len_new, inv.1, known.i.is)
+    , λ j x hx. elim (pushed old new _ j x push hx) [
+        | inl h ↦ inv.2 j x h
+        | inr last ↦
+            ( ap (λ y. y.1) last.0 ∙ sym (last.1 ∙ inv.1)
+            , λ g hg.
+                let hg2 = subst (λ y. get_elem? F y.1 ≡ Some g) last.0 hg in
+                let both : Some f ≡ Some g = sym known.element-facts.is ∙ hg2 in
+                let fg : f ≡ g = cc both in
+                ap (λ y. y.0) last.0 ∙ ap (λ z. z.blob) fg )
+        ] )
+
+pub facts-normalise-loop-k-preserved {𝓁} : facts-normalise-loop-k-preserved-goal {𝓁}
+facts-normalise-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let inv_i = known.loop-i.invariant in
+    let S = known.sorted_blobs-by_blob.result in
+    let sorted = known.sorted_blobs-by_blob.ensures.unnamed-2 in
+    let perm = known.sorted_blobs-by_blob.ensures.value in
+    let K = known.loop-i.by_blob in
+    let k = known.loop-k.k in
+    let F = known.args.facts.now in
+    let xk = known.element-value.value in
+    let at_k : get_elem? S k ≡ Some xk = subst (λ l. get_elem? l k ≡ Some xk) known.deref-2.ensures.value known.element-value.is in
+    let E : (j : ℕ) (x : _) → get_elem? S j ≡ Some x → (x.1 < length F) × ((f : _) → get_elem? F x.1 ≡ Some f → x.0 ≡ f.blob) =
+        each_perm K S (λ y. (y.1 < length F) × ((f : _) → get_elem? F y.1 ≡ Some f → y.0 ≡ f.blob)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    let le_of : (j1 j2 : ℕ) (x y : _) → j1 < j2 → get_elem? S j1 ≡ Some x → get_elem? S j2 ≡ Some y → x.0 ≤ y.0 =
+        λ j1 j2 x y lt hx hy. elim (sorted j1 j2 x y lt hx hy) [ | inl l ↦ omega l | inr e ↦ omega e.0 ] in
+    let above : (j : ℕ) (x : _) → j < k → get_elem? S j ≡ Some x → x.0 < xk.0 =
+        λ j x lt hx. elim known.not-then-k-gt0.branch [
+        | inl way ↦ absurd (omega (lt, way.if-k-gt0.is))
+        | inr way ↦
+            let p = way.element-value.value in
+            let at_p : get_elem? S (k - 1) ≡ Some p =
+                subst (λ l. get_elem? l (k - 1) ≡ Some p) way.deref.ensures.value way.element-value.is in
+            let at_k2 : get_elem? S k ≡ Some way.element-value-2.value =
+                subst (λ l. get_elem? l k ≡ Some way.element-value-2.value) way.deref-then-k-gt0.ensures.value way.element-value-2.is in
+            let same : way.element-value-2.value ≡ xk = let both : Some way.element-value-2.value ≡ Some xk = sym at_k2 ∙ at_k in cc both in
+            let p_le : p.0 ≤ xk.0 = le_of (k - 1) k p xk (omega lt) at_p at_k in
+            let p_ne : p.0 ≡ xk.0 → ⊥ = λ e. way.if-deref-deref.is (e ∙ sym (ap (λ y. y.0) same)) in
+            let p_lt : p.0 < xk.0 = omega (p_le, p_ne) in
+            let cases : (j < k - 1) ⊎ (j ≡ k - 1) = omega lt in
+            elim cases [
+            | inl b ↦ let x_le = le_of j (k - 1) x p b hx at_p in omega (x_le, p_lt)
+            | inr e ↦
+                let hx2 = subst (λ m. get_elem? S m ≡ Some x) e hx in
+                let xp : x ≡ p = let both : Some x ≡ Some p = sym hx2 ∙ at_p in cc both in
+                omega (ap (λ y. y.0) xp, p_lt)
+            ]
+        ] in
+    elim known.match-get.branch [
+    | inl way ↦
+        let push = way.push-in-Ok.ensures.value in
+        let old = known.loop-k.blobs in
+        let new = way.borrow-push-in-Ok.new in
+        let nb = way.in-Ok.field-0 in
+        let fr = way.in-Some.field-0 in
+        let picks : get_elem? F xk.1 ≡ Some fr.now = gets_some known.get.ensures.value way.in-Some.is in
+        let ens = way.normal_blob.ensures in
+        let len_new : length new ≡ length old + 1 = rw push (length-append old [ nb ]) in
+        rw way.blobs-is
+        ( omega (known.loop-k-test.is, known.len-3.ensures.value, known.k.is)
+        , omega (len_new, inv.1, known.k.is)
+        , λ b hb. inv.2 b (sym (at_front old [ nb ] 0 (omega inv.1)) ∙ subst (λ l. get_elem? l 0 ≡ Some b) push hb)
+        , λ j b hb. elim (pushed old new nb (suc j) b push hb) [
+            | inl h ↦ inv.3 j b h
+            | inr last ↦
+                let jj : j ≡ k = omega (last.1, inv.1) in
+                ( xk, subst (λ m. get_elem? S m ≡ Some xk) (sym jj) at_k, fr.now, picks, (E k xk at_k).1 fr.now picks
+                , ap (λ z. z.blob) last.0 ∙ ens.value nb way.in-Ok.is
+                , rw last.0 (ens.unnamed-2 nb way.in-Ok.is)
+                , rw last.0 (ens.unnamed-3 nb way.in-Ok.is)
+                , rw last.0 (ens.unnamed-4 nb way.in-Ok.is) )
+            ]
+        , λ j1 j2 x y lt lt2 hx hy.
+            let cases : (j2 < k) ⊎ (j2 ≡ k) = omega (lt2, known.k.is) in
+            elim cases [
+            | inl b ↦ inv.4 j1 j2 x y lt b hx hy
+            | inr e ↦
+                let hy2 = subst (λ m. get_elem? S m ≡ Some y) e hy in
+                let yy : y ≡ xk = let both : Some y ≡ Some xk = sym hy2 ∙ at_k in cc both in
+                let a = above j1 x (omega (lt, e)) hx in
+                omega (a, ap (λ z. z.0) yy)
+            ] )
+    | inr way ↦ absurd (gets_none known.get.ensures.value way.in-None.is (E k xk at_k).0)
+    ]
+
+pub facts-normalise-loop-i-2-preserved {𝓁} : facts-normalise-loop-i-2-preserved-goal {𝓁}
+facts-normalise-loop-i-2-preserved known =
+    let inv = known.loop-i-2.invariant in
+    let push = known.push-3.ensures.value in
+    let old = known.loop-i-2.by_path in
+    let new = known.borrow-push-3.new in
+    let i = known.loop-i-2.i in
+    let t = known.element-value.value in
+    let N = known.args.snapshot.now.entries in
+    let at_i : get_elem? N i ≡ Some t = subst (λ l. get_elem? l i ≡ Some t) known.deref-3.ensures.value known.element-value.is in
+    let len_new : length new ≡ length old + 1 = rw push (length-append old _) in
+    ( omega (known.loop-i-2-test.is, known.len-5.ensures.value, known.i.is)
+    , omega (len_new, inv.1, known.i.is)
+    , λ j x hx. elim (pushed old new _ j x push hx) [
+        | inl h ↦ inv.2 j x h
+        | inr last ↦
+            ( ap (λ y. y.1) last.0 ∙ sym (last.1 ∙ inv.1)
+            , λ e he.
+                let he2 = subst (λ y. get_elem? N y.1 ≡ Some e) last.0 he in
+                let both : Some t ≡ Some e = sym at_i ∙ he2 in
+                let te : t ≡ e = cc both in
+                ap (λ y. y.0.now) last.0 ∙ known.as_str.ensures.value ∙ ap (λ z. z.path) te )
+        ] )
+
+pub facts-normalise-slot_of-slot-requires {𝓁} : facts-normalise-slot_of-slot-requires-goal {𝓁}
+facts-normalise-slot_of-slot-requires known = λ i j x y one lt hx hy.
+    let inv = known.loop-k.invariant in
+    let B = known.loop-k.blobs in
+    let hx2 : get_elem? B i ≡ Some x = subst (λ l. get_elem? l i ≡ Some x) known.deref-6.ensures.value hx in
+    let hy2 : get_elem? B j ≡ Some y = subst (λ l. get_elem? l j ≡ Some y) known.deref-6.ensures.value hy in
+    let ix : i ≡ suc (i - 1) = omega one in
+    let jy : j ≡ suc (j - 1) = omega (one, lt) in
+    let wx = inv.3 (i - 1) x (subst (λ m. get_elem? B m ≡ Some x) ix hx2) in
+    let wy = inv.3 (j - 1) y (subst (λ m. get_elem? B m ≡ Some y) jy hy2) in
+    let bj = at_bound B j hy2 in
+    let st = inv.4 (i - 1) (j - 1) wx.0 wy.0 (omega (one, lt)) (omega (bj, inv.1, one, lt)) wx.1 wy.1 in
+    omega (st, wx.4, wx.5, wy.4, wy.5)
+
+pub facts-normalise-loop-k-2-preserved {𝓁} : facts-normalise-loop-k-2-preserved-goal {𝓁}
+facts-normalise-loop-k-2-preserved known =
+    let inv = known.loop-k-2.invariant in
+    let inv_i = known.loop-i-2.invariant in
+    let P = known.sorted_paths-by_path.result in
+    let sorted = known.sorted_paths-by_path.ensures.unnamed-2 in
+    let perm = known.sorted_paths-by_path.ensures.value in
+    let K = known.loop-i-2.by_path in
+    let k = known.loop-k-2.k in
+    let N = known.args.snapshot.now.entries in
+    let xk = known.element-value.value in
+    let at_k : get_elem? P k ≡ Some xk = subst (λ l. get_elem? l k ≡ Some xk) known.deref-5.ensures.value known.element-value.is in
+    let E : (j : ℕ) (x : _) → get_elem? P j ≡ Some x → (x.1 < length N) × ((e : _) → get_elem? N x.1 ≡ Some e → x.0.now ≡ e.path) =
+        each_perm K P (λ y. (y.1 < length N) × ((e : _) → get_elem? N y.1 ≡ Some e → y.0.now ≡ e.path)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    let above : (j : ℕ) (x : _) → j < k → get_elem? P j ≡ Some x → TextBefore x.0.now xk.0.now =
+        λ j x lt hx. elim known.not-then-k-gt0-2.branch [
+        | inl way ↦ absurd (omega (lt, way.if-k-gt0-2.is))
+        | inr way ↦
+            let p = way.element-value.value in
+            let at_p : get_elem? P (k - 1) ≡ Some p =
+                subst (λ l. get_elem? l (k - 1) ≡ Some p) way.deref-then-k-gt0-2.ensures.value way.element-value.is in
+            let at_k2 : get_elem? P k ≡ Some way.element-value-2.value =
+                subst (λ l. get_elem? l k ≡ Some way.element-value-2.value) way.deref-then-k-gt0-3.ensures.value way.element-value-2.is in
+            let same : way.element-value-2.value ≡ xk = let both : Some way.element-value-2.value ≡ Some xk = sym at_k2 ∙ at_k in cc both in
+            let ne : p.0.now ≡ xk.0.now → ⊥ =
+                λ e. way.same_text.ensures.unnamed-2 way.if-same_text.is (e ∙ sym (ap (λ y. y.0.now) same)) in
+            let p_lt : TextBefore p.0.now xk.0.now = before_of_at_most p.0.now xk.0.now (sorted (k - 1) k p xk (omega lt) at_p at_k) ne in
+            let cases : (j < k - 1) ⊎ (j ≡ k - 1) = omega lt in
+            elim cases [
+            | inl b ↦ at_most_before x.0.now p.0.now xk.0.now (sorted j (k - 1) x p b hx at_p) p_lt
+            | inr e ↦
+                let hx2 = subst (λ m. get_elem? P m ≡ Some x) e hx in
+                let xp : x ≡ p = let both : Some x ≡ Some p = sym hx2 ∙ at_p in cc both in
+                rw xp p_lt
+            ]
+        ] in
+    let entry = known.in-Some-get.field-0 in
+    let e_at : get_elem? N xk.1 ≡ Some entry.now =
+        subst (λ l. get_elem? l xk.1 ≡ Some entry.now) known.deref-4.ensures.value (gets_some known.get-2.ensures.value known.in-Some-get.is) in
+    let push = known.push-4.ensures.value in
+    let old = known.loop-k-2.files in
+    let new = known.borrow-push-4.new in
+    let len_new : length new ≡ length old + 1 = rw push (length-append old _) in
+    ( omega (known.loop-k-2-test.is, known.len-8.ensures.value, known.k.is)
+    , omega (len_new, inv.1, known.k.is)
+    , λ j fl hf. elim (pushed old new _ j fl push hf) [
+        | inl h ↦ inv.2 j fl h
+        | inr last ↦
+            let jj : j ≡ k = last.1 ∙ inv.1 in
+            ( xk, subst (λ m. get_elem? P m ≡ Some xk) (sym jj) at_k, entry.now, e_at, (E k xk at_k).1 entry.now e_at
+            , rw last.0 known.as_str-2.ensures.value
+            , rw last.0 refl
+            , rw last.0 (elim known.match-lang.branch [
+                | inl way ↦ rw way.lang-is (rw way.in-Some-lang.is way.as_str-in-Some.ensures.value)
+                | inr way ↦ rw way.lang-is (rw way.in-None-lang.is tt)
+                ])
+            , rw last.0 (rw (sym known.deref-6.ensures.value) known.slot_of-slot.ensures.value) )
+        ]
+    , λ j1 j2 x y lt lt2 hx hy.
+        let cases : (j2 < k) ⊎ (j2 ≡ k) = omega (lt2, known.k.is) in
+        elim cases [
+        | inl b ↦ inv.3 j1 j2 x y lt b hx hy
+        | inr e ↦
+            let hy2 = subst (λ m. get_elem? P m ≡ Some y) e hy in
+            let yy : y ≡ xk = let both : Some y ≡ Some xk = sym hy2 ∙ at_k in cc both in
+            rw yy (above j1 x (omega (lt, e)) hx)
+        ] )
+
+pub facts-normalise-returns-clause-unnamed-2 {𝓁} : facts-normalise-returns-clause-unnamed-2-goal {𝓁}
+facts-normalise-returns-clause-unnamed-2 known = λ n h i1 i2 f1 f2 h1 h2 same.
+    let inv = known.loop-k.invariant in
+    let inv_i = known.loop-i.invariant in
+    let S = known.sorted_blobs-by_blob.result in
+    let K = known.loop-i.by_blob in
+    let F = known.args.facts.now in
+    let perm = known.sorted_blobs-by_blob.ensures.value in
+    let k_eq : known.loop-k.k ≡ length S = omega (known.loop-k-test.is, known.len-3.ensures.value, inv.0) in
+    let n_eq : length K ≡ length F = omega (known.loop-i-test.is, known.len-2.ensures.value, inv_i.0, inv_i.1) in
+    let E : (j : ℕ) (x : _) → get_elem? S j ≡ Some x → (x.1 < length F) × ((f : _) → get_elem? F x.1 ≡ Some f → x.0 ≡ f.blob) =
+        each_perm K S (λ y. (y.1 < length F) × ((f : _) → get_elem? F y.1 ≡ Some f → y.0 ≡ f.blob)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    -- Where fact `i` went in the sorted pairs.
+    let where_is : (i : ℕ) (f : _) → get_elem? F i ≡ Some f
+        → (m : ℕ) × (x : _) × (get_elem? S m ≡ Some x) × (x.1 ≡ i) × (x.0 ≡ f.blob) =
+        λ i f hf. let b = at_bound F i hf in
+          let w = place_of K S (λ y. y.1) i perm (omega (b, n_eq)) (λ j x hx. (inv_i.2 j x hx).0) in
+          let hf2 = subst (λ m. get_elem? F m ≡ Some f) (sym w.3) hf in
+          (w.0, w.1, w.2, w.3, (E w.0 w.1 w.2).1 f hf2) in
+    let t1 = where_is i1 f1 h1 in
+    let t2 = where_is i2 f2 h2 in
+    let b1 = at_bound S t1.0 t1.2 in
+    let b2 = at_bound S t2.0 t2.2 in
+    let c : (t1.0 < t2.0) ⊎ ((t2.0 < t1.0) ⊎ (t1.0 ≡ t2.0)) = omega in
+    elim c [
+    | inl lt ↦ let st = inv.4 t1.0 t2.0 t1.1 t2.1 lt (omega (b2, k_eq)) t1.2 t2.2 in absurd (omega (same, t1.4, t2.4, st))
+    | inr d ↦ elim d [
+        | inl gt ↦ let st = inv.4 t2.0 t1.0 t2.1 t1.1 gt (omega (b1, k_eq)) t2.2 t1.2 in absurd (omega (same, t1.4, t2.4, st))
+        | inr e ↦
+            let h12 = subst (λ m. get_elem? S m ≡ Some t1.1) e t1.2 in
+            let both : Some t1.1 ≡ Some t2.1 = sym h12 ∙ t2.2 in
+            let xx : t1.1 ≡ t2.1 = cc both in
+            sym t1.3 ∙ ap (λ y. y.1) xx ∙ t2.3
+        ]
+    ]
+
+pub facts-normalise-returns-clause-unnamed-3 {𝓁} : facts-normalise-returns-clause-unnamed-3-goal {𝓁}
+facts-normalise-returns-clause-unnamed-3 known = λ n h.
+    let e = ap (ok_or n) h in
+    let inv = known.loop-k.invariant in
+    let inv_i = known.loop-i.invariant in
+    let S = known.sorted_blobs-by_blob.result in
+    let K = known.loop-i.by_blob in
+    let F = known.args.facts.now in
+    let perm = known.sorted_blobs-by_blob.ensures.value in
+    let k_eq : known.loop-k.k ≡ length S = omega (known.loop-k-test.is, known.len-3.ensures.value, inv.0) in
+    let n_eq : length K ≡ length F = omega (known.loop-i-test.is, known.len-2.ensures.value, inv_i.0, inv_i.1) in
+    let E : (j : ℕ) (x : _) → get_elem? S j ≡ Some x → (x.1 < length F) × ((f : _) → get_elem? F x.1 ≡ Some f → x.0 ≡ f.blob) =
+        each_perm K S (λ y. (y.1 < length F) × ((f : _) → get_elem? F y.1 ≡ Some f → y.0 ≡ f.blob)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    -- Where fact `i` went in the sorted pairs.
+    let where_is : (i : ℕ) (f : _) → get_elem? F i ≡ Some f
+        → (m : ℕ) × (x : _) × (get_elem? S m ≡ Some x) × (x.1 ≡ i) × (x.0 ≡ f.blob) =
+        λ i f hf. let b = at_bound F i hf in
+          let w = place_of K S (λ y. y.1) i perm (omega (b, n_eq)) (λ j x hx. (inv_i.2 j x hx).0) in
+          let hf2 = subst (λ m. get_elem? F m ≡ Some f) (sym w.3) hf in
+          (w.0, w.1, w.2, w.3, (E w.0 w.1 w.2).1 f hf2) in
+    let B = known.loop-k.blobs in
+    let at1 : (j : ℕ) (b : _) → get_elem? (drop 1 B) j ≡ Some b → get_elem? B (suc j) ≡ Some b =
+        λ j b hb. sym (drop1_at B j) ∙ hb in
+    rw (sym e)
+    ( λ i j x y lt hx hy.
+        let wx = inv.3 i x (at1 i x hx) in
+        let wy = inv.3 j y (at1 j y hy) in
+        let bj = at_bound B (suc j) (at1 j y hy) in
+        let st = inv.4 i j wx.0 wy.0 lt (omega (bj, inv.1)) wx.1 wy.1 in
+        omega (st, wx.4, wx.5, wy.4, wy.5)
+    , λ j y hy. let w = inv.3 j y (at1 j y hy) in (w.0.1, w.2, w.3, (w.5, w.6, w.7, w.8))
+    , λ i f hf.
+        let t = where_is i f hf in
+        let bt = at_bound S t.0 t.2 in
+        let there = has_some B (suc t.0) (omega (bt, k_eq, inv.1)) in
+        let w = inv.3 t.0 there.0 there.1 in
+        let both : Some w.0 ≡ Some t.1 = sym w.1 ∙ t.2 in
+        let xx : w.0 ≡ t.1 = cc both in
+        let hf2 = subst (λ m. get_elem? F m ≡ Some w.2) (ap (λ y. y.1) xx ∙ t.3) w.3 in
+        let both2 : Some w.2 ≡ Some f = sym hf2 ∙ hf in
+        let ff : w.2 ≡ f = cc both2 in
+        (t.0, there.0, drop1_at B t.0 ∙ there.1, rw (sym ff) (w.5, w.6, w.7, w.8)) )
+
+pub facts-normalise-returns-clause-unnamed-4 {𝓁} : facts-normalise-returns-clause-unnamed-4-goal {𝓁}
+facts-normalise-returns-clause-unnamed-4 known = λ n h i1 i2 e1 e2 h1 h2 same.
+    let inv = known.loop-k-2.invariant in
+    let inv_i = known.loop-i-2.invariant in
+    let P = known.sorted_paths-by_path.result in
+    let K = known.loop-i-2.by_path in
+    let N = known.args.snapshot.now.entries in
+    let perm = known.sorted_paths-by_path.ensures.value in
+    let k_eq : known.loop-k-2.k ≡ length P = omega (known.loop-k-2-test.is, known.len-8.ensures.value, inv.0) in
+    let n_eq : length K ≡ length N = omega (known.loop-i-2-test.is, known.len-5.ensures.value, inv_i.0, inv_i.1) in
+    let E : (j : ℕ) (x : _) → get_elem? P j ≡ Some x → (x.1 < length N) × ((e : _) → get_elem? N x.1 ≡ Some e → x.0.now ≡ e.path) =
+        each_perm K P (λ y. (y.1 < length N) × ((e : _) → get_elem? N y.1 ≡ Some e → y.0.now ≡ e.path)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    -- Where entry `i` went in the sorted paths.
+    let where_is : (i : ℕ) (e : _) → get_elem? N i ≡ Some e
+        → (m : ℕ) × (x : _) × (get_elem? P m ≡ Some x) × (x.1 ≡ i) × (x.0.now ≡ e.path) =
+        λ i e he. let b = at_bound N i he in
+          let w = place_of K P (λ y. y.1) i perm (omega (b, n_eq)) (λ j x hx. (inv_i.2 j x hx).0) in
+          let he2 = subst (λ m. get_elem? N m ≡ Some e) (sym w.3) he in
+          (w.0, w.1, w.2, w.3, (E w.0 w.1 w.2).1 e he2) in
+    let t1 = where_is i1 e1 h1 in
+    let t2 = where_is i2 e2 h2 in
+    let b1 = at_bound P t1.0 t1.2 in
+    let b2 = at_bound P t2.0 t2.2 in
+    -- Two places with the same path would have it before itself.
+    let twice : (a b : List ℕ) → TextBefore a b → a ≡ e1.path → b ≡ e1.path → ⊥ =
+        λ a b tb ea eb. before_self e1.path (subst (λ z. TextBefore e1.path z) eb (subst (λ z. TextBefore z b) ea tb)) in
+    let c : (t1.0 < t2.0) ⊎ ((t2.0 < t1.0) ⊎ (t1.0 ≡ t2.0)) = omega in
+    elim c [
+    | inl lt ↦ absurd (twice t1.1.0.now t2.1.0.now (inv.3 t1.0 t2.0 t1.1 t2.1 lt (omega (b2, k_eq)) t1.2 t2.2) t1.4 (t2.4 ∙ sym same))
+    | inr d ↦ elim d [
+        | inl gt ↦ absurd (twice t2.1.0.now t1.1.0.now (inv.3 t2.0 t1.0 t2.1 t1.1 gt (omega (b1, k_eq)) t2.2 t1.2) (t2.4 ∙ sym same) t1.4)
+        | inr e ↦
+            let h12 = subst (λ m. get_elem? P m ≡ Some t1.1) e t1.2 in
+            let both : Some t1.1 ≡ Some t2.1 = sym h12 ∙ t2.2 in
+            let xx : t1.1 ≡ t2.1 = cc both in
+            sym t1.3 ∙ ap (λ y. y.1) xx ∙ t2.3
+        ]
+    ]
+
+pub facts-normalise-returns-clause-unnamed-5 {𝓁} : facts-normalise-returns-clause-unnamed-5-goal {𝓁}
+facts-normalise-returns-clause-unnamed-5 known = λ n h.
+    let e = ap (ok_or n) h in
+    let inv = known.loop-k-2.invariant in
+    let inv_i = known.loop-i-2.invariant in
+    let P = known.sorted_paths-by_path.result in
+    let K = known.loop-i-2.by_path in
+    let N = known.args.snapshot.now.entries in
+    let perm = known.sorted_paths-by_path.ensures.value in
+    let k_eq : known.loop-k-2.k ≡ length P = omega (known.loop-k-2-test.is, known.len-8.ensures.value, inv.0) in
+    let n_eq : length K ≡ length N = omega (known.loop-i-2-test.is, known.len-5.ensures.value, inv_i.0, inv_i.1) in
+    let E : (j : ℕ) (x : _) → get_elem? P j ≡ Some x → (x.1 < length N) × ((e : _) → get_elem? N x.1 ≡ Some e → x.0.now ≡ e.path) =
+        each_perm K P (λ y. (y.1 < length N) × ((e : _) → get_elem? N y.1 ≡ Some e → y.0.now ≡ e.path)) (λ y. hlevel (le_prop)) perm
+          (λ j y hy. let w = inv_i.2 j y hy in let b = at_bound K j hy in (omega (w.0, b, inv_i.1, inv_i.0), w.1)) in
+    -- Where entry `i` went in the sorted paths.
+    let where_is : (i : ℕ) (e : _) → get_elem? N i ≡ Some e
+        → (m : ℕ) × (x : _) × (get_elem? P m ≡ Some x) × (x.1 ≡ i) × (x.0.now ≡ e.path) =
+        λ i e he. let b = at_bound N i he in
+          let w = place_of K P (λ y. y.1) i perm (omega (b, n_eq)) (λ j x hx. (inv_i.2 j x hx).0) in
+          let he2 = subst (λ m. get_elem? N m ≡ Some e) (sym w.3) he in
+          (w.0, w.1, w.2, w.3, (E w.0 w.1 w.2).1 e he2) in
+    let Fs = known.loop-k-2.files in
+    rw (sym e)
+    ( λ i j x y lt hx hy.
+        let wx = inv.2 i x hx in
+        let wy = inv.2 j y hy in
+        let bj = at_bound Fs j hy in
+        let tb = inv.3 i j wx.0 wy.0 lt (omega (bj, inv.1, k_eq)) wx.1 wy.1 in
+        let px : wx.0.0.now ≡ x.path.now = wx.4 ∙ sym wx.5 in
+        let py : wy.0.0.now ≡ y.path.now = wy.4 ∙ sym wy.5 in
+        subst (λ b. TextBefore x.path.now b) py (subst (λ a. TextBefore a wy.0.0.now) px tb)
+    , λ j fl hf. let w = inv.2 j fl hf in (w.0.1, w.2, w.3, (w.5, w.6, w.7, w.8))
+    , λ i en he.
+        let t = where_is i en he in
+        let bt = at_bound P t.0 t.2 in
+        let there = has_some Fs t.0 (omega (bt, k_eq, inv.1)) in
+        let w = inv.2 t.0 there.0 there.1 in
+        let both : Some w.0 ≡ Some t.1 = sym w.1 ∙ t.2 in
+        let xx : w.0 ≡ t.1 = cc both in
+        let he2 = subst (λ m. get_elem? N m ≡ Some w.2) (ap (λ y. y.1) xx ∙ t.3) w.3 in
+        let both2 : Some w.2 ≡ Some en = sym he2 ∙ he in
+        let ee : w.2 ≡ en = cc both2 in
+        (t.0, there.0, there.1, rw (sym ee) (w.5, w.6, w.7, w.8)) )

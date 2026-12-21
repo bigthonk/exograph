@@ -944,7 +944,7 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
 /// Whether two strings are the same: `a == b`, compared as bytes so that the contract can
 /// say what it means.
 #[total]
-fn same_text(a: &str, b: &str) -> bool
+pub(crate) fn same_text(a: &str, b: &str) -> bool
     ensures { result ≡ true → a.now ≡ b.now }
     ensures { result ≡ false → (a.now ≡ b.now → ⊥) }
 {
