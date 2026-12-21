@@ -6,35 +6,43 @@ const MODULUS: u32 = 65521;
 
 /// The Adler-32 checksum of `data`.
 #[total]
-pub fn adler32(data: &[u8]) -> u32 {
+pub fn adler32(data: &[u8]) -> u32
+    ensures { result ≡ specs.adler32 data.now }
+{
     adler32_update(1, data)
 }
 
 /// Continues a checksum: `adler32_update(adler32(a), b)` is `adler32` of `a` then `b`.
 /// The checksum of no bytes is 1.
 #[total]
-pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
-    let mut a = (adler & 0xffff) % MODULUS;
-    let mut b = (adler >> 16) % MODULUS;
+pub fn adler32_update(adler: u32, data: &[u8]) -> u32
+    ensures { result ≡ specs.adler32_from adler data.now }
+{
+    let mut a = adler % 65536 % MODULUS;
+    let mut b = adler / 65536 % MODULUS;
     // Reduce after every byte. The stride form is the same checksum, and keeping both
     // sums below the modulus makes the `u32` additions stay in range.
     for &byte in data {
         a = (a + byte as u32) % MODULUS;
         b = (b + a) % MODULUS;
     }
-    b << 16 | a
+    b * 65536 + a
 }
 
 /// The CRC-32 checksum of `data`.
 #[total]
-pub fn crc32(data: &[u8]) -> u32 {
+pub fn crc32(data: &[u8]) -> u32
+    ensures { result ≡ specs.crc32 data.now }
+{
     crc32_update(0, data)
 }
 
 /// Continues a checksum: `crc32_update(crc32(a), b)` is `crc32` of `a` then `b`.
 /// The checksum of no bytes is 0.
 #[total]
-pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
+pub fn crc32_update(crc: u32, data: &[u8]) -> u32
+    ensures { result ≡ specs.crc32_from crc data.now }
+{
     let mut c = !crc;
     for &byte in data {
         c = CRC_TABLE[((c ^ byte as u32) & 0xff) as usize] ^ (c >> 8);

@@ -1,0 +1,68 @@
+-- The two checksums as their standards define them, over ℕ.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], bit_xor, ℕ, ◌<◌, ◌∷◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from std.List use foldl
+
+-- ---- Adler-32 (RFC 1950, 2.2 and 9)
+
+-- The largest prime below 2^16.
+abbrev pub base : ℕ
+base = 65521
+
+-- One byte: s1 adds the byte, s2 adds s1, both modulo 65521.
+abbrev pub adler_step : ℕ × ℕ → ℕ → ℕ × ℕ
+adler_step sums byte = let s1 = (sums.0 + byte) % base in (s1, (sums.1 + s1) % base)
+
+-- The checksum is s2 * 65536 + s1.
+abbrev pub adler_value : ℕ × ℕ → ℕ
+adler_value sums = sums.1 * 65536 + sums.0
+
+-- The sums that a checksum stands for: s1 is its low 16 bits and s2 its high 16 bits.
+abbrev pub adler_sums : ℕ → ℕ × ℕ
+adler_sums adler = (adler % 65536 % base, adler / 65536 % base)
+
+-- RFC 1950: s1 starts at 1 and s2 at 0.
+abbrev pub adler32 : List ℕ → ℕ
+adler32 bytes = adler_value (foldl adler_step (1, 0) bytes)
+
+-- Going on from the checksum `adler` of earlier bytes.
+abbrev pub adler32_from : ℕ → List ℕ → ℕ
+adler32_from adler bytes = adler_value (foldl adler_step (adler_sums adler) bytes)
+
+-- ---- CRC-32 (ISO 3309, ITU-T V.42; bit-serial form of RFC 1952, 8)
+
+-- The generator polynomial x^32 + x^26 + ... + 1, its bits reflected.
+abbrev pub polynomial : ℕ
+polynomial = 0xedb88320
+
+-- One bit through the shift register, lowest bit first: shift right, and subtract
+-- (xor) the polynomial when the bit that left was 1.
+abbrev pub crc_bit : ℕ → ℕ
+crc_bit c = bit_xor (c / 2) (c % 2 * polynomial)
+
+-- k bits.
+unfoldable pub crc_bits : ℕ → ℕ → ℕ
+crc_bits zero c = c
+crc_bits (suc k) c = crc_bits k (crc_bit c)
+
+-- One byte enters the register, lowest bit first.
+abbrev pub crc_byte : ℕ → ℕ → ℕ
+crc_byte c byte = crc_bits 8 (bit_xor c byte)
+
+-- Ones' complement of a 32-bit word.
+abbrev pub not32 : ℕ → ℕ
+not32 x = 2 ^ 32 - 1 - x
+
+-- The register starts as all ones, and the checksum is its complement.
+abbrev pub crc32 : List ℕ → ℕ
+crc32 bytes = not32 (foldl crc_byte (not32 0) bytes)
+
+-- Going on from the checksum `crc` of earlier bytes.
+abbrev pub crc32_from : ℕ → List ℕ → ℕ
+crc32_from crc bytes = not32 (foldl crc_byte (not32 crc) bytes)
+
+-- Each item is a byte.
+unfoldable pub Bytes : List ℕ → Type 0
+Bytes [] = Unit
+Bytes (b ∷ bs) = (b < 2 ^ 8) × Bytes bs

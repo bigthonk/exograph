@@ -4,6 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.exo_inflate_rt.crate.given use
     bits-impl-Bits-refill-given,
     checksum-adler32_update-given,
+    checksum-crc32_update-given,
     code-impl-Code-new-given,
     code-impl-Code-spread-given,
     code-impl-Code-walk-given,
@@ -21,7 +22,9 @@ from Rattle.exo_inflate_rt.crate.given use
     inflate-inflate-given,
     inflate-runs-given,
     inflate-symbols-given
+from Rattle.exo_inflate_rt.specs use adler_step, adler_sums, crc_byte, not32
 from native.List use length
+from std.List use foldl
 from RattleGenerated.Prelude use
     ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
 
@@ -39,7 +42,16 @@ abbrev pub checksum-adler32_update {𝓁} : checksum-adler32_update-given {𝓁,
 checksum-adler32_update = record {
   loop-byte = λ now.
       (now.a < 65521)
-      × (now.b < 65521);
+      × (now.b < 65521)
+      × (foldl adler_step (now.a, now.b) now.byte-iterator
+          ≡ foldl adler_step (adler_sums now.adler) now.data.now);
+}
+
+abbrev pub checksum-crc32_update {𝓁} : checksum-crc32_update-given {𝓁, _}
+checksum-crc32_update = record {
+  loop-byte = λ now.
+      (now.c < 2 ^ 32)
+      × (foldl crc_byte now.c now.byte-iterator ≡ foldl crc_byte (not32 now.crc) now.data.now);
 }
 
 abbrev pub code-shape {𝓁} : code-shape-given {𝓁, _}
