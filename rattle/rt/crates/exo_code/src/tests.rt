@@ -1810,8 +1810,8 @@ fn a_kept_record_keeps_the_dependency_scope_of_its_first_name() {
 /// Random histories of commits, each run on the inputs and the cache of the runs
 /// before it, against a fresh run of the same files. Contents move between paths,
 /// directories and extensions freely, except that the proto and OpenAPI documents stay
-/// at their extensions, and the only requirements path is `requirements.txt` (the two
-/// tests above).
+/// at their extensions, and the only requirements file name is `requirements.txt` (the
+/// two tests above).
 #[test]
 #[unconfined]
 #[partial]

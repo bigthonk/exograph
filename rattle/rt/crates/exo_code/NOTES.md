@@ -340,12 +340,12 @@ of a changed tree equals `analyze` of that tree". It runs 200 rounds. Each round
 random history of trees over 12 contents and one of 5000 bytes (oversize under the
 4096-byte limit, read as Rust text in the rounds with a 1 MiB limit), with random
 directories, names and extensions (the proto stays `.proto`, the OpenAPI document
-`.yaml`, and the only requirements path is `requirements.txt`, which avoids the two
-corners in the open goals). It runs each tree after the
-previous one, alternately from nothing with a cache, from the previous run with a
-cache, and from the previous run with no cache, and compares each with a fresh run of
-the same tree (`Inputs::same`, and `check_inputs`). The run gave 475 extracted, 76
-reused from the previous run and 189 from the cache.
+`.yaml`, and the only requirements file name is `requirements.txt`, which avoids the
+two corners in the open goals). It runs each tree after the previous one,
+alternately from nothing with a cache, from the previous run with a cache, and from
+the previous run with no cache, and compares each with a fresh run of the same tree
+(`Inputs::same`, and `check_inputs`). The run gave 475 extracted, 76 reused from the
+previous run and 189 from the cache.
 
 `a_kept_record_keeps_the_interface_rows_of_its_first_path` and
 `a_kept_record_keeps_the_dependency_scope_of_its_first_name` pin the two corners where
