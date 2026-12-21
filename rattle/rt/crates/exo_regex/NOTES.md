@@ -107,7 +107,7 @@ Changes from the twin's code, none of them visible from outside:
 - `parse.rt` became plain Rattle, with `#[total]` on every function. `Parser` holds
   `pos ≤ length chars` as a ghost field (its invariant). `parse_decimal` takes the
   error kind to give when there is no digit, where the twin's `parse_repetition_count`
-  compared the kind of the error it got (`ErrorKind`'s `==` is dialect code) and
+  compared the kind of the error it got (`ErrorKind`'s `==` was dialect code then) and
   rebuilt it with another kind; the error is the same. Flag items are compared with
   `same_flag_item` (a `match`). The heights (`height + 1`), span ends (`open + 1`),
   digit counts and the byte offset of each character are `saturating_add`s where the
@@ -594,9 +594,9 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 763, `hir` 597, `vm` 543, `lib` 457, `error` 435, `ast` 390, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 6,983 |
+| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 763, `hir` 597, `vm` 543, `lib` 457, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 6,984 |
 | dialect code: `equal` 159 | 159 |
-| tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 430 | 3,707 |
+| tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 432 | 3,709 |
 | specs (`specs/Lib.antt`) | 557 |
 | proofs (`proofs/Checker.antt` 833, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 446, `proofs/Lib.antt` 445, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 3,012 |
 
