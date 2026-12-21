@@ -295,7 +295,7 @@ fn number_to_rt(number: &exo_json::Number) -> exo_json_rt::Number {
 }
 
 #[unconfined]
-fn map_to_rt(map: &Map) -> exo_json_rt::Map {
+pub(crate) fn map_to_rt(map: &Map) -> exo_json_rt::Map {
     let mut out = exo_json_rt::Map::new();
     for (key, value) in map.iter() {
         out.insert(key, value_to_rt(value));

@@ -599,3 +599,136 @@ fn differential_fit_answer_matches_the_twin() {
     assert_eq!(our_cut, their_cut, "{text}");
     assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
 }
+
+/// Repository globs: `status_plan::repo_glob_match` (and through it the copied
+/// `segment_match` and `segments`) against the twin's backtracking matcher.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_globs_match_the_twin() {
+    let patterns = [
+        "", "*", "**", "*/*", "*/*/*", "a/*/c", "*h*/b*", "a/*", "a/b", "a/b/", "./a//b", "a/./b", "/a/b",
+        "github.com/*/*", "github.com/a/*", "github.com/a/b", "x*y*z", "*a*a*", "a*", "*b", "a**b", "**a",
+        "é*", "*é", "github.com/a/[b]", "gitlab.com/*/y", "*.com/*/*", "github.com/*", "?/b", "a\\b",
+    ];
+    let ids = [
+        "", "a", "b", "a/b", "a/c", "a/b/c", "a/bb/c", "github.com/a/b", "github.com/b", "github.com/a/c",
+        "github.com/a/[b]", "gitlab.com/x/y", "xayaz", "xyz", "xz", "aaa", "aa", "ab", "a*b", "é", "éé/x",
+        "abc/abd", "./a/b", "a//b", "?/b", "a\\b",
+    ];
+    let mut hits = 0;
+    for pattern in patterns {
+        for id in ids {
+            let ours = crate::status_plan::repo_glob_match(pattern, id);
+            assert!(ours == exo_cli::status::repo_glob_match(pattern, id));
+            if ours {
+                hits += 1;
+            }
+        }
+    }
+    // Both answers occur, so the comparison is not of two constant functions.
+    assert!(hits > 20);
+    assert!(hits < patterns.len() * ids.len());
+}
+
+/// A root with four repositories, one tracking two refs, and its config.
+#[partial]
+#[unconfined]
+fn root_with_repos() -> (std::path::PathBuf, exo_config::Config) {
+    let parent = temp_parent();
+    let root = parent.join("root");
+    let shown = root.to_str().unwrap().to_string();
+    let (code, _, _) = run_ours(&[
+        "init",
+        "--root",
+        shown.as_str(),
+        "--name",
+        "alice",
+        "--org",
+        "acme",
+        "--no-clients",
+        "--repo",
+        "https://github.com/a/c.git",
+        "--repo",
+        "https://github.com/a/b.git",
+        "--repo",
+        "git@gitlab.com:x/y.git",
+    ]);
+    assert!(code == 0);
+    let path = root.join("exograph.toml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("\n[[repo]]\nurl = \"https://github.com/z/multi.git\"\nrefs = [\"HEAD\", \"refs/heads/dev\"]\n");
+    std::fs::write(&path, text).unwrap();
+    let config = exo_config::Config::load(&root).unwrap();
+    assert!(config.repos.len() == 4);
+    (parent, config)
+}
+
+#[partial]
+#[unconfined]
+fn owned_list(items: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        out.push(item.to_string());
+    }
+    out
+}
+
+/// `expand_repos` and the whole `status` answer against the twin's, on one config:
+/// every repository, none, globs, a repeated id, a glob that selects nothing, and an
+/// unknown id; without a caller, and with a caller and `verbosity: detailed`.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_status_matches_the_twin() {
+    let (parent, config) = root_with_repos();
+    let lists: Vec<Option<Vec<String>>> = vec![
+        None,
+        Some(Vec::new()),
+        Some(owned_list(&["github.com/a/*"])),
+        Some(owned_list(&["github.com/a/b", "github.com/a/b"])),
+        Some(owned_list(&["*/*/*"])),
+        Some(owned_list(&["github.com/z/multi", "gitlab.com/x/y"])),
+        Some(owned_list(&["github.com/*/zz*"])),
+        Some(owned_list(&["github.com/a/b", "github.com/q/r", "*/*/*"])),
+    ];
+    let caller = exo_access::caller_from_flags(&config.org, "agent:claude-code", Some("person:alice")).unwrap();
+    let mut answered = 0;
+    let mut refused = 0;
+    for list in &lists {
+        let patterns = list.as_deref();
+        let ours = crate::status::expand_repos(&config, patterns);
+        let theirs = exo_cli::status::expand_repos(&config, patterns);
+        match (&ours, &theirs) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(a.code == b.code && a.message == b.message),
+            _ => assert!(false),
+        }
+        for (with_caller, detailed) in [(false, false), (true, false), (true, true)] {
+            let who = if with_caller { Some(&caller) } else { None };
+            let our_session = crate::status::Session { role: "reader", caller: who, client: Some("cli 1.0") };
+            let their_session = exo_cli::status::Session { role: "reader", caller: who, client: Some("cli 1.0") };
+            let ours = crate::status::status(&config, &our_session, patterns, detailed);
+            let theirs = exo_cli::status::status(&config, &their_session, patterns, detailed);
+            match (&ours, &theirs) {
+                (Ok(a), Ok(b)) => {
+                    assert!(exo_json::to_string_pretty(a) == exo_json::to_string_pretty(b));
+                    answered += 1;
+                }
+                (Err(a), Err(b)) => {
+                    assert!(a.code == b.code && a.message == b.message);
+                    refused += 1;
+                }
+                _ => assert!(false),
+            }
+        }
+    }
+    assert!(answered == 21 && refused == 3);
+    // The detailed answer with a caller has an author, with owners.
+    let session = crate::status::Session { role: "indexer", caller: Some(&caller), client: Some("cli 1.0") };
+    let full = exo_json::to_string(&crate::status::status(&config, &session, None, true).ok().unwrap());
+    assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
+    assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
+    assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
+    let _ = std::fs::remove_dir_all(&parent);
+}
