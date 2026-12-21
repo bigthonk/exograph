@@ -175,8 +175,9 @@ differential tests against `//rust/crates/exo_notes`:
   has no duplicate key, and `Index::seal` refuses a second row with the same key, so
   a seal that succeeds cannot tell last-match from first-match.
 - `resolve`, `candidates`, `titled`, `titled_ignoring_case`, `by_path`, `path` and
-  `layer` agree with the twin's `Resolver` on the twin's fixture, on `CAFÉ` and on
-  the lowercase of `İ`, and when the same path is added twice.
+  `layer` agree with the twin's `Resolver` on the twin's fixture, on `CAFÉ`, on the
+  lowercase of `İ`, on the final sigma of `ΟΔΟΣ`, on a non-breaking space before a
+  title, and when the same path is added twice.
 
 ## Open goals
 
