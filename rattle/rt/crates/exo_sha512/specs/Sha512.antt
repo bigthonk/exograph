@@ -5,7 +5,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌++◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
-from Rattle.exo_sha512_rt.types use sha512-INIT_512, sha512-INIT_384, sha512-K
+from Rattle.exo_sha512_rt.specs.Constants use init_384, init_512, round_constants
 from Rattle.exo_sha512_rt.specs.Stream use absorb, finish, finish384, fips
 from Rattle.exo_sha512_rt.specs.Words use add64, ch, maj, rotr
 from native.List use get_or, take
@@ -48,7 +48,7 @@ Vars = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
 
 abbrev pub sha512_round : List ℕ → ℕ → Vars → Vars
 sha512_round w t v =
-    let t1 = add64 (add64 (add64 (add64 v.7 (sha512_S1 v.4)) (ch v.4 v.5 v.6)) (get_or sha512-K t 0)) (get_or w t 0) in
+    let t1 = add64 (add64 (add64 (add64 v.7 (sha512_S1 v.4)) (ch v.4 v.5 v.6)) (get_or round_constants t 0)) (get_or w t 0) in
     let t2 = add64 (sha512_S0 v.0) (maj v.0 v.1 v.2) in
     (add64 t1 t2, v.0, v.1, v.2, add64 v.3 t1, v.4, v.5, v.6)
 
@@ -70,16 +70,16 @@ sha512_compress st block =
 
 -- What `sha512` returns: a fresh state, the message, then the padding.
 abbrev pub sha512 : List ℕ → List ℕ
-sha512 msg = finish sha512_compress (absorb sha512_compress (sha512-INIT_512, [], 0) msg)
+sha512 msg = finish sha512_compress (absorb sha512_compress (init_512, [], 0) msg)
 
 -- What `sha384` returns: the same, with the SHA-384 initial value, first 48 bytes.
 abbrev pub sha384 : List ℕ → List ℕ
-sha384 msg = finish384 sha512_compress (absorb sha512_compress (sha512-INIT_384, [], 0) msg)
+sha384 msg = finish384 sha512_compress (absorb sha512_compress (init_384, [], 0) msg)
 
 -- SHA-512 as FIPS 180-4 writes it.
 abbrev pub sha512_fips : List ℕ → List ℕ
-sha512_fips msg = fips sha512_compress sha512-INIT_512 msg
+sha512_fips msg = fips sha512_compress init_512 msg
 
 -- SHA-384 as FIPS 180-4 writes it.
 abbrev pub sha384_fips : List ℕ → List ℕ
-sha384_fips msg = take 48 (fips sha512_compress sha512-INIT_384 msg)
+sha384_fips msg = take 48 (fips sha512_compress init_384 msg)

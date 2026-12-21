@@ -12,22 +12,29 @@ Every function is `#[total]`. The checker accepts the crate, including the tests
   joined. The same two clauses hold for `Sha512::update` and `Sha384::update`.
 - `finish` returns the eight words of `finish`, which feeds `pad_tail`: the `0x80` byte,
   `zeros filled` zero bytes, and the length in bits as a 16-byte big-endian number.
-  `finalize`, `sha512`, and `sha384` return that digest, with SHA-384 keeping 48 bytes.
+  `finalize` returns that digest, with SHA-384 keeping 48 bytes.
+- `sha512` and `sha384` return `sha512_fips` and `sha384_fips`: the FIPS 180-4 padding
+  `pad`, then `blocks` of every 128-byte block. The proof uses that a slice is shorter
+  than 2^64 bytes (`2 * length < 2^64` on this target).
+- The initial values and the 80 round constants are written in `specs/Constants.antt`.
+  `Sha512::new` and `Sha384::new` ensure those lists, so the code arrays are checked
+  against the specification rather than against generated copies of themselves.
 - `schedule`, `compress`, `push_byte`, and the digests meet the contracts that name the
   FIPS 180-4 schedule, round function, and compression.
 - The NIST examples (empty, `abc`, the 896-bit message, and one million `a` bytes), the
   padding-boundary lengths, streaming splits, and clone all pass, and the differential
-  tests match `//rust/crates/exo_sha512` on the same inputs.
+  tests match `//rust/crates/exo_sha512` on the same inputs, including bytes above 127
+  and updates split into chunks of 17.
 
 ## Open goals
 
-- No separate theorem says `sha512 msg ≡ sha512_fips msg`. The contracts stop at the
-  streaming model `finish (absorb ...)`. Relating that model to `blocks` of `pad msg`
-  is not proved.
 - The byte count is kept modulo 2^64, and the length written at the end is that count
   times 8. FIPS 180-4 counts bits modulo 2^128. The two agree while the message is
-  shorter than 2^64 bytes, which is the range these tests use. A message of 2^64 bytes
-  or more is outside the model.
+  shorter than 2^64 bytes. A one-shot slice is in that range. A stream of 2^64 bytes or
+  more is outside the model, and `finalize` is specified by the streaming `finish`, not
+  by `fips` of the whole stream.
+- `Engine`, `Sha512`, and `Sha384` derive `Debug`, as the Rust twin does. The twin also
+  derives `Clone` and `Default`, which this crate implements by hand.
 
 ## Library gaps
 

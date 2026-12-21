@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, ℕ, [], ◌++◌, ◌∷◌, ◌<�
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Hashing
+pub mod Fips
 
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_powers
 from Rattle.exo_sha512_rt.crate.needs use
@@ -12,18 +13,20 @@ from Rattle.exo_sha512_rt.crate.needs use
     sha512-impl-Engine-push_byte-returns-goal, sha512-impl-Engine-update-loop-i-preserved-goal,
     sha512-impl-Engine-update-returns-clause-streaming-goal, sha512-impl-Engine-update-returns-goal,
     sha512-schedule-expand-preserved-goal, sha512-schedule-words-init-goal,
-    sha512-schedule-words-preserved-goal
+    sha512-schedule-words-preserved-goal, sha512-sha512-returns-clause-unnamed-2-goal,
+    sha512-sha384-returns-clause-unnamed-2-goal
 from Rattle.exo_sha512_rt.crate.proofs.Hashing use
     absorb_append, byte_of, feed_append, feed_nil, feed_pad, feed_snoc, full_block, length_big_endian,
     pending_length, push_short, replicate_zero_snoc, rounds_suc, schedule_suc, take_add_one, take_all,
     take_snoc_set
+from Rattle.exo_sha512_rt.crate.proofs.Fips use sha384_is_fips, sha512_is_fips
 from Rattle.exo_sha512_rt.specs.Sha512 use
-    block_word, sha512_S0, sha512_S1, sha512_compress, sha512_next, sha512_round, sha512_rounds,
-    sha512_schedule, sha512_start
+    block_word, sha384, sha512, sha512_S0, sha512_S1, sha512_compress, sha512_next, sha512_round,
+    sha512_rounds, sha512_schedule, sha512_start
 from Rattle.core.specs.Numbers.Bits use big_endian
-from Rattle.exo_sha512_rt.specs.Stream use absorb, feed, finish, pad_tail, push, words_be, zeros
+from Rattle.exo_sha512_rt.specs.Stream use absorb, feed, finish, finish384, pad_tail, push, words_be, zeros
 from Rattle.exo_sha512_rt.specs.Words use add64, ch, maj
-from Rattle.exo_sha512_rt.types use sha512-K
+from Rattle.exo_sha512_rt.specs.Constants use round_constants
 from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use get_or, get_or-take, length, length-append, length-replicate, length-set, replicate, set, take
 from native.Nat use mod-add-mod
@@ -124,12 +127,12 @@ sha512-compress-rounds-preserved known =
     let s0 : known.big_sigma0.result ≡ sha512_S0 known.rounds.a = known.big_sigma0.ensures.value in
     let ch_is : known.ch.result ≡ ch known.rounds.e known.rounds.f known.rounds.g = known.ch.ensures.value in
     let maj_is : known.maj.result ≡ maj known.rounds.a known.rounds.b known.rounds.c = known.maj.ensures.value in
-    let k_is : known.element-value.value ≡ get_or sha512-K t 0 =
-        byte_of sha512-K t known.element-value.value known.element-value.is
+    let k_is : known.element-value.value ≡ get_or round_constants t 0 =
+        byte_of round_constants t known.element-value.value known.element-value.is
           (omega only known.rounds-test.is) in
     let t1_is : known.wrapping_add-t1.result
         ≡ add64 (add64 (add64 (add64 known.rounds.h (sha512_S1 known.rounds.e))
-              (ch known.rounds.e known.rounds.f known.rounds.g)) (get_or sha512-K t 0))
+              (ch known.rounds.e known.rounds.f known.rounds.g)) (get_or round_constants t 0))
             (get_or known.schedule-w.result t 0) =
         grind (known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value,
           known.wrapping_add-3.ensures.value, known.wrapping_add-t1.ensures.value,
@@ -341,3 +344,26 @@ sha512-impl-Engine-update-returns-clause-streaming known rest =
           take_all known.args.bytes.now) in
     ap (λ state. absorb sha512_compress state rest) absorbed
     ∙ absorb_append sha512_compress known.args.self.old known.args.bytes.now rest
+
+-- A slice is shorter than 2^64 bytes, so the one-shot digest is the FIPS 180-4 digest.
+pub sha512-sha512-returns-clause-unnamed-2 {𝓁} : sha512-sha512-returns-clause-unnamed-2-goal {𝓁}
+unfolding sha512
+sha512-sha512-returns-clause-unnamed-2 known =
+    let short : length known.args.bytes.now < 2 ^ 64 =
+        omega only (known.ranges.bytes-length, known.wide_words.address_space) in
+    known.finalize.ensures.value
+    ∙ ap (λ state. finish sha512_compress state) known.update.ensures.value
+    ∙ ap (λ state. finish sha512_compress (absorb sha512_compress state known.args.bytes.now))
+        known.new-h.ensures.value
+    ∙ sha512_is_fips known.args.bytes.now short
+
+pub sha512-sha384-returns-clause-unnamed-2 {𝓁} : sha512-sha384-returns-clause-unnamed-2-goal {𝓁}
+unfolding sha384
+sha512-sha384-returns-clause-unnamed-2 known =
+    let short : length known.args.bytes.now < 2 ^ 64 =
+        omega only (known.ranges.bytes-length, known.wide_words.address_space) in
+    known.finalize.ensures.value
+    ∙ ap (λ state. finish384 sha512_compress state) known.update.ensures.value
+    ∙ ap (λ state. finish384 sha512_compress (absorb sha512_compress state known.args.bytes.now))
+        known.new-h.ensures.value
+    ∙ sha384_is_fips known.args.bytes.now short

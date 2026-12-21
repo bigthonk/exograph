@@ -95,6 +95,40 @@ fn differential_one_million_a() {
 
 #[test]
 #[unconfined]
+fn differential_high_bytes_and_chunks() {
+    let mut msg = Vec::new();
+    let mut i = 0usize;
+    let mut b = 0u8;
+    while i < 400 {
+        msg.push(b);
+        b = b.wrapping_add(37);
+        i += 1;
+    }
+    same512(&msg);
+    same384(&msg);
+
+    let mut native = Sha512::new();
+    let mut twin = exo_sha512::Sha512::new();
+    native.update(&[]);
+    twin.update(&[]);
+    let mut at = 0;
+    while at < msg.len() {
+        let end = if at + 17 < msg.len() { at + 17 } else { msg.len() };
+        native.update(&msg[at..end]);
+        twin.update(&msg[at..end]);
+        native.update(&[]);
+        twin.update(&[]);
+        at = end;
+    }
+    assert_eq!(native.finalize(), twin.finalize());
+
+    let fresh = Sha512::default();
+    let twin_fresh = exo_sha512::Sha512::default();
+    assert_eq!(fresh.finalize(), twin_fresh.finalize());
+}
+
+#[test]
+#[unconfined]
 fn differential_clone() {
     let mut native = Sha512::new();
     native.update(b"ab");
