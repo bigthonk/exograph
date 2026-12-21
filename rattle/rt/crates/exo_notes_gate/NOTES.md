@@ -599,7 +599,8 @@ not hold, and a note's right bytes after wrong ones) and checks:
   the lines' author is the shadow and `author_by_id` finds the record, as the twin
   does, also with the line's author moved to every author row; `line_by` gives that
   row's actor and kind, and `author_out` of that row with its five code columns set
-  to five consecutive codes from each of 0 to 4, 9 and 255 (codes that name no variant, as a corrupt index could hold)
+  to five consecutive codes (wrapping) from each of 0 to 4, 9 and 253 to 255, so
+  that every column sees each of its codes (codes that name no variant, as a corrupt index could hold)
   reads them as the twin's `exo_notes::rows` readers and `unwrap_or` defaults do (the
   twin's `line_by` and `author_out` are crate-private, so the test copies their reads);
 - views made for every place of the index, handed to each chain's gate, give nothing

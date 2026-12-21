@@ -902,7 +902,7 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                         // twin's does, `unwrap_or` and all (the twin's `author_out` is
                         // crate-private too, so its reads are copied from `exo_notes::rows`).
                         if let Some(row) = gate.author_by_id(*n, &moved) {
-                            for bad in [0u8, 1, 2, 3, 4, 9, 255] {
+                            for bad in [0u8, 1, 2, 3, 4, 9, 253, 254, 255] {
                                 let mut m = row;
                                 // A different code in each column, so that one read from another
                                 // column would show.
