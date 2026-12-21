@@ -16,6 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -367,7 +368,8 @@ pub struct Server {
     addr: String,
     /// `exograph ui`: the token of the link it printed.
     pub token: Option<String>,
-    log: Receiver<String>,
+    /// Behind a lock so a test can send requests from several threads at once.
+    log: Mutex<Receiver<String>>,
 }
 
 pub struct Answer {
@@ -420,12 +422,14 @@ impl Server {
             child,
             addr: String::new(),
             token: None,
-            log: rx,
+            log: Mutex::new(rx),
         };
         let deadline = Instant::now() + ANSWER;
         loop {
             let line = server
                 .log
+                .lock()
+                .unwrap()
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .expect("the server says where it listens");
             if let Some((addr, token)) = ready(&line) {

@@ -13,12 +13,18 @@
 //! - `Exograph-Session` names a write session, as on a tool call. A missing header
 //!   still runs in the credential session. `GET` is 405. The answers match
 //!   `docs/contract/api-v1.json`.
+//! - A triage write in a write session records what that session served, not what
+//!   the credential's API session browsed. Of two writes sent together in one
+//!   session, one runs and the other is `refused`: the session writes once.
 
 mod ui_api_schema;
 mod ui_routes;
 
 use exograph::mcp::api::status_of;
 use exograph::mcp::api::triage::{Route, answer};
+use std::collections::BTreeSet;
+use std::sync::Barrier;
+
 use serde_json::{Value, json};
 use ui_api_schema::{Contract, refs};
 use ui_routes::{CALLERS, NOTES, Org, Server, Who, encode, issue, org};
@@ -569,4 +575,207 @@ fn a_write_session_is_this_credential_s_and_a_failed_write_leaves_it_open() {
         &header,
     );
     assert_eq!(accepted.status, 200, "{}", accepted.body);
+}
+
+/// The notes in a detailed write's `served`, as `vault/path`.
+fn served_notes(answer: &Value) -> BTreeSet<String> {
+    answer["served"]["notes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no served notes: {answer}"))
+        .iter()
+        .map(|n| {
+            format!(
+                "{}/{}",
+                n["vault"].as_str().unwrap(),
+                n["path"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_triage_write_records_what_its_write_session_served() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:carol");
+    let item = defect(&server, &token, "org", "handbook.md");
+    // The tab browses a note in the credential's API session.
+    let browsed = post_json(
+        &server,
+        "/api/read",
+        &token,
+        &json!({"vault": "org", "note": "sources/interview.md"}),
+        &[],
+    );
+    assert_eq!(browsed.status, 200, "{}", browsed.body);
+
+    // The inbox drafts and writes in a write session of its own: the write records
+    // the note it was served there, and nothing the tab browsed.
+    let session = open_write(&server, &token);
+    let header = [("Exograph-Session", session.as_str())];
+    let drafted = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(drafted.status, 200, "{}", drafted.body);
+    let accepted = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": drafted.json()["expected_checksum"],
+            "unsourced": "review inbox",
+        }),
+        &header,
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    let answer = accepted.json();
+    assert_eq!(
+        served_notes(&answer),
+        BTreeSet::from(["org/handbook.md".to_string()]),
+        "{answer}"
+    );
+    let in_session_reads = answer["served"]["tools"]["read"].as_u64().unwrap();
+
+    // Without the header, a triage write is the API session's, which served the
+    // browsed note as well as the line it reviews.
+    let own = defect(&server, &token, "person/carol", "carol.md");
+    let drafted = post_json(&server, "/api/review/draft", &token, &draft_body(&own), &[]);
+    assert_eq!(drafted.status, 200, "{}", drafted.body);
+    let dismissed = post_json(
+        &server,
+        "/api/review/dismiss",
+        &token,
+        &json!({
+            "vault": own["vault"],
+            "note": own["note"],
+            "line_id": own["line_id"],
+            "expected_checksum": drafted.json()["expected_checksum"],
+            "unsourced": "review inbox",
+        }),
+        &[],
+    );
+    assert_eq!(dismissed.status, 200, "{}", dismissed.body);
+    // Accept and dismiss run the same reads. Before its write, the write session read
+    // once (the draft) and the API session twice (the browse and the draft), so the
+    // draft counted in the write's read-set: draft and write share one session.
+    let api_reads = dismissed.json()["served"]["tools"]["read"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        in_session_reads + 1,
+        api_reads,
+        "{answer}\n{}",
+        dismissed.body
+    );
+    assert_eq!(
+        served_notes(&dismissed.json()),
+        BTreeSet::from([
+            "org/sources/interview.md".to_string(),
+            "person/carol/carol.md".to_string(),
+        ]),
+        "{}",
+        dismissed.body
+    );
+}
+
+#[test]
+fn a_write_session_runs_one_triage_write_at_a_time_and_writes_once() {
+    let o = org();
+    // Many notes make the inbox check of a write slow: it runs after the write has
+    // taken the session (`Sessions::begin`) and reads every vault the caller reads.
+    // Two writes sent together then meet inside that window, which is far longer
+    // than the gap between their arrivals. They go in `person/carol`, which sorts
+    // after `org`, so once indexed they do not push `handbook.md` off the inbox page.
+    for i in 0..300 {
+        o.write(
+            "person/carol",
+            &format!("bulk/n{i}.md"),
+            &format!(
+                "---\ntitle: Bulk {i}\n---\n# Bulk {i}\n\n## Observations\n\n- [fact] Bulk gap {i}\n"
+            ),
+        );
+    }
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:carol");
+    let item = defect(&server, &token, "org", "handbook.md");
+    let before = note_text(&o, "org", "handbook.md");
+    let session = open_write(&server, &token);
+    let header = [("Exograph-Session", session.as_str())];
+    let drafted = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(drafted.status, 200, "{}", drafted.body);
+    let checksum = drafted.json()["expected_checksum"].clone();
+
+    let barrier = Barrier::new(2);
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let sent: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|marker| {
+                let (server, token, header, item, checksum, barrier) =
+                    (&server, &token, &header, &item, &checksum, &barrier);
+                scope.spawn(move || {
+                    let body = json!({
+                        "vault": item["vault"],
+                        "note": item["note"],
+                        "line_id": item["line_id"],
+                        "expected_checksum": checksum,
+                        "unsourced": marker,
+                    });
+                    barrier.wait();
+                    post_json(server, "/api/review/accept", token, &body, header)
+                })
+            })
+            .collect();
+        sent.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut statuses: Vec<u16> = answers.iter().map(|a| a.status).collect();
+    statuses.sort_unstable();
+    let bodies: Vec<&str> = answers.iter().map(|a| a.body.as_str()).collect();
+    assert_ne!(
+        statuses,
+        [200, 404],
+        "the second write arrived after the first had ended, outside the window this \
+         test relies on: {bodies:?}"
+    );
+    assert_eq!(statuses, [200, 403], "{bodies:?}");
+    let refused = answers.iter().find(|a| a.status == 403).unwrap().json();
+    assert_eq!(refused["error"]["code"], "refused", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already running in this write session"),
+        "{refused}"
+    );
+
+    // One line was written, the answered write's, and the session ended with it.
+    let after = note_text(&o, "org", "handbook.md");
+    assert_eq!(
+        after.matches("[endorsed]").count(),
+        before.matches("[endorsed]").count() + 1,
+        "{after}"
+    );
+    let written = answers.iter().find(|a| a.status == 200).unwrap().json();
+    let line = written["text"][0].as_str().unwrap();
+    assert!(after.contains(line), "{after}");
+    let ended = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(ended.status, 404, "{}", ended.body);
 }
