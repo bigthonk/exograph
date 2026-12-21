@@ -664,6 +664,18 @@ fn init_asks_which_person_when_the_root_does_not_say() {
 
 #[test]
 #[unconfined]
+fn the_write_vaults_put_the_default_first() {
+    use crate::status_plan::write_vault_order;
+    let s = |text: &str| text.to_string();
+    let writes = vec![s("org"), s("team/b"), s("person/dan"), s("team/a")];
+    assert_eq!(write_vault_order("person/dan", true, &writes), vec![s("person/dan"), s("org"), s("team/a"), s("team/b")]);
+    assert_eq!(write_vault_order("person/dan", false, &writes), vec![s("org"), s("team/a"), s("team/b")]);
+    assert_eq!(write_vault_order("agent/x", true, &writes), vec![s("agent/x"), s("org"), s("person/dan"), s("team/a"), s("team/b")]);
+    assert_eq!(write_vault_order("org", false, &[]), Vec::<String>::new());
+}
+
+#[test]
+#[unconfined]
 fn the_decisions_of_init() {
     assert_eq!(root_step(false, false, 0), RootStep::Make);
     assert_eq!(root_step(false, true, 3), RootStep::Make);

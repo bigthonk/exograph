@@ -631,6 +631,57 @@ fn differential_repo_globs_match_the_twin() {
     assert!(hits < patterns.len() * ids.len());
 }
 
+/// Every word over `a`, `b` and `*` up to `longest` bytes, the empty word first.
+#[partial]
+#[unconfined]
+fn words(alphabet: &[u8], longest: usize) -> Vec<String> {
+    let mut all: Vec<String> = vec![String::new()];
+    let mut last: Vec<String> = vec![String::new()];
+    let mut size = 0;
+    while size < longest {
+        let mut next: Vec<String> = Vec::new();
+        for word in &last {
+            for byte in alphabet {
+                let mut longer = word.clone();
+                longer.push(*byte as char);
+                next.push(longer);
+            }
+        }
+        for word in &next {
+            all.push(word.clone());
+        }
+        last = next;
+        size += 1;
+    }
+    all
+}
+
+/// Every pattern over `a`, `b` and `*` up to 4 bytes against every id over `a` and
+/// `b` up to 5 bytes: one segment each, where the twin's backtracking matters
+/// (`*ab` against `aab`, `a*b*b` against `abbb`).
+#[test]
+#[partial]
+#[unconfined]
+fn differential_segment_match_is_the_twins_on_every_short_word() {
+    let patterns = words(b"ab*", 4);
+    let ids = words(b"ab", 5);
+    assert!(patterns.len() == 121 && ids.len() == 63);
+    let mut hits = 0;
+    for pattern in &patterns {
+        for id in &ids {
+            let ours = crate::status_plan::repo_glob_match(pattern, id);
+            assert!(ours == exo_cli::status::repo_glob_match(pattern, id));
+            if ours {
+                hits += 1;
+            }
+            // The matcher itself, beside the segment split.
+            assert!(crate::status_plan::segment_match(pattern.as_bytes(), id.as_bytes()) == ours || pattern.is_empty() || id.is_empty());
+        }
+    }
+    assert!(hits == 1931);
+    assert!(hits < patterns.len() * ids.len());
+}
+
 /// A root with four repositories, one tracking two refs, and its config.
 #[partial]
 #[unconfined]
