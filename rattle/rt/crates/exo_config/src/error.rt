@@ -71,7 +71,9 @@ fn render_literal(literal: &str) -> String {
     let mut out = String::from("`");
     if all_ascii_control(literal) {
         // The literals this parser names are a newline, handled above, or printable.
-        // Any other control text is written as `escape_debug` writes a byte below 0x20.
+        // Any other control text is written as `\xNN`. That is not `escape_debug`,
+        // which writes `\t`, `\r`, `\0` and `\u{…}`; no literal the parser names
+        // reaches this branch.
         for b in literal.as_bytes() {
             out.push('\\');
             out.push('x');

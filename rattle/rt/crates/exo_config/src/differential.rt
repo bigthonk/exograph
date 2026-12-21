@@ -126,11 +126,11 @@ fn toml_native(doc: &str) -> String {
         Ok(table) => table,
         Err(e) => return format!("err {}", e.render(doc)),
     };
-    if let Err(e) = plain::check_plain(&table) {
-        return format!("err {}", e.render(doc));
-    }
     let mut out = String::new();
-    dump_native(&Value::Table(table), &mut out);
+    dump_native(&Value::Table(table.clone()), &mut out);
+    if let Err(e) = plain::check_plain(&table) {
+        return format!("err {} tree {out}", e.render(doc));
+    }
     format!("ok {out}")
 }
 
@@ -141,11 +141,11 @@ fn toml_twin(doc: &str) -> String {
         Ok(table) => table,
         Err(e) => return format!("err {}", e.render(doc)),
     };
-    if let Err(e) = exo_config::plain::check_plain(&table) {
-        return format!("err {}", e.render(doc));
-    }
     let mut out = String::new();
-    dump_twin(&exo_config::Value::Table(table), &mut out);
+    dump_twin(&exo_config::Value::Table(table.clone()), &mut out);
+    if let Err(e) = exo_config::plain::check_plain(&table) {
+        return format!("err {} tree {out}", e.render(doc));
+    }
     format!("ok {out}")
 }
 
@@ -332,7 +332,9 @@ fn differential_hostile_mutations()
     }
 }
 
-/// Nesting at and past the limit of 80: arrays, inline tables, dotted keys, headers.
+/// Nesting at and past the limit of 80: arrays, inline tables, dotted keys, headers,
+/// and those limits combined. The limits are independent, so a combination can nest
+/// deeper than 80 in the finished table and still parse.
 #[test]
 #[partial]
 #[unconfined]
@@ -390,7 +392,117 @@ fn differential_nesting_limit()
         }
         header.push_str("]\nx = 1\n");
         same_doc(&header);
+
+        // Dotted keys inside nested inline tables. Each limit is checked on its own.
+        let mut mixed = String::from("a = ");
+        if n == 0 {
+            mixed.push_str("1\n");
+        } else {
+            i = 0;
+            while i < n {
+                mixed.push_str("{b=");
+                i += 1;
+            }
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    mixed.push('.');
+                }
+                mixed.push('c');
+                i += 1;
+            }
+            mixed.push_str(" = 1");
+            i = 0;
+            while i < n {
+                mixed.push('}');
+                i += 1;
+            }
+            mixed.push('\n');
+        }
+        same_doc(&mixed);
+
+        // A header, a dotted key, and nested arrays in one document.
+        let mut combo = String::new();
+        if n == 0 {
+            combo.push_str("x = 1\n");
+        } else {
+            combo.push('[');
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    combo.push('.');
+                }
+                combo.push('h');
+                i += 1;
+            }
+            combo.push_str("]\n");
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    combo.push('.');
+                }
+                combo.push('k');
+                i += 1;
+            }
+            combo.push_str(" = ");
+            i = 0;
+            while i < n {
+                combo.push('[');
+                i += 1;
+            }
+            combo.push('1');
+            i = 0;
+            while i < n {
+                combo.push(']');
+                i += 1;
+            }
+            combo.push('\n');
+        }
+        same_doc(&combo);
+
+        // Array-of-tables header.
+        let mut aot = String::new();
+        if n == 0 {
+            aot.push_str("[t]\nx = 1\n");
+        } else {
+            aot.push_str("[[");
+            i = 0;
+            while i < n {
+                if i > 0 {
+                    aot.push('.');
+                }
+                aot.push('t');
+                i += 1;
+            }
+            aot.push_str("]]\nx = 1\n");
+        }
+        same_doc(&aot);
     }
+
+    // 20 inline tables, each holding a 40-segment dotted key. Both limits allow it,
+    // and the finished table is deeper than 80.
+    let mut deep = String::from("a = ");
+    let mut level = 0;
+    while level < 20 {
+        deep.push_str("{b=");
+        level += 1;
+    }
+    let mut seg = 0;
+    while seg < 40 {
+        if seg > 0 {
+            deep.push('.');
+        }
+        deep.push('c');
+        seg += 1;
+    }
+    deep.push_str(" = 1");
+    level = 0;
+    while level < 20 {
+        deep.push('}');
+        level += 1;
+    }
+    deep.push('\n');
+    same_doc(&deep);
 }
 
 /// The writer quotes strings the same way, and the quoted text parses back.

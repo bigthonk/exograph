@@ -4,9 +4,10 @@
 //!
 //! The TOML layer (`parse_toml` and the modules it uses) is total: every function
 //! ends, and plain Rattle makes overflow, indices and slices proof obligations.
-//! Nesting past `DEPTH_LIMIT` (80) is refused. That the returned table is nested at
-//! most 80 deep is checked against the twin, and is not yet a proved `ensures`
-//! (NOTES.md). Defaults of a successful `Config::parse` are the constants
+//! `DEPTH_LIMIT` (80) bounds each array or inline table the builder opens, and each
+//! dotted key. It does not bound the depth of the finished table: dotted keys inside
+//! inline tables can nest deeper, as the twin's `plain` walk already allows for.
+//! Defaults of a successful `Config::parse` are the constants
 //! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and `DEFAULT_COMMIT_SECONDS`
 //! when the keys are absent.
 //!

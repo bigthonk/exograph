@@ -9,7 +9,7 @@ Dependencies: `//rust/crates/exo_access` and `//rust/crates/exo_write`. The
 differential tests use `test_deps` on `//rust/crates/exo_config`. Nothing depends
 on another stream's `rt` crate.
 
-The crate is about 5,800 lines of code besides the tests, the corpus and the
+The crate is 5,818 lines of code besides the tests, the corpus and the
 proofs. A later split that keeps each piece near a thousand lines is the TOML
 reader (`lexer`, `strings`, `scalar`, `datetime`, `events`, `document`, `value`,
 `error`) apart from the typed config (`raw`, `plain`, `config`, `init`).
@@ -37,8 +37,12 @@ the tests theorem. No goal uses `proved = False`.
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
   (repos, people, agents, ceilings, legacy, teams, `org`, and `write_config`)
   on the 507-case corpus, the defaults, hostile mutations of four seeds, and
-  nesting depths 0, 1, 79, 80, 81, 82 and 200 for arrays, inline tables, dotted
-  keys and table headers. It also compares `toml_string` and repository ids.
+  nesting depths 0, 1, 79, 80, 81, 82 and 200. Nesting is checked for arrays,
+  inline tables, dotted keys and table headers on their own, and for
+  combinations: dotted keys inside nested inline tables, a header with a dotted
+  key and nested arrays, and an array-of-tables header. When `check_plain`
+  refuses a document, the dump still includes the tree `document::parse`
+  returned. The tests also compare `toml_string` and repository ids.
   `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 46 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
@@ -46,6 +50,29 @@ have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
 `specs/Lib.antt`. `Table::clone` clones each entry on its own: `BTreeMap::clone`
 asks that every `Entry` end, and a recursive entry ends only below the table's
 size. The clone loop keeps the suffix invariant in `proofs/Invariants.antt`.
+
+## What the depth limit bounds
+
+`DEPTH_LIMIT` is 80. The event parser refuses an array or an inline table once
+its own depth passes 80 (`Parser::open`), and refuses a key once that key has
+more than 80 segments (`Parser::simple_key`). `key_depth` resets at every `=`.
+`Builder::on_array` and `Builder::on_inline_table` return `Err` when their
+`depth` argument is greater than 80. A successful call is therefore entered with
+`depth ≤ 80`, and the next recursive call uses `depth + 1`. That is the bound
+the measure `4294967296 - depth` relies on.
+
+The finished table is not bounded by 80. Because `key_depth` resets at `=`,
+dotted keys inside nested inline tables can nest thousands of levels deep. The
+twin's `plain` walk keeps its own stack for the same reason. A header path, a
+dotted key under it, and nested arrays add up the same way. A contract that the
+returned table is nested at most 80 deep would be false for both crates, so none
+is written. A contract that only repeats `depth ≤ 80` on a successful
+`on_array` or `on_inline_table` would restate the guard and would not say how
+deep the result is, so none is written either.
+
+`differential_nesting_limit` checks both crates on those depths, including a
+document of 20 inline tables each holding a 40-segment dotted key, which both
+accept and which is deeper than 80.
 
 ## Not total
 
@@ -73,17 +100,28 @@ which the twin derives. They recurse through `BTreeMap`, and a written
 `PartialEq` owes `eq` and the equality laws. The differential tests compare a
 dump of the values, including spans and the table flags.
 
+## Differences from the twin
+
+- `Integer::to_i64`, `to_u64`, `to_i128` and `to_u128` return `None` when
+  `radix` is outside 2–36. The twin calls `from_str_radix`, which panics there.
+  `Integer`'s fields are public, so a caller can build such a value. A panic
+  aborts in Rattle, so the native functions return `None`. Every integer the
+  parser builds has a radix from 2 to 36.
+- `render_literal` writes a literal whose bytes are all ASCII control characters
+  as `\xNN`. That is not `escape_debug`, which writes `\t`, `\r`, `\0` and
+  `\u{…}`. The only control literal the parser names is a newline, and that is
+  rendered as `newline` before this branch, so the errors this crate renders
+  match the twin.
+
 ## Open goals
 
-- **Parsing is bounded, and that bound is not proved.** `DEPTH_LIMIT` is 80.
-  `Builder::on_array` and `Builder::on_inline_table` return `Err` when `depth`
-  is greater than 80, and the event parser refuses an array, an inline table, a
-  dotted key or a table header past that limit. There is no depth function on
-  `TableM`, and `parse_toml` has no `ensures` that a returned table is nested at
-  most 80 deep.
-  A contract that only repeats `depth ≤ 80` on a successful call would restate
-  the `if` and would not say how deep the value is, so none is written.
-  `differential_nesting_limit` checks those depths against the twin.
+- **The depth bound is enforced and checked, and it is not a proved contract.**
+  The guards above refuse an array, an inline table, or a key past 80. There is
+  no depth function on `TableM`, and `parse_toml` has no `ensures` about the
+  depth of the returned table. That depth is not bounded by 80, so a bound of 80
+  on the result would be false. The recursion argument of a successful
+  `on_array` or `on_inline_table` is at most 80; that fact is the guard itself,
+  and the differential tests check the refusals against the twin.
 - `Config::parse` has no `ensures` that an absent key yields the default. It is
   unconfined. The defaults contracts are on the three functions it calls, and
   `differential_defaults` checks the three fields of a successful parse against
