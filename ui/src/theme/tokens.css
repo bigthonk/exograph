@@ -1,0 +1,132 @@
+/*
+ * Exograph's design tokens. Components use the semantic names (bg-surface, text-fg-muted,
+ * border-line, text-prov-stated, ...), never raw colours, so light and dark come from
+ * here alone. The light values are the default; dark applies when the system asks for
+ * it and no choice was made, or when [data-theme='dark'] is set (theme.tsx sets it from
+ * the person's choice). Every text colour meets WCAG AA on the surfaces it is used on.
+ */
+
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --surface-3: #e7eaef;
+  --line: #e2e5eb;
+  --line-strong: #cdd2db;
+  --fg: #12141a;
+  --fg-muted: #555c6b;
+  --fg-subtle: #7b8291;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-fg: #ffffff;
+  --accent-soft: #eef0ff;
+  --accent-soft-fg: #3730a3;
+  --focus: #6366f1;
+  --danger: #c81e47;
+  --danger-soft: #fff0f3;
+  --warning: #a15c07;
+  --warning-soft: #fff7e6;
+  --success: #0f7a4f;
+  --success-soft: #e9f8f1;
+
+  /* Provenance of a note line (contract 4.2) and who wrote it (7.6). */
+  --prov-stated: #0f7a4f;
+  --prov-inferred: #9a5b00;
+  --prov-hunch: #a21caf;
+  --author-human: #0e6ba8;
+  --author-ai: #6d28d9;
+  /* Drift of a code:// anchor (4.3). */
+  --drift-changed: #a15c07;
+  --drift-gone: #c81e47;
+
+  --shadow-sm: 0 1px 2px rgb(16 18 27 / 0.06);
+  --shadow-md: 0 4px 16px -4px rgb(16 18 27 / 0.12), 0 2px 4px rgb(16 18 27 / 0.04);
+  --shadow-lg: 0 24px 64px -16px rgb(16 18 27 / 0.28), 0 4px 12px rgb(16 18 27 / 0.08);
+  --overlay: rgb(15 17 23 / 0.36);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0a0c10;
+    --surface: #111419;
+    --surface-2: #171b22;
+    --surface-3: #1f242d;
+    --line: #232832;
+    --line-strong: #323946;
+    --fg: #e9ebf0;
+    --fg-muted: #a3aab9;
+    --fg-subtle: #737b8c;
+    --accent: #8b8dff;
+    --accent-hover: #a5a7ff;
+    --accent-fg: #0b0c1a;
+    --accent-soft: #1c1e3a;
+    --accent-soft-fg: #c7c8ff;
+    --focus: #8b8dff;
+    --danger: #ff6b8b;
+    --danger-soft: #2b1219;
+    --warning: #f5b453;
+    --warning-soft: #2a1f0d;
+    --success: #4ad295;
+    --success-soft: #0e2219;
+    --prov-stated: #4ad295;
+    --prov-inferred: #f5b453;
+    --prov-hunch: #e879f9;
+    --author-human: #5cb8f5;
+    --author-ai: #b394ff;
+    --drift-changed: #f5b453;
+    --drift-gone: #ff6b8b;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.6), 0 2px 4px rgb(0 0 0 / 0.3);
+    --shadow-lg: 0 24px 64px -16px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4);
+    --overlay: rgb(0 0 0 / 0.6);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a0c10;
+  --surface: #111419;
+  --surface-2: #171b22;
+  --surface-3: #1f242d;
+  --line: #232832;
+  --line-strong: #323946;
+  --fg: #e9ebf0;
+  --fg-muted: #a3aab9;
+  --fg-subtle: #737b8c;
+  --accent: #8b8dff;
+  --accent-hover: #a5a7ff;
+  --accent-fg: #0b0c1a;
+  --accent-soft: #1c1e3a;
+  --accent-soft-fg: #c7c8ff;
+  --focus: #8b8dff;
+  --danger: #ff6b8b;
+  --danger-soft: #2b1219;
+  --warning: #f5b453;
+  --warning-soft: #2a1f0d;
+  --success: #4ad295;
+  --success-soft: #0e2219;
+  --prov-stated: #4ad295;
+  --prov-inferred: #f5b453;
+  --prov-hunch: #e879f9;
+  --author-human: #5cb8f5;
+  --author-ai: #b394ff;
+  --drift-changed: #f5b453;
+  --drift-gone: #ff6b8b;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.6), 0 2px 4px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 24px 64px -16px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4);
+  --overlay: rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
+}

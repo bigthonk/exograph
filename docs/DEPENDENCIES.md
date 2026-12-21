@@ -225,6 +225,38 @@ Notes:
   ok, licenses ok, sources ok", with six duplicate-version warnings, as before.
   `deny.toml` was left unchanged.
 
+### Added on 2026-12-21: the web UI's npm packages (issue #34)
+
+No crate is added. The UI in `ui/` is built with npm; `ui/package-lock.json` pins every
+package. Only the production dependencies are bundled into `ui/dist/`, and so into the
+binary; `npm run check:licenses` lists them from the lock file and fails, as the build
+does, on a licence outside MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD and
+Zlib. The build writes their licence texts to `ui/dist/licenses.txt`, served at
+`/licenses.txt`. The licences below were read from each project's repository (the
+licence file and the `license` field of the package manifest at the default branch,
+through the GitHub API, on 2026-12-21), and match the published packages.
+
+| Package | Release | Licence | Checked against | Ships |
+|---|---|---|---|---|
+| `react` | 19.3.1 | MIT | repository (`facebook/react`) | yes |
+| `react-dom` | 19.3.1 | MIT | repository (`facebook/react`) | yes |
+| `scheduler` (through `react-dom`) | 0.28.0 | MIT | repository (`facebook/react`) | yes |
+| `react-router` | 8.5.5 | MIT | repository (`remix-run/react-router`, tag `react-router@8.5.5`) | yes |
+| `@remix-run/route-pattern` (through `react-router`) | 0.22.1 | MIT | repository (`remix-run/remix`) | yes |
+| `cookie-es` (through `react-router`) | 3.1.1 | MIT | repository (`unjs/cookie-es`; the GitHub metadata says NOASSERTION, the `LICENSE` file is the MIT text) | yes |
+
+`@types/react`, `@types/react-dom` and `csstype` are types only and emit nothing.
+
+Build-time tools (dev dependencies, run on the build machine, nothing of them in
+`ui/dist/`): Vite, Rolldown, Tailwind CSS and its Vite plugin, TypeScript, ESLint and
+typescript-eslint, Prettier, Vitest, jsdom and Testing Library. Measured from the lock
+file on 2026-12-21: 219 MIT, 18 Apache-2.0, 11 ISC, 7 BSD-2-Clause, 3 BSD-3-Clause, 1
+0BSD, 4 BlueOak-1.0.0, 1 CC-BY-4.0 (`caniuse-lite`'s data), and 12 MPL-2.0: `lightningcss`
+and its per-platform binaries, which Tailwind runs to compile CSS. MPL-2.0 is not on the
+allowlist for code that ships, and none of it does: the CSS it outputs is ours. These
+tools are like the CI actions listed under "Build and CI tools" below. `ui/.npmrc` sets
+`ignore-scripts=true`, so installing runs no package's install script.
+
 ## Transitive licences
 
 ### This repository's own lock file, again (measured 2026-12-03, hosted mode)
@@ -313,6 +345,7 @@ upstream repositories' notices are not copied yet.
 |---|---|---|---|
 | `actions/checkout` | v7.0.1, pinned by commit in `.github/workflows/ci.yml` | MIT (GitHub licence metadata) | CI checkout |
 | `EmbarkStudios/cargo-deny-action` | v2.1.5, pinned by commit; ships cargo-deny 0.22.2 | Apache-2.0 (GitHub licence metadata) | CI licence, advisory and source checks |
+| Node.js | 22.12 or later (CI pins one release) | MIT | builds the web UI in `ui/`; not part of the binary |
 | system `git` | whatever is installed; 2.39.5 on the machine this was built on | GPL-2.0, run as a separate program and not linked | clone, fetch and ls-remote of mirrors; building test fixtures |
 
 ## Format references (no code copied)

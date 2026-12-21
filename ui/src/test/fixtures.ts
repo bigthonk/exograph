@@ -1,0 +1,53 @@
+// Made-up answers for tests, shaped as the contract says.
+
+import type { ApiClient } from '../api/client';
+import type { Session, StatusResult, ToolName } from '../api/generated';
+import { TOOLS } from '../api/generated';
+
+export const SESSION: Session = {
+  api: 1,
+  server: { name: 'exograph', version: '0.0.0-test' },
+  mode: 'local',
+  caller: { actor: 'person:alice', chain: [], identity_trust: 'local' },
+  vaults: { read: ['eng', 'shared'], write: ['eng'] },
+  tools: [...TOOLS],
+};
+
+export const STATUS: StatusResult = {
+  server: {
+    version: '0.0.0-test',
+    schema: 1,
+    role: 'reader',
+    principal: 'person:alice',
+    vaults: ['eng', 'shared'],
+    write_vaults: ['eng'],
+  },
+  totals: { repos: 1, behind: 0, max_lag_seconds: 0 },
+  repos: [{ repo: 'payments', ref: 'main', lag_seconds: 0, blobs: 12, symbols: 40, commits: 3 }],
+  vault: {
+    notes: 7,
+    lines: 120,
+    defects: 0,
+    drifted: 1,
+    rejected_authors: 0,
+    skipped: { oversize: 0, unreadable: 0 },
+  },
+};
+
+/** A client that answers from `answers`, and records the calls made. */
+export function fakeClient(
+  answers: Partial<Record<ToolName, unknown>> = {},
+  session: Session | Error = SESSION,
+): ApiClient & { calls: Array<{ tool: ToolName; args: unknown }> } {
+  const calls: Array<{ tool: ToolName; args: unknown }> = [];
+  return {
+    calls,
+    session: () => (session instanceof Error ? Promise.reject(session) : Promise.resolve(session)),
+    call: (tool, args) => {
+      calls.push({ tool, args });
+      return tool in answers
+        ? Promise.resolve(answers[tool] as never)
+        : Promise.reject(new Error(`no answer for ${tool}`));
+    },
+  };
+}

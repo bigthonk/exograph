@@ -15,6 +15,7 @@ version 1 makes that the architecture left open, and section 7.8 those of versio
 | `docs/contract/catalog-v1.sql` | DDL of the catalog file kept for each root |
 | `docs/contract/tools-v1.json` | Input schemas of the eight MCP tools on a schema-1 root |
 | `docs/contract/tools-v2.json` | The same on a schema-2 root (section 7.6) |
+| `docs/contract/api-v1.json` | The web UI's HTTP API over the eight tools, `/api/*` (section 7.4, row 98) |
 
 **Version 2 is section 7.** It replaces the single data owner of sections 1 and 5 with
 vaults per scope, identity from a credential and agents as identities of their own
@@ -984,8 +985,8 @@ and a write is `refused`.
     is bound to (not a wildcard address), or a name given with
     `--allowed-host <name>`, repeatable. A name without a port matches any port;
     `<name>:<port>` matches only that port. A request with an `Origin` header is
-    refused, since no browser client is supported. Either is `403` with the body of 3.3,
-    code `refused`. `--allow-remote` changes only which addresses may be bound, never
+    refused, since no browser client is supported, except on the routes of the web UI
+    below. Either is `403` with the body of 3.3, code `refused`. `--allow-remote` changes only which addresses may be bound, never
     this check: behind a TLS proxy, pass the name clients use with `--allowed-host`, or
     have the proxy send a loopback `Host`.
   - A client has 10 seconds to send a request's head, counted from the connection's
@@ -1038,6 +1039,18 @@ and a write is `refused`.
     leaves the queue without running and gets no answer. A connection that closes
     cancels nothing: the call keeps its place and runs, and the client may resume its
     stream with `Last-Event-ID` to read the answer.
+- **The web UI** (`docs/decisions/2026-12-21-embedded-ui.md`; row 98). `exograph serve
+  --http <addr> --ui` also serves the UI's pages at `/` and its API at `/api/*`, which
+  `docs/contract/api-v1.json` specifies: `POST /api/<tool>` runs one of the eight tools
+  for the caller, as an MCP `tools/call` does, and `GET /api/session` names the caller
+  and its vaults. `/api/*` is authenticated as `/mcp` is, with the same `401`, `429`
+  and `Host` rule. The pages and `/api/*` accept an `Origin` that is the server itself
+  (`http://` or `https://` followed by exactly the request's `Host`) and refuse any
+  other with `403`; `/mcp` and `/credential` still refuse every `Origin`. Pages hold no
+  data and need no token. `exograph ui --as person:<name>` serves the same pages and
+  API to one person on their own machine: it binds `127.0.0.1` only, the bearer token
+  is one it makes for the run, and the caller is that person with identity `local`, as
+  over stdio. It never commits a vault (7.7).
 - **Stopping.** A stdio server stops when its client closes standard input; either
   server stops on SIGTERM or SIGINT. It then takes no more requests and waits up to 35
   seconds for its tool calls, running or queued (a write waits up to 30 seconds for the
@@ -1330,6 +1343,7 @@ separate repository, so what is written there never enters a shared vault's hist
 | 95 | Config schema 1, its tool file `tools-v1.json` and the schema-1 meaning of the `--agent` flag are withdrawn before the first release (`docs/decisions/2026-12-11-schema-1-withdrawn.md`). Replaces rows 27 and 34, the schema-1 half of row 30, and what rows 46, 57 and 59 and sections 7.1, 7.2, 7.4, 7.5, 7.6 and 7.7 say of a schema-1 root, 7.5 on its writes and on the owner of its implicit authors included. `exograph.toml` says `schema = 2`; `schema = 1` is a config error that says the schema was withdrawn and names the decision note, so no command starts on such a root. `--agent <name>` is `--as agent:<name>`, checked like `--as`. There is one tool file, `tools-v2.json`. Unchanged: version 1 author records, which stay valid and are read as 7.5 says (row 31); `[legacy]` and implicit authors, which have no owner and whose id is still the `exograph-author/1` hash of 5.1 with the organisation as its `principal`; `mixed` on records already written, on `[legacy]` names and on commits; and every shape of sections 0 to 6 that version 2 inherits | 1, 3.1, 7.1, 7.2, 7.4, 7.5, 7.6, 7.7 |
 | 96 | The command line gains `exograph init` (`docs/decisions/2026-12-16-install-and-init.md`): it writes a new root's `exograph.toml`, one person who owns one agent per MCP client, checked like any config, and never replaces an existing one. It then registers `exograph serve --root <root> --as agent:<client> --for person:<person>` with each client. `--root` may be left out of every command: the root is then `$EXOGRAPH_ROOT`, or `~/exograph` when that is unset. Nothing a tool answers changes, and neither does the layout of a root | 7.4 |
 | 97 | The descriptions in `tools-v2.json` are shortened (`docs/decisions/2026-12-17-shorter-tool-descriptions.md`): `tools/list` serves 12,205 characters for the eight tools instead of 15,276. A rule that only a description stated, and that a caller does not need to make a call, moves word for word to 3.1, which is as normative. No parameter, type, default, bound or pattern changes, nor any answer or error | 3.1 |
+| 98 | The web UI (`docs/decisions/2026-12-21-embedded-ui.md`): `serve --http --ui` and `exograph ui` serve its pages and the API of `docs/contract/api-v1.json` at `/api/*`, where each tool runs for the caller through the path of an MCP `tools/call`, with the same reach. On those routes an `Origin` that is the server itself is accepted and any other refused; `/mcp` and `/credential` refuse every `Origin` as before. `exograph ui` binds loopback only, serves one person with identity `local`, and never commits. No tool's arguments, answers or errors change | 1, 7.4, 7.7 |
 
 Still open, by the owner's choice: flagging lines written under a credential later
 revoked, whether `mixed` stays a kind or becomes a chain, roles inside a vault, and what

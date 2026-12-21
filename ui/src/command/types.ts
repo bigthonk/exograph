@@ -1,0 +1,24 @@
+import type { ComponentType } from 'react';
+
+import type { IconProps } from '../components/icons';
+import type { ThemePreference } from '../theme/theme-context';
+
+/** What a command may do when it runs. */
+export interface CommandContext {
+  navigate: (to: string) => void;
+  setTheme: (preference: ThemePreference) => void;
+}
+
+/** One entry of the command palette (Cmd+K). */
+export interface Command {
+  /** Unique across the palette, such as `atlas.open`. */
+  id: string;
+  title: string;
+  /** The heading it is listed under: Go to, Search, Theme, ... */
+  group: string;
+  subtitle?: string;
+  /** Other words it is found by. */
+  keywords?: readonly string[];
+  icon?: ComponentType<IconProps>;
+  run: (context: CommandContext) => void;
+}

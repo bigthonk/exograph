@@ -42,6 +42,12 @@ two people see it: an island sealed in one pane is something that reader may not
 Both run on your machine from a checkout of this repository. Seeding the demo takes about
 10 s (measured); see [demo/](demo/).
 
+To browse your own memory, run `exograph ui`: it serves the Brain Inspector on
+`127.0.0.1` to you alone and prints a link to open (`--open` opens it). It shows what
+you may read and nothing more, through the same checks as every MCP client. A shared
+server adds the same UI with `exograph serve --http <addr> --ui`, where each person signs
+in with their own credential. The UI is a preview; see [ui/](ui/).
+
 ## Why, in short
 
 - **The memory built into AI products is locked in.** Switch models or providers and
@@ -495,6 +501,13 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked # needs git, no network
 cargo deny check                # licences, advisories, sources, if installed
+```
+
+The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
+
+```sh
+cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
+cargo build                        # embeds ui/dist; without it the binary still builds
 ```
 
 The audit's reproducers of findings still open are `#[ignore]`d tests in

@@ -1,0 +1,15 @@
+// Every view of the UI, in the order the sidebar lists them. Adding a view is one line
+// here and a folder of its own (see feature.ts).
+
+import { activity } from '../activity';
+import { atlas } from '../atlas';
+import { inspector } from '../inspector';
+import { review } from '../review';
+import { search } from '../search';
+import { status } from '../status';
+import type { Feature } from './feature';
+
+export const FEATURES: readonly Feature[] = [atlas, search, inspector, activity, review, status];
+
+/** Where `/` goes. */
+export const HOME = atlas.path;
