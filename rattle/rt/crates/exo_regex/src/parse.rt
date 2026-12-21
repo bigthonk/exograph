@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! From the text of a pattern to its [`Ast`].
 //!
 //! The syntax is that of the `regex` crate (regex-syntax 0.8), read the same way down
@@ -8,7 +7,7 @@
 use crate::ast::{
     AssertionKind, Ast, ClassAsciiKind, ClassBracketed, ClassPerl, ClassPerlKind, ClassSetItem,
     ClassSetNode, ClassSetOpKind, ClassUnicode, ClassUnicodeKind, Flag, FlagItem, Group,
-    GroupKind, Literal, LiteralKind, Repetition, RepetitionKind, Span, flag_state,
+    GroupKind, Literal, LiteralKind, Repetition, RepetitionKind, Span, flag_number, flag_state,
 };
 use crate::error::{Error, ErrorKind};
 use crate::unicode;
@@ -47,6 +46,7 @@ pub struct Config {
 }
 
 impl Default for Config {
+    #[total]
     fn default() -> Config {
         Config {
             case_insensitive: false,
@@ -64,12 +64,14 @@ impl Default for Config {
 }
 
 /// Parses `pattern` with the default configuration.
+#[total]
 pub fn parse(pattern: &str) -> Result<Ast, Error> {
     parse_with(pattern, &Config::default())
 }
 
 /// Parses `pattern`. Of the flags only `ignore_whitespace` changes how a pattern is
 /// read; the others take effect in [`crate::lower_with`].
+#[total]
 pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error> {
     if pattern.len() > config.pattern_limit {
         return Err(Error::limit(ErrorKind::PatternTooLong(config.pattern_limit)));
@@ -77,10 +79,11 @@ pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error> {
     let mut chars: Vec<char> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
     let mut offset = 0usize;
-    for c in pattern.chars() {
+    'decode: for c in pattern.chars() {
         chars.push(c);
         offsets.push(offset);
-        offset += c.len_utf8();
+        // At most the length of the pattern: no overflow.
+        offset = offset.saturating_add(c.len_utf8());
     }
     offsets.push(offset);
     let mut parser = Parser {
@@ -98,24 +101,28 @@ pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error> {
 }
 
 /// A node with the depth of nesting below it, counted as the `regex` crate counts it.
+#[derive(Drop)]
 struct Node {
     ast: Ast,
     height: u32,
 }
 
 /// A class set with its nesting depth.
+#[derive(Drop)]
 struct SetNode {
     set: ClassSetNode,
     height: u32,
 }
 
 /// The items of a concatenation or of a class union that is being read.
+#[derive(Drop)]
 struct Items<T> {
     items: Vec<T>,
     heights: Vec<u32>,
 }
 
 impl<T> Items<T> {
+    #[total]
     fn new() -> Items<T> {
         Items {
             items: Vec::new(),
@@ -123,14 +130,16 @@ impl<T> Items<T> {
         }
     }
 
+    #[total]
     fn push(&mut self, item: T, height: u32) {
         self.items.push(item);
         self.heights.push(height);
     }
 
+    #[total]
     fn max_height(&self) -> u32 {
         let mut max = 0u32;
-        for h in &self.heights {
+        'heights: for h in &self.heights {
             if *h > max {
                 max = *h;
             }
@@ -140,6 +149,7 @@ impl<T> Items<T> {
 }
 
 /// A group whose `)` has not been read yet.
+#[derive(Drop)]
 struct OpenGroup {
     kind: GroupKind,
     /// The position of its `(`.
@@ -149,6 +159,7 @@ struct OpenGroup {
 }
 
 /// What has been read of one group, or of the pattern outside every group.
+#[derive(Drop)]
 struct Frame {
     /// The finished branches, when a `|` has been read.
     branches: Items<Ast>,
@@ -159,6 +170,7 @@ struct Frame {
 }
 
 impl Frame {
+    #[total]
     fn new(start: usize, group: Option<OpenGroup>) -> Frame {
         Frame {
             branches: Items::new(),
@@ -170,6 +182,7 @@ impl Frame {
 }
 
 /// What has been read of one bracketed class.
+#[derive(Drop)]
 struct ClassFrame {
     /// The position of its `[`.
     start: usize,
@@ -183,6 +196,7 @@ struct ClassFrame {
 }
 
 /// What an escape or a single character can be.
+#[derive(Drop)]
 enum Primitive {
     Literal(Literal),
     Assertion(AssertionKind),
@@ -191,6 +205,7 @@ enum Primitive {
     Unicode(ClassUnicode),
 }
 
+#[derive(Drop)]
 struct Parser<'p> {
     pattern: &'p str,
     chars: Vec<char>,
@@ -202,8 +217,11 @@ struct Parser<'p> {
     nest_limit: u32,
     capture_index: u32,
     capture_names: Vec<(String, Span)>,
+    /// The position is a character of the pattern, or its end.
+    ghost fits: { pos ≤ length chars },
 }
 
+#[total]
 fn is_hex(c: char) -> bool {
     c.is_ascii_hexdigit()
 }
@@ -235,6 +253,7 @@ pub fn is_meta_character(c: char) -> bool {
 
 /// Whether `\c` is a literal `c`: the meta characters and the rest of ASCII apart from
 /// letters, digits, `<` and `>`.
+#[total]
 pub fn is_escapeable_character(c: char) -> bool {
     if is_meta_character(c) {
         return true;
@@ -248,6 +267,7 @@ pub fn is_escapeable_character(c: char) -> bool {
     true
 }
 
+#[total]
 fn is_capture_char(c: char, first: bool) -> bool {
     if first {
         c == '_' || unicode::is_alphabetic(c)
@@ -259,6 +279,7 @@ fn is_capture_char(c: char, first: bool) -> bool {
 impl Parser<'_> {
     // ---- positions and errors
 
+    #[total]
     fn offset_at(&self, pos: usize) -> usize {
         match self.offsets.get(pos) {
             Some(offset) => *offset,
@@ -266,20 +287,24 @@ impl Parser<'_> {
         }
     }
 
+    #[total]
     fn error(&self, kind: ErrorKind, start: usize, end: usize) -> Error {
         Error::new(kind, self.pattern, self.offset_at(start), self.offset_at(end))
     }
 
     /// An error at the current position, of no width.
+    #[total]
     fn error_here(&self, kind: ErrorKind) -> Error {
         self.error(kind, self.pos, self.pos)
     }
 
     /// An error about the current character.
+    #[total]
     fn error_char(&self, kind: ErrorKind) -> Error {
         self.error(kind, self.pos, self.pos + 1)
     }
 
+    #[total]
     fn span(&self, start: usize, end: usize) -> Span {
         Span {
             start: self.offset_at(start),
@@ -287,12 +312,13 @@ impl Parser<'_> {
         }
     }
 
+    #[total]
     fn check_height(&self, height: u32, start: usize) -> Result<u32, Error> {
         if height > self.nest_limit {
             return Err(self.error(
                 ErrorKind::NestLimitExceeded(self.nest_limit),
                 start,
-                start + 1,
+                start.saturating_add(1),
             ));
         }
         Ok(height)
@@ -300,21 +326,35 @@ impl Parser<'_> {
 
     // ---- reading characters
 
-    fn is_eof(&self) -> bool {
+    #[total]
+    fn is_eof(&self) -> bool
+        ensures eof { (result ≡ true → length self.now.chars ≤ self.now.pos) × (result ≡ false → self.now.pos < length self.now.chars) }
+    {
         self.pos >= self.chars.len()
     }
 
     /// The current character.
-    fn cur(&self) -> Option<char> {
+    #[total]
+    fn cur(&self) -> Option<char>
+        ensures here { elim result [ Some _ ↦ self.now.pos < length self.now.chars | None ↦ ⊤ ] }
+    {
         self.chars.get(self.pos).copied()
     }
 
-    fn at(&self, c: char) -> bool {
+    #[total]
+    fn at(&self, c: char) -> bool
+        ensures here { result ≡ true → self.now.pos < length self.now.chars }
+    {
         self.cur() == Some(c)
     }
 
     /// Moves to the next character. False when that is the end.
-    fn bump(&mut self) -> bool {
+    #[total]
+    fn bump(&mut self) -> bool
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { specs.Advances self.old self.new }
+        ensures more { result ≡ true → (self.old.pos < self.new.pos) × (self.new.pos < length self.new.chars) }
+    {
         if self.is_eof() {
             return false;
         }
@@ -323,16 +363,19 @@ impl Parser<'_> {
     }
 
     /// Under `x`, skips whitespace and comments.
-    fn bump_space(&mut self) {
+    #[total]
+    fn bump_space(&mut self)
+        ensures moved { specs.Moved self.old self.new }
+    {
         if !self.ignore_whitespace {
             return;
         }
-        while let Some(c) = self.cur() {
+        'skip: while let Some(c) = self.cur() {
             if unicode::is_whitespace(c) {
                 self.pos += 1;
             } else if c == '#' {
                 self.pos += 1;
-                while let Some(c) = self.cur() {
+                'comment: while let Some(c) = self.cur() {
                     self.pos += 1;
                     if c == '\n' {
                         break;
@@ -344,7 +387,12 @@ impl Parser<'_> {
         }
     }
 
-    fn bump_and_bump_space(&mut self) -> bool {
+    #[total]
+    fn bump_and_bump_space(&mut self) -> bool
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { specs.Advances self.old self.new }
+        ensures more { result ≡ true → (self.old.pos < self.new.pos) × (self.new.pos < length self.new.chars) }
+    {
         if !self.bump() {
             return false;
         }
@@ -353,9 +401,12 @@ impl Parser<'_> {
     }
 
     /// Skips `prefix` if the pattern continues with it.
-    fn bump_if(&mut self, prefix: &str) -> bool {
+    #[total]
+    fn bump_if(&mut self, prefix: &str) -> bool
+        ensures moved { specs.Moved self.old self.new }
+    {
         let mut count = 0usize;
-        for expected in prefix.chars() {
+        'prefix: for expected in prefix.chars() {
             if self.chars.get(self.pos + count).copied() != Some(expected) {
                 return false;
             }
@@ -366,7 +417,10 @@ impl Parser<'_> {
     }
 
     /// The character after the current one.
-    fn peek(&self) -> Option<char> {
+    #[total]
+    fn peek(&self) -> Option<char>
+        ensures next { elim result [ Some _ ↦ self.now.pos + 1 < length self.now.chars | None ↦ ⊤ ] }
+    {
         if self.is_eof() {
             return None;
         }
@@ -376,6 +430,7 @@ impl Parser<'_> {
     /// [`Parser::peek`], looking past whitespace and one comment mark under `x`. This is
     /// the `regex` crate's reading, kept as it is: a class written over several lines
     /// with comments is read the same way by both.
+    #[total]
     fn peek_space(&self) -> Option<char> {
         if !self.ignore_whitespace {
             return self.peek();
@@ -385,7 +440,7 @@ impl Parser<'_> {
         }
         let mut in_comment = false;
         let mut index = self.pos + 1;
-        while let Some(c) = self.chars.get(index).copied() {
+        'look: while let Some(c) = self.chars.get(index).copied() {
             if unicode::is_whitespace(c) {
                 index += 1;
             } else if !in_comment && c == '#' {
@@ -402,10 +457,13 @@ impl Parser<'_> {
 
     /// The whole pattern. Groups are kept on a stack of frames, not on the call
     /// stack, so that nesting costs no recursion here.
-    fn parse_pattern(&mut self) -> Result<Node, Error> {
+    #[total]
+    fn parse_pattern(&mut self) -> Result<Node, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let mut stack: Vec<Frame> = Vec::new();
         let mut frame = Frame::new(0, None);
-        loop {
+        'items: loop {
             self.bump_space();
             let c = match self.cur() {
                 Some(c) => c,
@@ -419,7 +477,7 @@ impl Parser<'_> {
                             return Err(self.error(
                                 ErrorKind::NestLimitExceeded(self.nest_limit),
                                 open,
-                                open + 1,
+                                open.saturating_add(1),
                             ));
                         }
                         let inner = Frame::new(self.pos, Some(group));
@@ -439,7 +497,7 @@ impl Parser<'_> {
                     let body = self.finish_frame(frame)?;
                     self.ignore_whitespace = group.outer_ignore_whitespace;
                     self.bump();
-                    let height = self.check_height(body.height + 1, group.open)?;
+                    let height = self.check_height(body.height.saturating_add(1), group.open)?;
                     outer.concat.push(
                         Ast::Group(Group {
                             kind: group.kind,
@@ -459,7 +517,7 @@ impl Parser<'_> {
                 '[' => {
                     let class_start = self.pos;
                     let (class, height) = self.parse_class()?;
-                    let height = self.check_height(height + 1, class_start)?;
+                    let height = self.check_height(height.saturating_add(1), class_start)?;
                     frame.concat.push(Ast::ClassBracketed(class), height);
                 }
                 '?' => {
@@ -480,12 +538,13 @@ impl Parser<'_> {
         }
         if let Some(group) = &frame.group {
             // The innermost group that is still open.
-            return Err(self.error(ErrorKind::GroupUnclosed, group.open, group.open + 1));
+            return Err(self.error(ErrorKind::GroupUnclosed, group.open, group.open.saturating_add(1)));
         }
         self.finish_frame(frame)
     }
 
     /// The branches of a finished group or of the whole pattern as one node.
+    #[total]
     fn finish_frame(&self, frame: Frame) -> Result<Node, Error> {
         let start = frame.start;
         let mut branches = frame.branches;
@@ -494,7 +553,7 @@ impl Parser<'_> {
             return Ok(last);
         }
         branches.push(last.ast, last.height);
-        let height = self.check_height(branches.max_height() + 1, start)?;
+        let height = self.check_height(branches.max_height().saturating_add(1), start)?;
         Ok(Node {
             ast: Ast::Alternation(branches.items),
             height,
@@ -502,6 +561,7 @@ impl Parser<'_> {
     }
 
     /// The items of a concatenation as one node.
+    #[total]
     fn finish_concat(&self, mut concat: Items<Ast>, start: usize) -> Result<Node, Error> {
         if concat.items.len() <= 1 {
             let height = concat.max_height();
@@ -511,7 +571,7 @@ impl Parser<'_> {
             };
             return Ok(Node { ast, height });
         }
-        let height = self.check_height(concat.max_height() + 1, start)?;
+        let height = self.check_height(concat.max_height().saturating_add(1), start)?;
         Ok(Node {
             ast: Ast::Concat(concat.items),
             height,
@@ -519,6 +579,7 @@ impl Parser<'_> {
     }
 
     /// Takes the item a repetition operator applies to.
+    #[total]
     fn pop_repeated(&self, concat: &mut Items<Ast>) -> Result<(Ast, u32), Error> {
         let ast = match concat.items.pop() {
             Some(ast) => ast,
@@ -532,6 +593,7 @@ impl Parser<'_> {
         }
     }
 
+    #[total]
     fn push_repetition(
         &self,
         concat: &mut Items<Ast>,
@@ -541,7 +603,7 @@ impl Parser<'_> {
         greedy: bool,
         start: usize,
     ) -> Result<(), Error> {
-        let height = self.check_height(height + 1, start)?;
+        let height = self.check_height(height.saturating_add(1), start)?;
         concat.push(
             Ast::Repetition(Repetition {
                 kind,
@@ -554,11 +616,15 @@ impl Parser<'_> {
     }
 
     /// `?`, `*` or `+`, with an optional `?` for lazy.
+    #[total]
     fn parse_uncounted_repetition(
         &mut self,
         concat: &mut Items<Ast>,
         kind: RepetitionKind,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let start = self.pos;
         let (ast, height) = self.pop_repeated(concat)?;
         let mut greedy = true;
@@ -570,7 +636,11 @@ impl Parser<'_> {
     }
 
     /// `{n}`, `{n,}` or `{n,m}`, with an optional `?` for lazy.
-    fn parse_counted_repetition(&mut self, concat: &mut Items<Ast>) -> Result<(), Error> {
+    #[total]
+    fn parse_counted_repetition(&mut self, concat: &mut Items<Ast>) -> Result<(), Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let start = self.pos;
         let (ast, height) = self.pop_repeated(concat)?;
         if !self.bump_and_bump_space() {
@@ -610,28 +680,20 @@ impl Parser<'_> {
         self.push_repetition(concat, ast, height, kind, greedy, start)
     }
 
-    fn parse_repetition_count(&mut self) -> Result<u32, Error> {
-        match self.parse_decimal() {
-            Ok(n) => Ok(n),
-            Err(e) => {
-                if *e.kind() == ErrorKind::DecimalEmpty {
-                    let (start, end) = e.span();
-                    Err(Error::new(
-                        ErrorKind::RepetitionCountDecimalEmpty,
-                        self.pattern,
-                        start,
-                        end,
-                    ))
-                } else {
-                    Err(e)
-                }
-            }
-        }
+    #[total]
+    fn parse_repetition_count(&mut self) -> Result<u32, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
+        self.parse_decimal(ErrorKind::RepetitionCountDecimalEmpty)
     }
 
-    /// A decimal number that fits in 32 bits, with whitespace around it.
-    fn parse_decimal(&mut self) -> Result<u32, Error> {
-        while let Some(c) = self.cur() {
+    /// A decimal number that fits in 32 bits, with whitespace around it. Without a
+    /// digit, the error is of the kind `empty`.
+    #[total]
+    fn parse_decimal(&mut self, empty: ErrorKind) -> Result<u32, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
+        'spaces: while let Some(c) = self.cur() {
             if !unicode::is_whitespace(c) {
                 break;
             }
@@ -640,7 +702,7 @@ impl Parser<'_> {
         let start = self.pos;
         let mut value: Option<u32> = Some(0);
         let mut digits = 0usize;
-        while let Some(c) = self.cur() {
+        'digits: while let Some(c) = self.cur() {
             let digit = match c.to_digit(10) {
                 Some(d) => d,
                 None => break,
@@ -655,18 +717,18 @@ impl Parser<'_> {
                 },
                 None => None,
             };
-            digits += 1;
+            digits = digits.saturating_add(1);
             self.bump_and_bump_space();
         }
         let end = self.pos;
-        while let Some(c) = self.cur() {
+        'trailing: while let Some(c) = self.cur() {
             if !unicode::is_whitespace(c) {
                 break;
             }
             self.bump_and_bump_space();
         }
         if digits == 0 {
-            return Err(self.error(ErrorKind::DecimalEmpty, start, end));
+            return Err(self.error(empty, start, end));
         }
         match value {
             Some(v) => Ok(v),
@@ -679,7 +741,11 @@ impl Parser<'_> {
     /// The opening of a group, positioned at its `(`: `(`, `(?:`, `(?flags:` or
     /// `(?P<name>`. A flag setting such as `(?i)` is read whole and pushed on `concat`,
     /// and `None` is returned.
-    fn parse_group_open(&mut self, concat: &mut Items<Ast>) -> Result<Option<OpenGroup>, Error> {
+    #[total]
+    fn parse_group_open(&mut self, concat: &mut Items<Ast>) -> Result<Option<OpenGroup>, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let open = self.pos;
         self.bump();
         self.bump_space();
@@ -693,7 +759,7 @@ impl Parser<'_> {
             GroupKind::CaptureName { index, name }
         } else if self.bump_if("?") {
             if self.is_eof() {
-                return Err(self.error(ErrorKind::GroupUnclosed, open, open + 1));
+                return Err(self.error(ErrorKind::GroupUnclosed, open, open.saturating_add(1)));
             }
             let flags = self.parse_flags()?;
             let end = self.cur();
@@ -725,24 +791,30 @@ impl Parser<'_> {
         }))
     }
 
-    fn next_capture_index(&mut self, open: usize) -> Result<u32, Error> {
+    #[total]
+    fn next_capture_index(&mut self, open: usize) -> Result<u32, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         match self.capture_index.checked_add(1) {
             Some(index) => {
                 self.capture_index = index;
                 Ok(index)
             }
-            None => Err(self.error(ErrorKind::CaptureLimitExceeded, open, open + 1)),
+            None => Err(self.error(ErrorKind::CaptureLimitExceeded, open, open.saturating_add(1))),
         }
     }
 
     /// A group name up to its `>`, which is consumed.
-    fn parse_capture_name(&mut self) -> Result<String, Error> {
+    #[total]
+    fn parse_capture_name(&mut self) -> Result<String, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         if self.is_eof() {
             return Err(self.error_here(ErrorKind::GroupNameUnexpectedEof));
         }
         let start = self.pos;
         let mut name = String::new();
-        loop {
+        'name: loop {
             let c = match self.cur() {
                 Some(c) => c,
                 None => break,
@@ -767,7 +839,7 @@ impl Parser<'_> {
             return Err(self.error(ErrorKind::GroupNameEmpty, start, start));
         }
         let span = self.span(start, end);
-        for (known, original) in &self.capture_names {
+        'known: for (known, original) in &self.capture_names {
             if *known == name {
                 return Err(self
                     .error(ErrorKind::GroupNameDuplicate, start, end)
@@ -779,11 +851,14 @@ impl Parser<'_> {
     }
 
     /// Flag letters up to a `:` or a `)`, which is left. Not at the end of the pattern.
-    fn parse_flags(&mut self) -> Result<Vec<FlagItem>, Error> {
+    #[total]
+    fn parse_flags(&mut self) -> Result<Vec<FlagItem>, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let mut items: Vec<FlagItem> = Vec::new();
         let mut positions: Vec<usize> = Vec::new();
         let mut last_was_negation: Option<usize> = None;
-        loop {
+        'flags: loop {
             let c = match self.cur() {
                 Some(c) => c,
                 None => return Err(self.error_here(ErrorKind::FlagUnexpectedEof)),
@@ -798,14 +873,14 @@ impl Parser<'_> {
                 last_was_negation = None;
                 FlagItem::Flag(self.parse_flag(c)?)
             };
-            for i in 0..items.len() {
-                if items[i] == item {
-                    let kind = if item == FlagItem::Negation {
+            'seen: for i in 0..items.len() {
+                if same_flag_item(items[i], item) {
+                    let kind = if same_flag_item(item, FlagItem::Negation) {
                         ErrorKind::FlagRepeatedNegation
                     } else {
                         ErrorKind::FlagDuplicate
                     };
-                    let original = self.span(positions[i], positions[i] + 1);
+                    let original = self.span(positions[i], positions[i].saturating_add(1));
                     return Err(self.error_char(kind).with_aux(original.start, original.end));
                 }
             }
@@ -816,11 +891,12 @@ impl Parser<'_> {
             }
         }
         if let Some(pos) = last_was_negation {
-            return Err(self.error(ErrorKind::FlagDanglingNegation, pos, pos + 1));
+            return Err(self.error(ErrorKind::FlagDanglingNegation, pos, pos.saturating_add(1)));
         }
         Ok(items)
     }
 
+    #[total]
     fn parse_flag(&self, c: char) -> Result<Flag, Error> {
         match c {
             'i' => Ok(Flag::CaseInsensitive),
@@ -837,7 +913,11 @@ impl Parser<'_> {
     // ---- single items and escapes
 
     /// One character or escape outside a class. Not at the end of the pattern.
-    fn parse_primitive(&mut self) -> Result<Primitive, Error> {
+    #[total]
+    fn parse_primitive(&mut self) -> Result<Primitive, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let start = self.pos;
         let c = match self.cur() {
             Some(c) => c,
@@ -861,7 +941,11 @@ impl Parser<'_> {
     }
 
     /// An escape, positioned at its backslash.
-    fn parse_escape(&mut self) -> Result<Primitive, Error> {
+    #[total]
+    fn parse_escape(&mut self) -> Result<Primitive, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let start = self.pos;
         if !self.bump() {
             return Err(self.error(ErrorKind::EscapeUnexpectedEof, start, self.pos));
@@ -949,10 +1033,13 @@ impl Parser<'_> {
 
     /// After `\b`, at a `{`: `{start}` and its kin. `None`, with the position back at
     /// the brace, when what follows is not a name, so that `\b{2}` is a repetition.
+    #[total]
     fn maybe_parse_special_word_boundary(
         &mut self,
         boundary_start: usize,
-    ) -> Result<Option<AssertionKind>, Error> {
+    ) -> Result<Option<AssertionKind>, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let start = self.pos;
         if !self.bump_and_bump_space() {
             return Err(self.error(
@@ -963,7 +1050,7 @@ impl Parser<'_> {
         }
         let content_start = self.pos;
         let mut name = String::new();
-        while let Some(c) = self.cur() {
+        'word: while let Some(c) = self.cur() {
             if !(c.is_ascii_alphabetic() || c == '-') {
                 break;
             }
@@ -997,7 +1084,10 @@ impl Parser<'_> {
 
     /// `\x`, `\u` or `\U`, positioned at the letter. The span starts after the letter;
     /// the caller moves it to the backslash.
-    fn parse_hex(&mut self, letter: char) -> Result<Literal, Error> {
+    #[total]
+    fn parse_hex(&mut self, letter: char) -> Result<Literal, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let digits = match letter {
             'x' => 2usize,
             'u' => 4usize,
@@ -1013,10 +1103,13 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_hex_digits(&mut self, digits: usize) -> Result<Literal, Error> {
+    #[total]
+    fn parse_hex_digits(&mut self, digits: usize) -> Result<Literal, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let start = self.pos;
         let mut value: u32 = 0;
-        for i in 0..digits {
+        'digit: for i in 0..digits {
             if i > 0 && !self.bump_and_bump_space() {
                 return Err(self.error_here(ErrorKind::EscapeUnexpectedEof));
             }
@@ -1048,12 +1141,15 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_hex_brace(&mut self) -> Result<Literal, Error> {
+    #[total]
+    fn parse_hex_brace(&mut self) -> Result<Literal, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         let brace = self.pos;
         let start = self.pos + 1;
         let mut value: Option<u32> = Some(0);
         let mut digits = 0usize;
-        while self.bump_and_bump_space() && !self.at('}') {
+        'digit: while self.bump_and_bump_space() && !self.at('}') {
             let digit = match self.cur() {
                 Some(c) => {
                     if !is_hex(c) {
@@ -1070,7 +1166,7 @@ impl Parser<'_> {
                 },
                 None => None,
             };
-            digits += 1;
+            digits = digits.saturating_add(1);
         }
         if self.is_eof() {
             return Err(self.error(ErrorKind::EscapeUnexpectedEof, brace, self.pos));
@@ -1095,14 +1191,17 @@ impl Parser<'_> {
     }
 
     /// `\p` or `\P`, positioned at the letter.
-    fn parse_unicode_class(&mut self, negated: bool) -> Result<ClassUnicode, Error> {
+    #[total]
+    fn parse_unicode_class(&mut self, negated: bool) -> Result<ClassUnicode, Error>
+        ensures moved { specs.Moved self.old self.new }
+    {
         if !self.bump_and_bump_space() {
             return Err(self.error_here(ErrorKind::EscapeUnexpectedEof));
         }
         let start = self.pos;
         let kind = if self.at('{') {
             let mut name = String::new();
-            while self.bump_and_bump_space() && !self.at('}') {
+            'name: while self.bump_and_bump_space() && !self.at('}') {
                 if let Some(c) = self.cur() {
                     name.push(c);
                 }
@@ -1134,7 +1233,11 @@ impl Parser<'_> {
 
     /// The opening of a bracketed class, positioned at its `[`: the bracket, a `^`, and
     /// the hyphens and the one `]` that are members when they come first.
-    fn parse_class_open(&mut self) -> Result<ClassFrame, Error> {
+    #[total]
+    fn parse_class_open(&mut self) -> Result<ClassFrame, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let start = self.pos;
         if !self.bump_and_bump_space() {
             return Err(self.error(ErrorKind::ClassUnclosed, start, self.pos));
@@ -1147,7 +1250,7 @@ impl Parser<'_> {
             }
         }
         let mut union: Items<ClassSetItem> = Items::new();
-        while self.at('-') {
+        'hyphens: while self.at('-') {
             let literal = self.verbatim('-');
             union.push(ClassSetItem::Literal(literal), 0);
             if !self.bump_and_bump_space() {
@@ -1172,10 +1275,14 @@ impl Parser<'_> {
 
     /// A bracketed class, positioned at its `[`, with the nesting depth of its set.
     /// Nested classes are kept on a stack of frames, not on the call stack.
-    fn parse_class(&mut self) -> Result<(ClassBracketed, u32), Error> {
+    #[total]
+    fn parse_class(&mut self) -> Result<(ClassBracketed, u32), Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let mut stack: Vec<ClassFrame> = Vec::new();
         let mut frame = self.parse_class_open()?;
-        loop {
+        'members: loop {
             self.bump_space();
             let c = match self.cur() {
                 Some(c) => c,
@@ -1226,7 +1333,7 @@ impl Parser<'_> {
                     None => return Ok((class, set.height)),
                     Some(outer) => {
                         frame = outer;
-                        let height = self.check_height(set.height + 1, start)?;
+                        let height = self.check_height(set.height.saturating_add(1), start)?;
                         frame
                             .union
                             .push(ClassSetItem::Bracketed(Box::new(class)), height);
@@ -1239,6 +1346,7 @@ impl Parser<'_> {
         }
     }
 
+    #[total]
     fn verbatim(&self, c: char) -> Literal {
         Literal {
             span: self.span(self.pos, self.pos + 1),
@@ -1248,6 +1356,7 @@ impl Parser<'_> {
     }
 
     /// The items read so far as one set, joined to the pending operator's left side.
+    #[total]
     fn finish_class_operand(
         &self,
         mut union: Items<ClassSetItem>,
@@ -1265,7 +1374,7 @@ impl Parser<'_> {
                 height,
             }
         } else {
-            let height = self.check_height(union.max_height() + 1, start)?;
+            let height = self.check_height(union.max_height().saturating_add(1), start)?;
             SetNode {
                 set: ClassSetNode::Item(ClassSetItem::Union(union.items)),
                 height,
@@ -1279,7 +1388,7 @@ impl Parser<'_> {
                 } else {
                     rhs.height
                 };
-                let height = self.check_height(deeper + 1, start)?;
+                let height = self.check_height(deeper.saturating_add(1), start)?;
                 Ok(SetNode {
                     set: ClassSetNode::BinaryOp {
                         kind,
@@ -1293,11 +1402,15 @@ impl Parser<'_> {
     }
 
     /// One item of a class, or a range of two.
+    #[total]
     fn parse_class_range(
         &mut self,
         class_start: usize,
         open_end: usize,
-    ) -> Result<ClassSetItem, Error> {
+    ) -> Result<ClassSetItem, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         let unclosed = self.error(ErrorKind::ClassUnclosed, class_start, open_end);
         let first_start = self.pos;
         let first = self.parse_class_item()?;
@@ -1336,7 +1449,11 @@ impl Parser<'_> {
     }
 
     /// One character or escape inside a class. Not at the end of the pattern.
-    fn parse_class_item(&mut self) -> Result<Primitive, Error> {
+    #[total]
+    fn parse_class_item(&mut self) -> Result<Primitive, Error>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Ok _ ↦ specs.Advances self.old self.new | Err _ ↦ ⊤ ] }
+    {
         if self.at('\\') {
             return self.parse_escape();
         }
@@ -1351,7 +1468,11 @@ impl Parser<'_> {
 
     /// `[:name:]` or `[:^name:]` at a `[` inside a class. `None`, with the position
     /// unchanged, when the text is anything else.
-    fn maybe_parse_ascii_class(&mut self) -> Option<ClassSetItem> {
+    #[total]
+    fn maybe_parse_ascii_class(&mut self) -> Option<ClassSetItem>
+        ensures moved { specs.Moved self.old self.new }
+        ensures advances { elim result [ Some _ ↦ self.old.pos < self.new.pos | None ↦ ⊤ ] }
+    {
         let start = self.pos;
         let mut index = start + 1;
         if self.chars.get(index).copied() != Some(':') {
@@ -1364,7 +1485,7 @@ impl Parser<'_> {
             index += 1;
         }
         let mut name = String::new();
-        loop {
+        'name: loop {
             match self.chars.get(index).copied() {
                 Some(':') => break,
                 Some(c) => {
@@ -1387,6 +1508,17 @@ impl Parser<'_> {
     }
 }
 
+/// Whether two flag items are the same, without the derived `==`.
+#[total]
+fn same_flag_item(a: FlagItem, b: FlagItem) -> bool {
+    match (a, b) {
+        (FlagItem::Negation, FlagItem::Negation) => true,
+        (FlagItem::Flag(x), FlagItem::Flag(y)) => flag_number(x) == flag_number(y),
+        _ => false,
+    }
+}
+
+#[total]
 fn primitive_into_ast(primitive: Primitive) -> Ast {
     match primitive {
         Primitive::Literal(literal) => Ast::Literal(literal),
@@ -1398,6 +1530,7 @@ fn primitive_into_ast(primitive: Primitive) -> Ast {
 }
 
 /// The text between the braces of `\p{..}`, cut at `!=`, `:` or `=`.
+#[total]
 fn split_property(text: &str) -> ClassUnicodeKind {
     let chars: Vec<char> = text.chars().collect();
     let mut not_equal_at: Option<usize> = None;

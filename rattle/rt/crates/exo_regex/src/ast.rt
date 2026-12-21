@@ -8,7 +8,10 @@
 //! A tree from [`crate::parse`] is never nested deeper than the parser's limit, so
 //! walking it by recursion is safe.
 //!
-//! Plain Rattle: the types derive `Drop`, and the helpers are `#[total]`.
+//! Plain Rattle: the types derive `Drop`, and the helpers are `#[total]`. The types
+//! that hold nodes ([`Ast`], [`Repetition`], [`Group`], [`ClassBracketed`],
+//! [`ClassSetNode`], [`ClassSetItem`]) are `#[total]` too, so that total code (the
+//! parser) can drop and clone them; their `Debug` and `PartialEq` are in `show.rt`.
 
 /// A range of byte offsets of the pattern.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,7 +21,9 @@ pub struct Span {
 }
 
 /// One node of a pattern.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub enum Ast {
     /// Nothing: an empty pattern, group or alternation branch.
     Empty,
@@ -208,7 +213,9 @@ impl ClassAsciiKind {
 }
 
 /// `[..]`: the set, and whether it is written with a leading `^`.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub struct ClassBracketed {
     pub span: Span,
     pub negated: bool,
@@ -217,7 +224,9 @@ pub struct ClassBracketed {
 
 /// The content of a bracketed class: items, or two sets joined by an operator.
 /// Operators have one precedence and group to the left: `[a&&b--c]` is `(a&&b)--c`.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub enum ClassSetNode {
     Item(ClassSetItem),
     BinaryOp {
@@ -238,7 +247,9 @@ pub enum ClassSetOpKind {
 }
 
 /// One member of a bracketed class.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub enum ClassSetItem {
     /// No item, as on one side of `[a&&]`.
     Empty,
@@ -291,7 +302,9 @@ impl RepetitionKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub struct Repetition {
     pub kind: RepetitionKind,
     /// False when the operator is followed by `?`. The `U` flag swaps the meaning.
@@ -328,7 +341,7 @@ pub enum FlagItem {
 /// A number for each flag, to compare them in total code: the derived `==` isn't
 /// proved to end.
 #[total]
-fn flag_number(flag: Flag) -> u8 {
+pub(crate) fn flag_number(flag: Flag) -> u8 {
     match flag {
         Flag::CaseInsensitive => 0,
         Flag::MultiLine => 1,
@@ -368,7 +381,9 @@ pub enum GroupKind {
     NonCapturing(Vec<FlagItem>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+/// `Debug` and `PartialEq` are written out in `show.rt`.
+#[derive(Clone, Drop)]
+#[total]
 pub struct Group {
     pub kind: GroupKind,
     pub ast: Box<Ast>,
