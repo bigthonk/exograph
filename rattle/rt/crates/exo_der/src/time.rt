@@ -6,7 +6,10 @@ use crate::tag;
 /// A UTCTime or GeneralizedTime as seconds since 1970-01-01T00:00:00Z, in the forms RFC
 /// 5280 allows: `YYMMDDHHMMSSZ` (years 50 to 99 are 19xx, 00 to 49 are 20xx) and
 /// `YYYYMMDDHHMMSSZ`. No fractions, no offsets, no leap seconds.
-pub fn time(tlv_tag: u8, value: &[u8]) -> Result<i64, DerError> {
+pub fn time(tlv_tag: u8, value: &[u8]) -> Result<i64, DerError>
+    ensures ok { (t : ℤ) → result ≡ Ok t → specs.time tlv_tag value.now ≡ Some t }
+    ensures err { (e : _) → result ≡ Err e → specs.time tlv_tag value.now ≡ None }
+{
     if tlv_tag == tag::UTC_TIME && value.len() == 13 {
         let yy = two_digits(value, 0)?;
         let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
@@ -23,6 +26,8 @@ pub fn time(tlv_tag: u8, value: &[u8]) -> Result<i64, DerError> {
 /// The rest of a time after its year, whose digits end at `rest`.
 fn clock(value: &[u8], year: u64, rest: usize) -> Result<i64, DerError>
     requires { (year < 10000) × (rest ≤ 4) }
+    ensures ok { (t : ℤ) → result ≡ Ok t → specs.clock value.now year rest ≡ Some t }
+    ensures err { (e : _) → result ≡ Err e → specs.clock value.now year rest ≡ None }
 {
     if value.is_empty() || value[value.len() - 1] != b'Z' {
         return Err(DerError);
@@ -49,7 +54,8 @@ fn clock(value: &[u8], year: u64, rest: usize) -> Result<i64, DerError>
 
 /// The digit at `at`, if there is one.
 fn digit(bytes: &[u8], at: usize) -> Result<u64, DerError>
-    ensures ok { (d : ℕ) → result ≡ Ok d → d < 10 }
+    ensures ok { (d : ℕ) → result ≡ Ok d → (specs.digit bytes.now at ≡ Some d) × (d < 10) }
+    ensures err { (e : _) → result ≡ Err e → specs.digit bytes.now at ≡ None }
 {
     if at < bytes.len() && bytes[at] >= b'0' && bytes[at] <= b'9' {
         Ok((bytes[at] - b'0') as u64)
@@ -61,19 +67,23 @@ fn digit(bytes: &[u8], at: usize) -> Result<u64, DerError>
 /// The two digits at `at`, as a number.
 fn two_digits(bytes: &[u8], at: usize) -> Result<u64, DerError>
     requires { at < 100 }
-    ensures ok { (v : ℕ) → result ≡ Ok v → v < 100 }
+    ensures ok { (v : ℕ) → result ≡ Ok v → (specs.two_digits bytes.now at ≡ Some v) × (v < 100) }
+    ensures err { (e : _) → result ≡ Err e → specs.two_digits bytes.now at ≡ None }
 {
     let high = digit(bytes, at)?;
     let low = digit(bytes, at + 1)?;
     Ok(high * 10 + low)
 }
 
-fn is_leap(year: u64) -> bool {
+fn is_leap(year: u64) -> bool
+    ensures { result ≡ specs.is_leap year }
+{
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 fn days_in_month(year: u64, month: u64) -> u64
-    ensures { result ≤ 31 }
+    ensures { result ≡ specs.days_in_month year month }
+    ensures bound { result ≤ 31 }
 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -94,7 +104,8 @@ fn days_in_month(year: u64, month: u64) -> u64
 /// is the same, and one era is 146097 days: 719468 + 146097 = 865565.
 fn shifted_days(year: u64, month: u64, day: u64) -> u64
     requires { (year < 10000) × (1 ≤ month) × (month ≤ 12) × (1 ≤ day) × (day ≤ 31) }
-    ensures { result < 4000000 }
+    ensures { result ≡ specs.shifted_days year month day }
+    ensures bound { result < 4000000 }
 {
     let y = if month <= 2 { year + 399 } else { year + 400 };
     let era = y / 400;

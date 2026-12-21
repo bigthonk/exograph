@@ -56,7 +56,9 @@ impl<'a> Reader<'a> {
         }
         ensures err {
             (e : _) → result ≡ Err e
-            → (self.new.bytes ≡ self.old.bytes) × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
+              × (drop self.new.pos self.new.bytes.now ≡ specs.read_left (drop self.old.pos self.old.bytes.now))
         }
         ensures canonical {
             (t : _) → result ≡ Ok t
@@ -99,7 +101,9 @@ impl<'a> Reader<'a> {
         }
         ensures err {
             (e : _) → result ≡ Err e
-            → (self.new.bytes ≡ self.old.bytes) × (specs.expect want (drop self.old.pos self.old.bytes.now) ≡ None)
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.expect want (drop self.old.pos self.old.bytes.now) ≡ None)
+              × (drop self.new.pos self.new.bytes.now ≡ specs.expect_left want (drop self.old.pos self.old.bytes.now))
         }
     {
         let tlv = self.read()?;
@@ -125,6 +129,7 @@ impl<'a> Reader<'a> {
             → (self.new.bytes ≡ self.old.bytes)
               × (specs.first (drop self.old.pos self.old.bytes.now) ≡ Some want)
               × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
+              × (drop self.new.pos self.new.bytes.now ≡ specs.optional_left want (drop self.old.pos self.old.bytes.now))
         }
     {
         if let Some(next) = self.peek_tag() {
@@ -160,6 +165,7 @@ impl<'a> Reader<'a> {
             (e : _) → result ≡ Err e
             → (self.new.bytes ≡ self.old.bytes)
               × (specs.long_length count (drop self.old.pos self.old.bytes.now) ≡ None)
+              × (drop self.new.pos self.new.bytes.now ≡ specs.long_left count (drop self.old.pos self.old.bytes.now))
         }
     {
         // 0x80 is BER's indefinite length; more than four bytes is past any certificate.

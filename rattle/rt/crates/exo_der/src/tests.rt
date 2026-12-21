@@ -213,3 +213,34 @@ fn encode_writes_the_shortest_length()
     assert!(is_err(encode(0x1f, &[])), "high tag number");
     assert!(is_err(encode(0xff, &[1, 2])), "high tag number, constructed");
 }
+
+#[test]
+fn encode_then_read_gives_the_value_back()
+    panics_only_if { ⊤ }
+{
+    match encode(tag::OCTET_STRING, &[0xaa, 0xbb]) {
+        Ok(out) => match Reader::new(&out).read() {
+            Ok(t) => assert!(t.tag == tag::OCTET_STRING && t.value == &[0xaa, 0xbb][..] && t.raw == out.as_slice()),
+            Err(_) => assert!(false),
+        },
+        Err(_) => assert!(false),
+    }
+    match encode(tag::NULL, &[]) {
+        Ok(out) => {
+            let mut r = Reader::new(&out);
+            match r.read() {
+                Ok(t) => assert!(t.tag == tag::NULL && t.value.is_empty()),
+                Err(_) => assert!(false),
+            }
+            assert!(r.finish() == Ok(()));
+        }
+        Err(_) => assert!(false),
+    }
+    match encode(tag::OCTET_STRING, &[7u8; 0x80]) {
+        Ok(out) => match Reader::new(&out).read() {
+            Ok(t) => assert!(t.tag == tag::OCTET_STRING && t.value.len() == 0x80 && t.raw.len() == out.len()),
+            Err(_) => assert!(false),
+        },
+        Err(_) => assert!(false),
+    }
+}

@@ -1,0 +1,56 @@
+-- Where the reader stands after an error: each byte read before the error is consumed.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, leb, length, ltb,
+    not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    refl, inl, inr, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, refl as path_refl, subst, sym, ◌∙◌
+from Rattle.exo_der_rt.specs use
+    after_contents, after_long, after_long_of, expect_left, expect_left_of, first, long2, long3,
+    long4, long_left, long_length, optional_left, optional_left_of, read, read_left
+
+pub long-none-zero : (count : ℕ) (rest : List ℕ)
+    → 0 < count → count ≤ 4 → get_or rest 0 0 ≡ 0
+    → long_length count rest ≡ None
+long-none-zero count rest pos4 le first0 =
+  let short : (length rest < count) ⊎ (count ≤ length rest) = omega in
+  elim short [
+    inl lt ↦ grind_qf (pos4, le, lt)
+  | inr ge ↦ grind_qf (pos4, le, ge, first0) ]
+
+-- A leading zero consumes only that byte, for a count of 1 to 4.
+pub long-left-zero : (count : ℕ) (b : ℕ) (more : List ℕ)
+    → 0 < count → count ≤ 4 → b ≡ 0
+    → long_left count (b ∷ more) ≡ more
+long-left-zero count b more pos4 le b0 =
+  let c1 : (count ≡ 1) ⊎ (count ≢ 1) = omega in
+  elim c1 [
+    inl e1 ↦ grind_qf (e1, pos4, le, b0)
+  | inr n1 ↦
+      let c2 : (count ≡ 2) ⊎ (count ≢ 2) = omega in
+      elim c2 [
+        inl e2 ↦ grind_qf (e2, pos4, le) ∙ long2-zero b more b0
+      | inr n2 ↦
+          let c3 : (count ≡ 3) ⊎ (count ≢ 3) = omega in
+          elim c3 [
+            inl e3 ↦ grind_qf (e3, pos4, le) ∙ long3-zero b more b0
+          | inr n3 ↦
+              let e4 : count ≡ 4 = omega (pos4, le, n1, n2, n3) in
+              grind_qf (e4, pos4, le) ∙ long4-zero b more b0 ] ] ]
+  where
+    long2-zero : (b : ℕ) (more : List ℕ) → b ≡ 0 → long2 (b ∷ more) ≡ more
+    long2-zero b [] b0 = grind_qf (b0)
+    long2-zero b (c ∷ xs) b0 = grind_qf (b0)
+
+    long3-zero : (b : ℕ) (more : List ℕ) → b ≡ 0 → long3 (b ∷ more) ≡ more
+    long3-zero b [] b0 = grind_qf (b0)
+    long3-zero b (c ∷ []) b0 = grind_qf (b0)
+    long3-zero b (c ∷ d ∷ xs) b0 = grind_qf (b0)
+
+    long4-zero : (b : ℕ) (more : List ℕ) → b ≡ 0 → long4 (b ∷ more) ≡ more
+    long4-zero b [] b0 = grind_qf (b0)
+    long4-zero b (c ∷ []) b0 = grind_qf (b0)
+    long4-zero b (c ∷ d ∷ []) b0 = grind_qf (b0)
+    long4-zero b (c ∷ d ∷ e ∷ xs) b0 = grind_qf (b0)

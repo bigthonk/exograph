@@ -9,8 +9,10 @@
 //!
 //! Every function is total: the crate is `#![total]`, so nothing panics or loops on any
 //! input, and plain Rattle makes each index and slice a proof obligation, so nothing reads
-//! out of bounds. `Reader::read` is proved equal to `specs.read`, and `encode` (which the
-//! Rust twin lacks) is proved to be its inverse in both directions.
+//! out of bounds. `Reader::read` is proved equal to `specs.read`, `encode` (which the
+//! Rust twin lacks) is proved to be its inverse in both directions, `time` is proved
+//! equal to `specs.time`, and a failed read leaves the position that `specs.read_left`
+//! gives.
 
 #![targets("x86_64-linux")]
 #![total]
