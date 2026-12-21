@@ -252,7 +252,7 @@ fn map_edits_agree() {
 #[unconfined]
 #[partial]
 fn pointers_agree() {
-    let text = "{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]]}";
+    let text = "{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]],\"a~\":8,\"~\":9,\"~2\":10,\"~/\":11,\"é/ü\":12,\"~~\":13,\"\\u00e9~\":{\"\":14}}";
     let ours = match crate::parse(text) {
         Ok(value) => value,
         Err(_) => panic!("should parse"),
@@ -261,10 +261,12 @@ fn pointers_agree() {
         Ok(value) => value,
         Err(_) => panic!("should parse"),
     };
-    let pointers: [&str; 22] = [
+    let pointers: [&str; 36] = [
         "", "/a/b/0", "/a/b/2/c", "/", "/x~1y", "/m~0n", "/~01", "/ ", "/01", "/arr/0/0", "a",
         "/a/b/3", "/a/b/01", "/a/b/+1", "/a/b/-1", "/a/b/1x", "/a/b/", "/a/b/99999999999999999999999999",
         "/a/b/0/deeper", "/missing", "/a/", "/~2",
+        "/a~", "/~", "/~/", "/é~1ü", "/~0~0", "/~~", "/é~/", "/é~0/", "/a/b/18446744073709551615",
+        "/a/b/18446744073709551616", "/a/b/00", "/a/b/1/", "é", "//",
     ];
     for &pointer in pointers.as_slice() {
         match (ours.pointer(pointer), theirs.pointer(pointer)) {

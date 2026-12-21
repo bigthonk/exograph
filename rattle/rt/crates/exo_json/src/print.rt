@@ -4,14 +4,25 @@
 use crate::value::Value;
 
 /// Compact JSON, with no whitespace.
-pub fn to_string(value: &Value) -> String {
+///
+/// The text is `specs.Shows` of the value, and its length is `specs.compact_len` of it,
+/// exactly unless the value holds a float, each of which takes at most 64 bytes.
+pub fn to_string(value: &Value) -> String
+    ensures shows { specs.Shows value.now result }
+    ensures bound { length result ≤ specs.compact_len value.now }
+    ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
+{
     let mut out = String::new();
     write_value(&mut out, value, false, 0);
     out
 }
 
 /// Compact JSON as bytes.
-pub fn to_vec(value: &Value) -> Vec<u8> {
+pub fn to_vec(value: &Value) -> Vec<u8>
+    ensures shows { specs.Shows value.now result }
+    ensures bound { length result ≤ specs.compact_len value.now }
+    ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
+{
     to_string(value).into_bytes()
 }
 
@@ -24,7 +35,11 @@ pub fn to_string_pretty(value: &Value) -> String {
 }
 
 /// Appends compact JSON to `out`.
-pub fn write_compact(out: &mut String, value: &Value) {
+pub fn write_compact(out: &mut String, value: &Value)
+    ensures shows { (text : List ℕ) × (out.new ≡ out.old ++ text) × specs.Shows value.now text }
+    ensures bound { length out.new ≤ length out.old + specs.compact_len value.now }
+    ensures exact { specs.has_float value.now ≡ false → length out.new ≡ length out.old + specs.compact_len value.now }
+{
     write_value(out, value, false, 0);
 }
 
@@ -35,7 +50,9 @@ pub fn write_pretty(out: &mut String, value: &Value) {
 
 /// Appends `value` at nesting level `depth`. Recursion goes as deep as the value nests,
 /// as dropping or cloning it does; the parser bounds that depth.
-fn write_value(out: &mut String, value: &Value, pretty: bool, depth: usize) {
+fn write_value(out: &mut String, value: &Value, pretty: bool, depth: usize)
+    ensures { pretty ≡ false → (text : List ℕ) × (out.new ≡ out.old ++ text) × specs.Shows value.now text }
+{
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => {
@@ -55,6 +72,10 @@ fn write_value(out: &mut String, value: &Value, pretty: bool, depth: usize) {
 /// An array's elements, in brackets. `whole` is the array, for the recursion's measure.
 fn write_items(out: &mut String, whole: &Value, items: &[Value], pretty: bool, depth: usize)
     requires { specs.IsArrayOf whole.now items.now }
+    ensures {
+        pretty ≡ false
+        → (inner : List ℕ) × (out.new ≡ out.old ++ ((91 ∷ inner) ++ [ 93 ])) × specs.ShowsList true items.now inner
+    }
 {
     if items.is_empty() {
         out.push_str("[]");
@@ -78,6 +99,11 @@ fn write_items(out: &mut String, whole: &Value, items: &[Value], pretty: bool, d
 /// An object's fields, in braces. `whole` is the object, for the recursion's measure.
 fn write_fields(out: &mut String, whole: &Value, keys: &[String], values: &[Value], pretty: bool, depth: usize)
     requires { specs.IsObjectOf whole.now values.now }
+    ensures {
+        pretty ≡ false
+        → (inner : List ℕ) × (out.new ≡ out.old ++ ((123 ∷ inner) ++ [ 125 ]))
+          × specs.ShowsPairs true keys.now values.now inner
+    }
 {
     if keys.is_empty() {
         out.push_str("{}");
@@ -105,7 +131,9 @@ fn write_fields(out: &mut String, whole: &Value, keys: &[String], values: &[Valu
 
 /// In pretty output, a newline and `depth` levels of indentation.
 #[total]
-fn write_break(out: &mut String, pretty: bool, depth: usize) {
+fn write_break(out: &mut String, pretty: bool, depth: usize)
+    ensures { pretty ≡ false → out.new ≡ out.old }
+{
     if !pretty {
         return;
     }
@@ -118,7 +146,9 @@ fn write_break(out: &mut String, pretty: bool, depth: usize) {
 /// Appends `text` as a JSON string, quotes included. Escapes `"`, `\` and the bytes below
 /// 0x20 (as `\b`, `\t`, `\n`, `\f`, `\r` or `\u00xx` in lower case) and nothing else.
 #[total]
-pub fn write_escaped(out: &mut String, text: &str) {
+pub fn write_escaped(out: &mut String, text: &str)
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+{
     out.push('"');
     for character in text.chars() {
         let code = character as u32;
@@ -133,7 +163,9 @@ pub fn write_escaped(out: &mut String, text: &str) {
 
 /// The escape for one of the bytes that `write_escaped` escapes.
 #[total]
-fn write_escape(out: &mut String, byte: u8) {
+fn write_escape(out: &mut String, byte: u8)
+    ensures { out.new ≡ out.old ++ specs.escape_of byte }
+{
     if byte == b'"' {
         out.push_str("\\\"");
     } else if byte == b'\\' {
@@ -149,14 +181,24 @@ fn write_escape(out: &mut String, byte: u8) {
     } else if byte == b'\r' {
         out.push_str("\\r");
     } else {
-        out.push_str("\\u00");
-        out.push(hex_digit(byte / 16));
-        out.push(hex_digit(byte % 16));
+        write_unicode_escape(out, byte);
     }
 }
 
+/// `\u00xx` for a byte, in lower-case hex.
 #[total]
-fn hex_digit(nibble: u8) -> char {
+fn write_unicode_escape(out: &mut String, byte: u8)
+    ensures { out.new ≡ out.old ++ [ 92, 117, 48, 48, specs.hex (byte / 16), specs.hex (byte % 16) ] }
+{
+    out.push_str("\\u00");
+    out.push(hex_digit(byte / 16));
+    out.push(hex_digit(byte % 16));
+}
+
+#[total]
+fn hex_digit(nibble: u8) -> char
+    ensures { result ≡ specs.hex nibble }
+{
     match nibble {
         0 => '0',
         1 => '1',
@@ -177,29 +219,24 @@ fn hex_digit(nibble: u8) -> char {
     }
 }
 
-/// Appends an integer in decimal.
+/// Appends an integer in decimal. The recursion is at most 20 deep.
 #[total]
-pub(crate) fn write_u64(out: &mut String, value: u64) {
-    let mut digits: Vec<u8> = Vec::with_capacity(20);
-    let mut rest = value;
-    for _ in 0..20 {
-        digits.push(b'0' + (rest % 10) as u8);
-        rest /= 10;
-        if rest == 0 {
-            break;
-        }
+pub(crate) fn write_u64(out: &mut String, value: u64)
+    ensures { out.new ≡ out.old ++ specs.decimal value }
+{
+    if value >= 10 {
+        write_u64(out, value / 10);
     }
-    digits.reverse();
-    for &digit in digits.as_slice() {
-        out.push(char::from(digit));
-    }
+    out.push(char::from(b'0' + (value % 10) as u8));
 }
 
 /// Appends a finite float as `serde_json` prints it: the shortest digits that read back
 /// as the same float, laid out as Ryu does. A value from 1e-5 up to but not including
 /// 1e16 is written in full with at least one digit after the point (`1.0`, `0.00001`,
 /// `1234567890123456.0`), and any other with a signed exponent (`1e+16`, `1.5e-7`).
-pub(crate) fn write_f64(out: &mut String, value: f64) {
+pub(crate) fn write_f64(out: &mut String, value: f64)
+    ensures { (text : List ℕ) × (out.new ≡ out.old ++ text) × specs.FloatText value text }
+{
     if !value.is_finite() {
         // A `Number` never holds one; this is what serde_json prints for them.
         out.push_str("null");
@@ -215,9 +252,11 @@ pub(crate) fn write_f64(out: &mut String, value: f64) {
         Ok(exponent) => exponent,
         Err(_) => 0,
     };
+    // An f64's shortest digits are at most 17; the cap only makes that visible to the
+    // proof, since `format!`'s contract doesn't say it.
     let mut digits = String::new();
     for &byte in mantissa.as_bytes() {
-        if byte >= b'0' && byte <= b'9' {
+        if byte >= b'0' && byte <= b'9' && digits.len() < 17 {
             digits.push(char::from(byte));
         }
     }
@@ -248,7 +287,9 @@ fn digits_value(digits: &str) -> Option<u64> {
 /// is even, and Rust's formatter the upper one (`0.3` for 0.25 at one digit, say). This
 /// returns the even one if `digits` is the odd one of such a pair, and both read back as
 /// `value`.
-fn even_neighbour(value: f64, digits: &str, exponent: i64) -> Option<String> {
+fn even_neighbour(value: f64, digits: &str, exponent: i64) -> Option<String>
+    ensures { (text : _) → result ≡ Some text → length text ≡ length digits.now }
+{
     let shown = digits_value(digits)?;
     if shown % 2 == 0 {
         return None;
@@ -316,7 +357,9 @@ fn is_half(value: f64, odd: u64, scale: i64) -> bool {
 }
 
 /// Lays out `digits` (d1 d2 .. dn, standing for d1.d2..dn × 10^exponent) as Ryu does.
-fn write_decimal(out: &mut String, digits: &str, exponent: i64) {
+fn write_decimal(out: &mut String, digits: &str, exponent: i64)
+    ensures { specs.Grows out.old out.new (2 * length digits.now + 22) }
+{
     let count = match i64::try_from(digits.len()) {
         Ok(count) => count,
         Err(_) => return,
@@ -331,13 +374,15 @@ fn write_decimal(out: &mut String, digits: &str, exponent: i64) {
             out.push('0');
             zeros += 1;
         }
-        out.push_str(".0");
+        out.push('.');
+        out.push('0');
     } else if point > 0 && point <= 16 {
         // 1234e-2 -> 12.34
         write_with_point(out, digits, point);
     } else if point > -5 && point <= 0 {
         // 1234e-6 -> 0.001234
-        out.push_str("0.");
+        out.push('0');
+        out.push('.');
         let mut zeros = point;
         while zeros < 0 {
             out.push('0');
@@ -354,13 +399,15 @@ fn write_decimal(out: &mut String, digits: &str, exponent: i64) {
 }
 
 /// Appends `digits` with a point after the first `point` of them, if any follow it.
-fn write_with_point(out: &mut String, digits: &str, point: i64) {
+fn write_with_point(out: &mut String, digits: &str, point: i64)
+    ensures { specs.Grows out.old out.new (2 * length digits.now) }
+{
     let mut index: i64 = 0;
-    for &byte in digits.as_bytes() {
+    for digit in digits.chars() {
         if index == point {
             out.push('.');
         }
-        out.push(char::from(byte));
+        out.push(digit);
         index = index.saturating_add(1);
     }
 }

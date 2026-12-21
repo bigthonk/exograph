@@ -1,0 +1,803 @@
+-- What the printer writes: escaped strings and integers, byte for byte.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Text ⦃this_target : ThisTarget⦄ where
+
+from RattleIntegers.Integer use magnitude
+from Rattle.exo_json_rt.types use make, map-Map as Map, value-Value as Value, value-Value-list-back, number-Repr as Repr, Pos, Neg, Float, Null, Bool as Flag, Number as Numeric, String as Text, Array, Object, value-Value-list-cons as cons, value-Value-list-nil as nil, value-Value-list as Values
+from Rattle.exo_json_rt.crate.proofs.Printing use back-view
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use length, length-append, length-take, length-take_of_le, take, take-append, take-length, take-take, take-append-drop, drop, length-drop
+from RattleGenerated.Prelude use pos
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, encode_length
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode, last_bits
+from Rattle.exo_json_rt.specs use compact_len, fields_len, has_float, is_float, items_float, items_len, repr_len, Grows, sep, Shows, ShowsFields, ShowsItems, ShowsList, ShowsMap, ShowsPairs, ShowsRepr, keys_of, quoted, values_of, decimal, digits_of, escape_byte, escape_bytes, escape_of, hex, needs_escape
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from RattleGenerated.Prelude use ⊤, inl, inr, ◌⊎◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A hex digit is ASCII.
+pub hex-at : (n : ℕ) (small middle : Bool) → ltb n 10 ≡ small → ltb n 16 ≡ middle
+    → cond small (48 + n) (cond middle (87 + n) 102) < 128
+hex-at n true _ is _ = let below : n < 10 = grind only is in omega only below
+hex-at n false true _ is = let below : n < 16 = grind only is in omega only below
+hex-at _ false false _ _ = omega
+
+pub hex-ascii : (n : ℕ) → hex n < 128
+hex-ascii n = hex-at n (ltb n 10) (ltb n 16) refl refl
+
+pub hex-encode : (n : ℕ) → encode (hex n) ≡ [ hex n ]
+hex-encode n = encode_ascii (hex-ascii n)
+
+pub print-write_unicode_escape-returns {𝓁} : needs.print-write_unicode_escape-returns-goal {𝓁}
+print-write_unicode_escape-returns known =
+    let high : known.hex_digit.result ≡ hex (known.args.byte / 16) = known.hex_digit.ensures.value in
+    let low : known.hex_digit-2.result ≡ hex (known.args.byte % 16) = known.hex_digit-2.ensures.value in
+    let first : encode known.hex_digit.result ≡ [ hex (known.args.byte / 16) ] =
+      subst (λ c. encode c ≡ [ hex (known.args.byte / 16) ]) (sym high) (hex-encode (known.args.byte / 16)) in
+    let second : encode known.hex_digit-2.result ≡ [ hex (known.args.byte % 16) ] =
+      subst (λ c. encode c ≡ [ hex (known.args.byte % 16) ]) (sym low) (hex-encode (known.args.byte % 16)) in
+    let a = hex (known.args.byte / 16) in
+    let b = hex (known.args.byte % 16) in
+    let old = known.args.out.old in
+    let s1 : known.borrow-push_str.new ≡ old ++ [ 92, 117, 48, 48 ] = known.push_str.ensures.value in
+    let s2 : known.borrow-push.new ≡ known.borrow-push_str.new ++ [ a ] =
+      known.push.ensures.value ∙ ap (λ e. known.borrow-push_str.new ++ e) first in
+    let s3 : known.args.out.new ≡ known.borrow-push.new ++ [ b ] =
+      known.push-2.ensures.value ∙ ap (λ e. known.borrow-push.new ++ e) second in
+    let s4 : known.args.out.new ≡ ((old ++ [ 92, 117, 48, 48 ]) ++ [ a ]) ++ [ b ] =
+      s3 ∙ ap (λ x. x ++ [ b ]) (s2 ∙ ap (λ x. x ++ [ a ]) s1) in
+    s4 ∙ append_assoc (old ++ [ 92, 117, 48, 48 ]) [ a ] [ b ] ∙ append_assoc old [ 92, 117, 48, 48 ] [ a, b ]
+
+-- ---- Escaping
+
+-- Escaping goes byte by byte.
+pub escape-append : (a b : List ℕ) → escape_bytes (a ++ b) ≡ escape_bytes a ++ escape_bytes b
+escape-append [] _ = refl
+escape-append (x ∷ rest) b =
+    ap (λ t. escape_byte x ++ t) (escape-append rest b) ∙ sym (append_assoc (escape_byte x) (escape_bytes rest) (escape_bytes b))
+
+-- A byte that needs no escape prints as itself.
+pub plain-at : (b : ℕ) (x y z : Bool) → eqb b 34 ≡ x → eqb b 92 ≡ y → ltb b 32 ≡ z
+    → (b ≡ 34 → ⊥) → (b ≡ 92 → ⊥) → 32 ≤ b → cond (x || y || z) (escape_of b) [ b ] ≡ [ b ]
+plain-at b true _ _ is _ _ not34 _ _ = absurd (not34 (grind only is))
+plain-at b false true _ _ is _ _ not92 _ = absurd (not92 (grind only is))
+plain-at b false false true _ _ is _ _ high = let low : b < 32 = grind only is in absurd (omega only (low, high))
+plain-at _ false false false _ _ _ _ _ _ = refl
+
+pub plain-byte : (b : ℕ) → (b ≡ 34 → ⊥) → (b ≡ 92 → ⊥) → 32 ≤ b → escape_byte b ≡ [ b ]
+plain-byte b not34 not92 high = plain-at b (eqb b 34) (eqb b 92) (ltb b 32) refl refl refl not34 not92 high
+
+-- Bytes from 0x80 up.
+abbrev pub High : List ℕ → Type 0
+High [] = ⊤
+High (b ∷ rest) = (128 ≤ b) × High rest
+
+pub escape-high : (bytes : List ℕ) → High bytes → escape_bytes bytes ≡ bytes
+escape-high [] _ = refl
+escape-high (b ∷ rest) high =
+    let b34 : b ≡ 34 → ⊥ = λ e. absurd (omega only (e, high.0)) in
+    let b92 : b ≡ 92 → ⊥ = λ e. absurd (omega only (e, high.0)) in
+    ap (λ t. t ++ escape_bytes rest) (plain-byte b b34 b92 (omega only high.0))
+      ∙ ap (λ t. b ∷ t) (escape-high rest high.1)
+
+-- A character from 0x80 up is all high bytes in UTF-8.
+pub encode-high-at : (c : ℕ) (two three : Bool) → ltb c 0x800 ≡ two → ltb c 0x1_0000 ≡ three
+    → High (cond two [ 0xc0 + c / 0x40, last_bits c ] (
+        cond three [ 0xe0 + c / 0x1000, last_bits (c / 0x40), last_bits c ]
+          [ 0xf0 + c / 0x4_0000, last_bits (c / 0x1000), last_bits (c / 0x40), last_bits c ]))
+encode-high-at c true _ _ _ = (omega, (omega, tt))
+encode-high-at c false true _ _ = (omega, (omega, (omega, tt)))
+encode-high-at c false false _ _ = (omega, (omega, (omega, (omega, tt))))
+
+pub encode-high : (c : ℕ) → 128 ≤ c → High (encode c)
+encode-high c high =
+    let wide : ltb c 0x80 ≡ false = grind only high in
+    subst (λ t. High (cond t [ c ] (cond (ltb c 0x800) [ 0xc0 + c / 0x40, last_bits c ] (
+        cond (ltb c 0x1_0000) [ 0xe0 + c / 0x1000, last_bits (c / 0x40), last_bits c ]
+          [ 0xf0 + c / 0x4_0000, last_bits (c / 0x1000), last_bits (c / 0x40), last_bits c ]))))
+      (sym wide) (encode-high-at c (ltb c 0x800) (ltb c 0x1_0000) refl refl)
+
+-- A character that needs no escape prints as its UTF-8 bytes.
+pub escape-plain-char : (c : ℕ) → (c ≡ 34 → ⊥) → (c ≡ 92 → ⊥) → 32 ≤ c → escape_bytes (encode c) ≡ encode c
+escape-plain-char c not34 not92 high = plain-split (ltb c 128) refl
+  where
+    plain-split : (small : Bool) → ltb c 128 ≡ small → escape_bytes (encode c) ≡ encode c
+    plain-split true is =
+      let ascii : encode c ≡ [ c ] = encode_ascii (grind only is) in
+      subst (λ t. escape_bytes t ≡ t) (sym ascii) (ap (λ t. t ++ []) (plain-byte c not34 not92 high))
+    plain-split false is = escape-high (encode c) (encode-high c (grind only is))
+
+-- A character that needs an escape is one ASCII byte.
+pub escape-special-char : (c : ℕ) → c < 128 → needs_escape c ≡ true → escape_bytes (encode c) ≡ escape_of c ++ []
+escape-special-char c small needs =
+    let ascii : encode c ≡ [ c ] = encode_ascii small in
+    subst (λ t. escape_bytes t ≡ escape_of c ++ []) (sym ascii)
+      (subst (λ n. cond n (escape_of c) [ c ] ++ [] ≡ escape_of c ++ []) (sym needs) refl)
+
+-- ---- `write_escaped`
+
+pub or-true : (a b : Bool) → (a || b || true) ≡ true
+or-true true _ = refl
+or-true false true = refl
+or-true false false = refl
+
+pub needs-34 : (c : ℕ) → c ≡ 34 → needs_escape c ≡ true
+needs-34 c e = subst (λ x. needs_escape x ≡ true) (sym e) refl
+
+pub needs-92 : (c : ℕ) → c ≡ 92 → needs_escape c ≡ true
+needs-92 c e = subst (λ x. needs_escape x ≡ true) (sym e) refl
+
+pub needs-low : (c : ℕ) → c < 32 → needs_escape c ≡ true
+needs-low c low =
+    let is : ltb c 32 ≡ true = grind only low in
+    subst (λ z. (eqb c 34 || eqb c 92 || z) ≡ true) (sym is) (or-true (eqb c 34) (eqb c 92))
+
+-- One character written: its escape, or its bytes.
+pub escaped-step : (out before after : List ℕ) (c : ℕ) (written : List ℕ)
+    → before ≡ encode c ++ after → written ≡ out ++ escape_bytes (encode c)
+    → written ++ escape_bytes after ≡ out ++ escape_bytes before
+escaped-step out before after c written split wrote =
+    ap (λ w. w ++ escape_bytes after) wrote
+      ∙ append_assoc out (escape_bytes (encode c)) (escape_bytes after)
+      ∙ ap (λ t. out ++ t) (sym (escape-append (encode c) after))
+      ∙ ap (λ t. out ++ escape_bytes t) (sym split)
+
+pub print-write_escaped-loop-character-init {𝓁} : needs.print-write_escaped-loop-character-init-goal {𝓁}
+print-write_escaped-loop-character-init known =
+    let old = known.args.out.old in
+    let text = known.args.text.now in
+    let quote : known.borrow-push.new ≡ old ++ [ 34 ] = known.push.ensures.value in
+    let same : known.chars.result ≡ text = known.chars.ensures.same in
+    ap (λ w. w ++ escape_bytes known.chars.result) quote
+      ∙ append_assoc old [ 34 ] (escape_bytes known.chars.result)
+      ∙ ap (λ t. old ++ (34 ∷ escape_bytes t)) same
+
+pub print-write_escaped-loop-character-preserved {𝓁} : needs.print-write_escaped-loop-character-preserved-goal {𝓁}
+print-write_escaped-loop-character-preserved known =
+    let c = known.in-Some.field-0 in
+    let before = known.loop-character.character-iterator in
+    let after = known.borrow-next.new in
+    let out = known.loop-character.out in
+    let took = subst (λ r. Takes IsFirst before r after) known.in-Some.is known.next.ensures.value.lower in
+    let split : before ≡ encode c ++ after = took.1 in
+    let code : known.code.result ≡ c = known.code.is in
+    let special : (w : _) → c < 128 → needs_escape c ≡ true → known.after-if-code-eq34.out ≡ out ++ escape_bytes (encode c) =
+      λ w small needs.
+        let wrote : w.borrow-write_escape.new ≡ out ++ escape_of known.code.result = w.write_escape.ensures.value in
+        w.out-is ∙ wrote ∙ ap (λ b. out ++ escape_of b) code
+          ∙ ap (λ t. out ++ t) (sym (append-nil (escape_of c)) ∙ sym (escape-special-char c small needs)) in
+    let written : known.after-if-code-eq34.out ≡ out ++ escape_bytes (encode c) = elim known.after-if-code-eq34.branch [
+        inl w ↦ elim w.after-if-code-eq34-2.branch [
+            inl v ↦ elim v.after-if-code-eq34-3.branch [
+                inl u ↦ let e : c ≡ 34 = sym code ∙ u.if-code-eq34.is in
+                  special w (omega only e) (needs-34 c e)
+              | inr u ↦ let e : c ≡ 92 = sym code ∙ u.if-code-eq92.is in
+                  special w (omega only e) (needs-92 c e) ]
+          | inr v ↦ let low : c < 32 = subst (λ n. n < 32) code v.if-code-lt32.is in
+              special w (omega only low) (needs-low c low) ]
+      | inr w ↦
+          let not34 : c ≡ 34 → ⊥ = λ e. w.if-code-eq34.is (code ∙ e) in
+          let not92 : c ≡ 92 → ⊥ = λ e. w.if-code-eq92.is (code ∙ e) in
+          let high : 32 ≤ c = subst (λ n. 32 ≤ n) code w.if-code-lt32.is in
+          w.out-is ∙ w.push-else-code-lt32.ensures.value
+            ∙ ap (λ t. out ++ t) (sym (escape-plain-char c not34 not92 high)) ] in
+    escaped-step out before after c known.after-if-code-eq34.out split written ∙ known.loop-character.invariant
+
+pub print-write_escaped-returns {𝓁} : needs.print-write_escaped-returns-goal {𝓁}
+print-write_escaped-returns known =
+    let old = known.args.out.old in
+    let text = known.args.text.now in
+    let before = known.loop-character.character-iterator in
+    let took = subst (λ r. Takes IsFirst before r known.borrow-next.new) known.in-None.is known.next.ensures.value.lower in
+    let empty : before ≡ [] = took.2 in
+    let done : known.loop-character.out ≡ old ++ (34 ∷ escape_bytes text) =
+      sym (append-nil known.loop-character.out)
+        ∙ ap (λ t. known.loop-character.out ++ escape_bytes t) (sym empty)
+        ∙ known.loop-character.invariant in
+    known.push-2.ensures.value ∙ ap (λ w. w ++ [ 34 ]) done ∙ append_assoc old (34 ∷ escape_bytes text) [ 34 ]
+
+-- ---- Integers
+
+pub digits-at : (fuel n : ℕ) (small : Bool) → ltb n 10 ≡ small
+    → digits_of (suc fuel) n ≡ cond small [ 48 + n ] (digits_of fuel (n / 10) ++ [ 48 + n % 10 ])
+digits-at fuel n _ e = ap (λ b. cond b [ 48 + n ] (digits_of fuel (n / 10) ++ [ 48 + n % 10 ])) e
+
+-- Enough fuel gives the same digits.
+pub digits-fuel : (f g n : ℕ) (small : Bool) → ltb n 10 ≡ small → n < f → n < g → digits_of f n ≡ digits_of g n
+digits-fuel zero _ _ _ _ lf _ = absurd (omega only lf)
+digits-fuel (suc _) zero _ _ _ _ lg = absurd (omega only lg)
+digits-fuel (suc f) (suc g) n true e _ _ = digits-at f n true e ∙ sym (digits-at g n true e)
+digits-fuel (suc f) (suc g) n false e lf lg =
+    let big : 10 ≤ n = grind only e in
+    let tf : n / 10 < f = omega only (big, lf) in
+    let tg : n / 10 < g = omega only (big, lg) in
+    digits-at f n false e
+      ∙ ap (λ t. t ++ [ 48 + n % 10 ]) (digits-fuel f g (n / 10) (ltb (n / 10) 10) refl tf tg)
+      ∙ sym (digits-at g n false e)
+
+pub decimal-small : (v : ℕ) → v < 10 → decimal v ≡ [ 48 + v ]
+decimal-small v small = digits-at v v true (grind only small)
+
+pub decimal-step : (v : ℕ) → 10 ≤ v → decimal v ≡ decimal (v / 10) ++ [ 48 + v % 10 ]
+decimal-step v big =
+    let e : ltb v 10 ≡ false = grind only big in
+    digits-at v v false e
+      ∙ ap (λ t. t ++ [ 48 + v % 10 ])
+          (digits-fuel v (suc (v / 10)) (v / 10) (ltb (v / 10) 10) refl (omega only big) (omega only big))
+
+pub print-write_u64-returns {𝓁} : needs.print-write_u64-returns-goal {𝓁}
+print-write_u64-returns known =
+    let v = known.args.value in
+    let old = known.args.out.old in
+    let d = 48 + v % 10 in
+    let ch : known.from.result ≡ d = known.from.ensures.value in
+    let one : encode known.from.result ≡ [ d ] =
+      subst (λ c. encode c ≡ [ d ]) (sym ch) (let below : d < 128 = omega in encode_ascii below) in
+    let pushed : known.args.out.new ≡ known.if-value-ge10.out ++ [ d ] =
+      known.push.ensures.value ∙ ap (λ t. known.if-value-ge10.out ++ t) one in
+    elim known.if-value-ge10.branch [
+        inl w ↦
+          let first : known.if-value-ge10.out ≡ old ++ decimal (v / 10) = w.out-is ∙ w.write_u64.ensures.value in
+          pushed ∙ ap (λ t. t ++ [ d ]) first ∙ append_assoc old (decimal (v / 10)) [ d ]
+            ∙ ap (λ t. old ++ t) (sym (decimal-step v w.if-value-ge10.is))
+      | inr w ↦
+          let same : d ≡ 48 + v = omega only w.if-value-ge10.is in
+          pushed ∙ ap (λ t. t ++ [ d ]) w.out-is
+            ∙ ap (λ t. old ++ t) (ap (λ x. [ x ]) same ∙ sym (decimal-small v w.if-value-ge10.is)) ]
+
+-- ---- Numbers
+
+pub number-impl-Number-write-returns {𝓁} : needs.number-impl-Number-write-returns-goal {𝓁}
+number-impl-Number-write-returns known =
+    let old = known.args.out.old in
+    let repr = known.args.self.now.repr in
+    elim known.match-repr.branch [
+        inl w ↦
+          let v = w.in-Pos.field-0 in
+          (decimal v, w.write_u64.ensures.value, subst (λ r. ShowsRepr r (decimal v)) (sym w.in-Pos.is) refl)
+      | inr rest ↦ elim rest [
+            inl w ↦
+              let m = magnitude w.in-Neg.field-0 in
+              let size : w.unsigned_abs.result ≡ m = w.unsigned_abs.ensures.value in
+              let minus : w.borrow-push.new ≡ old ++ [ 45 ] = w.push.ensures.value in
+              let wrote : known.args.out.new ≡ old ++ (45 ∷ decimal m) =
+                w.write_u64-in-Neg.ensures.value
+                  ∙ ap (λ t. t ++ decimal w.unsigned_abs.result) minus
+                  ∙ append_assoc old [ 45 ] (decimal w.unsigned_abs.result)
+                  ∙ ap (λ n. old ++ (45 ∷ decimal n)) size in
+              (45 ∷ decimal m, wrote, subst (λ r. ShowsRepr r (45 ∷ decimal m)) (sym w.in-Neg.is) refl)
+          | inr w ↦
+              let r = w.write_f64.ensures.value in
+              (r.0, r.1, subst (λ x. ShowsRepr x r.0) (sym w.in-Float.is) r.2) ] ]
+
+-- ---- Values
+
+-- The fields printed from a map's two lists are the map's.
+pub shows-map : (map : Map) (text : List ℕ)
+    → ShowsFields true (keys_of map) (value-Value-list-back (values_of map)) text → ShowsMap map text
+shows-map (make keys values) text fields =
+    subst (λ vs. ShowsFields true keys vs text) (back-view values) fields
+
+pub print-write_value-returns {𝓁} : needs.print-write_value-returns-goal {𝓁}
+print-write_value-returns known compact =
+    let old = known.args.out.old in
+    let value = known.args.value.now in
+    let at = λ (w : Value) (text : List ℕ) (is : value ≡ w) (shown : Shows w text). subst (λ v. Shows v text) (sym is) shown in
+    elim known.match-value.branch [
+        inl w ↦ ([ 110, 117, 108, 108 ], w.push_str.ensures.value, at _ _ w.in-Null.is refl)
+      | inr r1 ↦ elim r1 [
+            inl w ↦ elim w.if-flag.branch [
+                inl v ↦ ([ 116, 114, 117, 101 ], v.push_str-then-flag.ensures.value,
+                  at _ _ w.in-Bool.is (subst (λ b. [ 116, 114, 117, 101 ] ≡ cond b [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]) (sym v.if-flag.is) refl))
+              | inr v ↦ ([ 102, 97, 108, 115, 101 ], v.push_str-else-flag.ensures.value,
+                  at _ _ w.in-Bool.is (subst (λ b. [ 102, 97, 108, 115, 101 ] ≡ cond b [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]) (sym v.if-flag.is) refl)) ]
+          | inr r2 ↦ elim r2 [
+                inl w ↦ let r = w.write.ensures.value in (r.0, r.1, at _ _ w.in-Number.is r.2)
+              | inr r3 ↦ elim r3 [
+                    inl w ↦
+                      let s = w.in-String.field-0 in
+                      let same : w.as_str.result.now ≡ s = w.as_str.ensures.value in
+                      (quoted s, w.write_escaped.ensures.value ∙ ap (λ t. old ++ quoted t) same,
+                       at _ _ w.in-String.is refl)
+                  | inr r4 ↦ elim r4 [
+                        inl w ↦
+                          let r = w.write_items.ensures.value compact in
+                          let items : ShowsItems true (value-Value-list-back w.in-Array.field-0) r.0 =
+                            subst (λ l. ShowsList true l r.0) w.as_slice.ensures.value r.2 in
+                          ((91 ∷ r.0) ++ [ 93 ], r.1, at _ _ w.in-Array.is (r.0, refl, items))
+                      | inr w ↦
+                          let r = w.write_fields.ensures.value compact in
+                          let map = w.in-Object.field-0 in
+                          let fields : ShowsFields true (keys_of map) (value-Value-list-back (values_of map)) r.0 =
+                            subst (λ vs. ShowsPairs true (keys_of map) vs r.0) w.values.ensures.value
+                              (subst (λ ks. ShowsPairs true ks w.values.result.now r.0) w.keys.ensures.value r.2) in
+                          ((123 ∷ r.0) ++ [ 125 ], r.1, at _ _ w.in-Object.is (r.0, refl, shows-map map r.0 fields)) ] ] ] ] ]
+
+-- ---- Arrays and objects, an element at a time
+
+-- The comma before the next element: none before the first.
+abbrev first_sep : {A : Type 0} → Bool → List A → List ℕ
+first_sep first [] = sep first
+first_sep _ (_ ∷ _) = [ 44 ]
+
+mod _ {A : Type 0} where
+  pub later-sep : (list : List A) → first_sep false list ≡ [ 44 ]
+  later-sep [] = refl
+  later-sep (_ ∷ _) = refl
+
+  -- After the first element, a comma.
+  pub sep-taken : (first : Bool) (list : List A) (i : ℕ) → 0 < i → i ≤ length list → first_sep first (take i list) ≡ [ 44 ]
+  sep-taken _ [] zero nz _ = absurd (omega only nz)
+  sep-taken _ [] (suc _) _ le = absurd (omega only le)
+  sep-taken _ (_ ∷ _) zero nz _ = absurd (omega only nz)
+  sep-taken _ (_ ∷ _) (suc _) _ _ = refl
+
+-- One more element printed.
+pub items-snoc : (first : Bool) (list : List Value) (text shown : List ℕ) (value : Value)
+    → ShowsItems first (value-Value-list-back list) text → Shows value shown
+    → ShowsItems first (value-Value-list-back (list ++ [ value ])) (text ++ (first_sep first list ++ shown))
+items-snoc first [] text shown value empty it =
+    (shown, [], it, refl, ap (λ t. t ++ (sep first ++ shown)) empty ∙ sym (append-nil (sep first ++ shown)))
+items-snoc first (y ∷ rest) text shown value printed it =
+    let later = items-snoc false rest printed.1 shown value printed.3 it in
+    let comma : first_sep false rest ≡ [ 44 ] = later-sep rest in
+    let later2 : ShowsItems false (value-Value-list-back (rest ++ [ value ])) (printed.1 ++ ([ 44 ] ++ shown)) =
+      subst (λ s. ShowsItems false (value-Value-list-back (rest ++ [ value ])) (printed.1 ++ (s ++ shown))) comma later in
+    (printed.0, printed.1 ++ ([ 44 ] ++ shown), printed.2, later2,
+     ap (λ t. t ++ ([ 44 ] ++ shown)) printed.4 ∙ append_assoc (sep first ++ printed.0) printed.1 ([ 44 ] ++ shown))
+
+-- Three pieces written one after another.
+pub after-pieces : (start t sep shown : List ℕ) (head : ℕ)
+    → ((start ++ (head ∷ t)) ++ sep) ++ shown ≡ start ++ (head ∷ (t ++ (sep ++ shown)))
+after-pieces start t sep shown head =
+    append_assoc (start ++ (head ∷ t)) sep shown ∙ append_assoc start (head ∷ t) (sep ++ shown)
+
+pub print-write_items-loop-index-preserved {𝓁} : needs.print-write_items-loop-index-preserved-goal {𝓁}
+print-write_items-loop-index-preserved known =
+    let i = known.loop-index.index in
+    let items = known.args.items.now in
+    let inv = known.loop-index.invariant in
+    let below : i < length items = subst (λ n. i < n) known.len.ensures.value known.loop-index-test.is in
+    let next : known.index.result ≡ i + 1 = known.index.is in
+    let fits : known.index.result ≤ length items = subst (λ n. n ≤ length items) (sym next) (omega only below) in
+    (fits, λ compact.
+      let before = inv.1 compact in
+      let x = known.element-items.value in
+      let wrote = known.write_value.ensures.value compact in
+      let comma : known.if-index-gt0.out ≡ known.loop-index.out ++ first_sep true (take i items) = elim known.if-index-gt0.branch [
+          inl w ↦ w.out-is ∙ w.push-then-index-gt0.ensures.value
+            ∙ ap (λ s. known.loop-index.out ++ s) (sym (sep-taken true items i w.if-index-gt0.is (omega only below)))
+        | inr w ↦
+            let none : i ≡ 0 = omega only w.if-index-gt0.is in
+            w.out-is ∙ sym (append-nil known.loop-index.out)
+              ∙ ap (λ n. known.loop-index.out ++ first_sep true (take n items)) (sym none) ] in
+      let sep = first_sep true (take i items) in
+      let out : known.borrow-write_value.new ≡ known.args.out.old ++ (91 ∷ (before.0 ++ (sep ++ wrote.0))) =
+        wrote.1 ∙ ap (λ w. w ++ wrote.0) (known.write_break.ensures.value compact ∙ comma)
+          ∙ ap (λ w. (w ++ sep) ++ wrote.0) before.1 ∙ after-pieces known.args.out.old before.0 sep wrote.0 91 in
+      let grown : take known.index.result items ≡ take i items ++ [ x ] =
+        ap (λ n. take n items) next ∙ take_next items i known.element-items.is in
+      (before.0 ++ (sep ++ wrote.0), out,
+       subst (λ l. ShowsList true l (before.0 ++ (sep ++ wrote.0))) (sym grown)
+         (items-snoc true (take i items) before.0 wrote.0 x before.2 wrote.2)))
+
+pub print-write_items-returns {𝓁} : needs.print-write_items-returns-goal {𝓁}
+print-write_items-returns known compact =
+    let items = known.args.items.now in
+    let inv = known.loop-index.invariant in
+    let before = inv.1 compact in
+    let all : known.loop-index.index ≡ length items =
+      omega only (inv.0, subst (λ n. n ≤ known.loop-index.index) known.len.ensures.value known.loop-index-test.is) in
+    let whole : take known.loop-index.index items ≡ items = ap (λ n. take n items) all ∙ take-length items in
+    let closed : known.args.out.new ≡ known.args.out.old ++ ((91 ∷ before.0) ++ [ 93 ]) =
+      known.push-2.ensures.value
+        ∙ ap (λ w. w ++ [ 93 ]) (known.write_break-2.ensures.value compact ∙ before.1)
+        ∙ append_assoc known.args.out.old (91 ∷ before.0) [ 93 ] in
+    (before.0, closed, subst (λ l. ShowsList true l before.0) whole before.2)
+
+-- One more field printed.
+pub fields-snoc : (first : Bool) (keys : List (List ℕ)) (values : List Value) (text shown key : List ℕ) (value : Value)
+    → length keys ≡ length values
+    → ShowsFields first keys (value-Value-list-back values) text → Shows value shown
+    → ShowsFields first (keys ++ [ key ]) (value-Value-list-back (values ++ [ value ]))
+        (text ++ ((first_sep first keys ++ quoted key) ++ (58 ∷ shown)))
+fields-snoc first [] [] text shown key value _ empty it =
+    let piece = (sep first ++ quoted key) ++ (58 ∷ shown) in
+    (shown, [], it, refl, ap (λ t. t ++ piece) empty ∙ sym (append-nil piece))
+fields-snoc _ [] (_ ∷ _) _ _ _ _ same _ _ = absurd (omega only same)
+fields-snoc _ (_ ∷ _) [] _ _ _ _ same _ _ = absurd (omega only same)
+fields-snoc first (k ∷ keys) (v ∷ values) text shown key value same printed it =
+    let piece = (quoted key) ++ (58 ∷ shown) in
+    let later = fields-snoc false keys values printed.1 shown key value (omega only same) printed.3 it in
+    let comma : first_sep false keys ≡ [ 44 ] = later-sep keys in
+    let later2 : ShowsFields false (keys ++ [ key ]) (value-Value-list-back (values ++ [ value ]))
+        (printed.1 ++ (([ 44 ] ++ quoted key) ++ (58 ∷ shown))) =
+      subst (λ s. ShowsFields false (keys ++ [ key ]) (value-Value-list-back (values ++ [ value ]))
+        (printed.1 ++ ((s ++ quoted key) ++ (58 ∷ shown)))) comma later in
+    (printed.0, printed.1 ++ (([ 44 ] ++ quoted key) ++ (58 ∷ shown)), printed.2, later2,
+     ap (λ t. t ++ (([ 44 ] ++ quoted key) ++ (58 ∷ shown))) printed.4
+       ∙ append_assoc ((sep first ++ quoted k) ++ (58 ∷ printed.0)) printed.1 (([ 44 ] ++ quoted key) ++ (58 ∷ shown)))
+
+-- Fields printed up to where either list ends are the object's.
+pub fields-take : (first : Bool) (i : ℕ) (keys : List (List ℕ)) (values : List Value) (text : List ℕ)
+    → (length keys ≤ i) ⊎ (length values ≤ i)
+    → ShowsFields first (take i keys) (value-Value-list-back (take i values)) text
+    → ShowsFields first keys (value-Value-list-back values) text
+fields-take _ zero [] _ _ _ printed = printed
+fields-take _ (suc _) [] _ _ _ printed = printed
+fields-take _ zero (_ ∷ _) [] _ _ printed = printed
+fields-take _ (suc _) (_ ∷ _) [] _ _ printed = printed
+fields-take _ zero (_ ∷ _) (_ ∷ _) _ ends _ = elim ends [ inl a ↦ absurd (omega only a) | inr b ↦ absurd (omega only b) ]
+fields-take first (suc i) (k ∷ keys) (v ∷ values) text ends printed =
+    let shorter : (length keys ≤ i) ⊎ (length values ≤ i) =
+      elim ends [ inl a ↦ inl (omega only a) | inr b ↦ inr (omega only b) ] in
+    (printed.0, printed.1, printed.2, fields-take false i keys values printed.1 shorter printed.3, printed.4)
+
+pub field-pieces : (start t sep key shown : List ℕ)
+    → ((((start ++ (123 ∷ t)) ++ sep) ++ key) ++ [ 58 ]) ++ shown
+      ≡ start ++ (123 ∷ (t ++ ((sep ++ key) ++ (58 ∷ shown))))
+field-pieces start t sep key shown =
+    append_assoc (((start ++ (123 ∷ t)) ++ sep) ++ key) [ 58 ] shown
+      ∙ ap (λ w. w ++ (58 ∷ shown)) (append_assoc (start ++ (123 ∷ t)) sep key)
+      ∙ append_assoc (start ++ (123 ∷ t)) (sep ++ key) (58 ∷ shown)
+      ∙ append_assoc start (123 ∷ t) ((sep ++ key) ++ (58 ∷ shown))
+
+pub print-write_fields-loop-index-preserved {𝓁} : needs.print-write_fields-loop-index-preserved-goal {𝓁}
+print-write_fields-loop-index-preserved known =
+    let i = known.loop-index.index in
+    let keys = known.args.keys.now in
+    let values = known.args.values.now in
+    let inv = known.loop-index.invariant in
+    let below_k : i < length keys = subst (λ n. i < n) known.len.ensures.value known.if-index-len.is in
+    let below_v : i < length values =
+      subst (λ n. i < n) known.len-then-index-len.ensures.value known.if-index-len-then-index-len.is in
+    let next : known.index.result ≡ i + 1 = known.index.is in
+    (subst (λ n. n ≤ length values) (sym next) (omega only below_v),
+     subst (λ n. n ≤ length keys) (sym next) (omega only below_k),
+     λ compact.
+      let before = inv.2 compact in
+      let k = known.element-keys.value in
+      let x = known.element-values.value in
+      let wrote = known.write_value.ensures.value compact in
+      let comma : known.if-index-gt0.out ≡ known.loop-index.out ++ first_sep true (take i keys) = elim known.if-index-gt0.branch [
+          inl w ↦ w.out-is ∙ w.push-then-index-gt0.ensures.value
+            ∙ ap (λ s. known.loop-index.out ++ s) (sym (sep-taken true keys i w.if-index-gt0.is (omega only below_k)))
+        | inr w ↦
+            let none : i ≡ 0 = omega only w.if-index-gt0.is in
+            w.out-is ∙ sym (append-nil known.loop-index.out)
+              ∙ ap (λ n. known.loop-index.out ++ first_sep true (take n keys)) (sym none) ] in
+      let sep = first_sep true (take i keys) in
+      let key_text : known.as_str.result.now ≡ k = known.as_str.ensures.value in
+      let quoted_key : known.borrow-write_escaped.new ≡ known.borrow-write_break.new ++ quoted k =
+        known.write_escaped.ensures.value ∙ ap (λ t. known.borrow-write_break.new ++ quoted t) key_text in
+      let plain : known.if-pretty.out ≡ known.borrow-push-then-index-len.new = elim known.if-pretty.branch [
+          inl w ↦ absurd (cc)
+        | inr w ↦ w.out-is ] in
+      let out : known.borrow-write_value.new
+          ≡ known.args.out.old ++ (123 ∷ (before.0 ++ ((sep ++ quoted k) ++ (58 ∷ wrote.0)))) =
+        wrote.1 ∙ ap (λ w. w ++ wrote.0) (plain ∙ known.push-then-index-len.ensures.value
+            ∙ ap (λ w. w ++ [ 58 ]) (quoted_key ∙ ap (λ w. w ++ quoted k)
+                (known.write_break.ensures.value compact ∙ comma ∙ ap (λ w. w ++ sep) before.1)))
+          ∙ field-pieces known.args.out.old before.0 sep (quoted k) wrote.0 in
+      let lengths : length (take i keys) ≡ length (take i values) =
+        length-take_of_le i keys (omega only below_k) ∙ sym (length-take_of_le i values (omega only below_v)) in
+      let grown_k : take known.index.result keys ≡ take i keys ++ [ k ] =
+        ap (λ n. take n keys) next ∙ take_next keys i known.element-keys.is in
+      let grown_v : take known.index.result values ≡ take i values ++ [ x ] =
+        ap (λ n. take n values) next ∙ take_next values i known.element-values.is in
+      let text = before.0 ++ ((sep ++ quoted k) ++ (58 ∷ wrote.0)) in
+      (text, out,
+       subst (λ l. ShowsPairs true l (take known.index.result values) text) (sym grown_k)
+         (subst (λ l. ShowsPairs true (take i keys ++ [ k ]) l text) (sym grown_v)
+           (fields-snoc true (take i keys) (take i values) before.0 wrote.0 k x lengths before.2 wrote.2))))
+
+pub print-write_fields-returns {𝓁} : needs.print-write_fields-returns-goal {𝓁}
+print-write_fields-returns known compact =
+    let keys = known.args.keys.now in
+    let values = known.args.values.now in
+    let i = known.loop-index.index in
+    let inv = known.loop-index.invariant in
+    let before = inv.2 compact in
+    let ends : (length keys ≤ i) ⊎ (length values ≤ i) = elim known.not-then-index-len.branch [
+        inl w ↦ inl (subst (λ n. n ≤ i) known.len.ensures.value w.if-index-len.is)
+      | inr w ↦ inr (subst (λ n. n ≤ i) w.len-then-index-len.ensures.value w.if-index-len-then-index-len.is) ] in
+    let closed : known.args.out.new ≡ known.args.out.old ++ ((123 ∷ before.0) ++ [ 125 ]) =
+      known.push-2.ensures.value
+        ∙ ap (λ w. w ++ [ 125 ]) (known.write_break-2.ensures.value compact ∙ before.1)
+        ∙ append_assoc known.args.out.old (123 ∷ before.0) [ 125 ] in
+    (before.0, closed, fields-take true i keys values before.0 ends before.2)
+
+-- ---- Floats: lengths only
+
+-- Writing on the end keeps what was there.
+pub take-more : (start out more : List ℕ) → take (length start) out ≡ start → length start ≤ length out
+    → take (length start) (out ++ more) ≡ start
+take-more start out more kept longer =
+    let none : length start - length out ≡ 0 = omega only longer in
+    take-append (length start) out more
+      ∙ ap (λ m. take (length start) out ++ take m more) none
+      ∙ append-nil (take (length start) out) ∙ kept
+
+pub print-write_with_point-loop-digit-init {𝓁} : needs.print-write_with_point-loop-digit-init-goal {𝓁}
+print-write_with_point-loop-digit-init known =
+    let same : known.chars.result ≡ known.args.digits.now = known.chars.ensures.same in
+    (take-length known.args.out.old, omega only (ap length same))
+
+pub print-write_with_point-loop-digit-preserved {𝓁} : needs.print-write_with_point-loop-digit-preserved-goal {𝓁}
+print-write_with_point-loop-digit-preserved known =
+    let start = known.args.out.old in
+    let out = known.loop-digit.out in
+    let inv = known.loop-digit.invariant in
+    let c = known.in-Some.field-0 in
+    let before = known.loop-digit.digit-iterator in
+    let after = known.borrow-next.new in
+    let took = subst (λ r. Takes IsFirst before r after) known.in-Some.is known.next.ensures.value.lower in
+    let split : length before ≡ length (encode c) + length after = ap length took.1 ∙ length-append (encode c) after in
+    let wide = encode_length c in
+    let longer : length start ≤ length out =
+      let kept = ap length inv.0 in omega only (kept, length-take (length start) out) in
+    let dotted : (dot : List ℕ) × (known.if-index-point.out ≡ out ++ dot) × (length dot ≤ 1) = elim known.if-index-point.branch [
+        inl w ↦ ([ 46 ], w.out-is ∙ w.push.ensures.value, omega)
+      | inr w ↦ ([], w.out-is ∙ sym (append-nil out), omega) ] in
+    let written : known.borrow-push-2.new ≡ (out ++ dotted.0) ++ encode c =
+      known.push-2.ensures.value ∙ ap (λ w. w ++ encode c) dotted.1 in
+    let grown : length known.borrow-push-2.new ≡ length out + length dotted.0 + length (encode c) =
+      ap length written ∙ length-append (out ++ dotted.0) (encode c) ∙ ap (λ n. n + length (encode c)) (length-append out dotted.0) in
+    (subst (λ w. take (length start) w ≡ start) (sym written)
+       (take-more start (out ++ dotted.0) (encode c) (take-more start out dotted.0 inv.0 longer)
+          (omega only (longer, length-append out dotted.0))),
+     omega only (grown, split, wide.0, dotted.2, inv.1))
+
+-- ---- Growing a text
+
+pub grows-append : (start more : List ℕ) → Grows start (start ++ more) (length more)
+grows-append start more =
+    (take-more start start more (take-length start) (omega), omega only (length-append start more))
+
+pub grows-trans : {a b c : List ℕ} {n m : ℕ} → Grows a b n → Grows b c m → Grows a c (n + m)
+grows-trans {a} {b} {c} first second =
+    let ab : length a ≤ length b = let k = ap length first.0 in omega only (k, length-take (length a) b) in
+    let prefix : take (length a) c ≡ a =
+      let low : min (length a) (length b) ≡ length a = omega only (ab) in
+      let split : take (length a) (take (length b) c) ≡ take (length a) c =
+        take-take (length a) (length b) c ∙ ap (λ i. take i c) low in
+      sym split ∙ ap (λ l. take (length a) l) second.0 ∙ first.0 in
+    (prefix, omega only (first.1, second.1))
+
+pub grows-weaken : {a b : List ℕ} {n m : ℕ} → Grows a b n → n ≤ m → Grows a b m
+grows-weaken g le = (g.0, omega only (g.1, le))
+
+pub grows-is : {a b c : List ℕ} {n : ℕ} → b ≡ c → Grows a b n → Grows a c n
+grows-is {a} {b} {c} {n} same g = subst (λ x. Grows a x n) same g
+
+pub grows-pushed : {a b c more : List ℕ} {n : ℕ} → Grows a b n → c ≡ b ++ more → Grows a c (n + length more)
+grows-pushed {a} {b} {c} {more} g is = grows-is (sym is) (grows-trans g (grows-append b more))
+
+-- ---- How long a decimal is
+
+abbrev pow10 : ℕ → ℕ
+pow10 zero = 10
+pow10 (suc k) = 10 * pow10 k
+
+pub digits-length : (k f n : ℕ) (small : Bool) → ltb n 10 ≡ small → n < pow10 k → length (digits_of f n) ≤ suc k
+digits-length _ zero _ _ _ _ = omega
+digits-length k (suc f) n true e _ = subst (λ l. length l ≤ suc k) (sym (digits-at f n true e)) (omega)
+digits-length zero (suc f) n false e below = let big : 10 ≤ n = grind only e in absurd (omega only (big, below))
+digits-length (suc k) (suc f) n false e below =
+    let big : 10 ≤ n = grind only e in
+    let rest : n / 10 < pow10 k = omega only below in
+    let inner = digits-length k f (n / 10) (ltb (n / 10) 10) refl rest in
+    subst (λ l. length l ≤ suc (suc k)) (sym (digits-at f n false e))
+      (omega only (inner, length-append (digits_of f (n / 10)) [ 48 + n % 10 ]))
+
+pub decimal-length : (v : ℕ) → v < 18446744073709551616 → length (decimal v) ≤ 20
+decimal-length v below =
+    let top : pow10 19 ≡ 100000000000000000000 = refl in
+    digits-length 19 (suc v) v (ltb v 10) refl (omega only (below, top))
+
+-- ---- The float layout's length
+
+pub prefix-longer : {a b : List ℕ} → take (length a) b ≡ a → length a ≤ length b
+prefix-longer {a} {b} kept = let k = ap length kept in omega only (k, length-take (length a) b)
+
+pub char-step : (a b c : List ℕ) (x : ℕ) → take (length a) b ≡ a → c ≡ b ++ encode x → x < 128
+    → (take (length a) c ≡ a) × (length c ≡ length b + 1)
+char-step a b c x kept e small =
+    let one : encode x ≡ [ x ] = encode_ascii small in
+    let e2 : c ≡ b ++ [ x ] = e ∙ ap (λ t. b ++ t) one in
+    (subst (λ w. take (length a) w ≡ a) (sym e2) (take-more a b [ x ] kept (prefix-longer kept)),
+     ap length e2 ∙ length-append b [ x ])
+
+pub list-step : (a b c more : List ℕ) → take (length a) b ≡ a → c ≡ b ++ more
+    → (take (length a) c ≡ a) × (length c ≡ length b + length more)
+list-step a b c more kept e =
+    (subst (λ w. take (length a) w ≡ a) (sym e) (take-more a b more kept (prefix-longer kept)),
+     ap length e ∙ length-append b more)
+
+pub print-write_decimal-loop-zeros-init {𝓁} : needs.print-write_decimal-loop-zeros-init-goal {𝓁}
+print-write_decimal-loop-zeros-init known =
+    let start = known.args.out.old in
+    let gives = rw known.in-Ok.is at known.try_from.ensures.value in
+    let same : known.in-Ok.field-0 ≡ pos known.len.result = gives.0.0 in
+    let n : known.len.result ≡ length known.args.digits.now = known.len.ensures.value in
+    let s = list-step start start known.borrow-push_str.new known.args.digits.now (take-length start) known.push_str.ensures.value in
+    (known.if-point-count.is, known.if-point-le16.is, grind only (same), s.0, grind only (same, n, s.1))
+
+pub print-write_decimal-loop-zeros-preserved {𝓁} : needs.print-write_decimal-loop-zeros-preserved-goal {𝓁}
+print-write_decimal-loop-zeros-preserved known =
+    let inv = known.loop-zeros.invariant in
+    let s = char-step known.args.out.old known.loop-zeros.out known.borrow-push.new 48 inv.3 known.push.ensures.value (omega) in
+    (grind only (known.zeros.is, known.loop-zeros-test.is), inv.1, inv.2, s.0, grind only (inv.4, s.1, known.zeros.is))
+
+pub print-write_decimal-loop-zeros-then-point-le0-init {𝓁} : needs.print-write_decimal-loop-zeros-then-point-le0-init-goal {𝓁}
+print-write_decimal-loop-zeros-then-point-le0-init known =
+    let start = known.args.out.old in
+    let s1 = char-step start start known.borrow-push-then-point-le0.new 48 (take-length start) known.push-then-point-le0.ensures.value (omega) in
+    let s2 = char-step start known.borrow-push-then-point-le0.new known.borrow-push-then-point-le0-2.new 46 s1.0 known.push-then-point-le0-2.ensures.value (omega) in
+    (known.if-point-le0.is, s2.0, grind only (s1.1, s2.1))
+
+pub print-write_decimal-loop-zeros-then-point-le0-preserved {𝓁} : needs.print-write_decimal-loop-zeros-then-point-le0-preserved-goal {𝓁}
+print-write_decimal-loop-zeros-then-point-le0-preserved known =
+    let inv = known.loop-zeros-then-point-le0.invariant in
+    let s = char-step known.args.out.old known.loop-zeros-then-point-le0.out known.borrow-push-then-point-le0-3.new 48 inv.1 known.push-then-point-le0-3.ensures.value (omega) in
+    (grind only (known.zeros.is, known.loop-zeros-then-point-le0-test.is), s.0, grind only (inv.2, s.1, known.zeros.is))
+
+pub print-write_decimal-returns {𝓁} : needs.print-write_decimal-returns-goal {𝓁}
+print-write_decimal-returns known =
+    let start = known.args.out.old in
+    elim known.after-if-point-count.branch [
+      inl w ↦
+        let inv = w.loop-zeros.invariant in
+        let s1 = char-step start w.loop-zeros.out w.borrow-push-then-point-le16.new 46 inv.3 w.push-then-point-le16.ensures.value (omega) in
+        let s2 = char-step start w.borrow-push-then-point-le16.new known.args.out.new 48 s1.0 w.push-then-point-le16-2.ensures.value (omega) in
+        (s2.0, grind only (inv.0, inv.1, inv.2, inv.4, w.loop-zeros-test.is, s1.1, s2.1))
+    | inr w ↦ elim w.after-if-point-gt0.branch [
+        inl v ↦ grows-weaken v.write_with_point.ensures.value (omega)
+      | inr v ↦ elim v.after-if-point-gt.branch [
+          inl u ↦
+            let inv = u.loop-zeros-then-point-le0.invariant in
+            let s = list-step start u.loop-zeros-then-point-le0.out known.args.out.new known.args.digits.now inv.1 u.push_str-then-point-le0.ensures.value in
+            (s.0, grind only (inv.0, inv.2, u.loop-zeros-then-point-le0-test.is, u.if-point-gt.is, s.1))
+        | inr u ↦
+            let g = u.write_with_point-else-point-gt.ensures.value in
+            let s1 = char-step start u.borrow-write_with_point-else-point-gt.new u.borrow-push-else-point-gt.new 101 g.0 u.push-else-point-gt.ensures.value (omega) in
+            let small : u.if-exponent-lt0.value < 128 = elim u.if-exponent-lt0.branch [
+                inl x ↦ omega only (x.value-is)
+              | inr x ↦ omega only (x.value-is) ] in
+            let s2 = char-step start u.borrow-push-else-point-gt.new u.borrow-push-else-point-gt-2.new u.if-exponent-lt0.value s1.0 u.push-else-point-gt-2.ensures.value small in
+            let s3 = list-step start u.borrow-push-else-point-gt-2.new known.args.out.new (decimal u.unsigned_abs.result) s2.0 u.write_u64.ensures.value in
+            let r : u.unsigned_abs.result < 18446744073709551616 = u.unsigned_abs.range in
+            let short = decimal-length u.unsigned_abs.result r in
+            (s3.0, omega only (g.1, s1.1, s2.1, s3.1, short)) ] ] ]
+
+pub grows-split : {a b : List ℕ} {n : ℕ} → Grows a b n → (t : List ℕ) × (b ≡ a ++ t) × (length t ≤ n)
+grows-split {a} {b} g =
+    (drop (length a) b,
+     sym (take-append-drop (length a) b) ∙ ap (λ p. p ++ drop (length a) b) g.0,
+     let longer = prefix-longer g.0 in omega only (g.1, length-drop (length a) b, longer))
+
+pub print-write_f64-returns {𝓁} : needs.print-write_f64-returns-goal {𝓁}
+print-write_f64-returns known =
+    let start = known.args.out.old in
+    let digits = known.loop-byte.digits in
+    let capped : length digits ≤ 17 = known.loop-byte.invariant in
+    let signed : Grows start known.if-is_sign_negative.out 1 = elim known.if-is_sign_negative.branch [
+        inl w ↦
+          let s = char-step start start w.borrow-push-then-is_sign_negative.new 45 (take-length start) w.push-then-is_sign_negative.ensures.value (omega) in
+          grows-is (sym w.out-is) (s.0, omega only (s.1))
+      | inr w ↦ grows-is (sym w.out-is) (take-length start, omega) ] in
+    let body : Grows known.if-is_sign_negative.out known.args.out.new 56 = elim known.match-even_neighbour.branch [
+        inl w ↦
+          let even = w.in-Some-even_neighbour.field-0 in
+          let same : length even ≡ length known.as_str-2.result.now = known.even_neighbour.ensures.value even w.in-Some-even_neighbour.is in
+          let a : w.as_str-in-Some.result.now ≡ even = w.as_str-in-Some.ensures.value in
+          let b : known.as_str-2.result.now ≡ digits = known.as_str-2.ensures.value in
+          grows-weaken w.write_decimal.ensures.value (omega only (ap length a, same, ap length b, capped))
+      | inr w ↦
+          let a : w.as_str-in-None-2.result.now ≡ digits = w.as_str-in-None-2.ensures.value in
+          grows-weaken w.write_decimal-in-None.ensures.value (omega only (ap length a, capped)) ] in
+    let all = grows-split (grows-trans signed body) in
+    (all.0, all.1, omega only (all.2))
+
+-- ---- The length of compact JSON
+
+pub or-false : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+or-false false false _ = (refl, refl)
+or-false false true e = absurd (cc)
+or-false true _ e = absurd (cc)
+
+pub repr-len : (repr : Repr) (text : List ℕ) → ShowsRepr repr text
+    → (length text ≤ repr_len repr) × (is_float repr ≡ false → length text ≡ repr_len repr)
+repr-len (Pos _) _ shown = (omega only (ap length shown), λ _. ap length shown)
+repr-len (Neg v) text shown =
+    let e : length text ≡ length (decimal (magnitude v)) + 1 = omega only (ap length shown) in
+    (omega only (e), λ _. e)
+repr-len (Float _) _ shown = (shown, λ e. absurd (cc))
+
+mutual
+  pub shows-len : (value : Value) (text : List ℕ) → Shows value text
+      → (length text ≤ compact_len value) × (has_float value ≡ false → length text ≡ compact_len value)
+  shows-len Null _ shown = (omega only (ap length shown), λ _. ap length shown)
+  shows-len (Flag true) _ shown = (omega only (ap length shown), λ _. ap length shown)
+  shows-len (Flag false) _ shown = (omega only (ap length shown), λ _. ap length shown)
+  shows-len (Numeric number) text shown = repr-len number.repr text shown
+  shows-len (Text _) _ shown = (omega only (ap length shown), λ _. ap length shown)
+  shows-len (Array items) text shown =
+      let inner = shown.0 in
+      let e : length text ≡ length inner + 2 = omega only (ap length shown.1, length-append (91 ∷ inner) [ 93 ]) in
+      let r = items-len true items inner shown.2 in
+      (omega only (e, r.0), λ nf. let x = r.1 nf in omega only (e, x))
+  shows-len (Object (make keys values)) text shown =
+      let inner = shown.0 in
+      let e : length text ≡ length inner + 2 = omega only (ap length shown.1, length-append (123 ∷ inner) [ 125 ]) in
+      let r = fields-len true keys values inner shown.2 in
+      (omega only (e, r.0), λ nf. let x = r.1 nf in omega only (e, x))
+
+  pub items-len : (first : Bool) (items : Values) (text : List ℕ) → ShowsItems first items text
+      → (length text ≤ items_len first items) × (items_float items ≡ false → length text ≡ items_len first items)
+  items-len _ nil _ shown = (omega only (ap length shown), λ _. ap length shown)
+  items-len first (cons value rest) text shown =
+      let head = shown.0 in
+      let tail = shown.1 in
+      let e : length text ≡ length (sep first) + length head + length tail =
+        omega only (ap length shown.4, length-append (sep first ++ head) tail, length-append (sep first) head) in
+      let a = shows-len value head shown.2 in
+      let b = items-len false rest tail shown.3 in
+      (omega only (e, a.0, b.0),
+       λ nf. let parts = or-false (has_float value) (items_float rest) nf in
+             let x = a.1 parts.0 in let y = b.1 parts.1 in omega only (e, x, y))
+
+  pub fields-len : (first : Bool) (keys : List (List ℕ)) (items : Values) (text : List ℕ) → ShowsFields first keys items text
+      → (length text ≤ fields_len first keys items) × (items_float items ≡ false → length text ≡ fields_len first keys items)
+  fields-len _ [] _ _ shown = (omega only (ap length shown), λ _. ap length shown)
+  fields-len _ (_ ∷ _) nil _ shown = (omega only (ap length shown), λ _. ap length shown)
+  fields-len first (key ∷ keys) (cons value rest) text shown =
+      let head = shown.0 in
+      let tail = shown.1 in
+      let e : length text ≡ length (sep first) + length (quoted key) + 1 + length head + length tail =
+        omega only (ap length shown.4, length-append ((sep first ++ quoted key) ++ (58 ∷ head)) tail,
+          length-append (sep first ++ quoted key) (58 ∷ head), length-append (sep first) (quoted key)) in
+      let a = shows-len value head shown.2 in
+      let b = fields-len false keys rest tail shown.3 in
+      (omega only (e, a.0, b.0),
+       λ nf. let parts = or-false (has_float value) (items_float rest) nf in
+             let x = a.1 parts.0 in let y = b.1 parts.1 in omega only (e, x, y))
+
+-- Compact printing into an empty string gives just the value's text.
+pub fresh-len : (value : Value) (start out : List ℕ) → start ≡ []
+    → ((text : List ℕ) × (out ≡ start ++ text) × Shows value text)
+    → (length out ≤ compact_len value) × (has_float value ≡ false → length out ≡ compact_len value)
+fresh-len value start out empty written =
+    let r = shows-len value written.0 written.2 in
+    let e : length out ≡ length written.0 = ap length written.1 ∙ ap (λ s. length (s ++ written.0)) empty in
+    (omega only (e, r.0), λ nf. let x = r.1 nf in omega only (e, x))
+
+pub print-to_string-returns-clause-bound {𝓁} : needs.print-to_string-returns-clause-bound-goal {𝓁}
+print-to_string-returns-clause-bound known =
+    (fresh-len known.args.value.now known.new-out.result known.borrow-write_value.new known.new-out.ensures.value (known.write_value.ensures.value refl)).0
+
+pub print-to_string-returns-clause-exact {𝓁} : needs.print-to_string-returns-clause-exact-goal {𝓁}
+print-to_string-returns-clause-exact known =
+    (fresh-len known.args.value.now known.new-out.result known.borrow-write_value.new known.new-out.ensures.value (known.write_value.ensures.value refl)).1
+
+pub appended-len : (value : Value) (old new : List ℕ)
+    → ((text : List ℕ) × (new ≡ old ++ text) × Shows value text)
+    → (length new ≤ length old + compact_len value) × (has_float value ≡ false → length new ≡ length old + compact_len value)
+appended-len value old new written =
+    let r = shows-len value written.0 written.2 in
+    let e : length new ≡ length old + length written.0 = ap length written.1 ∙ length-append old written.0 in
+    (omega only (e, r.0), λ nf. let x = r.1 nf in omega only (e, x))
+
+pub print-write_compact-returns-clause-bound {𝓁} : needs.print-write_compact-returns-clause-bound-goal {𝓁}
+print-write_compact-returns-clause-bound known =
+    (appended-len known.args.value.now known.args.out.old known.args.out.new (known.write_value.ensures.value refl)).0
+
+pub print-write_compact-returns-clause-exact {𝓁} : needs.print-write_compact-returns-clause-exact-goal {𝓁}
+print-write_compact-returns-clause-exact known =
+    (appended-len known.args.value.now known.args.out.old known.args.out.new (known.write_value.ensures.value refl)).1

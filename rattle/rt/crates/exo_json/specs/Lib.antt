@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use
     Err, Ok, Result, Bool, None, Option, Some, cond, eqb, false, ◌||◌, length, ltb, max, not, true, ◌&&◌, ℕ, ℤ, pos, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌,
-    ◌≡◌, ◌≤◌
+    ◌≡◌, ◌≤◌, ◌/◌, ◌%◌, ◌*◌
 from Rattle.core.specs.Traits.Cmp use float_eq, int_cmp, is_eq
 from Rattle.core.specs.Traits.Cmp use text_eq
 from RattleOwnership.References use MutValue, RefValue
@@ -15,6 +15,8 @@ from Rattle.exo_json_rt.types use
     value-Value-list-back, value-Value-list-view, number-Number as Number, Null, Bool as Flag, String as Text,
     Number as Numeric, decode-FieldError as FieldError
 from std.List use List, [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use suc, zero
+from RattleIntegers.Integer use magnitude
 from std.Option use Option-elim
 from RattleIeee.Float use Float as F64
 pub use Rattle.core.specs.Numbers.F64.Plain as plain_floats
@@ -514,3 +516,196 @@ abbrev pub Fetched : List ℕ → Option Value → Result (RefValue Value) Field
 Fetched key found (Ok part) = found ≡ Some part.now
 Fetched key found (Err error) =
     (found ≡ None) × (error.field ≡ key) × (error.expected.now ≡ wants_any) × (seen error.found ≡ None)
+
+-- ---- Printing
+
+-- A hex digit in lower case, as `hex_digit` writes it (`f` for anything above 15).
+abbrev pub hex : ℕ → ℕ
+hex n = cond (ltb n 10) (48 + n) (cond (ltb n 16) (87 + n) 102)
+
+-- What `write_escape` writes for a byte: a short escape where JSON has one, else `\u00xx`.
+abbrev pub escape_of : ℕ → List ℕ
+escape_of b =
+    cond (eqb b 34) [ 92, 34 ] (cond (eqb b 92) [ 92, 92 ] (cond (eqb b 8) [ 92, 98 ] (
+      cond (eqb b 9) [ 92, 116 ] (cond (eqb b 10) [ 92, 110 ] (cond (eqb b 12) [ 92, 102 ] (
+        cond (eqb b 13) [ 92, 114 ] [ 92, 117, 48, 48, hex (b / 16), hex (b % 16) ]))))))
+
+-- Whether a string's byte is written escaped: `"`, `\` and the bytes below 0x20.
+abbrev pub needs_escape : ℕ → Bool
+needs_escape b = eqb b 34 || eqb b 92 || ltb b 32
+
+-- A string's bytes as they print between the quotes.
+abbrev pub escape_byte : ℕ → List ℕ
+escape_byte b = cond (needs_escape b) (escape_of b) [ b ]
+
+abbrev pub escape_bytes : List ℕ → List ℕ
+escape_bytes [] = []
+escape_bytes (b ∷ rest) = escape_byte b ++ escape_bytes rest
+
+-- A string as JSON, quotes included.
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = (34 ∷ escape_bytes text) ++ [ 34 ]
+
+-- An integer's decimal digits, with `fuel` for at most that many of them.
+abbrev pub digits_of : ℕ → ℕ → List ℕ
+digits_of zero _ = []
+digits_of (suc fuel) n = cond (ltb n 10) [ 48 + n ] (digits_of fuel (n / 10) ++ [ 48 + n % 10 ])
+
+-- An integer in decimal, as `write_u64` writes it.
+abbrev pub decimal : ℕ → List ℕ
+decimal n = digits_of (suc n) n
+
+-- `new` is `old` with at most `most` bytes after it.
+abbrev pub Grows : List ℕ → List ℕ → ℕ → Type 0
+Grows old new most = (take (length old) new ≡ old) × (length new ≤ length old + most)
+
+-- The most bytes a float prints as.
+abbrev pub float_max : ℕ
+float_max = 64
+
+-- A float's text: the printer proves only its length, since `format!("{:e}")`'s contract
+-- says nothing about the digits.
+abbrev pub FloatText : F64 → List ℕ → Type 0
+FloatText _ text = length text ≤ float_max
+
+-- A number's text.
+abbrev pub ShowsRepr : Repr → List ℕ → Type 0
+ShowsRepr (Pos value) text = text ≡ decimal value
+ShowsRepr (Neg value) text = text ≡ 45 ∷ decimal (magnitude value)
+ShowsRepr (Float value) text = FloatText value text
+
+-- The comma before an element or a field, but the first.
+abbrev pub sep : Bool → List ℕ
+sep true = []
+sep false = [ 44 ]
+
+-- What compact printing writes for a value: `Shows value text`. A float's digits are
+-- left open (`FloatText`); for everything else the text is fixed.
+abbrev mutual
+  pub Shows : Value → List ℕ → Type 0
+  Shows Null text = text ≡ [ 110, 117, 108, 108 ]
+  Shows (Flag flag) text = text ≡ cond flag [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+  Shows (Numeric number) text = ShowsRepr number.repr text
+  Shows (Text string) text = text ≡ quoted string
+  Shows (Array items) text = (inner : List ℕ) × (text ≡ (91 ∷ inner) ++ [ 93 ]) × ShowsItems true items inner
+  Shows (Object map) text = (inner : List ℕ) × (text ≡ (123 ∷ inner) ++ [ 125 ]) × ShowsMap map inner
+
+  pub ShowsItems : Bool → Values → List ℕ → Type 0
+  ShowsItems _ nil text = text ≡ []
+  ShowsItems first (cons value rest) text =
+      (head tail : List ℕ) × Shows value head × ShowsItems false rest tail × (text ≡ (sep first ++ head) ++ tail)
+
+  pub ShowsMap : Map → List ℕ → Type 0
+  ShowsMap (make keys values) text = ShowsFields true keys values text
+
+  pub ShowsFields : Bool → List (List ℕ) → Values → List ℕ → Type 0
+  ShowsFields first (key ∷ keys) (cons value rest) text =
+      (head tail : List ℕ) × Shows value head × ShowsFields false keys rest tail
+      × (text ≡ ((sep first ++ quoted key) ++ (58 ∷ head)) ++ tail)
+  ShowsFields _ _ _ text = text ≡ []
+
+-- The same, for the elements in a list.
+abbrev pub ShowsList : Bool → List Value → List ℕ → Type 0
+ShowsList first items text = ShowsItems first (value-Value-list-back items) text
+
+-- The same, for an object's fields from its two lists.
+abbrev pub ShowsPairs : Bool → List (List ℕ) → List Value → List ℕ → Type 0
+ShowsPairs first keys values text = ShowsFields first keys (value-Value-list-back values) text
+
+-- ---- How long compact JSON is
+
+-- The bytes a number prints as; a float counts as the most it can take.
+abbrev pub repr_len : Repr → ℕ
+repr_len (Pos value) = length (decimal value)
+repr_len (Neg value) = length (decimal (magnitude value)) + 1
+repr_len (Float _) = float_max
+
+-- The length of a value's compact JSON, exact but for floats, which count `float_max`
+-- each. `items_len` and `fields_len` are the length between the brackets.
+abbrev mutual
+  pub compact_len : Value → ℕ
+  compact_len Null = 4
+  compact_len (Flag flag) = cond flag 4 5
+  compact_len (Numeric number) = repr_len number.repr
+  compact_len (Text string) = length (quoted string)
+  compact_len (Array items) = items_len true items + 2
+  compact_len (Object map) = map_len map + 2
+
+  pub items_len : Bool → Values → ℕ
+  items_len _ nil = 0
+  items_len first (cons value rest) = length (sep first) + compact_len value + items_len false rest
+
+  pub map_len : Map → ℕ
+  map_len (make keys values) = fields_len true keys values
+
+  pub fields_len : Bool → List (List ℕ) → Values → ℕ
+  fields_len first (key ∷ keys) (cons value rest) =
+      length (sep first) + length (quoted key) + 1 + compact_len value + fields_len false keys rest
+  fields_len _ _ _ = 0
+
+-- Whether a value holds a float anywhere; without one, `compact_len` is exact.
+abbrev mutual
+  pub has_float : Value → Bool
+  has_float (Numeric number) = is_float number.repr
+  has_float (Array items) = items_float items
+  has_float (Object map) = map_float map
+  has_float _ = false
+
+  pub items_float : Values → Bool
+  items_float nil = false
+  items_float (cons value rest) = has_float value || items_float rest
+
+  pub map_float : Map → Bool
+  map_float (make _ values) = items_float values
+
+-- ---- JSON pointers (RFC 6901)
+
+-- The tokens of a pointer after its first `/`: split at each `/`, with `~1` read as `/`
+-- and `~0` as `~`. `token` is the token so far, and `tilde` says a `~` was just read; a
+-- `~` before anything else stays as it is, as serde_json leaves it.
+abbrev pub tokens_from : List ℕ → Bool → List ℕ → List (List ℕ)
+tokens_from token false [] = [ token ]
+tokens_from token true [] = [ token ++ [ 126 ] ]
+tokens_from token false (b ∷ rest) =
+    cond (eqb b 47) (token ∷ tokens_from [] false rest)
+      (cond (eqb b 126) (tokens_from token true rest) (tokens_from (token ++ [ b ]) false rest))
+tokens_from token true (b ∷ rest) =
+    cond (eqb b 49) (tokens_from (token ++ [ 47 ]) false rest)
+      (cond (eqb b 48) (tokens_from (token ++ [ 126 ]) false rest)
+        (cond (eqb b 47) ((token ++ [ 126 ]) ∷ tokens_from [] false rest)
+          (cond (eqb b 126) (tokens_from (token ++ [ 126 ]) true rest)
+            (tokens_from ((token ++ [ 126 ]) ++ [ b ]) false rest))))
+
+-- A pointer's tokens: none for the empty pointer, and no path unless it starts with `/`.
+abbrev pub pointer_path : List ℕ → Option (List (List ℕ))
+pointer_path [] = Some []
+pointer_path (b ∷ rest) = cond (eqb b 47) (Some (tokens_from [] false rest)) None
+
+-- An array index's decimal digits from `value` on, below `bound`.
+abbrev pub digits_value : ℕ → ℕ → List ℕ → Option ℕ
+digits_value _ value [] = Some value
+digits_value bound value (b ∷ rest) =
+    cond (ltb b 48 || ltb 57 b) None
+      (cond (ltb (value * 10 + (b - 48)) bound) (digits_value bound (value * 10 + (b - 48)) rest) None)
+
+-- An array index as a pointer writes it: digits with no leading zero, below `bound`.
+abbrev pub index_value : ℕ → List ℕ → Option ℕ
+index_value _ [] = None
+index_value bound (b ∷ []) = digits_value bound 0 [ b ]
+index_value bound (b ∷ c ∷ rest) = cond (eqb b 48) None (digits_value bound 0 (b ∷ c ∷ rest))
+
+-- One token down: an object's member, or an array's element at the index the token spells.
+abbrev pub step : ℕ → Value → List ℕ → Option Value
+step _ (Object map) token = lookup map token
+step bound (Array items) token =
+    Option-elim (index_value bound token) None (λ index. get_elem? (value-Value-list-view items) index)
+step _ _ _ = None
+
+-- The value at the end of a path of tokens.
+abbrev pub follow : ℕ → Value → List (List ℕ) → Option Value
+follow _ value [] = Some value
+follow bound value (token ∷ rest) = Option-elim (step bound value token) None (λ next. follow bound next rest)
+
+-- The value a pointer points to, with indexes below `bound`.
+abbrev pub at_pointer : ℕ → Value → List ℕ → Option Value
+at_pointer bound value pointer = Option-elim (pointer_path pointer) None (λ path. follow bound value path)

@@ -4,9 +4,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Depth
 pub mod Equality
 pub mod Maps
+pub mod Pointer
 pub mod Printing
 pub mod Sizes
 pub mod Sorting
+pub mod Text
 pub mod Unique
 pub mod Values
 from Rattle.core.specs.Lemmas.Auto use auto
