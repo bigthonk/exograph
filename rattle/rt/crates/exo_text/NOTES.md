@@ -213,13 +213,16 @@ These are properties the build does not check yet. The tests run each of these p
      (`-list-view`, `-list-view-back`).
   2. `accepts_at`: `holds q F → result ≡ true`. Its depth limit only answers `true`, so
      this is the direction that holds. `str::contains` has a contract (`IsFirstMatch`).
-  3. `and` and `or` through their `BTreeSet`, with their flattening. For `and`: every
-     member of the result is a given part that is neither `All` nor an `And`, or a
-     member of a given `And` (from `BTreeSet::insert`'s `Alters`: "the stored key
-     stays"); so when every given part holds, every member holds. For `or`: when a
-     given part is `All` the result is `All`; otherwise every given part that is not an
-     `Or`, and every member of a given `Or`, has a member of the result equal to it by
-     the derived `Ord`. Carrying `holds` across that equality needs the derived
+  3. `and` and `or` through their `BTreeSet`, with their flattening and `from_set`
+     (an empty set gives `All`, a single member is returned unwrapped). For `and`: the
+     flattened set holds the given parts that are neither `All` nor an `And`, and the
+     members of each given `And` (from `BTreeSet::insert`'s `Alters`: "the stored key
+     stays"); when every given part holds, every element of the set holds, and so does
+     `All`, the one element, or the `And` of them. For `or`: a given `All` returns `All`.
+     Otherwise, when some given part holds, either it is not an `Or` or one of its
+     members holds (possibly an `All` inside it); that query has an element of the
+     flattened set equal to it by the derived `Ord`, and the result is that one element
+     or an `Or` containing it. Carrying `holds` across that equality needs the derived
      `PartialEq`/`Ord` of `TrigramQuery` to mean `≡` (or `holds` to respect them). The
      derive specs (`library/core/specs/Derive.antt`) give an equivalence
      (`IsPartialEquivalence`), not `≡`, and I found no lemma that a derived equality
@@ -236,8 +239,10 @@ These are properties the build does not check yet. The tests run each of these p
   (texts from a small generator) and
   `literal_plans_accept_every_text_that_contains_the_literal`. `noise_is_read_without_panic`
   checks only that plans of random patterns are well formed and within the term limit.
-  The differential tests `queries_and_plans_agree`, `combined_queries_and_needs_agree`
-  and `plain_ports_agree` check that the plans are the twin's, not that they accept.
+  The differential tests check agreement with the twin, not acceptance:
+  `queries_and_plans_agree` compares `plan`, `expressions`, `regex_query`, `literal`,
+  `accepts` and `limited`; `combined_queries_and_needs_agree` compares query trees,
+  `accepts`, `limited` and `needs_query`; `plain_ports_agree` compares `regex_query`.
 - **`index`**: a tombstoned document never comes back, and a merge keeps the latest
   posting. `found` gives the combination step of `eval`; the lookups and the recursion
   are not proved.
