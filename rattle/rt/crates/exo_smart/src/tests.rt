@@ -998,6 +998,20 @@ fn limits_hold_at_their_edges() {
         protocol::ls_refs_response_within(&body[..], 3, 38),
         Err(FetchError::TooLarge(_))
     ));
+    // A symref target's bytes count too, each one given: 4 + 15 and 4 + 2 + 2.
+    for (line, total, target) in [
+        (format!("{id} HEAD symref-target:refs/heads/main"), 19, "refs/heads/main"),
+        (format!("{id} HEAD symref-target:ab x symref-target:cd"), 8, "cd"),
+    ] {
+        let mut body = pkt_line(&line);
+        body.extend_from_slice(b"0000");
+        let refs = protocol::ls_refs_response_within(&body[..], 1, total).unwrap();
+        assert_eq!(refs[0].symref_target.as_deref(), Some(target));
+        assert!(matches!(
+            protocol::ls_refs_response_within(&body[..], 1, total - 1),
+            Err(FetchError::TooLarge(_))
+        ));
+    }
     // A prefix that cannot be sent in one pkt-line, or with a newline, is refused before
     // anything is sent.
     let long = "r".repeat(protocol::MAX_PREFIX + 1);

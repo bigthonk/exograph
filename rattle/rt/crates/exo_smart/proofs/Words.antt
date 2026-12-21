@@ -1,0 +1,185 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+-- `ref_line` against `specs.ref_line_of`: an `ls-refs` line cut at spaces.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, false, length, ltb, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_smart_rt.specs use
+    after_space, first_word, ref_line_of, starts_with, with_attrs, words, words_of,
+    symref_tag, peeled_tag, listable, oid_text, with_symref, with_peeled
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
+from native.List use length-drop, length-take
+from Rattle.exo_smart_rt.crate.needs use
+    protocol-starts_with-returns-then-len-len-goal, protocol-ref_line-attr-init-goal,
+    protocol-ref_line-attr-preserved-goal
+
+-- ---- Lists
+
+pub drop-take : (s k : ℕ) (l : List ℕ) → drop s (take (s + k) l) ≡ take k (drop s l)
+drop-take zero k l = grind
+drop-take (suc s) k [] = grind
+drop-take (suc s) k (x ∷ l) = grind (drop-take s k l)
+
+pub drop-drop : (a b : ℕ) (l : List ℕ) → drop a (drop b l) ≡ drop (b + a) l
+drop-drop a zero l = grind
+drop-drop a (suc b) [] = grind
+drop-drop a (suc b) (x ∷ l) = grind (drop-drop a b l)
+
+-- ---- Words
+
+pub take-first : (s : List ℕ) → take (length (first_word s)) s ≡ first_word s
+take-first [] = refl
+take-first (c ∷ rest) = grind (take-first rest)
+
+pub words-cut : (s : List ℕ) → words s ≡ first_word s ∷ words_of (after_space s)
+words-cut [] = refl
+words-cut (c ∷ rest) = grind (words-cut rest)
+
+pub words_of-cond : (c : Bool) (x : List ℕ) → words_of (cond c (Some x) None) ≡ cond c (words x) []
+words_of-cond true x = refl
+words_of-cond false x = refl
+
+-- The bytes from `st` to the end of its word are that word.
+pub piece-word : (b : List ℕ) (st en : ℕ) → en ≡ st + length (first_word (drop st b))
+  → drop st (take en b) ≡ first_word (drop st b)
+piece-word b st en e =
+  subst (λ m. drop st (take m b) ≡ first_word (drop st b)) (sym e)
+    (drop-take st (length (first_word (drop st b))) b ∙ take-first (drop st b))
+
+-- The words from `st`: its word, then those after the space that ends it, if any.
+pub rest-words : (b : List ℕ) (st en : ℕ)
+  → after_space (drop st b) ≡ cond (ltb en (length b)) (Some (drop (en + 1) b)) None
+  → words (drop st b) ≡ first_word (drop st b) ∷ cond (ltb en (length b)) (words (drop (en + 1) b)) []
+rest-words b st en h =
+  words-cut (drop st b)
+    ∙ ap (λ o. first_word (drop st b) ∷ words_of o) h
+    ∙ ap (λ w. first_word (drop st b) ∷ w) (words_of-cond (ltb en (length b)) (drop (en + 1) b))
+
+-- ---- with_attrs, one word at a time
+
+pub attrs-symref : (a : List ℕ) (rest : List (List ℕ)) (r : protocol-RemoteRef) (n : ℕ)
+  → starts_with symref_tag a ≡ true → listable (drop 14 a) ≡ true
+  → with_attrs (a ∷ rest) r n ≡ with_attrs rest (with_symref r (drop 14 a)) (n + length (drop 14 a))
+attrs-symref a rest r n s l = grind (s, l)
+
+pub attrs-peeled : (a : List ℕ) (rest : List (List ℕ)) (r : protocol-RemoteRef) (n : ℕ)
+  → starts_with symref_tag a ≡ false → starts_with peeled_tag a ≡ true → oid_text (drop 7 a) ≡ true
+  → with_attrs (a ∷ rest) r n ≡ with_attrs rest (with_peeled r (drop 7 a)) n
+attrs-peeled a rest r n s p o = grind (s, p, o)
+
+pub attrs-other : (a : List ℕ) (rest : List (List ℕ)) (r : protocol-RemoteRef) (n : ℕ)
+  → starts_with symref_tag a ≡ false → starts_with peeled_tag a ≡ false
+  → with_attrs (a ∷ rest) r n ≡ with_attrs rest r n
+attrs-other a rest r n s p = grind (s, p)
+
+-- ---- starts_with
+
+pub starts-short : (p t : List ℕ) → length t < length p → starts_with p t ≡ false
+starts-short [] t h = absurd (omega (h))
+starts-short (a ∷ p) [] h = refl
+starts-short (a ∷ p) (c ∷ t) h = grind (starts-short p t (omega (h)))
+
+pub starts-length : (p t : List ℕ) → starts_with p t ≡ true → length p ≤ length t
+starts-length [] t h = omega
+starts-length (a ∷ p) [] h = absurd (grind only h)
+starts-length (a ∷ p) (c ∷ t) h = omega (starts-length p t (grind h))
+
+-- ---- Goals
+
+pub protocol-starts_with-returns-then-len-len {𝓁} : protocol-starts_with-returns-then-len-len-goal {𝓁}
+protocol-starts_with-returns-then-len-len known =
+  sym (starts-short known.args.start.now known.args.text.now
+         (omega (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)))
+
+pub protocol-ref_line-attr-init {𝓁} : protocol-ref_line-attr-init-goal {𝓁}
+protocol-ref_line-attr-init known =
+  let b = known.as_bytes-b.result.now in
+  let ie = known.word_end-id_end.result in
+  let ne = known.word_end-name_end.result in
+  let wi = known.word_end-id_end.ensures in
+  let wn = known.word_end-name_end.ensures in
+  let lt : ltb ie (length b) ≡ true =
+    grind (wi.within, known.if-id_end-len.is, known.len-3.ensures.value) in
+  let ws0 : words b ≡ first_word b ∷ words (drop (ie + 1) b) =
+    grind (rest-words b 0 ie wi.rest, lt) in
+  let ws1 = rest-words b (ie + 1) ne wn.rest in
+  let id_is : known.in_ok-id.field-0.now ≡ first_word b =
+    grind (known.piece-id.ensures.value known.in_ok-id.field-0 known.in_ok-id.is, piece-word b 0 ie wi.len) in
+  let name_is : known.in_ok-name.field-0.now ≡ first_word (drop (ie + 1) b) =
+    known.piece-name.ensures.value known.in_ok-name.field-0 known.in_ok-name.is
+      ∙ piece-word b (ie + 1) ne wn.len in
+  grind (ws0, ws1, id_is, name_is, wn.within, known.is_listable_name.ensures.exact,
+    known.if-not-is_listable_name.is, known.to_string-2.ensures.value, known.len-bytes.ensures.value,
+    known.after-if-len-len.branch)
+
+-- The attribute word at `start` is applied to the ref and the count; the words after it
+-- are what is left.
+pub protocol-ref_line-attr-preserved {𝓁} : protocol-ref_line-attr-preserved-goal {𝓁}
+protocol-ref_line-attr-preserved known =
+  let inv = known.attr.invariant in
+  let b = known.as_bytes-b.result.now in
+  let pos = known.attr.pos in
+  let st = known.start.result in
+  let en = known.word_end-end.result in
+  let we = known.word_end-end.ensures in
+  let fw = first_word (drop st b) in
+  let cut : drop st (take en b) ≡ fw = piece-word b st en we.len in
+  let attr_is : known.index-attr.result.now ≡ fw = known.index-attr.ensures.value ∙ cut in
+  let rest = cond (ltb en (length b)) (words (drop (en + 1) b)) [] in
+  let left : cond (ltb pos (length b)) (words (drop (pos + 1) b)) [] ≡ fw ∷ rest =
+    grind (known.attr-test.is, known.len-4.ensures.value, known.start.is, rest-words b st en we.rest) in
+  let e0 : protocol-RemoteRef = record {
+    name = known.to_string-2.result; oid = known.after-if-len-len.oid;
+    symref_target = known.attr.entry-symref_target; peeled = known.attr.entry-peeled } in
+  let spec : ref_line_of b ≡ with_attrs (fw ∷ rest) e0 known.attr.bytes =
+    inv.3 ∙ ap (λ ws. with_attrs ws e0 known.attr.bytes) left in
+  let sw : starts_with symref_tag fw ≡ known.starts_with-2.result =
+    grind (known.starts_with-2.ensures.value, attr_is) in
+  elim known.if-starts_with-2.branch [
+    inl w ↦
+      let t = w.in_ok-t.field-0 in
+      let l14 : w.len-then-starts_with.result ≡ 14 = grind (w.len-then-starts_with.ensures.value) in
+      let t_is : t.now ≡ drop 14 fw =
+        grind (w.piece-t.ensures.value t w.in_ok-t.is, l14, drop-drop 14 st (take en b), cut) in
+      let lst : listable (drop 14 fw) ≡ true =
+        grind (t_is, w.is_listable_name-then-starts_with.ensures.exact,
+          w.if-not-is_listable_name-then-starts_with.is) in
+      let step = attrs-symref fw rest e0 known.attr.bytes (sw ∙ w.if-starts_with-2.is) lst in
+      let lent : length t.now ≡ en - (st + 14) =
+        grind (w.piece-t.ensures.value t w.in_ok-t.is, l14, length-drop (st + 14) (take en b),
+          length-take en b, we.within) in
+      let bound : known.attr.bytes + length t.now ≤ en =
+        omega (inv.2, known.start.is, lent, we.within) in
+      let sat : w.saturating_add-bytes.result ≡ known.attr.bytes + length t.now =
+        grind (w.saturating_add-bytes.ensures.value, w.len-then-starts_with-2.ensures.value, bound,
+          known.word_end-end.range, known.target-width) in
+      grind (spec, step, t_is, sat, bound, inv.0, lst, we.within, w.to_string-then-starts_with.ensures.value,
+        w.entry-symref_target-is, w.entry-peeled-is, w.bytes-is)
+  | inr w ↦
+      let no_sym : starts_with symref_tag fw ≡ false = sw ∙ w.if-starts_with-2.is in
+      let sp : starts_with peeled_tag fw ≡ w.starts_with-else-starts_with.result =
+        grind (w.starts_with-else-starts_with.ensures.value, attr_is) in
+      elim w.if-starts_with-else-starts_with.branch [
+        inl v ↦
+          let p = v.in_ok-p.field-0 in
+          let l7 : v.len-then-starts_with-3.result ≡ 7 = grind (v.len-then-starts_with-3.ensures.value) in
+          let p_is : p.now ≡ drop 7 fw =
+            grind (v.piece-p.ensures.value p v.in_ok-p.is, l7, drop-drop 7 st (take en b), cut) in
+          let ok : oid_text (drop 7 fw) ≡ true =
+            grind (p_is, v.is_oid-then-starts_with.ensures.exact, v.if-not-is_oid.is) in
+          let step = attrs-peeled fw rest e0 known.attr.bytes no_sym
+                       (sp ∙ v.if-starts_with-else-starts_with.is) ok in
+          grind (spec, step, p_is, inv.0, inv.2, ok, we.within, known.start.is,
+            v.to_string-then-starts_with-2.ensures.value, v.entry-peeled-is,
+            w.entry-symref_target-is, w.entry-peeled-is, w.bytes-is)
+      | inr v ↦
+          let step = attrs-other fw rest e0 known.attr.bytes no_sym
+                       (sp ∙ v.if-starts_with-else-starts_with.is) in
+          grind (spec, step, inv.0, inv.2, we.within, known.start.is, v.entry-peeled-is,
+            w.entry-symref_target-is, w.entry-peeled-is, w.bytes-is)
+      ]
+  ]

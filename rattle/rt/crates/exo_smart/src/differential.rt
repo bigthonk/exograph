@@ -575,6 +575,98 @@ fn random_pkt_streams_agree_with_the_twin() {
     }
 }
 
+/// One generated `ls-refs` line: words cut from ids, names, `unborn` and the two
+/// attributes (good and bad), joined by one or two spaces, sometimes with a space or a
+/// newline at the end.
+#[unconfined]
+fn random_ref_line(rng: &mut Rng) -> Vec<u8> {
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let long = "r".repeat(4097);
+    let words: Vec<String> = vec![
+        String::new(),
+        id.to_string(),
+        id.to_uppercase(),
+        id[..39].to_string(),
+        "unborn".to_string(),
+        "unborn2".to_string(),
+        "HEAD".to_string(),
+        "refs/heads/main".to_string(),
+        "refs/tags/v1".to_string(),
+        "refs/heads/\u{e9}t\u{e9}".to_string(),
+        "refs/\u{1}x".to_string(),
+        long.clone(),
+        format!("symref-target:refs/heads/{}", rng.below(3)),
+        "symref-target:".to_string(),
+        "symref-target:\u{7f}".to_string(),
+        format!("symref-target:{long}"),
+        format!("peeled:{id}"),
+        "peeled:".to_string(),
+        format!("peeled:{}", &id[1..]),
+        "peeled:ZZ".to_string(),
+        format!("peeled:{}", id.to_uppercase()),
+        format!("peeled:{id}0"),
+        "symref-target:refs/heads/\u{e9}".to_string(),
+        format!("peeled:\u{e9}{}", &id[2..]),
+        "refs/heads/a\tb".to_string(),
+        format!("{id}\t"),
+        "symref-targe".to_string(),
+        "peel".to_string(),
+        "x".to_string(),
+    ];
+    let mut line = String::new();
+    let n = 1 + rng.below(5);
+    for k in 0..n {
+        if k > 0 {
+            line.push_str(if rng.below(6) == 0 { "  " } else { " " });
+        }
+        // Mostly an id, then a name, then attributes, so that many lines are taken.
+        let w = match (k, rng.below(4)) {
+            (0, 0) | (0, 1) => 1,
+            (0, 2) => 4,
+            (1, 0) | (1, 1) => 7 + rng.below(3) as usize,
+            (1, 2) => 4,
+            _ => rng.below(words.len() as u64) as usize,
+        };
+        line.push_str(&words[w]);
+    }
+    match rng.below(6) {
+        0 => line.push(' '),
+        1 | 2 => line.push('\n'),
+        3 => line.push_str(" \n"),
+        _ => {}
+    }
+    line.into_bytes()
+}
+
+#[test]
+#[unconfined]
+fn generated_ls_refs_lines_agree_with_the_twin() {
+    let mut rng = Rng(0x243f6a8885a308d3);
+    let mut taken = 0;
+    for i in 0..3000 {
+        let mut body = Vec::new();
+        for _ in 0..1 + rng.below(3) {
+            body.extend(pkt(&random_ref_line(&mut rng)));
+        }
+        body.extend_from_slice(b"0000");
+        let script = listed(&body);
+        let a = ours(&script, usize::MAX);
+        if a.steps.iter().any(|s| s.starts_with("ls-refs: Ok")) {
+            taken += 1;
+        }
+        assert_eq!(a, theirs(&script, usize::MAX), "responses {:?}", script.responses);
+        if i % 10 == 0 {
+            for chunk in [7, 1] {
+                assert_eq!(ours(&script, chunk), theirs(&script, chunk), "chunk {chunk}, responses {:?}", script.responses);
+            }
+        }
+    }
+    // The byte count is not compared here: both crates' `Remote::ls_refs` use the 64 MiB
+    // limit, which no generated response nears. `tests.rt` checks it at the limit.
+    // Both outcomes are well represented.
+    assert!(taken > 300 && taken < 2700, "{taken} of 3000 listings taken");
+}
+
 #[test]
 #[unconfined]
 fn http_framing_agrees_with_the_twin() {

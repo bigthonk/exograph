@@ -3,8 +3,9 @@
 
 from Prim.Native.Nat use ℕ, suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], eqb, false, leb, ltb, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
-from native.List use get_elem?, length
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌+◌
+from native.List use drop, get_elem?, length
 from Rattle.exo_smart_rt.types use protocol-RemoteRef
 
 -- One lower-case hex digit.
@@ -50,3 +51,95 @@ pub all_shaped-at :
 all_shaped-at [] i r h e = absurd (grind only e)
 all_shaped-at (x ∷ rest) zero r h e = grind (h, e)
 all_shaped-at (x ∷ rest) (suc i) r h e = all_shaped-at rest i r (grind h) e
+
+-- ---- What an `ls-refs` line says (`ref_line`)
+
+abbrev pub push_front : ℕ → List (List ℕ) → List (List ℕ)
+push_front c [] = [ [ c ] ]
+push_front c (w ∷ ws) = (c ∷ w) ∷ ws
+
+-- `s` cut at each space, as `str::split(' ')` cuts it: n spaces give n + 1 words, empty
+-- ones included.
+abbrev pub words : List ℕ → List (List ℕ)
+words [] = [ [] ]
+words (c ∷ rest) = cond (eqb c 32) ([] ∷ words rest) (push_front c (words rest))
+
+-- The first word of `s`, and what follows the space after it (none when no space).
+abbrev pub first_word : List ℕ → List ℕ
+first_word [] = []
+first_word (c ∷ rest) = cond (eqb c 32) [] (c ∷ first_word rest)
+
+abbrev pub after_space : List ℕ → Option (List ℕ)
+after_space [] = None
+after_space (c ∷ rest) = cond (eqb c 32) (Some rest) (after_space rest)
+
+abbrev pub words_of : Option (List ℕ) → List (List ℕ)
+words_of None = []
+words_of (Some rest) = words rest
+
+-- The word at `i`, or an empty one past the end (`next().unwrap_or("")`).
+abbrev pub word_at : List (List ℕ) → ℕ → List ℕ
+word_at [] _ = []
+word_at (w ∷ _) zero = w
+word_at (_ ∷ ws) (suc i) = word_at ws i
+
+abbrev pub drop_words : ℕ → List (List ℕ) → List (List ℕ)
+drop_words zero ws = ws
+drop_words (suc _) [] = []
+drop_words (suc n) (_ ∷ ws) = drop_words n ws
+
+-- Whether `text` starts with `start`.
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with [] _ = true
+starts_with (_ ∷ _) [] = false
+starts_with (a ∷ start) (b ∷ text) = eqb a b && starts_with start text
+
+-- "unborn", "symref-target:" and "peeled:".
+abbrev pub unborn_word : List ℕ
+unborn_word = [ 117, 110, 98, 111, 114, 110 ]
+
+abbrev pub symref_tag : List ℕ
+symref_tag = [ 115, 121, 109, 114, 101, 102, 45, 116, 97, 114, 103, 101, 116, 58 ]
+
+abbrev pub peeled_tag : List ℕ
+peeled_tag = [ 112, 101, 101, 108, 101, 100, 58 ]
+
+-- The id word: `unborn` (no id), an object id, or neither (`None`, refused).
+abbrev pub id_word : List ℕ → Option (Option (List ℕ))
+id_word w =
+  cond (eqb (length w) 6 && starts_with unborn_word w) (Some None)
+    (cond (oid_text w) (Some (Some w)) None)
+
+abbrev pub with_symref : protocol-RemoteRef → List ℕ → protocol-RemoteRef
+with_symref r t = record { name = r.name; oid = r.oid; symref_target = Some t; peeled = r.peeled }
+
+abbrev pub with_peeled : protocol-RemoteRef → List ℕ → protocol-RemoteRef
+with_peeled r p = record { name = r.name; oid = r.oid; symref_target = r.symref_target; peeled = Some p }
+
+-- The words after the name, applied in turn to a ref and the bytes counted so far: a
+-- symref target (listable; its bytes counted, a sum that stays below the line's length,
+-- so `saturating_add` never saturates) or a peeled id (an object id) replaces
+-- what an earlier one set; any other word is skipped. `None` when one is refused.
+abbrev pub with_attrs : List (List ℕ) → protocol-RemoteRef → ℕ → Option (protocol-RemoteRef × ℕ)
+with_attrs [] r n = Some (r, n)
+with_attrs (a ∷ rest) r n =
+  cond (starts_with symref_tag a)
+    (cond (listable (drop 14 a)) (with_attrs rest (with_symref r (drop 14 a)) (n + length (drop 14 a))) None)
+    (cond (starts_with peeled_tag a)
+      (cond (oid_text (drop 7 a)) (with_attrs rest (with_peeled r (drop 7 a)) n) None)
+      (with_attrs rest r n))
+
+abbrev pub named_ref : Option (Option (List ℕ)) → List (List ℕ) → Option (protocol-RemoteRef × ℕ)
+named_ref None _ = None
+named_ref (Some oid) ws =
+  cond (listable (word_at ws 1))
+    (with_attrs (drop_words 2 ws)
+      (record { name = word_at ws 1; oid = oid; symref_target = None; peeled = None })
+      (length (word_at ws 1)))
+    None
+
+-- The ref an `ls-refs` line lists, and the bytes of its name and symref target that count
+-- against the response's limit: `<id> <name>` then attributes, all cut at spaces. `None`
+-- when the line is refused.
+abbrev pub ref_line_of : List ℕ → Option (protocol-RemoteRef × ℕ)
+ref_line_of line = named_ref (id_word (word_at (words line) 0)) (words line)
