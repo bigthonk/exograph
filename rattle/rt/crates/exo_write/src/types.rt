@@ -156,12 +156,25 @@ impl Author {
 }
 
 /// A note the server served to a session.
-#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct NoteRead {
     /// The vault of the note (contract 7.5). Empty in a version 1 log entry.
     pub vault: String,
     pub path: String,
     pub checksum: String,
+}
+
+// Written out, not derived, so that the reader's generic `record` can make one in total
+// code.
+impl Default for NoteRead {
+    #[total]
+    fn default() -> NoteRead {
+        NoteRead {
+            vault: String::new(),
+            path: String::new(),
+            checksum: String::new(),
+        }
+    }
 }
 
 /// What the server served to a session before a write (contract 5.2).

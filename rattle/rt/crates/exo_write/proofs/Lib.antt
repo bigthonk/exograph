@@ -27,7 +27,9 @@ from Rattle.exo_write_rt.crate.needs use
     insert-header-returns-goal,
     insert-assemble-returns-clause-exact-goal,
     insert-assemble-returns-clause-shape-goal,
-    core-insert_block-returns-clause-inserted-goal
+    core-insert_block-returns-clause-inserted-goal,
+    fsio-locate-returns-then-not_found-clause-inside-goal,
+    fsio-locate-returns-clause-inside-goal
 from Rattle.exo_write_rt.specs use InsertedSlice, confined_note_path, one_run, any_unsafe_line, any_unsafe_path, characters_of
 from std.Bool use cond, false, ◌||◌
 from native.Bool use ltb
@@ -41,6 +43,15 @@ from native.List use
 from std.List use append-nil, append_assoc, ◌++◌, ◌∷◌
 from native.Nat use le_refl, min-eq_left
 from std.Path use ap, refl, subst, sym, ◌∙◌
+
+from Rattle.exo_write_rt.specs use path_joined, PathRules, any_bad, slash
+from native.Bool use eqb, eqb-eq-false_iff
+from native.List use get_elem?
+from std.Bool use Bool, true
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from RattleGenerated.Prelude use ◌-◌, ⊤, ◌||◌, Ok, Err
+from Rattle.std.specs.System.Path.Parts use is_separator
 
 pub ruleset default_tactic = (
     auto,
@@ -342,3 +353,60 @@ core-insert_block-returns-clause-inserted known =
         known.as_bytes.ensures.same in
     subst (λ s. InsertedSlice known.args.heading.now known.args.lines.now s)
         (sym (middle ∙ built)) known.assemble-insert.ensures.shape
+
+
+-- ---- `locate`: the path is the vault's directory, a `/` unless that ends with one,
+-- and the note.
+
+
+-- The separator that `joined` puts in, as `cond` picks it.
+pub sep_of : (c : Bool) (base note : List ℕ)
+    → (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ]))
+      × (cond c (base ++ note) (base ++ 47 ∷ note) ≡ base ++ (sep ++ note))
+sep_of true base note = ([], inl refl, refl)
+sep_of false base note = ([ 47 ], inr refl, refl)
+
+-- A note that does not start with `/` is put after the base, not in its place.
+pub joined_relative : (base note : List ℕ) → (get_elem? note 0 ≢ some 47)
+    → (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ])) × (path_joined base note ≡ base ++ (sep ++ note))
+joined_relative base [] _ =
+    sep_of (eqb (length base) 0 || is_separator base (length base - 1)) base []
+joined_relative base (b ∷ rest) first =
+    let not_root : eqb b 47 ≡ false = (eqb-eq-false_iff b 47).1 (λ e. first (ap some e)) in
+    subst
+      (λ r. (sep : List ℕ) × ((sep ≡ []) ⊎ (sep ≡ [ 47 ]))
+        × (cond r (b ∷ rest)
+            (cond (eqb (length base) 0 || is_separator base (length base - 1))
+              (base ++ (b ∷ rest)) (base ++ 47 ∷ (b ∷ rest)))
+          ≡ base ++ (sep ++ (b ∷ rest))))
+      (sym not_root)
+      (sep_of (eqb (length base) 0 || is_separator base (length base - 1)) base (b ∷ rest))
+
+-- What `check_note_path` says of the note, once it returned `Ok`.
+pub checked_note : (note : List ℕ) → confined_note_path note → PathRules note
+    → (get_elem? note 0 ≢ some 47) × (any_bad (split_slash note) ≡ false)
+checked_note note confined rules = (confined.2, rules.1)
+
+pub fsio-locate-returns-then-not_found-clause-inside {𝓁} : fsio-locate-returns-then-not_found-clause-inside-goal {𝓁}
+fsio-locate-returns-then-not_found-clause-inside known =
+    let base = known.deref.result.bytes.now in
+    let n = known.args.note.now in
+    let note = checked_note n
+        (subst (λ r. elim r [ | Ok _ ↦ confined_note_path n | Err _ ↦ ⊤ ])
+          known.in_ok-check_note_path.is known.check_note_path.ensures.confined)
+        (subst (λ r. elim r [ | Ok _ ↦ PathRules n | Err _ ↦ ⊤ ])
+          known.in_ok-check_note_path.is known.check_note_path.ensures.rules) in
+    let j = joined_relative base n note.0 in
+    (base, j.0, j.1, known.join.ensures.value ∙ j.2, note.1)
+
+pub fsio-locate-returns-clause-inside {𝓁} : fsio-locate-returns-clause-inside-goal {𝓁}
+fsio-locate-returns-clause-inside known =
+    let base = known.deref-7.result.bytes.now in
+    let n = known.args.note.now in
+    let note = checked_note n
+        (subst (λ r. elim r [ | Ok _ ↦ confined_note_path n | Err _ ↦ ⊤ ])
+          known.in_ok-check_note_path.is known.check_note_path.ensures.confined)
+        (subst (λ r. elim r [ | Ok _ ↦ PathRules n | Err _ ↦ ⊤ ])
+          known.in_ok-check_note_path.is known.check_note_path.ensures.rules) in
+    let j = joined_relative base n note.0 in
+    (base, j.0, j.1, known.join-2.ensures.value ∙ j.2, note.1)

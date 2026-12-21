@@ -22,7 +22,8 @@ of pull requests to main, each opened after the previous one merges.
 | 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
-| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | this PR |
+| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
+| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -121,7 +122,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 - `logjson`'s `Fields` trait asks for `Drop`, and `settle_id`/`ensure_record` ask for
   `R: RandomSource + Drop`.
 
-### Step 4 (this PR)
+### Step 4 (#165)
 
 - `store`, `fsio`, `writelog` and `append` are plain. The IO stays in the functions
   marked `#[unconfined]` (the file system, the clock, the lock file, `git init`); the
@@ -140,6 +141,38 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   given (`specs.path_joined base note`, std's `Path::join`). Every way out that answers
   `Ok` joins the note itself, never a respelled one; a plant that joins another name
   fails the trial. The base is left open: the clause does not say it is the vault.
+
+### Step 5 (this PR)
+
+- Every function of `logjson` is `#[total]`. The reader's methods state how they move
+  through the line: `peek` gives a byte only below the end, `eat` asks for one there
+  and moves one on, `next` does both, and every other method keeps the bytes and never
+  moves back (`keeps`). `skip_number`, `string`, `record` and a `next_key` that finds a
+  key also move on by at least one byte when they succeed (`shrinks`). Each loop's
+  measure is what is left to read, `length bytes - at`. `skip_value`'s outer loop
+  notes where a round began (`mark`); its inner loop, which closes brackets, starts past
+  `mark` and keeps so, so each round eats a byte even when the inner loop runs.
+- `Fields::read` (the trait) promises `keeps` of the reader it is given, so the generic
+  `list` and `record` loops get their measures without knowing the type they read. A
+  generic total function assumes its bounds' methods end, so each caller at a type
+  (`RawLine`, `RawReadSet`, `NoteRead`, `RawReadNote`) needs that type's `Default`,
+  `Drop` and `Fields` methods total. The derived `Default` is not, and a `#[total]` mark
+  on the type does not cover the derived `Debug` (a macro), which the tests use; so the
+  four types write `Default` out (the same empty values), keep their other derives, and
+  the reader's recursion (`RawLine` → `RawReadSet` → `NoteRead`, and `RawLine` →
+  `RawReadNote`) is through bounds, with no cycle for the trial to size.
+- With the reader total, `logline::parse_any`, `parse_entry`, `order_of` and
+  `entry_charge` are `#[total]` with no change to their bodies, and `grown` (the
+  capacity doubling from 4) with a measure, `want - cap`. `grown` takes the length as
+  `u64::try_from(len).unwrap_or(u64::MAX)` rather than `len as u64`: the same value on
+  a 64-bit target, without a goal about the cast.
+- `locate` checks the note with `check_note_path` before anything else. `append` has
+  already checked it, so no caller sees another answer; the check is what the new
+  clause `inside` stands on: an `Ok` path is `base ++ sep ++ note`, where `sep` is empty
+  or `/` and no segment of the note is empty, `.` or `..` (`specs.any_bad (split_slash
+  note) ≡ false`). `proofs/Lib.antt` shows it from std's `Path::join` contract
+  (`joined_relative`: a path that does not start with `/` is put after the base, with
+  a `/` unless the base is empty or ends with one).
 
 ## Proved
 
@@ -188,17 +221,27 @@ goal is closed with `proved = False`, and there is no axiom.
   caller gave it under some directory, never another spelling. It does not say which
   directory: the base is the vault directory or what `canonicalize` made of it, and no
   contract names the latter (see the open goals).
+- **`locate` stays under the base** (clause `inside`): an `Ok` path is the base, then
+  `/` or nothing, then the note, which `check_note_path` accepted (the call is in
+  `locate`): relative, and no segment empty, `.` or `..`. So, as text, the path names
+  something below the base and cannot climb out of it.
+- **The log reader ends** (`logjson`, all `#[total]`): every loop's measure is the
+  bytes left to read, and every method keeps the bytes and moves only forward
+  (`keeps`/`shrinks` clauses on the `Reader` methods and on `Fields::read`).
 - Planted bugs: a false clause on `check_note_path` (every segment, the file included,
   not hidden), a wrong byte for `.` in `skeleton::hidden_step`, `# ` for `## ` in
   `insert::header`, and `locate` joining `"x"` instead of the note all fail the build.
+  So do, in step 5: `locate` checking `"a.md"` instead of the note (the `inside` answer
+  no longer type-checks), `skip_digits` not moving on (`loop-self-smaller`), and
+  `skip_value` not eating a string's opening quote (`loop-self-2-init`).
 
 ## Open goals
 
 - Not yet `#[total]`: `types::same_author` (it compares maps and options with `==`),
   `validate::observation_line` and so `core::plan` (they compare
-  `exo_vault_rt` values with `==`; see the library gaps), `logjson`'s reader (its
-  `while` loops need measures over the position), `logline::parse_any`/`parse_entry`
-  (through the reader), `order_of`, `in_write_order`, `grown`, `entry_charge`, and in
+  `exo_vault_rt` values with `==`; see the library gaps), `logline::in_write_order`
+  (its loops run over a `Vec`'s `IntoIter`, whose `finite` goal no proof here answers
+  yet; a version over `pop` would need its order kept for the stable sorts), and in
   `authors` `implicit_author`, `same_fields`, `config_identities`, `collision`,
   `parse_record`, `render_record` and `session_author`; in `store`
   `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
@@ -212,10 +255,12 @@ goal is closed with `proved = False`, and there is no axiom.
 - `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
   (for example that the heading is there exactly when the note has no such section);
   the differential tests check those choices against the twin.
-- That `locate` keeps the resolved file inside the vault and refuses a symbolic link on
-  the way. `canonicalize` and `symlink_metadata` have no contracts that name the resolved
-  path or tie their answers to the file system, so no contract can say it; step 4
-  proves only `joins_note`, and the checks stay in the body (tested by
+- That the base of `locate`'s path is the vault's directory, and that no symbolic link
+  or other spelling on the way leads out of it. `inside` proves the path is under its
+  base as text. The base is `Root::vault_dir`, or what `canonicalize` made of it, and
+  the walk refuses links and directories whose resolved path is not under it; but
+  `canonicalize` and `symlink_metadata` have no contracts that name the resolved path
+  or tie their answers to the file system, so those checks stay in the body (tested by
   `refused_paths_do_not_escape`, the hostile tests and the differential tests).
 - Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
   byte, calls `sync_all`, and only then `rename`s onto the note. That order is in the
@@ -242,6 +287,11 @@ goal is closed with `proved = False`, and there is no axiom.
   function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures
   `specs.paths.IsRename`.
 - `File::sync_all` has no durability contract: `library/std/src/fs/control.rt`.
+- A `#[total]` mark on a type does not cover a derived `Debug` (a macro); the trial
+  refuses the mark there. A derived `Default` is not total either, so a generic total
+  function bound by `Default` needs it written out (`logjson`'s four raw types).
+- No lemma or example answers the `finite` goal of a `for` loop over a `Vec`'s
+  `IntoIter` (`remaining.at_most < endless`).
 - `str::split` yields an iterator (`specs.split.searching`,
   `library/core/src/str/split.rt`), so the segments are cut by hand.
 - A `for` loop over `chars()` gives the next character as `Takes IsFirst` inside a
