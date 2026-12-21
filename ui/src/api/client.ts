@@ -187,8 +187,8 @@ export function parseRetryAfter(
   const value = header?.trim();
   if (!value) return undefined;
   if (/^\d+$/.test(value)) {
-    const seconds = Number(value);
-    return Number.isSafeInteger(seconds) ? Math.min(seconds, MAX_RETRY_AFTER) : undefined;
+    // Any run of digits is a wait; one too long for a number is the longest (RFC 9111 1.2.2).
+    return Math.min(Number(value), MAX_RETRY_AFTER);
   }
   const at = httpDate(value, now);
   if (at === undefined) return undefined;

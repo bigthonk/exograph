@@ -333,6 +333,8 @@ describe('Retry-After', () => {
 
   it('takes at most a day, so a timer can always hold it', () => {
     expect(parseRetryAfter('3000000', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('9'.repeat(20), NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('9'.repeat(400), NOW)).toBe(MAX_RETRY_AFTER);
     expect(parseRetryAfter('Fri, 21 Dec 2029 10:00:00 GMT', NOW)).toBe(MAX_RETRY_AFTER);
     expect(MAX_RETRY_AFTER * 1000).toBeLessThan(2 ** 31 - 1);
   });
@@ -350,7 +352,6 @@ describe('Retry-After', () => {
       '1.5',
       '2026-12-21',
       'soon',
-      '9'.repeat(20),
       'Mon, 21 Dec 2026 10:00:05 UTC',
       'Mon, 21 Foo 2026 10:00:05 GMT',
       'Mon, 21 Dec 2026 25:00:05 GMT',
