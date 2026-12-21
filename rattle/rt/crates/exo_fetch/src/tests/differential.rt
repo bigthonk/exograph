@@ -14,7 +14,7 @@
 use super::vectors::*;
 use super::{Replay, TempDir, url};
 use crate::*;
-use exo_smart::{RemoteRef, Url};
+use exo_smart_rt::{RemoteRef, Url};
 
 /// A small deterministic generator (xorshift64).
 struct Rng(u64);
@@ -87,6 +87,22 @@ fn remote_ref(name: &str, oid: Option<&str>, symref: Option<&str>, peeled: Optio
         symref_target: symref.map(str::to_string),
         peeled: peeled.map(str::to_string),
     }
+}
+
+/// The same refs as the Rust-dialect `exo_smart`'s `RemoteRef`s, for the twin.
+#[unconfined]
+#[partial]
+fn twin_refs(listed: &[RemoteRef]) -> Vec<exo_smart::RemoteRef> {
+    let mut out = Vec::new();
+    for r in listed {
+        out.push(exo_smart::RemoteRef {
+            name: r.name.clone(),
+            oid: r.oid.clone(),
+            symref_target: r.symref_target.clone(),
+            peeled: r.peeled.clone(),
+        });
+    }
+    out
 }
 
 /// Every string of up to `max` pieces drawn from `pieces`.
@@ -274,7 +290,7 @@ fn the_choice_of_refs_agrees_with_the_twin() {
             }
         }
         let ours = ours_wanted(&choose(&listed, &tracked));
-        let theirs = theirs_wanted(&exo_fetch::choose(&listed, &tracked));
+        let theirs = theirs_wanted(&exo_fetch::choose(&twin_refs(&listed), &tracked));
         assert_eq!(ours, theirs, "{listed:?} tracked {tracked:?}");
         if ours.starts_with("error") {
             refused += 1;
@@ -480,7 +496,7 @@ fn a_corrupt_pack_fails_with_the_same_message() {
     let theirs = match exo_fetch::ensure(
         &mirror,
         &url(),
-        TwinReplay {
+        Replay {
             exchanges: exchanges.clone(),
             next: 0,
         },
@@ -557,79 +573,6 @@ fn pkt_len(digits: &[u8]) -> usize {
     n
 }
 
-/// The twin's `Replay` is private, so this serves the same recorded exchanges and
-/// checks each request, as the twin's connector does.
-struct TwinReplay {
-    exchanges: Vec<(Vec<u8>, Vec<u8>)>,
-    next: usize,
-}
-
-struct TwinReplayStream {
-    expected: Vec<u8>,
-    written: usize,
-    response: Vec<u8>,
-    at: usize,
-}
-
-impl std::io::Write for TwinReplayStream {
-    #[unconfined]
-    #[partial]
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        assert!(
-            self.written + buf.len() <= self.expected.len(),
-            "request too long"
-        );
-        assert_eq!(
-            &self.expected[self.written..self.written + buf.len()],
-            buf,
-            "request bytes"
-        );
-        self.written += buf.len();
-        Ok(buf.len())
-    }
-    #[unconfined]
-    #[partial]
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl std::io::Read for TwinReplayStream {
-    #[unconfined]
-    #[partial]
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        assert_eq!(
-            self.written,
-            self.expected.len(),
-            "read before the whole request"
-        );
-        let n = std::cmp::min(buf.len(), self.response.len() - self.at);
-        buf[..n].copy_from_slice(&self.response[self.at..self.at + n]);
-        self.at += n;
-        Ok(n)
-    }
-}
-
-impl exo_smart::Connector for TwinReplay {
-    type Stream = TwinReplayStream;
-    #[unconfined]
-    #[partial]
-    fn connect(&mut self, _url: &Url) -> core::result::Result<Self::Stream, exo_smart::FetchError> {
-        assert!(
-            self.next < self.exchanges.len(),
-            "a connection that was not recorded"
-        );
-        let (expected, response) = self.exchanges[self.next].clone();
-        self.next += 1;
-        Ok(TwinReplayStream {
-            expected,
-            written: 0,
-            response,
-            at: 0,
-        })
-    }
-}
-
 /// A connector that never connects: a fetch that passes the layout checks fails when
 /// it opens the remote, the same way for both crates.
 struct Offline;
@@ -640,6 +583,18 @@ impl Connector for Offline {
     #[partial]
     fn connect(&mut self, _url: &Url) -> core::result::Result<Self::Stream, FetchError> {
         Err(FetchError::Unsupported("offline".to_string()))
+    }
+}
+
+impl exo_smart::Connector for Offline {
+    type Stream = std::io::Cursor<Vec<u8>>;
+    #[unconfined]
+    #[partial]
+    fn connect(
+        &mut self,
+        _url: &exo_smart::Url,
+    ) -> core::result::Result<Self::Stream, exo_smart::FetchError> {
+        Err(exo_smart::FetchError::Unsupported("offline".to_string()))
     }
 }
 
@@ -1011,18 +966,38 @@ struct ScriptedStream {
     at: usize,
 }
 
-impl Connector for Scripted {
-    type Stream = ScriptedStream;
+impl Scripted {
     #[unconfined]
     #[partial]
-    fn connect(&mut self, _url: &Url) -> core::result::Result<ScriptedStream, FetchError> {
-        Ok(ScriptedStream {
+    fn stream(&mut self) -> ScriptedStream {
+        ScriptedStream {
             listing: self.listing.clone(),
             log: self.log.clone(),
             written: Vec::new(),
             response: None,
             at: 0,
-        })
+        }
+    }
+}
+
+impl Connector for Scripted {
+    type Stream = ScriptedStream;
+    #[unconfined]
+    #[partial]
+    fn connect(&mut self, _url: &Url) -> core::result::Result<ScriptedStream, FetchError> {
+        Ok(self.stream())
+    }
+}
+
+impl exo_smart::Connector for Scripted {
+    type Stream = ScriptedStream;
+    #[unconfined]
+    #[partial]
+    fn connect(
+        &mut self,
+        _url: &exo_smart::Url,
+    ) -> core::result::Result<ScriptedStream, exo_smart::FetchError> {
+        Ok(self.stream())
     }
 }
 

@@ -14,7 +14,7 @@ mod vectors;
 
 use crate::*;
 use exo_git_rt::{Oid, Repo, parse_packed_refs};
-use exo_smart::{RemoteRef, Url};
+use exo_smart_rt::{RemoteRef, Url};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -129,23 +129,45 @@ impl Replay {
     }
 }
 
-impl Connector for Replay {
-    type Stream = ReplayStream;
+impl Replay {
     #[unconfined]
     #[partial]
-    fn connect(&mut self, _url: &Url) -> core::result::Result<ReplayStream, FetchError> {
+    fn next_stream(&mut self) -> ReplayStream {
         assert!(
             self.next < self.exchanges.len(),
             "a connection that was not recorded"
         );
         let (expected, response) = self.exchanges[self.next].clone();
         self.next += 1;
-        Ok(ReplayStream {
+        ReplayStream {
             expected,
             written: 0,
             response,
             at: 0,
-        })
+        }
+    }
+}
+
+impl Connector for Replay {
+    type Stream = ReplayStream;
+    #[unconfined]
+    #[partial]
+    fn connect(&mut self, _url: &Url) -> core::result::Result<ReplayStream, FetchError> {
+        Ok(self.next_stream())
+    }
+}
+
+/// The same recorded connections for the twin, which takes the Rust-dialect
+/// `exo_smart`'s `Connector`.
+impl exo_smart::Connector for Replay {
+    type Stream = ReplayStream;
+    #[unconfined]
+    #[partial]
+    fn connect(
+        &mut self,
+        _url: &exo_smart::Url,
+    ) -> core::result::Result<ReplayStream, exo_smart::FetchError> {
+        Ok(self.next_stream())
     }
 }
 

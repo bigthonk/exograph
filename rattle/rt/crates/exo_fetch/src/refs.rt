@@ -120,7 +120,7 @@ fn remove_loose_refs(git_dir: &Path) -> Result<()> {
 #[partial]
 pub fn write_head(git_dir: &Path, branch: &str) -> Result<()> {
     let path = git_dir.join("HEAD");
-    let text = if exo_smart::is_oid(branch) {
+    let text = if exo_smart_rt::is_oid(branch) {
         format!("{branch}\n")
     } else {
         format!("ref: {branch}\n")

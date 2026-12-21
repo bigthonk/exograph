@@ -105,8 +105,7 @@ pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connec
     Ok(Connected { checked: () })
 }
 
-#[unconfined]
-#[partial]
+#[total]
 fn missing(id: &Oid) -> Error {
     Error::Refused(format!(
         "the remote's pack leaves out {}, which its refs reach",

@@ -16,10 +16,10 @@
 //! which refs the mirror takes (exactly the listed branches, tags, notes and tracked
 //! refs, none lost or invented, and no two with the same name), where HEAD points, the
 //! text of `packed-refs`, and the bounds on what is written. Objects and packs come
-//! from `exo_git_rt` and `exo_pack_rt`. Talking to the remote still calls the
-//! Rust-dialect `exo_smart`, and every file operation does IO, so those functions are
-//! `#[unconfined]` and `#[partial]`; their contracts are about bounds and the order of
-//! steps (`commit_refs` may run only after the connectivity check passed).
+//! from `exo_git_rt` and `exo_pack_rt`, the smart protocol from `exo_smart_rt`. Talking
+//! to the remote and every file operation do IO, so those functions are `#[unconfined]`
+//! and `#[partial]`; their contracts are about bounds and the order of steps
+//! (`commit_refs` may run only after the connectivity check passed).
 
 #![targets("x86_64-linux")]
 #![total]
@@ -47,7 +47,7 @@ pub use text::packed_refs_text;
 
 use exo_git_rt::{Kind, Oid, Repo};
 use exo_pack_rt::{Indexed, PackError, index_pack};
-use exo_smart::{Connector, FetchError, Remote, RemoteRef};
+use exo_smart_rt::{Connector, FetchError, Remote, RemoteRef};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -64,8 +64,9 @@ const MAX_HAVES: usize = 1000;
 const MAX_PEEL: usize = 64;
 
 /// Why a clone or a fetch failed.
-// `FetchError` is a Rust-dialect type, and `exo_git_rt::Error`'s Display is partial, so
-// Debug and Display are written out and unconfined.
+// `exo_smart_rt::FetchError` formats a TLS error in unconfined code, and
+// `exo_git_rt::Error`'s Display is partial, so Debug and Display are written out and
+// unconfined.
 #[partial]
 #[derive(Drop)]
 pub enum Error {
@@ -175,10 +176,11 @@ impl Options {
     };
 }
 
-/// What `exo_smart` listed, as [`Listed`]: the server's peeled ids are dropped.
-#[unconfined]
-#[partial]
-fn to_listed(listed: &[RemoteRef]) -> Vec<Listed> {
+/// What `exo_smart_rt` listed, as [`Listed`]: the server's peeled ids are dropped.
+#[total]
+fn to_listed(listed: &[RemoteRef]) -> Vec<Listed>
+    ensures { length result ≡ length listed.now }
+{
     let mut native: Vec<Listed> = Vec::new();
     for r in listed {
         native.push(Listed {
@@ -192,8 +194,7 @@ fn to_listed(listed: &[RemoteRef]) -> Vec<Listed> {
 
 /// [`choose_listed`], with a refusal turned into [`Error::Refused`] with the
 /// reference's message.
-#[unconfined]
-#[partial]
+#[total]
 fn choose_native(native: &[Listed], tracked: &[String]) -> Result<Wanted>
     ensures exact {
         (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now native.now) w.refs
@@ -209,10 +210,9 @@ fn choose_native(native: &[Listed], tracked: &[String]) -> Result<Wanted>
     }
 }
 
-/// Chooses [`Wanted`] from what `exo_smart` listed ([`choose_listed`]). A name git would
+/// Chooses [`Wanted`] from what `exo_smart_rt` listed ([`choose_listed`]). A name git would
 /// refuse fails the fetch: it would be read as a path under the mirror.
-#[unconfined]
-#[partial]
+#[total]
 pub fn choose(listed: &[RemoteRef], tracked: &[String]) -> Result<Wanted> {
     let native = to_listed(listed);
     choose_native(&native, tracked)
@@ -284,8 +284,7 @@ pub fn fetch<C: Connector + Drop>(
     update(path, url, connector, tracked, options, false)
 }
 
-#[unconfined]
-#[partial]
+#[total]
 fn parse_oid(hex: &str) -> Result<Oid> {
     match Oid::from_hex(hex) {
         Some(o) => Ok(o),
@@ -327,8 +326,7 @@ fn peel(repo: &mut Repo, oid: &Oid) -> Result<Option<Oid>> {
     }
 }
 
-#[unconfined]
-#[partial]
+#[total]
 fn missing_object(id: &Oid) -> Error {
     Error::Refused(format!(
         "the mirror lacks object {} after the fetch",
@@ -401,7 +399,8 @@ fn fetch_objects<C: Connector + Drop>(
     if let Err(e) = remote.fetch(&want_hex, &haves, &mut pack, options.max_pack_bytes) {
         return Err(Error::Fetch(e));
     }
-    // exo_smart stops at the limit; this keeps the bound on what is written here.
+    // exo_smart_rt ensures the length it returns is within the limit, but not that it is
+    // the sink's length; this keeps the bound on what is written here.
     if pack.len() as u64 > options.max_pack_bytes {
         return Err(Error::Refused(format!(
             "the remote's pack is larger than {} bytes",

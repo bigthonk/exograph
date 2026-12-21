@@ -7,11 +7,11 @@ The native Rattle rewrite of `//rust/crates/exo_fetch` (issue #10). The crate is
 It clones and fetches bare mirrors over git's smart HTTP protocol, in process, as the
 twin does: the same refs, objects, files and error messages (the twin's `NOTES.md` says
 what that is). Objects and packs come from `//rt/crates/exo_git:exo_git_rt` and
-`//rt/crates/exo_pack:exo_pack_rt`. The smart protocol stays on `//rust/crates/exo_smart`
-(which brings `exo_tls` and `exo_trust`). `exo_smart_rt` is on main, and this follow-up
-leaves the protocol on the twin, as the stream asked. Confined code cannot call a crate
-whose root is a `.rs` file, so every function that talks to the remote stays
-`#[unconfined]` and `#[partial]`.
+`//rt/crates/exo_pack:exo_pack_rt`, and the smart protocol from
+`//rt/crates/exo_smart:exo_smart_rt` (on `exo_tls_rt`). No Rust-dialect crate is a
+library dependency any more; the twins are test dependencies only. `exo_smart_rt`'s
+`Remote::open`, `ls_refs` and `fetch` do network IO and are `#[unconfined]`, so every
+function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 
 ## Layout
 
@@ -23,8 +23,8 @@ whose root is a `.rs` file, so every function that talks to the remote stays
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
-| `src/connect.rt` | the connectivity check | IO; `in_indexed` total |
-| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO |
+| `src/connect.rt` | the connectivity check | IO; `in_indexed` and `missing` total |
+| `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `to_listed`, `parse_oid` and `missing_object` total |
 | `specs/Lib.antt` | the twins the contracts use | |
 | `proofs/` | loop invariants and measures (`Invariants.antt`), lemmas (`Names.antt`), answers (`Lib.antt`) | |
 
@@ -62,7 +62,7 @@ order of steps.
   they are equal, 2 when the second comes first; a prefix comes first). `sort_by` is a
   permutation and, because `by_name` is a total order, its result is sorted
   (`specs.cmp.IsSorted`). A sorted list is `specs.ordered` (`sorted-ordered`). The sort
-  is O(n log n), so a remote that lists up to `exo_smart`'s `MAX_REFS` out of order
+  is O(n log n), so a remote that lists up to `exo_smart_rt`'s `MAX_REFS` out of order
   cannot make the choice quadratic.
 - `choose_listed`, `unique`: on `Ok`, `specs.distinct w.refs`. Ordered neighbours whose
   names differ rise strictly, and a strictly rising list has distinct names
@@ -88,6 +88,9 @@ order of steps.
 - `holds` (total): `result ≡ specs.is_tracked items name`.
 - `is_clone_leftover` (total): `result ≡ specs.clone_leftover file_name name`.
 - `is_lock_name` (total): `result ≡ specs.lock_name name`.
+- `to_listed` (total): `length result ≡ length listed`, one `Listed` per ref
+  `exo_smart_rt` returned. `choose`, `parse_oid`, `missing_object` and
+  `connect::missing` are total, with no functional contract.
 
 **Object writes are bounded.**
 
@@ -136,9 +139,12 @@ the build fail.
 - **`in_indexed`.** Total and proved safe. `exo_pack_rt::Indexed::find` has no functional
   contract, so this crate states none for the lookup. A git id that is not 20 bytes is
   treated as absent from the pack.
-- **What the remaining twin does.** `exo_smart` has no functional contracts, so nothing
-  is proved about what `ls-refs` returns, or that a pack `exo_smart` returns is within
-  its limit (the native check above is what bounds the write).
+- **What `exo_smart_rt` returns.** `Remote::ls_refs` is unconfined and carries no
+  contract (its total reader, `ls_refs_response_within`, ensures only at most `max_refs`
+  refs), so nothing is proved about which refs it returns. `Remote::fetch` ensures that
+  the length it returns is at most the limit, but not that this is how many bytes went
+  into the sink; `fetch_objects` ignores that length, and its own check of the pack's
+  length is what bounds the write.
 - **Pack hashes.** `exo_pack_rt::index_pack` and `index_merged_pack` ensure only
   `bounded`: on `Ok`, the entry count is at most `max_objects`. Neither contract says
   the pack's hashes were checked. This crate does not restate that check.
@@ -156,8 +162,8 @@ the build fail.
 - The ref types are native: a `Ref` is `(name, id as lowercase hex, peeled id as hex)`
   instead of `(String, Oid, Option<Oid>)`, and `Wanted::head_detached` is the hex id.
   Contracts cannot see into a foreign `Oid`, and the total core does not call its
-  methods. `write_refs` and `packed_refs_text` take `&[Ref]`. `choose` still takes
-  exo_smart's `RemoteRef`s; `choose_listed` is the total core over `Listed`.
+  methods. `write_refs` and `packed_refs_text` take `&[Ref]`. `choose` takes
+  `exo_smart_rt`'s `RemoteRef`s; `choose_listed` is the total core over `Listed`.
 - `is_safe_ref_name` and the id check are written here (the twin calls `exo_git`), so
   that `choose_listed` can be total. The `.lock` rule is "no part ends in `.lock`", read
   as a scan instead of `split('/')`; the differential tests compare it with
@@ -170,17 +176,22 @@ the build fail.
   `String::from_utf8_lossy`. The differential tests cover non-ASCII whitespace, bytes that
   are not UTF-8 and a HEAD longer than 256 bytes.
 - The two pack size checks above are new. The fetched pack cannot exceed the limit,
-  since `exo_smart` stops there; a merged pack over the limit (only if a pack grew between
+  since `exo_smart_rt` stops there; a merged pack over the limit (only if a pack grew between
   listing and reading) is not merged, where the twin would write it.
 - `exo_pack_rt::Oid` is the 20-byte SHA-1 id. `in_indexed` converts a git id with
   `Oid::from_bytes` and treats any other length as absent.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
 - Sets of object ids are keyed by the id's bytes (`HashSet<Vec<u8>>`).
 - `Error` and `Options` write their `Debug` out by hand, so the text stays the twin's
-  field for field. `FetchError` is a Rust-dialect type, and `exo_git_rt::Error`'s
-  `Display` is partial.
-- `ensure` and `fetch` take `C: Connector + Drop`, where the twin takes `C: Connector`:
-  type parameters are linear in Rattle, and the connector is dropped with the remote.
+  field for field. `exo_smart_rt::FetchError` formats a TLS error in unconfined code,
+  and `exo_git_rt::Error`'s `Display` is partial.
+- `ensure` and `fetch` take an `exo_smart_rt::Connector + Drop`, where the twin takes an
+  `exo_smart::Connector`: type parameters are linear in Rattle, and the connector is
+  dropped with the remote. Each test connector (`Replay`, `Offline`, `Scripted`)
+  implements both traits over the same streams, so both crates replay the same bytes.
+- A remote's error (`Error::Fetch`) prints `exo_smart_rt`'s `Display`, which the
+  differential tests compare with the twin's: cut responses, an `ls-refs` line it cannot
+  read, a connector that fails.
 - `connect::check` returns the `Connected` evidence instead of `()`.
 - A pack error's `Display` is `exo_pack_rt`'s text. `a_corrupt_pack_fails_with_the_same_message`
   flips the last byte of the recorded clone pack and checks that both crates print the
@@ -219,7 +230,9 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 - Rattle's `std::fs` has no contracts on its effects, so the file steps are trusted.
 - `exo_pack_rt::Indexed::find` has no functional contract (see "Open").
-- `exo_smart` is still the Rust-dialect twin, so the protocol calls stay unconfined.
+- `exo_smart_rt`'s `Remote::open`, `ls_refs` and `fetch` do network IO through the
+  `Connector` and are unconfined, so `ensure`, `fetch` and `update` stay unconfined even
+  apart from file IO. `ls_refs` has no contract on the refs it returns (see "Open").
 - `exo_git_rt::compare_names` has the same body, and its `specs.name_cmp` has the same
   four clauses as this crate's `specs.name_cmp`. They are separate symbols. A bridge
   lemma that the two are equal was not written, so this crate keeps its own comparison
@@ -230,7 +243,7 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 ## Size
 
-The crate is 1,971 lines of library `.rt` (1,510 without comments or blank lines), 292
-of spec, 686 of proof and 1,948 of tests. The library is above the thousand
+The crate is 1,969 lines of library `.rt` (1,596 that are neither blank nor comments),
+292 of spec, 691 of proof and 1,945 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
