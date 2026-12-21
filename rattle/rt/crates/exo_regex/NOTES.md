@@ -40,13 +40,14 @@ lowered tree (`show.rt`).
 | `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
 | `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 | `proofs/Classes.antt` | | `ClassesBelow` only grows with the count, and holds of collected parts |
 | `proofs/Utf8.antt` | | in UTF-8 text a character that starts at a boundary ends at one; two answers |
 | `proofs/Work.antt` | | the work bound's arithmetic: `unmarked ≤ length`, a step's room, `resize`'s length |
+| `proofs/Pattern.antt` | | checks of what a pattern means on small cases, and how repetitions add up |
 | `proofs/Match.antt` | | runs of the program: a run moves on, the context and the assertions against their specs, the character read at `at` ends where the next one starts |
 
 Changes from the twin's code, none of them visible from outside:
@@ -293,6 +294,30 @@ Changes from the twin's code, none of them visible from outside:
      run that has not moved (`reaches-start`); a thread that `steps_over` the
      character read moves by `consumes-moves`; the skip loop only moves an empty list
      (`threads-reach-moved`); a thread at `Match` is a run that is accepted.
+12. **A semantics of patterns (stated).** `specs.HirMatches classes text hir s e` says
+   which spans of a text a lowered pattern matches, as a relation with no order among
+   the matches; `specs.PatternMatches lowered text s e` is the same for a
+   `hir::Lowered`, on a span of the text between character boundaries (`HirMatches`
+   alone also relates empty spans past the end or inside a character, which no search
+   reports). `Empty` matches the empty span; `Char c` the character `c` where it
+   is the text's first at `s` (`CharAt`, the library's `IsFirst`); `Class i` a
+   character in the ranges of `classes[i]`; `Look` the empty span where `LookHolds` of
+   the characters on either side (the matcher's own spec, `ContextAt`; which non-ASCII
+   characters are word characters is left open, see "Word characters beyond ASCII");
+   `Capture` what
+   its part matches; `Concat` its parts in turn (`InTurn`); `Alt` any one branch
+   (`OneOf`); `Repeat min max` its part `n` times in a row (`Times`) for some
+   `min ≤ n`, and `n ≤ max` when there is a bound. Greediness only orders matches, so it
+   does not appear. `proofs/Pattern.antt` checks it on small cases (`a` matches "a" and
+   not "b", a choice of no branch matches nothing, `sub*` matches the empty span) and
+   proves how repetitions add up (`times-append`, `times-snoc`), which the compiler's
+   proof will use. Nothing yet relates it to the matcher: that is the next step of the
+   plan. Two shapes of tree that the lowering never builds mean something else to the
+   compiler: an `Alt` with no branch matches nothing here, and compiles to no code, which
+   matches the empty span; and a `Repeat` with `min > max` matches nothing here, and
+   compiles to `max` copies. The lowering builds an `Alt` only from two or more
+   branches, and the parser refuses `{m,n}` with `m > n`, but no contract says so; the
+   compiler's proof (step 8) will refuse both shapes rather than assume they never come.
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -355,9 +380,9 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 ## Open goals and what is not proved
 
 - **The matcher's result against a semantics of patterns.** Property 11 says that a
-  match is a run of the compiled program; nothing states that the compiled program
-  accepts what the pattern means (a semantics of `Hir` and the compiler against it),
-  nor that the match is the right one: that a search finds a match when there is one,
+  match is a run of the compiled program, and property 12 states what a pattern means;
+  nothing yet says that the compiled program accepts only what the pattern means (the
+  compiler against `HirMatches`), nor that the match is the right one: that a search finds a match when there is one,
   and the leftmost-first one, as a backtracking engine would. That needs the thread
   set as a set (below) and the order of the threads; the differential tests stand in
   for it, as the twin's notes already say (property 7 there).
@@ -365,7 +390,13 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   characters and on `None`, and leaves which non-ASCII characters are word characters
   open (the Unicode tables are the twin's dialect code, with no contract). So for
   `\b` and the like with Unicode on, property 11 holds whichever answer the tables
-  give for a non-ASCII neighbour.
+  give for a non-ASCII neighbour. The same looseness is in property 12: a proof of
+  `HirMatches` picks the word-ness of a non-ASCII neighbour, so with Unicode on, `\b`
+  and `\B` can both hold beside `é` (`é\ba` "matches" "éa" by the spec, and no search
+  reports it). Soundness (step 8) is unaffected, since a looser spec only has more
+  matches; completeness (step 9) needs the word characters pinned first, either by a
+  contract on the Unicode tables or by restricting it to patterns without Unicode word
+  assertions.
 - **The class tables.** `specs.InClass` reads the program's ASCII table and class
   ranges as the matcher does: property 11 is about the compiled program, and that the
   tables hold the characters of the pattern's class is the compiler's part (above).
@@ -418,10 +449,19 @@ a series of pull requests, each after the previous one merges:
 4. (#115) Matches start and end on character boundaries.
 5. (#140) The work bound: one thread per instruction (`specs.Fits`), and the total
    work of a search as a number (`search_counted`).
-6. (this one) Soundness: every match reported is a run of the compiled program
+6. (#149) Soundness: every match reported is a run of the compiled program
    (`specs.Accepts`).
-7. A spec of `Hir` matching, the compiler against it, and the matcher's completeness
-   and leftmost-first order.
+7. (this one) A spec of `Hir` matching (`specs.HirMatches`, `specs.PatternMatches`),
+   for this crate's next steps and for the crates that search with it to state their
+   contracts against.
+8. The compiler against it: a run of the compiled program that is accepted is a match
+   of the pattern. `Regex` keeps the lowered tree it was compiled from, and `find`
+   ensures `PatternMatches` of that tree for what it reports, which is what a crate
+   that holds a `Regex` can state its contracts with. Which tree a pattern string
+   lowers to stays open (see "The parser against the syntax").
+9. Completeness and leftmost-first order: a search finds a match when there is one, and
+   the one a backtracking engine would. This needs the word characters beyond ASCII
+   pinned down first (see "Word characters beyond ASCII").
 
 ## Rattle library gaps met
 
@@ -465,8 +505,8 @@ Counted with `wc -l`, comments included.
 | plain Rattle: `parse` 1,576, `hir` 597, `vm` 538, `lib` 437, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 4,793 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
-| specs (`specs/Lib.antt`) | 369 |
-| proofs (`proofs/Lib.antt` 442, `proofs/Invariants.antt` 390, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 1,393 |
+| specs (`specs/Lib.antt`) | 428 |
+| proofs (`proofs/Lib.antt` 443, `proofs/Invariants.antt` 390, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 1,455 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run

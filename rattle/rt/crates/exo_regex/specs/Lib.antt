@@ -15,7 +15,7 @@ from Rattle.exo_regex_rt.types use
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
     ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser,
-    vm-Context, vm-Scratch, vm-Threads, hir-Look, compile-Program, class-ClassSet
+    vm-Context, vm-Scratch, vm-Threads, hir-Look, hir-Lowered, compile-Program, class-ClassSet
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -118,6 +118,65 @@ abbrev pub InClass : compile-Program → ℕ → ℕ → Type 0
 InClass p index c =
     ((c < 128) × (get_elem? p.ascii (index * 128 + c) ≡ Some true))
   ⊎ ((128 ≤ c) × (set : class-ClassSet) × (get_elem? p.classes index ≡ Some set) × InRanges set.ranges c)
+
+-- ---- What a pattern means
+--
+-- The semantics of a lowered pattern (`hir::Lowered`): which spans of a text it
+-- matches. It is a relation, with no order among the matches; which one a search
+-- reports (leftmost-first) is a further property. A text is its UTF-8 bytes, and
+-- positions are byte offsets, as for the matcher.
+
+-- The character `c` starts at byte `s` of the text and ends at byte `e`.
+abbrev pub CharAt : List ℕ → (s c e : ℕ) → Type 0
+CharAt text s c e = (rest : List ℕ) × IsFirst (drop s text) c rest × (e ≡ s + length (encode c))
+
+-- A count of repetitions that the upper bound allows (`None`: no bound).
+abbrev pub UpTo : Option ℕ → ℕ → Type 0
+UpTo None _ = ⊤
+UpTo (Some max) n = n ≤ max
+
+-- `n` matches of a part, one after the other, from byte `s` to byte `e`, where `R a b`
+-- is the part matching from `a` to `b`.
+abbrev pub Times : (ℕ → ℕ → Type 0) → ℕ → (s e : ℕ) → Type 0
+Times R zero s e = e ≡ s
+Times R (suc n) s e = (m : ℕ) × R s m × Times R n m e
+
+-- The pattern `hir`, whose classes are `classes`, matches the text from byte `s` to
+-- byte `e`. `Capture` is transparent, `Concat` matches its parts in turn, `Alt` any one
+-- of its branches, and `Repeat` its part between `min` and `max` times; greediness
+-- only orders the matches.
+abbrev mutual
+  pub HirMatches : List class-ClassSet → List ℕ → hir-Hir → (s e : ℕ) → Type 0
+  HirMatches _ _ hir-Hir.Empty s e = e ≡ s
+  HirMatches _ text (hir-Hir.Char c) s e = CharAt text s c e
+  HirMatches classes text (hir-Hir.Class index) s e =
+      (c : ℕ) × CharAt text s c e
+      × (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
+  HirMatches _ text (hir-Hir.Look look) s e =
+      (e ≡ s) × (before : Option ℕ) × (after : Option ℕ)
+      × ContextAt text s before after × LookHolds look before after s (length text)
+  HirMatches classes text (Repeat min max _ sub) s e =
+      (n : ℕ) × (min ≤ n) × UpTo max n × Times (λ (a b : ℕ). HirMatches classes text sub a b) n s e
+  HirMatches classes text (Capture _ _ sub) s e = HirMatches classes text sub s e
+  HirMatches classes text (Concat parts) s e = InTurn classes text parts s e
+  HirMatches classes text (Alt branches) s e = OneOf classes text branches s e
+
+  pub InTurn : List class-ClassSet → List ℕ → hir-Hir-list → (s e : ℕ) → Type 0
+  InTurn _ _ hir-Hir-list-nil s e = e ≡ s
+  InTurn classes text (hir-Hir-list-cons first rest) s e =
+      (m : ℕ) × HirMatches classes text first s m × InTurn classes text rest m e
+
+  pub OneOf : List class-ClassSet → List ℕ → hir-Hir-list → (s e : ℕ) → Type 0
+  OneOf _ _ hir-Hir-list-nil _ _ = ⊥
+  OneOf classes text (hir-Hir-list-cons first rest) s e =
+      HirMatches classes text first s e ⊎ OneOf classes text rest s e
+
+-- A lowered pattern matches the text from byte `s` to byte `e`: a span of the text,
+-- between character boundaries, that the tree matches. (`HirMatches` alone also relates
+-- empty spans past the end or inside a character, which no search reports.)
+abbrev pub PatternMatches : hir-Lowered → List ℕ → (s e : ℕ) → Type 0
+PatternMatches lowered text s e = (s ≤ e) × (e ≤ length text) × IsBoundary text s × IsBoundary text e
+    × HirMatches lowered.classes text lowered.hir s e
 
 -- ---- What a program matches
 --
