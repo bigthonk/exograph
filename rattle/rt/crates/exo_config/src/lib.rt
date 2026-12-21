@@ -5,11 +5,13 @@
 //! The TOML layer (`parse_toml` and the modules it uses) is total: every function
 //! ends, and plain Rattle makes overflow, indices and slices proof obligations.
 //! `DEPTH_LIMIT` (80) bounds each array or inline table the builder opens, and each
-//! dotted key. It does not bound the depth of the finished table: dotted keys inside
-//! inline tables can nest deeper, as the twin's `plain` walk already allows for.
-//! Defaults of a successful `Config::parse` are the constants
+//! dotted key. The finished table can be deeper than 80, since dotted keys inside
+//! inline tables add up, but `parse_toml` proves it is at most
+//! `document::TABLE_DEPTH_LIMIT` (6640) tables and arrays deep, the most the builder
+//! can make. Defaults of a successful `Config::parse` are the constants
 //! `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` and `DEFAULT_COMMIT_SECONDS`
-//! when the keys are absent.
+//! when the `[index]`, `[fetch]` or `[hosted]` table is absent, a contract of
+//! `Config::from_table`.
 //!
 //! `Config::parse` and the writer call `//rust/crates/exo_access` and
 //! `//rust/crates/exo_write`. Those crates have `.rs` roots, so their functions are

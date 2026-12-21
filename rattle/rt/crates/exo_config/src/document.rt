@@ -535,9 +535,69 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The most tables and arrays, the root included, on one path from the root table down
+/// to a value that the builder can make: `1 + 2 × 80 + 79 + 80 × 80`. A header has at
+/// most 80 segments, and each can step through an array of tables (two levels). A
+/// dotted key under it adds at most 79 tables. The events nest at most 80 arrays and
+/// inline tables in a value, and a dotted key in an inline table adds at most 79
+/// tables to it. NOTES.md ("What the depth limit bounds") has the full count.
+pub const TABLE_DEPTH_LIMIT: usize = 6640;
+
+/// Whether every path of tables and arrays down from `value`, `value` included, has
+/// at most `limit` of them. The recursion stops at `limit`, so it is never deeper.
+pub(crate) fn value_within(value: &Value, limit: usize) -> bool
+    ensures { result ≡ true → specs.ValueWithin limit value.now }
+{
+    match value {
+        Value::Table(table) => {
+            if limit == 0 {
+                return false;
+            }
+            for (_, entry) in table.entries.iter() {
+                if !value_within(&entry.item.value, limit - 1) {
+                    return false;
+                }
+            }
+            true
+        }
+        Value::Array(array) => {
+            if limit == 0 {
+                return false;
+            }
+            let mut at = 0;
+            while at < array.items.len() {
+                if !value_within(&array.items[at].value, limit - 1) {
+                    return false;
+                }
+                at += 1;
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// The same for a table: `value_within` of the table as a value.
+pub(crate) fn table_within(table: &Table, limit: usize) -> bool
+    ensures { result ≡ true → specs.TableWithin limit table.now }
+{
+    if limit == 0 {
+        return false;
+    }
+    for (_, entry) in table.entries.iter() {
+        if !value_within(&entry.item.value, limit - 1) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Reads a TOML document. The result is the root table; the error is the one `toml`
-/// 1.2 reports for the same text, with the same place.
-pub fn parse(input: &str) -> Result<Table, TomlError> {
+/// 1.2 reports for the same text, with the same place. The root table is at most
+/// [`TABLE_DEPTH_LIMIT`] tables and arrays deep.
+pub fn parse(input: &str) -> Result<Table, TomlError>
+    ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
+{
     let tokens = lex(input);
     let events = parse_events(input, &tokens)?;
     let mut builder = Builder {
@@ -549,5 +609,10 @@ pub fn parse(input: &str) -> Result<Table, TomlError> {
         current_header: None,
     };
     builder.document()?;
+    // The builder cannot go deeper (see `TABLE_DEPTH_LIMIT`), so this refuses nothing
+    // the twin accepts. It makes the depth a proved fact about the result.
+    if !table_within(&builder.root, TABLE_DEPTH_LIMIT) {
+        return Err(TomlError::custom("recursion limit".to_string(), None));
+    }
     Ok(builder.root)
 }

@@ -425,9 +425,16 @@ const ROOT_FIELDS: [&str; 11] = [
     "legacy",
 ];
 
-/// Reads the root table of a document.
+/// Reads the root table of a document. A setting whose table is missing stays `None`.
 #[partial]
-pub fn read_config(root: &Table) -> Read<RawConfig> {
+pub fn read_config(root: &Table) -> Read<RawConfig>
+    ensures absent {
+        (raw : _) → result ≡ Ok raw →
+            (specs.TableLacks specs.index_key root.now → raw.max_text_bytes ≡ None)
+            × (specs.TableLacks specs.fetch_key root.now → raw.poll_seconds ≡ None)
+            × (specs.TableLacks specs.hosted_key root.now → raw.commit_seconds ≡ None)
+    }
+{
     let mut raw = RawConfig::default();
     let mut schema = None;
     for (key, entry) in &root.entries {

@@ -4,26 +4,37 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 -- Default tactic. Open goals that it leaves are answered below or recorded in NOTES.md.
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
-from native.List use get_elem?, get_elem?-eq-get_or as get_elem_get_or, length-set
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or as get_elem_get_or, length, length-set
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDescriptions.Calls use ThisCall
-from RattleGenerated.Prelude use Bool
+from RattleGenerated.Prelude use Bool, false, true
 from Rattle.alloc.contracts {𝓁} use alloc-impl-Allocator-for-Global-members
+from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
 from Rattle.std.specs.Collections.BTree use both_now
 from Rattle.std.specs.Collections.Walking use Reads
 from Rattle.exo_config_rt.contracts use
     value-Array-make-Array, value-Entry-Value, value-Item-Value, value-Table-make-Table
 from Rattle.exo_config_rt.crate.needs use
+    raw-read_config-loop-key-preserved-goal,
+    document-value_within-loop-at-preserved-goal,
+    document-value_within-loop-entry-preserved-goal,
+    document-value_within-returns-goal,
+    document-value_within-value_within-in-Array-smaller-goal,
+    document-value_within-value_within-smaller-goal,
     value-impl-Clone-for-Array-clone-clone-ends-goal,
     value-impl-Clone-for-Table-clone-clone-2-smaller-goal,
     value-impl-Clone-for-Table-clone-loop-key-preserved-goal,
     value-impl-Drop-for-Array-drop-drop-value-items-ends-goal,
     value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal
 from Rattle.exo_config_rt.specs use
+    ArrayWithin, EntriesWithin, ItemsWithin, KeyAbsent, TableWithin, ValueWithin, entries_cons,
+    fetch_key, hosted_key, index_key, items_cons, make_entry, make_item,
     entries_of, items_of, make_array, make_table, size_entries, size_entry, size_item, size_items,
-    size_array, size_table
+    size_array, size_table, size_value
 from std.List use IsSuffix, IsSuffix-trans, List, suffix-cons, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -190,3 +201,263 @@ value-impl-Clone-for-Table-clone-loop-key-preserved known =
         subst (λ left. IsSuffix known.borrow-next.new.left left) (sym yielded)
           (suffix-cons (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) known.borrow-next.new.left) in
     IsSuffix-trans tail known.loop-key.invariant
+-- The depth check `value_within`.
+
+-- A list of length 0 is empty.
+nil_of_length : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ rest) long = absurd (omega only long)
+
+-- The list from an index on starts with the element there.
+drop_found : {A : Type 0} (xs : List A) (index : ℕ) (x : A)
+    → get_elem? xs index ≡ some x
+    → drop index xs ≡ x ∷ drop (suc index) xs
+drop_found [] _ x found = absurd (none-ne-some x found)
+drop_found (first ∷ rest) zero x found = ap (λ head. head ∷ rest) (some-injective first x found)
+drop_found (_ ∷ rest) (suc index) x found = drop_found rest index x found
+
+pub document-value_within-value_within-smaller :
+    document-value_within-value_within-smaller-goal {𝓁}
+document-value_within-value_within-smaller known _ =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-entry.entry-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let yielded : known.loop-entry.entry-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+        stepped.0 in
+    let smaller = suffix_entry_smaller known.fields_of-table.entries known.loop-entry.entry-iterator.left
+        (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) known.borrow-next.new.left
+        known.loop-entry.invariant.0 yielded in
+    let value_size : size_value known.args.value.now ≡ suc (size_table known.in-Table.field-0) =
+        ap size_value known.in-Table.is in
+    let table_size : size_table known.in-Table.field-0
+          ≡ suc (size_entries (entries_of known.fields_of-table.entries)) =
+        ap size_table known.fields_of-table.is in
+    let entry_size : size_entry known.in-Some.field-0.1.now ≡ suc (size_item known.fields_of-entry.item) =
+        ap size_entry known.fields_of-entry.is in
+    let item_size : size_item known.fields_of-entry.item ≡ suc (size_value known.fields_of-entry-item.value) =
+        ap size_item known.fields_of-entry-item.is in
+    let below : size_value known.fields_of-entry-item.value < size_value known.args.value.now =
+        omega only (smaller, value_size, table_size, entry_size, item_size) in
+    below
+
+pub document-value_within-loop-entry-preserved :
+    document-value_within-loop-entry-preserved-goal {𝓁}
+document-value_within-loop-entry-preserved known =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-entry.entry-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let key = known.in-Some.field-0.0.now in
+    let entry = known.in-Some.field-0.1.now in
+    let rest = known.borrow-next.new.left in
+    let yielded : known.loop-entry.entry-iterator.left ≡ (key, entry) ∷ rest = stepped.0 in
+    let fewer : known.loop-entry.entry-iterator.len ≡ known.borrow-next.new.len + 1 = stepped.1 in
+    let invariant = known.loop-entry.invariant in
+    let tail : IsSuffix rest known.loop-entry.entry-iterator.left =
+        subst (λ left. IsSuffix rest left) (sym yielded) (suffix-cons (key, entry) rest) in
+    let counted : length known.loop-entry.entry-iterator.left ≡ suc (length rest) = ap length yielded in
+    let exact : known.borrow-next.new.len ≡ length rest = omega only (invariant.1, fewer, counted) in
+    let within : ValueWithin (known.args.limit - 1) known.fields_of-entry-item.value =
+        known.value_within.ensures.value known.if-not-value_within.is in
+    let span = known.fields_of-entry.key_span in
+    let item_span = known.fields_of-entry-item.span in
+    let value = known.fields_of-entry-item.value in
+    let made : entry ≡ make_entry span (make_item item_span value) =
+        known.fields_of-entry.is ∙ ap (λ item. make_entry span item) known.fields_of-entry-item.is in
+    let same : entries_cons key (make_entry span (make_item item_span value)) (entries_of rest)
+          ≡ entries_of known.loop-entry.entry-iterator.left =
+        sym (ap entries_of yielded ∙ ap (λ it. entries_cons key it (entries_of rest)) made) in
+    (IsSuffix-trans tail invariant.0, exact,
+      λ later.
+        let both : EntriesWithin (known.args.limit - 1)
+              (entries_cons key (make_entry span (make_item item_span value)) (entries_of rest)) =
+            (within, later) in
+        invariant.2 (subst (λ it. EntriesWithin (known.args.limit - 1) it) same both))
+
+pub document-value_within-value_within-in-Array-smaller :
+    document-value_within-value_within-in-Array-smaller-goal {𝓁}
+document-value_within-value_within-in-Array-smaller known _ =
+    let items = known.fields_of-array.items in
+    let has : known.deref.result.now ≡ items = known.deref.ensures.value in
+    let found : get_elem? items known.loop-at.at ≡ some known.element-value.value =
+        subst (λ xs. get_elem? xs known.loop-at.at ≡ some known.element-value.value) has
+          known.element-value.is in
+    let within = item_within items known.loop-at.at known.element-value.value found in
+    let value_size : size_value known.args.value.now ≡ suc (size_array known.in-Array.field-0) =
+        ap size_value known.in-Array.is in
+    let array_size : size_array known.in-Array.field-0 ≡ suc (size_items (items_of items)) =
+        ap size_array known.fields_of-array.is in
+    let item_size : size_item known.element-value.value ≡ suc (size_value known.fields_of-value.value) =
+        ap size_item known.fields_of-value.is in
+    let below : size_value known.fields_of-value.value < size_value known.args.value.now =
+        omega only (within, value_size, array_size, item_size) in
+    below
+
+pub document-value_within-loop-at-preserved :
+    document-value_within-loop-at-preserved-goal {𝓁}
+document-value_within-loop-at-preserved known =
+    let items = known.fields_of-array.items in
+    let at = known.loop-at.at in
+    let invariant = known.loop-at.invariant in
+    let has : known.deref.result.now ≡ items = known.deref.ensures.value in
+    let found : get_elem? items at ≡ some known.element-value.value =
+        subst (λ xs. get_elem? xs at ≡ some known.element-value.value) has known.element-value.is in
+    let inside : at < length items = omega only (known.loop-at-test.is, known.len.ensures.value) in
+    let next : suc at ≡ known.at.result = omega only known.at.is in
+    let step : drop at items ≡ known.element-value.value ∷ drop known.at.result items =
+        drop_found items at known.element-value.value found ∙ ap (λ k. known.element-value.value ∷ drop k items) next in
+    let span = known.fields_of-value.span in
+    let value = known.fields_of-value.value in
+    let same : items_cons (make_item span value) (items_of (drop known.at.result items))
+          ≡ items_of (drop at items) =
+        sym (ap items_of step ∙ ap (λ it. items_cons it (items_of (drop known.at.result items))) known.fields_of-value.is) in
+    let within : ValueWithin (known.args.limit - 1) value =
+        known.value_within-in-Array.ensures.value known.if-not-value_within-in-Array.is in
+    let le : known.at.result ≤ length items = omega only (inside, known.at.is) in
+    (le,
+      λ later.
+        let both : ItemsWithin (known.args.limit - 1)
+              (items_cons (make_item span value) (items_of (drop known.at.result items))) =
+            (within, later) in
+        invariant.1 (subst (λ it. ItemsWithin (known.args.limit - 1) it) same both))
+
+pub document-value_within-returns : document-value_within-returns-goal {𝓁}
+document-value_within-returns known _ = elim known.match-value.branch [
+  | inl way ↦
+      let ends = subst
+          (λ result. Reads (YieldsFirstBy both_now) way.loop-entry.entry-iterator result way.borrow-next.new)
+          way.in-None.is way.next.ensures.value.lower in
+      let invariant = way.loop-entry.invariant in
+      let empty : way.loop-entry.entry-iterator.left ≡ [] = elim ends.0 [
+        | inl none_left ↦ nil_of_length way.loop-entry.entry-iterator.left (sym invariant.1 ∙ none_left)
+        | inr is_empty ↦ is_empty
+      ] in
+      let limit = known.args.limit in
+      let nothing : EntriesWithin (limit - 1) (entries_of way.loop-entry.entry-iterator.left) =
+          subst (λ left. EntriesWithin (limit - 1) (entries_of left)) (sym empty) tt in
+      let all = invariant.2 nothing in
+      let positive : limit ≡ suc (limit - 1) = omega only way.if-limit-eq0.is in
+      let fields = way.fields_of-table in
+      let made : TableWithin (suc (limit - 1))
+            (make_table (entries_of fields.entries) fields.implicit fields.dotted fields.inline) = all in
+      let at_limit = subst
+          (λ k. TableWithin k (make_table (entries_of fields.entries) fields.implicit fields.dotted fields.inline))
+          (sym positive) made in
+      let table = subst (λ t. TableWithin limit t) (sym fields.is) at_limit in
+      subst (λ v. ValueWithin limit v) (sym way.in-Table.is) table
+  | inr (inl way) ↦
+      let items = way.fields_of-array.items in
+      let at = way.loop-at.at in
+      let invariant = way.loop-at.invariant in
+      let past : length items ≤ at = omega only (way.loop-at-test.is, way.len.ensures.value) in
+      let empty : drop at items ≡ [] = drop_of_length-le items {i = at} past in
+      let limit = known.args.limit in
+      let nothing : ItemsWithin (limit - 1) (items_of (drop at items)) =
+          subst (λ left. ItemsWithin (limit - 1) (items_of left)) (sym empty) tt in
+      let all = invariant.1 nothing in
+      let positive : limit ≡ suc (limit - 1) = omega only way.if-limit-eq0-in-Array.is in
+      let made : ArrayWithin (suc (limit - 1)) (make_array (items_of items) way.fields_of-array.of_tables) =
+          all in
+      let at_limit = subst
+          (λ k. ArrayWithin k (make_array (items_of items) way.fields_of-array.of_tables))
+          (sym positive) made in
+      let array = subst (λ a. ArrayWithin limit a) (sym way.fields_of-array.is) at_limit in
+      subst (λ v. ValueWithin limit v) (sym way.in-Array.is) array
+  | inr (inr way) ↦ elim way.in_default.is [
+      | inl it ↦ subst (λ v. ValueWithin known.args.limit v) (sym it.is) tt
+      | inr (inl it) ↦ subst (λ v. ValueWithin known.args.limit v) (sym it.is) tt
+      | inr (inr (inl it)) ↦ subst (λ v. ValueWithin known.args.limit v) (sym it.is) tt
+      | inr (inr (inr (inl it))) ↦ subst (λ v. ValueWithin known.args.limit v) (sym it.is) tt
+      | inr (inr (inr (inr it))) ↦ subst (λ v. ValueWithin known.args.limit v) (sym it.is) tt
+    ]
+]
+
+-- The setting reads of `read_config`.
+
+-- A key absent from a list of entries is absent from each suffix.
+absent_suffix-front : (name : List ℕ) (front all left : List (List ℕ × value-Entry-Value))
+    → front ++ left ≡ all
+    → KeyAbsent name (entries_of all)
+    → KeyAbsent name (entries_of left)
+absent_suffix-front name [] all left joined absent =
+    subst (λ entries. KeyAbsent name (entries_of entries)) (sym joined) absent
+absent_suffix-front name (first ∷ front) all left joined absent =
+    let here : KeyAbsent name (entries_of (first ∷ (front ++ left))) =
+        subst (λ entries. KeyAbsent name (entries_of entries)) (sym joined) absent in
+    absent_suffix-front name front (front ++ left) left refl here.1
+
+pub raw-read_config-loop-key-preserved : raw-read_config-loop-key-preserved-goal {𝓁}
+raw-read_config-loop-key-preserved known =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-key.key-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let key = known.in-Some.field-0.0.now in
+    let entry = known.in-Some.field-0.1.now in
+    let rest = known.borrow-next.new.left in
+    let all = known.fields_of-root.entries in
+    let yielded : known.loop-key.key-iterator.left ≡ (key, entry) ∷ rest = stepped.0 in
+    let invariant = known.loop-key.invariant in
+    let tail : IsSuffix rest known.loop-key.key-iterator.left =
+        subst (λ left. IsSuffix rest left) (sym yielded) (suffix-cons (key, entry) rest) in
+    let suffix = IsSuffix-trans tail invariant.0 in
+    -- The key being read is not one the root lacks.
+    let clash = λ (name : List ℕ) (absent : KeyAbsent name (entries_of all))
+        (matched : Bool)
+        (compared : matched ≡ text_eq known.as_str.result.now name)
+        (is_match : matched ≡ true).
+        let (front, joined) = invariant.0 in
+        let left_absent = absent_suffix-front name front all known.loop-key.key-iterator.left joined absent in
+        let head : KeyAbsent name (entries_of ((key, entry) ∷ rest)) =
+            subst (λ entries. KeyAbsent name (entries_of entries)) yielded left_absent in
+        let same : known.as_str.result.now ≡ key = known.as_str.ensures.value in
+        let differs : text_eq known.as_str.result.now name ≡ false =
+            subst (λ text. text_eq text name ≡ false) (sym same) head.0 in
+        let bad : true ≡ false = sym is_match ∙ compared ∙ differs in
+        let never : ⊥ = grind only bad in
+        never in
+    elim known.after-if-eq-3.branch [
+  | inl way ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inl way) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inl way)) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inl way))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inl way)))) ↦ (suffix,
+      λ absent. absurd (clash index_key absent _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is),
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inr (inl way))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. absurd (clash fetch_key absent _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is),
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. absurd (clash hosted_key absent _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ (suffix,
+      λ absent. way.raw-max_text_bytes-is ∙ invariant.1 absent,
+      λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
+      λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
+    ]
