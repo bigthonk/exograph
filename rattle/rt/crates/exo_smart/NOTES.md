@@ -110,10 +110,14 @@ the stream readers included.
   length bytes, then the data), then a flush and nothing else, and `refs` are, in order,
   one per data line, the ref `ref_line_of` reads from the line without its newline
   (`RefLines`). `Remote::ls_refs` carries `(bytes : List ℕ) × ListsRefs bytes refs`:
-  whatever its stream, the refs are exactly what some whole response lists. For a
+  whatever its stream, the refs are exactly what some whole response lists. Like
+  `sent`, that response is not tied to the connection (the bytes are existential), so
+  for a caller of `ls_refs` it says only that each ref is what `ref_line_of` reads from
+  some line, which is a little more than `shaped` (no space in a name, for one). For a
   `&[u8]` body, `slice_gave` makes `bytes` the body's own first bytes. The clause runs
-  one way, as `exact` does: a refused response is not proved to be one the spec
-  refuses (the limits, a non-UTF-8 or `ERR` line, a delimiter).
+  one way, as `exact` does: the spec has neither the limits (`max_refs`, `max_bytes`)
+  nor UTF-8 validity, so some responses it accepts are refused (as are read errors);
+  an `ERR` line, a delimiter and an empty data line it refuses as the code does.
 - `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: some states of the connector's
   stream type are related, by its own `write_all_gives` and `flush_gives`, through one
   successful `write_all` of exactly `request_of` with the method `POST`, the target
@@ -291,7 +295,11 @@ empty data line instead of a flush.
 - `capabilities` says only what its clauses say: once set, the `ls-refs` and `fetch`
   flags stay set (`fetch_kept`, `ls_refs_kept`).
 - That a response `ls_refs_response` refuses is one the spec refuses (`lists` runs one
-  way). The whole parse is also covered by the differential tests.
+  way). This needs the spec to gain the limits and UTF-8 validity first. The whole parse
+  is also covered by the differential tests.
+- That `ListsRefs` pins the refs: one list of refs for given bytes. It holds (data heads
+  announce at least 4, a flush 0, so the frames split the bytes one way, and
+  `ref_line_of` is a function) but is not proved.
 
 ## Differences from the twin
 
@@ -372,8 +380,8 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,935 lines (contracts and comments included), with 834 lines of
-specs and 1,297 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+The library is about 2,940 lines (contracts and comments included), with 834 lines of
+specs and 1,296 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
 tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.

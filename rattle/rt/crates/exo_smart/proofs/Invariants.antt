@@ -17,9 +17,8 @@ from Rattle.exo_smart_rt.specs use
     Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded,
     dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute,
     printable, all_hex_lower, ref_shaped, all_shaped, first_word, after_space, starts_with,
-    ref_line_of, with_attrs, words
+    ref_line_of, with_attrs, words, RefLines
 from Rattle.std.specs.System.Io.Streams use Received
-from Rattle.exo_smart_rt.specs use RefLines
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleGenerated.Prelude use cond, ltb, List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 

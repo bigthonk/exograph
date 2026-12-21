@@ -643,8 +643,10 @@ impl<C: Connector + Drop> Remote<C> {
     /// On `Ok`: at most `MAX_REFS` refs (`bounded`), each with a listable name and
     /// symref target and object ids of 40 lower-case hex digits (`shaped`), and
     /// `specs.Posted` of the `ls-refs` request for `prefixes` (`sent`), which is about the
-    /// stream type, not the connection (see `specs/Http.antt`), and the refs are what a
-    /// whole `ls-refs` response lists, one per line, in order (`lists`).
+    /// stream type, not the connection (see `specs/Http.antt`), and the refs are what
+    /// some whole `ls-refs` response lists, one per line, in order (`lists`). That
+    /// response is not tied to the connection either: `lists` says what shape the refs
+    /// have as a list, not which refs the server sent.
     #[unconfined]
     pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, FetchError>
         ensures bounded { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ 1000000 }
