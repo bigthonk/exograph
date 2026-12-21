@@ -1,0 +1,165 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Run {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
+from native.List use length
+
+abbrev pub run-copy_bytes : given.run-copy_bytes-given
+run-copy_bytes = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.s.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-copy_ids : given.run-copy_ids-given
+run-copy_ids = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.ids.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-append_bytes : given.run-append_bytes-given
+run-append_bytes = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.s.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-put_varint : given.run-put_varint-given
+run-put_varint = record {
+  loop-v = λ now. now.v ≤ now.args.value;
+  loop-v-measure = λ now. now.v;
+}
+
+abbrev pub run-get_varint : given.run-get_varint-given
+run-get_varint = record {
+  loop-i = λ now. (now.i ≤ 10) × (now.n ≡ length now.bytes.now) × ((now.i < 10) → (now.scale ≡ 128 ^ now.i)) × ((now.i < 10) → (now.value < now.scale));
+  loop-i-measure = λ now. 10 - now.i;
+}
+
+abbrev pub run-is_ascending : given.run-is_ascending-given
+run-is_ascending = record {
+  loop-i = λ now. (now.n ≡ length now.ids.now) × (1 ≤ now.i) × (now.i ≤ now.n + 1);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-put_ids : given.run-put_ids-given
+run-put_ids = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.ids.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-get_ids : given.run-get_ids-given
+run-get_ids = record {
+  loop-pos = λ now. (now.pos ≤ now.n) × (now.n ≡ length now.bytes.now);
+  loop-pos-measure = λ now. now.n - now.pos;
+}
+
+abbrev pub run-intersect : given.run-intersect-given
+run-intersect = record {
+  loop-i = λ now. (now.i ≤ now.na) × (now.j ≤ now.nb) × (now.na ≡ length now.a.now) × (now.nb ≡ length now.b.now);
+  loop-i-measure = λ now. (now.na - now.i) + (now.nb - now.j);
+}
+
+abbrev pub run-union : given.run-union-given
+run-union = record {
+  loop-i = λ now. (now.i ≤ now.na) × (now.j ≤ now.nb) × (now.na ≡ length now.a.now) × (now.nb ≡ length now.b.now);
+  loop-i-measure = λ now. (now.na - now.i) + (now.nb - now.j);
+  loop-i-2 = λ now. (now.i ≤ now.na) × (now.na ≡ length now.a.now);
+  loop-i-2-measure = λ now. now.na - now.i;
+  loop-j = λ now. (now.j ≤ now.nb) × (now.nb ≡ length now.b.now);
+  loop-j-measure = λ now. now.nb - now.j;
+}
+
+abbrev pub run-is_subset : given.run-is_subset-given
+run-is_subset = record {
+  loop-i = λ now. (now.i ≤ now.na) × (now.j ≤ now.nb) × (now.na ≡ length now.a.now) × (now.nb ≡ length now.b.now);
+  loop-i-measure = λ now. now.na - now.i;
+  loop-j = λ now. (now.j ≤ now.nb) × (now.nb ≡ length now.b.now);
+  loop-j-measure = λ now. now.nb - now.j;
+}
+
+abbrev pub run-parse_header : given.run-parse_header-given
+run-parse_header = record {
+  loop-k = λ now. now.k ≤ 8;
+  loop-k-measure = λ now. 8 - now.k;
+}
+
+abbrev pub run-parse_table : given.run-parse_table-given
+run-parse_table = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.count ≡ now.checked.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub run-check_data : given.run-check_data-given
+run-check_data = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.data.now.entries);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-encode_run : given.run-encode_run-given
+run-encode_run = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.data.now.entries);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-parse_run : given.run-parse_run-given
+run-parse_run = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.count ≡ now.table.count);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub run-sort_ids : given.run-sort_ids-given
+run-sort_ids = record {
+  loop-i = λ now. (1 ≤ now.i) × (now.i ≤ now.n + 1) × (now.n ≡ length now.ids.old);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now. (now.j ≤ now.i) × (now.i < now.n) × (now.n ≡ length now.ids.old);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub run-dedup_ids : given.run-dedup_ids-given
+run-dedup_ids = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.ids.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-impl-RunBuilder-state_at : given.run-impl-RunBuilder-state_at-given
+run-impl-RunBuilder-state_at = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.now.state);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-impl-RunBuilder-posted_at : given.run-impl-RunBuilder-posted_at-given
+run-impl-RunBuilder-posted_at = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.now.posted);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub run-impl-RunBuilder-insert_state : given.run-impl-RunBuilder-insert_state-given
+run-impl-RunBuilder-insert_state = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.old.state);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now. (now.i ≤ now.j) × (now.j < length now.self.old.state) × (now.i ≤ now.n) × (length now.self.old.state ≡ now.n + 1);
+  loop-j-measure = λ now. now.j - now.i;
+}
+
+abbrev pub run-impl-RunBuilder-unpost : given.run-impl-RunBuilder-unpost-given
+run-impl-RunBuilder-unpost = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.old.posted);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. (now.k ≤ now.m) × (now.i < now.n) × (now.n ≡ length now.self.old.posted);
+  loop-k-measure = λ now. now.m - now.k;
+}
+
+abbrev pub run-impl-RunBuilder-post : given.run-impl-RunBuilder-post-given
+run-impl-RunBuilder-post = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.old.posted);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now. (now.i ≤ now.j) × (now.j < length now.self.old.posted) × (now.i ≤ now.n) × (length now.self.old.posted ≡ now.n + 1);
+  loop-j-measure = λ now. now.j - now.i;
+}
+
+abbrev pub run-impl-RunBuilder-data : given.run-impl-RunBuilder-data-given
+run-impl-RunBuilder-data = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.self.now.state);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. (now.k ≤ now.m) × (now.m ≡ length now.self.now.posted);
+  loop-k-measure = λ now. now.m - now.k;
+}

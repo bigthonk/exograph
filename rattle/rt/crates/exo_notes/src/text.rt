@@ -1,13 +1,18 @@
-//! The words of notes: tokens, prefix phrases, bm25, and the score share. The twin is
-//! `text.rs`. Text is bytes here. The word index is not in this slice.
+//! The words of notes: tokens, prefix phrases, bm25, the score share, and the word
+//! index. The twin is `text.rs`. Text is bytes here.
 //!
 //! A plain `as f64` is allowed only where the conversion is exact, so a count becomes
 //! an `f64` by the same rounding Rust's `as` uses. Arithmetic that can make a NaN is
 //! done on `MaybeNan`, and a NaN takes the branch the twin takes when a comparison
 //! with a NaN is false.
 
-use crate::strings::bytes_eq;
+use crate::bytes::{fnv1a, get_u64, put_u64};
+use crate::run::{encode_run, intersect, parse_run, union, RunBuilder, RunData};
+use crate::strings::{bytes_eq, bytes_lt};
 use core::num::MaybeNan;
+
+/// The `kind` of a word run: `"WORD"`.
+pub const WORD_KIND: u32 = 0x4452_4f57;
 
 pub const K1: f64 = 1.2;
 pub const B: f64 = 0.75;
@@ -351,5 +356,213 @@ pub fn score_share(score: f64, best: f64) -> f64 {
         plain_or(scaled.round() / MaybeNan::<f64>::new(1e4), 0.0)
     } else {
         1.0
+    }
+}
+
+/// One document of a word index: its id, title, text, and lines of frontmatter.
+#[derive(Clone, Drop)]
+pub struct WordDoc {
+    pub id: u64,
+    pub title: Vec<u8>,
+    pub text: Vec<u8>,
+    pub front: usize,
+}
+
+/// Which documents hold which tokens. The twin is `WordIndex`.
+#[derive(Clone, Drop)]
+pub struct WordIndex {
+    key: u64,
+    run: RunData,
+}
+
+/// A key for a set of documents: FNV-1a over the checksum of each, in id order.
+#[total]
+pub fn documents_key(checksums: &[[u8; 32]]) -> u64 {
+    let mut all: Vec<u8> = Vec::new();
+    let n = checksums.len();
+    let mut i = 0usize;
+    while i < n {
+        let mut k = 0usize;
+        while k < 32 {
+            all.push(checksums[i][k]);
+            k += 1;
+        }
+        i += 1;
+    }
+    fnv1a(&all)
+}
+
+#[total]
+fn copy_ids(ids: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let n = ids.len();
+    let mut i = 0usize;
+    while i < n {
+        out.push(ids[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn starts_with(key: &[u8], prefix: &[u8]) -> bool {
+    let n = prefix.len();
+    if key.len() < n {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < n {
+        if key[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+impl WordIndex {
+    /// The index of `docs`.
+    #[total]
+    pub fn build(key: u64, docs: &[WordDoc]) -> WordIndex {
+        let mut builder = RunBuilder::new(WORD_KIND);
+        let n = docs.len();
+        let mut i = 0usize;
+        while i < n {
+            let id = docs[i].id;
+            builder.put(id);
+            let pair = note_tokens(&docs[i].title, &docs[i].text, docs[i].front);
+            let title = pair.0;
+            let body = pair.1;
+            let tn = title.len();
+            let mut t = 0usize;
+            while t < tn {
+                builder.post(&title[t], id);
+                t += 1;
+            }
+            let bn = body.len();
+            let mut b = 0usize;
+            while b < bn {
+                builder.post(&body[b], id);
+                b += 1;
+            }
+            i += 1;
+        }
+        WordIndex {
+            key,
+            run: builder.data(),
+        }
+    }
+
+    #[total]
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
+    /// The documents the index covers, ascending.
+    #[total]
+    pub fn ids(&self) -> Vec<u64> {
+        copy_ids(&self.run.ids)
+    }
+
+    /// The index as bytes: the key, then the run file.
+    #[total]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        put_u64(&mut out, self.key);
+        match encode_run(&self.run) {
+            Ok(bytes) => {
+                let n = bytes.len();
+                let mut i = 0usize;
+                while i < n {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            Err(_) => {}
+        }
+        out
+    }
+
+    /// Reads an index back; `None` for bytes that are not one.
+    #[total]
+    pub fn decode(bytes: &[u8]) -> Option<WordIndex> {
+        if bytes.len() < 8 {
+            return None;
+        }
+        let key = match get_u64(bytes, 0) {
+            Some(v) => v,
+            None => return None,
+        };
+        let run = match parse_run(&bytes[8..]) {
+            Ok(r) => r,
+            Err(_) => return None,
+        };
+        if run.kind != WORD_KIND || run.removed.len() != 0 {
+            return None;
+        }
+        Some(WordIndex { key, run })
+    }
+
+    #[total]
+    fn lower_bound(&self, key: &[u8]) -> usize
+        ensures { result ≤ length self.now.run.entries }
+    {
+        let mut lo = 0usize;
+        let mut hi = self.run.entries.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if bytes_lt(&self.run.entries[mid].key, key) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The documents that hold exactly this token.
+    #[total]
+    pub fn holding(&self, token: &[u8]) -> Vec<u64> {
+        let at = self.lower_bound(token);
+        if at < self.run.entries.len() && bytes_eq(&self.run.entries[at].key, token) {
+            copy_ids(&self.run.entries[at].ids)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The documents that hold a token starting with `prefix`.
+    #[total]
+    pub fn holding_prefix(&self, prefix: &[u8]) -> Vec<u64> {
+        let mut at = self.lower_bound(prefix);
+        let mut out: Vec<u64> = Vec::new();
+        let n = self.run.entries.len();
+        while at < n {
+            if !starts_with(&self.run.entries[at].key, prefix) {
+                break;
+            }
+            out = union(&out, &self.run.entries[at].ids);
+            at += 1;
+        }
+        out
+    }
+
+    /// The documents that may hold a prefix phrase.
+    #[total]
+    pub fn candidates(&self, phrase: &[Vec<u8>]) -> Vec<u64> {
+        let n = phrase.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut out = self.holding_prefix(&phrase[n - 1]);
+        let mut k = 0usize;
+        while k + 1 < n {
+            if out.len() == 0 {
+                break;
+            }
+            out = intersect(&out, &self.holding(&phrase[k]));
+            k += 1;
+        }
+        out
     }
 }

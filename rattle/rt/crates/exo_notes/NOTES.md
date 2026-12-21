@@ -6,11 +6,13 @@ plain Rattle with contracts, AnTT specs and proofs. The twin is
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds the text functions: tokens, prefix phrases, lines, bm25 and the score
-share. The first slice (PR #37) covered codes, integers, FNV-1a, the string table, the
-header, and drift spans. PR #65 added the row arrays, `Index::seal`, and the rest of
-`codec::encode` and `codec::decode`. PR #71 added the remaining index lookups. PR #84
-added `Tables`, `Tables::seal` and `Index::tables`. PR #97 added `Resolver`.
+This slice adds the word index: the run codec it stores, `documents_key`, and
+`WordIndex`. The first slice (PR #37) covered codes, integers, FNV-1a, the string
+table, the header, and drift spans. PR #65 added the row arrays, `Index::seal`, and
+the rest of `codec::encode` and `codec::decode`. PR #71 added the remaining index
+lookups. PR #84 added `Tables`, `Tables::seal` and `Index::tables`. PR #97 added
+`Resolver`. PR #105 added the text functions: tokens, prefix phrases, lines, bm25
+and the score share.
 
 ## What is here
 
@@ -23,7 +25,8 @@ added `Tables`, `Tables::seal` and `Index::tables`. PR #97 added `Resolver`.
 | `src/rows.rt` | the nine row types, `Parts`, `Index`, `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders, the index lookups, and `Index::tables` | `rows.rs` |
 | `src/tables.rt` | the loose rows (`TVault` … `TRead`, `Tables`), `Tables::seal`, and `from_index` | `rows.rs` ("The loose form", "From one form to the other") |
 | `src/resolve.rt` | `Resolver`: a wiki-link target to a note of one vault, by path, title, or file name | `resolve.rs` |
-| `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share` | `text.rs`, and `exo_vault::text::split_lines` |
+| `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
+| `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -112,10 +115,18 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   except `ln`, which returns a NaN for a negative ratio. A NaN takes the branch the
   twin takes when a comparison with a NaN is false. The differential test checks the
   bits of each score and share against the twin.
+- **Word index.** Every function in `run.rt`, and `documents_key` and every
+  `WordIndex` function, is total. A varint read that succeeds returns a position
+  past the one it started at and within the bytes. `lower_bound` returns an index
+  at most the number of keys. The run codec is written in this crate because a
+  native crate may not depend on another stream's native crate. The differential
+  test checks the encoded bytes, the ids, `holding`, `holding_prefix` and
+  `candidates` against the twin, and that every truncation and single-byte flip of
+  an encoded index is accepted or refused alike.
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 27 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 28 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -197,6 +208,11 @@ differential tests against `//rust/crates/exo_notes`:
   counts above `i64::MAX`, a NaN length, a NaN frequency, a length that cancels the
   norm, and an infinite length. The share cases include a NaN best, `-0.0`, negative
   infinity, and rounding ties.
+- `documents_key` and `WordIndex::{build, encode, decode, ids, holding,
+  holding_prefix, candidates}` agree with the twin on an empty index, the twin's
+  own word-index fixture, and a title whose lowercase is not ASCII. The encoded
+  bytes are the twin's bytes. Every truncation, one byte short, and every byte
+  flipped by `^1` and `^128` is decoded alike.
 
 ## Open goals
 
@@ -231,12 +247,17 @@ a part not ported yet. No goal is closed by weakening a contract.
    so this message appears only if that build has a bug.
 7. **Not ported yet:** `build`/`World` (and "World after edits = build anew", order
    independence), the gate (exo_access stream), the queries (`names`, `lines`, `read`,
-   `links`, `citing`, `readset`, `out`, `error`, `glob`), the word index and search,
-   and `load` (IO). Queries need the gate, which this stream does not touch.
+   `links`, `citing`, `readset`, `out`, `error`, `glob`), search, and `load` (IO).
+   Queries need the gate, which this stream does not touch. Search reads the word
+   index and the gate.
 8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
    adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
    in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
    build lists that long.
+9. **The word index round trip.** The differential test checks that `decode` of
+   `encode` gives the same key, ids and answers, and that the bytes are the twin's.
+   There is no contract `decode (encode i) ≡ Some i`, and no contract that
+   `parse_run (encode_run d)` returns `d`.
 
 ## Split
 

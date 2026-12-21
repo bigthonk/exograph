@@ -2660,3 +2660,149 @@ fn text_agrees_with_the_twin() {
     assert!(crate::text::score_share(5.0, 3.0) == 1.0);
     assert!(crate::text::score_share(2.0, 0.0) == 1.0);
 }
+
+#[unconfined]
+fn same_ids(ours: &[u64], theirs: &[u64]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        assert!(ours[i] == theirs[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn word_answers_agree(ours: &crate::text::WordIndex, theirs: &twin_text::WordIndex) {
+    assert!(ours.key() == theirs.key());
+    same_ids(&ours.ids(), theirs.ids());
+    assert!(bytes_eq(&ours.encode(), &theirs.encode()));
+    let tokens: [&[u8]; 8] = [
+        b"rate",
+        b"limit",
+        b"limiter",
+        b"title",
+        b"zzz",
+        b"ecole",
+        b"",
+        b"pricing",
+    ];
+    let twin_tokens: [&str; 8] = [
+        "rate", "limit", "limiter", "title", "zzz", "ecole", "", "pricing",
+    ];
+    let mut t = 0usize;
+    while t < 8 {
+        same_ids(&ours.holding(tokens[t]), &theirs.holding(twin_tokens[t]));
+        same_ids(
+            &ours.holding_prefix(tokens[t]),
+            &theirs.holding_prefix(twin_tokens[t]),
+        );
+        t += 1;
+    }
+    let phrase = crate::text::tokens(b"rate limiter");
+    let twin_phrase = twin_text::tokens("rate limiter");
+    same_ids(&ours.candidates(&phrase), &theirs.candidates(&twin_phrase));
+    let miss = crate::text::tokens(b"zzz");
+    let twin_miss = twin_text::tokens("zzz");
+    same_ids(&ours.candidates(&miss), &theirs.candidates(&twin_miss));
+    let empty: [Vec<u8>; 0] = [];
+    let twin_empty: [String; 0] = [];
+    same_ids(&ours.candidates(&empty), &theirs.candidates(&twin_empty));
+}
+
+#[unconfined]
+fn word_decode_agrees(bytes: &[u8]) {
+    let ours = crate::text::WordIndex::decode(bytes);
+    let theirs = twin_text::WordIndex::decode(bytes);
+    match (&ours, &theirs) {
+        (None, None) => {}
+        (Some(a), Some(b)) => word_answers_agree(a, b),
+        _ => assert!(false),
+    }
+}
+
+/// The word index, its key, and its answers agree with the twin, including damaged bytes.
+#[test]
+#[unconfined]
+fn word_index_agrees_with_the_twin() {
+    let empty_sums: [[u8; 32]; 0] = [];
+    assert!(crate::text::documents_key(&empty_sums) == twin_text::documents_key(&empty_sums));
+    let mut one = [0u8; 32];
+    one[0] = 1;
+    one[31] = 255;
+    let mut two = [0u8; 32];
+    two[3] = 7;
+    let sums = [one, two];
+    assert!(crate::text::documents_key(&sums) == twin_text::documents_key(&sums));
+    assert!(crate::text::documents_key(&sums) == twin_text::documents_key(&[one, two]));
+
+    let none: [crate::text::WordDoc; 0] = [];
+    let twin_none: [(u64, &str, &str, usize); 0] = [];
+    let empty = crate::text::WordIndex::build(7, &none);
+    let twin_empty_index = twin_text::WordIndex::build(7, &twin_none);
+    word_answers_agree(&empty, &twin_empty_index);
+    word_decode_agrees(&empty.encode());
+
+    let docs = [
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Rate limits".to_vec(),
+            text: b"---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n".to_vec(),
+            front: 3,
+        },
+        crate::text::WordDoc {
+            id: 1,
+            title: b"Pricing".to_vec(),
+            text: b"Rate cards and limits\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 2,
+            title: "École".as_bytes().to_vec(),
+            text: b"nothing here\n".to_vec(),
+            front: 0,
+        },
+    ];
+    let twin_docs: [(u64, &str, &str, usize); 3] = [
+        (0, "Rate limits", "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n", 3),
+        (1, "Pricing", "Rate cards and limits\n", 0),
+        (2, "École", "nothing here\n", 0),
+    ];
+    let index = crate::text::WordIndex::build(7, &docs);
+    let twin_index = twin_text::WordIndex::build(7, &twin_docs);
+    word_answers_agree(&index, &twin_index);
+    assert!(index.ids().len() == 3);
+    same_ids(&index.holding(b"rate"), &[0, 1]);
+    same_ids(&index.holding(b"title"), &[]);
+    same_ids(&index.holding_prefix(b"limit"), &[0, 1]);
+
+    let bytes = index.encode();
+    assert!(bytes_eq(&bytes, &twin_index.encode()));
+    word_decode_agrees(&bytes);
+    let again = crate::text::WordIndex::decode(&bytes);
+    match again {
+        Some(back) => {
+            assert!(back.key() == 7);
+            assert!(bytes_eq(&back.encode(), &bytes));
+        }
+        None => assert!(false),
+    }
+
+    let n = bytes.len();
+    let mut cut = 0usize;
+    while cut < n {
+        word_decode_agrees(&bytes[..cut]);
+        cut += 1;
+    }
+    let mut at = 0usize;
+    while at < n && at < bytes.len() {
+        let mut flipped = bytes.clone();
+        flipped[at] = flipped[at] ^ 1;
+        word_decode_agrees(&flipped);
+        flipped[at] = bytes[at] ^ 128;
+        word_decode_agrees(&flipped);
+        at += 1;
+    }
+    word_decode_agrees(&[1, 2, 3]);
+    word_decode_agrees(&[]);
+}

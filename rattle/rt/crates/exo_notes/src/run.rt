@@ -1,0 +1,1054 @@
+//! The sorted run that the word index stores: varints, id lists, the run file, and
+//! the builder that collects one batch. The twin is `exo_text::run`. Text is bytes.
+//! This crate does not depend on another stream's native crate, so the parts the
+//! word index needs are written here.
+
+use crate::bytes::{fnv1a, fnv1a_more, get_u32, get_u64, put_u32, put_u64};
+use crate::strings::{bytes_eq, bytes_lt};
+
+/// The first eight bytes of a run: `"EXORUN1\n"`.
+pub const MAGIC: [u8; 8] = [69, 88, 79, 82, 85, 78, 49, 10];
+/// The format version this module reads and writes.
+pub const VERSION: u32 = 1;
+/// The length of the header.
+pub const HEADER_LEN: usize = 112;
+/// The length of one table entry.
+pub const ENTRY_LEN: usize = 16;
+
+/// Why bytes are not a run.
+#[derive(Clone, Copy, Drop)]
+pub enum RunError {
+    Truncated,
+    BadMagic,
+    BadVersion,
+    BadHeaderSum,
+    BadLength,
+    BadSum,
+    BadVarint,
+    BadIds,
+    BadTable,
+    BadMembership,
+    NotSorted,
+    TooLarge,
+}
+
+/// The header of a run, as read.
+#[derive(Clone, Copy, Drop)]
+pub struct Header {
+    pub kind: u32,
+    pub id_count: u64,
+    pub ids_len: u64,
+    pub removed_count: u64,
+    pub removed_len: u64,
+    pub key_count: u64,
+    pub keys_len: u64,
+    pub postings_len: u64,
+    pub ids_sum: u64,
+    pub removed_sum: u64,
+    pub table_sum: u64,
+    pub postings_sum: u64,
+}
+
+/// Where the sections of a run lie in its file.
+#[derive(Clone, Copy, Drop)]
+pub struct Layout {
+    pub removed_at: u64,
+    pub ids_at: u64,
+    pub table_at: u64,
+    pub table_len: u64,
+    pub keys_at: u64,
+    pub postings_at: u64,
+    pub file_len: u64,
+}
+
+/// One key and the documents posted under it.
+#[derive(Clone, Drop)]
+pub struct Entry {
+    pub key: Vec<u8>,
+    pub ids: Vec<u64>,
+}
+
+/// A run, decoded.
+#[derive(Clone, Drop)]
+pub struct RunData {
+    pub kind: u32,
+    pub removed: Vec<u64>,
+    pub ids: Vec<u64>,
+    pub entries: Vec<Entry>,
+}
+
+/// One document the builder has touched.
+#[derive(Clone, Copy, Drop)]
+struct DocState {
+    id: u64,
+    present: bool,
+}
+
+/// Collects one batch of changes and gives the run for it.
+#[derive(Clone, Drop)]
+pub struct RunBuilder {
+    kind: u32,
+    state: Vec<DocState>,
+    posted: Vec<Entry>,
+}
+
+#[total]
+fn copy_bytes(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    let n = s.len();
+    while i < n {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn copy_ids(ids: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0usize;
+    let n = ids.len();
+    while i < n {
+        out.push(ids[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn append_bytes(out: &mut Vec<u8>, s: &[u8]) {
+    let mut i = 0usize;
+    let n = s.len();
+    while i < n {
+        out.push(s[i]);
+        i += 1;
+    }
+}
+
+/// Appends `value` as a LEB128 varint.
+#[total]
+pub fn put_varint(out: &mut Vec<u8>, value: u64) {
+    let mut v = value;
+    while v >= 128 {
+        out.push(((v % 128) as u8) + 128);
+        v = v / 128;
+    }
+    out.push(v as u8);
+}
+
+/// Reads one varint at `pos`: the value and the position after it.
+#[total]
+pub fn get_varint(bytes: &[u8], pos: usize) -> Result<(u64, usize), RunError>
+    ensures bound {
+        (pair : _) → result ≡ Ok pair → (pos < pair.1) × (pair.1 ≤ length bytes.now)
+    }
+{
+    let mut value: u64 = 0;
+    let mut scale: u64 = 1;
+    let mut i: usize = 0;
+    let n = bytes.len();
+    while i < 10 {
+        if pos > n || n - pos < i {
+            return Err(RunError::BadVarint);
+        }
+        let at = pos + i;
+        if at >= n {
+            return Err(RunError::BadVarint);
+        }
+        let byte = bytes[at];
+        let payload = (byte % 128) as u64;
+        if i == 9 && payload > 1 {
+            return Err(RunError::BadVarint);
+        }
+        // payload is at most 127, and scale is 128^i with i < 10, so the product fits.
+        value = value + payload * scale;
+        if byte < 128 {
+            if i > 0 && payload == 0 {
+                return Err(RunError::BadVarint);
+            }
+            return Ok((value, at + 1));
+        }
+        if i < 9 {
+            scale = scale * 128;
+        }
+        i += 1;
+    }
+    Err(RunError::BadVarint)
+}
+
+/// True when `ids` is strictly ascending.
+#[total]
+pub fn is_ascending(ids: &[u64]) -> bool {
+    let n = ids.len();
+    let mut i = 1usize;
+    while i < n {
+        if ids[i - 1] >= ids[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Appends an id list. The caller checks that `ids` is strictly ascending.
+#[total]
+pub fn put_ids(out: &mut Vec<u8>, ids: &[u64]) {
+    let mut prev: u64 = 0;
+    let mut first = true;
+    let n = ids.len();
+    let mut i = 0usize;
+    while i < n {
+        let id = ids[i];
+        if first {
+            put_varint(out, id);
+            first = false;
+        } else {
+            put_varint(out, id.saturating_sub(prev).saturating_sub(1));
+        }
+        prev = id;
+        i += 1;
+    }
+}
+
+/// Decodes an id list that fills `bytes` exactly. The result is strictly ascending.
+#[total]
+pub fn get_ids(bytes: &[u8]) -> Result<Vec<u64>, RunError> {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut pos = 0usize;
+    let mut prev: u64 = 0;
+    let n = bytes.len();
+    while pos < n {
+        let read = match get_varint(bytes, pos) {
+            Ok(pair) => pair,
+            Err(e) => return Err(e),
+        };
+        let value = read.0;
+        let next = read.1;
+        let id = if ids.len() == 0 {
+            value
+        } else {
+            let above = match prev.checked_add(1) {
+                Some(a) => a,
+                None => return Err(RunError::BadIds),
+            };
+            match above.checked_add(value) {
+                Some(got) => got,
+                None => return Err(RunError::BadIds),
+            }
+        };
+        ids.push(id);
+        prev = id;
+        pos = next;
+    }
+    Ok(ids)
+}
+
+/// The ids in both lists. Both must be ascending; so is the result.
+#[total]
+pub fn intersect(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    let na = a.len();
+    let nb = b.len();
+    while i < na && j < nb {
+        if a[i] < b[j] {
+            i += 1;
+        } else if a[i] > b[j] {
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+/// The ids in either list. Both must be ascending; so is the result.
+#[total]
+pub fn union(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    let na = a.len();
+    let nb = b.len();
+    while i < na && j < nb {
+        if a[i] < b[j] {
+            out.push(a[i]);
+            i += 1;
+        } else if a[i] > b[j] {
+            out.push(b[j]);
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+            j += 1;
+        }
+    }
+    while i < na {
+        out.push(a[i]);
+        i += 1;
+    }
+    while j < nb {
+        out.push(b[j]);
+        j += 1;
+    }
+    out
+}
+
+/// True when every id of `a` is in `b`. Both must be ascending.
+#[total]
+pub fn is_subset(a: &[u64], b: &[u64]) -> bool {
+    let mut j = 0usize;
+    let na = a.len();
+    let nb = b.len();
+    let mut i = 0usize;
+    while i < na {
+        let x = a[i];
+        while j < nb && b[j] < x {
+            j += 1;
+        }
+        if j >= nb || b[j] != x {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
+    match get_u64(bytes, at) {
+        Some(v) => Ok(v),
+        None => Err(RunError::Truncated),
+    }
+}
+
+/// Reads a header from the first [`HEADER_LEN`] bytes of `bytes`.
+#[total]
+pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
+    if bytes.len() < HEADER_LEN {
+        return Err(RunError::Truncated);
+    }
+    let mut k = 0usize;
+    while k < 8 {
+        if bytes[k] != MAGIC[k] {
+            return Err(RunError::BadMagic);
+        }
+        k += 1;
+    }
+    let head_sum = match header_u64(bytes, 104) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if head_sum != fnv1a(&bytes[0..104]) {
+        return Err(RunError::BadHeaderSum);
+    }
+    match get_u32(bytes, 8) {
+        Some(v) => {
+            if v != VERSION {
+                return Err(RunError::BadVersion);
+            }
+        }
+        None => return Err(RunError::Truncated),
+    }
+    let kind = match get_u32(bytes, 12) {
+        Some(knd) => knd,
+        None => return Err(RunError::Truncated),
+    };
+    let id_count = match header_u64(bytes, 16) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let ids_len = match header_u64(bytes, 24) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let removed_count = match header_u64(bytes, 32) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let removed_len = match header_u64(bytes, 40) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let key_count = match header_u64(bytes, 48) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let keys_len = match header_u64(bytes, 56) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let postings_len = match header_u64(bytes, 64) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let ids_sum = match header_u64(bytes, 72) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let removed_sum = match header_u64(bytes, 80) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let table_sum = match header_u64(bytes, 88) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let postings_sum = match header_u64(bytes, 96) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    Ok(Header {
+        kind,
+        id_count,
+        ids_len,
+        removed_count,
+        removed_len,
+        key_count,
+        keys_len,
+        postings_len,
+        ids_sum,
+        removed_sum,
+        table_sum,
+        postings_sum,
+    })
+}
+
+/// The bytes of a header.
+#[total]
+pub fn encode_header(header: &Header) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    append_bytes(&mut out, &MAGIC);
+    put_u32(&mut out, VERSION);
+    put_u32(&mut out, header.kind);
+    put_u64(&mut out, header.id_count);
+    put_u64(&mut out, header.ids_len);
+    put_u64(&mut out, header.removed_count);
+    put_u64(&mut out, header.removed_len);
+    put_u64(&mut out, header.key_count);
+    put_u64(&mut out, header.keys_len);
+    put_u64(&mut out, header.postings_len);
+    put_u64(&mut out, header.ids_sum);
+    put_u64(&mut out, header.removed_sum);
+    put_u64(&mut out, header.table_sum);
+    put_u64(&mut out, header.postings_sum);
+    let sum = fnv1a(&out);
+    put_u64(&mut out, sum);
+    out
+}
+
+/// Where the sections lie, or `BadLength` when the header's lengths overflow.
+#[total]
+pub fn layout(header: &Header) -> Result<Layout, RunError> {
+    let table_len = match header.key_count.checked_mul(16) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let removed_at: u64 = 112;
+    let ids_at = match removed_at.checked_add(header.removed_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let table_at = match ids_at.checked_add(header.ids_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let keys_at = match table_at.checked_add(table_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let postings_at = match keys_at.checked_add(header.keys_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let file_len = match postings_at.checked_add(header.postings_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    Ok(Layout {
+        removed_at,
+        ids_at,
+        table_at,
+        table_len,
+        keys_at,
+        postings_at,
+        file_len,
+    })
+}
+
+/// `bytes[at..at+len]`, with every step checked.
+#[total]
+fn section<'a>(bytes: &'a [u8], at: u64, len: u64) -> Result<&'a [u8], RunError> {
+    let n = bytes.len() as u64;
+    if at > n {
+        return Err(RunError::Truncated);
+    }
+    if len > n - at {
+        return Err(RunError::Truncated);
+    }
+    let start = at as usize;
+    let count = len as usize;
+    Ok(&bytes[start..start + count])
+}
+
+/// Decodes one of the two document lists of a run and checks it against the header.
+#[total]
+pub fn parse_id_section(bytes: &[u8], count: u64, sum: u64) -> Result<Vec<u64>, RunError> {
+    if fnv1a(bytes) != sum {
+        return Err(RunError::BadSum);
+    }
+    let ids = match get_ids(bytes) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if ids.len() as u64 != count {
+        return Err(RunError::BadIds);
+    }
+    Ok(ids)
+}
+
+/// The lookup table of a run with its keys, checked.
+#[derive(Clone, Drop)]
+struct Table {
+    table: Vec<u8>,
+    keys: Vec<u8>,
+    count: usize,
+}
+
+#[total]
+fn table_ends(table: &Table, i: usize) -> Option<(u64, u64)> {
+    if i >= table.count {
+        return None;
+    }
+    if i > table.table.len() / 16 {
+        return None;
+    }
+    let at = i * 16;
+    let key_end = match get_u64(&table.table, at) {
+        Some(v) => v,
+        None => return None,
+    };
+    let postings_end = match get_u64(&table.table, at + 8) {
+        Some(v) => v,
+        None => return None,
+    };
+    Some((key_end, postings_end))
+}
+
+#[total]
+fn table_starts(table: &Table, i: usize) -> Option<(u64, u64)> {
+    if i == 0 {
+        Some((0, 0))
+    } else {
+        table_ends(table, i - 1)
+    }
+}
+
+#[total]
+fn table_key<'a>(table: &'a Table, i: usize) -> Option<&'a [u8]> {
+    if i >= table.count {
+        return None;
+    }
+    let start_pair = match table_starts(table, i) {
+        Some(p) => p,
+        None => return None,
+    };
+    let end_pair = match table_ends(table, i) {
+        Some(p) => p,
+        None => return None,
+    };
+    let start = start_pair.0;
+    let end = end_pair.0;
+    if start > end {
+        return None;
+    }
+    if end > table.keys.len() as u64 {
+        return None;
+    }
+    let s = start as usize;
+    let e = end as usize;
+    Some(&table.keys[s..e])
+}
+
+#[total]
+fn table_postings_range(table: &Table, i: usize) -> Option<(u64, u64)> {
+    if i >= table.count {
+        return None;
+    }
+    let start_pair = match table_starts(table, i) {
+        Some(p) => p,
+        None => return None,
+    };
+    let end_pair = match table_ends(table, i) {
+        Some(p) => p,
+        None => return None,
+    };
+    let start = start_pair.1;
+    let end = end_pair.1;
+    if end < start {
+        return None;
+    }
+    Some((start, end - start))
+}
+
+#[total]
+fn parse_table(header: &Header, table_bytes: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError> {
+    if header.key_count > table_bytes.len() as u64 {
+        return Err(RunError::BadTable);
+    }
+    let count = header.key_count as usize;
+    match count.checked_mul(ENTRY_LEN) {
+        Some(need) => {
+            if need != table_bytes.len() {
+                return Err(RunError::BadTable);
+            }
+        }
+        None => return Err(RunError::BadTable),
+    }
+    if keys.len() as u64 != header.keys_len {
+        return Err(RunError::BadTable);
+    }
+    if fnv1a_more(fnv1a(&table_bytes), &keys) != header.table_sum {
+        return Err(RunError::BadSum);
+    }
+    let checked = Table {
+        table: table_bytes,
+        keys,
+        count,
+    };
+    let mut key_start: u64 = 0;
+    let mut postings_start: u64 = 0;
+    let mut i = 0usize;
+    while i < count {
+        let ends = match table_ends(&checked, i) {
+            Some(e) => e,
+            None => return Err(RunError::BadTable),
+        };
+        let key_end = ends.0;
+        let postings_end = ends.1;
+        if key_end < key_start || key_end > header.keys_len {
+            return Err(RunError::BadTable);
+        }
+        if postings_end <= postings_start || postings_end > header.postings_len {
+            return Err(RunError::BadTable);
+        }
+        if i > 0 {
+            let before = match table_key(&checked, i - 1) {
+                Some(k) => k,
+                None => return Err(RunError::BadTable),
+            };
+            let this = match table_key(&checked, i) {
+                Some(k) => k,
+                None => return Err(RunError::BadTable),
+            };
+            if !bytes_lt(before, this) {
+                return Err(RunError::BadTable);
+            }
+        }
+        key_start = key_end;
+        postings_start = postings_end;
+        i += 1;
+    }
+    if key_start != header.keys_len || postings_start != header.postings_len {
+        return Err(RunError::BadTable);
+    }
+    Ok(checked)
+}
+
+/// Decodes one postings list. Never empty.
+#[total]
+pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError> {
+    let ids = match get_ids(bytes) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if ids.len() == 0 {
+        return Err(RunError::BadIds);
+    }
+    Ok(ids)
+}
+
+#[total]
+fn check_data(data: &RunData) -> Result<(), RunError> {
+    if !is_ascending(&data.removed) || !is_ascending(&data.ids) {
+        return Err(RunError::NotSorted);
+    }
+    if intersect(&data.removed, &data.ids).len() != 0 {
+        return Err(RunError::BadMembership);
+    }
+    let n = data.entries.len();
+    let mut i = 0usize;
+    while i < n {
+        if i > 0 && !bytes_lt(&data.entries[i - 1].key, &data.entries[i].key) {
+            return Err(RunError::NotSorted);
+        }
+        if data.entries[i].ids.len() == 0 || !is_ascending(&data.entries[i].ids) {
+            return Err(RunError::NotSorted);
+        }
+        if !is_subset(&data.entries[i].ids, &data.ids) {
+            return Err(RunError::BadMembership);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The file of a run. `Err` when `data` breaks the rules of a run.
+#[total]
+pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError> {
+    match check_data(data) {
+        Ok(()) => {}
+        Err(e) => return Err(e),
+    }
+    let mut removed: Vec<u8> = Vec::new();
+    put_ids(&mut removed, &data.removed);
+    let mut ids: Vec<u8> = Vec::new();
+    put_ids(&mut ids, &data.ids);
+    let mut table: Vec<u8> = Vec::new();
+    let mut keys: Vec<u8> = Vec::new();
+    let mut postings: Vec<u8> = Vec::new();
+    let n = data.entries.len();
+    let mut i = 0usize;
+    while i < n {
+        append_bytes(&mut keys, &data.entries[i].key);
+        put_ids(&mut postings, &data.entries[i].ids);
+        put_u64(&mut table, keys.len() as u64);
+        put_u64(&mut table, postings.len() as u64);
+        i += 1;
+    }
+    let header = Header {
+        kind: data.kind,
+        id_count: data.ids.len() as u64,
+        ids_len: ids.len() as u64,
+        removed_count: data.removed.len() as u64,
+        removed_len: removed.len() as u64,
+        key_count: data.entries.len() as u64,
+        keys_len: keys.len() as u64,
+        postings_len: postings.len() as u64,
+        ids_sum: fnv1a(&ids),
+        removed_sum: fnv1a(&removed),
+        table_sum: fnv1a_more(fnv1a(&table), &keys),
+        postings_sum: fnv1a(&postings),
+    };
+    let mut out = encode_header(&header);
+    append_bytes(&mut out, &removed);
+    append_bytes(&mut out, &ids);
+    append_bytes(&mut out, &table);
+    append_bytes(&mut out, &keys);
+    append_bytes(&mut out, &postings);
+    Ok(out)
+}
+
+/// Decodes a whole run and checks lengths, checksums, order, and membership.
+#[total]
+pub fn parse_run(bytes: &[u8]) -> Result<RunData, RunError> {
+    let header = match parse_header(bytes) {
+        Ok(h) => h,
+        Err(e) => return Err(e),
+    };
+    let at = match layout(&header) {
+        Ok(l) => l,
+        Err(e) => return Err(e),
+    };
+    if at.file_len != bytes.len() as u64 {
+        return Err(RunError::BadLength);
+    }
+    let removed_bytes = match section(bytes, at.removed_at, header.removed_len) {
+        Ok(s) => s,
+        Err(e) => return Err(e),
+    };
+    let removed = match parse_id_section(removed_bytes, header.removed_count, header.removed_sum) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let ids_bytes = match section(bytes, at.ids_at, header.ids_len) {
+        Ok(s) => s,
+        Err(e) => return Err(e),
+    };
+    let ids = match parse_id_section(ids_bytes, header.id_count, header.ids_sum) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if intersect(&removed, &ids).len() != 0 {
+        return Err(RunError::BadMembership);
+    }
+    let table_bytes = match section(bytes, at.table_at, at.table_len) {
+        Ok(s) => copy_bytes(s),
+        Err(e) => return Err(e),
+    };
+    let key_bytes = match section(bytes, at.keys_at, header.keys_len) {
+        Ok(s) => copy_bytes(s),
+        Err(e) => return Err(e),
+    };
+    let table = match parse_table(&header, table_bytes, key_bytes) {
+        Ok(t) => t,
+        Err(e) => return Err(e),
+    };
+    let postings = match section(bytes, at.postings_at, header.postings_len) {
+        Ok(s) => s,
+        Err(e) => return Err(e),
+    };
+    if fnv1a(postings) != header.postings_sum {
+        return Err(RunError::BadSum);
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut i = 0usize;
+    let count = table.count;
+    while i < count {
+        let key = match table_key(&table, i) {
+            Some(k) => copy_bytes(k),
+            None => return Err(RunError::BadTable),
+        };
+        let range = match table_postings_range(&table, i) {
+            Some(r) => r,
+            None => return Err(RunError::BadTable),
+        };
+        let posted_bytes = match section(postings, range.0, range.1) {
+            Ok(s) => s,
+            Err(e) => return Err(e),
+        };
+        let posted = match parse_postings(posted_bytes) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        if !is_subset(&posted, &ids) {
+            return Err(RunError::BadMembership);
+        }
+        entries.push(Entry { key, ids: posted });
+        i += 1;
+    }
+    Ok(RunData {
+        kind: header.kind,
+        removed,
+        ids,
+        entries,
+    })
+}
+
+#[total]
+fn sort_ids(ids: &mut Vec<u64>) {
+    let n = ids.len();
+    let mut i = 1usize;
+    while i < n {
+        let value = ids[i];
+        let mut j = i;
+        while j > 0 && ids[j - 1] > value {
+            ids[j] = ids[j - 1];
+            j -= 1;
+        }
+        ids[j] = value;
+        i += 1;
+    }
+}
+
+#[total]
+fn dedup_ids(ids: &Vec<u64>) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let n = ids.len();
+    let mut i = 0usize;
+    while i < n {
+        if out.len() == 0 || out[out.len() - 1] != ids[i] {
+            out.push(ids[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+impl RunBuilder {
+    #[total]
+    pub fn new(kind: u32) -> RunBuilder {
+        RunBuilder {
+            kind,
+            state: Vec::new(),
+            posted: Vec::new(),
+        }
+    }
+
+    #[total]
+    fn state_at(&self, id: u64) -> Option<usize>
+        ensures bound { (i : _) → result ≡ Some i → i < length self.now.state }
+    {
+        let n = self.state.len();
+        let mut i = 0usize;
+        while i < n {
+            if self.state[i].id == id {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn posted_at(&self, key: &[u8]) -> Option<usize>
+        ensures bound { (i : _) → result ≡ Some i → i < length self.now.posted }
+    {
+        let n = self.posted.len();
+        let mut i = 0usize;
+        while i < n {
+            if bytes_eq(&self.posted[i].key, key) {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn insert_state(&mut self, id: u64, present: bool) -> Option<bool> {
+        let n = self.state.len();
+        let mut i = 0usize;
+        while i < n {
+            if self.state[i].id == id {
+                let was = self.state[i].present;
+                self.state[i].present = present;
+                return Some(was);
+            }
+            if self.state[i].id > id {
+                break;
+            }
+            i += 1;
+        }
+        // Insert at i by shifting the tail.
+        self.state.push(DocState { id, present });
+        let mut j = self.state.len() - 1;
+        while j > i {
+            let prev = self.state[j - 1];
+            self.state[j] = prev;
+            j -= 1;
+        }
+        self.state[i] = DocState { id, present };
+        None
+    }
+
+    #[total]
+    fn unpost(&mut self, id: u64) {
+        let n = self.posted.len();
+        let mut kept: Vec<Entry> = Vec::new();
+        let mut i = 0usize;
+        while i < n {
+            let mut ids: Vec<u64> = Vec::new();
+            let m = self.posted[i].ids.len();
+            let mut k = 0usize;
+            while k < m {
+                if self.posted[i].ids[k] != id {
+                    ids.push(self.posted[i].ids[k]);
+                }
+                k += 1;
+            }
+            if ids.len() != 0 {
+                kept.push(Entry {
+                    key: copy_bytes(&self.posted[i].key),
+                    ids,
+                });
+            }
+            i += 1;
+        }
+        self.posted = kept;
+    }
+
+    /// Starts document `id` afresh.
+    #[total]
+    pub fn put(&mut self, id: u64) {
+        match self.insert_state(id, true) {
+            Some(true) => self.unpost(id),
+            _ => {}
+        }
+    }
+
+    /// Posts document `id` under `key`.
+    #[total]
+    pub fn post(&mut self, key: &[u8], id: u64) {
+        match self.state_at(id) {
+            Some(at) => {
+                if !self.state[at].present {
+                    self.state[at].present = true;
+                }
+            }
+            None => {
+                self.insert_state(id, true);
+            }
+        }
+        match self.posted_at(key) {
+            Some(at) => {
+                self.posted[at].ids.push(id);
+            }
+            None => {
+                let mut ids: Vec<u64> = Vec::new();
+                ids.push(id);
+                let entry = Entry {
+                    key: copy_bytes(key),
+                    ids,
+                };
+                // Insert in key order.
+                let n = self.posted.len();
+                let mut i = 0usize;
+                while i < n && bytes_lt(&self.posted[i].key, key) {
+                    i += 1;
+                }
+                self.posted.push(entry);
+                let mut j = self.posted.len() - 1;
+                while j > i {
+                    let prev_key = copy_bytes(&self.posted[j - 1].key);
+                    let prev_ids = copy_ids(&self.posted[j - 1].ids);
+                    self.posted[j] = Entry {
+                        key: prev_key,
+                        ids: prev_ids,
+                    };
+                    j -= 1;
+                }
+                self.posted[i] = Entry {
+                    key: copy_bytes(key),
+                    ids: {
+                        let mut one: Vec<u64> = Vec::new();
+                        one.push(id);
+                        one
+                    },
+                };
+            }
+        }
+    }
+
+    /// The batch as a run.
+    #[total]
+    pub fn data(&self) -> RunData {
+        let mut removed: Vec<u64> = Vec::new();
+        let mut ids: Vec<u64> = Vec::new();
+        let n = self.state.len();
+        let mut i = 0usize;
+        while i < n {
+            if self.state[i].present {
+                ids.push(self.state[i].id);
+            } else {
+                removed.push(self.state[i].id);
+            }
+            i += 1;
+        }
+        let mut entries: Vec<Entry> = Vec::new();
+        let m = self.posted.len();
+        let mut k = 0usize;
+        while k < m {
+            let mut sorted = copy_ids(&self.posted[k].ids);
+            sort_ids(&mut sorted);
+            let unique = dedup_ids(&sorted);
+            if unique.len() != 0 {
+                entries.push(Entry {
+                    key: copy_bytes(&self.posted[k].key),
+                    ids: unique,
+                });
+            }
+            k += 1;
+        }
+        RunData {
+            kind: self.kind,
+            removed,
+            ids,
+            entries,
+        }
+    }
+}

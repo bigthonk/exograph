@@ -13,5 +13,6 @@ pub mod Strings
 pub mod Drift
 pub mod Rows
 pub mod Codec
+pub mod Run
 
 pub ruleset default_tactic = (with_elements, append_assoc)
