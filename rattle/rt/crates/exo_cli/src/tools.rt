@@ -135,9 +135,7 @@ impl ToolSource for NoTools {
 /// from a refusal of the contract.
 #[unconfined]
 pub fn not_built(name: &str) -> ToolError {
-    ToolError::refused(&format!(
-        "the {name} tool is not built into this exograph binary yet: this build answers status and nothing else"
-    ))
+    ToolError::refused(&crate::seam::not_built_message(name))
     .with("not_built", Value::Bool(true))
     .with("tool", Value::from(name))
 }
@@ -153,43 +151,23 @@ pub fn tool_error(e: &exo_access::Error) -> ToolError {
 
 /// The texts the root's directory is known by, longest first: as given and as the
 /// file system resolves it, without a trailing separator. An error to a client says
-/// `<root>` instead (the reference's `without_root_paths`).
+/// `<root>` instead (the reference's `without_root_paths`). This reads the file
+/// system; [`crate::seam::root_order`] trims, keeps and orders.
 #[unconfined]
 pub fn root_texts(root_dir: &Path) -> Vec<String> {
-    let mut texts: Vec<String> = Vec::new();
-    let resolved = std::fs::canonicalize(root_dir).ok();
-    for path in [resolved, Some(root_dir.to_path_buf())] {
-        if let Some(path) = path {
-            let lossy = path.to_string_lossy();
-            let text = lossy.trim_end_matches(['/', '\\']).to_string();
-            if text.len() > 1 && !texts.contains(&text) {
-                texts.push(text);
-            }
-        }
+    let mut found: Vec<String> = Vec::new();
+    if let Ok(resolved) = std::fs::canonicalize(root_dir) {
+        found.push(resolved.to_string_lossy().into_owned());
     }
-    // Longest first; equal lengths keep their order.
-    let mut i = 1;
-    while i < texts.len() {
-        let mut j = i;
-        while j > 0 && texts[j - 1].len() < texts[j].len() {
-            texts.swap(j - 1, j);
-            j -= 1;
-        }
-        i += 1;
-    }
-    texts
+    found.push(root_dir.to_string_lossy().into_owned());
+    crate::seam::root_order(&found)
 }
 
-/// `text` with every occurrence of the root's directory replaced by `<root>`.
+/// `text` with every occurrence of the root's directory replaced by `<root>`
+/// ([`crate::seam::without_root`]).
 #[unconfined]
 pub fn without_root(text: &str, roots: &[String]) -> String {
-    let mut out = text.to_string();
-    for root in roots {
-        if !root.is_empty() {
-            out = out.replace(root.as_str(), "<root>");
-        }
-    }
-    out
+    crate::seam::without_root(text, roots)
 }
 
 /// A tool's error as a client may see it: wherever its message, or a text member
@@ -365,13 +343,7 @@ impl<S: ToolSet> Tools for SessionTools<S> {
         match fit::fit_or_size(&mut fitted) {
             Ok(()) => Ok(value_from_rt(&fitted)),
             // Nothing left to cut: locations alone fill the cap. Nothing is served.
-            Err(size) => Err(ToolError::invalid(
-                "arguments",
-                &format!(
-                    "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
-                    fit::ANSWER_MAX_BYTES
-                ),
-            )),
+            Err(size) => Err(ToolError::invalid("arguments", &crate::seam::too_big_message(size))),
         }
     }
 }

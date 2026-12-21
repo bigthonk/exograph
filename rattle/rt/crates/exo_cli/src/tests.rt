@@ -664,6 +664,27 @@ fn init_asks_which_person_when_the_root_does_not_say() {
 
 #[test]
 #[unconfined]
+fn the_root_texts_are_trimmed_kept_once_and_longest_first() {
+    use crate::seam::{root_order, trim_separators};
+    let s = |text: &str| text.to_string();
+    assert_eq!(trim_separators("/a/b//\\"), "/a/b");
+    assert_eq!(trim_separators("///"), "");
+    assert_eq!(trim_separators("é/"), "é");
+    // Equal lengths keep their order; longer comes first; repeats and texts of one byte
+    // or none are dropped.
+    assert_eq!(root_order(&[s("/a/b/"), s("/c/d")]), vec![s("/a/b"), s("/c/d")]);
+    assert_eq!(root_order(&[s("/c/d"), s("/a/b")]), vec![s("/c/d"), s("/a/b")]);
+    assert_eq!(root_order(&[s("/a"), s("/a/b/c")]), vec![s("/a/b/c"), s("/a")]);
+    assert_eq!(root_order(&[s("/x/y"), s("/x/y//")]), vec![s("/x/y")]);
+    assert_eq!(root_order(&[s("/"), s("x"), s("//")]), Vec::<String>::new());
+    assert_eq!(
+        root_order(&[s("/aa"), s("/bbbb"), s("/cc"), s("/dddd")]),
+        vec![s("/bbbb"), s("/dddd"), s("/aa"), s("/cc")]
+    );
+}
+
+#[test]
+#[unconfined]
 fn the_write_vaults_put_the_default_first() {
     use crate::status_plan::write_vault_order;
     let s = |text: &str| text.to_string();

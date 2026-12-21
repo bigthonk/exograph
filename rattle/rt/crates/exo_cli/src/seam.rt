@@ -1,0 +1,198 @@
+//! The texts of the tool seam and of the servers, in plain Rattle. Every function here
+//! is `#[total]` and does no IO.
+//!
+//! - [`root_order`] and [`without_root`] take the root's place on this machine out of
+//!   what a client sees.
+//! - [`take_line`] is the line buffer of the `exograph: ` log writer, and
+//!   [`log_line`] is one line of the HTTP server's log.
+//! - The rest are the messages `tools.rt` and `serve.rt` give, with a value quoted as
+//!   the twin's `{:?}` quotes it ([`crate::args::quote_debug`]).
+
+use crate::args::quote_debug;
+use crate::fit::ANSWER_MAX_BYTES;
+use crate::init_plan::push_decimal;
+
+/// What a client sees where an error named the root's directory.
+pub const ROOT_MARK: &str = "<root>";
+
+/// What starts each line the servers log.
+pub const LOG_PREFIX: &str = "exograph: ";
+
+/// `text` without the `/` and `\` at its end.
+#[total]
+pub fn trim_separators(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut end = bytes.len();
+    'end: while end > 0 && (bytes[end - 1] == b'/' || bytes[end - 1] == b'\\') {
+        end -= 1;
+    }
+    match text.get(..end) {
+        Some(kept) => String::from(kept),
+        None => String::new(),
+    }
+}
+
+/// The texts a root's directory is known by, from its places as found (as resolved
+/// first, then as given): each without a trailing separator, kept when it is longer
+/// than one byte, once, then longest first, with equal lengths in their order.
+#[total]
+pub fn root_order(found: &[String]) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for place in found {
+        let text = trim_separators(place);
+        if text.len() > 1 && !holds(&texts, &text) {
+            texts.push(text);
+        }
+    }
+    longest_first(texts)
+}
+
+/// Whether `texts` holds `text`.
+#[total]
+fn holds(texts: &[String], text: &str) -> bool {
+    for kept in texts {
+        if kept.as_str() == text {
+            return true;
+        }
+    }
+    false
+}
+
+/// `texts` longest first; equal lengths keep their order. The twin's insertion sort.
+#[total]
+fn longest_first(texts: Vec<String>) -> Vec<String> {
+    let mut texts = texts;
+    let mut i = 1;
+    'outer: while i < texts.len() {
+        let mut j = i;
+        'inner: while j > 0 && texts[j - 1].len() < texts[j].len() {
+            texts.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+    texts
+}
+
+/// `text` with every occurrence of `from` replaced by `<root>`, from the left and
+/// without overlaps, as `str::replace`. An empty `from` changes nothing.
+#[total]
+pub fn replace_root(text: &str, from: &str) -> String {
+    if from.is_empty() {
+        return String::from(text);
+    }
+    let mut out = String::new();
+    let mut first = true;
+    for piece in text.split(from) {
+        if !first {
+            out.push_str(ROOT_MARK);
+        }
+        out.push_str(piece);
+        first = false;
+    }
+    out
+}
+
+/// `text` with every occurrence of each of `roots`, in turn, replaced by `<root>`.
+#[total]
+pub fn without_root(text: &str, roots: &[String]) -> String {
+    let mut out = String::from(text);
+    for root in roots {
+        out = replace_root(&out, root);
+    }
+    out
+}
+
+/// Adds `byte` to the pending `line`. At a line end, gives the whole line with
+/// `exograph: ` before it, and empties `line`.
+#[total]
+pub fn take_line(line: &mut Vec<u8>, byte: u8) -> Option<Vec<u8>> {
+    line.push(byte);
+    if byte != b'\n' {
+        return None;
+    }
+    let mut whole: Vec<u8> = Vec::new();
+    for b in LOG_PREFIX.as_bytes() {
+        whole.push(*b);
+    }
+    for b in line.iter() {
+        whole.push(*b);
+    }
+    line.clear();
+    Some(whole)
+}
+
+/// One line of a server's log: `exograph: `, the text, a line end.
+#[total]
+pub fn log_line(text: &str) -> String {
+    let mut whole = String::new();
+    whole.push_str(LOG_PREFIX);
+    whole.push_str(text);
+    whole.push('\n');
+    whole
+}
+
+/// The first line the stdio server logs.
+#[total]
+pub fn serving_line(root: &str, role: &str) -> String {
+    let mut out = String::from("serving ");
+    out.push_str(root);
+    out.push_str(" as ");
+    out.push_str(role);
+    out.push('\n');
+    out
+}
+
+/// The refusal of a tool no tool set answered.
+#[total]
+pub fn not_built_message(name: &str) -> String {
+    let mut out = String::from("the ");
+    out.push_str(name);
+    out.push_str(" tool is not built into this exograph binary yet: this build answers status and nothing else");
+    out
+}
+
+/// The refusal of an answer that is still over the cap after every cut.
+#[total]
+pub fn too_big_message(size: usize) -> String {
+    let mut out = String::from("the answer is ");
+    push_decimal(&mut out, size);
+    out.push_str(" bytes of JSON even with its text and lists cut, more than the ");
+    push_decimal(&mut out, ANSWER_MAX_BYTES);
+    out.push_str(" an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise");
+    out
+}
+
+/// `--http` that is not an address; `why` is what the resolver said.
+#[total]
+pub fn not_an_address(addr: &str, why: &str) -> String {
+    let mut out = quote_debug(addr);
+    out.push_str(" is not an address: ");
+    out.push_str(why);
+    out
+}
+
+/// `--http` that names no address.
+#[total]
+pub fn names_no_address(addr: &str) -> String {
+    let mut out = quote_debug(addr);
+    out.push_str(" names no address");
+    out
+}
+
+/// An address that is not loopback, without `--allow-remote`. `shown` is the address
+/// as the twin prints it.
+#[total]
+pub fn not_loopback(shown: &str) -> String {
+    let mut out = String::from(shown);
+    out.push_str(" is not a loopback address; pass --allow-remote to serve on it, and terminate TLS in front of the server");
+    out
+}
+
+/// An `--allowed-host` value that is not a host.
+#[total]
+pub fn not_a_host(value: &str) -> String {
+    let mut out = quote_debug(value);
+    out.push_str(" is not a host name, IP address or host:port");
+    out
+}

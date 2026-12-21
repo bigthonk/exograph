@@ -12,7 +12,8 @@ from Rattle.exo_cli_rt.crate.given use
     fit-cut_longest_list-given, fit-cut_top_list-given, fit-drop_tail-given, fit-fit_answer-given,
     fit-longest_list-given, fit-saves-given, fit-shorten-given, fit-shorten_strings-given, fit-string_lens-given,
     fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type,
-    init_plan-push_decimal-given, init_plan-rows_fail-given, status_plan-segment_match-given
+    init_plan-push_decimal-given, init_plan-rows_fail-given, status_plan-segment_match-given,
+    seam-trim_separators-given, seam-longest_first-given
 use Rattle.exo_cli_rt.crate.given as given
 from Rattle.exo_json_rt.specs use keys_of
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
@@ -329,4 +330,21 @@ status_plan-segment_match = record {
     (now.n ≡ length now.pattern.now) × (now.i < length now.text.now)
     × (now.j ≤ now.row-end) × (now.row-end ≡ now.n)
     × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1);
+}
+
+-- src/seam.rt: the cursor of the trim, and the insertion sort's two cursors, stay in
+-- bounds; a swap keeps the length.
+abbrev pub seam-trim_separators {𝓁} : seam-trim_separators-given {𝓁, _}
+seam-trim_separators = record {
+  end = λ now. now.end ≤ length now.bytes.now;
+  end-measure = λ now. now.end;
+}
+
+abbrev pub seam-longest_first {𝓁} : seam-longest_first-given {𝓁, _}
+seam-longest_first = record {
+  outer = λ now. (1 ≤ now.i) × (length now.texts ≡ length now.texts-initial);
+  outer-measure = λ now. length now.texts - now.i;
+  inner = λ now.
+    (now.j ≤ now.i) × (now.i < length now.texts) × (length now.texts ≡ length now.texts-initial);
+  inner-measure = λ now. now.j;
 }

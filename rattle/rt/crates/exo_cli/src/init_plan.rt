@@ -199,7 +199,7 @@ fn column(client: Client) -> &'static str {
 
 /// Appends `n` in decimal.
 #[total]
-fn push_decimal(out: &mut String, n: usize) {
+pub(crate) fn push_decimal(out: &mut String, n: usize) {
     let mut digits: Vec<u8> = Vec::new();
     let mut rest = n;
     'digits: loop {
