@@ -355,8 +355,8 @@ core-insert_block-returns-clause-inserted known =
         (sym (middle ∙ built)) known.assemble-insert.ensures.shape
 
 
--- ---- `locate`: the path is the vault's directory, a `/` unless that ends with one,
--- and the note.
+-- ---- `locate`: the path is some base, then a `/` unless the base is empty or ends
+-- with one, then the note. Which directory the base is, no clause says.
 
 
 -- The separator that `joined` puts in is the one `cond` picks.

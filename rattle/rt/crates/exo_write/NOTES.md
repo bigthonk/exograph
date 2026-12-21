@@ -65,7 +65,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `Error::Io`, and each field of an `Author`.
 - `chars`, `skeleton`, `skeleton_table`, `error` and `validate` are plain. Every function
   in the first three is `#[total]`; in `error`, the constructors but `io` (it formats
-  the `std::io::Error`), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
+  the `std::io::Error`; total since step 5), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
   `relation_line` (step 3: they call the `Titles` trait and the types, still in the
   dialect).
 - `skeleton` scans its tables in order instead of the twin's binary search, so that the
@@ -151,9 +151,10 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   key also move on by at least one byte when they succeed (`shrinks`). Each `loop` and
   `while` of the reader has as its measure what is left to read, `length bytes - at`;
   the `for` loops (`ident`, `hex4`, `record` by position) need no measure, only the
-  invariant that the bytes are kept and the position does not move back. `skip_value`'s outer loop
-  notes where a round began (`mark`); its inner loop, which closes brackets, starts past
-  `mark` and keeps so, so each round eats a byte even when the inner loop runs.
+  invariant that the bytes are kept and the position does not move back.
+  `skip_value`'s outer loop notes where a round began (`mark`, read only by the
+  proof); its inner loop, which closes brackets, starts past `mark` and keeps so, so
+  each round eats a byte even when the inner loop runs.
 - `Fields::read` (the trait) promises `keeps` of the reader it is given, so the generic
   `list` and `record` loops get their measures without knowing the type they read. A
   generic total function assumes its bounds' methods end, so each caller at a type
@@ -177,6 +178,10 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   note) ≡ false`; so the note does not start with `/` either). `proofs/Lib.antt` shows
   it from std's `Path::join` contract (`joined_relative`: a path that does not start
   with `/` is put after the base, not in its place).
+- The twin's `locate` does not check the note itself; this one does, so a caller that
+  hands it an unchecked note gets `check_note_path`'s refusal before any look at the
+  file system, where the twin would walk it. Every caller checks first, so no answer
+  differs.
 - Also `#[total]` now, with no change to their bodies: `authors::implicit_author`,
   `config_identities` and `session_author`, and `error::Error::io` and
   `Display::fmt` for `Error`.
@@ -295,9 +300,11 @@ goal is closed with `proved = False`, and there is no axiom.
   function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures
   `specs.paths.IsRename`.
 - `File::sync_all` has no durability contract: `library/std/src/fs/control.rt`.
-- A `#[total]` mark on a type does not cover a derived `Debug` (a macro); the trial
-  refuses the mark there. A derived `Default` is not total either, so a generic total
-  function bound by `Default` needs it written out (`logjson`'s four raw types).
+- A `#[total]` mark on a type makes its standard derives total, but it is all or
+  nothing: it does not cover a derived `Debug` (a macro), and the trial refuses the
+  mark on a type that derives one. A derived `Default` on a type without the mark is not
+  total, so a generic total function bound by `Default` needs it written out on types
+  that keep a derived `Debug` (`logjson`'s four raw types).
 - No lemma or example answers the `finite` goal of a `for` loop over a `Vec`'s
   `IntoIter` (`remaining.at_most < endless`).
 - `str::split` yields an iterator (`specs.split.searching`,
