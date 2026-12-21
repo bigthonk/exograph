@@ -5,8 +5,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from native.Nat use mod-eq_of_lt, mod-lt, pow-add, pow-suc, pow-zero
 from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmod, cmul, cmul-l, cof
-from Rattle.exo_x25519_rt.crate.proofs.Group use dec
 from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.PH use dec
 from Rattle.exo_x25519_rt.crate.proofs.Primes use p25519
 from Rattle.exo_x25519_rt.specs.Curve use
     Inverts, Lifts, addm, curve_a, curve_b, mulm, on_curve, twist_b
