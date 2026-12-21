@@ -1,17 +1,19 @@
 -- The goals of src/bits.rt: a `Bits` stands for the bits that it has not taken
 -- (specs.unread), and its methods take them from the front as specs/Bits.antt says.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
 mod Reading {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
 from Rattle.exo_inflate_rt.crate.proofs.Reader use
-    bits-drop, drop-lsb, length-lsb, lsb-append, number-lsb, number-short
-from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, number
+    bits-drop, drop-lsb, from-lsb, length-lsb, lsb-append, lsb-mod, lsb-split, number-lsb, number-short
+from Rattle.exo_inflate_rt.crate.proofs.Words use append-same
+from Rattle.exo_inflate_rt.specs.Bits use bits, from_lsb, lsb, number
+from Rattle.exo_inflate_rt.specs.Codes use Starts
 from Rattle.exo_inflate_rt.specs.Claims use unread
 from native.Bits use bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
-from native.List use drop, drop-append_of_le, drop_of_length-le, get_elem?, get_or, length
+from native.List use drop, drop-append_of_le, drop_of_length-le, get_elem?, get_or, length, length-append
 from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul_right, pow-add
 from native.Numerals use add-one
 from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
@@ -130,4 +132,73 @@ bits-impl-Bits-take-returns-in_err-skip-clause-twin known = λ few_bits.
                 (take-short s1.word s1.count s1.next known.args.n known.args.input.now ended short)
         ]
       | inr big ↦ absurd omega
+    ]
+
+-- ---- starts_with: the low `n` bits of the word, read from the front
+
+pub starts-yes : (w c next n x : ℕ) (input : List ℕ)
+    → n ≤ c → w % 2 ^ n ≡ x → Starts (unread w c next input) (lsb n x)
+starts-yes w c next n x input le low =
+    let sum : c ≡ n + (c - n) = omega in
+    let split : lsb c w ≡ lsb n w ++ lsb (c - n) (w / 2 ^ n) = ap (λ k. lsb k w) sum ∙ lsb-split n (c - n) w in
+    let front : lsb n w ≡ lsb n x = rw (← low) (lsb-mod n w) in
+    (lsb (c - n) (w / 2 ^ n) ++ bits (drop next input),
+     rw (split, front) (append_assoc (lsb n x) (lsb (c - n) (w / 2 ^ n)) (bits (drop next input))))
+
+pub starts-low : (w c next n x : ℕ) (input : List ℕ)
+    → n ≤ c → x < 2 ^ n → Starts (unread w c next input) (lsb n x) → w % 2 ^ n ≡ x
+starts-low w c next n x input le small (rest, is) =
+    let sum : c ≡ n + (c - n) = omega in
+    let split : lsb c w ≡ lsb n w ++ lsb (c - n) (w / 2 ^ n) = ap (λ k. lsb k w) sum ∙ lsb-split n (c - n) w in
+    let both : lsb n w ++ (lsb (c - n) (w / 2 ^ n) ++ bits (drop next input)) ≡ lsb n x ++ rest =
+      sym (append_assoc (lsb n w) (lsb (c - n) (w / 2 ^ n)) (bits (drop next input))) ∙ rw split at is in
+    let same = (append-same _ _ _ _ (length-lsb n w ∙ sym (length-lsb n x)) both).0 in
+    sym (from-lsb n w) ∙ ap from_lsb same ∙ from-lsb n x ∙ mod-eq_of_lt small
+
+pub starts-short : (w c next n x : ℕ) (input : List ℕ)
+    → length input ≤ next → c < n → Starts (unread w c next input) (lsb n x) → ⊥
+starts-short w c next n x input ended few (rest, is) =
+    let empty : drop next input ≡ [] = drop_of_length-le input ended in
+    let all : unread w c next input ≡ lsb c w = rw empty (append-nil (lsb c w)) in
+    let lens = ap length (rw all at is) in
+    omega (rw (length-append (lsb n x) rest, length-lsb c w, length-lsb n x) at lens)
+
+-- the mask `(1 << len) - 1` keeps the low `len` bits
+mask : (w n : ℕ) → n ≤ 15 → bit_and w (1 * 2 ^ n % 2 ^ 64 - 1) ≡ w % 2 ^ n
+mask w n small =
+    let lt : 2 ^ n < 2 ^ 64 = two-pow-lt-two-pow n 64 omega in
+    let fits : 1 * 2 ^ n % 2 ^ 64 ≡ 2 ^ n = mod-eq_of_lt (omega lt) ∙ omega in
+    rw fits (bit_and-two-pow-sub-one n w)
+
+pub bits-impl-Bits-starts_with-returns-clause-yes :
+    needs.bits-impl-Bits-starts_with-returns-clause-yes-goal
+bits-impl-Bits-starts_with-returns-clause-yes known = λ yes.
+    let s = known.args.self.now in
+    let n = known.args.len in
+    elim known.after-if-len-count.branch [
+      | inl way ↦
+          (way.if-len-count.is,
+           starts-yes s.word s.count s.next n known.args.word known.args.input.now way.if-len-count.is
+             (sym (mask s.word n known.requires.0) ∙ way.if-word-word.is))
+      | inr way ↦ let bad : false ≡ true = rw (way.value-is) at yes in absurd cc
+    ]
+
+pub bits-impl-Bits-starts_with-returns-clause-no :
+    needs.bits-impl-Bits-starts_with-returns-clause-no-goal
+bits-impl-Bits-starts_with-returns-clause-no known = λ no starts.
+    let s = known.args.self.now in
+    let n = known.args.len in
+    let input = known.args.input.now in
+    elim known.after-if-len-count.branch [
+      | inl way ↦ let bad : true ≡ false = rw (way.value-is) at no in absurd cc
+      | inr way ↦ elim way.not-then-len-count.branch [
+          | inl few ↦ elim known.requires.2 [
+              | inl many ↦ absurd omega
+              | inr ended ↦ starts-short s.word s.count s.next n known.args.word input ended few.if-len-count.is starts
+            ]
+          | inr other ↦
+              other.if-word-word.is
+                (mask s.word n known.requires.0
+                 ∙ starts-low s.word s.count s.next n known.args.word input other.if-len-count.is known.requires.1 starts)
+        ]
     ]

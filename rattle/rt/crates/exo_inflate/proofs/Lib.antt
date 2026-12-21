@@ -5,6 +5,8 @@ pub mod Checksum
 mod Words
 mod Kraft
 mod Symbols
+mod Building
+pub mod Codes
 mod Reader
 pub mod Reading
 

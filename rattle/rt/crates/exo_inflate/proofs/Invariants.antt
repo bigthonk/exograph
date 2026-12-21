@@ -5,11 +5,13 @@ from Rattle.exo_inflate_rt.crate.given use
     bits-impl-Bits-refill-given,
     checksum-adler32_update-given,
     checksum-crc32_update-given,
+    code-count_of-given,
     code-impl-Code-new-given,
-    code-impl-Code-spread-given,
+    code-impl-Code-symbol-given,
     code-impl-Code-walk-given,
-    code-reversed-given,
     code-shape-given,
+    code-spread-given,
+    code-reversed-given,
     decompress_prefix_to_vec-given,
     deflate-common-given,
     deflate-distance_symbol-given,
@@ -23,7 +25,10 @@ from Rattle.exo_inflate_rt.crate.given use
     inflate-runs-given,
     inflate-symbols-given
 from Rattle.exo_inflate_rt.specs use adler_step, adler_sums, crc_byte, not32, unread
-from native.List use length
+from Rattle.exo_inflate_rt.specs.Bits use lsb, msb
+from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
+from std.List use List, ◌++◌
+from native.List use get_or, length, take
 from std.List use foldl
 from RattleGenerated.Prelude use
     ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
@@ -60,31 +65,53 @@ checksum-crc32_update = record {
 
 abbrev pub code-shape {𝓁} : code-shape-given {𝓁, _}
 code-shape = record {
-  loop-len = λ now.
-      (now.used ≤ 288 * 32768)
-      × (now.ones ≤ 288);
+  loop-at = λ now.
+      (now.used ≡ used (take now.at now.args.lengths.now))
+      × (now.ones ≡ count (take now.at now.args.lengths.now) 1)
+      × ((v : ℕ) → v < now.at → get_or now.args.lengths.now v 0 ≤ 15)
+      × (now.used ≤ now.at * 2 ^ 15)
+      × (now.ones ≤ now.at);
+}
+
+abbrev pub code-count_of {𝓁} : code-count_of-given {𝓁, _}
+code-count_of = record {
+  loop-at = λ now.
+      (now.n ≡ count (take now.at now.args.lengths.now) now.args.len)
+      × (now.n ≤ now.at);
 }
 
 abbrev pub code-impl-Code-new {𝓁} : code-impl-Code-new-given {𝓁, _}
 code-impl-Code-new = record {
-  loop-len = λ now. length now.code.count ≡ 16;
+  loop-len = λ now.
+      (l : ℕ) → l < now.len → get_or now.count l 0 ≡ bl_count now.args.lengths.now l;
   loop-len-2 = λ now.
-      (length now.place ≡ 16)
-      × (length now.word ≡ 16)
-      × (1 ≤ now.len)
-      × (now.len ≤ 16);
+      (l : ℕ) → l < now.len → get_or now.next l 0 ≡ next_code now.args.lengths.now l;
+  loop-len-3 = λ now. ⊤;
   loop-symbol = λ now.
-      (now.symbol ≤ length now.args.lengths.now)
-      × (length now.place ≡ 16)
-      × (length now.word ≡ 16)
-      × (length now.code.symbols ≡ 288)
-      × (now.symbol < 65536);
+      ((l : ℕ) → 1 ≤ l → l ≤ 15
+          → get_or now.next l 0
+            ≡ next_code now.args.lengths.now l + count (take now.symbol now.args.lengths.now) l)
+      × ((s : ℕ) → s < now.symbol → get_or now.kept s 0 ≡ get_or now.args.lengths.now s 0)
+      × ((s : ℕ) → s < now.symbol
+          → (get_or now.words s 0 < 2 ^ get_or now.args.lengths.now s 0)
+            × (lsb (get_or now.args.lengths.now s 0) (get_or now.words s 0)
+                ≡ word now.args.lengths.now s))
+      × ((s : ℕ) → now.symbol ≤ s → get_or now.words s 0 ≡ 0);
 }
 
-abbrev pub code-impl-Code-spread {𝓁} : code-impl-Code-spread-given {𝓁, _}
-code-impl-Code-spread = record {
+abbrev pub code-impl-Code-symbol {𝓁} : code-impl-Code-symbol-given {𝓁, _}
+code-impl-Code-symbol = record {
+  loop-s = λ now.
+      (u : ℕ) → u < now.s → 1 ≤ get_or now.self.now.lengths u 0 → (rest : List ℕ)
+      → unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now
+        ≡ word (take now.self.now.size now.self.now.lengths) u ++ rest
+      → ⊥;
+}
+
+abbrev pub code-spread {𝓁} : code-spread-given {𝓁, _}
+code-spread = record {
   loop-at = λ now.
-      (length now.self.old.fast ≡ 512)
+      (length now.fast.old ≡ 512)
       × (1 ≤ now.len)
       × (now.len ≤ 9)
       × (now.at ≤ 1024);
@@ -109,7 +136,9 @@ code-reversed = record {
       (now.for-counter ≤ now.args.len)
       × (now.args.len ≤ 15)
       × (now.to < 2 ^ now.for-counter)
-      × (now.to < 32768);
+      × (now.to < 32768)
+      × (now.from ≡ now.args.word / 2 ^ now.for-counter)
+      × (lsb now.for-counter now.to ≡ msb now.for-counter now.args.word);
 }
 
 abbrev pub inflate-inflate {𝓁} : inflate-inflate-given {𝓁, _}

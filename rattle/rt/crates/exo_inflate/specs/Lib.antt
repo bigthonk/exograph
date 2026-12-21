@@ -5,6 +5,7 @@ pub mod Checksum
 pub mod Parser
 pub mod Bits
 pub mod Huffman
+pub mod Codes
 pub mod Tables
 pub mod Deflate
 pub mod Zlib

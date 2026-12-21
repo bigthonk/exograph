@@ -93,3 +93,12 @@ bits-drop input next inside = rw (drop-eq-get_or-cons input next 0 inside) refl
 pub bits-append : (a b : List ℕ) → bits (a ++ b) ≡ bits a ++ bits b
 bits-append [] b = refl
 bits-append (x ∷ a) b = rw (bits-append a b) (sym (append_assoc (lsb 8 x) (bits a) (bits b)))
+
+pub lsb-mod : (n w : ℕ) → lsb n w ≡ lsb n (w % 2 ^ n)
+lsb-mod zero w = refl
+lsb-mod (suc n) w =
+    let A = w / 2 % 2 ^ n in
+    let split : w % 2 ^ suc n ≡ A * 2 + w % 2 = mod-two-pow-suc w n in
+    let low : w % 2 ^ suc n % 2 ≡ w % 2 = rw split (omega) in
+    let high : w % 2 ^ suc n / 2 ≡ A = rw split (omega) in
+    rw (low, high, ← lsb-mod n (w / 2)) refl

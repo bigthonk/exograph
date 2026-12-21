@@ -1,0 +1,145 @@
+-- Facts about prefixes of a list of code lengths, for the loops of src/code.rt.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, symbol, used, word
+from Rattle.exo_inflate_rt.specs.Bits use lsb, msb
+from Prim.Native.Nat use bit_and, bit_or
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.Nat use div-div-eq-div-mul, pow-suc
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use Kraft, Short, count-append, count-same, count-other, lt_or_ge, word-is
+from Rattle.exo_inflate_rt.crate.proofs.Symbols use symbol-is, symbol-none
+from Rattle.exo_inflate_rt.crate.proofs.Words use length-msb
+from Rattle.exo_inflate_rt.specs.Codes use Starts
+from native.List use drop, drop_left, get_or-take, length-take_of_le, get_elem?, get_or, get_or-eq_default, get_or-replicate, length, length-replicate, replicate, take, take-suc, take_of_length-le
+from native.Nat use div-le_self
+from native.Numerals use add-one
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- an index
+pub read : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → x ≡ get_or xs i 0
+read [] _ is = absurd cc
+read (_ ∷ _) zero is = cc
+read (_ ∷ xs) (suc i) is = read xs i is
+
+pub take-all : (ls : List ℕ) → take (length ls) ls ≡ ls
+take-all ls = take_of_length-le ls omega
+
+pub short-of : (ls : List ℕ) → ((v : ℕ) → v < length ls → get_or ls v 0 ≤ 15) → Short ls
+short-of ls front v = elim (lt_or_ge v (length ls)) [
+  | inl inside ↦ front v inside
+  | inr past ↦ rw (get_or-eq_default ls 0 past) omega
+]
+
+-- ---- count
+
+mod _ where
+  unfolding count
+  pub count-nil : (n : ℕ) → count [] n ≡ 0
+  count-nil n = refl
+
+pub count-take-same : (ls : List ℕ) (at n : ℕ) → at < length ls → get_or ls at 0 ≡ n
+    → count (take (at + 1) ls) n ≡ count (take at ls) n + 1
+count-take-same ls at n inside is =
+    rw (add-one at, take-suc ls at 0 inside, count-append (take at ls) [ get_or ls at 0 ] n,
+        count-same (get_or ls at 0) n [] is, count-nil n) refl
+
+pub count-take-other : (ls : List ℕ) (at n : ℕ) → at < length ls → (get_or ls at 0 ≡ n → ⊥)
+    → count (take (at + 1) ls) n ≡ count (take at ls) n
+count-take-other ls at n inside ne =
+    rw (add-one at, take-suc ls at 0 inside, count-append (take at ls) [ get_or ls at 0 ] n,
+        count-other (get_or ls at 0) n [] ne, count-nil n) omega
+
+-- ---- used
+
+mod _ where
+  unfolding used
+  pub used-append : (xs ys : List ℕ) → used (xs ++ ys) ≡ used xs + used ys
+  used-append [] ys = omega
+  used-append (zero ∷ xs) ys = used-append xs ys
+  used-append (suc l ∷ xs) ys = rw (used-append xs ys) omega
+
+  pub used-zero : used [ 0 ] ≡ 0
+  used-zero = refl
+
+  pub used-one : (l : ℕ) → (l ≡ 0 → ⊥) → used [ l ] ≡ 2 ^ 15 / 2 ^ l
+  used-one zero ne = absurd (ne refl)
+  used-one (suc l) ne = omega
+
+pub used-take-zero : (ls : List ℕ) (at : ℕ) → at < length ls → get_or ls at 0 ≡ 0
+    → used (take (at + 1) ls) ≡ used (take at ls)
+used-take-zero ls at inside is =
+    rw (add-one at, take-suc ls at 0 inside, used-append (take at ls) [ get_or ls at 0 ], is, used-zero) omega
+
+pub used-take-one : (ls : List ℕ) (at : ℕ) → at < length ls → (get_or ls at 0 ≡ 0 → ⊥)
+    → used (take (at + 1) ls) ≡ used (take at ls) + 2 ^ 15 / 2 ^ get_or ls at 0
+used-take-one ls at inside ne =
+    rw (add-one at, take-suc ls at 0 inside, used-append (take at ls) [ get_or ls at 0 ],
+        used-one (get_or ls at 0) ne) refl
+
+-- ---- next_code
+
+mod _ (ls : List ℕ) where
+  unfolding next_code bl_count
+  pub bl_count-zero : bl_count ls 0 ≡ 0
+  bl_count-zero = refl
+
+  pub next_code-zero : next_code ls 0 ≡ 0
+  next_code-zero = refl
+
+  pub next_code-suc : (b : ℕ) → next_code ls (b + 1) ≡ (next_code ls b + bl_count ls b) * 2
+  next_code-suc b = rw (add-one b) refl
+
+mod _ where
+  unfolding used
+  pub used-nil : used [] ≡ 0
+  used-nil = refl
+
+-- ---- reversed: one more bit
+
+pub rev-step : (word i to : ℕ) → to < 2 ^ i → lsb i to ≡ msb i word
+    → (bit_or (to * 2) (bit_and (word / 2 ^ i) 1) < 2 ^ (i + 1))
+      × (lsb (i + 1) (bit_or (to * 2) (bit_and (word / 2 ^ i) 1)) ≡ msb (i + 1) word)
+      × (word / 2 ^ i / 2 ^ 1 ≡ word / 2 ^ (i + 1))
+unfolding msb
+rev-step word i to small same =
+    let x = word / 2 ^ i in
+    let low : bit_and x 1 ≡ x % 2 = bit_and-two-pow-sub-one 1 x in
+    let joined : bit_or (to * 2) (bit_and x 1) ≡ to * 2 + x % 2 =
+      rw low (mul-two-pow-bit_or 1 to (x % 2) omega) in
+    let up : 2 ^ (i + 1) ≡ 2 ^ i * 2 = rw (add-one i) (pow-suc 2 i) in
+    let bit : (to * 2 + x % 2) % 2 ≡ x % 2 = omega in
+    let half : (to * 2 + x % 2) / 2 ≡ to = omega in
+    (rw (joined, up) (omega small),
+     rw (joined, add-one i, bit, half, same) refl,
+     div-div-eq-div-mul word (2 ^ i) (2 ^ 1) ∙ ap (λ p. word / p) (sym up))
+
+pub get_or-zeros : (n s : ℕ) → get_or (replicate n zero) s 0 ≡ 0
+get_or-zeros n s = elim (lt_or_ge s n) [
+  | inl inside ↦ get_or-replicate zero 0 n inside
+  | inr past ↦ get_or-eq_default (replicate n 0) 0 (rw (length-replicate n zero) past)
+]
+
+-- ---- decoding one symbol
+
+pub hit : (lengths : List ℕ) (size s : ℕ) (stream new : List ℕ)
+    → size ≤ length lengths → Kraft (take size lengths) → s < size → 1 ≤ get_or lengths s 0
+    → Starts stream (word (take size lengths) s) → new ≡ drop (get_or lengths s 0) stream
+    → symbol (take size lengths) stream ≡ some (s, new)
+hit lengths size s stream new room ok inside pos (rest, is) new_is =
+    let ls = take size lengths in
+    let at : get_or ls s 0 ≡ get_or lengths s 0 = get_or-take size lengths s 0 inside in
+    let long : length (word ls s) ≡ get_or lengths s 0 = rw (word-is ls s, at) (length-msb (get_or lengths s 0) _) in
+    let rest_is : new ≡ rest = new_is ∙ rw (is, ← long) (drop_left (word ls s) rest) in
+    rw rest_is
+      (symbol-is ls stream rest s ok (rw (length-take_of_le size lengths room) inside) (omega (at, pos)) is)
+
+pub miss : (lengths : List ℕ) (size : ℕ) (stream : List ℕ) → size ≤ length lengths
+    → ((u : ℕ) → u < size → 1 ≤ get_or lengths u 0 → (rest : List ℕ)
+        → stream ≡ word (take size lengths) u ++ rest → ⊥)
+    → symbol (take size lengths) stream ≡ none
+miss lengths size stream room none_of =
+    symbol-none (take size lengths) stream λ u inside pos rest is.
+      let short : u < size = rw (length-take_of_le size lengths room) at inside in
+      none_of u short (omega (pos, get_or-take size lengths u 0 short)) rest is
