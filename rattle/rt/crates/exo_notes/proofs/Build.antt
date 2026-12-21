@@ -3,14 +3,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Build {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use None, [], false, inl, inr, ◌≡◌
+from RattleGenerated.Prelude use None, [], false, inl, inr, true, ◌≡◌
 from std.List use append_assoc, append-nil, map, map-append
-from std.Path use subst
+from std.Path use subst, sym
 from Rattle.exo_notes_rt.specs.Build use
     link_rows, note_rels, obs_rows, rel_rows
 from native.List use drop_of_length-le, get_elem?-eq-get_or, get_or
 from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use get_or_past
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.crate.proofs.Trim use trimmed_law, trimmed_end_law
+use Rattle.exo_notes_rt.specs.Resolve as rs
+use Rattle.exo_notes_rt.specs.Writes as wr
 from Rattle.exo_notes_rt.crate.needs {𝓁} use
     build-link_rows-loop-i-preserved-goal, build-link_rows-returns-goal,
     build-note_links-loop-k-preserved-goal, build-note_links-returns-goal,
@@ -19,7 +22,10 @@ from Rattle.exo_notes_rt.crate.needs {𝓁} use
     build-note_obs-loop-k-preserved-goal, build-note_obs-returns-goal,
     build-note_rels-loop-k-preserved-goal, build-note_rels-returns-goal,
     build-obs_rows-loop-i-preserved-goal, build-obs_rows-returns-goal,
-    build-rel_rows-loop-i-preserved-goal, build-rel_rows-returns-goal
+    build-rel_rows-loop-i-preserved-goal, build-rel_rows-returns-goal,
+    build-vault_pass-returns-2-clause-obs-goal, build-vault_pass-returns-2-clause-ignored-goal,
+    build-vault_pass-returns-2-clause-writes-goal, build-vault_pass-returns-2-clause-reads-goal,
+    build-vault_pass-returns-2-clause-rels-goal
 
 pub build-note_rows-loop-i-preserved : build-note_rows-loop-i-preserved-goal
 build-note_rows-loop-i-preserved known =
@@ -201,3 +207,54 @@ build-rel_rows-returns known rows same =
         (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
     let e : known.loop-i.out ≡ rows = cc same in
     subst (λ r. r ≡ rel_rows 0 known.args.notes.now known.args.targets.now) e (grind (inv.1, gone, append-nil))
+
+-- ---- `vault_pass` with the witnesses of the trim laws (`proofs/Trim.antt`)
+
+pub build-vault_pass-returns-2-clause-rels : build-vault_pass-returns-2-clause-rels-goal
+build-vault_pass-returns-2-clause-rels known rows same =
+    let targets = known.all_targets-targets.ensures.value rs.trimmed trimmed_law in
+    let rels = known.rel_rows-rels.ensures.value known.in_ok-rels.field-0 known.in_ok-rels.is in
+    grind (same, targets, rels, known.resolver_of-resolver.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value, known.deref-5.ensures.value, known.deref-6.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, known.deref-9.ensures.value, known.deref-10.ensures.value, known.deref-11.ensures.value, known.deref-12.ensures.value, known.deref-13.ensures.value, known.deref-14.ensures.value, known.deref-15.ensures.value, known.deref-16.ensures.value, known.deref-17.ensures.value, known.deref-18.ensures.value, known.deref-19.ensures.value, known.deref-20.ensures.value)
+
+pub build-vault_pass-returns-2-clause-ignored : build-vault_pass-returns-2-clause-ignored-goal
+build-vault_pass-returns-2-clause-ignored known text rows same =
+    let text_now = subst (λ e. wr.lines_text e known.args.notes.now ≡ true) (sym known.deref.ensures.value) text in
+    let lines = known.notes_lines-lines.ensures.value rs.trimmed_end trimmed_end_law text_now in
+    let landed = known.landed_writes-ignored_writes.ensures.value rs.trimmed_end trimmed_end_law
+        known.in_ok-ignored_writes.field-0 known.in_ok-ignored_writes.is in
+    grind (same, lines, landed, known.possible_writes-possible.ensures.value, known.sums_of-sums.ensures.value,
+           known.resolver_of-resolver.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value, known.deref-5.ensures.value, known.deref-6.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, known.deref-9.ensures.value, known.deref-10.ensures.value, known.deref-11.ensures.value, known.deref-12.ensures.value, known.deref-13.ensures.value, known.deref-14.ensures.value, known.deref-15.ensures.value, known.deref-16.ensures.value, known.deref-17.ensures.value, known.deref-18.ensures.value, known.deref-19.ensures.value, known.deref-20.ensures.value)
+
+pub build-vault_pass-returns-2-clause-writes : build-vault_pass-returns-2-clause-writes-goal
+build-vault_pass-returns-2-clause-writes known text rows same =
+    let text_now = subst (λ e. wr.lines_text e known.args.notes.now ≡ true) (sym known.deref.ensures.value) text in
+    let lines = known.notes_lines-lines.ensures.value rs.trimmed_end trimmed_end_law text_now in
+    let landed = known.landed_writes-ignored_writes.ensures.value rs.trimmed_end trimmed_end_law
+        known.in_ok-ignored_writes.field-0 known.in_ok-ignored_writes.is in
+    grind (same, lines, landed, known.possible_writes-possible.ensures.value, known.sums_of-sums.ensures.value,
+           known.resolver_of-resolver.ensures.value, known.write_order-order.ensures.value,
+           known.write_rows-writes.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value, known.deref-5.ensures.value, known.deref-6.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, known.deref-9.ensures.value, known.deref-10.ensures.value, known.deref-11.ensures.value, known.deref-12.ensures.value, known.deref-13.ensures.value, known.deref-14.ensures.value, known.deref-15.ensures.value, known.deref-16.ensures.value, known.deref-17.ensures.value, known.deref-18.ensures.value, known.deref-19.ensures.value, known.deref-20.ensures.value)
+
+pub build-vault_pass-returns-2-clause-reads : build-vault_pass-returns-2-clause-reads-goal
+build-vault_pass-returns-2-clause-reads known text rows same =
+    let text_now = subst (λ e. wr.lines_text e known.args.notes.now ≡ true) (sym known.deref.ensures.value) text in
+    let lines = known.notes_lines-lines.ensures.value rs.trimmed_end trimmed_end_law text_now in
+    let landed = known.landed_writes-ignored_writes.ensures.value rs.trimmed_end trimmed_end_law
+        known.in_ok-ignored_writes.field-0 known.in_ok-ignored_writes.is in
+    let reads = known.read_rows-reads.ensures.value known.in_ok-reads.field-0 known.in_ok-reads.is in
+    grind (same, lines, landed, reads, known.possible_writes-possible.ensures.value, known.sums_of-sums.ensures.value,
+           known.resolver_of-resolver.ensures.value, known.write_order-order.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value, known.deref-5.ensures.value, known.deref-6.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, known.deref-9.ensures.value, known.deref-10.ensures.value, known.deref-11.ensures.value, known.deref-12.ensures.value, known.deref-13.ensures.value, known.deref-14.ensures.value, known.deref-15.ensures.value, known.deref-16.ensures.value, known.deref-17.ensures.value, known.deref-18.ensures.value, known.deref-19.ensures.value, known.deref-20.ensures.value)
+
+pub build-vault_pass-returns-2-clause-obs : build-vault_pass-returns-2-clause-obs-goal
+build-vault_pass-returns-2-clause-obs known text rows same =
+    let text_now = subst (λ e. wr.lines_text e known.args.notes.now ≡ true) (sym known.deref.ensures.value) text in
+    let lines = known.notes_lines-lines.ensures.value rs.trimmed_end trimmed_end_law text_now in
+    let landed = known.landed_writes-ignored_writes.ensures.value rs.trimmed_end trimmed_end_law
+        known.in_ok-ignored_writes.field-0 known.in_ok-ignored_writes.is in
+    let claims = known.all_claims-written.ensures.value rs.trimmed_end trimmed_end_law in
+    let targets = known.all_targets-targets.ensures.value rs.trimmed trimmed_law in
+    let obs = known.obs_rows-obs.ensures.value known.in_ok-obs.field-0 known.in_ok-obs.is in
+    grind (same, lines, landed, claims, targets, obs, known.possible_writes-possible.ensures.value,
+           known.sums_of-sums.ensures.value, known.resolver_of-resolver.ensures.value,
+           known.all_closes-closes.ensures.value, known.collect_authors-authors.ensures.value _ known.in_ok-authors.is,
+           known.deref.ensures.value, known.deref-2.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value, known.deref-5.ensures.value, known.deref-6.ensures.value, known.deref-7.ensures.value, known.deref-8.ensures.value, known.deref-9.ensures.value, known.deref-10.ensures.value, known.deref-11.ensures.value, known.deref-12.ensures.value, known.deref-13.ensures.value, known.deref-14.ensures.value, known.deref-15.ensures.value, known.deref-16.ensures.value, known.deref-17.ensures.value, known.deref-18.ensures.value, known.deref-19.ensures.value, known.deref-20.ensures.value)

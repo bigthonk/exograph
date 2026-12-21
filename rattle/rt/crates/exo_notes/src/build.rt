@@ -1297,12 +1297,11 @@ fn vault_pass(
     ensures links { (rows : _) → result ≡ Ok rows → rows.tables.links ≡ pass.link_rows 0 notes.now }
     ensures oversize { (rows : _) → result ≡ Ok rows → rows.tables.oversize ≡ pass.oversize_rows vault.now oversize.now }
     ensures obs {
-        (trim : _) → rs.TrimLaw trim → (trim_end : _) → rs.TrimEndLaw trim_end
-        → wr.lines_text log.now.entries notes.now ≡ true
+        wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
         → rows.tables.obs
-            ≡ pass.obs_rows 0 notes.now (wr.claims trim_end (wr.has_record log.now.records) notes.now log.now)
-                log.now.entries (pass.closes_of notes.now (wr.targets trim notes.now))
+            ≡ pass.obs_rows 0 notes.now (wr.claims rs.trimmed_end (wr.has_record log.now.records) notes.now log.now)
+                log.now.entries (pass.closes_of notes.now (wr.targets rs.trimmed notes.now))
                 (au.collect config.now log.now.records notes.now).1
     }
     ensures authors {
@@ -1310,27 +1309,27 @@ fn vault_pass(
         → rows.tables.authors ≡ au.author_rows vault.now (au.collect config.now log.now.records notes.now).0
     }
     ensures ignored {
-        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
-        → rows.ignored_writes ≡ (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).0
+        → rows.ignored_writes ≡ (wr.landing rs.trimmed_end (wr.has_record log.now.records) notes.now log.now).0
     }
     ensures writes {
-        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
         → rows.tables.writes
             ≡ pass.write_rows vault.now log.now.entries
-                (wr.write_order log.now.entries (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).1)
+                (wr.write_order log.now.entries (wr.landing rs.trimmed_end (wr.has_record log.now.records) notes.now log.now).1)
     }
     ensures reads {
-        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
         → rows.tables.reads
             ≡ pass.read_rows vault.now log.now.entries
-                (wr.write_order log.now.entries (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).1)
+                (wr.write_order log.now.entries (wr.landing rs.trimmed_end (wr.has_record log.now.records) notes.now log.now).1)
     }
     ensures rels {
-        (trim : _) → rs.TrimLaw trim → (rows : _) → result ≡ Ok rows
-        → rows.tables.rels ≡ pass.rel_rows 0 notes.now (wr.targets trim notes.now)
+        (rows : _) → result ≡ Ok rows
+        → rows.tables.rels ≡ pass.rel_rows 0 notes.now (wr.targets rs.trimmed notes.now)
     }
 {
     // Which writes land, and which lines of the notes each put there.

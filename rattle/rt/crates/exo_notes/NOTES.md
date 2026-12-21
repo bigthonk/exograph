@@ -138,10 +138,11 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   to it (`TrimLaw`), and `proofs/Trim.antt` proves that the relation leaves one text
   only (`trims_once`, `trims_start_once`, `trims_end_once`). Every such `trim` gives
   the same answer, which is `str::trim`'s. The same holds for `trim_end`
-  (`TrimEndLaw`). That a `trim` keeping to `TrimLaw` exists rests on core's
-  `str::trim`, whose contract gives such a text for every UTF-8 input; no AnTT
-  function here is proved to keep to it, so if the core relation could not be met
-  the clauses that assume it would say nothing. `titled_ignoring_case`, which the
+  (`TrimEndLaw`). Such functions exist: `rs.trimmed` and `rs.trimmed_end` take the
+  text's characters (core's `characters_of`), drop the whitespace at both ends or at
+  the end, and encode the rest again, and `trimmed_law` and `trimmed_end_law` (`proofs/Trim.antt`)
+  prove that they keep to the laws. So a contract that assumes a `trim` keeping to
+  `TrimLaw` holds of `rs.trimmed`, and says something. `titled_ignoring_case`, which the
   pass does not call, and `len`, `is_empty` and `path` have no contract. The
   differential test checks that `resolve`, `candidates`, `titled`,
   `titled_ignoring_case`, `by_path`, `path` and `layer` agree with the twin,
@@ -186,7 +187,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
     `valid_from` is the first day (`first_day_text`) of the `@effective` start, else
     of the observation date, and `valid_to` is the first day of the `@effective`
     end, else the day the line's validity closes. `closes` is `closes_of notes
-    (wr.targets trim notes)`: of each note, by line id, the earliest day from which
+    (wr.targets rs.trimmed notes)`: of each note, by line id, the earliest day from which
     a `supersedes` pointer that resolved to the note and names the line id starts
     (`supersedes_from` of the first observation on the pointer's line: its
     `valid_from`, else its stamp's first day). The twin keeps one map keyed by note
@@ -194,7 +195,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
     id's text, with the same lookups. Its answers are in `proofs/Closes.antt`.
   - `ignored_writes` is exactly the count the model `wr.landing` gives, under the
     UTF-8 assumption below.
-  - `rels` is exactly `rel_rows 0 notes (wr.targets trim notes)`: one row per
+  - `rels` is exactly `rel_rows 0 notes (wr.targets rs.trimmed notes)`: one row per
     pointer, every field, with `to_note` and `line_found` as `specs/Writes.antt`
     says a pointer resolves (`target_of`: `Resolver::resolve`, or for a pointer to
     a line the first of `Resolver::candidates` whose note holds the line).
@@ -227,14 +228,15 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   Each row clause is proved by a loop invariant of the form
   `out ++ rows (drop i xs) ≡ rows xs` (`proofs/Invariants/Build.antt`), with
   answers in `proofs/Build.antt`.
-  The `rels` and `obs` clauses hold for any `trim` that keeps to `TrimLaw` (where
-  pointers go depends on it), and the `obs`, `ignored_writes`, `writes` and `reads`
-  clauses for any `trim_end` that keeps to `TrimEndLaw` (which writes land depends
-  on the lines). Those four clauses also assume `wr.lines_text`: every line of each
-  note the pass reads (a derived note the log names) is UTF-8. A line that is not is
-  read with `String::from_utf8_lossy`, which has no contract in Rattle's std, and
-  one such line anywhere in those notes leaves the four clauses saying nothing for
-  the vault.
+  The `rels` and `obs` clauses are stated with `rs.trimmed` (where pointers go
+  depends on the trimmed target), and the `obs`, `ignored_writes`, `writes` and
+  `reads` clauses with `rs.trimmed_end` (which writes land depends on the lines), with
+  no premise on trimming: the callees' contracts take any `trim` that keeps to the
+  law, and the answers in `proofs/Build.antt` give them the witnesses. Those four
+  clauses assume `wr.lines_text`: every line of each note the pass reads (a derived
+  note the log names) is UTF-8. A line that is not is read with
+  `String::from_utf8_lossy`, which has no contract in Rattle's std, and one such line
+  anywhere in those notes leaves the four clauses saying nothing for the vault.
 - **Which writes land (`specs/Writes.antt`).** `possible_writes` is exactly
   `wr.possible`: of each entry, whether the checksum chain leaves it possible
   (the groups by note and `before`, the witnessed `after`, the retried writes).
@@ -518,8 +520,7 @@ a part not ported yet. No goal is closed by weakening a contract.
     `note`, `oversize`, `link`, `obs`, `rel`, `author`, `write` and `write_read` rows
     and `ignored_writes` exactly (see What is proved). The `obs`, `ignored_writes`, `write` and `write_read` clauses assume
     the lines the pass reads are UTF-8, because `String::from_utf8_lossy` has no
-    contract, and the clauses that take `trim` or `trim_end` rest on core's
-    `Trims`/`TrimsEnd` being met (no AnTT witness is proved). The `vault` rows are made
+    contract. The `vault` rows are made
     by `World::tables`, not by `vault_pass`, and have no contract; nor do the
     `write_read` rows that `World::tables` adds for read lines of other vaults, or its
     sort of them. No clause says when `vault_pass` returns `Ok`: each clause is about
@@ -619,6 +620,7 @@ which is what reads them.
 - Two library gaps shape the vault pass's contract. `String::from_utf8_lossy` has no
   contract, so the clauses about lines assume UTF-8 notes. `str::trim` and
   `str::trim_end` are stated by relations with no function beside them, so the specs
-  take `trim` as a parameter. That the relations leave one text
-  (`proofs/Trim.antt`, over any `Strips` whose matcher finds at most one cut) and a
-  function proved to meet them would fit core.
+  take `trim` as a parameter, and this crate proves a function that meets each
+  (`rs.trimmed`, `rs.trimmed_end`). Those functions, and that the relations leave one
+  text (`proofs/Trim.antt`, over any `Strips` whose matcher finds at most one cut),
+  would fit core.

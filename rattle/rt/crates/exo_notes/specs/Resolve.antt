@@ -14,6 +14,9 @@ from native.List use drop, get_or, length, take
 from Rattle.core.specs.Text.Char use is_whitespace
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Str.Pattern use Trims, TrimsEnd
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode_all
+from std.List use reverse
 from Rattle.exo_notes_rt.specs.Strings use list_eqb
 
 -- What a `trim` keeps to: on UTF-8 text, what `str::trim`'s contract says.
@@ -23,6 +26,25 @@ TrimLaw trim = (s : List ℕ) → is_utf8 s ≡ true → Trims is_whitespace s (
 -- What a `trim_end` keeps to: on UTF-8 text, what `str::trim_end`'s contract says.
 abbrev pub TrimEndLaw : (List ℕ → List ℕ) → Type 0
 TrimEndLaw trim_end = (s : List ℕ) → is_utf8 s ≡ true → TrimsEnd is_whitespace s (trim_end s)
+
+-- A `trim` and a `trim_end` that keep to the laws (`trimmed_law` and `trimmed_end_law` in
+-- `proofs/Trim.antt`): the text's characters (`characters_of`) without the whitespace at
+-- both ends or at the end, encoded again. So the laws are met, and the clauses that assume them say
+-- something.
+
+-- Characters without those at the front that pass `test`.
+abbrev pub skip_while : (ℕ → Bool) → List ℕ → List ℕ
+skip_while test [] = []
+skip_while test (c ∷ rest) = cond (test c) (skip_while test rest) (c ∷ rest)
+
+abbrev pub trimmed_start : List ℕ → List ℕ
+trimmed_start s = encode_all (skip_while is_whitespace (characters_of s))
+
+abbrev pub trimmed_end : List ℕ → List ℕ
+trimmed_end s = encode_all (reverse (skip_while is_whitespace (reverse (characters_of s))))
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed s = trimmed_end (trimmed_start s)
 
 -- ---- Bytes
 
