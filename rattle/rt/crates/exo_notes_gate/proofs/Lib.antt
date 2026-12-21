@@ -9,12 +9,12 @@ pub mod Facts
 use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
-from std.Path use ◌∙◌
-from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256
-from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
+from std.Path use ◌∙◌, subst, sym
+from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256, AuthorOf, AuthorCols, Visible
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
 from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
 
-pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, eq-len, none-snoc, none-bound)
+pub ruleset default_tactic = (auto, append_assoc, append-nil, drop-elem, drop-end, all-snoc, all-at, within-slice, within-drop, within-take, within-nil, within-trans, all-in, eq-len, none-snoc, none-bound)
 
 -- The decision kept for a place is the decision for the vault at that place.
 pub gate-impl-Gate-admit_at-returns {𝓁} : needs.gate-impl-Gate-admit_at-returns-goal {𝓁}
@@ -78,3 +78,18 @@ snapshot-impl-Snapshot-words_key-loop-i-preserved known =
     elim known.match-deref.branch [
     | inl way ↦ (len, grind (inv.1, step, way.in-Some.is, way.all-is, way.put_bytes.ensures.value, known.i.is, append_assoc))
     | inr way ↦ (len, grind (inv.1, step, way.in-None.is, way.all-is, way.put_bytes-in-None.ensures.value, known.i.is, append_assoc)) ]
+
+-- `line_author` gives the columns of the author row at the line's `author`, whose vault
+-- is the note's: `AuthorOf`, opened.
+pub lines-line_author-returns {𝓁} : needs.lines-line_author-returns-goal {𝓁}
+unfolding AuthorOf
+lines-line_author-returns known a is =
+    elim known.match-author.branch [
+    | inl way ↦
+        let row = way.in-Some.field-0 in
+        let got = known.author.ensures.value row way.in-Some.is in
+        let same : way.author_out.result ≡ a = grind (way.value-is, is) in
+        (row, (known.args.obs.now.author, got.4), subst (λ v. Visible known.args.gate.now v) (sym got.3) got.2,
+         subst (λ x. AuthorCols (parts known.args.gate.now) row x) same way.author_out.ensures.value)
+    | inr way ↦ absurd (grind (way.value-is, is))
+    ]

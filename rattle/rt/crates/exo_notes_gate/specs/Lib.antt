@@ -11,9 +11,10 @@ from Rattle.exo_notes_gate_rt.types use gate-Gate as Gate
 from Rattle.exo_notes_rt.types use
     rows-AuthorRow as AuthorRow, rows-LinkRow as LinkRow, rows-NoteRow as NoteRow,
     rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-Parts as Parts,
-    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow,
+    rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow, rows-RelRow as RelRow,
     text-WordDoc as WordDoc
 from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
+from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -285,3 +286,68 @@ ReadSetOf g w rs =
     × all (λ c. (k : ReadRow) × ReadOf g w 0 c k) rs.code
     × all (λ c. (k : ReadRow) × ReadOf g w 1 c k) rs.commits
     × all (λ t. (k : ReadRow) × ReadOf g w 3 t.0 k × ((t.1 ≡ []) ⊎ (t.1 ≡ string (parts g) k.pin))) rs.tools
+
+-- ---- Observation lines
+
+-- `supersedes`, the category `superseded` is answered with.
+abbrev pub supersedes_bytes : List ℕ
+supersedes_bytes = [ 115, 117, 112, 101, 114, 115, 101, 100, 101, 115 ]
+
+-- The category a line is answered with: its own, or `supersedes`.
+abbrev pub Canonical : List ℕ → List ℕ → Type 0
+Canonical c r = (r ≡ c) ⊎ (r ≡ supersedes_bytes)
+
+-- `x` is a run of the bytes of `s`.
+abbrev pub Within : List ℕ → List ℕ → Type 0
+Within s x = (a : List ℕ) × (b : List ℕ) × (s ≡ a ++ x ++ b)
+
+-- What is claimed of an author an answer gives: its id, actor, model and harness are
+-- the columns of the author row, and each identity of its chain, and each agent and
+-- owner of its owners, is a run of the row's chain or owners string.
+abbrev pub AuthorCols : Parts → AuthorRow → AuthorOut → Type 0
+AuthorCols p r a =
+    (a.id ≡ string p r.id) × (a.actor ≡ string p r.actor)
+    × ((m : List ℕ) → a.model ≡ Some m → m ≡ string p r.model)
+    × ((h : List ℕ) → a.harness ≡ Some h → h ≡ string p r.harness)
+    × all (λ c. Within (string p r.chain) c) a.chain
+    × all (λ q. Within (string p r.owners) q.0 × Within (string p r.owners) q.1) a.owners
+
+-- An author an answer gives: the columns of an author row whose vault the gate's reach
+-- reads.
+unfoldable pub AuthorOf : Gate → AuthorOut → Type 0
+AuthorOf g a = (r : AuthorRow) × In (parts g).authors r × Visible g r.vault × AuthorCols (parts g) r a
+
+-- The columns of an observation row in an answered line.
+abbrev pub ObsCols : Parts → ObsRow → ObsLine → Type 0
+ObsCols p o l =
+    ((r : NoteRow) × HasAt p.notes o.note r × (l.loc.note ≡ string p r.path))
+    × (l.loc.lines ≡ Some (o.line, o.line)) × (l.loc.line_id ≡ Some (string p o.line_id))
+    × Canonical (string p o.category) l.category
+    × ((x : List ℕ) → l.written ≡ Some x → x ≡ string p o.by_date)
+    × ((x : List ℕ) → l.date ≡ Some x → x ≡ string p o.obs_date)
+    × ((x : List ℕ) → l.unsourced ≡ Some x → x ≡ string p o.unsourced)
+    × ((v : _) → l.valid ≡ Some v
+       → (v.from ≡ string p o.valid_from) × ((x : List ℕ) → v.to ≡ Some x → x ≡ string p o.valid_to))
+
+-- A relation row of a note the gate shows.
+abbrev pub RelSeen : Gate → RelRow → Type 0
+RelSeen g k = In (parts g).rels k × NoteSeen g k.note
+
+-- An observation line an answer gives: its place is a note's (`PlaceOf`), with the
+-- line and line id of an observation row of a note the gate shows, whose columns the
+-- line's are; the places that supersede it, its anchors, author, sources, pointers and
+-- write are all of rows of vaults the gate's reach reads.
+abbrev pub LineOf : Gate → ObsLine → Type 0
+LineOf g l =
+    (admits g.read l.loc.vault ≡ true) × PlaceOf g l.loc
+    × all (λ x. Shown g x) l.superseded_by × all (λ a. AnchorOf g a) l.anchors
+    × AuthorOf g l.author
+    × ((o : ObsRow) × In (parts g).obs o × NoteSeen g o.note × ObsCols (parts g) o l
+       × all (λ s. (k : RelRow) × RelSeen g k × (k.note ≡ o.note) × (k.line ≡ o.line)
+                   × (s.target ≡ string (parts g) k.target)
+                   × ((x : List ℕ) → s.at ≡ Some x → x ≡ string (parts g) k.at)) l.sources
+       × all (λ q. (k : RelRow) × RelSeen g k × (k.note ≡ o.note) × (k.line ≡ o.line)
+                   × (q.target ≡ string (parts g) k.target)
+                   × (q.line_id ≡ string (parts g) k.to_line_id)) l.pointers)
+    × ((w : List ℕ) → l.write_id ≡ Some w
+       → (i : ℕ) × (r : WriteRow) × HasAt (parts g).writes i r × Visible g r.vault × (w ≡ string (parts g) r.id))

@@ -1,0 +1,423 @@
+//! Observation lines compared with the twin's: `lines`, for every chain, on the
+//! fixture's index.
+
+use super::*;
+use super::queries::{error_text, error_text_rs, loc_text, loc_text_rs};
+use crate::lines::{AuthorFilter, Chain, LineFilter, author_key, observations, split_on, supersession_chain};
+use crate::out::{AuthorOut, ObsLine};
+use crate::readset::AnchorAt;
+use exo_notes_rt::codes::{
+    AuthorKind, Provenance, identity_trust_code, kind_code, origin_code, provenance_code, trust_code,
+};
+
+#[partial]
+fn opt_text(s: &Option<Vec<u8>>) -> Option<String> {
+    s.as_ref().map(|s| text(s))
+}
+
+#[partial]
+fn anchor_text(a: &AnchorAt) -> String {
+    format!(
+        "{} {} {} {} {} {:?} {}",
+        text(&a.anchor),
+        a.line,
+        text(&a.repo),
+        a.repo_known,
+        text(&a.path),
+        opt_text(&a.fragment),
+        text(&a.commit)
+    )
+}
+
+#[unconfined]
+#[partial]
+fn anchor_text_rs(a: &exo_notes::out::AnchorAt) -> String {
+    format!("{} {} {} {} {} {:?} {}", a.anchor, a.line, a.repo, a.repo_known, a.path, a.fragment, a.commit)
+}
+
+#[partial]
+fn author_text(a: &AuthorOut) -> String {
+    let chain: Vec<String> = a.chain.iter().map(|c| text(c)).collect();
+    let owners: Vec<(String, String)> = a.owners.iter().map(|(x, y)| (text(x), text(y))).collect();
+    format!(
+        "{} {} {} {:?} {:?} {} {:?} {} {:?} {} {} [{} {} {}]",
+        text(&a.id),
+        kind_code(a.kind),
+        text(&a.actor),
+        chain,
+        owners,
+        identity_trust_code(a.identity_trust),
+        opt_text(&a.model),
+        trust_code(a.model_trust),
+        opt_text(&a.harness),
+        trust_code(a.harness_trust),
+        origin_code(a.origin),
+        text(a.actor_name()),
+        text(a.for_whom_name()),
+        text(&author_key(a))
+    )
+}
+
+#[unconfined]
+#[partial]
+fn author_text_rs(a: &exo_notes::out::AuthorOut) -> String {
+    format!(
+        "{} {} {} {:?} {:?} {} {:?} {} {:?} {} {} [{} {} {}@{}]",
+        a.id,
+        exo_notes::rows::kind_code(a.kind),
+        a.actor,
+        a.chain,
+        a.owners,
+        exo_notes::rows::identity_trust_code(a.identity_trust),
+        a.model,
+        exo_notes::rows::trust_code(a.model_trust),
+        a.harness,
+        exo_notes::rows::trust_code(a.harness_trust),
+        exo_notes::rows::origin_code(a.origin),
+        a.actor_name(),
+        a.for_whom_name(),
+        a.actor_name(),
+        a.id
+    )
+}
+
+#[partial]
+fn line_text(l: &ObsLine) -> String {
+    let sources: Vec<String> =
+        l.sources.iter().map(|s| format!("{} {:?} {}", text(&s.target), opt_text(&s.at), s.resolved)).collect();
+    let pointers: Vec<String> = l
+        .pointers
+        .iter()
+        .map(|p| format!("{} {} {} {}", text(p.type_.as_str()), text(&p.target), text(&p.line_id), p.resolved))
+        .collect();
+    let anchors: Vec<String> = l.anchors.iter().map(anchor_text).collect();
+    let superseded: Vec<String> = l.superseded_by.iter().map(loc_text).collect();
+    format!(
+        "{} | {} {} | {} | {:?} {:?} {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
+        loc_text(&l.loc),
+        text(&l.category),
+        provenance_code(l.provenance),
+        author_text(&l.author),
+        opt_text(&l.written),
+        opt_text(&l.date),
+        l.valid.as_ref().map(|v| (text(&v.from), opt_text(&v.to))),
+        sources,
+        opt_text(&l.unsourced),
+        pointers,
+        anchors,
+        opt_text(&l.write_id),
+        superseded
+    )
+}
+
+#[unconfined]
+#[partial]
+fn line_text_rs(l: &exo_notes::out::ObsLine) -> String {
+    let sources: Vec<String> = l.sources.iter().map(|s| format!("{} {:?} {}", s.target, s.at, s.resolved)).collect();
+    let pointers: Vec<String> = l
+        .pointers
+        .iter()
+        .map(|p| format!("{} {} {} {}", p.type_.as_str(), p.target, p.line_id, p.resolved))
+        .collect();
+    let anchors: Vec<String> = l.anchors.iter().map(anchor_text_rs).collect();
+    let superseded: Vec<String> = l.superseded_by.iter().map(loc_text_rs).collect();
+    format!(
+        "{} | {} {} | {} | {:?} {:?} {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
+        loc_text_rs(&l.loc),
+        l.category,
+        exo_notes::rows::provenance_code(l.provenance),
+        author_text_rs(&l.author),
+        l.written,
+        l.date,
+        l.valid.as_ref().map(|v| (v.from.clone(), v.to.clone())),
+        sources,
+        l.unsourced,
+        pointers,
+        anchors,
+        l.write_id,
+        superseded
+    )
+}
+
+/// An author filter, in both crates' types: (id, kind code, principal, agent, model,
+/// person).
+type AuthorSpec = (Option<&'static str>, Option<u8>, Option<&'static str>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
+
+/// A line filter: (kinds, provenance codes, author, since, until, as of).
+type FilterSpec = (Vec<&'static str>, Vec<u8>, Option<AuthorSpec>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
+
+#[partial]
+fn kind_rt(code: u8) -> AuthorKind {
+    exo_notes_rt::codes::kind_of(code).unwrap()
+}
+
+#[partial]
+fn provenance_rt(code: u8) -> Provenance {
+    exo_notes_rt::codes::provenance_of(code).unwrap().unwrap()
+}
+
+#[partial]
+fn bytes_of(s: Option<&str>) -> Option<Vec<u8>> {
+    s.map(|s| s.as_bytes().to_vec())
+}
+
+#[partial]
+fn filter_rt(f: &FilterSpec) -> LineFilter {
+    LineFilter {
+        kinds: f.0.iter().map(|k| k.as_bytes().to_vec()).collect(),
+        provenance: f.1.iter().map(|p| provenance_rt(*p)).collect(),
+        author: f.2.map(|a| AuthorFilter {
+            id: bytes_of(a.0),
+            kind: a.1.map(kind_rt),
+            principal: bytes_of(a.2),
+            agent: bytes_of(a.3),
+            model: bytes_of(a.4),
+            person: bytes_of(a.5),
+        }),
+        since: f.3.map(|d| exo_vault_rt::NoteDate::parse(d).unwrap()),
+        until: f.4.map(|d| exo_vault_rt::NoteDate::parse(d).unwrap()),
+        as_of: f.5.map(|d| exo_vault_rt::NoteDate::parse(d).unwrap()),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn filter_rs(f: &FilterSpec) -> exo_notes::lines::LineFilter {
+    exo_notes::lines::LineFilter {
+        kinds: f.0.iter().map(|k| k.to_string()).collect(),
+        provenance: f.1.iter().map(|p| exo_notes::rows::provenance_of(*p).unwrap().unwrap()).collect(),
+        author: f.2.map(|a| exo_notes::lines::AuthorFilter {
+            id: a.0.map(String::from),
+            kind: a.1.map(|k| exo_notes::rows::kind_of(k).unwrap()),
+            principal: a.2.map(String::from),
+            agent: a.3.map(String::from),
+            model: a.4.map(String::from),
+            person: a.5.map(String::from),
+        }),
+        since: f.3.map(|d| exo_vault::NoteDate::parse(d).unwrap()),
+        until: f.4.map(|d| exo_vault::NoteDate::parse(d).unwrap()),
+        as_of: f.5.map(|d| exo_vault::NoteDate::parse(d).unwrap()),
+    }
+}
+
+/// The filters both crates are asked with.
+#[partial]
+fn filters() -> Vec<FilterSpec> {
+    let none: Vec<&'static str> = Vec::new();
+    let mut out: Vec<FilterSpec> = vec![
+        (none.clone(), vec![], None, None, None, None),
+        (vec!["fact"], vec![], None, None, None, None),
+        (vec!["superseded"], vec![], None, None, None, None),
+        (vec!["supersedes", "endorsed"], vec![], None, None, None, None),
+        (vec!["decision", "rule", "nothing"], vec![], None, None, None, None),
+        (none.clone(), vec![1], None, None, None, None),
+        (none.clone(), vec![2, 3], None, None, None, None),
+        (none.clone(), vec![], None, Some("2026-10"), None, None),
+        (none.clone(), vec![], None, None, Some("2026-09-15"), None),
+        (none.clone(), vec![], None, Some("2026"), Some("2026-11-28"), None),
+        (none.clone(), vec![], None, Some("2027"), None, None),
+        (none.clone(), vec![], None, None, None, Some("2026-12-01")),
+        (none.clone(), vec![], None, None, None, Some("2027-02")),
+        (none.clone(), vec![], None, None, None, Some("2026-09-14")),
+        (vec!["fact", "plan"], vec![1, 2], None, Some("2026-09"), None, Some("2026-12")),
+    ];
+    let authors: Vec<AuthorSpec> = vec![
+        (None, None, None, None, None, None),
+        (Some("5d4553b9"), None, None, None, None, None),
+        (Some("21087dc5"), None, None, None, None, None),
+        (Some("nobody"), None, None, None, None, None),
+        (None, Some(0), None, None, None, None),
+        (None, Some(1), None, None, None, None),
+        (None, Some(3), None, None, None, None),
+        (None, None, Some("alex"), None, None, None),
+        (None, None, Some("priya"), None, None, None),
+        (None, None, None, Some("claude-code"), None, None),
+        (None, None, None, Some("research-bot"), None, None),
+        (None, None, None, None, Some("claude*"), None),
+        (None, None, None, None, Some("*"), None),
+        (None, None, None, None, Some("x"), None),
+        (None, None, None, None, None, Some("alex")),
+        (Some("d27ebabf"), Some(1), Some("alex"), Some("claude-code"), None, None),
+        (None, None, Some("lee"), None, None, None),
+        (None, None, Some("sam"), Some("beta"), None, None),
+        (None, None, None, None, Some("acme/*"), None),
+    ];
+    for a in authors {
+        out.push((none.clone(), vec![], Some(a), None, None, None));
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn splits_are_strs() {
+    for (s, sep) in [
+        ("", " > "), ("a", " > "), ("a > b > c", " > "), (" > ", " > "), ("a >  > b", " > "), ("a > ", " > "),
+        ("a=1; b=2", "; "), (";;", ";"), ("aaa", "aa"), ("abab", "ab"), ("aXbX", "X"),
+    ] {
+        let mine: Vec<String> = split_on(s.as_bytes(), sep.as_bytes()).iter().map(|p| text(p)).collect();
+        let twin: Vec<String> = s.split(sep).map(String::from).collect();
+        assert_eq!(mine, twin, "{s:?} {sep:?}");
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn observations_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let mut listed = 0;
+    let mut superseded = 0;
+    let mut pointers = 0;
+    let mut sources = 0;
+    let mut anchors = 0;
+    let mut writes = 0;
+    let mut owners = 0;
+    let mut many = 0;
+    let mut full = 0;
+    let mut more = 0;
+    let mut filtered = 0;
+    let specs = filters();
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for vault in [None, Some("person/alex"), Some("org"), Some("team/nobody")] {
+            for path in [None, Some("decisions/*"), Some("**/*.md"), Some("projects")] {
+                for (f, spec) in specs.iter().enumerate() {
+                    let pages: &[(usize, usize)] = if f == 0 { &[(0, 1000), (1, 2), (0, 0), (3, 5), (0, 2000)] } else { &[(0, 1000)] };
+                    for (offset, limit) in pages {
+                        let what = format!("{chain} {vault:?} {path:?} {spec:?} {offset} {limit}");
+                        let mine = observations(
+                            &gate,
+                            vault.map(|v| v.as_bytes()),
+                            path.map(|p| p.as_bytes()),
+                            &filter_rt(spec),
+                            *offset,
+                            *limit,
+                        );
+                        let twin = exo_notes::lines::observations(&rs, vault, path, &filter_rs(spec), *offset, *limit);
+                        match (&mine, &twin) {
+                            (Ok(page), Ok(page_rs)) => {
+                                let a: Vec<String> = page.lines.iter().map(line_text).collect();
+                                let b: Vec<String> = page_rs.lines.iter().map(line_text_rs).collect();
+                                assert_eq!(a, b, "{what}");
+                                assert_eq!(page.more, page_rs.more, "{what}");
+                                if page.more {
+                                    more += 1;
+                                }
+                                if a.len() == 1000 {
+                                    full += 1;
+                                }
+                                if f > 0 && !a.is_empty() {
+                                    filtered += 1;
+                                }
+                                listed += a.len();
+                                for l in &page.lines {
+                                    superseded += l.superseded_by.len();
+                                    pointers += l.pointers.len();
+                                    sources += l.sources.len();
+                                    anchors += l.anchors.len();
+                                    owners += l.author.owners.len();
+                                    if l.author.owners.len() > 2 {
+                                        many += 1;
+                                    }
+                                    if l.write_id.is_some() {
+                                        writes += 1;
+                                    }
+                                }
+                            }
+                            (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
+                            _ => panic!("{what}: one lists lines, the other fails"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        listed > 1000 && superseded > 0 && pointers > 0 && sources > 0 && anchors > 0 && writes > 0 && owners > 0
+            && more > 0 && filtered > 100 && many > 0 && full > 0,
+        "{listed} {superseded} {pointers} {sources} {anchors} {writes} {owners} {more} {filtered} {many} {full}"
+    );
+}
+
+#[partial]
+fn chain_text(c: &Chain) -> String {
+    let newer: Vec<(u32, String)> = c.newer.iter().map(|s| (s.depth, loc_text(&s.line))).collect();
+    let older: Vec<(u32, String)> = c.older.iter().map(|s| (s.depth, loc_text(&s.line))).collect();
+    format!("{} {:?} {:?} {}", loc_text(&c.line), newer, older, c.cut)
+}
+
+#[unconfined]
+#[partial]
+fn chain_text_rs(c: &exo_notes::lines::Chain) -> String {
+    let newer: Vec<(u32, String)> = c.newer.iter().map(|s| (s.depth, loc_text_rs(&s.line))).collect();
+    let older: Vec<(u32, String)> = c.older.iter().map(|s| (s.depth, loc_text_rs(&s.line))).collect();
+    format!("{} {:?} {:?} {}", loc_text_rs(&c.line), newer, older, c.cut)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn supersession_chains_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    // Every (path, line id) of the index, and ids no line has.
+    let mut asks: Vec<(String, String)> = Vec::new();
+    for o in all.parts().obs.iter() {
+        let n = &all.notes()[o.note as usize];
+        asks.push((text(all.str(n.path)), text(all.str(o.line_id))));
+    }
+    asks.push((String::from("decisions/refund-window.md"), String::from("000000000000")));
+    asks.push((String::from("decisions/refund-window.md"), String::from("supersedes")));
+    asks.push((String::from("Refund window"), String::from("")));
+    asks.push((String::from("missing.md"), String::from("x")));
+    asks.sort();
+    asks.dedup();
+    let mut ok = 0;
+    let mut newer = 0;
+    let mut older = 0;
+    let mut deep = 0;
+    let mut missing = 0;
+    let mut cut = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for vault in [None, Some("person/alex"), Some("org")] {
+            for (name, id) in &asks {
+                let what = format!("{chain} {vault:?} {name:?} {id:?}");
+                let mine = supersession_chain(&gate, vault.map(|v| v.as_bytes()), name.as_bytes(), id.as_bytes());
+                let twin = exo_notes::lines::supersession_chain(&rs, vault, name, id);
+                match (&mine, &twin) {
+                    (Ok(c), Ok(c_rs)) => {
+                        assert_eq!(chain_text(c), chain_text_rs(c_rs), "{what}");
+                        ok += 1;
+                        newer += c.newer.len();
+                        older += c.older.len();
+                        if c.newer.iter().chain(c.older.iter()).any(|s| s.depth > 1) {
+                            deep += 1;
+                        }
+                        if c.cut {
+                            cut += 1;
+                        }
+                    }
+                    (Err(e), Err(e_rs)) => {
+                        if text(e.message()).contains("has no observation line") {
+                            missing += 1;
+                        }
+                        assert_eq!(error_text(e), error_text_rs(e_rs), "{what}");
+                    }
+                    _ => panic!("{what}: one finds a chain, the other does not"),
+                }
+            }
+        }
+    }
+    assert!(ok > 100 && newer > 0 && older > 0 && missing > 0 && deep > 0 && cut > 0, "{ok} {newer} {older} {deep} {missing} {cut}");
+}

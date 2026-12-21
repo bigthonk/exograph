@@ -1,0 +1,885 @@
+//! One observation line in full, what replaces it, and lists of lines by what they say
+//! about themselves: the twin's `lines.rs` (the reference's `Env::obs_line` and
+//! `Env::superseded`, and the line filters of its search).
+
+use exo_notes_rt::codes::{
+    AuthorKind, AuthorOrigin, IdentityTrust, Provenance, Trust, identity_trust_of, kind_code, kind_of, origin_of,
+    provenance_code, provenance_of, trust_of,
+};
+use exo_notes_rt::rows::{AuthorRow, ObsRow};
+use exo_notes_rt::strings::{NONE, bytes_eq, bytes_lt};
+use exo_vault_rt::NoteDate;
+use exo_vault_rt::parse::REVIEW_CATEGORIES;
+
+use crate::error::Error;
+use crate::gate::{Gate, NoteLoc, VNote, VVault, copy_bytes};
+use crate::glob::PathGlob;
+use crate::msg::push_debug;
+use crate::names::named;
+use crate::out::{AuthorOut, By, ObsLine, PointerOut, PointerType, SourceRef, Validity, name_of};
+use crate::readset::anchor_at;
+
+fn owned(s: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.opt_now (λ s. s.now) s }
+{
+    match s {
+        Some(s) => Some(copy_bytes(s)),
+        None => None,
+    }
+}
+
+/// The pieces of `s` between the separators `sep`, as `str::split` for a non-empty
+/// `sep`: one piece more than there are separators, empty pieces kept. (For an empty
+/// `sep`, which no caller passes, it gives `s` whole.) Each piece is a run of `s`.
+pub(crate) fn split_on(s: &[u8], sep: &[u8]) -> Vec<Vec<u8>>
+    ensures { specs.all (λ p. specs.Within s.now p) result }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    if sep.len() == 0 {
+        out.push(copy_bytes(s));
+        return out;
+    }
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < s.len() {
+        if sep.len() <= s.len() - i && bytes_eq(&s[i..i + sep.len()], sep) {
+            if start <= i {
+                out.push(copy_bytes(&s[start..i]));
+            }
+            i += sep.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start <= s.len() {
+        out.push(copy_bytes(&s[start..]));
+    } else {
+        out.push(Vec::new());
+    }
+    out
+}
+
+/// `s` split at its first `c`, as `str::split_once`.
+pub(crate) fn split_once(s: &[u8], c: u8) -> Option<(&[u8], &[u8])>
+    ensures { (a b : _) → result ≡ Some (a, b) → specs.Within s.now a.now × specs.Within s.now b.now }
+{
+    let mut i = 0usize;
+    while i < s.len() {
+        if s[i] == c {
+            return Some((&s[..i], &s[i + 1..]));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `a < b` for pairs of strings, as tuples of `String` order.
+fn pair_lt(a: &(Vec<u8>, Vec<u8>), b: &(Vec<u8>, Vec<u8>)) -> bool {
+    if bytes_eq(a.0.as_slice(), b.0.as_slice()) {
+        bytes_lt(a.1.as_slice(), b.1.as_slice())
+    } else {
+        bytes_lt(a.0.as_slice(), b.0.as_slice())
+    }
+}
+
+/// `pairs`, sorted (stable, by insertion). Each item is one of `pairs`.
+fn sorted(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures { specs.all (λ q. specs.In pairs q) result }
+{
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut k = 0usize;
+    while k < pairs.len() {
+        let pair = (copy_bytes(pairs[k].0.as_slice()), copy_bytes(pairs[k].1.as_slice()));
+        k += 1;
+        // The place of `pair`: after every item not greater than it.
+        let mut at = out.len();
+        let mut j = 0usize;
+        while j < out.len() {
+            if pair_lt(&pair, &out[j]) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        let mut next: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut i = 0usize;
+        while i < out.len() {
+            if i == at {
+                next.push((copy_bytes(pair.0.as_slice()), copy_bytes(pair.1.as_slice())));
+            }
+            next.push((copy_bytes(out[i].0.as_slice()), copy_bytes(out[i].1.as_slice())));
+            i += 1;
+        }
+        if at >= out.len() {
+            next.push(pair);
+        }
+        out = next;
+    }
+    out
+}
+
+/// The agent and owner of `piece`, a run of the owners string `owners`, when it holds
+/// an `=`: each a run of `owners`.
+fn owner_pair(owners: &[u8], piece: &[u8]) -> Option<(Vec<u8>, Vec<u8>)>
+    requires { specs.Within owners.now piece.now }
+    ensures { (q : _) → result ≡ Some q → specs.Within owners.now q.0 × specs.Within owners.now q.1 }
+{
+    match split_once(piece, b'=') {
+        Some((agent, owner)) => Some((copy_bytes(agent), copy_bytes(owner))),
+        None => None,
+    }
+}
+
+fn author_kind(code: u8) -> AuthorKind {
+    match kind_of(code) {
+        Some(kind) => kind,
+        None => AuthorKind::Unknown,
+    }
+}
+
+fn trust(code: u8) -> Option<Trust> {
+    match trust_of(code) {
+        Some(trust) => trust,
+        None => None,
+    }
+}
+
+/// An author row as an answer gives it: the chain and the owners split as the
+/// reference splits the catalog's columns.
+pub(crate) fn author_out(gate: &Gate, row: &AuthorRow) -> AuthorOut
+    ensures { specs.AuthorCols (specs.parts gate.now) row.now result }
+{
+    let chain = split_on(gate.string(row.chain), b" > ");
+    let pairs = split_on(gate.string(row.owners), b"; ");
+    let mut owners: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut k = 0usize;
+    while k < pairs.len() {
+        if let Some(pair) = owner_pair(gate.string(row.owners), pairs[k].as_slice()) {
+            owners.push(pair);
+        }
+        k += 1;
+    }
+    let owners = sorted(owners);
+    // A map in the reference: a later pair for the same agent replaces the earlier, so
+    // of the sorted pairs of an agent the last is kept.
+    let mut unique: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut i = 0usize;
+    while i < owners.len() {
+        let later = i + 1 < owners.len() && bytes_eq(owners[i + 1].0.as_slice(), owners[i].0.as_slice());
+        if !later {
+            unique.push((copy_bytes(owners[i].0.as_slice()), copy_bytes(owners[i].1.as_slice())));
+        }
+        i += 1;
+    }
+    AuthorOut {
+        id: copy_bytes(gate.string(row.id)),
+        kind: author_kind(row.kind),
+        actor: copy_bytes(gate.string(row.actor)),
+        chain,
+        owners: unique,
+        identity_trust: match identity_trust_of(row.identity_trust) {
+            Some(t) => t,
+            None => IdentityTrust::Local,
+        },
+        model: owned(gate.opt_string(row.model)),
+        model_trust: trust(row.model_trust),
+        harness: owned(gate.opt_string(row.harness)),
+        harness_trust: trust(row.harness_trust),
+        origin: match origin_of(row.origin) {
+            Some(o) => o,
+            None => AuthorOrigin::Implicit,
+        },
+    }
+}
+
+/// Who wrote a line, as the catalog joins it: the author row with the line's author id.
+pub(crate) fn line_by(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<By>
+    ensures {
+        (b : _) → result ≡ Some b
+        → (a : _) × specs.In (specs.parts gate.now).authors a × specs.Visible gate.now a.vault
+          × (b.actor ≡ specs.string (specs.parts gate.now) a.actor)
+    }
+{
+    let row = gate.author_by_id(note, obs)?;
+    Some(By { actor: copy_bytes(gate.string(row.actor)), kind: author_kind(row.kind) })
+}
+
+/// The lines that supersede the line `line_id` of a note: each an observation line of
+/// a note the caller may read with a `supersedes` pointer at that line id, in the order
+/// of the note's incoming relations, each once. The twin builds this for every line id
+/// of the note at once (`superseders`), and looks each line up in it.
+pub(crate) fn superseded_by(gate: &Gate, note: VNote, line_id: &[u8]) -> Vec<NoteLoc>
+    ensures { specs.all (λ l. specs.Shown gate.now l) result }
+{
+    let mut out: Vec<NoteLoc> = Vec::new();
+    let supersedes = match gate.find(b"supersedes") {
+        Some(id) => id,
+        None => return out,
+    };
+    let incoming = gate.incoming(note);
+    let mut k = 0usize;
+    while k < incoming.len() {
+        let from = incoming[k].0;
+        let rel = incoming[k].1;
+        k += 1;
+        if rel.type_ != supersedes || rel.to_line_id == NONE {
+            continue;
+        }
+        if !bytes_eq(gate.string(rel.to_line_id), line_id) {
+            continue;
+        }
+        let obs = match gate.obs_at(from, rel.line) {
+            Some(obs) => obs,
+            None => continue,
+        };
+        let loc = match gate.line_loc(from, rel.line, Some(gate.string(obs.line_id))) {
+            Some(loc) => loc,
+            None => continue,
+        };
+        if !has_place(out.as_slice(), &loc) {
+            out.push(loc);
+        }
+    }
+    out
+}
+
+/// Whether `list` holds a place equal to `loc`.
+fn has_place(list: &[NoteLoc], loc: &NoteLoc) -> bool {
+    let mut i = 0usize;
+    while i < list.len() {
+        if crate::msg::same_place(&list[i], loc) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a category is one whose pointers are reviews of the lines they point at.
+fn is_review(category: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < REVIEW_CATEGORIES.len() {
+        if bytes_eq(REVIEW_CATEGORIES[i].0.as_bytes(), category) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The category a line is answered with: `superseded` is `supersedes`
+/// (`exo_vault::parse::canonical_category`).
+pub(crate) fn canonical_category(category: &[u8]) -> &[u8]
+    ensures { specs.Canonical category.now result.now }
+{
+    if bytes_eq(category, b"superseded") {
+        b"supersedes"
+    } else {
+        category
+    }
+}
+
+/// The author of a line, from the author row at its `author`.
+fn line_author(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<AuthorOut>
+    ensures {
+        (a : _) → result ≡ Some a → specs.AuthorOf gate.now a
+    }
+{
+    match gate.author(note, obs) {
+        Some(row) => Some(author_out(gate, &row)),
+        None => None,
+    }
+}
+
+/// One observation line, in full.
+pub(crate) fn obs_line(gate: &Gate, note: VNote, obs: &ObsRow) -> Result<ObsLine, Error>
+    requires { specs.In (specs.parts gate.now).obs obs.now × (obs.now.note ≡ note.id) }
+    ensures { (l : _) → result ≡ Ok l → specs.LineOf gate.now l }
+{
+    let author = match line_author(gate, note, obs) {
+        Some(author) => author,
+        None => return Err(Error::NotIndexed(copy_bytes(b"a line has no author row"))),
+    };
+    let line_id = gate.string(obs.line_id);
+    let loc = match gate.line_loc(note, obs.line, Some(line_id)) {
+        Some(loc) => loc,
+        None => return Err(Error::NotIndexed(copy_bytes(b"a line has no place"))),
+    };
+    let category = gate.string(obs.category);
+    let valid = match gate.opt_string(obs.valid_from) {
+        Some(from) => Some(Validity { from: copy_bytes(from), to: owned(gate.opt_string(obs.valid_to)) }),
+        None => None,
+    };
+    let mut sources: Vec<SourceRef> = Vec::new();
+    let mut pointers: Vec<PointerOut> = Vec::new();
+    let rels = gate.rels(note);
+    let mut r = 0usize;
+    while r < rels.len() {
+        let rel = rels[r];
+        r += 1;
+        if rel.line != obs.line {
+            continue;
+        }
+        let type_ = gate.string(rel.type_);
+        if bytes_eq(type_, b"src") {
+            sources.push(SourceRef {
+                target: copy_bytes(gate.string(rel.target)),
+                at: owned(gate.opt_string(rel.at)),
+                resolved: rel.to_note != NONE,
+            });
+            continue;
+        }
+        let kind = match PointerType::parse(type_) {
+            Some(kind) => kind,
+            None => continue,
+        };
+        let to = match gate.opt_string(rel.to_line_id) {
+            Some(id) => id,
+            None => continue,
+        };
+        if !is_review(category) {
+            continue;
+        }
+        pointers.push(PointerOut {
+            type_: kind,
+            target: copy_bytes(gate.string(rel.target)),
+            line_id: copy_bytes(to),
+            resolved: rel.line_found,
+        });
+    }
+    let mut anchors = Vec::new();
+    let links = gate.links(note);
+    let mut k = 0usize;
+    while k < links.len() {
+        let link = links[k];
+        k += 1;
+        if link.line == obs.line {
+            anchors.push(anchor_at(gate, &link));
+        }
+    }
+    let write_id = match gate.write(note, obs) {
+        Some(w) => match gate.write_row(w) {
+            Some(row) => Some(copy_bytes(gate.string(row.id))),
+            None => None,
+        },
+        None => None,
+    };
+    Ok(ObsLine {
+        loc,
+        category: copy_bytes(canonical_category(category)),
+        provenance: match provenance_of(obs.provenance) {
+            Some(p) => p,
+            None => None,
+        },
+        author,
+        written: owned(gate.opt_string(obs.by_date)),
+        date: owned(gate.opt_string(obs.obs_date)),
+        valid,
+        sources,
+        unsourced: owned(gate.opt_string(obs.unsourced)),
+        pointers,
+        anchors,
+        write_id,
+        superseded_by: superseded_by(gate, note, line_id),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Filters on a line
+// ---------------------------------------------------------------------------
+
+/// The `author` filter of a search (contract 7.6).
+#[derive(Drop)]
+pub struct AuthorFilter {
+    pub id: Option<Vec<u8>>,
+    pub kind: Option<AuthorKind>,
+    /// The identity the work is for, or the owner of an agent in the chain.
+    pub principal: Option<Vec<u8>>,
+    /// An agent anywhere in the chain.
+    pub agent: Option<Vec<u8>>,
+    /// A model, or a prefix of one ending in `*`.
+    pub model: Option<Vec<u8>>,
+    /// A commit's author after mailmap: no note line has one, so nothing matches.
+    pub person: Option<Vec<u8>>,
+}
+
+/// Whether `s` starts with `prefix`.
+fn starts_with(s: &[u8], prefix: &[u8]) -> bool
+    ensures { result ≡ true → length prefix.now ≤ length s.now }
+{
+    prefix.len() <= s.len() && bytes_eq(&s[..prefix.len()], prefix)
+}
+
+pub(crate) fn author_matches(filter: &AuthorFilter, author: &AuthorOut) -> bool {
+    if filter.person.is_some() {
+        return false;
+    }
+    let model_ok = match &filter.model {
+        None => true,
+        Some(wanted) => match &author.model {
+            None => false,
+            Some(model) => {
+                let n = wanted.len();
+                if n > 0 && wanted[n - 1] == b'*' {
+                    starts_with(model.as_slice(), &wanted[..n - 1])
+                } else {
+                    bytes_eq(wanted.as_slice(), model.as_slice())
+                }
+            }
+        },
+    };
+    if !model_ok {
+        return false;
+    }
+    if let Some(id) = &filter.id {
+        if !bytes_eq(id.as_slice(), author.id.as_slice()) {
+            return false;
+        }
+    }
+    if let Some(kind) = &filter.kind {
+        if kind_code(*kind) != kind_code(author.kind) {
+            return false;
+        }
+    }
+    if let Some(principal) = &filter.principal {
+        let mut answers = bytes_eq(author.for_whom_name(), principal.as_slice());
+        let mut i = 0usize;
+        while i < author.owners.len() {
+            if let Some((_, name)) = split_once(author.owners[i].1.as_slice(), b':') {
+                if bytes_eq(name, principal.as_slice()) {
+                    answers = true;
+                }
+            }
+            i += 1;
+        }
+        if !answers {
+            return false;
+        }
+    }
+    if let Some(agent) = &filter.agent {
+        let mut acted = bytes_eq(author.actor_name(), agent.as_slice());
+        let mut i = 0usize;
+        while i < author.chain.len() {
+            let identity = author.chain[i].as_slice();
+            if starts_with(identity, b"agent:") && bytes_eq(&identity[6..], agent.as_slice()) {
+                acted = true;
+            }
+            i += 1;
+        }
+        if !acted {
+            return false;
+        }
+    }
+    true
+}
+
+/// `agent@id`, the way a stamp names an author: the key of an author group.
+pub(crate) fn author_key(author: &AuthorOut) -> Vec<u8> {
+    let mut out = copy_bytes(name_of(author.actor.as_slice()));
+    out.push(b'@');
+    out.extend_from_slice(author.id.as_slice());
+    out
+}
+
+/// What a line must say about itself to be listed.
+#[derive(Drop)]
+pub struct LineFilter {
+    /// Observation categories; empty means every category.
+    pub kinds: Vec<Vec<u8>>,
+    /// Epistemic tags; empty means every line, tagged or not.
+    pub provenance: Vec<Provenance>,
+    pub author: Option<AuthorFilter>,
+    /// Bounds on the line's own date (the observation date, else the stamp's),
+    /// inclusive.
+    pub since: Option<NoteDate>,
+    pub until: Option<NoteDate>,
+    /// Only lines valid on this date.
+    pub as_of: Option<NoteDate>,
+}
+
+impl LineFilter {
+    pub fn is_empty(&self) -> bool {
+        self.kinds.len() == 0
+            && self.provenance.len() == 0
+            && self.author.is_none()
+            && self.since.is_none()
+            && self.until.is_none()
+            && self.as_of.is_none()
+    }
+}
+
+/// A date as written, read as a `NoteDate`.
+fn parse_date(text: &[u8]) -> Option<NoteDate> {
+    match core::str::from_utf8(text) {
+        Ok(s) => NoteDate::parse(s),
+        Err(_) => None,
+    }
+}
+
+/// The date a line's own date covers: the observation date, else the stamp date.
+fn own_date(gate: &Gate, obs: &ObsRow) -> Option<NoteDate> {
+    let text = match gate.opt_string(obs.obs_date) {
+        Some(text) => text,
+        None => gate.opt_string(obs.by_date)?,
+    };
+    parse_date(text)
+}
+
+/// True when a line passes every part of the filter but the author's.
+pub(crate) fn line_passes(gate: &Gate, obs: &ObsRow, filter: &LineFilter) -> bool {
+    if filter.kinds.len() > 0 {
+        let category = canonical_category(gate.string(obs.category));
+        let mut any = false;
+        let mut i = 0usize;
+        while i < filter.kinds.len() {
+            if bytes_eq(canonical_category(filter.kinds[i].as_slice()), category) {
+                any = true;
+            }
+            i += 1;
+        }
+        if !any {
+            return false;
+        }
+    }
+    if filter.provenance.len() > 0 {
+        let mut any = false;
+        let mut i = 0usize;
+        while i < filter.provenance.len() {
+            if provenance_code(Some(filter.provenance[i])) == obs.provenance {
+                any = true;
+            }
+            i += 1;
+        }
+        if !any {
+            return false;
+        }
+    }
+    if filter.since.is_some() || filter.until.is_some() {
+        let date = match own_date(gate, obs) {
+            Some(date) => date,
+            None => return false,
+        };
+        if let Some(since) = &filter.since {
+            if date.end_unix() <= since.start_unix() {
+                return false;
+            }
+        }
+        if let Some(until) = &filter.until {
+            if date.start_unix() >= until.end_unix() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// True when the line is valid on `as_of`: it has a start, on or before that day, and
+/// no end on or before it. A superseding line closes the validity of the line it
+/// replaces from its own start (`obs.valid_to`).
+pub(crate) fn valid_on(gate: &Gate, obs: &ObsRow, as_of: &NoteDate) -> bool {
+    let day = as_of.first_day();
+    let from = match gate.opt_string(obs.valid_from) {
+        Some(from) => from,
+        None => return false,
+    };
+    if bytes_lt(day.as_bytes(), from) {
+        return false;
+    }
+    match gate.opt_string(obs.valid_to) {
+        Some(to) => bytes_lt(day.as_bytes(), to),
+        None => true,
+    }
+}
+
+/// True when the line passes the whole filter.
+pub(crate) fn line_matches(gate: &Gate, note: VNote, obs: &ObsRow, filter: &LineFilter) -> bool {
+    if !line_passes(gate, obs, filter) {
+        return false;
+    }
+    if let Some(wanted) = &filter.author {
+        match gate.author(note, obs) {
+            Some(row) => {
+                if !author_matches(wanted, &author_out(gate, &row)) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    match &filter.as_of {
+        Some(as_of) => valid_on(gate, obs, as_of),
+        None => true,
+    }
+}
+
+/// The most lines one call lists.
+pub const MAX_LISTED: usize = 1000;
+
+/// A page of observation lines.
+#[derive(Drop)]
+pub struct LinePage {
+    pub lines: Vec<ObsLine>,
+    /// True when lines the caller may read follow the page.
+    pub more: bool,
+}
+
+/// The observation lines that pass `filter`, in the notes of `vault` (every vault the
+/// caller may read when `None`) whose path matches `path`, in (vault, path, line)
+/// order: lines `offset..offset + limit` of them, `limit` at most [`MAX_LISTED`].
+pub fn observations(
+    gate: &Gate,
+    vault: Option<&[u8]>,
+    path: Option<&[u8]>,
+    filter: &LineFilter,
+    offset: usize,
+    limit: usize,
+) -> Result<LinePage, Error>
+    ensures { (page : _) → result ≡ Ok page → specs.all (λ l. specs.LineOf gate.now l) page.lines }
+{
+    let limit = if limit > MAX_LISTED { MAX_LISTED } else { limit };
+    let glob = match path {
+        Some(p) => Some(PathGlob::new(p)),
+        None => None,
+    };
+    let vaults: Vec<VVault> = match vault {
+        Some(name) => match gate.vault(name) {
+            Some(v) => {
+                let mut one: Vec<VVault> = Vec::new();
+                one.push(v);
+                one
+            }
+            None => Vec::new(),
+        },
+        None => gate.vaults(),
+    };
+    let mut lines: Vec<ObsLine> = Vec::new();
+    let mut met = 0usize;
+    let mut v = 0usize;
+    while v < vaults.len() {
+        let notes = gate.notes(vaults[v]);
+        v += 1;
+        let mut n = 0usize;
+        while n < notes.len() {
+            let note = notes[n];
+            n += 1;
+            let kept = match &glob {
+                Some(g) => g.matches(gate.path(note)),
+                None => true,
+            };
+            if !kept {
+                continue;
+            }
+            let obs = gate.obs(note);
+            let mut i = 0usize;
+            while i < obs.len() {
+                let o = obs[i];
+                i += 1;
+                if !line_matches(gate, note, &o, filter) {
+                    continue;
+                }
+                if met >= offset {
+                    if lines.len() == limit {
+                        return Ok(LinePage { lines, more: true });
+                    }
+                    lines.push(obs_line(gate, note, &o)?);
+                }
+                if met < usize::MAX {
+                    met += 1;
+                }
+            }
+        }
+    }
+    Ok(LinePage { lines, more: false })
+}
+
+// ---------------------------------------------------------------------------
+// The supersession chain of a line
+// ---------------------------------------------------------------------------
+
+/// How far a chain is followed in each direction.
+pub const MAX_CHAIN_DEPTH: u32 = 32;
+/// The most lines a chain lists in each direction.
+pub const MAX_CHAIN_LINES: usize = 1000;
+
+/// A line of a chain, and how many steps it is from the line asked about.
+#[derive(Drop)]
+pub struct ChainStep {
+    pub depth: u32,
+    pub line: NoteLoc,
+}
+
+/// The lines that replace a line, and the lines it replaces.
+#[derive(Drop)]
+pub struct Chain {
+    /// The line asked about: the first with that id in its note.
+    pub line: NoteLoc,
+    /// The lines that supersede it, then the lines that supersede those, and so on:
+    /// each once, at the depth it is first reached.
+    pub newer: Vec<ChainStep>,
+    /// The lines it supersedes, and so on.
+    pub older: Vec<ChainStep>,
+    /// True when a bound stopped the walk before it ran out of lines.
+    pub cut: bool,
+}
+
+/// The lines one step from `(at, obs)`: those that supersede it (`forward`), or those
+/// it supersedes.
+fn step(gate: &Gate, at: VNote, obs: &ObsRow, supersedes: Option<u32>, forward: bool) -> Vec<(VNote, ObsRow)>
+    ensures { specs.all (λ x. (x.1.note ≡ x.0.id) × specs.In (specs.parts gate.now).obs x.1) result }
+{
+    let mut reached: Vec<(VNote, ObsRow)> = Vec::new();
+    let supersedes = match supersedes {
+        Some(id) => id,
+        None => return reached,
+    };
+    if forward {
+        let incoming = gate.incoming(at);
+        let mut k = 0usize;
+        while k < incoming.len() {
+            let from = incoming[k].0;
+            let rel = incoming[k].1;
+            k += 1;
+            if rel.type_ != supersedes || rel.to_line_id != obs.line_id {
+                continue;
+            }
+            if let Some(by) = gate.obs_at(from, rel.line) {
+                reached.push((from, by));
+            }
+        }
+    } else {
+        let rels = gate.rels(at);
+        let mut k = 0usize;
+        while k < rels.len() {
+            let rel = rels[k];
+            k += 1;
+            if rel.line != obs.line || rel.type_ != supersedes || rel.to_line_id == NONE {
+                continue;
+            }
+            let to = match gate.target(at, &rel) {
+                Some(to) => to,
+                None => continue,
+            };
+            let olds = gate.obs(to);
+            let mut i = 0usize;
+            while i < olds.len() {
+                if olds[i].line_id == rel.to_line_id {
+                    reached.push((to, olds[i]));
+                    break;
+                }
+                i += 1;
+            }
+        }
+    }
+    reached
+}
+
+/// Whether `seen` holds `(id, line)`.
+fn has_pair(seen: &[(u32, u32)], id: u32, line: u32) -> bool {
+    let mut i = 0usize;
+    while i < seen.len() {
+        if seen[i].0 == id && seen[i].1 == line {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The lines reached from `(note, start)` one way, breadth first, and whether a bound
+/// stopped the walk.
+fn walk(gate: &Gate, note: VNote, start: ObsRow, supersedes: Option<u32>, forward: bool) -> (Vec<ChainStep>, bool)
+    requires { (start.note ≡ note.id) × specs.In (specs.parts gate.now).obs start }
+    ensures { specs.all (λ s. specs.Shown gate.now s.line) result.0 }
+{
+    let mut out: Vec<ChainStep> = Vec::new();
+    let mut cut = false;
+    // (note id, line) of every line reached; ids are not part of the answer.
+    let mut seen: Vec<(u32, u32)> = Vec::new();
+    seen.push((note.id, start.line));
+    let mut frontier: Vec<(VNote, ObsRow)> = Vec::new();
+    frontier.push((note, start));
+    let mut depth = 0u32;
+    while frontier.len() > 0 && depth < MAX_CHAIN_DEPTH {
+        depth += 1;
+        let mut next: Vec<(VNote, ObsRow)> = Vec::new();
+        let mut f = 0usize;
+        while f < frontier.len() {
+            let at = frontier[f].0;
+            let obs = frontier[f].1;
+            f += 1;
+            let reached = step(gate, at, &obs, supersedes, forward);
+            let mut r = 0usize;
+            while r < reached.len() {
+                let n = reached[r].0;
+                let o = reached[r].1;
+                r += 1;
+                if has_pair(seen.as_slice(), n.id, o.line) {
+                    continue;
+                }
+                if out.len() == MAX_CHAIN_LINES {
+                    cut = true;
+                    continue;
+                }
+                let line = match gate.line_loc(n, o.line, Some(gate.string(o.line_id))) {
+                    Some(line) => line,
+                    None => continue,
+                };
+                seen.push((n.id, o.line));
+                out.push(ChainStep { depth, line });
+                next.push((n, o));
+            }
+        }
+        frontier = next;
+    }
+    if frontier.len() > 0 {
+        cut = true;
+    }
+    (out, cut)
+}
+
+/// The supersession chain of the line `line_id` of a note (named as `read` names
+/// one), both ways, breadth first.
+pub fn supersession_chain(gate: &Gate, vault: Option<&[u8]>, name: &[u8], line_id: &[u8]) -> Result<Chain, Error>
+    ensures {
+        (c : _) → result ≡ Ok c
+        → specs.Shown gate.now c.line × specs.all (λ s. specs.Shown gate.now s.line) c.newer
+          × specs.all (λ s. specs.Shown gate.now s.line) c.older
+    }
+{
+    let note = named(gate, vault, name)?;
+    let wanted = gate.find(line_id);
+    let obs = gate.obs(note);
+    let mut start: Option<ObsRow> = None;
+    let mut i = 0usize;
+    while i < obs.len() {
+        let o = obs[i];
+        i += 1;
+        let same = match wanted {
+            Some(id) => o.line_id == id,
+            None => false,
+        };
+        if same {
+            start = Some(o);
+            break;
+        }
+    }
+    let start = match start {
+        Some(o) => o,
+        None => {
+            let mut m = copy_bytes(b"note ");
+            push_debug(&mut m, gate.path(note));
+            m.extend_from_slice(b" has no observation line with id ");
+            m.extend_from_slice(line_id);
+            return Err(Error::NotFound(m));
+        }
+    };
+    let line = match gate.line_loc(note, start.line, Some(gate.string(start.line_id))) {
+        Some(line) => line,
+        None => return Err(Error::NotIndexed(copy_bytes(b"a line has no place"))),
+    };
+    let supersedes = gate.find(b"supersedes");
+    let (newer, cut_newer) = walk(gate, note, start, supersedes, true);
+    let (older, cut_older) = walk(gate, note, start, supersedes, false);
+    Ok(Chain { line, newer, older, cut: cut_newer || cut_older })
+}
