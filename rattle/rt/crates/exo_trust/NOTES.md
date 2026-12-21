@@ -28,8 +28,6 @@ Chain checks that do not need a functional contract from `exo_x509`:
 - `may_issue`: a CA with nameConstraints returns false.
 - `verify_server`: an empty chain, or one longer than 16, is `BadChainLength`.
   `Ok` only when the chain length is from 1 to 16. An empty store never yields `Ok`.
-  A store certificate with nameConstraints is left out of the anchor list, so it
-  cannot be the certificate whose signature is checked.
 
 ## Open
 
@@ -39,8 +37,10 @@ from those callees:
 
 - that a successful signature check means the issuer signed the certificate;
 - that `Ok` means the leaf names the host and a path reaches a trusted anchor;
-- that a store whose certificates all have nameConstraints never yields `Ok`
-  (the anchor loop drops those certificates; the differential test covers the case).
+- that a store whose certificates all have nameConstraints never yields `Ok`.
+  The anchor loop drops a parsed certificate whose `has_name_constraints` is true,
+  and the unit and differential tests cover a root with nameConstraints. No
+  contract states that filter.
 
 `from_pem`, `from_file`, `system`, `read_at_most`, `valid_at`, `check_leaf`,
 `may_issue` and `verify_server` are `#[unconfined]` and `#[partial]`. Confined code
@@ -55,7 +55,8 @@ value above 255. Both reject the same inputs; the differential tests check that.
 
 ## Tests
 
-`bazel test //rt/crates/exo_trust:exo_trust_rt_test`: 13 passed. Eleven are the
-twin's unit tests plus a missing-file case. Two are differential tests against
-`//rust/crates/exo_trust` on the same hosts, base64, PEM and chains, including a
-leaf, an intermediate and a root with nameConstraints.
+`bazel test //rt/crates/exo_trust:exo_trust_rt_test`: 16 passed. Fourteen are the
+twin's unit tests and its four file-loading cases. Two are differential tests
+against `//rust/crates/exo_trust` on the same hosts, base64, PEM and chains,
+including depth, the 64-check bound, chain length, and a leaf, an intermediate
+and a root with nameConstraints.

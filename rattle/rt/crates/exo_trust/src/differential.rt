@@ -192,7 +192,27 @@ fn chain_checks_agree_with_the_twin() {
         NOW,
     );
 
-    // Unknown issuer, empty store, a root with nameConstraints, a loop, chain length.
+    // Depth, the search bound, chain length, unknown issuer, empty store, a loop.
+    let six = [
+        LEAF_DEPTH_6, DEPTH_6, DEPTH_5, DEPTH_4, DEPTH_3, DEPTH_2, DEPTH_1,
+    ];
+    same_verify(root, &six, "host.test", NOW);
+    let seven = [
+        LEAF_DEPTH_7, DEPTH_7, DEPTH_6, DEPTH_5, DEPTH_4, DEPTH_3, DEPTH_2, DEPTH_1,
+    ];
+    same_verify(root, &seven, "host.test", NOW);
+    let mut fan = vec![LEAF_UNDER_FAN];
+    fan.extend([FAN_1_0, FAN_1_1, FAN_1_2, FAN_1_3, FAN_1_4]);
+    fan.extend([FAN_2_0, FAN_2_1, FAN_2_2, FAN_2_3, FAN_2_4]);
+    fan.extend([FAN_3_0, FAN_3_1, FAN_3_2, FAN_3_3, FAN_3_4]);
+    same_verify(root, &fan, "host.test", NOW);
+    let small = [LEAF_UNDER_FAN, FAN_1_0, FAN_1_1, FAN_2_0, FAN_2_1, FAN_3_0];
+    same_verify(root, &small, "host.test", NOW);
+    same_verify(root, &[], "host.test", NOW);
+    let mut many = vec![LEAF, CA];
+    many.extend([RSA_ROOT; 15]);
+    same_verify(root, &many, "host.test", NOW);
+
     same_verify(root, &[LEAF], "host.test", NOW);
     same_verify(root, &[LEAF_WRONG_KEY, CA], "host.test", NOW);
     same_verify(RSA_ROOT_PEM, &[LEAF, CA], "host.test", NOW);
