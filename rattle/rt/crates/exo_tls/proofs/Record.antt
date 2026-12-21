@@ -1,0 +1,148 @@
+-- src/record.rt: Keys::seal writes specs.sealed_record, and Keys::open accepts only an
+-- authentic record and returns the front of its decrypted ciphertext.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Record ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, [], inl, inr, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌⊎◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.exo_tls_rt.crate.needs use
+    record-impl-Keys-open-returns-clause-authentic-goal,
+    record-impl-Keys-open-returns-clause-decrypted-goal,
+    record-impl-Keys-seal-returns-clause-sealed-goal
+from Rattle.exo_chacha_rt.specs.ChaCha use blocks_for, chacha20_block
+from Rattle.exo_chacha_rt.specs.Poly use aead_tag
+from native.List use drop, get_elem?, length, length-append, length-take_of_le, take
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- A record body (at most 16385 bytes of inner plaintext) is far below the 2^32 - 1
+-- blocks that one ChaCha20 nonce allows.
+blocks_small : (n : ℕ) → n ≤ 16385 → blocks_for n ≤ 4294967295
+unfolding blocks_for
+blocks_small n h = omega h
+
+-- Equality of byte lists is decidable.
+list_dec : (s t : List ℕ) → (s ≡ t) ⊎ ¬ (s ≡ t)
+list_dec [] [] = inl refl
+list_dec [] (y ∷ ys) = inr (λ e. cc e)
+list_dec (x ∷ xs) [] = inr (λ e. cc e)
+list_dec (x ∷ xs) (y ∷ ys) =
+    let head : (x ≡ y) ⊎ ¬ (x ≡ y) = omega in
+    elim head
+      [ inl hx ↦ elim (list_dec xs ys)
+          [ inl hs ↦ inl (cc (hx, hs))
+          | inr ns ↦ inr (λ e. ns (cc e))
+          ]
+      | inr nx ↦ inr (λ e. nx (cc e))
+      ]
+
+pub record-impl-Keys-seal-returns-clause-sealed {𝓁} : record-impl-Keys-seal-returns-clause-sealed-goal {𝓁}
+record-impl-Keys-seal-returns-clause-sealed known out ok =
+    let o : out ≡ known.borrow-extend_from_slice-4.new = sym (ap (unok out) ok) in
+    let n = known.next_nonce-nonce.ensures.value known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let filled : known.borrow-extend_from_slice.new ≡ known.args.data.now =
+        equal_appends known.extend_from_slice.ensures.value
+        ∙ ap (λ t. t ++ known.args.data.now) known.new-inner.ensures.value in
+    let inner : known.borrow-push.new ≡ known.args.data.now ++ [ known.args.content_type ] =
+        known.push.ensures.value ∙ ap (λ t. t ++ [ known.args.content_type ]) filled in
+    let before : known.deref_mut.result.old ≡ known.args.data.now ++ [ known.args.content_type ] =
+        grind (known.deref_mut.ensures.before, inner) in
+    let long : length known.deref_mut.result.old ≡ length known.args.data.now + 1 =
+        ap length before ∙ length-append known.args.data.now [ known.args.content_type ] in
+    let fits : blocks_for (length known.deref_mut.result.old) ≤ 4294967295 =
+        blocks_small (length known.deref_mut.result.old)
+            (omega (long, known.if-len-gt16384.is, known.len.ensures.value)) in
+    let sealed = known.seal.ensures.sealed fits in
+    let tag = ap (unok known.in-Ok.field-0) (sym known.in-Ok.is ∙ sealed.1) in
+    let cipher : known.deref.result.now ≡ known.deref_mut.result.new =
+        grind (known.deref.ensures.value, known.deref_mut.ensures.after) in
+    let header : List ℕ =
+        [ 23, 3, 3, known.wire_len.result / 256, known.wire_len.result % 256 ] in
+    let built : known.borrow-extend_from_slice-4.new
+                ≡ header ++ known.deref.result.now ++ known.in-Ok.field-0 =
+        equal_appends known.extend_from_slice-4.ensures.value
+        ∙ ap (λ t. t ++ known.in-Ok.field-0)
+            (equal_appends known.extend_from_slice-3.ensures.value
+             ∙ ap (λ t. t ++ known.deref.result.now)
+                 (equal_appends known.extend_from_slice-2.ensures.value
+                  ∙ ap (λ t. t ++ header) known.new-out.ensures.value)) in
+    let wire : known.wire_len.result ≡ length known.args.data.now + 1 + 16 =
+        known.wire_len.is ∙ ap (λ l. l + 1 + 16) known.len-2.ensures.value in
+    let key : known.borrow-next_nonce.new.key ≡ known.args.self.old.key = n.2 in
+    ( grind (o, built, cipher, sealed.0, tag, before, n.0, key, wire)
+    , grind (known.end-self, n.1)
+    , grind (known.end-self, n.2)
+    , grind (known.end-self, n.3)
+    )
+
+-- The tag that open checked, and the ciphertext it decrypted, are the body's last 16
+-- bytes and the bytes before them. `open` returned `Ok`, so the tag matched and the
+-- ciphertext was short enough for one nonce.
+pub record-impl-Keys-open-returns-clause-authentic {𝓁} : record-impl-Keys-open-returns-clause-authentic-goal {𝓁}
+record-impl-Keys-open-returns-clause-authentic known t ok =
+    let body : List ℕ = known.args.record.body in
+    let n = known.next_nonce-nonce.ensures.value known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let matched : known.deref.result.now
+                  ≡ aead_tag (take 32 (chacha20_block known.borrow-next_nonce.new.key 0 known.in_ok-nonce.field-0))
+                      known.args.record.header known.deref_mut.result.old =
+        elim (list_dec known.deref.result.now
+                (aead_tag (take 32 (chacha20_block known.borrow-next_nonce.new.key 0 known.in_ok-nonce.field-0))
+                    known.args.record.header known.deref_mut.result.old))
+          [ inl same ↦ same
+          | inr differ ↦
+              grind (known.open.ensures.refused differ, known.is_err.ensures.value, known.if-is_err.is)
+          ] in
+    let tagged : known.deref.result.now ≡ drop (length body - 16) body =
+        grind (known.deref.ensures.value, known.split_off-tag.ensures.rest, known.tag_at.is,
+               known.len-2.ensures.value) in
+    let front : known.deref_mut.result.old ≡ take (length body - 16) body =
+        grind (known.deref_mut.ensures.before, known.split_off-tag.ensures.front, known.tag_at.is,
+               known.len-2.ensures.value) in
+    grind (matched, tagged, front, n.0, n.2)
+
+pub record-impl-Keys-open-returns-clause-decrypted {𝓁} : record-impl-Keys-open-returns-clause-decrypted-goal {𝓁}
+record-impl-Keys-open-returns-clause-decrypted known t ok =
+    let body : List ℕ = known.args.record.body in
+    let n = known.next_nonce-nonce.ensures.value known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let matched : known.deref.result.now
+                  ≡ aead_tag (take 32 (chacha20_block known.borrow-next_nonce.new.key 0 known.in_ok-nonce.field-0))
+                      known.args.record.header known.deref_mut.result.old =
+        elim (list_dec known.deref.result.now
+                (aead_tag (take 32 (chacha20_block known.borrow-next_nonce.new.key 0 known.in_ok-nonce.field-0))
+                    known.args.record.header known.deref_mut.result.old))
+          [ inl same ↦ same
+          | inr differ ↦
+              grind (known.open.ensures.refused differ, known.is_err.ensures.value, known.if-is_err.is)
+          ] in
+    let fits : blocks_for (length known.deref_mut.result.old) ≤ 4294967295 =
+        let cases : (blocks_for (length known.deref_mut.result.old) ≤ 4294967295)
+                    ⊎ (4294967295 < blocks_for (length known.deref_mut.result.old)) = omega in
+        elim cases
+          [ inl small ↦ small
+          | inr large ↦
+              grind (known.open.ensures.too_long (matched, large), known.is_err.ensures.value,
+                     known.if-is_err.is)
+          ] in
+    let opened = known.open.ensures.accepted (matched, fits) in
+    let front : known.deref_mut.result.old ≡ take (length body - 16) body =
+        grind (known.deref_mut.ensures.before, known.split_off-tag.ensures.front, known.tag_at.is,
+               known.len-2.ensures.value) in
+    let inner : known.borrow-deref_mut.new ≡ known.deref_mut.result.new =
+        grind (known.deref_mut.ensures.after) in
+    let found = known.inner_plaintext-inner_type.ensures.found known.in_ok-inner_type.field-0
+        known.in_ok-inner_type.is in
+    let pair : (known.in_ok-inner_type.field-0.0, known.borrow-truncate.new) ≡ t = ap (unok t) ok in
+    let kept : known.borrow-truncate.new ≡ take known.in_ok-inner_type.field-0.1 known.borrow-deref_mut.new =
+        known.truncate.ensures.keeps in
+    let seen : known.deref-2.result.now ≡ known.borrow-deref_mut.new = grind (known.deref-2.ensures.value) in
+    let within : known.in_ok-inner_type.field-0.1 ≤ length known.borrow-deref_mut.new =
+        omega (found.0, ap length seen) in
+    let size : length known.borrow-truncate.new ≡ known.in_ok-inner_type.field-0.1 =
+        ap length kept ∙ length-take_of_le known.in_ok-inner_type.field-0.1 known.borrow-deref_mut.new within in
+    grind (pair, kept, size, inner, opened.1, front, n.0, n.2, found.1, seen)
