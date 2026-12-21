@@ -60,6 +60,12 @@ async function finishedAt(
   return Date.parse(event.t);
 }
 
+/** Whether an MCP tools/call answer is a result, not an error. */
+function answered(message: unknown): boolean {
+  const m = message as { result?: { isError?: boolean }; error?: unknown } | null;
+  return m?.result !== undefined && m.error === undefined && m.result.isError !== true;
+}
+
 async function connected(page: Page) {
   const drawer = page.locator('[data-trace-drawer]');
   await expect(drawer).toBeVisible();
@@ -142,13 +148,17 @@ test.describe('live agent activity', () => {
       });
       const quiet = new Map<string, number[]>(agents.map((a) => [a.name, []]));
       const watched = new Map<string, number[]>(agents.map((a) => [a.name, []]));
+      const run = Date.now();
+      const marker = (label: string, agent: string, i: number) => `${label}${agent}${i}x${run}`;
       /** Times `n` searches by each agent, taken in turns, into `into`. */
       const times = async (label: string, n: number, into: Map<string, number[]>) => {
         for (let i = 0; i < n; i++) {
           for (const agent of agents) {
             const t = performance.now();
-            await agent.call(`${label}${i}x${Date.now()}`);
+            const answer = await agent.call(marker(label, agent.name, i));
             into.get(agent.name)?.push(performance.now() - t);
+            // A fast error is no answer: each call must have searched.
+            expect(answered(answer), `${agent.name} answered ${JSON.stringify(answer)}`).toBe(true);
           }
         }
       };
@@ -168,9 +178,12 @@ test.describe('live agent activity', () => {
           await drawer.locator('button').first().click();
         }
         await expect(log).toBeVisible();
+        // The page did watch: each transport's last call of the block reached its drawer.
+        // The log follows the session of the latest call, so each is caught as it shows.
+        const last = agents.map(({ name }) => marker(`watched${block}x`, name, 4));
+        await watchDrawer(page, last);
         await times(`watched${block}x`, 5, watched);
-        // The page did watch: the calls reached its drawer.
-        await expect(log).toContainText(`watched${block}x`);
+        for (const m of last) await seenAt(page, m);
       }
       for (const { name } of agents) {
         const before = median(quiet.get(name) ?? []);
@@ -193,7 +206,7 @@ test.describe('live agent activity', () => {
     world,
   }) => {
     await open(page, world.alice, '/atlas');
-    const toggle = page.getByRole('button', { name: 'Live firing' });
+    const toggle = page.getByRole('button', { name: 'Live firing', exact: true });
     needs(
       (await toggle.count()) > 0,
       'live',

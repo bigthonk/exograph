@@ -133,7 +133,9 @@ test.describe('keyboard only', () => {
     await expect(shortcuts).toHaveAttribute('aria-checked', 'false');
     await page.keyboard.press('Escape');
     await expect(map).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('exograph.shortcuts'))).toBe('off');
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('exograph.shortcuts')))
+      .toBe('off');
     // Off: g then a does nothing; ? does nothing; Cmd+K still works. The palette opening
     // is a key handled after them, so by then a chord that fired would have navigated.
     await page.getByRole('heading', { level: 1, name: 'Status' }).focus();
@@ -150,7 +152,9 @@ test.describe('keyboard only', () => {
     await expect(map).toBeVisible();
     await map.getByRole('switch', { name: 'Character key shortcuts' }).press('Space');
     await page.keyboard.press('Escape');
-    expect(await page.evaluate(() => localStorage.getItem('exograph.shortcuts'))).not.toBe('off');
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('exograph.shortcuts')))
+      .not.toBe('off');
     // On again: g then a goes to the Atlas.
     await page.getByRole('heading', { level: 1, name: 'Status' }).focus();
     await page.keyboard.press('g');

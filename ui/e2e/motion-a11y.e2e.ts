@@ -69,7 +69,9 @@ test.describe('reduced motion', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
     expect(await durations(page)).toEqual([0, 0, 0, 0]);
-    expect(await page.evaluate(() => localStorage.getItem('exograph.motion'))).toBe('reduce');
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('exograph.motion')))
+      .toBe('reduce');
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
     await page.evaluate(() => {

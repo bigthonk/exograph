@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { REPO, binary, startUi, tempRoot } from './support/exograph.ts';
+import { REPO, type UiServer, binary, startUi, tempRoot } from './support/exograph.ts';
 
 export default async function globalSetup(): Promise<void> {
   if (!existsSync(join(REPO, 'ui', 'dist', 'embed.rs'))) {
@@ -23,13 +23,14 @@ export default async function globalSetup(): Promise<void> {
   if (!existsSync(binary())) throw new Error(`no exograph binary at ${binary()}`);
 
   const root = tempRoot('check');
-  mkdirSync(join(root, 'vaults', 'org'), { recursive: true });
-  writeFileSync(
-    join(root, 'exograph.toml'),
-    'schema = 2\norganisation = "check"\n\n[people.check]\n',
-  );
-  const server = await startUi(root, 'person:check');
+  let server: UiServer | null = null;
   try {
+    mkdirSync(join(root, 'vaults', 'org'), { recursive: true });
+    writeFileSync(
+      join(root, 'exograph.toml'),
+      'schema = 2\norganisation = "check"\n\n[people.check]\n',
+    );
+    server = await startUi(root, 'person:check');
     const page = await fetch(`${server.origin}/`);
     const policy = page.headers.get('content-security-policy') ?? '';
     if (!policy.includes("script-src 'self'")) {
@@ -38,7 +39,7 @@ export default async function globalSetup(): Promise<void> {
       );
     }
   } finally {
-    await server.stop();
+    await server?.stop();
     rmSync(dirname(root), { recursive: true, force: true });
   }
 }

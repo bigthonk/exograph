@@ -2,7 +2,7 @@
 // team/platform drawn by the real server's /api/graph, panned and zoomed by pointer and
 // keyboard within the frame budget, and the as_of scrubber.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { ATLAS_NOTES, platformTitle } from './support/vaults.ts';
 import { expect, test } from './support/test.ts';
@@ -21,6 +21,18 @@ interface PerfWindow {
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] ?? 0;
+}
+
+/** A screenshot of `canvas` once two in a row are the same: the view is at rest. */
+async function settled(canvas: Locator): Promise<Buffer> {
+  let last = await canvas.screenshot();
+  for (let i = 0; i < 40; i++) {
+    await canvas.page().waitForTimeout(100);
+    const next = await canvas.screenshot();
+    if (next.equals(last)) return next;
+    last = next;
+  }
+  throw new Error('the atlas view did not come to rest');
 }
 
 /** The zoom the atlas toolbar shows. */
@@ -189,7 +201,8 @@ test.describe('the atlas at 1,200 notes', () => {
     // Each pan button, pressed with Enter, moves the view: the canvas changes.
     const canvas = page.getByTestId('atlas-canvas');
     for (const name of ['Pan left', 'Pan right', 'Pan up', 'Pan down']) {
-      const shot = await canvas.screenshot();
+      // The camera glides (motion tokens): compare against a view at rest.
+      const shot = await settled(canvas);
       await page.getByRole('button', { name }).focus();
       await page.keyboard.press('Enter');
       await expect
@@ -220,7 +233,8 @@ test.describe('the atlas at 1,200 notes', () => {
     await expect(focused).toHaveAccessibleName(
       new RegExp(`^${platformTitle(0).slice(0, -4)}\\d{4}, 4 lines, team/platform$`),
     );
-    // `]` moves to the next note of the folder.
+    // `]` moves from the selected note to the next of its folder; selection follows focus.
+    await expect(focused).toHaveAttribute('aria-selected', 'true');
     const first = await focused.getAttribute('aria-label');
     await page.keyboard.press(']');
     await expect(page.locator('[role="treeitem"]:focus')).not.toHaveAttribute(

@@ -66,7 +66,8 @@ test.describe('the single binary', () => {
     world,
   }) => {
     const started = Date.now();
-    await page.goto(world.alice.link('/atlas'));
+    // The atlas's frame probe (perf=1) says when the canvas has drawn a frame.
+    await page.goto(world.alice.link('/atlas?perf=1'));
     await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
     await page.keyboard.press('ControlOrMeta+k');
     await expect(
@@ -74,9 +75,17 @@ test.describe('the single binary', () => {
     ).toBeFocused();
     const shell = Date.now() - started;
     await page.keyboard.press('Escape');
+    // The fit view: the 1,200-note vault is in the page, and the canvas has drawn.
     await expect(
       page.getByRole('treeitem', { name: /^team\/platform, 1,?200 notes/ }),
     ).toBeVisible();
+    await page.waitForFunction(
+      () =>
+        ((window as { __exographAtlasPerf?: { frames: number[] } }).__exographAtlasPerf?.frames
+          .length ?? 0) > 0,
+      undefined,
+      { polling: 'raf' },
+    );
     const fit = Date.now() - started;
     test
       .info()
