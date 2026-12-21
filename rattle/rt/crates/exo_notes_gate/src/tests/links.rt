@@ -1,0 +1,432 @@
+//! Links compared with the twin's: `links`, `links_walk`, `link_groups`,
+//! `link_groups_by_drift`, `line_texts`, `abbreviated_anchor` and `pin_anchor`, for
+//! every chain, on the fixture's index.
+
+use super::*;
+use super::lines::{anchor_text, anchor_text_rs};
+use super::queries::{error_text, error_text_rs, loc_text, loc_text_rs};
+use crate::links::{
+    LinkSubject, abbreviated_anchor, json_string, line_texts, link_groups, link_groups_by_drift, links, links_walk,
+    pin_anchor,
+};
+use crate::out::{Group, Link, LinkEnd, LinkKind};
+use exo_notes_rt::codes::kind_code;
+
+#[partial]
+fn opt_text(s: &Option<Vec<u8>>) -> Option<String> {
+    s.as_ref().map(|s| text(s))
+}
+
+#[partial]
+fn end_text(e: &LinkEnd) -> String {
+    match e {
+        LinkEnd::Note(n) => format!("note {}", loc_text(n)),
+        LinkEnd::Code(c) => format!(
+            "code {} {} {} {:?} {:?}",
+            text(&c.repo),
+            text(&c.path),
+            text(&c.commit),
+            c.lines.map(|(a, b)| [a, b]),
+            opt_text(&c.symbol)
+        ),
+        LinkEnd::Commit { repo, commit } => format!("commit {} {}", text(repo), text(commit)),
+        LinkEnd::Repo(repo) => format!("repo {}", text(repo)),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn end_text_rs(e: &exo_notes::out::LinkEnd) -> String {
+    match e {
+        exo_notes::out::LinkEnd::Note(n) => format!("note {}", loc_text_rs(n)),
+        exo_notes::out::LinkEnd::Code(c) => {
+            format!("code {} {} {} {:?} {:?}", c.repo, c.path, c.commit, c.lines, c.symbol)
+        }
+        exo_notes::out::LinkEnd::Commit { repo, commit } => format!("commit {repo} {commit}"),
+        exo_notes::out::LinkEnd::Repo(repo) => format!("repo {repo}"),
+    }
+}
+
+#[partial]
+fn link_text(l: &Link) -> String {
+    format!(
+        "{} | {} | {} | {} | {:?} | {:?} | {:?} | {:?}",
+        text(l.kind.as_str()),
+        loc_text(&l.from),
+        end_text(&l.to),
+        l.depth,
+        opt_text(&l.name),
+        l.anchor.as_ref().map(anchor_text),
+        l.by.as_ref().map(|b| (text(&b.actor), kind_code(b.kind))),
+        opt_text(&l.text)
+    )
+}
+
+#[unconfined]
+#[partial]
+fn link_text_rs(l: &exo_notes::out::Link) -> String {
+    format!(
+        "{} | {} | {} | {} | {:?} | {:?} | {:?} | {:?}",
+        l.kind.as_str(),
+        loc_text_rs(&l.from),
+        end_text_rs(&l.to),
+        l.depth,
+        l.name,
+        l.anchor.as_ref().map(anchor_text_rs),
+        l.by.as_ref().map(|b| (b.actor.clone(), exo_notes::rows::kind_code(b.kind))),
+        l.text
+    )
+}
+
+/// A copy of a place (the crate's `NoteLoc` is not `Clone`).
+#[partial]
+fn place_copy(l: &NoteLoc) -> NoteLoc {
+    NoteLoc {
+        vault: l.vault().to_vec(),
+        note: l.note().to_vec(),
+        checksum: l.checksum().to_vec(),
+        lines: l.lines(),
+        line_id: l.line_id().map(|x| x.to_vec()),
+    }
+}
+
+#[partial]
+fn groups_text(gs: &[Group]) -> Vec<(String, u64)> {
+    gs.iter().map(|g| (text(&g.key), g.count)).collect()
+}
+
+#[unconfined]
+#[partial]
+fn groups_text_rs(gs: &[exo_notes::out::Group]) -> Vec<(String, u64)> {
+    gs.iter().map(|g| (g.key.clone(), g.count)).collect()
+}
+
+/// A subject in both crates' types: a note `(vault, name, line id)` or code
+/// `(repo, path, symbol)`.
+#[derive(Debug)]
+enum Subject {
+    Note(Option<&'static str>, String, Option<String>),
+    Code(String, Option<String>, Option<String>),
+}
+
+#[partial]
+fn subject_rt(s: &Subject) -> LinkSubject {
+    match s {
+        Subject::Note(vault, note, line_id) => LinkSubject::Note {
+            vault: vault.map(|v| v.as_bytes().to_vec()),
+            note: note.as_bytes().to_vec(),
+            line_id: line_id.as_ref().map(|i| i.as_bytes().to_vec()),
+        },
+        Subject::Code(repo, path, symbol) => LinkSubject::Code {
+            repo: repo.as_bytes().to_vec(),
+            path: path.as_ref().map(|p| p.as_bytes().to_vec()),
+            symbol: symbol.as_ref().map(|s| s.as_bytes().to_vec()),
+        },
+    }
+}
+
+#[unconfined]
+#[partial]
+fn subject_rs(s: &Subject) -> exo_notes::links::LinkSubject {
+    match s {
+        Subject::Note(vault, note, line_id) => exo_notes::links::LinkSubject::Note {
+            vault: vault.map(String::from),
+            note: note.clone(),
+            line_id: line_id.clone(),
+        },
+        Subject::Code(repo, path, symbol) => {
+            exo_notes::links::LinkSubject::Code { repo: repo.clone(), path: path.clone(), symbol: symbol.clone() }
+        }
+    }
+}
+
+#[partial]
+fn kind_rt(k: u8) -> LinkKind {
+    match k {
+        0 => LinkKind::Anchor,
+        1 => LinkKind::Relation,
+        _ => LinkKind::Evidence,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn kind_rs(k: u8) -> exo_notes::out::LinkKind {
+    match k {
+        0 => exo_notes::out::LinkKind::Anchor,
+        1 => exo_notes::out::LinkKind::Relation,
+        _ => exo_notes::out::LinkKind::Evidence,
+    }
+}
+
+/// The subjects asked about: every note by path (and some by title, missing names),
+/// each with no line id, its first line ids and a missing one; code at each
+/// repository, anchored path, directory and symbol.
+#[unconfined]
+#[partial]
+fn subjects(bytes: &[u8]) -> Vec<Subject> {
+    let all = exo_notes_rt::codec::decode(bytes).unwrap();
+    let p = all.parts();
+    let mut out = Vec::new();
+    for (id, n) in all.notes().iter().enumerate() {
+        let path = text(all.str(n.path));
+        let mut ids: Vec<String> = Vec::new();
+        for o in p.obs.iter() {
+            if o.note as usize == id && ids.len() < 4 {
+                ids.push(text(all.str(o.line_id)));
+            }
+        }
+        out.push(Subject::Note(None, path.clone(), None));
+        out.push(Subject::Note(Some("team/platform"), path.clone(), None));
+        for line_id in ids {
+            out.push(Subject::Note(None, path.clone(), Some(line_id)));
+        }
+        out.push(Subject::Note(None, path, Some(String::from("000000000000"))));
+    }
+    for name in ["Refund window", "missing.md", "", "Chain 05"] {
+        out.push(Subject::Note(None, String::from(name), None));
+    }
+    let mut paths: Vec<Option<String>> = vec![None, Some(String::new()), Some(String::from("src")), Some(String::from("/src/"))];
+    let mut symbols: Vec<Option<String>> = vec![None, Some(String::from("missing"))];
+    for k in p.links.iter() {
+        let path = text(all.str(k.path));
+        if !paths.contains(&Some(path.clone())) {
+            paths.push(Some(path));
+        }
+        if k.fragment != NONE {
+            let f = text(all.str(k.fragment));
+            if !symbols.contains(&Some(f.clone())) {
+                symbols.push(Some(f));
+            }
+        }
+    }
+    for repo in REPOS {
+        for path in &paths {
+            for symbol in &symbols {
+                out.push(Subject::Code(String::from(repo), path.clone(), symbol.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn links_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let asks = subjects(&bytes);
+    let mut counts = [0usize; 12];
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for subject in &asks {
+            let s_rt = subject_rt(subject);
+            let s_rs = subject_rs(subject);
+            for (outgoing, incoming, detailed) in [(true, true, true), (true, false, false), (false, true, false)] {
+                let what = format!("{chain} {subject:?} {outgoing} {incoming} {detailed}");
+                let mine = links(&gate, &s_rt, outgoing, incoming, detailed);
+                let twin = exo_notes::links::links(&rs, &s_rs, outgoing, incoming, detailed);
+                match (&mine, &twin) {
+                    (Ok(ls), Ok(ls_rs)) => {
+                        let a: Vec<String> = ls.iter().map(link_text).collect();
+                        let b: Vec<String> = ls_rs.iter().map(link_text_rs).collect();
+                        assert_eq!(a, b, "{what}");
+                        counts[0] += 1;
+                        for l in ls {
+                            counts[1 + l.kind.code() as usize] += 1;
+                            match &l.to {
+                                LinkEnd::Note(_) => counts[4] += 1,
+                                LinkEnd::Code(_) => counts[5] += 1,
+                                LinkEnd::Commit { .. } => counts[6] += 1,
+                                LinkEnd::Repo(_) => counts[7] += 1,
+                            }
+                            if l.text.is_some() {
+                                counts[8] += 1;
+                            }
+                            if l.by.is_some() {
+                                counts[9] += 1;
+                            }
+                        }
+                        // The groups of the answer, and its anchors pinned.
+                        for group_by in ["kind", "repo", "tier", "author", "drift", "Kind", ""] {
+                            let g = link_groups(&gate, ls, group_by.as_bytes());
+                            let g_rs = exo_notes::links::link_groups(&rs, ls_rs, group_by);
+                            match (&g, &g_rs) {
+                                (Ok(g), Ok(g_rs)) => {
+                                    assert_eq!(groups_text(g), groups_text_rs(g_rs), "{what} {group_by}");
+                                    if group_by == "author" && g.iter().any(|x| !x.key.is_empty()) {
+                                        counts[10] += 1;
+                                    }
+                                }
+                                (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what} {group_by}"),
+                                _ => panic!("{what} {group_by}: one groups, the other fails"),
+                            }
+                        }
+                        let states: Vec<Option<exo_notes_rt::drift::DriftState>> = (0..ls.len())
+                            .map(|i| match i % 5 {
+                                0 => Some(exo_notes_rt::drift::DriftState::None),
+                                1 => Some(exo_notes_rt::drift::DriftState::Changed),
+                                2 => None,
+                                3 => Some(exo_notes_rt::drift::DriftState::Gone),
+                                _ => Some(exo_notes_rt::drift::DriftState::Unresolved),
+                            })
+                            .take(ls.len().saturating_sub(1))
+                            .collect();
+                        let states_rs: Vec<Option<exo_notes::drift::DriftState>> = (0..ls.len())
+                            .map(|i| match i % 5 {
+                                0 => Some(exo_notes::drift::DriftState::None),
+                                1 => Some(exo_notes::drift::DriftState::Changed),
+                                2 => None,
+                                3 => Some(exo_notes::drift::DriftState::Gone),
+                                _ => Some(exo_notes::drift::DriftState::Unresolved),
+                            })
+                            .take(ls.len().saturating_sub(1))
+                            .collect();
+                        assert_eq!(
+                            groups_text(&link_groups_by_drift(ls, &states)),
+                            groups_text_rs(&exo_notes::links::link_groups_by_drift(ls_rs, &states_rs)),
+                            "{what} drift"
+                        );
+                    }
+                    (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
+                    _ => panic!("{what}: one links, the other fails"),
+                }
+                if let (Ok(mut pinned), Ok(mut pinned_rs)) = (mine, twin) {
+                    for (l, l_rs) in pinned.iter_mut().zip(pinned_rs.iter_mut()) {
+                        let abbr = abbreviated_anchor(l).map(anchor_text);
+                        let abbr_rs = exo_notes::links::abbreviated_anchor(l_rs).map(anchor_text_rs);
+                        assert_eq!(abbr, abbr_rs, "{what}");
+                        if abbr.is_some() {
+                            counts[11] += 1;
+                        }
+                        let full = "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c";
+                        pin_anchor(l, full.as_bytes());
+                        exo_notes::links::pin_anchor(l_rs, full);
+                        assert_eq!(link_text(l), link_text_rs(l_rs), "{what} pinned");
+                    }
+                }
+            }
+        }
+    }
+    // Answers, anchors, relations, evidence, note ends, code ends, commit ends, repository
+    // ends, texts, authors, author groups, abbreviations.
+    assert!(
+        counts[0] > 1000 && counts[1..12].iter().all(|c| *c > 0),
+        "{counts:?}"
+    );
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn walks_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let asks = subjects(&bytes);
+    let mut walks = 0;
+    let mut deep = 0;
+    let mut texts = 0;
+    let mut missing = 0;
+    let kinds: [&[u8]; 5] = [&[], &[0], &[1], &[2], &[1, 2]];
+    for chain in ["person:alex", "person:bob", "person:alex > agent:claude-code", "person:carol > agent:ops-bot"] {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for subject in asks.iter().filter(|s| match s {
+            Subject::Note(_, _, None) => true,
+            Subject::Note(_, _, Some(_)) => false,
+            Subject::Code(_, path, symbol) => symbol.is_none() && path.as_deref().map_or(true, |p| p.is_empty()),
+        }) {
+            let s_rt = subject_rt(subject);
+            let s_rs = subject_rs(subject);
+            for k in kinds {
+                let k_rt: Vec<LinkKind> = k.iter().map(|c| kind_rt(*c)).collect();
+                let k_rs: Vec<exo_notes::out::LinkKind> = k.iter().map(|c| kind_rs(*c)).collect();
+                for depth in [0, 2, 3, 5, 9] {
+                    let (outgoing, incoming) = if depth == 3 { (true, false) } else { (true, true) };
+                    let detailed = depth == 2;
+                    let what = format!("{chain} {subject:?} {k:?} {depth}");
+                    let mine = links_walk(&gate, &s_rt, outgoing, incoming, &k_rt, depth, detailed);
+                    let twin = exo_notes::links::links_walk(&rs, &s_rs, outgoing, incoming, &k_rs, depth, detailed);
+                    match (&mine, &twin) {
+                        (Ok(ls), Ok(ls_rs)) => {
+                            let a: Vec<String> = ls.iter().map(link_text).collect();
+                            let b: Vec<String> = ls_rs.iter().map(link_text_rs).collect();
+                            assert_eq!(a, b, "{what}");
+                            walks += 1;
+                            deep += ls.iter().filter(|l| l.depth > 2).count();
+                            // The texts of the lines the links start at, and places that
+                            // are no line of a note.
+                            let mut places: Vec<NoteLoc> = Vec::new();
+                            let mut places_rs: Vec<exo_notes::gate::NoteLoc> = Vec::new();
+                            for (l, l_rs) in ls.iter().zip(ls_rs.iter()) {
+                                places.push(place_copy(&l.from));
+                                places_rs.push(l_rs.from.clone());
+                                if let (LinkEnd::Note(n), exo_notes::out::LinkEnd::Note(n_rs)) = (&l.to, &l_rs.to) {
+                                    places.push(place_copy(n));
+                                    places_rs.push(n_rs.clone());
+                                }
+                                for lines in [None, Some((0, 0)), Some((99999, 99999))] {
+                                    places.push(place_copy(&l.from).with_lines(lines));
+                                    places_rs.push(l_rs.from.clone().with_lines(lines.map(|(a, b)| [a, b])));
+                                }
+                            }
+                            let t = line_texts(&gate, &places);
+                            let t_rs = exo_notes::links::line_texts(&rs, &places_rs);
+                            let t: Vec<Option<String>> = t.iter().map(opt_text).collect();
+                            assert_eq!(t, t_rs, "{what} texts");
+                            texts += t.iter().filter(|x| x.is_some()).count();
+                            missing += t.iter().filter(|x| x.is_none()).count();
+                        }
+                        (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
+                        _ => panic!("{what}: one walks, the other fails"),
+                    }
+                }
+            }
+        }
+    }
+    assert!(walks > 500 && deep > 0 && texts > 0 && missing > 0, "{walks} {deep} {texts} {missing}");
+}
+
+/// `json_string` agrees with the twin's, written over characters, on ASCII and past it.
+#[test]
+#[unconfined]
+#[partial]
+fn json_strings_are_the_twins() {
+    let mut cases: Vec<String> = Vec::new();
+    for c in 0u8..128 {
+        cases.push(format!("a{}b", c as char));
+    }
+    cases.push(String::from("a\"b\\c\n\u{1}é"));
+    cases.push(String::from("\u{7f}\u{80}\u{2028}😀\t\r\u{8}\u{c}"));
+    for s in &cases {
+        let mut mine: Vec<u8> = Vec::new();
+        json_string(&mut mine, s.as_bytes());
+        let mut twin = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => twin.push_str("\\\""),
+                '\\' => twin.push_str("\\\\"),
+                '\n' => twin.push_str("\\n"),
+                '\r' => twin.push_str("\\r"),
+                '\t' => twin.push_str("\\t"),
+                '\u{8}' => twin.push_str("\\b"),
+                '\u{c}' => twin.push_str("\\f"),
+                _ => {
+                    if (c as u32) < 0x20 {
+                        twin.push_str(&format!("\\u{:04x}", c as u32));
+                    } else {
+                        twin.push(c);
+                    }
+                }
+            }
+        }
+        twin.push('"');
+        assert_eq!(text(&mine), twin, "{s:?}");
+    }
+}

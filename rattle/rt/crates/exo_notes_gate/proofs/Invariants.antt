@@ -17,13 +17,17 @@ from Rattle.exo_notes_gate_rt.crate.given use
     lines-line_passes-given, lines-obs_line-given, lines-superseded_by-given, out-name_of-given, lines-author_out-given,
     lines-has_place-given, lines-split_once-given, lines-is_review-given, lines-observations-given, lines-sorted-given,
     lines-author_matches-given, lines-split_on-given, lines-supersession_chain-given, lines-walk-given, lines-step-given,
-    lines-has_pair-given, read-line_starts-given, read-read-given
+    lines-has_pair-given, read-line_starts-given, read-read-given,
+    links-link_groups-given, links-reversed-given, links-links_walk-given, links-sort_links-given, links-code_links-given,
+    links-links_of_note-given, links-set_has-given, links-line_texts-given, links-set_add-given, links-keep-given,
+    links-has_key-given, links-repo_strs-given, links-pointed_at-given, links-bytes_order-given, links-has_line-given,
+    links-json_string-given, links-group_keys-given, links-link_groups_by_drift-given, links-nth_line-given
 from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
     Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within,
-    NoteAt, AnchorIn
+    NoteAt, AnchorIn, LinkOf, AuthorKey, TextOf
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -575,4 +579,174 @@ read-read = record {
     × all (λ a. AnchorIn now.gate.now now.note.id a) now.list
     × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.links;
   loop-l-measure = λ now. length now.links - now.l;
+}
+
+abbrev pub links-reversed {𝓁} : links-reversed-given {𝓁, _}
+links-reversed = record {
+  loop-links = λ now. all (λ l. LinkOf now.gate.now l) now.links × all (λ l. LinkOf now.gate.now l) now.out;
+  loop-links-measure = λ now. length now.links;
+}
+
+abbrev pub links-sort_links {𝓁} : links-sort_links-given {𝓁, _}
+links-sort_links = record {
+  loop-links = λ now. all (λ l. LinkOf now.gate.now l) now.links × all (λ l. LinkOf now.gate.now l) now.sorted;
+  loop-links-measure = λ now. length now.links;
+  loop-j = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links × all (λ l. LinkOf now.gate.now l) now.sorted
+    × LinkOf now.gate.now now.link;
+  loop-j-measure = λ now. length now.keys - now.j;
+  loop-sorted = λ now. all (λ l. LinkOf now.gate.now l) now.sorted × all (λ l. LinkOf now.gate.now l) now.kept;
+  loop-sorted-measure = λ now. length now.sorted;
+}
+
+abbrev pub links-links_walk {𝓁} : links-links_walk-given {𝓁, _}
+links-links_walk = record {
+  loop-first = λ now. all (λ l. LinkOf now.gate.now l) now.first × all (λ l. LinkOf now.gate.now l) now.all;
+  loop-first-measure = λ now. length now.first;
+  loop-a = λ now. all (λ l. LinkOf now.gate.now l) now.all;
+  loop-a-measure = λ now. length now.all - now.a;
+  loop-level = λ now. all (λ l. LinkOf now.gate.now l) now.all × (now.depth ≤ 5);
+  loop-level-measure = λ now. 6 - now.level;
+  loop-f = λ now. all (λ l. LinkOf now.gate.now l) now.all × (now.depth ≤ 5) × (now.level ≤ now.depth);
+  loop-f-measure = λ now. length now.frontier - now.f;
+  loop-f-2 = λ now. all (λ l. LinkOf now.gate.now l) now.all × (now.depth ≤ 5) × (now.level ≤ now.depth);
+  loop-f-2-measure = λ now. length now.frontier - now.f;
+  loop-hop = λ now.
+    all (λ l. LinkOf now.gate.now l) now.hop × all (λ l. LinkOf now.gate.now l) now.all
+    × (now.depth ≤ 5) × (now.level ≤ now.depth);
+  loop-hop-measure = λ now. length now.hop;
+}
+
+abbrev pub links-code_links {𝓁} : links-code_links-given {𝓁, _}
+links-code_links = record {
+  loop-i = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ x. (x.1.note ≡ x.0.id) × In (parts now.gate.now).links x.1 × NoteSeen now.gate.now x.0.id
+                × (string (parts now.gate.now) x.1.repo ≡ now.repo.now)) now.into;
+  loop-i-measure = λ now. length now.into - now.i;
+  loop-k = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-k-measure = λ now. length now.reads - now.k;
+}
+
+abbrev pub links-links_of_note {𝓁} : links-links_of_note-given {𝓁, _}
+links-links_of_note = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.obs - now.i;
+  loop-i-then-outgoing = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.rows;
+  loop-i-then-outgoing-measure = λ now. length now.rows - now.i;
+  loop-r = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).rels o × NoteSeen now.gate.now now.note.id) now.rels;
+  loop-r-measure = λ now. length now.rels - now.r;
+  loop-o = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-o-measure = λ now. length now.obs - now.o;
+  loop-k = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-k-measure = λ now. length now.reads - now.k;
+  loop-i-then-incoming = λ now.
+    all (λ l. LinkOf now.gate.now l) now.links
+    × all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × In (parts now.gate.now).rels x.1
+                × NoteSeen now.gate.now x.0.id × NoteSeen now.gate.now now.note.id) now.into;
+  loop-i-then-incoming-measure = λ now. length now.into - now.i;
+  loop-s = λ now. all (λ l. LinkOf now.gate.now l) now.links;
+  loop-s-measure = λ now. length now.served - now.s;
+}
+
+abbrev pub links-set_has {𝓁} : links-set_has-given {𝓁, _}
+links-set_has = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.set - now.i;
+}
+
+abbrev pub links-line_texts {𝓁} : links-line_texts-given {𝓁, _}
+links-line_texts = record {
+  loop-i = λ now.
+    all (λ o. (t : List ℕ) → o ≡ Some t → (id : ℕ) × NoteSeen now.gate.now id × TextOf now.gate.now id t) now.out;
+  loop-i-measure = λ now. length now.lines - now.i;
+}
+
+abbrev pub links-set_add {𝓁} : links-set_add-given {𝓁, _}
+links-set_add = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.set - now.i;
+}
+
+abbrev pub links-keep {𝓁} : links-keep-given {𝓁, _}
+links-keep = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.kinds - now.i;
+}
+
+abbrev pub links-has_key {𝓁} : links-has_key-given {𝓁, _}
+links-has_key = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.keys - now.i;
+}
+
+abbrev pub links-repo_strs {𝓁} : links-repo_strs-given {𝓁, _}
+links-repo_strs = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.ids - now.i;
+}
+
+abbrev pub links-pointed_at {𝓁} : links-pointed_at-given {𝓁, _}
+links-pointed_at = record {
+  loop-i = λ now.
+    all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs;
+  loop-i-measure = λ now. length now.obs - now.i;
+}
+
+abbrev pub links-bytes_order {𝓁} : links-bytes_order-given {𝓁, _}
+links-bytes_order = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub links-has_line {𝓁} : links-has_line-given {𝓁, _}
+links-has_line = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.lines - now.i;
+}
+
+abbrev pub links-json_string {𝓁} : links-json_string-given {𝓁, _}
+links-json_string = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub links-group_keys {𝓁} : links-group_keys-given {𝓁, _}
+links-group_keys = record {
+  loop-i = λ now. all (λ k. In now.keys.now k) now.uniq;
+  loop-i-measure = λ now. length now.keys - now.i;
+  loop-j = λ now. all (λ k. In now.keys.now k) now.uniq × In now.keys.now now.key;
+  loop-j-measure = λ now. length now.uniq - now.j;
+  loop-u = λ now. all (λ k. In now.keys.now k) now.uniq × all (λ g. In now.keys.now g.key) now.groups;
+  loop-u-measure = λ now. length now.uniq - now.u;
+  loop-k = λ now.
+    all (λ k. In now.keys.now k) now.uniq × all (λ g. In now.keys.now g.key) now.groups × In now.keys.now now.key;
+  loop-k-measure = λ now. length now.keys - now.k;
+  loop-j-2 = λ now.
+    all (λ k. In now.keys.now k) now.uniq × all (λ g. In now.keys.now g.key) now.groups × In now.keys.now now.key;
+  loop-j-2-measure = λ now. length now.groups - now.j;
+}
+
+abbrev pub links-link_groups_by_drift {𝓁} : links-link_groups_by_drift-given {𝓁, _}
+links-link_groups_by_drift = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.links - now.i;
+}
+
+abbrev pub links-nth_line {𝓁} : links-nth_line-given {𝓁, _}
+links-nth_line = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.body ≤ length now.text.now) × (1 ≤ now.k) × (now.k ≤ now.line);
+  loop-i-measure = λ now. (now.body + 1) - now.i;
+}
+
+abbrev pub links-link_groups {𝓁} : links-link_groups-given {𝓁, _}
+links-link_groups = record {
+  loop-i = λ now. all (λ k. AuthorKey now.gate.now k) now.keys;
+  loop-i-measure = λ now. length now.links - now.i;
+  loop-i-else-by_author = λ now. ⊤;
+  loop-i-else-by_author-measure = λ now. length now.links - now.i;
 }

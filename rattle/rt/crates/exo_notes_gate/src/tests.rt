@@ -6,6 +6,7 @@
 
 mod fixture;
 mod lines;
+mod links;
 mod read;
 mod queries;
 mod word_index;
@@ -211,6 +212,14 @@ fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
     out.push(("team/platform", String::from("misc/empty.md"), Vec::new()));
     out.push(("team/platform", String::from("misc/open.md"), b"# Open\n\nThe last line has no feed".to_vec()));
     out.push(("team/platform", String::from("misc/blank.md"), b"\n\n\n".to_vec()));
+    // Links that differ only past the first parts of their order: one line cites a note
+    // and mentions it (two relation types), another anchors one line of one file at
+    // two commits.
+    out.push((
+        "team/platform",
+        String::from("misc/ties.md"),
+        b"# Ties\n\n- [fact] Per src:[[Chain 00]] and [[Chain 00]] #stated (2026-01-01)\n- [fact] At code://example.test/acme/payments/src/a.rs#L1@2222222222222222222222222222222222222222 and code://example.test/acme/payments/src/a.rs#L1@1111111111111111111111111111111111111111 #stated (2026-01-01)\n".to_vec(),
+    ));
     out
 }
 

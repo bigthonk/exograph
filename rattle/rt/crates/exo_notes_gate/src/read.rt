@@ -40,7 +40,7 @@ fn line_starts(text: &[u8]) -> Vec<usize>
 
 /// The text of a note: its bytes when they are UTF-8, else read as the twin does with
 /// `String::from_utf8_lossy`.
-fn text_of(bytes: &[u8]) -> Vec<u8>
+pub(crate) fn text_of(bytes: &[u8]) -> Vec<u8>
     ensures { specs.Utf8 bytes.now → result ≡ bytes.now }
 {
     match core::str::from_utf8(bytes) {
@@ -50,7 +50,7 @@ fn text_of(bytes: &[u8]) -> Vec<u8>
 }
 
 /// The bytes of `text` from `start` up to `end`.
-fn piece(text: &[u8], start: usize, end: usize) -> Vec<u8>
+pub(crate) fn piece(text: &[u8], start: usize, end: usize) -> Vec<u8>
     requires { (start ≤ end) × (end ≤ length text.now) }
     ensures { specs.Within text.now result }
 {

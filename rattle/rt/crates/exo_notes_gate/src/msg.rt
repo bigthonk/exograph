@@ -179,7 +179,7 @@ pub(crate) fn trim_byte(s: &[u8], b: u8) -> Vec<u8> {
     out
 }
 
-fn same_lines(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> bool {
+pub(crate) fn same_lines(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> bool {
     match (a, b) {
         (Some((a1, a2)), Some((b1, b2))) => a1 == b1 && a2 == b2,
         (None, None) => true,
@@ -187,7 +187,7 @@ fn same_lines(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> bool {
     }
 }
 
-fn same_opt(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool {
+pub(crate) fn same_opt(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool {
     match (a, b) {
         (Some(x), Some(y)) => bytes_eq(x.as_slice(), y.as_slice()),
         (None, None) => true,
