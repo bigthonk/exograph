@@ -14,7 +14,7 @@ ghost { from Rattle.exo_history_rt.specs.Order use zero_oid };
 pub const OID_BYTES: usize = 33;
 
 /// An object id: SHA-1 (20 bytes) or SHA-256 (32 bytes).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Oid {
     /// The hash, padded with zeros to 32 bytes, then 0 for SHA-1 or 1 for SHA-256.
     bytes: [u8; 33],

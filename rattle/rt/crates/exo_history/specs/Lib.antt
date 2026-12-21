@@ -4,3 +4,4 @@ pub mod Graph
 pub mod Contrib
 pub mod Glob
 pub mod Owners
+pub mod Codec

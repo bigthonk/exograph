@@ -1,0 +1,761 @@
+//! Differential tests of the index rows and their bytes (`model.rt`, `codec.rt`)
+//! against the twin's `model.rs` and `codec.rs`.
+//!
+//! The twin builds indexes from its in-memory repository (`testkit::MemRepo`): the
+//! story of its own tests with notes, and random histories with merges, trailers,
+//! symbols, binary files and notes. The twin encodes each; this crate decodes the
+//! bytes, answers every lookup as the twin's index does, and encodes them back to the
+//! same bytes. Then both decode the same damaged bytes: every truncation, flipped bits,
+//! every byte of every section set to other values with the sums written again, rows
+//! that contradict one another, and random bytes. Both refuse with the same error, or
+//! both accept and encode back to exactly the bytes they were given.
+
+#![dialect(Rust)]
+
+use crate::codec::{CodecError, decode, encode, fnv1a, unwrap_i64, wrap_i64};
+use crate::model::{DEFAULT_MAX_TEXT_BYTES, Index, Strings};
+use crate::oid::Oid;
+use crate::tests::Rng;
+
+use exo_history::testkit::MemRepo;
+
+/// What both sides say about bytes: the encoding they decode to, or the error message.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Index(Vec<u8>),
+    Refused(String),
+}
+
+#[partial]
+fn ours(bytes: &[u8]) -> Verdict {
+    match decode(bytes) {
+        Ok(index) => Verdict::Index(encode(&index).unwrap()),
+        Err(e) => Verdict::Refused(e.message()),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn theirs(bytes: &[u8]) -> Verdict {
+    match exo_history::decode(bytes) {
+        Ok(index) => Verdict::Index(exo_history::encode(&index).unwrap()),
+        Err(e) => Verdict::Refused(e.to_string()),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn same_verdict(bytes: &[u8], what: &str) -> bool {
+    let a = ours(bytes);
+    let b = theirs(bytes);
+    assert_eq!(a, b, "{what}");
+    match a {
+        Verdict::Index(again) => {
+            // Bytes that decode are the only bytes of their index (the twin's promise),
+            // and what decodes answers every lookup as the twin's index does.
+            assert_eq!(again.as_slice(), bytes, "{what}: re-encoded");
+            same_lookups(&decode(bytes).unwrap(), &exo_history::decode(bytes).unwrap(), what);
+            true
+        }
+        Verdict::Refused(_) => false,
+    }
+}
+
+/// Writes the sums again after a test has changed a section, so that the checks behind
+/// the sums are what refuses the bytes (the twin's `reseal`).
+#[partial]
+fn reseal(bytes: &mut [u8]) {
+    let sections = 17;
+    let mut at = 40 + sections * 16 + 8;
+    for i in 0..sections {
+        let entry = 40 + i * 16;
+        let len = u64::from_le_bytes(bytes[entry..entry + 8].try_into().unwrap()) as usize;
+        if len > bytes.len() || at + len > bytes.len() {
+            break;
+        }
+        let sum = fnv1a(&bytes[at..at + len]);
+        bytes[entry + 8..entry + 16].copy_from_slice(&sum.to_le_bytes());
+        at += len;
+    }
+    let header_end = 40 + sections * 16;
+    let sum = fnv1a(&bytes[..header_end]);
+    bytes[header_end..header_end + 8].copy_from_slice(&sum.to_le_bytes());
+}
+
+/// A git-ai note for one file (the twin's `note_for`).
+#[partial]
+fn note_for(tool: &str, path: &str, model: &str) -> Vec<u8> {
+    format!(
+        "{path}\n  s_aaaaaaaaaaaaaa::t_1 1-2,5\n---\n{{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{{\"s_aaaaaaaaaaaaaa\":{{\"agent_id\":{{\"tool\":\"{tool}\",\"id\":\"1\",\"model\":\"{model}\"}}}}}}}}\n"
+    )
+    .into_bytes()
+}
+
+#[unconfined]
+#[partial]
+fn note_path(oid: &exo_git::Oid, fanout: bool) -> String {
+    let hex = oid.to_hex();
+    if fanout { format!("{}/{}", &hex[..2], &hex[2..]) } else { hex }
+}
+
+/// The twin's story (`tests_mem.rs`), with a note on its second commit.
+#[unconfined]
+#[partial]
+fn story() -> (MemRepo, exo_git::Oid, Vec<exo_git::Oid>) {
+    let mut repo = MemRepo::new();
+    repo.time = 1_700_000_000;
+    repo.write("src/lib.rs", b"fn price() -> u32 {\n    1\n}\n");
+    repo.write("README.md", b"# Shop\n");
+    let c1 = repo.commit_work("Initial import\n\nThe first files.\n");
+    repo.write("src/lib.rs", b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n");
+    let c2 = repo.commit_work("Add rounding\n\nCo-authored-by: Claude <noreply@anthropic.com>\n");
+    repo.checkout(&c1);
+    repo.name = String::from("Bob");
+    repo.email = String::from("bob@old.test");
+    repo.time = 1_700_000_030;
+    repo.write("src/net.rs", b"fn fetch() {\n}\n");
+    let b1 = repo.commit_work("Add the fetcher");
+    repo.time = 1_700_000_200;
+    repo.write("src/net.rs", b"fn fetch() {\n    retry();\n}\n\nfn retry() {\n}\n");
+    let b2 = repo.commit_work("Retry fetches");
+    repo.checkout(&c2);
+    repo.name = String::from("Ada");
+    repo.email = String::from("ada@example.test");
+    repo.time = 1_700_000_300;
+    let c3 = repo.merge(&b2, "Merge branch 'net'");
+    repo.remove("README.md");
+    repo.write(".mailmap", b"Bob Builder <bob@new.test> <bob@old.test>\n");
+    repo.write("CODEOWNERS", b"# owners\n*.rs @ada\nsrc/net.rs @bob @ada\n");
+    repo.time = 1_702_000_000;
+    let c4 = repo.commit_work("Drop the readme; add owners");
+    repo.write("logo.bin", b"\x89PNG\x00\x01");
+    repo.write_mode("src/lib.rs", b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n", 0o100755);
+    let c5 = repo.commit_work("Add a logo");
+    let notes = repo.commit_tree(
+        &[
+            (note_path(&c2, true).as_str(), note_for("claude", "src/lib.rs", "m-1").as_slice()),
+            (note_path(&b1, false).as_str(), note_for("codex", "src/net.rs", "gpt-5").as_slice()),
+            ("not-a-commit", b"x"),
+        ],
+        "notes",
+    );
+    repo.set_ref("refs/notes/ai", &notes);
+    (repo, c5, vec![c1, c2, b1, b2, c3, c4, c5])
+}
+
+const TRAILERS: &[&str] = &[
+    "",
+    "\n\nCo-authored-by: Claude <noreply@anthropic.com>\n",
+    "\n\nCo-Authored-By: Ada <ada@example.test>\nSigned-off-by: Bob <bob@old.test>\n",
+    "\n\nAssisted-by: Copilot:gpt-4o\n",
+    "\n\nAI-Agent: aider\nAI-Model: claude-sonnet\n",
+    "\n\nGenerated-by: https://example.test/tool\n",
+    "\n\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\n",
+];
+
+const PATHS: &[&str] = &["src/lib.rs", "src/net.rs", "src/a/b.rs", "README.md", "logo.bin", "docs/é.md", "z.py"];
+
+/// A source file with some of a few symbols, so the twin's extractor finds touches.
+#[partial]
+fn source_text(rng: &mut Rng, path: &str) -> Vec<u8> {
+    if path.ends_with(".bin") {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0];
+        for _ in 0..rng.below(8) {
+            bytes.push(rng.next() as u8);
+        }
+        return bytes;
+    }
+    let names = ["price", "round", "fetch", "retry", "main"];
+    let mut text = String::new();
+    for name in names {
+        if rng.below(2) == 0 {
+            if path.ends_with(".py") {
+                text.push_str(&format!("def {name}():\n    return {}\n\n", rng.below(5)));
+            } else if path.ends_with(".rs") {
+                text.push_str(&format!("fn {name}() -> u32 {{\n    {}\n}}\n\n", rng.below(5)));
+            } else {
+                text.push_str(&format!("# {name} {}\n", rng.below(5)));
+            }
+        }
+    }
+    text.into_bytes()
+}
+
+/// A random history in the twin's repository: edits, removals, branches and merges,
+/// trailers, several authors and times that go backwards, and notes on some commits.
+#[unconfined]
+#[partial]
+fn random_repo(seed: u64) -> (MemRepo, exo_git::Oid) {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut repo = MemRepo::new();
+    repo.time = 1_600_000_000 + rng.below(1000) as i64;
+    let people = [("Ada", "ada@example.test"), ("Bob", "bob@old.test"), ("Cy", "cy@example.test")];
+    let mut commits: Vec<exo_git::Oid> = Vec::new();
+    let mut head: Option<exo_git::Oid> = None;
+    for n in 0..3 + rng.below(9) {
+        let who = people[rng.below(people.len())];
+        repo.name = String::from(who.0);
+        repo.email = String::from(who.1);
+        repo.time += rng.below(500) as i64 - 100;
+        if n > 1 && rng.below(4) == 0 {
+            // A branch from an older commit, merged back.
+            let base = commits[rng.below(commits.len())];
+            let tip = head.unwrap();
+            repo.checkout(&base);
+            let path = PATHS[rng.below(PATHS.len())];
+            let text = source_text(&mut rng, path);
+            repo.write(path, &text);
+            let side = repo.commit_work(&format!("Side {n}{}", TRAILERS[rng.below(TRAILERS.len())]));
+            commits.push(side);
+            repo.checkout(&tip);
+            let merged = repo.merge(&side, &format!("Merge {n}"));
+            commits.push(merged);
+            head = Some(merged);
+            continue;
+        }
+        for _ in 0..1 + rng.below(3) {
+            let path = PATHS[rng.below(PATHS.len())];
+            if n > 0 && rng.below(5) == 0 {
+                repo.remove(path);
+            } else {
+                let text = source_text(&mut rng, path);
+                repo.write(path, &text);
+            }
+        }
+        let c = repo.commit_work(&format!("Commit {n}{}", TRAILERS[rng.below(TRAILERS.len())]));
+        commits.push(c);
+        head = Some(c);
+    }
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (i, c) in commits.iter().enumerate() {
+        if rng.below(3) == 0 {
+            let tool = ["claude", "codex", "cursor"][rng.below(3)];
+            files.push((note_path(c, i % 2 == 0), note_for(tool, PATHS[rng.below(PATHS.len())], "m-1")));
+        }
+    }
+    if !files.is_empty() {
+        let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+        let notes = repo.commit_tree(&refs, "notes");
+        repo.set_ref("refs/notes/ai", &notes);
+        if seed % 4 == 0 {
+            // A notes tree past the budget: no note rows, the commit recorded as skipped.
+            repo.make_bomb(&notes);
+        }
+    }
+    if seed % 2 == 1 {
+        // Trees past the budget: the commit and its first-parent child are skipped.
+        for _ in 0..1 + rng.below(2) {
+            let c = commits[rng.below(commits.len())];
+            repo.make_bomb(&c);
+        }
+    }
+    (repo, head.unwrap())
+}
+
+#[unconfined]
+#[partial]
+fn twin_build(repo: &mut MemRepo, head: &exo_git::Oid, max_text: u64) -> exo_history::Index {
+    let (index, _) =
+        exo_history::build(repo, &mut exo_history::SyntaxExtractor, head, max_text).unwrap();
+    index
+}
+
+/// The twin's indexes, with their bytes: the story, the story with tiny `max_text_bytes`,
+/// random histories, and an empty index.
+#[unconfined]
+#[partial]
+fn corpus() -> Vec<(exo_history::Index, Vec<u8>)> {
+    let mut out = Vec::new();
+    let (mut repo, head, _) = story();
+    for max in [DEFAULT_MAX_TEXT_BYTES, 16] {
+        let index = twin_build(&mut repo, &head, max);
+        let bytes = exo_history::encode(&index).unwrap();
+        out.push((index, bytes));
+    }
+    for seed in 1..25u64 {
+        let (mut repo, head) = random_repo(seed);
+        let index = twin_build(&mut repo, &head, DEFAULT_MAX_TEXT_BYTES);
+        let bytes = exo_history::encode(&index).unwrap();
+        out.push((index, bytes));
+    }
+    let empty = exo_history::Index::new(7, 3);
+    let bytes = exo_history::encode(&empty).unwrap();
+    out.push((empty, bytes));
+    out
+}
+
+#[unconfined]
+#[partial]
+fn hex(oid: &Option<Oid>) -> Option<String> {
+    oid.as_ref().map(|o| o.to_hex())
+}
+
+#[unconfined]
+#[partial]
+fn twin_hex(oid: &Option<exo_git::Oid>) -> Option<String> {
+    oid.as_ref().map(|o| o.to_hex())
+}
+
+/// Every lookup of `ours` against the twin's index: strings, commits, parents, change
+/// rows and `change_at`, touches, trailer and note rows, attrs and symbol keys.
+#[unconfined]
+#[partial]
+fn same_lookups(ours: &Index, theirs: &exo_history::Index, what: &str) {
+    assert_eq!(ours.strings.len(), theirs.strings.len(), "{what}");
+    for id in 0..ours.strings.len() as u32 + 2 {
+        assert_eq!(ours.strings.get(id), theirs.strings.get(id), "{what}: string {id}");
+        if (id as usize) < ours.strings.len() {
+            assert_eq!(ours.strings.find(theirs.strings.get(id)), Some(id), "{what}: find {id}");
+        }
+    }
+    assert_eq!(ours.strings.find("no such string \u{0}"), None);
+    assert_eq!(hex(&ours.head()), twin_hex(&theirs.head()), "{what}: head");
+    assert_eq!(ours.max_text_bytes, theirs.max_text_bytes);
+    assert_eq!(ours.extractor, theirs.extractor);
+    let n = theirs.commits.len() as u32;
+    assert_eq!(ours.graph.len() as u32, n, "{what}");
+    for seq in 0..n + 2 {
+        let parents: Vec<String> = ours.parents_of(seq).iter().map(|p| p.to_hex()).collect();
+        let twin_parents: Vec<String> = theirs.parents_of(seq).iter().map(|p| p.to_hex()).collect();
+        assert_eq!(parents, twin_parents, "{what}: parents of {seq}");
+        if seq < n {
+            let row = &theirs.commits[seq as usize];
+            let who = ours.people[seq as usize];
+            assert_eq!(ours.graph.oid_of(seq).unwrap().to_hex(), row.oid.to_hex());
+            assert_eq!(ours.commit_seq(&ours.graph.oid_of(seq).unwrap()), theirs.commit_seq(&row.oid));
+            assert_eq!(
+                (who.author_name, who.author_email, who.author_time, who.committer_name, who.committer_email, who.subject),
+                (row.author_name, row.author_email, row.author_time, row.committer_name, row.committer_email, row.subject),
+                "{what}: commit {seq}"
+            );
+            assert_eq!(ours.graph.commits()[seq as usize].commit_time, row.commit_time);
+        }
+        let changes: Vec<_> = ours
+            .changes_of(seq)
+            .iter()
+            .map(|c| (c.commit, c.path, c.status.letter().to_string(), hex(&c.old), hex(&c.new), c.lines))
+            .collect();
+        let twin_changes: Vec<_> = theirs
+            .changes_of(seq)
+            .iter()
+            .map(|c| (c.commit, c.path, c.status.letter().to_string(), twin_hex(&c.old), twin_hex(&c.new), c.lines))
+            .collect();
+        assert_eq!(changes, twin_changes, "{what}: changes of {seq}");
+        for path in PATHS.iter().chain(["src", "", "src/lib.rsx", "logo.bin\u{0}"].iter()) {
+            assert_eq!(
+                ours.change_at(seq, path)
+                    .map(|c| (c.commit, c.path, c.status.letter().to_string(), hex(&c.old), hex(&c.new), c.lines)),
+                theirs.change_at(seq, path)
+                    .map(|c| (c.commit, c.path, c.status.letter().to_string(), twin_hex(&c.old), twin_hex(&c.new), c.lines)),
+                "{what}: change of {seq} at {path}"
+            );
+        }
+        let touches: Vec<_> = ours.touches_of(seq).iter().map(|t| (t.commit, t.key, t.touch.letter())).collect();
+        let twin_touches: Vec<_> = theirs.touches_of(seq).iter().map(|t| (t.commit, t.key, t.touch.letter())).collect();
+        assert_eq!(touches, twin_touches, "{what}: touches of {seq}");
+        let rows = |r: &[crate::model::ContribRow]| -> Vec<_> {
+            r.iter().map(|c| (c.commit, c.ord, c.kind.code(), c.name, c.email, c.tool, c.model, c.signal, c.tier)).collect()
+        };
+        let twin_rows = |r: &[exo_history::model::ContribRow]| -> Vec<_> {
+            r.iter()
+                .map(|c| (c.commit, c.ord, c.kind.code(), c.name, c.email, c.tool, c.model, c.signal, c.tier))
+                .collect()
+        };
+        assert_eq!(rows(ours.trailers_of(seq)), twin_rows(theirs.trailers_of(seq)), "{what}: trailers of {seq}");
+        assert_eq!(rows(ours.note_contribs_of(seq)), twin_rows(theirs.note_contribs_of(seq)), "{what}: notes of {seq}");
+        let attrs: Vec<_> =
+            ours.attrs_of(seq).iter().map(|a| (a.commit, a.path, a.start_line, a.end_line, a.contrib_ord)).collect();
+        let twin_attrs: Vec<_> =
+            theirs.attrs_of(seq).iter().map(|a| (a.commit, a.path, a.start_line, a.end_line, a.contrib_ord)).collect();
+        assert_eq!(attrs, twin_attrs, "{what}: attrs of {seq}");
+    }
+    assert_eq!(ours.touches_of(u32::MAX).len(), theirs.touches_of(u32::MAX).len());
+    assert_eq!(ours.changes_of(u32::MAX).len(), theirs.changes_of(u32::MAX).len());
+    // Every key by its own text, and some that are not keys.
+    for key in &theirs.symkeys {
+        let (p, q, k) = (theirs.strings.get(key.path), theirs.strings.get(key.qname), theirs.strings.get(key.kind));
+        assert_eq!(ours.symkey(p, q, k), theirs.symkey(p, q, k), "{what}: key {p} {q} {k}");
+        assert_eq!(ours.symkey(p, q, "nope"), theirs.symkey(p, q, "nope"));
+        assert_eq!(ours.symkey(p, "", k), theirs.symkey(p, "", k));
+    }
+    for a in 0..ours.symkeys.len() {
+        for b in 0..ours.symkeys.len() {
+            let text = |k: &exo_history::model::SymKey| {
+                (theirs.strings.get(k.path), theirs.strings.get(k.qname), theirs.strings.get(k.kind))
+            };
+            assert_eq!(
+                ours.cmp_symkeys(&ours.symkeys[a], &ours.symkeys[b]),
+                text(&theirs.symkeys[a]).cmp(&text(&theirs.symkeys[b])),
+                "{what}: keys {a} {b}"
+            );
+        }
+    }
+    assert_eq!(ours.skipped, theirs.skipped);
+    assert_eq!(hex(&ours.notes.head), twin_hex(&theirs.notes.head));
+    assert_eq!(hex(&ours.notes.skipped), twin_hex(&theirs.notes.skipped));
+    assert_eq!(ours.notes.strings.len(), theirs.notes.strings.len());
+    for id in 0..ours.notes.strings.len() as u32 {
+        assert_eq!(ours.notes.strings.get(id), theirs.notes.strings.get(id));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_indexes_decode_to_the_same_rows_and_encode_to_the_same_bytes() {
+    let corpus = corpus();
+    let mut touched = 0;
+    let mut noted = 0;
+    let mut merged = 0;
+    let mut skipped = 0;
+    let mut notes_skipped = 0;
+    let mut binary = 0;
+    for (i, (theirs, bytes)) in corpus.iter().enumerate() {
+        let what = format!("index {i}");
+        let ours = decode(bytes).unwrap_or_else(|e| panic!("{what}: {}", e.message()));
+        assert_eq!(encode(&ours).unwrap(), *bytes, "{what}");
+        same_lookups(&ours, theirs, &what);
+        touched += ours.touches.len();
+        noted += ours.notes.attrs.len();
+        merged += (0..ours.graph.len() as u32).filter(|s| ours.parents_of(*s).len() > 1).count();
+        skipped += ours.skipped.len();
+        notes_skipped += ours.notes.skipped.is_some() as usize;
+        binary += ours
+            .changes
+            .iter()
+            .filter(|c| c.lines.is_none() && c.new.is_some() && ours.strings.get(c.path).ends_with(".bin"))
+            .count();
+    }
+    // The corpus has what the checks are about.
+    assert!(touched > 50 && noted > 5 && merged > 5, "{touched} {noted} {merged}");
+    assert!(skipped > 5 && notes_skipped > 1 && binary > 5, "{skipped} {notes_skipped} {binary}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn an_empty_index_has_the_twins_bytes() {
+    let ours = encode(&Index::new(7, 3)).unwrap();
+    let theirs = exo_history::encode(&exo_history::Index::new(7, 3)).unwrap();
+    assert_eq!(ours, theirs);
+    assert_eq!(ours.len(), 40 + 17 * 16 + 8 + 1 + 40);
+    let index = decode(&ours).unwrap();
+    assert_eq!(index.head(), None);
+    assert!(index.changes_of(0).is_empty());
+    assert!(index.touches_of(u32::MAX).is_empty());
+    assert!(index.parents_of(3).is_empty());
+    assert_eq!(index.symkey("a", "b", "c"), None);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn every_truncation_and_flipped_bit_gets_the_twins_answer() {
+    let corpus = corpus();
+    let (_, bytes) = &corpus[0];
+    for len in 0..bytes.len() {
+        assert!(!same_verdict(&bytes[..len], &format!("truncated to {len}")));
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(!same_verdict(&longer, "one byte longer"));
+    let mut copy = bytes.clone();
+    for at in 0..bytes.len() {
+        for bit in [0u8, 3, 7] {
+            copy[at] ^= 1 << bit;
+            assert!(!same_verdict(&copy, &format!("bit {bit} of byte {at}")));
+            copy[at] ^= 1 << bit;
+        }
+    }
+    // An index of no commits read with 32-byte ids: every row section is still whole, and
+    // the notes header (41 bytes) is the first section of the wrong length.
+    let (_, empty) = corpus.last().unwrap();
+    let mut wide = empty.clone();
+    wide[20] = 32;
+    reseal(&mut wide);
+    assert!(!same_verdict(&wide, "empty index, hash length 32"));
+    assert_eq!(ours(&wide), Verdict::Refused(String::from("history index: a notes header of the wrong length")));
+    assert!(!same_verdict(b"EXOHIST1", "magic only"));
+    assert!(!same_verdict(b"NOTANIDX________________________________________", "other magic"));
+    for (at, value) in [(8, 2u8), (12, 9), (20, 21), (20, 32), (32, 16), (36, 1)] {
+        let mut copy = bytes.clone();
+        copy[at] = value;
+        assert!(!same_verdict(&copy, &format!("header byte {at} = {value}")));
+        reseal(&mut copy);
+        same_verdict(&copy, &format!("header byte {at} = {value}, resealed"));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn resealed_damage_gets_the_twins_answer() {
+    let body = 40 + 17 * 16 + 8;
+    let mut accepted = 0u32;
+    let mut refused = 0u32;
+    let mut messages: Vec<String> = Vec::new();
+    for (i, (_, bytes)) in corpus().iter().enumerate().take(4) {
+        let values: &[u8] = if i == 0 { &[0, 1, 2, 3, 4, 8, 16, 0x7f, 0x80, 0xff] } else { &[0, 1, 4, 0xff] };
+        for at in body..bytes.len() {
+            for &value in values {
+                if bytes[at] == value {
+                    continue;
+                }
+                let mut copy = bytes.clone();
+                copy[at] = value;
+                reseal(&mut copy);
+                if same_verdict(&copy, &format!("index {i}: byte {at} set to {value}")) {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                    if let Verdict::Refused(m) = ours(&copy) {
+                        if !messages.contains(&m) {
+                            messages.push(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(accepted > 0 && refused > 0);
+    // Most of the decoder's checks are met on the way.
+    assert!(messages.len() >= 20, "{messages:#?}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn random_damage_gets_the_twins_answer() {
+    let corpus = corpus();
+    let mut rng = Rng(77);
+    for round in 0..3000 {
+        let (_, bytes) = &corpus[rng.below(corpus.len())];
+        let mut copy = bytes.clone();
+        for _ in 0..1 + rng.below(6) {
+            let at = rng.below(copy.len());
+            copy[at] = rng.next() as u8;
+        }
+        if rng.below(4) != 0 {
+            reseal(&mut copy);
+        }
+        same_verdict(&copy, &format!("round {round}"));
+        let cut = rng.below(copy.len());
+        same_verdict(&copy[..cut], &format!("round {round}, cut at {cut}"));
+    }
+    for round in 0..300 {
+        let len = rng.below(400);
+        let junk: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+        same_verdict(&junk, &format!("junk {round}"));
+    }
+}
+
+/// The twin's `rows_that_contradict_one_another_are_named`, on our rows: each change is
+/// encoded by us and refused by both decoders with the twin's message.
+#[test]
+#[partial]
+#[unconfined]
+fn rows_that_contradict_one_another_are_named_as_the_twin_names_them() {
+    let corpus = corpus();
+    let index = decode(&corpus[0].1).unwrap();
+    let refused = |change: &dyn Fn(&mut Index)| -> String {
+        let mut broken = index.clone();
+        change(&mut broken);
+        let bytes = encode(&broken).unwrap();
+        let verdict = ours(&bytes);
+        assert_eq!(verdict, theirs(&bytes));
+        match verdict {
+            Verdict::Refused(m) => m.trim_start_matches("history index: ").to_string(),
+            Verdict::Index(_) => panic!("accepted"),
+        }
+    };
+    assert_eq!(refused(&|i| i.graph.chain.swap(0, 1)), "a chain that does not start at its oldest commit");
+    assert_eq!(refused(&|i| i.graph.chain[2] = 3), "a chain that does not follow first parents");
+    assert_eq!(refused(&|i| i.graph.by_oid.swap(0, 1)), "an id lookup out of order, or a commit stored twice");
+    assert_eq!(refused(&|i| i.changes.swap(0, 1)), "change rows out of order");
+    assert_eq!(refused(&|i| i.changes[0].old = i.changes[0].new), "a change whose sides do not fit its status");
+    assert_eq!(refused(&|i| i.changes[0].path = 9999), "a change of a commit or a path that does not exist");
+    assert_eq!(refused(&|i| i.touches.swap(1, 2)), "touch rows out of order");
+    assert_eq!(refused(&|i| i.touches[0].key = 1), "symbol keys that are not numbered by first touch");
+    assert_eq!(refused(&|i| i.symkeys_sorted.swap(0, 1)), "a symbol lookup out of order, or a symbol key stored twice");
+    assert_eq!(refused(&|i| i.symkeys[1] = i.symkeys[0]), "a symbol lookup out of order, or a symbol key stored twice");
+    assert_eq!(refused(&|i| i.contribs[0].ord = 1), "contrib rows that do not count up");
+    assert_eq!(refused(&|i| i.contribs[0].tier = 0), "a tier or a flag that does not exist");
+    assert_eq!(refused(&|i| i.contribs[0].tier = 4), "a tier or a flag that does not exist");
+    assert_eq!(refused(&|i| i.notes.contribs[0].tier = 4), "a tier or a flag that does not exist");
+    assert_eq!(refused(&|i| i.contribs[0].signal = 4), "a signal in the wrong place");
+    assert_eq!(refused(&|i| i.contribs[0].signal = i.notes.contribs[0].signal), "a signal in the wrong place");
+    assert_eq!(refused(&|i| i.notes.contribs[0].ord = 0), "contrib rows that do not count up");
+    assert_eq!(refused(&|i| i.notes.attrs[0].contrib_ord = 9), "an attr row of a contributor that does not exist");
+    assert_eq!(refused(&|i| i.notes.attrs[0].start_line = 0), "an attr row that is not a line range");
+    assert_eq!(refused(&|i| i.notes.head = None), "note rows without the notes commit they describe");
+    assert_eq!(refused(&|i| i.skipped = vec![2, 1]), "skipped commits out of order or out of range");
+    assert_eq!(refused(&|i| i.graph.commits[3].parents_end = 0), "parent offsets that run backwards or past the end");
+    assert_eq!(refused(&|i| i.people[0].subject = 9999), "a string id out of range");
+    assert_eq!(refused(&|i| i.graph.chain.clear()), "commits without a chain, or a chain without commits");
+    assert_eq!(
+        refused(&|i| {
+            let moved = i.changes.remove(1);
+            assert_eq!(i.strings.get(moved.path), "src/lib.rs");
+        }),
+        "a touch in a path the commit did not change"
+    );
+    // The string pools: a repeat, offsets that run backwards, bytes that are not UTF-8.
+    assert_eq!(refused(&|i| i.strings = pool(&["a", "b", "a"])), "a string stored twice");
+    assert_eq!(
+        refused(&|i| i.strings = Strings { bytes: b"abc".to_vec(), ends: vec![2, 1, 3] }),
+        "string offsets that run backwards"
+    );
+    assert_eq!(refused(&|i| i.strings = Strings { bytes: vec![0xff], ends: vec![1] }), "a string that is not UTF-8");
+    assert_eq!(refused(&|i| i.strings = Strings { bytes: b"ab".to_vec(), ends: vec![1] }), "bytes after the last string");
+    // A repeat before a broken offset is named first, as the twin's set meets it first.
+    assert_eq!(
+        refused(&|i| i.notes.strings = Strings { bytes: b"aab".to_vec(), ends: vec![1, 2, 1] }),
+        "a string stored twice"
+    );
+    assert_eq!(
+        refused(&|i| i.notes.strings = Strings { bytes: b"abc".to_vec(), ends: vec![1, 0, 1] }),
+        "string offsets that run backwards"
+    );
+}
+
+#[partial]
+fn pool(texts: &[&str]) -> Strings {
+    let mut pool = Strings::new();
+    for t in texts {
+        pool.push(t).unwrap();
+    }
+    pool
+}
+
+/// An index of two id lengths can't be written; ours refuses as the twin does.
+#[test]
+#[partial]
+#[unconfined]
+fn ids_of_two_lengths_are_unencodable() {
+    let corpus = corpus();
+    let mut index = decode(&corpus[0].1).unwrap();
+    index.notes.head = Some(Oid::from_raw(&[7u8; 32]).unwrap());
+    let e = encode(&index).unwrap_err();
+    assert_eq!(e, CodecError::Unencodable("object ids of two lengths"));
+    assert_eq!(e.message(), "history index: object ids of two lengths");
+    let twin = exo_history::CodecError::Unencodable("object ids of two lengths");
+    assert_eq!(e.message(), twin.to_string());
+    for (ours, theirs) in [
+        (CodecError::Length, exo_history::CodecError::Length),
+        (CodecError::Magic, exo_history::CodecError::Magic),
+        (CodecError::Version(0), exo_history::CodecError::Version(0)),
+        (CodecError::ParserSet(4_000_000_000), exo_history::CodecError::ParserSet(4_000_000_000)),
+        (CodecError::Checksum(17), exo_history::CodecError::Checksum(17)),
+        (CodecError::Value("x"), exo_history::CodecError::Value("x")),
+    ] {
+        assert_eq!(ours.message(), theirs.to_string());
+    }
+    // Rows without their authors: a row this crate keeps apart from the graph.
+    let mut index = decode(&corpus[0].1).unwrap();
+    index.people.pop();
+    assert_eq!(encode(&index).unwrap_err(), CodecError::Unencodable("commit rows without their authors"));
+}
+
+/// The twin's `strings_are_named_by_position`.
+#[test]
+#[partial]
+fn strings_are_named_by_position() {
+    let mut pool = Strings::new();
+    assert_eq!(pool.push("src/a.rs"), Some(0));
+    assert_eq!(pool.push(""), Some(1));
+    assert_eq!(pool.push("\u{e9}"), Some(2));
+    assert_eq!((pool.get(0), pool.get(1), pool.get(2)), ("src/a.rs", "", "\u{e9}"));
+    assert_eq!(pool.get(3), "");
+    assert_eq!(pool.len(), 3);
+    assert_eq!(pool.find("\u{e9}"), Some(2));
+    assert_eq!(pool.find("src"), None);
+    // A pool whose offsets lie gives empty strings, never a panic.
+    let broken = Strings { bytes: vec![0xff, b'a'], ends: vec![9, 1, 2] };
+    assert_eq!((broken.get(0), broken.get(1), broken.get(2)), ("", "", "a"));
+}
+
+#[test]
+#[partial]
+fn times_keep_their_bits() {
+    for t in [0i64, 1, -1, i64::MAX, i64::MIN, i64::MIN + 1, 1_700_000_000, -62_135_596_800] {
+        assert_eq!(wrap_i64(t), t as u64);
+        assert_eq!(unwrap_i64(t as u64), t);
+    }
+    for u in [0u64, 1, u64::MAX, 1 << 63, (1 << 63) - 1] {
+        assert_eq!(unwrap_i64(u), u as i64);
+        assert_eq!(wrap_i64(unwrap_i64(u)), u);
+    }
+}
+
+/// The run postings (`postings.rs`) of every index, from every few commits on.
+#[test]
+#[partial]
+#[unconfined]
+fn run_postings_match_the_twin() {
+    assert_eq!(crate::postings::RUN_KIND, exo_history::postings::RUN_KIND);
+    for (path, qname, kind) in [("src/a.rs", "m::f", "function"), ("", "", ""), ("é", "x\u{0}y", "k")] {
+        assert_eq!(crate::postings::path_key(path), exo_history::postings::path_key(path));
+        assert_eq!(crate::postings::symbol_key(path, qname, kind), exo_history::postings::symbol_key(path, qname, kind));
+    }
+    let mut posted = 0;
+    for (i, (theirs, bytes)) in corpus().iter().enumerate() {
+        let ours = decode(bytes).unwrap();
+        let n = theirs.commits.len() as u32;
+        for from in [0, 1, n / 2, n.saturating_sub(1), n, n + 3] {
+            let a = crate::postings::run_from(&ours, from);
+            let b = exo_history::postings::run_from(theirs, from);
+            assert_eq!(b.kind, crate::postings::RUN_KIND);
+            assert!(b.removed.is_empty());
+            assert_eq!(a.ids, b.ids, "index {i} from {from}");
+            assert_eq!(a.entries, b.entries, "index {i} from {from}");
+            posted += a.entries.len();
+        }
+    }
+    assert!(posted > 100, "{posted}");
+}
+
+/// The same id, 32 bytes long: the 20 bytes then zeros, so the order of ids is kept.
+#[partial]
+fn widened(oid: &Oid) -> Oid {
+    let mut raw = oid.as_bytes().to_vec();
+    raw.resize(32, 0);
+    Oid::from_raw(&raw).unwrap()
+}
+
+/// SHA-256 indexes: every index of the corpus with each id widened to 32 bytes, encoded
+/// here, decoded and encoded back by the twin to the same bytes, then damaged.
+#[test]
+#[partial]
+#[unconfined]
+fn sha256_indexes_get_the_twins_answer() {
+    let mut rng = Rng(256);
+    for (i, (_, bytes)) in corpus().iter().enumerate() {
+        let mut index = decode(bytes).unwrap();
+        for row in index.graph.commits.iter_mut() {
+            row.oid = widened(&row.oid);
+        }
+        for p in index.graph.parents.iter_mut() {
+            *p = widened(p);
+        }
+        for c in index.changes.iter_mut() {
+            c.old = c.old.as_ref().map(widened);
+            c.new = c.new.as_ref().map(widened);
+        }
+        index.notes.head = index.notes.head.as_ref().map(widened);
+        index.notes.skipped = index.notes.skipped.as_ref().map(widened);
+        let wide = encode(&index).unwrap();
+        if !index.graph.commits.is_empty() {
+            assert_eq!(wide[20], 32, "index {i}");
+            assert!(wide.len() > bytes.len());
+        }
+        assert!(same_verdict(&wide, &format!("index {i}, SHA-256")));
+        assert_eq!(theirs(&wide), Verdict::Index(wide.clone()));
+        for round in 0..200 {
+            let mut copy = wide.clone();
+            let at = 320 + rng.below(copy.len() - 320);
+            copy[at] = rng.next() as u8;
+            reseal(&mut copy);
+            same_verdict(&copy, &format!("index {i}, SHA-256, round {round}"));
+        }
+    }
+}

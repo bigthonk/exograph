@@ -1,0 +1,88 @@
+//! The two on-disk lookups of the history index as sorted-run postings: which commits
+//! changed a path, and which commits touched a symbol (the twin's `postings.rs`).
+//!
+//! A document is a commit number and a key is `p`, NUL, the path, or `s`, NUL, the path,
+//! NUL, the qualified name, NUL, the kind (a NUL byte is in no git path and in no name).
+//! Commit numbers only grow and old commits never change, so every push is one new run
+//! that removes nothing. The twin returns an `exo_text::run::RunData`; this crate returns
+//! its parts, [`Postings`], which the caller hands to the run writer.
+
+use crate::model::Index;
+
+/// `RunData::kind` of a history run: "HST1".
+pub const RUN_KIND: u32 = 0x4853_5431;
+
+/// The key of a path.
+pub fn path_key(path: &str) -> Vec<u8>
+    ensures { length result ≡ 2 + length path.now }
+{
+    let mut key: Vec<u8> = Vec::new();
+    key.push(b'p');
+    key.push(0);
+    key.extend_from_slice(path.as_bytes());
+    key
+}
+
+/// The key of a symbol identity.
+pub fn symbol_key(path: &str, qname: &str, kind: &str) -> Vec<u8> {
+    let mut key: Vec<u8> = Vec::new();
+    key.push(b's');
+    key.push(0);
+    key.extend_from_slice(path.as_bytes());
+    key.push(0);
+    key.extend_from_slice(qname.as_bytes());
+    key.push(0);
+    key.extend_from_slice(kind.as_bytes());
+    key
+}
+
+/// The parts of a run: its documents, and each key with its documents, keys ascending and
+/// each key's documents ascending and distinct.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Postings {
+    pub ids: Vec<u64>,
+    pub entries: Vec<(Vec<u8>, Vec<u64>)>,
+}
+
+/// The run for the commits numbered `from` and up: one document per commit, posted under
+/// every path it changed and every symbol it touched. The run of `0..` is the whole
+/// index; the runs of `0..n` and `n..` stack to the same answers.
+pub fn run_from(index: &Index, from: u32) -> Postings {
+    let mut ids: Vec<u64> = Vec::new();
+    'ids: for seq in (from as usize)..index.graph.len() {
+        ids.push(seq as u64);
+    }
+    let mut posted: Vec<(Vec<u8>, u64)> = Vec::new();
+    for row in index.changes.as_slice() {
+        if row.commit >= from {
+            posted.push((path_key(index.strings.get(row.path)), row.commit as u64));
+        }
+    }
+    for row in index.touches.as_slice() {
+        if row.commit >= from && (row.key as usize) < index.symkeys.len() {
+            let key = index.symkeys[row.key as usize];
+            posted.push((
+                symbol_key(index.strings.get(key.path), index.strings.get(key.qname), index.strings.get(key.kind)),
+                row.commit as u64,
+            ));
+        }
+    }
+    posted.sort_unstable();
+    let mut entries: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
+    'group: for k in 0..posted.len() {
+        let id = posted[k].1;
+        let n = entries.len();
+        if n > 0 && entries[n - 1].0 == posted[k].0 {
+            let docs = &mut entries[n - 1].1;
+            let m = docs.len();
+            if m == 0 || docs[m - 1] != id {
+                docs.push(id);
+            }
+        } else {
+            let mut docs: Vec<u64> = Vec::new();
+            docs.push(id);
+            entries.push((posted[k].0.clone(), docs));
+        }
+    }
+    Postings { ids, entries }
+}
