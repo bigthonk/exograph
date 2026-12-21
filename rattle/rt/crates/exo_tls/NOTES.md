@@ -209,12 +209,13 @@ available). `wire::message`'s `body` / `framed` clauses and `keys::finished_mac`
 **The record keys follow the traffic secrets (sections 7.2, 7.3).** `TlsStream` has a
 ghost invariant `keyed`: its read and write keys' key and IV are always
 `specs.write_key` / `specs.write_iv` of its current read and write secrets. With
-`connect_with`'s `keyed` clause, every record after the handshake is protected under
-the key and IV of the application traffic secrets, and after a KeyUpdate under those
-of the next secret (`post_handshake_messages` sets the secret to `keys::next_traffic_secret`
-and the keys to `Keys::new` of it; a loop invariant carries `keyed`). `Keys::seal`,
-`open` and `next_nonce` have a `kept` clause (the key and IV stay, also on `Err`), and so
-does `send_protected_alert`, which `fail` uses.
+`connect_with`'s `keyed` clause, the records after the handshake are protected under
+the key and IV of the application traffic secrets until a KeyUpdate. On a KeyUpdate the
+code sets the secret to `keys::next_traffic_secret` of it and the keys to `Keys::new`
+of the new secret, and `keyed` (carried by a loop invariant) keeps the key and IV
+matched to whatever the secret is; no contract states how the secret moves on (see
+Open goals). `Keys::seal`, `open` and `next_nonce` have a `kept` clause (the key and IV
+stay, also on `Err`), and so does `send_protected_alert`, which `fail` uses.
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
