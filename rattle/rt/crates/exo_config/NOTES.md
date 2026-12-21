@@ -5,50 +5,59 @@ typed `exograph.toml` validation, and the text `exograph init` writes. The Bazel
 target and crate name are `exo_config_rt`, so the differential tests can link the
 Rust twin `//rust/crates/exo_config` beside it.
 
-Dependencies: `//rust/crates/exo_access` and `//rust/crates/exo_write`. The
-differential tests use `test_deps` on `//rust/crates/exo_config`. Nothing depends
-on another stream's `rt` crate.
+Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
+`//rt/crates/exo_write:exo_write_rt`, which bring `exo_json_rt`, `exo_hash_rt` and
+`exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
+use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 5,916 lines of code besides the tests, the corpus and the
-proofs. A later split that keeps each piece near a thousand lines is the TOML
-reader (`lexer`, `strings`, `scalar`, `datetime`, `events`, `document`, `value`,
-`error`) apart from the typed config (`raw`, `plain`, `config`, `init`).
+The crate is 6,088 lines of code besides the tests (1,067), the differential tests
+(807) and the corpus (1,287). The specs are 335 lines and the proofs 2,110. A later
+split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
+`strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
+the typed config (`raw`, `plain`, `config`, `init`).
 
 ## What is proved
 
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality of the TOML layer.** The crate is `#![total]`. `parse_toml`
-  (`document::parse`), the lexer, the event parser, the string and scalar
-  decoders, and the datetime reader end, do no IO, and discharge every index,
-  slice, cast and overflow. Loops have invariants and measures in
-  `proofs/Invariants.antt`. Recursion of `on_array` and `on_inline_table` uses
-  the size `4294967296 - depth`. `value` calls those two and is not itself
-  recursive.
-- **The depth of the finished table.** `parse_toml` ensures
+- **Totality.** The crate is `#![total]`, and 225 of its 230 functions outside
+  the tests are total: they end, do no IO, and discharge every index, slice, cast
+  and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
+  invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
+  `on_inline_table` uses the size `4294967296 - depth`; `descend_path` and
+  `descend_inline` recurse on the length of the path; the readers of the value
+  tree (`check_value`, `value_within`, `Clone`, `Debug`) on `specs.size_value`.
+- **The depth of the finished table, proved in the builder.** `parse_toml`
+  (`document::parse`) ensures
   `result ≡ Ok table → specs.TableWithin specs.table_depth_limit table`: no path
   from the root down to a value passes more than 6,640 tables and arrays, the
-  root included. `TableWithin`, `ArrayWithin`, `ValueWithin`, `ItemsWithin` and
-  `EntriesWithin` (`specs/Lib.antt`) say it on the models. The section below
-  explains the number and how the proof gets it.
+  root included. There is no check after the builder. `Builder::document`
+  ensures `TableShape 0 root`, and `root_within` (`proofs/Shape.antt`) shows every
+  table of shape 0 is within 6,640. The section below has the count and the
+  contracts that carry it.
 - **Defaults, on the functions that apply them.** `default_max_text_bytes`,
-  `default_poll_seconds` and `default_commit_seconds` are total. Each ensures
-  `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`, and the
-  body passes the matching `DEFAULT_*` constant to `unwrap_or`. A present key
-  keeps its value. An absent key yields 2_097_152, 90 or 30.
-- **Defaults of a configuration.** `Config::parse` parses the text and calls
-  `Config::from_table(text, &table)`. That function ensures that, when it
-  succeeds, a root with no `index` key gives `max_text_bytes ≡ 2097152`, no
-  `fetch` key gives `poll_seconds ≡ 90`, and no `hosted` key gives
-  `commit_seconds ≡ 30` (`specs.TableLacks`, with the key bytes in
-  `specs.index_key`, `fetch_key` and `hosted_key`). It rests on `read_config`,
-  which ensures that each of the three settings stays `None` while the root
-  lacks the key of its table. The loop invariant in `proofs/Invariants.antt`
-  carries that, and `raw-read_config-loop-key-preserved` in `proofs/Lib.antt`
-  shows that the arm for `"index"`, `"fetch"` or `"hosted"` is never taken for a
-  key the root lacks. `from_table` and `read_config` are `#[partial]`, so these
-  hold whenever they return.
+  `default_poll_seconds` and `default_commit_seconds` each ensure
+  `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`. A present
+  key keeps its value. An absent key yields 2_097_152, 90 or 30.
+- **Defaults of a configuration, missing or empty tables.** `Config::from_table`
+  ensures that, when it succeeds, `max_text_bytes ≡ 2097152` when the root's
+  `index` table is unset, `poll_seconds ≡ 90` when `fetch` is, and
+  `commit_seconds ≡ 30` when `hosted` is. `specs.TableUnset name` holds when every
+  entry with that key holds an empty table, so a missing table and `[index]` with
+  no keys both count. It rests on `read_one_u64`, which ensures
+  `specs.ItemEmpty item → result ≡ Ok None`, and `read_config`, which ensures each
+  setting stays `None` while its table is unset. The loop invariant is in
+  `proofs/Invariants.antt`; `raw-read_config-loop-key-preserved` in
+  `proofs/Lib.antt` shows that the arm for `"index"`, `"fetch"` or `"hosted"` reads
+  `None` from an unset table.
+- **`Config::parse`.** It ensures that a configuration it returns has
+  `specs.SingleLine config.principal` (no line feed, from `single_line`'s `line`
+  contract and `str::contains`) and `specs.IdsUnique config.repos`: each
+  repository's id differs, by `text_eq`, from every id before it. The repo loop of
+  `from_table` keeps `IdsUnique` of the list so far; the inner loop that checks the
+  new id keeps "fresh among those left → fresh among all", and `unique_snoc`
+  (`proofs/Repos.antt`) adds the new repo at the end.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
   compares the TOML dump (integers by radix and digits, floats by their stored
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
@@ -63,13 +72,19 @@ the tests theorem. No goal uses `proved = False`.
   `differential_depth_bound` checks the deepest document the builder can make
   (below), and `differential_defaults` checks the three settings tables absent,
   empty and set, in all 27 combinations.
-  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 48 tests.
+  `empty_settings_tables` in `src/tests.rt` checks the empty tables on their own.
+  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 49 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
 have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
 `specs/Lib.antt`. `Table::clone` clones each entry on its own: `BTreeMap::clone`
 asks that every `Entry` end, and a recursive entry ends only below the table's
 size. The clone loop keeps the suffix invariant in `proofs/Invariants.antt`.
+`Debug` is written the same way: each part of the tree is written by a direct
+`fmt::Debug::fmt` call, which the checker measures by size. Going through
+`debug_struct().field`, `Vec`'s `Debug` or `BTreeMap`'s `Debug` asks that `fmt`
+end for every value of the type, not just smaller ones. The text is what the
+derived impls write, but `{:#?}` lays these types out on one line.
 
 ## What the depth limit bounds
 
@@ -81,9 +96,9 @@ refuses the 82nd, with "cannot recurse further; max recursion depth met".
 is an 81-segment key, with "recursion limit". A key of 80 segments is accepted.
 `key_depth` resets at every `=`.
 `Builder::on_array` and `Builder::on_inline_table` return `Err` when their
-`depth` argument is greater than 80. A successful call is therefore entered with
-`depth ≤ 80`, and the next recursive call uses `depth + 1`. That is the bound
-the measure `4294967296 - depth` relies on.
+`depth` argument is 80 or more. The builder's `depth` is one less than the
+events' nesting, which the events cap at 80, so the guard refuses nothing the
+events let through; it gives the proof `depth < 80`.
 
 The finished table can be deeper than 80, because these limits add up. The
 most a path from the root can pass, counting tables and arrays and the root, is
@@ -112,47 +127,55 @@ most a path from the root can pass, counting tables and arrays and the root, is
 depth: headers `[[h]]` to `[[h. … .h]]`, then an 80-segment dotted key holding 80
 inline tables, each with an 80-segment dotted key.
 
-`parse` proves the bound with a final check. After the builder is done,
-`table_within(&root, TABLE_DEPTH_LIMIT)` walks the tree, and `parse` returns
-`Err` ("recursion limit") if it answers `false`. `value_within` and
-`table_within` are total and ensure `result ≡ true → specs.ValueWithin limit
-value.now` (or `TableWithin`). They recurse on `specs.size_value`, and their loop
-invariants are in `proofs/Invariants.antt`. The count above shows the check never
-refuses a document the builder finished, so `parse` accepts what the twin
-accepts. That count is an argument and a test, not a proof (see Open goals).
-`differential_depth_bound` checks that both crates accept `deepest_doc(80)` with
-the same tree, that the native tree is exactly 6,640 deep, and that one more
-inline table, one more key segment or one more header segment is refused by
-both. `depth_check_counts_tables_and_arrays` in `src/tests.rt` checks the walk on
-hand-built tables and arrays at 6,640 and 6,641 levels, and on wide tables whose
-last entry is the deep one.
+The builder proves the count. `specs/Lib.antt` gives each table a shape:
 
-The bound is proved on the result, and not inside the builder, because the
-builder works through `&mut` references deep into the tree (`descend_path`,
-`descend_inline`, `finish_table`). A proof in the builder would need contracts
-on each of those that say how the depth of the whole table changes, through the
-prophecy of every reborrow and `BTreeMap::get_mut` (`specs.btree.Lends`). The
-check costs one walk of the tree, and its recursion is at most 6,640 deep.
+- `TableShape p t` says `t` is the table of a header or dotted key `p` segments
+  from the root (`p ≤ 159`, 80 header segments of two levels and 79 key
+  segments). Each entry's value fits its slot (`SlotShape`): a table that is
+  not inline has shape `p + 1`; an inline table must not be implicit and is
+  within `value_limit` (6,400); an array of tables is only allowed where
+  `p + 1 ≤ 80`, and each of its tables has shape `p + 1`; any other array is
+  within 6,400.
+- `value_budget d = 80 × (80 - d)` is what a value read at nesting `d` may use.
+  `Builder::value`, `on_array` and `on_inline_table` ensure their item is
+  `ItemWritten n` for every `n ≥ value_budget depth`. `insert_inline` and
+  `descend_inline` keep an inline table within its budget as dotted keys add
+  implicit tables to it.
+- `descend_path` ensures that the table it lends at the end of `path` has shape
+  `p + length path`, and that the table it was called on keeps shape `p` once
+  that one does (the prophecy of the `&mut` result). `put_table`,
+  `push_array_table`, `take_implicit`, `finish_table`, `start_table` and
+  `capture_key_value` each keep the root at shape 0 and the current table at the
+  shape of its header. The loop invariant of `Builder::document` carries both.
+- `shape_budget p = 6401 + (159 - p) + (80 - p)` bounds a table of shape `p`, so
+  a table of shape 0 is within 6,640 (`root_within`).
+
+`deepest_doc(80)` in `src/differential.rt` builds a document with exactly that
+depth: headers `[[h]]` to `[[h. … .h]]`, then an 80-segment dotted key holding 80
+inline tables, each with an 80-segment dotted key. `differential_depth_bound`
+checks that both crates accept it with the same tree, that the native tree is
+exactly 6,640 deep by `table_within`, and that one more inline table, one more
+key segment or one more header segment is refused by both. `value_within` and
+`table_within` are total checkers that ensure `result ≡ true → ValueWithin` (or
+`TableWithin`). `parse` no longer calls them; the tests use them to measure what
+the builder made, and `depth_check_counts_tables_and_arrays` checks them on
+hand-built trees at 6,640 and 6,641 levels.
 
 ## Not total
 
-These stay `#[partial]` because they call a `.rs`-rooted crate, do IO, or use
-`format!`, `Display` or `Debug`, which the library does not prove total:
+Five functions do IO and stay `#[partial]` and `#[unconfined]`: `Config::load`
+(reads the file) and, in `init`, `default_root` and `login_name` (read the
+environment), `repo_url` (canonicalises a path and looks for `.git`) and
+`write_config` (writes the file). Each passes what it read to a total function:
+`Config::parse`, `default_root_from`, `name_from_login`, and the path checks. The
+unit tests, the differential tests and `cases::cases` are `#[partial]` too.
 
-- `Config::parse`, `Config::from_table`, `Config::load`, `read_config`,
-  `toml_refusal`, `declared_schema`, and the other
-  typed-config functions that call `exo_access` or `exo_write`.
-- `init` functions that read the environment or write a file.
-- `TomlError::render`, `Datetime` and `DatetimeError` `Display`, and the `Debug`
-  impls of the value types.
-- `plain::check_plain` and the readers that print a datetime with `Display`.
-- The unit tests, the differential tests, and `cases::cases`.
-
-`Config` and `AgentConfig` do not derive `PartialEq` or `Eq`: `AuthorKind` comes
-from the dialect crate `exo_write`, whose equality is the dialect's loose one.
-They also do not derive `Debug`. `Config` holds `Org` and a `BTreeMap` of
-`AuthorKind`, and the earlier port found that `BTreeMap` `Debug` was not proved
-total. Tests compare a dump instead.
+`Config` and `AgentConfig` do not derive `Clone`: `Org` and `Identity` from
+`exo_access_rt` have none. `Config::write_config` therefore builds the org again
+from the tables and returns `Result`; it fails only for tables `Config::parse`
+would have refused. `Config` does not derive `PartialEq`, `Eq` or `Debug`:
+`AuthorKind` comes from the dialect crate `exo_write_rt`, whose equality is the
+dialect's loose one. Tests compare a dump instead.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` do not implement `PartialEq`,
 which the twin derives. They recurse through `BTreeMap`, and a written
@@ -166,6 +189,10 @@ dump of the values, including spans and the table flags.
   `Integer`'s fields are public, so a caller can build such a value. A panic
   aborts in Rattle, so the native functions return `None`. Every integer the
   parser builds has a radix from 2 to 36.
+- `Config::write_config` returns `Result<exo_write_rt::Config>` (above). The twin
+  clones the org and cannot fail.
+- `Debug` of the value types writes the derived text on one line, also for
+  `{:#?}`.
 - `render_literal` writes a literal whose bytes are all ASCII control characters
   as `\xNN`. That is not `escape_debug`, which writes `\t`, `\r`, `\0` and
   `\u{…}`. The only control literal the parser names is a newline, and that is
@@ -174,20 +201,23 @@ dump of the values, including spans and the table flags.
 
 ## Open goals
 
-- **That the depth check never fires is argued, not proved.** `parse_toml`'s
-  depth contract is proved. The proof that the builder never builds a table
-  deeper than 6,640, and so that the check never refuses a document the twin
-  accepts, is the count in "What the depth limit bounds" and the tests that
-  reach it exactly. A proof would put a depth contract on `descend_path`,
-  `descend_inline`, `finish_table`, `start_table` and the recursive value
-  readers, stated through the prophecies of their `&mut` results.
-- `Config::parse` itself has no `ensures`. The text is parsed inside it, and a
-  clause cannot name the table `document::parse` returns. The defaults contract
-  is on `Config::from_table`, which `Config::parse` calls with that table. It
-  covers a missing `[index]`, `[fetch]` or `[hosted]` table. An `[index]` table
-  without `max_text_bytes` (and the same for the others) also gives the default,
-  through `read_one_u64`, but no contract says so. `differential_defaults` checks
-  both cases against the constants and the twin.
+No goal uses `proved = False`. These are things the contracts do not say:
+
+- **That the builder's own guards never fire is argued, not proved.** The depth
+  bound on the result is proved whatever they do. The guards are the `depth >= 80`
+  check of `on_array` and `on_inline_table`, and the 80-segment check of
+  `on_key`. If one fired on a document the twin accepts, `parse_toml` would refuse
+  it. They do not fire because the events nest at most 80 values and keys at most
+  81 segments, which `Parser::open` and `Parser::simple_key` enforce. No contract
+  of `parse_events` states that nesting yet. The differential tests check nesting
+  of 0, 1, 79, 80, 81, 82 and 200 against the twin, and `differential_depth_bound`
+  the deepest document and one step past it.
+- **`Config::parse`'s contracts do not name the text.** No spec says which table a
+  text parses to, so the defaults contract is on `Config::from_table`, which
+  `Config::parse` calls with the table `document::parse` returned.
+  `Config::parse` states what holds of every configuration it returns: a one-line
+  organisation and unique repository ids. `differential_defaults` checks the
+  settings against the twin for every mix of missing, empty and set tables.
 
 ## Library gaps
 
@@ -197,11 +227,12 @@ dump of the values, including spans and the table flags.
   `compiler/proving/proof-terms/tests/unsupported/data/src/statics.rt` states
   the limit as 65,536 scalars. The corpus is 150,726 scalars, so `src/cases.rt`
   stores it in four chunks and `cases` joins them.
-- `format!`, `Display` and `Debug` are not proved total. Search: the `Display`
-  and `Debug` impls this crate calls (`Datetime`, `TomlError::render`, value
-  `Debug`) have no total contract in `library/core` or `library/std` that the
-  prover accepts, and the checker rejected `format!` of those impls as partial.
-  The functions that use them are `#[partial]`.
+- The generic `Debug` builders cannot carry recursion. Search:
+  `library/std/src/fmt/builders.rt`. `DebugStruct::field`, `DebugTuple::field`
+  and `DebugMap::entry` are `total_if` the field type's `fmt` ends for every
+  argument (the goal reads `(x : RefValue Array) (f : …) → … size x < limit`), and
+  `DebugMap::entries` is `#[partial]`. So the value types write each part with a
+  direct `fmt` call.
 - `BTreeMap::clone` is not usable for a recursive `Entry` under `#![total]`.
   Search: the generated clone contract for `BTreeMap` has no `total_if` that
   bounds each entry's size, so `#![total]` asks that every `Entry` clone ends.
@@ -213,8 +244,8 @@ dump of the values, including spans and the table flags.
 From `rattle/`:
 
 ```
-/home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g build --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --local_resources=cpu=4 --local_resources=memory=8192 //rt/crates/exo_config:exo_config_rt
-/home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
+/home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g build --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 //rt/crates/exo_config:exo_config_rt
+/home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 48 passed, 0 failed.
+The proved build completed successfully. The test run passed: 49 passed, 0 failed.
