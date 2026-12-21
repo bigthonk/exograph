@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_chacha_rt.crate.needs use
+    tests-poly1305_streaming_matches_one_shot-update-2-requires-goal,
+    tests-poly1305_streaming_matches_one_shot-assert_eq!finalize-requires-goal
+from Rattle.exo_chacha_rt.crate.proofs.Poly use feed_filled_lt
+from Rattle.exo_chacha_rt.specs.Poly use feed, feed_filled, p1305, pack5
+from RattleGenerated.Prelude use ◌%◌, ◌<◌
+
+pub tests-poly1305_streaming_matches_one_shot-update-2-requires {𝓁} :
+    tests-poly1305_streaming_matches_one_shot-update-2-requires-goal {𝓁}
+unfolding feed feed_filled
+tests-poly1305_streaming_matches_one_shot-update-2-requires known =
+    let start : known.new-mac.result.4 < 16 = rw known.new-mac.ensures.value.3 omega in
+    rw known.update.ensures.value.2
+      (feed_filled_lt
+        (pack5 known.new-mac.result.1 % p1305)
+        (pack5 known.new-mac.result.0)
+        known.new-mac.result.3
+        known.new-mac.result.4
+        known.index.result.now
+        start)
+
+pub tests-poly1305_streaming_matches_one_shot-assert_eq!finalize-requires {𝓁} :
+    tests-poly1305_streaming_matches_one_shot-assert_eq!finalize-requires-goal {𝓁}
+unfolding feed feed_filled
+tests-poly1305_streaming_matches_one_shot-assert_eq!finalize-requires known =
+    let fresh : known.new-mac.result.4 < 16 = rw known.new-mac.ensures.value.3 omega in
+    let start : known.borrow-update.new.4 < 16 =
+      rw known.update.ensures.value.2
+        (feed_filled_lt
+          (pack5 known.new-mac.result.1 % p1305)
+          (pack5 known.new-mac.result.0)
+          known.new-mac.result.3
+          known.new-mac.result.4
+          known.index.result.now
+          fresh) in
+    rw known.update-2.ensures.value.2
+      (feed_filled_lt
+        (pack5 known.borrow-update.new.1 % p1305)
+        (pack5 known.borrow-update.new.0)
+        known.borrow-update.new.3
+        known.borrow-update.new.4
+        known.index-2.result.now
+        start)

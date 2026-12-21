@@ -1,0 +1,7 @@
+-- Specs that the crate's contracts name.
+
+pub mod ChaCha
+pub mod Poly
+
+pub from ChaCha use *
+pub from Poly use *

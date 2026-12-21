@@ -1,0 +1,29 @@
+//! exo_chacha_rt: ChaCha20, Poly1305 and AEAD_CHACHA20_POLY1305 (RFC 8439).
+//!
+//! Native Rattle rewrite of `rattle/rust/crates/exo_chacha`. The record protection of
+//! the git transport's TLS 1.3 client, which offers `TLS_CHACHA20_POLY1305_SHA256`.
+//!
+//! Nothing here panics on any input: indices are bounded by loop conditions or fixed
+//! array lengths, and the limb arithmetic of Poly1305 stays inside `u64`.
+
+#![targets("x86_64-linux")]
+
+ghost {
+    from native.List use get_elem? as item_at
+};
+
+mod aead;
+mod chacha20;
+mod ct;
+mod poly1305;
+
+pub use aead::{AeadError, open, seal};
+pub use chacha20::{BLOCK_LEN, CounterOverflow, KEY_LEN, NONCE_LEN, block, xor_in_place};
+pub use ct::{ct_eq, ct_eq_tag};
+pub use poly1305::{Poly1305, TAG_LEN, poly1305};
+
+/// The length of a Poly1305 one-time key, which is also the length of a ChaCha20 key.
+pub const POLY1305_KEY_LEN: usize = poly1305::KEY_LEN;
+
+#[cfg(test)]
+mod tests;

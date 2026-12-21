@@ -1,0 +1,39 @@
+//! Constant-time comparison of tags.
+//!
+//! Slices of different lengths are unequal at once: a length is not a secret. For equal
+//! lengths every byte pair is read and folded into one accumulator, with no branch on
+//! the data, so the control flow does not depend on where the slices differ.
+//! `black_box` keeps an optimizer from turning the fold back into an early exit.
+//!
+//! Rattle's threat model makes no claim about time. What is proved here is the
+//! functional statement `result ≡ (a == b)`. The branch-free shape above is a fact
+//! about this source, checked by reading it: the loop bound is the length, and the
+//! only branch on the data is the final test of the accumulated difference.
+
+use std::hint::black_box;
+
+/// True when `a` and `b` hold the same bytes.
+#[total]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    let mut i = 0;
+    while i < a.len() {
+        diff |= black_box(a[i] ^ b[i]);
+        i += 1;
+    }
+    black_box(diff) == 0
+}
+
+/// True when `b` equals the 16-byte tag `a`. A different length returns false at once.
+/// When `b` is 16 bytes, every byte of both tags is read.
+#[total]
+pub fn ct_eq_tag(a: &[u8; 16], b: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (b.now ≡ a.now) }
+{
+    ct_eq(a, b)
+}

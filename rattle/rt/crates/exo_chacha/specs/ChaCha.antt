@@ -1,0 +1,123 @@
+-- RFC 8439 sections 2.1 to 2.4: the ChaCha20 block function and the XOR of its stream.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from RattleGenerated.Prelude use List, bit_xor, drop, length, take, [], ◌++◌, ◌∷◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian, rotate_left
+from native.List use get_or, set
+
+unfoldable pub mask32 : ℕ → ℕ
+mask32 n = n % 4294967296
+
+unfoldable pub add32 : ℕ → ℕ → ℕ
+add32 a b = mask32 (a + b)
+
+unfoldable pub rotl32 : ℕ → ℕ → ℕ
+rotl32 n k = rotate_left 32 (mask32 n) k
+
+unfoldable pub le_at : List ℕ → ℕ → ℕ
+le_at bytes at = of_little_endian (take 4 (drop at bytes))
+
+unfoldable pub word_at : List ℕ → ℕ → ℕ
+word_at bytes i = le_at bytes (4 * i)
+
+unfoldable pub sigma : List ℕ
+sigma = [ 1634760805, 857760878, 2036477234, 1797285236 ]
+
+unfoldable pub key_words : List ℕ → List ℕ
+key_words key =
+    [ word_at key 0
+    , word_at key 1
+    , word_at key 2
+    , word_at key 3
+    , word_at key 4
+    , word_at key 5
+    , word_at key 6
+    , word_at key 7
+    ]
+
+unfoldable pub nonce_words : List ℕ → List ℕ
+nonce_words nonce = [ word_at nonce 0, word_at nonce 1, word_at nonce 2 ]
+
+unfoldable pub initial_state : List ℕ → ℕ → List ℕ → List ℕ
+initial_state key counter nonce =
+    sigma ++ key_words key ++ [ mask32 counter ] ++ nonce_words nonce
+
+-- The quarter round as the code runs it: each step reads the state that the
+-- steps before it wrote. RFC 8439 states the same function on four distinct
+-- indices; the eight calls in a block use distinct indices.
+unfoldable pub quarter_round : List ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+quarter_round s a b c d =
+    let s1 = set s a (add32 (get_or s a 0) (get_or s b 0)) in
+    let s2 = set s1 d (rotl32 (bit_xor (get_or s1 d 0) (get_or s1 a 0)) 16) in
+    let s3 = set s2 c (add32 (get_or s2 c 0) (get_or s2 d 0)) in
+    let s4 = set s3 b (rotl32 (bit_xor (get_or s3 b 0) (get_or s3 c 0)) 12) in
+    let s5 = set s4 a (add32 (get_or s4 a 0) (get_or s4 b 0)) in
+    let s6 = set s5 d (rotl32 (bit_xor (get_or s5 d 0) (get_or s5 a 0)) 8) in
+    let s7 = set s6 c (add32 (get_or s6 c 0) (get_or s6 d 0)) in
+    set s7 b (rotl32 (bit_xor (get_or s7 b 0) (get_or s7 c 0)) 7)
+
+unfoldable pub column_round : List ℕ → List ℕ
+column_round s =
+    quarter_round
+        (quarter_round (quarter_round (quarter_round s 0 4 8 12) 1 5 9 13) 2 6 10 14)
+        3
+        7
+        11
+        15
+
+unfoldable pub diagonal_round : List ℕ → List ℕ
+diagonal_round s =
+    quarter_round
+        (quarter_round (quarter_round (quarter_round s 0 5 10 15) 1 6 11 12) 2 7 8 13)
+        3
+        4
+        9
+        14
+
+unfoldable pub double_round : List ℕ → List ℕ
+double_round s = diagonal_round (column_round s)
+
+unfoldable pub rounds : ℕ → List ℕ → List ℕ
+rounds zero s = s
+rounds (suc n) s = rounds n (double_round s)
+
+unfoldable pub add_states : List ℕ → List ℕ → List ℕ
+add_states [] _ = []
+add_states _ [] = []
+add_states (x ∷ xs) (y ∷ ys) = add32 x y ∷ add_states xs ys
+
+unfoldable pub words_to_bytes : List ℕ → List ℕ
+words_to_bytes [] = []
+words_to_bytes (w ∷ rest) = little_endian 4 w ++ words_to_bytes rest
+
+-- Byte `k` of the serialized sum of two 16-word states.
+unfoldable pub byte_at : List ℕ → List ℕ → ℕ → ℕ
+byte_at s input k =
+    get_or (little_endian 4 (add32 (get_or s (k / 4) 0) (get_or input (k / 4) 0))) (k % 4) 0
+
+unfoldable pub chacha20_block : List ℕ → ℕ → List ℕ → List ℕ
+chacha20_block key counter nonce =
+    let start = initial_state key counter nonce in
+    words_to_bytes (add_states (rounds 10 start) start)
+
+unfoldable pub xor_bytes : List ℕ → List ℕ → List ℕ
+xor_bytes [] _ = []
+xor_bytes _ [] = []
+xor_bytes (x ∷ xs) (y ∷ ys) = bit_xor x y ∷ xor_bytes xs ys
+
+unfoldable pub stream_bytes : List ℕ → ℕ → List ℕ → ℕ → List ℕ
+stream_bytes _ _ _ zero = []
+stream_bytes key counter nonce (suc n) =
+    chacha20_block key counter nonce ++ stream_bytes key (counter + 1) nonce n
+
+unfoldable pub blocks_for : ℕ → ℕ
+blocks_for len = (len + 63) / 64
+
+-- Byte `k` of the key stream that starts at block `counter`.
+unfoldable pub stream_byte : List ℕ → ℕ → List ℕ → ℕ → ℕ
+stream_byte key counter nonce k =
+    get_or (chacha20_block key (counter + k / 64) nonce) (k % 64) 0
+
+unfoldable pub xor_stream : List ℕ → ℕ → List ℕ → List ℕ → List ℕ
+xor_stream key counter nonce bytes =
+    xor_bytes bytes (take (length bytes) (stream_bytes key counter nonce (blocks_for (length bytes))))

@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_chacha_rt.crate.given use
+    tests-arr12-given,
+    tests-arr32-given,
+    tests-hex_decode-given,
+    tests-poly1305_streaming_matches_one_shot-given,
+    tests-differential_lengths_and_poly1305_splits-given
+from RattleGenerated.Prelude use ℕ, ℤ, pos, ◌%◌, ◌+◌, ◌≤◌, ◌≤ℤ◌, ◌≡◌
+from native.List use length
+
+abbrev pub tests-hex_decode {𝓁} : tests-hex_decode-given {𝓁, _}
+tests-hex_decode = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.i % 2 ≡ 0) × (length now.bytes.now % 2 ≡ 0);
+}
+
+abbrev pub tests-arr32 {𝓁} : tests-arr32-given {𝓁, _}
+tests-arr32 = record {
+  loop-i = λ now. (now.i ≤ 32) × (length now.v ≡ 32);
+}
+
+abbrev pub tests-arr12 {𝓁} : tests-arr12-given {𝓁, _}
+tests-arr12 = record {
+  loop-i = λ now. (now.i ≤ 12) × (length now.v ≡ 12);
+}
+
+abbrev pub tests-poly1305_streaming_matches_one_shot {𝓁} : tests-poly1305_streaming_matches_one_shot-given {𝓁, _}
+tests-poly1305_streaming_matches_one_shot = record {
+  loop-n = λ now. now.n ≤ 100;
+  loop-k = λ now. ((pos 0) ≤ℤ now.k) × (now.k ≤ℤ (pos 100));
+  loop-cut = λ now. now.cut ≤ length now.msg + 1;
+}
+
+abbrev pub tests-differential_lengths_and_poly1305_splits {𝓁} : tests-differential_lengths_and_poly1305_splits-given {𝓁, _}
+tests-differential_lengths_and_poly1305_splits = record {
+  loop-len = λ now. ((pos 0) ≤ℤ now.len) × (now.len ≤ℤ (pos 130));
+  loop-i = λ now. ((pos 0) ≤ℤ now.i) × (now.i ≤ℤ now.len) × (now.len ≤ℤ (pos 129));
+  loop-i-2 = λ now. ((pos 0) ≤ℤ now.i) × (now.i ≤ℤ now.len) × (now.len ≤ℤ (pos 129));
+}

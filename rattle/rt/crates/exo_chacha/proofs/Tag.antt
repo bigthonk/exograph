@@ -1,0 +1,772 @@
+-- Final Poly1305 reduction, word packing, and the pad-addition loop.
+
+from RattleGenerated.Prelude use
+    List, ThisTarget, bit_and, bit_or, inl, inr, length, take, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌++◌, ◌⊎◌, ◌^◌, []
+mod Tag ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.exo_chacha_rt.crate.proofs.Lemmas use pick4, plus_suc
+from Rattle.exo_chacha_rt.crate.proofs.Poly use le_append, le_bound, mask26
+from Rattle.exo_chacha_rt.specs.Poly use p1305, pack4, pack5, word_sum
+from native.Bits use
+    bit_and-eq-zero, bit_and-two-pow-sub-one, bit_and-zero, bit_and_comm, bit_or-eq-add, bit_or-zero, bit_or_comm
+from native.List use
+    ext_get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, get_or-take,
+    length, length-append, length-set, length-take_of_le, set, take, take-length, take-set_of_le
+from native.Nat use
+    add-suc, add_assoc, add_comm, div-add-mod, div-eq_of_lt, div-lt_iff_lt-mul, eq-or-lt_of_le,
+    mod-add-div', mod-eq_of_lt, mod-lt, mul-add-mod_self_left, mul-mod_left, mul_assoc, mul_comm, pow-add, pow-suc, pow-zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Five limbs, low limb first.
+abbrev pub pack_limbs : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+pack_limbs h0 h1 h2 h3 h4 =
+    h0 + h1 * 67108864 + h2 * 4503599627370496 + h3 * 302231454903657293676544
+      + h4 * 20282409603651670423947251286016
+
+-- Four 32-bit words, low word first.
+abbrev pub pack_words : ℕ → ℕ → ℕ → ℕ → ℕ
+pack_words w0 w1 w2 w3 =
+    w0 + w1 * 4294967296 + w2 * 18446744073709551616 + w3 * 79228162514264337593543950336
+
+pub pack5_fields : (xs : List ℕ) (h0 h1 h2 h3 h4 : ℕ)
+    → get_or xs 0 0 ≡ h0
+    → get_or xs 1 0 ≡ h1
+    → get_or xs 2 0 ≡ h2
+    → get_or xs 3 0 ≡ h3
+    → get_or xs 4 0 ≡ h4
+    → pack5 xs ≡ pack_limbs h0 h1 h2 h3 h4
+unfolding pack5 pack_limbs
+pack5_fields xs h0 h1 h2 h3 h4 e0 e1 e2 e3 e4 =
+    rw e0 (rw e1 (rw e2 (rw e3 (rw e4 refl))))
+
+pub pack4_fields : (xs : List ℕ) (s0 s1 s2 s3 : ℕ)
+    → get_or xs 0 0 ≡ s0
+    → get_or xs 1 0 ≡ s1
+    → get_or xs 2 0 ≡ s2
+    → get_or xs 3 0 ≡ s3
+    → pack4 xs ≡ s0 + s1 * 4294967296 + s2 * 18446744073709551616 + s3 * 79228162514264337593543950336
+unfolding pack4
+pack4_fields xs s0 s1 s2 s3 e0 e1 e2 e3 =
+    rw e0 (rw e1 (rw e2 (rw e3 refl)))
+
+-- The tag carry chain preserves the packed value, except that the carry out of limb 4 subtracts the prime.
+pub reduce_eq :
+    (h0 h1 h2 h3 h4 c0 h1a t2 c1 h2b t3 c2 h3b t4 c3 h4b t0 c4 h0b h1b : ℕ)
+    → c0 ≡ h1 / 67108864
+    → h1a ≡ h1 % 67108864
+    → t2 ≡ h2 + c0
+    → c1 ≡ t2 / 67108864
+    → h2b ≡ t2 % 67108864
+    → t3 ≡ h3 + c1
+    → c2 ≡ t3 / 67108864
+    → h3b ≡ t3 % 67108864
+    → t4 ≡ h4 + c2
+    → c3 ≡ t4 / 67108864
+    → h4b ≡ t4 % 67108864
+    → t0 ≡ h0 + c3 * 5
+    → c4 ≡ t0 / 67108864
+    → h0b ≡ t0 % 67108864
+    → h1b ≡ h1a + c4
+    → pack_limbs h0b h1b h2b h3b h4b + c3 * p1305 ≡ pack_limbs h0 h1 h2 h3 h4
+unfolding pack_limbs p1305
+reduce_eq h0 h1 h2 h3 h4 c0 h1a t2 c1 h2b t3 c2 h3b t4 c3 h4b t0 c4 h0b h1b
+    hc0 hh1a ht2 hc1 hh2b ht3 hc2 hh3b ht4 hc3 hh4b ht0 hc4 hh0b hh1b =
+    let split1 : h1 % 67108864 + h1 / 67108864 * 67108864 ≡ h1 = mod-add-div' h1 67108864 in
+    let split2 : t2 % 67108864 + t2 / 67108864 * 67108864 ≡ t2 = mod-add-div' t2 67108864 in
+    let split3 : t3 % 67108864 + t3 / 67108864 * 67108864 ≡ t3 = mod-add-div' t3 67108864 in
+    let split4 : t4 % 67108864 + t4 / 67108864 * 67108864 ≡ t4 = mod-add-div' t4 67108864 in
+    let split0 : t0 % 67108864 + t0 / 67108864 * 67108864 ≡ t0 = mod-add-div' t0 67108864 in
+    grind (hc0, hh1a, ht2, hc1, hh2b, ht3, hc2, hh3b, ht4, hc3, hh4b, ht0, hc4, hh0b, hh1b,
+      split1, split2, split3, split4, split0)
+
+-- Adding five and carrying, then dropping 2^130, subtracts the prime when the sum reaches 2^130.
+pub g_eq :
+    (h0 h1 h2 h3 h4 c0 g0 t1 c1 g1 t2 c2 g2 t3 c3 g3 t4 : ℕ)
+    → c0 ≡ (h0 + 5) / 67108864
+    → g0 ≡ (h0 + 5) % 67108864
+    → t1 ≡ h1 + c0
+    → c1 ≡ t1 / 67108864
+    → g1 ≡ t1 % 67108864
+    → t2 ≡ h2 + c1
+    → c2 ≡ t2 / 67108864
+    → g2 ≡ t2 % 67108864
+    → t3 ≡ h3 + c2
+    → c3 ≡ t3 / 67108864
+    → g3 ≡ t3 % 67108864
+    → t4 ≡ h4 + c3
+    → pack_limbs g0 g1 g2 g3 t4 ≡ pack_limbs h0 h1 h2 h3 h4 + 5
+unfolding pack_limbs
+g_eq h0 h1 h2 h3 h4 c0 g0 t1 c1 g1 t2 c2 g2 t3 c3 g3 t4
+    hc0 hg0 ht1 hc1 hg1 ht2 hc2 hg2 ht3 hc3 hg3 ht4 =
+    let split0 : (h0 + 5) % 67108864 + (h0 + 5) / 67108864 * 67108864 ≡ h0 + 5 =
+      mod-add-div' (h0 + 5) 67108864 in
+    let split1 : t1 % 67108864 + t1 / 67108864 * 67108864 ≡ t1 = mod-add-div' t1 67108864 in
+    let split2 : t2 % 67108864 + t2 / 67108864 * 67108864 ≡ t2 = mod-add-div' t2 67108864 in
+    let split3 : t3 % 67108864 + t3 / 67108864 * 67108864 ≡ t3 = mod-add-div' t3 67108864 in
+    grind (hc0, hg0, ht1, hc1, hg1, ht2, hc2, hg2, ht3, hc3, hg3, ht4, split0, split1, split2, split3)
+
+-- Canonical limbs pack below 2^130.
+pub pack_canonical : (h0 h1 h2 h3 h4 : ℕ)
+    → h0 < 67108864 → h1 < 67108864 → h2 < 67108864 → h3 < 67108864 → h4 < 67108864
+    → pack_limbs h0 h1 h2 h3 h4 < 1361129467683753853853498429727072845824
+unfolding pack_limbs
+pack_canonical h0 h1 h2 h3 h4 b0 b1 b2 b3 b4 = grind (b0, b1, b2, b3, b4)
+
+-- A spare bit in limb 1, with the higher limbs clear, still packs below 2^130.
+pub pack_spare : (h0 : ℕ) → h0 < 67108864
+    → pack_limbs h0 67108864 0 0 0 < 1361129467683753853853498429727072845824
+unfolding pack_limbs
+pack_spare h0 b0 = grind b0
+
+-- Low 32 bits of a canonical packing, or of the spare-bit packing.
+pub low_word : (h0 h1 : ℕ) → h0 < 67108864 → h1 < 134217728
+    → bit_and (bit_or h0 (h1 * 67108864)) 4294967295
+        ≡ (h0 + h1 * 67108864) % 4294967296
+low_word h0 h1 b0 b1 =
+    let wide : h1 * 67108864 < 9007199254740992 = grind b1 in
+    let joined : bit_or h0 (h1 * 67108864) ≡ h0 + h1 * 67108864 =
+      let width : 2 ^ 26 ≡ 67108864 = grind in
+      let rem : h1 * 67108864 % 2 ^ 26 ≡ 0 =
+        ap (λ k. h1 * 67108864 % k) (sym width) ∙ mul-mod_left h1 67108864 in
+      let clear : bit_and (h1 * 67108864) h0 ≡ 0 =
+        bit_and-eq-zero 26 (h1 * 67108864) h0 rem b0 in
+      bit_or_comm h0 (h1 * 67108864)
+        ∙ bit_or-eq-add (h1 * 67108864) h0 clear
+        ∙ add_comm (h1 * 67108864) h0 in
+    let mask : 4294967295 ≡ 2 ^ 32 - 1 = grind in
+    let width : 2 ^ 32 ≡ 4294967296 = grind in
+    rw joined (rw mask (bit_and-two-pow-sub-one 32 (h0 + h1 * 67108864) ∙ ap (λ k. (h0 + h1 * 67108864) % k) width))
+
+pub mask_word : (n : ℕ) → bit_and n 4294967295 ≡ n % 4294967296
+mask_word n =
+    let mask : 4294967295 ≡ 2 ^ 32 - 1 = grind in
+    let width : 2 ^ 32 ≡ 4294967296 = grind in
+    rw mask (bit_and-two-pow-sub-one 32 n ∙ ap (λ k. n % k) width)
+
+-- Canonical limbs rebuild the low 128 bits.
+pub words_canonical : (h0 h1 h2 h3 h4 w0 w1 w2 w3 : ℕ)
+    → h0 < 67108864 → h1 < 67108864 → h2 < 67108864 → h3 < 67108864 → h4 < 67108864
+    → w0 ≡ bit_and (bit_or h0 (h1 * 67108864)) 4294967295
+    → w1 ≡ bit_and (bit_or (h1 / 64) (h2 * 1048576)) 4294967295
+    → w2 ≡ bit_and (bit_or (h2 / 4096) (h3 * 16384)) 4294967295
+    → w3 ≡ bit_and (bit_or (h3 / 262144) (h4 * 256)) 4294967295
+    → pack_words w0 w1 w2 w3 ≡ pack_limbs h0 h1 h2 h3 h4 % 340282366920938463463374607431768211456
+unfolding pack_words pack_limbs
+words_canonical h0 h1 h2 h3 h4 w0 w1 w2 w3 b0 b1 b2 b3 b4 hw0 hw1 hw2 hw3 =
+    let h1wide : h1 < 134217728 = omega b1 in
+    let e0 : w0 ≡ (h0 + h1 * 67108864) % 4294967296 = hw0 ∙ low_word h0 h1 b0 h1wide in
+    let e1 : w1 ≡ (h1 / 64 + h2 * 1048576) % 4294967296 =
+      let width : 2 ^ 20 ≡ 1048576 = grind in
+      let rem : h2 * 1048576 % 2 ^ 20 ≡ 0 =
+        ap (λ k. h2 * 1048576 % k) (sym width) ∙ mul-mod_left h2 1048576 in
+      let clear : bit_and (h2 * 1048576) (h1 / 64) ≡ 0 =
+        bit_and-eq-zero 20 (h2 * 1048576) (h1 / 64) rem
+          ((div-lt_iff_lt-mul {k = 64} omega).1 (omega b1)) in
+      let joined : bit_or (h1 / 64) (h2 * 1048576) ≡ h1 / 64 + h2 * 1048576 =
+        bit_or_comm (h1 / 64) (h2 * 1048576)
+          ∙ bit_or-eq-add (h2 * 1048576) (h1 / 64) clear
+          ∙ add_comm (h2 * 1048576) (h1 / 64) in
+      hw1 ∙ rw joined (mask_word (h1 / 64 + h2 * 1048576)) in
+    let e2 : w2 ≡ (h2 / 4096 + h3 * 16384) % 4294967296 =
+      let width : 2 ^ 14 ≡ 16384 = grind in
+      let rem : h3 * 16384 % 2 ^ 14 ≡ 0 =
+        ap (λ k. h3 * 16384 % k) (sym width) ∙ mul-mod_left h3 16384 in
+      let clear : bit_and (h3 * 16384) (h2 / 4096) ≡ 0 =
+        bit_and-eq-zero 14 (h3 * 16384) (h2 / 4096) rem
+          ((div-lt_iff_lt-mul {k = 4096} omega).1 (omega b2)) in
+      let joined : bit_or (h2 / 4096) (h3 * 16384) ≡ h2 / 4096 + h3 * 16384 =
+        bit_or_comm (h2 / 4096) (h3 * 16384)
+          ∙ bit_or-eq-add (h3 * 16384) (h2 / 4096) clear
+          ∙ add_comm (h3 * 16384) (h2 / 4096) in
+      hw2 ∙ rw joined (mask_word (h2 / 4096 + h3 * 16384)) in
+    let e3 : w3 ≡ (h3 / 262144 + h4 * 256) % 4294967296 =
+      let width : 2 ^ 8 ≡ 256 = grind in
+      let rem : h4 * 256 % 2 ^ 8 ≡ 0 =
+        ap (λ k. h4 * 256 % k) (sym width) ∙ mul-mod_left h4 256 in
+      let clear : bit_and (h4 * 256) (h3 / 262144) ≡ 0 =
+        bit_and-eq-zero 8 (h4 * 256) (h3 / 262144) rem
+          ((div-lt_iff_lt-mul {k = 262144} omega).1 (omega b3)) in
+      let joined : bit_or (h3 / 262144) (h4 * 256) ≡ h3 / 262144 + h4 * 256 =
+        bit_or_comm (h3 / 262144) (h4 * 256)
+          ∙ bit_or-eq-add (h4 * 256) (h3 / 262144) clear
+          ∙ add_comm (h4 * 256) (h3 / 262144) in
+      hw3 ∙ rw joined (mask_word (h3 / 262144 + h4 * 256)) in
+    let packed : pack_limbs h0 h1 h2 h3 h4 < 1361129467683753853853498429727072845824 =
+      pack_canonical h0 h1 h2 h3 h4 b0 b1 b2 b3 b4 in
+    grind (e0, e1, e2, e3, b0, b1, b2, b3, b4, packed)
+
+-- The spare-bit packing, with higher limbs zero, rebuilds the same low 128 bits.
+pub words_spare : (h0 w0 w1 w2 w3 : ℕ)
+    → h0 < 67108864
+    → w0 ≡ bit_and (bit_or h0 (67108864 * 67108864)) 4294967295
+    → w1 ≡ bit_and (bit_or (67108864 / 64) (0 * 1048576)) 4294967295
+    → w2 ≡ bit_and (bit_or (0 / 4096) (0 * 16384)) 4294967295
+    → w3 ≡ bit_and (bit_or (0 / 262144) (0 * 256)) 4294967295
+    → pack_words w0 w1 w2 w3 ≡ pack_limbs h0 67108864 0 0 0 % 340282366920938463463374607431768211456
+unfolding pack_words pack_limbs
+words_spare h0 w0 w1 w2 w3 b0 hw0 hw1 hw2 hw3 =
+    grind (hw0, hw1, hw2, hw3, b0, mask_word, low_word h0 67108864 b0 omega)
+
+pub le_len : (n v : ℕ) → length (little_endian n v) ≡ n
+unfolding little_endian
+le_len zero v = refl
+le_len (suc n) v = ap suc (le_len n (v / 256))
+
+-- Four little-endian bytes are the low 32 bits.
+pub le_step4 : (n v : ℕ)
+    → little_endian (suc (suc (suc (suc n)))) v
+        ≡ little_endian 4 v ++ little_endian n (v / 4294967296)
+unfolding little_endian
+le_step4 n v =
+    let q1 : v / 256 / 256 ≡ v / 65536 = grind in
+    let q2 : v / 65536 / 256 ≡ v / 16777216 = grind in
+    let q3 : v / 16777216 / 256 ≡ v / 4294967296 = grind in
+    let q : v / 256 / 256 / 256 / 256 ≡ v / 4294967296 =
+      ap (λ x. x / 256 / 256) q1 ∙ ap (λ x. x / 256) q2 ∙ q3 in
+    ap (λ rest. v % 256 ∷ rest)
+      (ap (λ rest. v / 256 % 256 ∷ rest)
+        (ap (λ rest. v / 256 / 256 % 256 ∷ rest)
+          (ap (λ rest. v / 256 / 256 / 256 % 256 ∷ rest)
+            (ap (little_endian n) q))))
+
+-- A byte list below 256 is the little-endian encoding of its value.
+pub le_again : (bytes : List ℕ)
+    → ((k : ℕ) → get_or bytes k 0 < 256)
+    → little_endian (length bytes) (of_little_endian bytes) ≡ bytes
+unfolding little_endian of_little_endian get_or
+le_again [] below = refl
+le_again (byte ∷ rest) below =
+    let low : byte < 256 = below 0 in
+    let parts : ((byte + 256 * of_little_endian rest) % 256 ≡ byte)
+        × ((byte + 256 * of_little_endian rest) / 256 ≡ of_little_endian rest) =
+      omega low in
+    ap (λ b. b ∷ little_endian (length rest) ((byte + 256 * of_little_endian rest) / 256)) parts.0
+      ∙ ap (λ q. byte ∷ little_endian (length rest) q) parts.1
+      ∙ ap (λ tail. byte ∷ tail) (le_again rest (λ k. below (suc k)))
+
+pub out_is_le : (out : List ℕ) (n : ℕ)
+    → length out ≡ n
+    → ((k : ℕ) → get_or out k 0 < 256)
+    → out ≡ little_endian n (of_little_endian out)
+out_is_le out n long below =
+    sym (le_again out below)
+      ∙ ap (λ m. little_endian m (of_little_endian out)) long
+
+-- A 32-bit value is recovered from its four little-endian bytes.
+pub le_of_le4 : (n : ℕ) → n < 4294967296 → of_little_endian (little_endian 4 n) ≡ n
+unfolding little_endian of_little_endian
+le_of_le4 n small =
+    let s0 : n % 256 + n / 256 * 256 ≡ n = mod-add-div' n 256 in
+    let s1 : n / 256 % 256 + n / 256 / 256 * 256 ≡ n / 256 = mod-add-div' (n / 256) 256 in
+    let s2 : n / 256 / 256 % 256 + n / 256 / 256 / 256 * 256 ≡ n / 256 / 256 =
+      mod-add-div' (n / 256 / 256) 256 in
+    let s3 : n / 256 / 256 / 256 % 256 + n / 256 / 256 / 256 / 256 * 256 ≡ n / 256 / 256 / 256 =
+      mod-add-div' (n / 256 / 256 / 256) 256 in
+    let d1 : n / 256 < 16777216 = (div-lt_iff_lt-mul {k = 256} omega).1 (omega small) in
+    let d2 : n / 256 / 256 < 65536 = (div-lt_iff_lt-mul {k = 256} omega).1 d1 in
+    let d3 : n / 256 / 256 / 256 < 256 = (div-lt_iff_lt-mul {k = 256} omega).1 d2 in
+    let top : n / 256 / 256 / 256 / 256 ≡ 0 = div-eq_of_lt d3 in
+    grind (s0, s1, s2, s3, top)
+
+-- `n + 1` is the successor, so a loop index can step the recursive specs.
+pub next_suc : (n : ℕ) → n + 1 ≡ suc n
+next_suc n = plus_suc n
+
+-- Four bytes are one 32-bit word, so `256 ^ (4 * i)` is `2^32 ^ i`.
+pub pow_bytes : (i : ℕ) → 256 ^ (i * 4) ≡ 4294967296 ^ i
+pow_bytes zero =
+    let flat : zero * 4 ≡ zero = grind in
+    let left : 256 ^ (zero * 4) ≡ 256 ^ zero = ap (λ n. 256 ^ n) flat in
+    let one_left : 256 ^ zero ≡ 1 = grind (pow-zero 256) in
+    let one_right : 4294967296 ^ zero ≡ 1 = grind (pow-zero 4294967296) in
+    left ∙ one_left ∙ sym one_right
+pow_bytes (suc i) =
+    let wider : suc i * 4 ≡ i * 4 + 4 = grind in
+    let split : 256 ^ (suc i * 4) ≡ 256 ^ (i * 4) * 256 ^ 4 =
+      ap (λ n. 256 ^ n) wider ∙ pow-add 256 (i * 4) 4 in
+    let four : 256 ^ 4 ≡ 4294967296 = grind in
+    split
+      ∙ ap (λ n. n * 256 ^ 4) (pow_bytes i)
+      ∙ ap (λ n. 4294967296 ^ i * n) four
+      ∙ sym (pow-suc 4294967296 i)
+
+-- The recursive word sum steps by one word of the hash and one word of s.
+pub sum_next : (words pad : List ℕ) (i : ℕ)
+    → word_sum words pad (i + 1)
+        ≡ word_sum words pad i + (get_or words i 0 + get_or pad i 0) * 4294967296 ^ i
+unfolding word_sum
+sum_next words pad i =
+    rw (next_suc i) refl
+
+-- Writing four bytes at `i * 4` replaces exactly that window.
+pub write4 : (out bytes : List ℕ) (i b0 b1 b2 b3 : ℕ)
+    → i < 4
+    → length out ≡ 16
+    → length bytes ≡ 4
+    → b0 ≡ get_or bytes 0 0
+    → b1 ≡ get_or bytes 1 0
+    → b2 ≡ get_or bytes 2 0
+    → b3 ≡ get_or bytes 3 0
+    → take ((i + 1) * 4)
+        (set (set (set (set out (i * 4) b0) (i * 4 + 1) b1) (i * 4 + 2) b2) (i * 4 + 3) b3)
+      ≡ take (i * 4) out ++ bytes
+write4 out bytes i b0 b1 b2 b3 before long bytes_long e0 e1 e2 e3 =
+    let out1 = set out (i * 4) b0 in
+    let out2 = set out1 (i * 4 + 1) b1 in
+    let out3 = set out2 (i * 4 + 2) b2 in
+    let out4 = set out3 (i * 4 + 3) b3 in
+    let out4_long : length out4 ≡ 16 =
+      length-set out3 (i * 4 + 3) b3
+        ∙ length-set out2 (i * 4 + 2) b2
+        ∙ length-set out1 (i * 4 + 1) b1
+        ∙ length-set out (i * 4) b0
+        ∙ long in
+    let wide : (i + 1) * 4 ≡ i * 4 + 4 = grind in
+    let room4 : i * 4 + 4 ≤ 16 = omega before in
+    let room : (i + 1) * 4 ≤ length out4 = rw out4_long (rw wide room4) in
+    let prefix_room : i * 4 ≤ length out = rw long (omega before) in
+    let prefix_long : length (take (i * 4) out) ≡ i * 4 = length-take_of_le (i * 4) out prefix_room in
+    let left_long : length (take ((i + 1) * 4) out4) ≡ (i + 1) * 4 =
+      length-take_of_le ((i + 1) * 4) out4 room in
+    let right_long : length (take (i * 4) out ++ bytes) ≡ (i + 1) * 4 =
+      length-append (take (i * 4) out) bytes
+        ∙ ap (λ n. n + length bytes) prefix_long
+        ∙ ap (λ n. i * 4 + n) bytes_long
+        ∙ sym wide in
+    let in0 : i * 4 < length out = rw long (omega before) in
+    let in1 : i * 4 + 1 < length out1 = rw (length-set out (i * 4) b0 ∙ long) (omega before) in
+    let in2 : i * 4 + 2 < length out2 =
+      rw (length-set out1 (i * 4 + 1) b1 ∙ length-set out (i * 4) b0 ∙ long) (omega before) in
+    let in3 : i * 4 + 3 < length out3 =
+      rw (length-set out2 (i * 4 + 2) b2 ∙ length-set out1 (i * 4 + 1) b1
+        ∙ length-set out (i * 4) b0 ∙ long) (omega before) in
+    ext_get_or 0 (take ((i + 1) * 4) out4) (take (i * 4) out ++ bytes)
+      (left_long ∙ sym right_long)
+      λ k lt.
+        let inside : k < (i + 1) * 4 = rw (sym left_long) lt in
+        let from_out : get_or (take ((i + 1) * 4) out4) k 0 ≡ get_or out4 k 0 =
+          get_or-take ((i + 1) * 4) out4 k 0 inside in
+        let order : (k < i * 4) ⊎ (i * 4 ≤ k) = omega in
+        elim order [
+          | inl short ↦
+              let kept : get_or out4 k 0 ≡ get_or out k 0 =
+                let ne0 : i * 4 ≢ k = λ eq. absurd (omega (short, eq)) in
+                let ne1 : i * 4 + 1 ≢ k = λ eq. absurd (omega (short, eq)) in
+                let ne2 : i * 4 + 2 ≢ k = λ eq. absurd (omega (short, eq)) in
+                let ne3 : i * 4 + 3 ≢ k = λ eq. absurd (omega (short, eq)) in
+                get_or-set-ne out3 (i * 4 + 3) k b3 0 ne3
+                  ∙ get_or-set-ne out2 (i * 4 + 2) k b2 0 ne2
+                  ∙ get_or-set-ne out1 (i * 4 + 1) k b1 0 ne1
+                  ∙ get_or-set-ne out (i * 4) k b0 0 ne0 in
+              let on_prefix : k < length (take (i * 4) out) = rw prefix_long short in
+              from_out
+                ∙ kept
+                ∙ sym (get_or-take (i * 4) out k 0 short)
+                ∙ sym (get_or-append (take (i * 4) out) bytes 0 k on_prefix)
+          | inr start ↦
+              let window : k < i * 4 + 4 = rw (sym wide) inside in
+              let off_lt : k - i * 4 < 4 = omega (start, window) in
+              let shifted : get_or (take (i * 4) out ++ bytes) k 0 ≡ get_or bytes (k - i * 4) 0 =
+                let room_k : length (take (i * 4) out) ≤ k = rw prefix_long start in
+                get_or-append_right (take (i * 4) out) bytes 0 k room_k
+                  ∙ ap (λ n. get_or bytes (k - n) 0) prefix_long in
+              let written : get_or out4 k 0 ≡ get_or bytes (k - i * 4) 0 =
+                elim (pick4 (k - i * 4) off_lt) [
+                  | inl same ↦
+                      let at : k ≡ i * 4 = omega (same, start) in
+                      let back : i * 4 - i * 4 ≡ 0 = omega in
+                      rw at (get_or-set-ne out3 (i * 4 + 3) (i * 4) b3 0 omega
+                        ∙ get_or-set-ne out2 (i * 4 + 2) (i * 4) b2 0 omega
+                        ∙ get_or-set-ne out1 (i * 4 + 1) (i * 4) b1 0 omega
+                        ∙ get_or-set_same out (i * 4) b0 0 in0
+                        ∙ e0
+                        ∙ ap (λ n. get_or bytes n 0) (sym back))
+                  | inr rest1 ↦ elim rest1 [
+                      | inl same ↦
+                          let at : k ≡ i * 4 + 1 = omega (same, start) in
+                          let back : (i * 4 + 1) - i * 4 ≡ 1 = omega in
+                          rw at (get_or-set-ne out3 (i * 4 + 3) (i * 4 + 1) b3 0 omega
+                            ∙ get_or-set-ne out2 (i * 4 + 2) (i * 4 + 1) b2 0 omega
+                            ∙ get_or-set_same out1 (i * 4 + 1) b1 0 in1
+                            ∙ e1
+                            ∙ ap (λ n. get_or bytes n 0) (sym back))
+                      | inr rest2 ↦ elim rest2 [
+                          | inl same ↦
+                              let at : k ≡ i * 4 + 2 = omega (same, start) in
+                              let back : (i * 4 + 2) - i * 4 ≡ 2 = omega in
+                              rw at (get_or-set-ne out3 (i * 4 + 3) (i * 4 + 2) b3 0 omega
+                                ∙ get_or-set_same out2 (i * 4 + 2) b2 0 in2
+                                ∙ e2
+                                ∙ ap (λ n. get_or bytes n 0) (sym back))
+                          | inr same ↦
+                              let at : k ≡ i * 4 + 3 = omega (same, start) in
+                              let back : (i * 4 + 3) - i * 4 ≡ 3 = omega in
+                              rw at (get_or-set_same out3 (i * 4 + 3) b3 0 in3
+                                ∙ e3
+                                ∙ ap (λ n. get_or bytes n 0) (sym back))
+                        ]
+                    ]
+                ] in
+              from_out ∙ written ∙ sym shifted
+        ]
+
+-- After that write, the decoded prefix grows by the new word times `2^(32 i)`.
+pub prefix_step : (out bytes : List ℕ) (i b0 b1 b2 b3 word : ℕ)
+    → i < 4
+    → length out ≡ 16
+    → length bytes ≡ 4
+    → b0 ≡ get_or bytes 0 0
+    → b1 ≡ get_or bytes 1 0
+    → b2 ≡ get_or bytes 2 0
+    → b3 ≡ get_or bytes 3 0
+    → of_little_endian bytes ≡ word
+    → of_little_endian
+        (take ((i + 1) * 4)
+          (set (set (set (set out (i * 4) b0) (i * 4 + 1) b1) (i * 4 + 2) b2) (i * 4 + 3) b3))
+      ≡ of_little_endian (take (i * 4) out) + 4294967296 ^ i * word
+prefix_step out bytes i b0 b1 b2 b3 word before long bytes_long e0 e1 e2 e3 decoded =
+    let wrote = write4 out bytes i b0 b1 b2 b3 before long bytes_long e0 e1 e2 e3 in
+    let prefix_room : i * 4 ≤ length out = rw long (omega before) in
+    let prefix_long : length (take (i * 4) out) ≡ i * 4 =
+      length-take_of_le (i * 4) out prefix_room in
+    ap of_little_endian wrote
+      ∙ le_append (take (i * 4) out) bytes
+      ∙ ap (λ n. of_little_endian (take (i * 4) out) + 256 ^ n * of_little_endian bytes) prefix_long
+      ∙ ap (λ n. of_little_endian (take (i * 4) out) + n * of_little_endian bytes) (pow_bytes i)
+      ∙ ap (λ n. of_little_endian (take (i * 4) out) + 4294967296 ^ i * n) decoded
+
+-- One pad-loop step preserves the running sum of hash words plus s.
+pub loop_step : (out bytes words pad : List ℕ) (i carry f word padd b0 b1 b2 b3 : ℕ)
+    → i < 4
+    → length out ≡ 16
+    → length bytes ≡ 4
+    → b0 ≡ get_or bytes 0 0
+    → b1 ≡ get_or bytes 1 0
+    → b2 ≡ get_or bytes 2 0
+    → b3 ≡ get_or bytes 3 0
+    → bytes ≡ little_endian 4 (f % 4294967296)
+    → f ≡ word + padd + carry
+    → get_or words i 0 ≡ word
+    → get_or pad i 0 ≡ padd
+    → carry * 4294967296 ^ i + of_little_endian (take (i * 4) out) ≡ word_sum words pad i
+    → (f / 4294967296) * 4294967296 ^ (i + 1)
+        + of_little_endian
+            (take ((i + 1) * 4)
+              (set (set (set (set out (i * 4) b0) (i * 4 + 1) b1) (i * 4 + 2) b2) (i * 4 + 3) b3))
+      ≡ word_sum words pad (i + 1)
+loop_step out bytes words pad i carry f word padd b0 b1 b2 b3
+    before long bytes_long e0 e1 e2 e3 encoded summed word_is pad_is held =
+    let low : f % 4294967296 < 4294967296 = mod-lt f omega in
+    let decoded : of_little_endian bytes ≡ f % 4294967296 =
+      ap of_little_endian encoded ∙ le_of_le4 (f % 4294967296) low in
+    let grown = prefix_step out bytes i b0 b1 b2 b3 (f % 4294967296)
+      before long bytes_long e0 e1 e2 e3 decoded in
+    let power : 4294967296 ^ (i + 1) ≡ 4294967296 ^ i * 4294967296 =
+      rw (next_suc i) (pow-suc 4294967296 i) in
+    let split : f % 4294967296 + f / 4294967296 * 4294967296 ≡ f = mod-add-div' f 4294967296 in
+    rw grown
+      (rw power
+        (rw (sum_next words pad i)
+          (rw word_is
+            (rw pad_is
+              (rw (sym held)
+                (rw summed
+                  (grind split)))))))
+
+-- A carried hash packs below twice the prime.
+pub carried_pack : (h0 h1 h2 h3 h4 : ℕ)
+    → h0 < 67108864 → h1 < 134217728 → h2 < 67108864 → h3 < 67108864 → h4 < 67108864
+    → pack_limbs h0 h1 h2 h3 h4 < 2722258935367507707706996859454145691638
+unfolding pack_limbs
+carried_pack h0 h1 h2 h3 h4 b0 b1 b2 b3 b4 = grind (b0, b1, b2, b3, b4)
+
+-- Keeping every bit below 64, or none of them.
+pub and_all : (n : ℕ) → n < 18446744073709551616 → bit_and n 18446744073709551615 ≡ n
+and_all n lt =
+    let mask : 18446744073709551615 ≡ 2 ^ 64 - 1 = grind in
+    let width : 2 ^ 64 ≡ 18446744073709551616 = grind in
+    rw mask (bit_and-two-pow-sub-one 64 n ∙ ap (λ k. n % k) width ∙ mod-eq_of_lt lt)
+
+pub and_none : (n : ℕ) → bit_and n 0 ≡ 0
+and_none n = bit_and-zero n
+
+pub or_none : (n : ℕ) → bit_or n 0 ≡ n
+or_none n = bit_or-zero n
+
+-- The carry out of a limb below `2^26 + 2` is at most one.
+pub carry_bit : (n : ℕ) → n < 134217728 → n / 67108864 ≤ 1
+carry_bit n lt =
+    let below : n < 134217728 = lt in
+    let half : n / 67108864 < 2 =
+      (div-lt_iff_lt-mul {k = 67108864} {x = n} {y = 2} omega).1 below in
+    omega half
+
+-- After the tag carry, limb 1 is at most `2^26`, and it reaches that only with the higher limbs clear.
+pub reduced_shape :
+    (h0 h1 h2 h3 h4 c0 h1a t2 c1 h2b t3 c2 h3b t4 c3 h4b t0 c4 h0b h1b : ℕ)
+    → h0 < 67108864 → h1 < 134217728 → h2 < 67108864 → h3 < 67108864 → h4 < 67108864
+    → c0 ≡ h1 / 67108864
+    → h1a ≡ h1 % 67108864
+    → t2 ≡ h2 + c0
+    → c1 ≡ t2 / 67108864
+    → h2b ≡ t2 % 67108864
+    → t3 ≡ h3 + c1
+    → c2 ≡ t3 / 67108864
+    → h3b ≡ t3 % 67108864
+    → t4 ≡ h4 + c2
+    → c3 ≡ t4 / 67108864
+    → h4b ≡ t4 % 67108864
+    → t0 ≡ h0 + c3 * 5
+    → c4 ≡ t0 / 67108864
+    → h0b ≡ t0 % 67108864
+    → h1b ≡ h1a + c4
+    → (h0b < 67108864)
+      × (h1b ≤ 67108864)
+      × (h2b < 67108864)
+      × (h3b < 67108864)
+      × (h4b < 67108864)
+      × (c3 ≤ 1)
+      × (t4 < 134217728)
+      × ((h1b ≡ 67108864) → (h0b < 67108864) × (h2b ≡ 0) × (h3b ≡ 0) × (h4b ≡ 0))
+reduced_shape h0 h1 h2 h3 h4 c0 h1a t2 c1 h2b t3 c2 h3b t4 c3 h4b t0 c4 h0b h1b
+    b0 b1 b2 b3 b4 hc0 hh1a ht2 hc1 hh2b ht3 hc2 hh3b ht4 hc3 hh4b ht0 hc4 hh0b hh1b =
+    let c0b : c0 ≤ 1 = rw hc0 (carry_bit h1 b1) in
+    let h1ab : h1a < 67108864 = rw hh1a (mod-lt h1 omega) in
+    let t2b : t2 < 67108866 = rw ht2 (omega (b2, c0b)) in
+    let c1b : c1 ≤ 1 =
+      let half : t2 / 67108864 < 2 =
+        (div-lt_iff_lt-mul {k = 67108864} {x = t2} {y = 2} omega).1 (omega t2b) in
+      rw hc1 (omega half) in
+    let h2bb : h2b < 67108864 = rw hh2b (mod-lt t2 omega) in
+    let t3b : t3 < 67108866 = rw ht3 (omega (b3, c1b)) in
+    let c2b : c2 ≤ 1 =
+      let half : t3 / 67108864 < 2 =
+        (div-lt_iff_lt-mul {k = 67108864} {x = t3} {y = 2} omega).1 (omega t3b) in
+      rw hc2 (omega half) in
+    let h3bb : h3b < 67108864 = rw hh3b (mod-lt t3 omega) in
+    let t4b : t4 < 67108866 = rw ht4 (omega (b4, c2b)) in
+    let c3b : c3 ≤ 1 =
+      let half : t4 / 67108864 < 2 =
+        (div-lt_iff_lt-mul {k = 67108864} {x = t4} {y = 2} omega).1 (omega t4b) in
+      rw hc3 (omega half) in
+    let h4bb : h4b < 67108864 = rw hh4b (mod-lt t4 omega) in
+    let t0b : t0 < 67108869 = rw ht0 (omega (b0, c3b)) in
+    let c4b : c4 ≤ 1 =
+      let half : t0 / 67108864 < 2 =
+        (div-lt_iff_lt-mul {k = 67108864} {x = t0} {y = 2} omega).1 (omega t0b) in
+      rw hc4 (omega half) in
+    let h0bb : h0b < 67108864 = rw hh0b (mod-lt t0 omega) in
+    let h1bb : h1b ≤ 67108864 = rw hh1b (omega (h1ab, c4b)) in
+    let spare : h1b ≡ 67108864 → (h0b < 67108864) × (h2b ≡ 0) × (h3b ≡ 0) × (h4b ≡ 0) =
+      λ top.
+        let c4one : c4 ≡ 1 = omega (top, hh1b, h1ab, c4b) in
+        let h1full : h1a ≡ 67108863 = omega (top, hh1b, c4one) in
+        let t0big : 67108864 ≤ t0 = omega (c4one, hc4) in
+        let c3one : c3 ≡ 1 = omega (t0big, ht0, b0, c3b) in
+        let t4big : 67108864 ≤ t4 = omega (c3one, hc3) in
+        let t4eq : t4 ≡ 67108864 = omega (t4big, t4b) in
+        let h4zero : h4b ≡ 0 = rw hh4b (rw t4eq omega) in
+        let c2one : c2 ≡ 1 = omega (t4eq, ht4, b4) in
+        let t3big : 67108864 ≤ t3 = omega (c2one, hc2) in
+        let t3eq : t3 ≡ 67108864 = omega (t3big, t3b) in
+        let h3zero : h3b ≡ 0 = rw hh3b (rw t3eq omega) in
+        let c1one : c1 ≡ 1 = omega (t3eq, ht3, b3) in
+        let t2big : 67108864 ≤ t2 = omega (c1one, hc1) in
+        let t2eq : t2 ≡ 67108864 = omega (t2big, t2b) in
+        let h2zero : h2b ≡ 0 = rw hh2b (rw t2eq omega) in
+        (h0bb, h2zero, h3zero, h4zero) in
+        (h0bb, h1bb, h2bb, h3bb, h4bb, c3b, omega t4b, spare)
+
+-- Four hash words plus four pad words.
+pub sum_four : (w0 w1 w2 w3 : ℕ) (pad : List ℕ)
+    → word_sum (w0 ∷ (w1 ∷ (w2 ∷ (w3 ∷ [])))) pad 4
+        ≡ pack_words w0 w1 w2 w3
+          + (get_or pad 0 0
+            + get_or pad 1 0 * 4294967296
+            + get_or pad 2 0 * 18446744073709551616
+            + get_or pad 3 0 * 79228162514264337593543950336)
+unfolding word_sum pack_words get_or
+sum_four w0 w1 w2 w3 pad = grind
+
+-- The constant-time choice keeps one limb or the other.
+pub pick_limb : (kept other mask_h mask_g : ℕ)
+    → kept < 18446744073709551616
+    → other < 18446744073709551616
+    → ((mask_h ≡ 18446744073709551615) × (mask_g ≡ 0))
+      ⊎ ((mask_h ≡ 0) × (mask_g ≡ 18446744073709551615))
+    → bit_or (bit_and kept mask_h) (bit_and other mask_g)
+        ≡ kept ⊎ bit_or (bit_and kept mask_h) (bit_and other mask_g) ≡ other
+pick_limb kept other mask_h mask_g kept_lt other_lt choice =
+    elim choice [
+      | inl keep ↦
+          inl (rw keep.0 (rw keep.1
+            (rw (and_all kept kept_lt)
+              (rw (and_none other) (or_none kept)))))
+      | inr keep ↦
+          inr (rw keep.0 (rw keep.1
+            (rw (and_none kept)
+              (rw (and_all other other_lt)
+                (bit_or_comm 0 other ∙ or_none other)))))
+    ]
+
+-- Adding s and writing four words leaves the low 128 bits of the hash plus s.
+pub tag_low : (hash pad_n total carry : ℕ) (out : List ℕ)
+    → length out ≡ 16
+    → ((k : ℕ) → get_or out k 0 < 256)
+    → carry * 340282366920938463463374607431768211456 + of_little_endian out ≡ total
+    → total ≡ hash + pad_n
+    → hash < 1361129467683753853853498429727072845824
+    → pad_n < 340282366920938463463374607431768211456
+    → out ≡ little_endian 16 ((hash + pad_n) % 340282366920938463463374607431768211456)
+tag_low hash pad_n total carry out long below summed total_is hash_lt pad_lt =
+    let decoded : of_little_endian out < 340282366920938463463374607431768211456 =
+      let raw : of_little_endian out < 256 ^ length out =
+        le_bound out λ i lt. below i in
+      let wide : 256 ^ length out ≡ 340282366920938463463374607431768211456 =
+        rw long (grind) in
+      rw (sym wide) raw in
+    let low : of_little_endian out ≡ total % 340282366920938463463374607431768211456 =
+      let rearranged : total ≡ 340282366920938463463374607431768211456 * carry + of_little_endian out =
+        sym summed
+          ∙ ap (λ n. n + of_little_endian out) (mul_comm carry 340282366920938463463374607431768211456) in
+      sym (ap (λ n. n % 340282366920938463463374607431768211456) rearranged
+        ∙ mul-add-mod_self_left 340282366920938463463374607431768211456 carry (of_little_endian out)
+        ∙ mod-eq_of_lt decoded) in
+    out_is_le out 16 long below
+      ∙ ap (little_endian 16) (low ∙ ap (λ n. n % 340282366920938463463374607431768211456) total_is)
+
+-- The constant-time select leaves `h mod p`, in limbs that the word packer accepts.
+pub chosen_hash :
+    (h0 h1 h2 h3 h4 h0b h1b h2b h3b h4b c3 g0 g1 g2 g3 c9 t4 g4 keep_g keep_h s0 s1 s2 s3 s4 : ℕ)
+    → h0 < 67108864 → h1 < 134217728 → h2 < 67108864 → h3 < 67108864 → h4 < 67108864
+    → h0b < 67108864 → h1b ≤ 67108864 → h2b < 67108864 → h3b < 67108864 → h4b < 67108864
+    → c3 ≤ 1
+    → ((h1b ≡ 67108864) → (h2b ≡ 0) × (h3b ≡ 0) × (h4b ≡ 0))
+    → t4 ≡ h4b + c9
+    → c9 ≤ 1
+    → pack_limbs h0b h1b h2b h3b h4b + c3 * 1361129467683753853853498429727072845819
+        ≡ pack_limbs h0 h1 h2 h3 h4
+    → pack_limbs g0 g1 g2 g3 t4 ≡ pack_limbs h0b h1b h2b h3b h4b + 5
+    → g0 < 67108864 → g1 < 67108864 → g2 < 67108864 → g3 < 67108864
+    → g4 < 18446744073709551616
+    → (t4 < 67108864 → g4 ≡ t4 + 18446744073642442752)
+    → (67108864 ≤ t4 → g4 ≡ t4 - 67108864)
+    → keep_g ≡ 18446744073709551615 ⊎ keep_g ≡ 0
+    → (g4 / 9223372036854775808 ≡ 0 → keep_g ≡ 18446744073709551615)
+    → (g4 / 9223372036854775808 ≡ 1 → keep_g ≡ 0)
+    → keep_h ≡ 18446744073709551615 - keep_g
+    → s0 ≡ bit_or (bit_and h0b keep_h) (bit_and g0 keep_g)
+    → s1 ≡ bit_or (bit_and h1b keep_h) (bit_and g1 keep_g)
+    → s2 ≡ bit_or (bit_and h2b keep_h) (bit_and g2 keep_g)
+    → s3 ≡ bit_or (bit_and h3b keep_h) (bit_and g3 keep_g)
+    → s4 ≡ bit_or (bit_and h4b keep_h) (bit_and (bit_and g4 keep_g) 67108863)
+    → h0b < 18446744073709551616 → h1b < 18446744073709551616
+    → (pack_limbs s0 s1 s2 s3 s4 ≡ pack_limbs h0 h1 h2 h3 h4 % 1361129467683753853853498429727072845819)
+      × (s0 < 67108864)
+      × (s1 ≤ 67108864)
+      × (s2 < 67108864)
+      × (s3 < 67108864)
+      × (s4 < 67108864)
+      × ((s1 ≡ 67108864) → (s2 ≡ 0) × (s3 ≡ 0) × (s4 ≡ 0))
+unfolding pack_limbs
+chosen_hash h0 h1 h2 h3 h4 h0b h1b h2b h3b h4b c3 g0 g1 g2 g3 c9 t4 g4 keep_g keep_h s0 s1 s2 s3 s4
+    b0 b1 b2 b3 b4 hb0 hb1 hb2 hb3 hb4 c3b spare ht4 c9b reduced added
+    gb0 gb1 gb2 gb3 g4wide borrow exact keep_cases keep_when_low keep_when_high keep_h_is
+    hs0 hs1 hs2 hs3 hs4 h0wide h1wide =
+    let original = pack_limbs h0 h1 h2 h3 h4 in
+    let reduced_n = pack_limbs h0b h1b h2b h3b h4b in
+    let below : original < 2722258935367507707706996859454145691638 =
+      carried_pack h0 h1 h2 h3 h4 b0 b1 b2 b3 b4 in
+    let t4le : t4 ≤ 67108864 = rw ht4 (omega (hb4, c9b)) in
+    let order : (t4 < 67108864) ⊎ (67108864 ≤ t4) = omega in
+    elim order [
+      | inl low ↦
+          let g4is : g4 ≡ t4 + 18446744073642442752 = borrow low in
+          let high : g4 / 9223372036854775808 ≡ 1 = rw g4is (omega low) in
+          let kg : keep_g ≡ 0 = keep_when_high high in
+          let kh : keep_h ≡ 18446744073709551615 = rw keep_h_is (rw kg omega) in
+          let e0 : s0 ≡ h0b =
+            hs0 ∙ rw kh (rw kg (rw (and_all h0b h0wide) (rw (and_none g0) (or_none h0b)))) in
+          let e1 : s1 ≡ h1b =
+            hs1 ∙ rw kh (rw kg (rw (and_all h1b h1wide) (rw (and_none g1) (or_none h1b)))) in
+          let e2 : s2 ≡ h2b =
+            hs2 ∙ rw kh (rw kg (rw (and_all h2b (omega hb2)) (rw (and_none g2) (or_none h2b)))) in
+          let e3 : s3 ≡ h3b =
+            hs3 ∙ rw kh (rw kg (rw (and_all h3b (omega hb3)) (rw (and_none g3) (or_none h3b)))) in
+          let e4 : s4 ≡ h4b =
+            hs4 ∙ rw kh (rw kg
+              (rw (and_all h4b (omega hb4))
+                (rw (and_none g4)
+                  (rw (and_none 0) (or_none h4b))))) in
+          let kept : pack_limbs s0 s1 s2 s3 s4 ≡ reduced_n =
+            rw e0 (rw e1 (rw e2 (rw e3 (rw e4 refl)))) in
+          let small : reduced_n < 1361129467683753853853498429727072845819 =
+            let grown : reduced_n + 5 ≡ pack_limbs g0 g1 g2 g3 t4 = sym added in
+            let top : pack_limbs g0 g1 g2 g3 t4 < 1361129467683753853853498429727072845824 =
+              grind (gb0, gb1, gb2, gb3, low) in
+            omega (grown, top) in
+          let hashed : reduced_n ≡ original % 1361129467683753853853498429727072845819 =
+            let split : (c3 ≡ 0) ⊎ (c3 ≡ 1) = omega c3b in
+            elim split [
+              | inl zero_c ↦
+                  let same : reduced_n ≡ original = omega (reduced, zero_c) in
+                  rw same (sym (mod-eq_of_lt (omega (same, small))))
+              | inr one_c ↦
+                  let shifted : reduced_n + 1361129467683753853853498429727072845819 ≡ original =
+                    omega (reduced, one_c) in
+                  let under : reduced_n < 1361129467683753853853498429727072845819 = omega (below, shifted) in
+                  grind (shifted, under)
+            ] in
+          let spare_s : s1 ≡ 67108864 → (s2 ≡ 0) × (s3 ≡ 0) × (s4 ≡ 0) =
+            λ top1.
+              let got = spare (rw (sym e1) top1) in
+              (rw e2 got.0, rw e3 got.1, rw e4 got.2) in
+          (kept ∙ hashed, rw e0 hb0, rw e1 hb1, rw e2 hb2, rw e3 hb3, rw e4 hb4, spare_s)
+      | inr high_t ↦
+          let t4eq : t4 ≡ 67108864 = omega (high_t, t4le) in
+          let g4is : g4 ≡ 0 = exact high_t ∙ rw t4eq omega in
+          let bit : g4 / 9223372036854775808 ≡ 0 = rw g4is omega in
+          let kg : keep_g ≡ 18446744073709551615 = keep_when_low bit in
+          let kh : keep_h ≡ 0 = rw keep_h_is (rw kg omega) in
+          let e0 : s0 ≡ g0 =
+            hs0 ∙ rw kh (rw kg (rw (and_none h0b) (rw (and_all g0 (omega gb0)) (bit_or_comm 0 g0 ∙ or_none g0)))) in
+          let e1 : s1 ≡ g1 =
+            hs1 ∙ rw kh (rw kg (rw (and_none h1b) (rw (and_all g1 (omega gb1)) (bit_or_comm 0 g1 ∙ or_none g1)))) in
+          let e2 : s2 ≡ g2 =
+            hs2 ∙ rw kh (rw kg (rw (and_none h2b) (rw (and_all g2 (omega gb2)) (bit_or_comm 0 g2 ∙ or_none g2)))) in
+          let e3 : s3 ≡ g3 =
+            hs3 ∙ rw kh (rw kg (rw (and_none h3b) (rw (and_all g3 (omega gb3)) (bit_or_comm 0 g3 ∙ or_none g3)))) in
+          let e4 : s4 ≡ 0 =
+            let masked : bit_and (bit_and g4 keep_g) 67108863 ≡ 0 =
+              rw g4is (rw kg (ap (λ n. bit_and n 67108863) (and_all 0 omega ∙ and_none 0))) in
+            hs4 ∙ rw kh (rw masked (rw (and_none h4b) (bit_or_comm 0 0 ∙ or_none 0))) in
+          let kept : pack_limbs s0 s1 s2 s3 s4 ≡ reduced_n - 1361129467683753853853498429727072845819 =
+            let packed_g : pack_limbs s0 s1 s2 s3 s4 ≡ pack_limbs g0 g1 g2 g3 0 =
+              rw e0 (rw e1 (rw e2 (rw e3 (rw e4 refl)))) in
+            packed_g ∙ grind (added, t4eq) in
+          let at_least : 1361129467683753853853498429727072845819 ≤ reduced_n =
+            let grown : reduced_n + 5 ≡ pack_limbs g0 g1 g2 g3 t4 = sym added in
+            let top : 1361129467683753853853498429727072845824 ≤ pack_limbs g0 g1 g2 g3 t4 =
+              grind (t4eq, gb0, gb1, gb2, gb3) in
+            omega (grown, top) in
+          let reduced_lt : reduced_n < 2722258935367507707706996859454145691638 =
+            omega (reduced, below, c3b) in
+          let hashed : pack_limbs s0 s1 s2 s3 s4 ≡ original % 1361129467683753853853498429727072845819 =
+            let c3zero : c3 ≡ 0 =
+              let not_one : c3 ≢ 1 = λ one.
+                let small : reduced_n < 1361129467683753853853498429727072845819 =
+                  omega (reduced, one, below) in
+                absurd (omega (at_least, small)) in
+              omega (c3b, not_one) in
+            let same : reduced_n ≡ original = omega (reduced, c3zero) in
+            let low_original : 1361129467683753853853498429727072845819 ≤ original = rw (sym same) at_least in
+            let high_original : original < 2722258935367507707706996859454145691638 = rw (sym same) reduced_lt in
+            kept ∙ rw same (grind (low_original, high_original)) in
+          let spare_s : s1 ≡ 67108864 → (s2 ≡ 0) × (s3 ≡ 0) × (s4 ≡ 0) =
+            λ top1. absurd (omega (top1, e1, gb1)) in
+          (hashed, rw e0 gb0, rw e1 (omega gb1), rw e2 gb2, rw e3 gb3, rw e4 omega, spare_s)
+    ]
+

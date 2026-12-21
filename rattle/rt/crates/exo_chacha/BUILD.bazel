@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_chacha_rt",
+    deps = ["@rattle//library/std"],
+    test_deps = ["//rust/crates/exo_chacha"],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "exo_chacha_rt_test",
+    size = "medium",
+    crate = ":exo_chacha_rt",
+)

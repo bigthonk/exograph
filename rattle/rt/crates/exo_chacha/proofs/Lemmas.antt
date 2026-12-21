@@ -1,0 +1,804 @@
+-- Shared lemmas. None of these cite a goal.
+
+from RattleGenerated.Prelude use
+    List, Some, ThisTarget, bit_and, bit_or, bit_xor, drop, inl, inr, length, take, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ◌∷◌, ◌++◌, []
+mod Lemmas ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.Bits use little_endian, rotate_left
+from Rattle.core.specs.Numbers.Unsigned use div_ceil
+from Rattle.exo_chacha_rt.specs.ChaCha use
+    add32, add_states, blocks_for, byte_at, chacha20_block, column_round, diagonal_round, double_round,
+    initial_state, key_words, mask32, nonce_words, quarter_round, rotl32, rounds, sigma, stream_byte,
+    stream_bytes, word_at, words_to_bytes, xor_bytes, xor_stream
+from Rattle.exo_chacha_rt.specs.Poly use h_carried, limbs_below
+from native.Bits use bit_and-le_right, bit_or-lt-two-pow, bit_or-zero, bit_xor-lt-two-pow
+from native.List use
+    ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop,
+    get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-drop,
+    length-replicate, length-set, length-take_of_le, replicate, set, take
+from native.Nat use
+    add-div_right, div-add-mod, div-eq_of_lt, div-le_of_le-mul, div-lt_iff_lt-mul, le_of_suc-le-suc,
+    add-div_left, min-eq_left, min-eq_right, mod-eq-sub-mod, mod-eq_of_lt, mod-lt, mul-add-div_right,
+    mul-add-mod_self_right, mul-div_left, mul-le-mul, mul-mod_left, mul_comm, not-suc-le-zero,
+    suc-ne-zero, suc_inj
+from std.Option use some-injective
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- A successful index is the defaulted lookup.
+pub elem_is : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≡ get_or xs i 0
+elem_is xs i v got =
+    let below : i < length xs = at_bound xs i got in
+    let named : get_elem? xs i ≡ Some (get_or xs i 0) = get_elem?-eq-get_or xs 0 below in
+    some-injective v (get_or xs i 0) (sym got ∙ named)
+
+pub limb_at : (xs : List ℕ) (n bound i : ℕ) → limbs_below xs n bound → i < n → get_or xs i 0 < bound
+unfolding limbs_below
+limb_at xs n bound i held lt = held i lt
+
+pub elem_below : (xs : List ℕ) (n bound i v : ℕ)
+    → limbs_below xs n bound
+    → i < n
+    → get_elem? xs i ≡ Some v
+    → v < bound
+elem_below xs n bound i v held lt got =
+    let same : v ≡ get_or xs i 0 = elem_is xs i v got in
+    rw same (limb_at xs n bound i held lt)
+
+-- Case split on an index below 5.
+pick5 : (i : ℕ) → i < 5 → (i ≡ 0) ⊎ (i ≡ 1) ⊎ (i ≡ 2) ⊎ (i ≡ 3) ⊎ (i ≡ 4)
+pick5 i lt =
+    let c0 : (i < 1) ⊎ (1 ≤ i) = omega in
+    elim c0
+      [ inl z ↦ inl (omega z)
+      | inr ge1 ↦
+          let c1 : (i < 2) ⊎ (2 ≤ i) = omega in
+          elim c1
+            [ inl z ↦ inr (inl (omega (z, ge1)))
+            | inr ge2 ↦
+                let c2 : (i < 3) ⊎ (3 ≤ i) = omega in
+                elim c2
+                  [ inl z ↦ inr (inr (inl (omega (z, ge2))))
+                  | inr ge3 ↦
+                      let c3 : (i < 4) ⊎ (4 ≤ i) = omega in
+                      elim c3
+                        [ inl z ↦ inr (inr (inr (inl (omega (z, ge3)))))
+                        | inr ge4 ↦ inr (inr (inr (inr (omega (lt, ge4))))) ] ] ] ]
+
+pub pick4 : (i : ℕ) → i < 4 → (i ≡ 0) ⊎ (i ≡ 1) ⊎ (i ≡ 2) ⊎ (i ≡ 3)
+pick4 i lt =
+    let c0 : (i < 1) ⊎ (1 ≤ i) = omega in
+    elim c0
+      [ inl z ↦ inl (omega z)
+      | inr ge1 ↦
+          let c1 : (i < 2) ⊎ (2 ≤ i) = omega in
+          elim c1
+            [ inl z ↦ inr (inl (omega (z, ge1)))
+            | inr ge2 ↦
+                let c2 : (i < 3) ⊎ (3 ≤ i) = omega in
+                elim c2
+                  [ inl z ↦ inr (inr (inl (omega (z, ge2))))
+                  | inr ge3 ↦ inr (inr (inr (omega (lt, ge3)))) ] ] ]
+
+pub below5 : (xs : List ℕ) (bound : ℕ)
+    → get_or xs 0 0 < bound
+    → get_or xs 1 0 < bound
+    → get_or xs 2 0 < bound
+    → get_or xs 3 0 < bound
+    → get_or xs 4 0 < bound
+    → limbs_below xs 5 bound
+unfolding limbs_below
+below5 xs bound b0 b1 b2 b3 b4 i lt =
+    elim (pick5 i lt)
+      [ inl e ↦ rw e b0
+      | inr rest1 ↦ elim rest1
+          [ inl e ↦ rw e b1
+          | inr rest2 ↦ elim rest2
+              [ inl e ↦ rw e b2
+              | inr rest3 ↦ elim rest3
+                  [ inl e ↦ rw e b3
+                  | inr e ↦ rw e b4 ] ] ] ]
+
+pub below4 : (xs : List ℕ) (bound : ℕ)
+    → get_or xs 0 0 < bound
+    → get_or xs 1 0 < bound
+    → get_or xs 2 0 < bound
+    → get_or xs 3 0 < bound
+    → limbs_below xs 4 bound
+unfolding limbs_below
+below4 xs bound b0 b1 b2 b3 i lt =
+    elim (pick4 i lt)
+      [ inl e ↦ rw e b0
+      | inr rest1 ↦ elim rest1
+          [ inl e ↦ rw e b1
+          | inr rest2 ↦ elim rest2
+              [ inl e ↦ rw e b2
+              | inr e ↦ rw e b3 ] ] ]
+
+pub masked_below : (n mask bound : ℕ) → mask < bound → bit_and n mask < bound
+masked_below n mask bound lt = omega (bit_and-le_right n mask, lt)
+
+-- `a < A` and `b < B` give `a * b < A * B` when both bounds are positive.
+pub mul_below : (a b bigA bigB : ℕ) → a < bigA → b < bigB → 0 < bigA → 0 < bigB → a * b < bigA * bigB
+mul_below a b bigA bigB ha hb posA posB =
+    let a_le : a ≤ bigA - 1 = omega (ha, posA) in
+    let b_le : b ≤ bigB - 1 = omega (hb, posB) in
+    let prod : a * b ≤ (bigA - 1) * (bigB - 1) = mul-le-mul a_le b_le in
+    grind (prod, posA, posB)
+
+pub zeros5 : limbs_below (replicate 5 0) 5 134217728
+zeros5 = below5 (replicate 5 0) 134217728
+    (rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega)
+    (rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega)
+    (rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega)
+    (rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega)
+    (rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega)
+
+-- The zero hash has the carry shape `absorb` restores.
+pub zeros_carried : h_carried (replicate 5 0)
+unfolding h_carried
+zeros_carried =
+    ( rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega
+    , rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega
+    , rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega
+    , rw (get_or-replicate {A = ℕ} 0 0 5 omega) omega )
+
+-- The four bytes the code packs are the four bytes the spec reads.
+pub packed4 : (bytes : List ℕ) (at b0 b1 b2 b3 : ℕ)
+    → at + 4 ≤ length bytes
+    → b0 ≡ get_or bytes at 0
+    → b1 ≡ get_or bytes (at + 1) 0
+    → b2 ≡ get_or bytes (at + 2) 0
+    → b3 ≡ get_or bytes (at + 3) 0
+    → set (set (set (set (replicate 4 0) 0 b0) 1 b1) 2 b2) 3 b3 ≡ take 4 (drop at bytes)
+packed4 bytes at b0 b1 b2 b3 room e0 e1 e2 e3 =
+    let w0 = set (replicate 4 0) 0 b0 in
+    let w1 = set w0 1 b1 in
+    let w2 = set w1 2 b2 in
+    let word = set w2 3 b3 in
+    let long : length word ≡ 4 =
+      length-set _ 3 b3 ∙ length-set _ 2 b2 ∙ length-set _ 1 b1 ∙ length-set _ 0 b0 ∙ length-replicate {A = ℕ} 4 0 in
+    let fits : 4 ≤ length (drop at bytes) =
+      rw (length-drop at bytes) (omega room) in
+    let taken : length (take 4 (drop at bytes)) ≡ 4 =
+      length-take_of_le 4 (drop at bytes) fits in
+    ext_get_or 0 word (take 4 (drop at bytes)) (long ∙ sym taken) λ i lt.
+      let slot : i < 4 = rw (sym long) lt in
+      elim (pick4 i slot)
+        [ inl e ↦
+            let same_at : get_or bytes at 0 ≡ get_or bytes (at + 0) 0 =
+              ap (λ k. get_or bytes k 0) omega in
+            rw e (get_or-set-ne w2 3 0 b3 0 omega
+              ∙ get_or-set-ne w1 2 0 b2 0 omega
+              ∙ get_or-set-ne w0 1 0 b1 0 omega
+              ∙ get_or-set_same (replicate 4 0) 0 b0 0 (rw (length-replicate {A = ℕ} 4 0) omega)
+              ∙ e0
+              ∙ same_at
+              ∙ sym (get_or-drop at bytes 0 0)
+              ∙ sym (get_or-take 4 (drop at bytes) 0 0 omega))
+        | inr rest1 ↦ elim rest1
+            [ inl e ↦
+                rw e (get_or-set-ne w2 3 1 b3 0 omega
+                  ∙ get_or-set-ne w1 2 1 b2 0 omega
+                  ∙ get_or-set_same w0 1 b1 0 (rw (length-set _ 0 b0 ∙ length-replicate {A = ℕ} 4 0) omega)
+                  ∙ e1
+                  ∙ sym (get_or-drop at bytes 1 0)
+                  ∙ sym (get_or-take 4 (drop at bytes) 1 0 omega))
+            | inr rest2 ↦ elim rest2
+                [ inl e ↦
+                    rw e (get_or-set-ne w2 3 2 b3 0 omega
+                      ∙ get_or-set_same w1 2 b2 0
+                          (rw (length-set _ 1 b1 ∙ length-set _ 0 b0 ∙ length-replicate {A = ℕ} 4 0) omega)
+                      ∙ e2
+                      ∙ sym (get_or-drop at bytes 2 0)
+                      ∙ sym (get_or-take 4 (drop at bytes) 2 0 omega))
+                | inr e ↦
+                    rw e (get_or-set_same w2 3 b3 0
+                        (rw (length-set _ 2 b2 ∙ length-set _ 1 b1 ∙ length-set _ 0 b0
+                          ∙ length-replicate {A = ℕ} 4 0) omega)
+                      ∙ e3
+                      ∙ sym (get_or-drop at bytes 3 0)
+                      ∙ sym (get_or-take 4 (drop at bytes) 3 0 omega)) ] ] ]
+
+pub prefix_eq : (xs ys : List ℕ) (n : ℕ)
+    → length xs ≡ n
+    → n ≤ length ys
+    → ((j : ℕ) → j < n → get_or xs j 0 ≡ get_or ys j 0)
+    → xs ≡ take n ys
+prefix_eq xs ys n long room same =
+    let taken : length (take n ys) ≡ n = length-take_of_le n ys room in
+    ext_get_or 0 xs (take n ys) (long ∙ sym taken) λ j lt.
+      let inside : j < n = rw (sym long) lt in
+      same j inside ∙ sym (get_or-take n ys j 0 inside)
+
+-- A 32-bit word shifted down by one byte is below 2^24.
+pub shr_byte : (n : ℕ) → n < 4294967296 → n / 256 < 16777216
+shr_byte n lt =
+    (div-lt_iff_lt-mul {k = 256} omega).1 (omega lt)
+
+-- The high message limb, with the RFC bit, stays below 2^25.
+pub hibit_or : (n hibit : ℕ) → n < 4294967296 → (hibit ≡ 0 ⊎ hibit ≡ 16777216)
+    → bit_or (n / 256) hibit < 33554432
+hibit_or n hibit lt choice =
+    let low : n / 256 < 16777216 = shr_byte n lt in
+    elim choice
+      [ inl z ↦ rw z (rw (bit_or-zero (n / 256)) (omega low))
+      | inr hi ↦
+          let wide : bit_or (n / 256) hibit < 2 ^ 25 =
+            bit_or-lt-two-pow 25 (n / 256) hibit (omega low) (rw hi omega) in
+          omega wide ]
+
+-- Products that donna forms stay inside one 64-bit word.
+pub prod_fit : (a b : ℕ) → a < 201326592 → b < 335544320 → a * b < 67553994410557440
+prod_fit a b ha hb =
+    let raw : a * b < 201326592 * 335544320 = mul_below a b 201326592 335544320 ha hb omega omega in
+    grind raw
+
+pub sum5_fit : (p0 p1 p2 p3 p4 : ℕ)
+    → p0 < 67553994410557440
+    → p1 < 67553994410557440
+    → p2 < 67553994410557440
+    → p3 < 67553994410557440
+    → p4 < 67553994410557440
+    → p0 + p1 + p2 + p3 + p4 < 18446744073709551616
+sum5_fit p0 p1 p2 p3 p4 b0 b1 b2 b3 b4 = omega (b0, b1, b2, b3, b4)
+
+pub div26_small : (n : ℕ) → n < 134217728 → n / 67108864 < 2
+div26_small n lt = (div-lt_iff_lt-mul {k = 67108864} omega).1 (omega lt)
+
+-- A limb read out of r, h or the pad.
+pub r_limb : (r : List ℕ) (i v : ℕ)
+    → limbs_below r 5 67108864
+    → get_elem? r i ≡ Some v
+    → i < 5
+    → v < 67108864
+r_limb r i v held got lt = elem_below r 5 67108864 i v held lt got
+
+pub h_limb : (h : List ℕ) (i v : ℕ)
+    → limbs_below h 5 134217728
+    → get_elem? h i ≡ Some v
+    → i < 5
+    → v < 134217728
+h_limb h i v held got lt = elem_below h 5 134217728 i v held lt got
+
+pub pad_limb : (pad : List ℕ) (i v : ℕ)
+    → limbs_below pad 4 4294967296
+    → get_elem? pad i ≡ Some v
+    → i < 4
+    → v < 4294967296
+pad_limb pad i v held got lt = elem_below pad 4 4294967296 i v held lt got
+
+-- Five times a clamped r limb stays below 5 * 2^26.
+pub s_of_r : (r s : ℕ) → r < 67108864 → s ≡ r * 5 → s < 335544320
+s_of_r r s lt is = rw is (grind lt)
+
+-- An h limb plus a 26-bit message piece stays below 2^27 + 2^26.
+pub h_plus : (h piece : ℕ) → h < 134217728 → piece < 67108864 → h + piece < 201326592
+h_plus h piece hb pb = omega (hb, pb)
+
+-- The high limb plus a piece below 2^25 stays below 2^27 + 2^25.
+pub h4_plus : (h piece : ℕ) → h < 134217728 → piece < 33554432 → h + piece < 201326592
+h4_plus h piece hb pb = omega (hb, pb)
+
+-- A clamped r limb is also below the 5 * 2^26 cap used for products.
+pub r_wide : (r : ℕ) → r < 67108864 → r < 335544320
+r_wide r lt = omega lt
+
+pub prod_u64 : (a b : ℕ) → a < 201326592 → b < 335544320 → a * b < 18446744073709551616
+prod_u64 a b ha hb = omega (prod_fit a b ha hb)
+
+pub sum2_u64 : (a b : ℕ) → a < 67553994410557440 → b < 67553994410557440 → a + b < 18446744073709551616
+sum2_u64 a b ha hb = omega (ha, hb)
+
+pub sum3_u64 : (a b c : ℕ)
+    → a < 67553994410557440 → b < 67553994410557440 → c < 67553994410557440
+    → a + b + c < 18446744073709551616
+sum3_u64 a b c ha hb hc = omega (ha, hb, hc)
+
+pub sum4_u64 : (a b c d : ℕ)
+    → a < 67553994410557440 → b < 67553994410557440 → c < 67553994410557440 → d < 67553994410557440
+    → a + b + c + d < 18446744073709551616
+sum4_u64 a b c d ha hb hc hd = omega (ha, hb, hc, hd)
+
+pub sum5_u64 : (a b c d e : ℕ)
+    → a < 67553994410557440 → b < 67553994410557440 → c < 67553994410557440
+    → d < 67553994410557440 → e < 67553994410557440
+    → a + b + c + d + e < 18446744073709551616
+sum5_u64 a b c d e ha hb hc hd he = omega (sum5_fit a b c d e ha hb hc hd he)
+
+-- A donna product sum is below 5 * 201326592 * 335544320.
+pub sum5_d : (p0 p1 p2 p3 p4 : ℕ)
+    → p0 < 67553994410557440
+    → p1 < 67553994410557440
+    → p2 < 67553994410557440
+    → p3 < 67553994410557440
+    → p4 < 67553994410557440
+    → p0 + p1 + p2 + p3 + p4 < 337769972052787200
+sum5_d p0 p1 p2 p3 p4 b0 b1 b2 b3 b4 = omega (b0, b1, b2, b3, b4)
+
+pub d_bound : (n : ℕ) → n < 337769972052787200 → n < 18446744073709551616
+d_bound n lt = omega lt
+
+-- Loose caps that stay inside 64 bits through the four donna carry steps.
+pub below63 : (n : ℕ) → n < 337769972052787200 → n < 9223372036854775808
+below63 n lt = omega lt
+
+pub carry63 : (n : ℕ) → n < 9223372036854775808 → n / 67108864 < 137438953472
+carry63 n lt = (div-lt_iff_lt-mul {k = 67108864} omega).1 (omega lt)
+
+pub add_carry : (d c : ℕ) → d < 9223372036854775808 → c < 137438955521 → d + c < 9223372174293731329
+add_carry d c hd hc = omega (hd, hc)
+
+pub carry_wide : (n : ℕ) → n < 9223372174293731329 → n / 67108864 < 137438955521
+carry_wide n lt = (div-lt_iff_lt-mul {k = 67108864} omega).1 (omega lt)
+
+pub add_wide : (d c : ℕ) → d < 9223372036854775808 → c < 137438955521 → d + c < 18446744073709551616
+add_wide d c hd hc = omega (hd, hc)
+
+-- The last donna carry leaves limb 1 below 2^27.
+pub n1_fit : (n1 c : ℕ) → n1 < 67108864 → c < 10242 → n1 + c < 134217728
+n1_fit n1 c hn hc = omega (hn, hc)
+
+pub c6_fit : (n : ℕ) → n < 687261886469 → n / 67108864 < 10242
+c6_fit n lt = (div-lt_iff_lt-mul {k = 67108864} omega).1 (omega lt)
+
+pub n0_wide : (n0 c : ℕ) → n0 < 67108864 → c < 137438955521 → n0 + c * 5 < 687261886469
+n0_wide n0 c hn hc = omega (hn, hc)
+
+pub shr26_d : (n : ℕ) → n < 337769972052787200 → n / 67108864 < 5033164800
+shr26_d n lt = (div-lt_iff_lt-mul {k = 67108864} omega).1 (omega lt)
+
+-- One step of the tag loop: a 32-bit word, a 32-bit pad word and a carry below 4.
+pub tag_sum : (word pad carry : ℕ)
+    → word < 4294967296 → pad < 4294967296 → carry < 4
+    → word + pad + carry < 8589934596
+tag_sum word pad carry hw hp hc = omega (hw, hp, hc)
+
+pub tag_carry : (f : ℕ) → f < 8589934596 → f / 4294967296 < 4
+tag_carry f lt = (div-lt_iff_lt-mul {k = 4294967296} omega).1 (omega lt)
+
+-- The four packed tag words, read at an index below 4.
+pub words_below : (w0 w1 w2 w3 i v : ℕ)
+    → w0 < 4294967296 → w1 < 4294967296 → w2 < 4294967296 → w3 < 4294967296
+    → i < 4
+    → get_elem? (w0 ∷ (w1 ∷ (w2 ∷ (w3 ∷ [])))) i ≡ Some v
+    → v < 4294967296
+words_below w0 w1 w2 w3 i v b0 b1 b2 b3 lt got =
+    let same : v ≡ get_or (w0 ∷ (w1 ∷ (w2 ∷ (w3 ∷ [])))) i 0 =
+      elem_is (w0 ∷ (w1 ∷ (w2 ∷ (w3 ∷ [])))) i v got in
+    rw same
+      (elim (pick4 i lt)
+        [ inl e ↦ rw e b0
+        | inr rest1 ↦ elim rest1
+            [ inl e ↦ rw e b1
+            | inr rest2 ↦ elim rest2
+                [ inl e ↦ rw e b2
+                | inr e ↦ rw e b3 ] ] ])
+
+-- `wrapping_add` on a `u32` is the spec's `add32`.
+pub wrap32 : (result a b : ℕ) → result ≡ (a + b) % 2 ^ 32 → result ≡ add32 a b
+unfolding add32 mask32
+wrap32 result a b same =
+    let pow : 2 ^ 32 ≡ 4294967296 = grind in
+    same ∙ ap (λ m. (a + b) % m) pow
+
+-- A rotate of a 32-bit word is the spec's `rotl32`.
+pub rot32 : (result n k : ℕ) → n < 2 ^ 32 → result ≡ rotate_left 32 n k → result ≡ rotl32 n k
+unfolding rotl32 mask32
+rot32 result n k below same =
+    let pow : 2 ^ 32 ≡ 4294967296 = grind in
+    let small : n < 4294967296 = rw (sym pow) below in
+    same ∙ ap (λ m. rotate_left 32 m k) (sym (mod-eq_of_lt small))
+
+pub xor32 : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → bit_xor a b < 2 ^ 32
+xor32 a b ha hb = bit_xor-lt-two-pow 32 a b ha hb
+
+pub sigma_len : length sigma ≡ 4
+unfolding sigma
+sigma_len = refl
+
+pub key_len : (key : List ℕ) → length (key_words key) ≡ 8
+unfolding key_words
+key_len key = refl
+
+pub nonce_len : (nonce : List ℕ) → length (nonce_words nonce) ≡ 3
+unfolding nonce_words
+nonce_len nonce = refl
+
+pub mask_u32 : (n : ℕ) → n < 2 ^ 32 → mask32 n ≡ n
+unfolding mask32
+mask_u32 n below =
+    let pow : 2 ^ 32 ≡ 4294967296 = grind in
+    mod-eq_of_lt (rw (sym pow) below)
+
+-- A word of the eight-word key list is the matching little-endian word.
+pub key_word : (key : List ℕ) (j : ℕ) → j < 8 → get_or (key_words key) j 0 ≡ word_at key j
+unfolding key_words get_or
+key_word key j lt =
+    let split0 : (j < 1) ⊎ (1 ≤ j) = omega in
+    elim split0
+      [ inl z ↦ let e : j ≡ 0 = omega z in rw e refl
+      | inr ge0 ↦
+          let split1 : (j < 2) ⊎ (2 ≤ j) = omega in
+          elim split1
+            [ inl z ↦ let e : j ≡ 1 = omega (z, ge0) in rw e refl
+            | inr ge1 ↦
+                let split2 : (j < 3) ⊎ (3 ≤ j) = omega in
+                elim split2
+                  [ inl z ↦ let e : j ≡ 2 = omega (z, ge1) in rw e refl
+                  | inr ge2 ↦
+                      let split3 : (j < 4) ⊎ (4 ≤ j) = omega in
+                      elim split3
+                        [ inl z ↦ let e : j ≡ 3 = omega (z, ge2) in rw e refl
+                        | inr ge3 ↦
+                            let split4 : (j < 5) ⊎ (5 ≤ j) = omega in
+                            elim split4
+                              [ inl z ↦ let e : j ≡ 4 = omega (z, ge3) in rw e refl
+                              | inr ge4 ↦
+                                  let split5 : (j < 6) ⊎ (6 ≤ j) = omega in
+                                  elim split5
+                                    [ inl z ↦ let e : j ≡ 5 = omega (z, ge4) in rw e refl
+                                    | inr ge5 ↦
+                                        let split6 : (j < 7) ⊎ (7 ≤ j) = omega in
+                                        elim split6
+                                          [ inl z ↦ let e : j ≡ 6 = omega (z, ge5) in rw e refl
+                                          | inr ge6 ↦ let e : j ≡ 7 = omega (lt, ge6) in rw e refl ] ] ] ] ] ] ]
+
+pub nonce_word : (nonce : List ℕ) (j : ℕ) → j < 3 → get_or (nonce_words nonce) j 0 ≡ word_at nonce j
+unfolding nonce_words get_or
+nonce_word nonce j lt =
+    let split0 : (j < 1) ⊎ (1 ≤ j) = omega in
+    elim split0
+      [ inl z ↦ let e : j ≡ 0 = omega z in rw e refl
+      | inr ge0 ↦
+          let split1 : (j < 2) ⊎ (2 ≤ j) = omega in
+          elim split1
+            [ inl z ↦ let e : j ≡ 1 = omega (z, ge0) in rw e refl
+            | inr ge1 ↦ let e : j ≡ 2 = omega (lt, ge1) in rw e refl ] ]
+
+pub initial_len : (key : List ℕ) (counter : ℕ) (nonce : List ℕ)
+    → length (initial_state key counter nonce) ≡ 16
+unfolding initial_state sigma key_words nonce_words
+initial_len key counter nonce =
+    let tail = key_words key ++ ([ mask32 counter ] ++ nonce_words nonce) in
+    length-append sigma tail
+      ∙ ap (λ n. length sigma + n) (length-append (key_words key) ([ mask32 counter ] ++ nonce_words nonce))
+      ∙ ap (λ n. length sigma + (length (key_words key) + n))
+          (length-append [ mask32 counter ] (nonce_words nonce))
+      ∙ omega (sigma_len, key_len key, nonce_len nonce)
+
+pub initial_sigma : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (k : ℕ)
+    → k < 4 → get_or (initial_state key counter nonce) k 0 ≡ get_or sigma k 0
+unfolding initial_state sigma key_words nonce_words mask32
+initial_sigma key counter nonce k lt =
+    get_or-append sigma (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) 0 k (rw sigma_len lt)
+
+pub initial_key : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (k : ℕ)
+    → 4 ≤ k → k < 12 → get_or (initial_state key counter nonce) k 0 ≡ word_at key (k - 4)
+unfolding initial_state sigma key_words word_at
+initial_key key counter nonce k ge lt =
+    let past : length sigma ≤ k = rw sigma_len ge in
+    let at : k - length sigma ≡ k - 4 = ap (λ n. k - n) sigma_len in
+    let inside : k - 4 < length (key_words key) = rw (key_len key) (omega (ge, lt)) in
+    get_or-append_right sigma (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) 0 k past
+      ∙ ap (λ n. get_or (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) n 0) at
+      ∙ get_or-append (key_words key) ([ mask32 counter ] ++ nonce_words nonce) 0 (k - 4) inside
+      ∙ key_word key (k - 4) (rw (sym (key_len key)) inside)
+
+pub initial_counter : (key : List ℕ) (counter : ℕ) (nonce : List ℕ)
+    → get_or (initial_state key counter nonce) 12 0 ≡ mask32 counter
+unfolding initial_state sigma key_words mask32 get_or
+initial_counter key counter nonce =
+    let past_sigma : length sigma ≤ 12 = rw sigma_len omega in
+    let at_key : 12 - length sigma ≡ 8 = omega sigma_len in
+    let past_key : length (key_words key) ≤ 8 = rw (key_len key) omega in
+    let at_counter : 8 - length (key_words key) ≡ 0 = omega (key_len key) in
+    get_or-append_right sigma (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) 0 12 past_sigma
+      ∙ ap (λ n. get_or (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) n 0) at_key
+      ∙ get_or-append_right (key_words key) ([ mask32 counter ] ++ nonce_words nonce) 0 8 past_key
+      ∙ ap (λ n. get_or ([ mask32 counter ] ++ nonce_words nonce) n 0) at_counter
+      ∙ refl
+
+pub initial_nonce : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (k : ℕ)
+    → 13 ≤ k → k < 16 → get_or (initial_state key counter nonce) k 0 ≡ word_at nonce (k - 13)
+unfolding initial_state sigma key_words nonce_words word_at
+initial_nonce key counter nonce k ge lt =
+    let past_sigma : length sigma ≤ k = rw sigma_len (omega ge) in
+    let at_key : k - length sigma ≡ k - 4 = ap (λ n. k - n) sigma_len in
+    let past_key : length (key_words key) ≤ k - 4 = rw (key_len key) (omega ge) in
+    let at_tail : (k - 4) - length (key_words key) ≡ k - 12 = omega (key_len key, ge) in
+    let past_counter : length [ mask32 counter ] ≤ k - 12 = omega ge in
+    let at_nonce : (k - 12) - length [ mask32 counter ] ≡ k - 13 = omega ge in
+    let inside : k - 13 < 3 = omega (ge, lt) in
+    get_or-append_right sigma (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) 0 k past_sigma
+      ∙ ap (λ n. get_or (key_words key ++ ([ mask32 counter ] ++ nonce_words nonce)) n 0) at_key
+      ∙ get_or-append_right (key_words key) ([ mask32 counter ] ++ nonce_words nonce) 0 (k - 4) past_key
+      ∙ ap (λ n. get_or ([ mask32 counter ] ++ nonce_words nonce) n 0) at_tail
+      ∙ get_or-append_right [ mask32 counter ] (nonce_words nonce) 0 (k - 12) past_counter
+      ∙ ap (λ n. get_or (nonce_words nonce) n 0) at_nonce
+      ∙ nonce_word nonce (k - 13) inside
+
+pub quarter_len : (s : List ℕ) (a b c d : ℕ) → length (quarter_round s a b c d) ≡ length s
+unfolding quarter_round
+quarter_len s a b c d =
+    length-set _ b _ ∙ length-set _ c _ ∙ length-set _ d _ ∙ length-set _ a _
+      ∙ length-set _ b _ ∙ length-set _ c _ ∙ length-set _ d _ ∙ length-set s a _
+
+pub double_len : (s : List ℕ) → length (double_round s) ≡ length s
+unfolding double_round column_round diagonal_round
+double_len s =
+    quarter_len _ 3 4 9 14 ∙ quarter_len _ 2 7 8 13 ∙ quarter_len _ 1 6 11 12 ∙ quarter_len _ 0 5 10 15
+      ∙ quarter_len _ 3 7 11 15 ∙ quarter_len _ 2 6 10 14 ∙ quarter_len _ 1 5 9 13 ∙ quarter_len s 0 4 8 12
+
+pub rounds_len : (n : ℕ) (s : List ℕ) → length (rounds n s) ≡ length s
+unfolding rounds
+rounds_len zero s = refl
+rounds_len (suc n) s = rounds_len n (double_round s) ∙ double_len s
+
+pub rounds_zero : (s : List ℕ) → rounds 0 s ≡ s
+unfolding rounds
+rounds_zero s = refl
+
+pub rounds_next : (n : ℕ) (s : List ℕ) → rounds (suc n) s ≡ double_round (rounds n s)
+unfolding rounds
+rounds_next zero s = refl
+rounds_next (suc n) s = rounds_next n (double_round s)
+
+pub plus_suc : (n : ℕ) → n + 1 ≡ suc n
+plus_suc n = omega
+
+pub div4 : (i : ℕ) → (i * 4) / 4 ≡ i
+div4 i = mul-div_left i {n = 4} omega
+
+pub mod4 : (i : ℕ) → (i * 4) % 4 ≡ 0
+mod4 i = mul-mod_left i 4
+
+pub slot4 : (i b : ℕ) → b < 4 → ((i * 4 + b) / 4 ≡ i) × ((i * 4 + b) % 4 ≡ b)
+slot4 i b lt =
+    let divided : (i * 4 + b) / 4 ≡ i + b / 4 = mul-add-div_right {m = 4} omega i b in
+    let low : b / 4 ≡ 0 = div-eq_of_lt lt in
+    let rem : (i * 4 + b) % 4 ≡ b % 4 = mul-add-mod_self_right i 4 b in
+    (divided ∙ ap (λ n. i + n) low ∙ omega, rem ∙ mod-eq_of_lt lt)
+
+pub le_len : (n v : ℕ) → length (little_endian n v) ≡ n
+unfolding little_endian
+le_len zero v = refl
+le_len (suc n) v = ap suc (le_len n (v / 256))
+
+pub words_len : (ws : List ℕ) → length (words_to_bytes ws) ≡ length ws * 4
+unfolding words_to_bytes
+words_len [] = refl
+words_len (w ∷ rest) =
+    length-append (little_endian 4 w) (words_to_bytes rest)
+      ∙ ap (λ n. length (little_endian 4 w) + n) (words_len rest)
+      ∙ ap (λ n. n + length rest * 4) (le_len 4 w)
+      ∙ omega
+
+pub add_len : (s input : List ℕ) → length s ≡ length input → length (add_states s input) ≡ length s
+unfolding add_states
+add_len [] [] same = refl
+add_len [] (y ∷ ys) same = absurd (suc-ne-zero (length ys) (sym same))
+add_len (x ∷ xs) [] same = absurd (suc-ne-zero (length xs) same)
+add_len (x ∷ xs) (y ∷ ys) same = ap suc (add_len xs ys (suc_inj same))
+
+pub add_at : (s input : List ℕ) (i : ℕ)
+    → length s ≡ length input
+    → i < length s
+    → get_or (add_states s input) i 0 ≡ add32 (get_or s i 0) (get_or input i 0)
+unfolding add_states get_or
+add_at [] input i same lt = absurd (not-suc-le-zero lt)
+add_at (x ∷ xs) [] i same lt = absurd (suc-ne-zero (length xs) same)
+add_at (x ∷ xs) (y ∷ ys) zero same lt = refl
+add_at (x ∷ xs) (y ∷ ys) (suc i) same lt =
+    add_at xs ys i (suc_inj same) (le_of_suc-le-suc lt)
+
+pub words_at : (ws : List ℕ) (k : ℕ)
+    → k < length ws * 4
+    → get_or (words_to_bytes ws) k 0 ≡ get_or (little_endian 4 (get_or ws (k / 4) 0)) (k % 4) 0
+unfolding words_to_bytes get_or
+words_at [] k lt = absurd (not-suc-le-zero lt)
+words_at (w ∷ rest) k lt =
+    let split : (k < 4) ⊎ (4 ≤ k) = omega in
+    elim split
+      [ inl small ↦
+          let head : length (little_endian 4 w) ≡ 4 = le_len 4 w in
+          let div0 : k / 4 ≡ 0 = div-eq_of_lt small in
+          get_or-append (little_endian 4 w) (words_to_bytes rest) 0 k (rw head small)
+            ∙ ap (λ n. get_or (little_endian 4 w) n 0) (sym (mod-eq_of_lt small))
+            ∙ ap (λ word. get_or (little_endian 4 word) (k % 4) 0)
+                (sym (ap (λ n. get_or (w ∷ rest) n 0) div0))
+      | inr past ↦
+          let head : length (little_endian 4 w) ≡ 4 = le_len 4 w in
+          let room : length (little_endian 4 w) ≤ k = rw head past in
+          let dropped : k - length (little_endian 4 w) ≡ k - 4 = ap (λ n. k - n) head in
+          let rest_lt : k - 4 < length rest * 4 = omega (lt, past) in
+          let back : 4 + (k - 4) ≡ k = omega past in
+          let div_step : k / 4 ≡ 1 + (k - 4) / 4 =
+            ap (λ n. n / 4) (sym back) ∙ mul-add-div_right {m = 4} omega 1 (k - 4) in
+          let pred : k / 4 ≡ suc ((k - 4) / 4) = div_step ∙ omega in
+          let mod_step : (k - 4) % 4 ≡ k % 4 = sym (mod-eq-sub-mod past) in
+          get_or-append_right (little_endian 4 w) (words_to_bytes rest) 0 k room
+            ∙ ap (λ n. get_or (words_to_bytes rest) n 0) dropped
+            ∙ words_at rest (k - 4) rest_lt
+            ∙ ap (λ n. get_or (little_endian 4 (get_or rest ((k - 4) / 4) 0)) n 0) mod_step
+            ∙ ap (λ n. get_or (little_endian 4 (get_or rest n 0)) (k % 4) 0) refl
+            ∙ ap (λ n. get_or (little_endian 4 (get_or (w ∷ rest) n 0)) (k % 4) 0) (sym pred) ]
+
+pub block_byte : (s input : List ℕ) (k : ℕ)
+    → length s ≡ 16
+    → length input ≡ 16
+    → k < 64
+    → get_or (words_to_bytes (add_states s input)) k 0 ≡ byte_at s input k
+unfolding byte_at
+block_byte s input k long_s long_in lt =
+    let added : length (add_states s input) ≡ 16 = add_len s input (long_s ∙ sym long_in) ∙ long_s in
+    let wide : 16 * 4 ≡ 64 = omega in
+    let room : k < length (add_states s input) * 4 = rw added (rw (sym wide) lt) in
+    let word : k / 4 < length s = rw long_s (omega lt) in
+    words_at (add_states s input) k room
+      ∙ ap (λ word. get_or (little_endian 4 word) (k % 4) 0)
+          (add_at s input (k / 4) (long_s ∙ sym long_in) word)
+
+pub block_len : (key : List ℕ) (counter : ℕ) (nonce : List ℕ)
+    → length (chacha20_block key counter nonce) ≡ 64
+unfolding chacha20_block
+block_len key counter nonce =
+    let start = initial_state key counter nonce in
+    let wide : length (rounds 10 start) ≡ 16 = rounds_len 10 start ∙ initial_len key counter nonce in
+    words_len (add_states (rounds 10 start) start)
+      ∙ ap (λ n. n * 4) (add_len (rounds 10 start) start (wide ∙ sym (initial_len key counter nonce)) ∙ wide)
+      ∙ omega
+
+pub stream_len : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (fuel : ℕ)
+    → length (stream_bytes key counter nonce fuel) ≡ fuel * 64
+unfolding stream_bytes
+stream_len key counter nonce zero = refl
+stream_len key counter nonce (suc fuel) =
+    length-append (chacha20_block key counter nonce) (stream_bytes key (counter + 1) nonce fuel)
+      ∙ ap (λ n. length (chacha20_block key counter nonce) + n) (stream_len key (counter + 1) nonce fuel)
+      ∙ ap (λ n. n + fuel * 64) (block_len key counter nonce)
+      ∙ omega
+
+-- A byte of the generated stream is the matching block byte.
+pub stream_at : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (fuel k : ℕ)
+    → k < fuel * 64
+    → get_or (stream_bytes key counter nonce fuel) k 0 ≡ stream_byte key counter nonce k
+unfolding stream_bytes stream_byte
+stream_at key counter nonce zero k lt = absurd (not-suc-le-zero lt)
+stream_at key counter nonce (suc fuel) k lt =
+    let block = chacha20_block key counter nonce in
+    let rest = stream_bytes key (counter + 1) nonce fuel in
+    let split : (k < 64) ⊎ (64 ≤ k) = omega in
+    elim split
+      [ inl small ↦
+          let div0 : k / 64 ≡ 0 = div-eq_of_lt small in
+          get_or-append block rest 0 k (rw (block_len key counter nonce) small)
+            ∙ ap (λ n. get_or block n 0) (sym (mod-eq_of_lt small))
+            ∙ ap (λ c. get_or (chacha20_block key c nonce) (k % 64) 0)
+                (sym (ap (λ n. counter + n) div0 ∙ omega))
+      | inr past ↦
+          let room : length block ≤ k = rw (block_len key counter nonce) past in
+          let back : 64 + (k - 64) ≡ k = omega past in
+          let div_step : k / 64 ≡ suc ((k - 64) / 64) =
+            ap (λ n. n / 64) (sym back) ∙ add-div_left (k - 64) {k = 64} omega ∙ omega in
+          let mod_step : (k - 64) % 64 ≡ k % 64 = sym (mod-eq-sub-mod past) in
+          let rest_lt : k - 64 < fuel * 64 = omega (lt, past) in
+          get_or-append_right block rest 0 k room
+            ∙ ap (λ n. get_or rest n 0) (ap (λ n. k - n) (block_len key counter nonce))
+            ∙ stream_at key (counter + 1) nonce fuel (k - 64) rest_lt
+            ∙ ap (λ n. get_or (chacha20_block key (counter + 1 + (k - 64) / 64) nonce) n 0) mod_step
+            ∙ ap (λ c. get_or (chacha20_block key c nonce) (k % 64) 0)
+                (omega div_step) ]
+
+pub xor_len : (xs ys : List ℕ) → length xs ≡ length ys → length (xor_bytes xs ys) ≡ length xs
+unfolding xor_bytes
+xor_len [] [] same = refl
+xor_len [] (y ∷ ys) same = absurd (suc-ne-zero (length ys) (sym same))
+xor_len (x ∷ xs) [] same = absurd (suc-ne-zero (length xs) same)
+xor_len (x ∷ xs) (y ∷ ys) same = ap suc (xor_len xs ys (suc_inj same))
+
+pub xor_at : (xs ys : List ℕ) (k : ℕ)
+    → length xs ≡ length ys
+    → k < length xs
+    → get_or (xor_bytes xs ys) k 0 ≡ bit_xor (get_or xs k 0) (get_or ys k 0)
+unfolding xor_bytes get_or
+xor_at [] ys k same lt = absurd (not-suc-le-zero lt)
+xor_at (x ∷ xs) [] k same lt = absurd (suc-ne-zero (length xs) same)
+xor_at (x ∷ xs) (y ∷ ys) zero same lt = refl
+xor_at (x ∷ xs) (y ∷ ys) (suc k) same lt =
+    xor_at xs ys k (suc_inj same) (omega lt)
+
+-- Enough key-stream bytes are generated to cover the message.
+pub blocks_cover : (len : ℕ) → len ≤ blocks_for len * 64
+unfolding blocks_for
+blocks_cover len =
+    let split : len + 63 ≡ 64 * ((len + 63) / 64) + (len + 63) % 64 = sym (div-add-mod (len + 63) 64) in
+    let low : (len + 63) % 64 < 64 = mod-lt (len + 63) omega in
+    omega (split, low)
+
+pub xor_stream_at : (key : List ℕ) (counter : ℕ) (nonce : List ℕ) (bytes : List ℕ) (k : ℕ)
+    → k < length bytes
+    → get_or (xor_stream key counter nonce bytes) k 0
+        ≡ bit_xor (get_or bytes k 0) (stream_byte key counter nonce k)
+unfolding xor_stream
+xor_stream_at key counter nonce bytes k lt =
+    let fuel = blocks_for (length bytes) in
+    let stream = stream_bytes key counter nonce fuel in
+    let wide : length bytes ≤ length stream = rw (stream_len key counter nonce fuel) (blocks_cover (length bytes)) in
+    let taken : length (take (length bytes) stream) ≡ length bytes = length-take_of_le (length bytes) stream wide in
+    let inside : k < length (take (length bytes) stream) = rw taken lt in
+    xor_at bytes (take (length bytes) stream) k (sym taken) lt
+      ∙ ap (λ b. bit_xor (get_or bytes k 0) b)
+          (get_or-take (length bytes) stream k 0 lt
+            ∙ stream_at key counter nonce fuel k (rw (sym (stream_len key counter nonce fuel)) (omega (lt, wide))))
+
+-- `div_ceil len 64` is the block count `(len + 63) / 64`.
+pub ceil64 : (len : ℕ) → div_ceil len 64 ≡ (len + 63) / 64
+unfolding div_ceil
+ceil64 len =
+    let rem = len % 64 in
+    let q = len / 64 in
+    let split : len ≡ 64 * q + rem = sym (div-add-mod len 64) in
+    let low : rem < 64 = mod-lt len omega in
+    let zero_case : (rem ≡ 0) ⊎ (0 < rem) = omega in
+    elim zero_case
+      [ inl empty ↦
+          let one : min 1 rem ≡ 0 = rw empty (min-eq_right {n = 0} {m = 1} omega) in
+          let same : len ≡ 64 * q = rw split (rw empty omega) in
+          let grown : len + 63 ≡ q * 64 + 63 = rw same (omega (mul_comm 64 q)) in
+          let divided : (len + 63) / 64 ≡ q + 63 / 64 =
+            ap (λ n. n / 64) grown ∙ mul-add-div_right {m = 64} omega q 63 in
+          let small : 63 / 64 ≡ 0 = div-eq_of_lt {n = 63} {m = 64} omega in
+          ap (λ n. len / 64 + n) one ∙ omega (divided, small)
+      | inr some ↦
+          let one : min 1 rem ≡ 1 = min-eq_left {n = 1} {m = rem} (omega some) in
+          let grown : len + 63 ≡ (q + 1) * 64 + (rem - 1) =
+            rw split (omega (some, low, mul_comm 64 q)) in
+          let divided : (len + 63) / 64 ≡ (q + 1) + (rem - 1) / 64 =
+            ap (λ n. n / 64) grown ∙ mul-add-div_right {m = 64} omega (q + 1) (rem - 1) in
+          let small : (rem - 1) / 64 ≡ 0 = div-eq_of_lt {m = 64} (omega (some, low)) in
+          ap (λ n. len / 64 + n) one ∙ omega (divided, small) ]
+
+-- Division by 64 does not pass the block that contains `len - 1`.
+pub div64_mono : (at len : ℕ) → at < len → at / 64 ≤ (len - 1) / 64
+div64_mono at len lt =
+    let room : at ≤ len - 1 = omega lt in
+    let split : len - 1 ≡ 64 * ((len - 1) / 64) + (len - 1) % 64 = sym (div-add-mod (len - 1) 64) in
+    let low : (len - 1) % 64 < 64 = mod-lt (len - 1) omega in
+    let under : at < ((len - 1) / 64 + 1) * 64 = omega (room, split, low, mul_comm 64 ((len - 1) / 64)) in
+    let strict : at / 64 < (len - 1) / 64 + 1 = (div-lt_iff_lt-mul {k = 64} omega).1 under in
+    omega strict
+
+-- A byte index inside the message sits in a generated block.
+pub block_of : (at len : ℕ) → at < len → at / 64 < blocks_for len
+unfolding blocks_for
+block_of at len lt =
+    let mono : at / 64 ≤ (len - 1) / 64 = div64_mono at len lt in
+    let covered : len ≤ (len + 63) / 64 * 64 = blocks_cover len in
+    let under : len - 1 < (len + 63) / 64 * 64 = omega (covered, lt) in
+    let strict : (len - 1) / 64 < (len + 63) / 64 = (div-lt_iff_lt-mul {k = 64} omega).1 under in
+    omega (mono, strict)
+
+-- Inside one aligned block, the stream index is the offset from the block start.
+pub aligned : (start k : ℕ)
+    → start % 64 ≡ 0
+    → start ≤ k
+    → k < start + 64
+    → (k / 64 ≡ start / 64) × (k % 64 ≡ k - start)
+aligned start k zeroed ge lt =
+    let raw : start ≡ 64 * (start / 64) + start % 64 = sym (div-add-mod start 64) in
+    let split : start ≡ start / 64 * 64 = rw raw (rw zeroed (omega (mul_comm 64 (start / 64)))) in
+    let back : start + (k - start) ≡ k = omega ge in
+    let off : k - start < 64 = omega (ge, lt) in
+    let shifted : k ≡ start / 64 * 64 + (k - start) = sym back ∙ ap (λ n. n + (k - start)) split in
+    let divided : k / 64 ≡ start / 64 =
+      ap (λ n. n / 64) shifted
+        ∙ mul-add-div_right {m = 64} omega (start / 64) (k - start)
+        ∙ ap (λ n. start / 64 + n) (div-eq_of_lt {m = 64} off)
+        ∙ omega in
+    let rem : k % 64 ≡ k - start =
+      ap (λ n. n % 64) shifted
+        ∙ mul-add-mod_self_right (start / 64) 64 (k - start)
+        ∙ mod-eq_of_lt off in
+    (divided, rem)
