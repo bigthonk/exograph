@@ -821,20 +821,34 @@ enum Line {
 fn scan_line(bytes: &[u8], scanned: usize, max: usize) -> Line
     ensures {
         elim result [
-          types.Partial ↦ specs.scan_line bytes.now max ≡ (0, 0)
-        | types.Whole len ↦ specs.scan_line bytes.now max ≡ (1, len)
-        | types.TooLong ↦ specs.scan_line bytes.now max ≡ (2, 0)
-        | types.BareLf ↦ specs.scan_line bytes.now max ≡ (3, 0)
-        | types.BareCr ↦ specs.scan_line bytes.now max ≡ (4, 0)
+          types.Partial ↦
+            (specs.find_byte (take scanned bytes.now) specs.LF ≡ None)
+            → specs.scan_line bytes.now max ≡ (0, 0)
+        | types.Whole len ↦
+            (len + 2 ≤ length bytes.now)
+            × ((specs.find_byte (take scanned bytes.now) specs.LF ≡ None)
+               → specs.scan_line bytes.now max ≡ (1, len))
+        | types.TooLong ↦
+            (specs.find_byte (take scanned bytes.now) specs.LF ≡ None)
+            → specs.scan_line bytes.now max ≡ (2, 0)
+        | types.BareLf ↦
+            (specs.find_byte (take scanned bytes.now) specs.LF ≡ None)
+            → specs.scan_line bytes.now max ≡ (3, 0)
+        | types.BareCr ↦
+            (specs.find_byte (take scanned bytes.now) specs.LF ≡ None)
+            → specs.scan_line bytes.now max ≡ (4, 0)
         ]
     }
 {
-    // The answer is the first line in `bytes`. `scanned` is only a hint from the
-    // parser, and a prefix with no LF does not change that line, so the scan looks
-    // from the beginning and matches the RFC 9112 twin for every `scanned`.
-    let _ = scanned;
-    let lf = match find_byte(bytes, b'\n') {
-        Some(at) => at,
+    // `scanned` bytes are known to hold no LF, so the first LF is in the suffix.
+    // A count past the end finds no LF, as a scan that starts past the end does.
+    let start = if scanned < bytes.len() { scanned } else { bytes.len() };
+    let tail = match bytes.get(start..) {
+        Some(part) => part,
+        None => &[],
+    };
+    let lf = match find_byte(tail, b'\n') {
+        Some(at) => start.saturating_add(at),
         None => {
             return if bytes.len() > max.saturating_add(1) { Line::TooLong } else { Line::Partial };
         }

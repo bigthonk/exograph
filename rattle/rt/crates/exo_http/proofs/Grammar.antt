@@ -14,8 +14,8 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, not, take, true, ℕ,
     ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌, ◌>◌, ◌⊎◌, ◌||◌
 from native.List use
-    drop-length, drop-take, get_elem?, get_elem?-eq-get_or, get_or, length-map, length-replicate, length-set,
-    replicate, set, take-length
+    drop-length, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length-map, length-replicate, length-set,
+    replicate, set, take-append-drop, take-length, take_of_length-le
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_at
 from std.List use append-nil, append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse
 from std.Option use none, some
@@ -831,6 +831,72 @@ whole_fits bytes max len found = whole_cases bytes max len (find_byte bytes LF) 
 pub empty_of_length : (bytes : List ℕ) → length bytes ≡ 0 → bytes ≡ []
 empty_of_length [] _ = refl
 empty_of_length (_ ∷ _) same = absurd (grind only same)
+
+-- Taking at least the length leaves the whole list.
+pub take_past : (bytes : List ℕ) (n : ℕ) → length bytes ≤ n → take n bytes ≡ bytes
+take_past bytes n past = take_of_length-le bytes past
+
+-- A miss in a prefix and a miss in the suffix is a miss in the whole list.
+pub find_split_none : (bytes : List ℕ) (start needle : ℕ)
+    → find_byte (take start bytes) needle ≡ None
+    → find_byte (drop start bytes) needle ≡ None
+    → find_byte bytes needle ≡ None
+find_split_none bytes zero needle _ miss =
+  let same : drop zero bytes ≡ bytes = refl in
+  rw same miss
+find_split_none [] (suc _) needle _ miss = miss
+find_split_none (b ∷ bs) (suc start) needle prefix suffix =
+  let head : eqb b needle ≡ false =
+    grind only (prefix, find_cons b (take start bs) needle) in
+  let tail_prefix : find_byte (take start bs) needle ≡ None =
+    grind only (prefix, find_cons b (take start bs) needle, head) in
+  let tail : find_byte bs needle ≡ None =
+    find_split_none bs start needle tail_prefix suffix in
+  find_cons b bs needle ∙ rw head (ap shift_found tail)
+
+-- A miss in a prefix and a hit in the suffix is that hit, shifted by the prefix.
+pub find_split_some : (bytes : List ℕ) (start at needle : ℕ)
+    → start ≤ length bytes
+    → find_byte (take start bytes) needle ≡ None
+    → find_byte (drop start bytes) needle ≡ Some at
+    → find_byte bytes needle ≡ Some (start + at)
+find_split_some bytes zero at needle _ _ hit =
+  let same : drop zero bytes ≡ bytes = refl in
+  let index : zero + at ≡ at = omega in
+  rw same hit ∙ ap Some (sym index)
+find_split_some [] (suc start) at needle room _ _ = absurd (omega only room)
+find_split_some (b ∷ bs) (suc start) at needle room prefix hit =
+  let head : eqb b needle ≡ false =
+    grind only (prefix, find_cons b (take start bs) needle) in
+  let tail_prefix : find_byte (take start bs) needle ≡ None =
+    grind only (prefix, find_cons b (take start bs) needle, head) in
+  let inside : start ≤ length bs = omega only room in
+  let later : find_byte bs needle ≡ Some (start + at) =
+    find_split_some bs start at needle inside tail_prefix hit in
+  let shifted : shift_found (find_byte bs needle) ≡ Some (suc start + at) =
+    ap shift_found later ∙ ap Some (omega) in
+  find_cons b bs needle ∙ rw head shifted
+
+-- The resume point names the same prefix as `scanned`, once a count past the end is clamped.
+pub clean_start : (bytes : List ℕ) (scanned start : ℕ)
+    → (scanned < length bytes → start ≡ scanned)
+    → (length bytes ≤ scanned → start ≡ length bytes)
+    → find_byte (take scanned bytes) LF ≡ None
+    → find_byte (take start bytes) LF ≡ None
+clean_start bytes scanned start before after clean =
+  by_bool (ltb scanned (length bytes))
+    (λ yes.
+      let same : start ≡ scanned = before (grind only yes) in
+      rw same clean)
+    (λ no.
+      let past : length bytes ≤ scanned = grind only no in
+      let start_is : start ≡ length bytes = after past in
+      let whole : take scanned bytes ≡ bytes = take_past bytes scanned past in
+      let kept : take start bytes ≡ bytes =
+        rw start_is (take-length bytes) in
+      let miss : find_byte bytes LF ≡ None =
+        subst (λ xs. find_byte xs LF ≡ None) whole clean in
+      subst (λ xs. find_byte xs LF ≡ None) (sym kept) miss)
 
 -- One header line changes the count of a name by one when the names agree.
 pub count_hit : (key value name : List ℕ) (rest : List (List ℕ × List ℕ))

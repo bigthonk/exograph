@@ -56,6 +56,7 @@ from Rattle.exo_http_rt.crate.needs use
     response-push_decimal-loop-at-preserved-goal, response-push_decimal-returns-goal,
     response-push_hex-loop-at-preserved-goal, response-push_hex-returns-goal,
     response-encode_chunk-returns-then-is_empty-goal, response-encode_chunk-returns-goal,
+    parse-scan_line-known-7, parse-scan_line-known-16, parse-scan_line-known-18, parse-scan_line-known-25,
     parse-parse_request_line-known-23, parse-parse_header_line-known-2, parse-parse_header_line-known-5,
     parse-parse_header_line-known-14, parse-parse_header_line-known-30, parse-parse_header_line-known-37,
     parse-parse_chunk_size-known-35, parse-parse_chunk_size-known-43,
@@ -64,7 +65,8 @@ from Rattle.exo_http_rt.crate.needs use
 from Rattle.exo_http_rt.crate.proofs.Grammar use
     ascii_of_target, ascii_of_token, below_pow10_20, below_pow16_16, byte_of_get, differ_lower, div_pow10,
     div_pow16, drop_after_set, drop_set, drop_take_same, drops_ows, empty_of_length, field_no, find_hit,
-    div_under, find_miss_snoc, find_some, hex_acc_done, hex_acc_none, hex_acc_over, hex_acc_step, hex_digit,
+    div_under, find_miss_snoc, find_some, find_split_none, find_split_some, clean_start, take_past,
+    hex_acc_done, hex_acc_none, hex_acc_over, hex_acc_step, hex_digit,
     hex_high, hex_low, hex_of_digit, hex_of_lower, hex_of_upper, keeps_ows, length_lower, list_eq_lengths,
     lower_agrees, not_hex, padded,
     padded_cons, padded_is_digits, padded16, padded16_cons, padded16_is_digits, pow10, pow16, rfc_diff, rfc_eq,
@@ -128,7 +130,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, take, true, ℕ,
     ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌*◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌||◌
-from native.List use drop, drop-length, get_elem?, get_or, length-set, length-take_of_le, set, take
+from native.List use drop, drop-length, get_elem?, get_or, length-drop, length-set, length-take_of_le, set, take
 from std.List use append-nil, append_assoc, reverse, reverse-reverse
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -417,33 +419,110 @@ parse-scan_line-overflow_sub-len known =
     | inr way ↦ absurd (grind only (known.if-has_cr.is, way.has_cr-is))
   ]
 
+-- A clean prefix and a hit in the suffix is the first LF of the whole slice.
+suffix_hit : (bytes : List ℕ) (scanned start at lf : ℕ) (tail : List ℕ)
+    → start ≤ length bytes
+    → (scanned < length bytes → start ≡ scanned)
+    → (length bytes ≤ scanned → start ≡ length bytes)
+    → find_byte (take scanned bytes) LF ≡ None
+    → tail ≡ drop start bytes
+    → find_byte tail LF ≡ Some at
+    → lf ≡ start + at
+    → find_byte bytes LF ≡ Some lf
+suffix_hit bytes scanned start at lf tail room before after clean tail_is hit same =
+  let prefix : find_byte (take start bytes) LF ≡ None =
+    clean_start bytes scanned start before after clean in
+  let dropped : find_byte (drop start bytes) LF ≡ Some at =
+    subst (λ xs. find_byte xs LF ≡ Some at) tail_is hit in
+  let found : find_byte bytes LF ≡ Some (start + at) =
+    find_split_some bytes start at LF room prefix dropped in
+  found ∙ ap Some (sym same)
+
+-- `start + at` stays inside the slice, so the saturating add does not wrap.
+suffix_room : (bytes tail : List ℕ) (start at : ℕ)
+    → start ≤ length bytes
+    → tail ≡ drop start bytes
+    → at < length tail
+    → start + at < length bytes
+suffix_room bytes tail start at room tail_is inside =
+  let sized : length tail ≡ length bytes - start =
+    ap length tail_is ∙ length-drop start bytes in
+  omega only (room, inside, sized)
+
+wide_sum {𝓁} : {space : ℕ} (bytes : List ℕ) (sum : ℕ)
+    → sum < length bytes
+    → 2 * length_in {𝓁} ℕ bytes < space
+    → space ≡ 2 ^ 64
+    → sum < 18446744073709551616
+wide_sum {space = space} bytes sum held room wide =
+  let size : 2 ^ 64 ≡ 18446744073709551616 = grind in
+  omega (held, room, wide, size)
+
 pub parse-scan_line-returns-then-len-max {𝓁} : parse-scan_line-returns-then-len-max-goal {𝓁}
 unfolding scan_line
-parse-scan_line-returns-then-len-max known =
+parse-scan_line-returns-then-len-max known = λ clean.
   let bytes = known.args.bytes.now in
   let max = known.args.max in
-  let lf = known.in-Some.field-0 in
+  let start = known.if-scanned-len.start in
+  let at = known.in-Some-find_byte.field-0 in
+  let lf = known.saturating_add-lf.result in
+  let room : start ≤ length bytes =
+    elim known.if-scanned-len.branch [
+      | inl way ↦ grind (way.if-scanned-len.is, way.start-is, known.len.ensures.value)
+      | inr way ↦ grind (way.start-is, way.len-start.ensures.value, known.len.ensures.value)
+    ] in
+  let tail_is : known.match-get.tail.now ≡ drop start bytes =
+    elim known.match-get.branch [
+      | inl got ↦
+          let dropped : got.in-Some.field-0.now ≡ drop start bytes =
+            grind (known.get.ensures.value, got.in-Some.is) in
+          ap (λ part. part.now) got.tail-is ∙ dropped
+      | inr missing ↦
+          absurd (missed known.get.ensures.value missing.in-None.is room)
+    ] in
+  let before : known.args.scanned < length bytes → start ≡ known.args.scanned =
+    λ yes. elim known.if-scanned-len.branch [
+      | inl way ↦ way.start-is
+      | inr way ↦ absurd (omega only (yes, way.if-scanned-len.is, known.len.ensures.value))
+    ] in
+  let after : length bytes ≤ known.args.scanned → start ≡ length bytes =
+    λ past. elim known.if-scanned-len.branch [
+      | inl way ↦ absurd (omega only (past, way.if-scanned-len.is, known.len.ensures.value))
+      | inr way ↦
+          let sized : way.len-start.result ≡ length bytes = grind way.len-start.ensures.value in
+          way.start-is ∙ sized
+    ] in
+  let tail_hit : find_byte known.match-get.tail.now LF ≡ Some at =
+    sym known.find_byte.ensures.value ∙ known.in-Some-find_byte.is in
+  let inside_tail : at < length known.match-get.tail.now = scan_hit tail_hit in
+  let sum_in : start + at < length bytes =
+    suffix_room bytes known.match-get.tail.now start at room tail_is inside_tail in
+  let wide : start + at < 18446744073709551616 =
+    wide_sum {𝓁} bytes (start + at) sum_in known.ranges.bytes-length known.wide_words.address_space in
+  let same : lf ≡ start + at =
+    grind (known.saturating_add-lf.ensures.value, wide) in
   let hit : find_byte bytes LF ≡ Some lf =
-    sym known.find_byte.ensures.value ∙ known.in-Some.is in
+    suffix_hit bytes known.args.scanned start at lf known.match-get.tail.now
+      room before after clean tail_is tail_hit same in
   let inside : lf < length bytes = scan_hit hit in
   let cr : known.if-lf-gt0.has_cr ≡ spec_cr bytes lf =
     elim known.if-lf-gt0.branch [
       | inl way ↦
           let prev : lf - 1 < length bytes = omega (way.if-lf-gt0.is, inside) in
-          elim way.match-get.branch [
+          elim way.match-get-then-lf-gt0.branch [
             | inl got ↦
                 let b = got.in-Some-get.field-0.now in
-                let at : get_elem? bytes (lf - 1) ≡ Some b =
-                  grind (way.get.ensures.value, got.in-Some-get.is) in
-                let same : get_or bytes (lf - 1) 0 ≡ b =
-                  byte_of_get bytes (lf - 1) b prev at in
-                let seen : way.match-get.has_cr ≡ eqb b CR =
+                let at_b : get_elem? bytes (lf - 1) ≡ Some b =
+                  grind (way.get-then-lf-gt0.ensures.value, got.in-Some-get.is) in
+                let seen_b : get_or bytes (lf - 1) 0 ≡ b =
+                  byte_of_get bytes (lf - 1) b prev at_b in
+                let seen : way.match-get-then-lf-gt0.has_cr ≡ eqb b CR =
                   got.has_cr-is ∙ got.has_cr.is in
                 let spec : spec_cr bytes lf ≡ eqb b CR =
-                  grind (way.if-lf-gt0.is, same) in
+                  grind (way.if-lf-gt0.is, seen_b) in
                 way.has_cr-is ∙ seen ∙ sym spec
             | inr missing ↦
-                absurd (missed way.get.ensures.value missing.in-None-get.is prev)
+                absurd (missed way.get-then-lf-gt0.ensures.value missing.in-None-get.is prev)
           ]
       | inr way ↦
           let gone : ltb 0 lf ≡ false = grind way.if-lf-gt0.is in
@@ -453,7 +532,7 @@ parse-scan_line-returns-then-len-max known =
     elim known.if-has_cr.branch [
       | inl way ↦
           let yes : spec_cr bytes lf ≡ true = sym cr ∙ way.if-has_cr.is in
-          way.len-is ∙ way.len.is ∙ sym (rw yes refl)
+          way.len-is ∙ way.len-2.is ∙ sym (rw yes refl)
       | inr way ↦
           let no : spec_cr bytes lf ≡ false = sym cr ∙ way.if-has_cr.is in
           way.len-is ∙ sym (rw no refl)
@@ -464,31 +543,69 @@ parse-scan_line-returns-then-len-max known =
 
 pub parse-scan_line-returns-then-not-has_cr {𝓁} : parse-scan_line-returns-then-not-has_cr-goal {𝓁}
 unfolding scan_line
-parse-scan_line-returns-then-not-has_cr known =
+parse-scan_line-returns-then-not-has_cr known = λ clean.
   let bytes = known.args.bytes.now in
   let max = known.args.max in
-  let lf = known.in-Some.field-0 in
+  let start = known.if-scanned-len.start in
+  let at = known.in-Some-find_byte.field-0 in
+  let lf = known.saturating_add-lf.result in
+  let room : start ≤ length bytes =
+    elim known.if-scanned-len.branch [
+      | inl way ↦ grind (way.if-scanned-len.is, way.start-is, known.len.ensures.value)
+      | inr way ↦ grind (way.start-is, way.len-start.ensures.value, known.len.ensures.value)
+    ] in
+  let tail_is : known.match-get.tail.now ≡ drop start bytes =
+    elim known.match-get.branch [
+      | inl got ↦
+          let dropped : got.in-Some.field-0.now ≡ drop start bytes =
+            grind (known.get.ensures.value, got.in-Some.is) in
+          ap (λ part. part.now) got.tail-is ∙ dropped
+      | inr missing ↦
+          absurd (missed known.get.ensures.value missing.in-None.is room)
+    ] in
+  let before : known.args.scanned < length bytes → start ≡ known.args.scanned =
+    λ yes. elim known.if-scanned-len.branch [
+      | inl way ↦ way.start-is
+      | inr way ↦ absurd (omega only (yes, way.if-scanned-len.is, known.len.ensures.value))
+    ] in
+  let after : length bytes ≤ known.args.scanned → start ≡ length bytes =
+    λ past. elim known.if-scanned-len.branch [
+      | inl way ↦ absurd (omega only (past, way.if-scanned-len.is, known.len.ensures.value))
+      | inr way ↦
+          let sized : way.len-start.result ≡ length bytes = grind way.len-start.ensures.value in
+          way.start-is ∙ sized
+    ] in
+  let tail_hit : find_byte known.match-get.tail.now LF ≡ Some at =
+    sym known.find_byte.ensures.value ∙ known.in-Some-find_byte.is in
+  let inside_tail : at < length known.match-get.tail.now = scan_hit tail_hit in
+  let sum_in : start + at < length bytes =
+    suffix_room bytes known.match-get.tail.now start at room tail_is inside_tail in
+  let wide : start + at < 18446744073709551616 =
+    wide_sum {𝓁} bytes (start + at) sum_in known.ranges.bytes-length known.wide_words.address_space in
+  let same : lf ≡ start + at =
+    grind (known.saturating_add-lf.ensures.value, wide) in
   let hit : find_byte bytes LF ≡ Some lf =
-    sym known.find_byte.ensures.value ∙ known.in-Some.is in
+    suffix_hit bytes known.args.scanned start at lf known.match-get.tail.now
+      room before after clean tail_is tail_hit same in
   let inside : lf < length bytes = scan_hit hit in
   let cr : known.if-lf-gt0.has_cr ≡ spec_cr bytes lf =
     elim known.if-lf-gt0.branch [
       | inl way ↦
           let prev : lf - 1 < length bytes = omega (way.if-lf-gt0.is, inside) in
-          elim way.match-get.branch [
+          elim way.match-get-then-lf-gt0.branch [
             | inl got ↦
                 let b = got.in-Some-get.field-0.now in
-                let at : get_elem? bytes (lf - 1) ≡ Some b =
-                  grind (way.get.ensures.value, got.in-Some-get.is) in
-                let same : get_or bytes (lf - 1) 0 ≡ b =
-                  byte_of_get bytes (lf - 1) b prev at in
-                let seen : way.match-get.has_cr ≡ eqb b CR =
+                let at_b : get_elem? bytes (lf - 1) ≡ Some b =
+                  grind (way.get-then-lf-gt0.ensures.value, got.in-Some-get.is) in
+                let seen_b : get_or bytes (lf - 1) 0 ≡ b =
+                  byte_of_get bytes (lf - 1) b prev at_b in
+                let seen : way.match-get-then-lf-gt0.has_cr ≡ eqb b CR =
                   got.has_cr-is ∙ got.has_cr.is in
                 let spec : spec_cr bytes lf ≡ eqb b CR =
-                  grind (way.if-lf-gt0.is, same) in
+                  grind (way.if-lf-gt0.is, seen_b) in
                 way.has_cr-is ∙ seen ∙ sym spec
             | inr missing ↦
-                absurd (missed way.get.ensures.value missing.in-None-get.is prev)
+                absurd (missed way.get-then-lf-gt0.ensures.value missing.in-None-get.is prev)
           ]
       | inr way ↦
           let gone : ltb 0 lf ≡ false = grind way.if-lf-gt0.is in
@@ -508,96 +625,232 @@ unfolding scan_line has_byte
 parse-scan_line-returns known =
   let bytes = known.args.bytes.now in
   let max = known.args.max in
-  let lf = known.in-Some.field-0 in
+  let start = known.if-scanned-len.start in
+  let at = known.in-Some-find_byte.field-0 in
+  let lf = known.saturating_add-lf.result in
   let len = known.if-has_cr.len in
-  let hit : find_byte bytes LF ≡ Some lf =
-    sym known.find_byte.ensures.value ∙ known.in-Some.is in
-  let inside : lf < length bytes = scan_hit hit in
-  let cr : known.if-lf-gt0.has_cr ≡ spec_cr bytes lf =
-    elim known.if-lf-gt0.branch [
-      | inl way ↦
-          let prev : lf - 1 < length bytes = omega (way.if-lf-gt0.is, inside) in
-          elim way.match-get.branch [
-            | inl got ↦
-                let b = got.in-Some-get.field-0.now in
-                let at : get_elem? bytes (lf - 1) ≡ Some b =
-                  grind (way.get.ensures.value, got.in-Some-get.is) in
-                let same : get_or bytes (lf - 1) 0 ≡ b =
-                  byte_of_get bytes (lf - 1) b prev at in
-                let seen : way.match-get.has_cr ≡ eqb b CR =
-                  got.has_cr-is ∙ got.has_cr.is in
-                let spec : spec_cr bytes lf ≡ eqb b CR =
-                  grind (way.if-lf-gt0.is, same) in
-                way.has_cr-is ∙ seen ∙ sym spec
-            | inr missing ↦
-                absurd (missed way.get.ensures.value missing.in-None-get.is prev)
-          ]
-      | inr way ↦
-          let gone : ltb 0 lf ≡ false = grind way.if-lf-gt0.is in
-          way.has_cr-is ∙ sym (rw gone refl)
+  let room : start ≤ length bytes =
+    elim known.if-scanned-len.branch [
+      | inl way ↦ grind (way.if-scanned-len.is, way.start-is, known.len.ensures.value)
+      | inr way ↦ grind (way.start-is, way.len-start.ensures.value, known.len.ensures.value)
     ] in
-  let yes : spec_cr bytes lf ≡ true = sym cr ∙ known.if-not-has_cr.is in
-  let positive : 0 < lf =
-    elim known.if-lf-gt0.branch [
-      | inl way ↦ way.if-lf-gt0.is
-      | inr way ↦ absurd (grind only (way.has_cr-is, known.if-not-has_cr.is))
-    ] in
-  let sized : len ≡ lf - 1 =
-    elim known.if-has_cr.branch [
-      | inl way ↦ way.len-is ∙ way.len.is
-      | inr way ↦ absurd (grind only (way.if-has_cr.is, known.if-not-has_cr.is))
-    ] in
-  let room : len ≤ length bytes = omega (sized, inside, positive) in
-  let content : known.match-get-2.content.now ≡ take len bytes =
-    elim known.match-get-2.branch [
-      | inl way ↦
-          let picked : way.in-Some-get-2.field-0.now ≡ take len bytes =
-            grind (known.get-2.ensures.value, way.in-Some-get-2.is) in
-          ap (λ part. part.now) way.content-is ∙ picked
+  let tail_is : known.match-get.tail.now ≡ drop start bytes =
+    elim known.match-get.branch [
+      | inl got ↦
+          let dropped : got.in-Some.field-0.now ≡ drop start bytes =
+            grind (known.get.ensures.value, got.in-Some.is) in
+          ap (λ part. part.now) got.tail-is ∙ dropped
       | inr missing ↦
-          absurd (missed known.get-2.ensures.value missing.in-None-get-2.is room)
+          absurd (missed known.get.ensures.value missing.in-None.is room)
     ] in
-  let found : known.find_byte-2.result ≡ find_byte (take len bytes) CR =
-    known.find_byte-2.ensures.value ∙ ap (λ part. find_byte part CR) content in
-  let fits : ltb max (lf - 1) ≡ false = grind (known.if-len-max.is, sized) in
+  let before : known.args.scanned < length bytes → start ≡ known.args.scanned =
+    λ yes. elim known.if-scanned-len.branch [
+      | inl way ↦ way.start-is
+      | inr way ↦ absurd (omega only (yes, way.if-scanned-len.is, known.len.ensures.value))
+    ] in
+  let after : length bytes ≤ known.args.scanned → start ≡ length bytes =
+    λ past. elim known.if-scanned-len.branch [
+      | inl way ↦ absurd (omega only (past, way.if-scanned-len.is, known.len.ensures.value))
+      | inr way ↦
+          let sized : way.len-start.result ≡ length bytes = grind way.len-start.ensures.value in
+          way.start-is ∙ sized
+    ] in
+  let tail_hit : find_byte known.match-get.tail.now LF ≡ Some at =
+    sym known.find_byte.ensures.value ∙ known.in-Some-find_byte.is in
+  let inside_tail : at < length known.match-get.tail.now = scan_hit tail_hit in
+  let sum_in : start + at < length bytes =
+    suffix_room bytes known.match-get.tail.now start at room tail_is inside_tail in
+  let wide : start + at < 18446744073709551616 =
+    wide_sum {𝓁} bytes (start + at) sum_in known.ranges.bytes-length known.wide_words.address_space in
+  let same : lf ≡ start + at =
+    grind (known.saturating_add-lf.ensures.value, wide) in
+  let hit_of : (clean : find_byte (take known.args.scanned bytes) LF ≡ None)
+      → find_byte bytes LF ≡ Some lf =
+    λ clean. suffix_hit bytes known.args.scanned start at lf known.match-get.tail.now
+      room before after clean tail_is tail_hit same in
+  let cr_of : (hit : find_byte bytes LF ≡ Some lf)
+      → known.if-lf-gt0.has_cr ≡ spec_cr bytes lf =
+    λ hit.
+      let inside : lf < length bytes = scan_hit hit in
+      elim known.if-lf-gt0.branch [
+        | inl way ↦
+            let prev : lf - 1 < length bytes = omega (way.if-lf-gt0.is, inside) in
+            elim way.match-get-then-lf-gt0.branch [
+              | inl got ↦
+                  let b = got.in-Some-get.field-0.now in
+                  let at_b : get_elem? bytes (lf - 1) ≡ Some b =
+                    grind (way.get-then-lf-gt0.ensures.value, got.in-Some-get.is) in
+                  let seen_b : get_or bytes (lf - 1) 0 ≡ b =
+                    byte_of_get bytes (lf - 1) b prev at_b in
+                  let seen : way.match-get-then-lf-gt0.has_cr ≡ eqb b CR =
+                    got.has_cr-is ∙ got.has_cr.is in
+                  let spec : spec_cr bytes lf ≡ eqb b CR =
+                    grind (way.if-lf-gt0.is, seen_b) in
+                  way.has_cr-is ∙ seen ∙ sym spec
+              | inr missing ↦
+                  absurd (missed way.get-then-lf-gt0.ensures.value missing.in-None-get.is prev)
+            ]
+        | inr way ↦
+            let gone : ltb 0 lf ≡ false = grind way.if-lf-gt0.is in
+            way.has_cr-is ∙ sym (rw gone refl)
+      ] in
   elim known.if-is_some.branch [
-    | inl way ↦
+    | inl way ↦ rw way.value-is (λ clean.
+        let hit : find_byte bytes LF ≡ Some lf = hit_of clean in
+        let inside : lf < length bytes = scan_hit hit in
+        let cr : known.if-lf-gt0.has_cr ≡ spec_cr bytes lf = cr_of hit in
+        let yes : spec_cr bytes lf ≡ true = sym cr ∙ known.if-not-has_cr.is in
+        let positive : 0 < lf =
+          elim known.if-lf-gt0.branch [
+            | inl held ↦ held.if-lf-gt0.is
+            | inr held ↦ absurd (grind only (held.has_cr-is, known.if-not-has_cr.is))
+          ] in
+        let sized : len ≡ lf - 1 =
+          elim known.if-has_cr.branch [
+            | inl held ↦ held.len-is ∙ held.len-2.is
+            | inr held ↦ absurd (grind only (held.if-has_cr.is, known.if-not-has_cr.is))
+          ] in
+        let fits_len : len ≤ length bytes = omega (sized, inside, positive) in
+        let content : known.match-get-2.content.now ≡ take len bytes =
+          elim known.match-get-2.branch [
+            | inl got ↦
+                let picked : got.in-Some-get-2.field-0.now ≡ take len bytes =
+                  grind (known.get-2.ensures.value, got.in-Some-get-2.is) in
+                ap (λ part. part.now) got.content-is ∙ picked
+            | inr missing ↦
+                absurd (missed known.get-2.ensures.value missing.in-None-get-2.is fits_len)
+          ] in
+        let found : known.find_byte-2.result ≡ find_byte (take len bytes) CR =
+          known.find_byte-2.ensures.value ∙ ap (λ part. find_byte part CR) content in
+        let fits : ltb max (lf - 1) ≡ false = grind (known.if-len-max.is, sized) in
         let seen : known.is_some.result ≡ true = way.if-is_some.is in
         let present : has_byte (take len bytes) CR ≡ true =
           grind (known.is_some.ensures.value, seen, found) in
         let present_at : has_byte (take (lf - 1) bytes) CR ≡ true =
           rw (sym sized) present in
-        rw way.value-is (rw hit (rw (yes, fits, present_at) refl))
-    | inr way ↦
-        let seen : known.is_some.result ≡ false = way.if-is_some.is in
-        let absent : has_byte (take len bytes) CR ≡ false =
-          grind (known.is_some.ensures.value, seen, found) in
-        let absent_at : has_byte (take (lf - 1) bytes) CR ≡ false =
-          rw (sym sized) absent in
-        rw way.value-is (rw hit (rw (yes, fits, absent_at, sized) refl))
+        rw hit (rw (yes, fits, present_at) refl))
+    | inr way ↦ rw way.value-is (
+        let lf_in : lf < length bytes = omega only (same, sum_in) in
+        let positive : 0 < lf =
+          elim known.if-lf-gt0.branch [
+            | inl held ↦ held.if-lf-gt0.is
+            | inr held ↦ absurd (grind only (held.has_cr-is, known.if-not-has_cr.is))
+          ] in
+        let sized_len : len ≡ lf - 1 =
+          elim known.if-has_cr.branch [
+            | inl held ↦ held.len-is ∙ held.len-2.is
+            | inr held ↦ absurd (grind only (held.if-has_cr.is, known.if-not-has_cr.is))
+          ] in
+        let positive_len : len + 2 ≤ length bytes = omega (lf_in, positive, sized_len) in
+        (positive_len, λ clean.
+          let hit : find_byte bytes LF ≡ Some lf = hit_of clean in
+          let inside : lf < length bytes = scan_hit hit in
+          let cr : known.if-lf-gt0.has_cr ≡ spec_cr bytes lf = cr_of hit in
+          let yes : spec_cr bytes lf ≡ true = sym cr ∙ known.if-not-has_cr.is in
+          let positive : 0 < lf =
+            elim known.if-lf-gt0.branch [
+              | inl held ↦ held.if-lf-gt0.is
+              | inr held ↦ absurd (grind only (held.has_cr-is, known.if-not-has_cr.is))
+            ] in
+          let sized : len ≡ lf - 1 =
+            elim known.if-has_cr.branch [
+              | inl held ↦ held.len-is ∙ held.len-2.is
+              | inr held ↦ absurd (grind only (held.if-has_cr.is, known.if-not-has_cr.is))
+            ] in
+          let fits_len : len ≤ length bytes = omega (sized, inside, positive) in
+          let content : known.match-get-2.content.now ≡ take len bytes =
+            elim known.match-get-2.branch [
+              | inl got ↦
+                  let picked : got.in-Some-get-2.field-0.now ≡ take len bytes =
+                    grind (known.get-2.ensures.value, got.in-Some-get-2.is) in
+                  ap (λ part. part.now) got.content-is ∙ picked
+              | inr missing ↦
+                  absurd (missed known.get-2.ensures.value missing.in-None-get-2.is fits_len)
+            ] in
+          let found : known.find_byte-2.result ≡ find_byte (take len bytes) CR =
+            known.find_byte-2.ensures.value ∙ ap (λ part. find_byte part CR) content in
+          let fits : ltb max (lf - 1) ≡ false = grind (known.if-len-max.is, sized) in
+          let seen : known.is_some.result ≡ false = way.if-is_some.is in
+          let absent : has_byte (take len bytes) CR ≡ false =
+            grind (known.is_some.ensures.value, seen, found) in
+          let absent_at : has_byte (take (lf - 1) bytes) CR ≡ false =
+            rw (sym sized) absent in
+          rw hit (rw (yes, fits, absent_at, sized) refl)))
   ]
+
+-- The suffix search, with a clean prefix, is the first LF of the whole slice.
+scan_start {𝓁} : (known : parse-scan_line-known-7 {𝓁})
+    → known.if-scanned-len.start ≤ length known.args.bytes.now
+scan_start known =
+  elim known.if-scanned-len.branch [
+    | inl way ↦ grind (way.if-scanned-len.is, way.start-is, known.len.ensures.value)
+    | inr way ↦ grind (way.start-is, way.len-start.ensures.value, known.len.ensures.value)
+  ]
+
+scan_tail {𝓁} : (known : parse-scan_line-known-7 {𝓁})
+    → known.match-get.tail.now ≡ drop known.if-scanned-len.start known.args.bytes.now
+scan_tail known =
+  let room : known.if-scanned-len.start ≤ length known.args.bytes.now = scan_start known in
+  elim known.match-get.branch [
+    | inl got ↦
+        let dropped : got.in-Some.field-0.now ≡ drop known.if-scanned-len.start known.args.bytes.now =
+          grind (known.get.ensures.value, got.in-Some.is) in
+        ap (λ part. part.now) got.tail-is ∙ dropped
+    | inr missing ↦
+        absurd (missed known.get.ensures.value missing.in-None.is room)
+  ]
+
+scan_miss {𝓁} : (known : parse-scan_line-known-7 {𝓁})
+    → find_byte (take known.args.scanned known.args.bytes.now) LF ≡ None
+    → find_byte known.args.bytes.now LF ≡ None
+scan_miss known clean =
+  let bytes = known.args.bytes.now in
+  let start = known.if-scanned-len.start in
+  let before : known.args.scanned < length bytes → start ≡ known.args.scanned =
+    λ yes. elim known.if-scanned-len.branch [
+      | inl way ↦ way.start-is
+      | inr way ↦ absurd (omega only (yes, way.if-scanned-len.is, known.len.ensures.value))
+    ] in
+  let after : length bytes ≤ known.args.scanned → start ≡ length bytes =
+    λ past. elim known.if-scanned-len.branch [
+      | inl way ↦ absurd (omega only (past, way.if-scanned-len.is, known.len.ensures.value))
+      | inr way ↦
+          let sized : way.len-start.result ≡ length bytes = grind way.len-start.ensures.value in
+          way.start-is ∙ sized
+    ] in
+  let prefix : find_byte (take start bytes) LF ≡ None =
+    clean_start bytes known.args.scanned start before after clean in
+  let tail_miss : find_byte (drop start bytes) LF ≡ None =
+    let found : known.find_byte.result ≡ find_byte known.match-get.tail.now LF =
+      known.find_byte.ensures.value in
+    let none : known.find_byte.result ≡ None = known.in-None-find_byte.is in
+    subst (λ xs. find_byte xs LF ≡ None) (scan_tail known) (sym found ∙ none) in
+  find_split_none bytes start LF prefix tail_miss
 
 pub parse-scan_line-returns-in-None {𝓁} : parse-scan_line-returns-in-None-goal {𝓁}
 unfolding scan_line
 parse-scan_line-returns-in-None known =
-  let bytes = known.args.bytes.now in
-  let max = known.args.max in
-  let miss : find_byte bytes LF ≡ None =
-    sym known.find_byte.ensures.value ∙ known.in-None.is in
-  let sized : known.len.result ≡ length bytes = known.len.ensures.value in
   elim known.if-len-saturating_add.branch [
-    | inl way ↦
-        let long : known.saturating_add.result < known.len.result =
+    | inl way ↦ rw way.value-is (λ clean.
+        let bytes = known.args.bytes.now in
+        let max = known.args.max in
+        let miss : find_byte bytes LF ≡ None = scan_miss known clean in
+        let sized : known.len-in-None.result ≡ length bytes = known.len-in-None.ensures.value in
+        let long : known.saturating_add.result < known.len-in-None.result =
           way.if-len-saturating_add.is in
         let too : ltb (max + 1) (length bytes) ≡ true =
           grind (long, sized, known.saturating_add.ensures) in
-        rw way.value-is (rw miss (rw too refl))
-    | inr way ↦
-        let short : known.len.result ≤ known.saturating_add.result =
+        rw miss (rw too refl))
+    | inr way ↦ rw way.value-is (λ clean.
+        let bytes = known.args.bytes.now in
+        let max = known.args.max in
+        let miss : find_byte bytes LF ≡ None = scan_miss known clean in
+        let sized : known.len-in-None.result ≡ length bytes = known.len-in-None.ensures.value in
+        let short : known.len-in-None.result ≤ known.saturating_add.result =
           way.if-len-saturating_add.is in
         let fits : ltb (max + 1) (length bytes) ≡ false =
           grind (short, sized, known.saturating_add.ensures) in
-        rw way.value-is (rw miss (rw fits refl))
+        rw miss (rw fits refl))
   ]
 
 -- A found separator is inside the slice, so the slices on either side fit.
@@ -1486,13 +1739,15 @@ parse-impl-Parser-take_line-returns known =
          grind way.end-self,
          λ line same. absurd (grind only (same, way.value-is)))
     | inr (inr (inr (inr way))) ↦
-        let found : scan_line known.rest.result.now known.args.max ≡ (1, way.in-Whole.len) =
+        let shown : (way.in-Whole.len + 2 ≤ length known.rest.result.now)
+            × ((find_byte (take known.args.self.old.scanned known.rest.result.now) LF ≡ None)
+               → scan_line known.rest.result.now known.args.max ≡ (1, way.in-Whole.len)) =
           grind (known.scan_line.ensures.value, way.in-Whole.is) in
+        let room : way.in-Whole.len + 2 ≤ length known.rest.result.now = shown.0 in
         let sized : length known.rest.result.now + known.args.self.old.pos ≡ length known.args.self.old.buf =
           known.rest.ensures.value in
         let inside : known.args.self.old.pos < length known.args.self.old.buf =
-          whole_room known.rest.result.now known.args.max way.in-Whole.len
-            known.args.self.old.pos (length known.args.self.old.buf) found sized in
+          omega only (room, sized) in
         let positive : 0 < way.saturating_add.result =
           grind way.saturating_add.ensures.bounds in
         let advanced : known.args.self.old.pos < known.args.self.new.pos =

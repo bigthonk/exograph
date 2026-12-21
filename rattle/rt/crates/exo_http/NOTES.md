@@ -13,7 +13,7 @@ the `#[test]` functions.
   makes the standard derives total. The crate does not use a crate-wide `#![total]`.
 - The RFC 9112 twins live in `specs/Rfc9112.antt`. Parser leaves are proved equal to those
   twins: `trim_ows`, `is_token_byte`, `is_token`, `find_byte`, `parse_decimal`,
-  `is_target`, `strip_prefix_ignore_case`, `scan_line`, `parse_request_line`,
+  `is_target`, `strip_prefix_ignore_case`, `parse_request_line`,
   `parse_header_line`, `parse_chunk_size`, `Headers::count`, `Headers::one`, and
   `framing_of`.
 - Response serialization is proved equal to the twins: `reason`, `bodiless`, `managed`,
@@ -21,6 +21,9 @@ the `#[test]` functions.
   and `encode_full`. A successful `encode_head` is the status line, the accepted fields,
   the body delimiter, `connection`, `date`, and the final CRLF. A refused head is error 1
   or 2, and `encode_full` returns that same refusal.
+- `scan_line` resumes at `scanned`. When that prefix holds no LF, the result is the RFC
+  9112 line. A finished `Whole` line also keeps `len + 2` inside the slice, for every
+  `scanned`.
 - The parser is bounded. `Parser` has the ghost invariant `pos ≤ length buf`. `rest` and
   `buffered` say how that cursor relates to the buffer. A finished line advances `pos`.
 - `parse_request` promises `used ≤ length input` when it returns a whole request. The
@@ -53,8 +56,12 @@ inputs: whole requests, pipelined requests, unfinished requests, the twin's refu
 table, small head limits, request-line and header pieces, and both parsers fed in one
 piece, in two pieces, and one byte at a time. Each head those feeds produce is compared
 in full: method, target, path, query, authority, version, framing, keep-alive, expect,
-and every header. Response bytes cover version, keep-alive, each delimiter and a date,
-plus chunk encoding and event lines. Event comparisons cover an `event` name, and an
+and every header. The parse cases include `OPTIONS *`, `HTTPS://`, `http://?x`, and a
+header value with a tab and bytes at or above `0x80`. Response bytes cover version,
+keep-alive, each delimiter and a date, statuses 100 to 999 and the refusals outside
+that range, mixed-case and invalid names, a managed header with an invalid value, an
+invalid date, and values with a tab, a byte at or above `0x80`, or `0x7f`, plus chunk
+encoding and event lines. `BadStatus` and `BadHeader` are compared as those two errors. Event comparisons cover an `event` name, and an
 `event` or `id` that holds CR, LF or NUL, which the encoder leaves out. Policy checks
 cover allowed hosts, the bearer token and its refusals, `hosts_served` for loopback, the
 unspecified address, the IPv6 bound addresses `2001:db8::1` and `fe80::1:0:0:1`, and a
@@ -69,9 +76,9 @@ server tests start the server on `127.0.0.1:0` and speak to it over a loopback s
 
 - `Handler`, `Ticket` and `Stream` require `Drop`, because a native type is linear unless
   it can be dropped. The twin's dialect drops every type.
-- `scan_line` clamps a `scanned` count that is past the end of the slice, so the prover
-  can see the loop index stays in range. The twin starts at `scanned` and its loop stops
-  at the end of the slice, so both give the same answer for every count.
+- `scan_line` resumes at `scanned`, clamped to the end of the slice. The twin starts at
+  `scanned` and its loop stops at the end of the slice, so both give the same answer for
+  every count. When the skipped prefix holds no LF, that answer is the RFC 9112 line.
 - `ascii_string` uses `to_owned` where the twin uses `to_string`. Both copy the same
   ASCII bytes.
 
