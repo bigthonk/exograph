@@ -432,22 +432,24 @@ impl Inner {
             };
             let rows = store.after(after, limit)?;
             let mut last = after;
-            if resumed {
-                // `seq` has no holes, so a first event past `after + 1` means the ones
-                // between were pruned; so does a head past `after` with nothing kept.
-                // From 0 too: a file's first `seq` is 1.
-                let skipped_to = match rows.first() {
-                    Some((first, _)) if *first > after + 1 => Some(first - 1),
-                    None if head > after => Some(head),
-                    _ => None,
-                };
-                if let Some(seq) = skipped_to {
-                    items.push(Item::Gap { cursor: at(seq) });
-                    last = seq;
-                }
+            // `seq` is given out with no holes, so a hole in what is kept was pruned:
+            // before the first row (a prefix, `MAX_EVENTS`), or between two rows (a
+            // session's oldest past `PER_SESSION`, or one past `KEEP`). Each is a gap,
+            // as is a head past `after` with nothing kept. From 0 too: a file's first
+            // `seq` is 1. Read from the oldest kept, the first hole is no one's gap.
+            if resumed && rows.is_empty() && head > after {
+                items.push(Item::Gap { cursor: at(head) });
+                last = head;
             }
+            let mut holes_are_gaps = resumed;
             let caught_up = rows.len() < limit;
             for (seq, recorded) in rows {
+                if holes_are_gaps && seq > last + 1 {
+                    items.push(Item::Gap {
+                        cursor: at(seq - 1),
+                    });
+                }
+                holes_are_gaps = true;
                 last = seq;
                 if let Some(event) = recorded.and_then(|r| viewer.view(seq, &r)) {
                     items.push(Item::Event {

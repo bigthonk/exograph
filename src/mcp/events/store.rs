@@ -75,11 +75,16 @@ pub struct EventStore {
 
 impl EventStore {
     /// Opens the event file at `path` for appending, making it, and `index/`, when they
-    /// are missing. A file that is damaged or holds something else is made again.
+    /// are missing. A file that is damaged or holds something else is made again. Only
+    /// `index/` is made, never the root above it: a root deleted under a running server
+    /// is not made again by recording a call.
     pub fn open_or_create(path: &Path) -> Result<EventStore> {
         if let Some(dir) = path.parent() {
-            crate::util::create_private_dir_all(dir)
-                .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
+            match crate::util::create_private_dir(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(Error::io(format!("create {}", dir.display()), e)),
+            }
         }
         match EventStore::open(path) {
             Ok(Some(store)) => return Ok(store),
@@ -318,6 +323,8 @@ fn create(path: &Path) -> Result<()> {
     let made = make_whole(&creating).and_then(|()| match std::fs::hard_link(&creating, path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        // Another process made it first: its file is the one, never replaced.
+        Err(_) if path.exists() => Ok(()),
         // A file system without hard links.
         Err(_) => std::fs::rename(&creating, path).map_err(|e| {
             Error::io(
@@ -393,6 +400,9 @@ fn remove_stale_creations(path: &Path) {
 struct FileId {
     dev: u64,
     ino: u64,
+    /// When the file was made, where the file system says: an inode number freed by
+    /// `rm -rf index/` and given to the new file does not make it the old one.
+    born: Option<std::time::SystemTime>,
 }
 
 impl FileId {
@@ -403,6 +413,7 @@ impl FileId {
         Some(FileId {
             dev: meta.dev(),
             ino: meta.ino(),
+            born: meta.created().ok(),
         })
     }
 

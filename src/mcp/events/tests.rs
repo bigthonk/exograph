@@ -346,6 +346,78 @@ fn a_searchs_query_is_shown_only_to_who_reads_every_vault_it_covered() {
     for who in ["person:alice", "agent:alice-bot"] {
         assert_eq!(summary_for(&args, Err(&failed), who), None, "{who}");
     }
+    // So could a failed search under the caller's default, or one whose answer lists
+    // no vaults searched while notes were in scope.
+    let args = json!({"query": "salary bands"});
+    let no_list = json!({"more": false, "hits": []});
+    for outcome in [Err(&failed), Ok(&no_list)] {
+        for who in ["person:alice", "agent:alice-bot"] {
+            assert_eq!(summary_for(&args, outcome, who), None, "{who}");
+        }
+    }
+    // A failed search of code alone, or of named vaults alice reads, covered no other.
+    let code = json!({"query": "fn main", "scope": ["code"]});
+    let named = json!({"query": "pricing", "vault": ["org", "person/alice"]});
+    for args in [code, named] {
+        assert!(
+            summary_for(&args, Err(&failed), "person:alice").is_some(),
+            "{args}"
+        );
+    }
+}
+
+/// The same, with the answer of a real `search`: the owner of an agent that searched
+/// a vault the owner does not read is not shown the query; the agent is.
+#[test]
+fn a_real_searchs_query_is_cut_by_the_vaults_it_searched() {
+    let o = org();
+    let bot = caller("agent:alice-bot");
+    let mut ctx = Ctx::open_as(o.t.root.clone(), Some(bot.clone()), false).unwrap();
+    let args = json!({"query": "everyword", "scope": ["notes"]});
+    let answer = call_tool(&mut ctx, "search", &args).unwrap();
+    let searched = strings_of(&answer["vaults"]);
+    assert!(searched.contains(&"team/secret".to_string()), "{answer}");
+    let recorded = Recorded::of(&o.t.root, &call("search", &args, Ok(&answer), Some(&bot)));
+    let summary = |who: &str| {
+        viewer(&o.t.root, who)
+            .view(1, &recorded)
+            .unwrap()
+            .args_summary
+    };
+    assert_eq!(summary("person:alice"), None);
+    assert_eq!(summary("agent:alice-bot").as_deref(), Some("everyword"));
+}
+
+fn strings_of(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A note place with no vault (no tool answers one; a hand-made body might) is shown
+/// to no viewer, and neither is what was counted under it.
+#[test]
+fn a_note_with_no_vault_is_counted_for_no_one() {
+    let o = org();
+    let answer = json!({"more": false, "vaults": ["org"], "hits": [
+        {"loc": {"note": "plans.md", "checksum": format!("sha256:{}", "0".repeat(64)), "line_id": "000000000001"},
+         "scope": "notes", "score": 1.0},
+        {"loc": note_loc("org", "handbook.md", "000000000002"), "scope": "notes", "score": 0.5}
+    ]});
+    let args = json!({"query": "q"});
+    let alice = caller("person:alice");
+    let recorded = Recorded::of(&o.t.root, &call("search", &args, Ok(&answer), Some(&alice)));
+    let event = viewer(&o.t.root, "person:alice")
+        .view(1, &recorded)
+        .unwrap();
+    assert_eq!(event.counts.unwrap().hits, Some(1));
+    assert_eq!(shown_vaults(&event), BTreeSet::from(["org".to_string()]));
 }
 
 #[test]
@@ -900,8 +972,23 @@ fn flush_returns_once_every_event_handed_over_is_written() {
         .unwrap()
         .head()
         .unwrap();
-    assert_eq!(head + (dropped() - before), 2_000);
+    // Other tests share the recorder and may drop events too: what this file lacks
+    // is at most what the process dropped meanwhile.
+    assert!(head + (dropped() - before) >= 2_000, "{head} written");
     assert!(head > 0);
+}
+
+/// Recording into a root that was deleted makes `index/` under no new root: the root
+/// stays gone.
+#[test]
+fn a_deleted_root_is_not_made_again_by_recording() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let path = root.join("index").join(EVENTS_FILE);
+    assert!(EventStore::open_or_create(&path).is_err());
+    assert!(!root.exists(), "recording made {}", root.display());
+    std::fs::create_dir(&root).unwrap();
+    assert!(EventStore::open_or_create(&path).is_ok());
 }
 
 /// Only a recorder makes the file, whole: a reader that finds none, or no `index/`,
@@ -1199,6 +1286,40 @@ fn events_pruned_past_a_cursor_at_zero_are_a_gap() {
     );
 }
 
+/// Pruning a session's oldest event (or one past `KEEP`) leaves a hole between kept
+/// events; a reader that goes past one is told of a gap there, not only before its
+/// first row.
+#[test]
+fn a_hole_pruned_inside_what_is_kept_is_a_gap() {
+    let (_tmp, path) = temp_events();
+    let mut store = EventStore::open_or_create(&path).unwrap();
+    let epoch = store.epoch().to_string();
+    let now = now_millis();
+    // seq 2 is session `busy`'s first event, 1 and 3 to 5 another session's. Then
+    // `busy` goes past its bound, and its oldest, seq 2, is pruned.
+    let mut events = vec![bare("other", now), bare("busy", now)];
+    events.extend((0..3).map(|_| bare("other", now)));
+    store.append(&events, now).unwrap();
+    let flood: Vec<Recorded> = (0..PER_SESSION).map(|_| bare("busy", now)).collect();
+    store.append(&flood, now).unwrap();
+    // `busy`'s first event, seq 2, is gone; 1 and 3 are kept.
+    let kept: Vec<u64> = store.after(0, 4).unwrap().iter().map(|(s, _)| *s).collect();
+    assert_eq!(kept, [1, 3, 4, 5]);
+    let hub = EventHub::at(path.clone());
+    let replay = hub
+        .replay(&alice(), Some(&Cursor::new(&epoch, 0)), 3)
+        .unwrap();
+    let cursors: Vec<String> = replay
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Gap { cursor } => format!("gap {}", cursor.seq()),
+            other => other.cursor().seq().to_string(),
+        })
+        .collect();
+    assert_eq!(cursors, ["1", "gap 2", "3", "4"]);
+}
+
 /// What a subscription queued is handed out only while the viewer it was cut for is
 /// at most `RECHECK` old: past that the viewer is asked for again, and a viewer who
 /// changed gets the queue cut again, one who may no longer watch gets nothing more.
@@ -1253,6 +1374,64 @@ fn queued_events_are_cut_again_for_a_viewer_who_changed_or_withheld() {
             other => panic!("expected the refusal, got {other:?}"),
         }
         assert!(sub.next().await.is_none());
+    });
+}
+
+/// A reach that narrows while events are queued (alice leaves the platform team): the
+/// queued events are cut again to the vaults she reads now.
+#[test]
+fn queued_events_are_cut_again_for_a_narrowed_reach() {
+    use std::sync::atomic::AtomicU8;
+    let (_tmp, path) = temp_events();
+    let now = now_millis();
+    let mut found = bare("hub-test", now);
+    found.tool = "read".into();
+    found.subject = Some(Place::note(
+        Some("team/platform".into()),
+        "oncall.md".into(),
+        None,
+    ));
+    let mut first = bare("hub-test", now);
+    first.tool = "first".into();
+    EventStore::open_or_create(&path)
+        .unwrap()
+        .append(&[first, found], now)
+        .unwrap();
+    let before = crate::store::Config::parse(ORG).unwrap();
+    let after = crate::store::Config::parse(
+        &ORG.replace("[people.alice]\nteams = [\"platform\"]", "[people.alice]"),
+    )
+    .unwrap();
+    let state = Arc::new(AtomicU8::new(0));
+    let source = {
+        let state = state.clone();
+        move || {
+            let config = if state.load(Ordering::SeqCst) == 0 {
+                &before
+            } else {
+                &after
+            };
+            Viewer::new(config, &chain("person:alice"))
+        }
+    };
+    let hub = EventHub::at(path.clone());
+    runtime().block_on(async {
+        let mut sub = hub.subscribe(source, Start::Oldest).unwrap();
+        assert_eq!(
+            tool_of(&next_item(&mut sub, Duration::from_secs(10)).await),
+            "first"
+        );
+        // Queued with its place in team/platform; then she leaves the team.
+        state.store(1, Ordering::SeqCst);
+        tokio::time::sleep(hub::RECHECK + Duration::from_millis(100)).await;
+        let Item::Event { event, .. } = next_item(&mut sub, Duration::from_secs(10)).await else {
+            panic!("expected the read");
+        };
+        assert_eq!(event.tool, "read");
+        assert_eq!(
+            event.subject, None,
+            "the queued event kept a place she no longer reads"
+        );
     });
 }
 
@@ -1480,7 +1659,17 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
         let mut bob = hub
             .subscribe(viewer(&o.t.root, "person:bob"), Start::Now)
             .unwrap();
-        let mut last = None;
+        // One call first, untimed: its event makes the file. In this test binary the
+        // recorder thread is shared by every test, and the first event of each of their
+        // roots makes a file too, so the making waits in line behind theirs. The budget
+        // is for calls of a root that records; `tests/live_events.rs` times a first call
+        // too, in processes of its own.
+        let warm = run(&handler, "status", json!({})).await;
+        assert!(warm.is_ok(), "{warm:?}");
+        let Item::Event { cursor, .. } = next_item(&mut sub, Duration::from_secs(10)).await else {
+            panic!("the first call's event");
+        };
+        let mut last = Some(cursor);
         let calls = [
             (
                 "search",
@@ -1673,11 +1862,9 @@ fn recording_does_not_wait_while_the_file_is_locked() {
         record(root, &call("search", &args, Ok(&answer), Some(&alice)));
     }
     let spent = started.elapsed();
-    assert!(
-        spent < Duration::from_millis(250),
-        "200 calls waited {spent:?}"
-    );
-    std::thread::sleep(Duration::from_millis(300));
+    // Far below the recorder's busy timeout (`store::BUSY`), which a waiting call
+    // would have spent.
+    assert!(spent < Duration::from_secs(1), "200 calls waited {spent:?}");
     assert_eq!(
         EventStore::open_existing(&path)
             .unwrap()

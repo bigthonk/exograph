@@ -361,7 +361,10 @@ fn vaults_of<'a>(places: impl IntoIterator<Item = &'a Place>) -> Vec<String> {
     let set: BTreeSet<String> = places
         .into_iter()
         .filter(|p| p.kind == PlaceKind::Note)
-        .filter_map(|p| p.vault.clone())
+        // A note with no vault (no answer gives one; a hand-made body might) is counted
+        // under "", which is no vault id: no viewer reads it, so no one is shown the
+        // count.
+        .map(|p| p.vault.clone().unwrap_or_default())
         .collect();
     set.into_iter().collect()
 }
@@ -516,8 +519,16 @@ fn summary_of(
                 named.iter().filter(|v| !v.contains('*')).cloned().collect();
             let searched = answer.and_then(|a| a.get("vaults"));
             vaults.extend(strings(searched));
-            // A glob whose vaults no answer lists (the call failed) could be any vault.
-            let unknown = searched.is_none() && named.iter().any(|v| v.contains('*'));
+            // With no list of the vaults searched (the call failed, or notes were not
+            // searched), a search that may have looked in notes, under a glob or the
+            // caller's default, could have covered any vault the caller reads.
+            let notes = match args.get("scope") {
+                Some(scope) => strings(Some(scope)).iter().any(|s| s == "notes"),
+                None => true,
+            };
+            let unknown = searched.is_none()
+                && notes
+                && (named.is_empty() || named.iter().any(|v| v.contains('*')));
             Summary {
                 text: query,
                 scope: Scope {
@@ -768,8 +779,14 @@ fn write_batch(
         Ok(()) => Ok(()),
         Err(e) if e.is_damaged_index() => {
             // Derived and disposable: made again, and the batch written to the new file.
-            open.remove(path);
-            EventStore::remove(path)?;
+            // Only when the path still names the damaged file: one another process
+            // already made in its place is used, not deleted.
+            let damaged_here = open
+                .remove(path)
+                .is_some_and(|(store, _)| store.is_current());
+            if damaged_here {
+                EventStore::remove(path)?;
+            }
             let mut store = EventStore::open_or_create(path)?;
             store.append(events, super::now_millis())?;
             open.insert(path.to_path_buf(), (store, Instant::now()));

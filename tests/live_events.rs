@@ -21,6 +21,9 @@ use serde_json::{Value, json};
 
 /// The budget of `docs/ui/DESIGN.md`, section 12: a call's event on screen within this.
 const BUDGET: Duration = Duration::from_millis(500);
+/// How long a viewer who must see nothing is watched, once the viewer who may has
+/// the event: twice the budget, and many polls of the file.
+const QUIET: Duration = Duration::from_secs(1);
 /// How long a server may take to answer. Generous: the suite runs many processes.
 const ANSWER: Duration = Duration::from_secs(60);
 
@@ -144,6 +147,66 @@ fn within_budget(rx: &Receiver<Received>, answered: Instant, tool: &str) -> Even
 // stdio
 // ---------------------------------------------------------------------------
 
+/// A call of each of the eight tools, a write among them, and one that fails.
+fn every_tool() -> Vec<(&'static str, Value)> {
+    vec![
+        ("status", json!({})),
+        ("search", json!({"query": "Thursday", "scope": ["notes"]})),
+        ("read", json!({"note": "handbook.md", "vault": "org"})),
+        ("links", json!({"note": "handbook.md", "vault": "org"})),
+        ("map", json!({})),
+        ("symbol", json!({"op": "definitions", "name": "deploy"})),
+        ("history", json!({"op": "log"})),
+        (
+            "note_append",
+            json!({"note": "log.md", "title": "Log", "observations": [
+                {"category": "fact", "text": "Deploys need a pelican", "provenance": "stated",
+                 "unsourced": "the owner said so"}]}),
+        ),
+        ("read", json!({"note": "nowhere.md", "vault": "org"})),
+    ]
+}
+
+/// The vault and the path of a note place.
+fn note(p: &exograph::mcp::events::Place) -> (Option<&str>, Option<&str>) {
+    (p.vault.as_deref(), p.note.as_deref())
+}
+
+/// What the event of `tool` must say, given the MCP answer `frame`: the operation, the
+/// outcome, a time, and the places the answer named.
+fn check_event(event: &Event, tool: &str, frame: &Value) {
+    assert_eq!(event.tool, tool);
+    let ok = frame.get("error").is_none() && frame["result"]["isError"] != json!(true);
+    assert_eq!(event.ok, ok, "{tool}: {frame}");
+    assert!(event.ms < ANSWER.as_millis() as u64, "{tool}: {}", event.ms);
+    if !ok {
+        assert!(event.error.is_some(), "{tool}: a failure names its code");
+        return;
+    }
+    match tool {
+        "read" | "links" => {
+            let subject = event.subject.as_ref().expect("the note the call was about");
+            assert_eq!(note(subject), (Some("org"), Some("handbook.md")), "{tool}");
+        }
+        "search" => assert!(
+            event
+                .touched
+                .iter()
+                .any(|p| note(p) == (Some("org"), Some("handbook.md"))),
+            "search: {:?}",
+            event.touched
+        ),
+        "note_append" => {
+            let write = event.write.as_ref().expect("a write");
+            assert_eq!(write.note, "log.md");
+            assert_eq!(write.line_ids.len(), 1);
+            let text = serde_json::to_string(event).unwrap();
+            assert!(!text.contains("pelican"), "the text is never recorded");
+        }
+        _ => {}
+    }
+}
+
 struct StdioServer {
     child: Child,
     /// `None` once closed.
@@ -238,18 +301,12 @@ fn a_stdio_agents_calls_reach_its_owner_within_the_budget() {
     let alice = subscribe(&root, "person:alice");
     let bob = subscribe(&root, "person:bob");
     let mut server = StdioServer::start(root.dir(), "agent:alice-assistant", Some("person:alice"));
-    let calls = [
-        ("status", json!({})),
-        ("search", json!({"query": "Thursday", "scope": ["notes"]})),
-        ("read", json!({"note": "handbook.md", "vault": "org"})),
-        ("search", json!({"query": "deploys"})),
-        ("read", json!({"note": "nowhere.md", "vault": "org"})),
-    ];
-    for (tool, arguments) in calls {
+    for (tool, arguments) in every_tool() {
         let frame = server.request("tools/call", json!({"name": tool, "arguments": arguments}));
         let answered = Instant::now();
         assert!(frame["result"].is_object(), "{frame}");
         let event = within_budget(&alice, answered, tool);
+        check_event(&event, tool, &frame);
         assert_eq!(event.transport, Transport::Stdio);
         assert_eq!(
             event.chain,
@@ -259,14 +316,9 @@ fn a_stdio_agents_calls_reach_its_owner_within_the_budget() {
             ])
         );
         assert_eq!(event.client.as_deref(), Some("live-e2e 0.1"));
-        assert_eq!(
-            event.ok,
-            frame["result"]["isError"] != json!(true),
-            "{frame}"
-        );
     }
     assert!(
-        bob.recv_timeout(Duration::from_millis(300)).is_err(),
+        bob.recv_timeout(QUIET).is_err(),
         "bob sees none of alice's agent's calls"
     );
 }
@@ -452,12 +504,7 @@ fn an_http_agents_calls_reach_its_owner_within_the_budget() {
         Some(&session),
         &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
     );
-    let calls = [
-        ("status", json!({})),
-        ("search", json!({"query": "Thursday"})),
-        ("read", json!({"note": "handbook.md", "vault": "org"})),
-    ];
-    for (i, (tool, arguments)) in calls.into_iter().enumerate() {
+    for (i, (tool, arguments)) in every_tool().into_iter().enumerate() {
         let (_, message) = server.post(
             &token,
             Some(&session),
@@ -465,13 +512,14 @@ fn an_http_agents_calls_reach_its_owner_within_the_budget() {
                     "params": {"name": tool, "arguments": arguments}}),
         );
         let answered = Instant::now();
-        assert!(message.is_some(), "{tool} answers");
+        let message = message.unwrap_or_else(|| panic!("{tool} answers"));
         let event = within_budget(&alice, answered, tool);
+        check_event(&event, tool, &message);
         assert_eq!(event.transport, Transport::Http);
         assert_eq!(event.chain, Some(vec!["agent:alice-assistant".to_string()]));
     }
     assert!(
-        bob.recv_timeout(Duration::from_millis(300)).is_err(),
+        bob.recv_timeout(QUIET).is_err(),
         "bob sees none of alice's agent's calls"
     );
 }
@@ -706,9 +754,9 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
         ("status", Some(exograph::mcp::events::Via::Ui))
     );
     assert_eq!(ui.transport, Transport::Http);
-    assert!(next_call(&alice_rx, Duration::from_millis(300)).is_none());
+    assert!(next_call(&alice_rx, QUIET).is_none());
     assert!(
-        next_call(&bob_rx, Duration::from_millis(300)).is_none(),
+        next_call(&bob_rx, QUIET).is_none(),
         "bob sees none of alice's calls"
     );
 
@@ -913,7 +961,7 @@ fn over_http_the_trace_page_holds_what_the_stream_and_mcp_decide_for_each_caller
                 streamed.push(event);
             }
             assert!(
-                next_call(&rx, Duration::from_millis(300)).is_none(),
+                next_call(&rx, QUIET).is_none(),
                 "{caller}: the stream holds more than the page"
             );
             streamed.reverse();
@@ -992,4 +1040,54 @@ fn a_server_writes_the_events_of_its_last_calls_before_it_exits() {
         .unwrap()
         .expect("the event file was made");
     assert_eq!(store.head().unwrap(), 2);
+}
+
+/// A trace page's `newest` is where the stream picks up: the first event of
+/// `GET /api/events?from=<newest>` is the first call after the page, nothing missed or
+/// twice. A `before` of a file that was deleted and made again pages the new file and
+/// says `reset`.
+#[test]
+fn the_trace_hands_over_to_the_stream_and_says_when_the_file_is_new() {
+    let (_tmp, root) = root();
+    let alice = issue(root.dir(), "person:alice");
+    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    let mut agent = StdioServer::start(root.dir(), "person:alice", None);
+    for _ in 0..3 {
+        agent.request("tools/call", json!({"name": "status", "arguments": {}}));
+    }
+    recorded(&root, 3);
+    let (status, page) = trace(&server.addr, &alice, "?limit=2");
+    assert_eq!(status, 200, "{page}");
+    let newest = page["newest"].as_str().unwrap().to_string();
+    let older = page["older"].as_str().unwrap().to_string();
+    assert!(newest.ends_with("-3") && older.ends_with("-2"), "{page}");
+    let (status, _, rx) = open_stream(
+        &server.addr,
+        Some(&alice),
+        &format!("/api/events?from={newest}"),
+        None,
+        "GET",
+    );
+    assert_eq!(status, 200);
+    agent.request(
+        "tools/call",
+        json!({"name": "read", "arguments": {"note": "handbook.md", "vault": "org"}}),
+    );
+    let (_, id, event) = next_call(&rx, Duration::from_secs(10)).expect("the call after the page");
+    assert_eq!((event.tool.as_str(), event.seq), ("read", 4));
+    assert!(id.ends_with("-4"), "{id}");
+
+    // The event file is deleted under the running servers; the next call makes a new one.
+    let path = exograph::mcp::events::store::events_path(&root);
+    exograph::mcp::events::store::EventStore::remove(&path).unwrap();
+    agent.request("tools/call", json!({"name": "map", "arguments": {}}));
+    recorded(&root, 1);
+    let (status, page) = trace(&server.addr, &alice, &format!("?before={older}"));
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["reset"], json!(true), "{page}");
+    let events = page["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{page}");
+    assert_eq!(events[0]["tool"], "map");
+    let epoch_of = |cursor: &str| cursor.split('-').next().unwrap().to_string();
+    assert_ne!(epoch_of(page["newest"].as_str().unwrap()), epoch_of(&older));
 }
