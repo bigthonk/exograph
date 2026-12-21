@@ -143,8 +143,9 @@ manifest kind, as the twin's code does:
   language codes (`c` 1, `c_sharp` 2, `cpp` 3, `go` 4, `java` 5, `javascript` 6,
   `python` 7, `ruby` 8, `rust` 9, `tsx` 10, `typescript` 11). `ruby_name` gives
   `Gemfile`, `Rakefile`, `Guardfile` and `Vagrantfile`.
-- `recipe_lang path shebang`: the extension's language; otherwise a Ruby name gives
-  Ruby; otherwise the shebang's language.
+- `recipe_lang path shebang`: with an extension, its language (none for an unknown
+  one, and final); with no extension, a Ruby name gives Ruby; otherwise the shebang's
+  language.
 - `recipe_manifest path`: the code of `exo_syntax_rt`'s `manifest_kind` of the path.
 - `fits_text size max lang shebang manifest path`: `size ≤ max`, and the language and
   manifest kind are the ones the recipe gives for the path and shebang.
@@ -230,13 +231,17 @@ The pipeline:
     `api/pricing.proto` fits `notes/pricing.txt` (both have no language and no
     manifest), so a later run that finds the content only at the `.txt` path reuses
     the record with its proto rows, where a fresh `analyze` gives no API rows. The
-    same holds between any two of these extensions (`.yaml` and `.json` run different
-    parsers on the same bytes), and between them and any path with no language.
-  - `manifest_rows` gives a `requirements*.txt` file's dependencies the scope `dev`
-    when its base name contains `dev`, `test`, `lint` or `doc`, and `runtime`
-    otherwise. A record made at `requirements.txt` fits `requirements-dev.txt` (same
-    kind, no language), so a run that keeps it lists `runtime` rows where a fresh run
-    lists `dev` ones.
+    same holds between any two of the three readers (proto, YAML OpenAPI, JSON
+    OpenAPI) and between any of them and a path with no interface reader, whenever
+    both paths have no language and no manifest kind.
+  - `manifest_rows` gives the dependencies of a file of the `requirements` kind
+    (`requirements*.txt`, `*-requirements.txt`, `*_requirements.txt`, and any `.txt`
+    under a `requirements/` directory) the scope `dev` when its base name contains,
+    ignoring ASCII case, `dev`, `test`, `lint` or `doc`, and `runtime` otherwise. A
+    record made at `requirements.txt` fits `requirements-dev.txt` (same kind, no
+    language), so a run that keeps it lists `runtime` rows where a fresh run lists
+    `dev` ones. The common layout `requirements/base.txt` and `requirements/dev.txt`
+    meets it too.
 
   The twin does the same in both, so this port keeps it. Closing it needs what the
   rows read in the record (a cache format change) or a `fits` that compares it. Tests
@@ -332,7 +337,8 @@ The pipeline:
 
 `a_run_on_earlier_runs_gives_what_a_fresh_run_gives` is the tested form of "`update`
 of a changed tree equals `analyze` of that tree". It runs 200 rounds. Each round makes a
-random history of trees over 12 contents and one oversize content, with random
+random history of trees over 12 contents and one of 5000 bytes (oversize under the
+4096-byte limit, read as Rust text in the rounds with a 1 MiB limit), with random
 directories, names and extensions (the proto stays `.proto`, the OpenAPI document
 `.yaml`, and the only requirements path is `requirements.txt`, which avoids the two
 corners in the open goals). It runs each tree after the

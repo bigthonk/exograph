@@ -1755,10 +1755,11 @@ fn same_tells_records_and_inputs_apart() {
 const PRICING_PROTO: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n";
 const OPENAPI: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
 
-/// `fits` asks only for the same parser and manifest reader, but the interface rows
-/// also follow the path's extension (`.proto`, `.yaml`, `.json`). So a record made at
-/// `api/pricing.proto` fits `notes/pricing.txt`, and a run that keeps it lists the
-/// proto's rows for a path that a fresh run reads without any. The twin does the same
+/// `fits` asks for the class, the size and the same parser and manifest reader, but the
+/// interface rows also follow the path's extension (`.proto`, `.yaml`, `.json`). So a
+/// record made at `api/pricing.proto` fits `notes/pricing.txt`, and a run that keeps it
+/// lists the proto's rows for a path that a fresh run reads without any. The twin does
+/// the same
 /// (`differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too`); NOTES.md
 /// records it among the open goals.
 #[test]
