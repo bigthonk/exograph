@@ -189,8 +189,10 @@ fn the_twins_file_decodes_to_its_parts_and_encodes_back_byte_for_byte() {
     assert_eq!(parts.strings.ends(), p.strings.ends());
     for id in 0..p.strings.len() as u32 + 2 {
         assert_eq!(parts.strings.get(id), p.strings.get(id).as_bytes());
+        assert_eq!(parts.strings.opt(id), p.strings.opt(id).map(str::as_bytes));
         assert_eq!(parts.strings.find(p.strings.get(id).as_bytes()), p.strings.find(p.strings.get(id)));
     }
+    assert_eq!(parts.strings.opt(NONE), p.strings.opt(NONE).map(str::as_bytes));
     for probe in ["", "a", "org", "person/alex", "zzz", "\u{10ffff}"] {
         assert_eq!(parts.strings.lower_bound(probe.as_bytes()), p.strings.lower_bound(probe), "{probe}");
     }
@@ -423,6 +425,20 @@ fn obs_text_rs(o: &exo_notes::rows::ObsRow) -> String {
     )
 }
 
+fn rel_text(r: &RelRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {}",
+        r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found
+    )
+}
+
+fn rel_text_rs(r: &exo_notes::rows::RelRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {}",
+        r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found
+    )
+}
+
 #[unconfined]
 fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
     assert_eq!(text(&a.vault), b.vault(), "{what}");
@@ -500,16 +516,28 @@ fn both_gates_show_the_same_rows() {
                     &what,
                 );
                 same_loc(&gate.line_loc(*n, 0, None).unwrap(), &n_rs.line_loc(0, None), &what);
-                let incoming: Vec<(String, u32, u32)> =
-                    gate.incoming(*n).iter().map(|(f, r)| (text(gate.path(*f)), r.line, r.ord)).collect();
-                let incoming_rs: Vec<(String, u32, u32)> =
-                    n_rs.incoming().iter().map(|(f, r)| (String::from(f.path()), r.line, r.ord)).collect();
+                // The pointing note by vault and path (the fixture's paths repeat across
+                // vaults), and every column of the relation.
+                let incoming: Vec<String> = gate
+                    .incoming(*n)
+                    .iter()
+                    .map(|(f, r)| {
+                        let vault = text(gate.vault_name(gate.vault_of(*f).unwrap()));
+                        format!("{vault} {} {}", text(gate.path(*f)), rel_text(r))
+                    })
+                    .collect();
+                let incoming_rs: Vec<String> = n_rs
+                    .incoming()
+                    .iter()
+                    .map(|(f, r)| format!("{} {} {}", f.vault_name(), f.path(), rel_text_rs(r)))
+                    .collect();
                 assert_eq!(incoming, incoming_rs, "{what}");
                 let obs = gate.obs(*n);
                 assert_eq!(obs.len(), n_rs.obs().len(), "{what}");
-                for line in 0..12 {
-                    let at = gate.obs_at(*n, line).map(|o| (o.line, o.line_id));
-                    let at_rs = n_rs.obs_at(line).map(|o| (o.line, o.line_id));
+                let last = n_rs.obs().iter().map(|o| o.line).max().unwrap_or(0);
+                for line in 0..last + 3 {
+                    let at = gate.obs_at(*n, line).map(|o| obs_text(&o));
+                    let at_rs = n_rs.obs_at(line).map(obs_text_rs);
                     assert_eq!(at, at_rs, "{what} {line}");
                 }
                 for (o, o_rs) in obs.iter().zip(n_rs.obs()) {
@@ -580,11 +608,7 @@ fn both_gates_show_the_same_rows() {
                 let rels = gate.rels(*n);
                 assert_eq!(rels.len(), n_rs.rels().len(), "{what}");
                 for (r, r_rs) in rels.iter().zip(n_rs.rels()) {
-                    assert_eq!(
-                        (r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found),
-                        (r_rs.note, r_rs.line, r_rs.ord, r_rs.type_, r_rs.target, r_rs.to_note, r_rs.to_line_id, r_rs.at, r_rs.line_found),
-                        "{what}"
-                    );
+                    assert_eq!(rel_text(r), rel_text_rs(r_rs), "{what}");
                     let to = gate.target(*n, r).map(|t| text(gate.path(t)));
                     let to_rs = n_rs.target(r_rs).map(|t| String::from(t.path()));
                     assert_eq!(to, to_rs, "{what}");
