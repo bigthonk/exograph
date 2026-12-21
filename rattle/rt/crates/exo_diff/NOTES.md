@@ -21,9 +21,11 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
 - `hunks_apply(old, new, hunks)` equals `specs.reconstructs`. Applying those hunks to the
   old lines yields the new lines exactly when the result is true.
 - `diff_lines` ensures `specs.reconstructs old new result`. The hunks it returns rebuild
-  the new lines from the old lines.
+  the new lines from the old lines. `diff_lines_limited` ensures the same of
+  `result.hunks`.
 - `diff_lines` also ensures that equal contents give an empty hunk list, when both sides
   together have fewer than `i32::MAX` lines (`specs.same_bytes` and `specs.intern_fits`).
+  `diff_lines_limited` ensures the same of `result.hunks`.
   The twin returns a whole-file hunk when `intern` cannot number that many lines, so the
   identity clause is conditioned on `intern_fits`.
 - `same_bytes` equals `specs.same_bytes`. `intern_fits` equals `specs.intern_fits`.
@@ -101,8 +103,9 @@ differential tests are what checks them:
   particular hunks. The proof of `diff_lines` uses `hunks_apply`, and `checked_diff`
   falls back to one whole-file hunk if that check fails. The histogram, Myers, and
   indent passes are not themselves proved to produce those hunks.
-- `diff_lines_limited` reports the same cut and work count as the twin. Its contract
-  states the length bound only.
+- `diff_lines_limited` ensures the same reconstruction and identity clauses as
+  `diff_lines`. It does not ensure that the cut and the work count match the twin.
+  The differential tests compare those fields.
 - Blame matches the twin on a supplied history. `blame` and `blame_since` have no
   functional contract.
 
@@ -120,6 +123,5 @@ differential tests are what checks them:
 
 ## Size
 
-About 3577 lines of code, 781 lines of tests, 153 lines of specs, and 3904 lines of
-proofs. The proved build after the review fixes took 22 seconds. The test target passed,
-including the proof of the tests.
+About 3581 lines of code, 799 lines of tests, 153 lines of specs, and 3904 lines of
+proofs. The latest proved build and the test target both exited 0.

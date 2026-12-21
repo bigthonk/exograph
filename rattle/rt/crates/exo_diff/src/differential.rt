@@ -187,6 +187,18 @@ fn differential_more_pairs() {
     same_diff(b"x\ny\nz\n", b"x\ny\nz\n");
     same_diff(b"left\n", b"right\n");
     same_diff(b"a\nb\nc\nd\ne\nf\n", b"a\nc\ne\n");
+    same_diff(b"a\nb", b"a\nb\n");
+    same_diff(b"one\ntwo", b"one\ntwo\nthree");
+    same_diff(
+        b"fn a() {\n    one();\n}\n\nfn c() {\n    three();\n}\n",
+        b"fn a() {\n    one();\n}\n\nfn b() {\n    two();\n}\n\nfn c() {\n    three();\n}\n",
+    );
+    same_diff(b"x\nsame\nsame\ny\n", b"x\nsame\nsame\nsame\ny\n");
+    same_diff(b"start\na\nb\na\nend\n", b"start\na\nc\na\na\nend\n");
+    same_diff(
+        b"ab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\n",
+        b"ba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\nba\nab\n",
+    );
 }
 
 #[test]
@@ -538,10 +550,16 @@ fn differential_blame() {
     let mut twin = TwinMem {
         commits: copy_commits(&history),
     };
-    assert_eq!(
-        blame_since(&mut native, 2, BlameLimits::DEFAULT).ok(),
-        exo_diff::blame_since(&mut twin, 2, exo_diff::BlameLimits::DEFAULT).ok()
-    );
+    match (
+        blame_since(&mut native, 2, BlameLimits::DEFAULT),
+        exo_diff::blame_since(&mut twin, 2, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Ok(native_since), Ok(twin_since)) => assert_eq!(native_since, twin_since),
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("blame_since disagreed"),
+    }
 
     let mut native = NativeMem {
         commits: copy_commits(&history),

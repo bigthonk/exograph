@@ -84,6 +84,10 @@ pub fn diff_lines(old: &[u8], new: &[u8]) -> Vec<LineHunk>
 pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     requires { length old.now < 4294967295 }
     requires { length new.now < 4294967295 }
+    ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
+    ensures same {
+        specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
+    }
 {
     checked_diff(old, new, limits)
 }
