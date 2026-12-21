@@ -921,6 +921,34 @@ fn now_starts_after_what_is_recorded_and_a_cursor_resumes_after_it() {
     });
 }
 
+/// `Now` is where the file was when the subscription was made, not when it is first
+/// read: an event recorded in between is delivered.
+#[test]
+fn now_is_fixed_when_subscribing_not_at_the_first_read() {
+    let (_tmp, path) = temp_events();
+    record_into(&path, "before");
+    wait_for_seq(&path, 1);
+    let hub = EventHub::at(path.clone());
+    let mut sub = hub.subscribe(alice(), Start::Now);
+    record_into(&path, "between");
+    wait_for_seq(&path, 2);
+    runtime().block_on(async {
+        let item = next_item(&mut sub, Duration::from_secs(10)).await;
+        assert_eq!(tool_of(&item), "between");
+        assert_eq!(item.cursor().seq(), 2);
+    });
+    // With no file yet, whatever file comes is read from its start.
+    let (_tmp, path) = temp_events();
+    let hub = EventHub::at(path.clone());
+    let mut sub = hub.subscribe(alice(), Start::Now);
+    record_into(&path, "first");
+    wait_for_seq(&path, 1);
+    runtime().block_on(async {
+        let item = next_item(&mut sub, Duration::from_secs(10)).await;
+        assert_eq!(tool_of(&item), "first");
+    });
+}
+
 #[test]
 fn replay_pages_through_what_is_kept() {
     let (_tmp, path) = temp_events();
@@ -991,6 +1019,49 @@ fn a_file_made_anew_resets_a_subscriber_and_pruned_events_are_a_gap() {
     assert!(matches!(replay.items[0], Item::Reset { .. }));
 }
 
+/// A stream whose cursor was pruned past while it was open says so with a `gap` frame
+/// whose id is the cursor reading goes on from, then goes on with the events kept.
+#[test]
+fn a_stream_tells_of_pruned_events_with_a_gap_frame() {
+    let (_tmp, path) = temp_events();
+    record_into(&path, "seen");
+    wait_for_seq(&path, 1);
+    let epoch = EventStore::open_existing(&path)
+        .unwrap()
+        .unwrap()
+        .epoch()
+        .to_string();
+    let hub = EventHub::at(path.clone());
+    runtime().block_on(async {
+        let mut stream = sse::SseStream::new(hub.subscribe(alice(), Start::Now));
+        let opening = stream.next_frame().await.unwrap();
+        assert!(opening.starts_with(b"retry: "));
+        // Ten more events of one session than it keeps: seqs 2 to 11 are pruned at once.
+        let mut store = EventStore::open_or_create(&path).unwrap();
+        let now = now_millis();
+        let flood: Vec<Recorded> = (0..PER_SESSION + 10).map(|_| bare("flood", now)).collect();
+        store.append(&flood, now).unwrap();
+        assert_eq!(store.after(1, 1).unwrap()[0].0, 12);
+        let frame = tokio::time::timeout(Duration::from_secs(10), stream.next_frame())
+            .await
+            .expect("a frame in time")
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(frame.to_vec()).unwrap(),
+            format!("id: {epoch}-11\nevent: gap\ndata: {{\"cursor\":\"{epoch}-11\"}}\n\n")
+        );
+        let frame = tokio::time::timeout(Duration::from_secs(10), stream.next_frame())
+            .await
+            .expect("a frame in time")
+            .unwrap();
+        let text = String::from_utf8(frame.to_vec()).unwrap();
+        assert!(
+            text.starts_with(&format!("id: {epoch}-12\nevent: call\n")),
+            "{text}"
+        );
+    });
+}
+
 #[test]
 fn a_viewer_who_may_no_longer_watch_ends_the_subscription() {
     let (_tmp, path) = temp_events();
@@ -1046,6 +1117,13 @@ fn frames_follow_the_event_stream_format() {
     assert_eq!(
         &reset[..],
         b"id: 51c2-0\nevent: reset\ndata: {\"cursor\":\"51c2-0\"}\n\n"
+    );
+    let gap = sse::item_frame(&Item::Gap {
+        cursor: Cursor::new("51c2", 9),
+    });
+    assert_eq!(
+        &gap[..],
+        b"id: 51c2-9\nevent: gap\ndata: {\"cursor\":\"51c2-9\"}\n\n"
     );
     assert_eq!(&sse::heartbeat()[..], b": heartbeat\n\n");
     assert!(sse::opening().starts_with(b"retry: 1000\n"));
@@ -1204,8 +1282,7 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
     runtime().block_on(async {
         let mut sub = hub.subscribe(viewer(&o.t.root, "person:alice"), Start::Now);
         let mut bob = hub.subscribe(viewer(&o.t.root, "person:bob"), Start::Now);
-        // One poll of the empty file, so that `Now` is fixed before the first call.
-        let _ = tokio::time::timeout(Duration::from_millis(50), sub.next()).await;
+        let mut last = None;
         let calls = [
             (
                 "search",
@@ -1232,9 +1309,10 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
             assert_eq!(answered.is_ok(), ok, "{tool}: {answered:?}");
             let item = next_item(&mut sub, Duration::from_secs(10)).await;
             let latency = done.elapsed();
-            let Item::Event { event, .. } = item else {
+            let Item::Event { event, cursor } = item else {
                 panic!("{item:?}");
             };
+            last = Some(cursor);
             assert_eq!((event.tool.as_str(), event.ok), (tool, ok));
             assert_eq!(event.transport, Transport::Stdio);
             assert_eq!(event.chain, Some(vec!["agent:alice-bot".to_string()]));
@@ -1250,12 +1328,14 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
                 );
             }
         }
-        // Bob sees none of it.
+        // Bob, subscribed before the first call, reads past every one of them and is
+        // shown none.
         assert!(
-            tokio::time::timeout(Duration::from_millis(200), bob.next())
+            tokio::time::timeout(Duration::from_millis(500), bob.next())
                 .await
                 .is_err()
         );
+        assert_eq!(bob.cursor(), last);
     });
 }
 

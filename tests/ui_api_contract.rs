@@ -534,7 +534,7 @@ fn the_checker_refuses_what_the_contract_does_not_say() {
 
 /// `GET /api/events` frames carry `$defs/Event`: real calls of every tool, a write and
 /// a failure, recorded as the server records them and read back for the caller, are
-/// each checked strictly against it.
+/// each checked strictly against it, and for what that tool's answer gives.
 #[test]
 fn live_events_are_values_of_the_event_type() {
     use exograph::access::Chain;
@@ -556,15 +556,17 @@ fn live_events_are_values_of_the_event_type() {
         ("status", json!({})),
         (
             "note_append",
-            json!({"note": "pricing.md", "observations": [
+            json!({"note": "cents.md", "title": "Cents", "observations": [
                 {"category": "fact", "text": "Prices are in cents", "provenance": "stated",
                  "unsourced": "the owner said so"}]}),
         ),
         ("read", json!({"note": "nowhere.md"})),
     ];
     let caller = ctx.caller.clone();
+    let mut answered = Vec::new();
     for (tool, args) in &calls {
         let outcome = call_tool(&mut ctx, tool, args);
+        answered.push(outcome.is_ok());
         record(
             &f.t.root,
             &Call {
@@ -594,13 +596,99 @@ fn live_events_are_values_of_the_event_type() {
         std::thread::sleep(Duration::from_millis(10));
     };
     let mut contract = Contract::load();
-    for (item, (tool, _)) in events.iter().zip(&calls) {
+    let me = format!("person:{}", testkit::PRINCIPAL);
+    for (n, (item, (tool, _))) in events.iter().zip(&calls).enumerate() {
         let Item::Event { event, .. } = item else {
             panic!("{item:?}");
         };
         assert_eq!(event.tool, *tool);
         let value = serde_json::to_value(event).unwrap();
         contract.assert_valid("Event", &value, tool);
+        // What each tool's event says, beyond its shape: who, the outcome, the timing,
+        // and the places, counts and subject that tool's answer gives.
+        assert_eq!(
+            event.chain.as_deref(),
+            Some(std::slice::from_ref(&me)),
+            "{value}"
+        );
+        assert_eq!((event.ok, event.ms), (answered[n], 3), "{value}");
+        let kinds = |kind: &str| {
+            event
+                .touched
+                .iter()
+                .filter(|p| serde_json::to_value(p).unwrap()["kind"] == kind)
+                .count()
+        };
+        let counts = event.counts.unwrap_or_default();
+        let subject = event
+            .subject
+            .as_ref()
+            .map(|p| serde_json::to_value(p).unwrap());
+        match n {
+            0 => {
+                assert!(counts.hits.is_some_and(|h| h > 0), "{value}");
+                assert!(kinds("note") > 0 && kinds("code") > 0, "{value}");
+                let ranks: Vec<u32> = event.touched.iter().filter_map(|p| p.rank).collect();
+                let expected: Vec<u32> = (1..=u32::try_from(ranks.len()).unwrap()).collect();
+                assert_eq!(ranks, expected, "{value}");
+            }
+            1 => {
+                let subject = subject.expect("a read names its note");
+                assert_eq!(
+                    (&subject["kind"], &subject["note"]),
+                    (&json!("note"), &json!("pricing.md"))
+                );
+                assert!(
+                    counts.lines.is_some_and(|l| l > 0) && kinds("note") > 0,
+                    "{value}"
+                );
+            }
+            2 => {
+                let subject = subject.expect("a read names its file");
+                assert_eq!(
+                    (&subject["kind"], &subject["repo"], &subject["path"]),
+                    (&json!("code"), &json!(REPO), &json!("src/price.rs"))
+                );
+            }
+            3 => assert!(
+                counts.edges.is_some_and(|e| e > 0) && !event.touched.is_empty(),
+                "{value}"
+            ),
+            4 => {
+                assert!(counts.hits.is_some_and(|h| h > 0), "{value}");
+                assert!(
+                    kinds("code") > 0 && kinds("code") == event.touched.len(),
+                    "{value}"
+                );
+            }
+            5 => {
+                assert!(kinds("commit") > 0, "{value}");
+                assert_eq!(
+                    counts.hits,
+                    Some(u32::try_from(kinds("commit")).unwrap()),
+                    "{value}"
+                );
+            }
+            6 => assert!(kinds("note") > 0 && kinds("code") > 0, "{value}"),
+            7 => assert!(
+                event.touched.is_empty() && event.counts.is_none(),
+                "{value}"
+            ),
+            8 => {
+                let write = event.write.as_ref().expect("a write is recorded");
+                assert_eq!((write.note.as_str(), write.line_ids.len()), ("cents.md", 1));
+                assert_eq!(counts.lines, Some(1));
+                assert!(
+                    !value.to_string().contains("in cents"),
+                    "the text is never kept"
+                );
+            }
+            9 => {
+                let error = event.error.as_ref().expect("a failure is recorded");
+                assert_eq!(error.code, "not_found");
+            }
+            _ => unreachable!(),
+        }
     }
     for name in ["Event", "EventCounts", "Place"] {
         assert!(

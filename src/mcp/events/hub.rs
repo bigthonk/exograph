@@ -96,7 +96,7 @@ impl fmt::Display for Cursor {
 /// Where a subscription starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
-    /// With the next event recorded.
+    /// With the first event recorded after the subscription is made.
     Now,
     /// With the oldest event the file keeps.
     Oldest,
@@ -214,18 +214,29 @@ impl EventHub {
     }
 
     /// A subscription for the viewer `source` gives, starting at `start`.
+    ///
+    /// [`Start::Now`] is fixed here, not at the first read: every event recorded after
+    /// this returns is delivered, however late the subscriber first reads. Fixing it
+    /// reads the file, so with [`Start::Now`] call this from a blocking thread.
     pub fn subscribe(&self, source: impl ViewerSource + 'static, start: Start) -> Subscription {
         self.subscribe_shared(Arc::new(source), start)
     }
 
     /// [`EventHub::subscribe`] with a source that is already shared.
     pub fn subscribe_shared(&self, source: Arc<dyn ViewerSource>, start: Start) -> Subscription {
+        let mut position = Position::at(start);
+        if position.start == Some(Start::Now) {
+            // On a failure the first read fixes it instead, and most likely fails too.
+            if let Ok(start) = self.inner.now() {
+                position = Position::at(start);
+            }
+        }
         Subscription {
             inner: self.inner.clone(),
             source,
             head: self.inner.head.subscribe(),
             state: Arc::new(Mutex::new(State {
-                position: Position::at(start),
+                position,
                 queue: VecDeque::new(),
                 failure: None,
                 ended: false,
@@ -283,6 +294,17 @@ impl Inner {
             *reader = None;
         }
         outcome
+    }
+
+    /// Where [`Start::Now`] starts at this moment: after the newest event of the file,
+    /// or with its oldest when there is no file yet (whatever file comes is new).
+    fn now(&self) -> Result<Start> {
+        self.with_store(|store| {
+            Ok(match store {
+                Some(store) => Start::After(Cursor::new(store.epoch(), store.head()?)),
+                None => Start::Oldest,
+            })
+        })
     }
 
     /// Publishes the newest `seq` of the file, when it moved.

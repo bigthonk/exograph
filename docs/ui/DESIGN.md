@@ -940,7 +940,8 @@ event are cut to the viewer's current read reach. `note_append` text and
 event is omitted: no
 grey pulse, no tool name, no time. A write into a vault the viewer reads
 may include the new line ids. A refusal is shown only for a call the
-viewer is allowed to see. Before each event, and at least at every 15s
+viewer is allowed to see. Before each batch of events it reads from the
+file (at most 256, read and cut together), and at least at every 15s
 heartbeat, the server checks the credential, its parents, the chain and
 the reach again. On failure it ends the stream, and the page treats that
 as `401`. Reach cuts use the reach at send time.

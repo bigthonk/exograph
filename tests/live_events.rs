@@ -68,9 +68,9 @@ fn subscribe(root: &Root, viewer: &str) -> Receiver<Received> {
             .build()
             .unwrap();
         runtime.block_on(async move {
+            // `Now` is fixed when the subscription is made: every call from here on is
+            // delivered.
             let mut sub = hub.subscribe(viewer, Start::Now);
-            // Read once, so that `Now` is fixed before the test makes its first call.
-            let _ = tokio::time::timeout(Duration::from_millis(20), sub.next()).await;
             let _ = ready_tx.send(());
             while let Some(item) = sub.next().await {
                 if let Ok(Item::Event { event, .. }) = item {
@@ -656,12 +656,12 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
     );
     let (_, _, own_rx) = open_stream(&server.addr, Some(&alice), "/api/events?own=1", None, "GET");
     let (_, _, bob_rx) = open_stream(&server.addr, Some(&bob), "/api/events", None, "GET");
-    // The opening frame: the stream is open and has read the file once.
+    // The opening frame. The server subscribes before it sends the head, so every
+    // call made from here on is on each stream.
     for rx in [&alice_rx, &own_rx, &bob_rx] {
         let (_, opening) = rx.recv_timeout(ANSWER).unwrap().unwrap();
         assert!(opening.starts_with("retry: "), "{opening}");
     }
-    std::thread::sleep(Duration::from_millis(200));
 
     let mut agent = StdioServer::start(root.dir(), "agent:alice-assistant", Some("person:alice"));
     let mut ids = Vec::new();

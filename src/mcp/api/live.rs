@@ -90,17 +90,23 @@ pub(super) async fn events<B>(
         (None, None) => Start::Now,
     };
     let recheck = caller.recheck;
+    let hub = hub.clone();
     // The first check before any byte of the stream, so a caller who may not watch
-    // gets a plain error answer.
-    let first = recheck.clone();
-    let checked = tokio::task::spawn_blocking(move || first.viewer(own_calls).map(|_| ()))
-        .await
-        .unwrap_or_else(|e| Err(Error::internal(format!("checking the caller: {e}"))));
-    if let Err(e) = checked {
-        return api_error(super::status_of(e.code()), &e);
-    }
-    let source = move || recheck.viewer(own_calls);
-    let stream = sse::SseStream::new(hub.subscribe(source, start));
+    // gets a plain error answer. The subscription is made on the same blocking thread
+    // (it reads the file to fix `Start::Now`), before the answer's head: any call the
+    // client makes once it has the head is on the stream.
+    let subscribed = tokio::task::spawn_blocking(move || {
+        recheck.viewer(own_calls)?;
+        let source = move || recheck.viewer(own_calls);
+        Ok(hub.subscribe(source, start))
+    })
+    .await
+    .unwrap_or_else(|e| Err(Error::internal(format!("checking the caller: {e}"))));
+    let subscription = match subscribed {
+        Ok(subscription) => subscription,
+        Err(e) => return api_error(super::status_of(e.code()), &e),
+    };
+    let stream = sse::SseStream::new(subscription);
     let response = sse::response(sse::SseBody::new(stream));
     let (mut parts, body) = response.into_parts();
     parts.headers.insert(
