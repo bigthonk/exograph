@@ -236,7 +236,9 @@ pub fn intersect(a: &[u64], b: &[u64]) -> Vec<u64>
 
 /// The ids in either list. Both must be ascending; so is the result.
 #[total]
-pub fn union(a: &[u64], b: &[u64]) -> Vec<u64> {
+pub fn union(a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures { result ≡ twin.uni a.now b.now }
+{
     let mut out: Vec<u64> = Vec::new();
     let mut i = 0;
     let mut j = 0;
@@ -266,7 +268,9 @@ pub fn union(a: &[u64], b: &[u64]) -> Vec<u64> {
 
 /// The ids of `a` that are not in `b`. Both must be ascending; so is the result.
 #[total]
-pub fn difference(a: &[u64], b: &[u64]) -> Vec<u64> {
+pub fn difference(a: &[u64], b: &[u64]) -> Vec<u64>
+    ensures { result ≡ twin.diff a.now b.now }
+{
     let mut out: Vec<u64> = Vec::new();
     let mut j = 0;
     for &x in a {

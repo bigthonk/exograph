@@ -10,7 +10,7 @@ from Rattle.exo_text_rt.crate.given use
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Store use decimal
-from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset
+from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
 from Prim.Native.Nat use suc, zero
 from native.List use get_elem?
@@ -69,18 +69,25 @@ ids-intersect = record {
 
 abbrev pub ids-union {𝓁} : ids-union-given {𝓁, _}
 ids-union = record {
-  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now)
+      × (now.out ++ uni (drop now.i now.args.a.now) (drop now.j now.args.b.now) ≡ uni now.args.a.now now.args.b.now);
   loop-i-measure = λ now. (length now.a - now.i) + (length now.b - now.j);
-  loop-i-2 = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-i-2 = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now)
+      × (now.out ++ uni (drop now.i now.args.a.now) (drop now.j now.args.b.now) ≡ uni now.args.a.now now.args.b.now)
+      × ((drop now.i now.args.a.now ≡ []) ⊎ (drop now.j now.args.b.now ≡ []));
   loop-i-2-measure = λ now. length now.a - now.i;
-  loop-j = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now);
+  loop-j = λ now. (now.i ≤ length now.args.a.now) × (now.j ≤ length now.args.b.now)
+      × (now.out ++ uni (drop now.i now.args.a.now) (drop now.j now.args.b.now) ≡ uni now.args.a.now now.args.b.now)
+      × (drop now.i now.args.a.now ≡ []);
   loop-j-measure = λ now. length now.b - now.j;
 }
 
 abbrev pub ids-difference {𝓁} : ids-difference-given {𝓁, _}
 ids-difference = record {
-  loop-x = λ now. now.j ≤ length now.args.b.now;
-  loop-j = λ now. now.j ≤ length now.args.b.now;
+  loop-x = λ now. (now.j ≤ length now.args.b.now)
+      × (now.out ++ diff now.x-iterator (drop now.j now.args.b.now) ≡ diff now.args.a.now now.args.b.now);
+  loop-j = λ now. (now.j ≤ length now.args.b.now)
+      × (now.out ++ diff (now.x ∷ now.x-iterator) (drop now.j now.args.b.now) ≡ diff now.args.a.now now.args.b.now);
   loop-j-measure = λ now. length now.b - now.j;
 }
 

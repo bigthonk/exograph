@@ -93,3 +93,18 @@ inter (x ∷ xs) bs = cond (starts_with x (skip x bs)) (x ∷ inter xs (drop 1 (
 abbrev pub subset : List ℕ → List ℕ → Bool
 subset [] _ = true
 subset (x ∷ xs) bs = starts_with x (skip x bs) && subset xs (skip x bs)
+
+-- The members below `x` at the front of `bs`: what `skip x bs` drops.
+abbrev pub below : ℕ → List ℕ → List ℕ
+below _ [] = []
+below x (b ∷ bs) = cond (ltb b x) (b ∷ below x bs) []
+
+-- The twin of `union`: a merge that keeps one copy of a member of both lists.
+abbrev pub uni : List ℕ → List ℕ → List ℕ
+uni [] bs = bs
+uni (x ∷ xs) bs = below x bs ++ (x ∷ uni xs (cond (starts_with x (skip x bs)) (drop 1 (skip x bs)) (skip x bs)))
+
+-- The twin of `difference`.
+abbrev pub diff : List ℕ → List ℕ → List ℕ
+diff [] _ = []
+diff (x ∷ xs) bs = cond (starts_with x (skip x bs)) (diff xs (skip x bs)) (x ∷ diff xs (skip x bs))
