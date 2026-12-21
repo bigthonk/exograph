@@ -60,16 +60,16 @@ pub fn hex_digit(c: u8) -> Option<usize>
     }
 }
 
-/// Reads a pkt-line's four length bytes.
+/// Reads a pkt-line's four length bytes, the first the most significant digit.
 #[total]
-pub fn decode_head(head: &[u8; 4]) -> Result<Head, HeadError>
-    ensures value { result ≡ specs.head_of head.now }
+pub fn decode_head(d0: u8, d1: u8, d2: u8, d3: u8) -> Result<Head, HeadError>
+    ensures value { result ≡ specs.head_of4 d0 d1 d2 d3 }
     ensures bounded { (n : ℕ) → result ≡ Ok (types.HeadData n) → n ≤ 65516 }
 {
-    let a = hex_digit(head[0]);
-    let b = hex_digit(head[1]);
-    let c = hex_digit(head[2]);
-    let d = hex_digit(head[3]);
+    let a = hex_digit(d0);
+    let b = hex_digit(d1);
+    let c = hex_digit(d2);
+    let d = hex_digit(d3);
     let n = match (a, b, c, d) {
         (Some(a), Some(b), Some(c), Some(d)) => a * 4096 + b * 256 + c * 16 + d,
         _ => return Err(HeadError::NotHex),
@@ -108,9 +108,12 @@ pub enum Split {
     Line { head: Head, used: usize },
 }
 
-/// Splits the first pkt-line off `bytes`: total, and never past the end.
+/// Splits the first pkt-line off `bytes`: total, never past the end, and exactly the
+/// spec `split_of`: fewer than four bytes or a data line not all there is `Short`, a
+/// refused length is its error, and otherwise the line's head and length.
 #[total]
 pub fn split_pkt(bytes: &[u8]) -> Result<Split, HeadError>
+    ensures value { result ≡ specs.split_of bytes.now }
     ensures within {
         (head : types.pktline-Head) (used : ℕ) → result ≡ Ok (types.Line head used)
             → (4 ≤ used) × (used ≤ length bytes.now)
@@ -119,17 +122,11 @@ pub fn split_pkt(bytes: &[u8]) -> Result<Split, HeadError>
         (head : types.pktline-Head) (used n : ℕ) → result ≡ Ok (types.Line head used)
             → head ≡ types.HeadData n → (used ≡ n + 4) × (n ≤ 65516)
     }
-    ensures marker {
-        (head : types.pktline-Head) (used : ℕ) → result ≡ Ok (types.Line head used)
-            → specs.is_data head ≡ false → used ≡ 4
-    }
-    ensures short { result ≡ Ok types.Short → length bytes.now < 65520 }
 {
     if bytes.len() < 4 {
         return Ok(Split::Short);
     }
-    let head = [bytes[0], bytes[1], bytes[2], bytes[3]];
-    let h = decode_head(&head)?;
+    let h = decode_head(bytes[0], bytes[1], bytes[2], bytes[3])?;
     match h {
         Head::HeadData(n) => {
             if bytes.len() - 4 < n {
@@ -200,7 +197,7 @@ impl<R: Read + Drop> PktReader<R> {
             }
         }
         self.fill(&mut head[1..])?;
-        let h = match decode_head(&head) {
+        let h = match decode_head(head[0], head[1], head[2], head[3]) {
             Ok(h) => h,
             Err(e) => return Err(protocol(head_message(e))),
         };

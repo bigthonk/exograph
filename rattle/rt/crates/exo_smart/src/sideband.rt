@@ -104,6 +104,27 @@ impl Demux {
                 → (s : types.sideband-Step) → result ≡ Ok s → self.new.other_lines ≤ 1000000
         }
         ensures payload { result ≡ Ok types.Write → 2 ≤ length line.now }
+        ensures over {
+            result ≡ Err types.OverLimit → self.old.limit < self.old.written + (length line.now - 1)
+        }
+        ensures empty_line { length line.now ≡ 0 → result ≡ Err types.Unbanded }
+        ensures pack_line {
+            specs.band_of line.now ≡ Ok types.PackData → 2 ≤ length line.now
+                → self.old.written + (length line.now - 1) ≤ self.old.limit
+                → result ≡ Ok types.Write
+        }
+        ensures progress_line {
+            specs.band_of line.now ≡ Ok types.Progress → self.old.other_lines < 1000000
+                → result ≡ Ok types.Skip
+        }
+        ensures fatal_line {
+            specs.band_of line.now ≡ Ok types.Fatal
+                → (result ≡ Err types.ServerError) ⊎ (result ≡ Err types.TooManyLines)
+        }
+        ensures unknown_line {
+            specs.band_of line.now ≡ Err types.UnknownBand
+                → (result ≡ Err types.Unknown) ⊎ (result ≡ Err types.TooManyLines)
+        }
     {
         if line.is_empty() {
             return Err(StepError::Unbanded);

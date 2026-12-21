@@ -5,9 +5,9 @@ from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, ltb, true,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌
-from native.List use get_or
+from native.List use get_or, length
 from Rattle.exo_smart_rt.types use
-    pktline-Head, pktline-HeadError, HeadFlush, HeadDelim, HeadEnd, HeadData, NotHex, LengthThree, TooLong,
+    pktline-Head, pktline-HeadError, pktline-Split, Short, Line, HeadFlush, HeadDelim, HeadEnd, HeadData, NotHex, LengthThree, TooLong,
     sideband-Band, sideband-BandError, PackData, Progress, Fatal, NoBand, UnknownBand
 
 -- One hex digit, either case.
@@ -36,15 +36,30 @@ head_from (Some n) =
         (cond (eqb n 3) (Err LengthThree)
           (cond (ltb 65520 n) (Err TooLong) (Ok (HeadData (n - 4)))))))
 
+abbrev pub head_of4 : ℕ → ℕ → ℕ → ℕ → Result pktline-Head pktline-HeadError
+head_of4 a b c d = head_from (value4 (hex_value a) (hex_value b) (hex_value c) (hex_value d))
+
+-- The head that a pkt-line's first four bytes give.
 abbrev pub head_of : List ℕ → Result pktline-Head pktline-HeadError
-head_of h =
-  head_from (value4 (hex_value (get_or h 0 0)) (hex_value (get_or h 1 0)) (hex_value (get_or h 2 0)) (hex_value (get_or h 3 0)))
+head_of h = head_of4 (get_or h 0 0) (get_or h 1 0) (get_or h 2 0) (get_or h 3 0)
 
 abbrev pub is_data : pktline-Head → Bool
 is_data (HeadData _) = true
 is_data HeadFlush = false
 is_data HeadDelim = false
 is_data HeadEnd = false
+
+-- The first pkt-line of bytes in memory: `Short` until its head and data are all
+-- there, a refused head's error, or the head and the line's length.
+abbrev pub split_from : ℕ → Result pktline-Head pktline-HeadError → Result pktline-Split pktline-HeadError
+split_from _ (Err e) = Err e
+split_from len (Ok (HeadData n)) = cond (ltb len (n + 4)) (Ok Short) (Ok (Line (HeadData n) (n + 4)))
+split_from _ (Ok HeadFlush) = Ok (Line HeadFlush 4)
+split_from _ (Ok HeadDelim) = Ok (Line HeadDelim 4)
+split_from _ (Ok HeadEnd) = Ok (Line HeadEnd 4)
+
+abbrev pub split_of : List ℕ → Result pktline-Split pktline-HeadError
+split_of b = cond (ltb (length b) 4) (Ok Short) (split_from (length b) (head_of b))
 
 -- The band of a packfile line: its first byte.
 abbrev pub band_of : List ℕ → Result sideband-Band sideband-BandError

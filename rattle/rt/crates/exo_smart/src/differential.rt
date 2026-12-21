@@ -559,12 +559,19 @@ fn random_fetch(rng: &mut Rng) -> Vec<u8> {
 #[unconfined]
 fn random_pkt_streams_agree_with_the_twin() {
     let mut rng = Rng(0x9e3779b97f4a7c15);
-    for _ in 0..3000 {
+    for i in 0..3000 {
         let body = random_fetch(&mut rng);
         let limit = rng.below(40);
-        same_once(&fetched(&body, limit));
-        same_once(&listed(&body));
-        same_once(&advertised(&body));
+        if i % 10 == 0 {
+            // Every tenth also in reads of 7 and 1 bytes.
+            same(&fetched(&body, limit));
+            same(&listed(&body));
+            same(&advertised(&body));
+        } else {
+            same_once(&fetched(&body, limit));
+            same_once(&listed(&body));
+            same_once(&advertised(&body));
+        }
     }
 }
 
@@ -774,4 +781,146 @@ fn redirects_and_requests_agree_with_the_twin() {
             });
         }
     }
+}
+
+#[test]
+#[unconfined]
+fn limits_at_their_edges_agree_with_the_twin() {
+    // 1000 capability lines are read, 1001 are not; the flush is not one of them.
+    for n in [999, 1000, 1001] {
+        let mut body = pkt(b"version 2\n");
+        body.extend(pkt(b"ls-refs\n"));
+        body.extend(pkt(b"fetch\n"));
+        for _ in 0..n - 2 {
+            body.extend(pkt(b"x\n"));
+        }
+        body.extend_from_slice(b"0000");
+        same_once(&advertised(&body));
+    }
+    // Lines without pack data: progress, empty band-1 lines, and section lines.
+    for n in [999_998, 999_999, 1_000_000] {
+        for filler in [band(2, b"."), band(1, b"")] {
+            let mut body = pkt(b"packfile\n");
+            for _ in 0..n {
+                body.extend_from_slice(&filler);
+            }
+            body.extend(band(1, b"PACK"));
+            body.extend_from_slice(b"0000");
+            same_once(&fetched(&body, 100));
+        }
+        let mut body = pkt(b"acknowledgments\n");
+        let nak = pkt(b"NAK\n");
+        for _ in 0..n {
+            body.extend_from_slice(&nak);
+        }
+        body.extend_from_slice(b"0001");
+        body.extend(pkt(b"packfile\n"));
+        body.extend(band(1, b"PACK"));
+        body.extend_from_slice(b"0000");
+        same_once(&fetched(&body, 100));
+    }
+    // The longest pkt-line, and one byte more.
+    for len in [65516usize, 65517] {
+        let mut data = vec![1u8];
+        data.resize(len, b'x');
+        let n = len + 4;
+        let mut body = pkt(b"packfile\n");
+        body.extend_from_slice(format!("{:04x}", n).as_bytes());
+        body.extend_from_slice(&data);
+        body.extend_from_slice(b"0000");
+        same_once(&fetched(&body, 1 << 20));
+    }
+}
+
+/// A loopback server that answers each connection with the next of `responses`, after
+/// reading the whole request, and logs the requests.
+#[unconfined]
+fn serve(responses: Vec<Vec<u8>>) -> (u16, std::thread::JoinHandle<Vec<Vec<u8>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for response in responses {
+            let (mut conn, _) = match listener.accept() {
+                Ok(c) => c,
+                Err(_) => break,
+            };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("Content-Length: "))
+                        .next()
+                        .map(|v| v.parse::<usize>().unwrap())
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                match conn.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            requests.push(got);
+            let _ = conn.write_all(&response);
+            let _ = conn.shutdown(std::net::Shutdown::Write);
+        }
+        requests
+    });
+    (port, server)
+}
+
+#[test]
+#[unconfined]
+fn net_connections_agree_with_the_twin() {
+    let mut responses = Vec::new();
+    for (_, got) in EXCHANGES {
+        responses.push(unhex(got));
+    }
+    let wants: Vec<String> = vec!["75be2b9e77c36e64386aeaedb344e00a5ee22bd7".to_string()];
+    let mut sessions = Vec::new();
+    for which in 0..2 {
+        // The redirect, the advertisement, ls-refs, and the fetch with a have.
+        let served = vec![responses[0].clone(), responses[1].clone(), responses[2].clone(), responses[4].clone()];
+        let (port, server) = serve(served);
+        let url = format!("http://127.0.0.1:{port}/old.git");
+        let timeout = std::time::Duration::from_secs(10);
+        let mut steps = Vec::new();
+        let mut pack = Vec::new();
+        if which == 0 {
+            let connector = crate::NetConnector { store: exo_tls::exo_trust::TrustStore::default(), timeout, limit: timeout };
+            match crate::Remote::open(connector, &url) {
+                Err(e) => steps.push(format!("open: {e:?}")),
+                Ok(mut remote) => {
+                    steps.push(format!("open: {:?}", remote.capabilities()));
+                    steps.push(format!("ls-refs: {:?}", remote.ls_refs(&["refs/heads/", "refs/tags/", "refs/notes/"])));
+                    steps.push(format!("fetch: {:?}", remote.fetch(&wants, &[HAVE.to_string()], &mut pack, 1 << 20)));
+                }
+            }
+        } else {
+            let connector = exo_smart::NetConnector { store: exo_tls::exo_trust::TrustStore::default(), timeout, limit: timeout };
+            match exo_smart::Remote::open(connector, &url) {
+                Err(e) => steps.push(format!("open: {e:?}")),
+                Ok(mut remote) => {
+                    steps.push(format!("open: {:?}", remote.capabilities()));
+                    steps.push(format!("ls-refs: {:?}", remote.ls_refs(&["refs/heads/", "refs/tags/", "refs/notes/"])));
+                    steps.push(format!("fetch: {:?}", remote.fetch(&wants, &[HAVE.to_string()], &mut pack, 1 << 20)));
+                }
+            }
+        }
+        let requests = server.join().unwrap();
+        // The port is in each Host header; take it out before comparing.
+        let requests: Vec<String> = requests
+            .iter()
+            .map(|r| String::from_utf8_lossy(r).replace(&format!(":{port}"), ":PORT"))
+            .collect();
+        sessions.push((steps, pack, requests));
+    }
+    assert!(sessions[0].0.iter().all(|s| !s.contains("Err")), "{:?}", sessions[0].0);
+    assert_eq!(sessions[0].1, unhex(THIN));
+    assert_eq!(sessions[0], sessions[1]);
 }

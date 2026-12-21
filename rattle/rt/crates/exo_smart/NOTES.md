@@ -21,30 +21,41 @@ index, slice and cast in the library is proved in range, not checked at run time
 
 - `hex_digit` is `#[total]` and equals the spec `hex_value` (0-9, a-f, A-F), and a
   digit is below 16.
-- `decode_head` is `#[total]` and equals the spec `head_of`: the four digits read as one
-  number, 0, 1 and 2 are flush, delimiter and response end, 3 is refused, more than
-  65520 is refused, and otherwise `HeadData(n - 4)`. A data length is at most 65516.
-- `split_pkt` (the same decoding over bytes in memory) is `#[total]`. A line it finds
-  is 4 to `length bytes` bytes long, a data line is its length plus 4 with at most
-  65516 data bytes, a marker is 4 bytes, and `Short` means fewer than 65520 bytes.
+- `decode_head` is `#[total]` and equals the spec `head_of4`: the four digits read as
+  one number, 0, 1 and 2 are flush, delimiter and response end, 3 is refused, more
+  than 65520 is refused, and otherwise `HeadData(n - 4)`. A data length is at most
+  65516.
+- `split_pkt`, the same parsing over bytes in memory, is `#[total]` and equals the spec
+  `split_of`. Fewer than four bytes, or a data line whose data is not all there, is
+  `Short`. A refused head is its error. Otherwise the result is the head that
+  `head_of` gives for the first four bytes, and the line's length: 4 for a marker,
+  the data length plus 4 for data. A line also fits in `bytes`, and its data is at most
+  65516 bytes. `proofs/Lib.antt` proves this with the lemma `head_of_elements`.
 - `PktReader::next` and `expect` return data of at most 65516 bytes. They read the
-  four length bytes and then exactly the bytes those announce, so the buffer is
-  bounded before a byte of data is read. A reader that claims more bytes than it was
-  lent is an error, not an out-of-bounds slice.
+  four length bytes, decode them with `decode_head`, and then read exactly the bytes
+  those announce, so the buffer is bounded before a byte of data is read. A reader
+  that claims more bytes than it was lent is an error, not an out-of-bounds slice.
 
 **Side band (`src/sideband.rt`).**
 
 - `band_of` is `#[total]` and equals the spec `band_of`: band 1, 2 and 3 by the first
   byte, an empty line and any other band refused.
-- `Demux::step` is `#[total]`. `Write` only for band 1 with a payload (at least 2
-  bytes), and then the pack count grows by exactly the payload's length and stays
-  within the limit. `Skip` only for progress or an empty band-1 line, and the count is
-  unchanged. `ServerError` only for band 3, `Unbanded` only for an empty line. The limit
-  never changes, and lines without pack data stay at most 1,000,000.
-- `demux` (the steps over lines in memory) is `#[total]`, and its result is exactly the
-  spec `pack_of lines`: each band-1 payload, in order, nothing else. Its length is at
-  most the limit. The proof is the loop invariant
-  `out ++ pack_of rest ≡ pack_of lines` and two lemmas in `proofs/Lib.antt`.
+- `Demux::step` is `#[total]`, with each case in both directions:
+  - `Write` only for band 1 with a payload (at least 2 bytes), and then the pack count
+    grows by exactly the payload's length and stays within the limit. Such a line
+    within the limit always gives `Write`.
+  - `Skip` only for progress or an empty band-1 line, and the count is unchanged.
+    Progress below the line bound always gives `Skip`.
+  - `OverLimit` only when the payload would pass the limit.
+  - An empty line always gives `Unbanded`, and only it does.
+  - Band 3 gives `ServerError` (or `TooManyLines` past the line bound), and only band 3
+    gives `ServerError`. An unknown band gives `Unknown` or `TooManyLines`.
+  - The limit never changes, and lines without pack data stay at most 1,000,000.
+- `demux` (the steps over lines in memory) is `#[total]`. When it succeeds, its result
+  is exactly the spec `pack_of lines`: each band-1 payload, in order, nothing else, and
+  its length is at most the limit. Its errors are those of `Demux::step` on the first
+  line refused. The proof is the loop invariant `out ++ pack_of rest ≡ pack_of lines`
+  and two lemmas in `proofs/Lib.antt`.
 - `fetch_response` and `Remote::fetch` return a pack length at most `limit`.
   `fetch_response` writes to its sink the same `&line[1..]` that `demux` appends, at
   the same `Write` steps.
@@ -59,6 +70,10 @@ Memory safety and freedom from overflow of the whole crate, the tests included.
 
 ## Open goals
 
+- That `PktReader` decodes the bytes of its stream as `split_of` says. `Read::read`
+  has no contract that names the bytes it gives, so the stream's bytes cannot be
+  named in an `ensures`. The reader calls `decode_head`, whose result is proved, and
+  bounds the data by it. A test checks that the reader and `split_pkt` agree.
 - Totality of the stream code. `PktReader`, `read_response`, `Body` and the protocol
   readers loop on `Interrupted`, so they end only if the stream does. They are proved
   safe and bounded, not total. `split_pkt` is the total statement of the same parsing,
@@ -81,7 +96,8 @@ None on any input the differential tests found. By design:
 - A pack longer than `u64::MAX` bytes with `limit` equal to `u64::MAX` is refused here
   (`checked_add`). The twin saturates and goes on. No pack reaches that size.
 - `ls-refs` byte counting saturates where the twin's `+=` would overflow (and panic in
-  the dialect). Both refuse as soon as the count passes `max_bytes`.
+  the dialect). With `max_bytes` below `usize::MAX`, as both crates' public functions
+  use it, both refuse as soon as the count passes `max_bytes`.
 - `pkt` keeps the low four hex digits of a length past 65535, where the twin writes
   five. No caller makes such a line: prefixes are checked by `is_prefix` and ids by
   `is_oid` first.
@@ -98,7 +114,7 @@ loopback servers), plus:
 - `pkt_heads_decode_as_the_spec_says`, `split_pkt_agrees_with_the_reader` and
   `demux_gives_the_band_1_payloads_as_fetch_response_writes_them`, for the contracts'
   functions;
-- six differential tests against `//rust/crates/exo_smart`. Both clients get the same
+- eight differential tests against `//rust/crates/exo_smart`. Both clients get the same
   responses through replayed connections. The results (by `Debug`), the pack bytes and
   every request byte written must be equal. Each fixed case runs in whole reads and in
   reads of 7 and 1 bytes. The corpus covers URLs (57 texts), `redact`, `is_oid`, the
@@ -106,8 +122,18 @@ loopback servers), plus:
   ls-refs and fetch bodies (every refusal, at six limits), HTTP framing (lengths,
   chunks, trailers, heads and header counts at their limits), redirects (4 origins ×
   28 locations × 5 codes), requests with and without object-format, unborn, prefixes,
-  wants and haves, and 3,000 seeded random pkt-line streams, each read as a fetch,
-  an ls-refs and an advertisement.
+  wants and haves, 3,000 seeded random pkt-line streams, each read as a fetch, an
+  ls-refs and an advertisement (every tenth also in 7- and 1-byte reads), the
+  capability-line and no-pack-line bounds and the longest pkt-line at their edges,
+  and both clients over loopback TCP through their own `NetConnector`, which must
+  give the same refs, pack and requests.
+
+## Size
+
+The library is about 2,200 lines (contracts and comments included), over the
+thousand-line guide in `rattle/CONVENTIONS.md`. As the twin's notes say, the clean
+split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
+own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
 ## Library gaps
 

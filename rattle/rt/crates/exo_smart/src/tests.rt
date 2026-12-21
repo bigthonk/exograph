@@ -1109,7 +1109,8 @@ fn net_connections_end_at_their_limit_whatever_the_server_does() {
 #[test]
 #[unconfined]
 fn pkt_heads_decode_as_the_spec_says() {
-    use crate::pktline::{Head, HeadError, decode_head, hex_digit};
+    use crate::pktline::{Head, HeadError, hex_digit};
+    let decode_head = |h: &[u8; 4]| crate::pktline::decode_head(h[0], h[1], h[2], h[3]);
     assert_eq!(decode_head(b"0000"), Ok(Head::HeadFlush));
     assert_eq!(decode_head(b"0001"), Ok(Head::HeadDelim));
     assert_eq!(decode_head(b"0002"), Ok(Head::HeadEnd));
