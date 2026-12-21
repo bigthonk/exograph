@@ -46,6 +46,9 @@ export function reviewPages(api: ApiClient): FetchPage<{ kind?: ReviewKind }, Re
   };
 }
 
+/** The window event the inbox fires when a write may have changed the queue. */
+export const REVIEW_CHANGED = 'exograph:review-changed';
+
 export type Counts = Partial<Record<ReviewKind, number>>;
 
 /** How many items each queue holds; `refresh` asks again. */

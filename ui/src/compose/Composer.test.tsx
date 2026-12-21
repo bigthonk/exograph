@@ -377,7 +377,8 @@ describe('New observation, as the path changes', () => {
   it('says when the lookup failed, holds Append back, and checks again on request', async () => {
     let down = false;
     const transport = fakeTransport({
-      read: () => (down ? new ApiError(503, 'unavailable', 'The server is busy.') : NOTE_READ),
+      read: () =>
+        down ? new ApiError(409, 'not_indexed', 'The index is not ready yet.') : NOTE_READ,
     });
     const { user } = setup(request('new'), { transport });
     const dialog = await screen.findByRole('dialog', { name: 'New observation' });

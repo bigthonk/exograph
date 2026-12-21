@@ -3,6 +3,7 @@ import { lazy } from 'react';
 import type { Feature } from '../app/feature';
 import type { Command } from '../command/types';
 import { InboxIcon } from '../components/icons';
+import { ReviewBadge } from './ReviewBadge';
 
 /** The three queues, offered when what was typed names one of them. */
 const QUEUES: readonly Command[] = [
@@ -49,6 +50,7 @@ export const review: Feature = {
   chord: 'r',
   icon: InboxIcon,
   page: lazy(() => import('./ReviewPage')),
+  badge: ReviewBadge,
   commands: [
     {
       id: 'review.open',

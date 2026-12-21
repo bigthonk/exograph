@@ -34,6 +34,7 @@ import {
 import type { ApiError } from '../api/client';
 import {
   KIND_WORDS,
+  REVIEW_CHANGED,
   REVIEW_KINDS,
   isReviewKind,
   itemKey,
@@ -284,6 +285,7 @@ export default function ReviewPage() {
       });
       refreshQueue.current();
       refreshCounts();
+      window.dispatchEvent(new Event(REVIEW_CHANGED));
     }, INDEX_POLL_MS);
     return () => {
       window.clearInterval(timer);
