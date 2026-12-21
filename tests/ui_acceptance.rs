@@ -237,7 +237,8 @@ impl Server {
                 length = Some(value.parse::<usize>().unwrap());
             }
         }
-        let mut body = String::new();
+        // Bytes first, decoded once: a character may be split across two chunks.
+        let mut bytes = Vec::new();
         if chunked {
             loop {
                 line.clear();
@@ -250,15 +251,15 @@ impl Server {
                 }
                 let mut chunk = vec![0u8; size + 2];
                 reader.read_exact(&mut chunk).unwrap();
-                body.push_str(std::str::from_utf8(&chunk[..size]).unwrap());
+                bytes.extend_from_slice(&chunk[..size]);
             }
         } else if let Some(length) = length {
-            let mut bytes = vec![0u8; length];
+            bytes = vec![0u8; length];
             reader.read_exact(&mut bytes).unwrap();
-            body = String::from_utf8(bytes).unwrap();
         } else {
-            reader.read_to_string(&mut body).unwrap();
+            reader.read_to_end(&mut bytes).unwrap();
         }
+        let body = String::from_utf8(bytes).unwrap();
         (status, body)
     }
 

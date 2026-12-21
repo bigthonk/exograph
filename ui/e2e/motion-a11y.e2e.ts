@@ -3,7 +3,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, newContext, open, test } from './support/test.ts';
 
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
 
@@ -40,7 +40,7 @@ test.describe('reduced motion', () => {
     browser,
     world,
   }) => {
-    const context = await browser.newContext({ reducedMotion: 'reduce' });
+    const context = await newContext(browser, { reducedMotion: 'reduce' });
     const page = await context.newPage();
     for (const path of ['/atlas', '/search', '/inspect', '/activity', '/review', '/status']) {
       await open(page, world.alice, path);
@@ -81,7 +81,7 @@ test.describe('reduced motion', () => {
 test.describe('axe-core, WCAG 2.2 AA', () => {
   for (const theme of ['light', 'dark'] as const) {
     test(`every view and overlay passes in the ${theme} theme`, async ({ browser, world }) => {
-      const context = await browser.newContext({
+      const context = await newContext(browser, {
         colorScheme: theme,
         viewport: { width: 1440, height: 900 },
       });

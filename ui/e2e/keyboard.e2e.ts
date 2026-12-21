@@ -99,11 +99,23 @@ test.describe('keyboard only', () => {
     );
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { level: 1, name: 'Status' })).toBeFocused();
-    // The same chord works from inside a text field, and closes the palette again.
+    // The same chord toggles the palette from inside the palette's own field.
     await page.keyboard.press('ControlOrMeta+k');
     await expect(input).toBeFocused();
     await page.keyboard.press('ControlOrMeta+k');
     await expect(input).toHaveCount(0);
+    // And from a view's text field, while typing in it: the palette opens over it, and
+    // Escape gives the field its focus and its text back.
+    await open(page, world.alice, '/search');
+    const field = page.getByRole('textbox', { name: 'Search notes, code and history' });
+    await field.focus();
+    await page.keyboard.type('kestrel');
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(input).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveCount(0);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('kestrel');
   });
 
   test('? opens the keyboard map; its switch turns single-key shortcuts off and on', async ({
@@ -121,17 +133,29 @@ test.describe('keyboard only', () => {
     await expect(shortcuts).toHaveAttribute('aria-checked', 'false');
     await page.keyboard.press('Escape');
     await expect(map).toHaveCount(0);
-    // Off: g then a does nothing; Cmd+K still works.
+    expect(await page.evaluate(() => localStorage.getItem('exograph.shortcuts'))).toBe('off');
+    // Off: g then a does nothing; ? does nothing; Cmd+K still works. The palette opening
+    // is a key handled after them, so by then a chord that fired would have navigated.
+    await page.getByRole('heading', { level: 1, name: 'Status' }).focus();
     await page.keyboard.press('g');
     await page.keyboard.press('a');
-    await expect(page).toHaveURL(/\/status/);
-    expect(await page.evaluate(() => localStorage.getItem('exograph.shortcuts'))).toBeTruthy();
+    await page.keyboard.press('?');
     await page.keyboard.press('ControlOrMeta+k');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+    await expect(page).toHaveURL(/\/status/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveCount(0);
+    await expect(map).toHaveCount(0);
     await page.getByRole('combobox', { name: 'Search commands, views and notes' }).fill('keyboard');
     await page.keyboard.press('Enter');
     await expect(map).toBeVisible();
     await map.getByRole('switch', { name: 'Character key shortcuts' }).press('Space');
     await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => localStorage.getItem('exograph.shortcuts'))).not.toBe('off');
+    // On again: g then a goes to the Atlas.
+    await page.getByRole('heading', { level: 1, name: 'Status' }).focus();
+    await page.keyboard.press('g');
+    await page.keyboard.press('a');
+    await expect(page).toHaveURL(/\/atlas/);
   });
 
   test('every Tab stop in the frame and on each view shows the 2px focus ring', async ({

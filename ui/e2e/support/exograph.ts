@@ -24,6 +24,23 @@ export function binary(): string {
   return join(resolve(REPO, target), 'debug', 'exograph');
 }
 
+/**
+ * Every process this worker started that is still running. A test that times out never
+ * reaches its `finally`, so whatever it started is killed when the worker exits instead
+ * (Playwright ends a worker after a failed test), and no server outlives the run.
+ */
+const running = new Set<ChildProcess>();
+
+function track<T extends ChildProcess>(child: T): T {
+  running.add(child);
+  child.once('exit', () => running.delete(child));
+  return child;
+}
+
+process.once('exit', () => {
+  for (const child of running) child.kill('SIGKILL');
+});
+
 /** How long a server may take to start or answer: the suite runs many processes. */
 const START = 60_000;
 
@@ -56,21 +73,27 @@ function redacted(log: string[]): string {
  * server, and indexes everything, so a server started on it answers at once.
  */
 export function makeFixtureRoot(name: string, opts: { atlasNotes?: number } = {}): string {
-  const root = writeFixtureRoot(tempRoot(name), opts);
-  for (const write of AGENT_WRITES) {
-    run([
-      'call',
-      '--root',
-      root,
-      '--as',
-      write.as,
-      '--for',
-      write.for,
-      'note_append',
-      JSON.stringify(write.args),
-    ]);
+  const root = tempRoot(name);
+  try {
+    writeFixtureRoot(root, opts);
+    for (const write of AGENT_WRITES) {
+      run([
+        'call',
+        '--root',
+        root,
+        '--as',
+        write.as,
+        '--for',
+        write.for,
+        'note_append',
+        JSON.stringify(write.args),
+      ]);
+    }
+    sync(root);
+  } catch (error) {
+    removeRoot(root);
+    throw error;
   }
-  sync(root);
   return root;
 }
 
@@ -145,7 +168,7 @@ function start(
   args: string[],
   ready: RegExp,
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  const child = spawn(binary(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = track(spawn(binary(), args, { stdio: ['ignore', 'ignore', 'pipe'] }));
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
@@ -335,9 +358,11 @@ export class StdioAgent {
   }
 
   static async start(root: string, as: string, forChain: string): Promise<StdioAgent> {
-    const child = spawn(binary(), ['serve', '--root', root, '--as', as, '--for', forChain], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
+    const child = track(
+      spawn(binary(), ['serve', '--root', root, '--as', as, '--for', forChain], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      }),
+    );
     const agent = new StdioAgent(child);
     try {
       await agent.request('initialize', {

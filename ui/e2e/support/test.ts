@@ -3,10 +3,18 @@
 // - `world` (one per worker): the fixture vault set, indexed, with `exograph ui`
 //   running for alice and for bob on the same root.
 // - `open(page, server, path)`: the page signed in through the link the server printed.
-// - every test fails on an uncaught page error or a content-security-policy refusal.
+// - every test fails on an uncaught page error or a content-security-policy refusal, in
+//   any page it opens (contexts it makes itself come from `newContext`).
 
 import { AxeBuilder } from '@axe-core/playwright';
-import { type Page, expect, test as base } from '@playwright/test';
+import {
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Page,
+  expect,
+  test as base,
+} from '@playwright/test';
 
 import { type UiServer, makeFixtureRoot, removeRoot, startUi } from './exograph.ts';
 
@@ -19,6 +27,38 @@ export interface World {
 interface Fixtures {
   /** Problems the page reported: uncaught errors and content-security-policy refusals. */
   pageProblems: string[];
+}
+
+/** Records a page's uncaught errors and content-security-policy refusals in `problems`. */
+function watchPage(page: Page, problems: string[]) {
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
+  page.on('console', (message) => {
+    const text = message.text();
+    if (message.type() === 'error' && /Content Security Policy|Refused to/i.test(text)) {
+      problems.push(`policy: ${text}`);
+    }
+  });
+}
+
+/** The running test's problem list, for pages in contexts the test makes itself. */
+const current: { problems: string[] | null } = { problems: null };
+
+/**
+ * `browser.newContext(options)` whose pages report their errors and policy refusals to
+ * the running test, as its own `page` does.
+ */
+export async function newContext(
+  browser: Browser,
+  options: BrowserContextOptions,
+): Promise<BrowserContext> {
+  const context = await browser.newContext(options);
+  const problems = current.problems;
+  if (problems) {
+    context.on('page', (page) => {
+      watchPage(page, problems);
+    });
+  }
+  return context;
 }
 
 export const test = base.extend<Fixtures, { world: World }>({
@@ -43,14 +83,14 @@ export const test = base.extend<Fixtures, { world: World }>({
   pageProblems: [
     async ({ page }, use) => {
       const problems: string[] = [];
-      page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
-      page.on('console', (message) => {
-        const text = message.text();
-        if (message.type() === 'error' && /Content Security Policy|Refused to/i.test(text)) {
-          problems.push(`policy: ${text}`);
-        }
+      watchPage(page, problems);
+      // Every other page this test opens, in this context or in one it makes.
+      page.context().on('page', (other) => {
+        watchPage(other, problems);
       });
+      current.problems = problems;
       await use(problems);
+      current.problems = null;
       expect(problems, 'the page reported no uncaught error and no policy refusal').toEqual([]);
     },
     { auto: true },

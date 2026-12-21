@@ -89,6 +89,9 @@ test.describe('the atlas at 1,200 notes', () => {
           { capture: true, passive: true },
         );
       }
+      if (!PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+        throw new Error('this browser does not report long animation frames');
+      }
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) w.__e2eLong?.push(entry.duration);
       }).observe({ type: 'long-animation-frame' });
@@ -132,7 +135,8 @@ test.describe('the atlas at 1,200 notes', () => {
     const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
     const deltas = profile.timeDeltas ?? [];
     let scriptMs = 0;
-    for (const [i, id] of (profile.samples ?? []).entries()) {
+    const samples = profile.samples ?? [];
+    for (const [i, id] of samples.entries()) {
       const name = nodes.get(id)?.callFrame.functionName ?? '(root)';
       if (!notScript.has(name)) scriptMs += (deltas[i] ?? 0) / 1000;
     }
@@ -167,6 +171,8 @@ test.describe('the atlas at 1,200 notes', () => {
     // rendering is not held to the budget here: headless Chromium on a machine without a
     // GPU rasterises in software, which says nothing of a person's browser.
     expect(events, 'the walk sent input events').toBeGreaterThan(300);
+    expect(samples.length, 'the profile sampled the walk').toBeGreaterThan(1000);
+    expect(scriptMs, 'the profile saw the page run JavaScript').toBeGreaterThan(0);
     expect(perEvent, 'JavaScript time per input event').toBeLessThanOrEqual(FRAME_P95_MS);
     expect(long, 'long animation frames (over 50 ms)').toEqual([]);
   });
@@ -180,16 +186,30 @@ test.describe('the atlas at 1,200 notes', () => {
     await page.getByRole('button', { name: 'Zoom in' }).focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => zoomPercent(page)).toBeGreaterThan(before);
-    for (const name of [
-      'Pan left',
-      'Pan right',
-      'Pan up',
-      'Pan down',
-      'Zoom out',
-      'Fit the atlas',
-    ]) {
-      await expect(page.getByRole('button', { name })).toBeEnabled();
+    // Each pan button, pressed with Enter, moves the view: the canvas changes.
+    const canvas = page.getByTestId('atlas-canvas');
+    for (const name of ['Pan left', 'Pan right', 'Pan up', 'Pan down']) {
+      const shot = await canvas.screenshot();
+      await page.getByRole('button', { name }).focus();
+      await page.keyboard.press('Enter');
+      await expect
+        .poll(async () => (await canvas.screenshot()).equals(shot), {
+          message: `${name} moves the view`,
+        })
+        .toBe(false);
     }
+    const zoomed = await zoomPercent(page);
+    await page.getByRole('button', { name: 'Zoom out' }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => zoomPercent(page)).toBeLessThan(zoomed);
+    await page.getByRole('button', { name: 'Zoom in' }).focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+    await expect.poll(() => zoomPercent(page)).toBeGreaterThan(before);
+    await page.getByRole('button', { name: 'Fit the atlas' }).focus();
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => zoomPercent(page), { message: 'Fit returns to the fit view' })
+      .toBe(before);
     // In the tree: down into the vault's first folder, open it, onto its first note.
     await tree.getByRole('treeitem', { name: /^team\/platform/ }).focus();
     await page.keyboard.press('ArrowDown');

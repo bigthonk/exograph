@@ -98,8 +98,9 @@ test.describe('live agent activity', () => {
   });
 
   test('an HTTP agent’s calls show in the trace drawer within 500ms', async ({ page, world }) => {
+    const token = issue(world.root, 'agent:alice-assistant');
     const hosted = await startHosted(world.root);
-    const agent = new HttpAgent(hosted.origin, issue(world.root, 'agent:alice-assistant'));
+    const agent = new HttpAgent(hosted.origin, token);
     const timings: string[] = [];
     try {
       await agent.initialize();
@@ -123,8 +124,9 @@ test.describe('live agent activity', () => {
   });
 
   test('watching does not slow MCP calls, over stdio or HTTP', async ({ page, world }) => {
+    const token = issue(world.root, 'agent:alice-assistant');
     const hosted = await startHosted(world.root);
-    const http = new HttpAgent(hosted.origin, issue(world.root, 'agent:alice-assistant'));
+    const http = new HttpAgent(hosted.origin, token);
     const agents: Array<{ name: string; call: (query: string) => Promise<unknown> }> = [
       { name: 'HTTP', call: (query) => http.call('search', { query, scope: ['notes'] }) },
     ];
@@ -138,29 +140,38 @@ test.describe('live agent activity', () => {
         name: 'stdio',
         call: (query) => viaStdio.call('search', { query, scope: ['notes'] }),
       });
-      /** Milliseconds of `n` searches by each agent, taken in turns. */
-      const times = async (label: string, n: number) => {
-        const out = new Map<string, number[]>(agents.map((a) => [a.name, []]));
+      const quiet = new Map<string, number[]>(agents.map((a) => [a.name, []]));
+      const watched = new Map<string, number[]>(agents.map((a) => [a.name, []]));
+      /** Times `n` searches by each agent, taken in turns, into `into`. */
+      const times = async (label: string, n: number, into: Map<string, number[]>) => {
         for (let i = 0; i < n; i++) {
           for (const agent of agents) {
             const t = performance.now();
             await agent.call(`${label}${i}x${Date.now()}`);
-            out.get(agent.name)?.push(performance.now() - t);
+            into.get(agent.name)?.push(performance.now() - t);
           }
         }
-        return out;
       };
       const median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? 0;
-      await times('warmup', 5);
-      // With nobody watching (the page is blank), then with the atlas and the open trace
-      // drawer on the event stream.
-      const quiet = await times('quiet', 20);
-      await open(page, world.alice, '/atlas');
-      await connected(page);
-      await page.locator('[data-trace-drawer] button').first().click();
-      await expect(page.getByRole('log', { name: 'Live trace' })).toBeVisible();
-      const watched = await times('watched', 20);
-      await expect(page.getByRole('log', { name: 'Live trace' })).toContainText('watched');
+      await times('warmup', 5, new Map());
+      // Blocks of five with nobody watching (a blank page) and five with the atlas and the
+      // open trace drawer on the event stream, in turns, so that load from the other
+      // worker falls on both alike.
+      const log = page.getByRole('log', { name: 'Live trace' });
+      for (let block = 0; block < 4; block++) {
+        await page.goto('about:blank');
+        await times(`quiet${block}x`, 5, quiet);
+        await open(page, world.alice, '/atlas');
+        await connected(page);
+        const drawer = page.locator('[data-trace-drawer]');
+        if ((await drawer.getAttribute('data-trace-drawer')) !== 'open') {
+          await drawer.locator('button').first().click();
+        }
+        await expect(log).toBeVisible();
+        await times(`watched${block}x`, 5, watched);
+        // The page did watch: the calls reached its drawer.
+        await expect(log).toContainText(`watched${block}x`);
+      }
       for (const { name } of agents) {
         const before = median(quiet.get(name) ?? []);
         const after = median(watched.get(name) ?? []);
