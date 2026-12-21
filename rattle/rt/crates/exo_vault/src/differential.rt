@@ -9,8 +9,9 @@
 //! example lines; lines built at random from the tokens of the format (and from pieces
 //! that sit on its edges: Unicode word boundaries, broken escapes, impossible dates);
 //! byte-level mutations of the fixture, including bytes that are not UTF-8; anchors
-//! from a grid of hostile bodies and tails; frontmatter blocks; every date of several
-//! centuries; and a range of Unix times and day counts.
+//! from a grid of hostile bodies and tails; frontmatter blocks; a grid of dates over
+//! chosen years, months 0 to 13 and days 0 to 32; and a range of Unix times and day
+//! counts.
 
 use crate::fixture_tests::NOTES;
 use crate::testkit::Lcg;

@@ -3,7 +3,7 @@
 //!
 //! The Rust-dialect twin takes `hex_encode` and `hex_decode` from `exo_hash`. Those
 //! carry no contract (a `.rs` crate cannot), so calling them would make every caller
-//! unconfined and leave the round trip unprovable; the twelve lines of hex are written
+//! unconfined and leave the round trip unprovable; the hex functions are written
 //! here instead, with their specs in `specs/Hex.antt`.
 
 use std::fmt;
