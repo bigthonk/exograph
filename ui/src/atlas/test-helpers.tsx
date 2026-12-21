@@ -7,7 +7,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 
 import type { ApiClient } from '../api/client';
-import type { GetResult, Session } from '../api/generated';
+import type { GetQuery, GetResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { SESSION, fakeClient } from '../test/fixtures';
@@ -42,7 +42,9 @@ export function graphClient(
     graphCalls,
     get: async (route, query, call) => {
       if (route !== 'graph') return base.get(route, query, call);
-      const asked: GraphQuery = query ?? {};
+      // `route` is 'graph' here, so its query is a GraphQuery (TypeScript does not narrow
+      // a generic parameter's query by its route).
+      const asked: GraphQuery = (query as GetQuery['graph'] | undefined) ?? {};
       graphCalls.push(asked);
       // Answers arrive a turn later, and an aborted request rejects, as fetch does.
       await new Promise((resolve) => setTimeout(resolve, 0));
