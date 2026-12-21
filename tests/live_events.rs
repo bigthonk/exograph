@@ -275,10 +275,16 @@ struct HttpServer {
 
 impl HttpServer {
     fn start(root: &Path) -> HttpServer {
+        HttpServer::start_with(root, &[])
+    }
+
+    /// `exograph serve --http 127.0.0.1:0` with the `extra` flags.
+    fn start_with(root: &Path, extra: &[&str]) -> HttpServer {
         let mut child = Command::new(env!("CARGO_BIN_EXE_exograph"))
             .args(["serve", "--root"])
             .arg(root)
             .args(["--http", "127.0.0.1:0"])
+            .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -380,6 +386,21 @@ impl Drop for HttpServer {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+fn revoke(root: &Path, token: &str) {
+    let id = exograph::access::credential::token_id(token).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+        .args(["credential", "revoke", "--root"])
+        .arg(root)
+        .arg(id)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn issue(root: &Path, as_: &str) -> String {
@@ -491,4 +512,274 @@ fn stdio_and_http_calls_of_one_root_reach_one_subscriber() {
             Transport::Http
         ]
     );
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/events
+// ---------------------------------------------------------------------------
+
+/// One frame of an event stream, and when it arrived; `None` once the stream ended.
+type Frame = Option<(Instant, String)>;
+
+/// Opens `GET <path>` with `token` (and `Last-Event-ID` when given) and reads it on a
+/// thread of its own: the status, and each frame as it comes.
+fn open_stream(
+    addr: &str,
+    token: Option<&str>,
+    path: &str,
+    last_event_id: Option<&str>,
+    method: &str,
+) -> (u16, Vec<(String, String)>, Receiver<Frame>) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(ANSWER)).unwrap();
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    if let Some(token) = token {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if let Some(id) = last_event_id {
+        head.push_str(&format!("Last-Event-ID: {id}\r\n"));
+    }
+    head.push_str("Content-Length: 0\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let status: u16 = line.split(' ').nth(1).unwrap().parse().unwrap();
+    let mut headers = Vec::new();
+    loop {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let l = line.trim_end();
+        if l.is_empty() {
+            break;
+        }
+        let (name, value) = l.split_once(':').unwrap();
+        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+    }
+    let chunked = headers
+        .iter()
+        .any(|(n, v)| n == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let mut line = String::new();
+        loop {
+            let piece = if chunked {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let Ok(size) = usize::from_str_radix(line.trim(), 16) else {
+                    break;
+                };
+                if size == 0 {
+                    break;
+                }
+                let mut chunk = vec![0u8; size + 2];
+                if reader.read_exact(&mut chunk).is_err() {
+                    break;
+                }
+                String::from_utf8_lossy(&chunk[..size]).into_owned()
+            } else {
+                let mut buf = [0u8; 4096];
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => String::from_utf8_lossy(&buf[..n]).into_owned(),
+                }
+            };
+            text.push_str(&piece);
+            while let Some(at) = text.find("\n\n") {
+                let frame = text[..at + 2].to_string();
+                text.drain(..at + 2);
+                if tx.send(Some((Instant::now(), frame))).is_err() {
+                    return;
+                }
+            }
+        }
+        let _ = tx.send(None);
+    });
+    (status, headers, rx)
+}
+
+/// The next `event: call` frame within `within`, parsed, with its id and arrival.
+fn next_call(rx: &Receiver<Frame>, within: Duration) -> Option<(Instant, String, Event)> {
+    let deadline = Instant::now() + within;
+    loop {
+        let frame = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()??;
+        let (at, text) = frame;
+        if !text.contains("event: call\n") {
+            continue;
+        }
+        let id = text
+            .lines()
+            .find_map(|l| l.strip_prefix("id: "))
+            .unwrap()
+            .to_string();
+        let data = text.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+        return Some((at, id, serde_json::from_str(data).unwrap()));
+    }
+}
+
+/// `POST /api/<tool>` with `token`.
+fn api_call(addr: &str, token: &str, tool: &str, args: &Value) -> u16 {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(ANSWER)).unwrap();
+    let body = args.to_string();
+    let head = format!(
+        "POST /api/{tool} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut text = String::new();
+    let _ = stream.read_to_string(&mut text);
+    text.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
+    let (_tmp, root) = root();
+    let alice = issue(root.dir(), "person:alice");
+    let bob = issue(root.dir(), "person:bob");
+    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    let (status, headers, alice_rx) =
+        open_stream(&server.addr, Some(&alice), "/api/events", None, "GET");
+    assert_eq!(status, 200);
+    assert!(
+        headers
+            .iter()
+            .any(|(n, v)| n == "content-type" && v.starts_with("text/event-stream")),
+        "{headers:?}"
+    );
+    let (_, _, own_rx) = open_stream(&server.addr, Some(&alice), "/api/events?own=1", None, "GET");
+    let (_, _, bob_rx) = open_stream(&server.addr, Some(&bob), "/api/events", None, "GET");
+    // The opening frame: the stream is open and has read the file once.
+    for rx in [&alice_rx, &own_rx, &bob_rx] {
+        let (_, opening) = rx.recv_timeout(ANSWER).unwrap().unwrap();
+        assert!(opening.starts_with("retry: "), "{opening}");
+    }
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut agent = StdioServer::start(root.dir(), "agent:alice-assistant", Some("person:alice"));
+    let mut ids = Vec::new();
+    for (tool, arguments) in [
+        ("search", json!({"query": "Thursday"})),
+        ("read", json!({"note": "handbook.md", "vault": "org"})),
+    ] {
+        agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        let answered = Instant::now();
+        let (at, id, event) = next_call(&alice_rx, Duration::from_secs(10))
+            .unwrap_or_else(|| panic!("alice's stream shows {tool}"));
+        let latency = at.saturating_duration_since(answered);
+        assert!(
+            latency < BUDGET,
+            "{tool}: {latency:?} from the answer to /api/events"
+        );
+        assert_eq!(
+            (event.tool.as_str(), event.transport),
+            (tool, Transport::Stdio)
+        );
+        assert_eq!(
+            id,
+            format!("{}-{}", id.split('-').next().unwrap(), event.seq)
+        );
+        ids.push(id);
+        let (_, own_id, _) = next_call(&own_rx, Duration::from_secs(10)).unwrap();
+        assert_eq!(own_id, *ids.last().unwrap());
+    }
+    // alice's own UI call: on the stream that asked for it, marked, and not on the other.
+    assert_eq!(api_call(&server.addr, &alice, "status", &json!({})), 200);
+    let (_, _, ui) = next_call(&own_rx, Duration::from_secs(10)).expect("the UI's own call");
+    assert_eq!(
+        (ui.tool.as_str(), ui.via),
+        ("status", Some(exograph::mcp::events::Via::Ui))
+    );
+    assert_eq!(ui.transport, Transport::Http);
+    assert!(next_call(&alice_rx, Duration::from_millis(300)).is_none());
+    assert!(
+        next_call(&bob_rx, Duration::from_millis(300)).is_none(),
+        "bob sees none of alice's calls"
+    );
+
+    // A reconnect with the first id resumes after it.
+    let (_, _, resumed) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events",
+        Some(&ids[0]),
+        "GET",
+    );
+    let (_, id, event) = next_call(&resumed, Duration::from_secs(10)).unwrap();
+    assert_eq!(
+        (id.as_str(), event.tool.as_str()),
+        (ids[1].as_str(), "read")
+    );
+    // So does `from`, and `from=oldest` starts with the first event kept.
+    let path = format!("/api/events?from={}", ids[0]);
+    let (_, _, from) = open_stream(&server.addr, Some(&alice), &path, None, "GET");
+    assert_eq!(next_call(&from, Duration::from_secs(10)).unwrap().1, ids[1]);
+    let (_, _, oldest) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events?from=oldest",
+        None,
+        "GET",
+    );
+    assert_eq!(
+        next_call(&oldest, Duration::from_secs(10)).unwrap().1,
+        ids[0]
+    );
+
+    // Revoked: the next event ends the stream with `denied`, and nothing of it shows.
+    revoke(root.dir(), &alice);
+    agent.request("tools/call", json!({"name": "status", "arguments": {}}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut frames = Vec::new();
+    loop {
+        match alice_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Some((_, text))) => frames.push(text),
+            Ok(None) => break,
+            Err(_) => panic!("the stream did not end: {frames:?}"),
+        }
+    }
+    assert!(
+        frames
+            .last()
+            .is_some_and(|f| f.starts_with("event: denied\n")),
+        "{frames:?}"
+    );
+    assert!(
+        !frames.iter().any(|f| f.contains("event: call")),
+        "{frames:?}"
+    );
+}
+
+#[test]
+fn the_events_route_wants_a_token_a_get_and_a_cursor() {
+    let (_tmp, root) = root();
+    let alice = issue(root.dir(), "person:alice");
+    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    let (status, _, _) = open_stream(&server.addr, None, "/api/events", None, "GET");
+    assert_eq!(status, 401);
+    let (status, headers, _) = open_stream(&server.addr, Some(&alice), "/api/events", None, "POST");
+    assert_eq!(status, 405);
+    assert!(
+        headers.iter().any(|(n, v)| n == "allow" && v == "GET"),
+        "{headers:?}"
+    );
+    let (status, _, _) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events?from=nonsense",
+        None,
+        "GET",
+    );
+    assert_eq!(status, 400);
+    // Without --ui there is no API at all.
+    let plain = HttpServer::start(root.dir());
+    let (status, _, _) = open_stream(&plain.addr, Some(&alice), "/api/events", None, "GET");
+    assert_ne!(status, 200);
 }

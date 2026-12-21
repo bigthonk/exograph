@@ -316,7 +316,7 @@ fn record_call(
     tool: &str,
     arguments: &Value,
     outcome: &Result<Value>,
-    transport: events::Transport,
+    (transport, via_ui): (events::Transport, bool),
     started: Instant,
 ) {
     let elapsed = started.elapsed();
@@ -331,7 +331,7 @@ fn record_call(
             session: &ctx.session,
             client: ctx.client.as_deref(),
             transport,
-            via_ui: false,
+            via_ui,
             elapsed,
             finished: std::time::SystemTime::now(),
         },
@@ -730,6 +730,10 @@ impl Handler {
             // here, in the session's turn, so calls record it in the order they run.
             let announced = announced.take();
             let client = client.or(announced);
+            // Set by the web UI's API only: a client cannot claim it.
+            let via_ui = access
+                .as_ref()
+                .is_some_and(super::http::RequestAccess::is_ui);
             let transport = match base {
                 Some(_) => events::Transport::Http,
                 None => events::Transport::Stdio,
@@ -750,7 +754,14 @@ impl Handler {
                     }
                 }),
             };
-            record_call(&shared, &tool, &arguments, &outcome, transport, started);
+            record_call(
+                &shared,
+                &tool,
+                &arguments,
+                &outcome,
+                (transport, via_ui),
+                started,
+            );
             outcome
         })
         .await;

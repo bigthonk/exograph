@@ -60,5 +60,7 @@ server records live events outside the rebuilt catalog.
 - `seq` counts every call of the root, so the gaps between the events one viewer sees
   say how many calls it did not see, and nothing else about them. Hiding that would
   take per-viewer cursors; not done.
-- The `/api/events` route, and marking the UI's own calls `via: "ui"`, are wired once
-  the UI scaffold's `/api` module is on `main`.
+- `GET /api/events` is served by the web UI's API (`src/mcp/api/live.rs`) and specified
+  in `docs/contract/api-v1.json` under `streams`, with `$defs/Event`. The UI's own calls
+  are marked `via: "ui"` by the API itself (a flag on the request's access that no
+  client can set), and hidden unless the stream asks for them with `?own=1`.

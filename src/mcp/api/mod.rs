@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
+//! GET  /api/events      live activity: the calls the caller may see, as server-sent events
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
@@ -26,9 +27,11 @@
 //! | File | Holds |
 //! |---|---|
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
+//! | [`live`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 
 pub mod assets;
+pub mod live;
 pub mod local;
 
 use std::collections::HashMap;
@@ -121,6 +124,8 @@ pub(crate) struct ApiCaller {
     pub(crate) session: String,
     pub(crate) access: RequestAccess,
     pub(crate) mode: Mode,
+    /// How a live activity stream checks this caller again while it is open.
+    pub(crate) recheck: live::Recheck,
 }
 
 /// One API session, and when it last had a call.
@@ -139,6 +144,8 @@ pub(crate) struct Api {
     slots: Arc<CallSlots>,
     tools: Arc<Vec<Tool>>,
     sessions: Mutex<HashMap<String, ApiSession>>,
+    /// The root's live activity, for `GET /api/events`.
+    events: super::events::EventHub,
 }
 
 impl Api {
@@ -153,6 +160,7 @@ impl Api {
         tools: Arc<Vec<Tool>>,
     ) -> Api {
         Api {
+            events: super::events::EventHub::open(&root),
             root,
             base,
             signal,
@@ -177,6 +185,12 @@ impl Api {
                 Method::GET => self.session(&caller),
                 Method::HEAD => without_body(self.session(&caller)).await,
                 _ => not_allowed("GET, HEAD"),
+            };
+        }
+        if name == "events" {
+            return match *request.method() {
+                Method::GET => live::events(&self.events, &request, caller).await,
+                _ => not_allowed("GET"),
             };
         }
         if !TOOL_NAMES.contains(&name) {
@@ -224,7 +238,7 @@ impl Api {
                 name.to_string(),
                 arguments,
                 Some(client),
-                Some(caller.access),
+                Some(caller.access.for_ui()),
                 // A call is not cancelled by a closed connection, as over MCP (7.4).
                 std::future::pending::<()>(),
             )

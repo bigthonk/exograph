@@ -531,3 +531,81 @@ fn the_checker_refuses_what_the_contract_does_not_say() {
             .is_empty()
     );
 }
+
+/// `GET /api/events` frames carry `$defs/Event`: real calls of every tool, a write and
+/// a failure, recorded as the server records them and read back for the caller, are
+/// each checked strictly against it.
+#[test]
+fn live_events_are_values_of_the_event_type() {
+    use exograph::access::Chain;
+    use exograph::mcp::events::{Call, EventHub, Item, Transport, Viewer, record};
+
+    let f = fixture();
+    let mut ctx = person(&f.t);
+    let calls = [
+        ("search", json!({"query": "price", "verbosity": "detailed"})),
+        (
+            "read",
+            json!({"note": "pricing.md", "verbosity": "detailed"}),
+        ),
+        ("read", json!({"repo": REPO, "path": "src/price.rs"})),
+        ("links", json!({"note": "pricing.md", "direction": "both"})),
+        ("symbol", json!({"op": "definitions", "name": "price"})),
+        ("history", json!({"op": "log", "repo": [REPO]})),
+        ("map", json!({"verbosity": "detailed"})),
+        ("status", json!({})),
+        (
+            "note_append",
+            json!({"note": "pricing.md", "observations": [
+                {"category": "fact", "text": "Prices are in cents", "provenance": "stated",
+                 "unsourced": "the owner said so"}]}),
+        ),
+        ("read", json!({"note": "nowhere.md"})),
+    ];
+    let caller = ctx.caller.clone();
+    for (tool, args) in &calls {
+        let outcome = call_tool(&mut ctx, tool, args);
+        record(
+            &f.t.root,
+            &Call {
+                tool,
+                args,
+                outcome: outcome.as_ref(),
+                caller: caller.as_ref(),
+                session: &ctx.session,
+                client: Some("contract-test 1"),
+                transport: Transport::Stdio,
+                via_ui: false,
+                elapsed: Duration::from_millis(3),
+                finished: std::time::SystemTime::now(),
+            },
+        );
+    }
+    let hub = EventHub::open(&f.t.root);
+    let chain = Chain::parse(&format!("person:{}", testkit::PRINCIPAL)).unwrap();
+    let viewer = Viewer::new(&f.t.root.config, &chain).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let events = loop {
+        let page = hub.replay(&viewer, None, 100).unwrap();
+        if page.items.len() == calls.len() {
+            break page.items;
+        }
+        assert!(Instant::now() < deadline, "the events were not recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut contract = Contract::load();
+    for (item, (tool, _)) in events.iter().zip(&calls) {
+        let Item::Event { event, .. } = item else {
+            panic!("{item:?}");
+        };
+        assert_eq!(event.tool, *tool);
+        let value = serde_json::to_value(event).unwrap();
+        contract.assert_valid("Event", &value, tool);
+    }
+    for name in ["Event", "EventCounts", "Place"] {
+        assert!(
+            contract.visited.contains(name),
+            "no event went through $defs/{name}"
+        );
+    }
+}
