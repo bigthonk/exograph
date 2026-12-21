@@ -3840,6 +3840,7 @@ fn agent_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build::
     assert!(tables.obs.len() == 3);
     assert!(tables.obs[0].author_id == "c1a0de00");
     assert!(tables.obs[1].author_id == "b0b0b0b0");
+    assert!(tables.obs[2].author_id == exo_write::authors::implicit_author(config, "sam").id);
     assert!(tables.obs[2].author_id != "c1a0de00");
     assert!(tables.obs[0].write_id.as_deref() == Some("cc0000000001.1"));
     let mut modelled = 0usize;
