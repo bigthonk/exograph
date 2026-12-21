@@ -38,7 +38,9 @@ the `#[test]` functions.
   unchanged and never move the cursor backward, and the head and body loops keep that
   frame from the state the loop started in. `buffered` is then the unconsumed suffix, so
   `used` is the prefix the parser consumed, and the subtraction is in range.
-- `ParseError::status` promises that the status is one of 400, 413, 414 and 431.
+- `ParseError::status` promises that the status is one of 400, 413, 414 and 431. It
+  also gives each error its status: 414 for a long request line, 431 for a long header
+  line, too many headers or a large head, 413 for a large body, and 400 otherwise.
 - Loop invariants and measures are in `proofs/Invariants.antt`. The head loop decreases
   `length buf - pos`. The body loop decreases `(length buf - pos) * 8` plus a rank of the
   body state, because some body steps change state without consuming a byte.
@@ -62,20 +64,43 @@ table, small head limits, request-line and header pieces, and both parsers fed i
 piece, in two pieces, and one byte at a time. Each head those feeds produce is compared
 in full: method, target, path, query, authority, version, framing, keep-alive, expect,
 and every header. The parse cases include `OPTIONS *`, `HTTPS://`, `http://?x`, and a
-header value with a tab and bytes at or above `0x80`. Response bytes cover version,
-keep-alive, each delimiter and a date, statuses 100 to 999 and the refusals outside
-that range, mixed-case and invalid names, a managed header with an invalid value, an
-invalid date, and values with a tab, a byte at or above `0x80`, or `0x7f`, plus chunk
-encoding and event lines. `BadStatus` and `BadHeader` are compared as those two errors. Event comparisons cover an `event` name, and an
-`event` or `id` that holds CR, LF or NUL, which the encoder leaves out. Policy checks
-cover allowed hosts, the bearer token and its refusals, `hosts_served` for loopback, the
-unspecified address, the IPv6 bound addresses `2001:db8::1` and `fe80::1:0:0:1`, and a
-repeated `--allowed-host`,
-`AllowedHost::authority`, a host allowed on one port only, the host and origin refusals,
-and sources.
+header value with a tab and bytes at or above `0x80`. The request-line cases include
+the targets the RFC refuses and both crates accept (`GET *`, `http://:80/`,
+`http://@/`, `/a{b}|c^d`, `/%zz`), and `#`, `http://`, `http:///`, authority-form and a
+missing target, which both refuse.
+
+Response bytes cover version, keep-alive, each delimiter and a date, statuses 100 to
+999 and the refusals outside that range, mixed-case and invalid names, a managed header
+with an invalid value, an invalid date, and values with a tab, a byte at or above
+`0x80`, or `0x7f`, plus chunk encoding and event lines. `encode_head` and `encode_full`
+are compared on statuses 99, 100, 200, 204, 304, 999 and 1000 with good and refused
+headers, under both versions, both keep-alive settings, and each delimiter, with and
+without `head_only`. `BadStatus` and `BadHeader` are compared as those two errors.
+Event comparisons cover an `event` name, and an `event` or `id` that holds CR, LF or
+NUL, which the encoder leaves out.
+
+Policy checks cover allowed hosts, the bearer token and its refusals, `hosts_served` for
+loopback, the unspecified address, the IPv6 bound addresses `2001:db8::1` and
+`fe80::1:0:0:1`, a repeated `--allowed-host`, `AllowedHost::authority`, a host allowed
+on one port only, the host and origin refusals, and sources.
 
 The unit tests in `src/tests/` are the twin's tests, written without `unwrap`. The
 server tests start the server on `127.0.0.1:0` and speak to it over a loopback socket.
+
+## Where the twins are looser than the RFC
+
+`specs/Rfc9112.antt` states what both crates accept. It is stricter than RFC 9112 in
+the ways its header lists, and looser in these, which the differential tests pin:
+
+- Asterisk-form is accepted for any method, as in `GET * HTTP/1.1`. RFC 9112 section
+  3.2.4 allows `*` only with OPTIONS.
+- Origin-form accepts any visible ASCII byte except `#`. RFC 3986 refuses `"`, `<`,
+  `>`, `\`, `^`, a backtick, `{`, `|`, `}` and a `%` that is not followed by two hex
+  digits.
+- Absolute-form needs only a non-empty authority, so `http://:80/` and `http://@/` are
+  accepted. RFC 9110 section 4.2.1 says a recipient must reject an empty host.
+- A response to an HTTP/1.0 request is written as HTTP/1.0. RFC 9110 section 2.5 says a
+  server should send the highest version it supports.
 
 ## Differences from the twin
 
@@ -88,6 +113,12 @@ server tests start the server on `127.0.0.1:0` and speak to it over a loopback s
   ASCII bytes.
 
 ## Open goals
+
+- `scan_line` equals the RFC 9112 line only when its first `scanned` bytes hold no LF.
+  `take_line` does not carry that fact, so no caller yet gets the RFC line equality
+  from it; it gets the bound on `len + 2`.
+- The constant `LAST_CHUNK` is not tied to a spec. It is the five bytes `0\r\n\r\n`,
+  and the server tests check the chunked bodies that end with it.
 
 - `parse_request`, `Parser::poll_head`, and `Parser::poll_body` are not yet equal to an
   AnTT function of the whole input. The line, header, chunk, and framing twins are proved,

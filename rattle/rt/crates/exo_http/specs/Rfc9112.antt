@@ -2,6 +2,18 @@
 -- serializers are proved equal to these twins. Where this crate is stricter than the
 -- RFC (no obs-fold, no chunk extensions, no trailers, no authority-form, only
 -- HTTP/1.0 and HTTP/1.1), the twin states the stricter rule.
+--
+-- The twin is looser than the RFC in three places, because it states what the Rust
+-- crate accepts, and both crates must agree:
+-- - `request_target` takes asterisk-form for any method. RFC 9112 section 3.2.4 allows
+--   `*` only with OPTIONS.
+-- - Origin-form takes any visible ASCII byte except `#`. RFC 3986's path and query
+--   grammar refuses `"`, `<`, `>`, `\`, `^`, a backtick, `{`, `|`, `}` and a `%` not
+--   followed by two hex digits.
+-- - Absolute-form needs only a non-empty authority. `http://:80/` and `http://@/` have
+--   an empty host, which RFC 9110 section 4.2.1 says a recipient must reject.
+-- A response to an HTTP/1.0 request is written as HTTP/1.0, as the Rust crate does.
+-- RFC 9110 section 2.5 says a server should send the highest version it supports.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Char use
@@ -55,10 +67,6 @@ tchar b =
 
 abbrev pub ows_byte : ℕ → Bool
 ows_byte b = eqb b SP || eqb b HTAB
-
--- RFC 9110 `field-vchar`: VCHAR or obs-text.
-abbrev pub field_vchar : ℕ → Bool
-field_vchar b = (leb 0x21 b && leb b 0x7e) || leb 0x80 b
 
 -- A header value byte this crate accepts: HTAB, SP, VCHAR or obs-text.
 abbrev pub field_byte : ℕ → Bool
@@ -149,11 +157,6 @@ http_version v =
   cond (eqb (length v) 8 && list_eq v [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x31 ]) (Some 1)
     (cond (eqb (length v) 8 && list_eq v [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x30 ]) (Some 0)
       None)
-
-abbrev starts_with : List ℕ → List ℕ → Bool
-starts_with _ [] = true
-starts_with [] (_ ∷ _) = false
-starts_with (a ∷ xs) (b ∷ bs) = eqb a b && starts_with xs bs
 
 abbrev pub prefix_ignore_case : List ℕ → List ℕ → Bool
 prefix_ignore_case bytes prefix =
@@ -272,14 +275,6 @@ framing headers version =
           | Some value ↦ elim (decimal value) [ None ↦ Err 16 | Some n ↦ Ok (1, n) ]
           ]))))
 
--- ---- Status that answers a parse error
-
-abbrev pub status_of : ℕ → ℕ
-status_of code =
-  cond (eqb code 1) 414
-    (cond (eqb code 2 || eqb code 3 || eqb code 4) 431
-      (cond (eqb code 19) 413 400))
-
 -- ---- Lines of a message (RFC 9112 section 2.2): CRLF, never a bare CR or LF
 
 abbrev pub CRLF : List ℕ
@@ -319,9 +314,6 @@ unfoldable pub encode_chunk : List ℕ → List ℕ
 encode_chunk bytes =
   cond (eqb (length bytes) 0) []
     (hex_digits (length bytes) ++ CRLF ++ bytes ++ CRLF)
-
-abbrev pub last_chunk : List ℕ
-last_chunk = [ 0x30, CR, LF, CR, LF ]
 
 -- ---- Status line and field lines of a response (RFC 9112 sections 4 and 5)
 

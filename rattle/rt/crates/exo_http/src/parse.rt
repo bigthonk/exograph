@@ -84,7 +84,17 @@ impl ParseError {
     /// The status that answers this error; the connection is closed after it.
     #[total]
     pub fn status(self) -> u16
-        ensures { specs.status_ok result ≡ true }
+        ensures {
+            (specs.status_ok result ≡ true)
+            × elim self [
+                types.RequestLineTooLong ↦ result ≡ 414
+              | types.HeaderLineTooLong ↦ result ≡ 431
+              | types.TooManyHeaders ↦ result ≡ 431
+              | types.HeadTooLarge ↦ result ≡ 431
+              | types.BodyTooLarge ↦ result ≡ 413
+              | _ ↦ result ≡ 400
+              ]
+        }
     {
         match self {
             ParseError::RequestLineTooLong => 414,
