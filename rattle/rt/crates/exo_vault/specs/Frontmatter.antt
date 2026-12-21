@@ -1,0 +1,190 @@
+-- The frontmatter round trip: how `frontmatter::write_scalar` writes a scalar, and the
+-- block of `key: value` lines that `frontmatter::parse` reads back as those keys and
+-- scalars.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, ℕ, false, true, cond, eqb, ltb, length, [], ◌∷◌, ◌++◌, ◌&&◌, ◌||◌,
+    ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+from std.Bool use not
+from native.List use drop, get_elem?
+from std.List use map
+from Rattle.core.specs.Text.Char use is_control, is_whitespace
+from Rattle.core.specs.Text.Utf8 use IsFirst, encode
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Str.Pattern use NoneStarts, StartsWith, Trims
+from Rattle.core.specs.Traits.Cmp use is_eq, text_cmp
+from Rattle.std.specs.Collections.BTree use BTreeMap, entries, lookup
+from RattleOwnership.References use RefValue
+from Rattle.exo_vault_rt.types use frontmatter-Value as Value
+use Rattle.exo_vault_rt.types as types
+
+-- ---- Bytes
+
+-- A visible ASCII byte: not a space, a control byte or beyond ASCII.
+abbrev pub visible : ℕ → Bool
+visible b = ltb 32 b && ltb b 127
+
+-- Whether `b` is in `bytes`.
+abbrev pub has_byte : ℕ → List ℕ → Bool
+has_byte b [] = false
+has_byte b (x ∷ rest) = eqb x b || has_byte b rest
+
+-- No line feed and no carriage return: the text stays on its line.
+abbrev pub one_line : List ℕ → Bool
+one_line text = not (has_byte 10 text || has_byte 13 text)
+
+-- The line that opens and closes the block.
+abbrev pub dashes : List ℕ
+dashes = 45 ∷ 45 ∷ 45 ∷ []
+
+-- A line that does not close the block: it does not start with `-` or `.`.
+abbrev pub stays_open : List ℕ → Bool
+stays_open [] = true
+stays_open (b ∷ _) = not (eqb b 45 || eqb b 46)
+
+abbrev pub all_open : List (List ℕ) → Bool
+all_open [] = true
+all_open (line ∷ rest) = stays_open line && all_open rest
+
+-- The bytes of a line of a slice of lines.
+abbrev pub line_at : List (RefValue (List ℕ)) → ℕ → Option (List ℕ)
+line_at lines i = elim (get_elem? lines i) [ Some l ↦ Some l.now | None ↦ None ]
+
+-- What `split_key` returns, as bytes.
+abbrev pub key_rest : Option (List ℕ × RefValue (List ℕ)) → Option (List ℕ × List ℕ)
+key_rest None = None
+key_rest (Some found) = Some (found.0, found.1.now)
+
+-- ---- Keys
+
+-- A key that a line can hold: visible ASCII bytes and no `:`. Its first byte does not
+-- start a comment (`#`), a list item (`-`), a quoted key (`"`, `'`) or a closing `...`.
+abbrev pub key_byte : ℕ → Bool
+key_byte b = visible b && not (eqb b 58)
+
+abbrev pub key_rest_ok : List ℕ → Bool
+key_rest_ok [] = true
+key_rest_ok (b ∷ rest) = key_byte b && key_rest_ok rest
+
+abbrev pub key_ok : List ℕ → Bool
+key_ok [] = false
+key_ok (b ∷ rest) =
+    key_byte b && not (eqb b 35 || eqb b 45 || eqb b 34 || eqb b 39 || eqb b 46) && key_rest_ok rest
+
+-- ---- Scalars as `write_scalar` writes them
+
+-- The lowercase hex digit of a nibble.
+abbrev pub lower_hex : ℕ → ℕ
+lower_hex n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- Four lowercase hex digits (`{:04x}` of a code below 0x10000).
+abbrev pub hex4 : ℕ → List ℕ
+hex4 c = lower_hex (c / 4096 % 16) ∷ lower_hex (c / 256 % 16) ∷ lower_hex (c / 16 % 16) ∷ lower_hex (c % 16) ∷ []
+
+-- One character inside double quotes: `"` and `\` escaped, a line feed, a tab and a
+-- carriage return as `\n`, `\t`, `\r`, another control character as `\u` and four hex
+-- digits, and any other character as its UTF-8 bytes.
+abbrev pub quote_char : ℕ → List ℕ
+quote_char c =
+    cond (eqb c 34) (92 ∷ 34 ∷ [])
+      (cond (eqb c 92) (92 ∷ 92 ∷ [])
+        (cond (eqb c 10) (92 ∷ 110 ∷ [])
+          (cond (eqb c 9) (92 ∷ 116 ∷ [])
+            (cond (eqb c 13) (92 ∷ 114 ∷ [])
+              (cond (is_control c) (92 ∷ 117 ∷ hex4 c) (encode c))))))
+
+abbrev pub quote_chars : List ℕ → List ℕ
+quote_chars [] = []
+quote_chars (c ∷ rest) = quote_char c ++ quote_chars rest
+
+-- The text inside double quotes.
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = 34 ∷ (quote_chars (characters_of text) ++ (34 ∷ []))
+
+-- The bytes a plain scalar may start with: none that makes the reader take the value
+-- as something else (a comment, a list, a mapping, a block scalar, a quoted scalar, an
+-- anchor, an alias or a tag).
+abbrev pub plain_first : ℕ → Bool
+plain_first b =
+    not (eqb b 35 || eqb b 91 || eqb b 123 || eqb b 124 || eqb b 62 || eqb b 34 || eqb b 39
+         || eqb b 38 || eqb b 42 || eqb b 33)
+
+abbrev pub starts_plain : List ℕ → Bool
+starts_plain [] = false
+starts_plain (b ∷ _) = plain_first b
+
+-- The plain values the reader takes as null.
+abbrev pub null_word : List ℕ → Bool
+null_word s =
+    is_eq (text_cmp s []) || is_eq (text_cmp s (126 ∷ []))
+    || is_eq (text_cmp s (110 ∷ 117 ∷ 108 ∷ 108 ∷ []))
+    || is_eq (text_cmp s (78 ∷ 117 ∷ 108 ∷ 108 ∷ []))
+    || is_eq (text_cmp s (78 ∷ 85 ∷ 76 ∷ 76 ∷ []))
+
+-- `str::trim` takes `whole` to `rest`.
+abbrev pub TrimsTo : (whole rest : List ℕ) → Type 0
+TrimsTo whole rest = Trims is_whitespace whole rest
+
+-- The bytes from `pos` on.
+abbrev pub after : ℕ → List ℕ → List ℕ
+after pos text = drop pos text
+
+-- The character at byte `pos` of `text` is `c`, and `rest` follows it.
+abbrev pub CharAt : (text : List ℕ) (pos c : ℕ) (rest : List ℕ) → Type 0
+CharAt text pos c rest = IsFirst (drop pos text) c rest
+
+-- Text that holds no ` #` or tab and `#`, either of which starts a comment.
+abbrev pub NoComment : List ℕ → Type 0
+NoComment s =
+    NoneStarts (StartsWith (32 ∷ 35 ∷ [])) s 0 (length s + 1)
+    × NoneStarts (StartsWith (9 ∷ 35 ∷ [])) s 0 (length s + 1)
+
+-- What a value written plain keeps to, so that the reader reads it back as itself:
+-- a first byte from `plain_first`, no white space at either end, no comment, no null
+-- word, and no line break.
+abbrev pub PlainOk : List ℕ → Type 0
+PlainOk s =
+    (starts_plain s ≡ true) × TrimsTo s s × NoComment s × (null_word s ≡ false)
+    × (one_line s ≡ true)
+
+-- `written` is a way of writing `value` that `parse` reads back as `value`: as itself
+-- when `PlainOk` allows, or in double quotes. What `write_scalar` writes is one of them
+-- (it also quotes some values that `PlainOk` allows, such as `true` or `1`).
+abbrev pub Writes : (value written : List ℕ) → Type 0
+Writes value written =
+    ((written ≡ value) × PlainOk value) ⊎ ((written ≡ quoted value) × (is_utf8 value ≡ true))
+
+-- ---- The block
+
+-- One field: its key, its value, and the value as written.
+abbrev pub Field : Type 0
+Field = List ℕ × List ℕ × List ℕ
+
+abbrev pub field_line : Field → List ℕ
+field_line f = f.0 ++ (58 ∷ 32 ∷ f.2)
+
+abbrev pub FieldOk : Field → Type 0
+FieldOk f = (key_ok f.0 ≡ true) × Writes f.1 f.2
+
+abbrev pub FieldsOk : List Field → Type 0
+FieldsOk [] = ⊤
+FieldsOk (f ∷ rest) = FieldOk f × FieldsOk rest
+
+-- The value the reader gives a scalar.
+abbrev pub scalar_value : List ℕ → Value
+scalar_value s = types.frontmatter-Value.Scalar s
+
+-- What `key` holds after `fields`, when it held `held` before: the last field with that
+-- key counts.
+abbrev pub held_after : List ℕ → Option Value → List Field → Option Value
+held_after key held [] = held
+held_after key held (f ∷ rest) =
+    held_after key (cond (is_eq (text_cmp key f.0)) (Some (scalar_value f.1)) held) rest
+
+abbrev pub last_value : List ℕ → List Field → Option Value
+last_value key fields = held_after key None fields
+
+-- What a map of keys holds for `key` (`BTreeMap::get`).
+abbrev pub text_lookup : {V : Type 0} → List ℕ → BTreeMap (List ℕ) V → Option V
+text_lookup key map = lookup (λ k. text_cmp key k) (entries map)

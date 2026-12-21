@@ -11,6 +11,7 @@ pub mod Reader
 pub mod Suffixes
 pub mod Write
 pub mod Format
+pub mod Frontmatter
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -131,6 +132,48 @@ from Rattle.exo_vault_rt.crate.proofs.Format use took, escape-one, escape_all-ap
     readable-of, stored-back
 from Rattle.exo_vault_rt.specs use escape_all, encode_char, escaped, encoded, is_lower_hex
 from Rattle.core.specs.Text.Utf8 use encode
+
+from Rattle.exo_vault_rt.crate.needs use
+    frontmatter-trim_exact-returns-goal, frontmatter-plain_scalar-returns-then-is_empty-clause-plain-goal,
+    frontmatter-plain_safe-returns-goal, frontmatter-write_scalar-returns-then-plain_safe-goal,
+    frontmatter-write_scalar-returns-goal, frontmatter-write_scalar-returns-clause-one_line-goal,
+    frontmatter-quote-loop-c-preserved-goal, frontmatter-quote-returns-clause-utf8-goal
+from Rattle.exo_vault_rt.crate.needs use
+    frontmatter-key_colon-returns-then-bytes-eq9-clause-field-goal, frontmatter-key_colon-loop-pos-preserved-goal,
+    frontmatter-block_end-returns-then-closes_the_block-clause-fields-goal, frontmatter-block_end-loop-i-preserved-goal,
+    frontmatter-parse-returns-then-end-eq0-clause-fields-goal, frontmatter-parse-returns-clause-fields-goal,
+    frontmatter-read_keys-loop-i-preserved-goal, frontmatter-read_keys-loop-i-preserved-2-goal,
+    frontmatter-split_key-returns-in_err-get-3-clause-field-goal, frontmatter-split_key-returns-in_err-get-4-clause-field-goal,
+    frontmatter-split_key-returns-then-is_empty-clause-field-goal, frontmatter-split_key-returns-clause-field-goal
+from Rattle.exo_vault_rt.crate.proofs.Frontmatter use get-mid, get-mid2, get-front, no-colon, key-rest-ok, map-get,
+    inside-open, closing-at, fields-open, length-of-map, map-take, map-drop, inner, line-field, next-visible,
+    keys-step, writes-trimmed, writes-nonempty, drop-take-same, key-line-facts, first-of-line, key-nonempty,
+    key-trimmed, space-trimmed
+from Rattle.exo_vault_rt.specs use field_line, key_rest, Writes, FieldOk, held_after, text_lookup, last_value, dashes
+from RattleLanguage.Target use address_space
+from native.Nat use mod-eq_of_lt
+from RattleGenerated.Prelude use ◌%◌
+from std.Option use some-injective
+from Rattle.exo_vault_rt.crate.proofs.Frontmatter use trims_unique, quote-turn, quoted-one_line
+from Rattle.exo_vault_rt.specs use TrimsTo, PlainOk, NoComment, starts_plain, null_word, one_line, scalar_value
+from Rattle.core.specs.Text.Str.Pattern use NoneStarts, StartsWith
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.exo_vault_rt.crate.needs use
+    frontmatter-numeric_escape-loop-taken-preserved-goal, frontmatter-numeric_escape-returns-clause-code-goal
+from Rattle.exo_vault_rt.crate.proofs.Frontmatter use hex-step, hex-char, control-small
+from Rattle.exo_vault_rt.specs use lower_hex, hex4, CharAt, quote_chars
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from Rattle.exo_vault_rt.crate.needs use
+    frontmatter-double_quoted-loop-s-init-goal, frontmatter-double_quoted-returns-then-c-eq34-clause-reads-goal,
+    frontmatter-double_quoted-loop-s-preserved-goal, frontmatter-double_quoted-loop-s-preserved-2-goal,
+    frontmatter-double_quoted-returns-clause-reads-goal
+from Rattle.exo_vault_rt.crate.proofs.Frontmatter use quoted-view, quoted-start, read-char, escaped-small, escaped-letters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Text.Char use digit_value
+from RattleGenerated.Prelude use ◌/◌, ◌^◌
+from std.Option use some, none
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_next, written_next, drop_of_length-le, ids12-snoc, newlines-snoc)
 
@@ -1822,3 +1865,579 @@ pub anchor-impl-Fragment-from_text-returns-clause-back {𝓁} : anchor-impl-Frag
 anchor-impl-Fragment-from_text-returns-clause-back known = λ f st text.
   let it = stored-back f st in
   grind (known.read_fragment.ensures.value, text, it)
+
+-- ---- frontmatter.rt: the round trip
+
+-- `Trims` allows one text, so `trim` gives it.
+pub frontmatter-trim_exact-returns {𝓁} : frontmatter-trim_exact-returns-goal {𝓁}
+frontmatter-trim_exact-returns known = λ t tt.
+  trims_unique known.args.s.now known.trim.result.now t known.trim.ensures.value tt
+
+-- A plain value has no comment to cut and no white space to trim.
+pub frontmatter-plain_scalar-returns-then-is_empty-clause-plain {𝓁} : frontmatter-plain_scalar-returns-then-is_empty-clause-plain-goal {𝓁}
+frontmatter-plain_scalar-returns-then-is_empty-clause-plain known = λ ok _.
+  let r = known.args.rest.now in
+  let kept : known.strip_comment.result.now ≡ r = known.strip_comment.ensures.kept ok.0 ok.2 in
+  let t : known.trim_exact.result.now ≡ r =
+    known.trim_exact.ensures.value r (subst (λ x. TrimsTo x r) (sym kept) ok.1) in
+  let f : known.from-first.result ≡ r = grind (known.from-first.ensures.value, t) in
+  known.plain_value.ensures.value (subst (λ x. null_word x ≡ false) (sym f) ok.3) ∙ ap scalar_value f
+
+-- Each test of `plain_safe` gives one part of `PlainOk`.
+pub frontmatter-plain_safe-returns {𝓁} : frontmatter-plain_safe-returns-goal {𝓁}
+frontmatter-plain_safe-returns known =
+  elim known.after-if-first_ok.branch [
+    | inl way ↦ λ _.
+        let v = known.args.value.now in
+        let t = way.trim.result.now in
+        let same : v ≡ t = (text_eq-eq v t).0 (sym way.eq.ensures.value ∙ way.if-eq.is) in
+        let trimmed : TrimsTo v v = subst (λ x. TrimsTo v x) (sym same) way.trim.ensures.value in
+        let sp : starts_plain v ≡ true = sym way.starts_plain.ensures.value ∙ way.if-starts_plain.is in
+        let hash : NoneStarts (StartsWith (32 ∷ 35 ∷ [])) v 0 (length v + 1) =
+          grind (way.contains-then-not-contains.ensures.value, way.if-not-contains-then-not-contains.is) in
+        let tab : NoneStarts (StartsWith (9 ∷ 35 ∷ [])) v 0 (length v + 1) =
+          grind (way.contains-then-starts_plain.ensures.value, way.if-not-contains-then-starts_plain.is) in
+        let nw : null_word v ≡ false = sym way.is_null_word.ensures.value ∙ way.if-not-is_null_word.is in
+        let ol : one_line v ≡ true = sym way.one_line.ensures.value ∙ way.if-one_line.is in
+        (sp, trimmed, (hash, tab), nw, ol)
+    | inr way ↦ λ e. absurd (grind (way.value-is, e))
+  ]
+
+pub frontmatter-write_scalar-returns-then-plain_safe {𝓁} : frontmatter-write_scalar-returns-then-plain_safe-goal {𝓁}
+frontmatter-write_scalar-returns-then-plain_safe known =
+  let f : known.from.result ≡ known.args.value.now = grind (known.from.ensures.value) in
+  inl (f, known.plain_safe.ensures.value known.if-plain_safe.is)
+
+pub frontmatter-write_scalar-returns {𝓁} : frontmatter-write_scalar-returns-goal {𝓁}
+frontmatter-write_scalar-returns known = inr (known.quote.ensures.value, known.quote.ensures.utf8)
+
+pub frontmatter-write_scalar-returns-clause-one_line {𝓁} : frontmatter-write_scalar-returns-clause-one_line-goal {𝓁}
+frontmatter-write_scalar-returns-clause-one_line known =
+  ap one_line known.quote.ensures.value ∙ quoted-one_line known.args.value.now
+
+pub frontmatter-quote-loop-c-preserved {𝓁} : frontmatter-quote-loop-c-preserved-goal {𝓁}
+frontmatter-quote-loop-c-preserved known =
+  let c = known.in-Some.field-0 in
+  let iter = known.loop-c.c-iterator in
+  let rest = known.borrow-next.new in
+  let first = took iter rest known.next.result c known.in-Some.is known.next.ensures.value.lower in
+  quote-turn known.args.value.now iter rest known.loop-c.out known.borrow-push_quoted.new c first
+    known.loop-c.invariant.0 known.push_quoted.ensures.value known.loop-c.invariant.1
+
+pub frontmatter-quote-returns-clause-utf8 {𝓁} : frontmatter-quote-returns-clause-utf8-goal {𝓁}
+frontmatter-quote-returns-clause-utf8 known = test_in known.chars.ensures.is_utf8
+
+-- ---- `key_colon`: no colon inside a key, and the one after it is found.
+
+pub frontmatter-key_colon-returns-then-bytes-eq9-clause-field {𝓁} : frontmatter-key_colon-returns-then-bytes-eq9-clause-field-goal {𝓁}
+frontmatter-key_colon-returns-then-bytes-eq9-clause-field known = λ key rest ok e.
+  let p = known.loop-pos.pos in
+  let le : p ≤ length key = known.loop-pos.invariant key rest ok e in
+  let cases : (p < length key) ⊎ (p ≡ length key) = omega (le) in
+  elim cases [
+    | inl lt ↦
+        let at0 : get_elem? (key ++ (58 ∷ 32 ∷ rest)) p ≡ some 58 =
+          grind (e, known.element-bytes.is, known.if-bytes-eq58.is) in
+        absurd (no-colon key p ok (sym (get-front key (58 ∷ 32 ∷ rest) p lt) ∙ at0))
+    | inr same ↦ grind (same)
+  ]
+
+pub frontmatter-key_colon-loop-pos-preserved {𝓁} : frontmatter-key_colon-loop-pos-preserved-goal {𝓁}
+frontmatter-key_colon-loop-pos-preserved known = λ key rest ok e.
+  let p = known.loop-pos.pos in
+  let le : p ≤ length key = known.loop-pos.invariant key rest ok e in
+  let cases : (p < length key) ⊎ (p ≡ length key) = omega (le) in
+  elim cases [
+    | inl lt ↦
+        let room : p + 1 < address_space known.target = omega (known.loop-pos-test.is, known.len.range) in
+        let stepped : (p + 1) % address_space known.target ≡ p + 1 = mod-eq_of_lt room in
+        subst (λ x. x ≤ length key) (sym stepped) (omega (lt))
+    | inr same ↦
+        let colon : get_elem? (key ++ (58 ∷ 32 ∷ rest)) p ≡ some 58 =
+          subst (λ n. get_elem? (key ++ (58 ∷ 32 ∷ rest)) n ≡ some 58) (sym same) (get-mid key (32 ∷ rest) 58) in
+        let i1 : suc (length key) ≡ p + 1 = omega (same) in
+        let space : get_elem? (key ++ (58 ∷ 32 ∷ rest)) (p + 1) ≡ some 32 =
+          subst (λ n. get_elem? (key ++ (58 ∷ 32 ∷ rest)) n ≡ some 32) i1 (get-mid2 key rest 58 32) in
+        elim known.if-bytes-eq58.branch [
+          | inl way ↦ absurd (grind (e, space, way.element-bytes-2.is, way.if-bytes-eq32.is))
+          | inr way ↦ absurd (grind (e, colon, known.element-bytes.is, way.if-bytes-eq58.is))
+        ]
+  ]
+
+-- ---- `block_end`: the closing line is the one after the body.
+
+pub frontmatter-block_end-returns-then-closes_the_block-clause-fields {𝓁} : frontmatter-block_end-returns-then-closes_the_block-clause-fields-goal {𝓁}
+frontmatter-block_end-returns-then-closes_the_block-clause-fields known = λ body rest op e.
+  let i = known.loop-i.i in
+  let x = known.element-lines.value in
+  let le : i ≤ length body + 1 = known.loop-i.invariant body rest op e in
+  let got = map-get (λ l. l.now) known.args.lines.now i x known.element-lines.is in
+  let cases : (i < length body + 1) ⊎ (i ≡ length body + 1) = omega (le) in
+  elim cases [
+    | inl lt ↦
+        let so = inside-open (map (λ l. l.now) known.args.lines.now) body rest i x.now op e known.loop-i.is-between.0 lt got in
+        absurd (grind (known.closes_the_block.ensures.open so, known.if-closes_the_block.is))
+    | inr same ↦ same
+  ]
+
+pub frontmatter-block_end-loop-i-preserved {𝓁} : frontmatter-block_end-loop-i-preserved-goal {𝓁}
+frontmatter-block_end-loop-i-preserved known = λ body rest op e.
+  let i = known.loop-i.i in
+  let x = known.element-lines.value in
+  let le : i ≤ length body + 1 = known.loop-i.invariant body rest op e in
+  let got = map-get (λ l. l.now) known.args.lines.now i x known.element-lines.is in
+  let cases : (i < length body + 1) ⊎ (i ≡ length body + 1) = omega (le) in
+  elim cases [
+    | inl lt ↦
+        let room : i + 1 < address_space known.target = omega (known.loop-i-test.is, known.len.range) in
+        let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+        subst (λ y. y ≤ length body + 1) (sym stepped) (omega (lt))
+    | inr same ↦
+        let d : x.now ≡ dashes = closing-at (map (λ l. l.now) known.args.lines.now) body rest x.now e
+          (subst (λ j. get_elem? (map (λ l. l.now) known.args.lines.now) j ≡ some x.now) same got) in
+        absurd (grind (known.closes_the_block.ensures.dashes d, known.if-closes_the_block.is))
+  ]
+
+-- ---- `parse`: the block ends after the field lines, and its keys are read from them.
+
+pub frontmatter-parse-returns-then-end-eq0-clause-fields {𝓁} : frontmatter-parse-returns-then-end-eq0-clause-fields-goal {𝓁}
+frontmatter-parse-returns-then-end-eq0-clause-fields known = λ fs rest ok e.
+  let r = known.block_end-end.ensures.fields (map field_line fs) rest (fields-open fs ok) e in
+  absurd (omega (r, known.if-end-eq0.is))
+
+pub frontmatter-parse-returns-clause-fields {𝓁} : frontmatter-parse-returns-clause-fields-goal {𝓁}
+frontmatter-parse-returns-clause-fields known = λ fs rest ok e.
+  let body = map field_line fs in
+  let lines = known.args.lines.now in
+  let end = known.block_end-end.result in
+  let r : end ≡ length body + 1 = known.block_end-end.ensures.fields body rest (fields-open fs ok) e in
+  let lb : length body ≡ length fs = length-of-map field_line fs in
+  let part : known.index-content.result.now ≡ drop 1 (take end lines) = known.index-content.ensures.value in
+  let c : map (λ l. l.now) known.index-content.result.now ≡ body =
+    ap (map (λ l. l.now)) part
+    ∙ map-drop (λ l. l.now) 1 (take end lines)
+    ∙ ap (drop 1) (map-take (λ l. l.now) end lines)
+    ∙ ap (λ ls. drop 1 (take end ls)) e
+    ∙ ap (λ n. drop 1 (take n (dashes ∷ (body ++ (dashes ∷ rest))))) r
+    ∙ inner dashes body (dashes ∷ rest) in
+  (omega (r, lb), λ key. known.read_keys.ensures.fields fs ok c key)
+
+-- ---- `read_keys`: each field line gives its key and value.
+
+pub frontmatter-read_keys-loop-i-preserved {𝓁} : frontmatter-read_keys-loop-i-preserved-goal {𝓁}
+frontmatter-read_keys-loop-i-preserved known =
+  ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value)
+  , λ fs ok e key.
+      let lf = line-field known.args.content.now fs known.loop-i.i known.element-content.value ok e known.element-content.is in
+      let fo : FieldOk lf.0 = lf.3 in
+      let kr = known.split_key.ensures.field lf.0.0 lf.0.2 fo.0 (writes-trimmed lf.0.1 lf.0.2 fo.1) lf.2 in
+      absurd (grind (kr, known.in-None.is)) )
+
+pub frontmatter-read_keys-loop-i-preserved-2 {𝓁} : frontmatter-read_keys-loop-i-preserved-2-goal {𝓁}
+frontmatter-read_keys-loop-i-preserved-2 known =
+  let i = known.loop-i.i in
+  let content = known.args.content.now in
+  let found = known.in-Some.field-0 in
+  let j = known.continuation_end-j.result in
+  ( known.continuation_end-j.ensures.value.1
+  , λ fs ok e key.
+      let lf = line-field content fs i known.element-content.value ok e known.element-content.is in
+      let f = lf.0 in
+      let fo : FieldOk f = lf.3 in
+      let kr : key_rest known.split_key.result ≡ some (f.0, f.2) =
+        known.split_key.ensures.field f.0 f.2 fo.0 (writes-trimmed f.1 f.2 fo.1) lf.2 in
+      let kr2 : key_rest (some found) ≡ some (f.0, f.2) = subst (λ o. key_rest o ≡ some (f.0, f.2)) known.in-Some.is kr in
+      let both : (found.0, found.1.now) ≡ (f.0, f.2) = some-injective (found.0, found.1.now) (f.0, f.2) kr2 in
+      let k0 : found.0 ≡ f.0 = ap (λ p. p.0) both in
+      let w0 : found.1.now ≡ f.2 = ap (λ p. p.1) both in
+      let margin : known.is_empty-list_at_margin.result ≡ false =
+        known.is_empty-list_at_margin.ensures.value
+        ∙ subst (λ y. eqb (length y) 0 ≡ false) (sym w0) (writes-nonempty f.1 f.2 fo.1) in
+      let jeq : j ≡ i + 1 =
+        let cases : (i + 1 < length content) ⊎ (length content ≤ i + 1) = omega in
+        elim cases [
+          | inl lt ↦
+              let nv = next-visible content fs (i + 1) ok e lt in
+              known.continuation_end-j.ensures.stops nv.0 nv.1 margin nv.2 nv.3
+          | inr ge ↦ omega (known.continuation_end-j.ensures.value, known.loop-i-test.is, ge, known.len.ensures.value)
+        ] in
+      let part : known.index-continuation.result.now ≡ drop (i + 1) (take j content) = known.index-continuation.ensures.value in
+      let none : known.index-continuation.result.now ≡ [] =
+        part ∙ ap (λ n. drop (i + 1) (take n content)) jeq ∙ drop-take-same (i + 1) content in
+      let rv : known.read_value.result ≡ scalar_value f.1 =
+        known.read_value.ensures.scalar f.1 (subst (λ y. Writes f.1 y) (sym w0) fo.1) (ap length none) in
+      let ne = known.insert.ensures.value.1.1 in
+      let st = keys-step fs i f known.loop-i.values known.borrow-insert.new found.0 known.read_value.result lf.1 k0 rv ne
+        (λ k. known.loop-i.invariant.1 fs ok e k) key in
+      let n1 : suc i ≡ j = omega (jeq) in
+      subst (λ n. held_after key (text_lookup key known.borrow-insert.new) (drop n fs) ≡ last_value key fs) n1 st )
+
+-- ---- `split_key`: a field line is cut after its key, at the colon.
+
+pub frontmatter-split_key-returns-in_err-get-3-clause-field {𝓁} : frontmatter-split_key-returns-in_err-get-3-clause-field-goal {𝓁}
+frontmatter-split_key-returns-in_err-get-3-clause-field known = λ k w ok tw e.
+  let bytes = known.as_bytes-bytes.ensures.same ∙ e in
+  let pos = known.key_colon-pos.ensures.field k w (key-rest-ok k ok) bytes in
+  let p0 : known.in_ok-pos.field-0 ≡ length k = some-injective known.in_ok-pos.field-0 (length k) (sym known.in_ok-pos.is ∙ pos) in
+  let facts = key-line-facts k w in
+  absurd (grind (known.get-else-first-eq39.ensures.value, known.in_err-get-3.is, p0, e, facts.0))
+
+pub frontmatter-split_key-returns-in_err-get-4-clause-field {𝓁} : frontmatter-split_key-returns-in_err-get-4-clause-field-goal {𝓁}
+frontmatter-split_key-returns-in_err-get-4-clause-field known = λ k w ok tw e.
+  let bytes = known.as_bytes-bytes.ensures.same ∙ e in
+  let pos = known.key_colon-pos.ensures.field k w (key-rest-ok k ok) bytes in
+  let p0 : known.in_ok-pos.field-0 ≡ length k = some-injective known.in_ok-pos.field-0 (length k) (sym known.in_ok-pos.is ∙ pos) in
+  let facts = key-line-facts k w in
+  absurd (grind (known.get-else-first-eq39-2.ensures.value, known.in_err-get-4.is, p0, e, facts.1))
+
+pub frontmatter-split_key-returns-then-is_empty-clause-field {𝓁} : frontmatter-split_key-returns-then-is_empty-clause-field-goal {𝓁}
+frontmatter-split_key-returns-then-is_empty-clause-field known = λ k w ok tw e.
+  let bytes = known.as_bytes-bytes.ensures.same ∙ e in
+  let hx : get_elem? (k ++ (58 ∷ 32 ∷ w)) 0 ≡ some known.in_ok-first.field-0.now =
+    grind (known.first-first.ensures.value, known.in_ok-first.is, bytes) in
+  let fq = first-of-line k w known.in_ok-first.field-0.now ok hx in
+  let facts = key-line-facts k w in
+  let rk : known.after-if-first-eq34.value-field-0.now ≡ k =
+    elim known.after-if-first-eq34.branch [
+      | inl way ↦ elim way.after-if-first-eq34-2.branch [
+          | inl w2 ↦ absurd (fq.0 w2.if-first-eq34.is)
+          | inr w2 ↦ absurd (fq.1 w2.if-first-eq39.is)
+        ]
+      | inr way ↦
+          let pos = way.key_colon-pos.ensures.field k w (key-rest-ok k ok) bytes in
+          let p0 : way.in_ok-pos.field-0 ≡ length k = some-injective way.in_ok-pos.field-0 (length k) (sym way.in_ok-pos.is ∙ pos) in
+          let raw : way.in_ok-get-3.field-0.now ≡ k =
+            grind (way.get-else-first-eq39.ensures.value, way.in_ok-get-3.is, p0, e, facts.2) in
+          ap (λ y. y.now) way.value-field-0-is ∙ raw
+    ] in
+  let key : known.trim_exact-key.result.now ≡ k =
+    known.trim_exact-key.ensures.value k (subst (λ y. TrimsTo y k) (sym rk) (key-trimmed k ok)) in
+  absurd (grind (known.is_empty.ensures.value, known.if-is_empty.is, key, key-nonempty k ok))
+
+pub frontmatter-split_key-returns-clause-field {𝓁} : frontmatter-split_key-returns-clause-field-goal {𝓁}
+frontmatter-split_key-returns-clause-field known = λ k w ok tw e.
+  let bytes = known.as_bytes-bytes.ensures.same ∙ e in
+  let hx : get_elem? (k ++ (58 ∷ 32 ∷ w)) 0 ≡ some known.in_ok-first.field-0.now =
+    grind (known.first-first.ensures.value, known.in_ok-first.is, bytes) in
+  let fq = first-of-line k w known.in_ok-first.field-0.now ok hx in
+  let facts = key-line-facts k w in
+  let parts : (known.after-if-first-eq34.value-field-0.now ≡ k) × (known.after-if-first-eq34.value-field-1.now ≡ 32 ∷ w) =
+    elim known.after-if-first-eq34.branch [
+      | inl way ↦ elim way.after-if-first-eq34-2.branch [
+          | inl w2 ↦ absurd (fq.0 w2.if-first-eq34.is)
+          | inr w2 ↦ absurd (fq.1 w2.if-first-eq39.is)
+        ]
+      | inr way ↦
+          let pos = way.key_colon-pos.ensures.field k w (key-rest-ok k ok) bytes in
+          let p0 : way.in_ok-pos.field-0 ≡ length k = some-injective way.in_ok-pos.field-0 (length k) (sym way.in_ok-pos.is ∙ pos) in
+          let raw : way.in_ok-get-3.field-0.now ≡ k =
+            grind (way.get-else-first-eq39.ensures.value, way.in_ok-get-3.is, p0, e, facts.2) in
+          let rest : way.in_ok-get-4.field-0.now ≡ 32 ∷ w =
+            grind (way.get-else-first-eq39-2.ensures.value, way.in_ok-get-4.is, p0, e, facts.3) in
+          (ap (λ y. y.now) way.value-field-0-is ∙ raw, ap (λ y. y.now) way.value-field-1-is ∙ rest)
+    ] in
+  let key : known.trim_exact-key.result.now ≡ k =
+    known.trim_exact-key.ensures.value k (subst (λ y. TrimsTo y k) (sym parts.0) (key-trimmed k ok)) in
+  let val : known.trim_exact.result.now ≡ w =
+    known.trim_exact.ensures.value w (subst (λ y. TrimsTo y w) (sym parts.1) (space-trimmed w tw)) in
+  let fr : known.from.result ≡ k = grind (known.from.ensures.value, key) in
+  grind (fr, val)
+
+-- ---- `numeric_escape`: a `\u` escape of a control character reads back as it.
+
+pub frontmatter-numeric_escape-loop-taken-preserved {𝓁} : frontmatter-numeric_escape-loop-taken-preserved-goal {𝓁}
+frontmatter-numeric_escape-loop-taken-preserved known =
+  let inv = known.loop-taken.invariant in
+  let t = known.loop-taken.taken in
+  let found = known.in-Some.field-0 in
+  let nv = known.next_char.ensures.value found known.in-Some.is in
+  ( omega (inv.0, nv.0)
+  , nv.1
+  , omega (known.taken.is, known.loop-taken-test.is)
+  , inv.3
+  , λ c rest e ctl d.
+      let r = inv.4 c rest e ctl d in
+      let lt4 : t < 4 = omega (r.0, known.loop-taken-test.is) in
+      let pos = known.args.pos in
+      let at = known.loop-taken.at in
+      let dd = c / 16 ^ (3 - t) % 16 in
+      let h = lower_hex dd in
+      let hc = hex-char known.args.s.now rest pos at t c d r.1 lt4 in
+      let nx : known.next_char.result ≡ some (h, at + length (encode h)) =
+        known.next_char.ensures.at h (drop (suc t) (hex4 c ++ rest)) hc.0 in
+      let fe : found ≡ (h, at + length (encode h)) = some-injective found (h, at + length (encode h)) (sym known.in-Some.is ∙ nx) in
+      let f0 : found.0 ≡ h = ap (λ p. p.0) fe in
+      let f1 : found.1 ≡ at + length (encode h) = ap (λ p. p.1) fe in
+      let dv : digit_value found.0 ≡ dd = ap digit_value f0 ∙ hc.2 in
+      let below : ltb dd 16 ≡ true = grind in
+      let tv0 : known.to_digit.result ≡ cond (ltb dd 16) (some dd) none =
+        subst (λ x. known.to_digit.result ≡ cond (ltb x 16) (some x) none) dv known.to_digit.ensures.value in
+      let tv : known.to_digit.result ≡ some dd =
+        subst (λ b. known.to_digit.result ≡ cond b (some dd) none) below tv0 in
+      let digit = known.in-Some-to_digit.field-0 in
+      let dg : digit ≡ dd = some-injective digit dd (sym known.in-Some-to_digit.is ∙ tv) in
+      let hs = hex-step c t lt4 in
+      let small : c < 160 = control-small c ctl in
+      let code = known.loop-taken.code in
+      let mul = known.wrapping_mul.result in
+      let m : mul ≡ code * 16 =
+        sym (mod-eq_of_lt known.wrapping_mul.range) ∙ known.wrapping_mul.ensures.low_bits
+        ∙ mod-eq_of_lt (omega (r.2, hs.0, hs.1, small)) in
+      let add = known.wrapping_add-code.result in
+      let a : add ≡ mul + digit =
+        sym (mod-eq_of_lt known.wrapping_add-code.range) ∙ known.wrapping_add-code.ensures.low_bits
+        ∙ mod-eq_of_lt (omega (m, dg, r.2, hs.0, hs.1, small)) in
+      let k : 3 - t ≡ 4 - known.taken.result = omega (known.taken.is, lt4) in
+      let q : add ≡ c / 16 ^ (3 - t) = omega (a, m, dg, r.2, hs.0) in
+      ( r.0
+      , omega (f1, hc.1, r.1, known.taken.is)
+      , q ∙ ap (λ x. c / 16 ^ x) k ) )
+
+pub frontmatter-numeric_escape-returns-clause-code {𝓁} : frontmatter-numeric_escape-returns-clause-code-goal {𝓁}
+frontmatter-numeric_escape-returns-clause-code known = λ c rest e ctl d.
+  let inv = known.loop-taken.invariant in
+  let r = inv.4 c rest e ctl d in
+  let t = known.loop-taken.taken in
+  let pos = known.args.pos in
+  let at = known.loop-taken.at in
+  let small : c < 160 = control-small c ctl in
+  -- Below four digits, the next is a hex digit, so the loop does not stop there.
+  let digit-next : t < 4 → (known.loop-taken.at ≡ pos + t)
+      → CharAt known.args.s.now at (lower_hex (c / 16 ^ (3 - t) % 16)) (drop (suc t) (hex4 c ++ rest))
+        × (digit_value (lower_hex (c / 16 ^ (3 - t) % 16)) ≡ c / 16 ^ (3 - t) % 16) =
+    λ lt4 ap0. let hc = hex-char known.args.s.now rest pos at t c d ap0 lt4 in (hc.0, hc.2) in
+  elim known.after-loop-taken.branch [
+    | inl way ↦
+        let lt4 : t < 4 = omega (r.0, way.loop-taken-test.is) in
+        let hc = digit-next lt4 r.1 in
+        let nx = way.next_char.ensures.at _ _ hc.0 in
+        absurd (grind (nx, way.in-None.is))
+    | inr (inl way) ↦
+        let lt4 : t < 4 = omega (r.0, way.loop-taken-test.is) in
+        let hc = digit-next lt4 r.1 in
+        let nx = way.next_char.ensures.at _ _ hc.0 in
+        let found = way.in-Some.field-0 in
+        let fe = some-injective found _ (sym way.in-Some.is ∙ nx) in
+        let f0 : found.0 ≡ lower_hex (c / 16 ^ (3 - t) % 16) = ap (λ p. p.0) fe in
+        let dv : digit_value found.0 ≡ c / 16 ^ (3 - t) % 16 = ap digit_value f0 ∙ hc.1 in
+        let below : ltb (c / 16 ^ (3 - t) % 16) 16 ≡ true = grind in
+        let tv0 : way.to_digit.result ≡ cond (ltb (c / 16 ^ (3 - t) % 16) 16) (some (c / 16 ^ (3 - t) % 16)) none =
+          subst (λ x. way.to_digit.result ≡ cond (ltb x 16) (some x) none) dv way.to_digit.ensures.value in
+        let tv : way.to_digit.result ≡ some (c / 16 ^ (3 - t) % 16) =
+          subst (λ b. way.to_digit.result ≡ cond b (some (c / 16 ^ (3 - t) % 16)) none) below tv0 in
+        absurd (grind (tv, way.in-None-to_digit.is))
+    | inr (inr way) ↦
+        let four : t ≡ 4 = omega (r.0, inv.2, way.loop-taken-test.is) in
+        let whole : known.loop-taken.code ≡ c =
+          let z : 4 - t ≡ 0 = omega (four) in
+          let one : c / 16 ^ 0 ≡ c = omega in
+          r.2 ∙ ap (λ x. c / 16 ^ x) z ∙ one in
+        let scalar : IsScalar c = inl (omega (small)) in
+        elim known.if-taken-want.branch [
+          | inl tw ↦
+              let dec : known.if-taken-want.decoded ≡ some c =
+                tw.decoded-is ∙ (tw.from_u32-decoded.ensures.value c).1 (sym whole, subst IsScalar (sym whole) scalar) in
+              elim known.match-decoded.branch [
+                | inl m ↦
+                    let ch : m.in-Some-decoded.field-0 ≡ c = some-injective _ c (sym m.in-Some-decoded.is ∙ dec) in
+                    ( omega (r.1, four)
+                    , m.push-in-Some.ensures.value ∙ ap (λ x. known.args.out.old ++ encode x) ch )
+                | inr m ↦ absurd (grind (dec, m.in-None-decoded.is))
+              ]
+          | inr tw ↦ absurd (tw.if-taken-want.is (omega (four, r.0)))
+        ]
+  ]
+
+-- ---- `double_quoted`: quoted text reads back as the value it quotes.
+
+pub frontmatter-double_quoted-loop-s-init {𝓁} : frontmatter-double_quoted-loop-s-init-goal {𝓁}
+frontmatter-double_quoted-loop-s-init known =
+  ( known.first_char_len-pos.ensures.value
+  , λ value rest ok e.
+      let s = known.args.s.now in
+      let cs = characters_of value in
+      let st = quoted-start s value rest ok e in
+      let one : known.first_char_len-pos.result ≡ 1 = known.first_char_len-pos.ensures.at 34 (quote_chars cs ++ (34 ∷ rest)) st.0 in
+      ( cs, st.1
+      , subst (λ k. drop k s ≡ quote_chars cs ++ (34 ∷ rest)) (sym one) st.2
+      , subst (λ o. o ++ encode_all cs ≡ value) (sym known.new-out.ensures.value) st.3 ) )
+
+pub frontmatter-double_quoted-returns-then-c-eq34-clause-reads {𝓁} : frontmatter-double_quoted-returns-then-c-eq34-clause-reads-goal {𝓁}
+frontmatter-double_quoted-returns-then-c-eq34-clause-reads known = λ value rest ok e.
+  let s = known.args.s.now in
+  let p = known.loop-s.pos in
+  let out = known.loop-s.out in
+  let w = known.loop-s.invariant.1 value rest ok e in
+  let found = known.in-Some.field-0 in
+  let c34 : found.0 ≡ 34 = known.if-c-eq34.is in
+  let reads = λ (c : ℕ) (r : List ℕ) (at : CharAt s p c r).
+    read-char known.next_char.result found c p (known.next_char.ensures.at c r at) known.in-Some.is in
+  elim (quoted-view s p w.0 rest w.1 w.2) [
+    | inl done ↦
+        sym (append-nil out) ∙ ap (λ t. out ++ encode_all t) (sym done.0) ∙ w.3
+    | inr more ↦
+        elim more.4 [
+          | inl esc ↦ absurd (omega ((reads 92 _ esc.2).0, c34))
+          | inr (inl ctl) ↦ absurd (omega ((reads 92 _ ctl.1).0, c34))
+          | inr (inr pl) ↦ absurd (grind ((reads more.0 _ pl.2).0, c34, pl.0))
+        ]
+  ]
+
+pub frontmatter-double_quoted-loop-s-preserved {𝓁} : frontmatter-double_quoted-loop-s-preserved-goal {𝓁}
+frontmatter-double_quoted-loop-s-preserved known =
+  let s = known.args.s.now in
+  let p = known.loop-s.pos in
+  let out = known.loop-s.out in
+  let found = known.in-Some.field-0 in
+  let reads = λ (c : ℕ) (r : List ℕ) (at : CharAt s p c r).
+    read-char known.next_char.result found c p (known.next_char.ensures.at c r at) known.in-Some.is in
+  ( (known.next_char.ensures.value found known.in-Some.is).1
+  , λ value rest ok e.
+      let w = known.loop-s.invariant.1 value rest ok e in
+      elim (quoted-view s p w.0 rest w.1 w.2) [
+        | inl done ↦ absurd (known.if-c-eq34.is (reads 34 rest done.1).0)
+        | inr more ↦
+            let d = more.0 in
+            let later = more.1 in
+            let r = quote_chars later ++ (34 ∷ rest) in
+            elim more.4 [
+              | inl esc ↦ absurd (known.if-c-ne92.is (reads 92 _ esc.2).0)
+              | inr (inl ctl) ↦ absurd (known.if-c-ne92.is (reads 92 _ ctl.1).0)
+              | inr (inr pl) ↦
+                  let got = reads d r pl.2 in
+                  let wrote : known.borrow-push.new ≡ out ++ encode d =
+                    known.push.ensures.value ∙ ap (λ x. out ++ encode x) got.0 in
+                  let whole : out ++ (encode d ++ encode_all later) ≡ value =
+                    subst (λ t. out ++ encode_all t ≡ value) more.2 w.3 in
+                  ( later, more.3
+                  , subst (λ k. drop k s ≡ r) (sym got.1) pl.3
+                  , ap (λ o. o ++ encode_all later) wrote ∙ append_assoc out (encode d) (encode_all later) ∙ whole )
+            ]
+      ] )
+
+pub frontmatter-double_quoted-loop-s-preserved-2 {𝓁} : frontmatter-double_quoted-loop-s-preserved-2-goal {𝓁}
+frontmatter-double_quoted-loop-s-preserved-2 known =
+  let s = known.args.s.now in
+  let p = known.loop-s.pos in
+  let out = known.loop-s.out in
+  let found = known.in-Some.field-0 in
+  let found2 = known.in-Some-next_char.field-0 in
+  let reads = λ (c : ℕ) (r : List ℕ) (at : CharAt s p c r).
+    read-char known.next_char.result found c p (known.next_char.ensures.at c r at) known.in-Some.is in
+  let reads2 = λ (c : ℕ) (r : List ℕ) (at : CharAt s found.1 c r).
+    read-char known.next_char-2.result found2 c found.1 (known.next_char-2.ensures.at c r at) known.in-Some-next_char.is in
+  let l92 : length (encode 92) ≡ 1 = refl in
+  let l117 : length (encode 117) ≡ 1 = refl in
+  ( elim known.after-if-e-eq120.branch [
+      | inl way ↦ subst (λ k. k ≤ length s) (sym way.pos-is) way.numeric_escape-pos.ensures.value.1
+      | inr way ↦ subst (λ k. k ≤ length s) (sym way.pos-is)
+          (known.next_char-2.ensures.value found2 known.in-Some-next_char.is).1
+    ]
+  , λ value rest ok e.
+      let w = known.loop-s.invariant.1 value rest ok e in
+      elim (quoted-view s p w.0 rest w.1 w.2) [
+        | inl done ↦ absurd (known.if-c-eq34.is (reads 34 rest done.1).0)
+        | inr more ↦
+            let d = more.0 in
+            let later = more.1 in
+            let r = quote_chars later ++ (34 ∷ rest) in
+            let whole : out ++ (encode d ++ encode_all later) ≡ value =
+              subst (λ t. out ++ encode_all t ≡ value) more.2 w.3 in
+            elim more.4 [
+              | inl esc ↦
+                  let x = esc.0 in
+                  let got = reads 92 (x ∷ r) esc.2 in
+                  let f1 : found.1 ≡ p + 1 = got.1 ∙ ap (λ n. p + n) l92 in
+                  let got2 = reads2 x r (subst (λ k. CharAt s k x r) (sym f1) esc.3) in
+                  let lx : length (encode x) ≡ 1 = ap length (encode_ascii (escaped-small d x esc.1)) in
+                  let f2 : found2.1 ≡ p + 2 = omega (got2.1, f1, lx) in
+                  let letters = escaped-letters d x esc.1 in
+                  elim known.after-if-e-eq120.branch [
+                    | inl way ↦
+                        elim way.after-if-e-eq120-2.branch [
+                          | inl w2 ↦
+                              elim w2.after-if-e-eq120-3.branch [
+                                | inl w3 ↦ absurd (letters.0 (sym got2.0 ∙ w3.if-e-eq120.is))
+                                | inr w3 ↦ absurd (letters.1 (sym got2.0 ∙ w3.if-e-eq117.is))
+                              ]
+                          | inr w2 ↦ absurd (letters.2 (sym got2.0 ∙ w2.if-e-eq85.is))
+                        ]
+                    | inr way ↦
+                        let se : way.simple_escape.result ≡ d =
+                          elim esc.1 [
+                            | inl y ↦ way.simple_escape.ensures.quote (got2.0 ∙ y.0) ∙ sym y.1
+                            | inr (inl y) ↦ way.simple_escape.ensures.backslash (got2.0 ∙ y.0) ∙ sym y.1
+                            | inr (inr (inl y)) ↦ way.simple_escape.ensures.line_feed (got2.0 ∙ y.0) ∙ sym y.1
+                            | inr (inr (inr (inl y))) ↦ way.simple_escape.ensures.tab (got2.0 ∙ y.0) ∙ sym y.1
+                            | inr (inr (inr (inr y))) ↦ way.simple_escape.ensures.carriage_return (got2.0 ∙ y.0) ∙ sym y.1
+                          ] in
+                        let wrote : known.after-if-e-eq120.out ≡ out ++ encode d =
+                          way.out-is ∙ way.push-else-e-eq85.ensures.value ∙ ap (λ c. out ++ encode c) se in
+                        let at : known.after-if-e-eq120.pos ≡ p + 2 = way.pos-is ∙ f2 in
+                        ( later, more.3
+                        , subst (λ k. drop k s ≡ r) (sym at) esc.4
+                        , ap (λ o. o ++ encode_all later) wrote ∙ append_assoc out (encode d) (encode_all later) ∙ whole )
+                  ]
+              | inr (inl ctl) ↦
+                  let got = reads 92 (117 ∷ (hex4 d ++ r)) ctl.1 in
+                  let f1 : found.1 ≡ p + 1 = got.1 ∙ ap (λ n. p + n) l92 in
+                  let got2 = reads2 117 (hex4 d ++ r) (subst (λ k. CharAt s k 117 (hex4 d ++ r)) (sym f1) ctl.2) in
+                  let f2 : found2.1 ≡ p + 2 = omega (got2.1, l117, f1) in
+                  elim known.after-if-e-eq120.branch [
+                    | inl way ↦
+                        let after2 : drop found2.1 s ≡ hex4 d ++ r = subst (λ k. drop k s ≡ hex4 d ++ r) (sym f2) ctl.3 in
+                        let code = way.numeric_escape-pos.ensures.code d r got2.0 ctl.0 after2 in
+                        let wrote : known.after-if-e-eq120.out ≡ out ++ encode d = way.out-is ∙ code.1 in
+                        let six : found2.1 + 4 ≡ p + 6 = omega (f2) in
+                        let at : known.after-if-e-eq120.pos ≡ p + 6 = way.pos-is ∙ code.0 ∙ six in
+                        ( later, more.3
+                        , subst (λ k. drop k s ≡ r) (sym at) ctl.4
+                        , ap (λ o. o ++ encode_all later) wrote ∙ append_assoc out (encode d) (encode_all later) ∙ whole )
+                    | inr way ↦ absurd (way.if-e-eq117.is got2.0)
+                  ]
+              | inr (inr pl) ↦ absurd (grind ((reads d r pl.2).0, known.if-c-ne92.is, pl.1))
+            ]
+      ] )
+
+pub frontmatter-double_quoted-returns-clause-reads {𝓁} : frontmatter-double_quoted-returns-clause-reads-goal {𝓁}
+frontmatter-double_quoted-returns-clause-reads known = λ value rest ok e.
+  let s = known.args.s.now in
+  let p = known.loop-s.pos in
+  let w = known.loop-s.invariant.1 value rest ok e in
+  let at = λ (c : ℕ) (r : List ℕ) (here : CharAt s p c r). known.next_char.ensures.at c r here in
+  elim known.after-loop-s.branch [
+    | inl way ↦
+        elim (quoted-view s p w.0 rest w.1 w.2) [
+          | inl done ↦ absurd (grind (at 34 rest done.1, way.in-None.is))
+          | inr more ↦
+              elim more.4 [
+                | inl esc ↦ absurd (grind (at 92 _ esc.2, way.in-None.is))
+                | inr (inl ctl) ↦ absurd (grind (at 92 _ ctl.1, way.in-None.is))
+                | inr (inr pl) ↦ absurd (grind (at more.0 _ pl.2, way.in-None.is))
+              ]
+        ]
+    | inr way ↦
+        let found = way.in-Some.field-0 in
+        let reads = λ (c : ℕ) (r : List ℕ) (here : CharAt s p c r).
+          read-char known.next_char.result found c p (at c r here) way.in-Some.is in
+        let l92 : length (encode 92) ≡ 1 = refl in
+        elim (quoted-view s p w.0 rest w.1 w.2) [
+          | inl done ↦ absurd (omega ((reads 34 rest done.1).0, way.if-c-ne92.is))
+          | inr more ↦
+              let r = quote_chars more.1 ++ (34 ∷ rest) in
+              elim more.4 [
+                | inl esc ↦
+                    let got = reads 92 _ esc.2 in
+                    let f1 : found.1 ≡ p + 1 = got.1 ∙ ap (λ n. p + n) l92 in
+                    let next = way.next_char-2.ensures.at esc.0 r (subst (λ k. CharAt s k esc.0 r) (sym f1) esc.3) in
+                    absurd (grind (next, way.in-None-next_char.is))
+                | inr (inl ctl) ↦
+                    let got = reads 92 _ ctl.1 in
+                    let f1 : found.1 ≡ p + 1 = got.1 ∙ ap (λ n. p + n) l92 in
+                    let next = way.next_char-2.ensures.at 117 (hex4 more.0 ++ r)
+                      (subst (λ k. CharAt s k 117 (hex4 more.0 ++ r)) (sym f1) ctl.2) in
+                    absurd (grind (next, way.in-None-next_char.is))
+                | inr (inr pl) ↦ absurd (grind ((reads more.0 _ pl.2).0, way.if-c-ne92.is, pl.1))
+              ]
+        ]
+  ]

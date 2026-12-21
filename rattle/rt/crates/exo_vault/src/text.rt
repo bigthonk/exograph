@@ -117,7 +117,9 @@ pub fn split_lines(text: &str) -> Vec<&str>
 /// The character that starts at byte `pos` of `s`. `None` at the end, past it, or
 /// inside a character.
 #[total]
-pub(crate) fn char_at(s: &str, pos: usize) -> Option<char> {
+pub(crate) fn char_at(s: &str, pos: usize) -> Option<char>
+    ensures at { (c : ℕ) (rest : List ℕ) → specs.CharAt s.now pos c rest → result ≡ Some c }
+{
     match s.get(pos..) {
         Some(rest) => rest.chars().next(),
         None => None,
@@ -128,6 +130,10 @@ pub(crate) fn char_at(s: &str, pos: usize) -> Option<char> {
 #[total]
 pub(crate) fn next_char(s: &str, pos: usize) -> Option<(char, usize)>
     ensures { (m : _) → result ≡ Some m → (pos < m.1) × (m.1 ≤ length s.now) }
+    ensures at {
+        (c : ℕ) (rest : List ℕ) → specs.CharAt s.now pos c rest
+        → result ≡ Some (c, pos + length (specs.encode c))
+    }
 {
     let c = char_at(s, pos)?;
     let next = pos.saturating_add(c.len_utf8());

@@ -6,6 +6,8 @@
 //! one `- item` per line). Anything else, such as a nested mapping, is skipped without
 //! disturbing the keys after it. It never fails: a line it cannot read is ignored.
 
+ghost { from std.List use map };
+
 use std::collections::BTreeMap;
 
 use crate::text::{char_at, indent_of, next_char};
@@ -85,18 +87,49 @@ impl Frontmatter {
     }
 }
 
+/// Whether a line is empty or white space only. A line that starts with a visible ASCII
+/// byte is not: that test comes first, and agrees with `trim`.
 #[total]
-fn is_blank(line: &str) -> bool {
+fn is_blank(line: &str) -> bool
+    ensures visible { (b : ℕ) (r : List ℕ) → line.now ≡ b ∷ r → specs.visible b ≡ true → result ≡ false }
+{
+    if let Some(&b) = line.as_bytes().first() {
+        if b > b' ' && b < 0x7f {
+            return false;
+        }
+    }
     line.trim().is_empty()
 }
 
+/// Whether `s` starts with a space or a tab, read from its first byte (both are ASCII).
 #[total]
-fn starts_with_space_or_tab(s: &str) -> bool {
-    s.starts_with(' ') || s.starts_with('\t')
+fn starts_with_space_or_tab(s: &str) -> bool
+    ensures { (b : ℕ) (r : List ℕ) → s.now ≡ b ∷ r → result ≡ (eqb b 32 || eqb b 9) }
+{
+    match s.as_bytes().first() {
+        Some(&b) => b == b' ' || b == b'\t',
+        None => false,
+    }
 }
 
+/// Whether a line closes the block: `---` or `...`, before any trailing white space.
+/// The first two tests agree with the last: they answer from the first bytes.
 #[total]
-fn closes_the_block(line: &str) -> bool {
+fn closes_the_block(line: &str) -> bool
+    ensures dashes { line.now ≡ specs.dashes → result ≡ true }
+    ensures open { specs.stays_open line.now ≡ true → result ≡ false }
+{
+    if line == "---" {
+        return true;
+    }
+    match line.as_bytes().first() {
+        Some(&b) => {
+            if b != b'-' && b != b'.' {
+                return false;
+            }
+        }
+        None => return false,
+    }
     let t = line.trim_end();
     t == "---" || t == "..."
 }
@@ -104,35 +137,77 @@ fn closes_the_block(line: &str) -> bool {
 /// Whether the first line of a note opens a frontmatter block: `---`, after any byte
 /// order marks and before any trailing whitespace.
 #[total]
-fn opens_the_block(first: &str) -> bool {
+fn opens_the_block(first: &str) -> bool
+    ensures dashes { first.now ≡ specs.dashes → result ≡ true }
+{
+    // The common case, which the general test below also accepts.
+    if first == "---" {
+        return true;
+    }
     first.trim_start_matches('\u{feff}').trim_end() == "---"
 }
 
 /// Reads the frontmatter from the lines of a note (already split, without line ends).
 /// A note has frontmatter when its first line is `---` and a later line is `---` (or
 /// `...`); otherwise the result is empty with `lines == 0`.
+///
+/// A block of `key: value` lines, each value written as `specs.Writes` allows (as
+/// `write_scalar` writes it, for one), reads back as those keys and values (`fields`);
+/// when a key is repeated, the last one counts.
 #[total]
 pub fn parse(lines: &[&str]) -> Frontmatter
     ensures { result.lines ≤ length lines.now }
+    ensures fields {
+        (fs : List specs.Field) (rest : List (List ℕ)) → specs.FieldsOk fs
+        → map (λ l. l.now) lines.now ≡ specs.dashes ∷ (map specs.field_line fs ++ (specs.dashes ∷ rest))
+        → (result.lines ≡ length fs + 2)
+          × ((key : List ℕ) → specs.text_lookup key result.values ≡ specs.last_value key fs)
+    }
 {
-    let first = match lines.first() {
-        Some(first) => *first,
-        None => return Frontmatter::empty(),
-    };
-    if !opens_the_block(first) {
-        return Frontmatter::empty();
-    }
-    let mut end = 0;
-    for i in 1..lines.len() {
-        if closes_the_block(lines[i]) {
-            end = i;
-            break;
-        }
-    }
+    let end = block_end(lines);
     if end == 0 {
         return Frontmatter::empty();
     }
     let content = &lines[1..end];
+    Frontmatter {
+        values: read_keys(content),
+        lines: end + 1,
+    }
+}
+
+/// The index of the line that closes the frontmatter block, or 0 when there is none.
+#[total]
+fn block_end(lines: &[&str]) -> usize
+    ensures { (result ≡ 0) ⊎ (result < length lines.now) }
+    ensures fields {
+        (body rest : List (List ℕ)) → specs.all_open body ≡ true
+        → map (λ l. l.now) lines.now ≡ specs.dashes ∷ (body ++ (specs.dashes ∷ rest))
+        → result ≡ length body + 1
+    }
+{
+    let first = match lines.first() {
+        Some(first) => *first,
+        None => return 0,
+    };
+    if !opens_the_block(first) {
+        return 0;
+    }
+    for i in 1..lines.len() {
+        if closes_the_block(lines[i]) {
+            return i;
+        }
+    }
+    0
+}
+
+/// The top-level keys of the lines inside the block.
+#[total]
+fn read_keys(content: &[&str]) -> BTreeMap<String, Value>
+    ensures fields {
+        (fs : List specs.Field) → specs.FieldsOk fs → map (λ l. l.now) content.now ≡ map specs.field_line fs
+        → (key : List ℕ) → specs.text_lookup key result ≡ specs.last_value key fs
+    }
+{
     let mut values = BTreeMap::new();
     let mut i = 0;
     while i < content.len() {
@@ -152,10 +227,7 @@ pub fn parse(lines: &[&str]) -> Frontmatter
         let _ = values.insert(key, read_value(rest, continuation));
         i = j;
     }
-    Frontmatter {
-        values,
-        lines: end + 1,
-    }
+    values
 }
 
 /// The end of the lines from `from` that continue a key: blank or indented ones, and
@@ -164,6 +236,10 @@ pub fn parse(lines: &[&str]) -> Frontmatter
 fn continuation_end(content: &[&str], from: usize, list_at_margin: bool) -> usize
     requires { from ≤ length content.now }
     ensures { (from ≤ result) × (result ≤ length content.now) }
+    ensures stops {
+        (b : ℕ) (r : List ℕ) → list_at_margin ≡ false → specs.line_at content.now from ≡ Some (b ∷ r)
+        → specs.visible b ≡ true → result ≡ from
+    }
 {
     let mut j = from;
     while j < content.len() {
@@ -199,6 +275,10 @@ fn closing_quote(bytes: &[u8], quote: u8) -> usize
 #[total]
 fn key_colon(bytes: &[u8]) -> Option<usize>
     ensures { (p : ℕ) → result ≡ Some p → p < length bytes.now }
+    ensures field {
+        (key rest : List ℕ) → specs.key_rest_ok key ≡ true → bytes.now ≡ key ++ (58 ∷ 32 ∷ rest)
+        → result ≡ Some (length key)
+    }
 {
     for pos in 0..bytes.len() {
         if bytes[pos] == b':' {
@@ -214,7 +294,12 @@ fn key_colon(bytes: &[u8]) -> Option<usize>
 /// Splits `key: rest` at the top level. `None` for a blank line, a comment, an indented
 /// line or a line with no key.
 #[total]
-fn split_key(line: &str) -> Option<(String, &str)> {
+fn split_key(line: &str) -> Option<(String, &str)>
+    ensures field {
+        (key value : List ℕ) → specs.key_ok key ≡ true → specs.TrimsTo value value
+        → line.now ≡ key ++ (58 ∷ 32 ∷ value) → specs.key_rest result ≡ Some (key, value)
+    }
+{
     if is_blank(line) {
         return None;
     }
@@ -236,15 +321,28 @@ fn split_key(line: &str) -> Option<(String, &str)> {
         let pos = key_colon(bytes)?;
         (line.get(..pos)?, line.get(pos + 1..)?)
     };
-    let key = raw_key.trim();
+    let key = trim_exact(raw_key);
     if key.is_empty() {
         return None;
     }
-    Some((String::from(key), rest.trim()))
+    Some((String::from(key), trim_exact(rest)))
+}
+
+/// `str::trim`, with the clause that the text it gives is the only one `Trims` allows.
+#[total]
+fn trim_exact(s: &str) -> &str
+    ensures { (t : List ℕ) → specs.TrimsTo s.now t → result.now ≡ t }
+{
+    s.trim()
 }
 
 #[total]
-fn read_value(rest: &str, continuation: &[&str]) -> Value {
+fn read_value(rest: &str, continuation: &[&str]) -> Value
+    ensures scalar {
+        (value : List ℕ) → specs.Writes value rest.now → length continuation.now ≡ 0
+        → result ≡ specs.scalar_value value
+    }
+{
     let first_byte = match rest.as_bytes().first() {
         Some(b) => *b,
         None => return read_continued(continuation),
@@ -336,8 +434,11 @@ fn is_block_header(rest: &str) -> bool {
 
 /// Cuts a ` #comment` from a plain scalar line.
 #[total]
-fn strip_comment(s: &str) -> &str {
-    if s.starts_with('#') {
+fn strip_comment(s: &str) -> &str
+    ensures kept { specs.starts_plain s.now ≡ true → specs.NoComment s.now → result.now ≡ s.now }
+{
+    // `#` is ASCII, so this is `s.starts_with('#')`.
+    if s.as_bytes().first() == Some(&b'#') {
         return "";
     }
     let pos = match s.find(" #") {
@@ -354,13 +455,23 @@ fn strip_comment(s: &str) -> &str {
 }
 
 #[total]
-fn is_null_word(s: &str) -> bool {
+fn is_null_word(s: &str) -> bool
+    ensures { result ≡ specs.null_word s.now }
+{
     s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL"
 }
 
 #[total]
-fn plain_scalar(rest: &str, continuation: &[&str]) -> Value {
-    let mut out = String::from(strip_comment(rest).trim());
+fn plain_scalar(rest: &str, continuation: &[&str]) -> Value
+    ensures plain {
+        specs.PlainOk rest.now → length continuation.now ≡ 0 → result ≡ specs.scalar_value rest.now
+    }
+{
+    let first = String::from(trim_exact(strip_comment(rest)));
+    if continuation.is_empty() {
+        return plain_value(first);
+    }
+    let mut out = first;
     let mut pending_break = false;
     for &line in continuation {
         let t = strip_comment(line.trim()).trim();
@@ -374,10 +485,18 @@ fn plain_scalar(rest: &str, continuation: &[&str]) -> Value {
         pending_break = false;
         out.push_str(t);
     }
-    if is_null_word(&out) {
+    plain_value(out)
+}
+
+/// A plain scalar as read: `Null` for a null word.
+#[total]
+fn plain_value(text: String) -> Value
+    ensures { specs.null_word text ≡ false → result ≡ specs.scalar_value text }
+{
+    if is_null_word(&text) {
         Value::Null
     } else {
-        Value::Scalar(out)
+        Value::Scalar(text)
     }
 }
 
@@ -412,7 +531,12 @@ fn without_trailing_blanks(s: &str) -> &str {
 /// space, an empty line becomes a line feed, and a backslash at the end of a line joins
 /// with nothing.
 #[total]
-fn join_folded(rest: &str, continuation: &[&str]) -> String {
+fn join_folded(rest: &str, continuation: &[&str]) -> String
+    ensures alone { length continuation.now ≡ 0 → result ≡ rest.now }
+{
+    if continuation.is_empty() {
+        return String::from(rest);
+    }
     let mut out = String::from(rest);
     let mut after_blank = false;
     for &line in continuation {
@@ -440,6 +564,7 @@ fn join_folded(rest: &str, continuation: &[&str]) -> String {
 #[total]
 fn first_char_len(s: &str) -> usize
     ensures { result ≤ length s.now }
+    ensures at { (c : ℕ) (rest : List ℕ) → specs.CharAt s.now 0 c rest → result ≡ length (specs.encode c) }
 {
     match next_char(s, 0) {
         Some((_, next)) => next,
@@ -449,7 +574,13 @@ fn first_char_len(s: &str) -> usize
 
 /// The character a one-letter escape of a double-quoted scalar stands for.
 #[total]
-fn simple_escape(e: char) -> char {
+fn simple_escape(e: char) -> char
+    ensures quote { e ≡ 34 → result ≡ 34 }
+    ensures backslash { e ≡ 92 → result ≡ 92 }
+    ensures line_feed { e ≡ 110 → result ≡ 10 }
+    ensures tab { e ≡ 116 → result ≡ 9 }
+    ensures carriage_return { e ≡ 114 → result ≡ 13 }
+{
     match e {
         'n' => '\n',
         't' => '\t',
@@ -475,6 +606,11 @@ fn simple_escape(e: char) -> char {
 fn numeric_escape(s: &str, pos: usize, e: char, out: &mut String) -> usize
     requires { pos ≤ length s.now }
     ensures { (pos ≤ result) × (result ≤ length s.now) }
+    ensures code {
+        (c : ℕ) (rest : List ℕ) → e ≡ 117 → specs.is_control c ≡ true
+        → specs.after pos s.now ≡ specs.hex4 c ++ rest
+        → (result ≡ pos + 4) × (out.new ≡ out.old ++ specs.encode c)
+    }
 {
     let want = if e == 'x' {
         2
@@ -496,8 +632,8 @@ fn numeric_escape(s: &str, pos: usize, e: char, out: &mut String) -> usize
             Some(digit) => digit,
             None => break,
         };
-        // At most 8 digits, so the value fits 32 bits.
-        code = (code << 4) | digit;
+        // At most 8 digits, so the value fits 32 bits: this is `(code << 4) | digit`.
+        code = code.wrapping_mul(16).wrapping_add(digit);
         hex.push(h);
         taken += 1;
         // A hex digit is one byte, so this is `at + 1`.
@@ -521,6 +657,10 @@ fn numeric_escape(s: &str, pos: usize, e: char, out: &mut String) -> usize
 fn double_quoted(s: &str) -> (String, usize)
     ensures { result.1 ≤ length s.now }
     ensures { 1 ≤ length s.now → 1 ≤ result.1 }
+    ensures reads {
+        (value rest : List ℕ) → specs.is_utf8 value ≡ true → s.now ≡ specs.quoted value ++ rest
+        → result.0 ≡ value
+    }
 {
     let mut out = String::new();
     let mut pos = first_char_len(s);
@@ -801,53 +941,140 @@ fn reads_as_another_type(value: &str) -> bool {
     value.parse::<f64>().is_ok()
 }
 
-/// The lowercase hex digits of `code`, at least four of them.
+/// Whether the first byte of `value` lets the reader take it as a plain scalar
+/// (`specs.plain_first`).
 #[total]
-fn push_code(out: &mut String, code: u32) {
-    let text = format!("{:04x}", code);
-    out.push_str(&text);
+fn starts_plain(value: &str) -> bool
+    ensures { result ≡ specs.starts_plain value.now }
+{
+    match value.as_bytes().first() {
+        Some(&b) => !(b == b'#' || b == b'[' || b == b'{' || b == b'|' || b == b'>' || b == b'"'
+            || b == b'\'' || b == b'&' || b == b'*' || b == b'!'),
+        None => false,
+    }
 }
 
-/// Writes a scalar the way this reader, and any YAML reader, reads it back as the same
-/// string: plain when that is safe, double-quoted otherwise.
+/// Whether `text` holds no line feed and no carriage return.
 #[total]
-pub fn write_scalar(value: &str) -> String {
+fn one_line(text: &str) -> bool
+    ensures { result ≡ specs.one_line text.now }
+{
+    let mut rest = text.as_bytes();
+    loop {
+        match rest.split_first() {
+            Some((&b, next)) => {
+                if b == b'\n' || b == b'\r' {
+                    return false;
+                }
+                rest = next;
+            }
+            None => return true,
+        }
+    }
+}
+
+/// Whether `value` can be written as it is.
+#[total]
+fn plain_safe(value: &str) -> bool
+    ensures { result ≡ true → specs.PlainOk value.now }
+{
     let first_ok = match char_at(value, 0) {
         Some(c) => !not_plain_first(c),
         None => false,
     };
-    let plain_safe = first_ok
+    first_ok
         && value == value.trim()
         && !value.contains(": ")
         && !value.contains(" #")
         && !value.ends_with(':')
         && !has_control(value)
-        && !reads_as_another_type(value);
-    if plain_safe {
-        return String::from(value);
+        && !reads_as_another_type(value)
+        // The tests above imply these four (a tab, a line feed and a carriage return are
+        // control characters; a null word reads as another type, or starts with `~`, or
+        // is empty). They are what the reader needs.
+        && starts_plain(value)
+        && !value.contains("\t#")
+        && !is_null_word(value)
+        && one_line(value)
+}
+
+/// The lowercase hex digit of a nibble.
+#[total]
+fn lower_digit(n: u32) -> char
+    requires { n < 16 }
+    ensures { result ≡ specs.lower_hex n }
+{
+    if n < 10 {
+        char::from(b'0' + n as u8)
+    } else {
+        char::from(b'a' + (n - 10) as u8)
     }
+}
+
+/// `code` as four lowercase hex digits: `format!("{:04x}", code)` for a code below
+/// 0x10000.
+#[total]
+fn push_code(out: &mut String, code: u32)
+    requires { code < 65536 }
+    ensures { out.new ≡ out.old ++ specs.hex4 code }
+{
+    out.push(lower_digit(code / 4096 % 16));
+    out.push(lower_digit(code / 256 % 16));
+    out.push(lower_digit(code / 16 % 16));
+    out.push(lower_digit(code % 16));
+}
+
+/// One character as `write_scalar` writes it inside double quotes.
+#[total]
+fn push_quoted(out: &mut String, c: char)
+    ensures { out.new ≡ out.old ++ specs.quote_char c }
+{
+    if c == '"' {
+        out.push_str("\\\"");
+    } else if c == '\\' {
+        out.push_str("\\\\");
+    } else if c == '\n' {
+        out.push_str("\\n");
+    } else if c == '\t' {
+        out.push_str("\\t");
+    } else if c == '\r' {
+        out.push_str("\\r");
+    } else if c.is_control() {
+        // A control character is at most U+009F.
+        out.push_str("\\u");
+        push_code(out, c as u32);
+    } else {
+        out.push(c);
+    }
+}
+
+/// `value` in double quotes.
+#[total]
+fn quote(value: &str) -> String
+    ensures { result ≡ specs.quoted value.now }
+    ensures utf8 { specs.is_utf8 value.now ≡ true }
+{
     let mut out = String::with_capacity(value.len().saturating_add(2));
     out.push('"');
     for c in value.chars() {
-        if c == '"' {
-            out.push_str("\\\"");
-        } else if c == '\\' {
-            out.push_str("\\\\");
-        } else if c == '\n' {
-            out.push_str("\\n");
-        } else if c == '\t' {
-            out.push_str("\\t");
-        } else if c == '\r' {
-            out.push_str("\\r");
-        } else if c.is_control() {
-            out.push_str("\\u");
-            push_code(&mut out, c as u32);
-        } else {
-            out.push(c);
-        }
+        push_quoted(&mut out, c);
     }
     out.push('"');
     out
+}
+
+/// Writes a scalar the way this reader, and any YAML reader, reads it back as the same
+/// string: plain when that is safe, double-quoted otherwise. `parse` reads a block of
+/// such lines back (its `fields` clause).
+#[total]
+pub fn write_scalar(value: &str) -> String
+    ensures { specs.Writes value.now result }
+    ensures one_line { specs.one_line result ≡ true }
+{
+    if plain_safe(value) {
+        return String::from(value);
+    }
+    quote(value)
 }
 
 #[cfg(test)]
