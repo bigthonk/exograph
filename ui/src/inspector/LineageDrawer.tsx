@@ -15,6 +15,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { Button } from '../components/Button';
+import { useOverlay } from '../keyboard/useOverlay';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -30,6 +31,8 @@ export function LineageDrawer({
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  // The frame's keys (g chords, /, ?) go quiet behind it, as the view's own do.
+  useOverlay(true);
   const [host] = useState(() => document.createElement('div'));
 
   // First in, last out: the app turns inert before the panel takes the focus, and comes

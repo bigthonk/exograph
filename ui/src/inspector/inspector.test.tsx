@@ -22,6 +22,8 @@ import {
   VAULT,
   scriptedClient,
 } from '../provenance/testing';
+import { WriteTransportContext, type WriteTransport } from '../compose';
+import { fakeTransport } from '../compose/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { setViewportWidth } from './viewport';
@@ -35,12 +37,19 @@ const ADA_SESSION: Session = {
 
 const HREF = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}`;
 
-function renderApp(client: ApiClient, path: string) {
+function renderApp(client: ApiClient, path: string, transport?: WriteTransport) {
   const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
+  const routed = <RouterProvider router={router} />;
   render(
     <ThemeProvider>
       <SessionProvider client={client}>
-        <RouterProvider router={router} />
+        {transport ? (
+          <WriteTransportContext.Provider value={transport}>
+            {routed}
+          </WriteTransportContext.Provider>
+        ) : (
+          routed
+        )}
       </SessionProvider>
     </ThemeProvider>,
   );
@@ -625,37 +634,48 @@ describe('the inspector', () => {
 
   it('opens the composer for the selected line with c, and Escape gives focus back', async () => {
     const user = userEvent.setup();
-    const router = renderApp(server(), `${HREF}&line=7eb7bae91f7a`);
+    const transport = fakeTransport({ read: () => NOTE_READ });
+    const router = renderApp(server(), `${HREF}&line=7eb7bae91f7a`, transport);
     const list = await listbox();
     list.focus();
     await user.keyboard('c');
     expect(params(router).get('compose')).toBe('replace');
     const dialog = await screen.findByRole('dialog', { name: 'Supersede line 7eb7bae91f7a' });
     expect(within(dialog).getByText('Writing as', { exact: false })).toHaveTextContent(
-      'Writing as person:ada · trust local',
+      'Writing as person:ada',
     );
-    expect(within(dialog).getByText('[supersedes]')).toBeInTheDocument();
-    expect(within(dialog).getByText('stated (fixed)')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent(
-      `Refunds go through ${ANCHOR}, replacing [[Refund window#^7eb7bae91f7a]]`,
-    );
+    // The composer starts from the line's words and the pointer at it, in its own session.
+    const text = within(dialog).getByRole('textbox', { name: /^Text/ });
+    await waitFor(() => {
+      expect(text).toHaveValue(
+        `Refunds go through ${ANCHOR}, replacing [[Refund window#^7eb7bae91f7a]]`,
+      );
+    });
+    expect(transport.calls[0]).toEqual({ op: 'open', session: 's1' });
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(params(router).get('compose')).toBeNull();
     expect(list).toHaveFocus();
+    expect(transport.calls).toContainEqual({ op: 'close', session: 's1' });
   });
 
-  it('opens Endorse with e and New observation with n', async () => {
+  it('opens Endorse with e and New observation with n, and quiets the frame keys', async () => {
     const user = userEvent.setup();
-    renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
+    renderApp(server(), `${HREF}&line=d7e2abc9b87a`, fakeTransport({ read: () => NOTE_READ }));
     await listbox();
     await user.keyboard('e');
+    const endorse = await screen.findByRole('dialog', { name: 'Endorse line d7e2abc9b87a' });
     expect(
-      await screen.findByRole('dialog', { name: 'Endorse line d7e2abc9b87a' }),
+      within(endorse).getByRole('region', { name: 'The line you endorse' }),
     ).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await user.keyboard('n');
-    expect(await screen.findByRole('dialog', { name: 'New observation' })).toBeInTheDocument();
+    const fresh = await screen.findByRole('dialog', { name: 'New observation' });
+    // Off the text field, ? would open the keyboard map; behind a composer it does nothing.
+    within(fresh).getByRole('button', { name: 'Cancel' }).focus();
+    await user.keyboard('?');
+    expect(screen.queryByRole('dialog', { name: 'Keyboard map' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'New observation' })).toBeInTheDocument();
   });
 
   it('refuses an as_of that is not a date with no note, and on the code reader', async () => {
