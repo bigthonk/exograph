@@ -446,3 +446,69 @@ fn replace_root(bytes: &[u8], root: &str) -> Vec<u8> {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     text.replace(root, "<root>").into_bytes()
 }
+
+#[test]
+#[partial]
+#[unconfined]
+fn differential_add_server_and_serde_words_match_the_twin() {
+    let texts: &[&[u8]] = &[
+        b"",
+        b"{",
+        b"{\"mcpServers\": {",
+        b"[1]",
+        b"{\"a\":1}",
+        b"null",
+        b"tru",
+        b"\"\\u",
+        b"1e400",
+        b"{\"a\":01}",
+        b"[]",
+        b"{\"a\":[1,2]}",
+        b"{\n  \"a\": 01}",
+        b"{\"a\": \"\\uD800\"}",
+        b"{\"a\": \"\x01\"}",
+        b"[1,]",
+    ];
+    for text in texts {
+        assert_eq!(
+            crate::serde_text::error_text(text),
+            exo_mcp::serde_text::error_text(text),
+            "{:?}",
+            String::from_utf8_lossy(text)
+        );
+    }
+    let deep = "[".repeat(128);
+    assert_eq!(
+        crate::serde_text::error_text(deep.as_bytes()),
+        exo_mcp::serde_text::error_text(deep.as_bytes())
+    );
+    let ours = crate::clients::Launch::serve(
+        std::path::Path::new("/x/exograph"),
+        std::path::Path::new("/r"),
+        "cursor",
+        "a",
+    );
+    let theirs = exo_cli::clients::Launch::serve(
+        std::path::Path::new("/x/exograph"),
+        std::path::Path::new("/r"),
+        "cursor",
+        "a",
+    );
+    let docs: &[Option<&str>] = &[
+        None,
+        Some(""),
+        Some("{}"),
+        Some("{\"mcpServers\": {"),
+        Some("[1]"),
+        Some("{\"mcpServers\":3}"),
+        Some("{\"mcpServers\":{\"exograph\":{}}}"),
+        Some("{\"b\":[1,2.50],\"a\":true}"),
+    ];
+    for doc in docs {
+        assert_eq!(
+            crate::clients::add_server(*doc, &ours),
+            exo_cli::clients::add_server(*doc, &theirs),
+            "{doc:?}"
+        );
+    }
+}

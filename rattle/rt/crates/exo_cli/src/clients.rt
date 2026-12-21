@@ -1,15 +1,15 @@
 //! Registering the stdio server with the MCP clients on this machine, for
 //! `exograph init`. Native twin of `rust/crates/exo_cli/src/clients.rs`.
 //!
-//! The parser uses `Client`. The rest of this module talks to the file system and to
-//! `exo_json` and `exo_mcp`, whose crate roots are `.rs` files, so those functions are
-//! `#[unconfined]`.
+//! The parser uses `Client`. `add_server` and `Launch::json_entry` are total and use
+//! `exo_json_rt`. The rest of this module talks to the file system, so those functions
+//! are `#[unconfined]`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use exo_json::{Map, Value};
+use exo_json_rt::{Map, Value};
 
 /// The name each client knows the server by.
 pub const SERVER_NAME: &str = "exograph";
@@ -115,7 +115,7 @@ impl Launch {
     }
 
     /// The entry a JSON config holds: `{"command": ..., "args": [...]}`.
-    #[unconfined]
+    #[total]
     pub fn json_entry(&self) -> Value {
         let mut args = Vec::new();
         let mut i = 0;
@@ -439,15 +439,29 @@ pub fn json_error_text(text: &str, error: &exo_json::Error) -> String {
     }
 }
 
+/// The serde_json words for text `exo_json_rt` refused. `error_text` answers `None`
+/// only when its own scan finds nothing wrong; the parser's own words are then the fallback.
+#[total]
+fn refused_json(text: &str, error: &exo_json_rt::Error) -> String {
+    let words = match crate::serde_text::error_text(text.as_bytes()) {
+        Some(words) => words,
+        None => crate::serde_text::parser_words(error),
+    };
+    let mut message = String::new();
+    message.push_str("not valid JSON: ");
+    message.push_str(&words);
+    message
+}
+
 /// The text of a client's JSON config with the server added under `mcpServers`.
-#[unconfined]
+#[total]
 pub fn add_server(text: Option<&str>, launch: &Launch) -> Result<Option<String>, String> {
     let mut doc = Value::Object(Map::new());
     if let Some(text) = text {
         if !text.trim().is_empty() {
-            doc = match exo_json::parse(text) {
+            doc = match exo_json_rt::parse(text) {
                 Ok(doc) => doc,
-                Err(e) => return Err(format!("not valid JSON: {}", json_error_text(text, &e))),
+                Err(e) => return Err(refused_json(text, &e)),
             };
         }
     }
@@ -466,7 +480,7 @@ pub fn add_server(text: Option<&str>, launch: &Launch) -> Result<Option<String>,
         return Ok(None);
     }
     servers.insert(SERVER_NAME, launch.json_entry());
-    let mut out = exo_json::to_string_pretty(&doc);
+    let mut out = exo_json_rt::to_string_pretty(&doc);
     out.push('\n');
     Ok(Some(out))
 }
