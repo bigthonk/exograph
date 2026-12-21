@@ -7,7 +7,8 @@
 //! (`examples/zlib`, crates `zip` and `codec`). Totality and the output/input bounds
 //! are proved, and so is the decoders' agreement with the RFC 1951 and RFC 1950 specs
 //! in `specs/Deflate.antt` and `specs/Zlib.antt` (the `twin` contracts below and in
-//! `inflate.rt`). The encoder is checked by tests; see `NOTES.md`.
+//! `inflate.rt`). `deflate` is proved to write a stream that decodes to the data; the
+//! zlib wrappers `compress` and `compress_to_vec` are checked by tests; see `NOTES.md`.
 
 #![targets("x86_64-linux")]
 #![total]

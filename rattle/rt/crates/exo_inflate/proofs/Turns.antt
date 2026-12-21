@@ -1,0 +1,299 @@
+-- One turn of the fixed block's symbol loop (RFC 1951, 3.2.5 and 3.2.6), as `emit` writes
+-- it: the word of a literal adds that byte, and the words and extra bits of a length and a
+-- distance copy bytes from before, which repeat the data when the data repeats there.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, msb, number
+from Rattle.exo_inflate_rt.specs.Deflate use
+    block, blocks, copy_back, fixed_distances, fixed_lengths, inflate, match_distance, match_length, next_block,
+    next_symbol, symbols
+from Rattle.exo_inflate_rt.specs.Encoder use Deflates, FixedTurn
+from Rattle.exo_inflate_rt.specs.Huffman use symbol, word
+from Rattle.exo_inflate_rt.specs.Parser use Parser, Turn, again, and_then, at_most, done, if◌then◌else◌, ◌==◌, ◌≤?◌
+from Rattle.exo_inflate_rt.specs.Tables use
+    distance_base, distance_bases, distance_extra, distance_extras, length_base, length_bases,
+    length_extra, length_extras
+from Rattle.exo_inflate_rt.types use
+    tables-DISTANCE_BASES, tables-DISTANCE_EXTRAS, tables-LENGTH_BASES, tables-LENGTH_EXTRAS
+from Rattle.exo_inflate_rt.crate.proofs.Fixed use distances-kraft, fixed-kraft
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use L, word-is
+from Rattle.exo_inflate_rt.crate.proofs.Blocks use if-last, next-block
+from Rattle.exo_inflate_rt.crate.proofs.Reader use bits-append, length-bits, length-lsb, number-lsb
+from Rattle.exo_inflate_rt.crate.proofs.Steps use step-end, step-literal, step-match
+from Rattle.exo_inflate_rt.crate.proofs.Symbols use symbol-is
+from Rattle.exo_inflate_rt.crate.proofs.Words use length-msb
+from native.Bool use all_below, leb, leb-eq-true_iff, of_all_below
+from native.List use
+    drop, drop_left, get_or, get_or-replicate, get_or-take, length, length-append, length-take_of_le, replicate,
+    take, take-suc
+from native.Nat use mod-eq_of_lt
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the fixed codes
+
+pub fixed-size : length fixed_lengths ≡ 288
+unfolding fixed_lengths replicate
+fixed-size = refl
+
+-- Each literal/length symbol has a word of 7 bits or more.
+pub fixed-long : (s : ℕ) → s < 288 → 7 ≤ L fixed_lengths s
+unfolding fixed_lengths replicate
+fixed-long s inside =
+    (leb-eq-true_iff 7 _).0 (of_all_below 288 (λ j. leb 7 (get_or fixed_lengths j 0)) refl s inside)
+
+pub fixed-word-long : (s : ℕ) → s < 288 → 7 ≤ length (word fixed_lengths s)
+fixed-word-long s inside =
+    let len : length (word fixed_lengths s) ≡ L fixed_lengths s =
+      ap length (word-is fixed_lengths s) ∙ length-msb (L fixed_lengths s) _ in
+    omega (len, fixed-long s inside)
+
+distances-size : length fixed_distances ≡ 32
+unfolding fixed_distances replicate
+distances-size = refl
+
+distance-length : (d : ℕ) → d < 32 → L fixed_distances d ≡ 5
+unfolding fixed_distances
+distance-length d inside = get_or-replicate 5 0 {i = d} 32 inside
+
+-- ---- the tables
+
+pub length-extra-most : (l : ℕ) → l < 29 → get_or tables-LENGTH_EXTRAS l 0 ≤ 5
+length-extra-most l inside =
+    (leb-eq-true_iff _ 5).0 (of_all_below 29 (λ j. leb (get_or tables-LENGTH_EXTRAS j 0) 5) refl l inside)
+
+pub distance-extra-most : (d : ℕ) → d < 30 → get_or tables-DISTANCE_EXTRAS d 0 ≤ 13
+distance-extra-most d inside =
+    (leb-eq-true_iff _ 13).0 (of_all_below 30 (λ j. leb (get_or tables-DISTANCE_EXTRAS j 0) 13) refl d inside)
+
+-- ---- extra bits
+
+-- n bits of a value below 2 ^ n
+number-exact : (n v : ℕ) (rest : List ℕ) → v < 2 ^ n → number n (lsb n v ++ rest) ≡ some (v, rest)
+number-exact n v rest small =
+    let low : v % 2 ^ n ≡ v = mod-eq_of_lt small in
+    let none_left : n - n ≡ 0 = omega in
+    rw (low, none_left) at (number-lsb n n v rest omega)
+
+pub length-match : (l v : ℕ) (rest : List ℕ)
+    → l < 29 → v < 2 ^ get_or tables-LENGTH_EXTRAS l 0
+    → match_length (257 + l) (lsb (get_or tables-LENGTH_EXTRAS l 0) v ++ rest)
+      ≡ some (get_or tables-LENGTH_BASES l 0 + v, rest)
+unfolding match_length and_then if◌then◌else◌ length_base length_bases length_extra length_extras
+length-match l v rest few small =
+    let back : 257 + l - 257 ≡ l = omega in
+    rw ((leb-eq-true_iff (257 + l) 285).1 omega, back,
+        number-exact (get_or tables-LENGTH_EXTRAS l 0) v rest small) refl
+
+pub distance-match : (d v : ℕ) (rest : List ℕ)
+    → d < 30 → v < 2 ^ get_or tables-DISTANCE_EXTRAS d 0
+    → match_distance d (lsb (get_or tables-DISTANCE_EXTRAS d 0) v ++ rest)
+      ≡ some (get_or tables-DISTANCE_BASES d 0 + v, rest)
+unfolding match_distance and_then if◌then◌else◌ distance_base distance_bases distance_extra distance_extras
+distance-match d v rest few small =
+    rw ((leb-eq-true_iff d 29).1 omega, number-exact (get_or tables-DISTANCE_EXTRAS d 0) v rest small) refl
+
+-- ---- a literal
+
+pub literal-turn : (before : List ℕ) (b : ℕ) → b < 256
+    → FixedTurn before (before ++ [ b ]) (word fixed_lengths b)
+literal-turn before b small rest =
+    let found : symbol fixed_lengths (word fixed_lengths b ++ rest) ≡ some (b, rest) =
+      symbol-is fixed_lengths (word fixed_lengths b ++ rest) rest b fixed-kraft
+        (rw fixed-size (omega small)) (omega (fixed-long b (omega small))) refl in
+    step-literal found small
+
+-- ---- a match
+
+-- the bits of a match: the length's symbol and extra bits, then the distance's
+abbrev pub match_bits : (l len d dist : ℕ) → List ℕ
+match_bits l len d dist =
+    ((word fixed_lengths (257 + l) ++ lsb (get_or tables-LENGTH_EXTRAS l 0) (len - get_or tables-LENGTH_BASES l 0))
+      ++ word fixed_distances d)
+    ++ lsb (get_or tables-DISTANCE_EXTRAS d 0) (dist - get_or tables-DISTANCE_BASES d 0)
+
+pub match-turn : (before : List ℕ) (l len d dist : ℕ)
+    → l < 29 → get_or tables-LENGTH_BASES l 0 ≤ len
+    → len - get_or tables-LENGTH_BASES l 0 < 2 ^ get_or tables-LENGTH_EXTRAS l 0
+    → d < 30 → get_or tables-DISTANCE_BASES d 0 ≤ dist
+    → dist - get_or tables-DISTANCE_BASES d 0 < 2 ^ get_or tables-DISTANCE_EXTRAS d 0
+    → dist ≤ length before
+    → FixedTurn before (copy_back len dist before) (match_bits l len d dist)
+match-turn before l len d dist l_few base_le len_small d_few dbase_le dist_small near rest =
+    let s = 257 + l in
+    let a = word fixed_lengths s in
+    let e = get_or tables-LENGTH_EXTRAS l 0 in
+    let base = get_or tables-LENGTH_BASES l 0 in
+    let b = lsb e (len - base) in
+    let c = word fixed_distances d in
+    let de = get_or tables-DISTANCE_EXTRAS d 0 in
+    let dbase = get_or tables-DISTANCE_BASES d 0 in
+    let dd = lsb de (dist - dbase) in
+    let r3 = dd ++ rest in
+    let r2 = c ++ r3 in
+    let r1 = b ++ r2 in
+    let input : match_bits l len d dist ++ rest ≡ a ++ r1 =
+      append_assoc ((a ++ b) ++ c) dd rest
+      ∙ append_assoc (a ++ b) c r3
+      ∙ append_assoc a b r2 in
+    let found : symbol fixed_lengths (match_bits l len d dist ++ rest) ≡ some (s, r1) =
+      symbol-is fixed_lengths (match_bits l len d dist ++ rest) r1 s fixed-kraft
+        (rw fixed-size (omega l_few)) (omega (fixed-long s (omega l_few))) input in
+    let length_is : base + (len - base) ≡ len = omega in
+    let got : match_length s r1 ≡ some (len, r2) =
+      length-match l (len - base) r2 l_few len_small ∙ ap (λ n. some (n, r2)) length_is in
+    let dgot : symbol fixed_distances r2 ≡ some (d, r3) =
+      symbol-is fixed_distances r2 r3 d distances-kraft (rw distances-size (omega d_few))
+        (omega (distance-length d (omega d_few))) refl in
+    let distance_is : dbase + (dist - dbase) ≡ dist = omega in
+    let far : match_distance d r3 ≡ some (dist, rest) =
+      distance-match d (dist - dbase) rest d_few dist_small ∙ ap (λ n. some (n, rest)) distance_is in
+    let high : 256 ≤ s = omega in
+    let other : s ≡ 256 → ⊥ = λ e. omega e in
+    step-match found high other got dgot far near
+
+-- ---- repeats
+
+-- `copy_back`, from where the data repeats `dist` bytes back, gives the data.
+copy-from : (xs : List ℕ) (at len dist : ℕ) → 1 ≤ dist → dist ≤ at → at + len ≤ length xs
+    → ((i : ℕ) → i < len → get_or xs (at + i) 0 ≡ get_or xs (at + i - dist) 0)
+    → (k m : ℕ) → m + k ≡ len → copy_back k dist (take (at + m) xs) ≡ take (at + len) xs
+unfolding copy_back
+copy-from xs at len dist one near room same zero m sum =
+    let all : m ≡ len = omega in
+    ap (λ j. take (at + j) xs) all
+copy-from xs at len dist one near room same (suc k) m sum =
+    let out = take (at + m) xs in
+    let size : length out ≡ at + m = length-take_of_le (at + m) xs (omega room) in
+    let earlier : at + m - dist < at + m = omega in
+    let back : get_or out (length out - dist) 0 ≡ get_or xs (at + m) 0 =
+      ap (λ n. get_or out (n - dist) 0) size
+      ∙ get_or-take (at + m) xs (at + m - dist) 0 earlier
+      ∙ sym (same m (omega sum)) in
+    let next : suc (at + m) ≡ at + (m + 1) = omega in
+    let grown : out ++ [ get_or out (length out - dist) 0 ] ≡ take (at + (m + 1)) xs =
+      ap (λ x. out ++ [ x ]) back
+      ∙ sym (take-suc xs (at + m) 0 (omega (room, sum)))
+      ∙ ap (λ j. take j xs) next in
+    ap (copy_back k dist) grown ∙ copy-from xs at len dist one near room same k (m + 1) (omega sum)
+
+pub copy-run : (xs : List ℕ) (at len dist : ℕ) → 1 ≤ dist → dist ≤ at → at + len ≤ length xs
+    → ((i : ℕ) → i < len → get_or xs (at + i) 0 ≡ get_or xs (at + i - dist) 0)
+    → copy_back len dist (take at xs) ≡ take (at + len) xs
+copy-run xs at len dist one near room same =
+    let start : at + 0 ≡ at = omega in
+    sym (ap (λ j. copy_back len dist (take j xs)) start)
+    ∙ copy-from xs at len dist one near room same len 0 (omega near)
+
+pub match-long : (l len d dist : ℕ) → l < 29 → 1 ≤ length (match_bits l len d dist)
+match-long l len d dist few =
+    let a = word fixed_lengths (257 + l) in
+    let b = lsb (get_or tables-LENGTH_EXTRAS l 0) (len - get_or tables-LENGTH_BASES l 0) in
+    let c = word fixed_distances d in
+    let e = lsb (get_or tables-DISTANCE_EXTRAS d 0) (dist - get_or tables-DISTANCE_BASES d 0) in
+    let la = fixed-word-long (257 + l) (omega few) in
+    omega (la, length-append ((a ++ b) ++ c) e, length-append (a ++ b) c, length-append a b)
+
+-- ---- the loop
+
+abbrev pub fixed_step : List ℕ → Parser (Turn (List ℕ))
+fixed_step = next_symbol fixed_lengths fixed_distances
+
+-- `body` is `turns` turns of the symbol loop, from no bytes to the bytes `now`, whatever
+-- bits follow it, with turns to spare.
+abbrev pub Runs : (turns : ℕ) (now body : List ℕ) → Type 0
+Runs turns now body =
+    (rest : List ℕ) (spare : ℕ)
+    → at_most fixed_step (spare + turns) (again []) (body ++ rest) ≡ at_most fixed_step spare (again now) rest
+
+pub runs-start : Runs 0 [] []
+runs-start rest spare =
+    let none_yet : spare + 0 ≡ spare = omega in
+    ap (λ t. at_most fixed_step t (again []) rest) none_yet
+
+pub runs-step : {turns : ℕ} {now after body written : List ℕ}
+    → Runs turns now body → FixedTurn now after written → Runs (turns + 1) after (body ++ written)
+unfolding at_most and_then
+runs-step {turns} {now} {after} {body} {written} so_far turn rest spare =
+    let more : spare + (turns + 1) ≡ (spare + 1) + turns = omega in
+    let one : spare + 1 ≡ suc spare = omega in
+    ap (λ t. at_most fixed_step t (again []) ((body ++ written) ++ rest)) more
+    ∙ ap (λ l. at_most fixed_step ((spare + 1) + turns) (again []) l) (append_assoc body written rest)
+    ∙ so_far (written ++ rest) (spare + 1)
+    ∙ ap (λ t. at_most fixed_step t (again now) (written ++ rest)) one
+    ∙ ap (λ r. and_then r (at_most fixed_step spare)) (turn rest)
+
+-- the end of the block: the word of symbol 256
+pub end-turn : (now rest : List ℕ) → fixed_step now (word fixed_lengths 256 ++ rest) ≡ some (done now, rest)
+end-turn now rest =
+    let found : symbol fixed_lengths (word fixed_lengths 256 ++ rest) ≡ some (256, rest) =
+      symbol-is fixed_lengths (word fixed_lengths 256 ++ rest) rest 256 fixed-kraft
+        (rw fixed-size (omega)) (omega (fixed-long 256 omega)) refl in
+    step-end found refl
+
+-- The symbol loop reads the block's symbols, then its end, and gives the bytes.
+pub runs-end : (turns : ℕ) (now body more : List ℕ) → Runs turns now body → turns ≤ length body
+    → symbols fixed_lengths fixed_distances [] (body ++ (word fixed_lengths 256 ++ more)) ≡ some (now, more)
+unfolding at_most and_then
+runs-end turns now body more so_far few =
+    let input = body ++ (word fixed_lengths 256 ++ more) in
+    let long : length body ≤ length input = omega (length-append body (word fixed_lengths 256 ++ more)) in
+    let spare = length input - turns in
+    let all : suc (length input) ≡ suc spare + turns = omega in
+    ap (λ t. at_most fixed_step t (again []) input) all
+    ∙ so_far (word fixed_lengths 256 ++ more) (suc spare)
+    ∙ ap (λ r. and_then r (at_most fixed_step spare)) (end-turn now more)
+
+-- ---- the block
+
+assoc6 : (a b c d e f : List ℕ)
+    → ((((a ++ b) ++ c) ++ d) ++ e) ++ f ≡ a ++ (b ++ (c ++ (d ++ (e ++ f))))
+assoc6 a b c d e f =
+    append_assoc (((a ++ b) ++ c) ++ d) e f
+    ∙ append_assoc ((a ++ b) ++ c) d (e ++ f)
+    ∙ append_assoc (a ++ b) c (d ++ (e ++ f))
+    ∙ append_assoc a b (c ++ (d ++ (e ++ f)))
+
+-- block type 01 is the symbol loop in the fixed codes
+fixed-block : (out input : List ℕ)
+    → block 1 out input ≡ symbols fixed_lengths fixed_distances out input
+unfolding block if◌then◌else◌
+fixed-block out input = refl
+
+-- BFINAL 1, BTYPE 01, the symbols, the end of the block and the zeros up to the byte
+pub fixed-deflates : (xs stream body : List ℕ) (turns p : ℕ)
+    → Runs turns xs body → turns ≤ length body → p < 8
+    → bits stream ≡ ((((lsb 1 1 ++ lsb 2 1) ++ body) ++ word fixed_lengths 256) ++ lsb p 0)
+    → Deflates xs stream
+unfolding inflate at_most and_then
+fixed-deflates xs stream body turns p so_far few pad shape rest =
+    let a1 = lsb 1 1 in
+    let a2 = lsb 2 1 in
+    let e = word fixed_lengths 256 in
+    let z = lsb p 0 in
+    let more = z ++ bits rest in
+    let u2 = body ++ (e ++ more) in
+    let u1 = a2 ++ u2 in
+    let input = a1 ++ u1 in
+    let whole : bits (stream ++ rest) ≡ input =
+      bits-append stream rest ∙ ap (λ l. l ++ bits rest) shape ∙ assoc6 a1 a2 body e z (bits rest) in
+    let e1 : number 1 input ≡ some (1, u1) = number-exact 1 1 u1 omega in
+    let e2 : number 2 u1 ≡ some (1, u2) = number-exact 2 1 u2 omega in
+    let read : block 1 [] u2 ≡ some (xs, more) =
+      fixed-block [] u2 ∙ runs-end turns xs body more so_far few in
+    let step : next_block [] input ≡ some (done xs, more) =
+      next-block e1 e2 read ∙ ap (λ t. some (t, more)) (if-last refl) in
+    let gave : blocks input ≡ some (xs, more) =
+      ap (λ r. and_then r (at_most next_block (length input))) step in
+    let sized : length more ≡ p + 8 * length rest =
+      length-append z (bits rest) ∙ ap (λ k. k + length (bits rest)) (length-lsb p 0)
+      ∙ ap (λ k. p + k) (length-bits rest) in
+    let left : length (stream ++ rest) - length more / 8 ≡ length stream =
+      rw (length-append stream rest, sized) omega in
+    let k = λ (x : List ℕ) (bits_left : List ℕ).
+      some (x, drop (length (stream ++ rest) - length bits_left / 8) (stream ++ rest)) in
+    ap (λ l. and_then (blocks l) k) whole
+    ∙ ap (λ r. and_then r k) gave
+    ∙ ap (λ n. some (xs, drop n (stream ++ rest))) left
+    ∙ ap (λ l. some (xs, l)) (drop_left stream rest)

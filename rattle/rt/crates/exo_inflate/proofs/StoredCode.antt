@@ -100,9 +100,9 @@ deflate-stored-returns-then-last-clause-writes known enough =
     let at_to : known.to.result ≡ to + 5 + len = omega known.to.is in
     rw (known.end-out, at_to, written) (ap (λ s. take to out0 ++ s) (sym last) ∙ inv.4)
 
--- Level 0 only stores, so `deflate` then writes stored blocks, and they decode to the data.
-pub deflate-deflate-returns-clause-stored_decodes : needs.deflate-deflate-returns-clause-stored_decodes-goal
-deflate-deflate-returns-clause-stored_decodes known level0 two =
+-- When `deflate` stores, it writes stored blocks, and they decode to the data.
+pub deflate-deflate-returns-clause-decodes : needs.deflate-deflate-returns-clause-decodes-goal
+deflate-deflate-returns-clause-decodes known two =
     let xs = known.args.data.now in
     let wrote : take known.stored.result known.args.out.new ≡ stored_stream xs =
       ap (take known.stored.result) known.end-out ∙ known.stored.ensures.writes two in

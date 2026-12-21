@@ -1,0 +1,102 @@
+-- The goals of `fixed` (src/deflate.rt): the block it writes decodes to the data. Its
+-- loop invariant says that, unless a byte was dropped, the sink has the block's header
+-- bits and then symbols that run the decoder's symbol loop from no bytes to the bytes
+-- before `at` (`Runs`, proofs/Turns.antt).
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod FixedCode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.crate.proofs.Turns use fixed-deflates, runs-start, runs-step
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_lengths
+from Rattle.exo_inflate_rt.specs.Encoder use sink_bits
+from Rattle.exo_inflate_rt.specs.Huffman use word
+from native.List use drop, length, length-append, take, take-append_of_le, take-length
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub deflate-fixed-loop-at-init : needs.deflate-fixed-loop-at-init-goal
+deflate-fixed-loop-at-init known =
+    let s = known.borrow-put-2.new in
+    let p = known.put-2.ensures in
+    (omega, known.new-chains.ensures.value.0, known.new-chains.ensures.value.1, omega p.value.0, p.value.1,
+     p.fits.0, refl,
+     λ kept. (kept, ([], 0, omega, sym (append-nil (sink_bits s.out.old s.at s.word s.count)), runs-start)))
+
+pub deflate-fixed-loop-at-preserved : needs.deflate-fixed-loop-at-preserved-goal
+deflate-fixed-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let walked = known.loop-data.invariant in
+    let em = known.emit-step.ensures in
+    let start = known.borrow-put-2.new in
+    let at_is : known.loop-data.at ≡ known.loop-at.at + known.emit-step.result =
+      omega (walked.0, known.loop-data.is-between, known.loop-data-test.is) in
+    (walked.3, walked.6, walked.7, omega em.sink.0, em.sink.1, em.fits.0, em.keeps ∙ inv.6,
+     λ kept.
+       let e = em.decodes kept in
+       let (written, long, added, turn) = e.1 in
+       let old = inv.7 e.0 in
+       let (body, turns, few, bits0, runs) = old.1 in
+       (old.0,
+        (body ++ written, turns + 1, omega (few, long, length-append body written),
+         added ∙ ap (λ l. l ++ written) bits0
+         ∙ append_assoc (sink_bits start.out.old start.at start.word start.count) body written,
+         rw at_is (runs-step runs turn))))
+
+pub deflate-fixed-returns-clause-decodes : needs.deflate-fixed-returns-clause-decodes-goal
+deflate-fixed-returns-clause-decodes known =
+    elim known.match-finish.branch [
+      | inr way ↦ rw way.value-is tt
+      | inl way ↦ elim way.if-n-len.branch [
+          | inr small ↦ rw (way.value-is, small.value-is) tt
+          | inl fits ↦
+              let n = way.in-Some.field-0 in
+              let bl = known.borrow-literal_or_length.new in
+              let fw = rw way.in-Some.is at known.finish.ensures.writes in
+              let lw = known.literal_or_length.ensures.writes fw.0 in
+              let inv = known.loop-at.invariant in
+              let old = inv.7 lw.0 in
+              let (body, turns, few, bits0, runs) = old.1 in
+              let p2 = known.put-2.ensures.writes old.0 in
+              let p1 = known.put.ensures.writes p2.0 in
+              let xs = known.args.data.now in
+              let at = known.loop-at.at in
+              let ended : at ≡ length xs = elim known.not-then-at-len.branch [
+                | inl e ↦ omega (e.if-at-len.is, known.len.ensures.value, inv.0)
+                | inr e ↦ absurd (cc (sym e.if-not-full.is ∙ lw.0))
+              ] in
+              let all : take at xs ≡ xs = ap (λ k. take k xs) ended ∙ take-length xs in
+              let same_out : known.args.out.new ≡ bl.out.new =
+                known.end-out ∙ sym known.put.ensures.keeps ∙ sym known.put-2.ensures.keeps ∙ sym inv.6
+                ∙ sym known.literal_or_length.ensures.keeps in
+              let pad = lsb ((8 - bl.count) % 8) 0 in
+              let shape : bits (take n known.args.out.new)
+                  ≡ ((((lsb 1 1 ++ lsb 2 1) ++ body) ++ word fixed_lengths 256) ++ pad) =
+                ap (λ o. bits (take n o)) same_out
+                ∙ fw.1
+                ∙ ap (λ l. l ++ pad)
+                    (lw.1 ∙ ap (λ l. l ++ word fixed_lengths 256)
+                       (bits0 ∙ ap (λ l. l ++ body) (p2.1 ∙ ap (λ l. l ++ lsb 2 1) p1.1))) in
+              rw (way.value-is, fits.value-is)
+                (fixed-deflates xs (take n known.args.out.new) body turns ((8 - bl.count) % 8)
+                  (rw all at runs) few omega shape)
+        ]
+    ]
+
+-- `deflate` returns the fixed block's length only when `fixed` wrote it, at the front of
+-- `out[..stored_len - 1]`.
+pub deflate-deflate-returns-then-len-bound-2-clause-decodes :
+    needs.deflate-deflate-returns-then-len-bound-2-clause-decodes-goal
+deflate-deflate-returns-then-len-bound-2-clause-decodes known = λ two.
+    let n = known.in-Some.field-0 in
+    let wrote = known.borrow-fixed.new in
+    let lent = known.index-room.ensures.value in
+    let end = known.saturating_add-stored_len.result - 1 in
+    let within : n ≤ length wrote = rw known.borrow-fixed.length (rw known.in-Some.is at known.fixed.ensures.value) in
+    let same : take n known.args.out.new ≡ take n wrote =
+      ap (take n) (known.end-out ∙ lent.1 ∙ ap (λ l. l ++ drop end known.args.out.old) known.end-room)
+      ∙ take-append_of_le n wrote (drop end known.args.out.old) within in
+    rw same (rw known.in-Some.is at known.fixed.ensures.decodes)
