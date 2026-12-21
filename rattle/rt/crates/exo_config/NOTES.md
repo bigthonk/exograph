@@ -139,7 +139,8 @@ check costs one walk of the tree, and its recursion is at most 6,640 deep.
 These stay `#[partial]` because they call a `.rs`-rooted crate, do IO, or use
 `format!`, `Display` or `Debug`, which the library does not prove total:
 
-- `Config::parse`, `Config::load`, `read_raw`, `declared_schema`, and the other
+- `Config::parse`, `Config::from_table`, `Config::load`, `read_config`,
+  `toml_refusal`, `declared_schema`, and the other
   typed-config functions that call `exo_access` or `exo_write`.
 - `init` functions that read the environment or write a file.
 - `TomlError::render`, `Datetime` and `DatetimeError` `Display`, and the `Debug`
