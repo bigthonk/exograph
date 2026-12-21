@@ -483,8 +483,9 @@ fn damaged_records_are_refused_and_never_panic() {
     let mut other = good.clone();
     other[0] = b'X';
     assert_eq!(decode_record(&other), Err(CacheError::Magic));
+    // Format 1, before records said how the rest of their path read them.
     let mut other = good.clone();
-    other[8] = 2;
+    other[8] = 1;
     assert_eq!(decode_record(&other), Err(CacheError::Version));
     let mut other = good.clone();
     other[12] ^= 0xff;
@@ -548,6 +549,30 @@ fn damaged_records_are_refused_and_never_panic() {
         bad.extend_from_slice(payload);
         reseal(&mut bad);
         assert!(decode_record(&bad).is_err(), "{payload:?}");
+    }
+    // The reading byte: found where two records that differ only in it differ, it
+    // takes the five codes and refuses the next.
+    let mut moved = record.clone();
+    moved.meta.reading = crate::detect::READS_DEV_REQUIREMENTS;
+    let other = encode_record("ab", &moved);
+    assert_eq!(other.len(), good.len());
+    let differ: Vec<usize> = (32..good.len()).filter(|&i| good[i] != other[i]).collect();
+    assert_eq!(differ.len(), 1, "the reading byte");
+    let at = differ[0];
+    for code in 0..=255u8 {
+        let mut bad = good.clone();
+        bad[at] = code;
+        reseal(&mut bad);
+        match decode_record(&bad) {
+            Ok((_, found)) => {
+                assert!(code <= crate::detect::READS_DEV_REQUIREMENTS, "{code}");
+                assert_eq!(found.meta.reading, code);
+            }
+            Err(error) => {
+                assert!(code > crate::detect::READS_DEV_REQUIREMENTS, "{code}");
+                assert_eq!(error, CacheError::Value);
+            }
+        }
     }
 }
 
@@ -879,6 +904,94 @@ fn a_record_is_reused_only_where_the_path_asks_for_the_same_reading() {
     let tiny = Options { max_text_bytes: 10 };
     let narrowed = update(widened.inputs, &files, &mut source, &mut NoCache, &tiny);
     assert_eq!(narrowed.inputs, scratch(&mut source, &files, &tiny).inputs);
+}
+
+const PRICING_PROTO: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n";
+const OPENAPI_YAML: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
+const OPENAPI_JSON: &[u8] = b"{\"openapi\": \"3.0.0\", \"paths\": {\"/v1/users/{id}\": {\"get\": {}}}}\n";
+const REQUIREMENTS: &[u8] = b"flask==2.0\nrequests>=2\n";
+
+/// What the rest of the path decides: the interface reader by extension, and the
+/// scope of a requirements file by its name.
+#[test]
+fn the_path_reading_follows_the_extension_and_the_requirements_name() {
+    use crate::detect::{
+        READS_DEV_REQUIREMENTS, READS_NOTHING_MORE, READS_OPENAPI_JSON, READS_OPENAPI_YAML,
+        READS_PROTO, path_reading,
+    };
+    let cases: &[(&str, u8)] = &[
+        ("api/pricing.proto", READS_PROTO),
+        ("API/P.PROTO", READS_PROTO),
+        ("openapi.yaml", READS_OPENAPI_YAML),
+        ("a/b.YML", READS_OPENAPI_YAML),
+        ("spec.json", READS_OPENAPI_JSON),
+        ("web/package.json", READS_NOTHING_MORE),
+        ("web/Package.json", READS_OPENAPI_JSON),
+        ("requirements.txt", READS_NOTHING_MORE),
+        ("requirements-dev.txt", READS_DEV_REQUIREMENTS),
+        ("requirements/base.txt", READS_NOTHING_MORE),
+        ("requirements/Test.txt", READS_DEV_REQUIREMENTS),
+        ("docs-requirements.txt", READS_DEV_REQUIREMENTS),
+        ("notes/dev.txt", READS_NOTHING_MORE),
+        ("src/main.rs", READS_NOTHING_MORE),
+        (".proto", READS_NOTHING_MORE),
+        ("x.proto.", READS_NOTHING_MORE),
+    ];
+    for (path, want) in cases {
+        assert_eq!(path_reading(path), *want, "{path}");
+        assert_eq!(recipe(path, None).reading, *want, "{path}");
+    }
+}
+
+/// A record is kept at a new path only if the path reads it the same way, interfaces
+/// and requirements scope included; otherwise it is read again, and every run equals a
+/// first index of its tree. Before, a record made at `api/pricing.proto` was kept at
+/// `notes/pricing.txt` with the proto's rows, and one made at `requirements.txt` kept
+/// `runtime` at `requirements-dev.txt`.
+#[test]
+fn a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently() {
+    let moves: &[(&str, &str, &[u8], bool)] = &[
+        ("api/pricing.proto", "notes/pricing.txt", PRICING_PROTO, false),
+        ("notes/pricing.txt", "api/pricing.proto", PRICING_PROTO, false),
+        ("api/pricing.proto", "v2/Pricing.PROTO", PRICING_PROTO, true),
+        ("openapi.yaml", "openapi.txt", OPENAPI_YAML, false),
+        ("openapi.yaml", "openapi.yml", OPENAPI_YAML, true),
+        ("openapi.json", "openapi.yaml", OPENAPI_JSON, false),
+        ("openapi.json", "spec/package.json", OPENAPI_JSON, false),
+        ("requirements.txt", "requirements-dev.txt", REQUIREMENTS, false),
+        ("requirements/dev.txt", "requirements/base.txt", REQUIREMENTS, false),
+        ("requirements/base.txt", "requirements/prod.txt", REQUIREMENTS, true),
+        ("requirements-test.txt", "requirements-lint.txt", REQUIREMENTS, true),
+    ];
+    for (from, to, bytes, reused) in moves {
+        let mut source = MemSource::default();
+        let a = tree(&mut source, &[(from, bytes)]);
+        let first = scratch(&mut source, &a, &SMALL);
+        let b = tree(&mut source, &[(to, bytes)]);
+        let fresh = scratch(&mut source, &b, &SMALL);
+        // Through the previous inputs.
+        let kept = update(first.inputs.clone(), &b, &mut source, &mut NoCache, &SMALL);
+        assert_eq!(kept.inputs, fresh.inputs, "{from} -> {to}");
+        assert_eq!(kept.run.reused_previous, u64::from(*reused), "{from} -> {to}");
+        // Through the cache alone.
+        let mut cache = MemCache::default();
+        update(Inputs::default(), &a, &mut source, &mut cache, &SMALL);
+        let cached = update(Inputs::default(), &b, &mut source, &mut cache, &SMALL);
+        assert_eq!(cached.inputs, fresh.inputs, "{from} -> {to} (cache)");
+        assert_eq!(cached.run.reused_cache, u64::from(*reused), "{from} -> {to} (cache)");
+    }
+    // The rows that differed.
+    let mut source = MemSource::default();
+    let proto_tree = tree(&mut source, &[("api/pricing.proto", PRICING_PROTO)]);
+    let txt_tree = tree(&mut source, &[("notes/pricing.txt", PRICING_PROTO)]);
+    let at_proto = scratch(&mut source, &proto_tree, &SMALL);
+    let at_txt = scratch(&mut source, &txt_tree, &SMALL);
+    assert_eq!(at_proto.inputs.facts[0].apis.len(), 1);
+    assert!(at_txt.inputs.facts[0].apis.is_empty());
+    let runtime = analyze("requirements.txt", REQUIREMENTS, &SMALL);
+    let dev = analyze("requirements-dev.txt", REQUIREMENTS, &SMALL);
+    assert_eq!(runtime.deps[0].scope.as_deref(), Some("runtime"));
+    assert_eq!(dev.deps[0].scope.as_deref(), Some("dev"));
 }
 
 #[test]

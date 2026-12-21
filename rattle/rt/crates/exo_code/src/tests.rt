@@ -12,7 +12,11 @@ use exo_graph_rt::codec::{decode as graph_decode, encode as graph_encode};
 
 use crate::codec::{CacheError, decode_record, encode_record};
 use crate::codec::RULES_VERSION;
-use crate::detect::{Lang, ManifestKind, basename, detect_lang, extension_lang, recipe, shebang_lang};
+use crate::detect::{
+    Lang, ManifestKind, READS_DEV_REQUIREMENTS, READS_NOTHING_MORE, READS_OPENAPI_JSON,
+    READS_OPENAPI_YAML, READS_PROTO, basename, detect_lang, extension_lang, path_reading, recipe,
+    shebang_lang,
+};
 use crate::index::{
     BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, blob_id, build,
     fits, snapshot, update,
@@ -403,7 +407,7 @@ fn damaged_records_are_refused_and_never_panic() {
     other[0] = b'X';
     assert!(matches!(decode_record(&other), Err(CacheError::Magic)));
     let mut other = good.clone();
-    other[8] = 2;
+    other[8] = 1;
     assert!(matches!(decode_record(&other), Err(CacheError::Version)));
     let mut other = good.clone();
     other[12] ^= 0xff;
@@ -474,6 +478,37 @@ fn damaged_records_are_refused_and_never_panic() {
         reseal(&mut bad);
         assert!(is_err_cache(decode_record(&bad)));
         p += 1;
+    }
+    // The reading byte: found where two records that differ only in it differ, it
+    // takes the five codes and refuses the next.
+    let mut moved = record.copy();
+    moved.meta.reading = READS_DEV_REQUIREMENTS;
+    let other = encode_record("ab", &moved);
+    assert!(other.len() == good.len());
+    let mut differ: Vec<usize> = Vec::new();
+    let mut i = 32;
+    while i < good.len() {
+        if good[i] != other[i] {
+            differ.push(i);
+        }
+        i += 1;
+    }
+    assert!(differ.len() == 1);
+    let at = differ[0];
+    let mut code: u32 = 0;
+    while code < 256 {
+        let mut bad = good.clone();
+        bad[at] = code as u8;
+        reseal(&mut bad);
+        match decode_record(&bad) {
+            Ok((_, found)) => {
+                assert!(code <= READS_DEV_REQUIREMENTS as u32);
+                assert!(found.meta.reading as u32 == code);
+            }
+            Err(CacheError::Value) => assert!(code > READS_DEV_REQUIREMENTS as u32),
+            Err(_) => assert!(false),
+        }
+        code += 1;
     }
 }
 
@@ -945,7 +980,7 @@ fn resealed_damage_reaches_the_payload_reader() {
     other[0] = b'X';
     assert!(matches!(decode_record(&other), Err(CacheError::Magic)));
     let mut other = good.clone();
-    other[8] = 2;
+    other[8] = 1;
     assert!(matches!(decode_record(&other), Err(CacheError::Version)));
     let mut other = good.clone();
     other[12] ^= 0xff;
@@ -1634,6 +1669,7 @@ fn same_tells_records_and_inputs_apart() {
         |r| r.meta.manifest = if r.meta.manifest.is_some() { None } else { ManifestKind::from_code(1) },
         |r| r.meta.parse = if matches!(r.meta.parse, Parse::Partial) { Parse::Ok } else { Parse::Partial },
         |r| r.meta.manifest_read = !r.meta.manifest_read,
+        |r| r.meta.reading = if r.meta.reading == 0 { 1 } else { 0 },
         |r| r.syms[0].local_id += 1,
         |r| r.syms[0].parent = flip(r.syms[0].parent),
         |r| r.syms[0].kind.push('x'),
@@ -1755,69 +1791,102 @@ fn same_tells_records_and_inputs_apart() {
 const PRICING_PROTO: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n";
 const OPENAPI: &[u8] = b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n";
 
-/// `fits` asks for the class, the size and the same parser and manifest reader, but the
-/// interface rows also follow the path's extension (`.proto`, `.yaml`, `.json`). So a
-/// record made at `api/pricing.proto` fits `notes/pricing.txt`, and a run that keeps it
-/// lists the proto's rows for a path that a fresh run reads without any. The twin does
-/// the same
-/// (`differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too`); NOTES.md
-/// records it among the open goals.
+const OPENAPI_JSON: &[u8] = b"{\"openapi\": \"3.0.0\", \"paths\": {\"/v1/users/{id}\": {\"get\": {}}}}\n";
+const REQUIREMENTS: &[u8] = b"flask==2.0\nrequests>=2\n";
+
+/// What the rest of the path decides: the interface reader by extension, and the
+/// scope of a requirements file by its name.
 #[test]
 #[unconfined]
 #[partial]
-fn a_kept_record_keeps_the_interface_rows_of_its_first_path() {
-    let at_proto = analyze("api/pricing.proto", PRICING_PROTO, &SMALL);
-    let at_txt = analyze("notes/pricing.txt", PRICING_PROTO, &SMALL);
-    assert!(fits(&at_proto.meta, "notes/pricing.txt", &SMALL));
-    assert!(at_proto.apis.len() == 1 && at_txt.apis.is_empty());
-    let mut source = MemSource::default();
-    let before = tree(&mut source, &[("api/pricing.proto", PRICING_PROTO)]);
-    let first = scratch(&mut source, &before, &SMALL);
-    let after = tree(&mut source, &[("notes/pricing.txt", PRICING_PROTO)]);
-    let kept = update(first.inputs.copy(), &after, &mut source, &mut NoCache, &SMALL);
-    let fresh = scratch(&mut source, &after, &SMALL);
-    assert!(kept.run.reused_previous == 1);
-    assert!(kept.inputs.facts[0].apis.len() == 1 && fresh.inputs.facts[0].apis.is_empty());
-    assert!(!kept.inputs.same(&fresh.inputs));
+fn the_path_reading_follows_the_extension_and_the_requirements_name() {
+    let cases: &[(&str, u8)] = &[
+        ("api/pricing.proto", READS_PROTO),
+        ("API/P.PROTO", READS_PROTO),
+        ("openapi.yaml", READS_OPENAPI_YAML),
+        ("a/b.YML", READS_OPENAPI_YAML),
+        ("spec.json", READS_OPENAPI_JSON),
+        ("web/package.json", READS_NOTHING_MORE),
+        ("web/Package.json", READS_OPENAPI_JSON),
+        ("requirements.txt", READS_NOTHING_MORE),
+        ("requirements-dev.txt", READS_DEV_REQUIREMENTS),
+        ("requirements/base.txt", READS_NOTHING_MORE),
+        ("requirements/Test.txt", READS_DEV_REQUIREMENTS),
+        ("docs-requirements.txt", READS_DEV_REQUIREMENTS),
+        ("notes/dev.txt", READS_NOTHING_MORE),
+        ("src/main.rs", READS_NOTHING_MORE),
+        (".proto", READS_NOTHING_MORE),
+        ("x.proto.", READS_NOTHING_MORE),
+    ];
+    let mut c = 0;
+    while c < cases.len() {
+        let (path, want) = cases[c];
+        assert!(path_reading(path) == want);
+        assert!(recipe(path, None).reading == want);
+        c += 1;
+    }
 }
 
-/// The same for the scope of a requirements file, which follows its name: a record made
-/// at `requirements.txt` (runtime) fits `requirements-dev.txt` (dev), so a run that keeps
-/// it lists runtime dependencies where a fresh run lists dev ones. The twin does the
-/// same (`differential_a_kept_record_keeps_its_dependency_scope_in_the_twin_too`).
+/// A record is kept at a new path only if the path reads it the same way, interfaces
+/// and requirements scope included; otherwise it is read again, and every run equals a
+/// first index of its tree. Before, a record made at `api/pricing.proto` was kept at
+/// `notes/pricing.txt` with the proto's rows, and one made at `requirements.txt` kept
+/// `runtime` at `requirements-dev.txt`.
 #[test]
 #[unconfined]
 #[partial]
-fn a_kept_record_keeps_the_dependency_scope_of_its_first_name() {
-    let reqs: &[u8] = b"flask==2.0\n";
-    let runtime = analyze("requirements.txt", reqs, &SMALL);
-    let dev = analyze("requirements-dev.txt", reqs, &SMALL);
-    assert!(fits(&runtime.meta, "requirements-dev.txt", &SMALL));
+fn a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently() {
+    let moves: &[(&str, &str, &[u8], u64)] = &[
+        ("api/pricing.proto", "notes/pricing.txt", PRICING_PROTO, 0),
+        ("notes/pricing.txt", "api/pricing.proto", PRICING_PROTO, 0),
+        ("api/pricing.proto", "v2/Pricing.PROTO", PRICING_PROTO, 1),
+        ("openapi.yaml", "openapi.txt", OPENAPI, 0),
+        ("openapi.yaml", "openapi.yml", OPENAPI, 1),
+        ("openapi.json", "openapi.yaml", OPENAPI_JSON, 0),
+        ("openapi.json", "spec/package.json", OPENAPI_JSON, 0),
+        ("requirements.txt", "requirements-dev.txt", REQUIREMENTS, 0),
+        ("requirements/dev.txt", "requirements/base.txt", REQUIREMENTS, 0),
+        ("requirements/base.txt", "requirements/prod.txt", REQUIREMENTS, 1),
+        ("requirements-test.txt", "requirements-lint.txt", REQUIREMENTS, 1),
+    ];
+    let mut m = 0;
+    while m < moves.len() {
+        let (from, to, bytes, reused) = moves[m];
+        let mut source = MemSource::default();
+        let a = tree(&mut source, &[(from, bytes)]);
+        let first = scratch(&mut source, &a, &SMALL);
+        assert!(fits(&first.inputs.metas[0], to, &SMALL) == (reused == 1));
+        let b = tree(&mut source, &[(to, bytes)]);
+        let fresh = scratch(&mut source, &b, &SMALL);
+        let kept = update(first.inputs.copy(), &b, &mut source, &mut NoCache, &SMALL);
+        assert!(kept.inputs.same(&fresh.inputs));
+        assert!(kept.run.reused_previous == reused);
+        let mut cache = MemCache::default();
+        update(Inputs::default(), &a, &mut source, &mut cache, &SMALL);
+        let cached = update(Inputs::default(), &b, &mut source, &mut cache, &SMALL);
+        assert!(cached.inputs.same(&fresh.inputs));
+        assert!(cached.run.reused_cache == reused);
+        m += 1;
+    }
+    let at_proto = analyze("api/pricing.proto", PRICING_PROTO, &SMALL);
+    let at_txt = analyze("notes/pricing.txt", PRICING_PROTO, &SMALL);
+    assert!(at_proto.apis.len() == 1 && at_txt.apis.is_empty());
+    let runtime = analyze("requirements.txt", REQUIREMENTS, &SMALL);
+    let dev = analyze("requirements-dev.txt", REQUIREMENTS, &SMALL);
     assert!(runtime.deps[0].scope.as_deref() == Some("runtime"));
     assert!(dev.deps[0].scope.as_deref() == Some("dev"));
-    let mut source = MemSource::default();
-    let before = tree(&mut source, &[("requirements.txt", reqs)]);
-    let first = scratch(&mut source, &before, &SMALL);
-    let after = tree(&mut source, &[("requirements-dev.txt", reqs)]);
-    let kept = update(first.inputs.copy(), &after, &mut source, &mut NoCache, &SMALL);
-    let fresh = scratch(&mut source, &after, &SMALL);
-    assert!(kept.run.reused_previous == 1);
-    assert!(kept.inputs.facts[0].deps[0].scope.as_deref() == Some("runtime"));
-    assert!(fresh.inputs.facts[0].deps[0].scope.as_deref() == Some("dev"));
-    assert!(!kept.inputs.same(&fresh.inputs));
 }
 
 /// Random histories of commits, each run on the inputs and the cache of the runs
 /// before it, against a fresh run of the same files. Contents move between paths,
-/// directories and extensions freely, except that the proto and OpenAPI documents stay
-/// at their extensions, and the only requirements file name is `requirements.txt` (the
-/// two tests above).
+/// directories, names and extensions freely, the proto, OpenAPI and requirements
+/// contents included, so records cross every reader the path chooses.
 #[test]
 #[unconfined]
 #[partial]
 fn a_run_on_earlier_runs_gives_what_a_fresh_run_gives() {
     let script: &[u8] = b"#!/usr/bin/env python3\ndef main():\n    pass\n";
-    let contents: [&[u8]; 12] = [
+    let contents: [&[u8]; 14] = [
         MAIN_RS.as_bytes(),
         UTIL_RS.as_bytes(),
         APP_PY.as_bytes(),
@@ -1830,10 +1899,12 @@ fn a_run_on_earlier_runs_gives_what_a_fresh_run_gives() {
         b"caf\xe9\n",
         PRICING_PROTO,
         OPENAPI,
+        OPENAPI_JSON,
+        REQUIREMENTS,
     ];
-    let dirs = ["", "src/", "a/b/", "bin/"];
-    let names = ["main", "util", "run", "Cargo", "package", "Gemfile", "x", "requirements"];
-    let exts = ["", ".rs", ".py", ".toml", ".json", ".txt", ".js", ".yaml", ".rb"];
+    let dirs = ["", "src/", "a/b/", "bin/", "requirements/", "api/"];
+    let names = ["main", "util", "run", "Cargo", "package", "Gemfile", "x", "requirements", "requirements-dev", "Docs"];
+    let exts = ["", ".rs", ".py", ".toml", ".json", ".txt", ".js", ".yaml", ".rb", ".proto", ".yml", ".PROTO", ".txt"];
     let mut big = Vec::new();
     while big.len() < 5000 {
         big.extend_from_slice(b"fn f() {}\n");
@@ -1853,13 +1924,7 @@ fn a_run_on_earlier_runs_gives_what_a_fresh_run_gives() {
         while f < count {
             let pick = rng.below(contents.len() + 1);
             let bytes: Vec<u8> = if pick == contents.len() { big.clone() } else { contents[pick].to_vec() };
-            let ext = if pick == 10 {
-                ".proto"
-            } else if pick == 11 {
-                ".yaml"
-            } else {
-                exts[rng.below(exts.len())]
-            };
+            let ext = exts[rng.below(exts.len())];
             let path = format!("{}{}{}", dirs[rng.below(dirs.len())], names[rng.below(names.len())], ext);
             spec.push((path, bytes));
             f += 1;
@@ -1883,5 +1948,5 @@ fn a_run_on_earlier_runs_gives_what_a_fresh_run_gives() {
         round += 1;
     }
     eprintln!("histories: {counts:?} (extracted, reused previous, reused cache)");
-    assert!(counts[0] >= 400 && counts[1] >= 50 && counts[2] >= 150);
+    assert!(counts[0] >= 500 && counts[1] >= 25 && counts[2] >= 100);
 }

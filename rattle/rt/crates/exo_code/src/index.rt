@@ -451,6 +451,7 @@ pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool
                 (specs.opt_map (λ l. l.code) meta.now.lang)
                 (specs.opt_map (λ l. l.code) meta.now.shebang)
                 (specs.opt_map (λ k. k.code) meta.now.manifest)
+                meta.now.reading
                 path.now
     }
     ensures sound {
@@ -468,6 +469,7 @@ pub fn fits(meta: &BlobMeta, path: &str, options: &Options) -> bool
             meta.size <= options.max_text_bytes
                 && same_lang(how.lang, meta.lang)
                 && same_manifest(how.manifest, meta.manifest)
+                && how.reading == meta.reading
         }
     }
 }

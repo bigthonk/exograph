@@ -65,7 +65,8 @@ keyed by the whole id.
 
 **Bytes** (`codec.rs`, format in its header comment): a 32-byte header (magic, format
 version, `RULES_VERSION`, payload length, FNV-1a 64 of the payload), then the content's
-id as text, the meta facts and the three row lists as LEB128 varints and length-prefixed
+id as text, the meta facts (one byte for `reading`, at most `READS_DEV_REQUIREMENTS`)
+and the row lists as LEB128 varints and length-prefixed
 UTF-8. `decode_record` checks the length against the header, then the checksum, then
 every value: codes in range, varints in shortest form and within `u32` where the field
 is one, text UTF-8, no bytes left over. It never reserves memory for a stated count (a
@@ -94,9 +95,17 @@ store (an append-only file of these same records with a sorted id table) without
 change to the core.
 
 **What makes a record reusable** (`index::fits`): a record made for one path is used at
-another when reading it there would give the same record: same parser and same manifest
-reader. The path gives both, except the `#!` line of a file without an extension, which
-the record remembers (`BlobMeta::shebang`), so the check needs no bytes. Records of
+another when reading it there would give the same record: same parser, same manifest
+reader, and the same `path_reading`. The path gives all three, except the `#!` line of a
+file without an extension, which the record remembers (`BlobMeta::shebang`), so the check
+needs no bytes. `path_reading` (`detect.rs`) names the two other ways `exo_syntax` reads
+the path: the interface reader picked by the extension (`.proto`; `.yaml` and `.yml`;
+`.json` except a file named `package.json`, case ignored) and the dependency scope of a
+requirements file, "dev" when its lowercased name contains `dev`, `test`, `lint` or
+`doc`. Until FORMAT_VERSION 2 the record did not keep it, and a content first seen at
+`api/pricing.proto` was reused with its `api` rows at `notes/pricing.txt` (and the other
+way, without them), and `requirements.txt`'s record kept scope `runtime` at
+`requirements-dev.txt`: a run on an earlier one then differed from a fresh run. Records of
 contents that are not text fit every path; all are checked against the current
 `max_text_bytes`. An unreadable content has no record and is tried again.
 
@@ -274,12 +283,14 @@ link is four fifths of the time; it is not incremental.
 // detect
 pub struct Lang;            // from_name, from_code, code, name     (the reference's 11 parser names)
 pub struct ManifestKind;    // from_name, from_code, code, name, of_path
-pub struct Recipe { lang: Option<Lang>, manifest: Option<ManifestKind> }
+pub struct Recipe { lang: Option<Lang>, manifest: Option<ManifestKind>, reading: u8 }
 pub fn basename(&str) -> &str
 pub fn extension_lang(path) -> Option<Option<Lang>>   // None: only the content can say
 pub fn shebang_lang(bytes) -> Option<Lang>
 pub fn detect_lang(path, bytes) -> Option<Lang>       // the reference's
 pub fn recipe(path, shebang: Option<Lang>) -> Recipe
+pub fn path_reading(path) -> u8   // READS_NOTHING_MORE, READS_PROTO, READS_OPENAPI_YAML,
+                                  // READS_OPENAPI_JSON, READS_DEV_REQUIREMENTS
 
 // record
 pub const DEFAULT_MAX_TEXT_BYTES: u64 = 2_097_152;
@@ -287,14 +298,15 @@ pub struct Options { max_text_bytes }                 // Options::DEFAULT
 pub enum TextClass { Text, Oversize, Binary, NotUtf8, Unreadable }
 pub enum Parse { None, Ok, Partial, Unsupported, FailedTooLarge, FailedNesting,
                  FailedLongLines, FailedNotUtf8 }     // reference_text() -> blob.parse
-pub struct BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read }
+pub struct BlobMeta { size, lines, class, shebang, lang, manifest, parse, manifest_read,
+                      reading }                   // path_reading(path), 0 when not text
 pub struct Record { meta, syms: Vec<SymFact>, refs: Vec<RefFact>, deps: Vec<DepFact>,
                    apis: Vec<ApiFact> }
 pub fn is_binary(&[u8]) -> bool     pub fn classify(&[u8], max) -> TextClass
 pub fn count_lines(&[u8]) -> u64    pub fn analyze(path, bytes, &Options) -> Record
 
 // codec
-pub const FORMAT_VERSION: u32 = 1;  pub const RULES_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 2;  pub const RULES_VERSION: u32 = 6;
 pub fn encode_record(key: &str, &Record) -> Vec<u8>
 pub fn decode_record(&[u8]) -> Result<(String, Record), CacheError>
 pub enum CacheError { Length, Magic, Version, Rules, Checksum, Truncated, Value }
@@ -346,9 +358,9 @@ pub enum Error { Git(exo_git::Error) }
 
 ## Tests
 
-22 tests, 1,179 lines.
+33 tests, 1,532 lines.
 
-- `tests.rs` (21), no repository: the reference's detection cases and 40,000 generated
+- `tests.rs` (32), no repository: the reference's detection cases and 40,000 generated
   `#!` lines against the reference's reader written out with std; classification and
   line counts; the reference's `index.rs` rows for a small Rust file and a manifest;
   the codec (round trip, canonical bytes, every truncation, every single-bit flip,
@@ -356,7 +368,10 @@ pub enum Error { Git(exo_git::Error) }
   pipeline over a 13-file tree in memory (languages, report, graph queries through a
   `use` and a Python `from` import); order independence; update against first index;
   the cache serving a second run and a new commit, with damaged and misfiled records;
-  records reused only where the path asks for the same reading; unreadable and missing
+  records reused only where the path asks for the same reading, including the interface
+  reader and the requirements scope (`path_reading` over the extensions and names, and 11
+  moves of a proto, an OpenAPI YAML and JSON and a requirements file through `previous`
+  and through the cache, each equal to a fresh run); unreadable and missing
   objects; a duplicate path; two ids with one 64-bit prefix; the empty list; the listing
   filter; the cache directory (layout, rename, a damaged file, another id's record, a
   directory that cannot be made).
@@ -408,7 +423,7 @@ same bytes; a torn file fails its checksum and is written again).
 3. **`fits` is sound**: `fits(analyze(p, b).meta, q)` implies
    `analyze(q, b) == analyze(p, b)`. This is the whole argument for reuse, and rests on
    `recipe` being a function of the path and `shebang_lang(b)` and on `exo_syntax`
-   reading only the language name and the manifest kind of a path.
+   reading only the language name, the manifest kind and `path_reading` of a path.
 4. **`update` does not depend on what was known**: for all `previous` and caches whose
    records satisfy (3), `update(previous, files, ..).inputs == update(default, files,
    NoCache, ..).inputs`, given a source that answers the same. With `Graph::build`

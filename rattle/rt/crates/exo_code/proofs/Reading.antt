@@ -1,0 +1,20 @@
+-- Lemmas for the word search behind `path_reading`'s requirements scope.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_code_rt.specs use occurs_lower, starts_lower
+from RattleGenerated.Prelude use Bool, List, [], drop, false, length, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌<◌, ◌||◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- A word that is not empty does not start an empty text.
+pub starts_lower-empty : (ws : List ℕ) → 0 < length ws → starts_lower ws [] ≡ false
+starts_lower-empty [] lt = absurd (omega lt)
+starts_lower-empty (w ∷ ws) _ = refl
+
+-- One step of the search: at `s`, or further on.
+pub occurs_lower-step : (w t : List ℕ) (s : ℕ) → s < length t
+    → occurs_lower w (drop s t) ≡ (starts_lower w (drop s t) || occurs_lower w (drop (s + 1) t))
+occurs_lower-step w [] s lt = absurd (omega lt)
+occurs_lower-step w (c ∷ cs) zero _ = refl
+occurs_lower-step w (c ∷ cs) (suc s) lt =
+    let e : suc s + 1 ≡ suc (s + 1) = omega in
+    rw e (occurs_lower-step w cs s (omega lt))

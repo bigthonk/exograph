@@ -95,6 +95,8 @@ pub struct BlobMeta {
     pub parse: Parse,
     /// True when `manifest` names a format that was read (rows may still be none).
     pub manifest_read: bool,
+    /// What the rest of the path decided (`detect::path_reading`); 0 when not text.
+    pub reading: u8,
 }
 
 /// One content: its meta facts and its rows, in `local_id` order from 0 without gaps.
@@ -121,6 +123,7 @@ impl Record {
                 × result.meta.manifest ≡ None
                 × result.meta.parse ≡ types.record-Parse.None
                 × result.meta.manifest_read ≡ false
+                × result.meta.reading ≡ 0
         }
         ensures empty {
             length result.syms ≡ 0
@@ -139,6 +142,7 @@ impl Record {
                 manifest: None,
                 parse: Parse::None,
                 manifest_read: false,
+                reading: 0,
             },
             syms: Vec::new(),
             refs: Vec::new(),
@@ -216,6 +220,7 @@ pub fn same_meta(a: &BlobMeta, b: &BlobMeta) -> bool {
         && same_manifest(a.manifest, b.manifest)
         && parse_code(a.parse) == parse_code(b.parse)
         && a.manifest_read == b.manifest_read
+        && a.reading == b.reading
 }
 
 #[total]
@@ -660,6 +665,7 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
               × result.meta.manifest ≡ None
               × result.meta.parse ≡ types.record-Parse.None
               × result.meta.manifest_read ≡ false
+              × result.meta.reading ≡ 0
               × length result.syms ≡ 0
               × length result.refs ≡ 0
               × length result.deps ≡ 0
@@ -689,6 +695,7 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
             → (specs.opt_map (λ l. l.code) result.meta.lang
                   ≡ specs.recipe_lang path.now (specs.opt_map (λ l. l.code) result.meta.shebang))
               × (specs.opt_map (λ k. k.code) result.meta.manifest ≡ specs.recipe_manifest path.now)
+              × (result.meta.reading ≡ specs.path_reading path.now)
     }
     ensures fits {
         specs.FitsMeta result.meta path.now options.now.max_text_bytes
@@ -715,6 +722,7 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
             manifest: how.manifest,
             parse: Parse::None,
             manifest_read: false,
+            reading: how.reading,
         },
         syms: Vec::new(),
         refs: Vec::new(),
@@ -797,6 +805,7 @@ fn manifest_rows(path: &str, bytes: &[u8], record: &mut Record)
             × record.new.meta.lang ≡ record.old.meta.lang
             × record.new.meta.manifest ≡ record.old.meta.manifest
             × record.new.meta.parse ≡ record.old.meta.parse
+            × record.new.meta.reading ≡ record.old.meta.reading
     }
     ensures rows {
         record.new.syms ≡ record.old.syms

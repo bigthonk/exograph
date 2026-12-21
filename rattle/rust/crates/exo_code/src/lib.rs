@@ -40,7 +40,9 @@ mod tests;
 
 pub use codec::{CacheError, FORMAT_VERSION, RULES_VERSION, decode_record, encode_record};
 pub use detect::{
-    Lang, ManifestKind, Recipe, basename, detect_lang, extension_lang, recipe, shebang_lang,
+    Lang, ManifestKind, READS_DEV_REQUIREMENTS, READS_NOTHING_MORE, READS_OPENAPI_JSON,
+    READS_OPENAPI_YAML, READS_PROTO, Recipe, basename, detect_lang, extension_lang,
+    path_reading, recipe, shebang_lang,
 };
 pub use index::{
     BlobSource, Indexed, Inputs, Listed, MemCache, NoCache, RecordCache, RunError, RunStats,

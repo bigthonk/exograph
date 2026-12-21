@@ -643,6 +643,8 @@ pub fn same_manifest(a: Option<ManifestKind>, b: Option<ManifestKind>) -> bool
 pub struct Recipe {
     pub lang: Option<Lang>,
     pub manifest: Option<ManifestKind>,
+    /// What else the path decides ([`path_reading`]).
+    pub reading: u8,
 }
 
 /// The recipe for `path`, given what the content's `#!` line names. A function of the
@@ -655,10 +657,107 @@ pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe
             ≡ specs.recipe_lang path.now (specs.opt_map (λ l. l.code) shebang)
     }
     ensures manifest { specs.opt_map (λ k. k.code) result.manifest ≡ specs.recipe_manifest path.now }
+    ensures reading { result.reading ≡ specs.path_reading path.now }
 {
     let lang = match extension_lang(path) {
         Some(answer) => answer,
         None => shebang,
     };
-    Recipe { lang, manifest: ManifestKind::of_path(path) }
+    Recipe { lang, manifest: ManifestKind::of_path(path), reading: path_reading(path) }
+}
+
+/// [`path_reading`]: the path asks for nothing beyond the parser and the manifest reader.
+pub const READS_NOTHING_MORE: u8 = 0;
+/// [`path_reading`]: a `.proto` file, read for its services and imports.
+pub const READS_PROTO: u8 = 1;
+/// [`path_reading`]: a `.yaml` or `.yml` file, read as an OpenAPI document.
+pub const READS_OPENAPI_YAML: u8 = 2;
+/// [`path_reading`]: a `.json` file other than `package.json`, read as an OpenAPI
+/// document.
+pub const READS_OPENAPI_JSON: u8 = 3;
+/// [`path_reading`]: a requirements file whose name makes its packages `dev` ones.
+pub const READS_DEV_REQUIREMENTS: u8 = 4;
+
+/// `text` begins with `word` once its ASCII letters are lowered (`word` is lower case).
+#[total]
+fn starts_lower(text: &[u8], word: &[u8]) -> bool
+    ensures { result ≡ specs.starts_lower word.now text.now }
+{
+    let mut i = 0;
+    while i < word.len() {
+        if i >= text.len() {
+            return false;
+        }
+        if lower(text[i]) != word[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `word` begins at some byte of `text`, lowered.
+#[total]
+fn occurs_lower(text: &[u8], word: &[u8]) -> bool
+    ensures { result ≡ specs.occurs_lower word.now text.now }
+{
+    let mut s = 0;
+    while s < text.len() {
+        if starts_lower(&text[s..], word) {
+            return true;
+        }
+        s += 1;
+    }
+    false
+}
+
+/// A requirements file name whose packages `exo_syntax` reads as `dev`: it holds `dev`,
+/// `test`, `lint` or `doc`, in any case.
+#[total]
+fn dev_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.dev_name name.now }
+{
+    occurs_lower(name, b"dev") || occurs_lower(name, b"test") || occurs_lower(name, b"lint")
+        || occurs_lower(name, b"doc")
+}
+
+/// [`path_reading`] without an interface reader.
+#[total]
+fn requirements_reading(path: &str) -> u8
+    ensures { result ≡ specs.requirements_reading path.now }
+{
+    let requirements = match ManifestKind::of_path(path) {
+        Some(kind) => kind.code == 10,
+        None => false,
+    };
+    if requirements && dev_name(base_name(path.as_bytes())) {
+        READS_DEV_REQUIREMENTS
+    } else {
+        READS_NOTHING_MORE
+    }
+}
+
+/// What the rest of the path decides about the rows, beyond the parser and the
+/// manifest format: which interface reader `exo_syntax_rt::iface` runs (by the
+/// extension, in any case), and whether a requirements file's packages are `dev` (its
+/// name holds `dev`, `test`, `lint` or `doc`, in any case). One of the `READS_*` codes.
+#[total]
+pub fn path_reading(path: &str) -> u8
+    ensures { result ≡ specs.path_reading path.now }
+{
+    match extension(path) {
+        Some(ext) => {
+            if eq_ignore_case(ext, b"proto") {
+                return READS_PROTO;
+            }
+            if eq_ignore_case(ext, b"yaml") || eq_ignore_case(ext, b"yml") {
+                return READS_OPENAPI_YAML;
+            }
+            if eq_ignore_case(ext, b"json") && !same_bytes(base_name(path.as_bytes()), b"package.json") {
+                return READS_OPENAPI_JSON;
+            }
+            requirements_reading(path)
+        }
+        None => requirements_reading(path),
+    }
 }

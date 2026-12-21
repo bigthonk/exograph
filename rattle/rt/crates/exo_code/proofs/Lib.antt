@@ -5,6 +5,7 @@ pub mod Keys
 pub mod Lines
 pub mod Nul
 pub mod Pushes
+pub mod Reading
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
@@ -36,6 +37,7 @@ from Rattle.exo_code_rt.crate.proofs.Pushes use FromMatches, from-push, gets-non
 from Rattle.exo_code_rt.specs use FitsMeta, Holders, KeptOne
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_code_rt.crate.proofs.Reading use occurs_lower-step, starts_lower-empty
 from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
 from Rattle.exo_code_rt.specs use same_code, same_bytes, eq_ignore_case, binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
 from Rattle.exo_code_rt.crate.proofs.Keys use
@@ -72,6 +74,8 @@ pub ruleset default_tactic = (
     elements,
     lengths,
     same_code-refl,
+    starts_lower-empty,
+    occurs_lower-step,
 )
 
 -- A successful decode reads its rows from the payload, which is the input after the header.
@@ -106,13 +110,15 @@ codec-decode_record-returns-clause-rows known k r ok =
       known.parse-parse.ensures.stay ∙ manifest_bytes in
   let flag_bytes : known.borrow-flag.new.bytes ≡ payload =
       known.flag-manifest_read.ensures.stay ∙ parse_bytes in
+  let reading_bytes : known.borrow-reading.new.bytes ≡ payload =
+      known.reading-reading.ensures.stay ∙ flag_bytes in
   let syms_bytes : known.borrow-syms.new.bytes ≡ payload =
-      known.syms-syms.ensures.stay ∙ flag_bytes in
+      known.syms-syms.ensures.stay ∙ reading_bytes in
   let refs_bytes : known.borrow-refs.new.bytes ≡ payload =
       known.refs-refs.ensures.stay ∙ syms_bytes in
   let deps_bytes : known.borrow-deps.new.bytes ≡ payload =
       known.deps-deps.ensures.stay ∙ refs_bytes in
-  let syms_le : length known.in_ok-syms.field-0 ≤ length known.borrow-flag.new.bytes.now =
+  let syms_le : length known.in_ok-syms.field-0 ≤ length known.borrow-reading.new.bytes.now =
       known.syms-syms.ensures.ok known.in_ok-syms.field-0 known.in_ok-syms.is in
   let refs_le : length known.in_ok-refs.field-0 ≤ length known.borrow-syms.new.bytes.now =
       known.refs-refs.ensures.ok known.in_ok-refs.field-0 known.in_ok-refs.is in
@@ -120,7 +126,7 @@ codec-decode_record-returns-clause-rows known k r ok =
       known.deps-deps.ensures.ok known.in_ok-deps.field-0 known.in_ok-deps.is in
   let apis_le : length known.in_ok-apis.field-0 ≤ length known.borrow-deps.new.bytes.now =
       known.apis-apis.ensures.ok known.in_ok-apis.field-0 known.in_ok-apis.is in
-  ( grind (syms_le, flag_bytes, within)
+  ( grind (syms_le, reading_bytes, within)
   , grind (refs_le, syms_bytes, within)
   , grind (deps_le, refs_bytes, within)
   , grind (apis_le, deps_bytes, within)

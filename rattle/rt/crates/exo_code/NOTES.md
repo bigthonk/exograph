@@ -32,12 +32,12 @@ facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
 
 Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
 
-| | before (PR 46) | before PR 230 | PR 230 | PR 237 | now |
-|---|---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 |
-| `#[total]` fns | 73 | 146 | 172 | 180 | 189 |
-| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 |
-| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 |
+| | before (PR 46) | before PR 230 | PR 230 | PR 237 | PR 264 | now |
+|---|---|---|---|---|---|---|
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 |
+| `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 |
+| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 |
+| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 |
 
 The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
@@ -147,8 +147,16 @@ manifest kind, as the twin's code does:
   one, and final); with no extension, a Ruby name gives Ruby; otherwise the shebang's
   language.
 - `recipe_manifest path`: the code of `exo_syntax_rt`'s `manifest_kind` of the path.
-- `fits_text size max lang shebang manifest path`: `size ≤ max`, and the language and
-  manifest kind are the ones the recipe gives for the path and shebang.
+- `path_reading path`: how `exo_syntax_rt` reads the path beyond the language and the
+  manifest kind. By `extension path`, ignoring ASCII case: `proto` gives 1 (proto
+  interface rows), `yaml` and `yml` give 2 (OpenAPI YAML), `json` gives 3 (OpenAPI
+  JSON) unless the base name is exactly `package.json`. Otherwise a file of the
+  `requirements` kind (code 10) whose base name contains, ignoring ASCII case, `dev`,
+  `test`, `lint` or `doc` (`dev_name`, through `occurs_lower` and `starts_lower`) gives
+  4 (dependency scope `dev`), and anything else 0.
+- `fits_text size max lang shebang manifest reading path`: `size ≤ max`, the language
+  and manifest kind are the ones the recipe gives for the path and shebang, and
+  `reading ≡ path_reading path`.
 
 The detection code is the model, clause by clause, for every path:
 
@@ -156,7 +164,9 @@ The detection code is the model, clause by clause, for every path:
   `extension_lang(path)` is `specs.path_lang`.
 - `ManifestKind::of_path` is `specs.recipe_manifest`, and `ManifestKind::named` is
   `specs.manifest_code`.
-- `recipe(path, shebang)` gives `recipe_lang` and `recipe_manifest`.
+- `recipe(path, shebang)` gives `recipe_lang`, `recipe_manifest` and `path_reading`.
+- `path_reading(path)` is `specs.path_reading`, and so are its helpers
+  (`starts_lower`, `occurs_lower`, `dev_name`, `requirements_reading`).
 - `same_lang` and `same_manifest` are `specs.same_code` on the codes.
 
 `analyze(path, bytes, options)` is stated per class. Every clause is proved:
@@ -168,7 +178,8 @@ The detection code is the model, clause by clause, for every path:
   or parse, `manifest_read` false, and no rows of any kind.
 - `lines`: a `Text` record has `lines ≡ specs.line_count bytes`.
 - `recipe`: a `Text` record's language and manifest kind are the recipe's for its path
-  and its shebang.
+  and its shebang, and its `reading` is `specs.path_reading path`. A record that is not
+  `Text` has `reading` 0.
 - `no_parser`: no language means parse `None` and no symbols. `no_manifest`: no
   manifest kind means `manifest_read` false and no dependency rows.
 - `fits`: the record fits the path it was made at (`specs.FitsMeta`, below).
@@ -223,31 +234,20 @@ The pipeline:
     proved.
   - Contracts for `unique_paths`, `colliding` and `without_losers` beyond the length
     bounds above. The tests check that they agree with the twin.
-- **`update` equals `analyze` of the changed tree: false in two corners.** `fits` reads
-  the class, the size, and the language and manifest kind that the path and the
-  record's shebang choose. Two readers look at more of the path than that:
-  - `interface_rows` follows the extension: proto rows for `.proto`, OpenAPI rows for
-    `.yaml`, `.yml` and `.json` (not `package.json`). A record made at
-    `api/pricing.proto` fits `notes/pricing.txt` (both have no language and no
-    manifest), so a later run that finds the content only at the `.txt` path reuses
-    the record with its proto rows, where a fresh `analyze` gives no API rows. The
-    same holds between any two of the three readers (proto, YAML OpenAPI, JSON
-    OpenAPI) and between any of them and a path with no interface reader, whenever
-    both paths have no language and no manifest kind.
-  - `manifest_rows` gives the dependencies of a file of the `requirements` kind
-    (`requirements*.txt`, `*-requirements.txt`, `*_requirements.txt`, and any `.txt`
-    under a `requirements/` directory) the scope `dev` when its base name contains,
-    ignoring ASCII case, `dev`, `test`, `lint` or `doc`, and `runtime` otherwise. A
-    record made at `requirements.txt` fits `requirements-dev.txt` (same kind, no
-    language), so a run that keeps it lists `runtime` rows where a fresh run lists
-    `dev` ones. The common layout `requirements/base.txt` and `requirements/dev.txt`
-    meets it too.
-
-  The twin does the same in both, so this port keeps it. Closing it needs what the
-  rows read in the record (a cache format change) or a `fits` that compares it. Tests
-  pin both corners: `a_kept_record_keeps_the_interface_rows_of_its_first_path`,
-  `a_kept_record_keeps_the_dependency_scope_of_its_first_name`, and their differential
-  twins.
+- **The two corners where `update` differed from `analyze` of the changed tree are
+  closed** (in the twin too). `fits` used to read only the class, the size, and the
+  language and manifest kind, while `interface_rows` follows the extension (a record
+  made at `api/pricing.proto` fitted `notes/pricing.txt` and kept its proto rows there)
+  and `manifest_rows` gives a `requirements` file whose name says `dev`, `test`, `lint`
+  or `doc` the scope `dev` (a record made at `requirements.txt` fitted
+  `requirements-dev.txt` and kept scope `runtime`). The record now keeps
+  `meta.reading` (FORMAT_VERSION 2, so records of format 1 are refused and read again),
+  and `fits` compares it with the new path's. Proved: `analyze` sets it to
+  `specs.path_reading path`, `fits` true gives `FitsMeta`, which includes it, and `kept`
+  ties every kept record to a holder whose path reads the same way. That
+  `path_reading` names exactly what the readers do is checked, not proved
+  (`exo_syntax_rt`'s `iface` and `manifest` have no contracts): the differential test
+  `differential_the_path_reading_is_what_the_readers_do` (below).
 - **`update` equals `analyze` of the changed tree elsewhere: tested, not proved.**
   What is open, precisely:
   - `analyze` has no full model, because `exo_syntax_rt`'s `extract`, `iface` and
@@ -263,11 +263,12 @@ The pipeline:
     an id (the converse of `kept`).
   - That the file `kept` names is the first holder of the id in path order, the one
     whose path a fresh run analyzes the content at. `kept` says only that some file
-    of the result holds the id and the record fits its path; with the two corners
-    above, that is weaker.
+    of the result holds the id and the record fits its path. That is enough exactly
+    when the rows depend on the path only through the recipe and `path_reading`,
+    which is the unproved part named above.
   - The run counters (`extracted`, `reused_previous`, `reused_cache`, `bytes_read`).
   - The test `a_run_on_earlier_runs_gives_what_a_fresh_run_gives` checks the
-    statement itself, away from the two corners: 200 rounds of random histories,
+    statement itself: 200 rounds of random histories,
     with each run compared to a fresh one (below).
 - **`xlink::derive` exactness: tested, not proved.** The statement: for every pair of
   distinct repositories `s` and `d` (by name), `derive` has a `package` edge for each
@@ -337,19 +338,25 @@ The pipeline:
 
 `a_run_on_earlier_runs_gives_what_a_fresh_run_gives` is the tested form of "`update`
 of a changed tree equals `analyze` of that tree". It runs 200 rounds. Each round makes a
-random history of trees over 12 contents and one of 5000 bytes (oversize under the
+random history of trees over 14 contents and one of 5000 bytes (oversize under the
 4096-byte limit, read as Rust text in the rounds with a 1 MiB limit), with random
-directories, names and extensions (the proto stays `.proto`, the OpenAPI document
-`.yaml`, and the only requirements file name is `requirements.txt`, which avoids the
-two corners in the open goals). It runs each tree after the previous one,
+directories (including `requirements/` and `api/`), names (including
+`requirements-dev` and `Docs`) and extensions (including `.proto`, `.PROTO`, `.yml`,
+`.yaml`, `.json` and `.txt`), so a proto, an OpenAPI YAML and JSON document and a
+requirements file move between paths that read them differently and the same way.
+It runs each tree after the previous one,
 alternately from nothing with a cache, from the previous run with a cache, and from
 the previous run with no cache, and compares each with a fresh run of the same tree
-(`Inputs::same`, and `check_inputs`). The run gave 475 extracted, 76 reused from the
-previous run and 189 from the cache.
+(`Inputs::same`, and `check_inputs`). The run gave 625 extracted, 38 reused from the
+previous run and 141 from the cache.
 
-`a_kept_record_keeps_the_interface_rows_of_its_first_path` and
-`a_kept_record_keeps_the_dependency_scope_of_its_first_name` pin the two corners where
-it does not hold (see the open goals).
+`the_path_reading_follows_the_extension_and_the_requirements_name` checks
+`path_reading` on the readers' cases. `a_record_is_read_again_where_the_path_reads_interfaces_or_scope_differently`
+moves a proto, an OpenAPI YAML and JSON document and a requirements file 11 ways,
+through the previous run and through the cache: each run equals a fresh one, the
+record is reused exactly when the two paths read alike (`.proto` to `.PROTO`, `.yaml`
+to `.yml`, `requirements/base.txt` to `requirements/prod.txt`, `requirements-test.txt`
+to `requirements-lint.txt`), and `fits` says so.
 
 `same_tells_records_and_inputs_apart` checks that the hand-written equality notices a
 change in any single field of a record. It also checks a change to the files, ids,
@@ -386,9 +393,14 @@ compare the results:
 - `manifests`: `manifest_name` against `exo_syntax::manifest_kind`.
 - `xedges`: three repositories in all six orders, and every ordered pair of them.
   Between them they reach all three edge kinds.
-- `a_kept_record_keeps_its_interface_rows_in_the_twin_too` and
-  `a_kept_record_keeps_its_dependency_scope_in_the_twin_too`: the two corners in the
-  twin, which agrees with the native run and whose own fresh run differs from it.
+- `a_record_is_read_again_where_the_path_reads_differently_in_both`: a proto moved to
+  `.txt` and `requirements.txt` moved to `requirements-dev.txt` are read again by both,
+  equal to a fresh run, and a proto moved to `.PROTO` is reused by both.
+- `the_path_reading_is_what_the_readers_do`: 26 names under 5 directories (130 paths).
+  Native and twin `path_reading` agree, and for each path the native and twin
+  interface readers give rows from proto, YAML and JSON documents exactly when the
+  reading names that reader, and both manifest readers give scope `dev` exactly when
+  it is 4.
 - `generated_xedges`: 150 rounds of 2 to 5 generated repositories (in every tenth
   round 10 to 12, all but one serving a route the first calls, which reaches the route
   cap) from 14 file templates: manifests of seven formats, protos with services and
