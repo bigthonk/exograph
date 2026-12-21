@@ -1,0 +1,340 @@
+//! Pack index, version 2: a pure view over the bytes of an `.idx` file.
+//!
+//! ```text
+//! \377tOc | version 2 | fanout[256] | ids[n] | crc32[n] | offset32[n] | offset64[m] |
+//! pack checksum | index checksum
+//! ```
+//!
+//! `parse` checks the header, that the fanout never decreases and that the file is as
+//! long as the fanout says. Every later read goes through a bounds check, so an index
+//! whose ids are not sorted or whose offsets lie gives wrong answers or errors, never a
+//! panic.
+
+use std::cmp::Ordering;
+
+use crate::error::Error;
+use crate::id::{HashKind, Oid, Prefix};
+use crate::pack::decimal_u32;
+
+ghost { from native.List use get_elem? };
+
+const MAGIC0: u8 = 0xff;
+const MAGIC1: u8 = b't';
+const MAGIC2: u8 = b'O';
+const MAGIC3: u8 = b'c';
+const FANOUT_AT: u64 = 8;
+const IDS_AT: u64 = 8 + 256 * 4;
+
+fn be32(data: &[u8], pos: u64) -> Option<u32>
+    ensures {
+        (pos + 4 ≤ length data.now) → result ≢ None
+    }
+{
+    if pos > data.len() as u64 {
+        return None;
+    }
+    let start = pos as usize;
+    if data.len() - start < 4 {
+        return None;
+    }
+    Some(u32::from_be_bytes([data[start], data[start + 1], data[start + 2], data[start + 3]]))
+}
+
+fn be64(data: &[u8], pos: u64) -> Option<u64> {
+    let hi = be32(data, pos)?;
+    let next = pos.checked_add(4)?;
+    let lo = be32(data, next)?;
+    Some(((hi as u64) << 32) | (lo as u64))
+}
+
+/// A parsed pack index. It owns the file's bytes.
+#[derive(Drop, Clone, Debug)]
+pub struct Index {
+    bytes: Vec<u8>,
+    hash: HashKind,
+    /// Bytes in one id: 20 or 32.
+    hl: usize,
+    /// Objects in the pack.
+    count: u64,
+    /// Entries of the 64-bit offset table.
+    wide: u64,
+    ghost layout: {
+        ((hl ≡ 20) ⊎ (hl ≡ 32))
+        × (count < 4294967296)
+        × (wide ≤ count)
+        × (1032 + count * (hl + 8) + 2 * hl + wide * 8 ≤ length bytes)
+    },
+}
+
+impl Index {
+    pub fn parse(data: Vec<u8>, hash: HashKind) -> Result<Index, Error>
+        ensures laid_out {
+            (ix : _) → result ≡ Ok ix
+            → (ix.count < 4294967296)
+              × (ix.wide ≤ ix.count)
+              × (((ix.hl ≡ 20) ⊎ (ix.hl ≡ 32)))
+              × (1032 + ix.count * (ix.hl + 8) + 2 * ix.hl + ix.wide * 8 ≤ length ix.bytes)
+        }
+    {
+        if data.len() < 4 {
+            return Err(Error::Corrupt("pack index: shorter than its header"));
+        }
+        if data[0] != MAGIC0 || data[1] != MAGIC1 || data[2] != MAGIC2 || data[3] != MAGIC3 {
+            return Err(Error::Unsupported(String::from(
+                "pack index: not version 2 (no \\377tOc magic)",
+            )));
+        }
+        let version = match be32(&data, 4) {
+            Some(v) => v,
+            None => return Err(Error::Corrupt("pack index: shorter than its header")),
+        };
+        if version != 2 {
+            let mut text = String::from("pack index: version ");
+            text.push_str(&decimal_u32(version));
+            return Err(Error::Unsupported(text));
+        }
+        let mut count: u32 = 0;
+        let mut i: u64 = 0;
+        while i < 256 {
+            let v = match be32(&data, FANOUT_AT + i * 4) {
+                Some(n) => n,
+                None => return Err(Error::Corrupt("pack index: shorter than its fanout")),
+            };
+            if v < count {
+                return Err(Error::Corrupt("pack index: the fanout decreases"));
+            }
+            count = v;
+            i += 1;
+        }
+        let count = count as u64;
+        let hl = hash.byte_len();
+        // count < 2^32, hl ≤ 32, so none of this overflows a u64.
+        let fixed = IDS_AT + count * (hl as u64 + 8) + 2 * (hl as u64);
+        let len = data.len() as u64;
+        if len < fixed {
+            return Err(Error::Corrupt("pack index: shorter than its fanout says"));
+        }
+        let extra = len - fixed;
+        if extra % 8 != 0 || extra / 8 > count {
+            return Err(Error::Corrupt("pack index: bad 64-bit offset table"));
+        }
+        Ok(Index { bytes: data, hash, hl, count, wide: extra / 8 })
+    }
+
+    /// Objects in the pack.
+    pub fn count(&self) -> u64
+        ensures { result ≡ self.now.count }
+    {
+        self.count
+    }
+
+    pub fn hash(&self) -> HashKind {
+        self.hash
+    }
+
+    fn id_bytes(&self, i: u64) -> Option<&[u8]>
+        ensures present { (i < self.now.count) → result ≢ None }
+        ensures sized {
+            (b : _) → result ≡ Some b → length b.now ≡ self.now.hl
+        }
+    {
+        if i >= self.count {
+            return None;
+        }
+        let start_u = IDS_AT + i * (self.hl as u64);
+        if start_u > self.bytes.len() as u64 {
+            return None;
+        }
+        let start = start_u as usize;
+        if self.bytes.len() - start < self.hl {
+            return None;
+        }
+        Some(&self.bytes[start..start + self.hl])
+    }
+
+    /// The id at position `i` of the sorted table.
+    pub fn oid_at(&self, i: u64) -> Option<Oid>
+        ensures { (i < self.now.count) → result ≢ None }
+    {
+        match self.id_bytes(i) {
+            Some(b) => Oid::from_bytes(b),
+            None => None,
+        }
+    }
+
+    /// The CRC-32 of the packed entry at position `i`.
+    pub fn crc_at(&self, i: u64) -> Option<u32>
+        ensures { (i < self.now.count) → result ≢ None }
+    {
+        if i >= self.count {
+            return None;
+        }
+        be32(&self.bytes, IDS_AT + self.count * (self.hl as u64) + i * 4)
+    }
+
+    /// Where in the pack the entry at position `i` starts.
+    pub fn offset_at(&self, i: u64) -> Result<u64, Error> {
+        if i >= self.count {
+            return Err(Error::Corrupt("pack index: position past the end"));
+        }
+        let table = IDS_AT + self.count * (self.hl as u64 + 4);
+        let small = match be32(&self.bytes, table + i * 4) {
+            Some(v) => v,
+            None => return Err(Error::Corrupt("pack index: offset table cut short")),
+        };
+        if small & 0x8000_0000 == 0 {
+            return Ok(small as u64);
+        }
+        let k = (small & 0x7fff_ffff) as u64;
+        if k >= self.wide {
+            return Err(Error::Corrupt("pack index: 64-bit offset past its table"));
+        }
+        match be64(&self.bytes, table + self.count * 4 + k * 8) {
+            Some(v) => Ok(v),
+            None => Err(Error::Corrupt("pack index: 64-bit offset table cut short")),
+        }
+    }
+
+    /// The positions `[lo, hi)` of the ids that start with `first`.
+    fn bucket(&self, first: u8) -> (u64, u64)
+        ensures { (result.0 ≤ self.now.count) × (result.1 ≤ self.now.count) }
+    {
+        let b = first as u64;
+        let hi = match be32(&self.bytes, FANOUT_AT + b * 4) {
+            Some(v) => v as u64,
+            None => 0,
+        };
+        let lo = if b == 0 {
+            0
+        } else {
+            match be32(&self.bytes, FANOUT_AT + (b - 1) * 4) {
+                Some(v) => v as u64,
+                None => 0,
+            }
+        };
+        let lo = if lo < self.count { lo } else { self.count };
+        let hi = if hi < self.count { hi } else { self.count };
+        (lo, hi)
+    }
+
+    /// The position of `id`, by binary search within its fanout bucket.
+    pub fn find(&self, id: &Oid) -> Option<u64> {
+        if id.kind() != self.hash {
+            return None;
+        }
+        let want = id.as_bytes();
+        let (mut lo, mut hi) = self.bucket(id.first_byte());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let bytes = match self.id_bytes(mid) {
+                Some(b) => b,
+                None => return None,
+            };
+            match bytes.cmp(want) {
+                Ordering::Equal => return Some(mid),
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+            }
+        }
+        None
+    }
+
+    /// Appends to `out` the ids that start with `prefix`, stopping once `out` holds
+    /// `max` ids: two are enough to know an abbreviation is ambiguous.
+    pub fn find_prefix(&self, prefix: &Prefix, out: &mut Vec<Oid>, max: usize) {
+        if prefix.hex_len() > self.hash.hex_len() {
+            return;
+        }
+        let (mut lo, hi) = self.bucket(prefix.first_byte());
+        let mut end = hi;
+        // The first position whose id is not below the abbreviation.
+        while lo < end {
+            let mid = lo + (end - lo) / 2;
+            let bytes = match self.id_bytes(mid) {
+                Some(b) => b,
+                None => return,
+            };
+            match prefix.cmp_id(bytes) {
+                Ordering::Less => lo = mid + 1,
+                _ => end = mid,
+            }
+        }
+        let mut i = lo;
+        while i < hi && out.len() < max {
+            let id = match self.oid_at(i) {
+                Some(v) => v,
+                None => return,
+            };
+            if !prefix.matches(&id) {
+                return;
+            }
+            if !contains_oid(out, &id) {
+                out.push(id);
+            }
+            i += 1;
+        }
+    }
+
+    /// The checksum of the pack this index describes, from the index's trailer.
+    pub fn pack_checksum(&self) -> Option<&[u8]> {
+        if self.bytes.len() < 2 * self.hl {
+            return None;
+        }
+        let end = self.bytes.len() - self.hl;
+        let start = end - self.hl;
+        Some(&self.bytes[start..end])
+    }
+
+    /// Every entry's offset, ascending. The entry at one offset ends where the next
+    /// begins, which is how a reader knows how many bytes to read for it. Offsets that
+    /// repeat, or fall outside `[12, data_end)`, are `Corrupt`.
+    pub fn sorted_offsets(&self, data_end: u64) -> Result<Vec<u64>, Error>
+        ensures counted {
+            (offs : _) → result ≡ Ok offs → length offs ≡ self.now.count
+        }
+        ensures inside {
+            (offs : _) (k : ℕ) (o : _) → result ≡ Ok offs → get_elem? offs k ≡ Some o
+            → (12 ≤ o) × (o < data_end)
+        }
+        ensures rising {
+            (offs : _) (i j : ℕ) (a b : _) → result ≡ Ok offs → i < j
+            → get_elem? offs i ≡ Some a → get_elem? offs j ≡ Some b → a < b
+        }
+    {
+        // `count` entries exist in `data`, so this allocation is at most 2/7 of it.
+        let mut offsets: Vec<u64> = Vec::new();
+        let mut i = 0;
+        while i < self.count {
+            offsets.push(self.offset_at(i)?);
+            i += 1;
+        }
+        offsets.as_mut_slice().sort_unstable();
+        let mut previous: Option<u64> = None;
+        let mut k = 0;
+        while k < offsets.len() {
+            let o = offsets[k];
+            if o < 12 || o >= data_end {
+                return Err(Error::Corrupt("pack index: an offset lies outside the pack"));
+            }
+            if let Some(p) = previous {
+                if p >= o {
+                    return Err(Error::Corrupt("pack index: two objects at one offset"));
+                }
+            }
+            previous = Some(o);
+            k += 1;
+        }
+        Ok(offsets)
+    }
+}
+
+fn contains_oid(out: &Vec<Oid>, id: &Oid) -> bool {
+    let mut i = 0;
+    while i < out.len() {
+        if out[i] == *id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

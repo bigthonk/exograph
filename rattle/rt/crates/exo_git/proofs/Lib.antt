@@ -13,14 +13,14 @@ from RattleGenerated.Prelude use
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from native.List use drop-drop, length-drop
 from std.List use append-nil, append_assoc
 
 
 
 use Rattle.exo_git_rt.crate.needs as needs
-from native.List use get_elem?, set
+from native.List use get_elem?, length, set
 from Rattle.exo_git_rt.specs use Rising, name_cmp
 from Rattle.exo_git_rt.types use object-TreeEntry as TreeEntry
 from Rattle.exo_git_rt.crate.proofs.Names use
@@ -28,8 +28,151 @@ from Rattle.exo_git_rt.crate.proofs.Names use
     rising-pairwise, rising-set
 from Rattle.exo_git_rt.crate.proofs.Refs use safe-parts, scan-parts
 from Rattle.exo_git_rt.crate.proofs.Fields use fields-snoc
+from Rattle.exo_git_rt.crate.needs use
+    pack-parse_entry_header-prove-goal,
+    index-impl-Index-sorted_offsets-returns-clause-inside-goal,
+    index-impl-Index-sorted_offsets-returns-clause-rising-goal,
+    index-impl-Index-sorted_offsets-loop-k-preserved-goal
 
 pub ruleset default_tactic = (auto, append_assoc, append-nil, drop_next, drop-drop, length-drop, safe-parts, fields-snoc)
+
+-- The header ends inside the buffer: the size loop and the distance loop keep `pos`
+-- in `[1, length]`, and a ref delta's id ends at `pos + hl`, which the length check
+-- keeps within the buffer.
+pub pack-parse_entry_header-prove {𝓁} : pack-parse_entry_header-prove-goal {𝓁}
+pack-parse_entry_header-prove known =
+  let more = known.loop-more.invariant in
+  let n = known.len-buf_len.ensures.value in
+  elim known.if-code-eq1.branch [
+    inl way ↦ omega (way.pos-is, more.0, more.1, n)
+  | inr way ↦
+      elim way.if-code-eq2.branch [
+        inl way2 ↦ omega (way2.pos-is, more.0, more.1, n)
+      | inr way2 ↦
+          elim way2.if-code-eq3.branch [
+            inl way3 ↦ omega (way3.pos-is, more.0, more.1, n)
+          | inr way3 ↦
+              elim way3.if-code-eq4.branch [
+                inl way4 ↦ omega (way4.pos-is, more.0, more.1, n)
+              | inr way4 ↦
+                  elim way4.if-code-eq6.branch [
+                    inl way6 ↦
+                      omega (way6.pos-is, way6.loop-b.invariant.0, way6.loop-b.invariant.1, n)
+                  | inr way6 ↦
+                      omega (
+                        way6.pos-is,
+                        way6.if-pos-len.is,
+                        way6.if-len-hl.is,
+                        way6.end.is,
+                        way6.byte_len-hl.ensures.range.0,
+                        way6.len.ensures.value,
+                        way6.len-else-pos-len.ensures.value,
+                        n
+                      )
+                  ]
+              ]
+          ]
+      ]
+  ]
+
+-- After the scan, every offset is in `[12, data_end)` and each is strictly above the one
+-- before it: the loop invariant holds those facts for the prefix already read, and the
+-- loop ends with that prefix equal to the whole list.
+pub index-impl-Index-sorted_offsets-returns-clause-inside {𝓁} :
+    index-impl-Index-sorted_offsets-returns-clause-inside-goal {𝓁}
+index-impl-Index-sorted_offsets-returns-clause-inside known offs k o ok at =
+  let inv = known.loop-k.invariant in
+  let ended : known.len.result ≤ known.loop-k.k = known.loop-k-test.is in
+  let len : known.len.result ≡ length known.borrow-as_mut_slice.new =
+    known.len.ensures.value in
+  let same : known.borrow-as_mut_slice.new ≡ offs = cc in
+  let lens : length known.borrow-as_mut_slice.new ≡ length offs = ap length same in
+  let inside : k < length offs = at_bound offs k at in
+  let bound : k < known.loop-k.k = omega (inside, len, ended, lens) in
+  inv.3 k o bound (rw same at)
+
+pub index-impl-Index-sorted_offsets-returns-clause-rising {𝓁} :
+    index-impl-Index-sorted_offsets-returns-clause-rising-goal {𝓁}
+index-impl-Index-sorted_offsets-returns-clause-rising known offs i j a b ok lt ai bj =
+  let inv = known.loop-k.invariant in
+  let ended : known.len.result ≤ known.loop-k.k = known.loop-k-test.is in
+  let len : known.len.result ≡ length known.borrow-as_mut_slice.new =
+    known.len.ensures.value in
+  let same : known.borrow-as_mut_slice.new ≡ offs = cc in
+  let lens : length known.borrow-as_mut_slice.new ≡ length offs = ap length same in
+  let inside : j < length offs = at_bound offs j bj in
+  let bound : j < known.loop-k.k = omega (inside, len, ended, lens) in
+  inv.4 i j a b lt bound (rw same ai) (rw same bj)
+
+-- One more offset was read, in range and strictly above the one before it, so the
+-- invariant holds of the longer prefix.
+pub index-impl-Index-sorted_offsets-loop-k-preserved {𝓁} :
+    index-impl-Index-sorted_offsets-loop-k-preserved-goal {𝓁}
+index-impl-Index-sorted_offsets-loop-k-preserved known =
+  let inv = known.loop-k.invariant in
+  let k = known.loop-k.k in
+  let o = known.element-value.value in
+  let offs = known.borrow-as_mut_slice.new in
+  let stepped : known.k.result ≡ k + 1 = known.k.is in
+  let seen : get_elem? known.deref-o.result.now k ≡ Some o = known.element-value.is in
+  let here : get_elem? offs k ≡ Some o = rw (sym known.deref-o.ensures.value) seen in
+  let within : known.k.result ≤ length offs = omega (inv.0, known.loop-k-test.is, known.len.ensures.value, stepped) in
+  let low : 12 ≤ o = known.if-o-lt12.is in
+  let high : o < known.args.data_end = known.if-o-data_end.is in
+  let none_case : Some o ≡ None → known.k.result ≡ 0 = λ bad. absurd (cc only bad) in
+  let prev : (p : ℕ) → Some o ≡ Some p
+      → (0 < known.k.result) × (get_elem? offs (known.k.result - 1) ≡ Some p)
+        × (12 ≤ p) × (p < known.args.data_end) =
+    λ p same.
+      let po : o ≡ p = cc only same in
+      let back : known.k.result - 1 ≡ k = omega (stepped) in
+      ( omega (stepped)
+      , rw back (rw (sym po) here)
+      , rw (sym po) low
+      , rw (sym po) high
+      ) in
+  let inside : (k' : ℕ) (o' : ℕ) → k' < known.k.result → get_elem? offs k' ≡ Some o'
+      → (12 ≤ o') × (o' < known.args.data_end) =
+    λ k' o' below at.
+      let split : (k' < k) ⊎ (k' ≡ k) = omega (below, stepped) in
+      elim split [
+        inl earlier ↦ inv.3 k' o' earlier at
+      | inr same ↦
+          let atk : get_elem? offs k ≡ Some o' = rw (sym same) at in
+          let oo : o' ≡ o = cc only (atk, here) in
+          (rw oo low, rw oo high)
+      ] in
+  let rising : (i j : ℕ) (a b : ℕ) → i < j → j < known.k.result
+      → get_elem? offs i ≡ Some a → get_elem? offs j ≡ Some b → a < b =
+    λ i j a b lt below ai bj.
+      let splitj : (j < k) ⊎ (j ≡ k) = omega (below, stepped) in
+      elim splitj [
+        inl earlier ↦ inv.4 i j a b lt earlier ai bj
+      | inr at_end ↦
+          let bjk : get_elem? offs k ≡ Some b = rw (sym at_end) bj in
+          let bo : b ≡ o = cc only (bjk, here) in
+          elim known.after-match-previous.branch [
+            inl way ↦
+              let p = way.in-Some.field-0 in
+              let held = inv.2 p way.in-Some.is in
+              let pk : get_elem? offs (k - 1) ≡ Some p = held.1 in
+              let above : p < o = way.if-p-o.is in
+              let spliti : (i < k - 1) ⊎ (i ≡ k - 1) = omega (lt, at_end, held.0) in
+              elim spliti [
+                inl before ↦
+                  let mid : a < p = inv.4 i (k - 1) a p before (omega (held.0)) ai pk in
+                  omega (mid, above, bo)
+              | inr last ↦
+                  let aik : get_elem? offs (k - 1) ≡ Some a = rw (sym last) ai in
+                  let ap : a ≡ p = cc only (aik, pk) in
+                  omega (ap, above, bo)
+              ]
+          | inr way ↦
+              let zero : k ≡ 0 = inv.1 way.in-None.is in
+              absurd (omega (lt, at_end, zero))
+          ]
+      ] in
+  (within, none_case, prev, inside, rising)
 
 -- ---- order.rt
 

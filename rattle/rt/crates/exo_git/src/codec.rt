@@ -54,7 +54,7 @@ pub fn inflate_loose(raw: &[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>
     let inflated = match exo_inflate::decompress_to_vec(raw, limit) {
         Ok(v) => v,
         Err(exo_inflate::Error::TooSmall) => {
-            return Err(Error::TooLarge("loose object: more than the limit"));
+            return Err(Error::TooLarge(String::from("loose object: more than the limit")));
         }
         Err(exo_inflate::Error::Invalid) => {
             return Err(Error::Corrupt("loose object: not a zlib stream"));

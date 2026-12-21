@@ -22,7 +22,8 @@ pub enum HashKind {
 impl HashKind {
     /// Bytes in one id: 20 or 32.
     pub fn byte_len(self) -> usize
-        ensures { (20 ≤ result) × (result ≤ 32) }
+        ensures range { (20 ≤ result) × (result ≤ 32) }
+        ensures exact { (result ≡ 20) ⊎ (result ≡ 32) }
     {
         match self {
             HashKind::Sha1 => SHA1_LEN,
@@ -119,7 +120,11 @@ pub struct Oid {
 
 impl Oid {
     /// From 20 or 32 raw bytes.
-    pub fn from_bytes(raw: &[u8]) -> Option<Oid> {
+    pub fn from_bytes(raw: &[u8]) -> Option<Oid>
+        ensures sized {
+            ((length raw.now ≡ 20) ⊎ (length raw.now ≡ 32)) → result ≢ None
+        }
+    {
         let kind = if raw.len() == SHA1_LEN {
             HashKind::Sha1
         } else if raw.len() == SHA256_LEN {
