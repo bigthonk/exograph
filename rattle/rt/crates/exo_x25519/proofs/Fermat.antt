@@ -1,0 +1,75 @@
+-- Fermat for p, from the Pratt certificate in proofs/Primes.antt, so `Inverts` holds. And
+-- every u lifts to the curve or to the twist: 2 generates the nonzero residues, so
+-- u^3 + A u^2 + u is 0, an even power of 2 (a square), or 2 times one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Nat use mod-eq_of_lt, mod-lt, pow-add, pow-suc, pow-zero
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmod, cmul, cmul-l, cof
+from Rattle.exo_x25519_rt.crate.proofs.Group use dec
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use p_pos
+from Rattle.exo_x25519_rt.crate.proofs.Primes use p25519
+from Rattle.exo_x25519_rt.specs.Curve use
+    Inverts, Lifts, addm, curve_a, curve_b, mulm, on_curve, twist_b
+from Rattle.exo_x25519_rt.specs.Field use p, p_minus_2, pow_mod
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from RattleGenerated.Prelude use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The spec's power is the native one, reduced.
+pub pow_mod-pow : (a e m : ℕ) → pow_mod a e m ≡ a ^ e % m
+unfolding pow_mod
+pow_mod-pow a zero m = ap (λ t. t % m) (sym (pow-zero a))
+pow_mod-pow a (suc e) m =
+  let sw : a * a ^ e ≡ a ^ e * a = omega in
+  ap (λ t. a * t % m) (pow_mod-pow a e m) ∙ cmul-l a (cmod m (a ^ e)) ∙ cof sw
+    ∙ ap (λ t. t % m) (sym (pow-suc a e))
+
+-- Fermat's little theorem for p.
+pub fermat-p : (a : ℕ) → ¬ (a % p ≡ 0) → C p (a ^ (p - 1)) 1
+fermat-p = p25519.2
+
+-- a^(p-2) inverts every nonzero residue: the hypothesis the ladder proof took.
+pub inverts : Inverts
+unfolding finv
+inverts a nz =
+  let one : 1 < p = omega in
+  let ex : suc p_minus_2 ≡ p - 1 = omega in
+  let s : a * a ^ p_minus_2 ≡ a ^ p_minus_2 * a = omega in
+  let sw : a * a ^ p_minus_2 ≡ a ^ suc p_minus_2 = s ∙ sym (pow-suc a p_minus_2) in
+  ap (λ t. a * t % p) (pow_mod-pow a p_minus_2 p) ∙ cmul-l a (cmod p (a ^ p_minus_2))
+    ∙ cof (sw ∙ ap (λ t. a ^ t) ex) ∙ fermat-p a nz ∙ mod-eq_of_lt one
+
+-- B v v ≡ w for a reduced w gives the curve equation's left side.
+lift-eq : (b v w : ℕ) → C p (b * (v * v)) w → w < p → mulm b (mulm v v) ≡ w
+lift-eq b v w c l = cmul-l b (cmod p (v * v)) ∙ c ∙ mod-eq_of_lt l
+
+-- Every reduced u lifts to the curve or to the twist.
+pub lifts : (u : ℕ) → u < p → Lifts u
+lifts u l =
+  let w = mulm u (addm (mulm u u) (addm (mulm curve_a u) 1)) in
+  let wl : w < p = mod-lt (u * addm (mulm u u) (addm (mulm curve_a u) 1)) p_pos in
+  let zl : 0 < p = p_pos in
+  elim (dec (w % p) 0) [
+    | inl z ↦
+        let k : 1 * (0 * 0) % p ≡ 0 = refl in
+        inl (0, (l, zl, lift-eq 1 0 w (k ∙ sym z) wl))
+    | inr nz ↦
+        let (i, li, c) = p25519.1 w nz in
+        let h = i / 2 in
+        let v = 2 ^ h % p in
+        let vl : v < p = mod-lt (2 ^ h) p_pos in
+        let sq : C p (v * v) (2 ^ h * 2 ^ h) = cmul (cmod p (2 ^ h)) (cmod p (2 ^ h)) in
+        let hh : 2 ^ h * 2 ^ h ≡ 2 ^ (h + h) = sym (pow-add 2 h h) in
+        elim (dec (i % 2) 0) [
+          | inl ev ↦
+              let ei : h + h ≡ i = omega in
+              let e : 1 * (2 ^ h * 2 ^ h) ≡ 2 ^ i =
+                let o : 1 * (2 ^ h * 2 ^ h) ≡ 2 ^ h * 2 ^ h = omega in
+                o ∙ hh ∙ ap (λ t. 2 ^ t) ei in
+              inl (v, (l, vl, lift-eq 1 v w (cmul-l 1 sq ∙ cof e ∙ c) wl))
+          | inr od ↦
+              let ei : suc (h + h) ≡ i = omega in
+              let e : 2 * (2 ^ h * 2 ^ h) ≡ 2 ^ i =
+                let s : 2 * 2 ^ (h + h) ≡ 2 ^ (h + h) * 2 = omega in
+                ap (λ t. 2 * t) hh ∙ s ∙ sym (pow-suc 2 (h + h)) ∙ ap (λ t. 2 ^ t) ei in
+              inr (v, (l, vl, lift-eq 2 v w (cmul-l 2 sq ∙ cof e ∙ c) wl)) ] ]

@@ -22,6 +22,11 @@ pub mod ChordOn
 pub mod Group
 pub mod Diff
 pub mod AddRep
+pub mod PH
+pub mod Pratt
+pub mod Cert
+pub mod Primes
+pub mod Fermat
 pub mod Scalar
 
 from Prim.Native.Nat use suc, zero
