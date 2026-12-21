@@ -529,7 +529,7 @@ a series of pull requests, each after the previous one merges:
 7. (#158) A spec of `Hir` matching (`specs.HirMatches`, `specs.PatternMatches`),
    for this crate's next steps and for the crates that search with it to state their
    contracts against.
-8. (this one) The compiler against it: a run of the compiled program that is accepted
+8. (#175) The compiler against it: a run of the compiled program that is accepted
    is a match of the pattern. `Regex` keeps the lowered tree it was compiled from, and
    `find` ensures `HirMatches` of that tree for what it reports, which is what a crate
    that holds a `Regex` can state its contracts with. Which tree a pattern string
