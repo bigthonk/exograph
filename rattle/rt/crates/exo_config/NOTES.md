@@ -39,9 +39,11 @@ the tests theorem. No goal uses `proved = False`.
 - **The nesting of the events, and no depth guard in the builder.**
   `parse_events` ensures `specs.EventsNest events`: no prefix of the events
   leaves more than 80 arrays and inline tables open (`open_after`, `NestBounded`
-  in `specs/Lib.antt`). Every method of the event parser keeps `specs.Nested
-  events depth`: its `depth` counter is the count the events leave open, at most
-  80, and every prefix was within 80. `Parser::open` refuses before it pushes the
+  in `specs/Lib.antt`). Every grammar method of the event parser keeps
+  `specs.Nested events depth`: its `depth` counter is the count the events leave
+  open, at most 80, and every prefix was within 80. `push` and `plain` move the
+  count by the event's step and leave `depth` alone; `open` and `close` push their
+  event and move `depth` to match. `Parser::open` refuses before it pushes the
   81st. The builder requires `EventsNest`. `Builder::next` ensures that reading
   an event moves `open_at events at` by that event's step and leaves it at most
   80 (`proofs/Nest.antt`). `on_array` and `on_inline_table` require
@@ -65,7 +67,9 @@ the tests theorem. No goal uses `proved = False`.
   `None` from an unset table.
 - **`Config::parse`, about the table it read.** `Config` carries
   `document: Seen<Table>`, which takes no space and holds nothing at run time.
-  `from_table` sets it to the table it read (`ensures source`). `Config::parse`
+  `from_table` sets it to the table it read (`ensures source`). The field is
+  public like the others, so only a `Config` from `parse` or `from_table` is known
+  to hold its source table. `Config::parse`
   ensures (`read`) that `config.document.1` is within `TABLE_DEPTH_LIMIT`, that
   an unset `[index]`, `[fetch]` or `[hosted]` in it gives the default, and that
   `config.principal` is the string under its `organisation` key
@@ -232,6 +236,13 @@ No goal uses `proved = False`. These are things the contracts do not say:
   table `document::parse` returned for the text, but no spec says which table a
   text parses to (there is no TOML grammar in `specs/`). The differential tests
   compare that table with the twin's on the corpus.
+- **`on_key`'s `None` arm is argued, not proved.** After `close_key` there is
+  always a last key, since `current` held the first one, but `close_key` has no
+  contract that says so; the arm returns the twin's "recursion limit" error.
+- **That the `organisation` key is present is implied, not stated.** The `read`
+  clause holds for every `name` with `TableString organisation_key name`, which
+  is vacuous when the key is absent; two different names make it say the key is
+  there. A separate presence clause would be easier for callers.
 - **`on_key` steps back over an event that is not part of a key.** Inside keys
   the event parser emits only `SimpleKey`, `KeySep` and `Whitespace`, so on its
   events this never happens and the builder reads what it read before. It lets

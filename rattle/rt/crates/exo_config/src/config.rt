@@ -86,9 +86,10 @@ pub struct Config {
     pub legacy: BTreeMap<String, AuthorKind>,
     /// `[people]` and `[agents]` as the access rules read them.
     pub org: Org,
-    /// The table this configuration was read from, for the contracts: they say what
-    /// each setting is in terms of it. A `Seen` takes no space and holds nothing at
-    /// run time.
+    /// For a `Config` from `parse` or `from_table`, the table it was read from, for
+    /// the contracts: they say what each setting is in terms of it. Like every field
+    /// it is public, so a `Config` built or changed elsewhere can hold any table. A
+    /// `Seen` takes no space and holds nothing at run time.
     pub document: Seen<Table>,
 }
 
