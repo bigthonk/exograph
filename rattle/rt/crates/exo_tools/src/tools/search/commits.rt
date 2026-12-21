@@ -604,7 +604,8 @@ pub fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Result<Scan>
             }
         }
         if narrowed.is_some() {
-            // Best first; the walk is newest first and the sort is stable.
+            // Best first; the walk is newest first, and equal ranks keep the walk's
+            // order (`by_rank`'s keys end in the index).
             by_rank(&mut candidates);
         }
         let mut read = 0usize;

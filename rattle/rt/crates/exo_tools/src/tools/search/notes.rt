@@ -1,9 +1,11 @@
-//! Scope `notes`: the lines of the selected vaults through `exo_notes_gate_rt`'s gate.
-//! The twin's `search/notes.rs`.
+//! Scope `notes`: the lines and titles of the notes the caller may read, through
+//! `exo_notes_gate_rt`'s gate. The twin's `search/notes.rs`.
 //!
 //! Everything the caller may read is searched in one pass. A `vault` argument that
-//! selects part of it is one pass per vault: the scores of the passes are then made
-//! shares of the best of all, and ordered with vault, note and line.
+//! selects several vaults and not all is one pass per vault: the scores of the passes
+//! are then made shares of the best of all, and ordered with vault, note and line. The
+//! hits and their places are those of one pass, but the full-text weight of a `words`
+//! query is taken over each vault instead of over the selection.
 
 use exo_json_rt::{ObjectBuilder, Value};
 use exo_notes_gate_rt::{AuthorFilter, Gate, LineFilter, MAX_RANKED_HITS, Matcher, NoteQuery};

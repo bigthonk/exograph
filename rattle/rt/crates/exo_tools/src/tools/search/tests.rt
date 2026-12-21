@@ -286,8 +286,10 @@ fn search_answers_as_the_twin_on_a_synced_root() {
     let n = run_corpus(&f, Some("person:alex"), file, &mut report);
     keep(file, &report);
     // Hits of every scope were compared, not only refusals.
-    for scope in ["\"scope\":\"code\"", "\"scope\":\"notes\"", "\"scope\":\"commits\"", "\"scope\":\"diffs\""] {
-        assert!(report.contains(scope), "no hit of {scope}");
+    // (A hit prints its score after its scope; a `skipped` entry does not.)
+    for scope in ["code", "notes", "commits", "diffs"] {
+        let hit = format!("\"scope\":\"{scope}\",\"score\":");
+        assert!(report.contains(&hit), "no hit of {scope}");
     }
     assert!(report.contains("\"groups\":[{"));
     assert!(report.contains("\"match\":\"partial\""));
