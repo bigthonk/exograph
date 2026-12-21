@@ -116,6 +116,20 @@ LookHolds look before after at len =
 abbrev pub InRanges : List (ℕ × ℕ) → ℕ → Type 0
 InRanges table c = (k lo hi : ℕ) × (get_elem? table k ≡ Some (lo, hi)) × (lo ≤ c) × (c ≤ hi)
 
+-- Each range of `table` is non-empty and lies wholly below the next: what `ClassSet`
+-- keeps (with a gap between them, too), and what the binary search `in_ranges` needs
+-- to find every member.
+abbrev pub SortedRanges : List (ℕ × ℕ) → Type 0
+SortedRanges table =
+    ((k lo hi : ℕ) → get_elem? table k ≡ Some (lo, hi) → lo ≤ hi)
+  × ((k lo hi lo' hi' : ℕ) → get_elem? table k ≡ Some (lo, hi) → get_elem? table (k + 1) ≡ Some (lo', hi')
+      → hi < lo')
+
+-- The ranges of every class are sorted.
+abbrev pub ClassesSorted : List class-ClassSet → Type 0
+ClassesSorted classes = (index : ℕ) (set : class-ClassSet) → get_elem? classes index ≡ Some set
+    → SortedRanges set.ranges
+
 -- `c` is in class `index` of the program as the matcher reads it: an ASCII character in
 -- the program's ASCII table, any other in the class's ranges.
 abbrev pub InClass : compile-Program → ℕ → ℕ → Type 0
@@ -417,10 +431,12 @@ abbrev pub AsciiOk : List class-ClassSet → List Bool → Type 0
 AsciiOk classes ascii = (index c : ℕ) → c < 128 → get_elem? ascii (index * 128 + c) ≡ Some true
     → (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
 
--- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, and an
--- ASCII table that holds exactly the members of the program's classes.
+-- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, an
+-- ASCII table that holds exactly the members of the program's classes, and classes
+-- whose ranges are sorted.
 abbrev pub CompiledFrom : hir-Hir → compile-Program → Type 0
 CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii × AsciiFull p.classes p.ascii
+    × ClassesSorted p.classes
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

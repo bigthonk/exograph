@@ -11,6 +11,7 @@ pub mod Checker
 pub mod Same
 pub mod Covers
 pub mod Complete
+pub mod Sorted
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

@@ -650,19 +650,40 @@ fn the_work_of_a_search_is_within_its_proved_bound() {
 
 // ---- the ASCII tables
 
+/// The distinct patterns of the table, each under its flags (`(?i)` for
+/// `case_insensitive`, `(?m)` for `multi_line`), and `extra`.
+fn table_patterns(extra: &[&str]) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    for (pattern, flags, _, _) in super::cases::CASES {
+        let mut prefix = String::new();
+        if flags & 1 != 0 {
+            prefix.push_str("(?i)");
+        }
+        if flags & 2 != 0 {
+            prefix.push_str("(?m)");
+        }
+        patterns.push(format!("{prefix}{pattern}"));
+    }
+    for pattern in extra {
+        patterns.push(pattern.to_string());
+    }
+    patterns.sort();
+    patterns.dedup();
+    patterns
+}
+
 /// The ASCII table that `compile` builds with a scan of each class (`in_ranges_scan`,
 /// proved to find every range that holds a character) holds what the binary search
 /// `in_ranges` finds in the class, for the classes of every pattern of the cases; the
 /// scan and the search agree on sorted, disjoint tables at random; and the scan alone
-/// is right on a table out of order.
+/// is right on a table out of order. The table patterns are taken under their flags.
 #[test]
 fn ascii_table_scan_agrees_with_search() {
-    let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
-    patterns.extend([
+    let patterns = table_patterns(&[
         r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?-u)\W", r"[\x00-\x7f]", r"[^\x00-\x7f]", r"(?i)k",
     ]);
     let mut classes_seen = 0;
-    for pattern in patterns {
+    for pattern in &patterns {
         let lowered = match crate::lower(pattern) {
             Ok(lowered) => lowered,
             Err(_) => continue,
@@ -708,5 +729,68 @@ fn ascii_table_scan_agrees_with_search() {
     for c in 0..130u32 {
         let inside = table.iter().any(|&(lo, hi)| lo <= c && c <= hi);
         assert_eq!(crate::ranges::in_ranges_scan(&table, c), inside, "{c}");
+    }
+}
+
+/// The matcher's class lookup (`vm::class_contains`) finds exactly the members of each
+/// class, as the scan `in_ranges_scan` does, for the classes of every table pattern
+/// and a few more: every character below U+0800 and every 61st above. Below 128 the
+/// lookup reads the ASCII table, which `ascii_table_scan_agrees_with_search` checks;
+/// above, it is the binary search `in_ranges`. Every class the lowering builds is
+/// sorted (`ranges_sorted`), so `compile` refuses none of these patterns; and
+/// `ranges_sorted` tells sorted tables from the rest.
+#[test]
+fn class_lookup_finds_every_member() {
+    let patterns = table_patterns(&[r"\w+", r"(?i)[a-zé]", r"[^\d\s]", r"\p{L}\p{Nd}", r"(?i)\p{Greek}", r"[^\x00-\x7f]"]);
+    let mut classes_seen = 0;
+    for pattern in &patterns {
+        let lowered = match crate::lower(pattern) {
+            Ok(lowered) => lowered,
+            Err(_) => continue,
+        };
+        for (index, class) in lowered.classes.iter().enumerate() {
+            assert!(crate::ranges::ranges_sorted(&class.ranges), "{pattern:?}: class {index} is not sorted");
+        }
+        let program = match crate::compile::compile(&lowered.hir, lowered.classes, crate::DEFAULT_PROGRAM_LIMIT) {
+            Ok(program) => program,
+            Err(_) => panic!("{pattern:?}: refused by compile"),
+        };
+        for (index, class) in program.classes.iter().enumerate() {
+            classes_seen += 1;
+            let mut code = 0u32;
+            while code <= 0x10FFFF {
+                if let Some(c) = char::from_u32(code) {
+                    assert_eq!(
+                        crate::vm::class_contains(&program, index, c),
+                        crate::ranges::in_ranges_scan(&class.ranges, code),
+                        "{pattern:?}: class {index}, character {code:#x}"
+                    );
+                }
+                code += if code < 0x800 { 1 } else { 61 };
+            }
+        }
+    }
+    assert!(classes_seen > 50, "only {classes_seen} classes");
+
+    assert!(crate::ranges::ranges_sorted(&[]));
+    assert!(crate::ranges::ranges_sorted(&[(5, 5), (6, 9), (20, 30)]), "touching ranges are sorted");
+    assert!(!crate::ranges::ranges_sorted(&[(5, 4)]), "an empty range");
+    assert!(!crate::ranges::ranges_sorted(&[(5, 9), (9, 12)]), "overlapping ranges");
+    assert!(!crate::ranges::ranges_sorted(&[(20, 30), (5, 9)]), "out of order");
+    let mut rng = super::Rng(0x50f7_ed5e_7);
+    for _ in 0..2000 {
+        let mut table = Vec::new();
+        let mut next = rng.below(40) as u32;
+        for _ in 0..rng.below(12) {
+            let end = next + rng.below(30) as u32;
+            table.push((next, end));
+            next = end + 1 + rng.below(30) as u32;
+        }
+        assert!(crate::ranges::ranges_sorted(&table), "{table:?}");
+        if table.len() >= 2 {
+            let i = rng.below(table.len() - 1);
+            table.swap(i, i + 1);
+            assert!(!crate::ranges::ranges_sorted(&table), "{table:?}");
+        }
     }
 }

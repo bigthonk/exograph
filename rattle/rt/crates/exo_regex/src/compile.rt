@@ -13,7 +13,7 @@
 
 use crate::class::ClassSet;
 use crate::hir::{Hir, Look};
-use crate::ranges::in_ranges_scan;
+use crate::ranges::{in_ranges_scan, ranges_sorted};
 
 ghost { from native.List use get_elem?, set };
 
@@ -78,6 +78,11 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
     if !reads_back(&insts, hir, end) {
         return Err(TooBig);
     }
+    // The ranges of a `ClassSet` are always sorted; the matcher's binary search needs
+    // it, so it is checked here rather than assumed.
+    if !classes_sorted(&classes) {
+        return Err(TooBig);
+    }
     let first_bytes = first_bytes(&insts, &classes);
     let anchored_start = match insts.first() {
         Some(Inst::Look(Look::Start)) => true,
@@ -91,6 +96,19 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
         first_bytes,
         anchored_start,
     })
+}
+
+/// Whether the ranges of every class are sorted (`ranges_sorted`).
+#[total]
+fn classes_sorted(classes: &[ClassSet]) -> bool
+    ensures sorted { result ≡ true → specs.ClassesSorted classes.now }
+{
+    'classes: for index in 0..classes.len() {
+        if !ranges_sorted(&classes[index].ranges) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Membership of the ASCII characters in each class: entry `128 * index + c` for the

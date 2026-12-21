@@ -1,0 +1,206 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sorted ⦃this_target : ThisTarget⦄ where
+
+-- Sorted tables of ranges (`specs.SortedRanges`): the binary search `in_ranges` finds
+-- every range that holds a character, the checks that the classes are sorted, and the
+-- matcher's class lookup, which with them finds every member.
+
+from RattleGenerated.Prelude use Bool, true, List, None, Option, Some, [], inl, inr, length, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero, ◌^◌
+from native.List use get_elem?
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use ClassesSorted, InClass, InRanges, SortedRanges
+from Rattle.exo_regex_rt.types use class-ClassSet
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.crate.needs use
+    compile-classes_sorted-returns-clause-sorted-goal, ranges-in_ranges-loop-lo-init-goal,
+    ranges-in_ranges-loop-lo-preserved-goal, ranges-ranges_sorted-ranges-preserved-goal,
+    ranges-ranges_sorted-returns-clause-sorted-goal, vm-class_contains-returns-in-None-2-clause-every-goal,
+    vm-class_contains-returns-then-code-lt128-clause-every-goal, vm-class_contains-returns-clause-every-goal
+
+-- ---- Sorted tables
+
+-- Two reads of the same entry agree.
+pub same-at : (t : List (ℕ × ℕ)) (k lo hi lo' hi' : ℕ) → get_elem? t k ≡ Some (lo, hi)
+    → get_elem? t k ≡ Some (lo', hi') → (lo ≡ lo') × (hi ≡ hi')
+same-at t k lo hi lo' hi' a b =
+  let both : (lo, hi) ≡ (lo', hi') = cc (sym a ∙ b) in
+  (ap (λ (p : ℕ × ℕ). p.0) both, ap (λ (p : ℕ × ℕ). p.1) both)
+
+-- An entry below the length is there.
+pub at-some : (t : List (ℕ × ℕ)) (i : ℕ) → i < length t → (lo hi : ℕ) × get_elem? t i ≡ Some (lo, hi)
+at-some [] i lt = absurd (grind (lt))
+at-some (x ∷ rest) zero lt = (x.0, x.1, grind)
+at-some (x ∷ rest) (suc i) lt = at-some rest i (grind (lt))
+
+-- In a sorted table every range lies below every later one.
+pub sorted-below : (t : List (ℕ × ℕ)) → SortedRanges t → (d k lo hi lo' hi' : ℕ)
+    → get_elem? t k ≡ Some (lo, hi) → get_elem? t (k + 1 + d) ≡ Some (lo', hi') → hi < lo'
+sorted-below t sorted zero k lo hi lo' hi' a b =
+  let same : k + 1 + 0 ≡ k + 1 = omega in
+  sorted.1 k lo hi lo' hi' a (subst (λ (n : ℕ). get_elem? t n ≡ Some (lo', hi')) same b)
+sorted-below t sorted (suc d) k lo hi lo' hi' a b =
+  let mid = at-some t (k + 1 + d) (omega (at_bound t (k + 1 + suc d) b)) in
+  let first = sorted-below t sorted d k lo hi mid.0 mid.1 a mid.2 in
+  let inner = sorted.0 (k + 1 + d) mid.0 mid.1 mid.2 in
+  let same : k + 1 + suc d ≡ k + 1 + d + 1 = omega in
+  let last = sorted.1 (k + 1 + d) mid.0 mid.1 lo' hi' mid.2
+    (subst (λ (n : ℕ). get_elem? t n ≡ Some (lo', hi')) same b) in
+  omega (first, inner, last)
+
+pub sorted-lt : (t : List (ℕ × ℕ)) → SortedRanges t → (k k' lo hi lo' hi' : ℕ) → k < k'
+    → get_elem? t k ≡ Some (lo, hi) → get_elem? t k' ≡ Some (lo', hi') → hi < lo'
+sorted-lt t sorted k k' lo hi lo' hi' lt a b =
+  let same : k' ≡ k + 1 + (k' - k - 1) = omega (lt) in
+  sorted-below t sorted (k' - k - 1) k lo hi lo' hi' a (subst (λ (n : ℕ). get_elem? t n ≡ Some (lo', hi')) same b)
+
+-- ---- Answers
+
+-- At first every range that holds `c` is between the bounds.
+pub ranges-in_ranges-loop-lo-init {𝓁} : ranges-in_ranges-loop-lo-init-goal {𝓁}
+ranges-in_ranges-loop-lo-init known =
+  ( omega, omega (known.len-hi.ensures.value)
+  , λ sorted k lo hi found low high.
+      (omega, omega (at_bound known.args.table.now k found, known.len-hi.ensures.value)) )
+
+-- A range that holds `c` is not on the side of the middle that the search leaves.
+pub ranges-in_ranges-loop-lo-preserved {𝓁} : ranges-in_ranges-loop-lo-preserved-goal {𝓁}
+ranges-in_ranges-loop-lo-preserved known =
+  let inv = known.loop-lo.invariant in
+  let t = known.args.table.now in
+  let c = known.args.c in
+  let m = known.mid.result in
+  let e = known.element-table.value in
+  let at_mid : get_elem? t m ≡ Some (e.0, e.1) = grind (known.element-table.is) in
+  elim known.if-c-start.branch [
+      inl way ↦
+        ( omega (way.lo-is, way.hi-is, known.mid.is, known.loop-lo-test.is)
+        , omega (way.hi-is, known.mid.is, known.loop-lo-test.is, inv.1)
+        , λ sorted k lo hi found low high.
+            let old = inv.2 sorted k lo hi found low high in
+            let below : k < m = elim (lt-or-ge k m) [
+                inl lt ↦ lt
+              | inr ge ↦ elim (lt-or-ge m k) [
+                    inl gt ↦
+                      let past = sorted-lt t sorted m k e.0 e.1 lo hi gt at_mid found in
+                      let wide = sorted.0 m e.0 e.1 at_mid in
+                      absurd (omega (past, wide, low, way.if-c-start.is))
+                  | inr le ↦
+                      let here : get_elem? t m ≡ Some (lo, hi) =
+                        subst (λ (n : ℕ). get_elem? t n ≡ Some (lo, hi)) (omega (ge, le)) found in
+                      let same = same-at t m lo hi e.0 e.1 here at_mid in
+                      absurd (omega (same.0, low, way.if-c-start.is)) ] ] in
+            (omega (old.0, way.lo-is), omega (below, way.hi-is)) )
+    | inr way ↦
+        ( omega (way.lo-is, way.hi-is, way.lo.is, known.mid.is, known.loop-lo-test.is)
+        , omega (way.hi-is, inv.1)
+        , λ sorted k lo hi found low high.
+            let old = inv.2 sorted k lo hi found low high in
+            let above : m < k = elim (lt-or-ge m k) [
+                inl lt ↦ lt
+              | inr ge ↦ elim (lt-or-ge k m) [
+                    inl lt ↦
+                      let before = sorted-lt t sorted k m lo hi e.0 e.1 lt found at_mid in
+                      absurd (omega (before, high, way.if-c-start.is))
+                  | inr le ↦
+                      let here : get_elem? t m ≡ Some (lo, hi) =
+                        subst (λ (n : ℕ). get_elem? t n ≡ Some (lo, hi)) (omega (ge, le)) found in
+                      let same = same-at t m lo hi e.0 e.1 here at_mid in
+                      absurd (omega (same.1, high, way.if-c-end.is)) ] ] in
+            (omega (above, way.lo-is, way.lo.is), omega (old.1, way.hi-is)) ) ]
+
+-- One more range checked: non-empty, and below the next one if there is one.
+pub ranges-ranges_sorted-ranges-preserved {𝓁} : ranges-ranges_sorted-ranges-preserved-goal {𝓁}
+ranges-ranges_sorted-ranges-preserved known =
+  let inv = known.ranges-2.invariant in
+  let t = known.args.table.now in
+  let k = known.ranges-2.k in
+  let e = known.element-table.value in
+  let at_k : get_elem? t k ≡ Some (e.0, e.1) = grind (known.element-table.is) in
+  let next : (k + 1) % address_space known.target ≡ k + 1 =
+    mod-eq_of_lt (omega (known.ranges-test.is, known.len.range)) in
+  ( λ j lo hi lt found. elim (lt-or-ge j k) [
+        inl before ↦ inv.0 j lo hi before found
+      | inr ge ↦
+          let here : get_elem? t k ≡ Some (lo, hi) =
+            subst (λ (n : ℕ). get_elem? t n ≡ Some (lo, hi)) (omega (ge, lt, next)) found in
+          let same = same-at t k lo hi e.0 e.1 here at_k in
+          omega (same.0, same.1, known.if-lo-hi.is) ]
+  , λ j lo hi lo' hi' lt found found'. elim (lt-or-ge j k) [
+        inl before ↦ inv.1 j lo hi lo' hi' before found found'
+      | inr ge ↦
+          let j_is : j ≡ k = omega (ge, lt, next) in
+          let here : get_elem? t k ≡ Some (lo, hi) = subst (λ (n : ℕ). get_elem? t n ≡ Some (lo, hi)) j_is found in
+          let here' : get_elem? t (k + 1) ≡ Some (lo', hi') =
+            subst (λ (n : ℕ). get_elem? t (n + 1) ≡ Some (lo', hi')) j_is found' in
+          let same = same-at t k lo hi e.0 e.1 here at_k in
+          elim known.not-then-k-len.branch [
+              inl way ↦ absurd (omega (at_bound t (k + 1) here', way.if-k-len.is, known.len-2.ensures.value))
+            | inr way ↦
+                let at_next : get_elem? t (k + 1) ≡ Some (way.element-table-2.value.0, way.element-table-2.value.1) =
+                  grind (way.element-table-2.is) in
+                let same' = same-at t (k + 1) lo' hi' way.element-table-2.value.0 way.element-table-2.value.1 here' at_next in
+                omega (same.1, same'.0, way.if-hi-table.is) ] ] )
+
+-- At the end every range is checked.
+pub ranges-ranges_sorted-returns-clause-sorted {𝓁} : ranges-ranges_sorted-returns-clause-sorted-goal {𝓁}
+ranges-ranges_sorted-returns-clause-sorted known _ =
+  let inv = known.ranges-2.invariant in
+  let t = known.args.table.now in
+  ( λ j lo hi found. inv.0 j lo hi (omega (at_bound t j found, known.ranges-test.is, known.len.ensures.value)) found
+  , λ j lo hi lo' hi' found found'.
+      inv.1 j lo hi lo' hi' (omega (at_bound t j found, known.ranges-test.is, known.len.ensures.value)) found found' )
+
+pub compile-classes_sorted-returns-clause-sorted {𝓁} : compile-classes_sorted-returns-clause-sorted-goal {𝓁}
+compile-classes_sorted-returns-clause-sorted known _ index set found =
+  known.classes.invariant index set
+    (omega (at_bound known.args.classes.now index found, known.classes-test.is, known.len.ensures.value)) found
+
+-- The class lookup finds every member: an ASCII one in the table, any other in the
+-- sorted ranges of its class.
+pub vm-class_contains-returns-in-None-2-clause-every {𝓁} : vm-class_contains-returns-in-None-2-clause-every-goal {𝓁}
+vm-class_contains-returns-in-None-2-clause-every known sorted member = elim member [
+    inl small ↦
+      let bound = at_bound known.args.program.now.ascii (known.args.index * 128 + known.args.c) small.1 in
+      absurd (grind (known.checked_mul.ensures.value, known.in-None-checked_mul.is, known.code.is, bound,
+        known.ranges.program-ascii-facts.0, known.wide_words.address_space, known.target-width))
+  | inr big ↦ absurd (omega (big.0, known.if-code-lt128.is, known.code.is)) ]
+
+pub vm-class_contains-returns-then-code-lt128-clause-every {𝓁} : vm-class_contains-returns-then-code-lt128-clause-every-goal {𝓁}
+vm-class_contains-returns-then-code-lt128-clause-every known sorted member = elim member [
+    inl small ↦
+      let slot_is : known.in-Some-checked_add.field-0 ≡ known.args.index * 128 + known.args.c =
+        grind (known.checked_mul.ensures.value, known.in-Some.is, known.checked_add.ensures.value,
+          known.in-Some-checked_add.is, known.code.is) in
+      let same : known.deref.result.now ≡ known.args.program.now.ascii = grind (known.deref.ensures.value) in
+      let found : get_elem? known.deref.result.now known.in-Some-checked_add.field-0 ≡ Some true =
+        subst (λ (l : List Bool). get_elem? l known.in-Some-checked_add.field-0 ≡ Some true) (sym same)
+          (subst (λ (n : ℕ). get_elem? known.args.program.now.ascii n ≡ Some true) (sym slot_is) small.1) in
+      elim known.match-get.branch [
+          inl way ↦
+            let picked = (rw way.in-Some-get.is at known.get.ensures.value).1 in
+            way.value-is ∙ cc (sym picked ∙ found)
+        | inr way ↦ absurd ((rw way.in-None-get.is at known.get.ensures.value) (at_bound _ _ found)) ]
+  | inr big ↦ absurd (omega (big.0, known.if-code-lt128.is, known.code.is)) ]
+
+pub vm-class_contains-returns-clause-every {𝓁} : vm-class_contains-returns-clause-every-goal {𝓁}
+vm-class_contains-returns-clause-every known sorted member = elim member [
+    inl small ↦ absurd (omega (small.0, known.if-code-lt128.is, known.code.is))
+  | inr big ↦
+      let set = big.1 in
+      let same : known.deref-2.result.now ≡ known.args.program.now.classes = grind (known.deref-2.ensures.value) in
+      let found : get_elem? known.deref-2.result.now known.args.index ≡ Some set =
+        subst (λ (l : List class-ClassSet). get_elem? l known.args.index ≡ Some set) (sym same) big.2 in
+      elim known.match-get-2.branch [
+          inl way ↦
+            let picked = (rw way.in-Some-get-2.is at known.get-2.ensures.value).1 in
+            let is_set : way.in-Some-get-2.field-0.now ≡ set = cc (sym picked ∙ found) in
+            let table_is : way.deref-in-Some.result.now ≡ set.ranges = grind (way.deref-in-Some.ensures.value, is_set) in
+            way.value-is ∙ way.in_ranges.ensures.every
+              (subst (λ (r : List (ℕ × ℕ)). SortedRanges r) (sym table_is) (sorted known.args.index set big.2))
+              (subst (λ (r : List (ℕ × ℕ)). InRanges r known.code.result) (sym table_is)
+                (subst (λ (n : ℕ). InRanges set.ranges n) (sym known.code.is) big.3))
+        | inr way ↦ absurd ((rw way.in-None-get-2.is at known.get-2.ensures.value) (at_bound _ _ found)) ] ]
