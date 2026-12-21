@@ -228,6 +228,6 @@ alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4`
 
 ## Lines
 
-Library sources 6003 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening` and `machine` are 1475), tests 4234, specs 48, proofs 61. The test root is
+Library sources 6023 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
+`opening` and `machine` are 1479), tests 4387, specs 49, proofs 61. The test root is
 `src/tests.rt`.
