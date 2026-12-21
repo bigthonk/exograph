@@ -1,0 +1,84 @@
+-- handshake's `written` clause: the bytes that the client passes to `write_all`. The
+-- ClientHello goes in a plaintext handshake record (legacy version 0x0301, section 5.1),
+-- and the flight after the server's Finished is ChangeCipherSpec in a plaintext record
+-- (appendix D.4), then the client's Certificate if any and its Finished, each sealed
+-- under the client handshake keys from sequence number 0 (sections 5.2, 5.3, 7.3).
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Written ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, [], inl, inr, ℕ, ◌≡◌, ◌++◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.exo_tls_rt.crate.needs use handshake-returns-2-clause-written-goal
+from Rattle.exo_tls_rt.specs use plain_record, write_iv, write_key
+from Rattle.exo_tls_rt.specs.Record use client_flight
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Option use some-injective
+from std.Path use ap, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+pub handshake-returns-2-clause-written {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-written-goal {𝓁}
+unfolding client_flight
+handshake-returns-2-clause-written _ known d ok =
+    let done = ap (unok d) ok in
+    let chs : List ℕ = known.handshake_traffic-client_hs.result.0 in
+    let fin : List ℕ = known.message-finished_message.result in
+    let ccert : List ℕ = known.if-requested.client_certificate.1 in
+    -- The write keys are the client handshake secret's, at sequence number 0.
+    let k = known.in-Some-write_keys.field-0 in
+    let kk : known.new-3.result ≡ k = some-injective _ _ known.in-Some-write_keys.is in
+    let key0 : k.key ≡ write_key chs = ap (λ x. x.key) (sym kk) ∙ known.new-3.ensures.derived.0 in
+    let iv0 : k.iv ≡ write_iv chs = ap (λ x. x.iv) (sym kk) ∙ known.new-3.ensures.derived.1 in
+    let seq0 : k.sequence ≡ 0 = ap (λ x. x.sequence) (sym kk) ∙ known.new-3.ensures.value in
+    -- The Finished's record, under the keys the certificate's record (if any) left.
+    let s2 = known.seal-2.ensures.sealed known.in_ok-lift-3.field-0
+        (known.lift-2.ensures.ok _ known.in_ok-lift-3.is) in
+    let last : known.borrow-extend_from_slice-2.new ≡ known.if-requested.flight ++ known.deref-13.result.now =
+        equal_appends known.extend_from_slice-2.ensures.value in
+    let flight : known.borrow-extend_from_slice-2.new
+                 ≡ plain_record 20 771 [ 1 ] ++ client_flight (write_key chs) (write_iv chs) ccert fin =
+        elim known.if-requested.branch
+          [ inl way ↦
+              let s1 = way.seal.ensures.sealed way.in_ok-lift-2.field-0
+                  (way.lift-then-requested.ensures.ok _ way.in_ok-lift-2.is) in
+              let first : way.borrow-extend_from_slice.new
+                          ≡ known.plain_record-flight.result ++ way.deref-then-requested-3.result.now =
+                  equal_appends way.extend_from_slice.ensures.value in
+              grind (last, way.flight-is, first, way.deref-then-requested-3.ensures.value, s1.0, s1.1, s1.2,
+                     s1.3, way.deref-then-requested-2.ensures.value, way.empty_certificate-empty.ensures.value,
+                     known.deref-13.ensures.value, s2.0, way.keys-is, key0, iv0, seq0,
+                     known.deref-12.ensures.value, known.plain_record-flight.ensures.value,
+                     way.client_certificate-is, way.of-client_certificate-then-requested.ensures.value)
+          | inr way ↦
+              grind (last, way.flight-is, known.deref-13.ensures.value, s2.0, way.keys-is, key0, iv0, seq0,
+                     known.deref-12.ensures.value, known.plain_record-flight.ensures.value,
+                     way.client_certificate-is, known.of-client_certificate.ensures.value,
+                     known.new-no_certificate.ensures.value)
+          ] in
+    -- What `d` holds.
+    let d_hello : d.client_hello.1 ≡ known.client_hello-hello.result =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_record : d.client_hello_record.1 ≡ known.plain_record-hello_record.result =
+        sym (ap (λ x. x.client_hello_record.1) done) ∙ known.of-client_hello_record.ensures.value in
+    let d_flight : d.client_flight.1 ≡ known.borrow-extend_from_slice-2.new =
+        sym (ap (λ x. x.client_flight.1) done) ∙ known.of-client_flight.ensures.value in
+    let d_ccert : d.client_certificate.1 ≡ ccert = sym (ap (λ x. x.client_certificate.1) done) in
+    let d_cfin : d.client_finished.1 ≡ fin =
+        sym (ap (λ x. x.client_finished.1) done) ∙ known.of-client_finished.ensures.value in
+    let d_chs : d.client_handshake.1 ≡ chs =
+        sym (ap (λ x. x.client_handshake.1) done) ∙ known.of-client_handshake.ensures.value in
+    ( grind (d_record, known.plain_record-hello_record.ensures.value, known.deref.ensures.value, d_hello)
+    , d_flight ∙ flight
+      ∙ ap (λ c. plain_record 20 771 [ 1 ] ++ client_flight (write_key chs) (write_iv chs) c fin) (sym d_ccert)
+      ∙ ap (λ f. plain_record 20 771 [ 1 ] ++ client_flight (write_key chs) (write_iv chs) d.client_certificate.1 f)
+          (sym d_cfin)
+      ∙ ap (λ s. plain_record 20 771 [ 1 ]
+                 ++ client_flight (write_key s) (write_iv s) d.client_certificate.1 d.client_finished.1)
+          (sym d_chs)
+    )

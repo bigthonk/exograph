@@ -1,0 +1,19 @@
+-- Goals that only the tests raise: `tests::connected` builds a `TlsStream` by hand, so
+-- it answers the stream's invariant itself (no KeyUpdate yet, n = m = 0).
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_tls_rt.crate.needs use tests-connected-invariant_of-result-goal
+from Rattle.exo_tls_rt.crate.proofs.Updates use updated-zero
+from std.Path use sym, ◌∙◌
+
+pub tests-connected-invariant_of-result {𝓁} : tests-connected-invariant_of-result-goal {𝓁}
+tests-connected-invariant_of-result known =
+    record {
+      within = grind (known.new-4.ensures.value);
+      keyed = ( known.new-2.ensures.derived.0, known.new-2.ensures.derived.1
+              , known.new-3.ensures.derived.0, known.new-3.ensures.derived.1 );
+      updates = ( (0, sym known.of-19.ensures.value ∙ sym (updated-zero _))
+                , (0, sym known.of-20.ensures.value ∙ sym (updated-zero _)) );
+    }

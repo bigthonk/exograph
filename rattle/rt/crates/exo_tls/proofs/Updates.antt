@@ -1,0 +1,75 @@
+-- TlsStream's `updates` invariant: each traffic secret is the one the handshake gave after
+-- some number of KeyUpdates (RFC 8446 section 7.2). It holds with no update when
+-- connect_with builds the stream, and a KeyUpdate adds one to the read count, and to the
+-- write count when the server asked for an update back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Updates ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use inl, inr
+from Rattle.exo_tls_rt.crate.needs use
+    impl-TlsStream-S-connect_with-invariant_of-result-goal,
+    impl-TlsStream-S-post_handshake_messages-invariant_of-self-then-kind-eq24-goal
+from Rattle.exo_tls_rt.specs use write_iv, write_key
+from Rattle.exo_tls_rt.specs.Keys use next_traffic_secret, updated
+from Rattle.std.contracts use string-String-read-Hidden
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub updated-zero : (s : List ℕ) → updated 0 s ≡ s
+unfolding updated
+updated-zero s = refl
+
+pub updated-suc : (n : ℕ) (s : List ℕ) → updated (suc n) s ≡ next_traffic_secret (updated n s)
+unfolding updated
+updated-suc n s = refl
+
+pub impl-TlsStream-S-connect_with-invariant_of-result {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-connect_with-invariant_of-result-goal {𝓁}
+impl-TlsStream-S-connect_with-invariant_of-result _ known =
+    record {
+      within = omega;
+      keyed = ( known.new.ensures.derived.0, known.new.ensures.derived.1
+              , known.new-in-Ok.ensures.derived.0, known.new-in-Ok.ensures.derived.1 );
+      updates = ( (0, sym known.of-in-Ok.ensures.value ∙ sym (updated-zero _))
+                , (0, sym known.of-in-Ok-2.ensures.value ∙ sym (updated-zero _)) );
+    }
+
+pub impl-TlsStream-S-post_handshake_messages-invariant_of-self-then-kind-eq24 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → impl-TlsStream-S-post_handshake_messages-invariant_of-self-then-kind-eq24-goal {𝓁}
+impl-TlsStream-S-post_handshake_messages-invariant_of-self-then-kind-eq24 _ known =
+    let old = known.ranges.self-invariant in
+    let r = old.updates.0 in
+    let w = old.updates.1 in
+    record {
+      within = old.within;
+      keyed = elim known.if-requested.branch
+        [ inl way ↦
+            ( known.new-read_keys.ensures.derived.0, known.new-read_keys.ensures.derived.1
+            , ap (λ k. k.key) way.self-write_keys-is ∙ way.new-write_keys.ensures.derived.0
+                ∙ ap write_key (sym way.self-write_secret-is)
+            , ap (λ k. k.iv) way.self-write_keys-is ∙ way.new-write_keys.ensures.derived.1
+                ∙ ap write_iv (sym way.self-write_secret-is) )
+        | inr way ↦
+            ( known.new-read_keys.ensures.derived.0, known.new-read_keys.ensures.derived.1
+            , ap (λ k. k.key) way.self-write_keys-is ∙ old.keyed.2
+                ∙ ap write_key (sym way.self-write_secret-is)
+            , ap (λ k. k.iv) way.self-write_keys-is ∙ old.keyed.3
+                ∙ ap write_iv (sym way.self-write_secret-is) )
+        ];
+      updates =
+        ( ( suc r.0
+          , known.next_traffic_secret-read_secret.ensures.value ∙ ap next_traffic_secret r.1
+              ∙ sym (updated-suc r.0 _) )
+        , elim known.if-requested.branch
+            [ inl way ↦
+                ( suc w.0
+                , way.self-write_secret-is ∙ way.next_traffic_secret-write_secret.ensures.value
+                    ∙ ap next_traffic_secret w.1 ∙ sym (updated-suc w.0 _) )
+            | inr way ↦ (w.0, way.self-write_secret-is ∙ w.1)
+            ] );
+    }

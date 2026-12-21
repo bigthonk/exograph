@@ -1,0 +1,219 @@
+-- wire::client_hello's `body` clause: the ClientHello body is `specs.client_hello_body`
+-- of the Hello's fields, byte for byte. Each writer says what it appends (`put_u16`,
+-- `put_vec16`, `put_extension`), and the ALPN names are written by one `split_first`
+-- walk whose invariant is "the names so far, then those of the rest, are all of them".
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Hello ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], eqb, false, inl, inr, true, ℕ, ◌%◌, ◌≡◌, ◌<◌, ◌++◌, ◌⊎◌, ◌∷◌
+from native.List use length
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.exo_tls_rt.crate.needs use
+    handshake-returns-2-clause-hello-goal,
+    wire-client_hello-names-preserved-goal, wire-client_hello-returns-clause-body-goal,
+    wire-put_extension-returns-goal, wire-put_vec16-returns-goal
+from Rattle.exo_tls_rt.specs use be16, client_hello_body, extension, handshake_message, vec16
+from Rattle.std.contracts use string-String-read-Hidden
+from native.List use drop, take
+from Rattle.exo_tls_rt.specs.Wire use
+    alpn_extension, name_of, offered_schemes, protocol_names, server_name_extension
+from std.List use append-nil, append_assoc
+from native.Bool use eqb-eq-false_iff
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- What a slice's `split_first` gave (as exo_x509_rt's proofs have them)
+
+pub gets-none : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) → Gets F P o → o ≡ None → F → ⊥
+gets-none F P None g e = g
+gets-none F P (Some a) g e = absurd (grind_qf (e))
+
+pub gets-some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A) → Gets F P o → o ≡ Some a → P a
+gets-some F P None a g e = absurd (grind_qf (e))
+gets-some F P (Some b) a g e = subst P (cc e) g.1
+
+pub length-zero : {A : Type 0} (l : List A) → (0 < length l → ⊥) → l ≡ []
+length-zero [] f = refl
+length-zero (x ∷ xs) f = absurd (f grind_qf)
+
+-- ---- The specs, one step at a time
+
+pub names-cons : (p : RefValue (List ℕ)) (ps : List (RefValue (List ℕ)))
+    → protocol_names (p ∷ ps) ≡ [ length p.now % 256 ] ++ p.now ++ protocol_names ps
+unfolding protocol_names
+names-cons p ps = refl
+
+pub names-nil : protocol_names [] ≡ []
+unfolding protocol_names
+names-nil = refl
+
+-- The ALPN extension is there exactly when some protocol is offered.
+pub alpn-cases : (ps : List (RefValue (List ℕ)))
+    → ((eqb (length ps) 0 ≡ true) × (alpn_extension ps ≡ []))
+      ⊎ ((eqb (length ps) 0 ≡ false) × (alpn_extension ps ≡ extension 16 (vec16 (protocol_names ps))))
+unfolding alpn_extension
+alpn-cases [] = inl (refl, refl)
+alpn-cases (p ∷ ps) = inr ((eqb-eq-false_iff (length (p ∷ ps)) 0).1 (λ e. grind_qf (e)), refl)
+
+pub sni-some : (r : RefValue (List ℕ))
+    → server_name_extension (name_of (Some r)) ≡ extension 0 (vec16 ([ 0 ] ++ vec16 r.now))
+unfolding server_name_extension name_of
+sni-some r = refl
+
+pub sni-none : server_name_extension (name_of None) ≡ []
+unfolding server_name_extension name_of
+sni-none = refl
+
+-- ---- The writers
+
+pub wire-put_vec16-returns {𝓁} : wire-put_vec16-returns-goal {𝓁}
+wire-put_vec16-returns known =
+    grind (equal_appends known.extend_from_slice.ensures.value, known.put_u16.ensures.value,
+           known.len.ensures.value,
+           append_assoc known.args.out.old (be16 (length known.args.body.now % 65536))
+             known.args.body.now)
+
+pub wire-put_extension-returns {𝓁} : wire-put_extension-returns-goal {𝓁}
+wire-put_extension-returns known =
+    grind (known.put_vec16.ensures.value, known.put_u16.ensures.value,
+           append_assoc known.args.out.old (be16 known.args.kind) (vec16 known.args.body.now))
+
+pub wire-client_hello-names-preserved {𝓁} : wire-client_hello-names-preserved-goal {𝓁}
+wire-client_hello-names-preserved known =
+    let p = known.in-Some-split_first.field-0.0 in
+    let next = known.in-Some-split_first.field-0.1 in
+    let split : known.names.tail.now ≡ p.now ∷ next.now =
+        gets-some _ _ _ _ known.split_first.ensures.value known.in-Some-split_first.is in
+    let name : known.as_bytes-name.result.now ≡ p.now.now = known.as_bytes-name.ensures.same in
+    let l = known.names.list in
+    let k = length p.now.now % 256 in
+    let q = p.now.now in
+    let r = protocol_names next.now in
+    let grown : known.borrow-extend_from_slice-in-Some.new ≡ (l ++ [ k ]) ++ q =
+        grind (known.len.ensures.value, name, known.push-in-Some-2.ensures.value,
+               equal_appends known.extend_from_slice-in-Some.ensures.value) in
+    known.names.invariant ∙ ap (λ t. l ++ protocol_names t) split
+    ∙ ap (λ x. l ++ x) (names-cons p.now next.now)
+    ∙ sym (append_assoc l ([ k ] ++ q) r)
+    ∙ ap (λ m. m ++ r) (sym (append_assoc l [ k ] q))
+    ∙ ap (λ m. m ++ r) (sym grown)
+
+pub wire-client_hello-returns-clause-body {𝓁} : wire-client_hello-returns-clause-body-goal {𝓁}
+wire-client_hello-returns-clause-body known =
+    let h = known.args.h.now in
+    -- The server_name extension, if any.
+    let sni : known.after-match-server_name.ext ≡ server_name_extension (name_of h.server_name) =
+        elim known.after-match-server_name.branch
+          [ inl way ↦
+              grind (way.ext-is, way.put_extension.ensures.value, known.new-ext.ensures.value,
+                     way.deref-in-Some.ensures.value, way.put_vec16-in-Some-2.ensures.value,
+                     way.new-e.ensures.value, way.deref.ensures.value,
+                     way.put_vec16-in-Some.ensures.value, way.push-in-Some.ensures.value,
+                     way.new-list.ensures.value, way.in-Some.is, sni-some way.in-Some.field-0)
+          | inr way ↦
+              grind (way.ext-is, known.new-ext.ensures.value, way.in-None.is, sni-none)
+          ] in
+    -- The ALPN extension, if any.
+    let alpn : known.if-not-is_empty.ext ≡ known.borrow-put_extension-3.new ++ alpn_extension h.alpn.now =
+        elim known.if-not-is_empty.branch
+          [ inl way ↦
+              let empty : way.names.tail.now ≡ [] =
+                  length-zero _ (gets-none _ _ _ way.split_first.ensures.value way.in-None-split_first.is) in
+              let all : protocol_names h.alpn.now ≡ way.names.list =
+                  way.names.invariant ∙ ap (λ t. way.names.list ++ protocol_names t) empty
+                  ∙ ap (λ t. way.names.list ++ t) names-nil ∙ append-nil way.names.list in
+              elim (alpn-cases h.alpn.now)
+                [ inl c ↦ absurd (grind_qf (c.0, way.if-not-is_empty.is, known.is_empty.ensures.value))
+                | inr c ↦
+                    grind (way.ext-is, way.put_extension-then-not-is_empty.ensures.value,
+                           way.deref-then-not-is_empty-2.ensures.value,
+                           way.put_vec16-then-not-is_empty.ensures.value,
+                           way.new-e-then-not-is_empty.ensures.value,
+                           way.deref-then-not-is_empty.ensures.value, all, c.1)
+                ]
+          | inr way ↦
+              elim (alpn-cases h.alpn.now)
+                [ inl c ↦ grind (way.ext-is, c.1, append-nil known.borrow-put_extension-3.new)
+                | inr c ↦ absurd (grind_qf (c.0, way.if-not-is_empty.is, known.is_empty.ensures.value))
+                ]
+          ] in
+    let groups : known.borrow-put_extension-2.new
+                   ≡ known.after-match-server_name.ext ++ extension 10 (vec16 (be16 29)) =
+        grind (known.put_extension-2.ensures.value, known.deref-2.ensures.value,
+               known.put_vec16-2.ensures.value, known.be16-2.ensures.value,
+               known.new-groups.ensures.value) in
+    let schemes : known.deref-3.result.now ≡ offered_schemes =
+        grind (known.deref-3.ensures.value, known.new-schemes.ensures.value,
+               known.put_u16-2.ensures.value, known.put_u16-3.ensures.value,
+               known.put_u16-4.ensures.value, known.put_u16-5.ensures.value,
+               known.put_u16-6.ensures.value, known.put_u16-7.ensures.value,
+               known.put_u16-8.ensures.value, known.put_u16-9.ensures.value) in
+    let sigs : known.borrow-put_extension-3.new
+                 ≡ known.borrow-put_extension-2.new ++ extension 13 (vec16 offered_schemes) =
+        grind (known.put_extension-3.ensures.value, known.deref-4.ensures.value,
+               known.put_vec16-3.ensures.value, known.new-e-2.ensures.value, schemes) in
+    let versions : known.borrow-put_extension-4.new
+                     ≡ known.if-not-is_empty.ext ++ extension 43 [ 2, 3, 4 ] =
+        grind (known.put_extension-4.ensures.value) in
+    let share : known.borrow-put_extension-5.new
+                  ≡ known.borrow-put_extension-4.new
+                    ++ extension 51 (vec16 (be16 29 ++ vec16 h.key_share.now)) =
+        grind (known.put_extension-5.ensures.value, known.deref-6.ensures.value,
+               known.put_vec16-5.ensures.value, known.new-e-3.ensures.value,
+               known.deref-5.ensures.value, known.put_vec16-4.ensures.value,
+               known.put_u16-10.ensures.value, known.new-share.ensures.value) in
+    let exts : known.deref-7.result.now
+                 ≡ server_name_extension (name_of h.server_name) ++ extension 10 (vec16 (be16 29))
+                   ++ extension 13 (vec16 offered_schemes) ++ alpn_extension h.alpn.now
+                   ++ extension 43 [ 2, 3, 4 ]
+                   ++ extension 51 (vec16 (be16 29 ++ vec16 h.key_share.now)) =
+        grind (known.deref-7.ensures.value, share, versions, alpn, sigs, groups, sni) in
+    let front : known.borrow-push-3.new
+                  ≡ be16 771 ++ h.random.now ++ [ 32 ] ++ h.session_id.now ++ vec16 (be16 4867)
+                    ++ [ 1, 0 ] =
+        grind (known.push-3.ensures.value, known.push-2.ensures.value,
+               known.put_vec16.ensures.value, known.be16.ensures.value,
+               equal_appends known.extend_from_slice-2.ensures.value, known.push.ensures.value,
+               equal_appends known.extend_from_slice.ensures.value,
+               known.put_u16.ensures.value, known.new-body.ensures.value,
+               append_assoc known.borrow-put_vec16.new [ 1 ] [ 0 ]) in
+    grind (known.message.ensures.body, known.deref-8.ensures.value,
+           known.put_vec16-6.ensures.value, front, exts)
+
+-- ---- handshake's `hello` clause: the ClientHello sent, from the entropy, the public key
+-- of its scalar, the server name for the host, and the configured ALPN names.
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+pub handshake-returns-2-clause-hello {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-hello-goal {𝓁}
+unfolding name_of
+handshake-returns-2-clause-hello _ known d ok =
+    let done = ap (unok d) ok in
+    let hello = known.client_hello-hello.result in
+    let d_hello : d.client_hello.1 ≡ hello =
+        sym (ap (λ x. x.client_hello.1) done) ∙ known.of-client_hello.ensures.value in
+    let d_key : d.key_share.1 ≡ known.public_key-key_share.result =
+        sym (ap (λ x. x.key_share.1) done) ∙ known.of-3.ensures.value in
+    let d_sni : d.server_name.1 ≡ known.in_ok-sni.field-0 =
+        sym (ap (λ x. x.server_name.1) done) ∙ known.of-4.ensures.value in
+    let name : name_of known.match-sni.name ≡ known.in_ok-sni.field-0 =
+        elim known.match-sni.branch
+          [ inl way ↦
+              ap name_of way.name-is ∙ ap (λ n. Some n) way.as_slice.ensures.value ∙ sym way.in-Some.is
+          | inr way ↦ ap name_of way.name-is ∙ sym way.in-None.is
+          ] in
+    ( ap (take 1) d_hello ∙ known.client_hello-hello.ensures.kind
+    , subst (λ x. length (drop 4 x) < 16777216 → handshake_message 1 x) (sym d_hello)
+        known.client_hello-hello.ensures.framed
+    , grind (d_hello, known.client_hello-hello.ensures.body, name, d_key, d_sni)
+    , grind (d_key, known.public_key-key_share.ensures)
+    , grind (d_sni, known.server_name-sni.ensures.sent _ known.in_ok-sni.is)
+    )

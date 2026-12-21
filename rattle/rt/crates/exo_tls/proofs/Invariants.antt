@@ -5,11 +5,11 @@ from Rattle.exo_tls_rt.crate.given use
     impl-Handshake-a-S-next_message-given, impl-TlsStream-S-fill-given,
     impl-TlsStream-S-post_handshake_messages-given, server_name-given, wire-encrypted_extensions-given, wire-offered-given, record-inner_plaintext-given,
     record-read_record-given, record-read_some-given, wire-certificate-given, wire-same-given, wire-extensions-given,
-    wire-server_hello-given
+    wire-server_hello-given, wire-client_hello-given
 from native.List use get_elem?, length
-from RattleGenerated.Prelude use Some, [], ◌∷◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from RattleGenerated.Prelude use Some, [], ◌∷◌, ℕ, ⊤, ◌⊎◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_tls_rt.specs use Offered, be16, distinct, entries, extensions_of, write_iv, write_key
+from Rattle.exo_tls_rt.specs use Offered, be16, distinct, entries, extensions_of, protocol_names, updated, write_iv, write_key
 from std.List use map, ◌++◌
 from native.List use take
 from RattleGenerated.Prelude use List
@@ -69,7 +69,9 @@ impl-TlsStream-S-fill = λ g. record {
       × (now.self.old.read_keys.key ≡ write_key now.self.old.read_secret)
       × (now.self.old.read_keys.iv ≡ write_iv now.self.old.read_secret)
       × (now.self.old.write_keys.key ≡ write_key now.self.old.write_secret)
-      × (now.self.old.write_keys.iv ≡ write_iv now.self.old.write_secret);
+      × (now.self.old.write_keys.iv ≡ write_iv now.self.old.write_secret)
+      × ((n : ℕ) × (now.self.old.read_secret ≡ updated n now.self.old.log.server_application.1))
+      × ((n : ℕ) × (now.self.old.write_secret ≡ updated n now.self.old.log.client_application.1));
   loop-self-measure = λ now. 4096 - now.records;
 }
 
@@ -81,19 +83,18 @@ impl-Handshake-a-S-next_message = λ g. record {
 
 abbrev pub impl-TlsStream-S-post_handshake_messages {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-post_handshake_messages-given {𝓁, _} g
 impl-TlsStream-S-post_handshake_messages = λ g. record {
-  -- TlsStream's `keyed` invariant, over the fields that the loop changes.
-  loop-self = λ now.
-      (now.self.old.read_keys.key ≡ write_key now.self.old.read_secret)
-      × (now.self.old.read_keys.iv ≡ write_iv now.self.old.read_secret)
-      × (now.self.old.write_keys.key ≡ write_key now.self.old.write_secret)
-      × (now.self.old.write_keys.iv ≡ write_iv now.self.old.write_secret);
+  -- A KeyUpdate returns, so a pass that goes on changes only the buffer.
+  loop-self = λ now. ⊤;
   loop-self-measure = λ now. length now.self.post_handshake;
 }
 
 abbrev pub server_name {𝓁} : server_name-given {𝓁, _}
 server_name = record {
-  loop-bytes = λ now. ⊤;
-  loop-bytes-measure = λ now. length now.bytes;
+  -- Only dots follow `end`.
+  dots = λ now.
+      (now.end ≤ length now.bytes.now)
+        × ((i : ℕ) → now.end ≤ i → i < length now.bytes.now → get_elem? now.bytes.now i ≡ Some 46);
+  dots-measure = λ now. now.end;
 }
 
 abbrev pub wire-extensions {𝓁} : wire-extensions-given {𝓁, _}
@@ -120,4 +121,11 @@ wire-server_hello = record {
              → (j : ℕ) × (get_elem? (map (λ e. e.0) now.found) j ≡ Some 43)
                  × (get_elem? (map (λ e. e.1.now) now.found) j ≡ Some (be16 v)));
   loop-i-measure = λ now. length now.found - now.i;
+}
+
+abbrev pub wire-client_hello {𝓁} : wire-client_hello-given {𝓁, _}
+wire-client_hello = record {
+  -- The names written so far, then those of the rest, are all of them.
+  names = λ now. protocol_names now.args.h.now.alpn.now ≡ now.list ++ protocol_names now.tail.now;
+  names-measure = λ now. length now.tail;
 }

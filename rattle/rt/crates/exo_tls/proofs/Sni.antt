@@ -1,0 +1,72 @@
+-- server_name's `sent` clause: for a DNS name the name less its trailing dots (the
+-- `'dots` loop's invariant is that only dots follow `end`), for an IP address nothing.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sni ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, None, Some, inl, inr, ℕ, ◌≡◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, length, length-take_of_le, take
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.exo_tls_rt.crate.needs use server_name-returns-clause-sent-goal
+from Rattle.exo_tls_rt.specs use trimmed
+from Rattle.exo_tls_rt.specs.Wire use name_for
+from Rattle.exo_trust_rt.types use Dns, Ip
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- The name `take end b` when only dots follow `end` in `b`, and `end` is 0 or `b` has no
+-- dot just before it.
+pub cut : (b : List ℕ) (e : ℕ) (s : List ℕ) → s ≡ take e b → e ≤ length b
+    → ((i : ℕ) → e ≤ i → i < length b → get_elem? b i ≡ Some 46)
+    → ((e ≡ 0) ⊎ (get_elem? b (e - 1) ≡ Some 46 → ⊥))
+    → trimmed b s
+cut b e s is le dots last =
+    let len : length s ≡ e = ap length is ∙ length-take_of_le e b le in
+    ( grind (len, le)
+    , ap (λ k. take k b) len ∙ sym is
+    , (λ i lo hi. dots i (grind (len, lo)) hi)
+    , elim last
+        [ inl z ↦ inl (len ∙ z)
+        | inr d ↦ inr (λ h. d (ap (λ k. get_elem? b (k - 1)) (sym len) ∙ h))
+        ] )
+
+pub server_name-returns-clause-sent {𝓁} : server_name-returns-clause-sent-goal {𝓁}
+unfolding name_for
+server_name-returns-clause-sent known s ok =
+    elim known.match-parse_host.branch
+      [ inl way ↦
+          elim way.match-parse_host-in-Some.branch
+            [ inl w ↦
+                let n = w.in-Dns.field-0 in
+                let b = w.as_bytes-bytes.result.now in
+                let host : known.parse_host.result ≡ Some (Dns n) =
+                    grind (way.in-Some.is, w.in-Dns.is) in
+                let sent : Some w.to_vec.result ≡ s =
+                    cc (sym w.value-2-is ∙ sym way.value-2-is ∙ ok) in
+                let bn : b ≡ n = w.as_bytes-bytes.ensures.same in
+                let copied : w.to_vec.result ≡ w.index.result.now =
+                    equal_clones w.index.result.now w.to_vec.result w.to_vec.ensures.value in
+                let piece : w.to_vec.result ≡ take w.dots.end b =
+                    copied ∙ w.index.ensures.value in
+                let last : (w.dots.end ≡ 0) ⊎ (get_elem? b (w.dots.end - 1) ≡ Some 46 → ⊥) =
+                    elim w.not-then-end-gt0.branch
+                      [ inl v ↦ inl (grind (v.if-end-gt0.is))
+                      | inr v ↦
+                          inr (λ h. v.if-bytes-eq46.is
+                                      (some-injective _ _ (sym v.element-bytes.is ∙ h)))
+                      ] in
+                let t : trimmed b w.to_vec.result =
+                    cut b w.dots.end w.to_vec.result piece w.dots.invariant.0 w.dots.invariant.1 last in
+                let tn : name_for (Some (Dns n)) (Some w.to_vec.result) =
+                    subst (λ m. trimmed m w.to_vec.result) bn t in
+                subst (λ x. name_for x s) (sym host ∙ known.parse_host.ensures.value)
+                  (subst (λ y. name_for (Some (Dns n)) y) sent tn)
+            | inr w ↦
+                let host : known.parse_host.result ≡ Some (Ip w.in-Ip.field-0) =
+                    grind (way.in-Some.is, w.in-Ip.is) in
+                let sent : None ≡ s = cc (sym w.value-2-is ∙ sym way.value-2-is ∙ ok) in
+                subst (λ x. name_for x s) (sym host ∙ known.parse_host.ensures.value)
+                  (subst (λ y. name_for (Some (Ip w.in-Ip.field-0)) y) sent (grind))
+            ]
+      | inr way ↦ absurd (grind_qf (way.value-2-is, ok))
+      ]

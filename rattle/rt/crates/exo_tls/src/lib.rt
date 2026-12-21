@@ -467,6 +467,12 @@ pub struct TlsStream<S: Read + Write + Drop> {
           × (write_keys.key ≡ specs.write_key write_secret)
           × (write_keys.iv ≡ specs.write_iv write_secret)
     },
+    /// Each secret is the one the handshake gave, after some number of KeyUpdates
+    /// (section 7.2).
+    ghost updates: {
+        ((n : ℕ) × (read_secret ≡ specs.updated n log.server_application.1))
+          × ((n : ℕ) × (write_secret ≡ specs.updated n log.client_application.1))
+    },
 }
 
 /// What a finished handshake saw, for the contracts only (a `Seen` takes no space): the
@@ -489,6 +495,13 @@ struct HandshakeLog {
     server_finished: Seen<Vec<u8>>,
     client_certificate: Seen<Vec<u8>>,
     client_finished: Seen<Vec<u8>>,
+    client_hello_record: Seen<Vec<u8>>,
+    client_flight: Seen<Vec<u8>>,
+    key_share: Seen<[u8; 32]>,
+    server_name: Seen<Option<Vec<u8>>>,
+    /// The application traffic secrets that the stream started with.
+    server_application: Seen<keys::Secret>,
+    client_application: Seen<keys::Secret>,
 }
 
 /// The handshake in progress: the stream and the handshake bytes read but not yet used.
@@ -703,19 +716,30 @@ struct Done {
     /// The client's Certificate (empty when the server asked for none) and Finished.
     client_certificate: Seen<Vec<u8>>,
     client_finished: Seen<Vec<u8>>,
+    /// The bytes passed to `write_all`: the ClientHello's record, and the client's flight
+    /// after the server's Finished.
+    client_hello_record: Seen<Vec<u8>>,
+    client_flight: Seen<Vec<u8>>,
+    /// The key_share sent, and the server_name sent (none for an IP address).
+    key_share: Seen<[u8; 32]>,
+    server_name: Seen<Option<Vec<u8>>>,
 }
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
 /// for an IP address. Refused when the host is neither.
 #[total]
-fn server_name(host: &str) -> Result<Option<Vec<u8>>, TlsError> {
+fn server_name(host: &str) -> Result<Option<Vec<u8>>, TlsError>
+    ensures sent { (s : _) → result ≡ Ok s → specs.sent_name host.now s }
+{
     match exo_trust::parse_host(host) {
         Some(exo_trust::Host::Dns(name)) => {
-            let mut bytes = name.as_bytes().to_vec();
-            while !bytes.is_empty() && bytes[bytes.len() - 1] == b'.' {
-                bytes.pop();
+            let bytes = name.as_bytes();
+            // Only dots follow `end`.
+            let mut end = bytes.len();
+            'dots: while end > 0 && bytes[end - 1] == b'.' {
+                end -= 1;
             }
-            Ok(Some(bytes))
+            Ok(Some(bytes[..end].to_vec()))
         }
         Some(exo_trust::Host::Ip(_)) => Ok(None),
         None => Err(TlsError::BadHost),
@@ -795,7 +819,27 @@ fn handshake<S: Read + Write + Drop>(
                             ++ d.server_finished.1 ++ d.client_certificate.1)))
               × (((d.certificate_request.1 ≡ []) × (d.client_certificate.1 ≡ []))
                   ⊎ ((4 ≤ length d.certificate_request.1)
+                      × (take 1 (drop 4 d.certificate_request.1) ≡ [ 0 ])
                       × (d.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+    }
+    ensures written {
+        (d : _) → result ≡ Ok d
+            → (d.client_hello_record.1 ≡ specs.plain_record 22 769 d.client_hello.1)
+              × (d.client_flight.1
+                  ≡ specs.plain_record 20 771 [ 1 ]
+                    ++ specs.client_flight (specs.write_key d.client_handshake.1)
+                        (specs.write_iv d.client_handshake.1) d.client_certificate.1 d.client_finished.1)
+    }
+    ensures hello {
+        (d : _) → result ≡ Ok d
+            → (take 1 d.client_hello.1 ≡ [ 1 ])
+              × (length (drop 4 d.client_hello.1) < 16777216
+                  → specs.handshake_message 1 d.client_hello.1)
+              × (drop 4 d.client_hello.1
+                  ≡ specs.client_hello_body entropy.now.random entropy.now.session_id d.key_share.1
+                      d.server_name.1 config.now.alpn.now)
+              × specs.public_share entropy.now.key d.key_share.1
+              × specs.sent_name host.now d.server_name.1
     }
     ensures framed {
         (d : _) → result ≡ Ok d
@@ -831,7 +875,9 @@ fn handshake<S: Read + Write + Drop>(
             alpn: config.alpn,
         })
     };
-    if let Err(e) = stream.write_all(&plain_record(HANDSHAKE, 0x0301, &hello)) {
+    let hello_record = plain_record(HANDSHAKE, 0x0301, &hello);
+    let client_hello_record = Seen::of(&hello_record);
+    if let Err(e) = stream.write_all(&hello_record) {
         return Err(TlsError::Io(e));
     }
     if let Err(e) = stream.flush() {
@@ -957,6 +1003,7 @@ fn handshake<S: Read + Write + Drop>(
     let finished_message = wire::message(wire::FINISHED, &mac);
     let client_finished = Seen::of(&finished_message);
     flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &finished_message))?);
+    let client_flight = Seen::of(&flight);
     if let Err(e) = h.stream.write_all(&flight) {
         return Err(TlsError::Io(e));
     }
@@ -980,6 +1027,10 @@ fn handshake<S: Read + Write + Drop>(
         server_finished,
         client_certificate,
         client_finished,
+        client_hello_record,
+        client_flight,
+        key_share: Seen::of(&key_share),
+        server_name: Seen::of(&sni),
     })
 }
 
@@ -1072,7 +1123,27 @@ fn run_handshake<S: Read + Write + Drop>(
                             ++ d.server_finished.1 ++ d.client_certificate.1)))
               × (((d.certificate_request.1 ≡ []) × (d.client_certificate.1 ≡ []))
                   ⊎ ((4 ≤ length d.certificate_request.1)
+                      × (take 1 (drop 4 d.certificate_request.1) ≡ [ 0 ])
                       × (d.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+    }
+    ensures written {
+        (d : _) → result ≡ Ok d
+            → (d.client_hello_record.1 ≡ specs.plain_record 22 769 d.client_hello.1)
+              × (d.client_flight.1
+                  ≡ specs.plain_record 20 771 [ 1 ]
+                    ++ specs.client_flight (specs.write_key d.client_handshake.1)
+                        (specs.write_iv d.client_handshake.1) d.client_certificate.1 d.client_finished.1)
+    }
+    ensures hello {
+        (d : _) → result ≡ Ok d
+            → (take 1 d.client_hello.1 ≡ [ 1 ])
+              × (length (drop 4 d.client_hello.1) < 16777216
+                  → specs.handshake_message 1 d.client_hello.1)
+              × (drop 4 d.client_hello.1
+                  ≡ specs.client_hello_body entropy.now.random entropy.now.session_id d.key_share.1
+                      d.server_name.1 config.now.alpn.now)
+              × specs.public_share entropy.now.key d.key_share.1
+              × specs.sent_name host.now d.server_name.1
     }
     ensures framed {
         (d : _) → result ≡ Ok d
@@ -1140,6 +1211,11 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                   × specs.Passed types.state-Check.Signature t.log.trace.1
                   × specs.Passed types.state-Check.FinishedMac t.log.trace.1
         }
+        ensures started {
+            (t : _) → result ≡ Ok t
+                → (t.log.server_application.1 ≡ t.read_secret)
+                  × (t.log.client_application.1 ≡ t.write_secret)
+        }
         ensures keyed {
             (t : _) → result ≡ Ok t
                 → specs.ecdhe t.log.shared.1 entropy.now.key t.log.server_share.1
@@ -1181,7 +1257,27 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                                 ++ t.log.server_finished.1 ++ t.log.client_certificate.1)))
                   × (((t.log.certificate_request.1 ≡ []) × (t.log.client_certificate.1 ≡ []))
                       ⊎ ((4 ≤ length t.log.certificate_request.1)
+                          × (take 1 (drop 4 t.log.certificate_request.1) ≡ [ 0 ])
                           × (t.log.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+        }
+        ensures written {
+            (t : _) → result ≡ Ok t
+                → (t.log.client_hello_record.1 ≡ specs.plain_record 22 769 t.log.client_hello.1)
+                  × (t.log.client_flight.1
+                      ≡ specs.plain_record 20 771 [ 1 ]
+                        ++ specs.client_flight (specs.write_key t.log.client_handshake.1)
+                            (specs.write_iv t.log.client_handshake.1) t.log.client_certificate.1 t.log.client_finished.1)
+        }
+        ensures hello {
+            (t : _) → result ≡ Ok t
+                → (take 1 t.log.client_hello.1 ≡ [ 1 ])
+                  × (length (drop 4 t.log.client_hello.1) < 16777216
+                      → specs.handshake_message 1 t.log.client_hello.1)
+                  × (drop 4 t.log.client_hello.1
+                      ≡ specs.client_hello_body entropy.now.random entropy.now.session_id t.log.key_share.1
+                          t.log.server_name.1 config.now.alpn.now)
+                  × specs.public_share entropy.now.key t.log.key_share.1
+                  × specs.sent_name host.now t.log.server_name.1
         }
         ensures framed {
             (t : _) → result ≡ Ok t
@@ -1234,6 +1330,10 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     server_finished,
                     client_certificate,
                     client_finished,
+                    client_hello_record,
+                    client_flight,
+                    key_share,
+                    server_name,
                 } = done;
                 let log = HandshakeLog {
                     trace: Seen::of(&trace),
@@ -1250,6 +1350,12 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     server_finished,
                     client_certificate,
                     client_finished,
+                    client_hello_record,
+                    client_flight,
+                    key_share,
+                    server_name,
+                    server_application: Seen::of(&server_secret),
+                    client_application: Seen::of(&client_secret),
                 };
                 Ok(TlsStream {
                     stream,
@@ -1329,7 +1435,20 @@ impl<S: Read + Write + Drop> TlsStream<S> {
     /// Handles the handshake messages after the handshake: NewSessionTicket (ignored,
     /// since there is no resumption) and KeyUpdate.
     #[total]
-    fn post_handshake_messages(&mut self) -> Result<(), TlsError> {
+    fn post_handshake_messages(&mut self) -> Result<(), TlsError>
+        ensures read_update {
+            ((self.new.read_secret ≡ self.old.read_secret) × (self.new.read_keys ≡ self.old.read_keys))
+              ⊎ ((self.new.read_secret ≡ specs.next_traffic_secret self.old.read_secret)
+                  × (self.new.read_keys.sequence ≡ 0))
+        }
+        ensures write_update {
+            ((self.new.write_secret ≡ self.old.write_secret)
+              × (self.new.write_keys.key ≡ self.old.write_keys.key)
+              × (self.new.write_keys.iv ≡ self.old.write_keys.iv))
+              ⊎ ((self.new.write_secret ≡ specs.next_traffic_secret self.old.write_secret)
+                  × (self.new.write_keys.sequence ≡ 0))
+        }
+    {
         loop {
             let n = match lift(wire::whole_message(&self.post_handshake, MAX_HANDSHAKE_MESSAGE))? {
                 Some(n) => n,
@@ -1346,8 +1465,8 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                 if !self.post_handshake.is_empty() {
                     return Err(TlsError::Protocol("handshake message spans a key change"));
                 }
-                self.read_secret = keys::next_traffic_secret(&self.read_secret);
-                self.read_keys = Keys::new(&self.read_secret);
+                // The reply goes first, under the old write keys. The read keys change
+                // after it; on an error the connection fails, so the order is not seen.
                 if requested {
                     let update = wire::message(wire::KEY_UPDATE, &[0]);
                     let record = lift(self.write_keys.seal(HANDSHAKE, &update))?;
@@ -1357,6 +1476,10 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     self.write_secret = keys::next_traffic_secret(&self.write_secret);
                     self.write_keys = Keys::new(&self.write_secret);
                 }
+                self.read_secret = keys::next_traffic_secret(&self.read_secret);
+                self.read_keys = Keys::new(&self.read_secret);
+                // Nothing is left after a KeyUpdate, so the next pass would end here.
+                return Ok(());
             } else {
                 return Err(TlsError::Protocol("unexpected handshake message"));
             }

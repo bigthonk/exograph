@@ -166,7 +166,9 @@ pub fn read_record<R: Read>(stream: &mut R) -> Result<Option<Record>, TlsError>
 /// 65536 bytes or more wraps its length, as the twin's `as u16` does; every record made
 /// here holds a ClientHello, a ChangeCipherSpec or an alert.
 #[total]
-pub fn plain_record(content_type: u8, version: u16, data: &[u8]) -> Vec<u8> {
+pub fn plain_record(content_type: u8, version: u16, data: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.plain_record content_type version data.now }
+{
     let mut out = Vec::new();
     out.push(content_type);
     out.push((version / 256) as u8);
