@@ -2,14 +2,14 @@
 
 The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream). The
 plain modules are written in Rattle with contracts, AnTT specs and proofs.
-`build.rt` is a Rust-dialect port, because it calls crates whose roots are `.rs`
-files. The twin is
+`build.rt` and `load.rt` are Rust-dialect ports, because they call crates whose
+roots are `.rs` files. The twin is
 `../../../rust/crates/exo_notes/` and stays the reference. The `exo_notes_rt_test`
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds `build` and `World`: the index as a function of the vault notes,
-the write logs and the author records. The first slice (PR #37) covered codes,
+This slice adds `load_root` and `vaults_on_disk`: reading a root from disk into a
+`World`. PR #127 added `build` and `World`. The first slice (PR #37) covered codes,
 integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the
 row arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
 PR #71 added the remaining index lookups. PR #84 added `Tables`, `Tables::seal`
@@ -31,6 +31,7 @@ index and the run codec it stores.
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
 | `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs` |
+| `src/load.rt` | `vaults_on_disk` and `load_root`, the file-system edge | `load.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -39,9 +40,9 @@ index and the run codec it stores.
 Text is bytes here (`&[u8]`, `Vec<u8>`), not `str`/`String`: the byte order of UTF-8
 text is `str`'s order, and the contracts speak of byte lists. The enums mirror the
 twin's dependency enums with the same variants and codes. The plain modules depend
-on Rattle's `std`. `build.rt` is in the Rust dialect and calls `exo_access`,
-`exo_hash`, `exo_vault` and `exo_write`, whose crate roots are `.rs` files, so its
-functions are `#[partial]` and `#[unconfined]`. The rows it builds are sealed by
+on Rattle's `std`. `build.rt` and `load.rt` are in the Rust dialect and call
+`exo_access`, `exo_hash`, `exo_vault` and `exo_write`, whose crate roots are `.rs`
+files, so their functions are `#[partial]` and `#[unconfined]`. The rows it builds are sealed by
 `Tables::seal`, which is plain Rattle and total. `VaultLog`, `VaultInput`,
 `NoteDoc`, `VaultState`, `VaultRows` and `World` do not implement `Debug`: native
 `Tables` is not `Debug`, and a derived `Debug` that calls a rust `Debug` impl is
@@ -275,6 +276,12 @@ differential tests against `//rust/crates/exo_notes`:
   note at the same place, names an `at` past `i64::MAX`, and names `at` equal to
   `i64::MAX`, so the duplicate is dropped, the past-the-end place is skipped, and
   the ordinal is clamped.
+- `vaults_on_disk` and `load_root` agree with the twin on an empty root and on a
+  root with `org`, `person/alex`, a file that is not a vault, a dot name, a name
+  that is not a vault id, an oversize note and a symbolic link. The vault ids,
+  the skipped and unlistable counts, and the world's index match. `load.rt` is
+  unconfined, like `build.rt`. There is no contract that the loaded world equals
+  the twin's.
 
 ## Open goals
 
@@ -308,11 +315,10 @@ a part not ported yet. No goal is closed by weakening a contract.
    The production caller, `World::index`, builds rows from vaults it listed itself,
    so this message appears only if that build has a bug.
 7. **Not ported yet:** the gate (exo_access stream), the queries (`names`, `lines`,
-   `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), search, and
-   `load_root` in `load.rs` (filesystem IO). `build::load` is ported. Queries need
-   the gate, which this stream does not touch. Search reads the word index and the
-   gate. `build` and `World` are ported and tested against the twin; they have no
-   contract that the index equals the twin's.
+   `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), and search.
+   Queries need the gate, which this stream does not touch. Search reads the word
+   index and the gate. `build`, `World` and `load_root` are ported and tested
+   against the twin; they have no contract that the index equals the twin's.
 8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
    adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
    in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
