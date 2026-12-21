@@ -9,11 +9,13 @@ the Rust-dialect twin beside it.
 
 The twin is 16,272 lines. Most of them read the index and the vault: `store`, `sync`,
 `indexer`, `remote`, `drift`, `localtime`, and the bodies of `search`, `read`,
-`symbol`, `map`, `history` and `links` that walk git objects and index rows. Issue #10
-leaves that IO layer in the Rust-dialect crates, so it is not ported here.
+`symbol`, `map`, `history` and `links` that walk git objects and index rows. That IO
+layer is being ported tool by tool onto the native crates: the helpers the tools share
+(`shared/`) and `search` (`tools/search/`) are native now, and the other tools still
+run in the twin (see "The native dispatch").
 
-This crate is the part of every handler that touches no IO. A call goes through
-three stages (`src/lib.rt`):
+The rest of this section is the part of every handler that touches no IO. A call
+goes through three stages (`src/lib.rt`):
 
 1. `handle` (total and confined). It runs the tool's input schema (`schema.rt`, over
    the contract's schemas in `catalog.rt`), then the rules a schema cannot state
@@ -79,9 +81,8 @@ native crates the twin's tools take the dialect ones of: `exo_code_rt` (the fact
 blobs, and its record cache), `exo_graph_rt` (the call graph), `exo_history_rt`,
 `exo_text_rt` (trigram indexes), `exo_search_rt` (a commit's code index and the
 queries over it), `exo_notes_rt` (the vault index) and `exo_notes_gate_rt` (the gate
-over it), `exo_syntax_rt` (symbol spans), and, for tools not ported yet,
-`exo_diff_rt` and `exo_regex_rt` (`read`'s diffs, `search`'s patterns) and
-`exo_smart_rt`, `exo_fetch_rt` and `exo_trust_rt` (`status`'s word on a remote). All
+over it), `exo_syntax_rt` (symbol spans), `exo_regex_rt` (`search`'s patterns),
+and, for tools not ported yet, `exo_diff_rt` (`read`'s diffs) and `exo_smart_rt`, `exo_fetch_rt` and `exo_trust_rt` (`status`'s word on a remote). All
 of them are deps of the crate now, so a tool's port adds no dependency.
 
 The tests also use these dialect crates as the twins the differential tests compare
@@ -204,8 +205,9 @@ file per part of the twin's `search.rs`:
 
 - `plan.rt`: the scopes, `group_by`, the `when` arguments of notes, the author filter
   and which scopes a filter rules out (`skipped`), and the vaults selected.
-- `code.rt`: the code scope. A head's code index from the session's view, or for
-  `as_of` and `ref` a commit's index built in memory from its facts
+- `code.rt`: the code scope. A tracked head's code index from the session's view
+  (for `ref`, and for an `as_of` commit that is a tracked head), or, for an `as_of`
+  commit that is no tracked head, a commit's index built in memory from its facts
   (`exo_code_rt::index_commit`, `exo_search_rt::text_batch`, a trigram index); then
   `exo_search_rt`'s search, the filters and the hits' JSON.
 - `commits.rt`: the commits and diffs scopes. Messages are matched by the query's
@@ -238,7 +240,8 @@ That test fails if the contract file changes without the catalog.
 
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
-that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`), the
+(`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`, which run the twin's tools or
+hand a call to native code), the
 functions of `shared/` that read the disk (see "The shared helpers") and the
 `#[partial]` functions of the native `search` in `tools/search/` (see "search"), there is no
 `#[unconfined]` or `#[partial]` in the library: that covers the three stages, the
@@ -315,7 +318,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 37 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 38 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -522,9 +525,11 @@ named `mixed` (`drift_and_note_lines_print_as_the_twin_prints_them`).
 `search` (`src/tools/search/tests.rt`) is compared with the twin's on the same root:
 each call of a corpus goes through the native dispatch (`tools::run`, so the sort, the
 cut and the read set too) and through the twin's `Tools::run`, after the twin's
-validation, and the answer or error must print alike, byte for byte, keys unsorted.
+validation, and the answer or error must print alike, byte for byte, with keys in
+the order each dispatch sorts them to (so the order the tool builds an object in is
+not compared; the answer never shows it).
 When the twin's answer holds a cursor, the call is made again with it, up to four
-pages. The corpus is 16 queries (words, a words query only partly matched, words of
+pages. The corpus is 17 queries (words, a words query only partly matched, words of
 one commit's message beside words of two, literal, case-sensitive literal, regex, a
 bad regex) in 6 scope lists, and 4 queries in all scopes and in the default scopes
 with each of 44 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
@@ -542,6 +547,13 @@ merges them.
   among the answers compared.
 - **`search_answers_as_the_twin_without_a_caller_or_an_index`.** The corpus on a root
   never synced, and on a synced root with no caller (no vault readable).
+- **`search_answers_as_the_twin_past_its_caps`.** A root with 20,005 more commits on
+  `main`, each changing `src/lib.rs` (past the 20,000 messages a commit scan reads and
+  the 5,000 changes a diff scan examines), and 101 notes of 1,000 lines (past the
+  gate's 100,000 ranked lines). Eight calls, each also with `limit` 2, through four
+  pages: cut commit and diff scans (`partial` with and without `stopped_at`), a cut
+  scan that found nothing (`partial`, not `not_indexed`), the notes' `{}`, and the
+  words fallback over notes that stops.
 
 Planted in `tools/search/`, each failed `search_answers_as_the_twin_on_a_synced_root`
 (and the ones marked * also the test without a caller or an index): a `lang` filter
@@ -566,7 +578,8 @@ place.
   impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
   the tool modules under `tools/` are the other such code: they run the twin's tools
-  (through `tools::delegate`) and convert its values, and are tested, not proved.
+  (through `tools::delegate`) and convert its values, or, for `search`, run natively
+  over `shared/`, and are tested, not proved.
 - **Every tool but `search` still runs in the twin.** See "The native dispatch": the
   dispatch, the cut, the read set and the call are native, and so are the helpers the
   tools share (`shared/`) and `search`, but the other tool modules delegate. The

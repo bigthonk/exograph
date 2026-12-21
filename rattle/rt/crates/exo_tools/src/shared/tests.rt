@@ -279,6 +279,28 @@ impl Fixture {
         }
         self.git.set_ref("refs/heads/main", &head);
     }
+
+    /// `n` commits on `main`, by Alex, whose trees take `src/lib.rs` back to its first
+    /// text and forward again in turn, so that each one changes it; the message of the
+    /// `i`th is `"{word} {i}"`. `main` moves to the last.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn extend_main_changing(&mut self, n: usize, word: &str) {
+        let readme = self.git.blob(README.as_bytes());
+        let bin = self.git.tree(&[("blob.bin", false, self.git.blob(&BINARY))]);
+        let v1 = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V1.as_bytes()))]);
+        let v2 = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V2.as_bytes()))]);
+        let trees = [
+            self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, v1)]),
+            self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, v2)]),
+        ];
+        let mut head = self.main;
+        for i in 0..n {
+            let message = format!("{word} {i}");
+            head = self.git.commit(trees[i % 2], &[head], "Alex Example <alex@example.test>", &message);
+        }
+        self.git.set_ref("refs/heads/main", &head);
+    }
 }
 
 // ---------------------------------------------------------------------------

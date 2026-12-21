@@ -188,11 +188,32 @@ fn cursor_of(text: &str) -> Option<String> {
     }
 }
 
-/// The corpus on one root with one caller: each call validated as the seam does, then
-/// run on both sides, then its cursor followed.
+/// Each call as given, with `verbosity` `detailed` and with `limit` 2.
+#[unconfined]
+#[partial]
+fn variants(bases: &[String]) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for base in bases.iter() {
+        texts.push(base.clone());
+        let trimmed = &base[..base.len() - 1];
+        texts.push(format!("{trimmed},\"verbosity\":\"detailed\"}}"));
+        texts.push(format!("{trimmed},\"limit\":2}}"));
+    }
+    texts
+}
+
+/// The corpus on one root with one caller.
 #[unconfined]
 #[partial]
 fn run_corpus(f: &Fixture, chain: Option<&str>, file: &str, report: &mut String) -> usize {
+    run_calls(f, chain, &variants(&bases(f)), file, report)
+}
+
+/// Calls on one root with one caller: each call validated as the seam does, then run
+/// on both sides, then its cursor followed.
+#[unconfined]
+#[partial]
+fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, report: &mut String) -> usize {
     let catalog = exo_mcp::Catalog::contract().unwrap();
     let mut state = crate::tools::State::new();
     let mut twin = exo_tools::Tools::new();
@@ -205,13 +226,6 @@ fn run_corpus(f: &Fixture, chain: Option<&str>, file: &str, report: &mut String)
         None => None,
     };
     let mut compared = 0usize;
-    let mut texts: Vec<String> = Vec::new();
-    for base in bases(f).iter() {
-        texts.push(base.clone());
-        let trimmed = &base[..base.len() - 1];
-        texts.push(format!("{trimmed},\"verbosity\":\"detailed\"}}"));
-        texts.push(format!("{trimmed},\"limit\":2}}"));
-    }
     for text in texts.iter() {
         let mut args = match exo_json::parse(text) {
             Ok(Value::Object(map)) => map,
@@ -280,6 +294,9 @@ fn search_answers_as_the_twin_on_a_synced_root() {
     // A merge of two vaults' rankings in which a later vault's line comes first.
     let mut merged = false;
     for line in report.lines() {
+        if !line.contains("\"vault\":[\"org\",\"person/*\"]") {
+            continue;
+        }
         let person = line.find("\"vault\":\"person/alex\"},\"scope\":\"notes\"");
         let org = line.find("\"vault\":\"org\"},\"scope\":\"notes\"");
         if let (Some(person), Some(org)) = (person, org) {
@@ -315,4 +332,53 @@ fn search_answers_as_the_twin_without_a_caller_or_an_index() {
     run_corpus(&synced, None, file, &mut report);
     keep(file, &report);
     assert!(report.contains("not_indexed"));
+}
+
+/// A root past search's caps: 20,005 commits on `main` that each change `src/lib.rs`
+/// (past the 20,000 messages a commit scan reads and the 5,000 changes a diff scan
+/// examines) and 101 notes of 1,000 lines holding `zz` (past the gate's 100,000
+/// ranked lines). Every `partial` path of the answer: a scan cut with its
+/// `stopped_at`, the notes' `{}`, a cut scan that found nothing (so no
+/// `not_indexed`), and the words fallback over notes that stops.
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_past_its_caps() {
+    let mut f = fixture("search-caps", false);
+    f.extend_main_changing(20_005, "zz");
+    let bulk = f.dir.join("vaults/person/alex/bulk");
+    std::fs::create_dir_all(&bulk).unwrap();
+    for n in 0..101 {
+        let mut text = format!("---\ntitle: Bulk {n}\ntype: note\n---\n# Bulk {n}\n\n");
+        for i in 0..1000 {
+            text.push_str(&format!("- [fact] zz {n} {i}.\n"));
+        }
+        std::fs::write(bulk.join(format!("b{n}.md")), text).unwrap();
+    }
+    let sync = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    assert!(sync.repos[1].error.is_none());
+    let bases = [
+        r#"{"query":"zz","scope":["commits"]}"#,
+        r#"{"query":"zz","mode":"regex","scope":["commits"]}"#,
+        r#"{"query":"qqq","mode":"regex","scope":["commits"]}"#,
+        r#"{"query":"twice","scope":["diffs"]}"#,
+        r#"{"query":"zz","scope":["notes"]}"#,
+        r#"{"query":"zz nope","scope":["notes"]}"#,
+        r#"{"query":"zz"}"#,
+        r#"{"query":"zz","scope":["notes","commits"],"group_by":"kind"}"#,
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    for base in bases.iter() {
+        texts.push(base.to_string());
+        let trimmed = &base[..base.len() - 1];
+        texts.push(format!("{trimmed},\"limit\":2}}"));
+    }
+    let mut report = String::new();
+    let file = "search-caps.txt";
+    run_calls(&f, Some("person:alex"), &texts, file, &mut report);
+    keep(file, &report);
+    assert!(report.contains("\"stopped_at\":\""), "no scan was cut");
+    assert!(report.contains("\"partial\":[{}]"), "the notes did not stop");
+    assert!(report.contains("\"match\":\"partial\""), "no words fallback");
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
