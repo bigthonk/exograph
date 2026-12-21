@@ -1,0 +1,516 @@
+#![dialect(Rust)]
+//! Differential tests: this crate and its Rust-dialect twin, `//rust/crates/exo_write`
+//! (crate `exo_write`), give the same answers on the same inputs.
+
+use crate::core::{insert_block, new_note_head};
+use crate::fsio::{is_temp_name_of, is_temp_tag, temp_name_excludes, temp_stem};
+use crate::validate::{
+    check_note_path, count_matches, is_word, shown, valid_at, valid_model,
+};
+use crate::testkit::date;
+
+fn same_path(note: &str) {
+    let ours = check_note_path(note);
+    let twin = exo_write::validate::check_note_path(note);
+    match (ours, twin) {
+        (Ok(()), Ok(())) => {}
+        (Err(a), Err(b)) => {
+            assert_eq!(a.code(), b.code(), "path {note:?}");
+            assert_eq!(a.to_string(), b.to_string(), "path {note:?}");
+        }
+        (a, b) => panic!("path {note:?}: native {a:?} twin {b:?}"),
+    }
+}
+
+#[test]
+fn note_paths_agree_with_the_twin() {
+    let cases = [
+        "",
+        "a.md",
+        "notes/a.md",
+        "deep/er/n.md",
+        "/abs.md",
+        "../escape.md",
+        "notes/../x.md",
+        "notes/./x.md",
+        "notes//x.md",
+        "notes/x.txt",
+        ".md",
+        "notes/.md",
+        "-dash.md",
+        "notes/-x.md",
+        "sources/x.md",
+        "Sources/x.md",
+        ".hidden/x.md",
+        "notes/.git/x.md",
+        "a\\b.md",
+        "ok.md",
+        "n.md",
+        "notes/x.md/",
+        "notes/x",
+        "x.MD",
+        "SOURCES/x.md",
+        "\u{017F}ources/x.md",
+        "\u{0455}ources/x.md",
+        "s\u{043E}urces/x.md",
+        "\u{FE52}git/x.md",
+        "\u{2024}x/y.md",
+        "notes/a\nb.md",
+        "notes/a\0b.md",
+        "notes/a\u{200B}b.md",
+        "notes/a\u{200D}b.md",
+        "notes/a\u{00A0}b.md",
+        "notes/a\u{202E}b.md",
+        "notes/a\u{FE0F}b.md",
+        "notes/.hidden.md",
+    ];
+    for note in cases {
+        same_path(note);
+    }
+    let long = "a".repeat(1020) + ".md";
+    same_path(&long);
+    let too_long = "a".repeat(1025) + ".md";
+    same_path(&too_long);
+}
+
+#[test]
+fn insert_block_agrees_with_the_twin() {
+    let notes: [&[u8]; 6] = [
+        b"",
+        b"# T\n",
+        b"# T\n\n## Observations\n\n- [a] one\n",
+        b"# T\n\n## Observations\n\n## Relations\n",
+        b"## Relations\n\n- r [[X]]\n",
+        b"# T\n\ntext",
+    ];
+    let headings = ["Observations", "Relations"];
+    let lines = vec!["- [a] two".to_string(), "- [a] three".to_string()];
+    for note in notes {
+        for heading in headings {
+            let ours = insert_block(note, heading, &lines);
+            let twin = exo_write::core::insert_block(note, heading, &lines);
+            assert_eq!(ours.bytes, twin.bytes, "bytes {heading}");
+            assert_eq!(ours.first, twin.first, "first {heading}");
+            assert_eq!(ours.before, twin.before, "before {heading}");
+            assert_eq!(ours.added, twin.added, "added {heading}");
+            assert_eq!(ours.offset, twin.offset, "offset {heading}");
+            assert_eq!(ours.len, twin.len, "len {heading}");
+            assert!(ours.offset <= note.len());
+            assert_eq!(ours.bytes.len(), note.len() + ours.len);
+            assert_eq!(&ours.bytes[..ours.offset], &note[..ours.offset]);
+            assert_eq!(&ours.bytes[ours.offset + ours.len..], &note[ours.offset..]);
+        }
+    }
+}
+
+#[test]
+fn new_note_head_agrees_with_the_twin() {
+    let today = date("2026-11-30");
+    let twin_today = exo_vault::NoteDate::parse("2026-11-30").unwrap();
+    let ours = new_note_head("Title", "note", "claude-code", today);
+    let twin = exo_write::core::new_note_head("Title", "note", "claude-code", twin_today);
+    assert_eq!(ours, twin);
+}
+
+#[test]
+fn temp_names_agree_with_the_twin() {
+    assert_eq!(temp_stem("a.md"), exo_write::fsio::temp_stem("a.md"));
+    let long = "n".repeat(250);
+    assert_eq!(temp_stem(&long), exo_write::fsio::temp_stem(&long));
+    assert_eq!(is_temp_tag("author"), exo_write::fsio::is_temp_tag("author"));
+    assert_eq!(
+        is_temp_tag("5e5510000001"),
+        exo_write::fsio::is_temp_tag("5e5510000001")
+    );
+    assert_eq!(is_temp_tag("nope"), exo_write::fsio::is_temp_tag("nope"));
+    let stem = temp_stem("a.md");
+    let name = format!(".{stem}.author-0123456789abcdef.tmp");
+    assert_eq!(
+        is_temp_name_of(&name, &stem),
+        exo_write::fsio::is_temp_name_of(&name, &stem)
+    );
+    assert_eq!(temp_name_excludes(), exo_write::fsio::temp_name_excludes());
+}
+
+#[test]
+fn validators_agree_with_the_twin() {
+    assert_eq!(valid_model("anthropic/claude"), exo_write::validate::valid_model("anthropic/claude"));
+    assert_eq!(valid_model("bad"), exo_write::validate::valid_model("bad"));
+    assert_eq!(valid_at("m12"), exo_write::validate::valid_at("m12"));
+    assert_eq!(valid_at("p.41"), exo_write::validate::valid_at("p.41"));
+    assert_eq!(valid_at("2026-11-30"), exo_write::validate::valid_at("2026-11-30"));
+    assert_eq!(valid_at("nope"), exo_write::validate::valid_at("nope"));
+    assert_eq!(is_word("fact", &['_', '-']), exo_write::validate::is_word("fact", &['_', '-']));
+    assert_eq!(is_word("Fact", &['_']), exo_write::validate::is_word("Fact", &['_']));
+    assert_eq!(shown("hello"), exo_write::validate::shown("hello"));
+    assert_eq!(count_matches("code://a code://b", "code://"), exo_write::validate::count_matches("code://a code://b", "code://"));
+}
+
+#[test]
+fn write_atomically_matches_the_twin_on_disk() {
+    let dir = std::env::temp_dir().join(format!(
+        "exo_write_rt-diff-{}-{}",
+        std::process::id(),
+        1
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ours_path = dir.join("ours.md");
+    let twin_path = dir.join("twin.md");
+    std::fs::write(&ours_path, b"old ours").unwrap();
+    std::fs::write(&twin_path, b"old twin").unwrap();
+    // Drive both writes with a local source that yields the same bytes.
+    let mut a = Bytes(1);
+    let mut b = Bytes(1);
+    crate::fsio::write_atomically(&ours_path, b"new content", "author", &mut a).unwrap();
+    exo_write::fsio::write_atomically(&twin_path, b"new content", "author", &mut b).unwrap();
+    assert_eq!(
+        std::fs::read(&ours_path).unwrap(),
+        std::fs::read(&twin_path).unwrap()
+    );
+    assert_eq!(std::fs::read(&ours_path).unwrap(), b"new content");
+    // No temporary file of the write is left beside the note.
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.ends_with(".tmp"),
+            "temporary file left visible: {name}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_leftover_temporary_does_not_change_the_note_on_either_crate() {
+    let dir = std::env::temp_dir().join(format!(
+        "exo_write_rt-diff-{}-{}",
+        std::process::id(),
+        4
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ours_path = dir.join("ours.md");
+    let twin_path = dir.join("twin.md");
+    std::fs::write(&ours_path, b"kept ours").unwrap();
+    std::fs::write(&twin_path, b"kept twin").unwrap();
+    // A writer killed after the temporary file and before the rename.
+    std::fs::write(dir.join(".ours.md.author-00112233445566ff.tmp"), b"half").unwrap();
+    std::fs::write(dir.join(".twin.md.author-00112233445566ff.tmp"), b"half").unwrap();
+    assert_eq!(std::fs::read(&ours_path).unwrap(), b"kept ours");
+    assert_eq!(std::fs::read(&twin_path).unwrap(), b"kept twin");
+    let mut a = Bytes(1);
+    let mut b = Bytes(1);
+    crate::fsio::write_atomically(&ours_path, b"new content", "author", &mut a).unwrap();
+    exo_write::fsio::write_atomically(&twin_path, b"new content", "author", &mut b).unwrap();
+    assert_eq!(std::fs::read(&ours_path).unwrap(), b"new content");
+    assert_eq!(
+        std::fs::read(&ours_path).unwrap(),
+        std::fs::read(&twin_path).unwrap()
+    );
+    assert!(!dir.join(".ours.md.author-00112233445566ff.tmp").exists());
+    assert!(!dir.join(".twin.md.author-00112233445566ff.tmp").exists());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "temporary file left visible: {name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_write_creates_no_note_on_either_crate() {
+    let dir = std::env::temp_dir().join(format!(
+        "exo_write_rt-diff-{}-{}",
+        std::process::id(),
+        5
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("no-such-dir").join("note.md");
+    let mut a = Bytes(1);
+    let mut b = Bytes(1);
+    let ours = crate::fsio::write_atomically(&missing, b"new content", "author", &mut a);
+    let twin = exo_write::fsio::write_atomically(&missing, b"new content", "author", &mut b);
+    assert!(ours.is_err(), "{ours:?}");
+    assert!(twin.is_err(), "{twin:?}");
+    assert_eq!(ours.unwrap_err().code(), twin.unwrap_err().code());
+    assert!(!missing.exists());
+    assert!(!dir.join("no-such-dir").exists());
+
+    // The rename fails after the temporary file is written: the target is a
+    // non-empty directory. The old entry stays, and the temporary is removed.
+    let ours_dir = dir.join("ours-target");
+    let twin_dir = dir.join("twin-target");
+    std::fs::create_dir(&ours_dir).unwrap();
+    std::fs::create_dir(&twin_dir).unwrap();
+    std::fs::write(ours_dir.join("child"), b"kept").unwrap();
+    std::fs::write(twin_dir.join("child"), b"kept").unwrap();
+    let mut a = Bytes(2);
+    let mut b = Bytes(2);
+    let ours = crate::fsio::write_atomically(&ours_dir, b"new content", "author", &mut a);
+    let twin = exo_write::fsio::write_atomically(&twin_dir, b"new content", "author", &mut b);
+    assert!(ours.is_err(), "{ours:?}");
+    assert!(twin.is_err(), "{twin:?}");
+    let ours = ours.unwrap_err();
+    let twin = twin.unwrap_err();
+    assert_eq!(ours.code(), twin.code());
+    // The two targets sit at different paths, so the messages name different
+    // directories. Both report the failed rename.
+    assert!(ours.to_string().contains("rename onto"), "{ours}");
+    assert!(twin.to_string().contains("rename onto"), "{twin}");
+    assert_eq!(std::fs::read(ours_dir.join("child")).unwrap(), b"kept");
+    assert_eq!(std::fs::read(twin_dir.join("child")).unwrap(), b"kept");
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "temporary file left visible: {name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refused_paths_do_not_escape() {
+    for note in ["../x.md", "/etc/passwd.md", "a/../../x.md", "notes/../../x.md"] {
+        assert!(check_note_path(note).is_err(), "{note}");
+        assert!(exo_write::validate::check_note_path(note).is_err(), "{note}");
+    }
+}
+
+struct Bytes(u64);
+
+impl exo_access::RandomSource for Bytes {
+    fn fill(&mut self, bytes: &mut [u8]) -> exo_access::Result<()> {
+        for b in bytes.iter_mut() {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *b = (self.0 >> 33) as u8;
+        }
+        Ok(())
+    }
+}
+
+fn files_under(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    files_into(dir, "", &mut out);
+    out
+}
+
+fn files_into(
+    dir: &std::path::Path,
+    rel: &str,
+    out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let next = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        let meta = std::fs::symlink_metadata(entry.path()).unwrap();
+        if meta.is_dir() {
+            files_into(&entry.path(), &next, out);
+        } else {
+            out.insert(next, std::fs::read(entry.path()).unwrap_or_default());
+        }
+    }
+}
+
+fn twin_org() -> exo_access::Org {
+    let mut org = exo_access::OrgBuilder::new();
+    org.person("alex", &[]).unwrap();
+    org.agent("claude-code", Some("person:alex"), &[], None)
+        .unwrap();
+    org.finish().unwrap()
+}
+
+#[test]
+fn append_matches_the_twin_on_a_new_note() {
+    let kit = crate::testkit::Kit::new();
+    let who = crate::testkit::caller(&kit.config, "claude-code");
+    let request = crate::testkit::create("notes/diff.md", "Diff");
+    let ours = kit.append(&crate::testkit::writer(who.as_ref(), 1), &request);
+    assert!(ours.is_ok(), "{ours:?}");
+    let ours = ours.unwrap();
+
+    let tmp = std::env::temp_dir().join(format!(
+        "exo_write-twin-diff-{}-{}",
+        std::process::id(),
+        2
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let twin_root_dir = tmp.join("root");
+    std::fs::create_dir_all(twin_root_dir.join("vaults/person/alex/sources/reviews")).unwrap();
+    std::fs::write(
+        twin_root_dir.join(format!("vaults/person/alex/{}", crate::testkit::SOURCE)),
+        crate::testkit::SOURCE_TEXT,
+    )
+    .unwrap();
+    let twin_config = {
+        let mut config = exo_write::Config::new("alex", twin_org());
+        config.repo_ids = vec!["github.com/acme/payments".to_string()];
+        config.agent_meta.insert(
+            "pinned".to_string(),
+            exo_write::AgentMeta {
+                kind: exo_write::AuthorKind::Ai,
+                model: Some("example/pinned-1".to_string()),
+                harness: Some("house".to_string()),
+            },
+        );
+        config
+    };
+    let twin_state = exo_write::RootState::new();
+    let twin_root = exo_write::Root::open(&twin_root_dir, &twin_config, &twin_state).unwrap();
+    let twin_who = exo_access::caller_from_flags(
+        &twin_config.org,
+        "agent:claude-code",
+        Some("person:alex"),
+    )
+    .ok();
+    let twin_request = exo_write::AppendRequest {
+        note: "notes/diff.md".to_string(),
+        title: Some("Diff".to_string()),
+        observations: vec![exo_write::NewObservation {
+            category: "fact".to_string(),
+            text: "A first line".to_string(),
+            provenance: exo_vault::Provenance::Stated,
+            sources: vec![exo_write::NewSource {
+                title: "Pricing review 2026-11-28".to_string(),
+                at: Some("m4".to_string()),
+            }],
+            unsourced: None,
+            date: None,
+            effective_from: None,
+            effective_to: None,
+        }],
+        ..exo_write::AppendRequest::default()
+    };
+    let twin_writer = exo_write::Writer {
+        caller: twin_who.as_ref(),
+        session: crate::testkit::SESSION,
+        session_started: crate::testkit::SESSION_STARTED,
+        seq: 1,
+        client: Some("claude-code 2.1.332"),
+        now: crate::testkit::NOW,
+        today: exo_vault::NoteDate::parse("2026-11-30").unwrap(),
+    };
+    let mut twin_random = Bytes(1);
+    let twin = exo_write::append(
+        &twin_root,
+        &twin_writer,
+        &twin_request,
+        &exo_write::ReadSet::default(),
+        false,
+        &mut exo_write::NoGit,
+        &mut twin_random,
+    );
+    assert!(twin.is_ok(), "{twin:?}");
+    let twin = twin.unwrap();
+    assert_eq!(ours.note, twin.note);
+    assert_eq!(ours.checksum, twin.checksum);
+    assert_eq!(ours.write_id, twin.write_id);
+    assert_eq!(ours.author.id, twin.author.id);
+    assert_eq!(ours.written.len(), twin.written.len());
+    assert_eq!(ours.written[0].line, twin.written[0].line);
+    assert_eq!(ours.written[0].line_id, twin.written[0].line_id);
+
+    let ours_note = kit.read("person/alex", "notes/diff.md");
+    let twin_note = std::fs::read_to_string(
+        twin_root_dir.join("vaults/person/alex/notes/diff.md"),
+    )
+    .unwrap();
+    assert_eq!(ours_note, twin_note);
+
+    let ours_files = kit.files();
+    let twin_files = files_under(&twin_root_dir.join("vaults"));
+    assert_eq!(ours_files, twin_files);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn refused_append_matches_the_twin_and_writes_nothing() {
+    let kit = crate::testkit::Kit::new();
+    let who = crate::testkit::caller(&kit.config, "claude-code");
+    let before = kit.files();
+    let request = crate::testkit::create("../escape.md", "Escape");
+    let ours = kit.append(&crate::testkit::writer(who.as_ref(), 1), &request);
+    assert!(ours.is_err());
+    assert_eq!(kit.files(), before);
+    assert_eq!(ours.as_ref().unwrap_err().code(), "refused");
+
+    let tmp = std::env::temp_dir().join(format!(
+        "exo_write-twin-refuse-{}-{}",
+        std::process::id(),
+        3
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let twin_root_dir = tmp.join("root");
+    std::fs::create_dir_all(twin_root_dir.join("vaults/person/alex/sources/reviews")).unwrap();
+    std::fs::write(
+        twin_root_dir.join(format!("vaults/person/alex/{}", crate::testkit::SOURCE)),
+        crate::testkit::SOURCE_TEXT,
+    )
+    .unwrap();
+    let twin_config = {
+        let mut config = exo_write::Config::new("alex", twin_org());
+        config.repo_ids = vec!["github.com/acme/payments".to_string()];
+        config
+    };
+    let twin_state = exo_write::RootState::new();
+    let twin_root = exo_write::Root::open(&twin_root_dir, &twin_config, &twin_state).unwrap();
+    let twin_who = exo_access::caller_from_flags(
+        &twin_config.org,
+        "agent:claude-code",
+        Some("person:alex"),
+    )
+    .ok();
+    let twin_request = exo_write::AppendRequest {
+        note: "../escape.md".to_string(),
+        title: Some("Escape".to_string()),
+        observations: vec![exo_write::NewObservation {
+            category: "fact".to_string(),
+            text: "A first line".to_string(),
+            provenance: exo_vault::Provenance::Stated,
+            sources: vec![exo_write::NewSource {
+                title: "Pricing review 2026-11-28".to_string(),
+                at: Some("m4".to_string()),
+            }],
+            unsourced: None,
+            date: None,
+            effective_from: None,
+            effective_to: None,
+        }],
+        ..exo_write::AppendRequest::default()
+    };
+    let twin_writer = exo_write::Writer {
+        caller: twin_who.as_ref(),
+        session: crate::testkit::SESSION,
+        session_started: crate::testkit::SESSION_STARTED,
+        seq: 1,
+        client: Some("claude-code 2.1.332"),
+        now: crate::testkit::NOW,
+        today: exo_vault::NoteDate::parse("2026-11-30").unwrap(),
+    };
+    let mut twin_random = Bytes(1);
+    let before_twin = files_under(&twin_root_dir.join("vaults"));
+    let twin = exo_write::append(
+        &twin_root,
+        &twin_writer,
+        &twin_request,
+        &exo_write::ReadSet::default(),
+        false,
+        &mut exo_write::NoGit,
+        &mut twin_random,
+    );
+    assert!(twin.is_err());
+    assert_eq!(twin.unwrap_err().code(), ours.unwrap_err().code());
+    assert_eq!(files_under(&twin_root_dir.join("vaults")), before_twin);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
