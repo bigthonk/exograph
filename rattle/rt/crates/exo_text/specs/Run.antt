@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv, id_list
-from Rattle.exo_text_rt.types use run-Header, run-MAGIC
+from native.List use get_elem?
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv, id_list, ascending, fits64, inter, subset
+from Rattle.exo_text_rt.types use run-Header, run-MAGIC, run-RunData, run-Layout
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -51,3 +52,83 @@ HeaderFits h =
   (h.kind < 2 ^ 32) × (h.id_count < 2 ^ 64) × (h.ids_len < 2 ^ 64) × (h.removed_count < 2 ^ 64)
   × (h.removed_len < 2 ^ 64) × (h.key_count < 2 ^ 64) × (h.keys_len < 2 ^ 64) × (h.postings_len < 2 ^ 64)
   × (h.ids_sum < 2 ^ 64) × (h.removed_sum < 2 ^ 64) × (h.table_sum < 2 ^ 64) × (h.postings_sum < 2 ^ 64)
+
+-- ---- A whole run
+
+-- One entry of a run: a key and the documents posted under it.
+abbrev pub Entry : Type 0
+Entry = List ℕ × List ℕ
+
+abbrev pub RunData : Type 0
+RunData = run-RunData
+
+abbrev pub Layout : Type 0
+Layout = run-Layout
+
+-- The keys section: every key, in order.
+abbrev pub keys_of : List Entry → List ℕ
+keys_of [] = []
+keys_of (e ∷ es) = e.0 ++ keys_of es
+
+-- The postings section: every postings list, in order.
+abbrev pub postings_of : List Entry → List ℕ
+postings_of [] = []
+postings_of (e ∷ es) = id_list e.1 ++ postings_of es
+
+-- The table, with keys starting at `k` and postings at `p`: where each key and its
+-- postings end, as two little-endian `u64`s.
+abbrev pub table_from : ℕ → ℕ → List Entry → List ℕ
+table_from _ _ [] = []
+table_from k p (e ∷ es) =
+  le8 (k + length e.0) ++ (le8 (p + length (id_list e.1)) ++ table_from (k + length e.0) (p + length (id_list e.1)) es)
+
+-- The header `encode_run` writes for a run.
+abbrev pub run_header : RunData → Header
+run_header d = record {
+  kind = d.kind;
+  id_count = length d.ids;
+  ids_len = length (id_list d.ids);
+  removed_count = length d.removed;
+  removed_len = length (id_list d.removed);
+  key_count = length d.entries;
+  keys_len = length (keys_of d.entries);
+  postings_len = length (postings_of d.entries);
+  ids_sum = fnv FNV_OFFSET (id_list d.ids);
+  removed_sum = fnv FNV_OFFSET (id_list d.removed);
+  table_sum = fnv (fnv FNV_OFFSET (table_from 0 0 d.entries)) (keys_of d.entries);
+  postings_sum = fnv FNV_OFFSET (postings_of d.entries);
+}
+
+-- The bytes of a run file.
+abbrev pub run_bytes : RunData → List ℕ
+run_bytes d =
+  header_bytes (run_header d) ++ (id_list d.removed ++ (id_list d.ids ++ (table_from 0 0 d.entries
+  ++ (keys_of d.entries ++ postings_of d.entries))))
+
+-- The keys of the entries ascend strictly.
+abbrev pub KeysAscend : List Entry → Type 0
+KeysAscend es =
+  (j : ℕ) (p e : Entry) → 0 < j → get_elem? es (j - 1) ≡ Some p → get_elem? es j ≡ Some e → bytes_lt p.0 e.0 ≡ true
+
+-- Each postings list is not empty, ascends, and holds only documents of `ids`.
+abbrev pub PostingsOk : List ℕ → List Entry → Type 0
+PostingsOk ids es =
+  (j : ℕ) (e : Entry) → get_elem? es j ≡ Some e → (0 < length e.1) × (ascending e.1 ≡ true) × (subset e.1 ids ≡ true)
+
+-- What `encode_run` checks of a run: the rules written at the fields of `RunData`.
+abbrev pub Valid : RunData → Type 0
+Valid d =
+  (ascending d.removed ≡ true) × (ascending d.ids ≡ true) × (inter d.removed d.ids ≡ [])
+  × KeysAscend d.entries × PostingsOk d.ids d.entries
+
+-- Every number of a run fits its type in the code.
+abbrev pub Fits : RunData → Type 0
+Fits d =
+  (d.kind < 2 ^ 32) × (fits64 d.removed ≡ true) × (fits64 d.ids ≡ true)
+  × ((j : ℕ) (e : Entry) → get_elem? d.entries j ≡ Some e → fits64 e.1 ≡ true)
+
+-- A checked table and its keys, as `Table` holds them, of the entries `es`.
+abbrev pub TableOf : List ℕ → List ℕ → ℕ → List Entry → Type 0
+TableOf table keys count es =
+  (table ≡ table_from 0 0 es) × (keys ≡ keys_of es) × (count ≡ length es)
+  × (length (keys_of es) < 2 ^ 64) × (length (postings_of es) < 2 ^ 64)

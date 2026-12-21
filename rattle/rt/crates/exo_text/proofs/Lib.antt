@@ -13,10 +13,17 @@ from Rattle.exo_text_rt.crate.needs use
     ids-get_ids-returns-in-None-2-clause-round_trip-goal, ids-get_ids-returns-clause-round_trip-goal,
     ids-get_ids-loop-pos-init-goal, ids-intersect-returns-goal, run-bytes_lt-returns-goal,
     run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip-goal, run-parse_header-returns-clause-round_trip-goal,
-    run-encode_header-returns-goal
-from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is
+    run-encode_header-returns-goal, run-section-returns-clause-fits-goal,
+    run-impl-Table-ends-returns-in_err-at-clause-of_entries-goal, run-impl-Table-ends-returns-in_err-key_end-clause-of_entries-goal,
+    run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries-goal, run-impl-Table-ends-returns-clause-of_entries-goal,
+    run-impl-Table-starts-returns-clause-of_entries-goal, run-impl-Table-key-returns-then-end-len-clause-of_entries-goal,
+    run-impl-Table-key-returns-clause-of_entries-goal, run-impl-Table-postings_range-returns-in_err-len-clause-of_entries-goal,
+    run-impl-Table-postings_range-returns-clause-of_entries-goal
+from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is, ends-reads, key-slice, postings-slice, get-lt, get-some,
+    keys_of-take-suc, postings_of-take-suc, keys_of-take-le, postings_of-take-le, le_at-bound
 from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
-from Rattle.exo_text_rt.specs.Run use header_body
+use Rattle.exo_text_rt.specs.Ids as twin
+from Rattle.exo_text_rt.specs.Run use header_body, keys_of, postings_of, Entry, TableOf
 from Rattle.exo_text_rt.types use run-MAGIC
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.exo_text_rt.crate.proofs.Ids use
@@ -31,7 +38,7 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
     ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use take-length, length-drop, drop_of_length-le
+from native.List use take-length, length-drop, drop_of_length-le, drop-take, length-append
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
 
@@ -289,3 +296,125 @@ run-encode_header-returns known =
   let sumv : known.fnv1a-sum.result ≡ fnv FNV_OFFSET (header_body known.args.header.now) =
       grind (known.fnv1a-sum.ensures.value, known.deref.ensures.value, body) in
   rw (e15, t14, sumv, body) refl
+
+pub run-section-returns-clause-fits {𝓁} : run-section-returns-clause-fits-goal {𝓁}
+run-section-returns-clause-fits known _ =
+  let e : known.in-Some.field-0 ≡ known.args.at + known.args.len =
+      grind (known.checked_add.ensures.value, known.in-Some.is) in
+  let p : known.index.result.now ≡ drop known.args.at (take known.in-Some.field-0 known.args.bytes.now) =
+      grind (known.index.ensures.value) in
+  let d = drop-take known.args.at known.in-Some.field-0 known.args.bytes.now in
+  let k : known.in-Some.field-0 - known.args.at ≡ known.args.len = omega (e) in
+  (known.index.result, refl, p ∙ d ∙ ap (λ n. take n (drop known.args.at known.args.bytes.now)) k)
+
+-- `Table::ends` on a table of entries.
+pub run-impl-Table-ends-returns-in_err-at-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-at-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-at-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let small : 2 * length known.args.self.now.table < 2 ^ 64 = grind (known.ranges.self-table-facts.0, known.wide_words.address_space) in
+  let fits : known.args.i * 16 < 2 ^ 64 = omega (r.2, small) in
+  absurd (grind (known.checked_mul-at.ensures.value, known.in_err-at.is, fits))
+
+pub run-impl-Table-ends-returns-in_err-key_end-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-key_end-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-key_end-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let d : known.deref.result.now ≡ known.args.self.now.table = grind (known.deref.ensures.value) in
+  let got : known.u64_at-key_end.result ≡ Some (length (keys_of (take (known.args.i + 1) es))) =
+      known.u64_at-key_end.ensures.value ∙ rw (d, at) r.0 in
+  absurd (cc (sym known.in_err-key_end.is ∙ got))
+
+pub run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries {𝓁} : run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-in_err-postings_end-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let at8 : known.in_ok-checked_add.field-0 ≡ known.args.i * 16 + 8 = grind (known.checked_add.ensures.value, known.in_ok-checked_add.is, at) in
+  let d : known.deref-2.result.now ≡ known.args.self.now.table = grind (known.deref-2.ensures.value) in
+  let got : known.u64_at-postings_end.result ≡ Some (length (postings_of (take (known.args.i + 1) es))) =
+      known.u64_at-postings_end.ensures.value ∙ rw (d, at8) r.1 in
+  absurd (cc (sym known.in_err-postings_end.is ∙ got))
+
+pub run-impl-Table-ends-returns-clause-of_entries {𝓁} : run-impl-Table-ends-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-ends-returns-clause-of_entries known es e tab found =
+  let r = ends-reads es e known.args.self.now.table known.args.self.now.keys known.args.self.now.count known.args.i tab found in
+  let at : known.in_ok-at.field-0 ≡ known.args.i * 16 = grind (known.checked_mul-at.ensures.value, known.in_ok-at.is) in
+  let at8 : known.in_ok-checked_add.field-0 ≡ known.args.i * 16 + 8 = grind (known.checked_add.ensures.value, known.in_ok-checked_add.is, at) in
+  let d1 : known.deref.result.now ≡ known.args.self.now.table = grind (known.deref.ensures.value) in
+  let d2 : known.deref-2.result.now ≡ known.args.self.now.table = grind (known.deref-2.ensures.value) in
+  let g1 : known.u64_at-key_end.result ≡ Some (length (keys_of (take (known.args.i + 1) es))) =
+      known.u64_at-key_end.ensures.value ∙ rw (d1, at) r.0 in
+  let g2 : known.u64_at-postings_end.result ≡ Some (length (postings_of (take (known.args.i + 1) es))) =
+      known.u64_at-postings_end.ensures.value ∙ rw (d2, at8) r.1 in
+  let k1 : known.in_ok-key_end.field-0 ≡ length (keys_of (take (known.args.i + 1) es)) =
+      cc (sym known.in_ok-key_end.is ∙ g1) in
+  let k2 : known.in_ok-postings_end.field-0 ≡ length (postings_of (take (known.args.i + 1) es)) =
+      cc (sym known.in_ok-postings_end.is ∙ g2) in
+  rw (k1, k2) refl
+
+pub run-impl-Table-starts-returns-clause-of_entries {𝓁} : run-impl-Table-starts-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-starts-returns-clause-of_entries known es e tab found =
+  elim known.if-i-eq0.branch [
+    inl way ↦ rw (way.value-is, way.if-i-eq0.is) refl
+  | inr way ↦
+      let lt : known.args.i < length es = get-lt es known.args.i e found in
+      let nz : ¬ (known.args.i ≡ 0) = way.if-i-eq0.is in
+      let prev = get-some es (known.args.i - 1) (omega (lt)) in
+      let n : known.args.i - 1 + 1 ≡ known.args.i = omega (nz) in
+      let got = way.ends.ensures.of_entries es prev.0 tab prev.1 in
+      rw (way.value-is, sym n) got
+  ]
+
+pub run-impl-Table-key-returns-then-end-len-clause-of_entries {𝓁} : run-impl-Table-key-returns-then-end-len-clause-of_entries-goal {𝓁}
+run-impl-Table-key-returns-then-end-len-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let st : known.in_ok-start.field-0.0 ≡ length (keys_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let en : known.in_ok-end.field-0.0 ≡ length (keys_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ks = ap length (keys_of-take-suc es i e found) in
+  let kl = length-append (keys_of (take i es)) e.0 in
+  let le : length (keys_of (take (i + 1) es)) ≤ length (keys_of es) = keys_of-take-le es (i + 1) in
+  let lk : length known.args.self.now.keys ≡ length (keys_of es) = ap length tab.1 in
+  elim known.after-if-start-end-2.branch [
+    inl way ↦ absurd (omega (way.if-start-end.is, st, en, ks, kl))
+  | inr way ↦
+      let l : way.len.result ≡ length known.args.self.now.keys = grind (way.len.ensures.value) in
+      absurd (omega (way.if-end-len.is, l, en, le, lk))
+  ]
+
+pub run-impl-Table-key-returns-clause-of_entries {𝓁} : run-impl-Table-key-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-key-returns-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let st : known.in_ok-start.field-0.0 ≡ length (keys_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let en : known.in_ok-end.field-0.0 ≡ length (keys_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let p : known.index.result.now ≡ drop known.in_ok-start.field-0.0 (take known.in_ok-end.field-0.0 known.deref.result.now) =
+      grind (known.index.ensures.value) in
+  let d : known.deref.result.now ≡ known.args.self.now.keys = grind (known.deref.ensures.value) in
+  (known.index.result, refl, p ∙ rw (st, en, d, tab.1) (key-slice es i e found))
+
+pub run-impl-Table-postings_range-returns-in_err-len-clause-of_entries {𝓁} : run-impl-Table-postings_range-returns-in_err-len-clause-of_entries-goal {𝓁}
+run-impl-Table-postings_range-returns-in_err-len-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let s1 : known.in_ok-start.field-0.1 ≡ length (postings_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let e1 : known.in_ok-end.field-0.1 ≡ length (postings_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ps = ap length (postings_of-take-suc es i e found) in
+  let pl = length-append (postings_of (take i es)) (twin.id_list e.1) in
+  let le : known.in_ok-start.field-0.1 ≤ known.in_ok-end.field-0.1 = omega (s1, e1, ps, pl) in
+  absurd (grind (known.checked_sub-len.ensures.value, known.in_err-len.is, le))
+
+pub run-impl-Table-postings_range-returns-clause-of_entries {𝓁} : run-impl-Table-postings_range-returns-clause-of_entries-goal {𝓁}
+run-impl-Table-postings_range-returns-clause-of_entries known es e tab found =
+  let i = known.args.i in
+  let s1 : known.in_ok-start.field-0.1 ≡ length (postings_of (take i es)) =
+      cc (sym known.in_ok-start.is ∙ known.starts-start.ensures.of_entries es e tab found) in
+  let e1 : known.in_ok-end.field-0.1 ≡ length (postings_of (take (i + 1) es)) =
+      cc (sym known.in_ok-end.is ∙ known.ends-end.ensures.of_entries es e tab found) in
+  let ps = ap length (postings_of-take-suc es i e found) in
+  let pl = length-append (postings_of (take i es)) (twin.id_list e.1) in
+  let ln : known.in_ok-len.field-0 ≡ length (twin.id_list e.1) =
+      grind (known.checked_sub-len.ensures.value, known.in_ok-len.is, s1, e1, ps, pl) in
+  rw (s1, ln) refl

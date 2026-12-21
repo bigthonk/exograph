@@ -1,7 +1,8 @@
 -- Lemmas about the twins of src/run.rt. They cite no goal.
 
-from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, FNV_PRIME, fnv
-from Rattle.exo_text_rt.specs.Run use le_at, le8, les, fields, Header, header_body, header_bytes, HeaderFits
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, FNV_PRIME, fnv, id_list
+from Rattle.exo_text_rt.specs.Run use le_at, le8, les, fields, Header, header_body, header_bytes, HeaderFits, Entry, keys_of,
+    postings_of, table_from, TableOf
 from Rattle.exo_text_rt.types use run-MAGIC
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Prim.Native.Nat use suc, zero
@@ -10,7 +11,8 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from std.List use append-nil, append_assoc
-from native.List use get_elem?, length-append, length-drop, take_left, drop_left
+from native.List use get_elem?, length-append, length-drop, take_left, drop_left, drop-append, drop_of_length-le, take-append-drop,
+    take-length
 from native.Nat use mod-add-div, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -150,3 +152,185 @@ pub head-is : (h : Header) (rest bytes head : List ℕ) → bytes ≡ header_byt
 head-is h rest bytes head is picked =
   picked ∙ ap (λ x. take x bytes) (sym (header_bytes-length h)) ∙ ap (take (length (header_bytes h))) is
   ∙ take_left (header_bytes h) rest
+
+-- ---- The table
+
+pub le_at-bound : (n at : ℕ) (bytes : List ℕ) (v : ℕ) → le_at n at bytes ≡ Some v → at + n ≤ length bytes
+le_at-bound n at bytes v h = go (leb (at + n) (length bytes)) refl
+  where
+    go : (b : Bool) → leb (at + n) (length bytes) ≡ b → at + n ≤ length bytes
+    go true e = grind (e)
+    go false e =
+      let none : le_at n at bytes ≡ None = rw e refl in
+      absurd (cc (sym none ∙ h))
+
+pub le_at-shift : (n o : ℕ) (xs ys : List ℕ) → le_at n (length xs + o) (xs ++ ys) ≡ le_at n o ys
+le_at-shift n o xs ys =
+  let d1 = drop-append (length xs + o) xs ys in
+  let le : length xs ≤ length xs + o = omega in
+  let d2 : drop (length xs + o) xs ≡ [] = drop_of_length-le xs le in
+  let k : length xs + o - length xs ≡ o = omega in
+  let d : drop (length xs + o) (xs ++ ys) ≡ drop o ys = d1 ∙ rw (d2, k) refl in
+  let l = length-append xs ys in
+  let b : leb (length xs + o + n) (length (xs ++ ys)) ≡ leb (o + n) (length ys) = grind (l) in
+  rw (b, d) refl
+
+pub table_from-length : (k p : ℕ) (es : List Entry) → length (table_from k p es) ≡ 16 * length es
+table_from-length k p [] = refl
+table_from-length k p (f ∷ fs) =
+  let a = k + length f.0 in
+  let b = p + length (id_list f.1) in
+  let l1 = length-append (le8 a) (le8 b ++ table_from a b fs) in
+  let l2 = length-append (le8 b) (table_from a b fs) in
+  let l3 : length (le8 a) ≡ 8 = little_endian-length 8 a in
+  let l4 : length (le8 b) ≡ 8 = little_endian-length 8 b in
+  let ih = table_from-length a b fs in
+  omega (l1, l2, l3, l4, ih)
+
+-- Where entry `i` of a table says its key and its postings end.
+pub table-reads : (es : List Entry) (k p i : ℕ) (e : Entry) → get_elem? es i ≡ Some e
+    → k + length (keys_of es) < 2 ^ 64 → p + length (postings_of es) < 2 ^ 64
+    → (le_at 8 (16 * i) (table_from k p es) ≡ Some (k + length (keys_of (take (suc i) es))))
+      × (le_at 8 (16 * i + 8) (table_from k p es) ≡ Some (p + length (postings_of (take (suc i) es))))
+table-reads [] k p i e found _ _ = absurd (cc found)
+table-reads (f ∷ fs) k p zero e found kb pb =
+  let a = k + length f.0 in
+  let b = p + length (id_list f.1) in
+  let lk1 = length-append f.0 (keys_of fs) in
+  let lp1 = length-append (id_list f.1) (postings_of fs) in
+  let a64 : a < 256 ^ 8 = omega (kb, lk1) in
+  let b64 : b < 256 ^ 8 = omega (pb, lp1) in
+  let first : le_at 8 (16 * zero) (table_from k p (f ∷ fs)) ≡ Some a =
+      le_at-mid 8 a [] (le8 b ++ table_from a b fs) a64 in
+  let second : le_at 8 (16 * zero + 8) (table_from k p (f ∷ fs)) ≡ Some b =
+      ap (λ x. le_at 8 x (table_from k p (f ∷ fs))) (sym (little_endian-length 8 a))
+      ∙ le_at-mid 8 b (le8 a) (table_from a b fs) b64 in
+  let ka : k + length (keys_of (take (suc zero) (f ∷ fs))) ≡ a = ap (λ l. k + length l) (append-nil f.0) in
+  let pa : p + length (postings_of (take (suc zero) (f ∷ fs))) ≡ b = ap (λ l. p + length l) (append-nil (id_list f.1)) in
+  (rw ka first, rw pa second)
+table-reads (f ∷ fs) k p (suc i) e found kb pb =
+  let a = k + length f.0 in
+  let b = p + length (id_list f.1) in
+  let lk1 = length-append f.0 (keys_of fs) in
+  let lp1 = length-append (id_list f.1) (postings_of fs) in
+  let kb' : a + length (keys_of fs) < 2 ^ 64 = omega (kb, lk1) in
+  let pb' : b + length (postings_of fs) < 2 ^ 64 = omega (pb, lp1) in
+  let ih = table-reads fs a b i e found kb' pb' in
+  let pre : length (le8 a ++ le8 b) ≡ 16 =
+      let l = length-append (le8 a) (le8 b) in
+      let la : length (le8 a) ≡ 8 = little_endian-length 8 a in
+      let lb : length (le8 b) ≡ 8 = little_endian-length 8 b in
+      omega (l, la, lb) in
+  let shape : table_from k p (f ∷ fs) ≡ (le8 a ++ le8 b) ++ table_from a b fs =
+      sym (append_assoc (le8 a) (le8 b) (table_from a b fs)) in
+  let o1 : 16 * suc i ≡ length (le8 a ++ le8 b) + 16 * i = omega (pre) in
+  let o2 : 16 * suc i + 8 ≡ length (le8 a ++ le8 b) + (16 * i + 8) = omega (pre) in
+  let r1 : le_at 8 (16 * suc i) (table_from k p (f ∷ fs)) ≡ le_at 8 (16 * i) (table_from a b fs) =
+      ap (λ x. le_at 8 x (table_from k p (f ∷ fs))) o1 ∙ ap (le_at 8 (length (le8 a ++ le8 b) + 16 * i)) shape
+      ∙ le_at-shift 8 (16 * i) (le8 a ++ le8 b) (table_from a b fs) in
+  let r2 : le_at 8 (16 * suc i + 8) (table_from k p (f ∷ fs)) ≡ le_at 8 (16 * i + 8) (table_from a b fs) =
+      ap (λ x. le_at 8 x (table_from k p (f ∷ fs))) o2 ∙ ap (le_at 8 (length (le8 a ++ le8 b) + (16 * i + 8))) shape
+      ∙ le_at-shift 8 (16 * i + 8) (le8 a ++ le8 b) (table_from a b fs) in
+  let lk = length-append f.0 (keys_of (take (suc i) fs)) in
+  let lp = length-append (id_list f.1) (postings_of (take (suc i) fs)) in
+  let ka : k + length (keys_of (take (suc (suc i)) (f ∷ fs))) ≡ a + length (keys_of (take (suc i) fs)) =
+      ap (λ m. k + m) lk ∙ (let x : k + (length f.0 + length (keys_of (take (suc i) fs))) ≡ a + length (keys_of (take (suc i) fs)) = omega in x) in
+  let pa : p + length (postings_of (take (suc (suc i)) (f ∷ fs))) ≡ b + length (postings_of (take (suc i) fs)) =
+      ap (λ m. p + m) lp ∙ (let x : p + (length (id_list f.1) + length (postings_of (take (suc i) fs))) ≡ b + length (postings_of (take (suc i) fs)) = omega in x) in
+  (rw ka (r1 ∙ ih.0), rw pa (r2 ∙ ih.1))
+
+pub keys_of-append : (xs ys : List Entry) → keys_of (xs ++ ys) ≡ keys_of xs ++ keys_of ys
+keys_of-append [] ys = refl
+keys_of-append (x ∷ xs) ys = ap (λ t. x.0 ++ t) (keys_of-append xs ys) ∙ sym (append_assoc x.0 (keys_of xs) (keys_of ys))
+
+pub postings_of-append : (xs ys : List Entry) → postings_of (xs ++ ys) ≡ postings_of xs ++ postings_of ys
+postings_of-append [] ys = refl
+postings_of-append (x ∷ xs) ys =
+  ap (λ t. id_list x.1 ++ t) (postings_of-append xs ys) ∙ sym (append_assoc (id_list x.1) (postings_of xs) (postings_of ys))
+
+pub take-suc-get : {A : Type 0} (xs : List A) (i : ℕ) (e : A) → get_elem? xs i ≡ Some e → take (i + 1) xs ≡ take i xs ++ [ e ]
+take-suc-get [] i e found = absurd (cc found)
+take-suc-get (x ∷ xs) zero e found = let s : x ≡ e = cc found in rw s refl
+take-suc-get (x ∷ xs) (suc i) e found =
+  let n : suc i + 1 ≡ suc (i + 1) = omega in
+  ap (λ m. take m (x ∷ xs)) n ∙ ap (λ t. x ∷ t) (take-suc-get xs i e found)
+
+pub get-lt : {A : Type 0} (xs : List A) (i : ℕ) (e : A) → get_elem? xs i ≡ Some e → i < length xs
+get-lt [] i e found = absurd (cc found)
+get-lt (x ∷ xs) zero e found = omega
+get-lt (x ∷ xs) (suc i) e found = let ih = get-lt xs i e found in omega (ih)
+
+pub get-some : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (e : A) × (get_elem? xs i ≡ Some e)
+get-some [] i lt = absurd (omega (lt))
+get-some (x ∷ xs) zero lt = (x, refl)
+get-some (x ∷ xs) (suc i) lt = get-some xs i (omega (lt))
+
+pub keys_of-take-suc : (es : List Entry) (i : ℕ) (e : Entry) → get_elem? es i ≡ Some e
+    → keys_of (take (i + 1) es) ≡ keys_of (take i es) ++ e.0
+keys_of-take-suc es i e found =
+  ap keys_of (take-suc-get es i e found) ∙ keys_of-append (take i es) [ e ] ∙ ap (λ t. keys_of (take i es) ++ t) (append-nil e.0)
+
+pub postings_of-take-suc : (es : List Entry) (i : ℕ) (e : Entry) → get_elem? es i ≡ Some e
+    → postings_of (take (i + 1) es) ≡ postings_of (take i es) ++ id_list e.1
+postings_of-take-suc es i e found =
+  ap postings_of (take-suc-get es i e found) ∙ postings_of-append (take i es) [ e ]
+  ∙ ap (λ t. postings_of (take i es) ++ t) (append-nil (id_list e.1))
+
+pub keys_of-take-le : (es : List Entry) (i : ℕ) → length (keys_of (take i es)) ≤ length (keys_of es)
+keys_of-take-le es i =
+  let s : keys_of es ≡ keys_of (take i es) ++ keys_of (drop i es) =
+      ap keys_of (sym (take-append-drop i es)) ∙ keys_of-append (take i es) (drop i es) in
+  let l = length-append (keys_of (take i es)) (keys_of (drop i es)) in
+  let ls = ap length s in
+  omega (l, ls)
+
+pub postings_of-take-le : (es : List Entry) (i : ℕ) → length (postings_of (take i es)) ≤ length (postings_of es)
+postings_of-take-le es i =
+  let s : postings_of es ≡ postings_of (take i es) ++ postings_of (drop i es) =
+      ap postings_of (sym (take-append-drop i es)) ∙ postings_of-append (take i es) (drop i es) in
+  let l = length-append (postings_of (take i es)) (postings_of (drop i es)) in
+  let ls = ap length s in
+  omega (l, ls)
+
+-- The key of entry `i`, cut from the keys section where the table says.
+pub key-slice : (es : List Entry) (i : ℕ) (e : Entry) → get_elem? es i ≡ Some e
+    → drop (length (keys_of (take i es))) (take (length (keys_of (take (i + 1) es))) (keys_of es)) ≡ e.0
+key-slice es i e found =
+  let s : keys_of es ≡ keys_of (take (i + 1) es) ++ keys_of (drop (i + 1) es) =
+      ap keys_of (sym (take-append-drop (i + 1) es)) ∙ keys_of-append (take (i + 1) es) (drop (i + 1) es) in
+  let t : take (length (keys_of (take (i + 1) es))) (keys_of es) ≡ keys_of (take (i + 1) es) =
+      ap (take (length (keys_of (take (i + 1) es)))) s ∙ take_left (keys_of (take (i + 1) es)) (keys_of (drop (i + 1) es)) in
+  ap (drop (length (keys_of (take i es)))) (t ∙ keys_of-take-suc es i e found) ∙ drop_left (keys_of (take i es)) e.0
+
+-- The bytes of entry `i`'s postings, cut from the postings section where the table says.
+pub postings-slice : (es : List Entry) (i : ℕ) (e : Entry) → get_elem? es i ≡ Some e
+    → take (length (id_list e.1)) (drop (length (postings_of (take i es))) (postings_of es)) ≡ id_list e.1
+postings-slice es i e found =
+  let s : postings_of es ≡ (postings_of (take i es) ++ id_list e.1) ++ postings_of (drop (i + 1) es) =
+      ap postings_of (sym (take-append-drop (i + 1) es)) ∙ postings_of-append (take (i + 1) es) (drop (i + 1) es)
+      ∙ ap (λ t. t ++ postings_of (drop (i + 1) es)) (postings_of-take-suc es i e found) in
+  let s2 : postings_of es ≡ postings_of (take i es) ++ (id_list e.1 ++ postings_of (drop (i + 1) es)) =
+      s ∙ append_assoc (postings_of (take i es)) (id_list e.1) (postings_of (drop (i + 1) es)) in
+  ap (λ l. take (length (id_list e.1)) (drop (length (postings_of (take i es))) l)) s2
+  ∙ ap (take (length (id_list e.1))) (drop_left (postings_of (take i es)) (id_list e.1 ++ postings_of (drop (i + 1) es)))
+  ∙ take_left (id_list e.1) (postings_of (drop (i + 1) es))
+
+-- What `Table::ends` reads for entry `i`, and that it lies inside the table.
+pub ends-reads : (es : List Entry) (e : Entry) (table keys : List ℕ) (count i : ℕ) → TableOf table keys count es
+    → get_elem? es i ≡ Some e
+    → (le_at 8 (i * 16) table ≡ Some (length (keys_of (take (i + 1) es))))
+      × (le_at 8 (i * 16 + 8) table ≡ Some (length (postings_of (take (i + 1) es))))
+      × (i * 16 + 16 ≤ length table)
+ends-reads es e table keys count i tab found =
+  let r = table-reads es 0 0 i e found (omega (tab.3)) (omega (tab.4)) in
+  let o1 : i * 16 ≡ 16 * i = omega in
+  let o2 : i * 16 + 8 ≡ 16 * i + 8 = omega in
+  let s1 : suc i ≡ i + 1 = omega in
+  let z1 : 0 + length (keys_of (take (suc i) es)) ≡ length (keys_of (take (i + 1) es)) = omega ∙ ap (λ m. length (keys_of (take m es))) s1 in
+  let z2 : 0 + length (postings_of (take (suc i) es)) ≡ length (postings_of (take (i + 1) es)) = omega ∙ ap (λ m. length (postings_of (take m es))) s1 in
+  let first : le_at 8 (i * 16) table ≡ Some (length (keys_of (take (i + 1) es))) =
+      ap (λ x. le_at 8 x table) o1 ∙ ap (le_at 8 (16 * i)) tab.0 ∙ rw (sym z1) r.0 in
+  let second : le_at 8 (i * 16 + 8) table ≡ Some (length (postings_of (take (i + 1) es))) =
+      ap (λ x. le_at 8 x table) o2 ∙ ap (le_at 8 (16 * i + 8)) tab.0 ∙ rw (sym z2) r.1 in
+  let b = le_at-bound 8 (i * 16 + 8) table (length (postings_of (take (i + 1) es))) second in
+  (first, second, omega (b))
