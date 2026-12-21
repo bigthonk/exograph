@@ -406,7 +406,9 @@ No goal is open. What the contracts leave unsaid:
   notes looked in are the gate's, so they do, but no clause says what a score is);
   that a hit's place is that of the note whose text it gives beyond `NoteAt` (the
   place and the text are of one note `id`, which is not tied to the ranking's note);
-  the groups' counts; that a key is of the kind `group_by` names (only that it is one
+  the groups' counts (that the counts, like the scores, a ranking's length, `stopped`
+  and `more`, count only notes of vaults the reach reads rests on reading
+  `notes_of`, `holders` and `scan`); that a key is of the kind `group_by` names (only that it is one
   of the three); what `Literal` matches; which line a hit's place names (its lines
   and line id: the code gives the note's place for a title hit, else the line's, with
   the observation row's line id); that a hit's author is the line's own (the row at
@@ -533,6 +535,14 @@ No goal is open. What the contracts leave unsaid:
   slots, not a `BTreeMap`; the place of each note id is a vector as long as the
   largest id. The counts per group are a list of keys grouped by `group_keys` (count
   descending, then key), where the twin counts in a `BTreeMap`.
+- A `Ranking` holds bare note ids (`VNote`), where the twin's notes carry their gate:
+  `page` takes a gate, and must be handed the one that ranked. Paged with another,
+  every hit is still `HitOf` that gate (each is built through it), but which hits
+  there are, and their scores, come from the first.
+- The scan reads a note's observation rows with `gate.obs` (a scan of the table, see
+  above) and each hit's superseding lines with `superseded_by` (the note's incoming
+  relations, once per hit), where the twin reads spans and builds the superseders
+  once per note: a search takes time in the notes times the rows, not in the rows.
 - A hit whose note's place the gate does not give is left out of a page, and a line
   number or a count past `u32::MAX` is cut to it; neither can happen. The hits are
   sorted with `std`'s stable `sort_by`, as the twin's are.
@@ -710,12 +720,14 @@ vaults one of which is not in the index, path globs), with the line filters of
 `tests/lines.rt` in turn, limits 0, 1 and 4, with and without detail: `search`,
 `search_partial` and `search_groups` by `path`, `kind`, `author` and a bad name give
 the same hits (every field, the score to the bit) or the same error. For a third of
-the asks, `rank_with` with budgets of 0, 3, 7 and 100,000 (with and without partial
-matches) gives the same `stopped` and count, `sort` and then `sort_by_share` the same
+the asks, `rank_with` with budgets of 0 and 3 without partial matches, 7 with, and
+100,000 with and without gives the same `stopped` and count, `sort` and then `sort_by_share` the same
 scores and order, and `page` at five
 offsets and limits the same hits and `more`. For a third of the asks, both crates' `matchers` agree, or fail
-with the same error. A second test hands `search_with` and `search_groups_with` a
-matcher of its own (a text ending with a string) for both crates, with and without a
+with the same error. A second test compares `Literal` with the twin's on needles and texts past ASCII
+(the long s, the sharp s, the Kelvin sign, accents, a replacement character), in
+both cases, and `partial_floor` from 0 to 6. A third hands `search_with` and
+`search_groups_with` a matcher of its own (a text ending with a string) for both crates, with and without a
 word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 544 searches have hits: 10,814 hits (218 on titles, 388 on source lines,
 10,208 on observation lines), 10,388 texts, 10,000 lines in full and 10,208 authors;
@@ -723,7 +735,7 @@ matchers meet the ranking by terms and the partial rescoring). 544 searches have
 668 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down.
 
-There are 24 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 25 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -746,7 +758,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,325 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,365 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,398 |
 | Specs (`specs/*.antt`) | 463 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 

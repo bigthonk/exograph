@@ -367,3 +367,36 @@ fn searches_with_other_matchers_are_the_twins() {
     }
     assert!(hits > 100 && groups > 100, "{hits} {groups}");
 }
+
+/// `Literal` and `partial_floor` against the twin's, past ASCII too (the twin's unit
+/// tests `literals` and `floors`, as comparisons).
+#[test]
+#[unconfined]
+#[partial]
+fn literals_and_floors_are_the_twins() {
+    use crate::search::Matcher as _;
+    use exo_notes::search::Matcher as _;
+    let needles = ["Rate", "rate", "STRASSE", "strasse", "ÉCOLE", "école", "k", "K", "\u{212a}", "ſ", "", "é", "\u{fffd}", "ra te"];
+    let texts = [
+        "the RATE limit", "ſtrate", "strasse", "STRASSE", "une école", "UNE ÉCOLE", "\u{212a}elvin", "kelvin", "", "x",
+        "Line \u{fffd} two", "the Rate", "ra te",
+    ];
+    let mut matched = 0;
+    for needle in needles {
+        for case_sensitive in [false, true] {
+            let mine = Literal::new(needle, case_sensitive);
+            let twin = exo_notes::search::Literal::new(needle, case_sensitive);
+            for t in texts {
+                let a = mine.is_match(t.as_bytes());
+                assert_eq!(a, twin.is_match(t), "{needle:?} {t:?} {case_sensitive}");
+                if a {
+                    matched += 1;
+                }
+            }
+        }
+    }
+    for words in 0..7 {
+        assert_eq!(crate::search::partial_floor(words), exo_notes::search::partial_floor(words), "{words}");
+    }
+    assert!(matched > 20, "{matched}");
+}
