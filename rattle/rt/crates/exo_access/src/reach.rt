@@ -1,0 +1,503 @@
+//! Who reaches what (contract 7.3), who owns an agent (7.1), and the callers the
+//! start-up flags name (7.4).
+//!
+//! Everything here is a pure function of an [`Org`] and a [`Chain`]: no file, no clock,
+//! no randomness. Each function's contract says that it returns what its twin in
+//! `specs/Access.antt` gives; [`may_read`] and [`may_write`] are the access decision.
+
+use crate::error::{Error, Result};
+use crate::identity::{Caller, Chain, Identity, IdentityKind, same_identity};
+use crate::org::{Ceiling, Org, ceiling_none};
+use crate::vault_id::{VaultId, VaultKind, same_vault, vault_lt};
+
+ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
+ghost { use Rattle.exo_access_rt.specs.Access as access };
+
+/// The vaults a chain may read and write. Each list is in order (by kind, then name)
+/// and holds no vault twice, and every vault in `write` is in `read`: the ghost field
+/// `within` is that last rule, and every `Reach` that proved code makes keeps it.
+#[derive(Drop, Debug)]
+pub struct Reach {
+    read: Vec<VaultId>,
+    write: Vec<VaultId>,
+    ghost within: { vaults.Sub write read },
+}
+
+/// Whether the list holds the vault.
+#[total]
+fn holds(list: &[VaultId], vault: &VaultId) -> bool
+    ensures { result ≡ vaults.has list.now vault.now }
+{
+    for entry in list {
+        if same_vault(entry, vault) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether every vault of `list` is in `other`.
+#[total]
+fn all_in(list: &[VaultId], other: &[VaultId]) -> bool
+    ensures { result ≡ true → vaults.Sub list.now other.now }
+{
+    for entry in list {
+        if !holds(other, entry) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Inserts `vault` into the sorted list `list` unless it is there.
+#[total]
+fn insert_sorted(list: &mut Vec<VaultId>, vault: VaultId)
+    ensures { (v : types.vault_id-VaultId) → vaults.has list.new v ≡ (vaults.same v vault || vaults.has list.old v) }
+{
+    if holds(list.as_slice(), &vault) {
+        return;
+    }
+    let mut at = 0;
+    while at < list.len() && vault_lt(&list[at], &vault) {
+        at += 1;
+    }
+    list.insert(at, vault);
+}
+
+/// The vaults of `list` whose kind the ceiling allows, in order.
+#[total]
+fn keep(list: &[VaultId], ceiling: Ceiling) -> Vec<VaultId>
+    ensures { (v : types.vault_id-VaultId) → vaults.has result v ≡ (vaults.has list.now v && access.allows ceiling v.kind) }
+{
+    let mut out = Vec::with_capacity(list.len());
+    for vault in list {
+        if ceiling.allows(vault.kind()) {
+            out.push(vault.copy());
+        }
+    }
+    out
+}
+
+impl Reach {
+    /// No vault at all.
+    #[total]
+    fn empty() -> Reach
+        ensures { (result.read ≡ []) × (result.write ≡ []) }
+    {
+        Reach { read: Vec::new(), write: Vec::new() }
+    }
+
+    /// The vaults the chain reads, in order.
+    #[total]
+    pub fn read(&self) -> &[VaultId]
+        ensures { result.now ≡ self.now.read }
+    {
+        self.read.as_slice()
+    }
+
+    /// The vaults the chain writes, in order. A subset of [`Reach::read`].
+    #[total]
+    pub fn write(&self) -> &[VaultId]
+        ensures { result.now ≡ self.now.write }
+    {
+        self.write.as_slice()
+    }
+
+    /// The decision for one vault: whether the reach holds it for reading.
+    #[total]
+    pub fn can_read(&self, vault: &VaultId) -> bool
+        ensures { result ≡ vaults.has self.now.read vault.now }
+    {
+        holds(self.read.as_slice(), vault)
+    }
+
+    /// Whether the reach holds the vault for writing. Then it holds it for reading too.
+    #[total]
+    pub fn can_write(&self, vault: &VaultId) -> bool
+        ensures value { result ≡ vaults.has self.now.write vault.now }
+        ensures readable { result ≡ true → vaults.has self.now.read vault.now ≡ true }
+    {
+        holds(self.write.as_slice(), vault)
+    }
+
+    /// True when the chain reaches no vault at all.
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty()
+    }
+
+    /// True when every vault this reaches, `other` reaches the same way.
+    #[total]
+    pub fn is_subset(&self, other: &Reach) -> bool
+        ensures { result ≡ true → vaults.Sub self.now.read other.now.read × vaults.Sub self.now.write other.now.write }
+    {
+        all_in(self.read.as_slice(), other.read.as_slice())
+            && all_in(self.write.as_slice(), other.write.as_slice())
+    }
+
+    #[total]
+    fn add(&mut self, vault: VaultId, write: bool)
+        ensures read { (v : types.vault_id-VaultId) → vaults.has self.new.read v ≡ (vaults.same v vault || vaults.has self.old.read v) }
+        ensures written { (v : types.vault_id-VaultId) → vaults.has self.new.write v ≡ ((write && vaults.same v vault) || vaults.has self.old.write v) }
+    {
+        if write {
+            insert_sorted(&mut self.write, vault.copy());
+        }
+        insert_sorted(&mut self.read, vault);
+    }
+
+    #[total]
+    fn keep_kinds(&mut self, ceiling: Ceiling)
+        ensures read { (v : types.vault_id-VaultId) → vaults.has self.new.read v ≡ (vaults.has self.old.read v && access.allows ceiling v.kind) }
+        ensures written { (v : types.vault_id-VaultId) → vaults.has self.new.write v ≡ (vaults.has self.old.write v && access.allows ceiling v.kind) }
+    {
+        let read = keep(self.read.as_slice(), ceiling);
+        let write = keep(self.write.as_slice(), ceiling);
+        self.read = read;
+        self.write = write;
+    }
+}
+
+/// The person or team that answers for `agent` now (contract 7.1).
+///
+/// The configured owner, unless that owner is a person no longer among the people: then
+/// the first team the agent is in. `refused` when the agent is not listed under
+/// `[agents]`, and when its owner has left and it is in no team: it is suspended.
+pub fn owner_of(org: &Org, agent: &str) -> Result<Identity>
+    ensures found { (o : types.identity-Identity) → result ≡ Ok o → access.owner_of org.now agent.now ≡ Some o }
+    ensures refused { (e : types.error-Error) → result ≡ Err e → access.owner_of org.now agent.now ≡ None }
+{
+    let entry = match org.agent(agent) {
+        Some(entry) => entry,
+        None => {
+            return Err(Error::refused(format!(
+                "agent {agent:?} is not listed under [agents] in exograph.toml, so it cannot act"
+            )));
+        }
+    };
+    let owner = entry.owner();
+    if owner.is_person() && !org.has_person(owner.name()) {
+        return match entry.teams().first() {
+            Some(team) => Ok(Identity::unchecked(IdentityKind::Team, team.as_str())),
+            None => Err(Error::refused(format!(
+                "agent:{agent} is suspended: its owner {} is no longer under [people] and the agent is in no team, so it has no owner until exograph.toml gives it one",
+                owner.text()
+            ))),
+        };
+    }
+    Ok(owner.copy())
+}
+
+/// Whether `agent` may act after `first`, the chain's first identity (contract 7.1 and
+/// 7.3). Its owner, after [`owner_of`], decides:
+///
+/// | First | The agent may act when its owner is |
+/// |---|---|
+/// | `person:P` | `person:P`, or a team P is in |
+/// | `agent:A` | a team A is in |
+///
+/// `refused` when the agent cannot act at all ([`owner_of`]).
+pub fn may_act_for(org: &Org, agent: &str, first: &Identity) -> Result<bool>
+    ensures decided { (b : Bool) → result ≡ Ok b → access.may_act_for org.now agent.now first.now ≡ Some b }
+    ensures refused { (e : types.error-Error) → result ≡ Err e → access.may_act_for org.now agent.now first.now ≡ None }
+{
+    let owner = match owner_of(org, agent) {
+        Ok(owner) => owner,
+        Err(e) => return Err(e),
+    };
+    if owner.is_team() {
+        return Ok(org.is_member(owner.name(), first));
+    }
+    Ok(first.is_person() && same_identity(&owner, first))
+}
+
+/// Checks that the organisation holds `identity` and that it can act. `refused`
+/// otherwise.
+fn check_known(org: &Org, identity: &Identity) -> Result<()>
+    ensures known { result ≡ Ok tt → access.known org.now identity.now ≡ true }
+    ensures unknown { (e : types.error-Error) → result ≡ Err e → access.known org.now identity.now ≡ false }
+{
+    match identity.kind() {
+        IdentityKind::Person => {
+            if org.has_person(identity.name()) {
+                Ok(())
+            } else {
+                Err(Error::refused(format!(
+                    "{} is not under [people] in exograph.toml",
+                    identity.text()
+                )))
+            }
+        }
+        IdentityKind::Agent => match owner_of(org, identity.name()) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        },
+        IdentityKind::Team => Err(Error::refused(format!(
+            "{} is a team, and a team never acts",
+            identity.text()
+        ))),
+    }
+}
+
+/// `check_known` of each identity, in order.
+fn check_all(org: &Org, ids: &[Identity]) -> Result<()>
+    ensures known { result ≡ Ok tt → access.all_known org.now ids.now ≡ true }
+    ensures unknown { (e : types.error-Error) → result ≡ Err e → access.all_known org.now ids.now ≡ false }
+{
+    for identity in ids {
+        match check_known(org, identity) {
+            Ok(()) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// The vaults of the agents that `first`, a person, owns itself or through a team.
+fn add_owned_agents(org: &Org, first: &Identity, reach: &mut Reach)
+    ensures read { (v : types.vault_id-VaultId) → vaults.has reach.new.read v ≡ (access.agents_hit org.now first.now org.now.agents v || vaults.has reach.old.read v) }
+    ensures written { (v : types.vault_id-VaultId) → vaults.has reach.new.write v ≡ vaults.has reach.old.write v }
+{
+    for agent in org.agents() {
+        // A suspended agent has no owner, so no one reads its vault.
+        let owner = match owner_of(org, agent.name()) {
+            Ok(owner) => owner,
+            Err(_) => continue,
+        };
+        let owned = same_identity(&owner, first)
+            || (owner.is_team() && org.is_member(owner.name(), first));
+        if owned {
+            reach.add(VaultId::unchecked(VaultKind::Agent, agent.name()), false);
+        }
+    }
+}
+
+/// What the first identity reaches before any agent narrows it.
+fn base(org: &Org, first: &Identity) -> Reach
+    ensures read { (v : types.vault_id-VaultId) → vaults.has result.read v ≡ access.base_read org.now first.now v }
+    ensures written { (v : types.vault_id-VaultId) → vaults.has result.write v ≡ access.base_write org.now first.now v }
+{
+    let mut reach = Reach::empty();
+    reach.add(VaultId::org(), true);
+    for team in org.teams_of(first) {
+        reach.add(VaultId::unchecked(VaultKind::Team, team.as_str()), true);
+    }
+    match first.kind() {
+        IdentityKind::Person => {
+            reach.add(VaultId::unchecked(VaultKind::Person, first.name()), true);
+            add_owned_agents(org, first, &mut reach);
+        }
+        IdentityKind::Agent => {
+            reach.add(VaultId::unchecked(VaultKind::Agent, first.name()), true);
+        }
+        IdentityKind::Team => {}
+    }
+    reach
+}
+
+/// Each later agent must be allowed to act for `first`, and cuts the reach down to the
+/// vault kinds in its `ceiling`.
+fn narrow(org: &Org, first: &Identity, reach: &mut Reach, delegates: &[Identity]) -> Result<()>
+    ensures acts { result ≡ Ok tt → access.all_act org.now first.now delegates.now ≡ true }
+    ensures read { result ≡ Ok tt → (v : types.vault_id-VaultId) → vaults.has reach.new.read v ≡ (vaults.has reach.old.read v && access.all_allow org.now delegates.now v.kind) }
+    ensures written { result ≡ Ok tt → (v : types.vault_id-VaultId) → vaults.has reach.new.write v ≡ (vaults.has reach.old.write v && access.all_allow org.now delegates.now v.kind) }
+    ensures refused { (e : types.error-Error) → result ≡ Err e → access.all_act org.now first.now delegates.now ≡ false }
+{
+    for agent in delegates {
+        let may = match may_act_for(org, agent.name(), first) {
+            Ok(may) => may,
+            Err(e) => return Err(e),
+        };
+        if !may {
+            return Err(not_for(org, agent, first));
+        }
+        // `may_act_for` found the agent, so it has an entry; no ceiling means no reach.
+        let ceiling = match org.agent(agent.name()) {
+            Some(entry) => entry.ceiling(),
+            None => ceiling_none(),
+        };
+        reach.keep_kinds(ceiling);
+    }
+    Ok(())
+}
+
+/// Why `agent` may not act for `first`.
+fn not_for(org: &Org, agent: &Identity, first: &Identity) -> Error {
+    let owner = match owner_of(org, agent.name()) {
+        Ok(owner) => owner,
+        Err(e) => return e,
+    };
+    let why = match owner.kind() {
+        IdentityKind::Team => format!("{} is not in team {}", first.text(), owner.name()),
+        _ => String::from("an agent owned by a person acts only for that person"),
+    };
+    Error::refused(format!(
+        "{} may not act for {}: it is owned by {}, and {why}",
+        agent.text(),
+        first.text(),
+        owner.text()
+    ))
+}
+
+/// The vaults `chain` reaches (contract 7.3).
+///
+/// The first identity fixes the reach:
+///
+/// | First | Reads and writes | Reads only |
+/// |---|---|---|
+/// | `person:P` | `org`, `team/T` for each team of P, `person/P` | `agent/A` for each agent A owned by P or by a team of P |
+/// | `agent:A` | `org`, `team/T` for each team of A, `agent/A` | - |
+///
+/// Each later agent must be allowed to act for the first identity ([`may_act_for`]),
+/// and cuts the reach down to the vault kinds in its `ceiling`.
+///
+/// `refused`, with the reason, when the chain reaches nothing: an identity the
+/// organisation does not hold, a suspended agent, or an agent that may not act for the
+/// first identity.
+pub fn reach(org: &Org, chain: &Chain) -> Result<Reach>
+    ensures ok { (r : types.reach-Reach) → result ≡ Ok r → access.chain_ok org.now chain.now.ids ≡ true }
+    ensures read { (r : types.reach-Reach) → result ≡ Ok r → (v : types.vault_id-VaultId) → vaults.has r.read v ≡ access.reads org.now chain.now.ids v }
+    ensures written { (r : types.reach-Reach) → result ≡ Ok r → (v : types.vault_id-VaultId) → vaults.has r.write v ≡ access.writes org.now chain.now.ids v }
+    ensures refused { (e : types.error-Error) → result ≡ Err e → access.chain_ok org.now chain.now.ids ≡ false }
+{
+    match check_all(org, chain.identities()) {
+        Ok(()) => {}
+        Err(e) => return Err(e),
+    }
+    let first = chain.for_whom();
+    // A chain never starts with a team, and `check_all` refused one above.
+    if first.is_team() {
+        return Err(Error::refused(format!("{} is a team, and a team never acts", first.text())));
+    }
+    let mut reach = base(org, first);
+    match narrow(org, first, &mut reach, chain.delegates()) {
+        Ok(()) => {}
+        Err(e) => return Err(e),
+    }
+    Ok(reach)
+}
+
+/// Reach never grows along a chain (contract 7.3): a theorem, which the build checks.
+///
+/// With the contract of [`reach`] it says: if `longer` is `chain` with more agents after
+/// it (as [`Chain::then`] makes), a refused `chain` stays refused, and whatever `longer`
+/// reads or writes, `chain` reads or writes. The function does nothing when it runs.
+#[total]
+pub fn reach_never_grows(org: &Org, chain: &Chain)
+    ensures ok { (more : List types.identity-Identity) → access.chain_ok org.now (chain.now.ids ++ more) ≡ true → access.chain_ok org.now chain.now.ids ≡ true }
+    ensures read { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.reads org.now (chain.now.ids ++ more) v ≡ true → access.reads org.now chain.now.ids v ≡ true }
+    ensures written { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.writes org.now (chain.now.ids ++ more) v ≡ true → access.writes org.now chain.now.ids v ≡ true }
+    ensures decide_read { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.may_read org.now (chain.now.ids ++ more) v ≡ true → access.may_read org.now chain.now.ids v ≡ true }
+    ensures decide_write { (more : List types.identity-Identity) (v : types.vault_id-VaultId) → access.may_write org.now (chain.now.ids ++ more) v ≡ true → access.may_write org.now chain.now.ids v ≡ true }
+{
+    let _ = chain.len();
+}
+
+/// The same theorem for the code: what `chain.then(agent)` reaches, `chain` reaches.
+/// Returns both reaches, `chain`'s first; the build checks that they are the reaches of
+/// `chain` and of `chain.then(agent)`, and that the second is within the first. `Err`
+/// when either chain is refused.
+pub fn reach_after(org: &Org, chain: &Chain, agent: Identity) -> Result<(Reach, Reach)>
+    ensures read { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.read pair.0.read }
+    ensures written { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.write pair.0.write }
+    ensures before { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → (v : types.vault_id-VaultId) → (vaults.has pair.0.read v ≡ access.reads org.now chain.now.ids v) × (vaults.has pair.0.write v ≡ access.writes org.now chain.now.ids v) }
+    ensures after { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → (v : types.vault_id-VaultId) → (vaults.has pair.1.read v ≡ access.reads org.now (chain.now.ids ++ [ agent ]) v) × (vaults.has pair.1.write v ≡ access.writes org.now (chain.now.ids ++ [ agent ]) v) }
+{
+    let longer = match chain.then(agent) {
+        Ok(longer) => longer,
+        Err(e) => return Err(e),
+    };
+    let after = match reach(org, &longer) {
+        Ok(after) => after,
+        Err(e) => return Err(e),
+    };
+    let before = match reach(org, chain) {
+        Ok(before) => before,
+        Err(e) => return Err(e),
+    };
+    Ok((before, after))
+}
+
+/// Write within read, for the twins: whatever a chain writes, it reads. (Every `Reach`
+/// keeps the same rule as its ghost field `within`.) The function does nothing when it
+/// runs.
+#[total]
+pub fn write_within_read(org: &Org, chain: &Chain)
+    ensures { (v : types.vault_id-VaultId) → access.writes org.now chain.now.ids v ≡ true → access.reads org.now chain.now.ids v ≡ true }
+{
+    let _ = chain.len();
+}
+
+/// The access decision for reading: true exactly when `chain` is one the organisation
+/// allows and its reach holds `vault`. A refused chain reads nothing.
+pub fn may_read(org: &Org, chain: &Chain, vault: &VaultId) -> bool
+    ensures { result ≡ access.may_read org.now chain.now.ids vault.now }
+{
+    match reach(org, chain) {
+        Ok(reach) => reach.can_read(vault),
+        Err(_) => false,
+    }
+}
+
+/// The access decision for writing. Whatever may be written may be read.
+pub fn may_write(org: &Org, chain: &Chain, vault: &VaultId) -> bool
+    ensures value { result ≡ access.may_write org.now chain.now.ids vault.now }
+    ensures readable { result ≡ true → access.may_read org.now chain.now.ids vault.now ≡ true }
+{
+    match reach(org, chain) {
+        Ok(reach) => reach.can_write(vault),
+        Err(_) => false,
+    }
+}
+
+/// The vault a write goes to when the call names none (contract 7.3): the chain's own
+/// private vault, `person/P` when it starts with a person and `agent/A` when it starts
+/// with an agent.
+pub fn default_write_vault(chain: &Chain) -> VaultId
+    ensures own { (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → result ≡ access.own_vault first }
+    ensures written { (org : types.org-Org) (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → access.base_write org first result ≡ true }
+{
+    let first = chain.for_whom();
+    let kind = match first.kind() {
+        IdentityKind::Agent => VaultKind::Agent,
+        _ => VaultKind::Person,
+    };
+    VaultId::unchecked(kind, first.name())
+}
+
+/// The caller of `exograph serve --as <identity> [--for <chain>]` (contract 7.4): the
+/// `--for` chain, then `--as`. Trust is `local`. `refused` or `invalid_argument` when
+/// the chain is not one the organisation allows, so that the server refuses to start.
+pub fn caller_from_flags(org: &Org, as_: &str, for_: Option<&str>) -> Result<Caller>
+    ensures { (c : types.identity-Caller) → result ≡ Ok c → access.chain_ok org.now c.chain.ids ≡ true }
+{
+    let actor = match Identity::parse(as_.trim()) {
+        Ok(actor) => actor,
+        Err(e) => return Err(e),
+    };
+    let chain = match for_ {
+        Some(text) => match Chain::parse(text) {
+            Ok(chain) => match chain.then(actor) {
+                Ok(chain) => chain,
+                Err(e) => return Err(e),
+            },
+            Err(e) => return Err(e),
+        },
+        None => match Chain::of(actor) {
+            Ok(chain) => chain,
+            Err(e) => return Err(e),
+        },
+    };
+    match reach(org, &chain) {
+        Ok(_) => Ok(Caller::local(chain)),
+        Err(e) => Err(e),
+    }
+}
+
+/// The caller of `--agent <name>` on a schema-2 root (contract 7.4): exactly
+/// `--as agent:<name>` ([`caller_from_flags`]), checked the same way.
+pub fn caller_from_agent_flag(org: &Org, name: &str) -> Result<Caller>
+    ensures { (c : types.identity-Caller) → result ≡ Ok c → access.chain_ok org.now c.chain.ids ≡ true }
+{
+    caller_from_flags(org, format!("agent:{name}").as_str(), None)
+}

@@ -1,0 +1,30 @@
+#![targets("x86_64-linux")]
+
+//! exo_access_rt: identities, chains, vault ids, and who reaches which vault (contract
+//! 7.1 to 7.3), written in plain Rattle with contracts. The native twin of
+//! `rattle/rust/crates/exo_access` for its pure half: `error`, `identity`, `vault_id`,
+//! `org` and `reach`. See `NOTES.md`.
+//!
+//! [`reach`] says which vaults a chain may read and write. Its contract ties it to its
+//! AnTT twin in `specs/Access.antt`, so what is proved of the twin is a property of this
+//! code: [`reach_never_grows`] (a chain's reach does not grow, and a refused chain stays
+//! refused, as agents are added after it; [`reach_after`] is its form for the code) and
+//! [`write_within_read`]. Every [`Reach`] also keeps write within read as a ghost field.
+
+pub mod error;
+pub mod identity;
+pub mod org;
+pub mod reach;
+pub mod vault_id;
+
+pub use error::{Error, Result};
+pub use identity::{Caller, Chain, Identity, IdentityKind, IdentityTrust, MAX_LEN, is_name};
+pub use org::{AgentEntry, Ceiling, Org, OrgBuilder, PersonEntry};
+pub use reach::{
+    Reach, caller_from_agent_flag, caller_from_flags, default_write_vault, may_act_for, may_read,
+    may_write, owner_of, reach, reach_after, reach_never_grows, write_within_read,
+};
+pub use vault_id::{VaultId, VaultKind};
+
+#[cfg(test)]
+mod tests;

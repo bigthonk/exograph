@@ -1,0 +1,26 @@
+-- Vault ids, and lists of them as sets.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as types
+
+abbrev pub rank : VaultKind → ℕ
+rank types.vault_id-VaultKind.Org = 0
+rank types.vault_id-VaultKind.Team = 1
+rank types.vault_id-VaultKind.Person = 2
+rank types.vault_id-VaultKind.Agent = 3
+
+abbrev pub same : VaultId → VaultId → Bool
+same a b = eqb (rank a.kind) (rank b.kind) && text_eq a.name b.name
+
+-- Whether a list holds a vault.
+abbrev pub has : List VaultId → VaultId → Bool
+has [] _ = false
+has (x ∷ xs) v = same v x || has xs v
+
+-- Every vault of the first list is in the second.
+abbrev pub Sub : List VaultId → List VaultId → Type 0
+Sub xs ys = (v : VaultId) → has xs v ≡ true → has ys v ≡ true

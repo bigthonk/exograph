@@ -1,0 +1,51 @@
+//! The errors of the access decision: the variants of the reference's `src/error.rs`
+//! that this half of `exo_access` returns, with the same codes and the same text.
+
+/// `Result` with this crate's [`Error`].
+pub type Result<T> = core::result::Result<T, Error>;
+
+#[derive(Clone, Drop, Debug)]
+pub enum Error {
+    /// `invalid_argument`: an argument that is not what its field takes.
+    InvalidArgument { field: String, message: String },
+    /// `refused`: something the server will not do (contract 3.3).
+    Refused(String),
+    /// `exograph.toml` is malformed or inconsistent.
+    Config(String),
+}
+
+impl Error {
+    /// `invalid_argument` for `field`.
+    pub fn invalid(field: &str, message: String) -> Error {
+        Error::InvalidArgument { field: String::from(field), message }
+    }
+
+    /// `refused`.
+    pub fn refused(message: String) -> Error {
+        Error::Refused(message)
+    }
+
+    /// A config failure.
+    pub fn config(message: String) -> Error {
+        Error::Config(message)
+    }
+
+    /// The contract's error code (section 3.3).
+    #[total]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::InvalidArgument { .. } => "invalid_argument",
+            Error::Refused(_) => "refused",
+            Error::Config(_) => "internal",
+        }
+    }
+
+    /// What the reference's `Display` prints.
+    pub fn message(&self) -> String {
+        match self {
+            Error::InvalidArgument { field, message } => format!("{field}: {message}"),
+            Error::Refused(m) => m.clone(),
+            Error::Config(m) => format!("config: {m}"),
+        }
+    }
+}

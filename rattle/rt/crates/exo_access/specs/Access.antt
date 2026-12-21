@@ -1,0 +1,239 @@
+-- The access decision as AnTT functions: the twins of `reach` and of what it calls.
+--
+-- A twin need not be trusted: the contract of each Rattle function says that it returns
+-- what its twin gives, so a twin that disagreed with the code would fail the build.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌&&◌, ◌++◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_access_rt.specs.Vaults use has, rank, same
+from Rattle.exo_access_rt.types use
+    identity-Identity as Identity, identity-IdentityKind as IdentityKind, org-AgentEntry as AgentEntry,
+    org-Ceiling as Ceiling, org-Org as Org, org-PersonEntry as PersonEntry, vault_id-VaultId as VaultId,
+    vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as types
+
+-- Identities
+
+abbrev pub id_rank : IdentityKind → ℕ
+id_rank types.identity-IdentityKind.Person = 0
+id_rank types.identity-IdentityKind.Agent = 1
+id_rank types.identity-IdentityKind.Team = 2
+
+abbrev pub same_id : Identity → Identity → Bool
+same_id a b = eqb (id_rank a.kind) (id_rank b.kind) && text_eq a.name b.name
+
+-- What every `Chain` keeps (contract 7.3 and 7.4): one to eight identities, the first a
+-- person or an agent, every later one an agent, and none twice.
+abbrev pub IsChain : List Identity → Type 0
+IsChain ids =
+    (0 < length ids) × (length ids ≤ 8)
+    × ((x : Identity) → get_elem? ids 0 ≡ Some x → eqb (id_rank x.kind) 2 ≡ false)
+    × ((j : ℕ) (x : Identity) → 0 < j → get_elem? ids j ≡ Some x → eqb (id_rank x.kind) 1 ≡ true)
+    × ((i j : ℕ) (x y : Identity) → i < j → get_elem? ids i ≡ Some x → get_elem? ids j ≡ Some y
+        → same_id x y ≡ false)
+
+-- Options and lists
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+abbrev pub ref_option : {A : Type 0} → Option (RefValue A) → Option A
+ref_option None = None
+ref_option (Some r) = Some r.now
+
+abbrev pub has_text : List (List ℕ) → List ℕ → Bool
+has_text [] _ = false
+has_text (x ∷ xs) t = text_eq x t || has_text xs t
+
+-- The organisation
+
+abbrev pub find_person : List PersonEntry → List ℕ → Option PersonEntry
+find_person [] _ = None
+find_person (p ∷ ps) n = cond (text_eq p.name n) (Some p) (find_person ps n)
+
+abbrev pub find_agent : List AgentEntry → List ℕ → Option AgentEntry
+find_agent [] _ = None
+find_agent (a ∷ rest) n = cond (text_eq a.name n) (Some a) (find_agent rest n)
+
+abbrev pub has_person : Org → List ℕ → Bool
+has_person org n = is_some (find_person org.people n)
+
+abbrev pub has_agent : Org → List ℕ → Bool
+has_agent org n = is_some (find_agent org.agents n)
+
+abbrev pub person_teams : Option PersonEntry → List (List ℕ)
+person_teams None = []
+person_teams (Some p) = p.teams
+
+abbrev pub agent_teams : Option AgentEntry → List (List ℕ)
+agent_teams None = []
+agent_teams (Some a) = a.teams
+
+abbrev pub teams_by_kind : Org → IdentityKind → List ℕ → List (List ℕ)
+teams_by_kind org types.identity-IdentityKind.Person n = person_teams (find_person org.people n)
+teams_by_kind org types.identity-IdentityKind.Agent n = agent_teams (find_agent org.agents n)
+teams_by_kind _ types.identity-IdentityKind.Team _ = []
+
+abbrev pub teams_of : Org → Identity → List (List ℕ)
+teams_of org id = teams_by_kind org id.kind id.name
+
+abbrev pub is_member : Org → List ℕ → Identity → Bool
+is_member org team id = has_text (teams_of org id) team
+
+abbrev pub allows_kind : Ceiling → VaultKind → Bool
+allows_kind c types.vault_id-VaultKind.Org = c.org
+allows_kind c types.vault_id-VaultKind.Team = c.team
+allows_kind c types.vault_id-VaultKind.Person = c.person
+allows_kind c types.vault_id-VaultKind.Agent = c.agent
+
+abbrev pub allows : Ceiling → VaultKind → Bool
+allows c k = allows_kind c k
+
+abbrev pub all_ceiling : Ceiling
+all_ceiling = record { org = true; team = true; person = true; agent = true }
+
+abbrev pub no_ceiling : Ceiling
+no_ceiling = record { org = false; team = false; person = false; agent = false }
+
+abbrev pub ceiling_of_entry : Option AgentEntry → Ceiling
+ceiling_of_entry None = no_ceiling
+ceiling_of_entry (Some e) = e.ceiling
+
+abbrev pub ceiling_of : Org → List ℕ → Ceiling
+ceiling_of org n = ceiling_of_entry (find_agent org.agents n)
+
+-- Owners (contract 7.1)
+
+abbrev pub mk_id : IdentityKind → List ℕ → Identity
+mk_id k n = record { kind = k; name = n }
+
+abbrev pub first_team : List (List ℕ) → Option Identity
+first_team [] = None
+first_team (t ∷ _) = Some (mk_id types.identity-IdentityKind.Team t)
+
+-- The owner of an agent's entry: its own, unless that is a person who has left.
+abbrev pub owner_of_entry : Org → Option AgentEntry → Option Identity
+owner_of_entry _ None = None
+owner_of_entry org (Some e) =
+    cond (eqb (id_rank e.owner.kind) 0 && not (has_person org e.owner.name)) (first_team e.teams)
+      (Some e.owner)
+
+-- `owner_of`: `None` when it is refused.
+abbrev pub owner_of : Org → List ℕ → Option Identity
+owner_of org a = owner_of_entry org (find_agent org.agents a)
+
+abbrev pub may_act : Org → Identity → Identity → Bool
+may_act org owner first =
+    cond (eqb (id_rank owner.kind) 2) (is_member org owner.name first)
+      (eqb (id_rank first.kind) 0 && same_id owner first)
+
+-- `may_act_for`: `None` when it is refused.
+abbrev pub act_for : Org → Option Identity → Identity → Option Bool
+act_for _ None _ = None
+act_for org (Some owner) first = Some (may_act org owner first)
+
+abbrev pub may_act_for : Org → List ℕ → Identity → Option Bool
+may_act_for org agent first = act_for org (owner_of org agent) first
+
+abbrev pub acts_ok : Option Bool → Bool
+acts_ok None = false
+acts_ok (Some b) = b
+
+-- `check_known`
+abbrev pub known_by_kind : Org → IdentityKind → List ℕ → Bool
+known_by_kind org types.identity-IdentityKind.Person n = has_person org n
+known_by_kind org types.identity-IdentityKind.Agent n = is_some (owner_of org n)
+known_by_kind _ types.identity-IdentityKind.Team _ = false
+
+abbrev pub known : Org → Identity → Bool
+known org id = known_by_kind org id.kind id.name
+
+abbrev pub all_known : Org → List Identity → Bool
+all_known _ [] = true
+all_known org (x ∷ xs) = known org x && all_known org xs
+
+abbrev pub all_act : Org → Identity → List Identity → Bool
+all_act _ _ [] = true
+all_act org first (d ∷ ds) = acts_ok (may_act_for org d.name first) && all_act org first ds
+
+-- `reach org chain` is `Ok` exactly when this holds.
+abbrev pub chain_ok : Org → List Identity → Bool
+chain_ok _ [] = false
+chain_ok org (first ∷ rest) = all_known org (first ∷ rest) && all_act org first rest
+
+-- What a chain reaches (contract 7.3)
+
+abbrev pub mk_vault : VaultKind → List ℕ → VaultId
+mk_vault k n = record { kind = k; name = n }
+
+abbrev pub org_vault : VaultId
+org_vault = mk_vault types.vault_id-VaultKind.Org []
+
+abbrev pub team_hit : List (List ℕ) → VaultId → Bool
+team_hit [] _ = false
+team_hit (t ∷ ts) v = same v (mk_vault types.vault_id-VaultKind.Team t) || team_hit ts v
+
+abbrev pub owned : Org → Identity → Option Identity → Bool
+owned _ _ None = false
+owned org first (Some o) = same_id o first || (eqb (id_rank o.kind) 2 && is_member org o.name first)
+
+-- The agents' vaults a person reads: those of agents it owns, or a team of it owns.
+abbrev pub agents_hit : Org → Identity → List AgentEntry → VaultId → Bool
+agents_hit _ _ [] _ = false
+agents_hit org first (a ∷ rest) v =
+    (owned org first (owner_of org a.name) && same v (mk_vault types.vault_id-VaultKind.Agent a.name))
+    || agents_hit org first rest v
+
+abbrev pub own_read : Org → Identity → IdentityKind → VaultId → Bool
+own_read org first types.identity-IdentityKind.Person v =
+    same v (mk_vault types.vault_id-VaultKind.Person first.name) || agents_hit org first org.agents v
+own_read _ first types.identity-IdentityKind.Agent v = same v (mk_vault types.vault_id-VaultKind.Agent first.name)
+own_read _ _ types.identity-IdentityKind.Team _ = false
+
+abbrev pub own_write : Identity → IdentityKind → VaultId → Bool
+own_write first types.identity-IdentityKind.Person v = same v (mk_vault types.vault_id-VaultKind.Person first.name)
+own_write first types.identity-IdentityKind.Agent v = same v (mk_vault types.vault_id-VaultKind.Agent first.name)
+own_write _ types.identity-IdentityKind.Team _ = false
+
+-- The private vault of a chain that starts with `first`: `agent/A` for an agent,
+-- `person/P` otherwise (a chain never starts with a team).
+abbrev pub own_kind : IdentityKind → VaultKind
+own_kind types.identity-IdentityKind.Person = types.vault_id-VaultKind.Person
+own_kind types.identity-IdentityKind.Agent = types.vault_id-VaultKind.Agent
+own_kind types.identity-IdentityKind.Team = types.vault_id-VaultKind.Person
+
+abbrev pub own_vault : Identity → VaultId
+own_vault first = mk_vault (own_kind first.kind) first.name
+
+-- What the first identity alone reads and writes.
+abbrev pub base_read : Org → Identity → VaultId → Bool
+base_read org first v = same v org_vault || team_hit (teams_of org first) v || own_read org first first.kind v
+
+abbrev pub base_write : Org → Identity → VaultId → Bool
+base_write org first v = same v org_vault || team_hit (teams_of org first) v || own_write first first.kind v
+
+-- Each later agent keeps only the kinds in its ceiling.
+abbrev pub all_allow : Org → List Identity → VaultKind → Bool
+all_allow _ [] _ = true
+all_allow org (d ∷ ds) k = allows (ceiling_of org d.name) k && all_allow org ds k
+
+abbrev pub reads : Org → List Identity → VaultId → Bool
+reads _ [] _ = false
+reads org (first ∷ rest) v = base_read org first v && all_allow org rest v.kind
+
+abbrev pub writes : Org → List Identity → VaultId → Bool
+writes _ [] _ = false
+writes org (first ∷ rest) v = base_write org first v && all_allow org rest v.kind
+
+-- The decision: `may_read` and `may_write`.
+abbrev pub may_read : Org → List Identity → VaultId → Bool
+may_read org ids v = chain_ok org ids && reads org ids v
+
+abbrev pub may_write : Org → List Identity → VaultId → Bool
+may_write org ids v = chain_ok org ids && writes org ids v

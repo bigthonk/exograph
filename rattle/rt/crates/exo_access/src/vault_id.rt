@@ -1,0 +1,186 @@
+//! Vault ids (contract 7.2): a vault's path under `<root>/vaults/`.
+
+use crate::error::{Error, Result};
+use crate::identity::is_name;
+
+ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
+ghost { use Rattle.exo_access_rt.specs.Access as access };
+
+/// The four kinds of vault. Also the values of an agent's `ceiling` (contract 7.1).
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum VaultKind {
+    Org,
+    Team,
+    Person,
+    Agent,
+}
+
+/// The kind's place in the order of kinds: org, team, person, agent.
+#[total]
+pub fn kind_rank(kind: VaultKind) -> u8
+    ensures { result ≡ vaults.rank kind }
+{
+    match kind {
+        VaultKind::Org => 0,
+        VaultKind::Team => 1,
+        VaultKind::Person => 2,
+        VaultKind::Agent => 3,
+    }
+}
+
+impl VaultKind {
+    #[total]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VaultKind::Org => "org",
+            VaultKind::Team => "team",
+            VaultKind::Person => "person",
+            VaultKind::Agent => "agent",
+        }
+    }
+}
+
+/// `org`, `team`, `person` or `agent`.
+pub fn parse_kind(s: &str) -> Option<VaultKind> {
+    if s == "org" {
+        Some(VaultKind::Org)
+    } else if s == "team" {
+        Some(VaultKind::Team)
+    } else if s == "person" {
+        Some(VaultKind::Person)
+    } else if s == "agent" {
+        Some(VaultKind::Agent)
+    } else {
+        None
+    }
+}
+
+/// `org`, `team/<name>`, `person/<name>` or `agent/<name>`. They order by kind, then by
+/// name, as the reference's do.
+#[derive(Drop, Debug)]
+pub struct VaultId {
+    kind: VaultKind,
+    /// Empty for `org`.
+    name: String,
+}
+
+/// Whether two vault ids are the same vault.
+#[total]
+pub fn same_vault(a: &VaultId, b: &VaultId) -> bool
+    ensures { result ≡ vaults.same a.now b.now }
+{
+    kind_rank(a.kind) == kind_rank(b.kind) && a.name == b.name
+}
+
+/// Whether `a` sorts before `b`: by kind, then by name.
+#[total]
+pub fn vault_lt(a: &VaultId, b: &VaultId) -> bool {
+    let (ka, kb) = (kind_rank(a.kind), kind_rank(b.kind));
+    if ka != kb {
+        return ka < kb;
+    }
+    a.name.as_str() < b.name.as_str()
+}
+
+impl VaultId {
+    /// The organisation's vault.
+    #[total]
+    pub fn org() -> VaultId
+        ensures { result ≡ access.org_vault }
+    {
+        VaultId { kind: VaultKind::Org, name: String::new() }
+    }
+
+    /// The vault of `kind` named `name`. `invalid_argument` on field `vault` when the
+    /// name breaks the name rule, or when `org` is given a name.
+    pub fn new(kind: VaultKind, name: &str) -> Result<VaultId> {
+        if kind_rank(kind) == 0 {
+            return if name.is_empty() {
+                Ok(VaultId::org())
+            } else {
+                Err(Error::invalid("vault", String::from("the org vault has no name")))
+            };
+        }
+        if !is_name(name) {
+            return Err(Error::invalid(
+                "vault",
+                format!(
+                    "{}/{name} is not a vault: a name is a lowercase letter or digit, then letters, digits or '-'",
+                    kind.as_str()
+                ),
+            ));
+        }
+        Ok(VaultId { kind, name: String::from(name) })
+    }
+
+    /// A vault id whose name is not checked here: the name of an identity, which was
+    /// checked when the identity was made.
+    #[total]
+    pub(crate) fn unchecked(kind: VaultKind, name: &str) -> VaultId
+        ensures { result ≡ access.mk_vault kind name.now }
+    {
+        VaultId { kind, name: String::from(name) }
+    }
+
+    pub fn team(name: &str) -> Result<VaultId> {
+        VaultId::new(VaultKind::Team, name)
+    }
+
+    pub fn person(name: &str) -> Result<VaultId> {
+        VaultId::new(VaultKind::Person, name)
+    }
+
+    pub fn agent(name: &str) -> Result<VaultId> {
+        VaultId::new(VaultKind::Agent, name)
+    }
+
+    /// Parses `org` or `<kind>/<name>`.
+    pub fn parse(text: &str) -> Result<VaultId> {
+        if text == "org" {
+            return Ok(VaultId::org());
+        }
+        if let Some((kind, name)) = text.split_once('/') {
+            if let Some(kind) = parse_kind(kind) {
+                if kind_rank(kind) != 0 {
+                    return VaultId::new(kind, name);
+                }
+            }
+        }
+        Err(Error::invalid(
+            "vault",
+            format!(
+                "{text:?} is not a vault: write org, team/<name>, person/<name> or agent/<name>"
+            ),
+        ))
+    }
+
+    #[total]
+    pub fn kind(&self) -> VaultKind
+        ensures { result ≡ self.now.kind }
+    {
+        self.kind
+    }
+
+    /// `None` for `org`.
+    #[total]
+    pub fn name(&self) -> Option<&str> {
+        if kind_rank(self.kind) == 0 { None } else { Some(self.name.as_str()) }
+    }
+
+    /// The same vault id again.
+    #[total]
+    pub fn copy(&self) -> VaultId
+        ensures { result ≡ self.now }
+    {
+        VaultId { kind: self.kind, name: self.name.clone() }
+    }
+
+    /// `org` or `<kind>/<name>`, as the reference's `Display` writes it.
+    pub fn text(&self) -> String {
+        if kind_rank(self.kind) == 0 {
+            String::from("org")
+        } else {
+            format!("{}/{}", self.kind.as_str(), self.name)
+        }
+    }
+}

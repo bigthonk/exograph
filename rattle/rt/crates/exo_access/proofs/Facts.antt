@@ -1,0 +1,161 @@
+-- Lemmas about the twins, by induction. They cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌⊎◌,
+    ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_access_rt.specs.Vaults use has, rank, same
+from Rattle.exo_access_rt.specs.Access use
+    acts_ok, all_act, all_allow, all_known, allows, allows_kind, base_read, base_write, chain_ok,
+    known, may_act_for, may_read, may_write, own_read, own_write, reads, writes
+from Rattle.exo_access_rt.types use
+    identity-Identity as Identity, identity-IdentityKind as IdentityKind, org-Ceiling as Ceiling, org-Org as Org, vault_id-VaultId as VaultId,
+    vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as types
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌
+
+-- Inserting at any place adds exactly that vault.
+pub has_inserted : (i : ℕ) (xs : List VaultId) (w v : VaultId)
+    → has (take i xs ++ w ∷ drop i xs) v ≡ (same v w || has xs v)
+has_inserted zero _ _ _ = refl
+has_inserted (suc _) [] _ _ = refl
+has_inserted (suc i) (x ∷ xs) w v = grind (has_inserted i xs w v)
+
+-- Kinds of equal rank are the same kind, so a ceiling treats them alike.
+pub allows_rank : (c : Ceiling) (a b : VaultKind) → rank a ≡ rank b → allows c a ≡ allows c b
+allows_rank _ types.vault_id-VaultKind.Org types.vault_id-VaultKind.Org _ = refl
+allows_rank _ types.vault_id-VaultKind.Org types.vault_id-VaultKind.Team e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Org types.vault_id-VaultKind.Person e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Org types.vault_id-VaultKind.Agent e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Team types.vault_id-VaultKind.Org e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Team types.vault_id-VaultKind.Team _ = refl
+allows_rank _ types.vault_id-VaultKind.Team types.vault_id-VaultKind.Person e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Team types.vault_id-VaultKind.Agent e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Person types.vault_id-VaultKind.Org e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Person types.vault_id-VaultKind.Team e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Person types.vault_id-VaultKind.Person _ = refl
+allows_rank _ types.vault_id-VaultKind.Person types.vault_id-VaultKind.Agent e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Agent types.vault_id-VaultKind.Org e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Agent types.vault_id-VaultKind.Team e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Agent types.vault_id-VaultKind.Person e = absurd (grind e)
+allows_rank _ types.vault_id-VaultKind.Agent types.vault_id-VaultKind.Agent _ = refl
+
+-- The same vault is allowed by a ceiling when the other is.
+pub allows_same : (c : Ceiling) (v x : VaultId) → same v x ≡ true → allows c v.kind ≡ allows c x.kind
+allows_same c v x s =
+    allows_rank c v.kind x.kind ((eqb-eq-true_iff (rank v.kind) (rank x.kind)).0 (grind only (s)))
+
+-- `same` is transitive.
+pub same_trans : (a b c : VaultId) → same a b ≡ true → same b c ≡ true → same a c ≡ true
+same_trans a b c ab bc =
+    let r1 : rank a.kind ≡ rank b.kind = (eqb-eq-true_iff (rank a.kind) (rank b.kind)).0 (grind only (ab)) in
+    let r2 : rank b.kind ≡ rank c.kind = (eqb-eq-true_iff (rank b.kind) (rank c.kind)).0 (grind only (bc)) in
+    let n1 : a.name ≡ b.name = (text_eq-eq a.name b.name).0 (grind only (ab)) in
+    let n2 : b.name ≡ c.name = (text_eq-eq b.name c.name).0 (grind only (bc)) in
+    let r : eqb (rank a.kind) (rank c.kind) ≡ true = (eqb-eq-true_iff (rank a.kind) (rank c.kind)).1 (r1 ∙ r2) in
+    let n : text_eq a.name c.name ≡ true = (text_eq-eq a.name c.name).1 (n1 ∙ n2) in
+    grind only (r, n)
+
+-- If the list holds `w`, a vault the same as `w` is in it too.
+pub has_same : (xs : List VaultId) (v w : VaultId) → same v w ≡ true → has xs w ≡ true → has xs v ≡ true
+has_same [] _ _ _ h = h
+has_same (x ∷ xs) v w s h =
+    let step : (same w x ≡ true) ⊎ (has xs w ≡ true) = grind only (h) in
+    elim step [
+      | inl e ↦ grind only (same_trans v w x s e)
+      | inr e ↦ grind only (has_same xs v w s e)
+    ]
+
+-- Appending
+pub all_allow-append : (org : Org) (xs ys : List Identity) (k : VaultKind)
+    → all_allow org (xs ++ ys) k ≡ (all_allow org xs k && all_allow org ys k)
+all_allow-append _ [] _ _ = refl
+all_allow-append org (x ∷ xs) ys k = grind (all_allow-append org xs ys k)
+
+pub all_known-append : (org : Org) (xs ys : List Identity)
+    → all_known org (xs ++ ys) ≡ (all_known org xs && all_known org ys)
+all_known-append _ [] _ = refl
+all_known-append org (x ∷ xs) ys = grind (all_known-append org xs ys)
+
+pub all_act-append : (org : Org) (first : Identity) (xs ys : List Identity)
+    → all_act org first (xs ++ ys) ≡ (all_act org first xs && all_act org first ys)
+all_act-append _ _ [] _ = refl
+all_act-append org first (x ∷ xs) ys = grind (all_act-append org first xs ys)
+
+-- Has, across an append.
+pub has-append : (xs ys : List VaultId) (v : VaultId) → has (xs ++ ys) v ≡ (has xs v || has ys v)
+has-append [] _ _ = refl
+has-append (x ∷ xs) ys v = grind (has-append xs ys v)
+
+-- A list that holds `x` at some place holds every vault the same as `x`.
+pub has_at : (xs : List VaultId) (i : ℕ) (x v : VaultId) → get_elem? xs i ≡ Some x → same v x ≡ true → has xs v ≡ true
+has_at [] _ _ _ e _ = absurd (grind only (e))
+has_at (y ∷ ys) zero x v e s = grind only (e, s)
+has_at (y ∷ ys) (suc i) x v e s = grind only (has_at ys i x v e s)
+
+-- A list that holds `w` gains nothing by adding it again.
+pub has_again : (xs : List VaultId) (w : VaultId) → has xs w ≡ true
+    → (v : VaultId) → has xs v ≡ (same v w || has xs v)
+has_again xs w h v =
+    let cases : (same v w ≡ true) ⊎ (same v w ≡ false) = grind in
+    elim cases [
+      | inl e ↦ grind only (e, has_same xs v w e h)
+      | inr e ↦ grind only (e)
+    ]
+
+-- Reach never grows along a chain, in the twins. A chain is never empty.
+pub ok_prefix : (org : Org) (ids more : List Identity) → 0 < length ids
+    → chain_ok org (ids ++ more) ≡ true → chain_ok org ids ≡ true
+ok_prefix _ [] _ n _ = absurd (omega n)
+ok_prefix org (first ∷ rest) more _ h =
+    grind only (h, all_known-append org (first ∷ rest) more, all_act-append org first rest more)
+
+pub reads_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → reads org (ids ++ more) v ≡ true → reads org ids v ≡ true
+reads_prefix _ [] _ _ n _ = absurd (omega n)
+reads_prefix org (first ∷ rest) more v _ h = grind only (h, all_allow-append org rest more v.kind)
+
+pub writes_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → writes org (ids ++ more) v ≡ true → writes org ids v ≡ true
+writes_prefix _ [] _ _ n _ = absurd (omega n)
+writes_prefix org (first ∷ rest) more v _ h = grind only (h, all_allow-append org rest more v.kind)
+
+pub may_read_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → may_read org (ids ++ more) v ≡ true → may_read org ids v ≡ true
+may_read_prefix org ids more v n h =
+    let ok : chain_ok org ids ≡ true = ok_prefix org ids more n (grind only (h)) in
+    let r : reads org ids v ≡ true = reads_prefix org ids more v n (grind only (h)) in
+    grind only (ok, r)
+
+pub may_write_prefix : (org : Org) (ids more : List Identity) (v : VaultId) → 0 < length ids
+    → may_write org (ids ++ more) v ≡ true → may_write org ids v ≡ true
+may_write_prefix org ids more v n h =
+    let ok : chain_ok org ids ≡ true = ok_prefix org ids more n (grind only (h)) in
+    let w : writes org ids v ≡ true = writes_prefix org ids more v n (grind only (h)) in
+    grind only (ok, w)
+
+-- What the first identity alone writes, it reads.
+own_write_read : (org : Org) (first : Identity) (k : IdentityKind) (v : VaultId)
+    → own_write first k v ≡ true → own_read org first k v ≡ true
+own_write_read _ _ types.identity-IdentityKind.Person _ h = grind only (h)
+own_write_read _ _ types.identity-IdentityKind.Agent _ h = h
+own_write_read _ _ types.identity-IdentityKind.Team _ h = h
+
+pub writes_reads : (org : Org) (ids : List Identity) (v : VaultId) → writes org ids v ≡ true → reads org ids v ≡ true
+writes_reads _ [] _ h = h
+writes_reads org (first ∷ rest) v h =
+    let cases : (own_write first first.kind v ≡ true) ⊎ (own_write first first.kind v ≡ false) = grind in
+    elim cases [
+      | inl e ↦ grind only (h, own_write_read org first first.kind v e)
+      | inr e ↦ grind only (h, e)
+    ]
+
+-- An index that finds an element is below the length.
+pub some_lt : (xs : List Identity) (j : ℕ) (x : Identity) → get_elem? xs j ≡ Some x → j < length xs
+some_lt [] _ _ e = absurd (grind only e)
+some_lt (_ ∷ _) zero _ _ = grind
+some_lt (_ ∷ xs) (suc j) x e = grind (some_lt xs j x e)
