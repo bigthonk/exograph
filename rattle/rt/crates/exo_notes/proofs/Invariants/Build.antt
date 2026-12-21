@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Build {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use drop, length
+from std.List use map
+from Rattle.exo_notes_rt.specs.Build use
+    link_rows, link_shape, note_links, note_obs, note_rels, note_rows, obs_rows, obs_shape, oversize_rows,
+    rel_rows, rel_shape
+
+abbrev pub build-note_rows : given.build-note_rows-given
+build-note_rows = record {
+  loop-i = λ now.
+      (now.i ≤ length now.notes.now)
+      × (now.out ++ note_rows now.vault.now (drop now.i now.notes.now) ≡ note_rows now.vault.now now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+-- A line is counted at a cut, and a cut is at a byte of the body or at its end, so the
+-- count never passes the byte position; the bytes are at most 8 MiB.
+abbrev pub build-held_lines : given.build-held_lines-given
+build-held_lines = record {
+  loop-i = λ now. (now.k ≤ now.i) × (now.i ≤ now.end + 1) × (now.end ≤ length now.bytes.now)
+      × (length now.bytes.now ≤ 8388608);
+  loop-i-measure = λ now. now.end + 1 - now.i;
+}
+
+abbrev pub build-note_links : given.build-note_links-given
+build-note_links = record {
+  loop-k = λ now. (now.k ≤ length now.anchors.now)
+      × (map link_shape now.out ++ note_links now.note (drop now.k now.anchors.now)
+          ≡ note_links now.note now.anchors.now);
+  loop-k-measure = λ now. length now.anchors - now.k;
+}
+
+abbrev pub build-link_rows : given.build-link_rows-given
+build-link_rows = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (map link_shape now.out ++ link_rows now.i (drop now.i now.notes.now) ≡ link_rows 0 now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-oversize_rows : given.build-oversize_rows-given
+build-oversize_rows = record {
+  loop-i = λ now. (now.i ≤ length now.paths.now)
+      × (now.out ++ oversize_rows now.vault.now (drop now.i now.paths.now)
+          ≡ oversize_rows now.vault.now now.paths.now);
+  loop-i-measure = λ now. length now.paths - now.i;
+}
+
+abbrev pub build-note_obs : given.build-note_obs-given
+build-note_obs = record {
+  loop-k = λ now. (now.k ≤ length now.observations.now)
+      × (map obs_shape now.out ++ note_obs now.note (drop now.k now.observations.now) ≡ note_obs now.note now.observations.now);
+  loop-k-measure = λ now. length now.observations - now.k;
+}
+
+abbrev pub build-obs_rows : given.build-obs_rows-given
+build-obs_rows = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (map obs_shape now.out ++ obs_rows now.i (drop now.i now.notes.now) ≡ obs_rows 0 now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-note_rels : given.build-note_rels-given
+build-note_rels = record {
+  loop-k = λ now. (now.k ≤ length now.pointers.now)
+      × (map rel_shape now.out ++ note_rels now.note (drop now.k now.pointers.now) ≡ note_rels now.note now.pointers.now);
+  loop-k-measure = λ now. length now.pointers - now.k;
+}
+
+abbrev pub build-rel_rows : given.build-rel_rows-given
+build-rel_rows = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (map rel_shape now.out ++ rel_rows now.i (drop now.i now.notes.now) ≡ rel_rows 0 now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}

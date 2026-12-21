@@ -2360,6 +2360,78 @@ fn lines_agree(text: &str) {
     }
 }
 
+/// `held_lines`, which cuts the bytes at line feeds, against the twin's reading of the
+/// same bytes: `exo_vault::text::split_lines` of the lossy text, each line `trim_end`ed,
+/// numbered from 1. The wanted texts are those of every `every`-th line from the first,
+/// the empty line (so an extra empty line at the end shows), and one text that is not a
+/// line; a line whose text is not wanted must not be found.
+#[unconfined]
+fn held_lines_agree(bytes: &[u8], every: usize) {
+    assert!(every > 0);
+    let text = String::from_utf8_lossy(bytes);
+    let lines = exo_vault::text::split_lines(&text);
+    let mut wanted: build::BTreeSet<&str> = build::BTreeSet::new();
+    let n = lines.len();
+    assert!(n < 1000);
+    let mut k = 0usize;
+    while k < n && k < lines.len() {
+        if k % every == 0 {
+            wanted.insert(lines[k].trim_end());
+        }
+        k += 1;
+    }
+    wanted.insert("");
+    wanted.insert("not a line of any sample");
+    let mut expected: build::BTreeMap<String, Vec<u32>> = build::BTreeMap::new();
+    k = 0;
+    while k < n && k < lines.len() {
+        let line = lines[k].trim_end();
+        if wanted.contains(line) {
+            let at = k as u32 + 1;
+            match expected.get_mut(line) {
+                Some(list) => list.push(at),
+                None => {
+                    let mut list: Vec<u32> = Vec::new();
+                    list.push(at);
+                    expected.insert(String::from(line), list);
+                }
+            }
+        }
+        k += 1;
+    }
+    assert!(bytes.len() <= 8388608);
+    let ours = build::held_lines(bytes, &wanted);
+    assert!(ours == expected);
+}
+
+#[test]
+#[unconfined]
+fn held_lines_are_the_twins() {
+    let samples: [&[u8]; 15] = [
+        b"",
+        b"\n",
+        b"\n\n",
+        b"a",
+        b"a\n",
+        b"a\r\nb\r\n",
+        b"a\n\nb\n\n\n",
+        b" a \n\ta\t\r\na",
+        b"x\xff\ny\n\xe2\x82\nx\xff  \n",
+        b"\xe2\x82\n\xe2\x82\xac\n\xf0\x9f\x98",
+        b"same\nother\nsame  \nsame\r\n",
+        b"\r\n\r\n\r",
+        b"a\xc2\xa0\n\xe3\x80\x80\nb\xe2\x80\x83\n\xe2\x80\x83",
+        b"\r\r\nx\r\r\n",
+        b"a\rb\nkept\na\rb \n",
+    ];
+    let mut i = 0usize;
+    while i < 15 {
+        held_lines_agree(samples[i], 1);
+        held_lines_agree(samples[i], 2);
+        i += 1;
+    }
+}
+
 #[unconfined]
 fn note_tokens_agree(title: &str, text: &str, front: usize) {
     let (ours_title, ours_body) = crate::text::note_tokens(title.as_bytes(), text.as_bytes(), front);
@@ -4350,7 +4422,13 @@ fn load_agrees_with_the_twin() {
     std::os::unix::fs::PermissionsExt::set_mode(&mut closed_perms, 0);
     std::fs::set_permissions(&closed, closed_perms).unwrap();
 
-    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&native_root);
+    let (ours_vaults, ours_skipped, ours_unlistable) = match load::vaults_on_disk(&native_root) {
+        Ok(listed) => listed,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
     let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
     assert!(ours_skipped == twin_skipped);
     assert!(ours_unlistable == twin_unlistable);
@@ -4434,7 +4512,13 @@ fn load_agrees_with_the_twin() {
             return;
         }
     };
-    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&native_root);
+    let (ours_vaults, ours_skipped, ours_unlistable) = match load::vaults_on_disk(&native_root) {
+        Ok(listed) => listed,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
     let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
     assert!(ours_vaults.len() == 0);
     assert!(ours_vaults.len() == twin_vaults.len());
