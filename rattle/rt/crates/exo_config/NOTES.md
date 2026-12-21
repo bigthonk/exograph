@@ -11,7 +11,7 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
 The crate is 6,462 lines of code besides the tests (1,156), the differential tests
-(839) and the corpus (1,287). The specs are 630 lines and the proofs 2,905. A later
+(839) and the corpus (1,287). The specs are 630 lines and the proofs 2,907. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).

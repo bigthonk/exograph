@@ -239,9 +239,9 @@ impl Config {
     /// the configuration reads from it: the table is at most `TABLE_DEPTH_LIMIT` deep,
     /// a missing or empty `[index]`, `[fetch]` or `[hosted]` gives the default, and the
     /// organisation is the string under `organisation` (`named`: the key is there and
-    /// holds it), on one line. Each setting is
-    /// the number its table holds (`settings`), or its default when the table is
-    /// missing or empty. The repository ids are unique.
+    /// holds it), on one line. Each setting is the number its table holds
+    /// (`settings`), or its default when the table is missing or empty. The
+    /// repository ids are unique.
     pub fn parse(text: &str) -> Result<Config>
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }

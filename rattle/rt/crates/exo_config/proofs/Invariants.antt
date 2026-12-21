@@ -394,6 +394,8 @@ document-impl-Builder-a-on_key = record {
     × ((solid_from now.self.old.events.now now.self.old.at ≡ Some types.events-EventKind.KeySep)
         ⊎ (waiting_after false (take now.self.old.at now.self.old.events.now) ≡ true))
     × (now.last ≡ None → now.current ≡ None → ⊥)
+    -- The ghost `Builder::keys` is not among a loop step's facts, so the loop
+    -- carries it from `keys_closed()`.
     × KeysClosed now.self.old.events.now;
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }

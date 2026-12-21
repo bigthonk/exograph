@@ -22,10 +22,10 @@
 //! A `Config` from `parse` carries the table it was read from as a ghost
 //! (`Config::document`, a `Seen<Table>` that takes no space at run time). A
 //! successful `Config::parse` ensures that that table has an `organisation` key
-//! and the organisation is the string under it, that a missing or empty `[index]`, `[fetch]` or
-//! `[hosted]` table in it gives `DEFAULT_MAX_TEXT_BYTES`, `DEFAULT_POLL_SECONDS` or
-//! `DEFAULT_COMMIT_SECONDS`, that a set one gives the number it holds, and that the
-//! table is within `TABLE_DEPTH_LIMIT`. It also has a one-line organisation and
+//! and the organisation is the string under it, that a missing or empty
+//! `[index]`, `[fetch]` or `[hosted]` table in it gives `DEFAULT_MAX_TEXT_BYTES`,
+//! `DEFAULT_POLL_SECONDS` or `DEFAULT_COMMIT_SECONDS`, that a set one gives the
+//! number it holds, and that the table is within `TABLE_DEPTH_LIMIT`. It also has a one-line organisation and
 //! unique repository ids. `Integer::to_natural` reads that number digit by digit,
 //! with a contract that names it.
 //!
