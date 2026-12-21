@@ -13,10 +13,10 @@ from Rattle.exo_diff_rt.crate.given use
     myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
     myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
-    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given
+    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given, post-find_next_change-given
 from Rattle.exo_diff_rt.specs use
     below_upto, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
-    no_nl, scanned, sound_upto, split_lines
+    falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -147,26 +147,67 @@ blame-impl-Heap-K-V-sift_up generics = record {
 
 abbrev pub post-impl-Post-run {𝓁} : post-impl-Post-run-given {𝓁, _}
 post-impl-Post-run = record {
-  loop-self = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × post_weak now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_end now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-self-measure = λ now. now.budget.left;
-  loop-size_unexpanded = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-size_unexpanded = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
+        now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-size_unexpanded-measure = λ now. now.budget.left;
-  loop-self-2 = λ now. now.budget.old.left ≤ now.size_left;
+  loop-self-2 = λ now. (now.budget.old.left ≤ now.size_left)
+      × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
+        now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-self-2-measure = λ now. now.budget.left;
   loop-self-3 = λ now.
       (now.budget.old.left ≤ now.size_left)
       × ((0 < now.down_steps) → (now.budget.old.left < now.size_left))
-      × ((now.down_steps ≡ 0) → (now.self.old.hunk ≡ now.self-initial.old.hunk));
+      × ((now.down_steps ≡ 0) → (now.self.old.hunk ≡ now.self-initial.old.hunk))
+      × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
+        now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-self-3-measure = λ now. now.budget.left;
-  loop-self-then-is_modification = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self-then-is_modification = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
+        now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-self-then-is_modification-measure = λ now. now.budget.left;
-  loop-steps = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-steps = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
+        now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
+      × (now.self.old.removed ≡ now.self-initial.old.removed)
+      × (now.self.old.added.new ≡ now.self-initial.old.added.new)
+      × (length now.self.old.tokens.now ≡ length now.self.old.added.old)
+      × (falses now.self.old.added.old ≡ falses now.self-initial.old.added.old);
   loop-steps-measure = λ now. now.steps;
 }
 
 abbrev pub post-impl-Post-next_hunk {𝓁} : post-impl-Post-next_hunk-given {𝓁, _}
 post-impl-Post-next_hunk = record {
-  loop-off_before = λ now. now.off_before ≤ now.off;
+  loop-off_before = λ now. (now.off_before ≤ now.off)
+    × (now.self.old.hunk.b_end ≤ length now.self.old.removed.now)
+    × (falses (drop now.self.old.hunk.b_end now.self.old.removed.now) + now.off_before
+        ≡ falses (drop now.self.old.hunk.a_end now.self.old.added.old))
+    × ((now.off_before < now.off) ⊎ starts_at now.self.old.removed.now now.self.old.hunk.b_end)
+    × (now.self.old.added ≡ now.self-initial.old.added) × (now.self.old.removed ≡ now.self-initial.old.removed)
+    × (now.self.old.tokens ≡ now.self-initial.old.tokens) × (now.self.old.hunk.a_end ≡ now.self-initial.old.hunk.a_end);
   loop-off_before-measure = λ now.
       ((now.off - now.off_before) * (length now.self.removed.now + 1))
       + (length now.self.removed.now - now.self.hunk.b_end);
@@ -247,7 +288,8 @@ myers-impl-Myers-run = record {
 
 abbrev pub post-find_hunk_start {𝓁} : post-find_hunk_start-given {𝓁, _}
 post-find_hunk_start = record {
-  loop-start = λ now. ⊤;
+  loop-start = λ now. (now.start ≤ now.pos) × (now.pos ≤ length now.changes.now)
+    × run_true now.changes.now now.start now.pos;
   loop-start-measure = λ now. now.start;
 }
 
@@ -336,7 +378,8 @@ post-best_slider_end = record {
 
 abbrev pub post-find_hunk_end {𝓁} : post-find_hunk_end-given {𝓁, _}
 post-find_hunk_end = record {
-  loop-end = λ now. (now.pos ≤ now.end) × (now.end ≤ length now.changes.now);
+  loop-end = λ now. (now.pos ≤ now.end) × (now.end ≤ length now.changes.now)
+    × run_true now.changes.now now.pos now.end;
   loop-end-measure = λ now. length now.changes - now.end;
 }
 
@@ -372,4 +415,9 @@ lines-intern_sorted = record {
   loop-i-2 = λ now. (length now.tokens ≡ length now.all.now)
     × firsts_sound (lines_now now.all.now) now.first
     × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
+}
+
+abbrev pub post-find_next_change {𝓁} : post-find_next_change-given {𝓁, _}
+post-find_next_change = record {
+  loop-i = λ now. run_false now.changes.now now.pos now.i;
 }

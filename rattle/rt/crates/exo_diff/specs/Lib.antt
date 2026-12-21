@@ -194,6 +194,56 @@ search_ok dmin kmin kmax dmax =
 abbrev pub at_elem : {A : Type 0} → List A → ℕ → A → Type 0
 at_elem xs i x = get_elem? xs i ≡ Some x
 
+-- ---- Unchanged lines pair up
+
+-- How many entries are false: unchanged lines, in a side's change marks.
+unfoldable pub falses : List Bool → ℕ
+falses [] = 0
+falses (b ∷ bs) = cond b (falses bs) (falses bs + 1)
+
+-- The mark at `k`, unset past the end. Clauses cannot name `get_or` directly.
+abbrev pub mark_at : List Bool → ℕ → Bool
+mark_at xs k = get_or xs k false
+
+-- Marks `lo..hi` are all unset.
+abbrev pub run_false : List Bool → ℕ → ℕ → Type 0
+run_false xs lo hi = (k : ℕ) → lo ≤ k → k < hi → get_or xs k false ≡ false
+
+-- Marks `lo..hi` are all set.
+abbrev pub run_true : List Bool → ℕ → ℕ → Type 0
+run_true xs lo hi = (k : ℕ) → lo ≤ k → k < hi → get_or xs k false ≡ true
+
+-- A run of marks that ends at `e` cannot grow at its end.
+abbrev pub ends_at : List Bool → ℕ → Type 0
+ends_at xs e = e < length xs → get_or xs e false ≡ false
+
+-- A run of marks that starts at `s` cannot grow at its start.
+abbrev pub starts_at : List Bool → ℕ → Type 0
+starts_at xs s = 0 < s → get_or xs (s - 1) false ≡ false
+
+-- The cursors are in bounds, as many unchanged lines follow each, and both sides have as
+-- many unchanged lines.
+abbrev pub post_paired : List Bool → List Bool → ℕ → ℕ → Type 0
+post_paired added removed a_end b_end =
+    (a_end ≤ length added) × (b_end ≤ length removed)
+    × (falses (drop a_end added) ≡ falses (drop b_end removed)) × (falses added ≡ falses removed)
+
+-- Before `next_hunk`: paired cursors, which are either both at the start or each at the
+-- end of a run.
+abbrev pub post_weak : List Bool → List Bool → ℕ → ℕ → Type 0
+post_weak added removed a_end b_end =
+    post_paired added removed a_end b_end
+    × (((a_end ≡ 0) × (b_end ≡ 0)) ⊎ (ends_at added a_end × ends_at removed b_end))
+
+-- A hunk in step on both sides: paired cursors at the ends of two whole runs of marks.
+abbrev pub post_strong : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+post_strong added removed a_start a_end b_start b_end =
+    post_paired added removed a_end b_end
+    × (a_start ≤ a_end) × (b_start ≤ b_end)
+    × run_true added a_start a_end × run_true removed b_start b_end
+    × ends_at added a_end × ends_at removed b_end
+    × starts_at added a_start × starts_at removed b_start
+
 -- Among the first `n` tokens, equal tokens stand for equal lines.
 abbrev pub sound_upto : List (List ℕ) → List ℕ → ℕ → Type 0
 sound_upto lines tokens n =
