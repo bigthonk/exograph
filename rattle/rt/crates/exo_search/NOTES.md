@@ -238,10 +238,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `line_pass` would need that `None` clause (or one for `is_match_with`'s `false`) on
   each line; and `required_pass` would also need that every line the program accepts
   a match in holds one of the term's required literals (`required_literals` has no
-  such spec). That a regex term matches the lines `exo_regex_rt` matches is checked by the owed tests:
-  every generated expression that compiles, on every line, against the twin's
-  independent Rust `exo_regex` engine (and both engines refuse the same expressions).
-  The fast path is checked against the engine through `terms_matching` on every line
+  such spec). That a regex term matches the lines `exo_regex_rt` matches is checked
+  by the owed tests: every generated expression that compiles, on every line, against
+  the twin's independent Rust `exo_regex` engine (and both engines refuse the same
+  expressions). The fast path is checked against the engine through `terms_matching` on every line
   in the noise test, and for single-literal expressions in the planner test. The
   differential tests also check it, comparing `match_text` with the twin's on the Rust
   engine. `terms_matching` (the path and name boost) still decides a regex term with
