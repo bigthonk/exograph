@@ -2,9 +2,11 @@
 -- holds.
 
 from RattleGenerated.Prelude use
-    List, None, Option, Some, cond, leb, ltb, ℕ, ℤ, pos, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌,
-    ◌≤◌, ◌≤ℤ◌
-from RattleIntegers.Integer use leb_ℤ, ◌/ℤ◌
+    Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, true, ℕ, ℤ, pos, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌, ◌≤◌, ◌≤ℤ◌, ◌||◌
+from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ◌/ℤ◌, ◌%ℤ◌
+from native.List use get_elem?, length
+from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate
 
 -- Within 2^20 of year 0, either way.
 abbrev pub small_year : ℤ → Type 0
@@ -62,3 +64,86 @@ days_from_civil year month day =
     let y = march_year year month in
     let era = era_of y in
     era *ℤ pos 146097 +ℤ day_of_era (y -ℤ era *ℤ pos 400) (day_of_year month day) -ℤ pos 719468
+
+-- ---- Real dates: the day is one that the month has.
+
+-- A Gregorian leap year: divisible by 4, and not by 100 unless by 400.
+abbrev pub is_leap : ℤ → Bool
+is_leap y = cond (eqb_ℤ (y %ℤ pos 400) (pos 0)) true (cond (eqb_ℤ (y %ℤ pos 100) (pos 0)) false (eqb_ℤ (y %ℤ pos 4) (pos 0)))
+
+-- The days of `month` in `year`, and 0 for a month that is not 1 to 12.
+abbrev pub days_in_month : ℤ → ℕ → ℕ
+days_in_month y m =
+    cond (eqb m 2) (cond (is_leap y) 29 28)
+      (cond (eqb m 4 || eqb m 6 || eqb m 9 || eqb m 11) 30 (cond (leb 1 m) (cond (leb m 12) 31 0) 0))
+
+-- A month of 1 to 12 and a day that it has.
+abbrev pub real_date : ℤ → ℕ → ℕ → Type 0
+real_date y m d = (1 ≤ m) × (m ≤ 12) × (1 ≤ d) × (d ≤ days_in_month y m)
+
+-- What `NoteDate::parse` gives beyond `valid_date`: a day that the month has.
+abbrev pub real_note_date : ℕ → Option ℕ → Option ℕ → Type 0
+real_note_date year (Some m) (Some d) = d ≤ days_in_month (pos year) m
+real_note_date _ _ _ = ⊤
+
+-- The days of the year of an era that starts on March 1 of year `yoe` of the era: 366
+-- when the February it ends with has a 29th. That February is in year `yoe + 1`, and a
+-- year and the same year of another era are leap years alike.
+abbrev pub march_year_days : ℤ → ℤ
+march_year_days yoe = cond (is_leap (yoe +ℤ pos 1)) (pos 366) (pos 365)
+
+-- The days of a month in a year that starts on March 1, as the month arithmetic sees
+-- it: 31 or 30, and 30 for February, whose real length the year's length bounds.
+abbrev pub march_month_days : ℕ → ℕ
+march_month_days m = (153 * (march_month m + 1) + 2) / 5 - (153 * march_month m + 2) / 5
+
+-- ---- What `NoteDate::parse` reads, step by step as the reference does: four, seven or
+-- ten bytes; a year of four digits; then `-` and a month of 1 to 12; then `-` and a day
+-- that the month has.
+
+-- The value of an ASCII digit, if the byte is one.
+abbrev pub digit_value : Option ℕ → Option ℕ
+digit_value None = None
+digit_value (Some c) = cond (leb 48 c) (cond (leb c 57) (Some (c - 48)) None) None
+
+abbrev pub two_of : Option ℕ → Option ℕ → Option ℕ
+two_of (Some hi) (Some lo) = Some (hi * 10 + lo)
+two_of _ _ = None
+
+-- The number the two ASCII digits at `i` spell.
+abbrev pub two_at : List ℕ → ℕ → Option ℕ
+two_at xs i = two_of (digit_value (get_elem? xs i)) (digit_value (get_elem? xs (i + 1)))
+
+abbrev pub dash_at : List ℕ → ℕ → Bool
+dash_at xs i = elim (get_elem? xs i) [ None ↦ false | Some c ↦ eqb c 45 ]
+
+abbrev pub day_of : ℕ → ℕ → Option ℕ → Option NoteDate
+day_of y m None = None
+day_of y m (Some d) =
+    cond (leb 1 d) (cond (leb d (days_in_month (pos y) m)) (Some (record { year = y; month = Some m; day = Some d })) None) None
+
+abbrev pub month_of : List ℕ → ℕ → Option ℕ → Option NoteDate
+month_of s y None = None
+month_of s y (Some m) =
+    cond (leb 1 m) (cond (leb m 12)
+      (cond (eqb (length s) 10)
+        (cond (dash_at s 7) (day_of y m (two_at s 8)) None)
+        (Some (record { year = y; month = Some m; day = None })))
+      None) None
+
+abbrev pub year_of : List ℕ → Option ℕ → Option ℕ → Option NoteDate
+year_of s (Some hi) (Some lo) =
+    cond (leb 7 (length s))
+      (cond (dash_at s 4) (month_of s (hi * 100 + lo) (two_at s 5)) None)
+      (Some (record { year = hi * 100 + lo; month = None; day = None }))
+year_of s _ _ = None
+
+abbrev pub parse_date : List ℕ → Option NoteDate
+parse_date s =
+    cond (eqb (length s) 4 || eqb (length s) 7 || eqb (length s) 10) (year_of s (two_at s 0) (two_at s 2)) None
+
+-- The length of a date's text: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+abbrev pub date_width : Option ℕ → Option ℕ → ℕ
+date_width None _ = 4
+date_width (Some _) None = 7
+date_width (Some _) (Some _) = 10

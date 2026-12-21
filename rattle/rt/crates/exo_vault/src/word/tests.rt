@@ -10,7 +10,8 @@ use super::*;
 #[unconfined]
 fn the_table_is_sorted_and_its_ranges_are_apart() {
     let mut before = 0x7f;
-    for (first, last) in WORD_RANGES {
+    for i in 0..RANGES {
+        let (first, last) = (WORD_FIRST[i], WORD_LAST[i]);
         assert!(before < first && first <= last, "{first:#x}..{last:#x}");
         before = last;
     }

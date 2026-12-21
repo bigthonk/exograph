@@ -1,0 +1,51 @@
+-- Why `word::is_word_char` answers `specs.is_word`: a range that holds the character
+-- stays among the ranges tried as more are tried.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, ℕ, false, true, leb, inl, inr, refl, length, [], ◌∷◌, ◌++◌, ◌≡◌, ◌≤◌, ◌/◌
+from native.List use drop, get_elem?, length-drop, get_elem?-eq-none
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌
+from Rattle.core.specs.Text.Utf8 use IsFirst, encode
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.exo_vault_rt.specs use ranges_below
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from std.Path use subst
+
+pub ranges-mono : (k n c : ℕ) → k ≤ n → ranges_below k c ≡ true → ranges_below n c ≡ true
+ranges-mono k zero c le h = grind (le, h)
+ranges-mono k (suc n) c le h = elim (bool-cases (leb k n)) [
+    inl below ↦
+      let ih = ranges-mono k n c (grind (below)) h in
+      grind (ih)
+  | inr above ↦
+      let same : k ≡ suc n = grind only (le, above) in
+      subst (λ j. ranges_below j c ≡ true) same h
+  ]
+
+-- ---- `\b`: where a character starts.
+
+pub get-drop : (xs : List ℕ) (p : ℕ) → get_elem? xs p ≡ get_elem? (drop p xs) 0
+get-drop [] p = grind
+get-drop (x ∷ r) zero = refl
+get-drop (x ∷ r) (suc p) = get-drop r p
+
+-- The first byte of a character is not one that continues a character.
+pub encode-head : (c : ℕ) (rest : List ℕ) (b : ℕ) → get_elem? (encode c ++ rest) 0 ≡ some b → b / 64 ≡ 2 → ⊥
+encode-head c rest b first cont = grind (first, cont)
+
+-- No character is first in an empty text.
+pub empty-no-first : (c : ℕ) (rest : List ℕ) → IsFirst [] c rest → ⊥
+empty-no-first c rest it = let len = encode_length c in grind (it.1, len)
+
+-- A character starts at `p` only where `p` is a boundary of the text.
+pub first-boundary : (xs : List ℕ) (p c : ℕ) (rest : List ℕ) → IsFirst (drop p xs) c rest → IsBoundary xs p
+first-boundary xs p c rest it =
+  let len = encode_length c in
+  let le : p ≤ length xs = grind (it.1, len, length-drop p xs) in
+  (le, λ byte _ at. encode-head c rest byte (sym (ap (λ ys. get_elem? ys 0) it.1) ∙ sym (get-drop xs p) ∙ at))
+
+-- The end of a text is a boundary.
+pub end-boundary : (xs : List ℕ) → IsBoundary xs (length xs)
+end-boundary xs = (grind, λ byte _ at. grind (at, get_elem?-eq-none xs {n = length xs} (grind)))
