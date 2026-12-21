@@ -1122,3 +1122,132 @@ fn an_executor_error_prints_as_exo_mcp_prints_it() {
     let huge = exo_mcp::ToolError::new(&"c".repeat(300_000), "m");
     assert_eq!(native_mcp_text(&huge), crate::error::OVER_CAP);
 }
+
+/// The tools behind `exo_cli_rt`'s seam (`crate::Source`, the IO shell in
+/// `source.rt`) answer every call of the corpus that the twin's validation accepts as
+/// the twin's `Tools::run` answers it, with no caller, a local one and a credential's:
+/// the call is converted to the twin's values and back without a change.
+#[unconfined]
+#[partial]
+#[test]
+fn the_source_answers_through_the_native_seam_as_the_twin() {
+    let dir = root("source");
+    let config = exo_config::Config::parse(CONFIG).unwrap();
+    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    let source = crate::Source::new();
+    let mut ours = exo_cli_rt::ToolSource::open(&source, &dir, &native_config);
+    let mut twin_tools = exo_tools::Tools::new();
+    // A local caller, and a credential's two-step chain, each built on both sides by
+    // hand, so that the seam's own conversion is what is tested.
+    let twin_callers = [
+        exo_access::Caller::local(exo_access::Chain::parse("person:blake").unwrap()),
+        exo_access::Caller {
+            chain: exo_access::Chain::parse("person:alex > agent:bot").unwrap(),
+            trust: exo_access::IdentityTrust::Credential,
+            credential: Some("cred-1".to_string()),
+        },
+    ];
+    let native_callers = [
+        exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:blake").ok().unwrap()),
+        exo_access_rt::Caller {
+            chain: exo_access_rt::Chain::parse("person:alex > agent:bot").ok().unwrap(),
+            trust: exo_access_rt::IdentityTrust::Credential,
+            credential: Some("cred-1".to_string()),
+        },
+    ];
+    let session = exo_cli_rt::SessionInfo { root_dir: &dir, config: &native_config };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let mut compared = 0usize;
+    for (tool, args) in corpus() {
+        // note_append's answer holds the session's random id.
+        if tool == "note_append" {
+            continue;
+        }
+        let validated = match twin_validate(&theirs, &tool, &args) {
+            Ok(validated) => validated,
+            Err(_) => continue,
+        };
+        let given = rt_map(&args);
+        let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+        for which in [None, Some(0usize), Some(1usize)] {
+            let twin_caller = match which {
+                Some(i) => Some(&twin_callers[i]),
+                None => None,
+            };
+            let native_caller = match which {
+                Some(i) => Some(&native_callers[i]),
+                None => None,
+            };
+            let twin = twin_tools.run(&tool, &validated, &args, twin_caller, None, &dir, &config);
+            let native = exo_cli_rt::ToolSet::call(&mut ours, &tool, &rt_map(&validated), native_caller, &context, &session);
+            let native = match native {
+                Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                Some(Err(e)) => Some(Err(twin_error(&e))),
+                None => None,
+            };
+            let twin_text = twin.as_ref().map(outcome_text);
+            assert_eq!(native.as_ref().map(outcome_text), twin_text, "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+            compared += 1;
+        }
+    }
+    assert_eq!(exo_cli_rt::ToolSet::role(&ours), "reader");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(compared > 100, "{compared}");
+}
+
+/// A session, a `sync` or a server whose `exograph.toml` changed between the native
+/// read and the shell's own read does not run on either: every call is `internal`
+/// with why and `sync` fails with it. The set is still the twin's: the indexer while
+/// a server runs, else a reader.
+#[unconfined]
+#[partial]
+#[test]
+fn a_config_that_changed_while_opening_is_not_used() {
+    let dir = root("changed");
+    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    assert!(crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
+    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
+    assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
+    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"HEAD\"]")).unwrap();
+    assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
+    // An agent: the same file is the same, and a ceiling that changed is not.
+    let with_agent = format!("{CONFIG}\n[agents.bot]\nowner = \"person:alex\"\nceiling = [\"org\", \"person\"]\n");
+    std::fs::write(dir.join("exograph.toml"), &with_agent).unwrap();
+    let agent_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    assert_eq!(agent_config.agents.len(), 1);
+    assert!(crate::source::same_config(&agent_config, &exo_config::Config::load(&dir).unwrap()));
+    std::fs::write(dir.join("exograph.toml"), with_agent.replace("[\"org\", \"person\"]", "[\"org\"]")).unwrap();
+    assert!(!crate::source::same_config(&agent_config, &exo_config::Config::load(&dir).unwrap()));
+    // While a server runs, a session whose read fails is still the server's: it has
+    // the indexer's role.
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    let source = crate::Source::new();
+    exo_cli_rt::ToolSource::start_serving(&source, &dir, &native_config);
+    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
+    let serving_role = exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(&source, &dir, &native_config));
+    exo_cli_rt::ToolSource::stop_serving(&source);
+    assert_eq!(serving_role, "indexer");
+
+    let mut set = exo_cli_rt::ToolSource::open(&source, &dir, &native_config);
+    let given = exo_json_rt::Map::new();
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    let session = exo_cli_rt::SessionInfo { root_dir: &dir, config: &native_config };
+    match exo_cli_rt::ToolSet::call(&mut set, "status", &given, None, &context, &session) {
+        Some(Err(e)) => {
+            assert_eq!(e.code, "internal");
+            assert_eq!(e.message, format!("config: {}", crate::source::CONFIG_CHANGED));
+        }
+        _ => panic!("a changed config was used"),
+    }
+    assert_eq!(exo_cli_rt::ToolSet::role(&set), "reader");
+    match exo_cli_rt::ToolSource::sync(&source, &dir, &native_config, false, None) {
+        Some(Err(e)) => {
+            assert_eq!(e.code, "internal");
+            assert_eq!(e.message, format!("config: {}", crate::source::CONFIG_CHANGED));
+        }
+        _ => panic!("sync ran on a changed config"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

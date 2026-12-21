@@ -15,6 +15,7 @@
 //! the root has no `exograph.toml`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use exo_access::{Error, Result, caller_from_flags};
 use exo_config::Config;
@@ -64,11 +65,36 @@ impl InitEnv {
     }
 }
 
-/// A root that is open: its directory, absolute, and its config.
+/// A root that is open: its directory, absolute, and its config, as both parsers read
+/// it ([`load_config`]).
 #[derive(Clone)]
 pub struct OpenRoot {
     pub dir: PathBuf,
     pub config: Config,
+    /// The same `exograph.toml` as `exo_config_rt` parses it: what the tool seam is
+    /// given. Shared, since `exo_config_rt::Config` has no `Clone`.
+    pub native: Arc<exo_config_rt::Config>,
+}
+
+/// Reads `<root>/exograph.toml` once and parses the text with both `exo_config` and
+/// `exo_config_rt`, so that the two configs are of the same file. A file that cannot
+/// be read, or that `exo_config` refuses, is answered as `exo_config::Config::load`
+/// answers it. Should `exo_config_rt` refuse a text that `exo_config` took (their
+/// differential tests say it does not), its error is given as `exo_config` gives a
+/// config error, or as `internal`.
+#[unconfined]
+pub fn load_config(dir: &Path) -> Result<(Config, Arc<exo_config_rt::Config>)> {
+    let path = dir.join(exo_config::FILE_NAME);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) => return Err(Error::io(format!("read {}", path.display()), e)),
+    };
+    let config = Config::parse(&text)?;
+    match exo_config_rt::Config::parse(&text) {
+        Ok(native) => Ok((config, Arc::new(native))),
+        Err(exo_access_rt::Error::Config(message)) => Err(Error::config(message)),
+        Err(e) => Err(Error::internal(e.message())),
+    }
 }
 
 impl OpenRoot {
@@ -86,7 +112,7 @@ pub fn open_root(dir: &Path) -> Result<OpenRoot> {
     if !dir.join(exo_config::FILE_NAME).exists() {
         return Err(Error::config(init_plan::no_root_message(&dir.display().to_string())));
     }
-    let config = Config::load(dir)?;
+    let (config, native) = load_config(dir)?;
     // The write crate makes the directory absolute, as the reference's `Root::open`.
     let write_config = config.write_config();
     let state = exo_write::store::RootState::new();
@@ -94,7 +120,7 @@ pub fn open_root(dir: &Path) -> Result<OpenRoot> {
         Ok(root) => root.dir().to_path_buf(),
         Err(e) => return Err(Error::internal(e.to_string())),
     };
-    Ok(OpenRoot { dir: absolute, config })
+    Ok(OpenRoot { dir: absolute, config, native })
 }
 
 #[unconfined]

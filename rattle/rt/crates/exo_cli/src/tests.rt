@@ -1074,18 +1074,18 @@ impl ToolSet for OneTool {
     fn call(
         &mut self,
         name: &str,
-        _args: &Map,
-        _caller: Option<&exo_access::Caller>,
-        _context: &exo_mcp::CallContext<'_>,
+        _args: &exo_json_rt::Map,
+        _caller: Option<&exo_access_rt::Caller>,
+        _context: &exo_mcp_rt::CallContext<'_>,
         session: &SessionInfo<'_>,
-    ) -> Option<exo_mcp::ToolResult> {
+    ) -> Option<exo_mcp_rt::ToolResult> {
         match name {
-            "read" => Some(Ok(object(vec![
+            "read" => Some(Ok(crate::tools::value_to_rt(&object(vec![
                 ("text", Value::from("x".repeat(400_000))),
                 ("b", Value::from(session.config.principal.as_str())),
                 ("a", Value::from(1u64)),
-            ]))),
-            "history" => Some(Err(exo_mcp::ToolError::not_found(&format!(
+            ])))),
+            "history" => Some(Err(exo_mcp_rt::ToolError::not_found(&format!(
                 "no file at {}/vaults/org/x.md",
                 session.root_dir.display()
             )))),
@@ -1105,7 +1105,7 @@ impl ToolSource for OneSource {
     type Set = OneTool;
 
     #[unconfined]
-    fn open(&self, _root_dir: &Path, _config: &exo_config::Config) -> OneTool {
+    fn open(&self, _root_dir: &Path, _config: &exo_config_rt::Config) -> OneTool {
         OneTool
     }
 
@@ -1115,21 +1115,21 @@ impl ToolSource for OneSource {
     fn sync(
         &self,
         root_dir: &Path,
-        _config: &exo_config::Config,
+        _config: &exo_config_rt::Config,
         fetch: bool,
         repo: Option<&str>,
-    ) -> Option<Result<crate::SyncDone, exo_mcp::ToolError>> {
+    ) -> Option<Result<crate::SyncDone, exo_mcp_rt::ToolError>> {
         let ok = match repo {
             Some("a/b") => true,
             Some("bad/x") => false,
-            Some(other) => return Some(Err(exo_mcp::ToolError::not_found(&format!("no such repository: {other}")))),
+            Some(other) => return Some(Err(exo_mcp_rt::ToolError::not_found(&format!("no such repository: {other}")))),
             None => return None,
         };
         let mut notes = Vec::new();
         if fetch {
             notes.push("no fetching here".to_string());
         }
-        let report = object(vec![("z", Value::from(root_dir.is_absolute())), ("ok", Value::Bool(ok))]);
+        let report = crate::tools::value_to_rt(&object(vec![("z", Value::from(root_dir.is_absolute())), ("ok", Value::Bool(ok))]));
         Some(Ok(crate::SyncDone { report, notes }))
     }
 }
@@ -1223,7 +1223,7 @@ fn a_stdio_session_in_process() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as reader\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -1291,11 +1291,11 @@ impl ToolSet for HookSet {
     fn call(
         &mut self,
         _name: &str,
-        _args: &Map,
-        _caller: Option<&exo_access::Caller>,
-        _context: &exo_mcp::CallContext<'_>,
+        _args: &exo_json_rt::Map,
+        _caller: Option<&exo_access_rt::Caller>,
+        _context: &exo_mcp_rt::CallContext<'_>,
         _session: &SessionInfo<'_>,
-    ) -> Option<exo_mcp::ToolResult> {
+    ) -> Option<exo_mcp_rt::ToolResult> {
         None
     }
 
@@ -1309,7 +1309,7 @@ impl ToolSource for HookSource {
     type Set = HookSet;
 
     #[unconfined]
-    fn open(&self, _root_dir: &Path, _config: &exo_config::Config) -> HookSet {
+    fn open(&self, _root_dir: &Path, _config: &exo_config_rt::Config) -> HookSet {
         self.note("open");
         let mut running = false;
         for event in self.events() {
@@ -1323,7 +1323,7 @@ impl ToolSource for HookSource {
     }
 
     #[unconfined]
-    fn start_serving(&self, _root_dir: &Path, _config: &exo_config::Config) {
+    fn start_serving(&self, _root_dir: &Path, _config: &exo_config_rt::Config) {
         self.note("start");
     }
 
@@ -1355,7 +1355,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     let input = format!("{INITIALIZE}\n{INITIALIZED}\n{}\n", call_line(2, "status", "{}"));
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(source.events(), vec!["start", "open", "stop"]);
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {shown} as indexer\n"));
     let answers = lines(&output);
@@ -1374,7 +1374,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     // HTTP: started when it starts to serve, stopped when it is over.
     let source = HookSource::default();
     let log = Lines::default();
-    let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], source.clone(), log.clone()).unwrap();
+    let server = HttpServer::bind(&opened.dir, &opened.native, "127.0.0.1:0", false, &[], source.clone(), log.clone()).unwrap();
     assert_eq!(source.events(), Vec::<&str>::new(), "nothing starts before it serves");
     server.run(StopAtOnce);
     let events = source.events();
@@ -1398,7 +1398,7 @@ fn a_tools_crate_plugs_in_through_the_seam() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as indexer\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -1597,7 +1597,7 @@ fn an_http_session_on_loopback_with_a_credential() {
     )
     .unwrap();
     let log = Lines::default();
-    let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], NoTools, log.clone()).unwrap();
+    let server = HttpServer::bind(&opened.dir, &opened.native, "127.0.0.1:0", false, &[], NoTools, log.clone()).unwrap();
     let addr = server.local_addr();
     assert!(addr.ip().is_loopback() && addr.port() != 0);
     let (tell, told) = std::sync::mpsc::channel();
@@ -1669,7 +1669,7 @@ fn what_cannot_be_served_over_http_is_refused_before_anything_is_bound() {
         for host in hosts {
             allowed.push(host.to_string());
         }
-        match HttpServer::bind(&opened.dir, &opened.config, addr, remote, &allowed, NoTools, Lines::default()) {
+        match HttpServer::bind(&opened.dir, &opened.native, addr, remote, &allowed, NoTools, Lines::default()) {
             Ok(_) => "bound".to_string(),
             Err(e) => format!("{}: {e}", e.code()),
         }
@@ -1714,4 +1714,127 @@ fn the_exit_code_is_0_1_or_2() {
     assert_eq!(code, EXIT_USAGE);
     assert!(out.is_empty());
     assert!(String::from_utf8(err).unwrap().contains("is not valid UTF-8"));
+}
+
+/// A tool set that answers `read` with what the seam handed it, in the native types.
+struct EchoTool;
+
+impl ToolSet for EchoTool {
+    #[unconfined]
+    fn call(
+        &mut self,
+        name: &str,
+        args: &exo_json_rt::Map,
+        caller: Option<&exo_access_rt::Caller>,
+        context: &exo_mcp_rt::CallContext<'_>,
+        session: &SessionInfo<'_>,
+    ) -> Option<exo_mcp_rt::ToolResult> {
+        if name != "read" {
+            return None;
+        }
+        let caller = match caller {
+            Some(c) => Value::from(format!("{} | {} | {:?}", c.chain.text(), c.trust.as_str(), c.credential)),
+            None => Value::Null,
+        };
+        let client = match context.client {
+            Some(c) => Value::from(format!("{} | {}", c.name, c.version)),
+            None => Value::Null,
+        };
+        let id = match context.request_id {
+            exo_mcp_rt::RequestId::Number(n) => Value::from(*n),
+            exo_mcp_rt::RequestId::String(text) => Value::from(format!("text {text}")),
+        };
+        let answer = object(vec![
+            ("args", Value::Object(crate::tools::map_from_rt(args))),
+            ("given", Value::Object(crate::tools::map_from_rt(context.given))),
+            ("caller", caller),
+            ("client", client),
+            ("protocol", Value::from(context.protocol_version.unwrap_or("none"))),
+            ("id", id),
+            ("principal", Value::from(session.config.principal.as_str())),
+            ("root", Value::from(session.root_dir.is_absolute())),
+        ]);
+        Some(Ok(crate::tools::value_to_rt(&answer)))
+    }
+}
+
+struct EchoSource;
+
+impl ToolSource for EchoSource {
+    type Set = EchoTool;
+
+    #[unconfined]
+    fn open(&self, _root_dir: &Path, _config: &exo_config_rt::Config) -> EchoTool {
+        EchoTool
+    }
+}
+
+/// The seam hands a set the call `exo_mcp` validated, in the native types: the
+/// arguments with their defaults, what the caller wrote, the caller (chain, trust,
+/// credential), the client and protocol of `initialize`, the request id (a number and a
+/// string) and the native config of the same file.
+#[test]
+#[unconfined]
+fn the_seam_hands_the_set_the_call_in_native_types() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    // A credential's caller, as an HTTP session has: two steps, trust and credential.
+    let caller = exo_access::Caller {
+        chain: exo_access::Chain::parse("person:dan > agent:claude-code").unwrap(),
+        trust: exo_access::IdentityTrust::Credential,
+        credential: Some("cred-7".to_string()),
+    };
+    let expected_caller = "person:dan > agent:claude-code | credential | Some(\"cred-7\")";
+    let input = format!(
+        "{INITIALIZE}\n{INITIALIZED}\n{}\n{}\n",
+        call_line(2, "read", "{\"note\":\"a\"}"),
+        "{\"jsonrpc\":\"2.0\",\"id\":\"s7\",\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"note\":\"b\"}}}",
+    );
+    let mut output = Vec::new();
+    let mut log = Vec::new();
+    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), Some(caller), &EchoSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    let answers = lines(&output);
+    assert_eq!(answers.len(), 3);
+    for (answer, id, note) in [(&answers[1], json("2"), "a"), (&answers[2], json("\"text s7\""), "b")] {
+        let body = answer.pointer("/result/structuredContent").unwrap();
+        assert_eq!(body.get("caller").unwrap().as_str(), Some(expected_caller));
+        assert_eq!(body.get("client").unwrap().as_str(), Some("test-client | 1.2"));
+        assert_eq!(body.get("protocol").unwrap().as_str(), Some("2025-06-18"));
+        assert_eq!(body.get("id"), Some(&id));
+        assert_eq!(body.get("principal").unwrap().as_str(), Some("dan"));
+        assert_eq!(body.get("root"), Some(&Value::Bool(true)));
+        assert_eq!(body.pointer("/given/note").unwrap().as_str(), Some(note));
+        assert_eq!(body.pointer("/args/note").unwrap().as_str(), Some(note));
+    }
+}
+
+/// The caller and error conversions of the seam keep every field, both ways: the
+/// chain, the trust and the credential (which goes into each write-log entry), and
+/// an error's code, message and members.
+#[test]
+#[unconfined]
+fn the_seam_conversions_keep_every_field() {
+    for (chain, trust, credential) in [
+        ("person:dan", exo_access::IdentityTrust::Local, None),
+        ("person:dan > agent:claude-code", exo_access::IdentityTrust::Credential, Some("cred-7".to_string())),
+        ("person:dan > agent:a > agent:b", exo_access::IdentityTrust::Credential, Some(String::new())),
+    ] {
+        let twin = exo_access::Caller { chain: exo_access::Chain::parse(chain).unwrap(), trust, credential: credential.clone() };
+        let native = crate::tools::caller_to_rt(&twin).unwrap();
+        assert_eq!(native.chain.text(), chain);
+        assert_eq!(native.trust.as_str(), twin.trust.as_str());
+        assert_eq!(native.credential, credential);
+        assert_eq!(crate::tools::caller_from_rt(&native), Some(twin));
+    }
+    let error = exo_mcp::ToolError::invalid("path", "no such path").with("candidates", json("[\"a\",1,-2,2.5,null]"));
+    let native = crate::tools::tool_error_to_rt(&error);
+    assert_eq!((native.code.as_str(), native.message.as_str()), ("invalid_argument", "path: no such path"));
+    let back = crate::tools::tool_error_from_rt(&native);
+    assert_eq!(exo_json::to_string(&back.to_json()), exo_json::to_string(&error.to_json()));
+    for (twin, native) in [
+        (exo_mcp::RequestId::Number(-3), exo_mcp_rt::RequestId::Number(-3)),
+        (exo_mcp::RequestId::String("s7".to_string()), exo_mcp_rt::RequestId::String("s7".to_string())),
+    ] {
+        assert_eq!(crate::tools::request_id_to_rt(&twin), native);
+    }
 }

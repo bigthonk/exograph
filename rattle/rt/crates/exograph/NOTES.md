@@ -9,8 +9,8 @@ The twin's whole `main` is `exo_cli::run_process(exo_tools::Source::new())`: `ex
 skips the program name, turns the arguments into text, parses them, runs the command and
 gives the exit code. This crate does startup, the top of the dispatch and the exit codes
 of what it answers itself in proved `.rt`, and hands every command to the native
-`exo_cli_rt` (`//rt/crates/exo_cli`) with the Rust-dialect `//rust/crates/exo_tools`
-plugged into its seam, as the twin hands them to `exo_cli`.
+`exo_cli_rt` (`//rt/crates/exo_cli`) with `exo_tools_rt::Source` plugged into its seam,
+as the twin hands them to `exo_cli` with `exo_tools`.
 
 ## Dependencies
 
@@ -18,21 +18,14 @@ plugged into its seam, as the twin hands them to `exo_cli`.
 |---|---|
 | `//rt/crates/exo_cli:exo_cli_rt` | the commands (`run_main`, `Platform`, `NoRunner`, `NoSignals`), the version and the usage text |
 | `//rt/crates/exo_config:exo_config_rt` | the root of a command without `--root` (`init::default_root`) |
-| `//rust/crates/exo_tools` | the IO shell: the eight tools, the index and `sync` |
-| `//rust/crates/exo_cli`, `exo_access`, `exo_config`, `exo_json`, `exo_mcp` | named only by `src/tools.rt` (and by the tests) |
+| `//rt/crates/exo_tools:exo_tools_rt` | the eight tools, the index and `sync` (`Source`) |
 
-`exo_tools` implements the seam of the dialect `exo_cli` (`exo_cli::ToolSource`).
-`exo_cli_rt`'s seam (`exo_cli_rt::ToolSource`) is the same seam over the same dialect
-types (`exo_config::Config`, `exo_json::Map`, `exo_access::Caller`,
-`exo_mcp::{CallContext, ToolResult, ToolError}`). So `src/tools.rt`, a Rust-dialect
-module, wraps `exo_tools::Source` and the set it opens, hands every call on unchanged,
-and copies the members of the two structs each seam names for itself (`SessionInfo`
-and `SyncDone`). An adapter has to write those types in its signatures, so it needs
-those crates as direct dependencies; it calls nothing in them. No dialect crate is a
-dependency of anything but that module and the tests. The commands themselves, the
-version, the usage and the default root come from the `rt` crates. The dialect
-`exo_cli` is no longer what runs a command: it is the seam `exo_tools` is written
-against, and the tests' twin.
+The crate names no Rust-dialect crate. `exo_cli_rt`'s tool seam is written in the
+native types (`exo_json_rt`, `exo_access_rt`, `exo_config_rt`, `exo_mcp_rt`), and
+`exo_tools_rt::Source` implements it; the tools under it are still the dialect
+`exo_tools`, which `exo_tools_rt` keeps as its IO shell (`exo_tools_rt/src/source.rt`).
+The dialect `exo_cli`, `exo_config` and `exo_tools` are `test_deps`: the tests' twin is
+the Rust binary's `main`, `exo_cli::run_main` with `exo_tools::Source`.
 
 | Module | Holds | Contracts |
 |---|---|---|
@@ -40,8 +33,7 @@ against, and the tests' twin.
 | `startup.rt` | `program_args`, `text_args`, `Plan`, `plan` | `#[total]`; `program_args` gives `drop 1 argv`; `text_args` gives the arguments themselves when all are UTF-8, else the first that is not; `plan` composes them with `route` |
 | `dispatch.rt` | `Word`, `Problem`, `Answer`, `Route`, `route`, `route_reads_two_words` | `#[total]`; `route` returns its twin `specs.route` (`specs/Exograph.antt`), the table at the top of `exo_cli::parse_args` |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `answer_exit` | `#[total]`; the exit code of each answer, tied to its twin `specs.answer_exit` |
-| `shell.rt` | `run` (the program over given streams), printing the answers (`--version`, `--help`, usage errors), and `delegate`, which calls `exo_cli_rt::run_main` with `tools::Source` | `#[unconfined]`; `run` and `answer_with` have contracts on their exit codes; what they print is differential-tested |
-| `tools.rt` | `Source` and `Set`: `exo_tools` behind `exo_cli_rt`'s seam (see Dependencies) | Rust dialect, `#[unconfined]`; differential-tested |
+| `shell.rt` | `run` (the program over given streams), printing the answers (`--version`, `--help`, usage errors), and `delegate`, which calls `exo_cli_rt::run_main` with `exo_tools_rt::Source` | `#[unconfined]`; `run` and `answer_with` have contracts on their exit codes; what they print is differential-tested |
 | `tests.rt` | unit tests, and differential tests against `exo_cli` (Rust dialect) | proved safe, run by `rattle_test` |
 
 ## What is proved
@@ -112,9 +104,9 @@ by tests, not proved, because `exo_cli` is a Rust-dialect crate with no contract
   lines that fail before a root is open) and
   `the_tools_answer_through_exo_cli_rt_as_through_exo_cli` (`init`, two `sync`s, four
   `call`s and `credential list` in a new root). Each runs this crate's program, which
-  is `exo_cli_rt` with `tools::Source`, against `exo_cli::run_main` with
+  is `exo_cli_rt` with `exo_tools_rt::Source`, against `exo_cli::run_main` with
   `exo_tools::Source`, the Rust binary's whole `main`. `exo_tools` answers `status`
-  itself, with its own role, so these never reach `Set::role`;
+  itself, with its own role, so these never reach the set's `role`;
   `the_role_and_the_serving_hooks_are_handed_on` checks `role`, `start_serving` and
   `stop_serving` through both seams (a reader, the indexer while serving, a reader
   after).
@@ -131,10 +123,11 @@ that is not UTF-8; `answer_with` exiting 1 for a usage error, or 2 for help that
 written; `text_args` reporting a UTF-8 argument as bad, or skipping a bad one; and `plan`
 reporting a made-up argument. Changing the version text or dropping
 the `{:?}` from the unknown-command message failed both differential tests (6 cases of
-`exograph_rt_vs_rust` and 3 in-process tests). In `tools.rt`, a `sync` that added a
-note of its own failed `the_tools_answer_through_exo_cli_rt_as_through_exo_cli` and the
-`sync` case of `exograph_rt_vs_rust`, and a `role` that always said `reader` failed
-`the_role_and_the_serving_hooks_are_handed_on`.
+`exograph_rt_vs_rust` and 3 in-process tests). In `exo_tools_rt::Source`, a `sync`
+that added a note of its own failed `the_tools_answer_through_exo_cli_rt_as_through_exo_cli`
+and the `sync` case of `exograph_rt_vs_rust`; a `role` that always said `reader` failed
+`the_role_and_the_serving_hooks_are_handed_on`; and dropping the caller there (or in
+`exo_cli_rt`'s `call_set`) failed the `stdio-session` case of `exograph_rt_vs_rust`.
 
 ## The binary against the twin
 
@@ -164,15 +157,17 @@ twin is a binary, which no test can link, so the in-process differential tests c
 No goal is open. What the contracts leave unsaid:
 
 - **The commands.** `init`, `serve`, `sync`, `call` and `credential ...` run in
-  `exo_cli_rt` and `exo_tools`. `exo_cli_rt`'s `run_main` is unconfined (its command
-  shell calls Rust-dialect crates) and has no contract on what it prints; `exo_tools`
-  has no functional contracts. Their exit codes are whatever `exo_cli_rt::run_main`
+  `exo_cli_rt` and `exo_tools_rt::Source`, over the dialect `exo_tools`.
+  `exo_cli_rt`'s `run_main` is unconfined (its command shell calls Rust-dialect
+  crates) and has no contract on what it prints; `Source` and the tools under it have
+  no functional contracts. Their exit codes are whatever `exo_cli_rt::run_main`
   returns, passed to `ExitCode::from` unchanged, as in the twin. `exo_cli_rt` parses
   the whole line again (`run_main` is its entry point, and its `run` takes a parsed
   `Command`), so for a routed line the dispatch is done twice, to the same answer.
-- **`tools.rt`.** It hands each call on unchanged; nothing proves that, since a
-  dialect module has no contracts. The three tests of it in `src/tests.rt` and
-  `exograph_rt_vs_rust` (`sync`s, `call`s and a stdio session) run it.
+- **The seam.** That `exo_cli_rt` and `exo_tools_rt::Source` hand each call on
+  unchanged is tested, not proved: by the three command tests in `src/tests.rt`,
+  `exograph_rt_vs_rust` (`sync`s, `call`s and a stdio session), and the two crates'
+  own tests.
 - **`main`, and what `shell` prints.** They do IO, so they are `#[unconfined]` and
   cannot be total. An unconfined `main` cannot have an `ensures` (`GUIDE.md`,
   "Contracts"), so the program's exit-code contract is on `shell::run`, which `main`
@@ -191,8 +186,5 @@ No goal is open. What the contracts leave unsaid:
 - A Rust-dialect crate is unconfined, so nothing that runs a command can be
   `#[total]`: `exo_cli_rt::run_main` is unconfined, and so are `shell.rt` and
   `main.rt`, which call it.
-- `exo_cli_rt`'s tool seam is written in the dialect types of `exo_config`,
-  `exo_json`, `exo_access` and `exo_mcp`, and `exo_tools` implements the dialect
-  `exo_cli`'s copy of it, so the adapter in `tools.rt` needs those five dialect crates
-  for their names. When the seam moves to the `rt` types and the tools to an `rt`
-  crate, `tools.rt` and those dependencies go.
+- The tools are still the dialect `exo_tools`, behind `exo_tools_rt::Source`, which
+  reads the config a second time with `exo_config` (`exo_tools_rt`'s NOTES.md).
