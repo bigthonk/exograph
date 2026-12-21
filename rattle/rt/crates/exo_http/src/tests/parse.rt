@@ -160,41 +160,207 @@ fn header_names_are_lowered_and_values_trimmed() {
     assert!(h.one("nope") == One::Missing);
     assert!(h.get("high") == Some(&b"caf\xc3\xa9"[..]));
     assert!(h.get_str("high").is_none());
+    match h.entries().get(1) {
+        Some((name, value)) => {
+            assert!(name.as_str() == "x-thing");
+            assert!(value == b"second");
+        }
+        None => assert!(false),
+    }
 }
 
-fn refused(input: &[u8], expected: ParseError) {
-    assert!(one(input) == Err(expected));
+fn head_of(text: &str) -> Head {
+    match one(text.as_bytes()) {
+        Ok(request) => request.head,
+        Err(_) => {
+            assert!(false);
+            Head {
+                method: String::new(),
+                target: String::new(),
+                version: Version::Http11,
+                headers: crate::parse::Headers::new(),
+                framing: Framing::None,
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_lines_before_a_request_are_skipped() {
+    let r = match one(b"\r\n\r\nGET / HTTP/1.1\r\n\r\n") {
+        Ok(r) => r,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    assert!(r.head.method.as_str() == "GET");
+}
+
+#[test]
+fn the_forms_of_a_target() {
+    let abs = head_of("GET http://Localhost:7000/mcp?a=b HTTP/1.1\r\n\r\n");
+    assert!(abs.path() == "/mcp");
+    assert!(abs.query() == Some("a=b"));
+    assert!(abs.authority() == Some("Localhost:7000"));
+    let bare = head_of("GET HTTPS://user@host HTTP/1.1\r\n\r\n");
+    assert!(bare.path() == "/");
+    assert!(bare.authority() == Some("user@host"));
+    let queried = head_of("GET http://host?q HTTP/1.1\r\n\r\n");
+    assert!(queried.path() == "/");
+    assert!(queried.query() == Some("q"));
+    assert!(queried.authority() == Some("host"));
+    let star = head_of("GET * HTTP/1.1\r\n\r\n");
+    assert!(star.path() == "*");
+    assert!(star.authority().is_none());
+    let origin = head_of("GET /a://b/c HTTP/1.1\r\n\r\n");
+    assert!(origin.path() == "/a://b/c");
+    assert!(origin.authority().is_none());
+}
+
+#[test]
+fn keep_alive_and_expect() {
+    assert!(head_of("GET / HTTP/1.1\r\n\r\n").keep_alive());
+    assert!(!head_of("GET / HTTP/1.1\r\nConnection: close\r\n\r\n").keep_alive());
+    assert!(!head_of("GET / HTTP/1.1\r\nConnection: keep-alive, CLOSE\r\n\r\n").keep_alive());
+    assert!(!head_of("GET / HTTP/1.1\r\nConnection: te\r\nConnection: close\r\n\r\n").keep_alive());
+    assert!(head_of("GET / HTTP/1.1\r\nConnection: closed\r\n\r\n").keep_alive());
+    assert!(!head_of("GET / HTTP/1.0\r\n\r\n").keep_alive());
+    assert!(head_of("GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n").keep_alive());
+    assert!(head_of("POST / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 0\r\n\r\n").expects_continue());
+    assert!(!head_of("POST / HTTP/1.1\r\nExpect: other\r\nContent-Length: 0\r\n\r\n").expects_continue());
+    assert!(!head_of("POST / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 0\r\n\r\n").expects_continue());
+    assert!(!head_of("GET / HTTP/1.1\r\n\r\n").expects_continue());
+}
+
+#[test]
+fn requests_follow_each_other_on_one_connection() {
+    let input: &[u8] = b"POST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.1\r\n\r\nPOST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n";
+    let outs = drive(&[input], Limits::standard());
+    assert!(outs.len() == 3);
+    let mut i = 0usize;
+    let want = ["/a", "/b", "/c"];
+    while i < outs.len() {
+        match (outs.get(i), want.get(i)) {
+            (Some(Out::Request(r)), Some(target)) => assert!(r.head.target.as_str() == *target),
+            _ => assert!(false),
+        }
+        i += 1;
+    }
+    match parse_request(input, Limits::standard(), MAX_BODY) {
+        Ok(Some((first, used))) => {
+            assert!(first.body == b"hi");
+            match input.get(used..used.saturating_add(6)) {
+                Some(next) => assert!(next == b"GET /b"),
+                None => assert!(false),
+            }
+        }
+        _ => assert!(false),
+    }
+}
+
+/// Every refusal, with an input that gets it.
+fn refusals() -> Vec<(&'static [u8], ParseError)> {
+    vec![
+        (b"GET /\r\n\r\n", ParseError::BadRequestLine),
+        (b"GET\r\n\r\n", ParseError::BadRequestLine),
+        (b"GET / HTTP/1.1 extra\r\n\r\n", ParseError::BadRequestLine),
+        (b"GET  / HTTP/1.1\r\n\r\n", ParseError::BadRequestLine),
+        (b" GET / HTTP/1.1\r\n\r\n", ParseError::BadRequestLine),
+        (b" / HTTP/1.1\r\n\r\n", ParseError::BadMethod),
+        (b"G(T / HTTP/1.1\r\n\r\n", ParseError::BadMethod),
+        (b"GET\t/ HTTP/1.1\r\n\r\n", ParseError::BadRequestLine),
+        (b"GET mcp HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET /a#b HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET /caf\xc3\xa9 HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET /a\x00b HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET http:/// HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET ftp://host/ HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"CONNECT host:443 HTTP/1.1\r\n\r\n", ParseError::BadTarget),
+        (b"GET / HTTP/2.0\r\n\r\n", ParseError::BadVersion),
+        (b"GET / http/1.1\r\n\r\n", ParseError::BadVersion),
+        (b"GET / HTTP/1.1 \r\n\r\n", ParseError::BadRequestLine),
+        (b"GET / HTTP/0.9\r\n\r\n", ParseError::BadVersion),
+        (b"GET / HTTP/1.1\n\r\n", ParseError::BareLf),
+        (b"GET / HTTP/1.1\r\nHost: x\n\r\n", ParseError::BareLf),
+        (b"GET / HTTP/1.1\r\nHost: x\r\n\n", ParseError::BareLf),
+        (b"\nGET / HTTP/1.1\r\n\r\n", ParseError::BareLf),
+        (b"GET / HTTP/1.1\r\nA: b\rc\r\n\r\n", ParseError::BareCr),
+        (b"GET /\rx HTTP/1.1\r\n\r\n", ParseError::BareCr),
+        (b"GET / HTTP/1.1\r\nA: b\r\r\n\r\n", ParseError::BareCr),
+        (b"GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n", ParseError::ObsFold),
+        (b"GET / HTTP/1.1\r\n\tA: b\r\n\r\n", ParseError::ObsFold),
+        (b"GET / HTTP/1.1\r\n A: b\r\n\r\n", ParseError::ObsFold),
+        (b"GET / HTTP/1.1\r\nNoColon\r\n\r\n", ParseError::BadHeaderLine),
+        (b"GET / HTTP/1.1\r\n: empty\r\n\r\n", ParseError::BadHeaderName),
+        (b"GET / HTTP/1.1\r\nHost : x\r\n\r\n", ParseError::BadHeaderName),
+        (b"GET / HTTP/1.1\r\nContent-Length : 3\r\n\r\nabc", ParseError::BadHeaderName),
+        (b"GET / HTTP/1.1\r\nA(b): x\r\n\r\n", ParseError::BadHeaderName),
+        (b"GET / HTTP/1.1\r\nN\xc3\xa4me: x\r\n\r\n", ParseError::BadHeaderName),
+        (b"GET / HTTP/1.1\r\nA: b\x00c\r\n\r\n", ParseError::BadHeaderValue),
+        (b"GET / HTTP/1.1\r\nA: b\x7fc\r\n\r\n", ParseError::BadHeaderValue),
+        (b"GET / HTTP/1.1\r\nA: b\x0bc\r\n\r\n", ParseError::BadHeaderValue),
+        (b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd", ParseError::DuplicateContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc", ParseError::DuplicateContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 3, 3\r\n\r\nabc", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 0x3\r\n\r\nabc", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 3 3\r\n\r\nabc", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length:\r\n\r\n", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n", ParseError::BadContentLength),
+        (b"POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", ParseError::ContentLengthWithTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n", ParseError::ContentLengthWithTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: xchunked\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding:\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", ParseError::BadTransferEncoding),
+        (b"POST / HTTP/1.1\r\nContent-Length: 65\r\n\r\n", ParseError::BodyTooLarge),
+        (b"POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n", ParseError::BodyTooLarge),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n41\r\n", ParseError::BodyTooLarge),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n0123456789abcdef0123456789abcdef\r\n21\r\n", ParseError::BodyTooLarge),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n", ParseError::BodyTooLarge),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n 5\r\nhello\r\n0\r\n\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5 \r\nhello\r\n0\r\n\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0x5\r\nhello\r\n0\r\n\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nhello\r\n0\r\n\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n00000000000000005\r\nhello\r\n", ParseError::BadChunkSize),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\nhello\r\n0\r\n\r\n", ParseError::BareLf),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;a=b\r\nhello\r\n0\r\n\r\n", ParseError::ChunkExtension),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n", ParseError::BadChunkEnd),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\rX0\r\n\r\n", ParseError::BadChunkEnd),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n", ParseError::BadChunkEnd),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Trailer: 1\r\n\r\n", ParseError::Trailers),
+        (b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\n", ParseError::BareLf),
+    ]
 }
 
 #[test]
 fn every_refusal() {
-    refused(b"GET /\r\n\r\n", ParseError::BadRequestLine);
-    refused(b"GET\r\n\r\n", ParseError::BadRequestLine);
-    refused(b"GET / HTTP/1.1 extra\r\n\r\n", ParseError::BadRequestLine);
-    refused(b" GET / HTTP/1.1\r\n\r\n", ParseError::BadRequestLine);
-    refused(b" / HTTP/1.1\r\n\r\n", ParseError::BadMethod);
-    refused(b"G(T / HTTP/1.1\r\n\r\n", ParseError::BadMethod);
-    refused(b"GET mcp HTTP/1.1\r\n\r\n", ParseError::BadTarget);
-    refused(b"GET /a#b HTTP/1.1\r\n\r\n", ParseError::BadTarget);
-    refused(b"GET / HTTP/2.0\r\n\r\n", ParseError::BadVersion);
-    refused(b"GET / HTTP/1.1\n\r\n", ParseError::BareLf);
-    refused(b"GET / HTTP/1.1\r\nA: b\rc\r\n\r\n", ParseError::BareCr);
-    refused(b"GET / HTTP/1.1\r\n A: b\r\n\r\n", ParseError::ObsFold);
-    refused(b"GET / HTTP/1.1\r\nNoColon\r\n\r\n", ParseError::BadHeaderLine);
-    refused(b"GET / HTTP/1.1\r\n: empty\r\n\r\n", ParseError::BadHeaderName);
-    refused(b"GET / HTTP/1.1\r\nHost : x\r\n\r\n", ParseError::BadHeaderName);
-    refused(b"GET / HTTP/1.1\r\nA: b\x00c\r\n\r\n", ParseError::BadHeaderValue);
-    refused(b"GET / HTTP/1.1\r\nA: b\x7fc\r\n\r\n", ParseError::BadHeaderValue);
-    refused(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc", ParseError::DuplicateContentLength);
-    refused(b"POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc", ParseError::BadContentLength);
-    refused(b"POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", ParseError::ContentLengthWithTransferEncoding);
-    refused(b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", ParseError::BadTransferEncoding);
-    refused(b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", ParseError::BadTransferEncoding);
-    refused(b"POST / HTTP/1.1\r\nContent-Length: 65\r\n\r\n", ParseError::BodyTooLarge);
-    refused(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n", ParseError::BadChunkSize);
-    refused(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;a=b\r\nhello\r\n0\r\n\r\n", ParseError::ChunkExtension);
-    refused(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n", ParseError::BadChunkEnd);
-    refused(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Trailer: 1\r\n\r\n", ParseError::Trailers);
+    for (input, expected) in refusals() {
+        assert!(one(input) == Err(expected));
+    }
+}
+
+#[test]
+fn smuggling_shapes_never_give_two_requests() {
+    let shapes: [&[u8]; 5] = [
+        b"POST / HTTP/1.1\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /admin HTTP/1.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: 28\r\n\r\nGET /admin HTTP/1.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding : chunked\r\nContent-Length: 4\r\n\r\n0\r\n\r\nGET /admin HTTP/1.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 4\r\n Transfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /admin HTTP/1.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\nGET /admin HTTP/1.1\r\n\r\n",
+    ];
+    for shape in shapes {
+        let outs = drive(&[shape], Limits::standard());
+        assert!(outs.len() == 1);
+        assert!(matches!(outs.first(), Some(Out::Refused(_))));
+    }
 }
 
 #[test]
@@ -236,73 +402,183 @@ fn the_limits_of_a_head() {
     let endless = format!("GET /{}", "a".repeat(37));
     assert!(endless.len() == 42);
     assert!(drive(&[endless.as_bytes()], limits) == vec![Out::Refused(ParseError::RequestLineTooLong)]);
+    match endless.as_bytes().get(..41) {
+        Some(part) => assert!(drive(&[part], limits) == vec![Out::Unfinished(Phase::Head)]),
+        None => assert!(false),
+    }
+    let header40 = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(37));
+    assert!(matches!(drive(&[header40.as_bytes()], limits).first(), Some(Out::Request(_))));
+    let header41 = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(38));
+    assert!(drive(&[header41.as_bytes()], limits) == vec![Out::Refused(ParseError::HeaderLineTooLong)]);
+    assert!(matches!(
+        drive(&[b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\n\r\n"], limits).first(),
+        Some(Out::Request(_))
+    ));
+    assert!(
+        drive(&[b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\ne:5\r\n\r\n"], limits)
+            == vec![Out::Refused(ParseError::TooManyHeaders)]
+    );
+    let head = |last: usize| {
+        format!(
+            "GET / HTTP/1.1\r\na: {}\r\nb: {}\r\nc: {}\r\n\r\n",
+            "x".repeat(29),
+            "x".repeat(29),
+            "x".repeat(last)
+        )
+    };
+    assert!(head(29).len() == 120);
+    assert!(matches!(drive(&[head(29).as_bytes()], limits).first(), Some(Out::Request(_))));
+    assert!(drive(&[head(30).as_bytes()], limits) == vec![Out::Refused(ParseError::HeadTooLarge)]);
+    let padded = "\r\n".repeat(61);
+    assert!(drive(&[padded.as_bytes()], limits) == vec![Out::Refused(ParseError::HeadTooLarge)]);
+    let twice = head(29) + &head(29);
+    assert!(drive(&[twice.as_bytes()], limits).len() == 2);
+}
+
+#[test]
+fn a_too_long_line_is_too_long_whatever_else_is_wrong_with_it() {
+    let limits = small();
+    let bare = format!("GET /{} HTTP/1.1\n", "a".repeat(40));
+    assert!(drive(&[bare.as_bytes()], limits) == vec![Out::Refused(ParseError::RequestLineTooLong)]);
+    let bad = format!("GET / HTTP/1.1\r\n bad\x00{}\r\n\r\n", "b".repeat(40));
+    assert!(drive(&[bad.as_bytes()], limits) == vec![Out::Refused(ParseError::HeaderLineTooLong)]);
+}
+
+#[test]
+fn the_body_limit_is_exact() {
+    let at = format!("POST / HTTP/1.1\r\nContent-Length: 64\r\n\r\n{}", "x".repeat(64));
+    match one(at.as_bytes()) {
+        Ok(r) => assert!(r.body.len() == 64),
+        Err(_) => assert!(false),
+    }
+    let chunked = format!(
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n{}\r\n20\r\n{}\r\n0\r\n\r\n",
+        "x".repeat(32),
+        "y".repeat(32)
+    );
+    match one(chunked.as_bytes()) {
+        Ok(r) => assert!(r.body.len() == 64),
+        Err(_) => assert!(false),
+    }
+    let over = format!(
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n20\r\n{}\r\n20\r\n{}\r\n1\r\n",
+        "x".repeat(32),
+        "y".repeat(32)
+    );
+    assert!(one(over.as_bytes()) == Err(ParseError::BodyTooLarge));
+}
+
+/// Inputs whose outcome must not depend on how they are split.
+fn samples() -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    all.push(b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost\r\nAccept: a, b\r\n\r\n".to_vec());
+    all.push(b"\r\n\r\nPOST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.0\r\n\r\nPOST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0a\r\n0123456789\r\n0\r\n\r\nDELETE /d HTTP/1.1\r\nMcp-Session-Id: s\r\n\r\n".to_vec());
+    all.push(b"GET /ok HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nA: b\rc\r\n\r\nGET /never HTTP/1.1\r\n\r\n".to_vec());
+    all.push(b"GET /ok HTTP/1.1\r\n\r\nPOST /cut HTTP/1.1\r\nContent-Le".to_vec());
+    all.push(b"POST /cut HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc".to_vec());
+    all.push(b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r".to_vec());
+    all.push(b"POST /cut HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r".to_vec());
+    for (input, _) in refusals() {
+        all.push(input.to_vec());
+    }
+    all
+}
+
+fn pieces_of(sample: &[u8], size: usize) -> Vec<&[u8]> {
+    let mut pieces: Vec<&[u8]> = Vec::new();
+    let mut i = 0usize;
+    while i < sample.len() {
+        let end = i.saturating_add(size).min(sample.len());
+        pieces.push(match sample.get(i..end) {
+            Some(part) => part,
+            None => &[],
+        });
+        i = end;
+    }
+    pieces
 }
 
 #[test]
 fn any_split_in_two_gives_what_one_feed_gives() {
-    let sample = b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost\r\nAccept: a, b\r\n\r\n";
-    let whole = drive(&[sample], Limits::standard());
-    let mut cut = 0usize;
-    while cut <= sample.len() {
-        let a = match sample.get(..cut) {
-            Some(part) => part,
-            None => &[],
-        };
-        let b = match sample.get(cut..) {
-            Some(part) => part,
-            None => &[],
-        };
-        assert!(drive(&[a, b], Limits::standard()) == whole);
-        cut += 1;
+    for limits in [Limits::standard(), small()] {
+        for sample in samples() {
+            let whole = drive(&[&sample], limits);
+            let mut cut = 0usize;
+            while cut <= sample.len() {
+                let a = match sample.get(..cut) {
+                    Some(part) => part,
+                    None => &[],
+                };
+                let b = match sample.get(cut..) {
+                    Some(part) => part,
+                    None => &[],
+                };
+                assert!(drive(&[a, b], limits) == whole);
+                cut += 1;
+            }
+        }
     }
 }
 
 #[test]
 fn a_byte_at_a_time_gives_what_one_feed_gives() {
-    let sample = b"POST /a HTTP/1.1\r\nContent-Length: 2\r\n\r\nhiGET /b HTTP/1.0\r\n\r\n";
-    let whole = drive(&[sample], Limits::standard());
-    let mut pieces: Vec<&[u8]> = Vec::new();
-    let mut i = 0usize;
-    while i < sample.len() {
-        pieces.push(match sample.get(i..i + 1) {
-            Some(part) => part,
-            None => &[],
-        });
-        i += 1;
+    for limits in [Limits::standard(), small()] {
+        for sample in samples() {
+            let whole = drive(&[&sample], limits);
+            assert!(drive(&pieces_of(&sample, 1), limits) == whole);
+            assert!(drive(&pieces_of(&sample, 3), limits) == whole);
+        }
     }
-    assert!(drive(&pieces, Limits::standard()) == whole);
+}
+
+#[test]
+fn any_bytes_at_all_are_parsed_or_refused() {
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let alphabet: &[u8] = b"GET POST/ HTTP/1.1\r\n\r\n:;, \t0123456789abcdefContent-Length Transfer-Encoding chunked\x00\xff";
+    let mut round = 0usize;
+    while round < 400 {
+        let mut input = Vec::new();
+        let mut n = 0usize;
+        while n < 48 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let at = (state % alphabet.len() as u64) as usize;
+            match alphabet.get(at) {
+                Some(byte) => input.push(*byte),
+                None => assert!(false),
+            }
+            n += 1;
+        }
+        let whole = drive(&[&input], small());
+        assert!(drive(&pieces_of(&input, 1), small()) == whole);
+        round += 1;
+    }
 }
 
 #[test]
 fn the_pure_pieces() {
     assert!(parse_request_line(b"POST /mcp HTTP/1.1") == Ok(("POST".to_string(), "/mcp".to_string(), Version::Http11)));
     assert!(parse_request_line(b"") == Err(ParseError::BadRequestLine));
+    assert!(parse_request_line(b" / HTTP/1.1") == Err(ParseError::BadMethod));
+    assert!(parse_request_line(b"GET  HTTP/1.1") == Err(ParseError::BadTarget));
     assert!(parse_header_line(b"Name:  value ") == Ok(("name".to_string(), b"value".to_vec())));
+    assert!(parse_header_line(b"") == Err(ParseError::BadHeaderLine));
     assert!(parse_decimal(b"0") == Some(0));
     assert!(parse_decimal(b"18446744073709551615") == Some(u64::MAX));
     assert!(parse_decimal(b"18446744073709551616").is_none());
     assert!(parse_decimal(b"").is_none());
+    assert!(parse_decimal(b"1 ").is_none());
     assert!(parse_chunk_size(b"fF") == Ok(255));
     assert!(parse_chunk_size(b"ffffffffffffffff") == Ok(u64::MAX));
+    assert!(parse_chunk_size(b"10000000000000000") == Err(ParseError::BadChunkSize));
     assert!(parse_chunk_size(b"") == Err(ParseError::BadChunkSize));
     assert!(trim_ows(b" \t a b\t ") == b"a b");
     assert!(trim_ows(b" \t ") == b"");
     assert!(ParseError::RequestLineTooLong.status() == 414);
     assert!(ParseError::TooManyHeaders.status() == 431);
+    assert!(ParseError::HeaderLineTooLong.status() == 431);
+    assert!(ParseError::HeadTooLarge.status() == 431);
     assert!(ParseError::BodyTooLarge.status() == 413);
     assert!(ParseError::BareLf.status() == 400);
-}
-
-#[test]
-fn a_body_never_passes_its_limit() {
-    let at = format!("POST / HTTP/1.1\r\nContent-Length: 64\r\n\r\n{}", "x".repeat(64));
-    let r = match one(at.as_bytes()) {
-        Ok(r) => r,
-        Err(_) => {
-            assert!(false);
-            return;
-        }
-    };
-    assert!(r.body.len() == 64);
-    assert!(r.body.len() <= MAX_BODY);
 }

@@ -54,6 +54,14 @@ fn an_allowed_host_is_a_name_with_or_without_a_port() {
         Some(h) => assert!(h.authority().as_str() == "[::1]"),
         None => assert!(false),
     }
+    match AllowedHost::parse("[::1]:9") {
+        Some(h) => assert!(h.authority().as_str() == "[::1]:9"),
+        None => assert!(false),
+    }
+    match AllowedHost::parse("a.example") {
+        Some(h) => assert!(h.authority().as_str() == "a.example"),
+        None => assert!(false),
+    }
 }
 
 #[test]
@@ -64,6 +72,32 @@ fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
     assert!(names_allowed_host("localhost:7000", &hosts));
     assert!(!names_allowed_host("rebind.attacker.example", &hosts));
     assert!(hosts_served(ip("0.0.0.0"), &[]).len() == 3);
+    assert!(hosts_served(ip("::"), &[]).len() == 3);
+    assert!(hosts_served(ip("::1"), &[]).len() == 3);
+    match AllowedHost::parse("memory.example.org") {
+        Some(extra) => {
+            let named = hosts_served(ip("192.0.2.10"), &[extra]);
+            assert!(named.len() == 5);
+            assert!(names_allowed_host("192.0.2.10", &named));
+            assert!(names_allowed_host("memory.example.org", &named));
+        }
+        None => assert!(false),
+    }
+    let served = hosts_served(ip("127.0.0.1"), &[]);
+    for ok in ["localhost", "localhost:7000", "LOCALHOST:7000", "127.0.0.1:7000", "[::1]:7000", "[::1]"] {
+        assert!(names_allowed_host(ok, &served));
+    }
+    for refused in [
+        "rebind.attacker.example",
+        "rebind.attacker.example:7000",
+        "localhost.attacker.example",
+        "127.0.0.1.nip.io:7000",
+        "user@localhost",
+        "localhost:x",
+        "",
+    ] {
+        assert!(!names_allowed_host(refused, &served));
+    }
     match split_authority("Host:1") {
         Some(h) => {
             assert!(h.host.as_str() == "host");
@@ -76,25 +110,64 @@ fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
 #[test]
 fn a_foreign_host_or_any_origin_is_refused_before_the_route() {
     let hosts = hosts_served(ip("127.0.0.1"), &[]);
-    assert!(refused_host_or_origin(&head("/mcp", &[("host", "localhost:7000")]), &hosts).is_none());
-    assert!(refused_host_or_origin(&head("/mcp", &[("host", "rebind.attacker.example:7000")]), &hosts) == Some(Refusal::Host));
-    assert!(refused_host_or_origin(&head("/mcp", &[]), &hosts) == Some(Refusal::Host));
+    for path in ["/mcp", "/credential/exchange", "/nope"] {
+        assert!(refused_host_or_origin(&head(path, &[("host", "localhost:7000")]), &hosts).is_none());
+        assert!(
+            refused_host_or_origin(&head(path, &[("host", "rebind.attacker.example:7000")]), &hosts)
+                == Some(Refusal::Host)
+        );
+        assert!(refused_host_or_origin(&head(path, &[]), &hosts) == Some(Refusal::Host));
+        assert!(
+            refused_host_or_origin(&head(path, &[("host", "localhost:7000"), ("host", "localhost:7000")]), &hosts)
+                == Some(Refusal::Host)
+        );
+        assert!(
+            refused_host_or_origin(
+                &head(path, &[("host", "localhost:7000"), ("origin", "http://localhost:7000")]),
+                &hosts,
+            ) == Some(Refusal::Origin)
+        );
+        assert!(
+            refused_host_or_origin(&head(path, &[("host", "localhost:7000"), ("origin", "null")]), &hosts)
+                == Some(Refusal::Origin)
+        );
+        assert!(
+            refused_host_or_origin(
+                &head(path, &[("host", "localhost:7000"), ("origin", "http://rebind.attacker.example")]),
+                &hosts,
+            ) == Some(Refusal::Origin)
+        );
+    }
     assert!(
-        refused_host_or_origin(
-            &head("/mcp", &[("host", "localhost:7000"), ("origin", "http://localhost:7000")]),
-            &hosts,
-        ) == Some(Refusal::Origin)
+        refused_host_or_origin(&head("http://rebind.attacker.example/mcp", &[("host", "localhost")]), &hosts)
+            == Some(Refusal::Host)
     );
+    assert!(
+        refused_host_or_origin(&head("http://user@localhost/mcp", &[("host", "localhost")]), &hosts)
+            == Some(Refusal::Host)
+    );
+    assert!(refused_host_or_origin(&head("http://localhost:7000/mcp", &[("host", "localhost:7000")]), &hosts).is_none());
+    let mut odd = head("/mcp", &[]);
+    odd.headers.push("host", b"localhost\xff");
+    assert!(refused_host_or_origin(&odd, &hosts) == Some(Refusal::Host));
     assert!(Refusal::Origin.message().contains("Origin"));
+    assert!(Refusal::Host.message().ends_with("--allowed-host"));
 }
 
 #[test]
 fn the_bearer_token_is_the_only_authorization() {
     assert!(bearer(&head("/mcp", &[("authorization", "Bearer abc")])) == Some("abc"));
     assert!(bearer(&head("/mcp", &[("authorization", "bearer abc")])) == Some("abc"));
+    assert!(bearer(&head("/mcp", &[("authorization", "BEARER   abc  ")])) == Some("abc"));
     assert!(bearer(&head("/mcp", &[])).is_none());
     assert!(bearer(&head("/mcp", &[("authorization", "Basic abc")])).is_none());
     assert!(bearer(&head("/mcp", &[("authorization", "Bearer ")])).is_none());
+    assert!(bearer(&head("/mcp", &[("authorization", "Bearer")])).is_none());
+    assert!(bearer(&head("/mcp", &[("authorization", "Bearer a"), ("authorization", "Bearer b")])).is_none());
+    assert!(bearer(&head("/mcp", &[("authorization", "Bearer\tabc")])).is_none());
+    let mut odd = head("/mcp", &[]);
+    odd.headers.push("authorization", b"Bearer ab\xffc");
+    assert!(bearer(&odd).is_none());
 }
 
 #[test]
@@ -102,5 +175,8 @@ fn a_source_is_an_address_or_a_64() {
     assert!(source_of(ip("198.51.100.9")) == Source::V4([198, 51, 100, 9]));
     assert!(source_of(ip("198.51.100.9")).name().as_str() == "198.51.100.9");
     assert!(source_of(ip("::ffff:198.51.100.9")) == source_of(ip("198.51.100.9")));
+    assert!(source_of(ip("2001:db8:0:1:aaaa::1")) == source_of(ip("2001:db8:0:1:bbbb::2")));
+    assert!(source_of(ip("2001:db8:0:1::1")) != source_of(ip("2001:db8:0:2::1")));
     assert!(source_of(ip("2001:db8:0:1::1")).name().as_str() == "2001:db8:0:1::/64");
+    assert!(source_of(ip("::1")).name().as_str() == "0:0:0:0::/64");
 }

@@ -89,8 +89,8 @@ pub enum Notice {
 /// What answers requests. One value serves every connection, from many threads.
 pub trait Handler: Send + Sync + Drop + 'static {
     /// What `admit` hands to `handle`: who the caller is, which route was chosen.
-    type Ticket: Drop + Send;
-    type Stream: EventStream + Send;
+    type Ticket: Drop;
+    type Stream: EventStream;
 
     /// Decides from the head alone: the credential, `Host` and `Origin`, the route, the
     /// method, `Accept` and `Content-Type`.
