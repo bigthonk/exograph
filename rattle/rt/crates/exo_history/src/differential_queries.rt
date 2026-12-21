@@ -29,19 +29,19 @@ use exo_history::testkit::MemRepo;
 
 #[unconfined]
 #[partial]
-fn git(oid: &Oid) -> exo_git::Oid {
+pub(crate) fn git(oid: &Oid) -> exo_git::Oid {
     exo_git::Oid::from_bytes(oid.as_bytes()).unwrap()
 }
 
 #[unconfined]
 #[partial]
-fn ours_oid(oid: &exo_git::Oid) -> Oid {
+pub(crate) fn ours_oid(oid: &exo_git::Oid) -> Oid {
     Oid::from_raw(oid.as_bytes()).unwrap()
 }
 
 #[unconfined]
 #[partial]
-fn ours_err(e: exo_history::Error) -> Error {
+pub(crate) fn ours_err(e: exo_history::Error) -> Error {
     match e {
         exo_history::Error::NotFound(m) => Error::NotFound(m),
         exo_history::Error::NotIndexed(m) => Error::NotIndexed(m),
@@ -68,16 +68,16 @@ fn ours_status(s: exo_git::ChangeStatus) -> ChangeStatus {
     }
 }
 
-/// This crate's `Repository` over the twin's `MemRepo`, read through the twin's
+/// This crate's `Repository` over the twin's `MemRepo` (or any twin `Source`), read through the twin's
 /// `Source`: both sides see the same git data.
-struct Twin<'a> {
-    mem: &'a mut MemRepo,
+pub(crate) struct Twin<'a, S: TwinSource> {
+    pub(crate) mem: &'a mut S,
     /// Shuffles the changes of each diff: the trait promises no order, so the queries'
     /// own sort must give the twin's.
-    shuffle: Rng,
+    pub(crate) shuffle: Rng,
 }
 
-impl Repository for Twin<'_> {
+impl<S: TwinSource> Repository for Twin<'_, S> {
     #[unconfined]
     #[partial]
     fn commit(&mut self, id: &Oid) -> Result<CommitInfo> {
@@ -370,7 +370,7 @@ fn cases() -> Vec<Case> {
 
 #[unconfined]
 #[partial]
-fn same_error(ours: &Error, theirs: &exo_history::Error, what: &str) {
+pub(crate) fn same_error(ours: &Error, theirs: &exo_history::Error, what: &str) {
     assert_eq!(ours.code(), theirs.code(), "{what}: {}", theirs.message());
     assert_eq!(ours.message(), theirs.message(), "{what}");
     if let (Error::Invalid { field, .. }, exo_history::Error::Invalid { field: twin_field, .. }) = (ours, theirs) {
@@ -600,7 +600,7 @@ fn random_ask(rng: &mut Rng, commits: &[exo_git::Oid]) -> Ask {
 #[partial]
 fn with_views<T>(
     c: &mut Case,
-    f: impl FnOnce(&mut View<'_, Twin<'_>>, &mut exo_history::View<'_, MemRepo>) -> T,
+    f: impl FnOnce(&mut View<'_, Twin<'_, MemRepo>>, &mut exo_history::View<'_, MemRepo>) -> T,
 ) -> T {
     let lookup = Lookup::new(&c.ours.graph);
     let symbols = SymbolLookup::new(&c.ours);
@@ -939,7 +939,7 @@ fn commits_churn_owners_and_author_keys_are_the_twins() {
 /// with git's order of entries (a directory sorts as its name and `/`).
 #[unconfined]
 #[partial]
-fn write_tree(dir: &std::path::Path, files: &[(&str, u32, &[u8])]) -> exo_git::Oid {
+pub(crate) fn write_tree(dir: &std::path::Path, files: &[(&str, u32, &[u8])]) -> exo_git::Oid {
     let mut entries: Vec<(Vec<u8>, String, String, exo_git::Oid)> = Vec::new();
     let mut subdirs: Vec<String> = Vec::new();
     for (path, mode, bytes) in files {
@@ -975,11 +975,26 @@ fn write_tree(dir: &std::path::Path, files: &[(&str, u32, &[u8])]) -> exo_git::O
 
 #[unconfined]
 #[partial]
-fn write_commit_by(
+pub(crate) fn write_commit_by(
     dir: &std::path::Path,
     files: &[(&str, u32, &[u8])],
     parents: &[exo_git::Oid],
     who: (&str, &str),
+    time: i64,
+    message: &str,
+) -> exo_git::Oid {
+    write_commit_as(dir, files, parents, who, who, time, message)
+}
+
+/// [`write_commit_by`] with a committer who is not the author.
+#[unconfined]
+#[partial]
+pub(crate) fn write_commit_as(
+    dir: &std::path::Path,
+    files: &[(&str, u32, &[u8])],
+    parents: &[exo_git::Oid],
+    author: (&str, &str),
+    committer: (&str, &str),
     time: i64,
     message: &str,
 ) -> exo_git::Oid {
@@ -988,8 +1003,8 @@ fn write_commit_by(
     for p in parents {
         text.push_str(&format!("parent {p}\n"));
     }
-    text.push_str(&format!("author {} <{}> {} +0000\n", who.0, who.1, time - 7));
-    text.push_str(&format!("committer {} <{}> {time} +0000\n\n{message}", who.0, who.1));
+    text.push_str(&format!("author {} <{}> {} +0000\n", author.0, author.1, time - 7));
+    text.push_str(&format!("committer {} <{}> {time} +0000\n\n{message}", committer.0, committer.1));
     write_object(dir, exo_git::Kind::Commit, text.as_bytes())
 }
 

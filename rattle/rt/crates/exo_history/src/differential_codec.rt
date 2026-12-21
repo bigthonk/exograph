@@ -84,7 +84,7 @@ fn reseal(bytes: &mut [u8]) {
 
 /// A git-ai note for one file (the twin's `note_for`).
 #[partial]
-fn note_for(tool: &str, path: &str, model: &str) -> Vec<u8> {
+pub(crate) fn note_for(tool: &str, path: &str, model: &str) -> Vec<u8> {
     format!(
         "{path}\n  s_aaaaaaaaaaaaaa::t_1 1-2,5\n---\n{{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{{\"s_aaaaaaaaaaaaaa\":{{\"agent_id\":{{\"tool\":\"{tool}\",\"id\":\"1\",\"model\":\"{model}\"}}}}}}}}\n"
     )
@@ -93,7 +93,7 @@ fn note_for(tool: &str, path: &str, model: &str) -> Vec<u8> {
 
 #[unconfined]
 #[partial]
-fn note_path(oid: &exo_git::Oid, fanout: bool) -> String {
+pub(crate) fn note_path(oid: &exo_git::Oid, fanout: bool) -> String {
     let hex = oid.to_hex();
     if fanout { format!("{}/{}", &hex[..2], &hex[2..]) } else { hex }
 }

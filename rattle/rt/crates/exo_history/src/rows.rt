@@ -1,0 +1,613 @@
+//! The writing side, rows and all: the twin's `ingest::build`, `ingest::extend` and
+//! `ingest::refresh_notes`, over a [`Repository`] and an [`Extractor`].
+//!
+//! The commits are numbered by [`crate::ingest`] (the graph), from a [`Source`] that
+//! [`load_new`] reads; then each new commit gets its rows in number order, which is the
+//! order the twin inserts them in, so strings and symbol keys are numbered by first use
+//! as the twin numbers them. Then the sorted symbol keys are merged and the note rows
+//! brought in line with `refs/notes/ai`. An index extended push by push is the index
+//! built from nothing, as in the twin.
+//!
+//! Partial: the rows of a change are counted with `exo_diff_rt`'s line diff
+//! ([`Contents::delta`]), which is not total. Everything else here is.
+
+use crate::contrib::{Signal, signal_code};
+use crate::delta::{Contents, Extractor};
+use crate::gitload::{checked, load_new, load_through};
+use crate::graph::Graph;
+use crate::ingest;
+use crate::model::{AI_NOTES_REF, AttrRow, ChangeRow, ContribRow, Index, NoteRows, People, Strings, SymKey, TouchRow};
+use crate::notes::{NOTE_MAX_BYTES, ParsedNote, annotated_commit, parse_note, unread_note};
+use crate::oid::{Oid, oid_cmp, same_oid};
+use crate::repository::{Change, CommitInfo, Repository, changes_of_commit};
+use crate::source::{Error, Result, Source, first_parent_chain};
+use crate::trailers::parse_trailers;
+use std::cmp::Ordering;
+
+/// What one run of [`build`] or [`extend`] did.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct RefStats {
+    /// Commits added.
+    pub commits: u64,
+    /// True when the ref's previous head was not on the first-parent chain of the new
+    /// one, and the index was built again from nothing.
+    pub rewritten: bool,
+    /// Commits added without their change, because their tree or change expands past
+    /// the tree budget (a "git bomb").
+    pub skipped: u64,
+}
+
+fn too_many(what: &str) -> Error {
+    let mut text = String::from("the history index cannot number more than 2^32 ");
+    text.push_str(what);
+    Error::Internal(text)
+}
+
+/// A string pool being added to: the ids of its strings in byte order of their text,
+/// where the twin keeps a `HashMap` from text to id.
+#[derive(Drop)]
+struct Pool {
+    order: Vec<u32>,
+}
+
+impl Pool {
+    /// The pool of `strings` as they are. Of two equal strings (which `decode` refuses)
+    /// the later is found, as the twin's map keeps the later.
+    fn of(strings: &Strings) -> Pool {
+        let mut pool = Pool { order: Vec::with_capacity(strings.len()) };
+        let n = strings.len();
+        'ids: for id in 0..n {
+            if id > 0xffff_ffff {
+                break;
+            }
+            match pool.search(strings, strings.get(id as u32)) {
+                Ok(at) => pool.order[at] = id as u32,
+                Err(at) => pool.order.insert(at, id as u32),
+            }
+        }
+        pool
+    }
+
+    /// Where `text` is in `order`, or where it would go.
+    fn search(&self, strings: &Strings, text: &str) -> core::result::Result<usize, usize>
+        ensures { (i : ℕ) → result ≡ Ok i → i < length self.now.order }
+        ensures { (i : ℕ) → result ≡ Err i → i ≤ length self.now.order }
+    {
+        let mut lo = 0;
+        let mut hi = self.order.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match strings.get(self.order[mid]).as_bytes().cmp(text.as_bytes()) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Ok(mid),
+            }
+        }
+        Err(lo)
+    }
+
+    /// The id of `text`, added to `strings` when it is new.
+    fn intern(&mut self, strings: &mut Strings, text: &str) -> Result<u32> {
+        match self.search(strings, text) {
+            Ok(at) => Ok(self.order[at]),
+            Err(at) => {
+                let id = match strings.push(text) {
+                    Some(id) => id,
+                    None => return Err(too_many("strings")),
+                };
+                self.order.insert(at, id);
+                Ok(id)
+            }
+        }
+    }
+
+    fn intern_opt(&mut self, strings: &mut Strings, text: &Option<String>) -> Result<Option<u32>> {
+        match text {
+            Some(text) => Ok(Some(self.intern(strings, text)?)),
+            None => Ok(None),
+        }
+    }
+}
+
+/// The ids of `symkeys` in order of their three string ids, where the twin keeps a
+/// `HashMap` from key to id.
+#[derive(Drop)]
+struct KeyTable {
+    order: Vec<u32>,
+}
+
+fn key_cmp(a: &SymKey, b: &SymKey) -> Ordering {
+    if a.path != b.path {
+        return a.path.cmp(&b.path);
+    }
+    if a.qname != b.qname {
+        return a.qname.cmp(&b.qname);
+    }
+    a.kind.cmp(&b.kind)
+}
+
+impl KeyTable {
+    fn of(symkeys: &[SymKey]) -> KeyTable {
+        let mut table = KeyTable { order: Vec::with_capacity(symkeys.len()) };
+        'ids: for id in 0..symkeys.len() {
+            if id > 0xffff_ffff {
+                break;
+            }
+            match table.search(symkeys, &symkeys[id]) {
+                Ok(at) => table.order[at] = id as u32,
+                Err(at) => table.order.insert(at, id as u32),
+            }
+        }
+        table
+    }
+
+    fn search(&self, symkeys: &[SymKey], key: &SymKey) -> core::result::Result<usize, usize>
+        ensures { (i : ℕ) → result ≡ Ok i → i < length self.now.order }
+        ensures { (i : ℕ) → result ≡ Err i → i ≤ length self.now.order }
+    {
+        let mut lo = 0;
+        let mut hi = self.order.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let id = self.order[mid] as usize;
+            // Every id here is a key's; were one not, it would sort first.
+            let ord = if id < symkeys.len() { key_cmp(&symkeys[id], key) } else { Ordering::Less };
+            match ord {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Ok(mid),
+            }
+        }
+        Err(lo)
+    }
+
+    /// The id of `key`, added to `symkeys` when it is new.
+    fn id_of(&mut self, symkeys: &mut Vec<SymKey>, key: SymKey) -> Result<u32> {
+        match self.search(symkeys, &key) {
+            Ok(at) => Ok(self.order[at]),
+            Err(at) => {
+                let n = symkeys.len();
+                if n > 0xffff_ffff {
+                    return Err(too_many("symbols"));
+                }
+                symkeys.push(key);
+                self.order.insert(at, n as u32);
+                Ok(n as u32)
+            }
+        }
+    }
+}
+
+fn contrib_row(pool: &mut Pool, strings: &mut Strings, commit: u32, ord: u32, signal: &Signal) -> Result<ContribRow> {
+    let name = pool.intern_opt(strings, &signal.name)?;
+    let email = pool.intern_opt(strings, &signal.email)?;
+    let tool = pool.intern_opt(strings, &signal.tool)?;
+    let model = pool.intern_opt(strings, &signal.model)?;
+    Ok(ContribRow {
+        commit,
+        ord,
+        kind: signal.kind,
+        name,
+        email,
+        tool,
+        model,
+        signal: match signal_code(signal.signal) {
+            Some(code) => code,
+            None => 0,
+        },
+        tier: signal.tier,
+    })
+}
+
+/// The changes of a commit by path, ties in the order given: the twin's stable sort.
+fn by_path(changes: Vec<Change>) -> Vec<Change> {
+    let mut out: Vec<Change> = Vec::with_capacity(changes.len());
+    let mut i = 0;
+    'each: while i < changes.len() {
+        let change = changes[i].clone();
+        i += 1;
+        let mut lo = 0;
+        let mut hi = out.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if out[mid].path.as_bytes() <= change.path.as_bytes() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        out.insert(lo, change);
+    }
+    out
+}
+
+/// The touches of a commit by key, ties in the order given: the twin's stable sort.
+fn by_key(touched: &[TouchRow]) -> Vec<TouchRow> {
+    let mut out: Vec<TouchRow> = Vec::with_capacity(touched.len());
+    let mut i = 0;
+    'each: while i < touched.len() {
+        let row = touched[i];
+        i += 1;
+        let mut lo = 0;
+        let mut hi = out.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if out[mid].key <= row.key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        out.insert(lo, row);
+    }
+    out
+}
+
+/// Adds the rows of commit `seq`: its people, its changes with their symbol touches,
+/// and its trailers, interning strings and keys in the twin's order. Returns whether the
+/// commit was skipped (its change past the tree budget).
+#[partial]
+fn add_rows<R: Repository, E: Extractor>(
+    index: &mut Index,
+    pool: &mut Pool,
+    keys: &mut KeyTable,
+    contents: &mut Contents,
+    repo: &mut R,
+    extract: &mut E,
+    seq: u32,
+    info: &CommitInfo,
+) -> Result<bool> {
+    let author_name = pool.intern(&mut index.strings, &info.author.name)?;
+    let author_email = pool.intern(&mut index.strings, &info.author.email)?;
+    let committer_name = pool.intern(&mut index.strings, &info.committer.name)?;
+    let committer_email = pool.intern(&mut index.strings, &info.committer.email)?;
+    let subject = pool.intern(&mut index.strings, info.subject())?;
+    index.people.push(People {
+        author_name,
+        author_email,
+        author_time: info.author.time,
+        committer_name,
+        committer_email,
+        subject,
+    });
+    let mut skipped = false;
+    let changes = match changes_of_commit(repo, info) {
+        Ok(changes) => changes,
+        // The first parent, or a tree, is not in the repository: nothing to compare
+        // with.
+        Err(Error::NotFound(_)) => Vec::new(),
+        // A tree, or the change, past the tree budget: the commit is kept without its
+        // change, and counted.
+        Err(Error::NotIndexed(_)) => {
+            index.skipped.push(seq);
+            skipped = true;
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
+    let changes = by_path(changes);
+    let mut touched: Vec<TouchRow> = Vec::new();
+    let mut last_path: Option<u32> = None;
+    'changes: for c in 0..changes.len() {
+        let change = &changes[c];
+        let path = pool.intern(&mut index.strings, &change.path)?;
+        // A path is one row (`change` is keyed by commit and path).
+        if let Some(last) = last_path {
+            if index.strings.get(last).as_bytes() == change.path.as_bytes() {
+                continue;
+            }
+        }
+        last_path = Some(path);
+        let delta = contents.delta(repo, change, Some(&mut *extract))?;
+        index.changes.push(ChangeRow {
+            commit: seq,
+            path,
+            status: change.status,
+            old: change.old,
+            new: change.new,
+            lines: delta.lines,
+        });
+        'touches: for t in 0..delta.touches.len() {
+            let qname = pool.intern(&mut index.strings, &delta.touches[t].0)?;
+            let kind = pool.intern(&mut index.strings, &delta.touches[t].1)?;
+            let key = keys.id_of(&mut index.symkeys, SymKey { path, qname, kind })?;
+            touched.push(TouchRow { commit: seq, key, touch: delta.touches[t].2 });
+        }
+    }
+    let touched = by_key(touched.as_slice());
+    'touched: for t in 0..touched.len() {
+        index.touches.push(touched[t]);
+    }
+    let signals = parse_trailers(&info.message);
+    'signals: for ord in 0..signals.len() {
+        if ord > 0xffff_ffff {
+            break;
+        }
+        let row = contrib_row(pool, &mut index.strings, seq, ord as u32, &signals[ord])?;
+        index.contribs.push(row);
+    }
+    Ok(skipped)
+}
+
+/// `symkeys_sorted` with the keys from `keys_before` on merged in, by
+/// [`Index::cmp_symkeys`] (the text of path, name and kind).
+fn merge_symkeys(index: &Index, keys_before: usize) -> Vec<u32> {
+    let mut fresh: Vec<u32> = Vec::new();
+    'fresh: for id in keys_before..index.symkeys.len() {
+        if id > 0xffff_ffff {
+            break;
+        }
+        let key = &index.symkeys[id];
+        let mut lo = 0;
+        let mut hi = fresh.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let other = fresh[mid] as usize;
+            let after = if other < index.symkeys.len() {
+                index.cmp_symkeys(&index.symkeys[other], key) != Ordering::Greater
+            } else {
+                true
+            };
+            if after {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        fresh.insert(lo, id as u32);
+    }
+    let sorted = index.symkeys_sorted.as_slice();
+    let mut out: Vec<u32> = Vec::with_capacity(sorted.len() + fresh.len());
+    let mut i = 0;
+    let mut j = 0;
+    'merge: while i < sorted.len() {
+        if j < fresh.len() {
+            let (a, b) = (fresh[j] as usize, sorted[i] as usize);
+            let first = if a < index.symkeys.len() {
+                if b < index.symkeys.len() {
+                    index.cmp_symkeys(&index.symkeys[a], &index.symkeys[b]) == Ordering::Less
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if first {
+                out.push(fresh[j]);
+                j += 1;
+            } else {
+                out.push(sorted[i]);
+                i += 1;
+            }
+        } else {
+            out.push(sorted[i]);
+            i += 1;
+        }
+    }
+    'rest: while j < fresh.len() {
+        out.push(fresh[j]);
+        j += 1;
+    }
+    out
+}
+
+/// Builds the index of the ref whose head is `head`.
+#[partial]
+pub fn build<R: Repository, E: Extractor>(
+    repo: &mut R,
+    extract: &mut E,
+    head: &Oid,
+    max_text_bytes: u64,
+) -> Result<(Index, RefStats)> {
+    let tag = extract.tag();
+    extend(Index::new(max_text_bytes, tag), repo, extract, head)
+}
+
+/// Brings an index up to `new_head`: the commits the new head reaches and the index
+/// lacks are added, and the chain is extended. The result is the index [`build`] gives
+/// for `new_head`. The note rows are brought in line with `refs/notes/ai` as well.
+/// `invalid_argument` when the extractor is not the one the index was built with.
+#[partial]
+pub fn extend<R: Repository, E: Extractor>(
+    index: Index,
+    repo: &mut R,
+    extract: &mut E,
+    new_head: &Oid,
+) -> Result<(Index, RefStats)> {
+    let tag = extract.tag();
+    if index.extractor != tag {
+        return Err(Error::invalid(
+            "extractor",
+            format!("the index was built with extractor {}, not {}", index.extractor, tag),
+        ));
+    }
+    let heads = core::slice::from_ref(new_head);
+    // Only the commits the index lacks are read when the old head is on the new
+    // first-parent chain; otherwise the index is built again from everything.
+    let mut partial: Option<Source> = None;
+    let mut rewritten = false;
+    match index.head() {
+        None => {}
+        Some(tip) => {
+            if same_oid(&tip, new_head) {
+                partial = Some(Source::new(Vec::new())?);
+            } else if index.commit_seq(new_head).is_some() {
+                // Back to a commit the index holds: the old head is not on its chain.
+                rewritten = true;
+            } else {
+                let source = load_new(repo, heads, &index.graph, usize::MAX)?;
+                let (_, reached) = first_parent_chain(&source, new_head, Some(&tip))?;
+                if reached {
+                    partial = Some(source);
+                } else {
+                    rewritten = true;
+                }
+            }
+        }
+    }
+    let (mut index, source) = match partial {
+        Some(source) => (index, source),
+        None => (Index::new(index.max_text_bytes, index.extractor), load_through(repo, heads, usize::MAX)?),
+    };
+    let commits_before = index.graph.commits.len();
+    let keys_before = index.symkeys.len();
+    let graph = core::mem::replace(&mut index.graph, Graph::new());
+    let (graph, _) = ingest::extend(graph, &source, new_head)?;
+    index.graph = graph;
+    let mut pool = Pool::of(&index.strings);
+    let mut keys = KeyTable::of(index.symkeys.as_slice());
+    let mut contents = Contents::new(index.max_text_bytes);
+    let mut skipped: u64 = 0;
+    let total = index.graph.commits.len();
+    'commits: for seq in commits_before..total {
+        if seq > 0xffff_ffff || seq >= index.graph.commits.len() {
+            return Err(too_many("commits"));
+        }
+        let oid = index.graph.commits[seq].oid;
+        // The rows are the numbered id's, as the graph's (`load_through` records the id
+        // asked for).
+        let mut info = repo.commit(&oid)?;
+        info.oid = oid;
+        if add_rows(&mut index, &mut pool, &mut keys, &mut contents, repo, extract, seq as u32, &info)? {
+            skipped = skipped.saturating_add(1);
+        }
+    }
+    index.symkeys_sorted = merge_symkeys(&index, keys_before);
+    sync_notes(&mut index, repo, commits_before)?;
+    // The graph only grows.
+    let now = index.graph.commits.len();
+    let added = if now >= commits_before { now - commits_before } else { 0 };
+    Ok((index, RefStats { commits: added as u64, rewritten, skipped }))
+}
+
+fn read_note<R: Repository>(repo: &mut R, blob: &Oid) -> Result<ParsedNote> {
+    match repo.blob_size(blob) {
+        Ok(size) => {
+            if size > NOTE_MAX_BYTES {
+                return Ok(unread_note());
+            }
+            match repo.blob(blob) {
+                Ok(bytes) => Ok(parse_note(bytes.as_slice())),
+                Err(Error::NotFound(_)) => Ok(unread_note()),
+                Err(e) => Err(e),
+            }
+        }
+        Err(Error::NotFound(_)) => Ok(unread_note()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Brings the note rows in line with `refs/notes/ai` as the repository has it now.
+/// Returns true when they changed. Cheap when the notes ref has not moved.
+pub fn refresh_notes<R: Repository>(index: &mut Index, repo: &mut R) -> Result<bool> {
+    let before = index.notes.clone();
+    let first_new = index.graph.commits.len();
+    sync_notes(index, repo, first_new)?;
+    Ok(index.notes != before)
+}
+
+/// The blob of `commit`'s note in `notes`, sorted by commit id.
+fn note_at(notes: &[(Oid, Oid)], commit: &Oid) -> core::result::Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length notes.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length notes.now }
+{
+    let mut lo = 0;
+    let mut hi = notes.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match oid_cmp(&notes[mid].0, commit) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// The note rows of the commits from `first_new` on are added; when the notes ref has
+/// moved since the rows were written, all of them are written again.
+fn sync_notes<R: Repository>(index: &mut Index, repo: &mut R, first_new: usize) -> Result<()> {
+    let current = match repo.resolve_ref(AI_NOTES_REF) {
+        Some(current) => current,
+        None => {
+            index.notes = NoteRows::new();
+            return Ok(());
+        }
+    };
+    // The rows exist exactly when the repository has the ref and the index has commits.
+    if index.graph.commits.is_empty() {
+        index.notes = NoteRows::new();
+        return Ok(());
+    }
+    let unmoved = match &index.notes.head {
+        Some(head) => same_oid(head, &current),
+        None => false,
+    };
+    if unmoved && first_new >= index.graph.commits.len() {
+        return Ok(());
+    }
+    let listing = match repo.list_files(&current) {
+        Ok(listing) => listing,
+        // The notes tree is past the tree budget: no note is read, as if the ref were not
+        // there, and the notes commit is recorded as skipped.
+        Err(Error::NotIndexed(_)) => {
+            index.notes = NoteRows::new();
+            index.notes.skipped = Some(current);
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    // The listing is in path order; of two paths that name one commit the later wins.
+    let mut notes: Vec<(Oid, Oid)> = Vec::new();
+    'listing: for l in 0..listing.len() {
+        let commit = match annotated_commit(&listing[l].0) {
+            Some(commit) => checked(&commit)?,
+            None => continue,
+        };
+        match note_at(notes.as_slice(), &commit) {
+            Ok(at) => notes[at] = (commit, listing[l].1),
+            Err(at) => notes.insert(at, (commit, listing[l].1)),
+        }
+    }
+    let from = if unmoved {
+        first_new
+    } else {
+        index.notes = NoteRows::new();
+        0
+    };
+    let mut pool = Pool::of(&index.notes.strings);
+    let total = index.graph.commits.len();
+    'commits: for seq in from..total {
+        if seq > 0xffff_ffff || seq >= index.graph.commits.len() {
+            break;
+        }
+        let blob = match note_at(notes.as_slice(), &index.graph.commits[seq].oid) {
+            Ok(at) => notes[at].1,
+            Err(_) => continue,
+        };
+        let note = read_note(repo, &blob)?;
+        let seq = seq as u32;
+        // Note rows follow the commit's trailer rows.
+        let trailers = index.trailers_of(seq).len();
+        let base: u32 = if trailers > 0xffff_ffff { 0xffff_ffff } else { trailers as u32 };
+        'contribs: for offset in 0..note.contribs.len() {
+            let ord = if offset > 0xffff_ffff { 0xffff_ffff } else { base.saturating_add(offset as u32) };
+            let row = contrib_row(&mut pool, &mut index.notes.strings, seq, ord, &note.contribs[offset])?;
+            index.notes.contribs.push(row);
+        }
+        'ranges: for r in 0..note.ranges.len() {
+            let range = &note.ranges[r];
+            let path = pool.intern(&mut index.notes.strings, note.path_of(range))?;
+            index.notes.attrs.push(AttrRow {
+                commit: seq,
+                path,
+                start_line: range.start_line,
+                end_line: range.end_line,
+                contrib_ord: base.saturating_add(range.contrib),
+            });
+        }
+    }
+    index.notes.head = Some(current);
+    index.notes.skipped = None;
+    Ok(())
+}
