@@ -39,6 +39,10 @@ pub from Rattle.exo_graph_rt.crate.proofs.Files use
     csr-file_rows-returns-clause-unnamed-7, csr-file_rows-split_rows-2-requires, csr-turned-loop-i-preserved,
     csr-turned-returns-clause-unnamed-2
 pub from Rattle.exo_graph_rt.crate.proofs.Normal use
+    facts-in_order-loop-k-preserved, facts-normal_blob-loop-i-2-preserved, facts-normal_blob-loop-i-3-preserved,
+    facts-normal_blob-loop-i-preserved, facts-normal_blob-loop-k-preserved,
+    facts-normal_blob-returns-clause-unnamed-2, facts-normal_blob-returns-clause-unnamed-3,
+    facts-normal_blob-returns-clause-unnamed-4,
     facts-order_by_id-loop-i-preserved, facts-order_by_id-loop-k-preserved, facts-order_by_id-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Ids use csr-files_ok-returns, csr-sites_ok-returns, csr-syms_ok-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Packed use

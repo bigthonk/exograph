@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
-    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-in_order-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
 from Rattle.exo_graph_rt.crate.given use
     text-rfind_byte-given, text-find_seq-given, text-split_all-given, text-split_colons-given, text-trim_start_byte-given,
     text-trim_end_byte-given, text-trim-given, text-name_parts-given, text-first_char-given, text-lower_bound-given,
@@ -26,20 +26,28 @@ facts-order_by_id = record {
   loop-k-measure = λ now. length now.keyed - now.k;
 }
 
+abbrev pub facts-in_order {𝓁} : (g : _) → facts-in_order-given {𝓁, _} g
+facts-in_order g = record {
+  loop-k = λ now. (now.k ≤ length now.order) × (length now.picked ≡ now.k)
+    × ((j i : ℕ) (y : _) → get_elem? now.order j ≡ Some i → get_elem? now.picked j ≡ Some y
+        → get_elem? now.items.now i ≡ Some y.now);
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
 abbrev pub facts-normal_blob {𝓁} : facts-normal_blob-given {𝓁, _}
 facts-normal_blob = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.facts.now.syms) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.syms j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-measure = λ now. length now.facts.syms - now.i;
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. length now.order - now.k;
-  loop-i-2 = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ length now.sorted) × (length now.syms ≡ now.k)
+    × ((j : ℕ) (y : _) → get_elem? now.syms j ≡ Some y → (get_elem? now.sorted j ≡ Some y) × (y.now.local_id ≡ j));
+  loop-k-measure = λ now. length now.sorted - now.k;
+  loop-i-2 = λ now. (now.i ≤ length now.facts.now.refs) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.refs j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-2-measure = λ now. length now.facts.refs - now.i;
-  loop-k-2 = λ now. ⊤;
-  loop-k-2-measure = λ now. length now.order - now.k;
-  loop-i-3 = λ now. ⊤;
+  loop-i-3 = λ now. (now.i ≤ length now.facts.now.deps) × (length now.ids ≡ now.i)
+    × ((j : ℕ) (r : _) → j < now.i → get_elem? now.facts.now.deps j ≡ Some r → get_elem? now.ids j ≡ Some r.local_id);
   loop-i-3-measure = λ now. length now.facts.deps - now.i;
-  loop-k-3 = λ now. ⊤;
-  loop-k-3-measure = λ now. length now.order - now.k;
 }
 
 abbrev pub facts-slot_of {𝓁} : facts-slot_of-given {𝓁, _}

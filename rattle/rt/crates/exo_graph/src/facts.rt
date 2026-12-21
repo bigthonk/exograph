@@ -189,8 +189,47 @@ fn sorted_keyed(items: Vec<(u32, usize)>) -> Vec<(u32, usize)>
     items
 }
 
+/// The places of `items` in ascending order of id, where `ids[i]` is the id of `items[i]`.
+/// `None` when two ids are equal.
 #[total]
-fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
+fn in_order<'a, T>(items: &'a [T], ids: &[u32]) -> Option<Vec<&'a T>>
+    requires { length ids.now ≡ length items.now }
+    ensures { (ys : _) → result ≡ Some ys → specs.Picked (λ (r : _). r.now) items.now ids.now ys }
+{
+    let order = match order_by_id(ids) {
+        Some(order) => order,
+        None => return None,
+    };
+    let mut picked: Vec<&'a T> = Vec::with_capacity(order.len());
+    let mut k = 0;
+    while k < order.len() {
+        match items.get(order[k]) {
+            Some(item) => picked.push(item),
+            None => {}
+        }
+        k += 1;
+    }
+    Some(picked)
+}
+
+/// The facts of one content in `local_id` order: the symbols up to the first gap, every
+/// reference and dependency.
+#[total]
+fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError>
+    ensures { (nb : _) → result ≡ Ok nb → nb.blob ≡ facts.now.blob }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeyPrefix (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.syms nb.syms
+    }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.refs nb.refs
+    }
+    ensures {
+        (nb : _) → result ≡ Ok nb
+      → specs.KeySorted (λ (r : _). r.now) (λ (s : _). s.local_id) facts.now.deps nb.deps
+    }
+{
     let mut ids: Vec<u32> = Vec::with_capacity(facts.syms.len());
     let mut i = 0;
     while i < facts.syms.len() {
@@ -201,19 +240,16 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(sym.local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let sorted = match in_order(&facts.syms, &ids) {
+        Some(sorted) => sorted,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut syms: Vec<&'a SymFact> = Vec::new();
+    // `local_id` is the position; a gap would break every lookup by it.
+    let mut syms: Vec<&'a SymFact> = Vec::with_capacity(sorted.len());
     let mut k = 0;
-    while k < order.len() {
-        let sym = match facts.syms.get(order[k]) {
-            Some(sym) => sym,
-            None => break,
-        };
-        // `local_id` is the position; a gap would break every lookup by it.
-        if sym.local_id as usize != syms.len() {
+    while k < sorted.len() {
+        let sym = sorted[k];
+        if sym.local_id as usize != k {
             break;
         }
         syms.push(sym);
@@ -226,19 +262,10 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(facts.refs[i].local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let refs = match in_order(&facts.refs, &ids) {
+        Some(refs) => refs,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut refs: Vec<&'a RefFact> = Vec::with_capacity(order.len());
-    let mut k = 0;
-    while k < order.len() {
-        match facts.refs.get(order[k]) {
-            Some(reference) => refs.push(reference),
-            None => {}
-        }
-        k += 1;
-    }
 
     let mut ids: Vec<u32> = Vec::with_capacity(facts.deps.len());
     let mut i = 0;
@@ -246,19 +273,10 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(facts.deps[i].local_id);
         i += 1;
     }
-    let order = match order_by_id(&ids) {
-        Some(order) => order,
+    let deps = match in_order(&facts.deps, &ids) {
+        Some(deps) => deps,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
     };
-    let mut deps: Vec<&'a DepFact> = Vec::with_capacity(order.len());
-    let mut k = 0;
-    while k < order.len() {
-        match facts.deps.get(order[k]) {
-            Some(dep) => deps.push(dep),
-            None => {}
-        }
-        k += 1;
-    }
     Ok(NormalBlob { blob: facts.blob, syms, refs, deps })
 }
 
