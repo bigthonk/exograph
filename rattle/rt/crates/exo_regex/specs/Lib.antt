@@ -8,6 +8,7 @@ from std.Bool use beq, not, ◌&&◌, ◌||◌
 pub from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 pub from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
 from Rattle.core.specs.Traits.Iterator use Lifted
+from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
     Alt, Capture, Concat, Jump, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
@@ -15,7 +16,10 @@ from Rattle.exo_regex_rt.types use
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
     ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser,
-    vm-Context, vm-Scratch, vm-Threads, hir-Look, hir-Lowered, compile-Program, class-ClassSet
+    vm-Context, vm-Scratch, vm-Threads, hir-Look, hir-Lowered, compile-Program, class-ClassSet,
+    ast-Span, ast-Literal, ast-LiteralKind, ast-AssertionKind, ast-ClassPerlKind, ast-ClassPerl,
+    ast-ClassUnicodeKind, ast-ClassUnicode, ast-ClassAsciiKind, ast-ClassSetOpKind, ast-Flag, ast-FlagItem,
+    ast-RepetitionKind, ast-GroupKind
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -555,3 +559,249 @@ lead_width b = cond (ltb b 0x80) 1 (cond (ltb b 0xe0) 2 (cond (ltb b 0xf0) 3 4))
 -- search started.
 abbrev pub AllBoundaries : List ℕ → List ℕ → Type 0
 AllBoundaries text xs = (i v : ℕ) → get_elem? xs i ≡ Some v → IsBoundary text v
+
+-- ---- Equality of trees: what `==` compares on `Hir` and on the syntax tree
+
+-- A number for each assertion; different assertions get different numbers.
+abbrev pub look_code : hir-Look → ℕ
+look_code hir-Look.Start = 0
+look_code hir-Look.End = 1
+look_code hir-Look.StartLf = 2
+look_code hir-Look.EndLf = 3
+look_code hir-Look.StartCrlf = 4
+look_code hir-Look.EndCrlf = 5
+look_code (hir-Look.Word u) = 6 + cond u 1 0
+look_code (hir-Look.NotWord u) = 8 + cond u 1 0
+look_code (hir-Look.WordStart u) = 10 + cond u 1 0
+look_code (hir-Look.WordEnd u) = 12 + cond u 1 0
+look_code (hir-Look.WordStartHalf u) = 14 + cond u 1 0
+look_code (hir-Look.WordEndHalf u) = 16 + cond u 1 0
+
+-- Two optional numbers are equal: both absent, or both present and equal.
+abbrev pub opt_eqb : Option ℕ → Option ℕ → Bool
+opt_eqb None None = true
+opt_eqb (Some a) (Some b) = eqb a b
+opt_eqb _ _ = false
+
+-- Two optional texts are equal.
+abbrev pub opt_text_eq : Option (List ℕ) → Option (List ℕ) → Bool
+opt_text_eq None None = true
+opt_text_eq (Some a) (Some b) = text_eq a b
+opt_text_eq _ _ = false
+
+-- Two lowered patterns are equal: the same node with equal fields, and equal parts in
+-- the same order.
+abbrev mutual
+  pub hir_eq : hir-Hir → hir-Hir → Bool
+  hir_eq hir-Hir.Empty hir-Hir.Empty = true
+  hir_eq (hir-Hir.Char a) (hir-Hir.Char b) = eqb a b
+  hir_eq (hir-Hir.Class a) (hir-Hir.Class b) = eqb a b
+  hir_eq (hir-Hir.Look a) (hir-Hir.Look b) = eqb (look_code a) (look_code b)
+  hir_eq (Repeat min max greedy sub) (Repeat min2 max2 greedy2 sub2) =
+      eqb min min2 && opt_eqb max max2 && beq greedy greedy2 && hir_eq sub sub2
+  hir_eq (Capture index name sub) (Capture index2 name2 sub2) =
+      eqb index index2 && opt_text_eq name name2 && hir_eq sub sub2
+  hir_eq (Concat parts) (Concat parts2) = hirs_eq parts parts2
+  hir_eq (Alt branches) (Alt branches2) = hirs_eq branches branches2
+  hir_eq _ _ = false
+
+  pub hirs_eq : hir-Hir-list → hir-Hir-list → Bool
+  hirs_eq hir-Hir-list-nil hir-Hir-list-nil = true
+  hirs_eq (hir-Hir-list-cons first rest) (hir-Hir-list-cons first2 rest2) =
+      hir_eq first first2 && hirs_eq rest rest2
+  hirs_eq _ _ = false
+
+-- The same over a slice of nodes, as the parts of a sequence are seen.
+abbrev pub hir_list_eq : List hir-Hir → List hir-Hir → Bool
+hir_list_eq [] [] = true
+hir_list_eq (first ∷ rest) (first2 ∷ rest2) = hir_eq first first2 && hir_list_eq rest rest2
+hir_list_eq _ _ = false
+
+-- Two lists of ranges are equal: the same ranges in the same order.
+abbrev pub ranges_eq : List (ℕ × ℕ) → List (ℕ × ℕ) → Bool
+ranges_eq [] [] = true
+ranges_eq (r ∷ rest) (r2 ∷ rest2) = eqb r.0 r2.0 && eqb r.1 r2.1 && ranges_eq rest rest2
+ranges_eq _ _ = false
+
+-- Two lists of classes are equal: equal classes in the same order.
+abbrev pub classes_eq : List class-ClassSet → List class-ClassSet → Bool
+classes_eq [] [] = true
+classes_eq (c ∷ rest) (c2 ∷ rest2) = ranges_eq c.ranges c2.ranges && classes_eq rest rest2
+classes_eq _ _ = false
+
+-- Two lowered patterns are equal: equal trees and equal classes.
+abbrev pub lowered_eq : hir-Lowered → hir-Lowered → Bool
+lowered_eq x y = hir_eq x.hir y.hir && classes_eq x.classes y.classes
+
+-- ---- Equality of syntax trees, as the derived `==` of the twin compares them
+
+abbrev pub span_eq : ast-Span → ast-Span → Bool
+span_eq a b = eqb a.start b.start && eqb a.end b.end
+
+abbrev pub literal_kind_code : ast-LiteralKind → ℕ
+literal_kind_code ast-LiteralKind.Verbatim = 0
+literal_kind_code ast-LiteralKind.Escaped = 1
+literal_kind_code ast-LiteralKind.Special = 2
+literal_kind_code ast-LiteralKind.HexByte = 3
+literal_kind_code ast-LiteralKind.Hex = 4
+
+abbrev pub literal_eq : ast-Literal → ast-Literal → Bool
+literal_eq a b = span_eq a.span b.span && eqb (literal_kind_code a.kind) (literal_kind_code b.kind) && eqb a.c b.c
+
+abbrev pub assertion_code : ast-AssertionKind → ℕ
+assertion_code ast-AssertionKind.StartLine = 0
+assertion_code ast-AssertionKind.EndLine = 1
+assertion_code ast-AssertionKind.StartText = 2
+assertion_code ast-AssertionKind.EndText = 3
+assertion_code ast-AssertionKind.WordBoundary = 4
+assertion_code ast-AssertionKind.NotWordBoundary = 5
+assertion_code ast-AssertionKind.WordStart = 6
+assertion_code ast-AssertionKind.WordEnd = 7
+assertion_code ast-AssertionKind.WordStartHalf = 8
+assertion_code ast-AssertionKind.WordEndHalf = 9
+
+abbrev pub perl_kind_code : ast-ClassPerlKind → ℕ
+perl_kind_code ast-ClassPerlKind.Digit = 0
+perl_kind_code ast-ClassPerlKind.Space = 1
+perl_kind_code ast-ClassPerlKind.Word = 2
+
+abbrev pub perl_eq : ast-ClassPerl → ast-ClassPerl → Bool
+perl_eq a b = span_eq a.span b.span && eqb (perl_kind_code a.kind) (perl_kind_code b.kind) && beq a.negated b.negated
+
+abbrev pub unicode_kind_eq : ast-ClassUnicodeKind → ast-ClassUnicodeKind → Bool
+unicode_kind_eq (ast-ClassUnicodeKind.OneLetter a) (ast-ClassUnicodeKind.OneLetter b) = eqb a b
+unicode_kind_eq (ast-ClassUnicodeKind.Named a) (ast-ClassUnicodeKind.Named b) = text_eq a b
+unicode_kind_eq (ast-ClassUnicodeKind.NamedValue name value not_equal)
+    (ast-ClassUnicodeKind.NamedValue name2 value2 not_equal2) =
+    text_eq name name2 && text_eq value value2 && beq not_equal not_equal2
+unicode_kind_eq _ _ = false
+
+abbrev pub unicode_eq : ast-ClassUnicode → ast-ClassUnicode → Bool
+unicode_eq a b = span_eq a.span b.span && beq a.negated b.negated && unicode_kind_eq a.kind b.kind
+
+abbrev pub ascii_kind_code : ast-ClassAsciiKind → ℕ
+ascii_kind_code ast-ClassAsciiKind.Alnum = 0
+ascii_kind_code ast-ClassAsciiKind.Alpha = 1
+ascii_kind_code ast-ClassAsciiKind.Ascii = 2
+ascii_kind_code ast-ClassAsciiKind.Blank = 3
+ascii_kind_code ast-ClassAsciiKind.Cntrl = 4
+ascii_kind_code ast-ClassAsciiKind.Digit = 5
+ascii_kind_code ast-ClassAsciiKind.Graph = 6
+ascii_kind_code ast-ClassAsciiKind.Lower = 7
+ascii_kind_code ast-ClassAsciiKind.Print = 8
+ascii_kind_code ast-ClassAsciiKind.Punct = 9
+ascii_kind_code ast-ClassAsciiKind.Space = 10
+ascii_kind_code ast-ClassAsciiKind.Upper = 11
+ascii_kind_code ast-ClassAsciiKind.Word = 12
+ascii_kind_code ast-ClassAsciiKind.Xdigit = 13
+
+abbrev pub op_kind_code : ast-ClassSetOpKind → ℕ
+op_kind_code ast-ClassSetOpKind.Intersection = 0
+op_kind_code ast-ClassSetOpKind.Difference = 1
+op_kind_code ast-ClassSetOpKind.SymmetricDifference = 2
+
+abbrev pub flag_code : ast-Flag → ℕ
+flag_code ast-Flag.CaseInsensitive = 0
+flag_code ast-Flag.MultiLine = 1
+flag_code ast-Flag.DotMatchesNewLine = 2
+flag_code ast-Flag.SwapGreed = 3
+flag_code ast-Flag.Unicode = 4
+flag_code ast-Flag.Crlf = 5
+flag_code ast-Flag.IgnoreWhitespace = 6
+
+-- The negation is 0, and each flag one more than its number.
+abbrev pub flag_item_code : ast-FlagItem → ℕ
+flag_item_code ast-FlagItem.Negation = 0
+flag_item_code (ast-FlagItem.Flag f) = flag_code f + 1
+
+abbrev pub flags_eq : List ast-FlagItem → List ast-FlagItem → Bool
+flags_eq [] [] = true
+flags_eq (first ∷ rest) (first2 ∷ rest2) = eqb (flag_item_code first) (flag_item_code first2) && flags_eq rest rest2
+flags_eq _ _ = false
+
+abbrev pub repetition_kind_eq : ast-RepetitionKind → ast-RepetitionKind → Bool
+repetition_kind_eq ast-RepetitionKind.ZeroOrOne ast-RepetitionKind.ZeroOrOne = true
+repetition_kind_eq ast-RepetitionKind.ZeroOrMore ast-RepetitionKind.ZeroOrMore = true
+repetition_kind_eq ast-RepetitionKind.OneOrMore ast-RepetitionKind.OneOrMore = true
+repetition_kind_eq (ast-RepetitionKind.Exactly a) (ast-RepetitionKind.Exactly b) = eqb a b
+repetition_kind_eq (ast-RepetitionKind.AtLeast a) (ast-RepetitionKind.AtLeast b) = eqb a b
+repetition_kind_eq (ast-RepetitionKind.Bounded a b) (ast-RepetitionKind.Bounded a2 b2) = eqb a a2 && eqb b b2
+repetition_kind_eq _ _ = false
+
+abbrev pub group_kind_eq : ast-GroupKind → ast-GroupKind → Bool
+group_kind_eq (ast-GroupKind.Capture a) (ast-GroupKind.Capture b) = eqb a b
+group_kind_eq (ast-GroupKind.CaptureName index name) (ast-GroupKind.CaptureName index2 name2) =
+    eqb index index2 && text_eq name name2
+group_kind_eq (ast-GroupKind.NonCapturing a) (ast-GroupKind.NonCapturing b) = flags_eq a b
+group_kind_eq _ _ = false
+
+-- Two bracketed classes are equal, with their sets, operations and items.
+abbrev mutual
+  pub bracketed_eq : ast-ClassBracketed → ast-ClassBracketed → Bool
+  bracketed_eq (make span negated set) (make span2 negated2 set2) =
+      span_eq span span2 && beq negated negated2 && node_eq set set2
+
+  pub node_eq : ast-ClassSetNode → ast-ClassSetNode → Bool
+  node_eq (ast-ClassSetNode.Item a) (ast-ClassSetNode.Item b) = item_eq a b
+  node_eq (ast-ClassSetNode.BinaryOp kind lhs rhs) (ast-ClassSetNode.BinaryOp kind2 lhs2 rhs2) =
+      eqb (op_kind_code kind) (op_kind_code kind2) && node_eq lhs lhs2 && node_eq rhs rhs2
+  node_eq _ _ = false
+
+  pub item_eq : ast-ClassSetItem → ast-ClassSetItem → Bool
+  item_eq ast-ClassSetItem.Empty ast-ClassSetItem.Empty = true
+  item_eq (ast-ClassSetItem.Literal a) (ast-ClassSetItem.Literal b) = literal_eq a b
+  item_eq (ast-ClassSetItem.Range lo hi) (ast-ClassSetItem.Range lo2 hi2) = literal_eq lo lo2 && literal_eq hi hi2
+  item_eq (ast-ClassSetItem.Ascii span kind negated) (ast-ClassSetItem.Ascii span2 kind2 negated2) =
+      span_eq span span2 && eqb (ascii_kind_code kind) (ascii_kind_code kind2) && beq negated negated2
+  item_eq (ast-ClassSetItem.Unicode a) (ast-ClassSetItem.Unicode b) = unicode_eq a b
+  item_eq (ast-ClassSetItem.Perl a) (ast-ClassSetItem.Perl b) = perl_eq a b
+  item_eq (ast-ClassSetItem.Bracketed a) (ast-ClassSetItem.Bracketed b) = bracketed_eq a b
+  item_eq (ast-ClassSetItem.Union a) (ast-ClassSetItem.Union b) = items_eq a b
+  item_eq _ _ = false
+
+  pub items_eq : ast-ClassSetItem-list → ast-ClassSetItem-list → Bool
+  items_eq ast-ClassSetItem-list-nil ast-ClassSetItem-list-nil = true
+  items_eq (ast-ClassSetItem-list-cons first rest) (ast-ClassSetItem-list-cons first2 rest2) =
+      item_eq first first2 && items_eq rest rest2
+  items_eq _ _ = false
+
+-- The same over a slice of items.
+abbrev pub item_list_eq : List ast-ClassSetItem → List ast-ClassSetItem → Bool
+item_list_eq [] [] = true
+item_list_eq (first ∷ rest) (first2 ∷ rest2) = item_eq first first2 && item_list_eq rest rest2
+item_list_eq _ _ = false
+
+-- Two syntax trees are equal: the same node with equal fields, spans included.
+abbrev mutual
+  pub ast_eq : ast-Ast → ast-Ast → Bool
+  ast_eq ast-Ast.Empty ast-Ast.Empty = true
+  ast_eq (ast-Ast.Flags a) (ast-Ast.Flags b) = flags_eq a b
+  ast_eq (ast-Ast.Literal a) (ast-Ast.Literal b) = literal_eq a b
+  ast_eq (ast-Ast.Dot a) (ast-Ast.Dot b) = span_eq a b
+  ast_eq (ast-Ast.Assertion a) (ast-Ast.Assertion b) = eqb (assertion_code a) (assertion_code b)
+  ast_eq (ast-Ast.ClassPerl a) (ast-Ast.ClassPerl b) = perl_eq a b
+  ast_eq (ast-Ast.ClassUnicode a) (ast-Ast.ClassUnicode b) = unicode_eq a b
+  ast_eq (ast-Ast.ClassBracketed a) (ast-Ast.ClassBracketed b) = bracketed_eq a b
+  ast_eq (ast-Ast.Repetition a) (ast-Ast.Repetition b) = repetition_eq a b
+  ast_eq (ast-Ast.Group a) (ast-Ast.Group b) = group_eq a b
+  ast_eq (Alternation a) (Alternation b) = asts_eq a b
+  ast_eq (ast-Ast.Concat a) (ast-Ast.Concat b) = asts_eq a b
+  ast_eq _ _ = false
+
+  pub repetition_eq : ast-Repetition → ast-Repetition → Bool
+  repetition_eq (ast-Repetition::make kind greedy sub) (ast-Repetition::make kind2 greedy2 sub2) =
+      repetition_kind_eq kind kind2 && beq greedy greedy2 && ast_eq sub sub2
+
+  pub group_eq : ast-Group → ast-Group → Bool
+  group_eq (ast-Group::make kind sub) (ast-Group::make kind2 sub2) = group_kind_eq kind kind2 && ast_eq sub sub2
+
+  pub asts_eq : ast-Ast-list → ast-Ast-list → Bool
+  asts_eq ast-Ast-list-nil ast-Ast-list-nil = true
+  asts_eq (ast-Ast-list-cons first rest) (ast-Ast-list-cons first2 rest2) = ast_eq first first2 && asts_eq rest rest2
+  asts_eq _ _ = false
+
+-- The same over a slice of nodes.
+abbrev pub ast_list_eq : List ast-Ast → List ast-Ast → Bool
+ast_list_eq [] [] = true
+ast_list_eq (first ∷ rest) (first2 ∷ rest2) = ast_eq first first2 && ast_list_eq rest rest2
+ast_list_eq _ _ = false
