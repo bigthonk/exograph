@@ -57,12 +57,14 @@ pub(crate) struct TooBig;
 /// Compiles the tree `hir` of a lowered pattern, whose classes are `classes`, into a
 /// program of at most `limit` instructions. The program is read back against the tree
 /// before it is returned (`reads_back`), which proves that it matches only what the
-/// tree means (`specs.CompiledFrom`); the code that `emit_hir` makes always reads back,
-/// and if it did not, `compile` would refuse the pattern as too big.
+/// tree means (`specs.CompiledFrom`), and refused as too big if it does not read back.
+/// The code that `emit_hir` makes reads back on every pattern the tests compile; no
+/// proof says that it always does.
 #[total]
 pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result<Program, TooBig>
     ensures program { elim result [ Ok p ↦ specs.Compiled limit p.insts | Err _ ↦ ⊤ ] }
     ensures compiled { elim result [ Ok p ↦ specs.CompiledFrom hir.now p | Err _ ↦ ⊤ ] }
+    ensures classes { elim result [ Ok p ↦ p.classes ≡ classes | Err _ ↦ ⊤ ] }
 {
     let mut compiler = Compiler {
         insts: Vec::new(),

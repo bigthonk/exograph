@@ -40,7 +40,7 @@ lowered tree (`show.rt`).
 | `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
 | `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
@@ -49,6 +49,8 @@ lowered tree (`show.rt`).
 | `proofs/Work.antt` | | the work bound's arithmetic: `unmarked ≤ length`, a step's room, `resize`'s length |
 | `proofs/Pattern.antt` | | checks of what a pattern means on small cases, and how repetitions add up |
 | `proofs/Match.antt` | | runs of the program: a run moves on, the context and the assertions against their specs, the character read at `at` ends where the next one starts |
+| `proofs/Fragments.antt` | | fragments of a program (`Frag`, `Frag2`) and how they compose: one instruction, in turn, a split that leaves, a branch, a loop, a split back |
+| `proofs/Checker.antt` | | the checker's answers and lemmas (leaves, sequences, choices, repetitions, the ASCII table), `compiled-sound`, and the answers for `Regex`'s clone and `find_at_with` |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -65,8 +67,9 @@ Changes from the twin's code, none of them visible from outside:
   `emit_concat`, as `Alt` already was; loops over parts index them; `first_bytes` reads a
   class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table calls
   `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which calls the
-  same function. `Inst` and `Program` no longer derive `PartialEq`, which
-  nothing used.
+  same function, in an index loop. `Inst` and `Program` no longer derive `PartialEq`,
+  which nothing used. `compile` also reads its program back against the tree
+  (`check_hir`), which the twin does not, and `Regex` keeps the tree.
 - Reads that the twin knows are in range (`pcs[i]`, `starts[i]`, `bytes[at]` after a
   check) are `get`s with a fallback that never runs, and `index * 128 + code` in the class
   lookup is checked, so that no fact about the compiled program is needed for totality.
@@ -322,8 +325,11 @@ Changes from the twin's code, none of them visible from outside:
    was compiled from (`hir`), with the ghost invariant `specs.CompiledFrom hir program`.
    `find`, `find_at` and `find_at_with` ensure `specs.HirMatches program.classes text
    hir m.start m.end` of a match (`pattern`); with their `offsets` and `boundaries`
-   clauses, that is `specs.PatternMatches` of the lowered pattern (the tree and the
-   classes it was lowered with, which `compile` keeps as they are). The parts:
+   clauses, that is `specs.PatternMatches` of the lowered pattern made of `self.hir` and
+   `self.program.classes`. `compile` ensures that it keeps the classes it is given
+   (`classes`); that `with_config` gives it the tree and classes of `lower_with` is the
+   code, not a clause, since no contract says which tree a pattern lowers to. The
+   parts:
    - **Fragments.** `specs.Frag insts a b M` says that the instructions `a..b` go
      nowhere outside `a..=b` and none is `Match` (`Confined`), and that every run of a
      program with these instructions that enters at `a` at byte `i` and stays inside
