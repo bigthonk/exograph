@@ -4,24 +4,18 @@
 --
 -- `get_or bytes i 0` is byte i (0 past the end, where every use first checks the length).
 
-from Prim.Native.Nat use bit_and, ℕ
+from Prim.Native.Nat use ℕ
+from Rattle.exo_der_rt.specs use unsigned_integer
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_or, length, take
-from std.Bool use Bool, cond, not, ◌&&◌
+from std.Bool use Bool, cond, ◌&&◌
 from std.List use List
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
--- An INTEGER's content is strict DER if it has a byte, its sign bit is clear (r and s are
--- positive), and it does not start with a zero byte that the next byte's clear sign bit
--- makes needless.
-abbrev pub minimal : List ℕ → Bool
-minimal body =
-  ltb 0 (length body)
-    && eqb (bit_and (get_or body 0 0) 0x80) 0
-    && not (ltb 1 (length body) && eqb (get_or body 0 0) 0 && eqb (bit_and (get_or body 1 0) 0x80) 0)
-
 -- The number's big-endian magnitude: the content without its sign byte, if it has one.
+-- (exo_der_rt's `unsigned_integer` already drops the sign byte, but keeps the single zero
+-- byte of the number 0, which the twin gives as an empty magnitude.)
 abbrev pub magnitude : List ℕ → List ℕ
 magnitude body = cond (ltb 0 (length body) && eqb (get_or body 0 0) 0) (drop 1 body) body
 
@@ -32,14 +26,20 @@ integer_len der = get_or der 1 0
 abbrev pub integer_body : List ℕ → List ℕ
 integer_body der = take (integer_len der) (drop 2 der)
 
+-- An INTEGER's content as exo_der_rt reads it (`unsigned_integer`: not empty, not
+-- negative, no needless leading zero), its magnitude, and the bytes after it.
+abbrev pub integer_of : List ℕ → Option (List ℕ) → Option (List ℕ × List ℕ)
+integer_of _ none = none
+integer_of after (some m) = some (magnitude m, after)
+
 -- One INTEGER at the front of `der`, tag 02 and a short-form length of at most 49 bytes
--- (a 384-bit number and its sign byte): its magnitude, and the bytes after it.
+-- (a 384-bit number and its sign byte), its content strict DER: its magnitude, and the
+-- bytes after it.
 abbrev pub der_integer : List ℕ → Option (List ℕ × List ℕ)
 der_integer der =
   cond (leb 2 (length der) && eqb (get_or der 0 0) 0x02
-        && leb (integer_len der) 49 && leb (integer_len der) (length (drop 2 der))
-        && minimal (integer_body der))
-    (some (magnitude (integer_body der), drop (integer_len der) (drop 2 der)))
+        && leb (integer_len der) 49 && leb (integer_len der) (length (drop 2 der)))
+    (integer_of (drop (integer_len der) (drop 2 der)) (unsigned_integer (integer_body der)))
     none
 
 -- The second INTEGER, after r, which has to end the input.

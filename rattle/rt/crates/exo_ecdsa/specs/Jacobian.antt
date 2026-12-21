@@ -1,0 +1,116 @@
+-- The code's point formulas over plain numbers modulo p, and what a Jacobian triple stands
+-- for. src/point.rt computes these functions (its contracts say so); proofs/Group.antt
+-- proves that they compute the affine group law of specs/Ecdsa.antt.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use cond
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, affine, infinity, inverse, mul, prime, sub_mod
+from Rattle.exo_bignum_rt.specs use Fits, Mod, plain
+from std.List use List
+from std.Path use ◌≡◌
+
+-- (a × b) and (a + b) modulo m.
+abbrev pub mm : ℕ → ℕ → ℕ → ℕ
+mm m a b = a * b % m
+
+abbrev pub am : ℕ → ℕ → ℕ → ℕ
+am m a b = (a + b) % m
+
+-- (X, Y, Z), each a plain number below p: (X / Z^2, Y / Z^3), or infinity when Z is 0.
+pub data Jac : Type 0 where
+  jac : ℕ → ℕ → ℕ → Jac
+
+abbrev pub jz : Jac → ℕ
+jz (jac _ _ z) = z
+
+-- 2a, dbl-2001-b for a = -3, step by step as `Ctx::double` computes it.
+abbrev pub jdbl : ℕ → Jac → Jac
+jdbl m (jac x y z) =
+  let delta = mm m z z in
+  let gamma = mm m y y in
+  let beta = mm m x gamma in
+  let t = mm m (sub_mod m x delta) (am m x delta) in
+  let alpha = am m (am m t t) t in
+  let beta2 = am m beta beta in
+  let beta4 = am m beta2 beta2 in
+  let beta8 = am m beta4 beta4 in
+  let x3 = sub_mod m (mm m alpha alpha) beta8 in
+  let yz = am m y z in
+  let z3 = sub_mod m (sub_mod m (mm m yz yz) gamma) delta in
+  let gamma2 = mm m gamma gamma in
+  let g2 = am m gamma2 gamma2 in
+  let g4 = am m g2 g2 in
+  let g8 = am m g4 g4 in
+  let y3 = sub_mod m (mm m alpha (sub_mod m beta4 x3)) g8 in
+  jac x3 y3 z3
+
+-- The point at infinity as `Ctx::infinity` makes it: (1, 1, 0).
+abbrev pub jinf : ℕ → Jac
+jinf m = jac (1 % m) (1 % m) 0
+
+-- U2 - U1 and S2 - S1 of add-2007-bl, which `Ctx::add` tests for zero.
+abbrev pub jh : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+jh m x1 z1 x2 z2 = sub_mod m (mm m x2 (mm m z1 z1)) (mm m x1 (mm m z2 z2))
+
+abbrev pub js : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+js m y1 z1 y2 z2 = sub_mod m (mm m (mm m y2 z1) (mm m z1 z1)) (mm m (mm m y1 z2) (mm m z2 z2))
+
+-- add-2007-bl where neither point is at infinity and U1 ≠ U2.
+abbrev pub jchord : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Jac
+jchord m x1 y1 z1 x2 y2 z2 =
+  let z1z1 = mm m z1 z1 in
+  let z2z2 = mm m z2 z2 in
+  let u1 = mm m x1 z2z2 in
+  let s1 = mm m (mm m y1 z2) z2z2 in
+  let h = jh m x1 z1 x2 z2 in
+  let sd = js m y1 z1 y2 z2 in
+  let h2 = am m h h in
+  let i = mm m h2 h2 in
+  let j = mm m h i in
+  let r = am m sd sd in
+  let v = mm m u1 i in
+  let v2 = am m v v in
+  let x3 = sub_mod m (sub_mod m (mm m r r) j) v2 in
+  let s1j = mm m s1 j in
+  let y3 = sub_mod m (mm m r (sub_mod m v x3)) (am m s1j s1j) in
+  let zs = am m z1 z2 in
+  let z3 = mm m (sub_mod m (sub_mod m (mm m zs zs) z1z1) z2z2) h in
+  jac x3 y3 z3
+
+-- a + b as `Ctx::add` computes it: either at infinity, a = b (doubled), a = -b
+-- (infinity), else the formula.
+abbrev pub jadd : ℕ → Jac → Jac → Jac
+jadd m (jac x1 y1 z1) (jac x2 y2 z2) =
+  cond (eqb z1 0) (jac x2 y2 z2)
+    (cond (eqb z2 0) (jac x1 y1 z1)
+      (cond (eqb (jh m x1 z1 x2 z2) 0)
+        (cond (eqb (js m y1 z1 y2 z2) 0) (jdbl m (jac x1 y1 z1)) (jinf m))
+        (jchord m x1 y1 z1 x2 y2 z2)))
+
+-- A triple stands for a point of the spec: infinity when Z is 0, else (x, y) with
+-- X = x Z^2 and Y = y Z^3 modulo p. Every number is below p.
+abbrev pub Rep : Which → Jac → Point → Type 0
+Rep c (jac X Y Z) infinity = (X < prime c) × (Y < prime c) × (Z ≡ 0)
+Rep c (jac X Y Z) (affine x y) =
+  (X < prime c) × (Y < prime c) × (Z < prime c) × ¬ (Z ≡ 0) × (x < prime c) × (y < prime c)
+    × (X ≡ x * (Z * Z) % prime c) × (Y ≡ y * (Z * Z * Z) % prime c)
+
+-- p is prime, in the one form the proofs use: every number that is not a multiple of p
+-- has `inverse` (Fermat's a^(p-2)) as its inverse. That is Fermat's little theorem for p,
+-- which holds when p is prime; the proofs take it as a hypothesis (NOTES.md).
+abbrev pub Inverts : Which → Type 0
+Inverts c = (a : ℕ) → ¬ (a % prime c ≡ 0) → a * inverse (prime c) a % prime c ≡ 1
+
+-- The plain values of a point's three coordinates, and that each is a number below p of
+-- the modulus's length, as every `Elem` that the modulus makes is.
+abbrev pub jplain : Mod → List ℕ → List ℕ → List ℕ → Jac
+jplain md x y z = jac (plain md x) (plain md y) (plain md z)
+
+abbrev pub Fits3 : Mod → List ℕ → List ℕ → List ℕ → Type 0
+Fits3 md x y z = Fits md x × Fits md y × Fits md z
+
+-- R stands for K P, for each curve whose p is v and each P that J stands for, under the
+-- hypothesis: what `scalar_mul` computes.
+abbrev pub MulOk : ℕ → Jac → ℕ → Jac → Type 0
+MulOk v J K R = (c : Which) → Inverts c → v ≡ prime c → (P : Point) → Rep c J P → Rep c R (mul c K P)

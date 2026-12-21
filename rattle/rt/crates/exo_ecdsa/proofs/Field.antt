@@ -1,0 +1,74 @@
+-- Facts about numbers modulo a curve's p that the group-law proofs share.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mod_right, mod-add-mod, mod-eq-sub-mod, mod-eq_of_lt, mod-lt, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cmod, cmul, cof, cplus
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Which, inverse, p256, p384, prime, sub_mod
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+pub two-lt : (c : Which) → 2 < prime c
+two-lt p256 = omega
+two-lt p384 = omega
+
+pub pos : (c : Which) → 0 < prime c
+pos c = omega (two-lt c)
+
+-- (a - b) + b is a.
+pub sub-c : (p a b : ℕ) → 0 < p → C p (sub_mod p a b + b) a
+sub-c p a b h =
+  let l : b % p < p = mod-lt b h in
+  let e : a % p + p - b % p + b ≡ a % p + p * (b / p + 1) = omega in
+  mod-add-mod (a % p + p - b % p) p b ∙ cof e ∙ cplus p (a % p) (b / p + 1) ∙ cmod p a
+
+-- A number below p is its own residue.
+pub red : {p x : ℕ} → x < p → C p x x
+red h = refl
+
+pub below : {p x : ℕ} → x < p → x % p ≡ x
+below h = mod-eq_of_lt h
+
+-- The inverse, under the hypothesis.
+pub inv-c : (c : Which) → Inverts c → (a : ℕ) → ¬ (a % prime c ≡ 0) → C (prime c) (a * inverse (prime c) a) 1
+inv-c c inv a nz = let l : 1 < prime c = omega (two-lt c) in inv a nz ∙ sym (mod-eq_of_lt l)
+
+-- No zero divisors.
+pub nz-mul : (c : Which) → Inverts c → (a b : ℕ)
+    → ¬ (a % prime c ≡ 0) → ¬ (b % prime c ≡ 0) → ¬ (a * b % prime c ≡ 0)
+nz-mul c inv a b na nb ab =
+  let p = prime c in
+  let i = inverse p a in
+  let ab0 : C p (a * b) 0 = ab ∙ sym (zero-mod p) in
+  let s1 : C p b (b * 1) = cof omega in
+  let s2 : C p (b * 1) (b * (a * i)) = cmul refl (sym (inv-c c inv a na)) in
+  let s3 : C p (b * (a * i)) (a * b * i) = cof omega in
+  let s4 : C p (a * b * i) (0 * i) = cmul ab0 refl in
+  let s5 : C p (0 * i) 0 = cof omega in
+  let s : C p b 0 = s1 ∙ s2 ∙ s3 ∙ s4 ∙ s5 in
+  nb (s ∙ zero-mod p)
+
+pub nz-below : (c : Which) (z : ℕ) → z < prime c → ¬ (z ≡ 0) → ¬ (z % prime c ≡ 0)
+nz-below c z l n e = n (sym (mod-eq_of_lt l) ∙ e)
+
+pub nz-two : (c : Which) → ¬ (2 % prime c ≡ 0)
+nz-two c = nz-below c 2 (two-lt c) omega
+
+-- A difference stated by its sum is the spec's `sub_mod`, for numbers below M.
+pub sub-is : (M r a b : ℕ) → r < M → a < M → b < M → (r + b) % M ≡ a → r ≡ sub_mod M a b
+sub-is M r a b lr la lb e =
+  let ea : a % M ≡ a = mod-eq_of_lt la in
+  let eb : b % M ≡ b = mod-eq_of_lt lb in
+  let lrM : r % M ≡ r = mod-eq_of_lt lr in
+  let split : (r + b < M) ⊎ (M ≤ r + b) = omega in
+  let core : r ≡ (a + M - b) % M = elim split [
+      inl h ↦
+        let s : r + b ≡ a = sym (mod-eq_of_lt h) ∙ e in
+        let o : a + M - b ≡ r + M = omega in
+        sym lrM ∙ sym (add-mod_right r M) ∙ ap (λ w. w % M) (sym o)
+    | inr h ↦
+        let l2 : r + b - M < M = omega in
+        let s : r + b - M ≡ a = sym (mod-eq_of_lt l2) ∙ sym (mod-eq-sub-mod h) ∙ e in
+        let o : a + M - b ≡ r = omega in
+        sym lrM ∙ ap (λ w. w % M) (sym o) ] in
+  core ∙ ap (λ w. (w + M - b) % M) (sym ea) ∙ ap (λ w. (a % M + M - w) % M) (sym eb)

@@ -1,12 +1,12 @@
 //! Differential tests: this crate and its Rust twins give the same answers on the same
 //! inputs. `exo_ecdsa` (the Rust-dialect twin) is the oracle for the public API, and
-//! `exo_bignum` for the field arithmetic of `field.rt`. Both crates' roots are `.rs`
+//! `exo_bignum` for exo_bignum_rt's arithmetic modulo the curves' p and n. Both crates' roots are `.rs`
 //! files, so they are unconfined, and these tests are too.
 
 #![dialect(Rust)]
 
-use crate::field::{Field, Limbs};
-use crate::tests::{add_big, curve_of, der_int, der_sig, h, sub_big, tail, two_g, P256_N, P384_N};
+use crate::tests::{add_big, context, curve_of, der_int, der_sig, h, prime_bytes, sub_big, two_g, P256_N, P384_N};
+use exo_bignum_rt::{Elem, Modulus};
 use crate::vectors;
 use crate::*;
 
@@ -183,7 +183,7 @@ fn twin_agrees_on_changed_keys() {
         // The other curve's encoding, and a key with x = p or y = p.
         keys(curve_of(if curve == "P256" { "P384" } else { "P256" }), &good);
         let size = curve_of(curve).size();
-        let p = tail(&context(curve_of(curve)).p.m, size);
+        let p = prime_bytes(curve_of(curve));
         let mut x_is_p = good.clone();
         x_is_p[1..1 + size].copy_from_slice(&p);
         keys(curve_of(curve), &x_is_p);
@@ -281,7 +281,7 @@ fn twin_agrees_on_der() {
     }
 }
 
-/// This crate's field against exo_bignum's Modulus, on random numbers modulo both
+/// exo_bignum_rt's Modulus, as this crate uses it, against exo_bignum's, on random numbers modulo both
 /// curves' p and n: products, sums, differences, inverses, powers, reductions, and
 /// which numbers are accepted.
 #[test]
@@ -292,13 +292,13 @@ fn field_agrees_with_exo_bignum() {
     for curve in [Curve::P256, Curve::P384] {
         let ctx = context(curve);
         let size = curve.size();
-        for f in [ctx.p, ctx.n] {
-            let m_bytes = tail(&f.m, size);
+        let n_bytes = h(if curve == Curve::P256 { P256_N } else { P384_N });
+        for (f, m_bytes) in [(&ctx.p, prime_bytes(curve)), (&ctx.n, n_bytes)] {
             let modulus = match exo_bignum::Modulus::new(&m_bytes) {
                 Ok(m) => m,
                 Err(_) => panic!("exo_bignum refuses a curve's modulus"),
             };
-            assert_eq!(modulus.byte_len(), f.len());
+            assert_eq!(modulus.byte_len(), f.byte_len());
             for round in 0..40 {
                 let a_bytes = rng.bytes(64);
                 let b_bytes = rng.bytes(size);
@@ -306,25 +306,21 @@ fn field_agrees_with_exo_bignum() {
                 let b = f.elem_reduced(&b_bytes);
                 let ea = modulus.elem_reduced(&a_bytes);
                 let eb = modulus.elem_reduced(&b_bytes);
-                assert_eq!(out(&f, &a), modulus.to_be_bytes(&ea));
-                assert_eq!(out(&f, &b), modulus.to_be_bytes(&eb));
-                assert_eq!(out(&f, &f.mul(&a, &b)), modulus.to_be_bytes(&modulus.mul(&ea, &eb)));
-                assert_eq!(out(&f, &f.add(&a, &b)), modulus.to_be_bytes(&modulus.add(&ea, &eb)));
-                assert_eq!(out(&f, &f.sub(&a, &b)), modulus.to_be_bytes(&modulus.sub(&ea, &eb)));
-                assert_eq!(out(&f, &f.sub(&b, &a)), modulus.to_be_bytes(&modulus.sub(&eb, &ea)));
+                assert_eq!(out(f, &a), modulus.to_be_bytes(&ea));
+                assert_eq!(out(f, &b), modulus.to_be_bytes(&eb));
+                assert_eq!(out(f, &f.mul(&a, &b)), modulus.to_be_bytes(&modulus.mul(&ea, &eb)));
+                assert_eq!(out(f, &f.add(&a, &b)), modulus.to_be_bytes(&modulus.add(&ea, &eb)));
+                assert_eq!(out(f, &f.sub(&a, &b)), modulus.to_be_bytes(&modulus.sub(&ea, &eb)));
+                assert_eq!(out(f, &f.sub(&b, &a)), modulus.to_be_bytes(&modulus.sub(&eb, &ea)));
                 {
                     assert_eq!(
-                        out(&f, &f.inverse_prime(&a)),
+                        out(f, &f.inverse_prime(&a)),
                         modulus.to_be_bytes(&modulus.inverse_prime(&ea))
                     );
                     let exp_len = rng.below(49);
                     let exp = rng.bytes(exp_len);
-                    let exp_limbs = match crate::field::limbs_of(&exp) {
-                        Some(limbs) => limbs,
-                        None => panic!("an exponent is too long"),
-                    };
                     assert_eq!(
-                        out(&f, &f.pow(&a, &exp_limbs)),
+                        out(f, &f.pow(&a, &exp)),
                         modulus.to_be_bytes(&modulus.pow(&ea, &exp))
                     );
                 }
@@ -337,14 +333,14 @@ fn field_agrees_with_exo_bignum() {
                 let x_len = rng.below(60);
                 let random = rng.bytes(x_len);
                 for x in [near, a_bytes.clone(), b_bytes.clone(), random] {
-                    let native = f.elem(&x).map(|e| out(&f, &e));
+                    let native = f.elem(&x).ok().map(|e| out(f, &e));
                     let rust = modulus.elem(&x).ok().map(|e| modulus.to_be_bytes(&e));
                     assert_eq!(native, rust);
                 }
-                assert_eq!(crate::field::is_zero(&a), modulus.is_zero(&ea));
+                assert_eq!(f.is_zero(&a), modulus.is_zero(&ea));
             }
-            assert_eq!(out(&f, &f.small(0)), modulus.to_be_bytes(&modulus.small(0)));
-            assert_eq!(out(&f, &f.small(255)), modulus.to_be_bytes(&modulus.small(255)));
+            assert_eq!(out(f, &f.small(0)), modulus.to_be_bytes(&modulus.small(0)));
+            assert_eq!(out(f, &f.small(255)), modulus.to_be_bytes(&modulus.small(255)));
         }
     }
 }
@@ -364,7 +360,6 @@ fn errors_print_as_the_twin() {
 
 /// The plain big-endian value of a number in Montgomery form, in the modulus's length.
 #[partial]
-fn out(f: &Field, a: &Limbs) -> Vec<u8> {
-    let (bytes, start) = f.to_be_bytes(a);
-    bytes[start..].to_vec()
+fn out(f: &Modulus, a: &Elem) -> Vec<u8> {
+    f.to_be_bytes(a)
 }

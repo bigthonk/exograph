@@ -1,0 +1,53 @@
+-- Congruence modulo p over the native numbers.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from native.Nat use add-mod, mul-mod, mod-mod, add-mul-mod_self_left, mod-eq_of_lt, mod-lt
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- a and b are congruent modulo p.
+abbrev pub C : ℕ → ℕ → ℕ → Type 0
+C p a b = a % p ≡ b % p
+
+pub cof : {p a b : ℕ} → a ≡ b → C p a b
+cof {p} e = ap (λ t. t % p) e
+
+pub cmod : (p a : ℕ) → C p (a % p) a
+cmod p a = mod-mod a p
+
+pub cadd : {p a b c d : ℕ} → C p a b → C p c d → C p (a + c) (b + d)
+cadd {p} {a} {b} {c} {d} h k =
+  add-mod a c p ∙ ap (λ u. (u + c % p) % p) h ∙ ap (λ v. (b % p + v) % p) k ∙ sym (add-mod b d p)
+
+pub cmul : {p a b c d : ℕ} → C p a b → C p c d → C p (a * c) (b * d)
+cmul {p} {a} {b} {c} {d} h k =
+  mul-mod a c p ∙ ap (λ u. u * (c % p) % p) h ∙ ap (λ v. b % p * v % p) k ∙ sym (mul-mod b d p)
+
+-- Adding p's multiple changes nothing.
+pub cplus : (p a q : ℕ) → C p (a + p * q) a
+cplus p a q = add-mul-mod_self_left a p q
+
+pub ccancel : {p a b c : ℕ} → 0 < p → C p (a + c) (b + c) → C p a b
+ccancel {p} {a} {b} {c} pos h =
+  let k = p - c % p in
+  let l : c % p < p = mod-lt c pos in
+  let ea : a + c + k ≡ a + p * (c / p + 1) = omega in
+  let eb : b + c + k ≡ b + p * (c / p + 1) = omega in
+  let s : C p (a + c + k) (b + c + k) = cadd h refl in
+  sym (cplus p a (c / p + 1)) ∙ sym (cof ea) ∙ s ∙ cof eb ∙ cplus p b (c / p + 1)
+
+-- A step to an equal number, written out: `to b e` from a to b.
+pub to : {p a : ℕ} (b : ℕ) → a ≡ b → C p a b
+to {p} b e = ap (λ t. t % p) e
+
+-- One side of a sum or a product kept.
+pub cadd-r : {p a b : ℕ} → C p a b → (c : ℕ) → C p (a + c) (b + c)
+cadd-r h c = cadd h refl
+
+pub cadd-l : {p a b : ℕ} (c : ℕ) → C p a b → C p (c + a) (c + b)
+cadd-l c h = cadd refl h
+
+pub cmul-r : {p a b : ℕ} → C p a b → (c : ℕ) → C p (a * c) (b * c)
+cmul-r h c = cmul h refl
+
+pub cmul-l : {p a b : ℕ} (c : ℕ) → C p a b → C p (c * a) (c * b)
+cmul-l c h = cmul refl h

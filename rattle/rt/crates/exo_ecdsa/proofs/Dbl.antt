@@ -1,0 +1,141 @@
+-- Doubling: the code's dbl-2001-b (specs/Jacobian.antt, `jdbl`) on a triple that stands
+-- for P gives a triple that stands for P + P, the spec's affine group law.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Nat use mod-lt, zero-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cadd-l, cadd-r, ccancel, cmod, cmul, cmul-l, cmul-r, cof, to
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, affine, double_at, infinity, inverse, prime, sub_mod, tangent, through
+from Rattle.exo_ecdsa_rt.crate.proofs.Field use below, inv-c, nz-below, nz-mul, nz-two, pos, sub-c
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Inverts, Jac, Rep, am, jac, jdbl, mm
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub add-self : (c : Which) (x y : ℕ) → add c (affine x y) (affine x y) ≡ double_at c x y
+add-self c x y =
+  let ex : eqb x x ≡ true = (eqb-eq-true_iff x x).1 refl in
+  let ey : eqb y y ≡ true = (eqb-eq-true_iff y y).1 refl in
+  rw (ex, ey) refl
+
+-- The affine case with y not 0: the tangent.
+pub dbl-tangent : (c : Which) → Inverts c → (X Y Z x y : ℕ)
+    → Rep c (jac X Y Z) (affine x y) → ¬ (y ≡ 0)
+    → Rep c (jdbl (prime c) (jac X Y Z)) (through c (tangent c x y) x y x)
+dbl-tangent c inv X Y Z x y rep yn =
+  let p = prime c in
+  let ps : 0 < p = pos c in
+  let W = Z * Z in
+  -- the code's values
+  let delta = mm p Z Z in
+  let gamma = mm p Y Y in
+  let beta = mm p X gamma in
+  let tm = sub_mod p X delta in
+  let tp = am p X delta in
+  let t = mm p tm tp in
+  let alpha = am p (am p t t) t in
+  let beta2 = am p beta beta in
+  let beta4 = am p beta2 beta2 in
+  let beta8 = am p beta4 beta4 in
+  let x3 = sub_mod p (mm p alpha alpha) beta8 in
+  let yz = am p Y Z in
+  let z3 = sub_mod p (sub_mod p (mm p yz yz) gamma) delta in
+  let gamma2 = mm p gamma gamma in
+  let g2 = am p gamma2 gamma2 in
+  let g4 = am p g2 g2 in
+  let g8 = am p g4 g4 in
+  let g = sub_mod p beta4 x3 in
+  let y3 = sub_mod p (mm p alpha g) g8 in
+  -- the spec's values
+  let nu = sub_mod p (3 * x * x) 3 in
+  let iv = inverse p (2 * y) in
+  let lam = tangent c x y in
+  let sx3 = sub_mod p (lam * lam) (x + x) in
+  let k = sub_mod p x sx3 in
+  let sy3 = sub_mod p (lam * k) y in
+  let W4 = W * W * W * W in
+  let W6 = W * W * W * W * W * W in
+  -- the representation
+  let hX : C p X (x * W) = cof rep.6 ∙ cmod p (x * W) in
+  let hY : C p Y (y * (Z * W)) = cof rep.7 ∙ cmod p (y * (Z * Z * Z)) ∙ to (y * (Z * W)) omega in
+  let hdelta : C p delta W = cmod p W in
+  let hgamma : C p gamma (y * y * (W * W * W)) = cmod p (Y * Y) ∙ cmul hY hY ∙ to (y * y * (W * W * W)) omega in
+  let hbeta : C p beta (x * y * y * W4) = cmod p (X * gamma) ∙ cmul hX hgamma ∙ to (x * y * y * W4) omega in
+  -- t = X^2 - delta^2
+  let htm : C p (tm + delta) X = sub-c p X delta ps in
+  let htp : C p tp (X + delta) = cmod p (X + delta) in
+  let ht : C p t (tm * (X + delta)) = cmod p (tm * tp) ∙ cmul-l tm htp in
+  let ht2 : C p (t + delta * delta + X * delta) (X * X + X * delta) =
+    to (t + delta * (X + delta)) omega ∙ cadd-r ht (delta * (X + delta))
+      ∙ to ((tm + delta) * (X + delta)) omega ∙ cmul-r htm (X + delta) ∙ to (X * X + X * delta) omega in
+  let ht3 : C p (t + W * W) (x * x * (W * W)) =
+    cadd-l t (cmul (sym hdelta) (sym hdelta)) ∙ ccancel ps ht2 ∙ cmul hX hX ∙ to (x * x * (W * W)) omega in
+  -- alpha = 3 (x^2 - 1) Z^4
+  let halpha : C p alpha (3 * t) = cmod p (am p t t + t) ∙ cadd-r (cmod p (t + t)) t ∙ to (3 * t) omega in
+  let hnu : C p (nu + 3) (3 * x * x) = sub-c p (3 * x * x) 3 ps in
+  let e1 : C p (3 * t + 3 * (W * W)) (nu * (W * W) + 3 * (W * W)) =
+    to (3 * (t + W * W)) omega ∙ cmul-l 3 ht3 ∙ to (3 * x * x * (W * W)) omega
+      ∙ cmul-r (sym hnu) (W * W) ∙ to (nu * (W * W) + 3 * (W * W)) omega in
+  let halpha2 : C p alpha (nu * (W * W)) = halpha ∙ ccancel ps e1 in
+  -- beta's multiples
+  let hbeta4 : C p beta4 (4 * x * y * y * W4) =
+    cmod p (beta2 + beta2) ∙ cadd (cmod p (beta + beta)) (cmod p (beta + beta)) ∙ to (4 * beta) omega
+      ∙ cmul-l 4 hbeta ∙ to (4 * x * y * y * W4) omega in
+  let hbeta8 : C p beta8 (8 * x * y * y * W4) =
+    cmod p (beta4 + beta4) ∙ cadd hbeta4 hbeta4 ∙ to (8 * x * y * y * W4) omega in
+  let hx3 : C p (x3 + beta8) (alpha * alpha) = sub-c p (mm p alpha alpha) beta8 ps ∙ cmod p (alpha * alpha) in
+  -- z3 = 2 Y Z
+  let hz1 : C p (z3 + delta + gamma) ((Y + Z) * (Y + Z)) =
+    cadd-r (sub-c p (sub_mod p (mm p yz yz) gamma) delta ps) gamma
+      ∙ sub-c p (mm p yz yz) gamma ps ∙ cmod p (yz * yz) ∙ cmul (cmod p (Y + Z)) (cmod p (Y + Z)) in
+  let hz2 : C p (z3 + Z * Z + Y * Y) (2 * Y * Z + Z * Z + Y * Y) =
+    cadd (cadd-l z3 (sym hdelta)) (sym (cmod p (Y * Y))) ∙ hz1 ∙ to (2 * Y * Z + Z * Z + Y * Y) omega in
+  let hz3 : C p z3 (2 * y * (W * W)) =
+    ccancel ps (ccancel ps hz2) ∙ cmul-r (cmul-l 2 hY) Z ∙ to (2 * y * (W * W)) omega in
+  -- gamma's multiples
+  let G2 : C p g2 (gamma2 + gamma2) = cmod p (gamma2 + gamma2) in
+  let G4 : C p g4 (4 * gamma2) = cmod p (g2 + g2) ∙ cadd G2 G2 ∙ to (4 * gamma2) omega in
+  let hg8 : C p g8 (8 * y * y * y * y * W6) =
+    cmod p (g4 + g4) ∙ cadd G4 G4 ∙ to (8 * gamma2) omega
+      ∙ cmul-l 8 (cmod p (gamma * gamma) ∙ cmul hgamma hgamma) ∙ to (8 * y * y * y * y * W6) omega in
+  let hy3 : C p (y3 + g8) (alpha * g) = sub-c p (mm p alpha g) g8 ps ∙ cmod p (alpha * g) in
+  let hg : C p (g + x3) beta4 = sub-c p beta4 x3 ps in
+  -- the spec's tangent
+  let ny : ¬ (y % p ≡ 0) = nz-below c y rep.5 yn in
+  let n2y : ¬ (2 * y % p ≡ 0) = nz-mul c inv 2 y (nz-two c) ny in
+  let hinv : C p (2 * y * iv) 1 = inv-c c inv (2 * y) n2y in
+  let hlam : C p lam (nu * iv) = cmod p (nu * iv) in
+  let hsx3 : C p (sx3 + (x + x)) (lam * lam) = sub-c p (lam * lam) (x + x) ps in
+  let hk : C p (k + sx3) x = sub-c p x sx3 ps in
+  let hsy3 : C p (sy3 + y) (lam * k) = sub-c p (lam * k) y ps in
+  -- X3 = x3' Z3^2
+  let hzz : C p (z3 * z3) (4 * y * y * W4) = cmul hz3 hz3 ∙ to (4 * y * y * W4) omega in
+  let xa : C p (sx3 * (z3 * z3) + 8 * x * y * y * W4) (nu * nu * W4) =
+    cadd-r (cmul-l sx3 hzz) (8 * x * y * y * W4) ∙ to ((sx3 + (x + x)) * (4 * y * y * W4)) omega
+      ∙ cmul-r hsx3 (4 * y * y * W4) ∙ cmul-r (cmul hlam hlam) (4 * y * y * W4)
+      ∙ to (nu * nu * W4 * ((2 * y * iv) * (2 * y * iv))) omega
+      ∙ cmul-l (nu * nu * W4) (cmul hinv hinv) ∙ to (nu * nu * W4) omega in
+  let xb : C p (x3 + 8 * x * y * y * W4) (nu * nu * W4) =
+    cadd-l x3 (sym hbeta8) ∙ hx3 ∙ cmul halpha2 halpha2 ∙ to (nu * nu * W4) omega in
+  let hX3 : C p (sx3 * (z3 * z3)) x3 = ccancel ps (xa ∙ sym xb) in
+  -- Y3 = y3' Z3^3
+  let hg2 : C p g (4 * k * y * y * W4) =
+    ccancel ps (hg ∙ hbeta4 ∙ to (x * (4 * y * y * W4)) omega ∙ cmul-r (sym hk) (4 * y * y * W4)
+      ∙ to (4 * k * y * y * W4 + sx3 * (4 * y * y * W4)) omega
+      ∙ cadd-l (4 * k * y * y * W4) (cmul-l sx3 (sym hzz) ∙ hX3)) in
+  let hzzz : C p (z3 * z3 * z3) (8 * y * y * y * W6) = cmul hzz hz3 ∙ to (8 * y * y * y * W6) omega in
+  let ya : C p (sy3 * (z3 * z3 * z3) + 8 * y * y * y * y * W6) (4 * nu * k * y * y * W6) =
+    cadd-r (cmul-l sy3 hzzz) (8 * y * y * y * y * W6) ∙ to ((sy3 + y) * (8 * y * y * y * W6)) omega
+      ∙ cmul-r hsy3 (8 * y * y * y * W6) ∙ cmul-r (cmul-r hlam k) (8 * y * y * y * W6)
+      ∙ to (4 * nu * k * y * y * W6 * (2 * y * iv)) omega
+      ∙ cmul-l (4 * nu * k * y * y * W6) hinv ∙ to (4 * nu * k * y * y * W6) omega in
+  let yb : C p (y3 + 8 * y * y * y * y * W6) (4 * nu * k * y * y * W6) =
+    cadd-l y3 (sym hg8) ∙ hy3 ∙ cmul halpha2 hg2 ∙ to (4 * nu * k * y * y * W6) omega in
+  let hY3 : C p (sy3 * (z3 * z3 * z3)) y3 = ccancel ps (ya ∙ sym yb) in
+  -- Z3 is not 0
+  let nZ : ¬ (Z % p ≡ 0) = nz-below c Z rep.2 rep.3 in
+  let nZZ : ¬ (W % p ≡ 0) = nz-mul c inv Z Z nZ nZ in
+  let nW : ¬ (W * W % p ≡ 0) = nz-mul c inv W W nZZ nZZ in
+  let nz3 : ¬ (z3 ≡ 0) = λ e. nz-mul c inv (2 * y) (W * W) n2y nW (sym hz3 ∙ ap (λ v. v % p) e ∙ zero-mod p) in
+  let lx3 : x3 < p = mod-lt _ ps in
+  let ly3 : y3 < p = mod-lt _ ps in
+  (lx3, ly3, mod-lt _ ps, nz3, mod-lt _ ps, mod-lt _ ps, sym (below lx3) ∙ sym hX3, sym (below ly3) ∙ sym hY3)

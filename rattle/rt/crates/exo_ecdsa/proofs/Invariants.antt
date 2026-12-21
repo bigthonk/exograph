@@ -1,0 +1,18 @@
+-- What each loop keeps true, and the measure that it brings down.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+pub mod Loops
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.exo_ecdsa_rt.crate.given use point-scalar_mul-given
+from Rattle.exo_ecdsa_rt.crate.invariants.Loops use IsLadderAt, IsLadderBitAt
+
+abbrev pub point-scalar_mul {𝓁} : point-scalar_mul-given {𝓁, _}
+point-scalar_mul = record {
+  loop-i = λ now. IsLadderAt now.m.now now.a.now.x now.a.now.y now.a.now.z now.k.now now.acc.x now.acc.y now.acc.z now.pt.x now.pt.y now.pt.z now.i;
+  loop-i-measure = λ now. now.i;
+  loop-bit = λ now. IsLadderBitAt now.m.now now.a.now.x now.a.now.y now.a.now.z now.k.now now.acc.x now.acc.y now.acc.z now.pt.x now.pt.y now.pt.z now.i now.bit;
+  loop-bit-measure = λ now. 8 - now.bit;
+}

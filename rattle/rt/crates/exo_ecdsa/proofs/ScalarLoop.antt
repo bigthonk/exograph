@@ -1,0 +1,191 @@
+-- The goals of scalar_mul (src/point.rt): its loops keep LadderAt (proofs/Scalar.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod ScalarLoop ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_ecdsa_rt.crate.needs use
+    point-scalar_mul-loop-i-init-goal, point-scalar_mul-loop-bit-init-goal,
+    point-scalar_mul-loop-bit-preserved-goal, point-scalar_mul-loop-i-preserved-goal,
+    point-scalar_mul-returns-goal
+from Rattle.exo_ecdsa_rt.crate.proofs.Bits use bit-of, byte-end, byte-start, half-of
+from Rattle.exo_ecdsa_rt.crate.proofs.Bytes use found, of_big_endian-snoc, take-snoc
+from Rattle.exo_ecdsa_rt.crate.proofs.Scalar use LadderAt, ladder-cong, ladder-end, ladder-even, ladder-odd, ladder-start
+from Rattle.exo_ecdsa_rt.specs.Jacobian use Fits3, jadd, jdbl, jinf, jplain
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use get_or, length, take, take_of_length-le
+from native.Nat use mod-lt
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A bit that is not 1 is 0.
+zero-of : (v : ℕ) → v % 2 ≢ 1 → v % 2 ≡ 0
+zero-of v h =
+  let small = mod-lt v {m = 2} (omega only) in
+  let cases : (v % 2 ≡ 0) ⊎ (v % 2 ≡ 1) = omega only small in
+  elim cases [ inl z ↦ z | inr o ↦ absurd (h o) ]
+
+pub point-scalar_mul-loop-i-init {𝓁} : point-scalar_mul-loop-i-init-goal {𝓁}
+point-scalar_mul-loop-i-init known =
+  let md = known.args.m.now in
+  let k = known.args.k.now in
+  let a = known.args.a.now in
+  let ia = known.infinity-acc in
+  let n = known.len-i in
+  let i = n.result in
+  let le : length k ≤ i = omega (n.ensures.value) in
+  (omega (n.ensures.value),
+    λ fa.
+      let fi = ia.ensures.fits in
+      let ad = known.add-pt.ensures.value fi fa in
+      let jpt = ad.1 ∙ ap (λ w. jadd md.value w (jplain md a.x a.y a.z)) ia.ensures.value in
+      let JA = jplain md a.x a.y a.z in
+      let K = of_big_endian k in
+      let acc = ia.result in
+      let pt = known.add-pt.result in
+      let es : 0 ≡ 8 * (length k - i) = omega only le in
+      let out : LadderAt md.value JA K (jplain md acc.x acc.y acc.z) (jplain md pt.x pt.y pt.z)
+          (8 * (length k - i)) (of_big_endian (take i k)) =
+        ladder-cong {v = md.value} {J = JA} {K = K} {ja = jinf md.value} {ja' = jplain md acc.x acc.y acc.z}
+          {jp = JA} {jp' = jplain md pt.x pt.y pt.z} {s = 0} {s' = 8 * (length k - i)}
+          {kk = K} {kk' = of_big_endian (take i k)}
+          (ladder-start md.value JA K) (sym ia.ensures.value) (sym jpt) es
+          (ap of_big_endian (sym (take_of_length-le k le))) in
+      (fi, ad.0, out))
+
+pub point-scalar_mul-loop-bit-init {𝓁} : point-scalar_mul-loop-bit-init-goal {𝓁}
+point-scalar_mul-loop-bit-init known =
+  let md = known.args.m.now in
+  let k = known.args.k.now in
+  let a = known.args.a.now in
+  let JA = jplain md a.x a.y a.z in
+  let K = of_big_endian k in
+  let L = known.loop-i in
+  let inv = L.invariant in
+  let j = known.i.result in
+  let ij : j ≡ L.i - 1 = known.i.is in
+  let pos : 0 < L.i = known.loop-i-test.is in
+  let lt : j < length k = omega (inv.0, ij, pos) in
+  let T = of_big_endian (take j k) in
+  let g = get_or k j 0 in
+  let eq : of_big_endian (take L.i k) ≡ T * 2 ^ (8 - 0) + g / 2 ^ 0 =
+    ap (λ x. of_big_endian (take x k)) {x = L.i} {y = j + 1} (omega (ij, pos))
+      ∙ ap of_big_endian (take-snoc k j lt) ∙ of_big_endian-snoc (take j k) g ∙ byte-start T g in
+  (lt, omega only,
+    λ fa.
+      let r = inv.1 fa in
+      let es : 8 * (length k - L.i) ≡ 8 * (length k - 1 - j) + 0 = omega (ij, pos, inv.0) in
+      let ja = jplain md L.acc.x L.acc.y L.acc.z in
+      let jp = jplain md L.pt.x L.pt.y L.pt.z in
+      let h : LadderAt md.value JA K ja jp (8 * (length k - L.i)) (of_big_endian (take L.i k)) = r.2 in
+      let out : LadderAt md.value JA K ja jp (8 * (length k - 1 - j) + 0) (T * 2 ^ (8 - 0) + g / 2 ^ 0) =
+        ladder-cong {v = md.value} {J = JA} {K = K} {ja = ja} {ja' = ja} {jp = jp} {jp' = jp}
+          {s = 8 * (length k - L.i)} {s' = 8 * (length k - 1 - j) + 0}
+          {kk = of_big_endian (take L.i k)} {kk' = T * 2 ^ (8 - 0) + g / 2 ^ 0} h refl refl es eq in
+      (r.0, r.1, out))
+
+pub point-scalar_mul-loop-bit-preserved {𝓁} : point-scalar_mul-loop-bit-preserved-goal {𝓁}
+point-scalar_mul-loop-bit-preserved known =
+  let md = known.args.m.now in
+  let k = known.args.k.now in
+  let a = known.args.a.now in
+  let JA = jplain md a.x a.y a.z in
+  let K = of_big_endian k in
+  let Lb = known.loop-bit in
+  let inv = Lb.invariant in
+  let B = Lb.bit in
+  let j = known.i.result in
+  let lt8 : B < 8 = known.loop-bit-test.is in
+  let T = of_big_endian (take j k) in
+  let g = get_or k j 0 in
+  let gx : g ≡ known.element-k.value = found k j known.element-k.is in
+  let kk0 = T * 2 ^ (8 - B) + g / 2 ^ B in
+  let be : B + 1 ≡ known.bit.result = sym known.bit.is in
+  let half : kk0 / 2 ≡ T * 2 ^ (8 - known.bit.result) + g / 2 ^ known.bit.result =
+    half-of T g B lt8 ∙ ap (λ b. T * 2 ^ (8 - b) + g / 2 ^ b) be in
+  let se : 8 * (length k - 1 - j) + B + 1 ≡ 8 * (length k - 1 - j) + known.bit.result = omega (known.bit.is) in
+  (inv.0, omega (known.bit.is, lt8),
+    λ fa.
+      let r = inv.2 fa in
+      let ja = jplain md Lb.acc.x Lb.acc.y Lb.acc.z in
+      let jp = jplain md Lb.pt.x Lb.pt.y Lb.pt.z in
+      let s0 = 8 * (length k - 1 - j) + B in
+      let s1 = 8 * (length k - 1 - j) + known.bit.result in
+      let kk1 = T * 2 ^ (8 - known.bit.result) + g / 2 ^ known.bit.result in
+      let h : LadderAt md.value JA K ja jp s0 kk0 = r.2 in
+      let acc1 = known.if-byte-eq1.acc in
+      let ja1 = jplain md acc1.x acc1.y acc1.z in
+      let pt1 = known.double-pt.result in
+      let jp1 = jplain md pt1.x pt1.y pt1.z in
+      let dp = known.double-pt.ensures.value r.1 in
+      elim known.if-byte-eq1.branch [
+        inl w ↦
+          let b1 : kk0 % 2 ≡ 1 = bit-of T g B lt8 ∙ ap (λ x. x / 2 ^ B % 2) gx ∙ w.if-byte-eq1.is in
+          let ad = w.add-acc.ensures.value r.0 r.1 in
+          let st = ladder-odd md.value JA K ja jp s0 kk0 h b1 in
+          let out : LadderAt md.value JA K ja1 jp1 s1 kk1 =
+            ladder-cong {v = md.value} {J = JA} {K = K} {ja = jadd md.value ja jp} {ja' = ja1}
+              {jp = jdbl md.value jp} {jp' = jp1} {s = s0 + 1} {s' = s1} {kk = kk0 / 2} {kk' = kk1}
+              st (sym ad.1 ∙ ap (λ P. jplain md P.x P.y P.z) (sym w.acc-is)) (sym dp.1) se half in
+          (subst (λ P. Fits3 md P.x P.y P.z) (sym w.acc-is) ad.0, dp.0, out)
+      | inr w ↦
+          let n1 : g / 2 ^ B % 2 ≢ 1 = λ e. w.if-byte-eq1.is (ap (λ x. x / 2 ^ B % 2) (sym gx) ∙ e) in
+          let b0 : kk0 % 2 ≡ 0 = bit-of T g B lt8 ∙ zero-of (g / 2 ^ B) n1 in
+          let st = ladder-even md.value JA K ja jp s0 kk0 h b0 in
+          let out : LadderAt md.value JA K ja1 jp1 s1 kk1 =
+            ladder-cong {v = md.value} {J = JA} {K = K} {ja = ja} {ja' = ja1}
+              {jp = jdbl md.value jp} {jp' = jp1} {s = s0 + 1} {s' = s1} {kk = kk0 / 2} {kk' = kk1}
+              st (ap (λ P. jplain md P.x P.y P.z) (sym w.acc-is)) (sym dp.1) se half in
+          (subst (λ P. Fits3 md P.x P.y P.z) (sym w.acc-is) r.0, dp.0, out) ])
+
+pub point-scalar_mul-loop-i-preserved {𝓁} : point-scalar_mul-loop-i-preserved-goal {𝓁}
+point-scalar_mul-loop-i-preserved known =
+  let md = known.args.m.now in
+  let k = known.args.k.now in
+  let a = known.args.a.now in
+  let JA = jplain md a.x a.y a.z in
+  let K = of_big_endian k in
+  let Lb = known.loop-bit in
+  let inv = Lb.invariant in
+  let B = Lb.bit in
+  let j = known.i.result in
+  let b8 : B ≡ 8 = omega (inv.1, known.loop-bit-test.is) in
+  let T = of_big_endian (take j k) in
+  let g = get_or k j 0 in
+  let gx : g ≡ known.element-k.value = found k j known.element-k.is in
+  let gl : g < 256 = omega (gx, known.ranges-byte.byte) in
+  let eq : T * 2 ^ (8 - B) + g / 2 ^ B ≡ T = ap (λ b. T * 2 ^ (8 - b) + g / 2 ^ b) b8 ∙ byte-end T g gl in
+  (omega (inv.0),
+    λ fa.
+      let r = inv.2 fa in
+      let es : 8 * (length k - 1 - j) + B ≡ 8 * (length k - j) = omega (inv.0, b8) in
+      let ja = jplain md Lb.acc.x Lb.acc.y Lb.acc.z in
+      let jp = jplain md Lb.pt.x Lb.pt.y Lb.pt.z in
+      let h : LadderAt md.value JA K ja jp (8 * (length k - 1 - j) + B) (T * 2 ^ (8 - B) + g / 2 ^ B) = r.2 in
+      let out : LadderAt md.value JA K ja jp (8 * (length k - j)) T =
+        ladder-cong {v = md.value} {J = JA} {K = K} {ja = ja} {ja' = ja} {jp = jp} {jp' = jp}
+          {s = 8 * (length k - 1 - j) + B} {s' = 8 * (length k - j)}
+          {kk = T * 2 ^ (8 - B) + g / 2 ^ B} {kk' = T} h refl refl es eq in
+      (r.0, r.1, out))
+
+pub point-scalar_mul-returns {𝓁} : point-scalar_mul-returns-goal {𝓁}
+point-scalar_mul-returns known fa =
+  let md = known.args.m.now in
+  let k = known.args.k.now in
+  let a = known.args.a.now in
+  let JA = jplain md a.x a.y a.z in
+  let K = of_big_endian k in
+  let L = known.loop-i in
+  let r = L.invariant.1 fa in
+  let i0 : L.i ≡ 0 = omega (known.loop-i-test.is) in
+  let e0 : of_big_endian (take L.i k) ≡ 0 = ap (λ x. of_big_endian (take x k)) i0 in
+  (r.0,
+    let le : 8 * (length k - L.i) ≤ 400 = omega (known.requires, i0) in
+    let ja = jplain md L.acc.x L.acc.y L.acc.z in
+    let jp = jplain md L.pt.x L.pt.y L.pt.z in
+    let s0 = 8 * (length k - L.i) in
+    let h : LadderAt md.value JA K ja jp s0 (of_big_endian (take L.i k)) = r.2 in
+    let h0 : LadderAt md.value JA K ja jp s0 0 =
+      ladder-cong {v = md.value} {J = JA} {K = K} {ja = ja} {ja' = ja} {jp = jp} {jp' = jp}
+        {s = s0} {s' = s0} {kk = of_big_endian (take L.i k)} {kk' = 0} h refl refl refl e0 in
+    ladder-end md.value JA K ja jp s0 h0 le)

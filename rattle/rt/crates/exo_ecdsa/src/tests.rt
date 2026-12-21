@@ -4,7 +4,7 @@
 
 #![dialect(Rust)]
 
-use crate::field::{Limbs, be_bytes, limbs_of};
+use crate::point::Ctx;
 use crate::vectors;
 use crate::*;
 
@@ -96,10 +96,28 @@ pub fn two_g(curve: &str) -> Vec<u8> {
 pub const P256_N: &str = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
 pub const P384_N: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
 
-/// The last `len` of the 48 big-endian bytes of a plain number.
+/// The last `len` bytes of a big-endian number.
 #[partial]
-pub fn tail(a: &Limbs, len: usize) -> Vec<u8> {
-    be_bytes(a)[48 - len..].to_vec()
+pub fn tail(a: &[u8], len: usize) -> Vec<u8> {
+    a[a.len() - len..].to_vec()
+}
+
+/// A curve's context (its constants always load).
+#[partial]
+pub fn context(curve: Curve) -> Ctx {
+    match Ctx::new(curve) {
+        Some(ctx) => ctx,
+        None => panic!("a curve's constants do not load"),
+    }
+}
+
+/// A curve's p, big-endian in its size.
+#[partial]
+pub fn prime_bytes(curve: Curve) -> Vec<u8> {
+    match curve {
+        Curve::P256 => crate::point::P256_P.to_vec(),
+        Curve::P384 => crate::point::P384_P.to_vec(),
+    }
 }
 
 #[test]
@@ -331,45 +349,53 @@ fn the_constants_load() {
         encoded.extend_from_slice(&tail(&gx, size));
         encoded.extend_from_slice(&tail(&gy, size));
         assert!(PublicKey::from_sec1(curve, &encoded).is_ok());
-        assert_eq!(ctx.p.m[0] & 1, 1);
-        assert_eq!(ctx.n.m[0] & 1, 1);
+        assert_eq!(ctx.p.bits(), 8 * size);
+        assert_eq!(ctx.n.bits(), 8 * size);
         assert_eq!(ctx.size, size);
-        assert_eq!(ctx.p.len(), size);
-        assert_eq!(ctx.n.len(), size);
+        assert_eq!(ctx.p.byte_len(), size);
+        assert_eq!(ctx.n.byte_len(), size);
+        assert_eq!(gx.len(), size);
     }
 }
 
-/// Field arithmetic by hand: small numbers, inverses, round trips and refusals.
+/// Field arithmetic by hand, on exo_bignum_rt with both curves' p and n: small numbers,
+/// inverses, round trips and refusals.
 #[test]
 #[partial]
 fn field_arithmetic() {
     for curve in [Curve::P256, Curve::P384] {
         let ctx = context(curve);
-        for f in [ctx.p, ctx.n] {
+        let size = curve.size();
+        let n_bytes = h(if curve == Curve::P256 { P256_N } else { P384_N });
+        for (f, m) in [(&ctx.p, prime_bytes(curve)), (&ctx.n, n_bytes)] {
             let two = f.small(2);
             let three = f.small(3);
             let six = f.small(6);
             assert_eq!(f.mul(&two, &three), six);
             assert_eq!(f.add(&three, &three), six);
             assert_eq!(f.sub(&six, &three), three);
-            assert_eq!(f.sub(&three, &six), f.sub(&[0u64; 6], &three));
+            assert_eq!(f.sub(&three, &six), f.sub(&f.small(0), &three));
             assert_eq!(f.mul(&f.inverse_prime(&three), &three), f.small(1));
-            assert_eq!(f.inverse_prime(&[0u64; 6]), [0u64; 6]);
-            assert_eq!(f.from_mont(&f.small(77)), [77, 0, 0, 0, 0, 0]);
-            assert_eq!(f.elem(&[0, 0, 0, 5]), Some(f.small(5)));
-            assert_eq!(f.elem(&tail(&f.m, f.len())), None);
-            assert_eq!(f.elem(&[0xff; 49]), None);
-            assert_eq!(f.elem_reduced(&tail(&f.m, f.len())), [0u64; 6]);
-            let (bytes, start) = f.to_be_bytes(&f.small(258));
-            assert_eq!(48 - start, f.len());
-            assert_eq!(bytes[46..].to_vec(), vec![1, 2]);
+            assert_eq!(f.inverse_prime(&f.small(0)), f.small(0));
+            assert_eq!(tail(&f.to_be_bytes(&f.small(77)), 1), vec![77]);
+            assert_eq!(f.elem(&[0, 0, 0, 5]).ok(), Some(f.small(5)));
+            assert!(f.elem(&m).is_err());
+            assert!(f.elem(&[0xff; 49]).is_err());
+            assert_eq!(f.elem_reduced(&m), f.small(0));
+            let bytes = f.to_be_bytes(&f.small(258));
+            assert_eq!(bytes.len(), size);
+            assert_eq!(bytes[size - 2..].to_vec(), vec![1, 2]);
+            // Leading zeros do not count; a number of more bytes than m is refused.
+            assert!(f.elem(&[1; 49]).is_err());
+            assert_eq!(f.elem(&[0; 100]).ok(), Some(f.small(0)));
+            let mut long = vec![0u8; 52];
+            long[51 - size] = 1;
+            assert!(f.elem(&long).is_err());
+            long[51 - size] = 0;
+            long[52 - size] = 0x7f;
+            assert!(f.elem(&long).is_ok());
         }
     }
-    assert_eq!(limbs_of(&[1; 49]), None);
-    assert_eq!(limbs_of(&[0; 100]), Some([0u64; 6]));
-    let mut long = vec![0u8; 52];
-    long[4] = 0x80;
-    assert_eq!(limbs_of(&long), Some([0, 0, 0, 0, 0, 0x8000000000000000]));
 }
 
 // Small big-number helpers for building out-of-range values in the tests.

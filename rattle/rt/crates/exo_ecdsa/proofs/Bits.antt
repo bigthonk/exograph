@@ -1,0 +1,33 @@
+-- One bit of a byte, taken from the bottom: the arithmetic of scalar_mul's inner loop.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Nat use div-add-mod, div-div-eq-div-mul, div-one, mul_assoc, mul_comm, mul_left_comm, pow-suc
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- T 2^(8 - B) + x / 2^B, with B < 8, is twice the same at B + 1, plus bit B of x.
+pub bit-step : (T x B : ℕ) → B < 8
+    → T * 2 ^ (8 - B) + x / 2 ^ B ≡ 2 * (T * 2 ^ (8 - (B + 1)) + x / 2 ^ (B + 1)) + x / 2 ^ B % 2
+bit-step T x B lt =
+  let p1 : 2 ^ (8 - B) ≡ 2 ^ (8 - (B + 1)) * 2 =
+    ap (λ k. 2 ^ k) {x = 8 - B} {y = suc (8 - (B + 1))} (omega only lt) ∙ pow-suc 2 (8 - (B + 1)) in
+  let t1 : T * 2 ^ (8 - B) ≡ 2 * (T * 2 ^ (8 - (B + 1))) =
+    ap (λ y. T * y) p1 ∙ grind only (mul_assoc, mul_comm, mul_left_comm) in
+  let p2 : 2 ^ (B + 1) ≡ 2 ^ B * 2 = ap (λ k. 2 ^ k) {x = B + 1} {y = suc B} (omega only) ∙ pow-suc 2 B in
+  let q : x / 2 ^ B / 2 ≡ x / 2 ^ (B + 1) = div-div-eq-div-mul x (2 ^ B) 2 ∙ ap (λ y. x / y) (sym p2) in
+  let t2 : x / 2 ^ B ≡ 2 * (x / 2 ^ (B + 1)) + x / 2 ^ B % 2 =
+    sym (div-add-mod (x / 2 ^ B) 2) ∙ ap (λ y. 2 * y + x / 2 ^ B % 2) q in
+  omega only (t1, t2)
+
+pub bit-of : (T x B : ℕ) → B < 8 → (T * 2 ^ (8 - B) + x / 2 ^ B) % 2 ≡ x / 2 ^ B % 2
+bit-of T x B lt = let e = bit-step T x B lt in omega only e
+
+pub half-of : (T x B : ℕ) → B < 8
+    → (T * 2 ^ (8 - B) + x / 2 ^ B) / 2 ≡ T * 2 ^ (8 - (B + 1)) + x / 2 ^ (B + 1)
+half-of T x B lt = let e = bit-step T x B lt in omega only e
+
+-- A byte's start and end.
+pub byte-start : (T x : ℕ) → T * 256 + x ≡ T * 2 ^ (8 - 0) + x / 2 ^ 0
+byte-start T x = ap (λ y. T * 256 + y) (sym (div-one x))
+
+pub byte-end : (T x : ℕ) → x < 256 → T * 2 ^ (8 - 8) + x / 2 ^ 8 ≡ T
+byte-end T x lt = omega

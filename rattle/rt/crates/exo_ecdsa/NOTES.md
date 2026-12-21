@@ -7,23 +7,65 @@ contracts, AnTT specs and proofs (issue #10). Bazel target `//rt/crates/exo_ecds
 
 ## Proved (by `bazel build //rt/crates/exo_ecdsa`)
 
-- **Totality of the library.** The crate is `#![total]`: every library function,
-  `verify`, `verify_raw`, `PublicKey::from_sec1` and `parse_signature` included, is proved
-  not to panic, overflow, divide by zero, shift too far, index or slice out of bounds, or
-  run forever, on every input. (The test modules, `tests.rt`, `differential.rt` and
-  `vectors.rt`, are in the Rust dialect and `#[partial]`: a failing test panics.) There is no run-time check behind any of it: an operator that
-  could go wrong would be a goal that the build refuses.
-- **Strict DER, exactly.** `parse_signature` (and the INTEGER reader under it) is proved
-  to compute `specs.der_signature` (`specs/Der.antt`): it returns r and s exactly when the
-  input is one SEQUENCE (tag 30, short-form length equal to the rest) of two strict
-  INTEGERs (tag 02, 1 to 49 bytes, sign bit clear, no needless leading zero) and nothing
-  after, and then r and s are the spec's magnitudes.
-- **`verify` refuses what is not strict DER**: if `specs.der_signature` of the input is
-  `None`, the result is `Err(BadSignature)`. And neither `verify` nor `verify_raw` ever
-  returns `BadKey`: a key is checked once, when it is made.
-- **The constants are SEC 2's.** `point::params` is proved to return limbs whose numbers
-  are the spec's p, n, b, G_x and G_y (`specs/Ecdsa.antt`, `ParamsAre`), and
-  `Curve::size` the spec's sizes.
+The headline: **`verify_raw` refuses a signature exactly when the spec's `verifies`
+(FIPS 186-5, 6.4.2, in affine coordinates, `specs/Ecdsa.antt`) is false of the key's
+point, and `from_sec1` accepts exactly the keys of SEC 1's `key_of` and holds the point
+that `key_of` gives**, under one hypothesis, `specs.Inverts c`: that a^(p-2) is an inverse
+of every nonzero a modulo the curve's p (Fermat, which holds because p is prime; see the
+open goals). Together: `from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns
+`Ok` exactly when `specs.verifies_raw c key digest r s` is true. The contracts:
+
+```
+PublicKey::from_sec1   ensures ok  { result ≡ Ok k → k's curve is `curve` × KeyAt c k.ctx.p k.q bytes }
+                       ensures err { result ≡ Err e → e ≡ BadKey × key_of c bytes ≡ None }
+verify_raw             ensures sec1 { Rep c (key's Jacobian point) P → Inverts c
+                                      → (result ≡ Err BadSignature ↔ verifies c P digest (be r) (be s) ≡ false) }
+verify                 ensures sec1 { der_signature sig ≡ Some (r, s) → the same, for r and s }
+```
+
+(`KeyAt c p x y z bytes`: `key_of c bytes ≡ some P` and the Jacobian (x, y, z) represents P,
+`specs/Verify.antt`.) What that rests on, each proved:
+
+- **Totality of the library.** The crate is `#![total]`: every library function is
+  proved not to panic, overflow, divide by zero, shift too far, index or slice out of
+  bounds, or run forever, on every input. (The test modules, `tests.rt`,
+  `differential.rt` and `vectors.rt`, are in the Rust dialect and `#[partial]`.)
+- **Arithmetic: exo_bignum_rt's contracts.** Every field operation is exo_bignum_rt's
+  `Modulus` (Montgomery multiplication, addition, subtraction, inverse by Fermat), whose
+  contracts give each result's plain value modulo p or n; `src/field.rt` is gone.
+- **Jacobian point arithmetic is the affine group law** (`proofs/Group.antt`, with
+  `Dbl.antt`, `Add.antt`, `Field.antt`, `Cong.antt`). `specs/Jacobian.antt` defines
+  `jdbl` (dbl-2001-b for a = -3) and `jadd` (add-2007-bl, with the cases at infinity, a = b
+  and a = -b) on plain numbers, and `Rep c J P`: J = (X, Y, Z) with Z = 0 for infinity, or
+  X = x Z^2 and Y = y Z^3 modulo p. `dbl-rep` and `add-rep` prove that if J represents P
+  and K represents Q, then `jdbl J` represents P + P and `jadd J K` represents P + Q under
+  the spec's `add`, in every case (the polynomial identities by `omega` on monomials,
+  modulo p by congruence lemmas). `point::double` and `point::add` are proved to compute
+  `jdbl` and `jadd` (their contracts; the default tactic proves the chains of
+  exo_bignum_rt calls).
+- **Scalar multiplication is the spec's `mul`.** `point::scalar_mul` runs the spec's
+  right-to-left double-and-add ladder over the scalar's bytes; its loop invariants
+  (`proofs/Invariants/Loops.antt`, `proofs/ScalarLoop.antt`, `proofs/Scalar.antt`) say
+  that after each bit the accumulator and the doubled point represent the ladder state
+  of the spec after as many steps, so the result represents `mul c k P`. The code
+  computes u1 G and u2 Q separately and adds them, as the spec does, in place of the
+  twin's Shamir trick (which would need associativity to match the spec).
+- **Keys.** `decode` computes `key_of`: length and tag 04, both coordinates below p
+  (exo_bignum_rt's `elem`), and the curve equation (`on_curve`, proved to compute the
+  spec's `on_curve` from the Montgomery products, `on-curve-is`).
+- **The check of x.** `x_matches` computes X / Z^2 by `inverse_prime`, which is the
+  affine x under `Inverts` (`affine-x`), takes it to bytes and modulo n, and compares it
+  with r: it is the spec's `x_is`. The spec's `pow_mod` is proved to be b^e mod m
+  (`pow-mod-is`), so the code's inverses modulo n are the spec's without any hypothesis.
+- **The constants are SEC 2's.** `Ctx::new` loads p and n as exo_bignum_rt moduli, and
+  b and G, from big-endian bytes that `specs.ParamsAre` proves are the spec's numbers;
+  the `Ctx` invariant (`specs.CtxOf`) says so, and that both moduli have 8 × size bits. It
+  is proved never to return `None`.
+- **Strict DER, exactly.** `parse_signature` is proved to compute `specs.der_signature`
+  (`specs/Der.antt`): one SEQUENCE (tag 30, short-form length equal to the rest) of two
+  INTEGERs (tag 02, 1 to 49 bytes) and nothing after. Each INTEGER's content is read by
+  exo_der_rt's `unsigned_integer` (not empty, not negative, no needless leading zero),
+  whose contract gives exo_der_rt's spec, which `specs/Der.antt` uses.
 - **The spec gives OpenSSL's answers on the known-answer tests** (`proofs/Kat.antt`, by
   computation, 145 theorems): each of the 12 OpenSSL signatures (6 per curve, SHA-256,
   SHA-384 and SHA-512) verifies under `specs.verifies_raw`, and fails for a changed digest
@@ -34,66 +76,69 @@ contracts, AnTT specs and proofs (issue #10). Bazel target `//rt/crates/exo_ecds
   of 200 ladder steps, each part its own declaration, and joins them with the lemmas of
   `proofs/Ladder.antt` (`run-add`, `run-part`, `verifies-by`).
 
+The proofs are not vacuous: with a planted bug (on_curve computing 2x + y for 3x, or
+verify_raw multiplying G by u2 and Q by u1) the build refuses the proof at the step where
+the arithmetic no longer matches; so did a wrong `double` (g8 = g4 + g2) and false
+probe clauses during development. The pure-mathematics modules (`Cong`, `Field`, `Dbl`,
+`Add`, `Group`, `Scalar`, `Bits`, `Accept`) import only AnTT's libraries and the specs,
+and were also checked alone with `antt check --no-cache`.
+
 ## Checked by tests (`bazel test //rt/crates/exo_ecdsa:exo_ecdsa_rt_test`)
 
 - `src/tests.rt`: the twin's 8 tests, ported (the same 12 OpenSSL signatures verify; each
   refused for another digest, another key and flipped bits; truncation; (r, n - s);
   r and s out of range; bad keys; eight DER malformations; k G against OpenSSL; the
-  special cases of addition), plus the constants and the field arithmetic by hand.
+  special cases of addition), plus the constants and exo_bignum_rt's arithmetic by hand
+  modulo both curves' p and n.
 - `src/differential.rt`: the same inputs give the same answers as the Rust twin
   (`//rust/crates/exo_ecdsa`): `verify` on every vector with each signature byte's
   bit 0 or bit 7 flipped, each digest byte's bit 6 flipped, and the digest at every
   length up to its own plus 8 bytes; `from_sec1` on every one-bit change and every
-  length of each key, `verify_raw` on r and s
-  at the edges of [1, n - 1], with leading zeros, too long and random, and
-  `parse_signature` on 3,500 random and mutated encodings. The field arithmetic gives
-  the same numbers as `//rust/crates/exo_bignum` modulo both curves' p and n: products,
-  sums, differences, inverses, powers, reductions, and which inputs are accepted.
+  length of each key, `verify_raw` on r and s at the edges of [1, n - 1], with leading
+  zeros, too long and random, and `parse_signature` on 3,500 random and mutated
+  encodings. exo_bignum_rt, as this crate uses it, gives the same numbers as
+  `//rust/crates/exo_bignum` modulo both curves' p and n: products, sums, differences,
+  inverses, powers, reductions, and which inputs are accepted.
 
-So the code matches the spec on the known-answer tests in this sense: the spec is proved
-to accept and refuse them as OpenSSL does, and the code is tested to give the same
-answers on the same inputs, and to agree with the twin around them.
+All 16 tests pass; the test binary runs in about 15 s (14.7 s; the six-limb version on
+main before this change took 10.6 s on the same machine: exo_bignum_rt's arithmetic is
+generic over the limb count, and u1 G and u2 Q are two ladders in place of one Shamir pass).
 
 ## Open goals: what is not proved, and why
 
-- **The code computes the spec, in general.** No contract says that `verify_raw` returns
-  `Ok` exactly when `specs.verifies_raw` is true. That would need the value of six limbs
-  in Montgomery form tied to the spec's numbers through every step: `carrying_mul_add`
-  chains (CIOS) as a statement about `limbs`, the final subtraction, Jacobian
-  coordinates against affine ones (the formulas dbl-2001-b and add-2007-bl), and Shamir's
-  trick against `mul`. The building blocks exist: the library's `carrying_add`,
-  `borrowing_sub` and `carrying_mul_add` state their exact results, and Rattle's library
-  has a spec of numbers as limb lists (`library/core/specs/Numbers/Limbs.antt`:
-  `value_below`, `number`, `AreLimbs`) with lemmas for one step of a limb chain
-  (`mul_add_step`, `value_fits` in `library/core/proofs/Numbers/Floats/Limbs.antt`;
-  `adds_on`, `multiplies_on` in `library/core/proofs/Numbers/Elementary/Nearest/Limbs.antt`).
-  What is missing is this crate's own proofs on top of them: CIOS Montgomery
-  multiplication with its final subtraction, field results below the modulus, the
-  Jacobian formulas against the affine spec, and Shamir's trick against `mul`.
-- **Field operations stay below the modulus.** Not stated: it is part of the same proof,
-  and totality does not depend on it (every step wraps or carries by contract).
-- **The spec's curves are groups of prime order.** `specs/Ecdsa.antt` takes p and n from
-  SEC 2. That p and n are prime is not proved (a Pratt certificate would do it, at a large
-  cost in computation); the KAT proofs only check G on the curve and n G = O.
+- **p is prime (`specs.Inverts`).** Every statement about points is proved under
+  `Inverts c`: a × a^(p-2) ≡ 1 modulo p for a ≢ 0, Fermat's little theorem for the
+  curve's p. Proving it needs a primality certificate for both p (Pratt or Pocklington,
+  a large computation) and Fermat's little theorem in AnTT; neither is in Rattle's
+  library. Nothing about n is assumed: the inverse modulo n is the spec's by definition.
+- **The spec's `mul` is k-fold repeated addition.** The code is proved to compute the
+  spec's `mul` (double-and-add, the textbook definition of k P that FIPS 186-5 uses), and
+  the spec's ladder keeps a + k p as the comment says only if the group law is
+  associative. Associativity of the curve's addition is not proved (a large polynomial
+  identity with many cases), so "mul c k P = P + ... + P" stays open; the KAT theorems
+  check `mul` against OpenSSL on 10 points.
+- **The spec's curves are groups of prime order.** `specs/Ecdsa.antt` takes p, n, b and G
+  from SEC 2; that n is prime and n G = O in general is not proved (n G = O is checked by
+  computation on both curves).
 
 ## Differences from the twin
 
-- **Own arithmetic, no `exo_bignum` in the library.** `exo_bignum` is a Rust-dialect
-  crate (a `.rs` root), so it is unconfined and its functions have no contract: they may
-  panic, and a `#[total]` function can't call them. `src/field.rt` is a fixed six-limb
-  Montgomery field (R = 2^384 for both curves) over the library's carrying and borrowing
-  steps. `exo_bignum` is a `test_dep`, the oracle for this arithmetic.
-- **`PublicKey` keeps the decoded point** in place of the encoding, so `verify_raw` has
-  no `BadKey` case left (the twin decodes again and could, in principle, refuse there).
-- The scalars of `double_scalar_mul` are six limbs, 384 bits, top first: for P-256 the
-  top 128 bits are zero and only double the point at infinity.
+- **One multiplication per scalar.** The twin computes u1 G + u2 Q with Shamir's trick;
+  this crate computes u1 G and u2 Q by the spec's ladder and adds them, so that the code
+  matches the spec without associativity. The results are the same points (the
+  differential tests compare every answer).
+- **`PublicKey` keeps the curve's context and the decoded point** in place of the
+  encoding, so `verify_raw` has no `BadKey` case left (the twin decodes again and could,
+  in principle, refuse there). It is `Clone`, not `Copy` (it holds exo_bignum_rt values).
+- `parse_signature` reads INTEGERs with exo_der_rt; its answers are the twin's (the
+  number 0, `02 01 00`, gives an empty magnitude, as in the twin).
 
 ## Public API
 
 ```
 pub enum Curve { P256, P384 }       // size(), ensures result ≡ specs.size (specs.which self)
 pub enum EcdsaError { BadKey, BadSignature }
-pub struct PublicKey;  PublicKey::from_sec1(Curve, bytes), curve()
+pub struct PublicKey;  PublicKey::from_sec1(Curve, bytes), curve()   // Clone, Debug
 pub fn verify(key, digest, signature_der) -> Result<(), EcdsaError>;
 pub fn verify_raw(key, digest, r_be, s_be) -> Result<(), EcdsaError>;
 pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes specs.der_signature
@@ -101,30 +146,25 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 ## Rattle library gaps
 
-- No Montgomery multiplication or elliptic-curve lemmas: Rattle's library
-  states numbers as limb lists and proves single steps of limb chains (see the open goals
-  above), but nothing about Montgomery form (CIOS), reduction modulo a limb-list modulus,
-  or point arithmetic, which a functional proof of this crate would need. Searched with
-  `grep -RnliE 'montgomery|cios|elliptic|jacobian'` (no hits) and
-  `grep -RnE 'carrying_mul_add|borrowing_sub|value_below'` over `library/*/specs` and
-  `library/*/proofs` in Rattle's checkout; the limb hits are the files named above, used
-  for floating-point and decimal conversion.
-- Every std API used exists and is total: `u64::carrying_add`, `borrowing_sub`,
-  `carrying_mul_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`, `wrapping_add`,
-  `to_be_bytes`, slice `split_at`, and `Display`/`Error` for the error type
-  (`grep -RnE 'fn (carrying_add|borrowing_sub|carrying_mul_add|wrapping_mul|wrapping_neg|wrapping_sub|wrapping_add|to_be_bytes|split_at)\b'`
-  and `grep -RnE 'trait (Display|Error)\b'` over `library/{core,alloc,std}/src` and
-  `library/third_party`: `library/core/src/num/unsigned/{carrying,arithmetic}.rt`,
-  `library/core/src/slice.rt`, `library/std/src/{fmt,error}.rt`).
+- **No ring or field solver for crates.** AnTT's `solver` library (`antt/lib/solver`)
+  is not among the libraries a crate's proofs can import, so the polynomial identities
+  of the Jacobian formulas are done by `omega` (which multiplies products out into at
+  most 64 monomials) in steps, with congruences modulo p by hand (`proofs/Cong.antt`).
+- **No primality or Fermat's little theorem** (see the open goals), and no elliptic-curve
+  lemmas (`grep -RnliE 'montgomery|elliptic|jacobian|fermat|pratt'` over Rattle's
+  `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither applies, a
+  non-primality example in the solver's examples and Fermat's interior-extremum lemma
+  for real functions).
+- **Another crate's proofs are not importable**, only its specs: the byte lemmas of
+  exo_bignum_rt (`proofs/Bytes.antt`) are copied, with attribution.
 - AnTT's step limit (50,000,000 a declaration, fixed in a crate) is below one P-384
   multiplication of the spec, hence the parts in `proofs/Kat.antt`.
 
 ## Size
 
-The library is about 550 lines of code (`lib.rt`, `der.rt`, `field.rt`, `point.rt`),
-under the thousand that `rattle/CONVENTIONS.md` asks for; the rest of `src/` is tests and
-vectors (about 900 lines). If it grows, `field.rt` is the clean split: a crate of its
-own, with the twin of `exo_bignum`'s tests.
+The library is about 650 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
+thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 950 lines.
+Specs are about 430 lines, proofs about 2,800 (of which `Kat.antt`, generated, is 920).
 
 ## Files
 
@@ -132,12 +172,17 @@ own, with the twin of `exo_bignum`'s tests.
 |---|---|
 | `src/lib.rt` | The API: `Curve`, `EcdsaError`, `PublicKey`, `verify`, `verify_raw` |
 | `src/der.rt` | Strict DER, with contracts against `specs/Der.antt` |
-| `src/field.rt` | Six-limb Montgomery arithmetic modulo p or n |
-| `src/point.rt` | The curves' constants (`params`, against the spec) and Jacobian points |
+| `src/point.rt` | The curves' constants and context, Jacobian points, `scalar_mul`, `decode`, `x_matches` |
 | `src/tests.rt`, `src/vectors.rt` | The twin's tests and vectors, in the Rust dialect |
 | `src/differential.rt` | Against `exo_ecdsa` and `exo_bignum` |
 | `specs/Der.antt` | Strict DER over lists of bytes |
 | `specs/Ecdsa.antt` | ECDSA on P-256 and P-384 as mathematics |
+| `specs/Jacobian.antt` | `jdbl`, `jadd` and `Rep`: Jacobian coordinates against affine points |
+| `specs/Verify.antt` | `ParamsAre`, `CtxOf`, `KeyAt`: what the contracts say about constants and keys |
+| `proofs/Cong.antt`, `Field.antt` | Congruences modulo p, and facts about the curves' p |
+| `proofs/Dbl.antt`, `Add.antt`, `Group.antt` | The Jacobian formulas compute the group law |
+| `proofs/Scalar.antt`, `Bits.antt`, `ScalarLoop.antt`, `Invariants*` | `scalar_mul` computes `mul` |
+| `proofs/Accept.antt`, `Bytes.antt`, `Elems.antt`, `Verify.antt` | Powers, keys, the check of x, `verify_raw` |
 | `proofs/Ladder.antt` | Lemmas that join a multiplication computed in parts |
 | `proofs/Kat.antt` | The spec on the known-answer vectors, by computation |
 

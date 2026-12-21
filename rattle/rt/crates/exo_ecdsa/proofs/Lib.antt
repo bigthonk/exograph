@@ -11,6 +11,31 @@ from std.Path use ◌≡◌
 
 pub mod Ladder
 pub mod Kat
+pub mod Cong
+pub mod Field
+pub mod Dbl
+pub mod Add
+pub mod Group
+pub mod Elems
+pub mod Scalar
+pub mod Bits
+pub mod Bytes
+pub mod ScalarLoop
+pub mod Accept
+pub mod Verify
+
+pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
+    point-build-returns-then-bits-size-clause-some, point-on_curve-returns,
+    point-decode-returns-in-Err-clause-none, point-decode-returns-in-Err-2-clause-none,
+    point-decode-returns-then-not-on_curve-clause-none, point-decode-returns-clause-some,
+    point-x_matches-returns,
+    verify_raw-returns-in-Err-clause-sec1, verify_raw-returns-in-Err-2-clause-sec1,
+    verify_raw-returns-then-is_zero-clause-sec1, verify_raw-returns-then-is_zero-2-clause-sec1,
+    verify_raw-returns-clause-sec1, verify-returns-clause-sec1
+pub from Rattle.exo_ecdsa_rt.crate.proofs.Elems use point-sub-returns
+pub from Rattle.exo_ecdsa_rt.crate.proofs.ScalarLoop use
+    point-scalar_mul-loop-i-init, point-scalar_mul-loop-bit-init, point-scalar_mul-loop-bit-preserved,
+    point-scalar_mul-loop-i-preserved, point-scalar_mul-returns
 
 -- A byte that the code reads (`get_elem?`, which an index gives) is the spec's
 -- (`get_or`, which specs/Der.antt uses).
