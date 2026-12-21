@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use exo_access::{Chain, DirStore, OsRandom, credential};
+use exo_access_rt::{Chain, DirStore, OsRandom, credential};
 use exo_json::{Map, Value};
 
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
@@ -437,13 +437,13 @@ fn init_makes_a_root_with_one_file_and_says_how_to_connect() {
     let refused = init(&shaped, &init_env(&home), &mut NoRunner).unwrap_err();
     assert_eq!(refused.code(), "refused");
     assert_eq!(
-        refused.to_string(),
+        refused.message(),
         format!("{shown}/exograph.toml exists already, and --org and --repo only shape a new root: edit the file instead")
     );
     let mut other = options(&root);
     other.name = Some("bob".to_string());
     assert_eq!(
-        init(&other, &init_env(&home), &mut NoRunner).unwrap_err().to_string(),
+        init(&other, &init_env(&home), &mut NoRunner).unwrap_err().message(),
         format!("name: {shown}/exograph.toml has no [people.bob]")
     );
 }
@@ -455,13 +455,13 @@ fn init_names_and_repositories() {
     let mut bad = options(&home.join("a"));
     bad.name = Some("Not A Name".to_string());
     assert_eq!(
-        init(&bad, &init_env(&home), &mut NoRunner).unwrap_err().to_string(),
+        init(&bad, &init_env(&home), &mut NoRunner).unwrap_err().message(),
         "name: \"Not A Name\" is not a name: a lowercase letter or digit, then letters, digits or '-'"
     );
     let mut env = init_env(&home);
     env.login = None;
     assert_eq!(
-        init(&options(&home.join("a")), &env, &mut NoRunner).unwrap_err().to_string(),
+        init(&options(&home.join("a")), &env, &mut NoRunner).unwrap_err().message(),
         "name: no name could be made from your login name; give --name <name>"
     );
     assert!(!home.join("a").exists());
@@ -632,7 +632,7 @@ fn init_on_an_existing_root_writes_nothing_under_it() {
     assert!(answers[1].as_ref().unwrap().text.starts_with(&format!("Using the root at {shown} as person:bob;")));
     assert!(answers[2].as_ref().unwrap().failed);
     assert_eq!(
-        answers[3].as_ref().unwrap_err().to_string(),
+        answers[3].as_ref().unwrap_err().message(),
         format!("name: {shown}/exograph.toml has no [people.carol]")
     );
     assert_eq!(answers[4].as_ref().unwrap_err().code(), "refused");
@@ -657,7 +657,7 @@ fn init_asks_which_person_when_the_root_does_not_say() {
     let mut again = options(&root);
     again.no_clients = true;
     assert_eq!(
-        init(&again, &init_env(&home), &mut NoRunner).unwrap_err().to_string(),
+        init(&again, &init_env(&home), &mut NoRunner).unwrap_err().message(),
         format!("name: say which person you are with --name: {}/exograph.toml names alice, bob", root.display())
     );
 }
@@ -1080,11 +1080,16 @@ impl ToolSet for OneTool {
         session: &SessionInfo<'_>,
     ) -> Option<exo_mcp_rt::ToolResult> {
         match name {
-            "read" => Some(Ok(crate::tools::value_to_rt(&object(vec![
-                ("text", Value::from("x".repeat(400_000))),
-                ("b", Value::from(session.config.principal.as_str())),
-                ("a", Value::from(1u64)),
-            ])))),
+            "read" => {
+                // Built natively, in this order: the native map keeps it.
+                let mut answer = exo_json_rt::Map::new();
+                answer.insert("text", exo_json_rt::Value::String("x".repeat(400_000)));
+                answer.insert("b", exo_json_rt::Value::String(session.config.principal.clone()));
+                answer.insert("a", crate::tools::value_to_rt(&Value::from(1u64)));
+                Some(Ok(exo_json_rt::Value::Object(answer)))
+            }
+            // Short and unsorted at two depths: nothing is cut, so only the sort orders it.
+            "links" => Some(Ok(exo_json_rt::parse("{\"b\":1,\"a\":{\"d\":1,\"c\":2}}").unwrap())),
             "history" => Some(Err(exo_mcp_rt::ToolError::not_found(&format!(
                 "no file at {}/vaults/org/x.md",
                 session.root_dir.display()
@@ -1213,7 +1218,7 @@ fn a_stdio_session_through_the_command() {
 fn a_stdio_session_in_process() {
     let root = new_root(&[]);
     let opened = open_root(&root).unwrap();
-    let caller = exo_access::caller_from_flags(&opened.config.org, "agent:claude-code", Some("person:dan")).unwrap();
+    let caller = exo_access_rt::caller_from_flags(&opened.config.org, "agent:claude-code", Some("person:dan")).unwrap();
     let input = format!(
         "{INITIALIZE}\n{INITIALIZED}\n{}\n{}\n{}\n{}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
@@ -1223,7 +1228,7 @@ fn a_stdio_session_in_process() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as reader\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -1355,7 +1360,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     let input = format!("{INITIALIZE}\n{INITIALIZED}\n{}\n", call_line(2, "status", "{}"));
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(source.events(), vec!["start", "open", "stop"]);
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {shown} as indexer\n"));
     let answers = lines(&output);
@@ -1374,7 +1379,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     // HTTP: started when it starts to serve, stopped when it is over.
     let source = HookSource::default();
     let log = Lines::default();
-    let server = HttpServer::bind(&opened.dir, &opened.native, "127.0.0.1:0", false, &[], source.clone(), log.clone()).unwrap();
+    let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], source.clone(), log.clone()).unwrap();
     assert_eq!(source.events(), Vec::<&str>::new(), "nothing starts before it serves");
     server.run(StopAtOnce);
     let events = source.events();
@@ -1398,7 +1403,7 @@ fn a_tools_crate_plugs_in_through_the_seam() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as indexer\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -1418,6 +1423,34 @@ fn a_tools_crate_plugs_in_through_the_seam() {
         assert_eq!(failed.get("message").unwrap().as_str(), Some("no file at <root>/vaults/org/x.md"));
     }
     assert_eq!(answers[4].pointer("/result/structuredContent/error/not_built"), Some(&Value::Bool(true)));
+}
+
+/// `SessionTools::call` itself, below the server: the answer comes back with its keys
+/// sorted (`exo_mcp_rt::session::run_tool` sorts every answer again, so the server's
+/// JSON cannot show it), cut to the cap, and an error names no root.
+#[test]
+#[unconfined]
+fn session_tools_sort_cut_and_hide_the_root() {
+    use exo_mcp_rt::Tools;
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let catalog = crate::serve::contract_catalog().unwrap();
+    let mut tools = crate::tools::SessionTools::new(catalog, &opened.dir, opened.config.clone(), OneTool);
+    let args = exo_json_rt::Map::new();
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &args, client: None, protocol_version: None, request_id: &id };
+    let answer = tools.call("read", &args, None, &context).unwrap();
+    let keys: Vec<String> = match &answer {
+        exo_json_rt::Value::Object(map) => map.keys().to_vec(),
+        _ => panic!("not an object"),
+    };
+    assert_eq!(keys, vec!["a", "b", "cut", "text"]);
+    let printed = exo_json_rt::to_string(&answer).len();
+    assert!(printed <= ANSWER_MAX_BYTES && printed > ANSWER_MAX_BYTES - 64, "{printed}");
+    let short = tools.call("links", &args, None, &context).unwrap();
+    assert_eq!(exo_json_rt::to_string(&short), "{\"a\":{\"c\":2,\"d\":1},\"b\":1}");
+    let failed = tools.call("history", &args, None, &context).unwrap_err();
+    assert_eq!((failed.code.as_str(), failed.message.as_str()), ("not_found", "no file at <root>/vaults/org/x.md"));
 }
 
 #[test]
@@ -1597,7 +1630,7 @@ fn an_http_session_on_loopback_with_a_credential() {
     )
     .unwrap();
     let log = Lines::default();
-    let server = HttpServer::bind(&opened.dir, &opened.native, "127.0.0.1:0", false, &[], NoTools, log.clone()).unwrap();
+    let server = HttpServer::bind(&opened.dir, &opened.config, "127.0.0.1:0", false, &[], NoTools, log.clone()).unwrap();
     let addr = server.local_addr();
     assert!(addr.ip().is_loopback() && addr.port() != 0);
     let (tell, told) = std::sync::mpsc::channel();
@@ -1669,9 +1702,9 @@ fn what_cannot_be_served_over_http_is_refused_before_anything_is_bound() {
         for host in hosts {
             allowed.push(host.to_string());
         }
-        match HttpServer::bind(&opened.dir, &opened.native, addr, remote, &allowed, NoTools, Lines::default()) {
+        match HttpServer::bind(&opened.dir, &opened.config, addr, remote, &allowed, NoTools, Lines::default()) {
             Ok(_) => "bound".to_string(),
-            Err(e) => format!("{}: {e}", e.code()),
+            Err(e) => format!("{}: {}", e.code(), e.message()),
         }
     };
     assert_eq!(
@@ -1769,7 +1802,7 @@ impl ToolSource for EchoSource {
     }
 }
 
-/// The seam hands a set the call `exo_mcp` validated, in the native types: the
+/// The seam hands a set the call `exo_mcp_rt` validated, in the native types: the
 /// arguments with their defaults, what the caller wrote, the caller (chain, trust,
 /// credential), the client and protocol of `initialize`, the request id (a number and a
 /// string) and the native config of the same file.
@@ -1779,9 +1812,9 @@ fn the_seam_hands_the_set_the_call_in_native_types() {
     let root = new_root(&[]);
     let opened = open_root(&root).unwrap();
     // A credential's caller, as an HTTP session has: two steps, trust and credential.
-    let caller = exo_access::Caller {
-        chain: exo_access::Chain::parse("person:dan > agent:claude-code").unwrap(),
-        trust: exo_access::IdentityTrust::Credential,
+    let caller = exo_access_rt::Caller {
+        chain: exo_access_rt::Chain::parse("person:dan > agent:claude-code").unwrap(),
+        trust: exo_access_rt::IdentityTrust::Credential,
         credential: Some("cred-7".to_string()),
     };
     let expected_caller = "person:dan > agent:claude-code | credential | Some(\"cred-7\")";
@@ -1792,7 +1825,7 @@ fn the_seam_hands_the_set_the_call_in_native_types() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), opened.native.clone(), Some(caller), &EchoSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), &EchoSource, input.as_bytes(), &mut output, &mut log).unwrap();
     let answers = lines(&output);
     assert_eq!(answers.len(), 3);
     for (answer, id, note) in [(&answers[1], json("2"), "a"), (&answers[2], json("\"text s7\""), "b")] {

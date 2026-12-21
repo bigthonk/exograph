@@ -143,9 +143,9 @@ pub fn serving_line(root: &str, role: &str) -> String {
     out
 }
 
-/// The error of a call whose caller the tool seam could not carry: the native parser
-/// refused the chain the twin wrote. The call is refused rather than run without its
-/// caller.
+/// The error of a call whose caller could not be handed to a tool set still in the
+/// Rust dialect (`exo_tools_rt::source`): the twin's parser refused the chain the
+/// native caller wrote. The call is refused rather than run without its caller.
 pub const CALLER_NOT_PASSED: &str = "the caller could not be handed to the tools";
 
 /// The refusal of a tool no tool set answered.

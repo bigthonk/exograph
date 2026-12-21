@@ -4,8 +4,8 @@
 //! The parser uses `Client`. `add_server` and `Launch::json_entry` are total and use
 //! `exo_json_rt`. The launch line, the arguments of `<command> mcp add`, what its
 //! answer means, where a client keeps its JSON config, and the failure texts are total
-//! too. The rest of this module looks at the process, the file system, or other
-//! programs, or names `exo_json`'s error, so those functions are `#[unconfined]`.
+//! too, and so is `json_error_text`. The rest of this module looks at the process,
+//! the file system, or other programs, so those functions are `#[unconfined]`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -484,12 +484,13 @@ fn register_in_json(path: &Path, launch: &Launch) -> Outcome {
     }
 }
 
-/// Why `text` is not JSON, in the words `serde_json` has for it.
-#[unconfined]
-pub fn json_error_text(text: &str, error: &exo_json::Error) -> String {
-    match exo_mcp::serde_text::error_text(text.as_bytes()) {
+/// Why `text` is not JSON, in the words `serde_json` has for it: the scan's words when
+/// it finds the fault, else `exo_json_rt`'s own words for `error`.
+#[total]
+pub fn json_error_text(text: &str, error: &exo_json_rt::Error) -> String {
+    match crate::serde_text::error_text(text.as_bytes()) {
         Some(words) => words,
-        None => error.to_string(),
+        None => crate::serde_text::parser_words(error),
     }
 }
 

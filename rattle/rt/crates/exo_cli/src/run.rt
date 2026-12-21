@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The commands: what `main` does once the arguments are parsed. A port of `run` and
 //! `main` in the reference's `src/main.rs`.
 //!
@@ -16,11 +14,10 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use exo_access::{Caller, DirStore, Error, OsRandom, caller_from_agent_flag, caller_from_flags, credential};
-use exo_access::{Credential, format_rfc3339};
-use exo_json::{Map, Value};
-use exo_mcp::jsonrpc::RequestId;
-use exo_mcp::{CallContext, ToolError};
+use exo_access_rt::{Caller, DirStore, Error, OsRandom, caller_from_agent_flag, caller_from_flags, credential};
+use exo_access_rt::{Credential, format_rfc3339};
+use exo_json_rt::{Map, Value};
+use exo_mcp_rt::{CallContext, RequestId, ToolError};
 
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
@@ -28,14 +25,15 @@ use crate::exit;
 use crate::run_plan::{self, CallerFlags, CredentialFacts};
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
 use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
-use crate::tools::{SessionTools, ToolSource, tool_error, tool_error_from_rt, value_from_rt};
+use crate::tools::{SessionTools, ToolSource, tool_error};
 
 pub use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE};
 
 /// What the program is built with: the tools, how another program is started, and what
 /// stops a server. `src/main.rs` gives [`crate::NoTools`], [`crate::NoRunner`] and
 /// [`crate::NoSignals`].
-pub struct Platform<S: ToolSource, R: Runner, D: Shutdown> {
+#[derive(Drop)]
+pub struct Platform<S: ToolSource, R: Runner + Drop, D: Shutdown + Drop> {
     pub tools: S,
     pub runner: R,
     pub shutdown: D,
@@ -88,7 +86,7 @@ fn print_err<E: Write>(err: &mut E, text: &str) {
 fn print_json<O: Write>(out: &mut O, value: &Value) -> Result<(), Failure> {
     let mut sorted = value.clone();
     sorted.sort_all_keys();
-    let mut text = exo_json::to_string_pretty(&sorted);
+    let mut text = exo_json_rt::to_string_pretty(&sorted);
     text.push('\n');
     print_out(out, &text)
 }
@@ -102,11 +100,11 @@ pub fn caller_of(who: &Who, root: &OpenRoot) -> Result<Option<Caller>, Error> {
     match run_plan::caller_flags(who) {
         CallerFlags::As(as_, for_) => match caller_from_flags(&root.config.org, &as_, for_.as_deref()) {
             Ok(caller) => Ok(Some(caller)),
-            Err(e) => Err(Error::refused(run_plan::cannot_start(&as_, &e.to_string()))),
+            Err(e) => Err(Error::refused(run_plan::cannot_start(&as_, &e.message()))),
         },
         CallerFlags::Agent(name) => match caller_from_agent_flag(&root.config.org, &name) {
             Ok(caller) => Ok(Some(caller)),
-            Err(e) => Err(Error::refused(run_plan::cannot_start(&run_plan::agent_identity(&name), &e.to_string()))),
+            Err(e) => Err(Error::refused(run_plan::cannot_start(&run_plan::agent_identity(&name), &e.message()))),
         },
         CallerFlags::Nobody => Ok(None),
     }
@@ -138,7 +136,7 @@ pub fn credential_facts(c: &Credential) -> CredentialFacts {
 /// A credential as `exograph credential` prints it. Never the token.
 #[unconfined]
 pub fn credential_json(c: &Credential, state: &str) -> Value {
-    value_from_rt(&run_plan::credential_json(&credential_facts(c), state))
+    run_plan::credential_json(&credential_facts(c), state)
 }
 
 pub use crate::run_plan::SYNC_NOT_BUILT;
@@ -149,8 +147,8 @@ pub use crate::run_plan::SYNC_NOT_BUILT;
 fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args: Value, source: &S) -> Result<Value, Failure> {
     let catalog = contract_catalog()?;
     let known = catalog.find(tool).is_some();
-    let set = source.open(&root.dir, &root.native);
-    let mut tools = SessionTools::new(catalog, &root.dir, root.config.clone(), root.native.clone(), set);
+    let set = source.open(&root.dir, &root.config);
+    let mut tools = SessionTools::new(catalog, &root.dir, root.config.clone(), set);
     let empty = Map::new();
     let is_object = match &args {
         Value::Object(_) => true,
@@ -166,14 +164,14 @@ fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args
     };
     let id = RequestId::Number(0);
     let context = CallContext { given, client: None, protocol_version: None, request_id: &id };
-    match exo_mcp::session::run_tool(&mut tools, tool, given, caller.as_ref(), &context) {
+    match exo_mcp_rt::session::run_tool(&mut tools, tool, given, caller.as_ref(), &context) {
         Ok(answer) => Ok(answer),
         Err(e) => Err(Failure::Command(e)),
     }
 }
 
 #[unconfined]
-fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
+fn run<S: ToolSource, R: Runner + Drop, D: Shutdown + Drop, I: Read + Drop, O: Write + Drop, E: Write + Drop>(
     command: Command,
     platform: Platform<S, R, D>,
     stdin: I,
@@ -200,14 +198,14 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         Command::Serve { root, who } => {
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
-            serve_stdio(&root.dir, root.config, root.native, caller, &platform.tools, stdin, out, err)?;
+            serve_stdio(&root.dir, root.config, caller, &platform.tools, stdin, out, err)?;
             Ok(exit::EXIT_OK)
         }
         Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {
             let root = open_root(&root)?;
             serve_http(
                 &root.dir,
-                &root.native,
+                &root.config,
                 &addr,
                 allow_remote,
                 &allowed_hosts,
@@ -238,7 +236,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let mut random = OsRandom;
             let issued = credential::issue(&mut store, &mut random, &root.config.org, caller.chain, expires, now)?;
             let shown = run_plan::with_token(run_plan::credential_json(&credential_facts(&issued.credential), "live"), &issued.token);
-            print_json(out, &value_from_rt(&shown))?;
+            print_json(out, &shown)?;
             print_err(err, run_plan::TOKEN_SHOWN_ONCE);
             Ok(exit::EXIT_OK)
         }
@@ -253,7 +251,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let root = open_root(&root)?;
             let listing = credential::list_all(&DirStore::new(&root.dir))?;
             for skipped in &listing.unreadable {
-                print_err(err, &run_plan::skipped_line(&skipped.to_string()));
+                print_err(err, &run_plan::skipped_line(&skipped.message()));
             }
             let all = listing.credentials;
             let now = now_unix();
@@ -266,9 +264,9 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         }
         Command::Sync { root, fetch, repo } => {
             let root = open_root(&root)?;
-            let done = match platform.tools.sync(&root.dir, &root.native, fetch, repo.as_deref()) {
+            let done = match platform.tools.sync(&root.dir, &root.config, fetch, repo.as_deref()) {
                 Some(Ok(done)) => done,
-                Some(Err(e)) => return Err(Failure::Command(tool_error_from_rt(&e))),
+                Some(Err(e)) => return Err(Failure::Command(e)),
                 None => {
                     return Err(Failure::Command(ToolError::refused(SYNC_NOT_BUILT).with("not_built", Value::Bool(true))));
                 }
@@ -276,16 +274,15 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             for note in &done.notes {
                 print_err(err, &run_plan::error_line(note));
             }
-            let report = value_from_rt(&done.report);
-            print_json(out, &report)?;
-            let ok = match report.get("ok") {
+            print_json(out, &done.report)?;
+            let ok = match done.report.get("ok") {
                 Some(Value::Bool(ok)) => *ok,
                 _ => false,
             };
             Ok(exit::command_exit(!ok))
         }
         Command::Call { root, who, tool, args } => {
-            let args = match exo_json::parse(&args) {
+            let args = match exo_json_rt::parse(&args) {
                 Ok(args) => args,
                 Err(e) => return Err(Error::invalid("arguments", run_plan::not_json(&crate::clients::json_error_text(&args, &e))).into()),
             };
@@ -302,7 +299,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
 /// name), runs the command, prints, and gives the exit code. `default_root` is the
 /// root of a command without `--root`.
 #[unconfined]
-pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
+pub fn run_main<S: ToolSource, R: Runner + Drop, D: Shutdown + Drop, I: Read + Drop, O: Write + Drop, E: Write + Drop>(
     args: Vec<OsString>,
     default_root: Option<std::path::PathBuf>,
     platform: Platform<S, R, D>,
@@ -344,7 +341,7 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
 
 /// [`run_main`] over the process's own arguments and streams.
 #[unconfined]
-pub fn run_process_with<S: ToolSource, R: Runner, D: Shutdown>(platform: Platform<S, R, D>) -> std::process::ExitCode {
+pub fn run_process_with<S: ToolSource, R: Runner + Drop, D: Shutdown + Drop>(platform: Platform<S, R, D>) -> std::process::ExitCode {
     let mut args: Vec<OsString> = Vec::new();
     let mut first = true;
     for arg in std::env::args_os() {
@@ -357,7 +354,7 @@ pub fn run_process_with<S: ToolSource, R: Runner, D: Shutdown>(platform: Platfor
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
-    let code = run_main(args, exo_config::init::default_root(), platform, stdin, &mut out, &mut err);
+    let code = run_main(args, exo_config_rt::default_root(), platform, stdin, &mut out, &mut err);
     std::process::ExitCode::from(code)
 }
 
@@ -371,7 +368,7 @@ pub fn run_process<S: ToolSource>(tools: S) -> std::process::ExitCode {
 /// Whether `dir` holds an `exograph.toml`.
 #[unconfined]
 pub fn is_root(dir: &Path) -> bool {
-    dir.join(exo_config::FILE_NAME).exists()
+    dir.join(exo_config_rt::FILE_NAME).exists()
 }
 
 impl Drop for Failure {

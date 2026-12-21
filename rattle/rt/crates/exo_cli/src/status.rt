@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! `status`, as far as this build can answer it: a port of the reference's
 //! `src/mcp/tools/status.rs` for a root that has no index.
 //!
@@ -16,16 +14,15 @@
 //! [`crate::tools::ToolSet`], and this module is then not reached.
 //!
 //! The matching, the ordering and the answer are in [`crate::status_plan`], which is
-//! total. This module reads `Config`, the access rules and the session's author, which
-//! belong to crates whose roots are `.rs` files, and converts at the tool seam.
+//! total. This module reads `exo_config_rt`'s config, `exo_access_rt`'s access rules
+//! and `exo_write_rt`'s author of the session, and does no IO.
 
-use exo_access::{Caller, VaultId, default_write_vault, reach};
-use exo_config::Config;
-use exo_json::{Map, Value};
-use exo_mcp::ToolError;
+use exo_access_rt::{Caller, VaultId, default_write_vault, reach};
+use exo_config_rt::Config;
+use exo_json_rt::{Map, Value};
+use exo_mcp_rt::ToolError;
 
 use crate::status_plan::{self, AuthorFacts, CallerFacts, RepoRefs, ServerFacts};
-use crate::tools::{map_to_rt, value_from_rt};
 
 pub use crate::status_plan::{INDEX_SCHEMA, VERSION, repo_glob_match};
 
@@ -67,7 +64,7 @@ pub fn expand_repos(config: &Config, patterns: Option<&[String]>) -> Result<Vec<
 fn names(vaults: &[VaultId]) -> Vec<String> {
     let mut out = Vec::with_capacity(vaults.len());
     for vault in vaults {
-        out.push(vault.to_string());
+        out.push(vault.text());
     }
     out
 }
@@ -99,15 +96,20 @@ pub fn writable_vaults(config: &Config, caller: Option<&Caller>) -> Vec<String> 
         Err(_) => return Vec::new(),
     };
     let default = default_write_vault(&caller.chain);
-    status_plan::write_vault_order(&default.to_string(), reach.can_write(&default), &names(reach.write()))
+    status_plan::write_vault_order(&default.text(), reach.can_write(&default), &names(reach.write()))
 }
 
 /// The author this session's writes would get. `None` when the session's writes would
 /// be refused: no caller, or a chain that may not act.
 #[unconfined]
 fn author_facts(config: &Config, session: &Session<'_>) -> Result<Option<AuthorFacts>, ToolError> {
-    let write_config = config.write_config();
-    let author = match exo_write::authors::session_author(&write_config, session.caller, None, session.client) {
+    // `Config::parse` already built the org once from these tables, so this does not
+    // fail; should it, the error is the tool's, with its own code and text.
+    let write_config = match config.write_config() {
+        Ok(write_config) => write_config,
+        Err(e) => return Err(ToolError::new(e.code(), &e.message())),
+    };
+    let author = match exo_write_rt::authors::session_author(&write_config, session.caller, None, session.client) {
         Ok(author) => author,
         Err(e) => {
             if status_plan::refused_means_no_author(e.code()) {
@@ -178,12 +180,12 @@ pub fn status(
             author = Some(status_plan::author_json(&facts));
         }
     }
-    Ok(value_from_rt(&status_plan::status_json(&server, &repos, &selected, author)))
+    Ok(status_plan::status_json(&server, &repos, &selected, author))
 }
 
 /// `status` from the validated arguments of a call.
 #[unconfined]
 pub fn run(config: &Config, session: &Session<'_>, args: &Map) -> Result<Value, ToolError> {
-    let (patterns, detailed) = status_plan::status_args(&map_to_rt(args));
+    let (patterns, detailed) = status_plan::status_args(args);
     status(config, session, patterns.as_deref(), detailed)
 }

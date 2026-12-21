@@ -746,11 +746,14 @@ fn differential_status_matches_the_twin() {
         Some(owned_list(&["github.com/a/b", "github.com/q/r", "*/*/*"])),
     ];
     let caller = exo_access::caller_from_flags(&config.org, "agent:claude-code", Some("person:alice")).unwrap();
+    // The same root as this crate reads it.
+    let native = exo_config_rt::Config::load(&parent.join("root")).ok().unwrap();
+    let native_caller = crate::tools::caller_to_rt(&caller).unwrap();
     let mut answered = 0;
     let mut refused = 0;
     for list in &lists {
         let patterns = list.as_deref();
-        let ours = crate::status::expand_repos(&config, patterns);
+        let ours = crate::status::expand_repos(&native, patterns);
         let theirs = exo_cli::status::expand_repos(&config, patterns);
         match (&ours, &theirs) {
             (Ok(a), Ok(b)) => assert!(a == b),
@@ -765,13 +768,14 @@ fn differential_status_matches_the_twin() {
             (true, true, "indexer"),
         ] {
             let who = if with_caller { Some(&caller) } else { None };
-            let our_session = crate::status::Session { role, caller: who, client: Some("cli 1.0") };
+            let our_who = if with_caller { Some(&native_caller) } else { None };
+            let our_session = crate::status::Session { role, caller: our_who, client: Some("cli 1.0") };
             let their_session = exo_cli::status::Session { role, caller: who, client: Some("cli 1.0") };
-            let ours = crate::status::status(&config, &our_session, patterns, detailed);
+            let ours = crate::status::status(&native, &our_session, patterns, detailed);
             let theirs = exo_cli::status::status(&config, &their_session, patterns, detailed);
             match (&ours, &theirs) {
                 (Ok(a), Ok(b)) => {
-                    assert!(exo_json::to_string_pretty(a) == exo_json::to_string_pretty(b));
+                    assert!(exo_json::to_string_pretty(&crate::tools::value_from_rt(a)) == exo_json::to_string_pretty(b));
                     answered += 1;
                 }
                 (Err(a), Err(b)) => {
@@ -784,8 +788,8 @@ fn differential_status_matches_the_twin() {
     }
     assert!(answered == 35 && refused == 5);
     // The detailed answer with a caller has an author, with owners.
-    let session = crate::status::Session { role: "indexer", caller: Some(&caller), client: Some("cli 1.0") };
-    let full = exo_json::to_string(&crate::status::status(&config, &session, None, true).ok().unwrap());
+    let session = crate::status::Session { role: "indexer", caller: Some(&native_caller), client: Some("cli 1.0") };
+    let full = exo_json_rt::to_string(&crate::status::status(&native, &session, None, true).ok().unwrap());
     assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
     assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
     // The caller may write to two vaults, so the order of `write_vaults` is compared.
@@ -793,7 +797,7 @@ fn differential_status_matches_the_twin() {
     assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
     // Without a caller, `detailed` has no author to give.
     let nobody = crate::status::Session { role: "reader", caller: None, client: None };
-    let bare = exo_json::to_string(&crate::status::status(&config, &nobody, None, true).ok().unwrap());
+    let bare = exo_json_rt::to_string(&crate::status::status(&native, &nobody, None, true).ok().unwrap());
     assert!(!bare.contains("\"author\""));
 
     let arguments = [
@@ -811,13 +815,13 @@ fn differential_status_matches_the_twin() {
     for text in arguments {
         let args = exo_json::parse(text).ok().unwrap();
         let map = args.as_object().unwrap();
-        let our_session = crate::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let our_session = crate::status::Session { role: "reader", caller: Some(&native_caller), client: None };
         let their_session = exo_cli::status::Session { role: "reader", caller: Some(&caller), client: None };
-        let ours = crate::status::run(&config, &our_session, map);
+        let ours = crate::status::run(&native, &our_session, &crate::tools::map_to_rt(map));
         let theirs = exo_cli::status::run(&config, &their_session, map);
         match (&ours, &theirs) {
             (Ok(a), Ok(b)) => {
-                let shown = exo_json::to_string_pretty(a);
+                let shown = exo_json::to_string_pretty(&crate::tools::value_from_rt(a));
                 assert!(shown == exo_json::to_string_pretty(b));
                 if shown.contains("\"author\"") {
                     with_author += 1;
@@ -867,6 +871,37 @@ fn differential_without_root_matches_the_twin() {
     assert!(changed > 20);
     assert!(crate::seam::without_root("aaaa", &owned_list(&["aa"])) == "<root><root>");
     assert!(crate::seam::without_root("ab/rab/r", &owned_list(&["b/r", "a<root>"])) == "<root><root>");
+}
+
+/// `public_error` against the twin's: the message and every string member say
+/// `<root>`, and a member that is not a string, or a string inside one, is kept.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_public_error_matches_the_twin() {
+    let roots = owned_list(&["/tmp/a/b", "/tmp/a", ""]);
+    let errors = [
+        exo_mcp::ToolError::new("internal", "no file /tmp/a/b/x"),
+        exo_mcp::ToolError::invalid("path", "/tmp/a/y is outside")
+            .with("reason", exo_json::Value::from("under /tmp/a/b and /tmp/a"))
+            .with("index", exo_json::parse("7").unwrap())
+            .with("candidates", exo_json::parse("[\"/tmp/a/z\", 1, null]").unwrap())
+            .with("nested", exo_json::parse("{\"at\": \"/tmp/a\"}").unwrap()),
+        exo_mcp::ToolError::not_found("nothing here").with("checksum", exo_json::Value::from("/tmp/a")),
+    ];
+    let mut changed = 0;
+    for error in &errors {
+        let ours = crate::tools::public_error(crate::tools::tool_error_to_rt(error), &roots);
+        let twin = exo_cli::tools::public_error(error.clone(), &roots);
+        let ours = crate::tools::tool_error_from_rt(&ours);
+        assert_eq!(exo_json::to_string(&ours.to_json()), exo_json::to_string(&twin.to_json()));
+        if exo_json::to_string(&twin.to_json()) != exo_json::to_string(&error.to_json()) {
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 3);
+    let scrubbed = crate::tools::public_error(crate::tools::tool_error_to_rt(&errors[2]), &roots);
+    assert!(matches!(scrubbed.extra.get("checksum"), Some(exo_json_rt::Value::String(text)) if text == "<root>"));
 }
 
 /// `root_texts` against the twin's on real places: a directory, a link to it, each
@@ -958,7 +993,7 @@ fn differential_server_refusals_match_the_twin() {
             match (&ours, &theirs) {
                 (Ok(a), Ok(b)) => assert!(a == b),
                 (Err(a), Err(b)) => {
-                    assert!(a.code() == b.code() && a.to_string() == b.to_string());
+                    assert!(a.code() == b.code() && a.message() == b.to_string());
                     refused += 1;
                 }
                 _ => assert!(false),
@@ -972,8 +1007,13 @@ fn differential_server_refusals_match_the_twin() {
         let ours = crate::serve::allowed_hosts(&single);
         let theirs = exo_cli::serve::allowed_hosts(&single);
         match (&ours, &theirs) {
-            (Ok(a), Ok(b)) => assert!(a == b),
-            (Err(a), Err(b)) => assert!(a.code() == b.code() && a.to_string() == b.to_string()),
+            (Ok(a), Ok(b)) => {
+                assert!(a.len() == b.len());
+                for (x, y) in a.iter().zip(b.iter()) {
+                    assert!(x.host == y.host && x.port == y.port);
+                }
+            }
+            (Err(a), Err(b)) => assert!(a.code() == b.code() && a.message() == b.to_string()),
             _ => assert!(false),
         }
     }
@@ -990,7 +1030,7 @@ fn differential_seam_messages_match_the_twin() {
         let ours = crate::tools::not_built(name);
         let theirs = exo_cli::tools::not_built(name);
         assert!(ours.code == theirs.code && ours.message == theirs.message);
-        assert!(exo_json::to_string(&ours.to_json()) == exo_json::to_string(&theirs.to_json()));
+        assert!(exo_json::to_string(&crate::tools::value_from_rt(&ours.to_json())) == exo_json::to_string(&theirs.to_json()));
     }
     // The twin writes this text inside `SessionTools::call`, so the expected text is
     // its `format!` copied here; a change to the twin's wording would not fail this.
@@ -1017,7 +1057,7 @@ fn differential_stdio_log_matches_the_twin() {
     let mut theirs_out: Vec<u8> = Vec::new();
     let mut theirs_log: Vec<u8> = Vec::new();
     let native = std::sync::Arc::new(exo_config_rt::Config::load(&root).ok().unwrap());
-    let ours = crate::serve::serve_stdio(&root, config.clone(), native, None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
+    let ours = crate::serve::serve_stdio(&root, native, None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
     let theirs = exo_cli::serve::serve_stdio(&root, config, None, &exo_cli::NoTools, &b""[..], &mut theirs_out, &mut theirs_log);
     assert!(ours.is_ok() && theirs.is_ok());
     assert!(ours_out == theirs_out && ours_out.is_empty());
@@ -1138,7 +1178,7 @@ fn differential_caller_of_matches_the_twin() {
                 callers += 1;
             }
             (Err(a), Err(b)) => {
-                assert!(a.code() == b.code() && a.to_string() == b.to_string());
+                assert!(a.code() == b.code() && a.message() == b.to_string());
                 refusals += 1;
             }
             _ => assert!(false),
@@ -1167,20 +1207,25 @@ fn differential_credential_json_matches_the_twin() {
     let now = 1_766_300_000i64;
     let forever = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), None, now).unwrap();
     let day = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), Some(now + 86_400), now).unwrap();
+    // This crate reads the same files with `exo_access_rt`; `day` before it is revoked.
+    let native_forever = load_native(&root, &forever.credential.id);
+    let native_day = load_native(&root, &day.credential.id);
     let revoked = exo_access::credential::revoke(&mut store, &day.credential.id, now + 60).unwrap();
+    let native_revoked = load_native(&root, &day.credential.id);
     let person = exo_access::caller_from_flags(&config.org, "person:alice", None).unwrap();
     let top = exo_access::credential::issue(&mut store, &mut random, &config.org, person.chain.clone(), None, now).unwrap();
     let child = exo_access::credential::exchange(&mut store, &mut random, &config.org, &top.credential, "claude-code", now).unwrap();
     assert!(child.credential.parent == Some(top.credential.id.clone()));
+    let native_child = load_native(&root, &child.credential.id);
     let mut shown = Vec::new();
-    for (credential, state) in [
-        (&forever.credential, "live"),
-        (&day.credential, "live"),
-        (&revoked, "revoked"),
-        (&revoked, "expired"),
-        (&child.credential, "live"),
+    for (credential, native, state) in [
+        (&forever.credential, &native_forever, "live"),
+        (&day.credential, &native_day, "live"),
+        (&revoked, &native_revoked, "revoked"),
+        (&revoked, &native_revoked, "expired"),
+        (&child.credential, &native_child, "live"),
     ] {
-        let ours = exo_json::to_string_pretty(&crate::run::credential_json(credential, state));
+        let ours = exo_json::to_string_pretty(&crate::tools::value_from_rt(&crate::run::credential_json(native, state)));
         assert!(ours == exo_json::to_string_pretty(&exo_cli::run::credential_json(credential, state)));
         shown.push(ours);
     }
@@ -1191,7 +1236,7 @@ fn differential_credential_json_matches_the_twin() {
     assert!(shown[4].contains(top.credential.id.as_str()));
     // The issue answer: the twin inserts the token into its own value.
     let ours = crate::run_plan::with_token(
-        crate::run_plan::credential_json(&crate::run::credential_facts(&forever.credential), "live"),
+        crate::run_plan::credential_json(&crate::run::credential_facts(&native_forever), "live"),
         &forever.token,
     );
     let mut theirs = exo_cli::run::credential_json(&forever.credential, "live");
@@ -1200,6 +1245,13 @@ fn differential_credential_json_matches_the_twin() {
     }
     assert!(exo_json::to_string_pretty(&crate::tools::value_from_rt(&ours)) == exo_json::to_string_pretty(&theirs));
     let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// The credential `id` as `exo_access_rt` reads it from the store of `root`.
+#[partial]
+#[unconfined]
+fn load_native(root: &std::path::Path, id: &str) -> exo_access_rt::Credential {
+    exo_access_rt::credential::load(&exo_access_rt::DirStore::new(root), id).ok().unwrap().unwrap()
 }
 
 /// The lines `run.rt` prints, against the twin's `format!`s, copied here from
