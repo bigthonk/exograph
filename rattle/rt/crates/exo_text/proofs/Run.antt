@@ -1,4 +1,5 @@
--- Lemmas about the twins of src/run.rt. They cite no goal.
+-- Lemmas about the twins of src/run.rt, and general list lemmas they and src/paging.rt need
+-- (`take-suc-get`, `get-some`, `slice-mid`, `window`). They cite no goal.
 
 from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, FNV_PRIME, fnv, id_list
 from Rattle.exo_text_rt.specs.Run use le_at, le8, les, fields, Header, header_body, header_bytes, HeaderFits, Entry, keys_of,

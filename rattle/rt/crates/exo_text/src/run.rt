@@ -554,7 +554,8 @@ pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError>
 /// and that postings only name documents of the run.
 ///
 /// `round_trip`: the bytes of a run that keeps the rules written at the fields of
-/// [`RunData`] decode to that run.
+/// [`RunData`] (`rtwin.Valid`), and whose numbers fit their types (`rtwin.Fits`), decode
+/// to that run. [`encode_run`] gives both of what it encodes.
 #[total]
 pub fn parse_run(bytes: &[u8]) -> Result<RunData, RunError>
     ensures round_trip {

@@ -6,8 +6,9 @@ ghost { from RattleGenerated.Prelude use ltb };
 /// The part of `items` that starts at `offset` and holds at most `limit` items, and
 /// whether more follow it.
 ///
-/// The part is exactly `take limit (drop offset items)`. Pages laid end to end
-/// (offsets `0`, `limit`, `2 * limit`, ...) therefore give every item once, in order.
+/// The part is exactly `take limit (drop offset items)`. Pages of a positive `limit`
+/// laid end to end (offsets `0`, `limit`, `2 * limit`, ...) therefore give every item
+/// once, in order.
 /// Past the end the page is empty, and the flag is false.
 #[total]
 pub fn page<T>(items: &[T], offset: usize, limit: usize) -> (&[T], bool)

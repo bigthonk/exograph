@@ -79,8 +79,9 @@ and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt` and
   end. `header_u64`: `Ok v` when `le_at` gives `v`.
 - `encode_header`: exactly `header_bytes header`. `parse_header`: `round_trip`, the bytes
   `header_bytes h ++ rest` of a header whose fields fit read back as `h`.
-- `layout`: when the lengths of the header add up below `2^64`, the places of every
-  section, each as a sum of the header's fields.
+- `layout`: when the file length the header implies (112 header bytes, 16 bytes per
+  table entry, and the section lengths) is below `2^64`, the places of every section,
+  each as a sum of the header's fields.
 - `section`: inside the bytes, exactly `take len (drop at bytes)`.
 - `parse_id_section`, `parse_postings`: `round_trip`, the `id_list` of an ascending list
   with the right count and checksum (a non-empty list, for postings) gives that list.
@@ -99,7 +100,8 @@ and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt` and
 
 - `paging::page` (`rank::page`): the page is exactly `take limit (drop offset items)` and
   the flag is `offset + limit < length items`, for every offset and limit up to
-  `usize::MAX`. So pages laid end to end give every hit once, in order.
+  `usize::MAX`. So pages of a positive limit laid end to end give every hit once, in
+  order.
 - `current::encode_current`, `parse_current`: above. `run_file_digits`: the twenty ASCII
   digits `decimal 20 (10^19) n` of `n`, most significant first, so the length is 20.
 - `found::and_found`, `or_found` (`index`'s `eval`): `None` (narrows nothing) is the unit
@@ -186,13 +188,13 @@ that plans are well formed and stay under the term limit.
 
 ## Sizes
 
-| Part | Lines |
+| Part | Lines (`wc -l`) |
 |---|---|
-| Plain code (`lib`, `ids`, `run`, `fold`, `keys`, `verify`, `paging`, `current`, `found`, `digits`) | 1,673 |
+| Plain code (`lib`, `ids`, `run`, `fold`, `keys`, `verify`, `paging`, `current`, `found`, `digits`) | 1,675 |
 | Rust-dialect code (`trigram`, `plan`, `rank`, `store`, `index`, with their ported tests) | 3,902 |
 | Tests (`*_tests.rt`, `differential.rt`) | 1,831 |
 | Specs (`specs/*.antt`) | 346 |
-| Proofs (`proofs/*.antt`) | 3,130 (of which about 1,400 are the `parse_run` answers) |
+| Proofs (`proofs/*.antt`) | 3,132 (of which about 1,400 are the `parse_run` answers) |
 
 A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 59 s on the
 build machine with a warm disk cache for the dependencies.

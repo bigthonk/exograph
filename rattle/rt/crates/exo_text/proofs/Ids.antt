@@ -1,4 +1,5 @@
--- Lemmas about the twins of src/ids.rt. They cite no goal.
+-- Lemmas about the twins of src/ids.rt (id lists, the set operations), and `bytes_lt-ended` for
+-- the byte-string order of src/run.rt. They cite no goal.
 
 from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id, fits64, id_tail, inter
 from Rattle.exo_text_rt.specs.Run use bytes_lt
