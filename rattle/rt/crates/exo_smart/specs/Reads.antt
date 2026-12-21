@@ -1,15 +1,18 @@
 -- What `PktReader` takes from its stream, in std's terms (`Received`, `Tries`).
 
 from Prim.Native.Nat use ℕ
-from RattleGenerated.Prelude use List, Ok, []
+from RattleGenerated.Prelude use List, Ok, [], ◌++◌, ◌≡◌
 from Rattle.std.specs.System.Io.Streams use Reading, Received, Tries
+from Rattle.std.specs.Lemmas.StreamsKnown use received, tried
+from Rattle.std.specs.Lemmas.InMemory use Slice, slice_reads, slice_source, unread
 
 -- The stream went from `before` to `after` through reads that each gave bytes or were
 -- interrupted, and the bytes they gave, in order, are `bytes`: std's `Received`, the
 -- relation its own `read_exact` and `read_to_end` state. It says as much as `gives`
 -- (the stream's `read_gives`) does: for a stream whose `read_gives` names its bytes,
--- such as a `&[u8]` (std's `received` lemma), the stream gave exactly `bytes`; a generic
--- stream's default `⊤` pins only the count and order of the reads.
+-- such as a `&[u8]` (`slice_gave` below, from std's `received`), the stream gave
+-- exactly `bytes`. For a generic stream's default `⊤` (or `Body`'s count bound) it holds
+-- of any states and bytes, and says nothing.
 abbrev pub ReadsGave : {R : Type 0} → Reading R ℕ → R → List ℕ → R → Type 0
 ReadsGave gives before bytes after = Received gives before bytes after
 
@@ -17,3 +20,20 @@ ReadsGave gives before bytes after = Received gives before bytes after
 abbrev pub ReadsEnded : {R : Type 0} → Reading R ℕ → R → R → Type 0
 ReadsEnded {R = R} gives before after =
     (middle : R) × Received gives before [] middle × Tries gives middle (Ok 0) after
+
+-- ---- A `&[u8]` stream
+
+-- What `ReadsGave` says of a `&[u8]` stream (whose `read_gives` is std's `slice_reads`):
+-- the slice before is the bytes the reads gave, then the slice after.
+pub slice_gave : (before after : Slice) (bytes : List ℕ)
+    → ReadsGave slice_reads before bytes after → before.now ≡ bytes ++ after.now
+slice_gave before after bytes gave = received slice_reads unread slice_source gave
+
+-- And what `ReadsEnded` says: the slice was empty, and still is.
+pub slice_ended : (before after : Slice)
+    → ReadsEnded slice_reads before after → (before.now ≡ []) × (after.now ≡ [])
+slice_ended before after ended =
+  let gave = received slice_reads unread slice_source ended.1 in
+  let last = tried slice_reads unread slice_source ended.2 in
+  let none = last.2 (grind (last.1)) in
+  (grind (gave, none.0), none.1)

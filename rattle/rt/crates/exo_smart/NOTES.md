@@ -50,10 +50,11 @@ the stream readers included.
   std's own `read_exact` and `read_to_end` state, so std's lemmas apply: for a stream
   whose `read_gives` names its bytes (an `IsSource`, such as a `&[u8]`), `received`
   turns it into `stream before ≡ frame_of head line ++ stream after`; for a `&[u8]` the
-  lemmas `slice-gave` and `slice-ended` (`proofs/Reads.antt`) state it, and that the
-  slice is empty at a clean end. A generic stream's
-  default `read_gives` (`⊤`) pins only the number and order of the reads. A small
-  `interrupted` helper (`match` on the kind) states that a retried error is number 4.
+  lemmas `slice_gave` and `slice_ended` (in `specs/Reads.antt`, so other crates can use
+  them) state it, and that the slice is empty at a clean end. For a generic stream's
+  default `read_gives` (`⊤`), or `Body`'s count bound, the clauses hold of any states
+  and bytes and say nothing. A small `interrupted` helper (`match` on the kind) states
+  that a retried error is number 4.
 - `pkt` equals the spec `pkt_of` (four lowercase hex digits of the length plus four,
   then the bytes) and `pkt_line` equals `pkt_line_of` (`pkt_of (text ++ "\n")`).
 - `text` is `#[total]`: an accepted line is `without_nl data` (one trailing newline
@@ -246,11 +247,11 @@ kind, and a spec end read that returned 1.
 ## Open goals
 
 - What a generic stream gave `PktReader`. `read` is proved for any `Read`, but a
-  generic `Read` has the default `read_gives` (`λ _ _ _ _ _. ⊤`), so for one the clause
-  pins the reads, not their bytes. A `&[u8]` gets the bytes (`slice-gave`); another
+  generic `Read` has the default `read_gives` (`λ _ _ _ _ _. ⊤`), and for it `ReadsGave`
+  holds of any states and bytes, so the clause says nothing (nor for `Body`, whose
+  `read_gives` only bounds counts). A `&[u8]` gets the bytes (`slice_gave`); another
   stream that defines `read_gives` (a `Cursor`) needs its own std `IsSource` first. A
-  test checks that the reader and
-  `split_pkt` agree.
+  test checks that the reader and `split_pkt` agree.
 - The bytes of `sent` and `sink` for a generic `Write` whose `write_all_gives` is the
   default `⊤` (see Library gaps). They are proved for streams that define it, such as
   `Vec<u8>` (`wrote_appends`).
@@ -363,8 +364,8 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,910 lines (contracts and comments included), with 787 lines of
-specs and 1,264 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+The library is about 2,910 lines (contracts and comments included), with 807 lines of
+specs and 1,245 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
 tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
