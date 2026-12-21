@@ -13,7 +13,7 @@
 
 use crate::class::ClassSet;
 use crate::hir::{Hir, Look};
-use crate::ranges::in_ranges;
+use crate::ranges::in_ranges_scan;
 
 ghost { from native.List use get_elem?, set };
 
@@ -97,11 +97,12 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
 #[total]
 fn ascii_table(classes: &[ClassSet]) -> Vec<bool>
     ensures table { specs.AsciiOk classes.now result }
+    ensures full { specs.AsciiFull classes.now result }
 {
     let mut ascii: Vec<bool> = Vec::new();
     'sets: for index in 0..classes.len() {
         'codes: for code in 0..128u32 {
-            ascii.push(in_ranges(&classes[index].ranges, code));
+            ascii.push(in_ranges_scan(&classes[index].ranges, code));
         }
     }
     ascii
@@ -521,6 +522,7 @@ fn same_look(a: Look, b: Look) -> bool
 #[total]
 fn check_hir(insts: &[Inst], hir: &Hir, at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.Means hir.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.Means hir.now) }
 {
     match hir {
         Hir::Empty => Some(at),
@@ -543,6 +545,7 @@ fn check_hir(insts: &[Inst], hir: &Hir, at: usize) -> Option<usize>
 #[total]
 fn check_concat(insts: &[Inst], parts: &[Hir], at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.InTurnL parts.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.InTurnL parts.now) }
 {
     let mut pos = at;
     'parts: for i in 0..parts.len() {
@@ -556,6 +559,7 @@ fn check_concat(insts: &[Inst], parts: &[Hir], at: usize) -> Option<usize>
 #[total]
 fn check_alt(insts: &[Inst], branches: &[Hir], at: usize) -> Option<usize>
     ensures frag { (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.OneOfL branches.now) }
+    ensures covers { (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.OneOfL branches.now) }
 {
     let count = branches.len();
     if count == 0 {
@@ -624,6 +628,9 @@ fn check_repeat(insts: &[Inst], min: u32, max: Option<u32>, sub: &Hir, at: usize
     ensures frag {
         (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min max sub.now)
     }
+    ensures covers {
+        (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.RepeatMeans min max sub.now)
+    }
 {
     let max = match max {
         Some(max) => max,
@@ -680,6 +687,9 @@ fn check_repeat(insts: &[Inst], min: u32, max: Option<u32>, sub: &Hir, at: usize
 fn check_at_least(insts: &[Inst], min: u32, sub: &Hir, at: usize) -> Option<usize>
     ensures frag {
         (b : ℕ) → result ≡ Some b → specs.Frag insts.now at b (specs.RepeatMeans min None sub.now)
+    }
+    ensures covers {
+        (b : ℕ) → result ≡ Some b → specs.Covers insts.now at b (specs.RepeatMeans min None sub.now)
     }
 {
     if min == 0 {
