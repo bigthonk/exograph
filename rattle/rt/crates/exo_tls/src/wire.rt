@@ -5,6 +5,9 @@
 
 use crate::Fault;
 
+ghost { from native.List use take };
+ghost { from std.List use map };
+
 pub const CLIENT_HELLO: u8 = 1;
 pub const SERVER_HELLO: u8 = 2;
 pub const NEW_SESSION_TICKET: u8 = 4;
@@ -96,6 +99,10 @@ impl<'a> Reader<'a> {
             (s : _) → result ≡ Ok s
                 → (length s.now ≡ n) × (self.new.pos ≡ self.old.pos + n) × (self.new.bytes ≡ self.old.bytes)
         }
+        ensures read {
+            (s : _) → result ≡ Ok s
+                → take self.new.pos self.new.bytes.now ≡ take self.old.pos self.old.bytes.now ++ s.now
+        }
         ensures err { (e : _) → result ≡ Err e → self.new ≡ self.old }
     {
         if n > self.bytes.len() - self.pos {
@@ -112,6 +119,10 @@ impl<'a> Reader<'a> {
         ensures ok {
             (b : ℕ) → result ≡ Ok b → (self.new.pos ≡ self.old.pos + 1) × (self.new.bytes ≡ self.old.bytes)
         }
+        ensures read {
+            (b : ℕ) → result ≡ Ok b
+                → take self.new.pos self.new.bytes.now ≡ take self.old.pos self.old.bytes.now ++ [ b ]
+        }
     {
         let b = self.bytes(1)?;
         Ok(b[0])
@@ -122,9 +133,13 @@ impl<'a> Reader<'a> {
         ensures ok {
             (v : ℕ) → result ≡ Ok v → (self.new.pos ≡ self.old.pos + 2) × (self.new.bytes ≡ self.old.bytes)
         }
+        ensures read {
+            (v : ℕ) → result ≡ Ok v
+                → take self.new.pos self.new.bytes.now ≡ take self.old.pos self.old.bytes.now ++ specs.be16 v
+        }
     {
         let b = self.bytes(2)?;
-        Ok(((b[0] as u16) << 8) | b[1] as u16)
+        Ok((b[0] as u16) * 256 + b[1] as u16)
     }
 
     #[total]
@@ -132,6 +147,10 @@ impl<'a> Reader<'a> {
         ensures ok {
             (v : ℕ) → result ≡ Ok v
                 → (self.new.pos ≡ self.old.pos + 3) × (self.new.bytes ≡ self.old.bytes) × (v < 16777216)
+        }
+        ensures read {
+            (v : ℕ) → result ≡ Ok v
+                → take self.new.pos self.new.bytes.now ≡ take self.old.pos self.old.bytes.now ++ specs.be24 v
         }
     {
         let b = self.bytes(3)?;
@@ -145,6 +164,11 @@ impl<'a> Reader<'a> {
             (s : _) → result ≡ Ok s
                 → (self.new.pos ≡ self.old.pos + 1 + length s.now) × (self.new.bytes ≡ self.old.bytes)
         }
+        ensures read {
+            (s : _) → result ≡ Ok s
+                → take self.new.pos self.new.bytes.now
+                    ≡ take self.old.pos self.old.bytes.now ++ [ length s.now ] ++ s.now
+        }
     {
         let n = self.u8()? as usize;
         self.bytes(n)
@@ -156,6 +180,11 @@ impl<'a> Reader<'a> {
             (s : _) → result ≡ Ok s
                 → (self.new.pos ≡ self.old.pos + 2 + length s.now) × (self.new.bytes ≡ self.old.bytes)
         }
+        ensures read {
+            (s : _) → result ≡ Ok s
+                → take self.new.pos self.new.bytes.now
+                    ≡ take self.old.pos self.old.bytes.now ++ specs.be16 (length s.now) ++ s.now
+        }
     {
         let n = self.u16()? as usize;
         self.bytes(n)
@@ -166,6 +195,11 @@ impl<'a> Reader<'a> {
         ensures ok {
             (s : _) → result ≡ Ok s
                 → (self.new.pos ≡ self.old.pos + 3 + length s.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+        ensures read {
+            (s : _) → result ≡ Ok s
+                → take self.new.pos self.new.bytes.now
+                    ≡ take self.old.pos self.old.bytes.now ++ specs.be24 (length s.now) ++ s.now
         }
     {
         let n = self.u24()?;
@@ -320,7 +354,12 @@ pub fn client_hello(h: &Hello<'_>) -> Vec<u8> {
 /// Reads an extension list into (type, body) pairs, refusing a type that repeats
 /// (section 4.2). Each pass reads at least four bytes, so `data.len()` passes are enough.
 #[total]
-fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault> {
+fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault>
+    ensures encodes {
+        (found : _) → result ≡ Ok found
+            → data.now ≡ specs.extensions_of (map (λ e. e.0) found) (map (λ e. e.1.now) found)
+    }
+{
     let mut r = Reader::new(data);
     let mut out: Vec<(u16, &'a [u8])> = Vec::new();
     for _pass in 0..data.len() {
@@ -358,9 +397,12 @@ fn same(a: &[u8], b: &[u8]) -> bool
     true
 }
 
-/// What the ServerHello gives: the server's X25519 key.
+/// What the ServerHello gives: the server's X25519 key, the key_exchange of its key_share
+/// extension (`specs.server_hello_key`).
 #[total]
-pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Fault> {
+pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Fault>
+    ensures key_share { (k : _) → result ≡ Ok k → specs.server_hello_key body.now session_id.now k }
+{
     let mut r = Reader::new(body);
     if r.u16()? != LEGACY_VERSION {
         return Err(Fault::Unsupported("server does not speak TLS 1.3"));
@@ -385,8 +427,9 @@ pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Faul
     let mut version: Option<u16> = None;
     let mut key: Option<[u8; 32]> = None;
     let found = extensions(list)?;
-    for entry in &found {
-        let (kind, ext) = *entry;
+    let mut i = 0;
+    while i < found.len() {
+        let (kind, ext) = found[i];
         let mut e = Reader::new(ext);
         if kind == EXT_SUPPORTED_VERSIONS {
             version = Some(e.u16()?);
@@ -405,6 +448,7 @@ pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Faul
             return Err(Fault::Protocol("ServerHello has an extension that was not offered"));
         }
         e.finish()?;
+        i += 1;
     }
     if version != Some(TLS13) {
         // Without supported_versions this is TLS 1.2 or older, which is refused.
@@ -486,6 +530,7 @@ pub fn certificate<'a>(body: &'a [u8]) -> Result<Vec<&'a [u8]>, Fault>
         (chain : _) → result ≡ Ok chain
             → (1 ≤ length chain) × (length chain ≤ specs.max_presented)
     }
+    ensures encodes { (chain : _) → result ≡ Ok chain → body.now ≡ specs.certificate_body chain }
 {
     let mut r = Reader::new(body);
     if !r.vec8()?.is_empty() {
@@ -522,7 +567,11 @@ pub fn certificate<'a>(body: &'a [u8]) -> Result<Vec<&'a [u8]>, Fault>
 
 /// CertificateVerify (section 4.4.3): the scheme and the signature.
 #[total]
-pub fn certificate_verify<'a>(body: &'a [u8]) -> Result<(u16, &'a [u8]), Fault> {
+pub fn certificate_verify<'a>(body: &'a [u8]) -> Result<(u16, &'a [u8]), Fault>
+    ensures encodes {
+        (v : _) → result ≡ Ok v → body.now ≡ specs.certificate_verify_body v.0 v.1.now
+    }
+{
     let mut r = Reader::new(body);
     let scheme = r.u16()?;
     let signature = r.vec16()?;
@@ -578,13 +627,16 @@ pub fn key_update(body: &[u8]) -> Result<bool, Fault>
     }
 }
 
+/// The 64 spaces that start what CertificateVerify signs.
+const VERIFY_PAD: [u8; 64] = [0x20; 64];
+
 /// What CertificateVerify signs (section 4.4.3).
 #[total]
-pub fn verify_content(transcript_hash: &[u8]) -> Vec<u8> {
+pub fn verify_content(transcript_hash: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.verify_content transcript_hash.now }
+{
     let mut out = Vec::new();
-    for _space in 0..64 {
-        out.push(0x20u8);
-    }
+    out.extend_from_slice(&VERIFY_PAD);
     out.extend_from_slice(b"TLS 1.3, server CertificateVerify");
     out.push(0);
     out.extend_from_slice(transcript_hash);

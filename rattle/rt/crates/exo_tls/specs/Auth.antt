@@ -1,0 +1,56 @@
+-- What the server's authentication means (RFC 8446, sections 4.4.2 to 4.4.3), over
+-- exo_x509_rt's and exo_trust_rt's specs: the chain in the Certificate message is trusted
+-- for the host, and the CertificateVerify signature verifies under the leaf's key.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, ℤ, ◌≡◌, ◌⊎◌
+from native.List use drop, get_elem?
+from RattleOwnership.References use RefValue
+from Rattle.exo_x509_rt.specs use CertIs, Verified
+from Rattle.exo_trust_rt.specs use chain_trusted
+from Rattle.exo_x509_rt.types use
+    Ec, EcdsaSha256, EcdsaSha384, P256, P384, Rsa, RsaPssSha256, RsaPssSha384, RsaPssSha512,
+    Unsupported, cert-Certificate, cert-Curve, cert-PublicKeyInfo, sig-SignatureAlgorithm
+from Rattle.exo_tls_rt.specs.Wire use certificate_body, certificate_verify_body, verify_content
+
+-- The signature algorithm that a SignatureScheme names under the leaf's key (sections
+-- 4.2.3 and 4.4.3): ecdsa_secp256r1_sha256 (0x0403) under a P-256 key,
+-- ecdsa_secp384r1_sha384 (0x0503) under a P-384 key, rsa_pss_rsae_sha256/384/512
+-- (0x0804 to 0x0806) under an RSA key. Nothing else (no PKCS #1 v1.5).
+abbrev pub ec_scheme : ℕ → cert-Curve → sig-SignatureAlgorithm → Type 0
+ec_scheme s P256 a = (s ≡ 1027) × (a ≡ EcdsaSha256)
+ec_scheme s P384 a = (s ≡ 1283) × (a ≡ EcdsaSha384)
+
+abbrev pub rsa_scheme : ℕ → sig-SignatureAlgorithm → Type 0
+rsa_scheme s a =
+    ((s ≡ 2052) × (a ≡ RsaPssSha256)) ⊎ ((s ≡ 2053) × (a ≡ RsaPssSha384))
+      ⊎ ((s ≡ 2054) × (a ≡ RsaPssSha512))
+
+abbrev pub scheme_fits : ℕ → cert-PublicKeyInfo → sig-SignatureAlgorithm → Type 0
+scheme_fits s (Ec c p) a = ec_scheme s c a
+scheme_fits s (Rsa n e) a = rsa_scheme s a
+scheme_fits s Unsupported a = ⊥
+
+-- The CertificateVerify message `cv` (with its 4-byte header) signs `hash` under the leaf
+-- of `chain`: the leaf's DER is a certificate `leaf` (exo_x509_rt's `CertIs`), and `cv`
+-- holds a scheme that names the algorithm `alg` under the leaf's key and a signature that
+-- `alg` verifies (exo_x509_rt's `Verified`) over `verify_content hash`.
+abbrev pub leaf_signed : List (RefValue (List ℕ)) → List ℕ → List ℕ → Type 0
+leaf_signed chain cv hash =
+    (der : RefValue (List ℕ)) × (get_elem? chain 0 ≡ Some der)
+      × (leaf : cert-Certificate) × CertIs der.now leaf
+      × (scheme : ℕ) × (signature : List ℕ) × (drop 4 cv ≡ certificate_verify_body scheme signature)
+      × (alg : sig-SignatureAlgorithm) × scheme_fits scheme leaf.public_key alg
+      × Verified alg leaf.public_key (verify_content hash) signature
+
+-- The server is authenticated for `host` at `now` (sections 4.4.2 and 4.4.3): the
+-- Certificate message `cert` (with its header) carries a chain that exo_trust_rt's
+-- `chain_trusted` accepts against the store's anchors (a path from the leaf to an anchor,
+-- every signature on it verified, the leaf valid and naming the host), and the
+-- CertificateVerify message `cv` signs `hash` under that chain's leaf.
+abbrev pub server_authenticated :
+    List (List ℕ) → List ℕ → List ℕ → List ℕ → List ℕ → ℤ → Type 0
+server_authenticated anchors cert cv hash host now =
+    (chain : List (RefValue (List ℕ))) × (drop 4 cert ≡ certificate_body chain)
+      × chain_trusted (λ d. d.now) anchors chain host now
+      × leaf_signed chain cv hash

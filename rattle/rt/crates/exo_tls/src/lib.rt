@@ -9,7 +9,13 @@
 //! What is proved, beyond memory safety (NOTES.md has the list):
 //!
 //! - The handshake is the state machine of `state.rt`. `step` is total, and only a
-//!   successful verdict of each of the three checks leads on to `Connected`.
+//!   successful verdict of each of the three checks leads on to `Connected`. A failed
+//!   handshake ends its trace with `AlertReceived` (the server's alert) or `Broken`.
+//! - The chain verdict passes only when `exo_trust_rt`'s `chain_trusted` holds for the
+//!   chain that the Certificate message encodes, and the signature verdict only when
+//!   `exo_x509_rt`'s `Verified` holds for the CertificateVerify signature over the
+//!   transcript up to the Certificate, under the leaf's key and a scheme that fits it.
+//! - The server's X25519 key is the key_exchange of its ServerHello's key_share.
 //! - Message and record parsing is total and bounded (`wire.rt`, `record.rt`).
 //! - Every alert during the handshake fails it, and after it every alert other than
 //!   close_notify fails the connection. A failed connection stays failed.
@@ -22,12 +28,9 @@
 //!   record nonce of section 5.3; `record.rt`'s `Keys::seal` and `Keys::open` are total.
 //! - The ALPN protocol that the server chooses is one that the client offered.
 //!
-//! The signature checks (`exo_x509_rt::verify_signature`, also inside `exo_trust_rt`'s
-//! chain check) call the dialect RSA and ECDSA crates, and `TlsError`'s formatters call
-//! `TrustError`'s, so the functions that call those are `#[unconfined]`. The parsers,
-//! the state machine, the key schedule and the record protection are `#[total]`. The
-//! readers of records and handshake messages do IO through the stream, so they are
-//! confined but not total.
+//! Every function is `#[total]`, the driver included (its stream IO goes through the
+//! generic `Read`/`Write` of the caller's stream), except the OS edge: `Entropy::from_os`
+//! (/dev/urandom), `unix_now` (the clock) and `TlsStream::connect`, which uses both.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -41,7 +44,7 @@ mod wire;
 
 use exo_x509_rt::Curve;
 use exo_trust::{TrustError, TrustStore};
-use exo_x509_rt::{PublicKeyInfo, SignatureAlgorithm};
+use exo_x509_rt::{PublicKeyInfo, SignatureAlgorithm, X509Error};
 use keys::{Schedule, Transcript};
 use record::{
     ALERT, APPLICATION_DATA, CHANGE_CIPHER_SPEC, HANDSHAKE, Keys, MAX_PLAINTEXT, Record,
@@ -59,6 +62,10 @@ const MAX_HANDSHAKE_MESSAGE: usize = 131072;
 
 /// Most ChangeCipherSpec records dropped in one handshake (a server sends at most one).
 const MAX_CCS: usize = 8;
+
+/// Most records read by one `recv` without application data or close_notify for it
+/// (NewSessionTicket, KeyUpdate and empty data records), so that reading ends.
+const MAX_RECORDS_WITHOUT_DATA: usize = 4096;
 
 /// Why a connection failed.
 #[derive(Drop)]
@@ -130,32 +137,85 @@ fn lift<T>(r: Result<T, Fault>) -> Result<T, TlsError>
     }
 }
 
-impl std::fmt::Display for TlsError {
-    #[unconfined]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TlsError::Io(e) => write!(f, "TLS: {}", e),
-            TlsError::Truncated => f.write_str("TLS: the connection ended without close_notify"),
-            TlsError::Alert(a) => {
-                write!(f, "TLS: the server sent alert {} ({})", a, alert_name(*a))
-            }
-            TlsError::Protocol(why) => write!(f, "TLS: protocol error: {}", why),
-            TlsError::Unsupported(why) => write!(f, "TLS: unsupported: {}", why),
-            TlsError::BadRecordMac => f.write_str("TLS: a record failed its integrity check"),
-            TlsError::Certificate(e) => write!(f, "TLS: {}", e),
-            TlsError::BadSignature => {
-                f.write_str("TLS: the server's handshake signature does not verify")
-            }
-            TlsError::BadFinished => f.write_str("TLS: the server's Finished does not verify"),
-            TlsError::NoRandom(e) => write!(f, "TLS: cannot read /dev/urandom: {}", e),
-            TlsError::BadHost => f.write_str("TLS: the host is not a DNS name or an IP address"),
+/// The text of `e`: what the twin's `Display` writes. The texts of `TrustError` and
+/// `X509Error` (exo_trust_rt's and exo_x509_rt's `Display`) are written out here, so that
+/// the text is made by total code; the differential tests compare them with the twin's.
+#[total]
+fn error_text(e: &TlsError) -> String {
+    match e {
+        TlsError::Io(err) => format!("TLS: {}", err),
+        TlsError::Truncated => String::from("TLS: the connection ended without close_notify"),
+        TlsError::Alert(a) => format!("TLS: the server sent alert {} ({})", a, alert_name(*a)),
+        TlsError::Protocol(why) => format!("TLS: protocol error: {}", why),
+        TlsError::Unsupported(why) => format!("TLS: unsupported: {}", why),
+        TlsError::BadRecordMac => String::from("TLS: a record failed its integrity check"),
+        TlsError::Certificate(t) => {
+            let mut text = String::from("TLS: ");
+            push_trust_text(&mut text, t);
+            text
         }
+        TlsError::BadSignature => {
+            String::from("TLS: the server's handshake signature does not verify")
+        }
+        TlsError::BadFinished => String::from("TLS: the server's Finished does not verify"),
+        TlsError::NoRandom(err) => format!("TLS: cannot read /dev/urandom: {}", err),
+        TlsError::BadHost => String::from("TLS: the host is not a DNS name or an IP address"),
+    }
+}
+
+/// Appends exo_trust_rt's `Display` text of `t`.
+#[total]
+fn push_trust_text(text: &mut String, t: &TrustError) {
+    match t {
+        TrustError::BadChainLength => text.push_str("server sent no certificates or too many"),
+        TrustError::BadCertificate(x) => {
+            text.push_str("server certificate: ");
+            text.push_str(x509_text(x));
+        }
+        TrustError::NotYetValid => text.push_str("server certificate is not yet valid"),
+        TrustError::Expired => text.push_str("server certificate has expired"),
+        TrustError::NotForServers => {
+            text.push_str("server certificate is not for TLS server authentication")
+        }
+        TrustError::NameMismatch => text.push_str("server certificate is not for this host"),
+        TrustError::UnknownIssuer => {
+            text.push_str("server certificate is not issued by a trusted authority")
+        }
+        TrustError::TooManySteps => text.push_str("server certificate chain is too complex"),
+        TrustError::NoStore(why) => {
+            text.push_str("no trust store: ");
+            text.push_str(why);
+        }
+        TrustError::EmptyStore(path) => {
+            text.push_str("trust store ");
+            text.push_str(path);
+            text.push_str(" has no certificates");
+        }
+    }
+}
+
+/// exo_x509_rt's `Display` text of `x`.
+#[total]
+fn x509_text(x: &X509Error) -> &'static str {
+    match x {
+        X509Error::Malformed => "malformed certificate",
+        X509Error::Unsupported => "unsupported algorithm or key in certificate",
+        X509Error::UnknownCriticalExtension => "certificate has an unknown critical extension",
+        X509Error::DuplicateExtension => "certificate repeats an extension",
+        X509Error::BadSignature => "signature does not verify",
+    }
+}
+
+impl std::fmt::Display for TlsError {
+    #[total]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&error_text(self))
     }
 }
 
 impl std::fmt::Debug for TlsError {
     /// As the twin's derived `Debug`.
-    #[unconfined]
+    #[total]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TlsError::Io(e) => write!(f, "Io({:?})", e),
@@ -316,6 +376,7 @@ fn advance(state: &mut State, trace: &mut Vec<Event>, event: Event) -> bool
     ensures ok { result ≡ true → state.new ≢ types.state-State.Failed }
     ensures failed { result ≡ false → state.new ≡ types.state-State.Failed }
     ensures rejected { (c : _) → event ≡ types.state-Event.Verdict c false → result ≡ false }
+    ensures pushed { trace.new ≡ trace.old ++ [ event ] }
 {
     trace.push(event);
     *state = step(*state, event);
@@ -396,7 +457,29 @@ pub struct TlsStream<S: Read + Write + Drop> {
     closed: bool,
     /// A fatal error happened: nothing more is read or written.
     failed: bool,
+    /// What the handshake saw, for `connect_with`'s contract only.
+    log: HandshakeLog,
     ghost within: { pending_at ≤ length pending },
+}
+
+/// What a finished handshake saw, for the contracts only (a `Seen` takes no space): the
+/// trace of the state machine, the X25519 shared secret and the server's key share, the
+/// handshake traffic secrets, and each handshake message as it went into the transcript
+/// (`certificate_request` is empty when the server sent none).
+#[derive(Drop)]
+struct HandshakeLog {
+    trace: Seen<Vec<Event>>,
+    shared: Seen<keys::Secret>,
+    server_share: Seen<[u8; 32]>,
+    client_handshake: Seen<keys::Secret>,
+    server_handshake: Seen<keys::Secret>,
+    client_hello: Seen<Vec<u8>>,
+    server_hello: Seen<Vec<u8>>,
+    encrypted_extensions: Seen<Vec<u8>>,
+    certificate_request: Seen<Vec<u8>>,
+    certificate: Seen<Vec<u8>>,
+    certificate_verify: Seen<Vec<u8>>,
+    server_finished: Seen<Vec<u8>>,
 }
 
 /// The handshake in progress: the stream and the handshake bytes read but not yet used.
@@ -412,6 +495,7 @@ struct Handshake<'a, S: Read + Write + Drop> {
 
 impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     /// The next whole handshake message (header included), reading records as needed.
+    #[total]
     fn next_message(&mut self) -> Result<(u8, Vec<u8>), TlsError>
         ensures whole {
             (m : _) → result ≡ Ok m
@@ -433,7 +517,17 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     }
 
     /// Reads one record into `buffer`.
-    fn read_more(&mut self) -> Result<(), TlsError> {
+    #[total]
+    fn read_more(&mut self) -> Result<(), TlsError>
+        ensures progress {
+            result ≡ Ok tt
+                → ((length self.old.buffer < length self.new.buffer)
+                    × (self.new.ccs_dropped ≡ self.old.ccs_dropped))
+                  ⊎ ((length self.new.buffer ≡ length self.old.buffer)
+                    × (self.new.ccs_dropped ≡ self.old.ccs_dropped + 1)
+                    × (self.new.ccs_dropped ≤ 8))
+        }
+    {
         let record = match read_record(&mut *self.stream)? {
             Some(r) => r,
             None => return Err(TlsError::Truncated),
@@ -463,6 +557,7 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
     }
 
     /// Reads the next message and returns it whole. Adds it to `transcript`.
+    #[total]
     fn read_message(&mut self, transcript: &mut Transcript) -> Result<(u8, Vec<u8>), TlsError>
         ensures whole {
             (m : _) → result ≡ Ok m
@@ -492,7 +587,9 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
 /// scheme needs a P-256 key and a P-384 one a P-384 key (section 4.2.3); RSA-PSS needs an
 /// RSA key. PKCS #1 v1.5 is never accepted here (section 4.4.3).
 #[total]
-fn verify_algorithm(scheme: u16, key: &PublicKeyInfo<'_>) -> Result<SignatureAlgorithm, Fault> {
+fn verify_algorithm(scheme: u16, key: &PublicKeyInfo<'_>) -> Result<SignatureAlgorithm, Fault>
+    ensures fits { (a : _) → result ≡ Ok a → specs.scheme_fits scheme key.now a }
+{
     let mut p256 = false;
     let mut p384 = false;
     let mut rsa = false;
@@ -519,20 +616,22 @@ fn verify_algorithm(scheme: u16, key: &PublicKeyInfo<'_>) -> Result<SignatureAlg
     }
 }
 
-/// The error for a failed connection, as an IO error.
-#[unconfined]
+/// The error for a failed connection, as an IO error. The error carries the
+/// `TlsError`'s text (`Display` is the twin's; `Debug` shows the text, not the variant).
+#[total]
 fn io_error(e: TlsError) -> std::io::Error {
     match e {
         TlsError::Io(inner) => inner,
         TlsError::Truncated => {
-            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, TlsError::Truncated)
+            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, error_text(&TlsError::Truncated))
         }
-        other => std::io::Error::new(std::io::ErrorKind::InvalidData, other),
+        other => std::io::Error::new(std::io::ErrorKind::InvalidData, error_text(&other)),
     }
 }
 
 /// Sends a fatal alert for `e`, protected if keys are set; errors are ignored, since
 /// the connection is failing anyway.
+#[total]
 fn send_alert<S: Write>(stream: &mut S, keys: Option<&mut Keys>, e: &TlsError) {
     let code = match alert_for(e) {
         Some(c) => c,
@@ -555,10 +654,6 @@ struct Done {
     client_secret: keys::Secret,
     server_secret: keys::Secret,
     alpn: Option<Vec<u8>>,
-    /// Where the state machine ended: always `Connected`.
-    state: State,
-    /// Every event of the handshake, in order.
-    trace: Vec<Event>,
     /// For the contracts only (a `Seen` takes no space): the X25519 shared secret and
     /// the server's key share, the handshake traffic secrets, and each handshake message
     /// as it went into the transcript (`certificate_request` is empty when the server
@@ -578,7 +673,7 @@ struct Done {
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
 /// for an IP address. Refused when the host is neither.
-#[unconfined]
+#[total]
 fn server_name(host: &str) -> Result<Option<Vec<u8>>, TlsError> {
     match exo_trust::parse_host(host) {
         Some(exo_trust::Host::Dns(name)) => {
@@ -595,9 +690,9 @@ fn server_name(host: &str) -> Result<Option<Vec<u8>>, TlsError> {
 
 /// The whole handshake (section 2, figure 1, without PSK), run by the state machine of
 /// `state.rt`. `write_keys` holds the client's handshake keys once they exist, so that a
-/// failure can be alerted under them. It returns only once the state machine is
-/// `Connected`.
-#[unconfined]
+/// failure can be alerted under them. `state` and `trace` start fresh, and every event
+/// goes through `advance`; it returns `Ok` only once the state machine is `Connected`.
+#[total]
 fn handshake<S: Read + Write + Drop>(
     stream: &mut S,
     host: &str,
@@ -605,17 +700,22 @@ fn handshake<S: Read + Write + Drop>(
     now: i64,
     entropy: &Entropy,
     write_keys: &mut Option<Keys>,
+    state: &mut State,
+    trace: &mut Vec<Event>,
 ) -> Result<Done, TlsError>
+    requires start { state.old ≡ types.state-State.WaitServerHello }
+    requires fresh { trace.old ≡ [] }
+    ensures replay { state.new ≡ specs.run types.state-State.WaitServerHello trace.new }
     ensures connected {
         (d : _) → result ≡ Ok d
-            → (d.state ≡ types.state-State.Connected)
-              × (specs.run types.state-State.WaitServerHello d.trace ≡ types.state-State.Connected)
+            → (state.new ≡ types.state-State.Connected)
+              × (specs.run types.state-State.WaitServerHello trace.new ≡ types.state-State.Connected)
     }
     ensures authenticated {
         (d : _) → result ≡ Ok d
-            → specs.Passed types.state-Check.Chain d.trace
-              × specs.Passed types.state-Check.Signature d.trace
-              × specs.Passed types.state-Check.FinishedMac d.trace
+            → specs.Passed types.state-Check.Chain trace.new
+              × specs.Passed types.state-Check.Signature trace.new
+              × specs.Passed types.state-Check.FinishedMac trace.new
     }
     ensures keyed {
         (d : _) → result ≡ Ok d
@@ -646,6 +746,19 @@ fn handshake<S: Read + Write + Drop>(
     ensures alpn_offered {
         (d : _) (p : List ℕ) → result ≡ Ok d → d.alpn ≡ Some p → specs.Offered config.now.alpn.now p
     }
+    ensures key_share {
+        (d : _) → result ≡ Ok d
+            → specs.server_hello_key (drop 4 d.server_hello.1) entropy.now.session_id d.server_share.1
+    }
+    ensures authentic {
+        (d : _) → result ≡ Ok d
+            → specs.server_authenticated config.now.store.now.anchors d.certificate.1
+                d.certificate_verify.1
+                (specs.transcript_hash
+                    (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                      ++ d.certificate_request.1 ++ d.certificate.1))
+                host.now now
+    }
 {
     let sni = server_name(host)?;
     let key_share = exo_x25519_rt::public_key(&entropy.key);
@@ -669,8 +782,6 @@ fn handshake<S: Read + Write + Drop>(
         return Err(TlsError::Io(e));
     }
 
-    let mut state = State::WaitServerHello;
-    let mut trace: Vec<Event> = Vec::new();
     let mut h = Handshake { stream, buffer: Vec::new(), read_keys: None, ccs_dropped: 0 };
     let mut transcript = Transcript::new();
     transcript.add(&hello);
@@ -678,7 +789,7 @@ fn handshake<S: Read + Write + Drop>(
 
     // ServerHello.
     let (kind, server_hello) = h.read_message(&mut transcript)?;
-    if !advance(&mut state, &mut trace, Event::Got(kind)) {
+    if !advance(state, trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let server_hello_seen = Seen::of(&server_hello);
@@ -697,7 +808,7 @@ fn handshake<S: Read + Write + Drop>(
 
     // EncryptedExtensions.
     let (kind, extensions) = h.read_message(&mut transcript)?;
-    if !advance(&mut state, &mut trace, Event::Got(kind)) {
+    if !advance(state, trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let encrypted_extensions = Seen::of(&extensions);
@@ -709,7 +820,7 @@ fn handshake<S: Read + Write + Drop>(
     let no_request: Vec<u8> = Vec::new();
     let mut certificate_request = Seen::of(&no_request);
     if kind == wire::CERTIFICATE_REQUEST {
-        if !advance(&mut state, &mut trace, Event::Got(kind)) {
+        if !advance(state, trace, Event::Got(kind)) {
             return Err(TlsError::Protocol("unexpected handshake message"));
         }
         lift(wire::certificate_request(&message[4..]))?;
@@ -719,14 +830,14 @@ fn handshake<S: Read + Write + Drop>(
         kind = next.0;
         message = next.1;
     }
-    if !advance(&mut state, &mut trace, Event::Got(kind)) {
+    if !advance(state, trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let certificate = Seen::of(&message);
     let chain = lift(wire::certificate(&message[4..]))?;
     let trusted = exo_trust::verify_server(config.store, &chain, host, now);
     let passed = trusted.is_ok();
-    if !advance(&mut state, &mut trace, Event::Verdict(Check::Chain, passed)) {
+    if !advance(state, trace, Event::Verdict(Check::Chain, passed)) {
         return match trusted {
             Err(e) => Err(TlsError::Certificate(e)),
             Ok(()) => Err(TlsError::Protocol("unexpected chain verdict")),
@@ -740,7 +851,7 @@ fn handshake<S: Read + Write + Drop>(
     // CertificateVerify, over the transcript up to the Certificate.
     let signed_hash = transcript.current();
     let (kind, verify) = h.read_message(&mut transcript)?;
-    if !advance(&mut state, &mut trace, Event::Got(kind)) {
+    if !advance(state, trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let certificate_verify = Seen::of(&verify);
@@ -749,24 +860,24 @@ fn handshake<S: Read + Write + Drop>(
     let content = wire::verify_content(&signed_hash);
     let signed =
         exo_x509_rt::verify_signature(algorithm, &leaf.public_key, &content, signature).is_ok();
-    if !advance(&mut state, &mut trace, Event::Verdict(Check::Signature, signed)) {
+    if !advance(state, trace, Event::Verdict(Check::Signature, signed)) {
         return Err(TlsError::BadSignature);
     }
 
     // The server's Finished, over the transcript up to CertificateVerify.
     let finished_hash = transcript.current();
     let (kind, finished) = h.read_message(&mut transcript)?;
-    if !advance(&mut state, &mut trace, Event::Got(kind)) {
+    if !advance(state, trace, Event::Got(kind)) {
         return Err(TlsError::Protocol("unexpected handshake message"));
     }
     let server_finished = Seen::of(&finished);
     let expected = keys::finished_mac(&server_hs, &finished_hash);
     let mac_ok = keys::ct_eq(&finished[4..], &expected);
-    if !advance(&mut state, &mut trace, Event::Verdict(Check::FinishedMac, mac_ok)) {
+    if !advance(state, trace, Event::Verdict(Check::FinishedMac, mac_ok)) {
         return Err(TlsError::BadFinished);
     }
     h.at_boundary()?;
-    if state != State::Connected {
+    if *state != State::Connected {
         return Err(TlsError::Protocol("handshake did not finish"));
     }
     let (client_ap, server_ap) = schedule.application_traffic(&transcript.current());
@@ -795,8 +906,6 @@ fn handshake<S: Read + Write + Drop>(
         client_secret: client_ap,
         server_secret: server_ap,
         alpn,
-        state,
-        trace,
         shared: Seen::of(&shared),
         server_share: Seen::of(&server_key),
         client_handshake,
@@ -811,6 +920,112 @@ fn handshake<S: Read + Write + Drop>(
     })
 }
 
+/// Records why the handshake failed: `AlertReceived` for the server's alert, `Broken`
+/// for every other failure. Either way the state machine is then `Failed`.
+#[total]
+fn record_failure(state: &mut State, trace: &mut Vec<Event>, e: &TlsError)
+    requires replay { state.old ≡ specs.run types.state-State.WaitServerHello trace.old }
+    ensures replay { state.new ≡ specs.run types.state-State.WaitServerHello trace.new }
+    ensures failed { state.new ≡ types.state-State.Failed }
+    ensures alert {
+        (c : _) → e.now ≡ types.TlsError.Alert c
+            → trace.new ≡ trace.old ++ [ types.state-Event.AlertReceived ]
+    }
+    ensures broken {
+        ((c : _) → e.now ≢ types.TlsError.Alert c)
+            → trace.new ≡ trace.old ++ [ types.state-Event.Broken ]
+    }
+{
+    let event = if let TlsError::Alert(_) = e { Event::AlertReceived } else { Event::Broken };
+    let _ = advance(state, trace, event);
+}
+
+/// `handshake`, with its failure recorded: on `Err` the trace ends with
+/// `AlertReceived` (the server's alert) or `Broken` (any other failure), and the state
+/// machine, run over the trace, is `Failed`.
+#[total]
+fn run_handshake<S: Read + Write + Drop>(
+    stream: &mut S,
+    host: &str,
+    config: &Config<'_>,
+    now: i64,
+    entropy: &Entropy,
+    write_keys: &mut Option<Keys>,
+    state: &mut State,
+    trace: &mut Vec<Event>,
+) -> Result<Done, TlsError>
+    requires start { state.old ≡ types.state-State.WaitServerHello }
+    requires fresh { trace.old ≡ [] }
+    ensures replay { state.new ≡ specs.run types.state-State.WaitServerHello trace.new }
+    ensures connected { (d : _) → result ≡ Ok d → state.new ≡ types.state-State.Connected }
+    ensures authenticated {
+        (d : _) → result ≡ Ok d
+            → (specs.run types.state-State.WaitServerHello trace.new ≡ types.state-State.Connected)
+              × specs.Passed types.state-Check.Chain trace.new
+              × specs.Passed types.state-Check.Signature trace.new
+              × specs.Passed types.state-Check.FinishedMac trace.new
+    }
+    ensures keyed {
+        (d : _) → result ≡ Ok d
+            → specs.ecdhe d.shared.1 entropy.now.key d.server_share.1
+              × (d.client_handshake.1
+                  ≡ specs.client_handshake_traffic_secret d.shared.1 (d.client_hello.1 ++ d.server_hello.1))
+              × (d.server_handshake.1
+                  ≡ specs.server_handshake_traffic_secret d.shared.1 (d.client_hello.1 ++ d.server_hello.1))
+              × (d.client_secret
+                  ≡ specs.client_application_traffic_secret d.shared.1
+                      (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                        ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                        ++ d.server_finished.1))
+              × (d.server_secret
+                  ≡ specs.server_application_traffic_secret d.shared.1
+                      (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                        ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                        ++ d.server_finished.1))
+    }
+    ensures finished {
+        (d : _) → result ≡ Ok d
+            → drop 4 d.server_finished.1
+                ≡ specs.verify_data d.server_handshake.1
+                    (specs.transcript_hash
+                        (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                          ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1))
+    }
+    ensures alpn_offered {
+        (d : _) (p : List ℕ) → result ≡ Ok d → d.alpn ≡ Some p → specs.Offered config.now.alpn.now p
+    }
+    ensures key_share {
+        (d : _) → result ≡ Ok d
+            → specs.server_hello_key (drop 4 d.server_hello.1) entropy.now.session_id d.server_share.1
+    }
+    ensures authentic {
+        (d : _) → result ≡ Ok d
+            → specs.server_authenticated config.now.store.now.anchors d.certificate.1
+                d.certificate_verify.1
+                (specs.transcript_hash
+                    (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                      ++ d.certificate_request.1 ++ d.certificate.1))
+                host.now now
+    }
+    ensures failed { (e : _) → result ≡ Err e → state.new ≡ types.state-State.Failed }
+    ensures alert {
+        (e : _) (c : _) → result ≡ Err e → e ≡ types.TlsError.Alert c
+            → (before : _) × (trace.new ≡ before ++ [ types.state-Event.AlertReceived ])
+    }
+    ensures broken {
+        (e : _) → result ≡ Err e → ((c : _) → e ≢ types.TlsError.Alert c)
+            → (before : _) × (trace.new ≡ before ++ [ types.state-Event.Broken ])
+    }
+{
+    match handshake(stream, host, config, now, entropy, write_keys, state, trace) {
+        Ok(d) => Ok(d),
+        Err(e) => {
+            record_failure(state, trace, &e);
+            Err(e)
+        }
+    }
+}
+
 impl<S: Read + Write + Drop> TlsStream<S> {
     /// Connects over `stream` to `host` (a DNS name or an IP address, as in the URL),
     /// with randomness from /dev/urandom and the system clock.
@@ -821,7 +1036,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
     }
 
     /// `connect` with the time and randomness given, for tests.
-    #[unconfined]
+    #[total]
     pub fn connect_with(
         stream: S,
         host: &str,
@@ -833,29 +1048,98 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         ensures alpn_offered {
             (t : _) (p : List ℕ) → result ≡ Ok t → t.alpn ≡ Some p → specs.Offered config.now.alpn.now p
         }
+        ensures authenticated {
+            (t : _) → result ≡ Ok t
+                → (specs.run types.state-State.WaitServerHello t.log.trace.1 ≡ types.state-State.Connected)
+                  × specs.Passed types.state-Check.Chain t.log.trace.1
+                  × specs.Passed types.state-Check.Signature t.log.trace.1
+                  × specs.Passed types.state-Check.FinishedMac t.log.trace.1
+        }
+        ensures keyed {
+            (t : _) → result ≡ Ok t
+                → specs.ecdhe t.log.shared.1 entropy.now.key t.log.server_share.1
+                  × (t.log.client_handshake.1
+                      ≡ specs.client_handshake_traffic_secret t.log.shared.1 (t.log.client_hello.1 ++ t.log.server_hello.1))
+                  × (t.log.server_handshake.1
+                      ≡ specs.server_handshake_traffic_secret t.log.shared.1 (t.log.client_hello.1 ++ t.log.server_hello.1))
+                  × (t.write_secret
+                      ≡ specs.client_application_traffic_secret t.log.shared.1
+                          (t.log.client_hello.1 ++ t.log.server_hello.1 ++ t.log.encrypted_extensions.1
+                            ++ t.log.certificate_request.1 ++ t.log.certificate.1 ++ t.log.certificate_verify.1
+                            ++ t.log.server_finished.1))
+                  × (t.read_secret
+                      ≡ specs.server_application_traffic_secret t.log.shared.1
+                          (t.log.client_hello.1 ++ t.log.server_hello.1 ++ t.log.encrypted_extensions.1
+                            ++ t.log.certificate_request.1 ++ t.log.certificate.1 ++ t.log.certificate_verify.1
+                            ++ t.log.server_finished.1))
+        }
+        ensures finished {
+            (t : _) → result ≡ Ok t
+                → drop 4 t.log.server_finished.1
+                    ≡ specs.verify_data t.log.server_handshake.1
+                        (specs.transcript_hash
+                            (t.log.client_hello.1 ++ t.log.server_hello.1 ++ t.log.encrypted_extensions.1
+                              ++ t.log.certificate_request.1 ++ t.log.certificate.1 ++ t.log.certificate_verify.1))
+        }
+        ensures key_share {
+            (t : _) → result ≡ Ok t
+                → specs.server_hello_key (drop 4 t.log.server_hello.1) entropy.now.session_id t.log.server_share.1
+        }
+        ensures authentic {
+            (t : _) → result ≡ Ok t
+                → specs.server_authenticated config.now.store.now.anchors t.log.certificate.1
+                    t.log.certificate_verify.1
+                    (specs.transcript_hash
+                        (t.log.client_hello.1 ++ t.log.server_hello.1 ++ t.log.encrypted_extensions.1
+                          ++ t.log.certificate_request.1 ++ t.log.certificate.1))
+                    host.now now
+        }
     {
         let mut stream = stream;
         let mut write_keys: Option<Keys> = None;
-        match handshake(&mut stream, host, config, now, entropy, &mut write_keys) {
+        let mut state = State::WaitServerHello;
+        let mut trace: Vec<Event> = Vec::new();
+        match run_handshake(
+            &mut stream,
+            host,
+            config,
+            now,
+            entropy,
+            &mut write_keys,
+            &mut state,
+            &mut trace,
+        ) {
             Ok(done) => {
                 let Done {
                     client_secret,
                     server_secret,
                     alpn,
-                    state: _,
-                    trace: _,
-                    shared: _,
-                    server_share: _,
-                    client_handshake: _,
-                    server_handshake: _,
-                    client_hello: _,
-                    server_hello: _,
-                    encrypted_extensions: _,
-                    certificate_request: _,
-                    certificate: _,
-                    certificate_verify: _,
-                    server_finished: _,
+                    shared,
+                    server_share,
+                    client_handshake,
+                    server_handshake,
+                    client_hello,
+                    server_hello,
+                    encrypted_extensions,
+                    certificate_request,
+                    certificate,
+                    certificate_verify,
+                    server_finished,
                 } = done;
+                let log = HandshakeLog {
+                    trace: Seen::of(&trace),
+                    shared,
+                    server_share,
+                    client_handshake,
+                    server_handshake,
+                    client_hello,
+                    server_hello,
+                    encrypted_extensions,
+                    certificate_request,
+                    certificate,
+                    certificate_verify,
+                    server_finished,
+                };
                 Ok(TlsStream {
                     stream,
                     read_keys: Keys::new(&server_secret),
@@ -868,6 +1152,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     alpn,
                     closed: false,
                     failed: false,
+                    log,
                 })
             }
             Err(e) => {
@@ -907,7 +1192,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
     }
 
     /// Sends close_notify. Reading may go on until the server's close_notify.
-    #[unconfined]
+    #[total]
     pub fn close(&mut self) -> std::io::Result<()> {
         if self.failed {
             return Ok(());
@@ -921,7 +1206,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
     }
 
     /// Fails the connection: an alert to the server if one fits, and no more use.
-    #[unconfined]
+    #[total]
     fn fail(&mut self, e: TlsError) -> std::io::Error
         ensures { self.new.failed ≡ true }
     {
@@ -932,6 +1217,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
 
     /// Handles the handshake messages after the handshake: NewSessionTicket (ignored,
     /// since there is no resumption) and KeyUpdate.
+    #[total]
     fn post_handshake_messages(&mut self) -> Result<(), TlsError> {
         loop {
             let n = match lift(wire::whole_message(&self.post_handshake, MAX_HANDSHAKE_MESSAGE))? {
@@ -966,9 +1252,16 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         }
     }
 
-    /// Reads records until there is application data, close_notify, or an error.
+    /// Reads records until there is application data, close_notify, or an error, and at
+    /// most `MAX_RECORDS_WITHOUT_DATA` of them.
+    #[total]
     fn fill(&mut self) -> Result<(), TlsError> {
+        let mut records: usize = 0;
         while self.pending_at == self.pending.len() && !self.closed {
+            if records == MAX_RECORDS_WITHOUT_DATA {
+                return Err(TlsError::Protocol("too many records without application data"));
+            }
+            records += 1;
             let record = match read_record(&mut self.stream)? {
                 Some(r) => r,
                 None => return Err(TlsError::Truncated),
@@ -994,7 +1287,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
 
     /// `Read::read`. A failed connection gives only errors from then on, and every error
     /// fails it.
-    #[unconfined]
+    #[total]
     pub fn recv(&mut self, buf: &mut [u8]) -> std::io::Result<usize>
         ensures sticky {
             self.old.failed ≡ true → (self.new.failed ≡ true) × ((n : ℕ) → result ≢ Ok n)
@@ -1023,7 +1316,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
 
     /// `Write::write`: up to `MAX_PLAINTEXT` bytes of `buf` as one record. A failed
     /// connection gives only errors from then on, and every error fails it.
-    #[unconfined]
+    #[total]
     pub fn send(&mut self, buf: &[u8]) -> std::io::Result<usize>
         ensures sticky {
             self.old.failed ≡ true → (self.new.failed ≡ true) × ((n : ℕ) → result ≢ Ok n)
@@ -1048,19 +1341,19 @@ impl<S: Read + Write + Drop> TlsStream<S> {
 }
 
 impl<S: Read + Write + Drop> Read for TlsStream<S> {
-    #[unconfined]
+    #[total]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.recv(buf)
     }
 }
 
 impl<S: Read + Write + Drop> Write for TlsStream<S> {
-    #[unconfined]
+    #[total]
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.send(buf)
     }
 
-    #[unconfined]
+    #[total]
     fn flush(&mut self) -> std::io::Result<()> {
         self.stream.flush()
     }
