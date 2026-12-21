@@ -1,0 +1,8 @@
+-- The definitions that the contracts of src/ use. Each file has the twins of one module,
+-- and src/ imports each by its own path (`ghost { use Rattle.exo_notes_rt.specs.X as x };`).
+
+pub mod Codes
+pub mod Bytes
+pub mod Strings
+pub mod Header
+pub mod Drift

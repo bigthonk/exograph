@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from std.List use append_assoc
+
+-- Lemmas that cite no goal.
+pub mod Order
+-- The goals of each source file.
+pub mod Bytes
+pub mod Header
+pub mod Strings
+pub mod Drift
+
+pub ruleset default_tactic = (with_elements, append_assoc)

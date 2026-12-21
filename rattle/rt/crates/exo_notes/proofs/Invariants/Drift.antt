@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Drift {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.exo_notes_rt.specs.Drift use named, symbol
+from native.List use length
+
+abbrev pub drift-line_span : given.drift-line_span-given
+drift-line_span = record {
+  loop-i = λ now.
+      (now.i ≤ now.body + 1) × (now.body ≤ length now.bytes.now) × (now.start ≤ now.i)
+      × (now.index ≤ now.i) × (length now.out ≤ now.take) × (now.take ≡ (now.last - now.first) + 1);
+  loop-i-measure = λ now. now.body + 1 - now.i;
+}
+
+abbrev pub drift-symbol_bytes : given.drift-symbol_bytes-given
+drift-symbol_bytes = record {
+  loop-span = λ now.
+      (symbol now.bytes.now now.span-iterator now.qname.now ≡ symbol now.bytes.now now.spans.now now.qname.now)
+      × (named now.span-iterator now.qname.now ≡ named now.spans.now now.qname.now);
+}

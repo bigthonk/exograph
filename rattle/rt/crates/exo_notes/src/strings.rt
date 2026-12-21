@@ -1,0 +1,251 @@
+//! The one string table of an index: every distinct text of every row, in byte order.
+//!
+//! A string is named by its place in that order, so comparing two ids compares the
+//! strings, and the strings that start with a prefix are a range of ids. The twin is
+//! `rust/crates/exo_notes/src/strings.rs`; here the text is bytes (checked to be UTF-8
+//! when a table is made), and the table's rules are a ghost invariant of the type, so
+//! `lower_bound` and `find` are proved against the order rather than trusted to it.
+
+ghost { use Rattle.exo_notes_rt.specs.Strings as table };
+ghost { from native.List use get_or };
+
+/// The place of a string in the table.
+pub type StrId = u32;
+
+/// "No string" in a column that may be empty, and "no row" in a column that points at
+/// a row: `u32::MAX`.
+pub const NONE: u32 = 4294967295;
+
+/// Distinct strings in ascending byte order, stored as one text and where each ends.
+#[derive(Drop)]
+pub struct Strings {
+    text: Vec<u8>,
+    ends: Vec<u32>,
+    ghost ok: { table.Table text ends },
+}
+
+/// True when `a` sorts strictly before `b`, byte by byte (`str`'s order).
+#[total]
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ table.lex_lt a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+/// True when `a` and `b` hold the same bytes.
+#[total]
+pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when position `i` of UTF-8 `text` starts a character or is its end.
+#[total]
+fn is_boundary(text: &[u8], i: usize) -> bool {
+    if i >= text.len() {
+        return i == text.len();
+    }
+    text[i] < 128 || text[i] >= 192
+}
+
+impl Strings {
+    /// The empty table.
+    #[total]
+    pub fn new() -> Strings
+        ensures { result.text ≡ [] }
+        ensures none { result.ends ≡ [] }
+    {
+        Strings { text: Vec::new(), ends: Vec::new() }
+    }
+
+    /// The table read back from its two parts. `None` unless `text` is UTF-8, `ends`
+    /// never decreases, ends at the end of `text`, cuts it between characters, and the
+    /// strings are strictly ascending.
+    #[total]
+    pub fn from_parts(text: Vec<u8>, ends: Vec<u32>) -> Option<Strings>
+        ensures { (t : _) → result ≡ Some t → (t.text ≡ text) × (t.ends ≡ ends) }
+    {
+        if ends.len() >= 4294967295 || text.len() > 4294967295 {
+            return None;
+        }
+        if core::str::from_utf8(&text).is_err() {
+            return None;
+        }
+        let last = if ends.len() == 0 { 0 } else { ends[ends.len() - 1] as usize };
+        if last != text.len() {
+            return None;
+        }
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < ends.len() {
+            let end = ends[i] as usize;
+            if end < start || end > text.len() || !is_boundary(&text, end) {
+                return None;
+            }
+            if i > 0 {
+                let before = if i == 1 { 0 } else { ends[i - 2] as usize };
+                if !bytes_lt(&text[before..start], &text[start..end]) {
+                    return None;
+                }
+            }
+            start = end;
+            i += 1;
+        }
+        Some(Strings { text, ends })
+    }
+
+    /// The table of `sorted`. `None` unless the strings are strictly ascending and fit:
+    /// fewer than `u32::MAX` of them, under 4 GiB together, and UTF-8 (the twin takes
+    /// `String`s, which always are).
+    #[total]
+    pub fn from_sorted(sorted: &[Vec<u8>]) -> Option<Strings> {
+        if sorted.len() >= 4294967295 {
+            return None;
+        }
+        let mut total: usize = 0;
+        let mut i = 0usize;
+        while i < sorted.len() {
+            if i > 0 && !bytes_lt(&sorted[i - 1], &sorted[i]) {
+                return None;
+            }
+            if sorted[i].len() > 4294967295 - total {
+                return None;
+            }
+            total = total + sorted[i].len();
+            i += 1;
+        }
+        let mut text: Vec<u8> = Vec::new();
+        let mut ends: Vec<u32> = Vec::new();
+        let mut k = 0usize;
+        while k < sorted.len() {
+            let s: &[u8] = &sorted[k];
+            for &x in s {
+                text.push(x);
+            }
+            if text.len() > 4294967295 {
+                return None;
+            }
+            ends.push(text.len() as u32);
+            k += 1;
+        }
+        Strings::from_parts(text, ends)
+    }
+
+    #[total]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.ends }
+    {
+        self.ends.len()
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.ends) 0 }
+    {
+        self.ends.len() == 0
+    }
+
+    /// The whole text, for the codec.
+    #[total]
+    pub fn text(&self) -> &[u8]
+        ensures { result.now ≡ self.now.text }
+    {
+        &self.text
+    }
+
+    /// Where each string ends in [`Strings::text`], for the codec.
+    #[total]
+    pub fn ends(&self) -> &[u32]
+        ensures { result.now ≡ self.now.ends }
+    {
+        &self.ends
+    }
+
+    /// The string with this id; the empty string for an id that names none.
+    #[total]
+    pub fn get(&self, id: StrId) -> &[u8]
+        ensures { result.now ≡ table.at self.now.text self.now.ends id }
+    {
+        let i = id as usize;
+        if i >= self.ends.len() {
+            return &[];
+        }
+        let end = self.ends[i] as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        &self.text[start..end]
+    }
+
+    /// The string of a column that may be empty.
+    #[total]
+    pub fn opt(&self, id: StrId) -> Option<&[u8]>
+        ensures { (id ≡ types.strings-NONE) → result ≡ None }
+        ensures some { (s : _) → result ≡ Some s → s.now ≡ table.at self.now.text self.now.ends id }
+        ensures other { (id ≢ types.strings-NONE) → result ≢ None }
+    {
+        if id == NONE {
+            None
+        } else {
+            Some(self.get(id))
+        }
+    }
+
+    /// The number of strings below `s`: the id of `s` when it is in the table, and
+    /// where it would be otherwise.
+    #[total]
+    pub fn lower_bound(&self, s: &[u8]) -> u32
+        ensures fits { result ≤ length self.now.ends }
+        ensures below {
+            (j : ℕ) → j < result → table.lex_lt (table.at self.now.text self.now.ends j) s.now ≡ true
+        }
+        ensures above {
+            (j : ℕ) → result ≤ j → j < length self.now.ends
+                → table.lex_lt (table.at self.now.text self.now.ends j) s.now ≡ false
+        }
+    {
+        let mut lo = 0usize;
+        let mut hi = self.ends.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if bytes_lt(self.get(mid as u32), s) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo as u32
+    }
+
+    /// The id of `s`, when the table holds it.
+    #[total]
+    pub fn find(&self, s: &[u8]) -> Option<StrId>
+        ensures found { (i : ℕ) → result ≡ Some i → (i < length self.now.ends) × (table.at self.now.text self.now.ends i ≡ s.now) }
+        ensures missing {
+            result ≡ None → (i : ℕ) → i < length self.now.ends → table.at self.now.text self.now.ends i ≢ s.now
+        }
+    {
+        let at = self.lower_bound(s);
+        if (at as usize) < self.ends.len() && bytes_eq(self.get(at), s) {
+            Some(at)
+        } else {
+            None
+        }
+    }
+}

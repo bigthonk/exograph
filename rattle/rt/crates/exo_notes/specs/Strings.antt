@@ -1,0 +1,49 @@
+-- The twins of src/strings.rt: byte order, and the rules of a string table.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, ltb, true, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use drop, get_or, length, take
+
+-- `a` sorts strictly before `b`, byte by byte, a prefix first: `str`'s order.
+abbrev pub lex_lt : List ℕ → List ℕ → Bool
+lex_lt [] [] = false
+lex_lt [] (_ ∷ _) = true
+lex_lt (_ ∷ _) [] = false
+lex_lt (x ∷ xs) (y ∷ ys) = cond (ltb x y) true (cond (eqb x y) (lex_lt xs ys) false)
+
+-- Where string `i` starts in the text: where the one before it ends.
+abbrev pub start : List ℕ → ℕ → ℕ
+start _ zero = 0
+start ends (suc i) = get_or ends i 0
+
+-- The bytes `from..to` of a text.
+abbrev pub between : List ℕ → ℕ → ℕ → List ℕ
+between text from to = drop from (take to text)
+
+-- String `i` of a table, and the empty string for an id that names none.
+abbrev pub at : List ℕ → List ℕ → ℕ → List ℕ
+at text ends i = cond (ltb i (length ends)) (between text (start ends i) (get_or ends i 0)) []
+
+-- The strings of a table are strictly ascending.
+abbrev pub Sorted : List ℕ → List ℕ → Type 0
+Sorted text ends = (i j : ℕ) → i < j → j < length ends → lex_lt (at text ends i) (at text ends j) ≡ true
+
+-- The rules a table keeps: it is small enough for `u32` ids and offsets, each string is
+-- a range of the text, the last ends at the end of the text, and the strings are
+-- strictly ascending.
+abbrev pub Table : List ℕ → List ℕ → Type 0
+Table text ends =
+    (length ends < 4294967295)
+    × (length text ≤ 4294967295)
+    × ((i : ℕ) → i < length ends → (start ends i ≤ get_or ends i 0) × (get_or ends i 0 ≤ length text))
+    × ((length ends ≡ 0) → length text ≡ 0)
+    × ((n : ℕ) → length ends ≡ suc n → get_or ends n 0 ≡ length text)
+    × Sorted text ends
+
+-- Equality of byte strings, as a test.
+abbrev pub list_eqb : List ℕ → List ℕ → Bool
+list_eqb [] [] = true
+list_eqb [] (_ ∷ _) = false
+list_eqb (_ ∷ _) [] = false
+list_eqb (x ∷ xs) (y ∷ ys) = cond (eqb x y) (list_eqb xs ys) false

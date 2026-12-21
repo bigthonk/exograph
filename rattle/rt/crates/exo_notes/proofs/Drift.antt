@@ -1,0 +1,130 @@
+-- The goals of src/drift.rt, and lemmas on its twins.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Drift {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, Some, [], false, inl, inr, min, refl, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    drift-symbol_bytes-loop-span-preserved-goal, drift-symbol_bytes-returns-clause-missing-goal,
+    drift-symbol_bytes-returns-goal, drift-symbol_bytes-returns-then-start-end-clause-missing-goal,
+    drift-symbol_bytes-returns-then-start-end-goal
+from Rattle.exo_notes_rt.crate.proofs.Order use list_eqb-iff, list_eqb-sound, not_true
+from Rattle.exo_notes_rt.specs.Drift use cut, named, symbol
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+from native.List use drop, drop_of_length-le, length, length-take, take
+from std.Bool use false≢true
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub symbol-skip : (bytes : List ℕ) (span : List ℕ × ℕ × ℕ) (rest : List (List ℕ × ℕ × ℕ)) (q : List ℕ)
+    → list_eqb span.0 q ≡ false → symbol bytes (span ∷ rest) q ≡ symbol bytes rest q
+symbol-skip bytes span rest q differ = grind (differ)
+
+pub named-skip : (span : List ℕ × ℕ × ℕ) (rest : List (List ℕ × ℕ × ℕ)) (q : List ℕ)
+    → list_eqb span.0 q ≡ false → named (span ∷ rest) q ≡ named rest q
+named-skip span rest q differ = grind (differ)
+
+pub symbol-hit : (bytes : List ℕ) (span : List ℕ × ℕ × ℕ) (rest : List (List ℕ × ℕ × ℕ)) (q : List ℕ)
+    → list_eqb span.0 q ≡ true → symbol bytes (span ∷ rest) q ≡ cut bytes span.1 span.2
+symbol-hit bytes span rest q same = grind (same)
+
+pub named-hit : (span : List ℕ × ℕ × ℕ) (rest : List (List ℕ × ℕ × ℕ)) (q : List ℕ)
+    → list_eqb span.0 q ≡ true → named (span ∷ rest) q ≡ true
+named-hit span rest q same = grind (same)
+
+-- The end that `symbol_bytes` clamps a span to.
+pub cut-at : (bytes : List ℕ) (start end e : ℕ)
+    → ((end < length bytes) × (e ≡ end)) ⊎ ((length bytes ≤ end) × (e ≡ length bytes))
+    → cut bytes start end ≡ drop start (take e bytes)
+cut-at bytes start end e cases = elim cases [
+  | inl way ↦ grind (way.0, way.1)
+  | inr way ↦ grind (way.0, way.1)
+]
+
+pub cut-past : (bytes : List ℕ) (start e : ℕ) → e ≤ length bytes → e < start → drop start (take e bytes) ≡ []
+cut-past bytes start e fits past = drop_of_length-le (take e bytes) (omega (length-take e bytes, fits, past))
+
+pub drift-symbol_bytes-loop-span-preserved : drift-symbol_bytes-loop-span-preserved-goal
+drift-symbol_bytes-loop-span-preserved known =
+    let q = known.args.qname.now in
+    let bytes = known.args.bytes.now in
+    let spans = known.args.spans.now in
+    let span = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let step : known.loop-span.span-iterator ≡ span ∷ rest = rw known.in-Some.is at known.next.ensures.value.lower in
+    let differ : list_eqb span.0 q ≡ false = not_true (list_eqb span.0 q) (λ same.
+        false≢true (sym known.if-not-bytes_eq.is
+            ∙ known.bytes_eq.ensures.value.1 (known.deref.ensures.value ∙ list_eqb-sound span.0 q same))) in
+    let inv = known.loop-span.invariant in
+    ( sym (symbol-skip bytes span rest q differ) ∙ subst (λ it. symbol bytes it q ≡ symbol bytes spans q) step inv.0
+    , sym (named-skip span rest q differ) ∙ subst (λ it. named it q ≡ named spans q) step inv.1 )
+
+pub drift-symbol_bytes-returns-then-start-end : drift-symbol_bytes-returns-then-start-end-goal
+drift-symbol_bytes-returns-then-start-end known s is =
+    let q = known.args.qname.now in
+    let bytes = known.args.bytes.now in
+    let spans = known.args.spans.now in
+    let span = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let step : known.loop-span.span-iterator ≡ span ∷ rest = rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : list_eqb span.0 q ≡ true = (list_eqb-iff span.0 q).1
+        (sym known.deref.ensures.value ∙ known.bytes_eq.ensures.value.0 known.if-not-bytes_eq.is) in
+    let whole : symbol bytes spans q ≡ cut bytes span.1 span.2 =
+        sym (subst (λ it. symbol bytes it q ≡ symbol bytes spans q) step known.loop-span.invariant.0)
+        ∙ symbol-hit bytes span rest q same in
+    let e = known.if-span-len.end in
+    let clamp : ((span.2 < length bytes) × (e ≡ span.2)) ⊎ ((length bytes ≤ span.2) × (e ≡ length bytes)) =
+        elim known.if-span-len.branch [
+          | inl way ↦ inl (omega (way.if-span-len.is, known.len.ensures.value), way.end-is ∙ way.end.is)
+          | inr way ↦ inr (omega (way.if-span-len.is, known.len.ensures.value), way.end-is ∙ way.len-end.ensures.value)
+        ] in
+    let fits : e ≤ length bytes = elim clamp [ | inl c ↦ omega (c.0, c.1) | inr c ↦ omega (c.0, c.1) ] in
+    let empty = cut-past bytes span.1 e fits (omega (known.if-start-end.is, known.start.is)) in
+    grind (is, whole, cut-at bytes span.1 span.2 e clamp, empty)
+
+pub drift-symbol_bytes-returns : drift-symbol_bytes-returns-goal
+drift-symbol_bytes-returns known s is =
+    let q = known.args.qname.now in
+    let bytes = known.args.bytes.now in
+    let spans = known.args.spans.now in
+    let span = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let step : known.loop-span.span-iterator ≡ span ∷ rest = rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : list_eqb span.0 q ≡ true = (list_eqb-iff span.0 q).1
+        (sym known.deref.ensures.value ∙ known.bytes_eq.ensures.value.0 known.if-not-bytes_eq.is) in
+    let whole : symbol bytes spans q ≡ cut bytes span.1 span.2 =
+        sym (subst (λ it. symbol bytes it q ≡ symbol bytes spans q) step known.loop-span.invariant.0)
+        ∙ symbol-hit bytes span rest q same in
+    let e = known.if-span-len.end in
+    let clamp : ((span.2 < length bytes) × (e ≡ span.2)) ⊎ ((length bytes ≤ span.2) × (e ≡ length bytes)) =
+        elim known.if-span-len.branch [
+          | inl way ↦ inl (omega (way.if-span-len.is, known.len.ensures.value), way.end-is ∙ way.end.is)
+          | inr way ↦ inr (omega (way.if-span-len.is, known.len.ensures.value), way.end-is ∙ way.len-end.ensures.value)
+        ] in
+    grind (is, whole, cut-at bytes span.1 span.2 e clamp, known.index.ensures.value, known.start.is)
+
+pub drift-symbol_bytes-returns-then-start-end-clause-missing : drift-symbol_bytes-returns-then-start-end-clause-missing-goal
+drift-symbol_bytes-returns-then-start-end-clause-missing known =
+    let q = known.args.qname.now in
+    let spans = known.args.spans.now in
+    let span = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let step : known.loop-span.span-iterator ≡ span ∷ rest = rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : list_eqb span.0 q ≡ true = (list_eqb-iff span.0 q).1
+        (sym known.deref.ensures.value ∙ known.bytes_eq.ensures.value.0 known.if-not-bytes_eq.is) in
+    let hit : named spans q ≡ true =
+        sym (subst (λ it. named it q ≡ named spans q) step known.loop-span.invariant.1) ∙ named-hit span rest q same in
+    (λ none. absurd (grind (none)), λ miss. absurd (false≢true (sym miss ∙ hit)))
+
+pub drift-symbol_bytes-returns-clause-missing : drift-symbol_bytes-returns-clause-missing-goal
+drift-symbol_bytes-returns-clause-missing known =
+    let q = known.args.qname.now in
+    let spans = known.args.spans.now in
+    let span = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let step : known.loop-span.span-iterator ≡ span ∷ rest = rw known.in-Some.is at known.next.ensures.value.lower in
+    let same : list_eqb span.0 q ≡ true = (list_eqb-iff span.0 q).1
+        (sym known.deref.ensures.value ∙ known.bytes_eq.ensures.value.0 known.if-not-bytes_eq.is) in
+    let hit : named spans q ≡ true =
+        sym (subst (λ it. named it q ≡ named spans q) step known.loop-span.invariant.1) ∙ named-hit span rest q same in
+    (λ none. absurd (grind (none)), λ miss. absurd (false≢true (sym miss ∙ hit)))

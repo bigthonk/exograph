@@ -1,0 +1,20 @@
+-- The twins of src/drift.rt.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, min, true, ℕ, ◌∷◌
+from native.List use drop, length, take
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+
+-- A span's bytes: `start..min(end, length)`, and nothing when that is backwards.
+abbrev pub cut : List ℕ → ℕ → ℕ → List ℕ
+cut bytes start end = drop start (take (min end (length bytes)) bytes)
+
+-- The bytes of the first span named `q`, and nothing when none is.
+abbrev pub symbol : List ℕ → List (List ℕ × ℕ × ℕ) → List ℕ → List ℕ
+symbol _ [] _ = []
+symbol bytes (span ∷ rest) q = cond (list_eqb span.0 q) (cut bytes span.1 span.2) (symbol bytes rest q)
+
+-- Whether a span is named `q`.
+abbrev pub named : List (List ℕ × ℕ × ℕ) → List ℕ → Bool
+named [] _ = false
+named (span ∷ rest) q = cond (list_eqb span.0 q) true (named rest q)

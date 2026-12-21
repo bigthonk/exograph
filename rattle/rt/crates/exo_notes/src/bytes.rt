@@ -1,0 +1,102 @@
+//! Little-endian integers and FNV-1a 64, as the twin's `codec.rs` writes and reads them
+//! (FNV-1a is the twin's `exo_text::run::fnv1a`).
+//!
+//! Each writer appends `bytes.le N v`, each reader gives `bytes.get_le N b at`, and the
+//! writers' `round` clauses say that reading back what was written gives the value.
+
+ghost { use Rattle.exo_notes_rt.specs.Bytes as bytes };
+
+/// Appends `v` as four bytes, least significant first.
+#[total]
+pub fn put_u32(out: &mut Vec<u8>, v: u32)
+    ensures { out.new ≡ out.old ++ bytes.le 4 v }
+    ensures round { bytes.get_le 4 out.new (length out.old) ≡ Some v }
+{
+    let mut x = v;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+}
+
+/// Appends `v` as eight bytes, least significant first.
+#[total]
+pub fn put_u64(out: &mut Vec<u8>, v: u64)
+    ensures { out.new ≡ out.old ++ bytes.le 8 v }
+    ensures round { bytes.get_le 8 out.new (length out.old) ≡ Some v }
+{
+    let mut x = v;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+    x = x / 256;
+    out.push((x % 256) as u8);
+}
+
+/// The four bytes at `at` as a little-endian number; `None` when they are not all there.
+#[total]
+pub fn get_u32(b: &[u8], at: usize) -> Option<u32>
+    ensures { result ≡ bytes.get_le 4 b.now at }
+{
+    if at > b.len() || b.len() - at < 4 {
+        return None;
+    }
+    let b0 = b[at] as u32;
+    let b1 = b[at + 1] as u32;
+    let b2 = b[at + 2] as u32;
+    let b3 = b[at + 3] as u32;
+    Some(b0 + 256 * (b1 + 256 * (b2 + 256 * b3)))
+}
+
+/// The eight bytes at `at` as a little-endian number; `None` when they are not all there.
+#[total]
+pub fn get_u64(b: &[u8], at: usize) -> Option<u64>
+    ensures { result ≡ bytes.get_le 8 b.now at }
+{
+    if at > b.len() || b.len() - at < 8 {
+        return None;
+    }
+    let b0 = b[at] as u64;
+    let b1 = b[at + 1] as u64;
+    let b2 = b[at + 2] as u64;
+    let b3 = b[at + 3] as u64;
+    let b4 = b[at + 4] as u64;
+    let b5 = b[at + 5] as u64;
+    let b6 = b[at + 6] as u64;
+    let b7 = b[at + 7] as u64;
+    Some(b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))))
+}
+
+/// FNV-1a, 64 bits, continued from `state`.
+#[total]
+pub fn fnv1a_more(state: u64, b: &[u8]) -> u64
+    ensures { result ≡ bytes.fnv_from state b.now }
+{
+    let mut hash = state;
+    for &x in b {
+        hash = hash ^ (x as u64);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
+}
+
+/// FNV-1a, 64 bits.
+#[total]
+pub fn fnv1a(b: &[u8]) -> u64
+    ensures { result ≡ bytes.fnv b.now }
+{
+    fnv1a_more(0xCBF2_9CE4_8422_2325, b)
+}
