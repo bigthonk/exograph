@@ -1,0 +1,730 @@
+//! Differential tests of `blame.rt` and `pickaxe.rt` against the twin's `blame.rs` and
+//! `pickaxe.rs`, over the query tests' indexes (`differential_queries::cases`) and
+//! histories large enough to reach the scan's three caps and the blame's default limit
+//! on lines diffed. The repository on disk
+//! is checked from `differential_queries::queries_over_git_on_disk_are_the_twins`, with
+//! [`check_blames`] and [`check_pickaxes`].
+
+#![dialect(Rust)]
+
+use crate::blame::{blame, blame_hunks};
+use crate::differential_queries::{
+    Case, case, cases, describe, nowhere, ours_oid, random_ask, same_commit, same_commits, same_error, same_result,
+    ours_query, twin_query, with_views,
+};
+use crate::model::DEFAULT_MAX_TEXT_BYTES;
+use crate::pickaxe::{LineMatch, Needles, Scan, ScanFrom, diff_work, pickaxe, scan_diffs, split_lines};
+use crate::query::{Filter, HistoryQuery, View, range_of};
+use crate::repository::Repository;
+use crate::tests::Rng;
+
+use exo_history::source::Source as TwinSource;
+use exo_history::testkit::MemRepo;
+
+/// What the comparisons met, so that a test can tell they reached what they are for.
+#[derive(Default, Debug)]
+pub(crate) struct Met {
+    pub(crate) blames: usize,
+    pub(crate) blamed_commits: usize,
+    pub(crate) blame_refused: Vec<String>,
+    pub(crate) blame_cut: usize,
+    pub(crate) cut: usize,
+    pub(crate) scans: usize,
+    pub(crate) matched: usize,
+    pub(crate) anchored: usize,
+    pub(crate) matched_lines: usize,
+    pub(crate) refused: usize,
+    pub(crate) truncated: usize,
+    pub(crate) after: usize,
+    pub(crate) at: usize,
+}
+
+/// Lines that start with a prefix: a pattern that cannot be checked on a whole
+/// content first (an anchor), on both sides.
+#[derive(Clone)]
+struct StartsWith(Vec<String>);
+
+impl LineMatch for StartsWith {
+    #[unconfined]
+    #[partial]
+    fn parts(&self) -> usize {
+        self.0.len()
+    }
+
+    #[unconfined]
+    #[partial]
+    fn matches(&self, part: usize, text: &str) -> bool {
+        self.0.get(part).map(|p| text.starts_with(p.as_str())).unwrap_or(false)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn whole_text_first(&self) -> bool {
+        false
+    }
+}
+
+impl exo_history::pickaxe::LineMatch for StartsWith {
+    fn parts(&self) -> usize {
+        self.0.len()
+    }
+
+    fn matches(&self, part: usize, text: &str) -> bool {
+        self.0.get(part).map(|p| text.starts_with(p.as_str())).unwrap_or(false)
+    }
+
+    fn whole_text_first(&self) -> bool {
+        false
+    }
+}
+
+/// The spans every blame asks about: none, single lines, a run, a run cut to the end,
+/// and spans that are refused.
+const SPANS: [Option<[u32; 2]>; 8] =
+    [None, Some([1, 1]), Some([2, 3]), Some([1, 1000]), Some([0, 1]), Some([3, 2]), Some([1000, 1001]), Some([4, 4])];
+
+/// Every path any of `commits` holds, and one none holds.
+#[unconfined]
+#[partial]
+fn paths_of<S: TwinSource>(source: &mut S, commits: &[exo_git::Oid]) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for c in commits {
+        if let Ok(files) = source.list_files(c) {
+            for (path, _) in files {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths.push(String::from("nothing/here"));
+    paths
+}
+
+/// `blame` and `blame_hunks` of every path of `commits` (up to `paths_max`), at each of
+/// `commits` and at the indexed head, over every span of [`SPANS`].
+#[unconfined]
+#[partial]
+pub(crate) fn check_blames<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    commits: &[exo_git::Oid],
+    paths_max: usize,
+    label: &str,
+    met: &mut Met,
+) {
+    let mut paths = paths_of(theirs.source, commits);
+    if paths.len() > paths_max {
+        let last = paths.pop().unwrap();
+        paths.truncate(paths_max - 1);
+        paths.push(last);
+    }
+    let mut untils: Vec<Option<exo_git::Oid>> = commits.iter().map(|c| Some(*c)).collect();
+    untils.push(None);
+    untils.push(Some(nowhere()));
+    let mut n = 0usize;
+    for until in &untils {
+        for path in &paths {
+            for span in SPANS {
+                n += 1;
+                let limit = [1, 2, 100][n % 3];
+                let detailed = n % 2 == 0;
+                let what = format!("{label}: blame {path} at {:?} lines {span:?} limit {limit}", until.map(|u| u.to_hex()));
+                let mut q = HistoryQuery::new();
+                q.path = Some(path.clone());
+                q.until = until.as_ref().map(ours_oid);
+                q.lines = span;
+                q.limit = limit;
+                q.detailed = detailed;
+                let tq = exo_history::HistoryQuery {
+                    path: Some(path.clone()),
+                    symbol: None,
+                    lines: span,
+                    since: None,
+                    until: *until,
+                    first_parent: false,
+                    author: None,
+                    group_by: None,
+                    limit,
+                    detailed,
+                };
+                let a = blame(ours, &q);
+                let b = exo_history::blame::blame(theirs, &tq);
+                same_result(&a, &b, &what, |a, b, what| {
+                    assert_eq!(a.len(), b.len(), "{what}: spans");
+                    for (x, y) in a.iter().zip(b.iter()) {
+                        assert_eq!(x.lines, y.lines, "{what}: lines");
+                        assert_eq!(x.cut, y.cut, "{what}: cut");
+                        same_commit(&x.commit, &y.commit, what);
+                    }
+                });
+                match &b {
+                    Ok(spans) => {
+                        met.blames += 1;
+                        let mut ids: Vec<String> = spans.iter().map(|s| s.commit.oid.to_hex()).collect();
+                        ids.sort();
+                        ids.dedup();
+                        if ids.len() > 1 {
+                            met.blamed_commits += 1;
+                        }
+                        if spans.iter().any(|s| s.cut) {
+                            met.blame_cut += 1;
+                        }
+                    }
+                    Err(e) => {
+                        let code = String::from(e.code());
+                        if !met.blame_refused.contains(&code) {
+                            met.blame_refused.push(code);
+                        }
+                    }
+                }
+            }
+            // The walk itself under small limits: every hunk, with where it came from
+            // and whether it was cut.
+            let revision = match until {
+                Some(until) => *until,
+                None => continue,
+            };
+            for (max_diff_lines, max_commits, max_work) in [(4, 100, 1_000_000), (1_000_000, 2, 1_000_000), (1_000_000, 100, 60)] {
+                let a = blame_hunks(
+                    ours.repo,
+                    &ours_oid(&revision),
+                    path,
+                    None,
+                    exo_diff_rt::BlameLimits { max_diff_lines, max_commits, max_work },
+                );
+                let b = exo_history::blame::blame_hunks(
+                    theirs.source,
+                    &revision,
+                    path,
+                    None,
+                    exo_diff::BlameLimits { max_diff_lines, max_commits, max_work },
+                );
+                let what = format!("{label}: hunks of {path} at {revision} limits {max_diff_lines} {max_commits} {max_work}");
+                same_result(&a, &b, &what, |a, b, what| {
+                    assert_eq!(a.len(), b.len(), "{what}: hunks");
+                    for (x, y) in a.iter().zip(b.iter()) {
+                        assert_eq!(
+                            (x.lines, x.commit.to_hex(), x.source_first, x.cut),
+                            (y.lines, y.commit.to_hex(), y.source_first, y.cut),
+                            "{what}"
+                        );
+                    }
+                });
+                if let Ok(hunks) = &b {
+                    if hunks.iter().any(|h| h.cut) {
+                        met.cut += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The patterns of the pickaxe tests: literal needles, words (all must match), either
+/// case, and anchored prefixes.
+#[unconfined]
+#[partial]
+fn needles(rng: &mut Rng) -> (Vec<String>, bool, bool) {
+    let anchored = rng.below(4) == 0;
+    let words = ["price", "Price", "fn", "round", "1", "2", "x", "fetch", "retry", "Shop", "a", "zzz", "", "é", "//"];
+    // Prefixes that start lines inside a content as well as its first line.
+    let prefixes = ["}", "    ", "fn ", "#", "pub", "def", "x", "line"];
+    let n = 1 + rng.below(if anchored { 2 } else { 3 });
+    let mut out = Vec::new();
+    for _ in 0..n {
+        if anchored {
+            out.push(String::from(prefixes[rng.below(prefixes.len())]));
+        } else {
+            out.push(String::from(words[rng.below(words.len())]));
+        }
+    }
+    (out, rng.below(2) == 0, anchored)
+}
+
+/// `pickaxe` and `scan_diffs` on `rounds` random queries, from the start, after a
+/// commit and at a commit.
+#[unconfined]
+#[partial]
+pub(crate) fn check_pickaxes<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    commits: &[exo_git::Oid],
+    rounds: usize,
+    rng: &mut Rng,
+    label: &str,
+    met: &mut Met,
+) {
+    for _ in 0..rounds {
+        let ask = random_ask(rng, commits);
+        let (words, ignore_case, anchored) = needles(rng);
+        let refs: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
+        let from_pick = rng.below(4);
+        let cursor = if commits.is_empty() || rng.below(8) == 0 { nowhere() } else { commits[rng.below(commits.len())] };
+        let (ours_from, twin_from) = match from_pick {
+            0 | 1 => (ScanFrom::Start, exo_history::pickaxe::ScanFrom::Start),
+            2 => (ScanFrom::After(ours_oid(&cursor)), exo_history::pickaxe::ScanFrom::After(cursor)),
+            _ => (ScanFrom::At(ours_oid(&cursor)), exo_history::pickaxe::ScanFrom::At(cursor)),
+        };
+        let what = format!("{label}: pickaxe {words:?} ignore_case {ignore_case} anchored {anchored} from {from_pick} {cursor} {}", describe(&ask));
+        let q = ours_query(&ask);
+        let tq = twin_query(&ask);
+        let (a, b) = if anchored {
+            let p = StartsWith(words.clone());
+            (pickaxe(ours, &q, &p, ours_from), exo_history::pickaxe::pickaxe(theirs, &tq, &p, twin_from))
+        } else {
+            (
+                pickaxe(ours, &q, &Needles::new(&refs, ignore_case), ours_from),
+                exo_history::pickaxe::pickaxe(theirs, &tq, &exo_history::pickaxe::Needles::new(&refs, ignore_case), twin_from),
+            )
+        };
+        same_result(&a, &b, &what, |a: &Scan<crate::query::Commit>, b, what| {
+            same_commits(&a.items, &b.items, what);
+            assert_eq!(a.truncated, b.truncated, "{what}: truncated");
+            assert_eq!(a.resume.map(|o| o.to_hex()), b.resume.map(|o| o.to_hex()), "{what}: resume");
+        });
+        met.scans += 1;
+        match &b {
+            Ok(scan) => {
+                if !scan.items.is_empty() {
+                    met.matched += 1;
+                    if anchored {
+                        met.anchored += 1;
+                    }
+                    match from_pick {
+                        2 => met.after += 1,
+                        3 => met.at += 1,
+                        _ => {}
+                    }
+                }
+                if scan.truncated {
+                    met.truncated += 1;
+                }
+            }
+            Err(_) => met.refused += 1,
+        }
+        // The scan itself, with no stop: every matching line, as the diff shows it.
+        let filter = Filter::build(ours, q.path.as_deref(), q.symbol.as_deref(), q.author.as_ref(), false);
+        let twin_filter =
+            exo_history::query::Filter::build(theirs, tq.path.as_deref(), tq.symbol.as_deref(), tq.author.as_ref(), false);
+        let (filter, twin_filter) = match (filter, twin_filter) {
+            (Ok(f), Ok(g)) => (f, g),
+            (Err(x), Err(y)) => {
+                same_error(&x, &y, &what);
+                continue;
+            }
+            _ => panic!("{what}: one filter refused"),
+        };
+        let range = range_of(&q);
+        let twin_range = exo_history::query::Range::of(&tq);
+        let stop = if rng.below(3) == 0 { Some(rng.below(3)) } else { None };
+        let (a, b) = if anchored {
+            let p = StartsWith(words.clone());
+            (
+                scan_diffs(ours, &range, &filter, &p, stop),
+                exo_history::pickaxe::scan_diffs(theirs, &twin_range, &twin_filter, &p, stop),
+            )
+        } else {
+            (
+                scan_diffs(ours, &range, &filter, &Needles::new(&refs, ignore_case), stop),
+                exo_history::pickaxe::scan_diffs(
+                    theirs,
+                    &twin_range,
+                    &twin_filter,
+                    &exo_history::pickaxe::Needles::new(&refs, ignore_case),
+                    stop,
+                ),
+            )
+        };
+        same_result(&a, &b, &format!("{what}: scan {stop:?}"), |a, b, what| {
+            assert_eq!(a.items.len(), b.items.len(), "{what}: matches");
+            for (x, y) in a.items.iter().zip(b.items.iter()) {
+                assert_eq!((x.seq, &x.lines, x.count), (y.seq, &y.lines, y.count), "{what}");
+            }
+            assert_eq!(a.truncated, b.truncated, "{what}: truncated");
+            assert_eq!(a.resume.map(|o| o.to_hex()), b.resume.map(|o| o.to_hex()), "{what}: resume");
+        });
+        if let Ok(scan) = &b {
+            met.matched_lines += scan.items.iter().map(|m| m.lines.len()).sum::<usize>();
+        }
+    }
+}
+
+// ---- Tests
+
+#[test]
+#[partial]
+#[unconfined]
+fn blames_are_the_twins() {
+    let mut met = Met::default();
+    for mut c in cases() {
+        let label = c.label.clone();
+        // The commits the case names (at most eight), indexed or not.
+        let asked = c.commits.clone();
+        with_views(&mut c, |ours, theirs| check_blames(ours, theirs, &asked, 7, &label, &mut met));
+    }
+    assert!(met.blames > 1_000 && met.blamed_commits > 100 && met.cut > 20, "{met:?}");
+    for code in ["not_found", "invalid_argument", "internal"] {
+        assert!(met.blame_refused.iter().any(|c| c == code), "a blame refused with {code}: {met:?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn pickaxes_are_the_twins() {
+    let mut met = Met::default();
+    let mut rng = Rng(0x7069_636b);
+    for mut c in cases() {
+        let label = c.label.clone();
+        let commits = c.commits.clone();
+        with_views(&mut c, |ours, theirs| check_pickaxes(ours, theirs, &commits, 120, &mut rng, &label, &mut met));
+    }
+    assert!(met.scans > 2_500 && met.matched > 40 && met.anchored > 5 && met.matched_lines > 400, "{met:?}");
+    assert!(met.refused > 500 && met.after >= 3 && met.at >= 5, "{met:?}");
+}
+
+/// Two commits of changed files, every other one with a changed line that matches (the
+/// others count too, though the whole-text check skips them): 2,600 and 2,600 (a scan
+/// from the newest matches it, then reaches 5,000 changed paths in the older one and
+/// stops there, and goes on at it), 2,500 and 2,500 (exactly the cap: not cut, and a
+/// binary file after the cap is skipped as a row with no lines, before the cap is
+/// checked), and 2,501 and 2,500 (cut at the last text path, before the binary one).
+#[test]
+#[partial]
+#[unconfined]
+fn scans_stop_at_the_cap_on_changed_paths_as_the_twins_do() {
+    for (older, newer, cut) in [(2_600, 2_600, true), (2_500, 2_500, false), (2_501, 2_500, true)] {
+        let label = format!("wide {older} {newer}");
+        let mut repo = MemRepo::new();
+        let mut commits = Vec::new();
+        for (round, files) in [older, newer].into_iter().enumerate() {
+            for i in 0..files {
+                let word = if i % 2 == 0 { "needle" } else { "other" };
+                repo.write(&format!("wide/f{i:04}.txt"), format!("line\n{word} {round} {i}\n").as_bytes());
+            }
+            if round == 0 {
+                repo.write("wide/z.bin", b"needle\0");
+            }
+            commits.push(repo.commit_work(&format!("round {round}")));
+        }
+        let head = *commits.last().unwrap();
+        let mut c: Case = case(label.clone(), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone());
+        with_views(&mut c, |ours, theirs| {
+            let mut q = HistoryQuery::new();
+            q.limit = 10;
+            let mut tq = exo_history::HistoryQuery {
+                path: None,
+                symbol: None,
+                lines: None,
+                since: None,
+                until: None,
+                first_parent: false,
+                author: None,
+                group_by: None,
+                limit: 10,
+                detailed: false,
+            };
+            let needle = Needles::new(&["needle"], false);
+            let twin_needle = exo_history::pickaxe::Needles::new(&["needle"], false);
+            let a = pickaxe(ours, &q, &needle, ScanFrom::Start).unwrap();
+            let b = exo_history::pickaxe::pickaxe(theirs, &tq, &twin_needle, exo_history::pickaxe::ScanFrom::Start).unwrap();
+            same_commits(&a.items, &b.items, &format!("{label}: start"));
+            assert_eq!((a.truncated, a.resume.map(|o| o.to_hex())), (b.truncated, b.resume.map(|o| o.to_hex())), "{label}");
+            assert_eq!(b.truncated, cut, "{label}");
+            if !cut {
+                assert_eq!(b.items.len(), 2, "{label}");
+                return;
+            }
+            assert!(b.items.len() == 1, "{label}: the cap is reached in the older commit");
+            assert_eq!(b.resume, Some(commits[0]), "{label}");
+            // On from where it stopped, with the caps counted anew.
+            let at = b.resume.unwrap();
+            let a = pickaxe(ours, &q, &needle, ScanFrom::At(ours_oid(&at))).unwrap();
+            let b = exo_history::pickaxe::pickaxe(theirs, &tq, &twin_needle, exo_history::pickaxe::ScanFrom::At(at)).unwrap();
+            same_commits(&a.items, &b.items, &format!("{label}: at"));
+            assert_eq!((a.truncated, a.resume.map(|o| o.to_hex())), (b.truncated, b.resume.map(|o| o.to_hex())), "{label}");
+            assert!(!b.truncated && b.items.len() == 1, "{label}");
+            // A limit of one stops at the first match, untruncated.
+            q.limit = 1;
+            tq.limit = 1;
+            let a = pickaxe(ours, &q, &needle, ScanFrom::Start).unwrap();
+            let b = exo_history::pickaxe::pickaxe(theirs, &tq, &twin_needle, exo_history::pickaxe::ScanFrom::Start).unwrap();
+            same_commits(&a.items, &b.items, &format!("{label}: limit 1"));
+            assert_eq!((a.truncated, b.truncated), (false, false), "{label}");
+        });
+    }
+}
+
+/// A text of `lines` lines: `head`, `first`, `lines - 4` lines `m`, `last`, `tail`.
+#[unconfined]
+#[partial]
+fn framed(lines: usize, first: &str, last: &str) -> Vec<u8> {
+    let mut text = format!("head\n{first}\n");
+    for _ in 4..lines {
+        text.push_str("m\n");
+    }
+    text.push_str(&format!("{last}\ntail\n"));
+    text.into_bytes()
+}
+
+/// The twin's query of every commit, `limit` at most.
+fn twin_all(limit: usize) -> exo_history::HistoryQuery {
+    exo_history::HistoryQuery {
+        path: None,
+        symbol: None,
+        lines: None,
+        since: None,
+        until: None,
+        first_parent: false,
+        author: None,
+        group_by: None,
+        limit,
+        detailed: false,
+    }
+}
+
+/// `pickaxe` for `needle` from the start, limit 10, here and in the twin, compared; the
+/// twin's answer.
+#[unconfined]
+#[partial]
+fn needle_scan<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    label: &str,
+) -> exo_history::pickaxe::Scan<exo_history::query::Commit> {
+    let mut q = HistoryQuery::new();
+    q.limit = 10;
+    let tq = twin_all(10);
+    let a = pickaxe(ours, &q, &Needles::new(&["needle"], false), ScanFrom::Start).unwrap();
+    let b = exo_history::pickaxe::pickaxe(theirs, &tq, &exo_history::pickaxe::Needles::new(&["needle"], false), exo_history::pickaxe::ScanFrom::Start).unwrap();
+    same_commits(&a.items, &b.items, label);
+    assert_eq!((a.truncated, a.resume.map(|o| o.to_hex())), (b.truncated, b.resume.map(|o| o.to_hex())), "{label}");
+    b
+}
+
+/// The cap on lines diffed: eleven files of `lines` lines (the first `short` of them two
+/// lines shorter) modified in their second and second-to-last lines, so that each
+/// diffs `2 * lines - 4` lines (its common first and last lines left out). At 100,002
+/// lines ten files diff exactly 2,000,000, and the scan stops at the eleventh; with
+/// one file shorter they diff 1,999,996, so the newer commit is scanned whole and
+/// matches, and the scan stops at the older one. A modified file that does not match
+/// (`big/a.txt`, first) is not counted. Then neither added nor deleted files are: 21
+/// files of 100,000 lines added, and then deleted, around a commit that matches.
+#[test]
+#[partial]
+#[unconfined]
+fn scans_stop_at_the_cap_on_lines_diffed_as_the_twins_do() {
+    for short in [0, 1] {
+        let label = format!("diffed {short}");
+        let mut repo = MemRepo::new();
+        let mut commits = Vec::new();
+        for (round, name) in ["a", "b"].into_iter().enumerate() {
+            repo.write("big/a.txt", &framed(100_002, &format!("other {name}"), &format!("end {name}")));
+            for i in 0..11 {
+                let lines = if i < short { 100_000 } else { 100_002 };
+                let first = format!("needle {name} {i}");
+                repo.write(&format!("big/f{i:02}.txt"), &framed(lines, &first, &format!("end {name}")));
+            }
+            commits.push(repo.commit_work(&format!("round {round}")));
+        }
+        let head = *commits.last().unwrap();
+        let mut c: Case = case(label.clone(), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone());
+        with_views(&mut c, |ours, theirs| {
+            let b = needle_scan(ours, theirs, &label);
+            assert!(b.truncated, "{label}");
+            if short == 0 {
+                assert!(b.items.is_empty(), "{label}");
+                assert_eq!(b.resume, Some(commits[1]), "{label}");
+            } else {
+                assert!(b.items.len() == 1 && b.items[0].oid == commits[1], "{label}");
+                assert_eq!(b.resume, Some(commits[0]), "{label}");
+            }
+        });
+    }
+    let mut repo = MemRepo::new();
+    for i in 0..21 {
+        repo.write(&format!("big/f{i:02}.txt"), &framed(100_000, &format!("needle {i}"), "end"));
+    }
+    let added = repo.commit_work("added");
+    repo.write("small.txt", b"needle\n");
+    let small = repo.commit_work("small");
+    for i in 0..21 {
+        repo.remove(&format!("big/f{i:02}.txt"));
+    }
+    let head = repo.commit_work("deleted");
+    let mut c: Case = case(String::from("added"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, vec![added, small, head]);
+    with_views(&mut c, |ours, theirs| {
+        let b = needle_scan(ours, theirs, "added");
+        assert!(!b.truncated && b.items.len() == 3, "added");
+    });
+}
+
+/// The cap on bytes read, counted over the whole scan: 129 files of exactly
+/// `DEFAULT_MAX_TEXT_BYTES` (2 MiB, still read), 64 added in one commit and 65 in the
+/// next. The newer one matches; after the older one's 63rd file the scan has read
+/// exactly 256 MiB and stops at its 64th.
+#[test]
+#[partial]
+#[unconfined]
+fn scans_stop_at_the_cap_on_bytes_read_as_the_twins_do() {
+    let mut repo = MemRepo::new();
+    let mut commits = Vec::new();
+    for (from, to) in [(0, 64), (64, 129)] {
+        for i in from..to {
+            let mut text = format!("needle {i}\n").into_bytes();
+            text.resize(DEFAULT_MAX_TEXT_BYTES as usize - 1, b'x');
+            text.push(b'\n');
+            repo.write(&format!("big/f{i:03}.txt"), &text);
+        }
+        commits.push(repo.commit_work(&format!("big {from}")));
+    }
+    let head = commits[1];
+    let mut c: Case = case(String::from("bytes"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone());
+    with_views(&mut c, |ours, theirs| {
+        let b = needle_scan(ours, theirs, "bytes");
+        assert!(b.truncated && b.items.len() == 1 && b.items[0].oid == head && b.resume == Some(commits[0]), "bytes");
+    });
+}
+
+/// A blob lost after the index was built: the change rows of `a.txt` have line counts,
+/// but its first version can no longer be read, so a scan skips those rows (and goes on
+/// to `b.txt`) and a blame of it fails, as the twin's do.
+#[test]
+#[partial]
+#[unconfined]
+fn scans_and_blames_with_a_blob_lost_since_the_index_are_the_twins() {
+    let mut repo = MemRepo::new();
+    let mut commits = Vec::new();
+    for round in 0..3 {
+        // Changed lines that the random words of `check_pickaxes` find.
+        let words = "price Price fn round 1 2 x fetch retry Shop a é //";
+        repo.write("a.txt", format!("needle a {} {words}\nfn x\n", round.min(1)).as_bytes());
+        repo.write("b.txt", format!("needle b {round} {words}\n}}\n").as_bytes());
+        commits.push(repo.commit_work(&format!("round {round}")));
+    }
+    let head = *commits.last().unwrap();
+    let mut c: Case = case(String::from("lost"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone());
+    let lost = b"needle a 0 price Price fn round 1 2 x fetch retry Shop a \xc3\xa9 //\nfn x\n";
+    c.repo.write_missing("a.txt", lost);
+    c.twin_repo.write_missing("a.txt", lost);
+    let mut met = Met::default();
+    with_views(&mut c, |ours, theirs| {
+        let b = needle_scan(ours, theirs, "lost");
+        assert!(!b.truncated && b.items.len() == 3, "lost");
+        // Every matching line of every commit, for a few needles.
+        let q = HistoryQuery::new();
+        let tq = twin_all(10);
+        let filter = Filter::build(ours, None, None, None, false).unwrap();
+        let twin_filter = exo_history::query::Filter::build(theirs, None, None, None, false).unwrap();
+        for needle in ["needle", "a 1", "price", "fn", "}", "zzz"] {
+            let a = scan_diffs(ours, &range_of(&q), &filter, &Needles::new(&[needle], false), None).unwrap();
+            let b = exo_history::pickaxe::scan_diffs(
+                theirs,
+                &exo_history::query::Range::of(&tq),
+                &twin_filter,
+                &exo_history::pickaxe::Needles::new(&[needle], false),
+                None,
+            )
+            .unwrap();
+            assert_eq!(a.items.len(), b.items.len(), "lost {needle}");
+            for (x, y) in a.items.iter().zip(b.items.iter()) {
+                assert_eq!((x.seq, &x.lines, x.count), (y.seq, &y.lines, y.count), "lost {needle}");
+            }
+            met.matched_lines += b.items.iter().map(|m| m.lines.len()).sum::<usize>();
+        }
+        // No expressions: every one of none matches, but no line does, so no commit.
+        let none: [&str; 0] = [];
+        let a = scan_diffs(ours, &range_of(&q), &filter, &Needles::new(&none, false), None).unwrap();
+        let b = exo_history::pickaxe::scan_diffs(
+            theirs,
+            &exo_history::query::Range::of(&tq),
+            &twin_filter,
+            &exo_history::pickaxe::Needles::new(&none, false),
+            None,
+        )
+        .unwrap();
+        assert!(a.items.is_empty() && b.items.is_empty() && !a.truncated && !b.truncated, "lost: no needles");
+        check_pickaxes(ours, theirs, &commits, 60, &mut Rng(0x6c6f_7374), "lost", &mut met);
+        check_blames(ours, theirs, &commits, 3, "lost", &mut met);
+    });
+    assert!(met.matched_lines > 10 && met.blames > 5, "{met:?}");
+    assert!(met.blame_refused.iter().any(|c| c == "not_found"), "{met:?}");
+}
+
+/// A blame cut under the default limits: a file of 300,000 lines changed at its second
+/// and its second-to-last line, so that the two diffs of its history hand 1,200,000
+/// lines to the line diff, past `BLAME_MAX_DIFF_LINES` (1,000,000).
+#[test]
+#[partial]
+#[unconfined]
+fn blames_cut_under_the_default_limits_as_the_twins_do() {
+    let mut repo = MemRepo::new();
+    let mut commits = Vec::new();
+    for (first, last) in [("one", "one"), ("two", "one"), ("two", "two")] {
+        repo.write("big.txt", &framed(300_000, first, last));
+        commits.push(repo.commit_work(first));
+    }
+    let head = *commits.last().unwrap();
+    let mut c: Case = case(String::from("blame cut"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone());
+    let mut met = Met::default();
+    with_views(&mut c, |ours, theirs| check_blames(ours, theirs, &commits, 2, "blame cut", &mut met));
+    assert!(met.blame_cut > 0, "{met:?}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn lines_and_needles_are_the_twins() {
+    // The twin's unit tests.
+    assert_eq!(split_lines(b""), Vec::<&[u8]>::new());
+    assert_eq!(split_lines(b"a\nb"), [b"a".as_slice(), b"b"]);
+    assert_eq!(split_lines(b"a\nb\n"), [b"a".as_slice(), b"b"]);
+    assert_eq!(split_lines(b"\n\n"), [b"".as_slice(), b""]);
+    assert_eq!(split_lines(b"a\r\n"), [b"a\r".as_slice()]);
+    let old = split_lines(b"a\nb\nc\nd\n");
+    let new = split_lines(b"a\nX\nY\nd\n");
+    assert_eq!(diff_work(&old, &new), 4);
+    assert_eq!(diff_work(&old, &old), 0);
+    assert_eq!(diff_work(&old, &[]), 4);
+    let longer = split_lines(b"a\nb\nc\nd\ne\n");
+    assert_eq!(diff_work(&old, &longer), 1);
+    // The common start is counted before the common end: no line twice.
+    let twice = split_lines(b"a\na\n");
+    let once = split_lines(b"a\n");
+    assert_eq!(diff_work(&twice, &once), 1);
+    let one = Needles::new(&["Price"], false);
+    assert_eq!(one.parts(), 1);
+    assert!(one.matches(0, "fn Price()"));
+    assert!(!one.matches(0, "fn price()"));
+    assert!(!one.matches(1, "Price"));
+    let words = Needles::new(&["Price", "ROUND"], true);
+    assert!(words.matches(0, "the price") && words.matches(1, "Round it"));
+    assert!(!words.matches(1, "the price"));
+    // Random texts and needles against the twin's.
+    let mut rng = Rng(0x6c69_6e65);
+    let pieces = ["a", "b", "\n", "\r", "\r\n", "İ", "ß", "Σ", "é", "É", "x\ny", "\u{0}", "\u{301}"];
+    for _ in 0..4_000 {
+        let mut text = String::new();
+        for _ in 0..rng.below(12) {
+            text.push_str(pieces[rng.below(pieces.len())]);
+        }
+        assert_eq!(split_lines(text.as_bytes()), exo_history::pickaxe::split_lines(text.as_bytes()), "{text:?}");
+        let mut needle = String::new();
+        for _ in 0..rng.below(3) {
+            needle.push_str(pieces[rng.below(pieces.len())]);
+        }
+        for ignore_case in [false, true] {
+            let ours = Needles::new(&[needle.as_str()], ignore_case);
+            let theirs = exo_history::pickaxe::Needles::new(&[needle.as_str()], ignore_case);
+            for part in 0..3 {
+                assert_eq!(
+                    ours.matches(part, &text),
+                    exo_history::pickaxe::LineMatch::matches(&theirs, part, &text),
+                    "{needle:?} in {text:?} {ignore_case}"
+                );
+            }
+        }
+    }
+}

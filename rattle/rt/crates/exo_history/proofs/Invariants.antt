@@ -28,7 +28,8 @@ from Rattle.exo_history_rt.crate.given use
     notes-find_signal-given, notes-find_path-given, notes-find_in_sorted-given, notes-sorted_distinct-given,
     notes-parse_u32-given, notes-note_ranges-given,
     rows-impl-Pool-search-given, rows-impl-KeyTable-search-given, rows-by_path-given, rows-by_key-given,
-    rows-merge_symkeys-given, rows-note_at-given
+    rows-merge_symkeys-given, rows-note_at-given,
+    blame-find_commit-given, pickaxe-diff_work-given
 from Rattle.exo_history_rt.specs.Codec use fnv, fnv_from
 from Rattle.exo_history_rt.specs.Notes use Inside
 from Rattle.std.contracts use string-String-read-Hidden
@@ -634,4 +635,21 @@ abbrev pub rows-note_at {𝓁} : rows-note_at-given {𝓁, _}
 rows-note_at = record {
   halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.notes.now);
   halve-measure = λ now. now.hi - now.lo;
+}
+
+-- ---- Blame and pickaxe (src/blame.rt, src/pickaxe.rt)
+
+abbrev pub blame-find_commit {𝓁} : blame-find_commit-given {𝓁, _}
+blame-find_commit = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.known.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub pickaxe-diff_work {𝓁} : pickaxe-diff_work-given {𝓁, _}
+pickaxe-diff_work = record {
+  prefix = λ now. (now.prefix ≤ length now.old.now) × (now.prefix ≤ length now.new.now);
+  prefix-measure = λ now. length now.old - now.prefix;
+  suffix = λ now. (now.prefix ≤ length now.old.now) × (now.prefix ≤ length now.new.now)
+    × (now.suffix + now.prefix ≤ length now.old.now) × (now.suffix + now.prefix ≤ length now.new.now);
+  suffix-measure = λ now. length now.old - now.suffix;
 }
