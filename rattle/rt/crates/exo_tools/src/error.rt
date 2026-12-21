@@ -124,3 +124,11 @@ pub fn with_number(before: &str, n: u64, after: &str) -> String {
     text.push_str(after);
     text
 }
+
+/// The error answer of the executor's error: what `exo_mcp_rt`'s `ToolError::to_json`
+/// gives (keys sorted, cut as the twin cuts it), printed, then [`capped`].
+pub fn executor_text(error: &exo_mcp_rt::ToolError) -> String
+    ensures bounded { length result ≤ 262144 }
+{
+    capped(exo_json_rt::to_string(&error.to_json()))
+}

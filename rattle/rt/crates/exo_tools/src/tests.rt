@@ -12,10 +12,64 @@ use crate::*;
 #[unconfined]
 #[partial]
 pub fn doc_of(text: &str) -> (Doc, usize) {
-    let value = exo_json::parse(text).unwrap();
+    let value = exo_json_rt::parse(text).unwrap();
     let mut doc = Doc::new();
     let at = crate::from_value(&value, &mut doc, 0);
     (doc, at)
+}
+
+// The tests hold the twins' values (`exo_json`, `exo_mcp`) and this crate takes
+// `exo_json_rt` and `exo_mcp_rt` ones. These move a value across through its JSON text,
+// which the two JSON crates print alike (exo_json_rt's differential suite).
+
+/// A twin value as an `exo_json_rt` value.
+#[unconfined]
+#[partial]
+pub fn rt_value(value: &exo_json::Value) -> exo_json_rt::Value {
+    exo_json_rt::parse(&exo_json::to_string(value)).unwrap()
+}
+
+/// A twin object as an `exo_json_rt` map.
+#[unconfined]
+#[partial]
+pub fn rt_map(map: &exo_json::Map) -> exo_json_rt::Map {
+    match rt_value(&exo_json::Value::Object(map.clone())) {
+        exo_json_rt::Value::Object(map) => map,
+        _ => unreachable!(),
+    }
+}
+
+/// An `exo_json_rt` value as a twin value.
+#[unconfined]
+#[partial]
+pub fn twin_value(value: &exo_json_rt::Value) -> exo_json::Value {
+    exo_json::parse(&exo_json_rt::to_string(value)).unwrap()
+}
+
+/// An `exo_json_rt` map as a twin object.
+#[unconfined]
+#[partial]
+pub fn twin_map(map: &exo_json_rt::Map) -> exo_json::Map {
+    match twin_value(&exo_json_rt::Value::Object(map.clone())) {
+        exo_json::Value::Object(map) => map,
+        _ => unreachable!(),
+    }
+}
+
+/// The twin's error as `exo_mcp_rt`'s, field by field.
+#[unconfined]
+#[partial]
+pub fn rt_error(error: &exo_mcp::ToolError) -> exo_mcp_rt::ToolError {
+    exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: rt_map(&error.extra) }
+}
+
+/// `exo_mcp_rt`'s error as the twin's, field by field.
+#[unconfined]
+#[partial]
+pub fn twin_error(error: &exo_mcp_rt::ToolError) -> exo_mcp::ToolError {
+    let mut out = exo_mcp::ToolError::new(&error.code, &error.message);
+    out.extra = twin_map(&error.extra);
+    out
 }
 
 #[unconfined]
@@ -63,7 +117,7 @@ fn doc_prints_as_exo_json_does() {
         let mut sorted = value.clone();
         sorted.sort_all_keys();
         assert_eq!(doc.canonical_text(at), exo_json::to_string(&sorted));
-        assert_eq!(crate::to_value(&doc, at, 0), value);
+        assert_eq!(exo_json_rt::to_string(&crate::to_value(&doc, at, 0)), exo_json::to_string(&value));
     }
 }
 
