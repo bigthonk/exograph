@@ -7,7 +7,8 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from std.List use append-nil, append_assoc
-from native.List use length-drop
+from native.List use get_elem?, length-drop, take-append-drop, drop-drop
+from native.Nat use mod-add-div, mul-le-mul_right, mul_assoc, mul_comm, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub leb128-small : (f v : ℕ) → v < 128 → leb128 f v ≡ [ v ]
@@ -63,3 +64,109 @@ reads-advances bytes at v next r reads got = go (rd 0 1 0 (drop at bytes)) refl 
       let moved : next ≡ at + found.1 = cc same in
       let dropped : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
       omega
+
+-- At byte 9 the scale is 2 ^ 63, so a value that fits in 64 bits has a payload of 0 or 1.
+nine-small : (i s w : ℕ) → s ≡ 128 ^ i → w * s < 2 ^ 64 → i ≡ 9 → w ≤ 1
+nine-small i s w si ws nine =
+  let s9 : s ≡ 9223372036854775808 = si ∙ ap (λ k. 128 ^ k) nine in
+  let ws9 : w * 9223372036854775808 < 2 ^ 64 = subst (λ t. w * t < 2 ^ 64) s9 ws in
+  omega
+
+rd-varint-small :
+    (i s acc w : ℕ) (rest : List ℕ) → s ≡ 128 ^ i → w * s < 2 ^ 64 → (i ≡ 0) ⊎ (0 < w) → w < 128
+    → rd i s acc (varint w ++ rest) ≡ Some (acc + w * s, i + length (varint w))
+rd-varint-small i s acc w rest si ws nz small =
+  let nine : i ≡ 9 → w ≤ 1 = nine-small i s w si ws in
+  rw (varint-small w small) (grind (nine, nz))
+
+-- The rest of a varint is read as its value times the scale.
+pub rd-varint-at :
+    (f i s acc w : ℕ) (rest : List ℕ) → w ≤ f → s ≡ 128 ^ i → i < 10 → w * s < 2 ^ 64 → (i ≡ 0) ⊎ (0 < w)
+    → rd i s acc (varint w ++ rest) ≡ Some (acc + w * s, i + length (varint w))
+rd-varint-at zero i s acc w rest wf si i10 ws nz = rd-varint-small i s acc w rest si ws nz omega
+rd-varint-at (suc f) i s acc w rest wf si i10 ws nz =
+  let cases : (w < 128) ⊎ (128 ≤ w) = omega in
+  elim cases [
+    inl small ↦ rd-varint-small i s acc w rest si ws nz small
+  | inr big ↦
+      let not9 : i ≢ 9 = λ e. absurd (let le1 : w ≤ 1 = nine-small i s w si ws e in omega) in
+      let si' : s * 128 ≡ 128 ^ suc i = ap (λ t. t * 128) si ∙ sym (pow-suc 128 i) in
+      let below : w / 128 * 128 ≤ w = omega in
+      let scaled : w / 128 * 128 * s ≤ w * s = mul-le-mul_right s below in
+      let regroup : w / 128 * (s * 128) ≡ w / 128 * 128 * s = grind (mul_comm, mul_assoc) in
+      let ws' : w / 128 * (s * 128) < 2 ^ 64 = omega in
+      let ih = rd-varint-at f (suc i) (s * 128) (acc + w % 128 * s) (w / 128) rest omega si' omega ws' (inr omega) in
+      rw (varint-big w big) (grind (ih, not9, mod-add-div w 128, regroup))
+  ]
+
+-- A read that succeeds took the varint of what it read, given bytes below 256.
+pub rd-canon :
+    (bs : List ℕ) (i s acc v n : ℕ) → rd i s acc bs ≡ Some (v, n) → ((k x : ℕ) → get_elem? bs k ≡ Some x → x < 256)
+    → (d : ℕ) × (v ≡ acc + d * s) × (take (n - i) bs ≡ varint d) × ((i ≡ 0) ⊎ (0 < d))
+rd-canon [] i s acc v n found bytes = absurd (cc found)
+rd-canon (b ∷ rest) i s acc v n found bytes =
+  let b256 : b < 256 = bytes 0 b refl in
+  let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+  elim cases [
+    inl small ↦
+      let nn : n ≡ suc i = grind (found, small) in
+      let vv : v ≡ acc + b * s = grind (found, small) in
+      let one : n - i ≡ 1 = omega in
+      let taken : take (n - i) (b ∷ rest) ≡ varint b = rw (one, varint-small b small) refl in
+      let zi : (i ≡ 0) ⊎ (0 < i) = omega in
+      let nz : (i ≡ 0) ⊎ (0 < b) = elim zi [ inl z ↦ inl z | inr p ↦ inr (grind (found, small, p)) ] in
+      (b, vv, taken, nz)
+  | inr big ↦
+      let deeper : rd (suc i) (s * 128) (acc + b % 128 * s) rest ≡ Some (v, n) = grind (found, big) in
+      let ih = rd-canon rest (suc i) (s * 128) (acc + b % 128 * s) v n deeper (λ k x e. bytes (suc k) x e) in
+      let positive : 0 < ih.0 = elim ih.3 [ inl z ↦ absurd omega | inr p ↦ p ] in
+      let bounds = rd-bounds rest (suc i) (s * 128) (acc + b % 128 * s) v n deeper in
+      let d : ℕ = b % 128 + 128 * ih.0 in
+      let dbig : 128 ≤ d = omega in
+      let vv : v ≡ acc + d * s = grind (ih.1) in
+      let step : n - i ≡ suc (n - suc i) = omega in
+      let dm : d % 128 + 128 ≡ b = omega in
+      let dd : d / 128 ≡ ih.0 = omega in
+      let taken : take (n - i) (b ∷ rest) ≡ varint d = rw (step, ih.2, varint-big d dbig, dm, dd) refl in
+      (d, vv, taken, inr omega)
+  ]
+
+pub get_elem?-drop : {A : Type 0} (n k : ℕ) (l : List A) → get_elem? (drop n l) k ≡ get_elem? l (n + k)
+get_elem?-drop zero k l = ap (get_elem? l) omega
+get_elem?-drop (suc n) k [] = refl
+get_elem?-drop (suc n) k (x ∷ l) =
+  let e : suc (n + k) ≡ suc n + k = omega in get_elem?-drop n k l ∙ ap (get_elem? (x ∷ l)) e
+
+-- What `get_varint` promises, from what its loop promises.
+pub reads-round-trip :
+    {E : Type 0} (bytes rest : List ℕ) (at v : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → v < 2 ^ 64 → drop at bytes ≡ varint v ++ rest
+    → r ≡ Ok (v, at + length (varint v))
+reads-round-trip bytes rest at v r reads fits dropped =
+  let read : rd 0 1 0 (drop at bytes) ≡ Some (0 + v * 1, 0 + length (varint v)) =
+      ap (rd 0 1 0) dropped ∙ rd-varint-at v 0 1 0 v rest omega refl omega omega (inl refl) in
+  let moved : ReadsAs (Some (0 + v * 1, 0 + length (varint v))) at r = subst (λ o. ReadsAs o at r) read reads in
+  grind (moved)
+
+pub reads-canonical :
+    {E : Type 0} (bytes : List ℕ) (at v next : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → ((k x : ℕ) → get_elem? bytes k ≡ Some x → x < 256)
+    → r ≡ Ok (v, next) → drop at bytes ≡ varint v ++ drop next bytes
+reads-canonical bytes at v next r reads small got = go (rd 0 1 0 (drop at bytes)) refl reads
+  where
+    go : (o : Option (ℕ × ℕ)) → rd 0 1 0 (drop at bytes) ≡ o → ReadsAs o at r → drop at bytes ≡ varint v ++ drop next bytes
+    go None _ never = absurd (never v next got)
+    go (Some found) e gives =
+      let same : Ok (v, next) ≡ Ok (found.0, at + found.1) = sym got ∙ gives in
+      let vv : v ≡ found.0 = cc same in
+      let moved : next ≡ at + found.1 = cc same in
+      let dropped_small : (k x : ℕ) → get_elem? (drop at bytes) k ≡ Some x → x < 256 =
+          λ k x h. small (at + k) x (sym (get_elem?-drop at k bytes) ∙ h) in
+      let c = rd-canon (drop at bytes) 0 1 0 found.0 found.1 e dropped_small in
+      let dv : c.0 ≡ v = grind (c.1, vv) in
+      let split : take found.1 (drop at bytes) ++ drop found.1 (drop at bytes) ≡ drop at bytes =
+          take-append-drop found.1 (drop at bytes) in
+      let z : found.1 - 0 ≡ found.1 = omega in
+      let taken : take found.1 (drop at bytes) ≡ varint v =
+          ap (λ m. take m (drop at bytes)) (sym z) ∙ c.2 ∙ ap varint dv in
+      sym split ∙ rw (taken, drop-drop found.1 at bytes, moved) refl

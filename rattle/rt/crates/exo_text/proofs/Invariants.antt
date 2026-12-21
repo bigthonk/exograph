@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_text_rt.crate.given use
-    ids-fnv1a_more-given, ids-put_varint-given, ids-get_varint-given, ids-is_ascending-given,
+    ids-fnv1a_more-given, ids-put_varint-given, ids-read_varint-given, ids-is_ascending-given,
     ids-put_ids-given, ids-get_ids-given, ids-intersect-given, ids-union-given, ids-difference-given,
     ids-is_subset-given, run-bytes_lt-given, run-parse_header-given, run-impl-Table-parse-given,
     run-impl-Table-find-given, run-check_data-given, run-parse_run-given, run-merge_runs-given,
@@ -38,8 +38,8 @@ ids-put_ids = record {
       ≡ now.args.out.old ++ id_list now.args.ids.now;
 }
 
-abbrev pub ids-get_varint {𝓁} : ids-get_varint-given {𝓁, _}
-ids-get_varint = record {
+abbrev pub ids-read_varint {𝓁} : ids-read_varint-given {𝓁, _}
+ids-read_varint = record {
   loop-i = λ now. (now.i ≤ 10)
       × (now.i < 10 → (now.value < now.scale) × (now.scale ≡ 128 ^ now.i)
           × (rd 0 1 0 (drop now.args.pos now.args.bytes.now)

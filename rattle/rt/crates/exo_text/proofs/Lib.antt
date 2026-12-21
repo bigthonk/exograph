@@ -4,8 +4,27 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Ids
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.exo_text_rt.crate.proofs.Ids use varint-small, varint-big, reads-advances
-from std.List use append-nil, append_assoc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_text_rt.crate.needs use
+    ids-get_varint-returns-clause-round_trip-goal, ids-get_varint-returns-clause-canonical-goal
+from Rattle.exo_text_rt.crate.proofs.Ids use
+    varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical
+from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances)
+
+pub ids-get_varint-returns-clause-round_trip {𝓁} : ids-get_varint-returns-clause-round_trip-goal {𝓁}
+ids-get_varint-returns-clause-round_trip known v rest fits dropped =
+  reads-round-trip known.args.bytes.now rest known.args.pos v known.read_varint.result
+    known.read_varint.ensures.reads fits dropped
+
+pub ids-get_varint-returns-clause-canonical {𝓁} : ids-get_varint-returns-clause-canonical-goal {𝓁}
+ids-get_varint-returns-clause-canonical known v next got =
+  let reads = known.read_varint.ensures.reads in
+  let bytes = known.args.bytes.now in
+  let advances = reads-advances bytes known.args.pos v next known.read_varint.result reads got in
+  ( advances.0
+  , advances.1
+  , reads-canonical bytes known.args.pos v next known.read_varint.result reads
+      (λ k x h. known.ranges.bytes-items k x h) got
+  )

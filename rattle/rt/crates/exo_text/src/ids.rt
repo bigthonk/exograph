@@ -79,8 +79,28 @@ pub fn put_varint(out: &mut Vec<u8>, value: u64)
 
 /// Reads one varint at `pos`: the value and the position after it. A varint that is
 /// cut short, longer than it needs to be, or past `u64` is `BadVarint`.
+///
+/// `round_trip`: the bytes [`put_varint`] writes are read back as their value.
+/// `canonical`: what is read is exactly the varint of the value read, so there is one
+/// spelling of each value.
 #[total]
 pub fn get_varint(bytes: &[u8], pos: usize) -> Result<(u64, usize), RunError>
+    ensures reads { twin.ReadsAs (twin.rd 0 1 0 (drop pos bytes.now)) pos result }
+    ensures round_trip {
+        (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop pos bytes.now ≡ twin.varint v ++ rest
+        → result ≡ Ok (v, pos + length (twin.varint v))
+    }
+    ensures canonical {
+        (v next : ℕ) → result ≡ Ok (v, next)
+        → (pos < next) × (next ≤ length bytes.now) × (drop pos bytes.now ≡ twin.varint v ++ drop next bytes.now)
+    }
+{
+    read_varint(bytes, pos)
+}
+
+/// The loop of [`get_varint`], with what it reads in terms of its twin `rd`.
+#[total]
+fn read_varint(bytes: &[u8], pos: usize) -> Result<(u64, usize), RunError>
     ensures reads { twin.ReadsAs (twin.rd 0 1 0 (drop pos bytes.now)) pos result }
 {
     let mut value: u64 = 0;
