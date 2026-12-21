@@ -1,8 +1,8 @@
 //! The web UI's API contract, `docs/contract/api-v1.json`, against the server.
 //!
-//! - The file's routes are the eight tools and `session`, each tool route's request is
-//!   that tool's input schema in `tools-v2.json`, every `$ref` resolves, and the HTTP
-//!   status of each error code is the one the server gives.
+//! - The file's tool routes are the eight tools, beside `session` and the read routes;
+//!   each tool route's request is that tool's input schema in `tools-v2.json`, every
+//!   `$ref` resolves, and the HTTP status of each error code is the one the server gives.
 //! - Real answers of every tool, at both verbosities, over a root with a repository of
 //!   two commits and notes with anchors, sources, a superseding line and relations, are
 //!   each a value of the response type the file names, checked strictly: a field the
@@ -131,11 +131,37 @@ fn the_routes_are_the_eight_tools_and_the_session() {
     let contract = Contract::load();
     let tools_v2: Value = serde_json::from_str(exograph::mcp::TOOLS_V2_JSON).unwrap();
     let routes = contract.doc["routes"].as_object().unwrap();
-    let mut names: Vec<&str> = routes.keys().map(String::as_str).collect();
-    names.retain(|n| *n != "session");
+    // The tool routes are exactly the tools; every other route (the session and the
+    // read routes of the views, design spec section 16) is served under /api/ and
+    // answers a type of the file.
+    let (mut names, others): (Vec<&str>, Vec<&str>) = routes
+        .keys()
+        .map(String::as_str)
+        .partition(|n| routes[*n].get("tool").is_some());
+    names.sort_unstable();
     let mut tools = TOOL_NAMES.to_vec();
     tools.sort_unstable();
-    assert_eq!(names, tools, "one route per tool, and the session");
+    assert_eq!(names, tools, "one route per tool");
+    assert!(others.contains(&"session"), "{others:?}");
+    for name in others {
+        let route = &routes[name];
+        assert!(TOOL_NAMES.iter().all(|t| *t != name), "{name}");
+        assert!(
+            route["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/api/") && p.len() > "/api/".len()),
+            "{name}"
+        );
+        assert!(
+            route.get("request").is_none(),
+            "{name}: only a tool takes a body"
+        );
+        contract.def(&contract.response_of(name));
+        if let Some(query) = route.get("query") {
+            let reference = query["$ref"].as_str().unwrap();
+            contract.def(reference.strip_prefix("#/$defs/").unwrap());
+        }
+    }
     for tool in TOOL_NAMES {
         let route = &routes[tool];
         assert_eq!(route["method"], "POST", "{tool}");

@@ -824,6 +824,148 @@ export type Session = {
   cut?: true;
 };
 
+/** GET /api/graph parameters. No vault: every readable vault with its count of notes, no notes or edges. vault: that vault's notes, paged. folder and cursor need vault. */
+export type GraphQuery = {
+  /** A day (YYYY-MM-DD) or an RFC 3339 time: count and draw the lines valid on that day. A ref or commit is 400. */
+  as_of?: string;
+  /** A vault the caller reads; any other is 404 not_found, worded as for one that does not exist. */
+  vault?: string;
+  /** A folder of the vault, as a clean relative path: the notes at or below it. */
+  folder?: string;
+  cursor?: string;
+};
+
+/** One derived note of the atlas. prov, kinds and categories count the lines shown (all, or those valid on as_of); drifted and superseded are current. */
+export type GraphNote = {
+  vault: VaultId;
+  path: string;
+  title: string;
+  /** Observation lines. */
+  lines: number;
+  /** Lines valid on as_of; without it, valid today, undated lines counted. */
+  valid_lines: number;
+  /** A line has a src: citation to a readable note. */
+  cites: boolean;
+  /** A line has a code:// anchor. */
+  anchored: boolean;
+  prov: {
+    stated: number;
+    inferred: number;
+    hunch: number;
+    none: number;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  /** Lines by author kind: ai counts ai and mixed authors; unknown counts in neither. */
+  kinds: {
+    human: number;
+    ai: number;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  categories: Array<string>;
+  /** Anchors whose drift is not none. */
+  drifted: number;
+  /** Lines a readable [supersedes] line replaces. */
+  superseded: number;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** relation: a note-to-note pointer other than src, supersedes and endorses, with its type as name. citation: a src: citation. anchor: a code:// anchor, to a repository. Both ends are readable. */
+export type GraphEdge = {
+  kind: 'relation' | 'citation' | 'anchor';
+  name?: string;
+  from: {
+    vault: VaultId;
+    note: string;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  to: {
+    vault?: VaultId;
+    note?: string;
+    repo?: string;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** GET /api/graph: what the Brain Atlas draws, over the vaults the caller reads, from the index. */
+export type Graph = {
+  vaults: Array<{
+    id: VaultId;
+    /** Derived notes in the vault, or in the folder. */
+    notes: number;
+    /** The notes of this page by top folder ("" for the vault's top), in path order. */
+    folders?: Array<{
+      path: string;
+      notes: Array<GraphNote>;
+      /** The server shortened this object to the byte cap (contract 3.2). */
+      cut?: true;
+    }>;
+    /** The vault's source notes, on the first page. */
+    sources?: Array<{
+      path: string;
+      title: string;
+      /** The server shortened this object to the byte cap (contract 3.2). */
+      cut?: true;
+    }>;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  }>;
+  reefs: Array<RepoRef>;
+  edges: Array<GraphEdge>;
+  /** Distinct valid_from and valid_to days of the lines in scope, oldest first. */
+  ticks: Array<string>;
+  resolved?: {
+    input: string;
+    date: string;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  };
+  more: boolean;
+  cursor?: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+export type ReviewKind = 'defect' | 'drift' | 'inference';
+
+/** GET /api/review parameters. */
+export type ReviewQuery = {
+  kind?: ReviewKind;
+  cursor?: string;
+  /** Items to a page; 50 when absent. */
+  limit?: number;
+};
+
+export type ReviewItem = {
+  kind: ReviewKind;
+  vault: VaultId;
+  note: string;
+  line_id: string;
+  reason: string;
+  /** The line as the note has it. */
+  text: string;
+  provenance: Provenance;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** GET /api/review: the review inbox of the vaults the caller reads (design spec 8.5): defects, then drift, then unreviewed inferences. */
+export type Review = {
+  /** Items in the queue the query names, on every page. */
+  total: number;
+  items: Array<ReviewItem>;
+  more: boolean;
+  cursor?: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
 export type ErrorCode =
   | 'invalid_argument'
   | 'not_found'
@@ -898,9 +1040,29 @@ export interface ToolResult {
   status: StatusResult;
 }
 
+/** The read routes of the views, each served at GET /api/<route> with its query in the query string. */
+export const GET_ROUTES = ['graph', 'review'] as const;
+
+/** One of the read routes. */
+export type GetRouteName = (typeof GET_ROUTES)[number];
+
+/** The query of each read route. */
+export interface GetQuery {
+  graph: GraphQuery;
+  review: ReviewQuery;
+}
+
+/** The answer of each read route. */
+export interface GetResult {
+  graph: Graph;
+  review: Review;
+}
+
 /** The path of each route. */
 export const ROUTES = {
   session: '/api/session',
+  graph: '/api/graph',
+  review: '/api/review',
   search: '/api/search',
   read: '/api/read',
   symbol: '/api/symbol',

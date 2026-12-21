@@ -6,6 +6,8 @@
 //! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
+//! GET  /api/graph       what the atlas draws: vaults, notes, sources, reefs, edges (graph)
+//! GET  /api/review      the review inbox: defects, drift, unreviewed inferences (review)
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
 //! ```
 //!
@@ -23,15 +25,26 @@
 //! 5.2). Its calls run one at a time, the others queued, as in an MCP session. At most
 //! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room.
 //!
+//! **Read routes.** `GET /api/graph` and `GET /api/review` answer what no tool returns
+//! in one call. Each is a function of a session opened for the request's caller
+//! ([`READ_ROUTES`]), run on a blocking thread like a tool call, with the caller's
+//! vault reach as the tools apply it ([`Ctx::vaults`]). They only read, so they leave
+//! the API session's read-set alone and do not wait for its turn.
+//!
 //! | File | Holds |
 //! |---|---|
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
+//! | [`graph`] | `GET /api/graph`, the atlas |
+//! | [`review`] | `GET /api/review`, the review inbox |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 
 pub mod assets;
+pub mod graph;
 pub mod local;
+pub mod review;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,12 +53,15 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use rmcp::model::{Implementation, Tool};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
+use super::cursor::HeadKey;
 use super::http::{Body, RequestAccess, json_response};
 use super::server::{CallSlots, Calls, Handler, SessionCalls, Shared, Signal, log};
 use super::{Ctx, TOOL_NAMES, readable_vaults, writable_vaults};
 use crate::error::Error;
 use crate::store::Root;
+use crate::util::{Oid, sha256};
 
 /// The version of `docs/contract/api-v1.json` this server speaks. A change that a UI
 /// built for this version could not read raises it, with a new contract file.
@@ -60,6 +76,16 @@ pub const API_BODY_LIMIT: usize = 4 * 1024 * 1024;
 pub const MAX_API_SESSIONS: usize = 64;
 /// An API session without a call for this long may be dropped to make room for another.
 pub const API_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
+/// The largest answer of a read route; a longer one is paged, or cut with `cut: true`.
+pub const READ_ANSWER_LIMIT: usize = 256 * 1024;
+/// The most read-route requests answered at once; more wait their turn.
+pub const MAX_RUNNING_READ_ROUTES: usize = 4;
+
+/// A read route: its answer to a query string, for the caller of the session.
+type ReadRoute = fn(&mut Ctx, Option<&str>) -> crate::error::Result<Value>;
+
+/// The read routes, `GET /api/<name>`: one line each.
+const READ_ROUTES: [(&str, ReadRoute); 2] = [("graph", graph::route), ("review", review::route)];
 
 /// Which server the API runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +165,8 @@ pub(crate) struct Api {
     slots: Arc<CallSlots>,
     tools: Arc<Vec<Tool>>,
     sessions: Mutex<HashMap<String, ApiSession>>,
+    /// Places for read-route requests ([`MAX_RUNNING_READ_ROUTES`]).
+    read_places: Arc<Semaphore>,
 }
 
 impl Api {
@@ -160,6 +188,7 @@ impl Api {
             slots,
             tools,
             sessions: Mutex::new(HashMap::new()),
+            read_places: Arc::new(Semaphore::new(MAX_RUNNING_READ_ROUTES)),
         }
     }
 
@@ -179,12 +208,23 @@ impl Api {
                 _ => not_allowed("GET, HEAD"),
             };
         }
+        if let Some((route, run)) = READ_ROUTES.iter().find(|(route, _)| *route == name) {
+            return match *request.method() {
+                Method::GET => {
+                    let query = request.uri().query().map(str::to_string);
+                    self.read(route, *run, query, caller).await
+                }
+                _ => not_allowed("GET"),
+            };
+        }
         if !TOOL_NAMES.contains(&name) {
+            let reads: Vec<&str> = READ_ROUTES.iter().map(|(route, _)| *route).collect();
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
-                    "no API route {path}; the routes are /api/session and /api/<tool> for the \
-                     tools {}",
+                    "no API route {path}; the routes are /api/session, /api/{{{}}} and \
+                     /api/<tool> for the tools {}",
+                    reads.join(","),
                     TOOL_NAMES.join(", ")
                 )),
             );
@@ -230,6 +270,55 @@ impl Api {
             )
             .await;
         match outcome {
+            Ok(answer) => json_answer(StatusCode::OK, &answer),
+            Err(error) => api_error(status_of(error.code()), &error),
+        }
+    }
+
+    /// A read route: `run` on a session of its own, opened for the caller with the
+    /// config read for this request, on a blocking thread, once one of
+    /// [`MAX_RUNNING_READ_ROUTES`] places is free. Counted among the server's calls, so
+    /// a closing server waits for it.
+    async fn read(
+        &self,
+        route: &'static str,
+        run: ReadRoute,
+        query: Option<String>,
+        caller: ApiCaller,
+    ) -> Response<Body> {
+        let Some(running) = self.running.enter() else {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &Error::internal("the server is stopping; the request was not answered"),
+            );
+        };
+        let Ok(place) = self.read_places.clone().acquire_owned().await else {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &Error::internal("the server is stopping; the request was not answered"),
+            );
+        };
+        let root = self.root.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _held = (running, place);
+            catch_unwind(AssertUnwindSafe(|| {
+                let mut root = root;
+                root.config.people = caller.access.config().people.clone();
+                root.config.agents = caller.access.config().agents.clone();
+                let who = caller.access.caller().clone();
+                let mut ctx = Ctx::open_as(root, Some(who), false)?;
+                run(&mut ctx, query.as_deref())
+            }))
+            .unwrap_or_else(|_| Err(Error::internal(format!("GET /api/{route} panicked"))))
+        })
+        .await
+        .unwrap_or_else(|join| {
+            Err(Error::internal(format!(
+                "GET /api/{route} did not finish: {join}"
+            )))
+        });
+        // What the client reads names files under the root, not where the root is.
+        match outcome.map_err(|e| super::without_root_paths(&self.root, e)) {
             Ok(answer) => json_answer(StatusCode::OK, &answer),
             Err(error) => api_error(status_of(error.code()), &error),
         }
@@ -405,6 +494,99 @@ async fn without_body(response: Response<Body>) -> Response<Body> {
     )
 }
 
+/// The head a read route's cursor is checked against: a digest of every note of the
+/// readable vaults as the index holds it (vault, path, checksum). A cursor expires
+/// (`cursor_expired`) once any of them changes, so an offset never lands in a list that
+/// has moved under it.
+pub(super) fn readable_notes_head(
+    catalog: &rusqlite::Connection,
+    readable: &[String],
+) -> crate::error::Result<Vec<HeadKey>> {
+    let mut text = Vec::new();
+    let mut stmt =
+        catalog.prepare("SELECT vault, path, checksum FROM note ORDER BY vault, path")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let vault: String = row.get(0)?;
+        if !readable.contains(&vault) {
+            continue;
+        }
+        text.extend_from_slice(vault.as_bytes());
+        text.push(0);
+        text.extend_from_slice(row.get::<_, String>(1)?.as_bytes());
+        text.push(0);
+        text.extend_from_slice(&row.get::<_, Vec<u8>>(2)?);
+        text.push(b'\n');
+    }
+    Ok(Oid::from_bytes(&sha256(&text))
+        .map(|digest| HeadKey::new("", "vault", digest))
+        .into_iter()
+        .collect())
+}
+
+/// The parameters of a read route's query string, percent-decoded. `invalid_argument`
+/// for a parameter not in `allowed`, one given twice or empty, or text that does not
+/// decode to UTF-8.
+pub fn query_args(
+    query: Option<&str>,
+    allowed: &[&str],
+) -> crate::error::Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for pair in query.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(key).ok_or_else(|| {
+            Error::invalid("query", format!("{key:?} is not percent-encoded UTF-8"))
+        })?;
+        let value = percent_decode(value)
+            .ok_or_else(|| Error::invalid(key.as_str(), "is not percent-encoded UTF-8"))?;
+        if !allowed.contains(&key.as_str()) {
+            return Err(Error::invalid(
+                key.as_str(),
+                format!(
+                    "is not a parameter of this route; it takes {}",
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        if value.is_empty() {
+            return Err(Error::invalid(
+                key.as_str(),
+                "is empty; leave it out instead",
+            ));
+        }
+        if out.insert(key.clone(), value).is_some() {
+            return Err(Error::invalid(key.as_str(), "is given more than once"));
+        }
+    }
+    Ok(out)
+}
+
+/// `text` with `%XX` escapes and `+` (a space, in a query) decoded; `None` when an
+/// escape is broken or the bytes are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// A failure of the API: `status`, and the error body of contract 3.3.
 fn api_error(status: StatusCode, error: &Error) -> Response<Body> {
     json_answer(status, &error.to_json())
@@ -481,6 +663,32 @@ mod tests {
         ] {
             assert!(!is_page(mcp), "{mcp}");
             assert!(!is_api(mcp), "{mcp}");
+        }
+    }
+
+    #[test]
+    fn a_query_string_is_its_parameters_or_refused() {
+        let allowed = ["vault", "as_of"];
+        let args = query_args(Some("vault=team%2Fplatform&as_of=2026-01-02"), &allowed).unwrap();
+        assert_eq!(args["vault"], "team/platform");
+        assert_eq!(args["as_of"], "2026-01-02");
+        assert!(query_args(None, &allowed).unwrap().is_empty());
+        assert!(query_args(Some(""), &allowed).unwrap().is_empty());
+        assert_eq!(
+            query_args(Some("vault=a+b%20c"), &allowed).unwrap()["vault"],
+            "a b c"
+        );
+        for bad in [
+            "other=1",
+            "vault=org&vault=org",
+            "vault=",
+            "vault",
+            "vault=%zz",
+            "vault=%e2%28",
+            "vault=%4",
+        ] {
+            let error = query_args(Some(bad), &allowed).unwrap_err();
+            assert_eq!(error.code(), "invalid_argument", "{bad}");
         }
     }
 

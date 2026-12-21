@@ -11,7 +11,8 @@
   },
   "requests": {
     "content_type": "a tool route takes POST with Content-Type: application/json, else 415; at most 4 MiB, else 413",
-    "methods": "session takes GET or HEAD, a tool route POST; another method is 405 with Allow",
+    "methods": "session takes GET or HEAD, graph and review GET, a tool route POST; another method is 405 with Allow",
+    "query": "graph and review take their parameters in the query string, percent-encoded, each at most once and not empty; an unknown, repeated or empty parameter is 400 invalid_argument on it",
     "unknown": "any other path under /api/ is 404 not_found"
   },
   "x-every-object-may-carry": {
@@ -25,6 +26,18 @@
       "method": "GET",
       "path": "/api/session",
       "response": {"$ref": "#/$defs/Session"}
+    },
+    "graph": {
+      "method": "GET",
+      "path": "/api/graph",
+      "query": {"$ref": "#/$defs/GraphQuery"},
+      "response": {"$ref": "#/$defs/Graph"}
+    },
+    "review": {
+      "method": "GET",
+      "path": "/api/review",
+      "query": {"$ref": "#/$defs/ReviewQuery"},
+      "response": {"$ref": "#/$defs/Review"}
     },
     "search": {
       "method": "POST",
@@ -899,6 +912,206 @@
           "type": "array",
           "items": {"type": "string"}
         }
+      },
+      "additionalProperties": false
+    },
+    "GraphQuery": {
+      "description": "GET /api/graph parameters. No vault: every readable vault with its count of notes, no notes or edges. vault: that vault's notes, paged. folder and cursor need vault.",
+      "type": "object",
+      "properties": {
+        "as_of": {
+          "description": "A day (YYYY-MM-DD) or an RFC 3339 time: count and draw the lines valid on that day. A ref or commit is 400.",
+          "type": "string"
+        },
+        "vault": {
+          "description": "A vault the caller reads; any other is 404 not_found, worded as for one that does not exist.",
+          "type": "string"
+        },
+        "folder": {
+          "description": "A folder of the vault, as a clean relative path: the notes at or below it.",
+          "type": "string"
+        },
+        "cursor": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphNote": {
+      "description": "One derived note of the atlas. prov, kinds and categories count the lines shown (all, or those valid on as_of); drifted and superseded are current.",
+      "type": "object",
+      "required": [
+        "vault",
+        "path",
+        "title",
+        "lines",
+        "valid_lines",
+        "cites",
+        "anchored",
+        "prov",
+        "kinds",
+        "categories",
+        "drifted",
+        "superseded"
+      ],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "path": {"type": "string"},
+        "title": {"type": "string"},
+        "lines": {"description": "Observation lines.", "type": "integer", "minimum": 0},
+        "valid_lines": {
+          "description": "Lines valid on as_of; without it, valid today, undated lines counted.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "cites": {"description": "A line has a src: citation to a readable note.", "type": "boolean"},
+        "anchored": {"description": "A line has a code:// anchor.", "type": "boolean"},
+        "prov": {
+          "type": "object",
+          "required": ["stated", "inferred", "hunch", "none"],
+          "properties": {
+            "stated": {"type": "integer", "minimum": 0},
+            "inferred": {"type": "integer", "minimum": 0},
+            "hunch": {"type": "integer", "minimum": 0},
+            "none": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "kinds": {
+          "description": "Lines by author kind: ai counts ai and mixed authors; unknown counts in neither.",
+          "type": "object",
+          "required": ["human", "ai"],
+          "properties": {
+            "human": {"type": "integer", "minimum": 0},
+            "ai": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "categories": {"type": "array", "items": {"type": "string"}},
+        "drifted": {"description": "Anchors whose drift is not none.", "type": "integer", "minimum": 0},
+        "superseded": {
+          "description": "Lines a readable [supersedes] line replaces.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphEdge": {
+      "description": "relation: a note-to-note pointer other than src, supersedes and endorses, with its type as name. citation: a src: citation. anchor: a code:// anchor, to a repository. Both ends are readable.",
+      "type": "object",
+      "required": ["kind", "from", "to"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["relation", "citation", "anchor"]},
+        "name": {"type": "string"},
+        "from": {
+          "type": "object",
+          "required": ["vault", "note"],
+          "properties": {"vault": {"$ref": "#/$defs/VaultId"}, "note": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "to": {
+          "type": "object",
+          "properties": {
+            "vault": {"$ref": "#/$defs/VaultId"},
+            "note": {"type": "string"},
+            "repo": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Graph": {
+      "description": "GET /api/graph: what the Brain Atlas draws, over the vaults the caller reads, from the index.",
+      "type": "object",
+      "required": ["vaults", "reefs", "edges", "ticks", "more"],
+      "properties": {
+        "vaults": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "notes"],
+            "properties": {
+              "id": {"$ref": "#/$defs/VaultId"},
+              "notes": {"description": "Derived notes in the vault, or in the folder.", "type": "integer", "minimum": 0},
+              "folders": {
+                "description": "The notes of this page by top folder (\"\" for the vault's top), in path order.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "notes"],
+                  "properties": {
+                    "path": {"type": "string"},
+                    "notes": {"type": "array", "items": {"$ref": "#/$defs/GraphNote"}}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "sources": {
+                "description": "The vault's source notes, on the first page.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "title"],
+                  "properties": {"path": {"type": "string"}, "title": {"type": "string"}},
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "reefs": {"type": "array", "items": {"$ref": "#/$defs/RepoRef"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/GraphEdge"}},
+        "ticks": {
+          "description": "Distinct valid_from and valid_to days of the lines in scope, oldest first.",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "resolved": {
+          "type": "object",
+          "required": ["input", "date"],
+          "properties": {"input": {"type": "string"}, "date": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "more": {"type": "boolean"},
+        "cursor": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "ReviewKind": {"type": "string", "enum": ["defect", "drift", "inference"]},
+    "ReviewQuery": {
+      "description": "GET /api/review parameters.",
+      "type": "object",
+      "properties": {
+        "kind": {"$ref": "#/$defs/ReviewKind"},
+        "cursor": {"type": "string"},
+        "limit": {"description": "Items to a page; 50 when absent.", "type": "integer", "minimum": 1, "maximum": 200}
+      },
+      "additionalProperties": false
+    },
+    "ReviewItem": {
+      "type": "object",
+      "required": ["kind", "vault", "note", "line_id", "reason", "text", "provenance"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/ReviewKind"},
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"type": "string"},
+        "line_id": {"type": "string"},
+        "reason": {"type": "string"},
+        "text": {"description": "The line as the note has it.", "type": "string"},
+        "provenance": {"$ref": "#/$defs/Provenance"}
+      },
+      "additionalProperties": false
+    },
+    "Review": {
+      "description": "GET /api/review: the review inbox of the vaults the caller reads (design spec 8.5): defects, then drift, then unreviewed inferences.",
+      "type": "object",
+      "required": ["total", "items", "more"],
+      "properties": {
+        "total": {"description": "Items in the queue the query names, on every page.", "type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/ReviewItem"}},
+        "more": {"type": "boolean"},
+        "cursor": {"type": "string"}
       },
       "additionalProperties": false
     },
