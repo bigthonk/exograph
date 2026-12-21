@@ -117,6 +117,7 @@ pub fn count_lines(bytes: &[u8]) -> u64
 pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     ensures bounded { result.work ≤ limits.max_work }
     ensures lines_cut { result.cut ≡ Some types.Lines → result.work ≡ 0 }
+    ensures work_cut { result.cut ≡ Some types.Work → result.work ≡ limits.max_work }
     ensures lines_over {
         result.cut ≡ Some types.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
@@ -169,6 +170,7 @@ pub(crate) fn raw_diff(
 ) -> (Vec<RawHunk>, Option<Cut>, u64)
     ensures bounded { result.2 ≤ max_work }
     ensures lines_cut { result.1 ≡ Some types.Lines → result.2 ≡ 0 }
+    ensures work_cut { result.1 ≡ Some types.Work → result.2 ≡ max_work }
     ensures lines_over {
         result.1 ≡ Some types.Lines → (m : ℕ) → max_lines ≡ Some m →
             m < length input.now.before + length input.now.after
@@ -241,6 +243,7 @@ fn mark(
     budget: &mut Budget,
 ) -> Result<(), Stop>
     ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {
     histogram::diff(
         &input.before,

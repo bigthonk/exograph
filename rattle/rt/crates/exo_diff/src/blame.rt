@@ -262,10 +262,8 @@ fn process_change<C: Copy + Eq>(
     hunk: Option<Unblamed<C>>,
     change: Option<Change>,
 ) -> Result<(Option<Unblamed<C>>, Option<Change>), Stop>
-    ensures progress {
-        (pair : _) → result ≡ Ok pair →
-            (pair.0 ≡ None) ⊎ (pair.1 ≡ None) ⊎ (hunk ≡ None) ⊎ (change ≡ None)
-    }
+    ensures progress { (pair : _) → result ≡ Ok pair → (pair.0 ≡ None) ⊎ (pair.1 ≡ None) }
+    ensures drained { (pair : _) → change ≡ None → result ≡ Ok pair → pair.0 ≡ None }
 {
     let hunk = match hunk {
         Some(hunk) => hunk,
@@ -425,10 +423,8 @@ pub(crate) fn process_changes<C: Copy + Eq>(
             if hunk.is_none() {
                 break;
             }
-            // A hunk that is still here used up its change. Both left would not move.
-            if change.is_some() {
-                return Err(Stop::Internal);
-            }
+            // A hunk that is still here used up its change (`progress`).
+            prove! { change ≡ None };
             match changes.get(next) {
                 Some(c) => {
                     change = Some(*c);
@@ -438,9 +434,8 @@ pub(crate) fn process_changes<C: Copy + Eq>(
                     // No change left: the next step passes the rest of the hunk on.
                     let (rest, _) =
                         process_change(&mut out, &mut offset, suspect, parent, hunk, None)?;
-                    if rest.is_some() {
-                        return Err(Stop::Internal);
-                    }
+                    // With no change, the hunk is passed on whole (`drained`).
+                    prove! { rest ≡ None };
                     break;
                 }
             }

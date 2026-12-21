@@ -56,6 +56,7 @@ fn checked_diff(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     }
     ensures bounded { result.work ≤ limits.max_work }
     ensures lines_cut { result.cut ≡ Some types.hunks-Cut.Lines → result.work ≡ 0 }
+    ensures work_cut { result.cut ≡ Some types.hunks-Cut.Work → result.work ≡ limits.max_work }
     ensures lines_over {
         result.cut ≡ Some types.hunks-Cut.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
@@ -97,6 +98,7 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     }
     ensures bounded { result.work ≤ limits.max_work }
     ensures lines_cut { result.cut ≡ Some types.hunks-Cut.Lines → result.work ≡ 0 }
+    ensures work_cut { result.cut ≡ Some types.hunks-Cut.Work → result.work ≡ limits.max_work }
     ensures lines_over {
         result.cut ≡ Some types.hunks-Cut.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
