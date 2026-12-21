@@ -157,12 +157,12 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 `src/tests.rt` builds each input with both crates and compares them:
 
 - the encoded bytes;
-- every count, row and accessor;
+- every count, row and accessor, including the `file`, `symbol` and `site` records;
 - every error.
 
 | Test | What it checks |
 |---|---|
-| `hand_written_inputs_build_the_twins_graph` | 5 hand-written snapshots. |
+| `hand_written_inputs_build_the_twins_graph` | 6 hand-written snapshots. One uses hostile names and paths: non-ASCII, NUL, empty names, `..` and `//`. |
 | `generated_inputs_build_the_twins_graph` | 200 generated snapshots (xorshift). |
 | `the_same_input_in_any_order_builds_the_same_bytes` | Shuffled facts and tree entries. |
 | `input_that_a_key_forbids_is_the_twins_error` | Duplicate paths, blobs and local ids. |
@@ -172,6 +172,10 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 | `counts_that_do_not_fit_the_length_agree_with_the_twin` | Header counts against the body length. |
 | `a_damaged_body_with_a_good_checksum_agrees_with_the_twin` | Changes resealed with a valid checksum. |
 | `none_is_the_largest_word` | `NONE = u32::MAX`. |
+
+The twin's reference fixtures (`reference_rows`) are private to its crate, so these tests
+cannot read them. The tests also do not cover edges that a caller passes out of the linker's
+order, because the twin's `build` never takes edges.
 
 ## Library gaps
 

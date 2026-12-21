@@ -7,7 +7,7 @@
 #![dialect(Rust)]
 
 use crate::codec::{decode, encode, fnv1a, DecodeError};
-use crate::csr::{Graph, NONE};
+use crate::csr::{FileRec, Graph, SiteRec, SymRec, NONE};
 use crate::facts::{BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
 
 // ---- Converting the twin's inputs ----
@@ -397,7 +397,65 @@ fn hand_inputs() -> Vec<(exo_graph::Snapshot, Vec<exo_graph::BlobFacts>)> {
         hand("x/a.h", "c", &[("function", "run"), ("function", "stop")], &[]),
         hand("y/b.c", "c", &[("function", "stop")], &[("call", "run", None)]),
     ]));
+    // Hostile names and paths: non-ASCII, NUL, spaces, empty names, `..` and `//`.
+    all.push(by_hand(&[
+        hand("dir/ünï cødé.py", "python", &[("function", "naïve"), ("function", "名前")], &[("call", "名前", Some(0)), ("call", "naïve", None)]),
+        hand("a\u{0}b/c.py", "py\u{0}", &[("function", "\u{0}"), ("function", "")], &[("call", "\u{0}", Some(0)), ("call", "", Some(1))]),
+        hand("../../etc/passwd", "", &[("function", "x y")], &[("call", "x y", None), ("call", "名前", None)]),
+        hand("dir//double.rs", "rust", &[("function", "naïve")], &[("call", "naïve", Some(0))]),
+        hand("z/\u{FFFF}\u{10FFFF}.rs", "rust", &[("function", "\u{10FFFF}")], &[("call", "\u{10FFFF}", Some(0))]),
+    ]));
     all
+}
+
+/// The same record on both sides.
+#[unconfined]
+fn same_file(native: Option<&FileRec>, twin: Option<&exo_graph::FileRec>) -> bool {
+    match (native, twin) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.path == b.path && a.lang == b.lang && a.blob == b.blob,
+        _ => false,
+    }
+}
+
+#[unconfined]
+fn same_symbol(native: Option<&SymRec>, twin: Option<&exo_graph::SymRec>) -> bool {
+    match (native, twin) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.file == b.file
+                && a.parent == b.parent
+                && a.kind == b.kind
+                && a.name == b.name
+                && a.qname == b.qname
+                && a.signature == b.signature
+                && a.start_line == b.start_line
+                && a.end_line == b.end_line
+                && a.start_byte == b.start_byte
+                && a.end_byte == b.end_byte
+                && a.doc_start == b.doc_start
+                && a.doc_end == b.doc_end
+        }
+        _ => false,
+    }
+}
+
+#[unconfined]
+fn same_site(native: Option<&SiteRec>, twin: Option<&exo_graph::SiteRec>) -> bool {
+    match (native, twin) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.file == b.file
+                && a.local_id == b.local_id
+                && a.kind == b.kind
+                && a.name == b.name
+                && a.enclosing == b.enclosing
+                && a.line == b.line
+                && a.start_byte == b.start_byte
+                && a.end_byte == b.end_byte
+        }
+        _ => false,
+    }
 }
 
 /// Both sides build the input; the native graph must equal the twin's, byte for byte and
@@ -433,6 +491,7 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
     while node < native.symbol_count() + 2 {
         assert!(native.sites_to(node) == twin.sites_to(node));
         assert!(native.sites_in(node) == twin.sites_in(node));
+        assert!(same_symbol(native.symbol(node), twin.symbol(node)));
         node += 1;
     }
     let mut site = 0;
@@ -440,6 +499,7 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
         let (targets, tiers) = twin.site_edges(site);
         assert!(native.site_targets(site) == targets);
         assert!(native.site_tiers(site) == tiers);
+        assert!(same_site(native.site(site), twin.site(site)));
         site += 1;
     }
     let mut file = 0;
@@ -450,6 +510,7 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
         assert_eq!(native.file_symbols(file), twin.file_symbols(file));
         assert_eq!(native.file_sites(file), twin.file_sites(file));
         assert!(native.path(file) == twin.path(file));
+        assert!(same_file(native.file(file), twin.file(file)));
         file += 1;
     }
     let mut id = 0;
@@ -463,6 +524,11 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
     // every symbol exactly once. The twin keeps its by_name private to its crate.
     let by_name = native.symbols_by_name();
     assert_eq!(by_name.len(), native.symbol_count() as usize);
+    let mut k = 0;
+    while k < by_name.len() {
+        assert!(native.symbol(by_name[k]).is_some());
+        k += 1;
+    }
     let mut k = 1;
     while k < by_name.len() {
         let a = native.symbol(by_name[k - 1]).unwrap().name;
