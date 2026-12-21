@@ -26,7 +26,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `names.rt` | `is_note_path`, `named` (the note a call names: path, path without `.md`, title, title ignoring case) | the note found is `NoteSeen`; every candidate of an ambiguity is `Shown` |
 | `citing.rt` | `notes_citing`, `notes_citing_repos` (the lines whose anchors point at code) | every place returned is `Shown` |
 | `readset.rt` | `read_set` (a write's lines and what it read), `anchors`, `AnchorAt`, `ReadSet` | every place is `Shown`; a read-set's ids and reads are the columns of a `Visible` write and its read-set rows (`ReadSetOf`); each anchor is the columns of a link of a `NoteSeen` note (`AnchorOf`) |
-| `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group` | none (each query's clause covers its answer) |
+| `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group`; `name_of` | `name_of`'s result is a run of the identity (`Within`); otherwise each query's clause covers its answer |
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
 | `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf`; keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
@@ -335,8 +335,8 @@ No goal is open. What the contracts leave unsaid:
   that the note is of that vault), or that a query lists every line it should. A
   place's lines are not tied to a row (they are the caller's span or the line asked
   for). Nothing is proved of an error's message: it is built from the caller's own
-  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain` and
-  `read`) the path of the note `named` found, which is `NoteSeen` (read in review); from no
+  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain`,
+  `read` and `links`) the path of the note `named` found, which is `NoteSeen` (read in review); from no
   other string by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
   `owners` are exactly the pieces the twin gives (split, sorted and made unique by
@@ -606,29 +606,29 @@ over 30,000 errors (136 of them "cannot be read"). Planted bugs caught: a text t
 is not UTF-8 copied as it is, `truncated` false for a span cut to one line, anchors
 past the span's end.
 
-In `tests/links.rt`, for every chain, `links` for 687 subjects: every note by path,
-with no vault and in `team/platform`, with up to four of its line ids and a missing
-one; titles and missing names; and code at 7 repository ids, every anchored path,
+In `tests/links.rt`, for every chain, `links` for 759 subjects: every note by path,
+with no vault, in `team/platform` and in `person/alex`, with up to four of its line
+ids and a missing one; titles and missing names; and code at 7 repository ids, every anchored path,
 directories and none, and every fragment and none. Each is asked in six ways (both
 directions in detail, each direction alone with and without detail, neither), for
 the same links, every field (kind, start, end, depth, name, anchor, author, text), or
 the same error. For each answer it also compares `link_groups` by `kind`, `repo`,
 `tier`, `author`, `drift` and two bad names, `link_groups_by_drift` with states of
 every kind (one link short, as many and one more), and `abbreviated_anchor` and
-`pin_anchor` (at whole ids of 40 and of 64 digits) on each link. Over 29,000 answers
-agree, with 1,434 anchor, 4,026 relation and 2,478 evidence links; 4,584 note ends,
-2,751 code ends, 510 commit ends and 93 repository ends (abbreviated commits); 5,285
-texts and 7,671 authors; author groups with keys and abbreviated anchors are counted.
+`pin_anchor` (at whole ids of 40 and of 64 digits) on each link. Over 30,000 answers
+agree, with 1,560 anchor, 5,484 relation and 3,219 evidence links; 6,675 note ends,
+2,895 code ends, 582 commit ends and 111 repository ends (abbreviated commits); 6,830
+texts and 9,465 authors; author groups with keys and abbreviated anchors are counted.
 `links_walk`, for 4 chains, every note subject (with and without line ids) and a
 seventh of the code subjects besides the bare ones, and 5 kind filters, is asked at
 seven (depth, directions, detail) settings: (0, both), (1, neither), (2, both, in
 detail), (3, outgoing), (4, incoming, in detail), (5, both) and (9, incoming), the
-odd depths for every second subject. It gives the same links (13,825 walks, 5,913
+odd depths for every second subject. It gives the same links (15,855 walks, 11,147
 links past depth 2); `line_texts` of every start and note end of a walk, and of the
 start with no lines, line 0 and a line past the end, gives the same texts (over
-31,000 texts and 71,000 `None`s). The same places, and the walk's links grouped by
+55,000 texts and 147,000 `None`s). The same places, and the walk's links grouped by
 author, are also handed to the gate of `person:bob`, which agrees with the twin's
-(3,122 walks where it withholds a text the walk's gate gave). `json_string` agrees
+(4,182 walks where it withholds a text the walk's gate gave). `json_string` agrees
 with a copy of the twin's loop over characters (the twin's function is private to
 its module) on every ASCII character and on strings past ASCII. The root adds
 `misc/ties.md`, so that the order's last keys decide: a line that cites a note and
@@ -662,7 +662,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,261 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,994 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,995 |
 | Specs (`specs/*.antt`) | 438 |
 | Proofs (`proofs/*.antt`) | 1,015 |
 

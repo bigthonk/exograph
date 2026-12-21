@@ -178,6 +178,7 @@ fn subjects(bytes: &[u8]) -> Vec<Subject> {
         }
         out.push(Subject::Note(None, path.clone(), None));
         out.push(Subject::Note(Some("team/platform"), path.clone(), None));
+        out.push(Subject::Note(Some("person/alex"), path.clone(), None));
         for line_id in ids {
             out.push(Subject::Note(None, path.clone(), Some(line_id)));
         }
