@@ -1,0 +1,684 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_git`, give the same
+//! answers on the same inputs: every result, every field, and every error's kind and text.
+//! The twin's crate root is a `.rs` file, so it is unconfined, and so are these tests. They
+//! are in the Rust dialect and `#[partial]`: their counters check at run time.
+//!
+//! Inputs: exhaustive short strings where the rules are local (ref names, hex digits, loose
+//! headers), objects that git writes with every byte damaged and every length cut, and
+//! pseudo-random inputs from a fixed seed, biased to the bytes each parser looks for, so
+//! that a failure repeats.
+
+#![dialect(Rust)]
+
+use crate::*;
+
+/// A fixed-seed xorshift64, so that every run tests the same inputs.
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    #[partial]
+    #[unconfined]
+    fn next(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+
+    #[partial]
+    #[unconfined]
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    /// One of `alphabet` most of the time, else any byte.
+    #[partial]
+    #[unconfined]
+    fn byte(&mut self, alphabet: &[u8]) -> u8 {
+        let r = self.next();
+        if r % 5 == 0 || alphabet.is_empty() {
+            (r >> 8) as u8
+        } else {
+            alphabet[((r >> 8) % alphabet.len() as u64) as usize]
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    fn bytes(&mut self, alphabet: &[u8], max_len: u64) -> Vec<u8> {
+        let len = self.below(max_len + 1);
+        let mut out = Vec::new();
+        for _ in 0..len {
+            out.push(self.byte(alphabet));
+        }
+        out
+    }
+
+    /// `bytes` with one to three bytes changed, cut or doubled.
+    #[partial]
+    #[unconfined]
+    fn mutate(&mut self, bytes: &[u8], alphabet: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let n = 1 + self.below(3);
+        for _ in 0..n {
+            if out.is_empty() {
+                out.push(self.byte(alphabet));
+                continue;
+            }
+            let at = self.below(out.len() as u64) as usize;
+            match self.below(4) {
+                0 => out[at] = self.byte(alphabet),
+                1 => {
+                    out.remove(at);
+                }
+                2 => {
+                    let b = self.byte(alphabet);
+                    out.insert(at, b);
+                }
+                _ => out.truncate(at),
+            }
+        }
+        out
+    }
+}
+
+// ---- Comparing results
+
+#[partial]
+#[unconfined]
+fn same_error(a: &Error, b: &exo_git::Error) -> bool {
+    match (a, b) {
+        (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => *x == y.as_str(),
+        (Error::TooLarge(x), exo_git::Error::TooLarge(_)) => !x.is_empty(),
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_kind(a: Kind, b: exo_git::Kind) -> bool {
+    a.name() == b.name()
+}
+
+#[partial]
+#[unconfined]
+fn same_oid(a: &Oid, b: &exo_git::Oid) -> bool {
+    a.as_bytes() == b.as_bytes() && a.kind().name() == b.kind().name() && a.to_hex() == b.to_hex()
+}
+
+#[partial]
+#[unconfined]
+fn same_opt_oid(a: &Option<Oid>, b: &Option<exo_git::Oid>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => same_oid(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_entries(a: &[TreeEntry], b: &[exo_git::TreeEntry]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (x, y) in a.iter().zip(b.iter()) {
+        if x.name != y.name
+            || x.mode != y.mode
+            || !same_oid(&x.oid, &y.oid)
+            || x.is_tree() != y.is_tree()
+            || x.is_gitlink() != y.is_gitlink()
+            || x.is_symlink() != y.is_symlink()
+            || x.has_sound_name() != y.has_sound_name()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[partial]
+#[unconfined]
+fn same_signature(a: &Option<Signature>, b: &Option<exo_git::Signature>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.name == y.name && x.email == y.email && x.time == y.time && x.tz_minutes == y.tz_minutes,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+// ---- One input through both crates
+
+#[partial]
+#[unconfined]
+fn check_ids(input: &[u8]) {
+    let ours = Oid::from_hex_bytes(input);
+    let theirs = exo_git::Oid::from_hex_bytes(input);
+    assert!(same_opt_oid(&ours, &theirs), "from_hex_bytes {input:?}");
+    assert!(same_opt_oid(&Oid::from_bytes(input), &exo_git::Oid::from_bytes(input)), "from_bytes {input:?}");
+    if let Ok(text) = std::str::from_utf8(input) {
+        assert!(same_opt_oid(&Oid::from_hex(text), &exo_git::Oid::from_hex(text)), "from_hex {text:?}");
+        let p = Prefix::from_hex(text);
+        let q = exo_git::Prefix::from_hex(text);
+        assert_eq!(p.is_some(), q.is_some(), "Prefix::from_hex {text:?}");
+        if let (Some(p), Some(q)) = (p, q) {
+            assert_eq!(p.hex_len(), q.hex_len());
+            assert_eq!(p.to_hex(), q.to_hex());
+            assert_eq!(p.first_byte(), q.first_byte());
+            check_prefix(&p, &q, input);
+        }
+    }
+    match (Kind::from_name(input), exo_git::Kind::from_name(input)) {
+        (Some(a), Some(b)) => assert!(same_kind(a, b)),
+        (None, None) => {}
+        _ => assert!(false, "Kind::from_name {input:?}"),
+    }
+}
+
+/// An abbreviation against ids near it: each id it abbreviates, with one digit changed,
+/// and cut short.
+#[partial]
+#[unconfined]
+fn check_prefix(p: &Prefix, q: &exo_git::Prefix, seed: &[u8]) {
+    let hex = p.to_hex();
+    for width in [40usize, 64] {
+        for fill in [b'0', b'7', b'f'] {
+            let mut id = hex.as_bytes().to_vec();
+            while id.len() < width {
+                id.push(fill);
+            }
+            id.truncate(width);
+            for at in 0..=id.len().min(hex.len() + 1) {
+                let mut changed = id.clone();
+                if at < changed.len() {
+                    changed[at] = if changed[at] == b'0' { b'9' } else { b'0' };
+                }
+                for candidate in [&id, &changed] {
+                    if let (Some(a), Some(b)) = (Oid::from_hex_bytes(candidate), exo_git::Oid::from_hex_bytes(candidate)) {
+                        assert_eq!(p.matches(&a), q.matches(&b), "{seed:?} {candidate:?}");
+                        assert_eq!(p.cmp_id(a.as_bytes()), q.cmp_id(b.as_bytes()));
+                        for cut in [0usize, 1, 2, 10, 19, 20] {
+                            let raw = &a.as_bytes()[..cut.min(a.as_bytes().len())];
+                            assert_eq!(p.cmp_id(raw), q.cmp_id(raw), "{seed:?} cut {cut}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_loose(input: &[u8]) {
+    match (parse_loose_header(input), exo_git::parse_loose_header(input)) {
+        (Ok((k, s, h)), Ok((k2, s2, h2))) => assert!(same_kind(k, k2) && s == s2 && h == h2, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_loose_header {input:?}"),
+    }
+    match (parse_loose(input), exo_git::parse_loose(input)) {
+        (Ok((k, body)), Ok((k2, body2))) => assert!(same_kind(k, k2) && body == body2, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_loose {input:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_objects(input: &[u8]) {
+    match (parse_commit(input), exo_git::parse_commit(input)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.tree, &b.tree), "{input:?}");
+            assert_eq!(a.parents.len(), b.parents.len());
+            for (x, y) in a.parents.iter().zip(b.parents.iter()) {
+                assert!(same_oid(x, y));
+            }
+            assert_eq!(a.author, b.author);
+            assert_eq!(a.committer, b.committer);
+            assert_eq!(a.encoding, b.encoding);
+            assert_eq!(a.extra, b.extra);
+            assert_eq!(a.message, b.message);
+            assert!(same_signature(&a.author(), &b.author()));
+            assert!(same_signature(&a.committer(), &b.committer()));
+            assert_eq!(a.time(), b.time());
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_commit {input:?}"),
+    }
+    match (parse_tag(input), exo_git::parse_tag(input)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.target, &b.target) && same_kind(a.target_kind, b.target_kind));
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.tagger, b.tagger);
+            assert_eq!(a.message, b.message);
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_tag {input:?}"),
+    }
+    assert!(same_signature(&parse_signature(input), &exo_git::parse_signature(input)), "parse_signature {input:?}");
+}
+
+/// The twin's private `by_name` (its `walk.rs`), over the twin's entries, line for line.
+#[partial]
+#[unconfined]
+fn twin_by_name(entries: Vec<exo_git::TreeEntry>, skip_gitlinks: bool) -> Vec<exo_git::TreeEntry> {
+    let mut kept: Vec<exo_git::TreeEntry> = Vec::new();
+    for e in entries {
+        if e.has_sound_name() && !(skip_gitlinks && e.is_gitlink()) {
+            kept.push(e);
+        }
+    }
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out: Vec<exo_git::TreeEntry> = Vec::new();
+    for e in kept {
+        let same = match out.last() {
+            Some(last) => last.name == e.name,
+            None => false,
+        };
+        if same {
+            out.pop();
+        }
+        out.push(e);
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn check_tree(input: &[u8]) {
+    for hash in [HashKind::Sha1, HashKind::Sha256] {
+        let twin_hash = if hash == HashKind::Sha1 { exo_git::HashKind::Sha1 } else { exo_git::HashKind::Sha256 };
+        match (parse_tree(input, hash), exo_git::parse_tree(input, twin_hash)) {
+            (Ok(a), Ok(b)) => {
+                assert!(same_entries(&a, &b), "parse_tree {input:?}");
+                for skip in [false, true] {
+                    let ours = by_name(a.clone(), skip);
+                    let theirs = twin_by_name(b.clone(), skip);
+                    assert!(same_entries(&ours, &theirs), "by_name {input:?}");
+                }
+            }
+            (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+            _ => assert!(false, "parse_tree {input:?}"),
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_refs(input: &[u8]) {
+    match (parse_ref_file(input), exo_git::parse_ref_file(input)) {
+        (Ok(RefValue::Direct(a)), Ok(exo_git::RefValue::Direct(b))) => assert!(same_oid(&a, &b), "{input:?}"),
+        (Ok(RefValue::Symbolic(a)), Ok(exo_git::RefValue::Symbolic(b))) => assert_eq!(a, b, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_ref_file {input:?}"),
+    }
+    match (parse_packed_refs(input), exo_git::parse_packed_refs(input)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{input:?}");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert_eq!(x.name, y.name);
+                assert!(same_oid(&x.oid, &y.oid));
+                assert!(same_opt_oid(&x.peeled, &y.peeled));
+            }
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_packed_refs {input:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_ref_name(name: &str) {
+    assert_eq!(is_safe_ref_name(name), exo_git::is_safe_ref_name(name), "is_safe_ref_name {name:?}");
+    assert_eq!(ref_candidates(name), exo_git::ref_candidates(name), "ref_candidates {name:?}");
+}
+
+// ---- The tests
+
+const HEX: &[u8] = b"0123456789abcdefABCDEFg ";
+
+#[test]
+#[partial]
+#[unconfined]
+fn ids_and_abbreviations_match_the_twin() {
+    // Every string of one or two of these characters.
+    for a in HEX {
+        check_ids(&[*a]);
+        for b in HEX {
+            check_ids(&[*a, *b]);
+        }
+    }
+    // Ids, abbreviations of every length, and each digit of an id changed to each character.
+    let id = b"f045514ab88872f72b85ef3faaf8b56ac789aacb0123456789abcdef01234567";
+    for len in 0..=id.len() {
+        check_ids(&id[..len]);
+    }
+    for at in [0usize, 1, 19, 20, 38, 39, 40, 63] {
+        for c in HEX {
+            let mut v = id.to_vec();
+            v[at] = *c;
+            check_ids(&v[..40]);
+            check_ids(&v);
+        }
+    }
+    check_ids(&[0u8; 20]);
+    check_ids(&[0xffu8; 32]);
+    let mut rng = Rng { state: 0x9e37_79b9_7f4a_7c15 };
+    for _ in 0..20_000 {
+        let len = [3u64, 4, 5, 20, 32, 39, 40, 41, 63, 64, 65][rng.below(11) as usize];
+        let mut v = Vec::new();
+        for _ in 0..len {
+            v.push(rng.byte(HEX));
+        }
+        check_ids(&v);
+    }
+    for kind in ["commit", "tree", "blob", "tag", "Commit", "trees", "", "blo"] {
+        check_ids(kind.as_bytes());
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn loose_objects_match_the_twin() {
+    let alphabet = b"blobtreecommitag 0123456789\0+-";
+    // Every string of up to three of a few bytes.
+    let few = b"b 0\01";
+    check_loose(b"");
+    for a in few {
+        check_loose(&[*a]);
+        for b in few {
+            check_loose(&[*a, *b]);
+            for c in few {
+                check_loose(&[*a, *b, *c]);
+            }
+        }
+    }
+    let headers: [&[u8]; 9] = [
+        b"blob 0\0",
+        b"blob 3\0abc",
+        b"commit 1234\0",
+        b"tree 18446744073709551615\0",
+        b"tree 18446744073709551616\0",
+        b"tag 01\0x",
+        b"blob 12345678901234567890123\0",
+        b"blob 1234567890123456789012\0",
+        b"commit 123456789012345678901\0",
+    ];
+    for h in headers {
+        for len in 0..=h.len() {
+            check_loose(&h[..len]);
+        }
+    }
+    let mut rng = Rng { state: 0x2545_f491_4f6c_dd1d };
+    for _ in 0..20_000 {
+        let base = headers[rng.below(headers.len() as u64) as usize];
+        let v = rng.mutate(base, alphabet);
+        check_loose(&v);
+        check_loose(&rng.bytes(alphabet, 40));
+    }
+    // hash_object, loose_path and inflate_loose against the twin's functions.
+    for _ in 0..300 {
+        let body = rng.bytes(alphabet, 300);
+        for (kind, twin) in [
+            (Kind::Commit, exo_git::Kind::Commit),
+            (Kind::Tree, exo_git::Kind::Tree),
+            (Kind::Blob, exo_git::Kind::Blob),
+            (Kind::Tag, exo_git::Kind::Tag),
+        ] {
+            let ours = hash_object(kind, &body);
+            let theirs = exo_git::hash_object(twin, &body);
+            assert!(same_oid(&ours, &theirs));
+            assert_eq!(loose_path(&ours), exo_git::loose_path(&theirs));
+            let mut object = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+            object.extend_from_slice(&body);
+            let packed = exo_inflate::compress_to_vec(&object, 6);
+            check_inflate(&packed, 1 << 20);
+            check_inflate(&packed, body.len() as u64);
+            check_inflate(&packed, 0);
+            let damaged = rng.mutate(&packed, &[]);
+            check_inflate(&damaged, 1 << 20);
+        }
+    }
+    let file = crate::fixtures::bytes(crate::fixtures::LOOSE_COMMIT);
+    for len in 0..=file.len() {
+        check_inflate(&file[..len], 1 << 20);
+    }
+}
+
+/// The twin reads a loose object file in `Odb::read_loose`, which is private: these are its
+/// steps over the twin's public functions, with the same limit.
+#[partial]
+#[unconfined]
+fn check_inflate(raw: &[u8], max: u64) {
+    let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
+    let theirs = match exo_inflate::decompress_to_vec(raw, limit) {
+        Ok(v) => match exo_git::parse_loose(&v) {
+            Ok((k, body)) => Ok((k, body.to_vec())),
+            Err(e) => Err(Some(e)),
+        },
+        Err(exo_inflate::Error::TooSmall) => Err(None),
+        Err(exo_inflate::Error::Invalid) => Err(Some(exo_git::Error::Corrupt(String::new()))),
+    };
+    match (inflate_loose(raw, max), theirs) {
+        (Ok((k, body)), Ok((k2, body2))) => assert!(same_kind(k, k2) && body == body2),
+        (Err(Error::TooLarge(_)), Err(None)) => {}
+        (Err(Error::Corrupt(m)), Err(Some(exo_git::Error::Corrupt(t)))) => {
+            assert!(t.is_empty() || m == t.as_str(), "{m} {t}");
+        }
+        (a, b) => assert!(false, "inflate_loose: {:?} {:?}", a.is_ok(), b.is_ok()),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn hex_id(rng: &mut Rng) -> String {
+    let mut s = String::new();
+    for _ in 0..40 {
+        s.push(b"0123456789abcdef"[rng.below(16) as usize] as char);
+    }
+    s
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn commits_tags_and_signatures_match_the_twin() {
+    let mut rng = Rng { state: 0xdead_beef_cafe_f00d };
+    let t = hex_id(&mut rng);
+    let p = hex_id(&mut rng);
+    let commit = format!(
+        "tree {t}\nparent {p}\nparent {t}\nauthor A U Thor <a@example.com> 1112911993 -0700\ncommitter C <c@x> 1112912053 +0545\nauthor again <x> 1 +0000\nencoding UTF-8\nencoding twice\ngpgsig a\n b\n \n c\nx-custom\n\nsubject\n\nbody\n"
+    );
+    let tag = format!("object {t}\ntype commit\ntag v1\ntagger T <t@x> 5 -0130\nobject {p}\n\nmessage\n");
+    let signatures: [&[u8]; 10] = [
+        b"A U Thor <author@example.com> 1112911993 -0700",
+        b"  Spaced  Out  <  me@x  >   12   +0000  ",
+        b"<> 0 +0000",
+        b"n <e> -86400 +1400",
+        b"n <a<b>c> 7 +0100",
+        b"n <e> 99999999999999999999 +0100",
+        b"n <e> -9223372036854775808 -9959",
+        b"n <e> 9223372036854775807 +9959",
+        b"n <e> 9223372036854775808 +9959",
+        b"> backwards < 1 +0000",
+    ];
+    let bases: [&[u8]; 2] = [commit.as_bytes(), tag.as_bytes()];
+    for base in bases {
+        for len in 0..=base.len() {
+            check_objects(&base[..len]);
+        }
+        for at in 0..base.len() {
+            for b in [b' ', b'\n', b'0', b'<', b'>', b'+', 0xff] {
+                let mut v = base.to_vec();
+                v[at] = b;
+                check_objects(&v);
+            }
+        }
+    }
+    for s in signatures {
+        for len in 0..=s.len() {
+            check_objects(&s[..len]);
+        }
+    }
+    let alphabet = b"treeparentauthorcommitterobjecttypetaggerencoding <>@+-0123456789abcdef\n";
+    for _ in 0..20_000 {
+        let base = if rng.below(3) == 0 { signatures[rng.below(10) as usize] } else { bases[rng.below(2) as usize] };
+        let v = rng.mutate(base, alphabet);
+        check_objects(&v);
+    }
+    for _ in 0..5_000 {
+        check_objects(&rng.bytes(alphabet, 120));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn trees_and_their_sorted_views_match_the_twin() {
+    let id = exo_git::Oid::from_hex(crate::fixtures::HEAD).unwrap();
+    let rows: [(&str, &[u8]); 9] = [
+        ("100644", b"a.txt"),
+        ("40000", b"a"),
+        ("100755", b"run"),
+        ("120000", b"link"),
+        ("160000", b"sub"),
+        ("100644", b".."),
+        ("100644", b"x/y"),
+        ("100644", b"a"),
+        ("100644", b""),
+    ];
+    let mut tree = Vec::new();
+    for (mode, name) in rows {
+        tree.extend_from_slice(mode.as_bytes());
+        tree.push(b' ');
+        tree.extend_from_slice(name);
+        tree.push(0);
+        tree.extend_from_slice(id.as_bytes());
+    }
+    for len in 0..=tree.len() {
+        check_tree(&tree[..len]);
+    }
+    for at in 0..tree.len() {
+        for b in [b' ', 0, b'0', b'7', b'8', b'/', 0xff] {
+            let mut v = tree.clone();
+            v[at] = b;
+            check_tree(&v);
+        }
+    }
+    let mut rng = Rng { state: 0x0123_4567_89ab_cdef };
+    let alphabet = b"01234567 \0ab./";
+    for _ in 0..5_000 {
+        let v = rng.mutate(&tree, alphabet);
+        check_tree(&v);
+    }
+    // Trees of random entries, in random order, with names that repeat.
+    for _ in 0..500 {
+        let n = rng.below(40);
+        let mut t = Vec::new();
+        for _ in 0..n {
+            let mode: &[u8] = [&b"100644"[..], b"100755", b"40000", b"160000", b"120000"][rng.below(5) as usize];
+            t.extend_from_slice(mode);
+            t.push(b' ');
+            let name_len = rng.below(4);
+            for _ in 0..name_len {
+                t.push(b"ab.c/"[rng.below(5) as usize]);
+            }
+            t.push(0);
+            for _ in 0..20 {
+                t.push(rng.byte(&[]));
+            }
+        }
+        check_tree(&t);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn refs_match_the_twin() {
+    let h = crate::fixtures::HEAD;
+    let f = crate::fixtures::FIRST;
+    let bases = [
+        crate::fixtures::PACKED_REFS.to_string(),
+        format!("{h} refs/heads/a\r\n{f} refs/tags/\u{e9}\n^{h}\n{f} refs/heads/b"),
+        format!("{h}\n"),
+        format!("{h}\t\tbranch 'main' of example.com\n"),
+        "ref: refs/heads/main\n".to_string(),
+        "ref:   refs/heads/main  \nmore\n".to_string(),
+        format!("# comment\n\n^{f}\n{h} refs/x\n"),
+    ];
+    for base in &bases {
+        let b = base.as_bytes();
+        for len in 0..=b.len() {
+            check_refs(&b[..len]);
+        }
+        for at in 0..b.len() {
+            for c in [b' ', b'\n', b'^', b'#', b'g', 0xff, b'\t'] {
+                let mut v = b.to_vec();
+                v[at] = c;
+                check_refs(&v);
+            }
+        }
+    }
+    let mut rng = Rng { state: 0x5151_5151_abcd_0042 };
+    let alphabet = b"ref: ^#\n\r\t0123456789abcdefrefs/heads";
+    for _ in 0..10_000 {
+        let base = bases[rng.below(bases.len() as u64) as usize].as_bytes();
+        let v = rng.mutate(base, alphabet);
+        check_refs(&v);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ref_names_match_the_twin() {
+    // Every string of up to four of these characters (one of them two bytes long).
+    let chars = ["a", ".", "/", "@", "{", "l", "k", " ", "~", "\u{7f}", "\u{1}", "\u{e9}", "A", "_"];
+    check_ref_name("");
+    for a in chars {
+        check_ref_name(a);
+        for b in chars {
+            check_ref_name(&format!("{a}{b}"));
+            for c in chars {
+                check_ref_name(&format!("{a}{b}{c}"));
+                for d in chars {
+                    check_ref_name(&format!("{a}{b}{c}{d}"));
+                }
+            }
+        }
+    }
+    // Up to four pieces, for the rules that span several bytes (`.lock`, `..`, `@{`).
+    let pieces = ["a", ".", "/", ".lock", "lock", "..", "@{", "refs/", "HEAD", "x.loc"];
+    for a in pieces {
+        for b in pieces {
+            for c in pieces {
+                for d in pieces {
+                    check_ref_name(&format!("{a}{b}{c}{d}"));
+                }
+            }
+        }
+    }
+    // The length bound.
+    for n in [4095usize, 4096, 4097] {
+        check_ref_name(&"a".repeat(n));
+        check_ref_name(&format!("{}.lock", "a".repeat(n - 5)));
+    }
+    let mut rng = Rng { state: 0x7777_1234_5678_9abc };
+    for _ in 0..20_000 {
+        let len = rng.below(12);
+        let mut s = String::new();
+        for _ in 0..len {
+            s.push_str(pieces[rng.below(pieces.len() as u64) as usize]);
+            if rng.below(4) == 0 {
+                s.push_str(chars[rng.below(chars.len() as u64) as usize]);
+            }
+        }
+        check_ref_name(&s);
+    }
+}

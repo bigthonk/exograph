@@ -1,0 +1,195 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, refl
+from native.List use get_elem?, get_or
+from Rattle.exo_git_rt.specs use Rising, has_lock, name_cmp, scan
+from Rattle.exo_git_rt.crate.given use
+    codec-decimal-given, id-impl-Oid-from_bytes-given, id-impl-Oid-from_hex_bytes-given,
+    id-impl-Oid-from_sha1-given, id-impl-Prefix-cmp_id-given, id-impl-Prefix-from_hex-given,
+    id-impl-Prefix-to_hex-given, loose-loose_path-given, loose-parse_loose_header-given,
+    object-find_byte-given, object-parse_commit-given, object-parse_headers-given,
+    object-parse_signature-given, object-parse_tree-given, object-trim_ascii-given,
+    order-by_name-given, order-compare_names-given, order-insert_by_name-given,
+    refs-bytes_ok-given, refs-find_byte-given, refs-has_lock-given, refs-leading_oid-given,
+    refs-parse_packed_refs-given, refs-trim_end-given, refs-trim_start-given
+
+-- ---- id.rt
+
+abbrev pub id-impl-Oid-from_bytes {𝓁} : id-impl-Oid-from_bytes-given {𝓁, _}
+id-impl-Oid-from_bytes = record {
+  loop-i = λ now. length now.bytes ≡ 32;
+  loop-i-measure = λ now. length now.raw - now.i;
+}
+
+abbrev pub id-impl-Oid-from_sha1 {𝓁} : id-impl-Oid-from_sha1-given {𝓁, _}
+id-impl-Oid-from_sha1 = record {
+  loop-i = λ now. (now.i ≤ 20) × (length now.bytes ≡ 32) × (length now.raw ≡ 20);
+  loop-i-measure = λ now. 20 - now.i;
+}
+
+abbrev pub id-impl-Oid-from_hex_bytes {𝓁} : id-impl-Oid-from_hex_bytes-given {𝓁, _}
+id-impl-Oid-from_hex_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≤ 32) × (2 * now.n ≤ length now.hex.now) × (length now.bytes ≡ 32);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub id-impl-Prefix-from_hex {𝓁} : id-impl-Prefix-from_hex-given {𝓁, _}
+id-impl-Prefix-from_hex = record {
+  loop-i = λ now.
+    (now.i ≤ now.len / 2) × (now.len ≤ 64) × (now.len ≡ length now.hex.now) × (length now.bytes ≡ 32);
+  loop-i-measure = λ now. now.len / 2 - now.i;
+}
+
+abbrev pub id-impl-Prefix-to_hex {𝓁} : id-impl-Prefix-to_hex-given {𝓁, _}
+id-impl-Prefix-to_hex = record {
+  loop-i = λ now. length now.self.now.bytes ≡ 32;
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub id-impl-Prefix-cmp_id {𝓁} : id-impl-Prefix-cmp_id-given {𝓁, _}
+id-impl-Prefix-cmp_id = record {
+  loop-i = λ now. length now.self.now.bytes ≡ 32;
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+-- ---- loose.rt and codec.rt
+
+abbrev pub loose-parse_loose_header {𝓁} : loose-parse_loose_header-given {𝓁, _}
+loose-parse_loose_header = record {
+  loop-nul = λ now. (now.nul ≤ now.limit) × (now.limit ≤ length now.data.now) × (now.limit ≤ 32);
+  loop-nul-measure = λ now. now.limit - now.nul;
+  loop-space = λ now.
+    (now.space ≤ now.nul) × (now.nul < now.limit) × (now.limit ≤ length now.data.now) × (now.limit ≤ 32);
+  loop-space-measure = λ now. now.nul - now.space;
+}
+
+abbrev pub loose-loose_path {𝓁} : loose-loose_path-given {𝓁, _}
+loose-loose_path = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub codec-decimal {𝓁} : codec-decimal-given {𝓁, _}
+codec-decimal = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. now.rest;
+  loop-i = λ now. now.i ≤ length now.digits;
+  loop-i-measure = λ now. now.i;
+}
+
+-- ---- object.rt
+
+abbrev pub object-find_byte {𝓁} : object-find_byte-given {𝓁, _}
+object-find_byte = record {
+  loop-i = λ now. now.start ≤ now.i;
+  loop-i-measure = λ now. length now.data - now.i;
+}
+
+abbrev pub object-trim_ascii {𝓁} : object-trim_ascii-given {𝓁, _}
+object-trim_ascii = record {
+  loop-start = λ now. now.start ≤ length now.s.now;
+  loop-start-measure = λ now. length now.s - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.s.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub object-parse_headers {𝓁} : object-parse_headers-given {𝓁, _}
+object-parse_headers = record {
+  loop-pos = λ now. (now.pos ≤ length now.data.now) × (length now.fields ≤ now.pos);
+  loop-pos-measure = λ now. length now.data - now.pos;
+}
+
+abbrev pub object-parse_commit {𝓁} : object-parse_commit-given {𝓁, _}
+object-parse_commit = record {
+  loop-field = λ now.
+    (length now.parents + length now.extra + length now.field-iterator ≤ length now.data.now)
+    × (length now.message ≤ length now.data.now);
+}
+
+abbrev pub object-parse_signature {𝓁} : object-parse_signature-given {𝓁, _}
+object-parse_signature = record {
+  loop-i = λ now. (now.lt ≤ now.i) × (now.i ≤ length now.raw.now);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub object-parse_tree {𝓁} : object-parse_tree-given {𝓁, _}
+object-parse_tree = record {
+  loop-pos = λ now.
+    (now.pos ≤ length now.data.now) × (length now.entries * 23 ≤ now.pos)
+    × (20 ≤ now.id_len) × (now.id_len ≤ 32);
+  loop-pos-measure = λ now. length now.data - now.pos;
+}
+
+-- ---- order.rt
+
+abbrev pub order-compare_names {𝓁} : order-compare_names-given {𝓁, _}
+order-compare_names = record {
+  loop-i = λ now.
+    (now.i ≤ now.a_len) × (now.i ≤ now.b_len)
+    × (now.a_len ≡ length now.a.now) × (now.b_len ≡ length now.b.now)
+    × (name_cmp now.a.now now.b.now ≡ name_cmp (drop now.i now.a.now) (drop now.i now.b.now));
+  loop-i-measure = λ now. now.a_len - now.i;
+}
+
+abbrev pub order-insert_by_name {𝓁} : order-insert_by_name-given {𝓁, _}
+order-insert_by_name = record {
+  loop-k = λ now.
+    (now.k ≤ length now.out.old) × (now.out.old ≡ now.args.out.old)
+    × ((b : _) → get_elem? now.out.old now.k ≡ Some b → name_cmp now.e.name b.name ≡ 0);
+  loop-k-measure = λ now. now.k;
+}
+
+abbrev pub order-by_name {𝓁} : order-by_name-given {𝓁, _}
+order-by_name = record {
+  loop-e = λ now. Rising now.out;
+}
+
+-- ---- refs.rt
+
+abbrev pub refs-find_byte {𝓁} : refs-find_byte-given {𝓁, _}
+refs-find_byte = record {
+  loop-i = λ now. now.start ≤ now.i;
+  loop-i-measure = λ now. length now.data - now.i;
+}
+
+abbrev pub refs-trim_end {𝓁} : refs-trim_end-given {𝓁, _}
+refs-trim_end = record {
+  loop-end = λ now. now.end ≤ length now.s.now;
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub refs-trim_start {𝓁} : refs-trim_start-given {𝓁, _}
+refs-trim_start = record {
+  loop-start = λ now. now.start ≤ length now.s.now;
+  loop-start-measure = λ now. length now.s - now.start;
+}
+
+abbrev pub refs-leading_oid {𝓁} : refs-leading_oid-given {𝓁, _}
+refs-leading_oid = record {
+  loop-n = λ now. now.n ≤ length now.line.now;
+  loop-n-measure = λ now. length now.line - now.n;
+}
+
+abbrev pub refs-parse_packed_refs {𝓁} : refs-parse_packed_refs-given {𝓁, _}
+refs-parse_packed_refs = record {
+  loop-pos = λ now. (now.pos ≤ length now.data.now) × (length now.refs ≤ now.pos);
+  loop-pos-measure = λ now. length now.data - now.pos;
+}
+
+abbrev pub refs-bytes_ok {𝓁} : refs-bytes_ok-given {𝓁, _}
+refs-bytes_ok = record {
+  loop-b = λ now. scan 47 now.bytes.now ≡ scan now.previous now.b-iterator;
+}
+
+abbrev pub refs-has_lock {𝓁} : refs-has_lock-given {𝓁, _}
+refs-has_lock = record {
+  loop-i = λ now.
+    (now.i ≤ length now.bytes.now) × (has_lock now.bytes.now ≡ has_lock (drop now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}

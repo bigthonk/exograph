@@ -1,0 +1,80 @@
+-- What the functions of src/ compute, as functions on lists of bytes. Each contract
+-- ties a function to its twin here. A clause names these as `specs.NAME`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.List use get_elem?, get_or
+from Rattle.exo_git_rt.types use object-TreeEntry as TreeEntry
+
+-- ---- Names in order
+
+-- How two names compare, byte by byte, a prefix first: 0 when the first comes first, 1
+-- when they are equal, 2 when the second comes first. The order of `Vec<u8>`'s `cmp`.
+abbrev pub name_cmp : List ℕ → List ℕ → ℕ
+name_cmp [] [] = 1
+name_cmp [] (b ∷ ys) = 0
+name_cmp (a ∷ xs) [] = 2
+name_cmp (a ∷ xs) (b ∷ ys) = cond (ltb a b) 0 (cond (ltb b a) 2 (name_cmp xs ys))
+
+-- Each entry's name comes strictly before the next one's.
+abbrev pub Rising : List TreeEntry → Type 0
+Rising [] = ⊤
+Rising (a ∷ []) = ⊤
+Rising (a ∷ b ∷ rest) = (name_cmp a.name b.name ≡ 0) × Rising (b ∷ rest)
+
+-- ---- Ref names
+
+-- The bytes that no ref name holds: space and `~^:?*[\`.
+abbrev pub bad_char : ℕ → Bool
+bad_char b =
+  eqb b 32 || eqb b 126 || eqb b 94 || eqb b 58 || eqb b 63 || eqb b 42 || eqb b 91 || eqb b 92
+
+-- The rule for one byte, given the byte before it (`/` before the first): no control
+-- character or bad character, no empty part (`//`), no part that starts with a dot
+-- (`/.`), no `..`, no `@{`.
+abbrev pub byte_ok : ℕ → ℕ → Bool
+byte_ok prev b =
+  not (ltb b 32 || eqb b 127 || bad_char b
+       || (eqb prev 47 && (eqb b 47 || eqb b 46))
+       || (eqb prev 46 && eqb b 46)
+       || (eqb prev 64 && eqb b 123))
+
+-- Every byte passes `byte_ok`, and the last byte is not `/` or `.`.
+abbrev pub scan : ℕ → List ℕ → Bool
+scan prev [] = not (eqb prev 47 || eqb prev 46)
+scan prev (b ∷ rest) = byte_ok prev b && scan b rest
+
+abbrev pub end_or_slash : List ℕ → Bool
+end_or_slash [] = true
+end_or_slash (x ∷ rest) = eqb x 47
+
+-- `.lock` at the front, then the end or a `/`: a part that ends in `.lock`.
+abbrev pub lock_here : List ℕ → Bool
+lock_here [] = false
+lock_here (a ∷ []) = false
+lock_here (a ∷ b ∷ []) = false
+lock_here (a ∷ b ∷ c ∷ []) = false
+lock_here (a ∷ b ∷ c ∷ d ∷ []) = false
+lock_here (a ∷ b ∷ c ∷ d ∷ e ∷ rest) =
+  eqb a 46 && eqb b 108 && eqb c 111 && eqb d 99 && eqb e 107 && end_or_slash rest
+
+abbrev pub has_lock : List ℕ → Bool
+has_lock [] = false
+has_lock (b ∷ rest) = lock_here (b ∷ rest) || has_lock rest
+
+-- The twin's `is_safe_ref_name`: 1 to 4096 bytes, every byte passes, and no part ends
+-- in `.lock`.
+abbrev pub safe_ref_name : List ℕ → Bool
+safe_ref_name name =
+  not (eqb (length name) 0) && leb (length name) 4096 && scan 47 name && not (has_lock name)
+
+-- What a safe name rules out, with `prev` the byte before (`/` before the first): a `/` is
+-- followed by neither `/` nor `.`, and the name does not end in `/`. So the name is not
+-- absolute, and no part is empty or starts with a dot, which rules out `.` and `..`: a safe
+-- name, joined to the git directory, stays under it.
+abbrev pub PartsOk : ℕ → List ℕ → Type 0
+PartsOk prev [] = prev ≢ 47
+PartsOk prev (b ∷ rest) = (prev ≡ 47 → (b ≢ 47) × (b ≢ 46)) × PartsOk b rest

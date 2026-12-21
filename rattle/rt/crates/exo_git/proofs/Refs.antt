@@ -1,0 +1,18 @@
+-- What a safe ref name rules out: lemmas that cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ⊤, ◌<◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌&&◌
+from Rattle.exo_git_rt.specs use PartsOk, byte_ok, has_lock, safe_ref_name, scan
+
+-- Every byte passing `byte_ok` from `prev` on gives `PartsOk` from `prev` on.
+pub scan-parts : (prev : ℕ) (l : List ℕ) → scan prev l ≡ true → PartsOk prev l
+scan-parts prev [] h = λ e. grind (h, e)
+scan-parts prev (b ∷ rest) h =
+  let hb : byte_ok prev b ≡ true = grind (h) in
+  let hr : scan b rest ≡ true = grind (h) in
+  ((λ e. ((λ f. grind (hb, e, f)), (λ f. grind (hb, e, f)))), scan-parts b rest hr)
+
+pub safe-parts : (name : List ℕ) → safe_ref_name name ≡ true → PartsOk 47 name
+safe-parts name h = scan-parts 47 name (grind (h))

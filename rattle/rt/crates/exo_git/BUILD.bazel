@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of the pure layers of //rust/crates/exo_git (issue #10): object
+# ids, loose objects, commits, tags, trees and refs. The crate is called exo_git_rt so that
+# its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_git_rt",
+    deps = [
+        "@rattle//library/std",
+        # `hash_object` (SHA-1) and `inflate_loose` (zlib) call the Rust-dialect crates.
+        # Confined code cannot call a crate whose root is a .rs file, so those two
+        # functions are #[unconfined] and #[partial] (NOTES.md).
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_inflate",
+    ],
+    # The differential tests in src/differential.rt call the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_git"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): the ported unit
+# tests and the differential tests against the Rust twin.
+rattle_test(
+    name = "exo_git_rt_test",
+    size = "medium",
+    crate = ":exo_git_rt",
+)

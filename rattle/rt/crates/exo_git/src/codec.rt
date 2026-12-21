@@ -1,0 +1,65 @@
+//! The two functions that call the Rust-dialect crates: an object's SHA-1 id
+//! (`//rust/crates/exo_hash`) and a loose object file's inflation (`//rust/crates/exo_inflate`).
+//!
+//! Those crates' roots are `.rs` files, so their functions are unconfined, and confined code
+//! cannot call them. These two are `#[unconfined]`, and `#[partial]` because `#![total]`
+//! would still ask them to end (exo_der_rt's NOTES.md found the same). What they do with the
+//! bytes is the pure, proved code of `loose.rt` and `id.rt`.
+
+use crate::error::Error;
+use crate::id::{Kind, Oid};
+use crate::loose::parse_loose;
+
+/// The decimal digits of `n`, as `usize::to_string` writes them.
+fn decimal(n: usize) -> Vec<u8> {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut rest = n;
+    loop {
+        digits.push(b'0' + (rest % 10) as u8);
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+    out
+}
+
+/// The SHA-1 id of an object: the hash of `<kind> <size>\0` and the content.
+#[unconfined]
+#[partial]
+pub fn hash_object(kind: Kind, body: &[u8]) -> Oid {
+    let mut h = exo_hash::Sha1::new();
+    h.update(kind.name().as_bytes());
+    h.update(b" ");
+    h.update(&decimal(body.len()));
+    h.update(&[0]);
+    h.update(body);
+    Oid::from_sha1(h.finalize())
+}
+
+/// A loose object file's bytes, inflated and split: what the twin's `Odb` does with a
+/// loose object after reading its file. The inflated object may be at most
+/// `max_object_bytes` plus 64 bytes of header, as in the twin.
+#[unconfined]
+#[partial]
+pub fn inflate_loose(raw: &[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>), Error> {
+    let limit = max_object_bytes.saturating_add(64);
+    let limit = if limit > usize::MAX as u64 { usize::MAX } else { limit as usize };
+    let inflated = match exo_inflate::decompress_to_vec(raw, limit) {
+        Ok(v) => v,
+        Err(exo_inflate::Error::TooSmall) => {
+            return Err(Error::TooLarge("loose object: more than the limit"));
+        }
+        Err(exo_inflate::Error::Invalid) => {
+            return Err(Error::Corrupt("loose object: not a zlib stream"));
+        }
+    };
+    let (kind, body) = parse_loose(&inflated)?;
+    Ok((kind, body.to_vec()))
+}

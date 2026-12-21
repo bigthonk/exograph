@@ -1,0 +1,71 @@
+//! The sorted view of a tree that the twin's diffs walk (`by_name` in its `walk.rs`): sound
+//! names only, sorted by name, one entry per name, the last one stored winning. The
+//! contract says the result rises strictly by name, so it is sorted and no two entries
+//! share a name.
+
+use crate::object::TreeEntry;
+
+ghost { from native.List use get_elem? };
+
+/// How two names compare, byte by byte, a prefix first: 0 when `a` comes first, 1 when
+/// they are equal, 2 when `b` comes first. This is the order of `Vec<u8>`'s `cmp`, which
+/// the twin sorts by.
+pub fn compare_names(a: &[u8], b: &[u8]) -> u8
+    ensures { result ≡ specs.name_cmp a.now b.now }
+{
+    let a_len = a.len();
+    let b_len = b.len();
+    let mut i = 0;
+    while i < a_len && i < b_len {
+        if a[i] < b[i] {
+            return 0;
+        }
+        if a[i] > b[i] {
+            return 2;
+        }
+        i += 1;
+    }
+    if i < b_len {
+        0
+    } else if i < a_len {
+        2
+    } else {
+        1
+    }
+}
+
+/// Puts `e` in its place in `out`, which rises strictly by name: after the names below
+/// its own, in place of an entry with the same name, before the names above it. The scan
+/// starts at the end, so entries that come in order cost one comparison each.
+fn insert_by_name(out: &mut Vec<TreeEntry>, e: TreeEntry)
+    requires { specs.Rising out.old }
+    ensures { specs.Rising out.new }
+{
+    let mut k = out.len();
+    while k > 0 && compare_names(&e.name, &out[k - 1].name) == 0 {
+        k -= 1;
+    }
+    if k > 0 && compare_names(&e.name, &out[k - 1].name) == 1 {
+        out[k - 1] = e;
+    } else {
+        out.insert(k, e);
+    }
+}
+
+/// The entries of one side of a diff: sound names only (and no submodules when
+/// `skip_gitlinks`), sorted by name, one entry per name (the last one stored wins).
+pub fn by_name(entries: Vec<TreeEntry>, skip_gitlinks: bool) -> Vec<TreeEntry>
+    ensures sorted { specs.Rising result }
+    ensures unique {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+        → (specs.name_cmp x.name y.name ≡ 0) × (x.name ≢ y.name)
+    }
+{
+    let mut out: Vec<TreeEntry> = Vec::new();
+    for e in entries {
+        if e.has_sound_name() && !(skip_gitlinks && e.is_gitlink()) {
+            insert_by_name(&mut out, e);
+        }
+    }
+    out
+}

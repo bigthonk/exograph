@@ -1,0 +1,12 @@
+//! Errors.
+
+/// Why bytes were refused. The text says what was being read; it is the twin's text
+/// wherever the twin's is fixed (the twin's `Error` holds a `String`, this one a
+/// `&'static str`, so that making one allocates nothing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Bytes that are not what git writes.
+    Corrupt(&'static str),
+    /// Something larger than the caller's limit.
+    TooLarge(&'static str),
+}

@@ -1,0 +1,108 @@
+-- The order of names, and entries that rise strictly by name: lemmas that cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take,
+    true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_git_rt.specs use Rising, name_cmp
+from Rattle.exo_git_rt.types use object-TreeEntry as TreeEntry
+
+-- ---- name_cmp
+
+-- When one name has run out, the lengths decide.
+pub name_cmp-short : (xs ys : List ℕ) → (length xs ≡ 0) ⊎ (length ys ≡ 0)
+  → name_cmp xs ys ≡ cond (ltb (length xs) (length ys)) 0 (cond (ltb (length ys) (length xs)) 2 1)
+name_cmp-short [] [] h = refl
+name_cmp-short [] (b ∷ ys) h = grind
+name_cmp-short (a ∷ xs) [] h = grind
+name_cmp-short (a ∷ xs) (b ∷ ys) h = elim h [ inl e ↦ absurd (omega (e)) | inr e ↦ absurd (omega (e)) ]
+
+pub name_cmp-self : (xs : List ℕ) → name_cmp xs xs ≡ 1
+name_cmp-self [] = refl
+name_cmp-self (a ∷ xs) = grind (name_cmp-self xs)
+
+pub name_cmp-eq : (xs ys : List ℕ) → name_cmp xs ys ≡ 1 → xs ≡ ys
+name_cmp-eq [] [] h = refl
+name_cmp-eq [] (b ∷ ys) h = absurd (omega (h))
+name_cmp-eq (a ∷ xs) [] h = absurd (omega (h))
+name_cmp-eq (a ∷ xs) (b ∷ ys) h =
+  let tail : name_cmp xs ys ≡ 1 = grind (h) in
+  let head : a ≡ b = grind (h) in
+  let rest : xs ≡ ys = name_cmp-eq xs ys tail in
+  rw (head, rest) refl
+
+-- Neither first nor equal: second.
+pub name_cmp-flip : (xs ys : List ℕ) → name_cmp xs ys ≢ 0 → name_cmp xs ys ≢ 1 → name_cmp ys xs ≡ 0
+name_cmp-flip [] [] h0 h1 = absurd (h1 refl)
+name_cmp-flip [] (b ∷ ys) h0 h1 = absurd (h0 refl)
+name_cmp-flip (a ∷ xs) [] h0 h1 = refl
+name_cmp-flip (a ∷ xs) (b ∷ ys) h0 h1 = grind (name_cmp-flip xs ys)
+
+pub name_cmp-trans : (xs ys zs : List ℕ) → name_cmp xs ys ≡ 0 → name_cmp ys zs ≡ 0 → name_cmp xs zs ≡ 0
+name_cmp-trans [] [] zs h1 h2 = absurd (omega (h1))
+name_cmp-trans [] (b ∷ ys) [] h1 h2 = absurd (omega (h2))
+name_cmp-trans [] (b ∷ ys) (c ∷ zs) h1 h2 = refl
+name_cmp-trans (a ∷ xs) [] zs h1 h2 = absurd (omega (h1))
+name_cmp-trans (a ∷ xs) (b ∷ ys) [] h1 h2 = absurd (omega (h2))
+name_cmp-trans (a ∷ xs) (b ∷ ys) (c ∷ zs) h1 h2 = grind (name_cmp-trans xs ys zs)
+
+-- ---- Rising
+
+pub rising-tail : (a : TreeEntry) (l : List TreeEntry) → Rising (a ∷ l) → Rising l
+rising-tail a [] h = h
+rising-tail a (b ∷ rest) h = h.1
+
+-- An entry in place of one with the same name.
+pub rising-set : (l : List TreeEntry) (i : ℕ) (a x : TreeEntry)
+  → Rising l → get_elem? l i ≡ Some a → x.name ≡ a.name → Rising (set l i x)
+rising-set [] i a x h g e = h
+rising-set (y ∷ []) zero a x h g e = h
+rising-set (y ∷ []) (suc i) a x h g e = h
+rising-set (y ∷ z ∷ rest) zero a x h g e =
+  let ya : y ≡ a = cc in
+  let xy : x.name ≡ y.name = e ∙ ap (λ t. t.name) (sym ya) in
+  (rw xy h.0, h.1)
+rising-set (y ∷ z ∷ rest) (suc zero) a x h g e =
+  let za : z ≡ a = cc in
+  let xz : x.name ≡ z.name = e ∙ ap (λ t. t.name) (sym za) in
+  (rw xz h.0, rising-set (z ∷ rest) zero z x h.1 refl xz)
+rising-set (y ∷ z ∷ rest) (suc (suc i)) a x h g e = (h.0, rising-set (z ∷ rest) (suc i) a x h.1 g e)
+
+-- An entry put at `k`, after the names below its own and before the names above it.
+pub rising-insert : (l : List TreeEntry) (k : ℕ) (x : TreeEntry) → Rising l → k ≤ length l
+  → ((j : ℕ) (a : TreeEntry) → suc j ≡ k → get_elem? l j ≡ Some a → name_cmp a.name x.name ≡ 0)
+  → ((b : TreeEntry) → get_elem? l k ≡ Some b → name_cmp x.name b.name ≡ 0)
+  → Rising (take k l ++ x ∷ drop k l)
+rising-insert [] zero x h le below above = h
+rising-insert (b ∷ rest) zero x h le below above = (above b refl, h)
+rising-insert [] (suc k) x h le below above = absurd (omega (le))
+rising-insert (y ∷ []) (suc zero) x h le below above = (below zero y refl refl, h)
+rising-insert (y ∷ []) (suc (suc k)) x h le below above = absurd (omega (le))
+rising-insert (y ∷ b ∷ rest) (suc zero) x h le below above =
+  (below zero y refl refl, (above b refl, h.1))
+rising-insert (y ∷ z ∷ rest) (suc (suc k)) x h le below above =
+  (h.0, rising-insert (z ∷ rest) (suc k) x h.1 (omega (le)) (λ j a e g. below (suc j) a (ap suc e) g) above)
+
+-- The first entry comes before every later one.
+pub rising-head : (a : TreeEntry) (l : List TreeEntry) → Rising (a ∷ l)
+  → (j : ℕ) (y : TreeEntry) → get_elem? l j ≡ Some y → name_cmp a.name y.name ≡ 0
+rising-head a [] h j y g = absurd cc
+rising-head a (b ∷ rest) h zero y g =
+  let eb : b ≡ y = cc in
+  rw (sym eb) h.0
+rising-head a (b ∷ rest) h (suc j) y g =
+  name_cmp-trans a.name b.name y.name h.0 (rising-head b rest h.1 j y g)
+
+-- Rising, pair by pair: any entry comes before any later one, so no two share a name.
+pub rising-pairwise : (l : List TreeEntry) → Rising l → (i j : ℕ) (x y : TreeEntry)
+  → i < j → get_elem? l i ≡ Some x → get_elem? l j ≡ Some y → name_cmp x.name y.name ≡ 0
+rising-pairwise [] h i j x y lt hx hy = absurd cc
+rising-pairwise (a ∷ rest) h zero zero x y lt hx hy = absurd (omega (lt))
+rising-pairwise (a ∷ rest) h (suc i) zero x y lt hx hy = absurd (omega (lt))
+rising-pairwise (a ∷ rest) h zero (suc j) x y lt hx hy =
+  let ax : a ≡ x = cc in
+  rw (sym ax) (rising-head a rest h j y hy)
+rising-pairwise (a ∷ rest) h (suc i) (suc j) x y lt hx hy =
+  rising-pairwise rest (rising-tail a rest h) i j x y (omega (lt)) hx hy

@@ -1,0 +1,244 @@
+# exo_git_rt
+
+The native Rattle rewrite of the git object model of `//rust/crates/exo_git` (issue #10):
+object ids and abbreviations, loose object headers, commits, tags, signatures, trees, ref
+files, `packed-refs` and ref names, written in plain Rattle (`.rt`) with contracts, AnTT
+specs and proofs. Its crate and Bazel target are `exo_git_rt`, so that its differential
+tests can link the Rust twin beside it. It depends on `//rust/crates/exo_hash` (SHA-1) and
+`//rust/crates/exo_inflate` (zlib), never on another stream's `rt` crate.
+
+## Scope
+
+The twin is 3,800 lines without tests. Its `NOTES.md` ("Where to split") names three pure
+layers that hold everything worth proving and no IO: ids, the pack parsers, and objects and
+refs. This crate ports the ids and the objects and refs (the twin's `error.rs`, `id.rs`,
+`loose.rs`, `object.rs`, `refs.rs`), the sorted view of a tree that its diffs walk (`by_name`
+in `walk.rs`), and the two steps of reading a loose object that call the sibling crates
+(`hash_object`, and the inflation in `Odb::read_loose`).
+
+Not ported, and still in the twin: the pack index and pack parsers (`index.rs`, `pack.rs`),
+the object database and file reads (`io.rs`, `odb.rs`), repository discovery, refs on disk
+and revisions (`repo.rs`, `refstore.rs`, `rev.rs`) and the walks (`walk.rs`, apart from
+`by_name`). They are IO or sit on IO; the pack parsers are the next pure layer to port.
+
+## What is proved
+
+`bazel build //rt/crates/exo_git:exo_git_rt` proves all of the following. No goal is left
+open, no contract was weakened to close one, and nothing uses `proved = False`, `unproved`
+or an axiom.
+
+- **Totality of every parser.** The crate is `#![total]`: no function panics, every loop
+  ends (each `while` has a measure in `proofs/Invariants.antt`), and plain Rattle makes
+  every `+`, `-`, `*`, cast, index and slice a proof obligation, so nothing overflows and
+  **nothing reads out of bounds on any input**: `parse_loose_header`, `parse_loose`,
+  `parse_commit`, `parse_tag`, `parse_signature` (with its `i64` time and `i32` zone),
+  `parse_tree`, `parse_ref_file`, `parse_packed_refs`, `Oid::from_hex_bytes`,
+  `Oid::from_bytes`, `Prefix::from_hex`, `Prefix::cmp_id`, `Prefix::matches`, `to_hex`,
+  `loose_path`, `is_safe_ref_name`, `ref_candidates`, `by_name`, `compare_names`.
+- **Bounded output.** Each parser's `bounded` clause ties what it returns to the size of its
+  input:
+  - `parse_loose_header`: the header is 1 to 32 bytes long and within the input.
+  - `parse_loose`: the content is exactly the input after the header, `drop h data`, so it
+    is shorter than the input by 1 to 32 bytes.
+  - `parse_tree`: `entries * 23 ≤ input length` (a mode digit, a space, a NUL and at least
+    20 bytes of id per entry), so a tree of `n` bytes allocates at most `n / 23` entries.
+  - `parse_commit`: parents and other headers together are at most the input length, and
+    the message is no longer than the input. `parse_headers`, under it and `parse_tag`:
+    at most one header per byte.
+  - `parse_packed_refs`: at most one ref per byte.
+  - `Oid::as_bytes`: 20 to 32 bytes; `HashKind::byte_len` and `hex_len` are in range.
+- **Tree entries stay sorted and unique.** `by_name` (the twin's private `walk.rs` helper:
+  sound names only, sorted by name, one entry per name, the last one stored winning) has
+  two clauses:
+  - `sorted`: `specs.Rising result`, each name strictly before the next in the order of
+    `specs.name_cmp`;
+  - `unique`: for any `i < j`, entry `i`'s name comes strictly before entry `j`'s and the two
+    names differ.
+
+  `compare_names` is proved equal to `specs.name_cmp`, the order of bytes with a prefix
+  first (the order of the twin's `Vec<u8>::cmp`). `proofs/Names.antt` proves that the order
+  is transitive, that equal means equal (`name_cmp-eq`), that it flips (`name_cmp-flip`),
+  and that `Rising` survives putting an entry in place of one with the same name
+  (`rising-set`) or between the names below and above it (`rising-insert`), and that it
+  holds pair by pair (`rising-pairwise`), which is the `unique` clause.
+- **Ref name validation is the twin's rule.** `is_safe_ref_name` is proved equal to
+  `specs.safe_ref_name`, which states the twin's rule as a function on the bytes: 1 to 4096
+  bytes; no control byte, DEL, space or `~^:?*[\`; no `//` or `/.` (nor at the start); no
+  `..`; no `@{`; no final `/` or `.`; and no part ending in `.lock` (`specs.has_lock`). Each
+  piece has its own proved function (`byte_ok`, `bytes_ok`, `lock_here`, `has_lock`). The
+  clause `stays_inside` adds what a safe name rules out, `specs.PartsOk 47 name`: after a
+  `/`, and at the start, comes neither `/` nor `.`, and the name does not end in `/`. So a
+  safe name is relative and has no part that is empty, `.` or `..`, and joined to the git
+  directory it stays under it (the twin's `NOTES.md`, property 7). `ref_candidates` is
+  empty exactly when the name is not safe.
+
+## Open goals
+
+- **Equality with the twin is tested, not proved, for everything but ref names.** The
+  parsers' contracts give totality and the bounds above, not a functional spec of each
+  field (a spec of commit headers, signatures and trees as functions on lists would be the
+  next step, as `exo_der_rt` did for DER). The differential tests compare every field and
+  every error text with the twin.
+- **`by_name` keeps the last entry of each name and drops nothing else.** The contract says
+  the result is sorted and unique, not that it is a permutation of the sound input entries
+  with the last of each name kept. The differential tests compare it with the twin's
+  algorithm on every tree they parse.
+- **Id round trips** (`Oid::from_hex(to_hex(x)) = x`, `Prefix::matches` against the hex
+  digits) are tested, not proved; `Oid` has no model yet.
+- **`hash_object` and `inflate_loose` are proved memory safe only.** They call the
+  Rust-dialect crates, whose roots are `.rs` files, so they are `#[unconfined]` (confined
+  code cannot call them) and `#[partial]` (`#![total]` still asks them to end). What they do
+  with the bytes is `parse_loose` and `Oid::from_sha1`, which are proved.
+- **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt` and
+  `src/fixtures.rt` are in the Rust dialect (`#![dialect(Rust)]`), `#[partial]` and
+  `#[unconfined]`: their arithmetic checks at run time, and `assert_eq!` prints its values.
+
+## Deliberate differences from the twin
+
+All of these give the same results on the same inputs; the differential tests check it.
+
+- **`Error`** has two cases, `Corrupt` and `TooLarge`, each with a `&'static str`. The
+  twin's has seven cases with a `String`; the other five come from its IO layers. Every
+  `Corrupt` text is the twin's, and the tests compare them.
+- **`by_name` puts each entry in place**, scanning back from the end, instead of a stable
+  sort and a pass that keeps the last of each name. The result is the same: each name once,
+  the last one stored, in the order of bytes. Entries that come in order (git's order
+  differs from it only around directories) cost one comparison each; entries in reverse
+  order cost quadratic time, where the twin's sort is `n log n`. The callers bound a tree's
+  entries (`max_tree_entries`), and the proof needs only the neighbours of each insertion.
+- **`parse_loose_header`** looks for the first NUL in the first 32 bytes and then the first
+  space before it; the twin scans for both in one loop and stops at the NUL. Same result.
+- **`parse_tree`** reads a mode with the twin's `(mode << 3) | digit` in a helper
+  (`parse_mode`), and checks the room for the id by subtraction where the twin uses
+  `saturating_add` and `get`.
+- **`parse_zone`** reads four digits into a `u32` and casts once; the twin multiplies
+  `i32`s by the sign. **`Prefix::from_hex`** packs pairs of digits and then an odd last
+  digit; the twin ORs each digit into place. Same values.
+- **`inflate_loose`** is new as a function: the twin does the same steps inside the private
+  `Odb::read_loose`, after reading the file, with `max_object_bytes + 64` as the limit. Its
+  error texts name no path, since it is given no file.
+- **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
+  derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
+  `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
+
+## Tests
+
+`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 19 tests:
+
+- `src/tests.rt` (13): the twin's unit tests of the ported layers
+  (`rust/crates/exo_git/src/tests_pure.rs`: `ids_parse_print_and_order`,
+  `abbreviations_compare_with_ids`, `loose_headers`, `a_loose_object_file_that_git_wrote`,
+  `commits_parse`, `signatures_parse`, `tags_parse`, `trees_parse`, `ref_files_parse`,
+  `packed_refs_parse`, `ref_names`), case for case, minus the asserts on `Display` and `<`
+  of ids; and two for `by_name` and `compare_names`, whose twins are private or absent. The
+  loose object file git wrote and `packed-refs` are copied from the twin's `git_bytes.rs`
+  into `src/fixtures.rt`.
+- `src/differential.rt` (6): the same inputs through this crate and through
+  `//rust/crates/exo_git` (`test_deps`), comparing every result, every field and every
+  error's text:
+  - ids and abbreviations: every string of one or two of 24 characters (hex digits of both
+    cases, `g`, space), every cut of a 64-digit id, every listed digit changed to each of
+    them, and 20,000 random strings at the lengths that matter; each abbreviation against
+    ids that start with it, with one digit changed, and cut short (`matches`, `cmp_id`);
+  - loose objects: every string of up to three of `b 0\01`, every cut of nine headers at
+    the size limits, 40,000 mutated and random headers; `hash_object` and `loose_path` of
+    300 bodies of each kind; `inflate_loose` of their zlib streams at three limits and
+    damaged, and of every cut of the loose object file git wrote, against the twin's
+    `decompress_to_vec` and `parse_loose`;
+  - commits, tags and signatures: every cut of a commit (with `gpgsig`, repeated headers,
+    `encoding`) and of a tag, every byte of both changed to seven bytes, every cut of ten
+    signatures at the `i64` and zone limits, and 25,000 mutated and random inputs;
+  - trees: every cut of a tree with odd names and repeated names, every byte changed to seven
+    bytes, 5,000 mutations and 500 random trees with repeated names, each through
+    `parse_tree` (both hash kinds) and `by_name` (with and without submodules), against the
+    twin's `parse_tree` and its `by_name` copied line for line (it is private);
+  - refs: every cut of seven ref files and `packed-refs`, every byte changed to seven bytes,
+    and 10,000 mutations, through `parse_ref_file` and `parse_packed_refs`;
+  - ref names: every string of up to four of 14 characters (one of them two bytes long),
+    every string of up to four of 10 pieces (`.lock`, `..`, `@{`, `refs/`, ...), the 4096
+    bound, and 20,000 random names, through `is_safe_ref_name` and `ref_candidates`.
+
+Planted bugs were checked: a wrong replace test in `by_name` and a wrong `@{` rule in
+`byte_ok` fail the proof, a false `PartsOk` fails `stays_inside`, and a sign dropped in
+`parse_zone` and two candidates swapped in `ref_candidates` fail five tests.
+
+## Proof layout
+
+- `specs/Lib.antt`: `name_cmp`, `Rising`, and the ref name rule (`bad_char`, `byte_ok`,
+  `scan`, `end_or_slash`, `lock_here`, `has_lock`, `safe_ref_name`, `PartsOk`).
+- `proofs/Invariants.antt`: an invariant for each of the 28 loops that needs one, in 25
+  functions, and a measure for each `while`.
+- `proofs/Names.antt`: the order of names and `Rising` (see above).
+- `proofs/Refs.antt`: `scan-parts` and `safe-parts`, for `stays_inside`.
+- `proofs/Lib.antt`: the default tactic, and the three answers that it leaves:
+  `insert_by_name`'s `returns` (replace or insert, by the two lemmas), `by_name`'s `unique`
+  clause, and `compare_names`'s `returns` (which name ran out first).
+
+The default tactic proves everything else, including `is_safe_ref_name` against its spec,
+from the loop invariants alone.
+
+## Library gaps and surprises
+
+- None blocked the port. Every std function used is in Rattle's library with a contract
+  where one was needed: `Vec::insert` (`take k ++ x ∷ drop k`), `Vec::push`, indexing a
+  `Vec` through `deref`/`deref_mut` (`has_elements` is list equality), `str::from_utf8`,
+  `checked_mul`/`checked_add`/`checked_sub`. Searched with
+  `grep -RnE "fn (insert|push|extend_from_slice|last_mut)\b" library/alloc/src library/core/src`
+  and `grep -RnE -A8 "pub (const )?fn from_utf8\b" library/core/src`.
+- `as` is a reserved word in AnTT, so a spec cannot name a list `as`.
+- A loop keeps only what its invariant says, so the invariants repeat bounds the code
+  checked before the loop (`limit ≤ 32`, `20 ≤ id_len`, `length bytes ≡ 32` for arrays).
+  A `while a < x.len() && ...` loses what `len()` meant on the exit path; `compare_names`
+  reads both lengths into locals first.
+- The library's sorts have contracts (`IsSorted`, `Permutes`), but stating "sorted by name,
+  last of each name kept" through a closure's `GoesBy` and `Vec<u8>`'s `Ord` would need the
+  laws of that order in this crate's terms; an insertion whose proof needs only neighbours
+  was shorter.
+
+## Size
+
+| | Lines |
+|---|---|
+| Code (`src/`, without tests) | 1,309 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,245 |
+| Specs (`specs/`) | 80 |
+| Proofs (`proofs/`) | 448 |
+
+The twin's ported files are 1,068 lines (`error.rs`, `id.rs`, `loose.rs`, `object.rs`,
+`refs.rs`) plus 20 of `walk.rs` for `by_name`. A proved build of this crate takes about
+15 seconds of Bazel time with the standard library's artifacts in the shared cache, and
+the tests about 1 second.
+
+## Build
+
+From `rattle/`: `bazel build //rt/crates/exo_git:exo_git_rt` proves the crate,
+`bazel test //rt/crates/exo_git:exo_git_rt_test` runs the tests, and
+`bazel run //rt/crates/exo_git:exo_git_rt.dev` (and `exo_git_rt.tests.dev`) rechecks only
+what changed.
+
+## Public API
+
+```rust
+pub enum Error { Corrupt(&'static str), TooLarge(&'static str) }
+pub enum HashKind { Sha1, Sha256 }   // byte_len, hex_len, name
+pub enum Kind { Commit, Tree, Blob, Tag }   // name, from_name
+pub struct Oid;      // from_bytes, from_sha1, from_hex, from_hex_bytes, kind, as_bytes, first_byte, to_hex
+pub struct Prefix;   // from_hex (4..=64 digits), hex_len, first_byte, to_hex, cmp_id, matches
+pub const SHA1_LEN, SHA256_LEN, MIN_PREFIX_HEX, MODE_TREE, MODE_SYMLINK, MODE_GITLINK;
+
+pub fn parse_loose_header(&[u8]) -> Result<(Kind, u64, usize), Error>
+pub fn parse_loose(&[u8]) -> Result<(Kind, &[u8]), Error>
+pub fn loose_path(&Oid) -> (String, String)
+pub fn hash_object(Kind, &[u8]) -> Oid                                 // unconfined: exo_hash
+pub fn inflate_loose(&[u8], max_object_bytes: u64) -> Result<(Kind, Vec<u8>), Error>  // unconfined: exo_inflate
+pub fn parse_commit(&[u8]) -> Result<Commit, Error>   // tree, parents, author, committer, encoding, extra, message
+pub fn parse_signature(&[u8]) -> Option<Signature>     // name, email, time, tz_minutes
+pub fn parse_tag(&[u8]) -> Result<Tag, Error>
+pub fn parse_tree(&[u8], HashKind) -> Result<Vec<TreeEntry>, Error>    // name, mode, oid; is_tree, is_gitlink, is_symlink, has_sound_name
+pub fn by_name(Vec<TreeEntry>, skip_gitlinks: bool) -> Vec<TreeEntry>
+pub fn compare_names(&[u8], &[u8]) -> u8              // 0 less, 1 equal, 2 greater
+pub fn parse_ref_file(&[u8]) -> Result<RefValue, Error>   // Direct(Oid) | Symbolic(String)
+pub fn parse_packed_refs(&[u8]) -> Result<Vec<PackedRef>, Error>
+pub fn is_safe_ref_name(&str) -> bool
+pub fn ref_candidates(&str) -> Vec<String>
+```

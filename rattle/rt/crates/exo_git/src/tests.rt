@@ -1,0 +1,510 @@
+//! The twin's unit tests of the layers ported here (`rust/crates/exo_git/src/tests_pure.rs`:
+//! ids, abbreviations, loose objects, commits, signatures, tags, trees, ref files,
+//! `packed-refs`, ref names), with the same cases, and tests of `by_name`, whose twin is
+//! private. They are in the Rust dialect, so `assert_eq!` shows its values, and
+//! `#[partial]` and `#[unconfined]`, since an assertion may panic and print.
+
+#![dialect(Rust)]
+
+use std::cmp::Ordering;
+
+use crate::fixtures;
+use crate::*;
+
+#[partial]
+#[unconfined]
+fn oid(hex: &str) -> Oid {
+    Oid::from_hex(hex).unwrap()
+}
+
+#[partial]
+#[unconfined]
+fn is_corrupt<T>(r: Result<T, Error>) -> bool {
+    match r {
+        Err(Error::Corrupt(_)) => true,
+        _ => false,
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ids_parse_print_and_order() {
+    let hex = "f045514ab88872f72b85ef3faaf8b56ac789aacb";
+    let id = oid(hex);
+    assert_eq!(id.to_hex(), hex);
+    assert_eq!(id.kind(), HashKind::Sha1);
+    assert_eq!(id.as_bytes().len(), 20);
+    assert_eq!(id.first_byte(), 0xf0);
+    assert_eq!(Oid::from_bytes(id.as_bytes()), Some(id));
+    assert_eq!(Oid::from_hex_bytes(hex.as_bytes()), Some(id));
+    let upper = hex.to_uppercase();
+    let longer = format!("{hex}0");
+    let replaced = hex.replace('f', "g");
+    for bad in ["", "f045", &hex[..39], upper.as_str(), longer.as_str(), replaced.as_str()] {
+        assert!(Oid::from_hex(bad).is_none(), "{bad}");
+    }
+    assert!(Oid::from_bytes(&[0; 19]).is_none());
+    assert!(Oid::from_bytes(&[0; 21]).is_none());
+    // SHA-256 ids fit the same type, and never equal a SHA-1 id.
+    let long = "ab".repeat(32);
+    let wide = oid(&long);
+    assert_eq!(wide.kind(), HashKind::Sha256);
+    assert_eq!(wide.as_bytes().len(), 32);
+    assert_eq!(wide.to_hex(), long);
+    let zeros256 = oid(&"0".repeat(64));
+    let zeros1 = oid(&"0".repeat(40));
+    assert_ne!(zeros1, zeros256);
+    assert_eq!(HashKind::Sha1.byte_len(), 20);
+    assert_eq!(HashKind::Sha1.hex_len(), 40);
+    assert_eq!(HashKind::Sha1.name(), "sha1");
+    assert_eq!(HashKind::Sha256.byte_len(), 32);
+    assert_eq!(HashKind::Sha256.hex_len(), 64);
+    assert_eq!(HashKind::Sha256.name(), "sha256");
+    for kind in [Kind::Commit, Kind::Tree, Kind::Blob, Kind::Tag] {
+        assert_eq!(Kind::from_name(kind.name().as_bytes()), Some(kind));
+    }
+    assert_eq!(Kind::from_name(b"Blob"), None);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn abbreviations_compare_with_ids() {
+    let id = oid("f045514ab88872f72b85ef3faaf8b56ac789aacb");
+    let hex = id.to_hex();
+    for len in MIN_PREFIX_HEX..=40 {
+        let p = Prefix::from_hex(&hex[..len]).unwrap();
+        assert_eq!(p.hex_len(), len);
+        assert_eq!(p.to_hex(), hex[..len]);
+        assert!(p.matches(&id), "{len}");
+        assert_eq!(p.cmp_id(id.as_bytes()), Ordering::Equal);
+    }
+    let even = Prefix::from_hex("F04551").unwrap();
+    assert_eq!(even.to_hex(), "f04551");
+    assert_eq!(even.first_byte(), 0xf0);
+    let odd = Prefix::from_hex("f0455").unwrap();
+    assert!(odd.matches(&oid("f045500000000000000000000000000000000000")));
+    assert!(odd.matches(&oid("f0455fffffffffffffffffffffffffffffffffff")));
+    assert_eq!(odd.cmp_id(oid("f0454fffffffffffffffffffffffffffffffffff").as_bytes()), Ordering::Less);
+    assert_eq!(odd.cmp_id(oid("f045600000000000000000000000000000000000").as_bytes()), Ordering::Greater);
+    assert_eq!(even.cmp_id(oid("f045500000000000000000000000000000000000").as_bytes()), Ordering::Less);
+    assert_eq!(even.cmp_id(oid("f045520000000000000000000000000000000000").as_bytes()), Ordering::Greater);
+    assert_eq!(even.cmp_id(&[0xf0, 0x45]), Ordering::Less, "an id shorter than the abbreviation");
+    let many = "f".repeat(65);
+    for bad in ["", "f04", "f04g", "f 045", many.as_str()] {
+        assert!(Prefix::from_hex(bad).is_none(), "{bad}");
+    }
+    // 41 digits cannot abbreviate a SHA-1 id, but may a SHA-256 one.
+    let long = Prefix::from_hex(&"a".repeat(41)).unwrap();
+    assert!(!long.matches(&oid(&"a".repeat(40))));
+    assert!(long.matches(&oid(&"a".repeat(64))));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn loose_headers() {
+    assert_eq!(parse_loose_header(b"blob 0\0"), Ok((Kind::Blob, 0, 7)));
+    assert_eq!(parse_loose_header(b"commit 1234\0rest"), Ok((Kind::Commit, 1234, 12)));
+    assert_eq!(parse_loose_header(b"tree 18446744073709551615\0").unwrap().1, u64::MAX);
+    assert_eq!(parse_loose(b"tag 3\0abc"), Ok((Kind::Tag, &b"abc"[..])));
+    assert_eq!(parse_loose(b"blob 0\0"), Ok((Kind::Blob, &b""[..])));
+    let long = format!("blob {}\0", "1".repeat(40));
+    let bad: [&[u8]; 14] = [
+        b"",
+        b"blob",
+        b"blob 3",
+        b"blob\x003",
+        b"blob 3\0ab",
+        b"blob 3\0abcd",
+        b"blob 03\0abc",
+        b"blob +3\0abc",
+        b"blob  3\0abc",
+        b"blob 18446744073709551616\0",
+        b"blub 3\0abc",
+        b" 3\0abc",
+        b"blob \0",
+        long.as_bytes(),
+    ];
+    for b in bad {
+        assert!(is_corrupt(parse_loose(b)), "{b:?}");
+    }
+    // git's well-known ids.
+    assert_eq!(hash_object(Kind::Blob, b"").to_hex(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    assert_eq!(hash_object(Kind::Tree, b"").to_hex(), "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+    assert_eq!(hash_object(Kind::Blob, b"hello\n").to_hex(), "ce013625030ba8dba906f756967f9e9ca394464a");
+    assert_eq!(
+        loose_path(&oid(fixtures::FIRST)),
+        ("d4".to_string(), "1eb4439cd7736fd52601ab52588714e49706af".to_string())
+    );
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_loose_object_file_that_git_wrote() {
+    let file = fixtures::bytes(fixtures::LOOSE_COMMIT);
+    let (kind, body) = inflate_loose(&file, 1 << 20).unwrap();
+    assert_eq!(kind, Kind::Commit);
+    assert_eq!(hash_object(kind, &body), oid(fixtures::FIRST));
+    let commit = parse_commit(&body).unwrap();
+    assert_eq!(commit.tree, oid("dcc0dfd861f5a4ac9b816be1b351c32156655268"));
+    assert!(commit.parents.is_empty());
+    assert_eq!(commit.message, b"one\n");
+    let author = commit.author().unwrap();
+    assert_eq!(author.name.as_slice(), &b"Ada Author"[..]);
+    assert_eq!(author.email.as_slice(), &b"ada@example.com"[..]);
+    assert_eq!((author.time, author.tz_minutes), (1_700_000_000, 90));
+    assert_eq!(commit.committer().unwrap().tz_minutes, -420);
+    assert_eq!(commit.time(), 1_700_000_005);
+    // The limit, and bytes that are not zlib.
+    assert!(matches!(inflate_loose(&file, 4), Err(Error::TooLarge(_))));
+    assert!(matches!(inflate_loose(b"not zlib", 1 << 20), Err(Error::Corrupt(_))));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn commits_parse() {
+    let t = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let p1 = "1111111111111111111111111111111111111111";
+    let p2 = "2222222222222222222222222222222222222222";
+    let raw = format!(
+        "tree {t}\nparent {p1}\nparent {p2}\nauthor A U Thor <author@example.com> 1112911993 -0700\ncommitter C O Mitter <committer@example.com> 1112912053 +0545\nmergetag object {p2}\n type commit\n tag v9\n \n a signed tag\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\nencoding ISO-8859-1\nx-custom\n\nsubject\n\ntree {t}\nparent {p1}\n"
+    );
+    let c = parse_commit(raw.as_bytes()).unwrap();
+    assert_eq!(c.tree, oid(t));
+    assert_eq!(c.parents, [oid(p1), oid(p2)]);
+    assert_eq!(c.encoding.as_deref(), Some(&b"ISO-8859-1"[..]));
+    assert_eq!(c.extra.len(), 3);
+    assert_eq!(c.extra[0].0, b"mergetag");
+    assert_eq!(c.extra[0].1, format!("object {p2}\ntype commit\ntag v9\n\na signed tag").as_bytes());
+    assert_eq!(
+        c.extra[1],
+        (
+            b"gpgsig".to_vec(),
+            b"-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----".to_vec()
+        )
+    );
+    assert_eq!(c.extra[2], (b"x-custom".to_vec(), Vec::new()));
+    assert_eq!(
+        c.message,
+        format!("subject\n\ntree {t}\nparent {p1}\n").as_bytes(),
+        "headers in the message stay there"
+    );
+    assert_eq!(c.committer().unwrap().tz_minutes, 345);
+    assert_eq!(c.time(), 1_112_912_053);
+
+    // No message at all, with and without the blank line; an empty message.
+    for tail in ["", "\n", "\n\n"] {
+        let raw = format!("tree {t}\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000{tail}");
+        let c = parse_commit(raw.as_bytes()).unwrap();
+        assert!(c.parents.is_empty());
+        assert!(c.message.is_empty());
+    }
+    let bad = [
+        String::new(),
+        "\n".to_string(),
+        format!("parent {p1}\ntree {t}\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000\n\nm"),
+        format!("tree {}\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000\n\nm", &t[..39]),
+        format!("tree {}\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000\n\nm", t.to_uppercase()),
+        format!("tree {t}\nparent nope\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000\n\nm"),
+        format!("tree {t}\ncommitter c <c> 2 +0000\n\nm"),
+        format!("tree {t}\nauthor a <a> 1 +0000\n\nm"),
+        format!(" tree {t}\nauthor a <a> 1 +0000\ncommitter c <c> 2 +0000\n\nm"),
+        format!("tree{t}\n"),
+    ];
+    for raw in bad {
+        assert!(is_corrupt(parse_commit(raw.as_bytes())), "{raw:?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn signatures_parse() {
+    let s = parse_signature(b"A U Thor <author@example.com> 1112911993 -0700").unwrap();
+    assert_eq!(
+        s,
+        Signature {
+            name: b"A U Thor".to_vec(),
+            email: b"author@example.com".to_vec(),
+            time: 1_112_911_993,
+            tz_minutes: -420
+        }
+    );
+    let s = parse_signature(b"  Spaced  Out  <  me@x  >   12   +0000  ").unwrap();
+    assert_eq!((s.name.as_slice(), s.email.as_slice(), s.time), (&b"Spaced  Out"[..], &b"me@x"[..], 12));
+    let s = parse_signature(b"<> 0 +0000").unwrap();
+    assert_eq!((s.name.len(), s.email.len(), s.time, s.tz_minutes), (0, 0, 0, 0));
+    assert_eq!(parse_signature(b"n <e> -86400 +1400").unwrap().time, -86400, "before 1970");
+    assert_eq!(parse_signature(b"n <e> 5 +1400").unwrap().tz_minutes, 840);
+    assert_eq!(parse_signature(b"n <e> 5 -0030").unwrap().tz_minutes, -30);
+    // An email with brackets inside: the name ends at the first `<`, the email at the last `>`.
+    let s = parse_signature(b"n <a<b>c> 7 +0100").unwrap();
+    assert_eq!((s.name.as_slice(), s.email.as_slice(), s.time), (&b"n"[..], &b"a<b>c"[..], 7));
+    // A time or a zone that cannot be read is 0; the name and email are kept.
+    let unreadable: [&[u8]; 8] = [
+        b"n <e>",
+        b"n <e> ",
+        b"n <e> soon +0100",
+        b"n <e> 99999999999999999999 +0100",
+        b"n <e> 12",
+        b"n <e> 12 0100",
+        b"n <e> 12 +01:00",
+        b"n <e> 12 +1",
+    ];
+    for raw in unreadable {
+        let s = parse_signature(raw).unwrap();
+        assert_eq!((s.name.as_slice(), s.email.as_slice()), (&b"n"[..], &b"e"[..]));
+        assert!(s.time == 0 || s.time == 12, "{raw:?}");
+        assert!(s.tz_minutes == 0 || raw == b"n <e> soon +0100" || raw.starts_with(b"n <e> 9999"));
+    }
+    assert_eq!(parse_signature(b"n <e> soon +0100").unwrap().time, 0);
+    let none: [&[u8]; 5] = [b"", b"no brackets 12 +0000", b"only < 12", b"only > 12", b"> backwards < 1 +0000"];
+    for raw in none {
+        assert!(parse_signature(raw).is_none(), "{raw:?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn tags_parse() {
+    let c = "1111111111111111111111111111111111111111";
+    let raw = format!("object {c}\ntype tree\ntag old\n\nno tagger, as in git's first years\n");
+    let t = parse_tag(raw.as_bytes()).unwrap();
+    assert_eq!((t.target, t.target_kind, t.tagger.is_none()), (oid(c), Kind::Tree, true));
+    assert_eq!(t.name, b"old");
+    let raw = format!("object {c}\ntype tag\ntag v\ntagger T <t@x> 5 +0000\ngpgsig x\n y\n");
+    let t = parse_tag(raw.as_bytes()).unwrap();
+    assert_eq!((t.target_kind, t.message.len()), (Kind::Tag, 0));
+    let bad = [
+        String::new(),
+        format!("object {c}\ntype commit\n\nm"),
+        format!("object {c}\ntag v\n\nm"),
+        format!("type commit\ntag v\n\nm"),
+        format!("object {c}\ntype branch\ntag v\n\nm"),
+        format!("object {}\ntype commit\ntag v\n\nm", &c[..10]),
+    ];
+    for raw in bad {
+        assert!(is_corrupt(parse_tag(raw.as_bytes())), "{raw:?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn trees_parse() {
+    let id = oid(fixtures::HEAD);
+    let rows: [(&str, &[u8], Oid); 6] = [
+        ("100644", b"a.txt", id),
+        ("100755", b"run", id),
+        ("120000", b"link", id),
+        ("40000", b"dir", id),
+        ("160000", b"sub", id),
+        ("100644", b"caf\xc3\xa9 \xff", id),
+    ];
+    let entries = parse_tree(&fixtures::tree_bytes(&rows), HashKind::Sha1).unwrap();
+    assert_eq!(entries.len(), 6);
+    assert_eq!(entries[0], TreeEntry { name: b"a.txt".to_vec(), mode: 0o100644, oid: id });
+    assert_eq!(entries[1].mode, 0o100755);
+    assert!(entries[2].is_symlink() && !entries[2].is_tree());
+    assert!(entries[3].is_tree() && entries[3].mode == MODE_TREE);
+    assert!(entries[4].is_gitlink() && !entries[4].is_tree());
+    assert_eq!(entries[5].name, b"caf\xc3\xa9 \xff");
+    assert!(entries.iter().all(|e| e.has_sound_name()));
+    assert!(parse_tree(b"", HashKind::Sha1).unwrap().is_empty());
+    // Names git never writes parse, and are told apart.
+    let odd: [(&str, &[u8], Oid); 4] = [("100644", b"", id), ("100644", b".", id), ("100644", b"..", id), ("100644", b"a/b", id)];
+    let entries = parse_tree(&fixtures::tree_bytes(&odd), HashKind::Sha1).unwrap();
+    assert!(entries.iter().all(|e| !e.has_sound_name()));
+    // Modes git wrote long ago (0100664) keep their bits.
+    assert_eq!(parse_tree(&fixtures::tree_bytes(&[("100664", b"x", id)]), HashKind::Sha1).unwrap()[0].mode, 0o100664);
+
+    let good = fixtures::tree_bytes(&rows[..2]);
+    for cut in 1..good.len() {
+        if cut == 6 + 1 + 5 + 1 + 20 {
+            continue; // exactly the first entry
+        }
+        assert!(is_corrupt(parse_tree(&good[..cut], HashKind::Sha1)), "cut at {cut}");
+    }
+    let bad: [(&str, &[u8]); 5] = [("", b"x"), ("10064x", b"x"), ("100648", b"x"), ("12345670", b"x"), ("-1", b"x")];
+    for (mode, name) in bad {
+        let raw = fixtures::tree_bytes(&[(mode, name, id)]);
+        assert!(is_corrupt(parse_tree(&raw, HashKind::Sha1)), "{mode:?}");
+    }
+    assert!(parse_tree(&good, HashKind::Sha256).is_err(), "ids of 32 bytes are not there");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ref_files_parse() {
+    let hex = fixtures::HEAD;
+    let id = oid(hex);
+    assert_eq!(parse_ref_file(format!("{hex}\n").as_bytes()), Ok(RefValue::Direct(id)));
+    assert_eq!(parse_ref_file(hex.as_bytes()), Ok(RefValue::Direct(id)));
+    assert_eq!(
+        parse_ref_file(format!("{hex}\t\tbranch 'main' of example.com\n").as_bytes()),
+        Ok(RefValue::Direct(id)),
+        "FETCH_HEAD"
+    );
+    for raw in ["ref: refs/heads/main\n", "ref:refs/heads/main", "ref:   refs/heads/main  \nmore\n"] {
+        assert_eq!(
+            parse_ref_file(raw.as_bytes()),
+            Ok(RefValue::Symbolic("refs/heads/main".to_string())),
+            "{raw:?}"
+        );
+    }
+    let upper = hex.to_uppercase();
+    let long = format!("{hex}0\n");
+    for raw in ["", "\n", "ref:", "ref: \n", &hex[..39], upper.as_str(), long.as_str(), "refs/heads/main\n", "ref: \u{ff}\n"] {
+        let r = parse_ref_file(raw.as_bytes());
+        assert!(is_corrupt(r) || raw.contains('\u{ff}'), "{raw:?}");
+    }
+    assert!(parse_ref_file(b"ref: \xff\xfe\n").is_err(), "a name that is not UTF-8");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn packed_refs_parse() {
+    let refs = parse_packed_refs(fixtures::PACKED_REFS.as_bytes()).unwrap();
+    assert_eq!(
+        refs,
+        [
+            PackedRef { name: "refs/heads/main".to_string(), oid: oid(fixtures::HEAD), peeled: None },
+            PackedRef { name: "refs/tags/v1".to_string(), oid: oid(fixtures::TAG), peeled: Some(oid(fixtures::FIRST)) },
+        ]
+    );
+    assert!(parse_packed_refs(b"").unwrap().is_empty());
+    assert!(parse_packed_refs(b"# only a header\n\n").unwrap().is_empty());
+    // No final newline, CRLF, and a name that is not UTF-8 (left out with its `^` line).
+    let h = fixtures::HEAD;
+    let f = fixtures::FIRST;
+    let raw = format!("{h} refs/heads/a\r\n{f} refs/tags/\u{e9}\n{f} refs/heads/b");
+    let bytes = raw.into_bytes();
+    let refs = parse_packed_refs(&bytes).unwrap();
+    assert_eq!(refs.len(), 3);
+    assert_eq!((refs[0].name.as_str(), refs[2].name.as_str()), ("refs/heads/a", "refs/heads/b"));
+    let mut with_peel = format!("{h} refs/tags/x\n").into_bytes();
+    with_peel.extend_from_slice(
+        b"0000000000000000000000000000000000000001 refs/tags/\xff\n^0000000000000000000000000000000000000002\n",
+    );
+    let refs = parse_packed_refs(&with_peel).unwrap();
+    assert_eq!(refs.len(), 1);
+    assert!(refs[0].peeled.is_none(), "the peeled id of a line left out is not given to the line before");
+    let bad = [
+        format!("{h}\n"),
+        format!("{h} \n"),
+        format!("{} refs/heads/a\n", &h[..39]),
+        format!("{h}refs/heads/a\n"),
+        "refs/heads/a\n".to_string(),
+        format!("{h} refs/heads/a\n^{}\n", &f[..20]),
+        "^\n".to_string(),
+    ];
+    for raw in bad {
+        assert!(is_corrupt(parse_packed_refs(raw.as_bytes())), "{raw:?}");
+    }
+    // A `^` line with nothing above it is ignored rather than trusted.
+    assert!(parse_packed_refs(format!("^{f}\n").as_bytes()).unwrap().is_empty());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ref_names() {
+    for good in ["HEAD", "refs/heads/main", "main", "feature/a-b_c.d", "refs/tags/v1.0", "a@b", "refs/heads/{x}", "caf\u{e9}"] {
+        assert!(is_safe_ref_name(good), "{good}");
+    }
+    let long = "a/".repeat(3000);
+    let bad = [
+        "", "/", "/etc/passwd", "refs//heads", "refs/heads/", "../config", "refs/../config",
+        "refs/heads/..", ".git", "refs/.hidden", "a..b", "a b", "a\tb", "a\0b", "a~1", "a^", "a:b",
+        "a?", "a*", "a[0]", "a\\b", "a@{1}", "main.lock", "refs/x.lock/y", "end.", "a\u{7f}",
+        long.as_str(),
+    ];
+    for bad in bad {
+        assert!(!is_safe_ref_name(bad), "{bad:?}");
+        assert!(ref_candidates(bad).is_empty(), "{bad:?}");
+    }
+    assert_eq!(
+        ref_candidates("main"),
+        ["refs/main", "refs/tags/main", "refs/heads/main", "refs/remotes/main", "refs/remotes/main/HEAD"]
+    );
+    assert_eq!(ref_candidates("HEAD")[0], "HEAD");
+    assert_eq!(ref_candidates("FETCH_HEAD")[0], "FETCH_HEAD");
+    assert_eq!(ref_candidates("refs/heads/main")[0], "refs/heads/main");
+    assert_eq!(ref_candidates("heads/main")[1], "refs/tags/heads/main");
+    // Files of the git directory that are not refs are never candidates by their own name.
+    for name in ["config", "packed-refs", "description", "objects/info/alternates", "Head"] {
+        assert!(!ref_candidates(name).contains(&name.to_string()), "{name}");
+    }
+}
+
+#[partial]
+#[unconfined]
+fn entry(name: &[u8], mode: u32, n: u8) -> TreeEntry {
+    let mut raw = [0u8; 20];
+    raw[19] = n;
+    TreeEntry { name: name.to_vec(), mode, oid: Oid::from_sha1(raw) }
+}
+
+#[partial]
+#[unconfined]
+fn names(entries: &[TreeEntry]) -> Vec<Vec<u8>> {
+    entries.iter().map(|e| e.name.clone()).collect()
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn by_name_sorts_keeps_sound_names_and_the_last_of_each_name() {
+    // git's order puts the directory `a` after `a.c`; the plain order of bytes, before.
+    let tree = vec![
+        entry(b"a.c", 0o100644, 1),
+        entry(b"a", MODE_TREE, 2),
+        entry(b"b", 0o100644, 3),
+        entry(b"..", 0o100644, 4),
+        entry(b"x/y", 0o100644, 5),
+        entry(b"sub", MODE_GITLINK, 6),
+        entry(b"a", 0o100644, 7),
+        entry(b"", 0o100644, 8),
+    ];
+    let out = by_name(tree.clone(), false);
+    assert_eq!(names(&out), [b"a".to_vec(), b"a.c".to_vec(), b"b".to_vec(), b"sub".to_vec()]);
+    // The last `a` stored wins.
+    assert_eq!(out[0].oid, entry(b"", 0, 7).oid);
+    let out = by_name(tree, true);
+    assert_eq!(names(&out), [b"a".to_vec(), b"a.c".to_vec(), b"b".to_vec()]);
+    // Backwards, and every name twice.
+    let mut many = Vec::new();
+    for i in 0..60u8 {
+        many.push(entry(&[b'z' - (i % 26), b'0' + i / 26], 0o100644, i));
+    }
+    for i in 0..60u8 {
+        many.push(entry(&[b'z' - (i % 26), b'0' + i / 26], 0o100755, i));
+    }
+    let out = by_name(many, false);
+    assert_eq!(out.len(), 60);
+    for pair in out.windows(2) {
+        assert!(pair[0].name < pair[1].name);
+    }
+    assert!(out.iter().all(|e| e.mode == 0o100755));
+    assert!(by_name(Vec::new(), false).is_empty());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn names_compare_as_bytes() {
+    assert_eq!(compare_names(b"", b""), 1);
+    assert_eq!(compare_names(b"", b"a"), 0);
+    assert_eq!(compare_names(b"a", b""), 2);
+    assert_eq!(compare_names(b"a", b"a.c"), 0);
+    assert_eq!(compare_names(b"a.c", b"a/"), 0);
+    assert_eq!(compare_names(b"b", b"a.c"), 2);
+    assert_eq!(compare_names(b"\xff", b"\x00\x00"), 2);
+}
