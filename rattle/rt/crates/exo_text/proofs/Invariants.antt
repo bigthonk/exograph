@@ -7,9 +7,11 @@ from Rattle.exo_text_rt.crate.given use
     ids-is_subset-given, run-bytes_lt-given, run-parse_header-given, run-impl-Table-parse-given,
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
-    verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given
+    verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
+    digits-read_number-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Store use decimal
+from Rattle.exo_text_rt.specs.Digits use run_value, run_len
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
 from Prim.Native.Nat use suc, zero
@@ -199,4 +201,12 @@ current-run_file_digits = record {
       × (now.out ++ decimal (20 - now.i) now.div now.args.n ≡ decimal 20 10000000000000000000 now.args.n)
       × (now.i < 20 → now.div ≡ 10 ^ (19 - now.i));
   loop-i-measure = λ now. 20 - now.i;
+}
+
+abbrev pub digits-read_number {𝓁} : digits-read_number-given {𝓁, _}
+digits-read_number = record {
+  loop-at = λ now. (now.args.pos ≤ now.at) × (now.args.pos < now.at → now.at ≤ length now.args.chars.now)
+      × (run_value now.value (drop now.at now.args.chars.now) ≡ run_value 0 (drop now.args.pos now.args.chars.now))
+      × (now.at + run_len (drop now.at now.args.chars.now) ≡ now.args.pos + run_len (drop now.args.pos now.args.chars.now));
+  loop-at-measure = λ now. length now.chars - now.at;
 }

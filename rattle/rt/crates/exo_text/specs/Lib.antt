@@ -1,5 +1,6 @@
 -- The definitions that the contracts of exo_text_rt use.
 
+pub mod Digits
 pub mod Found
 pub mod Ids
 pub mod Run

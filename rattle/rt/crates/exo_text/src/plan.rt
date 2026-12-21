@@ -21,6 +21,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::digits::read_number;
 use crate::trigram::{MAX_TERMS, TrigramQuery};
 
 /// Groups nested deeper than this are not analysed (the reader recurses once a level).
@@ -319,14 +320,6 @@ struct Parser<'a> {
     depth: usize,
 }
 
-fn decimal_digit(c: char) -> Option<u32> {
-    if c.is_ascii_digit() {
-        Some(c as u32 - '0' as u32)
-    } else {
-        None
-    }
-}
-
 /// `None` throughout means "not understood": the caller gives up on the whole pattern.
 impl Parser<'_> {
     fn peek(&self) -> Option<char> {
@@ -465,23 +458,12 @@ impl Parser<'_> {
         }
     }
 
+    /// The decimal number at the reader's place, saturating at `u32::MAX`; `None` (and
+    /// the place unchanged) without a digit there. [`read_number`] has the contract.
     fn number(&mut self) -> Option<u32> {
-        let start = self.pos;
-        let mut value: u32 = 0;
-        loop {
-            let digit = match self.peek() {
-                Some(c) => decimal_digit(c),
-                None => None,
-            };
-            match digit {
-                Some(d) => {
-                    value = value.saturating_mul(10).saturating_add(d);
-                    self.pos += 1;
-                }
-                None => break,
-            }
-        }
-        if self.pos > start { Some(value) } else { None }
+        let (value, end) = read_number(self.chars, self.pos)?;
+        self.pos = end;
+        Some(value)
     }
 
     /// A group, positioned at its `(`.

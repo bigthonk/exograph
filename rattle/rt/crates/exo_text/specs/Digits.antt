@@ -1,0 +1,26 @@
+-- The twins of src/digits.rt: decimal digits and the numbers they spell, with the
+-- value held at `2 ^ 32 - 1` as `u32::saturating_mul` and `saturating_add` hold it.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, leb, length, min, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌∷◌, ◌≡◌
+
+-- The value of an ASCII decimal digit.
+abbrev pub digit : ℕ → Option ℕ
+digit c = cond (leb 48 c && leb c 57) (Some (c - 48)) None
+
+-- `acc` followed by the digits at the front of `cs`, held at `2 ^ 32 - 1`.
+abbrev pub run_value : ℕ → List ℕ → ℕ
+run_value acc [] = acc
+run_value acc (c ∷ cs) =
+  cond (leb 48 c && leb c 57) (run_value (min (min (acc * 10) (2 ^ 32 - 1) + (c - 48)) (2 ^ 32 - 1)) cs) acc
+
+-- How many digits `cs` starts with.
+abbrev pub run_len : List ℕ → ℕ
+run_len [] = 0
+run_len (c ∷ cs) = cond (leb 48 c && leb c 57) (suc (run_len cs)) 0
+
+-- The number at `pos` of `chars` and where it ends, or `None` without a digit there.
+abbrev pub number : List ℕ → ℕ → Option (ℕ × ℕ)
+number chars pos =
+  cond (eqb (run_len (drop pos chars)) 0) None (Some (run_value 0 (drop pos chars), pos + run_len (drop pos chars)))

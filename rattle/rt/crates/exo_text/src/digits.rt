@@ -1,0 +1,41 @@
+//! The decimal counts of a regular expression's `{n}`, `{n,}` and `{n,m}`: the
+//! plain-Rattle half of the regex reader in [`crate::plan`], which is in Rattle's Rust
+//! dialect.
+
+ghost { use Rattle.exo_text_rt.specs.Digits as dtwin };
+
+/// The value of an ASCII decimal digit, or `None` for any other character.
+#[total]
+pub fn decimal_digit(c: char) -> Option<u32>
+    ensures { result ≡ dtwin.digit c }
+{
+    if c >= '0' && c <= '9' {
+        Some(c as u32 - '0' as u32)
+    } else {
+        None
+    }
+}
+
+/// The decimal number that starts at `pos`: its value, which stops growing at
+/// `u32::MAX`, and where it ends. `None` when no digit is at `pos`.
+///
+/// The result is `dtwin.number`: the longest run of digits from `pos`, read with
+/// saturation. When it is `Some((v, end))`, then `pos < end ≤ chars.len()`.
+#[total]
+pub fn read_number(chars: &[char], pos: usize) -> Option<(u32, usize)>
+    ensures { result ≡ dtwin.number chars.now pos }
+    ensures bounds { (v e : ℕ) → result ≡ Some (v, e) → (pos < e) × (e ≤ length chars.now) }
+{
+    let mut at = pos;
+    let mut value: u32 = 0;
+    while at < chars.len() {
+        match decimal_digit(chars[at]) {
+            Some(d) => {
+                value = value.saturating_mul(10).saturating_add(d);
+                at += 1;
+            }
+            None => break,
+        }
+    }
+    if at > pos { Some((value, at)) } else { None }
+}

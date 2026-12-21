@@ -15,6 +15,7 @@
 //! | [`paging`] | The page of a ranked list | plain Rattle, contracts |
 //! | [`current`] | `CURRENT` files and run file names | plain Rattle, contracts |
 //! | [`found`] | How the parts of a trigram query combine | plain Rattle, contracts |
+//! | [`digits`] | The counts of a regex repetition | plain Rattle, contracts |
 //! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | Rust dialect |
 //! | [`plan`] | From a pattern to the trigrams a match must contain | Rust dialect |
 //! | [`rank`] | Scores, order, paging, group counts | Rust dialect |
@@ -25,6 +26,7 @@
 #![targets("x86_64-linux")]
 
 pub mod current;
+pub mod digits;
 pub mod fold;
 pub mod found;
 pub mod ids;
