@@ -1,6 +1,6 @@
 // Chooses the live source. Tests pass a source of their own. The signed-in app loads
-// GET /api/trace, then continues with GET /api/events?from=<newest>. Until those routes
-// are in the contract, LiveHost renders nothing.
+// GET /api/trace through the typed client, then continues with GET /api/events?from=<newest>.
+// Until GET /api/trace is in the contract, LiveHost renders nothing.
 
 import { ROUTES } from '../api/generated';
 import { createEventStream } from './stream';
@@ -48,6 +48,7 @@ export interface LiveSourceOptions {
   own?: boolean;
   fetch?: typeof globalThis.fetch;
   getToken?: () => string | null;
+  baseUrl?: string;
 }
 
 /**
@@ -65,6 +66,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           const traceOptions: Parameters<typeof fetchTracePage>[0] = { own, signal };
           if (options.fetch) traceOptions.fetch = options.fetch;
           if (options.getToken) traceOptions.getToken = options.getToken;
+          if (options.baseUrl) traceOptions.baseUrl = options.baseUrl;
           const result = await fetchTracePage(traceOptions);
           if (result.kind === 'denied') {
             handlers.onDenied('unauthorized', result.token);
@@ -101,6 +103,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             };
             if (options.fetch) moreOptions.fetch = options.fetch;
             if (options.getToken) moreOptions.getToken = options.getToken;
+            if (options.baseUrl) moreOptions.baseUrl = options.baseUrl;
             const more = await fetchTracePage(moreOptions);
             if (more.kind !== 'page') break;
             pages.push(more.page);
@@ -118,6 +121,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (from !== undefined) streamOptions.from = from;
           if (options.fetch) streamOptions.fetch = options.fetch;
           if (options.getToken) streamOptions.getToken = options.getToken;
+          if (options.baseUrl) streamOptions.baseUrl = options.baseUrl;
           createEventStream(streamOptions).start(handlers, signal);
           return;
         }

@@ -301,6 +301,17 @@ describe('the session', () => {
       if (typeof url === 'string' && url.endsWith('/api/session')) {
         return Promise.resolve(new Response(JSON.stringify(SESSION), { status: 200 }));
       }
+      if (typeof url === 'string' && url.startsWith('/api/trace')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ events: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (typeof url === 'string' && url.startsWith('/api/events')) {
+        return new Promise(() => undefined);
+      }
       return new Promise((resolve) => {
         refuse = () => {
           resolve(

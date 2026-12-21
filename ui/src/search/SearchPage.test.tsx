@@ -98,7 +98,7 @@ describe('the Search view', () => {
     expect(within(results).getByText('stated')).toBeInTheDocument();
     expect(within(results).getByText(/human/)).toBeInTheDocument();
     expect(document.querySelector('mark')).toHaveTextContent('refund');
-    expect(client.calls[0]).toMatchObject({
+    expect(client.calls.find((call) => call.tool === 'search')).toMatchObject({
       tool: 'search',
       args: { query: 'refund', verbosity: 'detailed' },
     });

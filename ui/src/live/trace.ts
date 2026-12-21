@@ -1,6 +1,8 @@
 // GET /api/trace: the newest calls the caller may see, a page at a time. The drawer
 // loads this page, then continues with GET /api/events?from=<newest>.
 
+import { ApiError, createClient, type ClientOptions } from '../api/client';
+import type { TraceQuery } from '../api/generated';
 import { readToken } from '../api/token';
 import { parseLiveEvent } from './parse';
 import type { LiveEvent } from './types';
@@ -48,61 +50,32 @@ export type TraceResult =
   | { kind: 'refused'; message: string }
   | { kind: 'lost'; message?: string };
 
-/** Loads one page of GET /api/trace. A 404 means the activity backend is not served yet. */
+/** Loads one page of GET /api/trace through the typed client. */
 export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceResult> {
   const getToken = options.getToken ?? readToken;
-  const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const params = new URLSearchParams();
-  params.set('limit', String(options.limit ?? 100));
-  if (options.own) params.set('own', '1');
-  if (options.before) params.set('before', options.before);
-  const headers: Record<string, string> = { Accept: 'application/json' };
   const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  let response: Response;
+  const clientOptions: ClientOptions = {
+    getToken,
+    baseUrl: options.baseUrl ?? '',
+  };
+  if (options.fetch) clientOptions.fetch = options.fetch;
+  const client = createClient(clientOptions);
+  const query: TraceQuery = { limit: options.limit ?? 100 };
+  if (options.own) query.own = '1';
+  if (options.before) query.before = options.before;
   try {
-    const init: RequestInit = {
-      method: 'GET',
-      headers,
-      credentials: 'omit',
-      cache: 'no-store',
-    };
-    if (options.signal) init.signal = options.signal;
-    response = await fetchImpl(`${options.baseUrl ?? ''}/api/trace?${params.toString()}`, init);
+    const body = options.signal
+      ? await client.get('trace', query, { signal: options.signal })
+      : await client.get('trace', query);
+    const page = parseTracePage(body);
+    if (!page) return { kind: 'lost' };
+    return { kind: 'page', page };
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    if (!(cause instanceof ApiError)) throw cause;
+    if (cause.status === 404) return { kind: 'missing' };
+    if (cause.status === 401) return { kind: 'denied', token };
+    if (cause.status === 403) return { kind: 'refused', message: cause.message };
     return { kind: 'lost' };
   }
-  if (response.status === 404) return { kind: 'missing' };
-  if (response.status === 401) return { kind: 'denied', token };
-  if (response.status === 403) {
-    let message = 'Live connection lost';
-    try {
-      const body = (await response.json()) as unknown;
-      if (
-        typeof body === 'object' &&
-        body !== null &&
-        'error' in body &&
-        typeof body.error === 'object' &&
-        body.error !== null &&
-        'message' in body.error &&
-        typeof body.error.message === 'string'
-      ) {
-        message = body.error.message;
-      }
-    } catch {
-      // Keep the fallback sentence; a 403 is still a refusal, not a drop.
-    }
-    return { kind: 'refused', message };
-  }
-  if (!response.ok) return { kind: 'lost' };
-  let body: unknown;
-  try {
-    body = (await response.json()) as unknown;
-  } catch {
-    return { kind: 'lost' };
-  }
-  const page = parseTracePage(body);
-  if (!page) return { kind: 'lost' };
-  return { kind: 'page', page };
 }

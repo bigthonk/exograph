@@ -3,7 +3,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
 import { KeyboardContext } from '../keyboard/context';
@@ -221,9 +221,14 @@ describe('the live trace drawer', () => {
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
   });
 
-  it('hides the drawer until the activity routes are served', () => {
+  it('shows the drawer once the activity routes are served', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined)),
+    );
     renderHost(null);
-    expect(screen.queryByRole('button', { name: /trace/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /trace/i })).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('keeps the paused session when another session arrives', async () => {

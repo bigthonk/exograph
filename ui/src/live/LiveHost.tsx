@@ -1,6 +1,6 @@
 // Mounts the live trace for the signed-in frame. Keys follow design spec section 6:
 // `t` toggles the drawer when character keys are on and nothing is being typed.
-// Until M4's routes are in the contract, the host renders nothing.
+// The host renders once GET /api/trace is in the contract.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
@@ -8,6 +8,7 @@ import { useLocation } from 'react-router';
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useOverlay } from '../keyboard/useOverlay';
 import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
@@ -25,6 +26,7 @@ export function LiveHost({
   const served = source !== undefined || liveBackendServed();
   const trace = useLiveTrace(served ? source : undefined);
   const [open, setOpen] = useState(false);
+  useOverlay(open);
   const toggle = useCallback(() => {
     setOpen((value) => !value);
   }, []);

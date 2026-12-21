@@ -134,6 +134,25 @@ describe('every write from the UI', () => {
   });
 });
 
+/** A quoted `model:` literal. A UI write must never send one. */
+function writesModel(text: string): boolean {
+  return /\bmodel:\s*['"`]/.test(text);
+}
+
+/**
+ * Files whose source could put a model on a write. `ui/src/search/grammar.ts` is
+ * left out: its `model:` token is a read-only search facet, not a write.
+ */
+function writePathsWithModel(files: Record<string, string>): string[] {
+  return Object.entries(files)
+    .filter(([file, text]) => {
+      if (file.startsWith('../api/')) return false;
+      if (file === '../search/grammar.ts') return false;
+      return writesModel(text);
+    })
+    .map(([file]) => file);
+}
+
 describe('the code that writes', () => {
   const sources = import.meta.glob<string>(
     ['../**/*.ts', '../**/*.tsx', '!../**/*.test.*', '!../**/testing.ts'],
@@ -155,7 +174,17 @@ describe('the code that writes', () => {
     for (const [file, text] of Object.entries(sources)) {
       if (file.startsWith('../api/')) continue;
       expect([file, /provenance:\s*'(inferred|hunch)'/.test(text)]).toEqual([file, false]);
-      expect([file, /\bmodel:\s*['"`]/.test(text)]).toEqual([file, false]);
     }
+    expect(writePathsWithModel(sources)).toEqual([]);
+  });
+
+  it('still fails when a write path plants a model', () => {
+    const transport = sources['./transport.ts'];
+    if (transport === undefined) throw new Error('missing write transport');
+    const planted = {
+      ...sources,
+      './transport.ts': `${transport}\nconst leak = { model: 'example/model' };\n`,
+    };
+    expect(writePathsWithModel(planted)).toEqual(['./transport.ts']);
   });
 });

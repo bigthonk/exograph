@@ -27,7 +27,12 @@ export function Page({
     document.title = `${title} · Exograph`;
   }, [title]);
   useEffect(() => {
-    if (shownBefore) heading.current?.focus();
+    // A view can finish loading after a dialog has opened, for example a lazy atlas
+    // under Cmd+K. The heading must not take focus back from that dialog.
+    const active = document.activeElement;
+    const inDialog = active instanceof Element && active.closest('[role="dialog"]') !== null;
+    const dialogOpen = document.querySelector('[role="dialog"]') !== null;
+    if (shownBefore && !dialogOpen && !inDialog) heading.current?.focus();
     shownBefore = true;
   }, []);
   return (
