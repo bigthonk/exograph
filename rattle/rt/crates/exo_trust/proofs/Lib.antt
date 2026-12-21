@@ -198,7 +198,7 @@ link_moves :
     node_at t (k - 1) ≡ node_at s (k - 1) → node_at t k ≡ node_at s k →
     link nodes s now k → link nodes t now k
 link_moves nodes s t now k lower upper l =
-  (l.0, l.1, l.2, l.3, lower ∙ l.4, upper ∙ l.5, l.6, l.7, l.8, l.9)
+  (l.0, l.1, l.2, l.3, lower ∙ l.4, upper ∙ l.5, l.6, l.7, l.8, l.9, l.10)
 
 -- `pop` keeps a path: what is left is a prefix.
 path_pop :
@@ -250,9 +250,10 @@ path_push :
     (below : ℕ) (child issuer : cert-Certificate) →
     0 < length s → node_at s (length s - 1) ≡ some below →
     get_elem? nodes below ≡ some child → get_elem? nodes f.node ≡ some issuer →
-    issuer.subject.now ≡ child.issuer.now → ca_passes issuer (length s - 1) now →
+    issuer.subject.now ≡ child.issuer.now → (child.signature_algorithm ≡ none → ⊥) →
+    ca_passes issuer (length s - 1) now →
     path_ok nodes s now → path_ok nodes (s ++ [ f ]) now
-path_push nodes s now f below child issuer nonempty top child_at issuer_at named passes ok =
+path_push nodes s now f below child issuer nonempty top child_at issuer_at named child_alg passes ok =
   let longer : length (s ++ [ f ]) ≡ length s + 1 = length-append s [ f ] in
   let keeps : (i : ℕ) → i < length s → node_at (s ++ [ f ]) i ≡ node_at s i =
     λ i inside. ap (option_map (λ x. x.node)) (at_front s [ f ] i inside) in
@@ -268,7 +269,7 @@ path_push nodes s now f below child issuer nonempty top child_at issuer_at named
          ap (node_at (s ++ [ f ])) last ∙ ap (option_map (λ x. x.node)) (at_end s f) in
        let passes_k : ca_passes issuer (k - 1) now =
          subst (λ i. ca_passes issuer (i - 1) now) (sym last) passes in
-       (below, f.node, child, issuer, lower, upper, child_at, issuer_at, named, passes_k)
+       (below, f.node, child, issuer, lower, upper, child_at, issuer_at, named, child_alg, passes_k)
      | inr earlier ↦
        let within : k < length s = grind (inside, longer, earlier) in
        link_moves nodes s (s ++ [ f ]) now k (keeps (k - 1) (grind (within, pos))) (keeps k within)
@@ -494,6 +495,12 @@ verify_server-search-preserved-7 known =
           (sym known.eq-else-index-len.ensures.value ∙ known.if-not-eq-else-index-len.is) in
       let named : known.element-value-8.value.subject.now ≡ known.element-value-7.value.issuer.now =
         ap (λ c. c.subject.now) one ∙ matched in
+      let checked_at : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-5.value =
+        sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-5.ensures.value)
+          ∙ known.element-value-5.is in
+      let one_child : known.element-value-5.value ≡ known.element-value-7.value = grind (checked_at, child_at) in
+      let child_alg : known.element-value-7.value.signature_algorithm ≡ none → ⊥ =
+        λ gone. grind (gone, ap (λ c. c.signature_algorithm) one_child, known.in-Some.is) in
       let below : known.len-depth.result - 1 ≡ length stack - 1 = grind (known.len-depth.ensures.value) in
       let passes : ca_passes known.element-value-8.value (length stack - 1) known.args.now =
         subst (λ b. ca_passes known.element-value-8.value b known.args.now) below
@@ -503,7 +510,7 @@ verify_server-search-preserved-7 known =
       let path : path_ok known.nodes.nodes (stack ++ [ record { node = known.index.result; next = 0 } ]) known.args.now =
         path_push known.nodes.nodes stack known.args.now record { node = known.index.result; next = 0 }
           known.element-value-4.value.node known.element-value-7.value known.element-value-8.value
-          nonempty top child_at issuer_at named passes stepped.0 in
+          nonempty top child_at issuer_at named child_alg passes stepped.0 in
       let fresh : not_on stack (length stack) known.index.result =
         subst (λ l. not_on l (length l) known.index.result) known.deref-else-depth-gt6.ensures.value
           (known.path_has.ensures.absent known.if-path_has.is) in

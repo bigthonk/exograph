@@ -82,9 +82,10 @@ because they called the Rust-dialect `exo_x509`.
     new contract `absent`);
   - each certificate above the leaf is named as the issuer of the one below it (subject
     bytes equal to issuer bytes), and passed all of `may_issue`'s checks with the right
-    number of intermediates below it (`link`);
-  - the top certificate has a signature algorithm that can be verified (every one below
-    it has one too, by `ca_passes`);
+    number of intermediates below it; the one below it has a signature algorithm that can
+    be verified (`link`);
+  - the top certificate has a signature algorithm that can be verified too, so every
+    certificate on the path has one, the leaf included;
   - the anchor tried is one the filter kept, so it has no nameConstraints, and its
     subject is the top certificate's issuer.
 
@@ -136,9 +137,9 @@ Still not proved, and why:
     `verify` only promises to refuse a signature that is not strict DER.
   - Both would still need the Rust-dialect hashes for the digest.
 
-  So `trusted_path` covers every check except the signatures and the host name (next
-  item). That each link's signature verified is in the code, at the `push` and at the
-  `Ok`, but no contract states it.
+  So `trusted_path` covers every check on the parsed certificates except the signatures
+  and the host name (next item). That each link's signature verified is in the code, at
+  the `push` and at the `Ok`, but no contract states it.
 - **That `Ok` means the leaf names the host.** `matches_dns_name` and `matches_ip` are
   total in `exo_x509_rt`, but they have no functional contract.
 - **That a store whose certificate bytes all carry nameConstraints never yields `Ok`.**

@@ -378,7 +378,7 @@ fn leaf_cleared(leaf: &Certificate<'_>)
 /// What holds where `verify_server` returns `Ok` (`specs.trusted_path`): the leaf passed
 /// `check_leaf`'s checks other than the host name; the stack is a path of 1 to 7 distinct
 /// parsed certificates up from it, each above the leaf named as the issuer of the one
-/// below and passing all of `may_issue`'s checks; the top certificate has a signature
+/// below and passing all of `may_issue`'s checks; every certificate on it has a signature
 /// algorithm; and the anchor at `candidate` was kept by the filter (no nameConstraints)
 /// and is named as the issuer of the top certificate. The call is the proof obligation.
 fn path_found(

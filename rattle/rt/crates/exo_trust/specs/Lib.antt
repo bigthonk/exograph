@@ -103,14 +103,16 @@ leaf_ok nodes now =
   (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf now
 
 -- Position `k` of the stack (k ≥ 1) holds an issuer of the certificate at `k - 1`: its
--- subject is that certificate's issuer, byte for byte, and it passed `may_issue`'s checks with
--- `k - 1` intermediates below it.
+-- subject is that certificate's issuer, byte for byte, the certificate at `k - 1` has a
+-- signature algorithm (its signature was checked against the issuer's key), and the
+-- issuer passed `may_issue`'s checks with `k - 1` intermediates below it.
 abbrev pub link : List cert-Certificate → List Frame → ℤ → ℕ → Type 0
 link nodes stack now k =
   (below above : ℕ) × (child issuer : cert-Certificate)
     × (node_at stack (k - 1) ≡ some below) × (node_at stack k ≡ some above)
     × (get_elem? nodes below ≡ some child) × (get_elem? nodes above ≡ some issuer)
-    × (issuer.subject.now ≡ child.issuer.now) × ca_passes issuer (k - 1) now
+    × (issuer.subject.now ≡ child.issuer.now) × (child.signature_algorithm ≡ none → ⊥)
+    × ca_passes issuer (k - 1) now
 
 -- The stack is a path up from the leaf: it starts at the leaf, and each frame above the
 -- first is linked to the one below it.
@@ -130,7 +132,7 @@ distinct stack =
 
 -- What holds when `verify_server` returns `Ok`: the leaf passed its checks other than the
 -- host name, the stack is a path of 1 to 7 distinct certificates up from it (at most 6
--- intermediates), the top certificate has a signature algorithm that can be verified,
+-- intermediates), every certificate on it has a signature algorithm that can be verified,
 -- and the anchor at `candidate` was kept (no nameConstraints) and is named as the issuer
 -- of the top certificate. Signatures and the host name are checked too, by exo_x509_rt
 -- functions with no functional contract, so this says nothing of them.
