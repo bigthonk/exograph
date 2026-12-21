@@ -23,9 +23,10 @@ ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
 /// A request gets exactly one answer unless the session has failed; a notification, a
 /// response or an error response gets none. The phase moves only as
 /// [`crate::phase::next`] says: a failed session stays failed, an open one stays open,
-/// a session whose first message is not a request fails, and a session opens only on a
-/// request that [`crate::opening::classify`] says opens it: `initialize`, or a request
-/// other than `ping` that names a version the server speaks. `ping` never opens one.
+/// a session whose first message is not a request fails, and `ping` never opens one.
+/// The bit `next` reads is [`crate::opening::opens`] of [`crate::opening::classify`];
+/// the contract says only that a session opens on a request named `initialize` or not
+/// named `ping`, because a clause cannot name `classify` (NOTES.md, "Open goals").
 #[unconfined]
 pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step
     ensures one_answer {

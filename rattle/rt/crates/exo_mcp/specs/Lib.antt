@@ -40,9 +40,10 @@ is_request _ = false
 abbrev pub IsPing : Incoming → Type 0
 IsPing message = (r : jsonrpc-Request) × (message ≡ Request r) × (r.method ≡ ping)
 
--- A request that may open a session: `initialize`, or a request other than `ping`
--- that names a version the server speaks.
+-- A request that may open a session: one named `initialize`, or one not named `ping`.
+-- (Which version a request names is not here: a clause cannot read a map's contents,
+-- see NOTES.md, "Open goals".)
 abbrev pub Opens : Incoming → Type 0
 Opens message =
     (r : jsonrpc-Request) × (message ≡ Request r)
-    × ((r.method ≡ initialize) ⊎ (¬ (r.method ≡ ping) × ((v : List ℕ) × Supported v)))
+    × ((r.method ≡ initialize) ⊎ ¬ (r.method ≡ ping))

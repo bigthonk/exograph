@@ -116,15 +116,37 @@ fn twin_id_text(id: &exo_mcp::jsonrpc::RequestId) -> String {
     }
 }
 
+/// A decoded map as compact JSON, keys in their order.
+fn ours_map(map: Option<&exo_json_rt::Map>) -> String {
+    match map {
+        Some(map) => exo_json_rt::to_string(&exo_json_rt::Value::Object(map.clone())),
+        None => "-".to_string(),
+    }
+}
+
+fn twin_map(map: Option<&exo_json::Map>) -> String {
+    match map {
+        Some(map) => exo_json::to_string(&exo_json::Value::Object(map.clone())),
+        None => "-".to_string(),
+    }
+}
+
 fn decode_detail(bytes: &[u8]) -> String {
     match decode(bytes) {
         Ok(Incoming::Request(request)) => format!(
-            "request {} {} {:?}",
+            "request {} {} {:?} params {} meta {}",
             id_text(&request.id),
             request.method,
-            request.repeated
+            request.repeated,
+            ours_map(request.params.as_ref()),
+            ours_map(Some(&request.meta))
         ),
-        Ok(Incoming::Notification(note)) => format!("notification {}", note.method),
+        Ok(Incoming::Notification(note)) => format!(
+            "notification {} params {} meta {}",
+            note.method,
+            ours_map(note.params.as_ref()),
+            ours_map(Some(&note.meta))
+        ),
         Ok(Incoming::Response { id }) => format!("response {}", id_text(&id)),
         Ok(Incoming::Error { id }) => format!(
             "error {}",
@@ -148,12 +170,19 @@ fn decode_detail(bytes: &[u8]) -> String {
 fn twin_decode_detail(bytes: &[u8]) -> String {
     match exo_mcp::jsonrpc::decode(bytes) {
         Ok(exo_mcp::jsonrpc::Incoming::Request(request)) => format!(
-            "request {} {} {:?}",
+            "request {} {} {:?} params {} meta {}",
             twin_id_text(&request.id),
             request.method,
-            request.repeated
+            request.repeated,
+            twin_map(request.params.as_ref()),
+            twin_map(Some(&request.meta))
         ),
-        Ok(exo_mcp::jsonrpc::Incoming::Notification(note)) => format!("notification {}", note.method),
+        Ok(exo_mcp::jsonrpc::Incoming::Notification(note)) => format!(
+            "notification {} params {} meta {}",
+            note.method,
+            twin_map(note.params.as_ref()),
+            twin_map(Some(&note.meta))
+        ),
         Ok(exo_mcp::jsonrpc::Incoming::Response { id }) => format!("response {}", twin_id_text(&id)),
         Ok(exo_mcp::jsonrpc::Incoming::Error { id }) => format!(
             "error {}",
@@ -402,6 +431,130 @@ fn cut_and_mutated_lines_match_the_rust_twin() {
                     String::from_utf8_lossy(&changed)
                 );
             }
+        }
+    }
+}
+
+/// `reply::map_to_twin` and `to_twin` against the twin's own parse of the same text:
+/// the same printed JSON (so the same key order and number kinds) and equal values.
+#[test]
+#[unconfined]
+fn values_cross_to_the_twin_unchanged() {
+    let texts = [
+        "{}",
+        r#"{"b":1,"a":2,"c":{"z":[],"y":{}}}"#,
+        r#"{"x":-0.0,"y":[1,1.5,1e300,18446744073709551615,-9223372036854775808,-1,0,2.5e-310]}"#,
+        r#"{"s":"\u00e9\"\\\n\u0000","t":true,"f":false,"n":null}"#,
+        r#"{"deep":[[[[[[[[[[{"k":[{"j":1}]}]]]]]]]]]]}"#,
+        r#"{"a":1,"a":2,"b":3}"#,
+        r#"{"1.0":1.0,"1":1,"1e2":1e2,"-1":-1}"#,
+    ];
+    for text in texts {
+        let ours = super::jr(text);
+        let theirs = super::j(text);
+        let crossed = crate::reply::to_twin(&ours);
+        assert_eq!(exo_json::to_string(&crossed), exo_json::to_string(&theirs), "{text}");
+        assert_eq!(crossed, theirs, "{text}");
+        if let exo_json_rt::Value::Object(map) = &ours {
+            let map = crate::reply::map_to_twin(map);
+            assert_eq!(exo_json::to_string(&exo_json::Value::Object(map)), exo_json::to_string(&theirs), "{text}");
+        }
+    }
+}
+
+fn http_head(headers: &[(&str, &str)]) -> exo_http::Head {
+    let mut list = exo_http::Headers::new();
+    for (name, value) in headers {
+        list.push(name, value.as_bytes());
+    }
+    exo_http::Head {
+        method: "POST".to_string(),
+        target: "/mcp".to_string(),
+        version: exo_http::Version::Http11,
+        headers: list,
+        framing: exo_http::Framing::None,
+    }
+}
+
+fn ours_answer<T>(answer: Result<T, crate::http_checks::Answer>) -> String
+where
+    T: std::fmt::Debug,
+{
+    match answer {
+        Ok(value) => format!("ok {value:?}"),
+        Err(crate::http_checks::Answer::Plain { status, body, allow }) => format!("plain {status} {body} {allow:?}"),
+        Err(crate::http_checks::Answer::Rpc { status, message }) => format!("rpc {status} {}", message.to_json()),
+    }
+}
+
+fn twin_answer<T>(answer: Result<T, exo_mcp::http_checks::Answer>) -> String
+where
+    T: std::fmt::Debug,
+{
+    match answer {
+        Ok(value) => format!("ok {value:?}"),
+        Err(exo_mcp::http_checks::Answer::Plain { status, body, allow }) => format!("plain {status} {body} {allow:?}"),
+        Err(exo_mcp::http_checks::Answer::Rpc { status, message }) => format!("rpc {status} {}", message.to_json()),
+    }
+}
+
+/// The HTTP checks that read a decoded message (`http_checks`), on bodies of every
+/// lifecycle and on headers that agree and disagree with them: the same answers as the
+/// twin's checks on the twin's decoding of the same body.
+#[test]
+#[unconfined]
+fn http_checks_match_the_rust_twin() {
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+    let bodies = [
+        INIT.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string(),
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"search","arguments":{{"query":"q"}},{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":7,{meta}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":5,"method":"server/discover","params":{{{meta}}}}}"#),
+        r#"{"jsonrpc":"2.0","id":6,"method":"server/discover","params":{}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18"}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#.to_string(),
+    ];
+    let heads: Vec<Vec<(&str, &str)>> = vec![
+        vec![],
+        vec![("mcp-protocol-version", "2025-06-18")],
+        vec![("mcp-protocol-version", "2026-07-28")],
+        vec![("mcp-protocol-version", "2026-07-28"), ("mcp-method", "tools/call"), ("mcp-name", "search")],
+        vec![("mcp-protocol-version", "2026-07-28"), ("mcp-method", "tools/list")],
+        vec![("mcp-protocol-version", "2026-07-28"), ("mcp-method", "initialize")],
+        vec![("mcp-protocol-version", "2026-07-28"), ("mcp-method", "a"), ("mcp-method", "b")],
+        vec![("mcp-protocol-version", "2031-01-01")],
+        vec![("mcp-protocol-version", "2025-11-25")],
+    ];
+    for body in &bodies {
+        let ours = crate::jsonrpc::decode(body.as_bytes()).unwrap();
+        let theirs = exo_mcp::jsonrpc::decode(body.as_bytes()).unwrap();
+        for headers in &heads {
+            let head = http_head(headers);
+            let context = format!("{body} {headers:?}");
+            assert_eq!(
+                ours_answer(crate::http_checks::is_legacy_request(Some(&ours), &head)),
+                twin_answer(exo_mcp::http_checks::is_legacy_request(Some(&theirs), &head)),
+                "is_legacy_request {context}"
+            );
+            assert_eq!(
+                ours_answer(crate::http_checks::validate_request_meta_version(&head, &ours)),
+                twin_answer(exo_mcp::http_checks::validate_request_meta_version(&head, &theirs)),
+                "validate_request_meta_version {context}"
+            );
+            assert_eq!(
+                ours_answer(crate::http_checks::validate_standard_headers(&head, &ours)),
+                twin_answer(exo_mcp::http_checks::validate_standard_headers(&head, &theirs)),
+                "validate_standard_headers {context}"
+            );
+            assert_eq!(
+                crate::http_checks::has_per_request_version(Some(&ours)),
+                exo_mcp::http_checks::has_per_request_version(Some(&theirs)),
+                "has_per_request_version {context}"
+            );
         }
     }
 }

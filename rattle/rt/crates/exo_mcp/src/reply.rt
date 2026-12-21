@@ -20,9 +20,19 @@ impl RequestId {
     }
 }
 
-/// The twin's value for an `exo_json_rt` value: the same JSON. A parsed value nests at
-/// most 127 deep, which bounds the recursion.
+/// Deeper than any value `exo_json_rt`'s parser gives (`DEFAULT_MAX_DEPTH`, 127).
+const MAX_DEPTH: usize = 128;
+
+/// The twin's value for an `exo_json_rt` value: the same JSON. The recursion stops at
+/// [`MAX_DEPTH`] levels, where it gives `null`; a parsed value never gets there.
 pub fn to_twin(value: &exo_json_rt::Value) -> Value {
+    to_twin_within(value, MAX_DEPTH)
+}
+
+fn to_twin_within(value: &exo_json_rt::Value, depth: usize) -> Value {
+    let Some(depth) = depth.checked_sub(1) else {
+        return Value::Null;
+    };
     match value {
         exo_json_rt::Value::Null => Value::Null,
         exo_json_rt::Value::Bool(b) => Value::Bool(*b),
@@ -41,16 +51,22 @@ pub fn to_twin(value: &exo_json_rt::Value) -> Value {
             }
         }
         exo_json_rt::Value::String(text) => Value::String(text.clone()),
-        exo_json_rt::Value::Array(items) => Value::Array(items.iter().map(to_twin).collect()),
-        exo_json_rt::Value::Object(map) => Value::Object(map_to_twin(map)),
+        exo_json_rt::Value::Array(items) => {
+            Value::Array(items.iter().map(|item| to_twin_within(item, depth)).collect())
+        }
+        exo_json_rt::Value::Object(map) => Value::Object(map_within(map, depth)),
     }
 }
 
 /// The twin's map for an `exo_json_rt` map: the same keys, in the same order.
 pub fn map_to_twin(map: &exo_json_rt::Map) -> Map {
+    map_within(map, MAX_DEPTH)
+}
+
+fn map_within(map: &exo_json_rt::Map, depth: usize) -> Map {
     let mut out = Map::new();
     for (key, value) in map.keys().iter().zip(map.values().iter()) {
-        out.insert(key.clone(), to_twin(value));
+        out.insert(key.clone(), to_twin_within(value, depth));
     }
     out
 }

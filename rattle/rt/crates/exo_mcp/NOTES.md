@@ -69,14 +69,14 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
   (`proofs/Invariants.antt`): each pass moves past a key string. Rattle also proves the
   absence of overflow, bad shifts, bad casts and bad indices, including the shift and
   the `u64 → i64` cast in `exact_integer`.
-- **The opening decision is total, and the opens bit is tied to the request.**
+- **The opening decision is total, and tied to the method.**
   `opening::classify` and every reading it makes (`initialize_params`,
   `capabilities_ok`, `client_info`, `meta_version`, `missing_meta`, `is_discover`) are
   `#[total]`. Its contract: a request named `ping` is `Ping`; `Initialize` only for a
   request named `initialize`; `Discover` only for one named `server/discover`; and
   `Inline v` only when `v` is one of the five versions in `SUPPORTED_VERSIONS`
   (`specs.Supported`) and the method is not `ping`. `opening::opens` is true exactly
-  for `Initialize` and `Inline _`. `opening::supported(v)` true implies
+  for `Initialize` and `Inline _`. `opening::supported(v)` is true exactly when
   `specs.Supported v`. Method names and versions are compared as their bytes
   (`specs.ping`, `specs.initialize`, `specs.discover`).
 - **`handle` follows the tables.** `machine::handle` is `#[unconfined]` (the tools do
@@ -89,8 +89,8 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
     message is not a request fails, and a request to a starting session leaves it
     starting or open;
   - `ping` to a starting session leaves it starting (`specs.IsPing`);
-  - a starting session becomes open only on a request that is named `initialize`, or
-    that is not `ping` and names a supported version (`specs.Opens`).
+  - a starting session becomes open only on a request that is named `initialize` or
+    is not named `ping` (`specs.Opens`).
   The proof goes through `phase::answers` (with the new clause `refused_request`),
   `phase::next` (with the new clause `opened_by_bit`), `classify` and `opens`.
 - **Framing is total and bounded.** `content_range`, `skip_space`, `skip_string`,
@@ -113,6 +113,14 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
 
 ## Open goals
 
+- **That `handle` passes `opens(classify(request))` to `next` is read from the code,
+  not proved.** A clause cannot name a Rattle function, and `classify` has no spec
+  twin (it would need a spec of a map's contents, below). So the contract bounds the
+  phase from both sides (failed and open stay, a non-request fails a starting session,
+  a request leaves it starting or open, `ping` leaves it starting, it opens only on
+  `initialize` or a method other than `ping`) but does not force the open edge: a
+  `handle` that always passed `false` would meet it too. The twin's session tests and
+  `opening_matches_the_rust_twin` check that the edge is taken.
 - **Which version opens the session is not tied to `_meta`.** `classify`'s `Inline v`
   says `v` is supported, not that `v` is the string under
   `io.modelcontextprotocol/protocolVersion` in the request's `_meta`. Likewise
@@ -132,9 +140,10 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
   reading the phase, and a syntax error or an over-long line is dropped. Each
   `take_line` call is proved; that the budgets add up across fills is tested, by the
   trickle differential test.
-- **`reply::map_to_twin` is not proved to keep the JSON.** It is a dialect copy. It
-  keeps the key order and the number kind; the tool calls in the differential tests
-  check the arguments the stub echoes against the twin.
+- **`reply::map_to_twin` is not proved to keep the JSON.** It is a dialect copy,
+  bounded at 128 levels (deeper than the parser allows). It keeps the key order and
+  the number kind; `values_cross_to_the_twin_unchanged` compares it with the twin's
+  parse of the same text.
 - **HTTP session limits and the lockout are tested, not proved.** `http`,
   `http_checks`, `limits` and `serde_text` are the twin's dialect modules.
 
@@ -143,7 +152,8 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
 All of these compare with `//rust/crates/exo_mcp`:
 
 - `decode_matches_the_rust_twin`: the same kind, and the same detail. A request
-  compares id, method and repeated keys. A response or an error compares the id.
+  compares id, method, repeated keys, and `params` and `_meta` printed as JSON; a
+  notification compares method, `params` and `_meta`. A response or an error compares the id.
   A shape error compares `ignorable` and the id. A syntax error compares the kind
   and the offset. The corpus has nested `params`, a string with `}`, `]` and a quote,
   repeated keys in and around `params` and `_meta`, escaped and repeated non-ASCII
@@ -165,6 +175,16 @@ All of these compare with `//rust/crates/exo_mcp`:
   `\r\n`, fail the handshake, and open on the 2026 metadata protocol.
 - `overlong_lines_match_the_rust_twin` and `trickle_lines_match_the_rust_twin`: the
   line limit at `max = 16`, and a reader that yields one byte at a time.
+- `values_cross_to_the_twin_unchanged`: `to_twin` and `map_to_twin` against the
+  twin's parse of the same text: the printed JSON (key order, number kinds) and `==`.
+- `http_checks_match_the_rust_twin`: `is_legacy_request`,
+  `validate_request_meta_version`, `validate_standard_headers` and
+  `has_per_request_version` on 11 bodies (`initialize`, `ping`, notifications, a
+  response, 2026 requests with and without metadata, `tools/call` with a good and a
+  bad name, `server/discover`) under 9 header sets (no version, old and new
+  versions, matching and mismatched `Mcp-Method` and `Mcp-Name`, a repeated header,
+  an unknown version). The HTTP transport itself is covered by the twin's ported HTTP
+  tests.
 - `http_helpers_match_the_rust_twin`: `exchange_agent`, `parse_event_id`, `MAX_LINE`
   and the embedded contract text.
 - `framing_stays_inside_the_line` and

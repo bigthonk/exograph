@@ -8,9 +8,12 @@
 //! metadata. [`opens`] is the bit that [`crate::phase::next`] reads. Both are
 //! `#[total]`, and so is every reading of the JSON here: the values are `exo_json_rt`'s.
 //!
-//! The contracts tie the classes to the method and to the version: only a request
-//! named `initialize`, or one that is not `ping` and names a version from
-//! [`SUPPORTED_VERSIONS`], opens a session, and `ping` never does.
+//! The contracts tie the classes to the method: `ping` never opens a session,
+//! `Initialize` is only for a request named `initialize`, `Discover` only for one named
+//! `server/discover`, and the version an `Inline` class carries is one of
+//! [`SUPPORTED_VERSIONS`]. That this version is the one in the request's `_meta`, and
+//! that the params passed rmcp's checks, is not in a contract: a clause cannot read an
+//! `exo_json_rt` map's contents (NOTES.md, "Open goals").
 
 use exo_json_rt::{Map, Value};
 
@@ -128,7 +131,7 @@ pub fn opens(opening: &Opening) -> bool
 /// Whether the server speaks `version`: one of [`SUPPORTED_VERSIONS`].
 #[total]
 pub fn supported(version: &str) -> bool
-    ensures { result ≡ true → specs.Supported version.now }
+    ensures exactly { (result ≡ true) ↔ specs.Supported version.now }
 {
     version == "2024-11-05"
         || version == "2025-03-26"
