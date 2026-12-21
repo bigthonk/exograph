@@ -344,7 +344,7 @@ These are properties the build does not check yet. The tests run each of these p
 | Specs (`specs/*.antt`) | 457 |
 | Proofs (`proofs/*.antt`) | 4,489 (of which about 1,400 are the `parse_run` answers and 883 the planner's, in `proofs/Plan.antt`) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (from a clean output base) on
+A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (the output base had served the `.dev` checks) on
 the build machine with a warm disk cache for the dependencies.
 
 ## Checking
