@@ -708,10 +708,29 @@ fn run_postings_match_the_twin() {
             assert!(b.removed.is_empty());
             assert_eq!(a.ids, b.ids, "index {i} from {from}");
             assert_eq!(a.entries, b.entries, "index {i} from {from}");
+            let run = crate::postings::run_data(&a);
+            assert_eq!((run.kind, &run.removed, &run.ids, &run.entries), (b.kind, &b.removed, &b.ids, &b.entries), "index {i} from {from}: run_data");
+            let len = crate::postings::encoded_len(&run);
+            assert_eq!(len, exo_history::postings::encoded_len(&b), "index {i} from {from}: encoded_len");
+            assert!(len > 0, "index {i} from {from}: a run of the index encodes");
             posted += a.entries.len();
         }
     }
     assert!(posted > 100, "{posted}");
+    // Runs that break the writer's rules encode to nothing on both sides: ids out of
+    // order, a key's documents empty or not among the ids, keys out of order.
+    let bad: [(Vec<u64>, Vec<(Vec<u8>, Vec<u64>)>); 4] = [
+        (vec![2, 1], vec![]),
+        (vec![1], vec![(b"p\0a".to_vec(), vec![])]),
+        (vec![1], vec![(b"p\0a".to_vec(), vec![2])]),
+        (vec![1], vec![(b"p\0b".to_vec(), vec![1]), (b"p\0a".to_vec(), vec![1])]),
+    ];
+    for (ids, entries) in bad {
+        let ours = crate::postings::run_data(&crate::postings::Postings { ids: ids.clone(), entries: entries.clone() });
+        let theirs = exo_text::run::RunData { kind: crate::postings::RUN_KIND, removed: Vec::new(), ids, entries };
+        assert_eq!(crate::postings::encoded_len(&ours), 0);
+        assert_eq!(exo_history::postings::encoded_len(&theirs), 0);
+    }
 }
 
 /// The same id, 32 bytes long: the 20 bytes then zeros, so the order of ids is kept.

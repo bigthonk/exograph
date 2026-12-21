@@ -343,6 +343,28 @@ fn same_on(commits: &[SourceCommit], seed: u64, what: &str) {
             (Err(a), Err(b)) => assert_eq!(ours_error(&a), theirs_error(&b), "{what}: ancestors"),
             _ => panic!("{what}: ancestors of {} differ", tip.to_hex()),
         }
+        // `reachable` from this tip, hiding nothing, then each id in turn (the tip
+        // itself, other commits, parents the source lacks, ids nowhere).
+        let mut hiddens: Vec<Option<Oid>> = vec![None];
+        hiddens.extend(ids.iter().map(|h| Some(*h)));
+        for hidden in &hiddens {
+            let ours = crate::source::reachable(&ours_source, tip, hidden.as_ref());
+            let theirs = exo_history::source::reachable(&mut theirs_source, &git(tip), hidden.map(|h| git(&h)).as_ref());
+            match (ours, theirs) {
+                (Ok(flags), Ok(set)) => {
+                    assert_eq!(flags.len(), ours_source.len());
+                    let mut mine: HashSet<exo_git::Oid> = HashSet::new();
+                    for (i, flag) in flags.iter().enumerate() {
+                        if *flag {
+                            mine.insert(git(&ours_source.commits()[i].oid));
+                        }
+                    }
+                    assert_eq!(mine, set, "{what}: reachable from {} hiding {:?}", tip.to_hex(), hidden.map(|h| h.to_hex()));
+                }
+                (Err(a), Err(b)) => assert_eq!(ours_error(&a), theirs_error(&b), "{what}: reachable"),
+                _ => panic!("{what}: reachable from {} hiding {:?} differs", tip.to_hex(), hidden.map(|h| h.to_hex())),
+            }
+        }
     }
     let mut rng = Rng(seed | 1);
     let mut built: Vec<(Oid, Graph, exo_history::Index)> = Vec::new();

@@ -18,6 +18,8 @@ rattle_library(
         # definitions of a content in it (exo_syntax_rt).
         "//rt/crates/exo_code:exo_code_rt",
         "//rt/crates/exo_syntax:exo_syntax_rt",
+        # src/postings.rt's encoded_len: the size of a run as exo_text_rt writes it.
+        "//rt/crates/exo_text:exo_text_rt",
     ],
     # The differential tests run the twin on the same inputs; the twin reads repositories
     # with the Rust exo_git.
@@ -26,6 +28,8 @@ rattle_library(
         "//rust/crates/exo_git",
         # src/differential_queries.rt hands the twin's delta the Rust line hunks.
         "//rust/crates/exo_diff",
+        # src/differential_codec.rt hands the twin's encoded_len runs it must refuse.
+        "//rust/crates/exo_text",
     ],
     # The tests name their repository with a &str const.
     const_eval = True,
