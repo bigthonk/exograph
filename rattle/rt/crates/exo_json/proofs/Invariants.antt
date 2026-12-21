@@ -5,15 +5,15 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.exo_json_rt.crate.given as given
 from Rattle.exo_json_rt.specs use
-    Below, Nested, Smaller, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
+    at_pointer, follow, digits_value, index_value, pointer_path, tokens_from, Below, Nested, ShowsList, ShowsPairs, Smaller, escape_bytes, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
 from Rattle.exo_json_rt.types use value-Value-list-back
 from Rattle.exo_json_rt.crate.given use
     map-gather-given, map-impl-Map-from_lists-given, map-impl-Map-position-given, parse-digits-given, parse-literal-given, parse-parse_bytes_with_depth-given,
     parse-skip_plain-given, parse-skip_whitespace-given, parse-string-given, print-write_fields-given,
     print-write_items-given, print-write_decimal-given, value-items_equal-given, map-impl-Map-equals-given,
-    map-impl-Map-sort_keys-given, value-pointer_tokens-given, value-impl-Value-sort_all_keys-given, map-impl-Map-unknown_key-given
+    map-impl-Map-sort_keys-given, value-pointer_tokens-given, value-parse_index-given, value-impl-Value-pointer-given, value-impl-Value-sort_all_keys-given, map-impl-Map-unknown_key-given, print-write_escaped-given, print-write_with_point-given, print-write_f64-given
 from RattleIntegers.Integer use positive_part
-from RattleGenerated.Prelude use drop, length, ◌||◌, pos, ⊤, ◌≡◌, ◌*◌, ◌-ℤ◌, ◌≤ℤ◌, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use usize_bits, ◌^◌, Some, ◌+ℤ◌, [], List, false, true, take, Bool, drop, length, ◌||◌, ◌++◌, ◌∷◌, pos, ⊤, ◌≡◌, ◌*◌, ◌-ℤ◌, ◌≤ℤ◌, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 
 -- The scanning loops keep the position within the input, and move it on each pass.
 abbrev pub parse-skip_whitespace {𝓁} : parse-skip_whitespace-given {𝓁, _}
@@ -97,6 +97,9 @@ map-impl-Map-position = record {
 abbrev pub print-write_value-size {𝓁} : given.print-write_value-size-type {𝓁}
 print-write_value-size = λ _ value _ _. 2 * size value.now + 1
 
+abbrev pub print-write_u64-size {𝓁} : given.print-write_u64-size-type {𝓁}
+print-write_u64-size = λ _ value. value
+
 abbrev pub print-write_items-size {𝓁} : given.print-write_items-size-type {𝓁}
 print-write_items-size = λ _ whole _ _ _. 2 * size whole.now
 
@@ -105,22 +108,30 @@ print-write_fields-size = λ _ whole _ _ _ _. 2 * size whole.now
 
 abbrev pub print-write_items {𝓁} : print-write_items-given {𝓁, _}
 print-write_items = record {
-  loop-index = λ now. now.index ≤ length now.items.now;
+  loop-index = λ now. (now.index ≤ length now.items.now)
+    × (now.pretty ≡ false → (text : List ℕ) × (now.out.old ≡ now.args.out.old ++ (91 ∷ text))
+        × ShowsList true (take now.index now.items.now) text);
   loop-index-measure = λ now. length now.items - now.index;
 }
 
 abbrev pub print-write_fields {𝓁} : print-write_fields-given {𝓁, _}
 print-write_fields = record {
-  loop-index = λ now. now.index ≤ length now.values.now;
+  loop-index = λ now. (now.index ≤ length now.values.now) × (now.index ≤ length now.keys.now)
+    × (now.pretty ≡ false → (text : List ℕ) × (now.out.old ≡ now.args.out.old ++ (123 ∷ text))
+        × ShowsPairs true (take now.index now.keys.now) (take now.index now.values.now) text);
   loop-index-measure = λ now. length now.values - now.index;
 }
 
 -- The zeros that pad a decimal: from the digits up to the point, and from the point up to 0.
 abbrev pub print-write_decimal {𝓁} : print-write_decimal-given {𝓁, _}
 print-write_decimal = record {
-  loop-zeros = λ now. (now.zeros ≤ℤ now.point) × (now.point ≤ℤ pos 16);
+  loop-zeros = λ now. (now.zeros ≤ℤ now.point) × (now.point ≤ℤ pos 16) × (pos 0 ≤ℤ now.count)
+    × (take (length now.args.out.old) now.out.old ≡ now.args.out.old)
+    × (pos (length now.out.old) +ℤ now.count ≤ℤ pos (length now.args.out.old + length now.digits.now) +ℤ now.zeros);
   loop-zeros-measure = λ now. positive_part (now.point -ℤ now.zeros);
-  loop-zeros-then-point-le0 = λ now. now.zeros ≤ℤ pos 0;
+  loop-zeros-then-point-le0 = λ now. (now.zeros ≤ℤ pos 0)
+    × (take (length now.args.out.old) now.out.old ≡ now.args.out.old)
+    × (pos (length now.out.old) +ℤ now.point ≤ℤ pos (length now.args.out.old + 2) +ℤ now.zeros);
   loop-zeros-then-point-le0-measure = λ now. positive_part (pos 0 -ℤ now.zeros);
 }
 
@@ -167,11 +178,23 @@ map-impl-Map-sort_keys = record {
   loop-at-measure = λ now. length now.at-iterator;
 }
 
--- The pointer's bytes are read from 1 to the end.
+-- The tokens so far and the tokens of what is left make the tokens of the whole.
 abbrev pub value-pointer_tokens {𝓁} : value-pointer_tokens-given {𝓁, _}
 value-pointer_tokens = record {
-  loop-index = λ now. (1 ≤ now.index) × (now.index ≤ length now.bytes.now);
-  loop-index-measure = λ now. length now.bytes - now.index;
+  loop-c = λ now. pointer_path now.pointer.now ≡ Some (now.tokens ++ tokens_from now.token now.tilde now.c-iterator);
+  loop-c-measure = λ now. length now.c-iterator;
+}
+
+-- Following the tokens left from the current value gives what the pointer points to.
+abbrev pub value-impl-Value-pointer {𝓁} : value-impl-Value-pointer-given {𝓁, _}
+value-impl-Value-pointer = record {
+  loop-token = λ now. at_pointer (2 ^ usize_bits) now.self.now now.pointer.now ≡ follow (2 ^ usize_bits) now.current.now now.token-iterator;
+}
+
+-- What is left of an index's digits gives what the whole token gives.
+abbrev pub value-parse_index {𝓁} : value-parse_index-given {𝓁, _}
+value-parse_index = record {
+  loop-byte = λ now. index_value (2 ^ usize_bits) now.token.now ≡ digits_value (2 ^ usize_bits) now.value now.byte-iterator;
 }
 
 -- The children still to sort are each smaller than the value.
@@ -190,5 +213,27 @@ map-impl-Map-unknown_key = record {
   loop-key-measure = λ now. length now.key-iterator;
   loop-name = λ now. (now.found || is_known now.key.now now.name-iterator) ≡ is_known now.key.now now.known.now;
   loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- `write_escaped`: what is written and what is left to escape make the whole string.
+abbrev pub print-write_escaped {𝓁} : print-write_escaped-given {𝓁, _}
+print-write_escaped = record {
+  loop-character = λ now. now.out.old ++ escape_bytes now.character-iterator ≡ now.args.out.old ++ (34 ∷ escape_bytes now.text.now);
+  loop-character-measure = λ now. length now.character-iterator;
+}
+
+-- `write_with_point`: at most two bytes for each digit read.
+abbrev pub print-write_with_point {𝓁} : print-write_with_point-given {𝓁, _}
+print-write_with_point = record {
+  loop-digit = λ now. (take (length now.args.out.old) now.out.old ≡ now.args.out.old)
+    × (length now.out.old + 2 * length now.digit-iterator ≤ length now.args.out.old + 2 * length now.digits.now);
+  loop-digit-measure = λ now. length now.digit-iterator;
+}
+
+-- `write_f64`: at most 17 digits are kept.
+abbrev pub print-write_f64 {𝓁} : print-write_f64-given {𝓁, _}
+print-write_f64 = record {
+  loop-byte = λ now. length now.digits ≤ 17;
+  loop-byte-measure = λ now. length now.byte-iterator;
 }
 

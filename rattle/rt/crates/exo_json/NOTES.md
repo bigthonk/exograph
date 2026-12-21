@@ -97,6 +97,43 @@ with `proved = False` or by weakening a contract.
   `inserted` adds a key only where `index_of` found none and that `removed` keeps the
   rest distinct.
 
+- **Compact printing writes the value's spec text, and its length is a function of the
+  value** (`print.rt`, `specs/Lib.antt` "Printing", `proofs/Text.antt`).
+  - `specs.Shows value text` is the compact text byte for byte: `null`, `true`/`false`,
+    integers in decimal (`decimal`, `45 ∷ decimal (magnitude v)` for a negative),
+    strings as `quoted` (the escapes `write_escape` uses: `\"`, `\\`, `\b`, `\t`, `\n`,
+    `\f`, `\r`, `\u00XX` below 0x20, every other byte as it is), arrays and objects with
+    `[`/`]`, `{`/`}`, `,` and `:` and no whitespace. Only a float's digits are left open:
+    `FloatText` says just that it takes at most `float_max` (64) bytes.
+  - `to_string`, `to_vec` and `write_compact` ensure `Shows value.now result` (or
+    `out.new ≡ out.old ++ text` with `Shows value.now text`), `length result ≤
+    compact_len value.now`, and `has_float value.now ≡ false → length result ≡
+    compact_len value.now`. `compact_len` adds up the pieces (4 for `null`, `length
+    (quoted s)` for a string, a comma between elements, 64 for each float); it is exact
+    for a value with no float. `shows-len` proves both from `Shows` by mutual induction.
+  - Under them: `write_escaped` (`out.new ≡ out.old ++ quoted text`), `write_u64`
+    (`++ decimal value`), `Number::write` (`ShowsRepr`), `write_value`/`write_items`/
+    `write_fields` (for `pretty ≡ false`), and the float layout: `write_with_point` and
+    `write_decimal` bound what they add by the digits' length (`Grows`), so `write_f64`
+    adds at most 1 + 2·17 + 22 ≤ 64 bytes.
+  - For these proofs the code changed in ways that print the same bytes: `write_u64` is a
+    recursion, the `\u00XX` escape is its own function (`write_unicode_escape`),
+    `write_with_point` walks `chars()` rather than bytes, two 2-byte literals in
+    `write_decimal` became two `push`es, and `write_f64` keeps at most 17 mantissa digits
+    (an `f64`'s shortest digits never exceed 17, but `format!`'s contract doesn't say so).
+- **`Value::pointer` follows RFC 6901, read as leniently as the twin reads it**
+  (`specs/Lib.antt` "JSON pointers",
+  `proofs/Pointer.antt`): `seen result ≡ at_pointer (2 ^ usize_bits) self.now
+  pointer.now`. `pointer_path` is `Some []` for the empty pointer, `None` unless the
+  pointer starts with `/`, and otherwise the tokens `tokens_from` splits at each `/`,
+  reading `~1` as `/` and `~0` as `~` (a `~` before anything else stays, as the twin's `replace`-based unescaping
+  leaves it). `follow` takes an object's member by `lookup`, or an array's element at
+  `index_value` of the token (digits, no leading zero, below 2^usize_bits). The helpers
+  carry the pieces: `pointer_tokens` (`result ≡ pointer_path pointer.now`, a state
+  machine over the bytes left), `parse_index` (`index_value`) and `step` (one token).
+  `pointer_tokens` now reads `chars()` and builds each token with `String::push`, so a
+  token is UTF-8 by construction and the old `String::from_utf8` failure path is gone.
+
 ## Open goals
 
 - **Unique keys for maps built by `Map::from_entries` / `Map::from_lists` and kept by
@@ -113,8 +150,15 @@ with `proved = False` or by weakening a contract.
   - `sort_keys` rebuilds the map through `Option` slots in sorted order; it needs the
     same permutation argument. It has no functional contract yet (sorted keys, same
     entries).
-- **Pointers.** `pointer` and `pointer_mut` are total but have no functional contract:
-  that needs a spec of RFC 6901 token splitting and `~0`/`~1` unescaping.
+- **`pointer_mut`** has no functional contract. It walks the same tokens through
+  `get_mut`/`at`-style reborrows, so its contract would say what `pointer` says of
+  `self.old`, plus that `self.new` is `self.old` with the value at the path replaced by
+  what the reference ends as. That needs a loop invariant over a reborrowed `&mut`
+  (the prophecy of the current reference tied to the root's), which wasn't done.
+- **Pretty printing** (`to_string_pretty`, `write_pretty`, `{:#}`) has no text or length
+  contract; `write_value` and the writers prove only the compact case (`pretty ≡ false`).
+  A bound would add the indentation, which grows with depth and with the number of
+  elements.
 - **`From<Vec<T>> for Value`** only ensures that the result is an array. The pointwise
   statement (each element is what `T::into` gives) needs a loop invariant over the
   generic `vec::IntoIter<T>`, whose measure must be shown not to depend on ends
@@ -125,14 +169,27 @@ with `proved = False` or by weakening a contract.
   exponent field. The contract doesn't cover this path; proving it needs IEEE lemmas about
   sticky-bit rounding and exact doubling. The differential suite (`tests/differential.rt`)
   compares it with the twin's `as f64` on edge cases and random values.
-- **`parse(to_string(v)) == Ok(v)`.** This isn't proved. Two gaps block it:
+- **The parser has no acceptance spec.** `parse`, `parse_bytes` and
+  `parse_bytes_with_depth` ensure only the depth bound (and, by `#[total]`, that they end
+  without a panic), though the module calls it a strict RFC 8259 parser. Nothing proves
+  which texts are accepted or what value comes back: there is no `Parses text value`
+  for the `Ok` direction, nor a statement that every refused text breaks the grammar.
+  Strictness is tested, not proved: the differential suite checks that this crate
+  accepts and refuses exactly what `rust/crates/exo_json` does,
+  with the same error kind and offset. The spec would follow the printer's `Shows`
+  (grammar productions for values, strings with escapes and `\u` surrogate pairs,
+  numbers), and the proof would go through the parser's scanners and its explicit
+  frame stack.
+- **`parse(to_string(v)) == Ok(v)`.** This isn't proved; it needs the acceptance spec
+  above. The printing half is done: `to_string` ensures `Shows value result`, which fixes
+  every byte but a float's digits. Two gaps remain:
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
-    has a spec (`FromStr for f64`, `ParsesFloat`), but the way out doesn't.
-  - Strings: `write_escaped` and the parser's `string`/`escape`/`unicode` would need specs
-    for UTF-8 decoding of escaped text (`\uD83D\uDE00` pairs included), and a lemma that
-    unescaping inverts escaping. No such specs exist in `library/core/specs/Text`, and
-    writing them is a project of its own.
+    has a spec (`FromStr for f64`, `ParsesFloat`), but the way out doesn't, so a float's
+    text is known only to be at most 64 bytes.
+  - Strings: the parser's `string`/`escape`/`unicode` would need a spec of UTF-8
+    decoding of escaped text (`\uD83D\uDE00` pairs included) and a lemma that it inverts
+    `quoted`. No such specs exist in `library/core/specs/Text`.
 
   Tests check the property at run time instead. In `tests/differential.rt`, `agree`
   re-parses this crate's compact and pretty text for every value that both crates
@@ -174,7 +231,7 @@ with `proved = False` or by weakening a contract.
 
 ## Tests
 
-`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 78 tests: the twin's parsing,
+`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 79 tests: the twin's parsing,
 printing, value and hostile-input tests, `tests/contracts.rt` and `tests/differential.rt`. That suite calls
 `exo_json` (Rust dialect, a `test_deps` dependency) and checks that both crates give the
 same result for each input. Either both accept it, print the same compact and pretty
@@ -185,12 +242,16 @@ pointers.
 `tests/contracts.rt` checks the new contracts at run time: iteration order (borrowed,
 owned and cloned iterators), unique keys after 2,000 random edits (`insert`, `remove`,
 `values_mut`, `field`, `field_opt`, `field_if`), and what each `From` conversion gives.
+`tests/printing.rt` checks the length contracts at run time (`lengths_meet_the_contract`
+recomputes `compact_len`; every one of 200,000 random floats prints in at most 64
+bytes), and `pointers_agree` covers `~` before other bytes, a trailing `~`, non-ASCII
+tokens and index overflow.
 The differential functions are `#[unconfined]`, because the Rust-dialect crate's functions
 are. Test functions are `#[partial]`, since the library is `#![total]`.
 
 ## Where to split
 
-The code is about 2,400 lines without its tests, past the size at which
+The code is about 2,800 lines without its tests, past the size at which
 `rattle/CONVENTIONS.md` asks for a split. The twin's split applies here too: `exo_json`
 (value, map, number, parse, print) and a crate for `decode.rt` and `builder.rt`. Another
 option is to move the float layout (`write_f64`, `even_neighbour`, `is_half`) into its own

@@ -109,6 +109,8 @@ fn floats_read_back_as_the_same_bits() {
         }
         checked += 1;
         let text = to_string(&Value::from(value));
+        // The contract's bound: a float prints in at most 64 bytes.
+        assert!(text.len() <= 64);
         let back = ok(text.as_str());
         match back.as_number() {
             Some(number) => {
@@ -250,5 +252,124 @@ fn round_trips() {
             Err(_) => panic!("should parse"),
         }
         assert!(prints(&ok(to_string_pretty(&value).as_str()), text));
+    }
+}
+
+/// `specs.compact_len` at run time: the length a value's compact JSON has, with a float
+/// counted as the 64 bytes the contract allows it.
+#[unconfined]
+#[partial]
+fn compact_len(value: &Value) -> usize {
+    match value {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(number) => {
+            if number.is_f64() {
+                64
+            } else {
+                match number.as_u64() {
+                    Some(n) => digit_count(n),
+                    None => match number.as_i64() {
+                        Some(n) => digit_count(n.unsigned_abs()).wrapping_add(1),
+                        None => 0,
+                    },
+                }
+            }
+        }
+        Value::String(text) => quoted_len(text.as_str()),
+        Value::Array(items) => {
+            let mut total: usize = 2;
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    total = total.wrapping_add(1);
+                }
+                total = total.wrapping_add(compact_len(item));
+            }
+            total
+        }
+        Value::Object(map) => {
+            let mut total: usize = 2;
+            for (index, (key, item)) in map.iter().enumerate() {
+                if index > 0 {
+                    total = total.wrapping_add(1);
+                }
+                total = total.wrapping_add(quoted_len(key)).wrapping_add(1).wrapping_add(compact_len(item));
+            }
+            total
+        }
+    }
+}
+
+/// `length (specs.decimal n)`.
+#[unconfined]
+#[partial]
+fn digit_count(value: u64) -> usize {
+    let mut rest = value;
+    let mut count: usize = 1;
+    while rest >= 10 {
+        rest /= 10;
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+/// `length (specs.quoted text)`.
+#[unconfined]
+#[partial]
+fn quoted_len(text: &str) -> usize {
+    let mut total: usize = 2;
+    for &byte in text.as_bytes() {
+        total = total.wrapping_add(if byte == b'"' || byte == b'\\' || byte == 8 || byte == 9 || byte == 10 || byte == 12 || byte == 13 {
+            2
+        } else if byte < 32 {
+            6
+        } else {
+            1
+        });
+    }
+    total
+}
+
+#[unconfined]
+#[partial]
+fn has_float(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => number.is_f64(),
+        Value::Array(items) => items.iter().any(|item| has_float(item)),
+        Value::Object(map) => map.values().iter().any(|item| has_float(item)),
+        _ => false,
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn lengths_meet_the_contract() {
+    let texts: [&str; 12] = [
+        "null",
+        "[true,false,null]",
+        "18446744073709551615",
+        "-9223372036854775808",
+        "\"\\u0000\\u001f\\b\\t\\n\\f\\r\\\"\\\\ é😀\"",
+        "{\"\\u0001\":[1,{\"\":[]}],\"b\\\"\":-5}",
+        "[[[[[]]]],{},[{}]]",
+        "1.5",
+        "[5e-324,-1.7976931348623157e+308,1e-7,123456789012345680000.0]",
+        "{\"x\":[0.1,2.5e+300]}",
+        "[]",
+        "{}",
+    ];
+    for &text in texts.as_slice() {
+        let value = ok(text);
+        let printed = to_string(&value);
+        assert!(printed.len() <= compact_len(&value));
+        if !has_float(&value) {
+            assert!(printed.len() == compact_len(&value));
+        }
+        assert!(to_vec(&value).len() == printed.len());
+        let mut out = String::from("ab");
+        write_compact(&mut out, &value);
+        assert!(out.len() == printed.len() + 2);
     }
 }
