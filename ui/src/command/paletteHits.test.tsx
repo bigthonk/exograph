@@ -114,6 +114,58 @@ describe('palette note hits', () => {
     expect(router.state.location.search).toContain('vault=eng');
   });
 
+  it('opens Search with palette facets and no query words', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('vault:eng{Enter}');
+    expect(router.state.location.pathname).toBe('/search');
+    expect(router.state.location.search).toContain('vault=eng');
+    expect(router.state.location.search).not.toContain('q=');
+  });
+
+  it('keeps the selected row when live hits arrive', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: { more: false, hits: [NOTE] } });
+    const inner = client.call.bind(client);
+    client.call = (tool, args) => {
+      if (tool === 'search') {
+        return new Promise((resolve, reject) => {
+          window.setTimeout(() => {
+            void inner(tool, args).then(resolve, reject);
+          }, 250);
+        });
+      }
+      return inner(tool, args);
+    };
+    const router = renderApp(client);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('status');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByRole('option')[0]).toHaveTextContent('Status');
+    await user.keyboard('{ArrowDown}');
+    const chosen = within(dialog)
+      .getAllByRole('option')
+      .find((option) => option.getAttribute('aria-selected') === 'true');
+    const title = chosen?.textContent ?? '';
+    expect(title.length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(
+        within(dialog)
+          .getAllByRole('option')
+          .some((option) => option.textContent.includes('stated')),
+      ).toBe(true);
+    });
+    const still = within(dialog)
+      .getAllByRole('option')
+      .find((option) => option.getAttribute('aria-selected') === 'true');
+    expect(still).toHaveTextContent(title);
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).not.toBe('/inspect');
+  });
+
   it('keeps commands and shows one error row when search fails', async () => {
     const user = userEvent.setup();
     const client = fakeClient();

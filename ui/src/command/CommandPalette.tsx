@@ -112,7 +112,7 @@ function PaletteDialog({
   returnFocus,
 }: Omit<CommandPaletteProps, 'open'>) {
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
@@ -158,7 +158,8 @@ function PaletteDialog({
       ...ranked.filter((r) => r.score < WHOLE_MATCH).map((r) => r.command),
     ];
   }, [commands, commandsFor, live.error, live.hits, query, recent]);
-  const selected = Math.min(active, Math.max(results.length - 1, 0));
+  const found = results.findIndex((row) => row.id === activeId);
+  const selected = found >= 0 ? found : 0;
 
   useEffect(() => {
     list.current
@@ -177,19 +178,19 @@ function PaletteDialog({
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        setActive((selected + 1) % count);
+        setActiveId(results[(selected + 1) % count]?.id ?? null);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        setActive((selected - 1 + count) % count);
+        setActiveId(results[(selected - 1 + count) % count]?.id ?? null);
         break;
       case 'Home':
         event.preventDefault();
-        setActive(0);
+        setActiveId(results[0]?.id ?? null);
         break;
       case 'End':
         event.preventDefault();
-        setActive(count - 1);
+        setActiveId(results[count - 1]?.id ?? null);
         break;
       case 'Enter':
         event.preventDefault();
@@ -227,7 +228,7 @@ function PaletteDialog({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setActive(0);
+            setActiveId(null);
           }}
           spellCheck={false}
           autoComplete="off"
@@ -266,7 +267,7 @@ function PaletteDialog({
                 aria-selected={isActive}
                 data-index={index}
                 onMouseMove={() => {
-                  if (!isActive) setActive(index);
+                  if (!isActive) setActiveId(command.id);
                 }}
                 onClick={() => {
                   run(command);

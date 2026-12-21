@@ -207,6 +207,58 @@ describe('the Search view', () => {
     expect(within(pane).getByText('This span has no citing notes.')).toBeInTheDocument();
   });
 
+  it('keeps the typed field while the page writes the URL', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await user.type(field, 'vault:eng ');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('vault=eng');
+    });
+    expect(field).toHaveValue('vault:eng ');
+    await user.type(field, 'refund');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=refund');
+    });
+    expect(field).toHaveValue('vault:eng refund');
+  });
+
+  it('keeps a partial author id typed in the advanced fields', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search?q=refund');
+    await screen.findByRole('list', { name: 'Search results' });
+    await user.click(screen.getByText('Author, path, category and dates'));
+    const author = screen.getByLabelText('Author id');
+    await user.type(author, 'abcd');
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('author=abcd');
+    });
+    await new Promise((resolve) => {
+      window.setTimeout(resolve, 200);
+    });
+    expect(author).toHaveValue('abcd');
+    expect(router.state.location.search).toContain('author=abcd');
+  });
+
+  it('opens the focused hit on Enter', async () => {
+    const user = userEvent.setup();
+    const second: Hit = {
+      ...NOTE,
+      loc: { ...NOTE.loc, note: 'payments.md', line_id: 'cccccccccccc' },
+      text: ['Payments go through refunds'],
+    };
+    const client = fakeClient({ search: result([NOTE, second]) });
+    const router = renderApp(client, '/search?q=refund');
+    const results = await screen.findByRole('list', { name: 'Search results' });
+    const links = within(results).getAllByRole('link');
+    links[1]?.focus();
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(router.state.location.search).toContain('payments.md');
+  });
+
   it('writes the category facet into the URL', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ search: result([NOTE]) });

@@ -270,16 +270,26 @@ export function parseTypedQuery(text: string, base: SearchState = EMPTY_STATE): 
   return next;
 }
 
+function tokenSafe(value: string): boolean {
+  return value.length > 0 && !/\s/.test(value);
+}
+
 /** The field text that round-trips a state: query words, then tokens. */
 export function formatTypedQuery(state: SearchState): string {
   const tokens: string[] = [];
   for (const prov of state.prov) tokens.push(`prov:${prov}`);
-  if (state.author.id) tokens.push(`by:${state.author.id}`);
-  if (state.author.agent) tokens.push(`by:agent:${state.author.agent}`);
-  if (state.author.principal) tokens.push(`for:${state.author.principal}`);
+  if (state.author.id && HEX8.test(state.author.id)) tokens.push(`by:${state.author.id}`);
+  if (state.author.agent && tokenSafe(state.author.agent)) {
+    tokens.push(`by:agent:${state.author.agent}`);
+  }
+  if (state.author.principal && tokenSafe(state.author.principal)) {
+    tokens.push(`for:${state.author.principal}`);
+  }
   for (const vault of state.vault) tokens.push(`vault:${vault}`);
-  if (state.path) tokens.push(`path:${state.path}`);
-  if (state.author.model) tokens.push(`model:${state.author.model}`);
+  if (state.path && tokenSafe(state.path)) tokens.push(`path:${state.path}`);
+  if (state.author.model && tokenSafe(state.author.model)) {
+    tokens.push(`model:${state.author.model}`);
+  }
   for (const cat of state.cat) tokens.push(`cat:${cat}`);
   if (state.author.kind === 'human') tokens.push('is:human');
   if (state.author.kind === 'ai') tokens.push('is:ai');

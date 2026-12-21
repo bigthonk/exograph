@@ -82,4 +82,14 @@ describe('search URL grammar', () => {
     expect(hasSearch(EMPTY_STATE)).toBe(false);
     expect(hasClientFilter({ ...EMPTY_STATE, prov: ['stated'] })).toBe(true);
   });
+
+  it('omits field tokens that cannot round-trip', () => {
+    const state = parseSearchParams(
+      new URLSearchParams('q=refund&author=abcd&agent=pair+bot&path=notes/a+b'),
+    );
+    expect(formatTypedQuery(state)).toBe('refund');
+    expect(state.author.id).toBe('abcd');
+    expect(state.author.agent).toBe('pair bot');
+    expect(state.path).toBe('notes/a b');
+  });
 });

@@ -41,6 +41,7 @@ export default function SearchPage() {
   const [cursor, setCursor] = useState(0);
   const [reader, setReader] = useState<Hit | null>(null);
   const [seenParams, setSeenParams] = useState(() => params.toString());
+  const [ownWrite, setOwnWrite] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
   const searching = hasSearch(state) && state.q.trim().length > 0;
@@ -50,9 +51,12 @@ export default function SearchPage() {
 
   if (params.toString() !== seenParams) {
     setSeenParams(params.toString());
-    setDraft(formatTypedQuery(state));
-    setCursor(0);
-    setReader(null);
+    // The page's own debounced write must not rewrite the field under the caret.
+    if (params.toString() !== ownWrite) {
+      setDraft(formatTypedQuery(state));
+      setCursor(0);
+      setReader(null);
+    }
   }
 
   useEffect(() => {
@@ -68,21 +72,17 @@ export default function SearchPage() {
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
-      const next = parseTypedQuery(draft, {
-        ...EMPTY_STATE,
-        mode: state.mode,
-        scope: state.scope,
-        since: state.since,
-        until: state.until,
-        as_of: state.as_of,
-      });
+      const next = parseTypedQuery(draft, draftBase(state));
       const serialized = serializeSearchParams(next).toString();
-      if (serialized !== params.toString()) setParams(serialized, { replace: true });
+      if (serialized !== params.toString()) {
+        setOwnWrite(serialized);
+        setParams(serialized, { replace: true });
+      }
     }, DEBOUNCE_MS);
     return () => {
       window.clearTimeout(handle);
     };
-  }, [draft, params, setParams, state.as_of, state.mode, state.scope, state.since, state.until]);
+  }, [draft, params, setParams, state]);
 
   const openHit = (hit: Hit | undefined) => {
     if (!hit) return;
@@ -113,11 +113,18 @@ export default function SearchPage() {
         event.preventDefault();
         setCursor((selected - 1 + hits.length) % hits.length);
       } else {
-        const hit = hits[selected];
+        const focused =
+          target instanceof HTMLElement
+            ? target.closest<HTMLElement>(`#${CSS.escape(listId)} a, #${CSS.escape(listId)} button`)
+            : null;
+        const focusedIndex = focused?.id.startsWith(`${listId}-`)
+          ? Number(focused.id.slice(listId.length + 1))
+          : selected;
+        const hit = hits[Number.isFinite(focusedIndex) ? focusedIndex : selected];
         if (!hit) return;
-        if (isNoteLoc(hit.loc) && inField) {
+        if (isNoteLoc(hit.loc) && (inField || focused !== null)) {
           event.preventDefault();
-          const link = document.getElementById(`${listId}-${String(selected)}`);
+          const link = document.getElementById(`${listId}-${String(focusedIndex)}`);
           link?.click();
         } else if (!isNoteLoc(hit.loc)) {
           event.preventDefault();
@@ -132,6 +139,7 @@ export default function SearchPage() {
   }, [hits, listId, selected]);
 
   const write = (next: SearchState) => {
+    setOwnWrite(null);
     setParams(serializeSearchParams(next), { replace: true });
   };
 
@@ -147,7 +155,7 @@ export default function SearchPage() {
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
-          const next = parseTypedQuery(draft, state);
+          const next = parseTypedQuery(draft, draftBase(state));
           write(next);
         }}
       >
@@ -199,7 +207,7 @@ export default function SearchPage() {
 
       {!searching ? (
         <EmptyState title="Search notes, code and history.">
-          Type a query, or add a facet such as vault: or prov:stated.
+          Type a query. Facets such as vault: or prov:stated narrow it.
         </EmptyState>
       ) : null}
 
@@ -266,6 +274,28 @@ export default function SearchPage() {
       ) : null}
     </Page>
   );
+}
+
+/** Values the typed field cannot spell stay on the URL while the draft is parsed. */
+function draftBase(state: SearchState): SearchState {
+  const author: SearchState['author'] = {};
+  if (state.author.id && !/^[0-9a-fA-F]{8}$/.test(state.author.id)) author.id = state.author.id;
+  if (state.author.kind === 'mixed' || state.author.kind === 'unknown') {
+    author.kind = state.author.kind;
+  }
+  if (state.author.agent?.includes(' ')) author.agent = state.author.agent;
+  if (state.author.principal?.includes(' ')) author.principal = state.author.principal;
+  if (state.author.model?.includes(' ')) author.model = state.author.model;
+  return {
+    ...EMPTY_STATE,
+    mode: state.mode,
+    scope: state.scope,
+    since: state.since,
+    until: state.until,
+    as_of: state.as_of,
+    author,
+    path: state.path.includes(' ') ? state.path : '',
+  };
 }
 
 function hitKey(hit: Hit, index: number): string {

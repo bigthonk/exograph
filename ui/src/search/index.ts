@@ -41,7 +41,7 @@ export const search: Feature = {
         subtitle: 'Notes, code and history',
         icon: SearchIcon,
         run: ({ navigate }) => {
-          navigate(searchHref(parsed.q ? parsed : { ...parsed, q: typed }));
+          navigate(searchHref(parsed));
         },
       },
     ];

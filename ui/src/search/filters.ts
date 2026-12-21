@@ -27,7 +27,7 @@ function isAnchored(hit: Hit): boolean {
   return (hit.line?.anchors.length ?? 0) > 0;
 }
 
-/** Whether one hit survives the client filters. Non-note hits pass provenance filters. */
+/** Whether one hit survives the client filters. Non-note hits drop when a line filter is on. */
 export function hitMatches(hit: Hit, state: SearchState): boolean {
   if (!hasClientFilter(state)) return true;
   if (!isNoteHit(hit) || !hit.line) {

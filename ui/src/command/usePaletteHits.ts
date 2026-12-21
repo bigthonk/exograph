@@ -57,7 +57,8 @@ export function usePaletteHits(query: string, enabled: boolean): PaletteHits {
 
   if (key === null) return { hits: [], error: undefined, loading: false };
   if (settled?.key !== key) {
-    return { hits: settled?.hits ?? [], error: undefined, loading: true };
+    // A new query must not keep the previous query's hits under the caret.
+    return { hits: [], error: undefined, loading: true };
   }
   return { hits: settled.hits, error: settled.error, loading: false };
 }

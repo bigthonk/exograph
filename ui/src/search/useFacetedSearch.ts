@@ -40,23 +40,16 @@ interface Settled {
 
 const EMPTY_ACC: Acc = { hits: [], scanned: 0, result: undefined, cursor: undefined, pages: 0 };
 
-/** Client filters are note-line facts, so the page asks for notes at detailed. */
-function requestState(state: SearchState): SearchState {
-  if (!hasClientFilter(state)) return state;
-  return { ...state, scope: ['notes'] };
-}
-
 async function fetchPages(
   api: ReturnType<typeof useApi>,
   state: SearchState,
   from: Acc,
   signal: AbortSignal,
 ): Promise<Acc> {
-  const asked = requestState(state);
   const client = hasClientFilter(state);
   let next = from;
   while (!signal.aborted) {
-    const args = toSearchArgs(asked, {
+    const args = toSearchArgs(state, {
       limit: PAGE,
       ...(next.cursor ? { cursor: next.cursor } : {}),
     });
@@ -86,7 +79,14 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   const [generation, setGeneration] = useState(0);
   const [restarted, setRestarted] = useState(false);
   const request = state === null ? null : JSON.stringify({ state, generation });
+  const stateKey = state === null ? null : JSON.stringify(state);
+  const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
+
+  if (stateKey !== seenState) {
+    setSeenState(stateKey);
+    setRestarted(false);
+  }
   const requestRef = useRef(request);
   const moreAbort = useRef<AbortController | null>(null);
 
