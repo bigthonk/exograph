@@ -59,7 +59,7 @@ from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-take, le
     length-take_of_le, length-replicate, replicate, replicate-append-replicate, set, take
 from std.List use append_assoc, append-nil
 from Rattle.exo_inflate_rt.crate.proofs.Zlib use
-    check-bad, check-ok, check-short, decode-err, decode-more, decode-whole, reads-err, rest-drop, split,
+    check-bad, check-ok, check-short, decode-err, decode-under-err, decode-more, decode-whole, reads-err, rest-drop, split,
     stream-fail, stream-pass, stream-short, too-short, window
 from Rattle.exo_inflate_rt.specs.Zlib use big_endian, trailer
 from Rattle.exo_inflate_rt.specs.Checksum use adler32
@@ -1590,3 +1590,18 @@ pub decompress-returns-clause-twin : needs.decompress-returns-clause-twin-goal
 decompress-returns-clause-twin known =
     let tw = rw known.in_ok-len.is at known.decompress_prefix-len.ensures.twin in
     rw known.end-out (decode-whole tw.0 (known.if-read-len.is ∙ known.len.ensures.value), tw.1)
+
+pub decompress_to_vec-returns-in_err-out-clause-twin : needs.decompress_to_vec-returns-in_err-out-clause-twin-goal
+decompress_to_vec-returns-in_err-out-clause-twin known =
+    decode-under-err known.in_err-out.field-0
+      (rw known.in_err-out.is at known.decompress_prefix_to_vec-out.ensures.twin)
+
+pub decompress_to_vec-returns-then-read-len-clause-twin : needs.decompress_to_vec-returns-then-read-len-clause-twin-goal
+decompress_to_vec-returns-then-read-len-clause-twin known =
+    let tw = rw known.in_ok-out.is at known.decompress_prefix_to_vec-out.ensures.twin in
+    decode-more tw.0 tw.2 (λ e. known.if-read-len.is (e ∙ sym known.len.ensures.value))
+
+pub decompress_to_vec-returns-clause-twin : needs.decompress_to_vec-returns-clause-twin-goal
+decompress_to_vec-returns-clause-twin known =
+    let tw = rw known.in_ok-out.is at known.decompress_prefix_to_vec-out.ensures.twin in
+    (decode-whole tw.0 (known.if-read-len.is ∙ known.len.ensures.value), tw.1)

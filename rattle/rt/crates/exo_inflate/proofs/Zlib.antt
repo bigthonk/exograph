@@ -6,7 +6,7 @@ from Rattle.exo_inflate_rt.crate.proofs.Header use then-none, then-some
 from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
 from Rattle.exo_inflate_rt.crate.proofs.Symbols use expect-gave, expect-ok
 from Rattle.exo_inflate_rt.specs.Bounds use is_header
-from Rattle.exo_inflate_rt.specs.Claims use Decodes, Reads
+from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefixUnder, DecodesUnder, Reads
 from Rattle.exo_inflate_rt.specs.Deflate use inflate
 from Rattle.exo_inflate_rt.specs.Parser use and_then, expect, next, pure, if◌then◌else◌, ◌==◌
 from Rattle.exo_inflate_rt.specs.Zlib use decode, stream, trailer
@@ -131,6 +131,15 @@ pub decode-err : {input out : List ℕ} (e : Error) → Reads input out (stream 
 unfolding decode and_then
 decode-err {input = input} {out = out} Error.Invalid r = rw r refl
 decode-err {input = input} {out = out} Error.TooSmall r = λ all d.
+    let (x, rest, one, two) =
+      then_gave (stream input) (λ x rest. if length rest == 0 then some x else none) all d in
+    rw (if-some (length rest == 0) two) (r (x, rest) one)
+
+pub decode-under-err : {input : List ℕ} {limit : ℕ} (e : Error) → DecodesPrefixUnder input limit (Err e)
+    → DecodesUnder input limit (Err e)
+unfolding decode and_then
+decode-under-err {input = input} {limit = limit} Error.Invalid r = rw r refl
+decode-under-err {input = input} {limit = limit} Error.TooSmall r = λ all d.
     let (x, rest, one, two) =
       then_gave (stream input) (λ x rest. if length rest == 0 then some x else none) all d in
     rw (if-some (length rest == 0) two) (r (x, rest) one)
