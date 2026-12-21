@@ -56,8 +56,9 @@ Specs are in `specs/Ids.antt` and `specs/Text.antt`, loop invariants and measure
 
 No contract was weakened to close a goal and no answer uses `proved = False`. Several
 loop invariants are `⊤`: those of `check_data`, the entry and key loops of `merge_runs`,
-and `match_by_line`'s inner loop. Those loops need nothing beyond what their own
-bounds give for totality, so the invariants say nothing about the data the loops walk.
+and `match_by_line`'s last loop (`loop-n`, the scan of `term_lines`). Those loops need
+nothing beyond what their own bounds give for totality, so the invariants say nothing
+about the data the loops walk.
 
 ## Open goals
 
