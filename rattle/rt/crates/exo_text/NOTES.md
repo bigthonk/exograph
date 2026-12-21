@@ -230,7 +230,8 @@ are `#[total]` now, with everything they call. The public API is unchanged.
     query, and `{:#?}` of it inside `Some(vec![…])`, equal the twin's, and the bytes the
     hasher sees equal an encoding computed from the twin's tree. `Debug` is proved total
     only; its text is checked by this test, which also passes width and precision
-    flags and a writer that fails part way.
+    flags and a writer that fails part way. The hash model writes a list's length in eight
+    bytes, as `write_usize` does on a 64-bit target.
   - `plan`: `regex_query` and the reader's recursion (`alternation`, `concat`, `group`)
     are `#[total]`, with sizes `3 * (32 - depth) + 2`, `+ 1` and `+ 0`: a group's content
     is read one level deeper, and groups stop at `MAX_DEPTH`. The loops of `alternation`,
@@ -270,7 +271,8 @@ The steps, in `specs/Index.antt` and `proofs/Index.antt`:
   byte starts at a character boundary) shows that three encoded characters that occur
   in `encode_all f` are three consecutive characters of `f`.
 - `inter` keeps `d` when both inputs are ascending and hold it; `uni` keeps it from
-  either side; both keep the result ascending (`inter_in`, `uni_in`, `uni_asc`).
+  either side; both keep the result ascending (`inter_in`, `uni_in_left`, `uni_in_right`,
+  `inter_asc`, `uni_asc`, used by `and_step` and `or_step`).
   `inter` and `uni` (`specs/Ids.antt`) are the models of the merges `found` proves for
   `and_found` and `or_found`, so the `And` and `Or` loops carry, for every covered
   document, "if the query holds, every part left holds and the result so far has `d`"
@@ -476,8 +478,8 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,360 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,861 |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,363 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,908 |
 | Specs (`specs/*.antt`) | 1,378 (of which 257 are `specs/Order.antt`, `TrigramQuery`'s order, and 578 `specs/Index.antt`, the completeness lemmas) |
 | Proofs (`proofs/*.antt`) | 4,875 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, and 136 the index's, in `proofs/Index.antt`) |
 

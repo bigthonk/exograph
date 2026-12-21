@@ -179,7 +179,8 @@ fn candidates_of<P: Postings>(index: &mut P, query: &TrigramQuery) -> Result<Opt
 }
 
 /// What `query` evaluates to: `None` when it narrows nothing, else the documents that
-/// meet it as far as the postings tell, ascending. [`crate::found`] combines the parts.
+/// meet it as far as the postings tell (ascending while a document is covered, see
+/// `complete`). [`crate::found`] combines the parts.
 ///
 /// `complete`: while some document is covered, it stays covered, a list that comes back is
 /// ascending, and the document is in it when its text has what the query demands.

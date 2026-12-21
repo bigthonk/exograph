@@ -851,6 +851,7 @@ fn query_text_and_hash_agree() {
     use std::hash::Hash;
     // `Debug` and `Hash` are written out here and derived in the twin.
     let mut rng = Rng(47);
+    let mut failed = 0;
     for round in 0..3000 {
         let (ours, theirs) = raw_query(&mut rng, 1 + round % 5);
         assert_eq!(format!("{:?}", ours), format!("{:?}", theirs));
@@ -860,17 +861,23 @@ fn query_text_and_hash_agree() {
         // Flags are passed through to the text as the derive passes them.
         assert_eq!(format!("{:>12?}", ours), format!("{:>12?}", theirs));
         assert_eq!(format!("{:<9.2?}", ours), format!("{:<9.2?}", theirs));
+        assert_eq!(format!("{:#>12?}", ours), format!("{:#>12?}", theirs));
         // A writer that fails part way: the same error at the same point.
         let room = rng.below(40);
         let mut a = Cramped { text: String::new(), room };
         let mut b = Cramped { text: String::new(), room };
-        let pretty = round % 2 == 0;
-        let (ra, rb) = if pretty {
-            (write!(a, "{:#?}", ours), write!(b, "{:#?}", theirs))
-        } else {
-            (write!(a, "{:?}", ours), write!(b, "{:?}", theirs))
+        // Inside an outer list and option too, where the pretty text passes through the
+        // outer item's indentation.
+        let (ra, rb) = match round % 4 {
+            0 => (write!(a, "{:#?}", ours), write!(b, "{:#?}", theirs)),
+            1 => (write!(a, "{:?}", ours), write!(b, "{:?}", theirs)),
+            2 => (write!(a, "{:#?}", Some(vec![&ours])), write!(b, "{:#?}", Some(vec![&theirs]))),
+            _ => (write!(a, "{:?}", Some(vec![&ours])), write!(b, "{:?}", Some(vec![&theirs]))),
         };
         assert_eq!(ra, rb);
+        if ra.is_err() {
+            failed += 1;
+        }
         assert_eq!(a.text, b.text);
         let mut written = Written(Vec::new());
         ours.hash(&mut written);
@@ -878,6 +885,8 @@ fn query_text_and_hash_agree() {
         hash_bytes(&theirs, &mut expected);
         assert_eq!(written.0, expected);
     }
+    // The failing writer did cut most texts short.
+    assert!(failed > 1000, "{failed}");
 }
 
 /// Documents by id for both crates' `Texts`; `None` is a document that is gone.
