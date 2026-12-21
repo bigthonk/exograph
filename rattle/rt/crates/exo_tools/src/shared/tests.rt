@@ -178,6 +178,7 @@ impl GitDir {
 /// A synced root and both crates' configs of it.
 struct Fixture {
     dir: PathBuf,
+    git: GitDir,
     first: exo_git::Oid,
     main: exo_git::Oid,
     feature: exo_git::Oid,
@@ -259,7 +260,7 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         let report = exo_tools::sync::sync(&dir, &config, &exo_tools::sync::SyncOptions::default()).unwrap();
         assert!(report.repos[1].error.is_none());
     }
-    Fixture { dir, first, main, feature, config, rt_config }
+    Fixture { dir, git, first, main, feature, config, rt_config }
 }
 
 // ---------------------------------------------------------------------------
@@ -542,8 +543,13 @@ fn twin_blob(view: &mut exo_tools::store::RepoView, oid: &exo_git::Oid, max: u64
 /// commits are indexed and when, and blobs read whole or cut.
 #[unconfined]
 #[partial]
-fn compare_views(f: &Fixture, ours: &mut shared::store::RepoView, theirs: &mut exo_tools::store::RepoView, report: &mut String) {
-    let file = "views.txt";
+fn compare_views(
+    f: &Fixture,
+    ours: &mut shared::store::RepoView,
+    theirs: &mut exo_tools::store::RepoView,
+    report: &mut String,
+    file: &str,
+) {
     let mut a = String::new();
     for head in ours.heads.iter() {
         a.push_str(&format!("{} {} {}; ", head.ref_name, head.commit.to_hex(), head.indexed_at));
@@ -629,7 +635,7 @@ fn a_view_opens_and_loads_as_the_twin() {
                 let a = ours.repo(&root.dir, &root.rt_config, id);
                 let b = theirs.repo(&root.dir, &root.config, id);
                 match (a, b) {
-                    (Ok(a), Ok(b)) => compare_views(&f, a, b, &mut report),
+                    (Ok(a), Ok(b)) => compare_views(&f, a, b, &mut report, "views.txt"),
                     (Err(a), Err(b)) => same(&mut report, "views.txt", "open", &rt_err(&a), &twin_err(&b)),
                     (Ok(_), Err(b)) => same(&mut report, "views.txt", "open", "opened", &twin_err(&b)),
                     (Err(a), Ok(_)) => same(&mut report, "views.txt", "open", &rt_err(&a), "opened"),
@@ -638,6 +644,174 @@ fn a_view_opens_and_loads_as_the_twin() {
         }
     }
     keep("views.txt", &report);
+}
+
+const LIB_V3: &str = "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    b + a\n}\n";
+
+/// The views and the drift cache of a session that outlives a `sync`: once `main`
+/// moved and the index was written again, both sides open the repository again, read
+/// the new heads, and check every anchor against the new head rather than from the
+/// cache.
+#[unconfined]
+#[partial]
+#[test]
+fn a_session_follows_a_sync_that_moved_a_head() {
+    let mut f = fixture("moved", true);
+    let mut report = String::new();
+    let file = "moved.txt";
+    let mut rt_state = shared::notes::NotesState::new();
+    rt_state.refresh(&f.dir, &f.rt_config).ok().unwrap();
+    let mut twin_state = exo_tools::notes::NotesState::new();
+    twin_state.refresh(&f.dir, &f.config).unwrap();
+    let mut ours = shared::store::Views::new();
+    let mut theirs = exo_tools::store::Views::new();
+    let mut rt_cache = shared::drift::DriftCache::new();
+    let mut twin_cache = exo_tools::drift::DriftCache::new();
+    let chain = "person:alex";
+    let rt_reach = exo_access_rt::reach(&f.rt_config.org, &exo_access_rt::Chain::parse(chain).ok().unwrap()).ok().unwrap();
+    let twin_reach = exo_access::reach(&f.config.org, &exo_access::Chain::parse(chain).unwrap()).unwrap();
+    let mut moved = f.main;
+    for round in 0..2 {
+        if round == 1 {
+            // A new commit on main that changes `add`, and a sync.
+            let readme = f.git.blob(README.as_bytes());
+            let src = f.git.tree(&[("lib.rs", false, f.git.blob(LIB_V3.as_bytes()))]);
+            let tree = f.git.tree(&[("README.md", false, readme), ("src", true, src)]);
+            moved = f.git.commit(tree, &[f.main], "Alex Example <alex@example.test>", "Swap");
+            f.git.set_ref("refs/heads/main", &moved);
+            let synced = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+            assert!(synced.repos[1].error.is_none());
+        }
+        let a = ours.repo(&f.dir, &f.rt_config, TINY).ok().unwrap();
+        let b = theirs.repo(&f.dir, &f.config, TINY).unwrap();
+        compare_views(&f, a, b, &mut report, file);
+        // Not stale on either side: the default head is the commit just synced.
+        assert!(b.heads[0].commit == moved);
+        assert!(a.heads[0].commit.to_hex() == moved.to_hex());
+        let snapshot = rt_state.snapshot(&[ABSENT, TINY]).ok().unwrap();
+        let gate = exo_notes_gate_rt::Gate::new(snapshot, &rt_reach);
+        let documents = twin_state.documents();
+        let twin_snapshot = twin_state.snapshot(&documents, &[ABSENT, TINY]).unwrap();
+        let twin_gate = exo_notes::gate::Gate::new(&twin_snapshot, &twin_reach);
+        let rt_anchors = exo_notes_gate_rt::readset::anchors(&gate, None, None);
+        let twin_anchors = exo_notes::readset::anchors(&twin_gate, None, None);
+        assert!(twin_anchors.len() >= 17 && rt_anchors.len() == twin_anchors.len());
+        let mut rt_engine = shared::drift::DriftEngine::new(&f.dir, &f.rt_config, &mut ours, &mut rt_cache);
+        let mut twin_engine = exo_tools::drift::DriftEngine::new(&f.dir, &f.config, &mut theirs, &mut twin_cache);
+        let mut states = String::new();
+        for i in 0..twin_anchors.len() {
+            let drift = rt_engine.of(&rt_anchors[i].1);
+            let twin_drift_of = twin_engine.of(&twin_anchors[i].1);
+            let a = rt_drift(&drift);
+            same(&mut report, file, &format!("round {round} drift {i}"), &a, &twin_drift(&twin_drift_of));
+            states.push_str(&format!("{} ", exo_notes_rt::drift::drift_state_name(drift.state)));
+        }
+        report.push_str(&format!("round {round} states {states}\n"));
+        keep(file, &report);
+        // `add` at the first commit is unchanged on the old head, changed on the new.
+        let first = if round == 0 { "none" } else { "changed" };
+        assert!(states.starts_with(first));
+    }
+    keep(file, &report);
+}
+
+/// Damage to one file of a synced index, in a root of its own.
+#[unconfined]
+#[partial]
+fn damage(f: &Fixture, case: usize) -> String {
+    let state = exo_tools::store::read_state(&f.dir, TINY).unwrap();
+    let repo_dir = exo_tools::store::repo_dir(&f.dir, TINY);
+    let head = &state.heads[case % 2];
+    let ref_dir = exo_tools::store::ref_dir(&repo_dir, &head.ref_name);
+    let graph = exo_tools::store::graph_path(&ref_dir, &head.commit);
+    let history = exo_tools::store::history_path(&ref_dir, &head.commit);
+    let text = exo_tools::store::text_dir(&ref_dir, &head.commit);
+    match case / 2 {
+        0 => {
+            let bytes = std::fs::read(&graph).unwrap();
+            std::fs::write(&graph, &bytes[..10]).unwrap();
+            "graph cut".to_string()
+        }
+        1 => {
+            let mut bytes = std::fs::read(&graph).unwrap();
+            let at = bytes.len() / 2;
+            bytes[at] ^= 0xff;
+            std::fs::write(&graph, &bytes).unwrap();
+            "graph flipped".to_string()
+        }
+        2 => {
+            std::fs::write(&graph, b"not a graph").unwrap();
+            "graph replaced".to_string()
+        }
+        3 => {
+            std::fs::remove_file(&graph).unwrap();
+            "graph gone".to_string()
+        }
+        4 => {
+            std::fs::remove_file(&history).unwrap();
+            "history gone".to_string()
+        }
+        5 => {
+            let bytes = std::fs::read(&history).unwrap();
+            std::fs::write(&history, &bytes[..bytes.len() / 2]).unwrap();
+            "history cut".to_string()
+        }
+        6 => {
+            std::fs::remove_dir_all(&text).unwrap();
+            "text gone".to_string()
+        }
+        7 => {
+            let mut names: Vec<PathBuf> = Vec::new();
+            for entry in std::fs::read_dir(&text).unwrap() {
+                names.push(entry.unwrap().path());
+            }
+            names.sort();
+            for name in names.iter() {
+                std::fs::write(name, b"x").unwrap();
+            }
+            "text files cut".to_string()
+        }
+        8 => {
+            std::fs::remove_dir_all(exo_tools::store::facts_dir(&repo_dir)).unwrap();
+            "facts gone".to_string()
+        }
+        _ => {
+            let path = repo_dir.join("state");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replacen("rules", "rule", 1)).unwrap();
+            "state of other rules".to_string()
+        }
+    }
+}
+
+/// Each file of an index cut, changed or removed: what opening the repository and
+/// loading each head say, on both sides.
+#[unconfined]
+#[partial]
+#[test]
+fn a_damaged_index_is_reported_as_the_twin_reports_it() {
+    let mut report = String::new();
+    let file = "damaged.txt";
+    for case in 0..20 {
+        let f = fixture(&format!("damaged-{case}"), true);
+        let what = damage(&f, case);
+        report.push_str(&format!("case {case}: {what} at head {}\n", case % 2));
+        keep(file, &report);
+        let mut ours = shared::store::Views::new();
+        let mut theirs = exo_tools::store::Views::new();
+        let a = ours.repo(&f.dir, &f.rt_config, TINY);
+        let b = theirs.repo(&f.dir, &f.config, TINY);
+        match (a, b) {
+            (Ok(a), Ok(b)) => compare_views(&f, a, b, &mut report, file),
+            (Err(a), Err(b)) => same(&mut report, file, "open", &rt_err(&a), &twin_err(&b)),
+            (Ok(_), Err(b)) => same(&mut report, file, "open", "opened", &twin_err(&b)),
+            (Err(a), Ok(_)) => same(&mut report, file, "open", &rt_err(&a), "opened"),
+        }
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+    keep(file, &report);
+    // Some damage is seen: an error that names the damaged index.
+    assert!(report.contains("cannot be read"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,5 +1422,130 @@ fn cursors_and_locations_print_as_the_twin_prints_them() {
     }
     let io = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
     same(&mut report, file, "io", &rt_err(&shared::err::io("read x", &io)), &twin_err(&exo_tools::err::io("read x", &io)));
+    keep(file, &report);
+}
+
+/// Every variant of each crate's error, through the converter to a tool error.
+#[unconfined]
+#[partial]
+#[test]
+fn the_crates_errors_convert_as_the_twin_converts_them() {
+    let mut report = String::new();
+    let file = "errors.txt";
+    let message = "repo: not \"here\"";
+    let git = [
+        (exo_git_rt::Error::Io(message.to_string()), exo_git::Error::Io(message.to_string())),
+        (exo_git_rt::Error::NotFound(message.to_string()), exo_git::Error::NotFound(message.to_string())),
+        (exo_git_rt::Error::Ambiguous(message.to_string()), exo_git::Error::Ambiguous(message.to_string())),
+        (exo_git_rt::Error::Corrupt(message.to_string()), exo_git::Error::Corrupt(message.to_string())),
+        (exo_git_rt::Error::TooLarge(message.to_string()), exo_git::Error::TooLarge(message.to_string())),
+        (exo_git_rt::Error::Limit(message.to_string()), exo_git::Error::Limit(message.to_string())),
+        (exo_git_rt::Error::Unsupported(message.to_string()), exo_git::Error::Unsupported(message.to_string())),
+    ];
+    for (i, pair) in git.iter().enumerate() {
+        same(&mut report, file, &format!("git {i}"), &rt_err(&shared::err::git(&pair.0)), &twin_err(&exo_tools::err::git(&pair.1)));
+    }
+    let history = [
+        (exo_history_rt::Error::NotFound(message.to_string()), exo_history::Error::NotFound(message.to_string())),
+        (exo_history_rt::Error::NotIndexed(message.to_string()), exo_history::Error::NotIndexed(message.to_string())),
+        (
+            exo_history_rt::Error::Invalid { field: "since".to_string(), message: message.to_string() },
+            exo_history::Error::Invalid { field: "since".to_string(), message: message.to_string() },
+        ),
+        (exo_history_rt::Error::CursorExpired(message.to_string()), exo_history::Error::CursorExpired(message.to_string())),
+        (exo_history_rt::Error::Internal(message.to_string()), exo_history::Error::Internal(message.to_string())),
+    ];
+    for (i, pair) in history.iter().enumerate() {
+        same(
+            &mut report,
+            file,
+            &format!("history {i}"),
+            &rt_err(&shared::err::history(&pair.0)),
+            &twin_err(&exo_tools::err::history(&pair.1)),
+        );
+    }
+    let searches: [(&'static str, Option<&'static str>, &str); 7] = [
+        ("invalid_argument", Some("query"), "query: bad"),
+        ("invalid_argument", Some("query"), "bad"),
+        ("invalid_argument", Some("query"), "query:bad"),
+        ("invalid_argument", None, "bad"),
+        ("internal", None, "broke"),
+        ("not_found", None, "none"),
+        ("not_indexed", Some("repo"), "repo: later"),
+    ];
+    for (i, case) in searches.iter().enumerate() {
+        let ours = exo_search_rt::SearchError { code: case.0, field: case.1, message: case.2.to_string() };
+        let theirs = exo_search::SearchError { code: case.0, field: case.1, message: case.2.to_string() };
+        same(&mut report, file, &format!("search {i}"), &rt_err(&shared::err::search(&ours)), &twin_err(&exo_tools::err::search(&theirs)));
+    }
+    // Notes errors, an ambiguity with candidates from a real gate.
+    let f = fixture("errors", false);
+    let mut rt_state = shared::notes::NotesState::new();
+    rt_state.refresh(&f.dir, &f.rt_config).ok().unwrap();
+    let snapshot = rt_state.snapshot(&[ABSENT, TINY]).ok().unwrap();
+    let gate = exo_notes_gate_rt::Gate::new(
+        snapshot,
+        &exo_access_rt::reach(&f.rt_config.org, &exo_access_rt::Chain::parse("person:alex").ok().unwrap()).ok().unwrap(),
+    );
+    let mut twin_state = exo_tools::notes::NotesState::new();
+    twin_state.refresh(&f.dir, &f.config).unwrap();
+    let documents = twin_state.documents();
+    let twin_snapshot = twin_state.snapshot(&documents, &[ABSENT, TINY]).unwrap();
+    let twin_reach = exo_access::reach(&f.config.org, &exo_access::Chain::parse("person:alex").unwrap()).unwrap();
+    let twin_gate = exo_notes::gate::Gate::new(&twin_snapshot, &twin_reach);
+    let mut candidates: Vec<exo_notes_gate_rt::NoteLoc> = Vec::new();
+    for (loc, _) in exo_notes_gate_rt::readset::anchors(&gate, None, None) {
+        if candidates.len() < 3 {
+            candidates.push(loc);
+        }
+    }
+    let mut twin_candidates: Vec<exo_notes::gate::NoteLoc> = Vec::new();
+    for entry in exo_notes::readset::anchors(&twin_gate, None, None).iter() {
+        if twin_candidates.len() < 3 {
+            twin_candidates.push(entry.0.clone());
+        }
+    }
+    assert!(twin_candidates.len() == 3);
+    let notes = [
+        (
+            exo_notes_gate_rt::Error::NotFound(message.as_bytes().to_vec()),
+            exo_notes::error::Error::NotFound(message.to_string()),
+        ),
+        (
+            exo_notes_gate_rt::Error::InvalidArgument { field: b"note".to_vec(), message: message.as_bytes().to_vec() },
+            exo_notes::error::Error::InvalidArgument { field: "note".to_string(), message: message.to_string() },
+        ),
+        (
+            exo_notes_gate_rt::Error::NotIndexed(message.as_bytes().to_vec()),
+            exo_notes::error::Error::NotIndexed(message.to_string()),
+        ),
+        (
+            exo_notes_gate_rt::Error::Ambiguous { message: message.as_bytes().to_vec(), candidates },
+            exo_notes::error::Error::Ambiguous { message: message.to_string(), candidates: twin_candidates },
+        ),
+    ];
+    for (i, pair) in notes.iter().enumerate() {
+        same(&mut report, file, &format!("notes {i}"), &rt_err(&shared::err::notes(&pair.0)), &twin_err(&exo_tools::err::notes(&pair.1)));
+    }
+    let access = [
+        (
+            exo_access_rt::Error::InvalidArgument { field: "vault".to_string(), message: message.to_string() },
+            exo_access::Error::InvalidArgument { field: "vault".to_string(), message: message.to_string() },
+        ),
+        (exo_access_rt::Error::NotFound(message.to_string()), exo_access::Error::NotFound(message.to_string())),
+        (exo_access_rt::Error::Refused(message.to_string()), exo_access::Error::Refused(message.to_string())),
+        (
+            exo_access_rt::Error::Io { context: "read x".to_string(), message: "disk".to_string() },
+            exo_access::Error::Io {
+                context: "read x".to_string(),
+                source: std::io::Error::new(std::io::ErrorKind::Other, "disk"),
+            },
+        ),
+        (exo_access_rt::Error::Config(message.to_string()), exo_access::Error::Config(message.to_string())),
+        (exo_access_rt::Error::Internal(message.to_string()), exo_access::Error::Internal(message.to_string())),
+    ];
+    for (i, pair) in access.iter().enumerate() {
+        same(&mut report, file, &format!("access {i}"), &rt_err(&shared::err::access(&pair.0)), &twin_err(&exo_tools::err::access(&pair.1)));
+    }
     keep(file, &report);
 }

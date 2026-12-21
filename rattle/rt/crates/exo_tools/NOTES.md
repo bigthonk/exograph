@@ -277,7 +277,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 32 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 35 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -438,6 +438,16 @@ drift state and basis. Each outcome, value or error, must print alike:
   on the synced root and on one never synced; then per view its heads, `head` for the
   same 12 names, the code, graph and history of each head, `commit_indexed` and
   `commit_time` of commits and non-commits, and `read_blob` at four caps.
+- **`a_session_follows_a_sync_that_moved_a_head`.** One session's views, notes and
+  drift cache, before and after a new commit on `main` and a second `sync`: both
+  sides open the repository again, read the new head (asserted, so the check is not
+  two equally stale answers) and check every anchor against it, not from the cache.
+  The eviction past `MAX_OPEN` is not tested: which view it drops changes no answer.
+- **`a_damaged_index_is_reported_as_the_twin_reports_it`.** In 20 roots, one file of
+  the index damaged at one head: the graph cut, changed, replaced or gone, the
+  history gone or cut, the text index gone or its files cut, the facts gone, the
+  state file of other rules. Opening the repository and loading each head must fail
+  or succeed alike.
 - **`the_notes_load_as_the_twin_loads_them`.** The stamp, and `NotesState` after sync,
   after a note changed, after a new note and one past `MAX_NOTE_BYTES`, and fresh:
   whether the index is sync's, every document, and the snapshot's counts.
@@ -454,6 +464,10 @@ drift state and basis. Each outcome, value or error, must print alike:
   offsets and four states, then decoded, cut and extended, in their scope and in
   scopes with other arguments, a moved head and another tool; `page` and `json_len`;
   the JSON of locations; the error constructors.
+- **`the_crates_errors_convert_as_the_twin_converts_them`.** Every variant of
+  `exo_git_rt`'s, `exo_history_rt`'s, `exo_notes_gate_rt`'s (an ambiguity with real
+  candidates) and `exo_access_rt`'s errors, and `exo_search_rt`'s `SearchError` with
+  and without a field, through `err.rt` against the twin's `err.rs`.
 
 Planted in `shared/`, each failed the test named: a line comparison that took lines
 of different counts as equal, and a drift basis of `symbol` for a line span

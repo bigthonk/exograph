@@ -71,13 +71,14 @@ rattle_library(
     ],
     # Crates only the tests name, beside the dialect deps above: the tests
     # (src/tests.rt, src/differential.rt, src/shared/tests.rt) also use exo_git,
-    # exo_history, exo_notes and exo_text.
+    # exo_history, exo_notes, exo_search and exo_text.
     # The twins they compare with (exo_tools, exo_mcp's validation, exo_cli's answer
     # cut, exo_config, exo_json values and exo_mcp errors) are deps already.
     test_deps = [
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
         "//rust/crates/exo_notes",
+        "//rust/crates/exo_search",
         "//rust/crates/exo_text",
     ],
     visibility = ["//visibility:public"],
