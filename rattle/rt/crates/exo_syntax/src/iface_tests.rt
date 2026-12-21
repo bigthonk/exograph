@@ -1,0 +1,898 @@
+//! Differential tests of `iface`: on the same file name and content, this crate gives
+//! the same `api` and `ref` rows, field for field, as the Rust-dialect twin
+//! (`//rust/crates/exo_syntax`). The inputs are the documents of the twin's `iface`
+//! tests and more of the same kind, read under many file names; every prefix of them;
+//! damaged copies; generated JSON, YAML and proto documents; every string literal of
+//! the twin's tests and every fixture read as an interface file; and the limits (deep
+//! JSON, wide YAML, names at the length cap).
+//!
+//! The twin's root is a `.rs` file, so its functions are unconfined, and so are these
+//! tests. This file is in the Rust dialect: it is test code, whose arithmetic and
+//! indexing are checked at run time.
+
+#![dialect(Rust)]
+
+use crate::cases::CASES;
+use crate::{iface, Api, Ref, MAX_NAME_BYTES};
+
+/// File names: every extension `iface` reads, in other cases, under directories, the
+/// one JSON file it skips, and names it must not read.
+const PATHS: [&str; 23] = [
+    "openapi.yaml",
+    "API.YML",
+    "dir/spec.yml",
+    "a.Yaml",
+    "api.json",
+    "x/API.JSON",
+    "package.json",
+    "web/package.json",
+    "Package.json",
+    "a.proto",
+    "proto/v1/P.PROTO",
+    "a.yaml.txt",
+    ".yaml",
+    ".proto",
+    "proto",
+    "a.",
+    "dir.yaml/x",
+    "dir.proto/",
+    "a.b.json",
+    "yaml",
+    "",
+    "a.protos",
+    "package.JSON",
+];
+
+/// The fixtures of the scanner tests (`scan_tests.rt`), read here as interface files.
+const FIXTURES: [&str; 34] = [
+    include_str!("fixtures/sample.py"),
+    include_str!("fixtures/edge.py"),
+    include_str!("fixtures/lex.py"),
+    include_str!("fixtures/more.py"),
+    include_str!("fixtures/splat.py"),
+    include_str!("fixtures/typestmt.py"),
+    include_str!("fixtures/sample.go"),
+    include_str!("fixtures/edge.go"),
+    include_str!("fixtures/Sample.java"),
+    include_str!("fixtures/Edge.java"),
+    include_str!("fixtures/Patterns.java"),
+    include_str!("fixtures/Sample.cs"),
+    include_str!("fixtures/Edge.cs"),
+    include_str!("fixtures/Directives.cs"),
+    include_str!("fixtures/Probe.cs"),
+    include_str!("fixtures/Scoped.cs"),
+    include_str!("fixtures/Shapes.cs"),
+    include_str!("fixtures/sample.c"),
+    include_str!("fixtures/edge.c"),
+    include_str!("fixtures/exprs.c"),
+    include_str!("fixtures/preproc.h"),
+    include_str!("fixtures/sample.cpp"),
+    include_str!("fixtures/edge.cpp"),
+    include_str!("fixtures/exprs.cpp"),
+    include_str!("fixtures/modern.hpp"),
+    include_str!("fixtures/sample.rb"),
+    include_str!("fixtures/edge.rb"),
+    include_str!("fixtures/calls.rb"),
+    include_str!("fixtures/strings.rb"),
+    include_str!("fixtures/sample.rs.txt"),
+    include_str!("fixtures/quirk.rs.txt"),
+    include_str!("fixtures/edge.rs.txt"),
+    include_str!("fixtures/lex.rs.txt"),
+    include_str!("fixtures/partial.rs.txt"),
+];
+
+/// One name per kind, for the inputs read once per kind.
+const KINDS: [&str; 3] = ["a.yaml", "a.json", "a.proto"];
+
+/// Documents: the twin's `iface` tests, then more of each kind.
+const DOCS: &[&str] = &[
+    // YAML, from the twin's tests.
+    "openapi: 3.0.3\ninfo:\n  title: Payments\n  version: 0.3.0\npaths:\n  /v1/payments:\n    post:\n      operationId: createPayment\n      responses:\n        \"201\":\n          description: Created\n  # A comment.\n  \"/v1/payments/{id}\":\n    parameters:\n      - name: id\n    get:\n      operationId: getPayment\n    delete:\n      operationId: deletePayment\n  /v1/health: {}\ncomponents:\n  schemas:\n    /not/a/path:\n      get: 1\n",
+    "paths:\n  /v1/x:\n    get: {}\n",
+    "openapi: 3.1.0\npaths: {}\n",
+    "swagger: \"2.0\"\npaths:\n  /a:\n    get:\n      x: 1\n",
+    "openapi: 3.0.0\npaths:\n      /a:\n        put:",
+    "openapi: 3\npaths:\n  /a:\n    get: 1\n",
+    "openapi: 3\npaths:\n  \"/a/{id}\":\n    get: 1\n    post:\n  /b: {}\n",
+    "swagger: '2'\npaths:\n\t/a:\n\t\tget:\n",
+    // YAML, more.
+    "openapi: 3\r\npaths:\r\n  /a:\r\n    GET: 1\r\n    Patch: 2\r\n  /b/:id:\r\n    head:\r\n",
+    "openapi: 3\npaths: # the paths\n  /a:\n    get: 1\n",
+    "---\nopenapi: 3\n---\npaths:\n  /a:\n    get: 1\n  # x\n\n  /b:\n      options: 1\n    trace: 2\n",
+    "'openapi': 3\n\"paths\":\n  '/a/{x}':\n    'get': 1\n  \"/b\" :\n    \"put\" : 2\n",
+    "openapi:3\npaths:\n  /a:\n    get:1\n",
+    "openapi: 3\npaths:\n  /a:b:\n    get: 1\n  /c: d: e\n    post: 1\n  a/b:\n    get: 1\n",
+    "openapi: 3\npaths:\n  /a:\n    get: 1\n  /b:\n  /c:\n    x-get: 1\n    connect: 1\ncomponents:\n  /d:\n    get: 1\npaths:\n   /e:\n     get: 1\n",
+    "openapi: 3\npaths:\n  /a:\n    get: 1\n     post: 1\n   put: 1\n    delete: 1\n",
+    "  openapi: 3\npaths:\n  /a:\n    get: 1\n",
+    "openapi: 3\npaths:\n  https://api.test/v1/{id}?q=1:\n    get: 1\n  /x y:\n    get: 1\n  /é/ü:\n    get: 1\n  \"/a\":b:\n    get: 1\n  '/unclosed:\n    get: 1\n",
+    "swagger:\npaths:\n\t /a:\n \t  get:\n\t\t post:\n",
+    "openapi: 3\npaths:\n  /:\n    get: 1\n  //:\n    get: 1\n  /a//b/:\n    get: 1\n",
+    "\u{a0}openapi: 3\npaths:\u{2003}\n  /a\u{3000}:\n    get: 1\npaths:\n  /b\u{a0} :\n    put:\u{b}1\n  \u{c}/c:\n    get:\u{2028}\n",
+    "openapi\u{3000}: 3\npaths:\n  \"/a\"\u{a0}: \n    get\u{85}: 1\n  '/b'\u{2003}:\n    post: 1\n",
+    // JSON, from the twin's tests.
+    "{\n  \"openapi\": \"3.0.0\",\n  \"paths\": {\n    \"/v1/b/{id}\": {\n      \"get\": {},\n      \"parameters\": []\n    },\n    \"/v1/a\": {\n      \"post\": {},\n      \"get\": {}\n    }\n  }\n}",
+    "{\"paths\": {\"/a\": {\"get\": {}}}}",
+    "{\"openapi\": \"3\", \"paths\": {",
+    "{\"swagger\":\"2\",\"paths\":{\n\"/x\":1,\n\"/y\":{\"get\":1},\n\"/y\":{\"put\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":{},\"x\":[1,{\"y\":2}]},\"/b\":null}}",
+    // JSON, more: numbers, escapes, duplicates, odd shapes.
+    "{\"openapi\":1e308,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1e309,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":-1.7976931348623157e308,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1.7976931348623159e308,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":123456789012345678901234567890,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1234567890123456789,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":0.0e-99999,\"x\":[-0,0,-0.5E+3,01],\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1,\"x\":[-],\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1,\"x\":1.,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1,\"x\":1e,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":1,\"x\":.5,\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":true,\"x\":[true,false,null,nul],\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"\\/v1\\/a\":{\"get\":1},\"/\\u0062\":{\"p\\u006fst\":1},\"/c\":{\"\\ud83d\\ude00\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"\\ud83d\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"\\ude00\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"\\ud83d\\u0041\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"\\x\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"\\u12G4\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":\"tab\there\"}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\\n\":{\"get\":1},\"/b\\\"\":{\"put\":1},\"/c\\u001f\":{\"post\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}},\"paths\":{\"/b\":{\"put\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1,\"get\":{},\"GET\":2,\"post\":3}}}",
+    "{\"openapi\":\"3\",\"paths\":[{\"/a\":{\"get\":1}}]}",
+    "{\"openapi\":\"3\",\"paths\":{}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}}} x",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}},}",
+    "\u{feff}{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}}}",
+    " \r\n\t{ \"openapi\" : \"3\" ,\n \"paths\" :\n {\n \"/a\" :\n { \"get\" : 1 } } }\n\n",
+    "[{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}}}]",
+    "{\"info\":{\"openapi\":\"3\"},\"paths\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":\"3\",\"x\":{\"paths\":{\"/a\":{\"get\":1}}},\"paths\":{\"/b\":{\"get\":{\"paths\":1}}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}},\"z\":\"\\\"paths\\\"\"}",
+    "{\"openapi\":\"3\",\"z\":\"paths\",\"pa\\u0074hs\":{\"/a\":{\"get\":1}}}",
+    "{\"openapi\":\"3\",\n\"pa\\u0074hs\":{\n\"/a\":{\n\"get\":1},\n\"/b\":1}},\n\"z\":\"paths\"}",
+    "{\"openapi\":\"3\",\n\"pa\\u0074hs\":{\n\"/a\":{\n\"get\":1}},\n\"paths\":{\"/b\":1}}",
+    "openapi: 3\rpaths:\r  /a:\r    get: 1\r\n  /b:\n    put: 1\r\r\n",
+    "{\"openapi\":\"3\",\"paths\":{\n\"/x\":{\"get\":1,\"put\":1},\n\"/a\\\\b\":{\n\"get\":1},\n\"/q\\\"\":{\n\"put\":1},\n\"/t\\t\":{\n\"get\":1},\n\"/u\\f\\r\":{\n\"post\":1},\n\"/n\\n\":{\n\"get\":1},\n\"/v\\u0008\":{\n\"get\":1},\n\"/w\\u000C\":{\n\"get\":1}}}",
+    "{\"swagger\":\"2\",\"paths\":{\n\"/b\":{\"get\":1},\n\"/a\":{\"post\":1,\n\"get\":1},\"/a\":{\n\"delete\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"/a\":{\"get\":1}},\"/a\":1,\"get\":2}",
+    "{\"openapi\":\"3\",\"paths\":{\"/x/{id}\":{\"get\":1},\"/x/{name}\":{\"get\":1},\"/x/:id\":{\"put\":1}}}",
+    "{\"openapi\":\"3\",\"paths\":{\"https://h.test/a\":{\"get\":1},\"/a b\":{\"get\":1},\"/é\":{\"get\":1}}}",
+    // Proto, from the twin's tests.
+    "syntax = \"proto3\";\n\npackage pricing.v1;\n\nimport \"google/protobuf/empty.proto\";\nimport public \"common/money.proto\";\n\n// rpc Fake (A) returns (B);\nservice Pricing {\n  option deprecated = false;\n  rpc Quote (QuoteRequest) returns (QuoteReply);\n  rpc Watch (stream QuoteRequest) returns (stream QuoteReply) {\n    option (google.api.http) = { get: \"/v1/watch\" };\n  }\n  /* rpc Hidden (A) returns (B); */\n  rpc Last(A) returns (B) {}\n}\n\nmessage QuoteRequest {\n  string rpc = 1;\n  string service = 2;\n}\n\nservice Admin { rpc Reset (A) returns (B); }\n",
+    "service S { rpc M (A) returns (B); }",
+    "service S { rpc",
+    "}}}} rpc X (",
+    "import \"x",
+    "/* open",
+    "service { rpc M (A) }",
+    "package p;\nimport public \"x.proto\";\nservice S {\n rpc M (A) returns (B) {}\n}\n",
+    // Proto, more.
+    "package a.b;\npackage c;\nimport weak 'w.proto';\nimport \"e\\\"s.proto\";\nimport \"\";\nimport x;\nimport public;\nservice S {\n  message M { rpc N (A) returns (B); }\n  rpc O (A) returns (B);\n}\nrpc P (A) returns (B);\n",
+    "service A { service B { rpc M (X) returns (Y); } rpc N (X) returns (Y); }\nservice C {} rpc D (X);\n",
+    "service S\n{\n  rpc M(A)returns(B);\n  rpc\tN\r\n(A) returns (B);\n  rpc 9x (A);\n  rpc é (A);\n  rpc a.b (A);\n}\n",
+    "package p ;\nservice S { rpc M (A) returns (B); }\n",
+    "package p\nservice S { rpc M (A) returns (B); }\n",
+    "message M { package p; import \"in.proto\"; service S { rpc M (A); } }\nservice T { rpc U (A); }\n",
+    "import \"a.proto\"\nimport \"b\nc.proto\";\nimport 'c.proto;\nimport \"d.proto\" ;\n",
+    "// c\nimport \"a.proto\"; /* x\n y */ import \"b.proto\"; //\n/**/import \"c.proto\";\n/*/ import \"d.proto\"; */\n",
+    "service S { rpc M (A) returns (B); /* } */ rpc N (A); // }\n rpc O (A); }\n",
+    "package p.é;\nservice Ü { rpc 日本 (A); }\nimport \"é.proto\";\n",
+    "service S { rpc M (A); }}}} service T { rpc N (A); }\n",
+    "import \"a\\\\\";\nimport \"b\\\n\";\nimport \"\\é\";\n",
+    "syntax=\"proto2\";package p;service S{rpc M(A)returns(B);rpc N(A)returns(B){option x=1;}}",
+];
+
+fn num(n: u64) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut n = n;
+    loop {
+        digits.push(b'0' + (n % 10) as u8);
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
+}
+
+fn opt(n: Option<u32>) -> String {
+    match n {
+        Some(n) => num(n as u64),
+        None => String::from("-"),
+    }
+}
+
+fn str_or_dash(t: Option<&str>) -> String {
+    match t {
+        Some(t) => String::from(t),
+        None => String::from("-"),
+    }
+}
+
+fn line_of(head: &str, parts: Vec<String>) -> String {
+    let mut line = String::from(head);
+    for part in parts {
+        line.push_str(&part);
+        line.push('|');
+    }
+    line
+}
+
+/// One line per row, every field, for ours.
+fn our_rows(apis: &[Api], refs: &[Ref]) -> Vec<String> {
+    let mut out = Vec::new();
+    for a in apis {
+        out.push(line_of(
+            "api ",
+            vec![
+                num(a.local_id as u64),
+                String::from(a.kind),
+                String::from(a.role),
+                a.name.clone(),
+                str_or_dash(a.method),
+                String::from(a.source),
+                opt(a.sym),
+                opt(a.line),
+            ],
+        ));
+    }
+    for r in refs {
+        out.push(line_of(
+            "ref ",
+            vec![
+                num(r.local_id as u64),
+                String::from(r.kind.as_str()),
+                r.name.clone(),
+                opt(r.enclosing),
+                num(r.line as u64),
+                num(r.start_byte as u64),
+                num(r.end_byte as u64),
+            ],
+        ));
+    }
+    out
+}
+
+/// The same lines for the twin's rows.
+#[unconfined]
+fn twin_rows(apis: &[exo_syntax::Api], refs: &[exo_syntax::Ref]) -> Vec<String> {
+    let mut out = Vec::new();
+    for a in apis {
+        out.push(line_of(
+            "api ",
+            vec![
+                num(a.local_id as u64),
+                String::from(a.kind),
+                String::from(a.role),
+                a.name.clone(),
+                str_or_dash(a.method),
+                String::from(a.source),
+                opt(a.sym),
+                opt(a.line),
+            ],
+        ));
+    }
+    for r in refs {
+        out.push(line_of(
+            "ref ",
+            vec![
+                num(r.local_id as u64),
+                String::from(r.kind.as_str()),
+                r.name.clone(),
+                opt(r.enclosing),
+                num(r.line as u64),
+                num(r.start_byte as u64),
+                num(r.end_byte as u64),
+            ],
+        ));
+    }
+    out
+}
+
+/// Counts of what was compared, so that a test that compares nothing fails.
+struct Tally {
+    inputs: usize,
+    rows: usize,
+    apis: usize,
+    refs: usize,
+}
+
+impl Tally {
+    fn new() -> Tally {
+        Tally { inputs: 0, rows: 0, apis: 0, refs: 0 }
+    }
+
+    /// Both crates on one file; panics, with the input, when they differ.
+    #[unconfined]
+    fn same(&mut self, path: &str, bytes: &[u8]) {
+        let (apis, refs) = iface(path, bytes);
+        let ours = our_rows(&apis, &refs);
+        let (twin_apis, twin_refs) = exo_syntax::iface(path, bytes);
+        let twin = twin_rows(&twin_apis, &twin_refs);
+        self.inputs += 1;
+        self.rows += ours.len();
+        self.apis += apis.len();
+        self.refs += refs.len();
+        if ours != twin {
+            eprintln!("path {path:?}, content:\n{}", String::from_utf8_lossy(bytes));
+            let mut k = 0;
+            while k < ours.len().max(twin.len()) {
+                let a = ours.get(k).map(|s| s.as_str()).unwrap_or("(none)");
+                let b = twin.get(k).map(|s| s.as_str()).unwrap_or("(none)");
+                if a != b {
+                    eprintln!("row {k}:\n  ours: {a}\n  twin: {b}");
+                }
+                k += 1;
+            }
+            panic!("differs from the twin");
+        }
+    }
+
+    /// One content under every kind's name.
+    #[unconfined]
+    fn kinds(&mut self, bytes: &[u8]) {
+        for path in KINDS {
+            self.same(path, bytes);
+        }
+    }
+
+    #[unconfined]
+    fn report(&self, name: &str) {
+        eprintln!(
+            "{name}: {} inputs, {} rows ({} apis, {} refs)",
+            self.inputs, self.rows, self.apis, self.refs
+        );
+    }
+}
+
+/// A small generator, so that runs repeat.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_interface_documents() {
+    let mut t = Tally::new();
+    for doc in DOCS {
+        for path in PATHS {
+            t.same(path, doc.as_bytes());
+        }
+    }
+    // Not UTF-8, in every kind.
+    for doc in ["openapi: 3\npaths:\n  /a\u{ff}:\n    get: 1\n", "service S { rpc M (A); }"] {
+        let mut bytes = doc.as_bytes().to_vec();
+        bytes.push(0xFF);
+        t.kinds(&bytes);
+        bytes.insert(0, 0xC3);
+        t.kinds(&bytes);
+    }
+    t.kinds(b"service S { rpc M\xff (A) }");
+    t.kinds(b"{\"openapi\":\"3\",\"paths\":{\"/a\xc3\":{\"get\":1}}}");
+    t.report("documents");
+    assert_eq!(t.inputs, DOCS.len() * PATHS.len() + 18);
+    assert!(t.apis >= 310 && t.refs >= 32, "too few rows");
+}
+
+/// Every prefix of every document, under the name of every kind.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix() {
+    let mut t = Tally::new();
+    for doc in DOCS {
+        for (cut, _) in doc.char_indices() {
+            t.kinds(doc[..cut].as_bytes());
+        }
+        t.kinds(doc.as_bytes());
+    }
+    t.report("prefixes");
+    assert!(t.inputs >= 18_000 && t.apis >= 3050 && t.refs >= 1620, "too few rows");
+}
+
+/// Cuts, repeats and splices a text at character boundaries: the twin's `damage`
+/// (`tests/odd.rs`), with this file's generator.
+fn damage(source: &str, rng: &mut Rng) -> String {
+    const SPLICES: [&str; 26] = [
+        "{", "}", "(", ")", "\"", "'", "<", ">", "é", "日本", "\u{feff}", "\0", "\r\n", "/*", "#",
+        "https://é.test/ü/{x}", "\"\"\"", "\t", "\\\n", "r#\"", "\\u", "\\ud83d", ": ", "\n  ", "1e999", ",",
+    ];
+    let mut text = source.to_string();
+    let mut round = 1 + rng.below(4);
+    while round > 0 {
+        round -= 1;
+        let mut boundaries: Vec<usize> = Vec::new();
+        let mut at = 0;
+        while at <= text.len() {
+            if text.is_char_boundary(at) {
+                boundaries.push(at);
+            }
+            at += 1;
+        }
+        let i = rng.below(boundaries.len());
+        let j = rng.below(boundaries.len());
+        let (i, j) = (i.min(j), i.max(j));
+        let a = boundaries[i];
+        let short = boundaries[j.min(i + 40)];
+        let long = boundaries[j.min(i + 200)];
+        match rng.below(4) {
+            0 => text.replace_range(a..short, ""),
+            1 => {
+                let piece = text[a..long].to_string();
+                text.insert_str(a, &piece);
+            }
+            2 => text.insert_str(a, SPLICES[rng.below(SPLICES.len())]),
+            _ => {
+                let piece = text[a..short].to_string();
+                let to = boundaries[rng.below(boundaries.len())];
+                text.insert_str(to, &piece);
+            }
+        }
+    }
+    text
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_damaged_documents() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x1fac_e202_6d0c_5eed);
+    for doc in DOCS {
+        for _ in 0..1000 {
+            let damaged = damage(doc, &mut rng);
+            t.kinds(damaged.as_bytes());
+        }
+    }
+    t.report("damaged");
+    assert_eq!(t.inputs, DOCS.len() * 1000 * 3);
+    assert!(t.apis >= 34_000 && t.refs >= 13_000, "too few rows");
+}
+
+const PATH_KEYS: &[&str] = &[
+    "/a", "/a/{id}", "/b/:x", "/", "/c/{x}/d", "/é/ü", "//", "/a/", "a/b", "x", "https://h.test/v1/{id}", "/x y",
+    "/v1/users/{userId}/items", "/a?q=1",
+];
+
+const METHOD_KEYS: &[&str] = &[
+    "get", "post", "put", "delete", "patch", "head", "options", "trace", "connect", "GET", "Post", "parameters",
+    "summary", "x-get", "get ", "",
+];
+
+const JSON_ATOMS: &[&str] = &[
+    "1", "-0", "0.5", "1e5", "-1.5E-7", "1e308", "-1.7976931348623157e308", "123456789012345678", "true", "false",
+    "null", "\"paths\"", "12345678901234567890123", "\"3.0\"", "\"\\n\\t\\\"\\/\"", "\"\\u00e9\"", "\"\\ud83d\\ude00\"", "\"é日本\"", "\"\"", "[]", "{}",
+];
+
+/// Atoms the reference's JSON library refuses, now and then.
+const BAD_ATOMS: &[&str] = &[
+    "1e400", "-1e309", "1.7976931348623159e308", "01", "1.", ".5", "1e", "-", "nul", "\"\\ud83d\"", "\"\\x\"",
+    "\"a\tb\"", "\"\\u12G4\"",
+];
+
+const BLANKS: &[&str] = &["", "", "", " ", "\n", "\n  ", "\r\n", "\t"];
+
+/// A JSON key: a path, a method, or another word, written plainly or with escapes.
+fn json_key(rng: &mut Rng, out: &mut String) {
+    let word = match rng.below(3) {
+        0 => rng.pick(PATH_KEYS),
+        1 => rng.pick(METHOD_KEYS),
+        _ => rng.pick(&["openapi", "swagger", "paths", "info", "x"]),
+    };
+    json_word(rng, word, out);
+}
+
+/// `word` as a JSON string, now and then with a character written as an escape (so the
+/// key's line is not found).
+fn json_word(rng: &mut Rng, word: &str, out: &mut String) {
+    out.push('"');
+    for c in word.chars() {
+        match (c, rng.below(12)) {
+            ('/', 0) => out.push_str("\\/"),
+            ('a', 0) => out.push_str("\\u0061"),
+            ('é', 0) => out.push_str("\\u00e9"),
+            ('e', 0) => out.push_str("\\u0065"),
+            ('t', 0) => out.push_str("\\u0074"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// An atom, now and then one the reference refuses.
+fn json_atom(rng: &mut Rng, out: &mut String) {
+    if rng.below(30) == 0 {
+        out.push_str(rng.pick(BAD_ATOMS));
+    } else {
+        out.push_str(rng.pick(JSON_ATOMS));
+    }
+}
+
+/// A JSON value of at most `depth` levels: objects and arrays of the keys and atoms
+/// above, with blanks and line ends between.
+fn json_value(rng: &mut Rng, depth: usize, out: &mut String) {
+    let roll = rng.below(10);
+    if depth == 0 || roll < 4 {
+        json_atom(rng, out);
+        return;
+    }
+    let object = roll < 8;
+    out.push(if object { '{' } else { '[' });
+    let n = rng.below(4);
+    let mut k = 0;
+    while k < n {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push_str(rng.pick(BLANKS));
+        if object {
+            json_key(rng, out);
+            out.push_str(rng.pick(BLANKS));
+            out.push(':');
+        }
+        json_value(rng, depth - 1, out);
+        out.push_str(rng.pick(BLANKS));
+        k += 1;
+    }
+    out.push(if object { '}' } else { ']' });
+}
+
+/// An object of methods, as a path's value: method keys and other keys, repeated now
+/// and then.
+fn json_methods(rng: &mut Rng, out: &mut String) {
+    out.push('{');
+    let n = rng.below(5);
+    let mut k = 0;
+    while k < n {
+        if k > 0 {
+            out.push(',');
+        }
+        out.push_str(rng.pick(BLANKS));
+        let key = rng.pick(METHOD_KEYS);
+        json_word(rng, key, out);
+        out.push(':');
+        json_value(rng, 2, out);
+        k += 1;
+    }
+    out.push_str(rng.pick(BLANKS));
+    out.push('}');
+}
+
+/// A document that is OpenAPI JSON most of the time: a version key, a `paths` object of
+/// paths with objects of methods, and other members, in any order.
+fn json_doc(rng: &mut Rng) -> String {
+    let mut members: Vec<String> = Vec::new();
+    if rng.below(6) > 0 {
+        members.push(String::from(if rng.below(3) > 0 { "\"openapi\":\"3.0.0\"" } else { "\"swagger\": 2" }));
+    }
+    let extra = rng.below(3);
+    let mut k = 0;
+    while k < extra {
+        let mut m = String::new();
+        json_key(rng, &mut m);
+        m.push(':');
+        json_value(rng, 3, &mut m);
+        members.push(m);
+        k += 1;
+    }
+    let tables = if rng.below(8) == 0 { 2 } else { 1 };
+    let mut t = 0;
+    while t < tables {
+        let mut m = String::from(if rng.below(10) == 0 { "\"pa\\u0074hs\":" } else { "\"paths\":" });
+        m.push_str(rng.pick(BLANKS));
+        m.push('{');
+        let paths = rng.below(6);
+        let mut p = 0;
+        while p < paths {
+            if p > 0 {
+                m.push(',');
+            }
+            m.push_str(rng.pick(BLANKS));
+            let key = rng.pick(PATH_KEYS);
+            json_word(rng, key, &mut m);
+            m.push(':');
+            if rng.below(5) > 0 {
+                json_methods(rng, &mut m);
+            } else {
+                json_value(rng, 2, &mut m);
+            }
+            p += 1;
+        }
+        m.push_str(rng.pick(BLANKS));
+        m.push('}');
+        members.push(m);
+        t += 1;
+    }
+    // In any order.
+    let mut out = String::from("{");
+    while !members.is_empty() {
+        let i = rng.below(members.len());
+        let m = members.remove(i);
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(rng.pick(BLANKS));
+        out.push_str(&m);
+    }
+    out.push_str(rng.pick(BLANKS));
+    out.push('}');
+    out
+}
+
+const INDENTS: &[&str] = &["  ", "  ", "    ", "\t", " ", "   "];
+
+const YAML_VALUES: &[&str] = &["", "", "", " 1", " {}", " # c", " x", "  ", ":x", " 'q'", "\u{a0}", " \u{3000}1"];
+
+/// A YAML key, now and then in quotes.
+fn yaml_key(rng: &mut Rng, key: &str, out: &mut String) {
+    match rng.below(8) {
+        0 => {
+            out.push('"');
+            out.push_str(key);
+            out.push('"');
+        }
+        1 => {
+            out.push('\'');
+            out.push_str(key);
+            out.push('\'');
+        }
+        _ => out.push_str(key),
+    }
+}
+
+/// Block-style OpenAPI YAML most of the time: a version line, `paths:` with path keys at
+/// one indentation and method keys at a deeper one, with comments, blank lines, other
+/// keys, and now and then a line at the wrong depth.
+fn yaml_doc(rng: &mut Rng) -> String {
+    let mut out = String::new();
+    let newline = if rng.below(6) == 0 { "\r\n" } else { "\n" };
+    if rng.below(6) > 0 {
+        out.push_str(if rng.below(3) > 0 { "openapi: 3.0.3" } else { "swagger: '2.0'" });
+        out.push_str(newline);
+    }
+    if rng.below(3) == 0 {
+        out.push_str("info:");
+        out.push_str(newline);
+        out.push_str("  title: x");
+        out.push_str(newline);
+    }
+    let tables = 1 + rng.below(2);
+    let mut t = 0;
+    while t < tables {
+        out.push_str("paths:");
+        if rng.below(10) == 0 {
+            out.push_str(rng.pick(YAML_VALUES));
+        }
+        out.push_str(newline);
+        let path_indent = rng.pick(INDENTS);
+        let method_indent = rng.pick(&["  ", "    ", "\t", " "]);
+        let paths = rng.below(6);
+        let mut p = 0;
+        while p < paths {
+            out.push_str(path_indent);
+            let key = rng.pick(PATH_KEYS);
+            yaml_key(rng, key, &mut out);
+            out.push(':');
+            if rng.below(6) == 0 {
+                out.push_str(rng.pick(YAML_VALUES));
+            }
+            out.push_str(newline);
+            let methods = rng.below(5);
+            let mut m = 0;
+            while m < methods {
+                match rng.below(12) {
+                    0 => out.push_str("  # comment"),
+                    1 => {}
+                    2 => out.push_str("---"),
+                    3 => {
+                        // A line at another depth.
+                        out.push_str(rng.pick(INDENTS));
+                        out.push_str(path_indent);
+                        out.push_str(rng.pick(METHOD_KEYS));
+                        out.push(':');
+                    }
+                    _ => {
+                        out.push_str(path_indent);
+                        out.push_str(method_indent);
+                        let key = rng.pick(METHOD_KEYS);
+                        yaml_key(rng, key, &mut out);
+                        out.push(':');
+                        out.push_str(rng.pick(YAML_VALUES));
+                        if rng.below(3) == 0 {
+                            out.push_str(newline);
+                            out.push_str(path_indent);
+                            out.push_str(method_indent);
+                            out.push_str("  operationId: x");
+                        }
+                    }
+                }
+                out.push_str(newline);
+                m += 1;
+            }
+            p += 1;
+        }
+        if rng.below(3) == 0 {
+            out.push_str("components:");
+            out.push_str(newline);
+            out.push_str("  /z:");
+            out.push_str(newline);
+            out.push_str("    get: 1");
+            out.push_str(newline);
+        }
+        t += 1;
+    }
+    out
+}
+
+const PROTO_NAMES: &[&str] = &["S", "Svc", "p.v1", "a.b.c", "é", "M", "Get_Thing", "x9"];
+
+const PROTO_NOISE: &[&str] = &[
+    "// c\n", "/* c */", "/* rpc X (A); */", "message M { string rpc = 1; }\n", "option x = 1;\n", "{", "}", "\"s\"",
+    "'s'", ";", "(", "enum E { A = 0; }\n", "\n", "/*", "\"open",
+];
+
+/// A proto file most of the time: `syntax`, `package`, imports, services with rpcs and
+/// option blocks, with comments, messages and stray punctuation between.
+fn proto_doc(rng: &mut Rng) -> String {
+    let mut out = String::new();
+    if rng.below(2) == 0 {
+        out.push_str("syntax = \"proto3\";\n");
+    }
+    if rng.below(4) > 0 {
+        out.push_str("package ");
+        out.push_str(rng.pick(PROTO_NAMES));
+        out.push_str(if rng.below(10) > 0 { ";\n" } else { "\n" });
+    }
+    let parts = rng.below(8);
+    let mut k = 0;
+    while k < parts {
+        match rng.below(6) {
+            0 => {
+                out.push_str("import ");
+                out.push_str(rng.pick(&["", "", "public ", "weak ", "x "]));
+                out.push_str(rng.pick(&["\"a/b.proto\"", "'c.proto'", "\"\"", "\"e\\\"f.proto\"", "\"é.proto\"", "g"]));
+                out.push_str(";\n");
+            }
+            1 | 2 | 3 => {
+                out.push_str("service ");
+                out.push_str(rng.pick(PROTO_NAMES));
+                out.push_str(" {\n");
+                let rpcs = rng.below(5);
+                let mut r = 0;
+                while r < rpcs {
+                    out.push_str("  rpc ");
+                    out.push_str(rng.pick(PROTO_NAMES));
+                    out.push_str(rng.pick(&[" (A) returns (B);\n", "(A)returns(B){}\n", " (stream A) returns (B) {\n    option (x) = { get: \"/v1\" };\n  }\n", " A;\n"]));
+                    if rng.below(6) == 0 {
+                        out.push_str(rng.pick(PROTO_NOISE));
+                    }
+                    r += 1;
+                }
+                if rng.below(10) > 0 {
+                    out.push_str("}\n");
+                }
+            }
+            _ => out.push_str(rng.pick(PROTO_NOISE)),
+        }
+        k += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_generated_documents() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x243F_6A88_85A3_08D3);
+    let mut round = 0;
+    while round < 40_000 {
+        let json = json_doc(&mut rng);
+        t.same("api.json", json.as_bytes());
+        let yaml = yaml_doc(&mut rng);
+        t.same("api.yaml", yaml.as_bytes());
+        let proto = proto_doc(&mut rng);
+        t.same("api.proto", proto.as_bytes());
+        // And damaged, read as every kind.
+        if round % 4 == 0 {
+            t.kinds(damage(&json, &mut rng).as_bytes());
+            t.kinds(damage(&yaml, &mut rng).as_bytes());
+            t.kinds(damage(&proto, &mut rng).as_bytes());
+        }
+        round += 1;
+    }
+    t.report("generated");
+    assert_eq!(t.inputs, 40_000 * 3 + 10_000 * 9);
+    assert!(t.apis >= 250_000 && t.refs >= 11_000, "too few rows");
+}
+
+/// Every string literal of the twin's tests and every fixture of the ported languages,
+/// read as each kind of interface file.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cases_and_fixtures() {
+    let mut t = Tally::new();
+    for case in CASES {
+        t.kinds(case.as_bytes());
+    }
+    for fixture in FIXTURES {
+        t.kinds(fixture.as_bytes());
+    }
+    t.report("cases");
+    assert!(t.inputs >= 3 * CASES.len());
+    assert!(t.rows >= 33, "too few rows");
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_limits() {
+    let mut t = Tally::new();
+    // Nesting around the reader's depth limit, and far past it.
+    for depth in [1usize, 2, 120, 124, 125, 126, 127, 128, 129, 100_000] {
+        let open = "[".repeat(depth);
+        let close = "]".repeat(depth);
+        let deep = format!("{{\"openapi\":1,\"x\":{open}1{close},\"paths\":{{\"/a\":{{\"get\":1}}}}}}");
+        t.same("deep.json", deep.as_bytes());
+        let deep = format!("{{\"openapi\":1,\"paths\":{{\"/a\":{open}1{close}}}}}");
+        t.same("deep.json", deep.as_bytes());
+        let objects = "{\"k\":".repeat(depth.min(200));
+        let closers = "}".repeat(depth.min(200));
+        let deep = format!("{{\"openapi\":1,\"paths\":{{\"/a\":{{\"get\":{objects}1{closers}}}}}}}");
+        t.same("deep.json", deep.as_bytes());
+    }
+    // Wide documents.
+    let wide = format!("openapi: 3\npaths:\n{}", "  /a:\n    get: 1\n".repeat(20_000));
+    t.same("wide.yaml", wide.as_bytes());
+    let mut wide = String::from("{\"openapi\":\"3\",\"paths\":{");
+    let mut k = 0;
+    while k < 5000 {
+        if k > 0 {
+            wide.push(',');
+        }
+        wide.push_str(&format!("\n\"/p{}/{{id}}\":{{\"get\":1,\"post\":{{}}}}", k % 3000));
+        k += 1;
+    }
+    wide.push_str("}}");
+    t.same("wide.json", wide.as_bytes());
+    let wide = format!("package p;\nservice S {{\n{}}}\n", "  rpc M (A) returns (B);\n".repeat(20_000));
+    t.same("wide.proto", wide.as_bytes());
+    let wide = "import \"a.proto\";\n".repeat(20_000);
+    t.same("wide.proto", wide.as_bytes());
+    // Names at the cap and one past it.
+    for n in [MAX_NAME_BYTES - 5, MAX_NAME_BYTES - 4, MAX_NAME_BYTES - 3, MAX_NAME_BYTES - 1, MAX_NAME_BYTES, MAX_NAME_BYTES + 1] {
+        let long = "x".repeat(n);
+        // `p.S/M` is the package and five bytes.
+        let text = format!("package {long};\nservice S {{ rpc M (A) returns (B); }}\n");
+        t.same("a.proto", text.as_bytes());
+        let text = format!("service {long} {{ rpc M (A) returns (B); }}\n");
+        t.same("a.proto", text.as_bytes());
+        let text = format!("import \"{long}\";\nimport \"é{}\";\n", "x".repeat(n.saturating_sub(2)));
+        t.same("a.proto", text.as_bytes());
+        let text = format!("openapi: 3\npaths:\n  /{long}:\n    get: 1\n  /{long}:\n  /ok:\n    get: 1\n");
+        t.same("a.yaml", text.as_bytes());
+        let text = format!("openapi: 3\npaths:\n  /a/{{{long}}}/{}:\n    get: 1\n", "b".repeat(n.saturating_sub(4)));
+        t.same("a.yaml", text.as_bytes());
+        let text = format!("{{\"openapi\":\"3\",\"paths\":{{\"/{long}\":{{\"get\":1}},\"/b{long}\":1}}}}");
+        t.same("a.json", text.as_bytes());
+    }
+    t.report("limits");
+    assert_eq!(t.inputs, 30 + 4 + 36);
+    assert!(t.apis >= 46_000 && t.refs >= 20_000, "too few rows");
+}

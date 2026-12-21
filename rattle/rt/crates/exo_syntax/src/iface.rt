@@ -1,0 +1,687 @@
+//! The interfaces a file declares by being an OpenAPI document or a `.proto` file, from
+//! `iface.rs` of the Rust twin (the reference's `iface::extract`, after the language
+//! walk).
+//!
+//! - `*.yaml`, `*.yml`: block-style OpenAPI, read line by line as the reference does
+//!   (no YAML parser).
+//! - `*.json` but `package.json`: OpenAPI as JSON, through the JSON reader of `npm.rt`
+//!   read three levels deep.
+//! - `*.proto`: every `rpc` of every `service`, and every `import` as a reference.
+//!
+//! Everything is a loop over bytes, lines or tokens; nothing recurses. Every function
+//! is total. Where the twin keeps a slice of the text or of its tokens, this keeps the
+//! index it starts at (`yaml_key` gives a copy of the key), and offsets the twin casts
+//! with `as u32` go through `u32_of`, which saturates where the twin's cast would wrap:
+//! only past 4 GiB of content.
+
+use crate::manifest::base_name;
+use crate::model::{Api, Ref, RefKind};
+use crate::npm::{is_object, key_line, key_order, last, read, Member, Shape};
+use crate::out::{u32_of, MAX_NAME_BYTES};
+use crate::pypi::{contains, lines_of, trim_start};
+use crate::route::{http_method, normalize_route};
+use crate::text::{at, lower, string_of, sub, trim};
+
+/// The extension of the file name in lower case: `None` without a dot, with a leading
+/// dot only, or with nothing after the dot.
+#[total]
+fn extension(path: &[u8]) -> Option<Vec<u8>> {
+    let name = base_name(path);
+    let mut dot = name.len();
+    'back: while dot > 0 && name[dot - 1] != b'.' {
+        dot -= 1;
+    }
+    if dot == 0 {
+        return None;
+    }
+    if dot == 1 || dot == name.len() {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    'lower: for &byte in sub(name, dot, name.len()) {
+        out.push(lower(byte));
+    }
+    Some(out)
+}
+
+/// The interfaces of one file content, and the `import` references of a `.proto` file:
+/// the reference's `iface::extract`. Content that is not UTF-8 has none. Rows are
+/// numbered from 0.
+#[total]
+pub fn iface(path: &str, bytes: &[u8]) -> (Vec<Api>, Vec<Ref>) {
+    let mut apis: Vec<Api> = Vec::new();
+    let mut refs: Vec<Ref> = Vec::new();
+    if core::str::from_utf8(bytes).is_err() {
+        return (apis, refs);
+    }
+    let path = path.as_bytes();
+    match extension(path) {
+        Some(ext) => {
+            let ext = ext.as_slice();
+            if ext == b"proto" {
+                proto(bytes, &mut apis, &mut refs);
+            } else if ext == b"yaml" || ext == b"yml" {
+                openapi_yaml(bytes, &mut apis);
+            } else if ext == b"json" && base_name(path) != b"package.json" {
+                openapi_json(bytes, &mut apis);
+            }
+        }
+        None => {}
+    }
+    let mut i = 0;
+    'apis: while i < apis.len() {
+        apis[i].local_id = u32_of(i);
+        i += 1;
+    }
+    let mut i = 0;
+    'refs: while i < refs.len() {
+        refs[i].local_id = u32_of(i);
+        i += 1;
+    }
+    (apis, refs)
+}
+
+#[total]
+fn route_api(path: &[u8], method: Option<&'static str>, line: u32) -> Option<Api> {
+    let name = normalize_route(path)?;
+    if at(path, 0) != b'/' || path.is_empty() || name.len() > MAX_NAME_BYTES {
+        return None;
+    }
+    Some(Api {
+        local_id: 0,
+        kind: "route",
+        role: "provides",
+        name: string_of(name.as_slice()),
+        method,
+        source: "openapi",
+        sym: None,
+        line: Some(line),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// YAML
+// ---------------------------------------------------------------------------
+
+/// `bytes` without trailing white space (`str::trim_end`). The saturating steps never
+/// saturate: what `trim_start` leaves is at most `bytes`, and `trim` cuts no more.
+#[total]
+fn trim_end(bytes: &[u8]) -> &[u8] {
+    let trimmed = trim(bytes);
+    if trimmed.is_empty() {
+        return sub(bytes, 0, 0);
+    }
+    let start = bytes.len().saturating_sub(trim_start(bytes).len());
+    sub(bytes, 0, start.saturating_add(trimmed.len()))
+}
+
+#[total]
+fn find_from(hay: &[u8], from: usize, byte: u8) -> Option<usize>
+    ensures { (e : ℕ) → result ≡ Some e → e < length hay.now }
+{
+    let mut i = from;
+    'bytes: while i < hay.len() {
+        if hay[i] == byte {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The key of a YAML mapping line, without quotes, and whether nothing follows the
+/// colon (the twin gives what follows; its callers only ask whether it is empty).
+#[derive(Drop)]
+struct YamlKey {
+    key: Vec<u8>,
+    bare: bool,
+}
+
+#[total]
+fn yaml_key(line: &[u8]) -> Option<YamlKey> {
+    let line = trim_start(line);
+    let first = at(line, 0);
+    let key: &[u8];
+    let rest: &[u8];
+    if !line.is_empty() && (first == b'"' || first == b'\'') {
+        let quoted = sub(line, 1, line.len());
+        let end = find_from(quoted, 0, first)?;
+        key = sub(quoted, 0, end);
+        rest = trim_start(sub(quoted, end + 1, quoted.len()));
+    } else {
+        // A plain key ends at the first `: ` or at a colon that ends the line.
+        let mut end: Option<usize> = None;
+        let mut i = 0;
+        'colon: while i < line.len() {
+            if line[i] == b':' {
+                let next = i + 1;
+                if next >= line.len() || line[next] == b' ' || line[next] == b'\t' {
+                    end = Some(i);
+                    break 'colon;
+                }
+            }
+            i += 1;
+        }
+        let end = end?;
+        key = trim_end(sub(line, 0, end));
+        rest = sub(line, end, line.len());
+    }
+    if at(rest, 0) != b':' || rest.is_empty() {
+        return None;
+    }
+    Some(YamlKey {
+        key: key.to_vec(),
+        bare: trim(sub(rest, 1, rest.len())).is_empty(),
+    })
+}
+
+#[total]
+fn indent_of(line: &[u8]) -> usize {
+    let mut n = 0;
+    'blank: while n < line.len() && (line[n] == b' ' || line[n] == b'\t') {
+        n += 1;
+    }
+    n
+}
+
+/// Closes the path being read: a path with no method under it is one row of its own.
+#[total]
+fn flush(current: &mut Option<(Vec<u8>, u32)>, had_method: &mut bool, found: &mut Vec<Api>) {
+    match current.take() {
+        Some((path, line)) => {
+            if !*had_method {
+                match route_api(path.as_slice(), None, line) {
+                    Some(api) => found.push(api),
+                    None => {}
+                }
+            }
+        }
+        None => {}
+    }
+    *had_method = false;
+}
+
+/// OpenAPI in block-style YAML: the document must have a top-level `openapi:` or
+/// `swagger:` key; every key one level under the top-level `paths:` is a path, and
+/// every HTTP method key one level under a path is an operation. Flow style
+/// (`paths: { ... }`) is not read.
+#[total]
+fn openapi_yaml(text: &[u8], apis: &mut Vec<Api>) {
+    let lines = lines_of(text);
+    let mut is_openapi = false;
+    let mut k = 0;
+    'heads: while k < lines.len() {
+        let (start, end, _) = lines[k];
+        let line = sub(text, start, end);
+        if indent_of(line) == 0 {
+            match yaml_key(line) {
+                Some(head) => {
+                    let key = head.key.as_slice();
+                    if key == b"openapi" || key == b"swagger" {
+                        is_openapi = true;
+                        break 'heads;
+                    }
+                }
+                None => {}
+            }
+        }
+        k += 1;
+    }
+    if !is_openapi {
+        return;
+    }
+    let mut in_paths = false;
+    // Indentation of path keys and of method keys, learned from the first of each.
+    let mut path_indent: Option<usize> = None;
+    let mut method_indent: Option<usize> = None;
+    let mut current: Option<(Vec<u8>, u32)> = None;
+    let mut had_method = false;
+    let mut found: Vec<Api> = Vec::new();
+    let mut k = 0;
+    'lines: while k < lines.len() {
+        let (start, end, number) = lines[k];
+        k += 1;
+        let line = sub(text, start, end);
+        let trimmed = trim(line);
+        if trimmed.is_empty() || at(trimmed, 0) == b'#' || trimmed == b"---" {
+            continue 'lines;
+        }
+        let indent = indent_of(line);
+        if indent == 0 {
+            flush(&mut current, &mut had_method, &mut found);
+            in_paths = match yaml_key(line) {
+                Some(head) => head.key.as_slice() == b"paths" && head.bare,
+                None => false,
+            };
+            path_indent = None;
+            method_indent = None;
+            continue 'lines;
+        }
+        if !in_paths {
+            continue 'lines;
+        }
+        let key = match yaml_key(line) {
+            Some(found_key) => found_key.key,
+            None => continue 'lines,
+        };
+        let key = key.as_slice();
+        let paths_at = match path_indent {
+            Some(n) => n,
+            None => {
+                path_indent = Some(indent);
+                indent
+            }
+        };
+        if indent == paths_at {
+            flush(&mut current, &mut had_method, &mut found);
+            method_indent = None;
+            if at(key, 0) == b'/' && !key.is_empty() {
+                current = Some((key.to_vec(), number));
+            }
+            continue 'lines;
+        }
+        if current.is_none() || indent <= paths_at {
+            continue 'lines;
+        }
+        let methods_at = match method_indent {
+            Some(n) => n,
+            None => {
+                method_indent = Some(indent);
+                indent
+            }
+        };
+        if indent != methods_at {
+            continue 'lines;
+        }
+        match http_method(key) {
+            Some(method) => match &current {
+                Some((path, _)) => {
+                    had_method = true;
+                    match route_api(path.as_slice(), Some(method), number) {
+                        Some(api) => found.push(api),
+                        None => {}
+                    }
+                }
+                None => {}
+            },
+            None => {}
+        }
+    }
+    flush(&mut current, &mut had_method, &mut found);
+    'rows: for api in found {
+        apis.push(api);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JSON
+// ---------------------------------------------------------------------------
+
+/// Orders members by key, and of equal keys the later first.
+#[total]
+fn later_first(members: &[Member], a: usize, b: usize) -> core::cmp::Ordering {
+    if a >= members.len() || b >= members.len() {
+        return b.cmp(&a);
+    }
+    match members[a].key.as_bytes().cmp(members[b].key.as_bytes()) {
+        core::cmp::Ordering::Equal => b.cmp(&a),
+        other => other,
+    }
+}
+
+/// The keys of `members` once each, the last of equal keys kept, in key order: what
+/// the reference's JSON map holds. As indexes into `members`.
+#[total]
+fn distinct(members: &[Member]) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::new();
+    let mut i = 0;
+    'members: while i < members.len() {
+        order.push(i);
+        i += 1;
+    }
+    order.sort_by(|a: &usize, b: &usize| later_first(members, *a, *b));
+    let mut out: Vec<usize> = Vec::new();
+    let mut previous: Option<usize> = None;
+    'order: for &index in order.as_slice() {
+        if index >= members.len() {
+            continue;
+        }
+        let same = match previous {
+            Some(p) => p < members.len() && members[p].key.as_bytes() == members[index].key.as_bytes(),
+            None => false,
+        };
+        if same {
+            continue;
+        }
+        previous = Some(index);
+        out.push(index);
+    }
+    out
+}
+
+/// Orders the twin's `Option<&str>` methods: none first, then by text.
+#[total]
+fn method_order(a: Option<&'static str>, b: Option<&'static str>) -> core::cmp::Ordering {
+    match (a, b) {
+        (None, None) => core::cmp::Ordering::Equal,
+        (None, Some(_)) => core::cmp::Ordering::Less,
+        (Some(_), None) => core::cmp::Ordering::Greater,
+        (Some(x), Some(y)) => x.as_bytes().cmp(y.as_bytes()),
+    }
+}
+
+/// Orders rows by line, name and method: the twin's tuple order.
+#[total]
+fn row_order(a: &Api, b: &Api) -> core::cmp::Ordering {
+    let lines = match (a.line, b.line) {
+        (None, None) => core::cmp::Ordering::Equal,
+        (None, Some(_)) => core::cmp::Ordering::Less,
+        (Some(_), None) => core::cmp::Ordering::Greater,
+        (Some(x), Some(y)) => x.cmp(&y),
+    };
+    match lines {
+        core::cmp::Ordering::Equal => match a.name.as_bytes().cmp(b.name.as_bytes()) {
+            core::cmp::Ordering::Equal => method_order(a.method, b.method),
+            other => other,
+        },
+        other => other,
+    }
+}
+
+/// OpenAPI as JSON: a top-level `openapi` or `swagger` key and a `paths` object.
+#[total]
+fn openapi_json(text: &[u8], apis: &mut Vec<Api>) {
+    // Cheap test first: most JSON files are not API descriptions.
+    if !contains(text, b"\"paths\"") || !(contains(text, b"\"openapi\"") || contains(text, b"\"swagger\"")) {
+        return;
+    }
+    let doc = match read(text, true) {
+        Some(doc) => doc,
+        None => return,
+    };
+    if last(&doc.top, "openapi").is_none() && last(&doc.top, "swagger").is_none() {
+        return;
+    }
+    let p = match last(&doc.top, "paths") {
+        Some(p) => p,
+        None => return,
+    };
+    let paths = &doc.top[p];
+    if !is_object(paths.shape) {
+        return;
+    }
+    if paths.from > paths.to || paths.to > doc.inner.len() {
+        return;
+    }
+    let inner = &doc.inner[paths.from..paths.to];
+    let order = key_order(text, &doc.uses);
+    let uses = doc.uses.as_slice();
+    let order = order.as_slice();
+    let paths_at = match key_line(text, uses, order, "paths", 0) {
+        Some((_, end)) => end,
+        None => 0,
+    };
+    let mut found: Vec<Api> = Vec::new();
+    'paths: for &index in distinct(inner).as_slice() {
+        if index >= inner.len() {
+            continue;
+        }
+        let item = &inner[index];
+        let path = item.key.as_bytes();
+        if at(path, 0) != b'/' || path.is_empty() {
+            continue;
+        }
+        let (path_line, path_end) = match key_line(text, uses, order, item.key.as_str(), paths_at) {
+            Some(found_at) => found_at,
+            None => (1, paths_at),
+        };
+        let mut any = false;
+        if is_object(item.shape) && item.from <= item.to && item.to <= doc.third.len() {
+            let members = &doc.third[item.from..item.to];
+            'methods: for &m in distinct(members).as_slice() {
+                if m >= members.len() {
+                    continue;
+                }
+                let member = &members[m];
+                let method = match http_method(member.key.as_bytes()) {
+                    Some(method) => method,
+                    None => continue,
+                };
+                any = true;
+                let line = match key_line(text, uses, order, member.key.as_str(), path_end) {
+                    Some((line, _)) => line,
+                    None => path_line,
+                };
+                match route_api(path, Some(method), line) {
+                    Some(api) => found.push(api),
+                    None => {}
+                }
+            }
+        }
+        if !any {
+            match route_api(path, None, path_line) {
+                Some(api) => found.push(api),
+                None => {}
+            }
+        }
+    }
+    // File order, whatever order the JSON map iterates in.
+    found.sort_by(|a: &Api, b: &Api| row_order(a, b));
+    'rows: for api in found {
+        apis.push(api);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Protocol buffers
+// ---------------------------------------------------------------------------
+
+const WORD: u8 = 0;
+const STR: u8 = 1;
+const PUNCT: u8 = 2;
+
+/// One token: its kind, line, byte span, and the span of its value (a string's
+/// content between the quotes).
+#[derive(Clone, Copy)]
+struct Token {
+    kind: u8,
+    line: u32,
+    start: usize,
+    end: usize,
+    value_start: usize,
+    value_end: usize,
+}
+
+#[total]
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b >= 0x80
+}
+
+/// Splits proto source into words, strings and punctuation, with the line and byte span
+/// of each, dropping comments.
+#[total]
+fn proto_tokens(bytes: &[u8]) -> Vec<Token> {
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut line = 1u32;
+    let mut i = 0usize;
+    'bytes: while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            line = line.saturating_add(1);
+            i += 1;
+        } else if b == b' ' || b == b'\t' || b == b'\r' {
+            i += 1;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            // The twin starts at the first `/`; neither is a line end.
+            i += 2;
+            'line: while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            'block: while i < bytes.len() && !(bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    line = line.saturating_add(1);
+                }
+                i += 1;
+            }
+            let past = i.saturating_add(2);
+            i = if past < bytes.len() { past } else { bytes.len() };
+        } else if b == b'"' || b == b'\'' {
+            let start = i;
+            i += 1;
+            let content = i;
+            'string: while i < bytes.len() && bytes[i] != b && bytes[i] != b'\n' {
+                // An escape and the byte it escapes.
+                if bytes[i] == b'\\' {
+                    i = i.saturating_add(2);
+                } else {
+                    i += 1;
+                }
+            }
+            let end = if i < bytes.len() { i } else { bytes.len() };
+            let past = end.saturating_add(1);
+            i = if past < bytes.len() { past } else { bytes.len() };
+            // A cut inside a character gives no value, as `str::get` gives none.
+            let (value_start, value_end) = if content <= end && core::str::from_utf8(sub(bytes, content, end)).is_ok() {
+                (content, end)
+            } else {
+                (0, 0)
+            };
+            tokens.push(Token { kind: STR, line, start, end: i, value_start, value_end });
+        } else if is_word_byte(b) {
+            // The first byte is one.
+            let start = i;
+            i += 1;
+            'word: while i < bytes.len() && is_word_byte(bytes[i]) {
+                i += 1;
+            }
+            tokens.push(Token { kind: WORD, line, start, end: i, value_start: start, value_end: i });
+        } else {
+            tokens.push(Token { kind: PUNCT, line, start: i, end: i + 1, value_start: i, value_end: i + 1 });
+            i += 1;
+        }
+    }
+    tokens
+}
+
+/// The value of token `i`: a word, the content of a string, a punctuation byte.
+#[total]
+fn value<'a>(src: &'a [u8], tokens: &[Token], i: usize) -> &'a [u8] {
+    if i < tokens.len() {
+        sub(src, tokens[i].value_start, tokens[i].value_end)
+    } else {
+        &[]
+    }
+}
+
+/// Whether token `i` is a word (the twin's `word` gives `Some(value)` then).
+#[total]
+fn is_word(tokens: &[Token], i: usize) -> bool {
+    i < tokens.len() && tokens[i].kind == WORD
+}
+
+#[total]
+fn is_punct(src: &[u8], tokens: &[Token], i: usize, c: u8) -> bool {
+    i < tokens.len() && tokens[i].kind == PUNCT && at(src, tokens[i].start) == c
+}
+
+/// `.proto`: every `rpc` of every `service` is a provided interface named
+/// `package.Service/Method`, and every `import "x.proto";` is an import reference.
+#[total]
+fn proto(text: &[u8], apis: &mut Vec<Api>, refs: &mut Vec<Ref>) {
+    let tokens = proto_tokens(text);
+    let tokens = tokens.as_slice();
+    // The token of the package name, when one is declared.
+    let mut package: Option<usize> = None;
+    // The token of the name of the service whose body is open, and the brace depth at
+    // which it was opened.
+    let mut service: Option<(usize, u32)> = None;
+    let mut depth = 0u32;
+    let mut i = 0usize;
+    'tokens: while i < tokens.len() {
+        let token = tokens[i];
+        let next = i.saturating_add(1);
+        let after = i.saturating_add(2);
+        if token.kind == PUNCT {
+            let c = at(text, token.start);
+            if c == b'{' {
+                depth = depth.saturating_add(1);
+            } else if c == b'}' {
+                depth = depth.saturating_sub(1);
+                match service {
+                    Some((_, d)) => {
+                        if depth < d {
+                            service = None;
+                        }
+                    }
+                    None => {}
+                }
+            }
+        } else if token.kind == WORD {
+            let w = value(text, tokens, i);
+            if w == b"package" && depth == 0 {
+                if is_word(tokens, next) && is_punct(text, tokens, after, b';') {
+                    package = Some(next);
+                }
+            } else if w == b"import" && depth == 0 {
+                // import [public|weak] "path";
+                let modifier = is_word(tokens, next)
+                    && (value(text, tokens, next) == b"public" || value(text, tokens, next) == b"weak");
+                let at_path = if modifier { after } else { next };
+                if at_path < tokens.len() {
+                    let t = tokens[at_path];
+                    let path = value(text, tokens, at_path);
+                    if t.kind == STR && !path.is_empty() && path.len() <= MAX_NAME_BYTES {
+                        refs.push(Ref {
+                            local_id: 0,
+                            kind: RefKind::Import,
+                            name: string_of(path),
+                            enclosing: None,
+                            line: t.line,
+                            start_byte: u32_of(t.start),
+                            end_byte: u32_of(t.end),
+                        });
+                    }
+                }
+            } else if w == b"service" && depth == 0 {
+                if is_word(tokens, next) && is_punct(text, tokens, after, b'{') {
+                    service = Some((next, 1));
+                }
+            } else if w == b"rpc" {
+                match service {
+                    Some((name, d)) => {
+                        if is_word(tokens, next) && is_punct(text, tokens, after, b'(') && depth == d {
+                            let mut full: Vec<u8> = Vec::new();
+                            let package_name = match package {
+                                Some(p) => value(text, tokens, p),
+                                None => &[],
+                            };
+                            if !package_name.is_empty() {
+                                full.extend_from_slice(package_name);
+                                full.push(b'.');
+                            }
+                            full.extend_from_slice(value(text, tokens, name));
+                            full.push(b'/');
+                            full.extend_from_slice(value(text, tokens, next));
+                            if full.len() <= MAX_NAME_BYTES {
+                                apis.push(Api {
+                                    local_id: 0,
+                                    kind: "rpc",
+                                    role: "provides",
+                                    name: string_of(full.as_slice()),
+                                    method: None,
+                                    source: "proto",
+                                    sym: None,
+                                    line: Some(token.line),
+                                });
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        i += 1;
+    }
+}
