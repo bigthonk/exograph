@@ -1,0 +1,42 @@
+//! exo_text_rt: the native Rattle rewrite of `//rust/crates/exo_text` (issue #10).
+//!
+//! A query becomes a requirement on trigrams ([`plan`]), the trigram index ([`index`])
+//! gives the documents that meet it, each candidate's text is checked line by line with
+//! a matcher the caller supplies ([`verify`]), and the verified lines are ordered
+//! ([`rank`]). The index never decides a match on its own.
+//!
+//! | Module | Holds | Written in |
+//! |---|---|---|
+//! | [`ids`] | FNV-1a, varints, id lists, set operations on ascending lists | plain Rattle, contracts |
+//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]` |
+//! | [`fold`] | The case fold the index and the queries share | plain Rattle, contracts on ASCII |
+//! | [`keys`] | Trigram keys | plain Rattle, contracts |
+//! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
+//! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | Rust dialect |
+//! | [`plan`] | From a pattern to the trigrams a match must contain | Rust dialect |
+//! | [`rank`] | Scores, order, paging, group counts | Rust dialect |
+//! | [`store`] | Runs in files: positioned reads, stacks with tombstones, directories | Rust dialect |
+//! | [`index`] | The trigram index | Rust dialect |
+//!
+//! NOTES.md lists what each contract proves and what is still open.
+#![targets("x86_64-linux")]
+
+pub mod fold;
+pub mod ids;
+pub mod index;
+pub mod keys;
+pub mod plan;
+pub mod rank;
+pub mod run;
+pub mod store;
+pub mod trigram;
+pub mod verify;
+
+#[cfg(test)]
+mod fold_tests;
+#[cfg(test)]
+mod run_tests;
+#[cfg(test)]
+mod verify_tests;
+#[cfg(test)]
+mod differential;

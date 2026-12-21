@@ -1,0 +1,59 @@
+-- The twins of src/ids.rt: FNV-1a, LEB128 varints, id lists, ascending lists.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- FNV-1a, 64 bits.
+abbrev pub FNV_OFFSET : ℕ
+FNV_OFFSET = 14695981039346656037
+
+abbrev pub FNV_PRIME : ℕ
+FNV_PRIME = 1099511628211
+
+abbrev pub fnv : ℕ → List ℕ → ℕ
+fnv h [] = h
+fnv h (b ∷ rest) = fnv (bit_xor h b * FNV_PRIME % 2 ^ 64) rest
+
+-- LEB128 with `fuel` steps at most; `varint` gives it enough.
+abbrev pub leb128 : ℕ → ℕ → List ℕ
+leb128 zero v = [ v ]
+leb128 (suc fuel) v = cond (ltb v 128) [ v ] ((v % 128 + 128) ∷ leb128 fuel (v / 128))
+
+-- The bytes of a varint: seven bits a byte, low bits first, the top bit set on every
+-- byte but the last.
+abbrev pub varint : ℕ → List ℕ
+varint v = leb128 v v
+
+-- Strictly ascending.
+abbrev pub ascending : List ℕ → Bool
+ascending [] = true
+ascending (_ ∷ []) = true
+ascending (x ∷ y ∷ rest) = ltb x y && ascending (y ∷ rest)
+
+-- An id list after its first id: each gap to the one before, minus one.
+abbrev pub gaps : ℕ → List ℕ → List ℕ
+gaps _ [] = []
+gaps prev (x ∷ rest) = varint (x - prev - 1) ++ gaps x rest
+
+-- The bytes of an id list.
+abbrev pub id_list : List ℕ → List ℕ
+id_list [] = []
+id_list (x ∷ rest) = varint x ++ gaps x rest
+
+-- The twin of `get_varint`'s loop from byte `i` of a varint on, with `scale` = 128 ^ i
+-- and the value read so far: the value and the number of bytes read, or `None`.
+abbrev pub rd : ℕ → ℕ → ℕ → List ℕ → Option (ℕ × ℕ)
+rd _ _ _ [] = None
+rd i s acc (b ∷ rest) =
+  cond (eqb i 9 && ltb 1 (b % 128)) None
+    (cond (ltb b 128)
+      (cond (ltb 0 i && eqb (b % 128) 0) None (Some (acc + b % 128 * s, suc i)))
+      (cond (eqb i 9) None (rd (suc i) (s * 128) (acc + b % 128 * s) rest)))
+
+-- A read at `pos` that gives `found` (a value and a length) as the code's result.
+abbrev pub ReadsAs : {E : Type 0} → Option (ℕ × ℕ) → ℕ → Result (ℕ × ℕ) E → Type 0
+ReadsAs None _ r = (v n : ℕ) → r ≡ Ok (v, n) → ⊥
+ReadsAs (Some found) at r = r ≡ Ok (found.0, at + found.1)

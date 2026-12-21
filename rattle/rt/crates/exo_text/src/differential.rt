@@ -1,0 +1,482 @@
+#![dialect(Rust)]
+//! Differential tests: the native crate against its Rust-dialect twin
+//! `//rust/crates/exo_text` (the `rattle_test`'s `test_deps`), on the same inputs.
+//!
+//! Types that both crates declare alike are compared through their `Debug` text, which
+//! names every variant and field; plain data (bytes, ids, strings) is compared as is.
+
+use exo_text as twin;
+
+/// xorshift64*, as in both crates' own tests.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn bytes(&mut self, max: usize) -> Vec<u8> {
+        let n = self.below(max + 1);
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(self.next() as u8);
+        }
+        out
+    }
+
+    fn ids(&mut self, max_len: usize, spread: u64) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for _ in 0..self.below(max_len + 1) {
+            ids.push(self.next() % spread.max(1));
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    fn text(&mut self, alphabet: &[char], max: usize) -> String {
+        let mut s = String::new();
+        for _ in 0..self.below(max + 1) {
+            s.push(alphabet[self.below(alphabet.len())]);
+        }
+        s
+    }
+}
+
+fn dbg<T: std::fmt::Debug>(value: &T) -> String {
+    format!("{value:?}")
+}
+
+/// Values that sit at every varint length boundary, and their neighbours.
+fn edge_values() -> Vec<u64> {
+    let mut values = vec![0, 1, u64::MAX, u64::MAX - 1];
+    for k in 1..64u32 {
+        let p = 1u64 << k;
+        values.push(p - 1);
+        values.push(p);
+        values.push(p + 1);
+    }
+    values
+}
+
+#[test]
+fn checksums_and_varints_agree() {
+    let mut rng = Rng(0x1234);
+    for _ in 0..2000 {
+        let bytes = rng.bytes(64);
+        let state = rng.next();
+        assert_eq!(crate::ids::fnv1a(&bytes), twin::run::fnv1a(&bytes));
+        assert_eq!(crate::ids::fnv1a_more(state, &bytes), twin::run::fnv1a_more(state, &bytes));
+    }
+    let mut values = edge_values();
+    for _ in 0..2000 {
+        let v = rng.next() >> rng.below(64);
+        values.push(v);
+    }
+    for v in values {
+        let mut ours = vec![0xAA];
+        let mut theirs = vec![0xAA];
+        crate::ids::put_varint(&mut ours, v);
+        twin::run::put_varint(&mut theirs, v);
+        assert_eq!(ours, theirs, "{v}");
+        for pos in 0..ours.len() + 1 {
+            assert_eq!(
+                dbg(&crate::ids::get_varint(&ours, pos)),
+                dbg(&twin::run::get_varint(&ours, pos)),
+                "{v} at {pos}"
+            );
+        }
+    }
+    // Noise, and every byte string of up to two bytes.
+    for _ in 0..20_000 {
+        let bytes = rng.bytes(12);
+        let pos = rng.below(4);
+        assert_eq!(
+            dbg(&crate::ids::get_varint(&bytes, pos)),
+            dbg(&twin::run::get_varint(&bytes, pos))
+        );
+    }
+    for a in 0..=255u8 {
+        for b in 0..=255u8 {
+            let bytes = [a, b];
+            assert_eq!(
+                dbg(&crate::ids::get_varint(&bytes, 0)),
+                dbg(&twin::run::get_varint(&bytes, 0))
+            );
+        }
+    }
+    let mut long = vec![0xFF; 9];
+    for last in 0..=255u8 {
+        long.truncate(9);
+        long.push(last);
+        assert_eq!(
+            dbg(&crate::ids::get_varint(&long, 0)),
+            dbg(&twin::run::get_varint(&long, 0))
+        );
+    }
+    assert_eq!(
+        dbg(&crate::ids::get_varint(&[1], usize::MAX)),
+        dbg(&twin::run::get_varint(&[1], usize::MAX))
+    );
+}
+
+#[test]
+fn id_lists_and_set_operations_agree() {
+    let mut rng = Rng(77);
+    for _ in 0..3000 {
+        let spread = [10u64, 1000, u64::MAX][rng.below(3)];
+        let a = rng.ids(30, spread);
+        let b = rng.ids(30, spread);
+        assert_eq!(crate::ids::intersect(&a, &b), twin::run::intersect(&a, &b));
+        assert_eq!(crate::ids::union(&a, &b), twin::run::union(&a, &b));
+        assert_eq!(crate::ids::difference(&a, &b), twin::run::difference(&a, &b));
+        assert_eq!(crate::ids::is_subset(&a, &b), twin::run::is_subset(&a, &b));
+        assert_eq!(crate::ids::is_subset(&a, &a), twin::run::is_subset(&a, &a));
+        let mut ours = Vec::new();
+        let mut theirs = Vec::new();
+        crate::ids::put_ids(&mut ours, &a);
+        twin::run::put_ids(&mut theirs, &a);
+        assert_eq!(ours, theirs);
+        // Lists that are not ascending are written alike too.
+        let mut shuffled = a.clone();
+        shuffled.reverse();
+        shuffled.push(rng.next());
+        assert_eq!(crate::ids::is_ascending(&shuffled), twin::run::is_ascending(&shuffled));
+        let mut ours = Vec::new();
+        let mut theirs = Vec::new();
+        crate::ids::put_ids(&mut ours, &shuffled);
+        twin::run::put_ids(&mut theirs, &shuffled);
+        assert_eq!(ours, theirs);
+        let noise = rng.bytes(24);
+        assert_eq!(
+            dbg(&crate::ids::get_ids(&noise, crate::ids::Section::Ids)),
+            dbg(&twin::run::get_ids(&noise, twin::run::Section::Ids))
+        );
+        assert_eq!(
+            dbg(&crate::ids::get_ids(&ours, crate::ids::Section::Postings)),
+            dbg(&twin::run::get_ids(&ours, twin::run::Section::Postings))
+        );
+    }
+}
+
+/// A random valid run, built in both crates from the same draws.
+fn random_runs(rng: &mut Rng, kind: u32) -> (crate::run::RunData, twin::run::RunData) {
+    let ids = rng.ids(12, 30);
+    let removed = crate::ids::difference(&rng.ids(5, 30), &ids);
+    let mut entries: std::collections::BTreeMap<Vec<u8>, Vec<u64>> = std::collections::BTreeMap::new();
+    if !ids.is_empty() {
+        for _ in 0..rng.below(12) {
+            let mut key = Vec::new();
+            for _ in 0..rng.below(4) {
+                key.push([b'a', b'b', 0, 0xFF][rng.below(4)]);
+            }
+            let mut posted = Vec::new();
+            for _ in 0..1 + rng.below(5) {
+                posted.push(ids[rng.below(ids.len())]);
+            }
+            posted.sort_unstable();
+            posted.dedup();
+            entries.insert(key, posted);
+        }
+    }
+    let entries: Vec<(Vec<u8>, Vec<u64>)> = entries.into_iter().collect();
+    (
+        crate::run::RunData { kind, removed: removed.clone(), ids: ids.clone(), entries: entries.clone() },
+        twin::run::RunData { kind, removed, ids, entries },
+    )
+}
+
+#[test]
+fn runs_encode_parse_and_merge_alike() {
+    let mut rng = Rng(2024);
+    for round in 0..400 {
+        let (ours, theirs) = random_runs(&mut rng, 3);
+        let bytes = crate::run::encode_run(&ours).unwrap();
+        assert_eq!(bytes, twin::run::encode_run(&theirs).unwrap());
+        assert_eq!(dbg(&crate::run::parse_run(&bytes)), dbg(&twin::run::parse_run(&bytes)));
+        assert_eq!(dbg(&crate::run::parse_header(&bytes)), dbg(&twin::run::parse_header(&bytes)));
+        // Damage: flipped, set and cut bytes, with and without the checksums fixed.
+        for _ in 0..20 {
+            let mut bad = bytes.clone();
+            for _ in 0..1 + rng.below(3) {
+                let at = rng.below(bad.len());
+                bad[at] = match rng.below(3) {
+                    0 => 0,
+                    1 => 0xFF,
+                    _ => rng.next() as u8,
+                };
+            }
+            if rng.below(4) == 0 {
+                let cut = rng.below(bad.len() + 1);
+                bad.truncate(cut);
+            }
+            if rng.below(2) == 0 && bad.len() >= 112 {
+                crate::run_tests::resum(&mut bad);
+            }
+            assert_eq!(dbg(&crate::run::parse_run(&bad)), dbg(&twin::run::parse_run(&bad)), "round {round}");
+        }
+        // Encoding refuses the same broken data.
+        let mut broken_ours = ours.clone();
+        let mut broken_theirs = theirs.clone();
+        match rng.below(3) {
+            0 => {
+                broken_ours.ids.reverse();
+                broken_theirs.ids.reverse();
+            }
+            1 => {
+                broken_ours.removed = broken_ours.ids.clone();
+                broken_theirs.removed = broken_theirs.ids.clone();
+            }
+            _ => {
+                broken_ours.entries.reverse();
+                broken_theirs.entries.reverse();
+            }
+        }
+        assert_eq!(
+            dbg(&crate::run::encode_run(&broken_ours)),
+            dbg(&twin::run::encode_run(&broken_theirs))
+        );
+    }
+    // Merges of random stacks, and stacks of mixed kinds.
+    for _ in 0..200 {
+        let mut ours = Vec::new();
+        let mut theirs = Vec::new();
+        for _ in 0..rng.below(5) {
+            let kind = if rng.below(10) == 0 { 8 } else { 9 };
+            let (a, b) = random_runs(&mut rng, kind);
+            ours.push(a);
+            theirs.push(b);
+        }
+        assert_eq!(dbg(&crate::run::merge_runs(9, &ours)), dbg(&twin::run::merge_runs(9, &theirs)));
+    }
+}
+
+#[test]
+fn builders_agree() {
+    let mut rng = Rng(9);
+    for _ in 0..300 {
+        let mut ours = crate::run::RunBuilder::new(4);
+        let mut theirs = twin::run::RunBuilder::new(4);
+        for _ in 0..rng.below(30) {
+            let id = rng.below(8) as u64;
+            let key = [b'k', rng.below(4) as u8];
+            match rng.below(3) {
+                0 => {
+                    ours.put(id);
+                    theirs.put(id);
+                }
+                1 => {
+                    ours.post(&key, id);
+                    theirs.post(&key, id);
+                }
+                _ => {
+                    ours.remove(id);
+                    theirs.remove(id);
+                }
+            }
+        }
+        assert_eq!(ours.is_empty(), theirs.is_empty());
+        assert_eq!(dbg(&ours.data()), dbg(&theirs.data()));
+        assert_eq!(dbg(&ours.encode()), dbg(&theirs.encode()));
+    }
+}
+
+#[test]
+fn folds_and_keys_agree() {
+    for code in (0u32..0x3000).chain(0xA640..0xAC00).chain(0x1_0000..0x1_0500).chain(0x1_F600..0x1_F700) {
+        if let Some(c) = char::from_u32(code) {
+            assert_eq!(crate::fold::fold_char(c), twin::fold::fold_char(c), "{code:x}");
+        }
+    }
+    let mut rng = Rng(5);
+    let alphabet = ['a', 'B', 'σ', 'ς', 'Σ', 'ſ', 'S', '\u{212A}', 'k', '\0', ' ', '語', 'ß', '\u{1E9E}', '\n'];
+    for _ in 0..2000 {
+        let s = rng.text(&alphabet, 12);
+        assert_eq!(crate::fold::fold_str(&s), twin::fold::fold_str(&s));
+        assert_eq!(crate::keys::text_keys(&s), twin::trigram::text_keys(&s));
+        assert_eq!(crate::keys::key_of_str(&s), twin::trigram::key_of_str(&s));
+        let chars: Vec<char> = s.chars().collect();
+        if chars.len() >= 3 {
+            let key = crate::keys::tri_key(chars[0], chars[1], chars[2]);
+            assert_eq!(key, twin::trigram::tri_key(chars[0], chars[1], chars[2]));
+            assert_eq!(crate::keys::key_bytes(key), twin::trigram::key_bytes(key));
+            assert_eq!(crate::keys::key_chars(key), twin::trigram::key_chars(key));
+            assert_eq!(crate::keys::key_chars(key), Some([chars[0], chars[1], chars[2]]));
+        }
+        let key = rng.next();
+        assert_eq!(crate::keys::key_chars(key), twin::trigram::key_chars(key));
+        let key = rng.next() >> 1;
+        assert_eq!(crate::keys::key_chars(key), twin::trigram::key_chars(key));
+    }
+}
+
+/// Literal words on folded text, for both crates' matcher traits.
+struct Words(Vec<String>);
+
+impl crate::verify::LineMatcher for Words {
+    fn terms(&self) -> usize {
+        self.0.len()
+    }
+    fn is_match(&self, term: usize, line: &str) -> bool {
+        twin::fold::fold_str(line).contains(&twin::fold::fold_str(&self.0[term]))
+    }
+}
+
+impl twin::verify::LineMatcher for Words {
+    fn terms(&self) -> usize {
+        self.0.len()
+    }
+    fn is_match(&self, term: usize, line: &str) -> bool {
+        twin::fold::fold_str(line).contains(&twin::fold::fold_str(&self.0[term]))
+    }
+}
+
+#[test]
+fn lines_and_matches_agree() {
+    let mut rng = Rng(31);
+    let alphabet = ['a', 'b', 'A', '\n', '\r', ' ', 'é', '語'];
+    for _ in 0..3000 {
+        let text = rng.text(&alphabet, 30);
+        assert_eq!(crate::verify::count_lines(text.as_bytes()), twin::verify::count_lines(text.as_bytes()));
+        assert_eq!(crate::verify::split_lines(&text), twin::verify::split_lines(&text));
+        let wanted: Vec<u32> = (0..rng.below(6)).map(|_| rng.below(8) as u32).collect();
+        assert_eq!(crate::verify::lines_at(&text, &wanted), twin::verify::lines_at(&text, &wanted));
+        let mut words = Vec::new();
+        for _ in 0..rng.below(4) {
+            words.push(rng.text(&['a', 'b', 'A', 'é'], 2));
+        }
+        let words = Words(words);
+        assert_eq!(
+            dbg(&crate::verify::match_by_line(&words, &text)),
+            dbg(&twin::verify::match_by_line(&words, &text))
+        );
+        assert_eq!(
+            crate::verify::terms_matching(&words, &text),
+            twin::verify::terms_matching(&words, &text)
+        );
+    }
+}
+
+#[test]
+fn queries_and_plans_agree() {
+    let mut rng = Rng(8);
+    let alphabet = ['a', 'b', 'c', 'A', '.', '*', '+', '?', '(', ')', '|', '[', ']', '\\', 'd', 'w', '{', '}', '2', ',', '^', '$', ' '];
+    for _ in 0..3000 {
+        let source = rng.text(&alphabet, 16);
+        assert_eq!(dbg(&crate::plan::regex_query(&source)), dbg(&twin::plan::regex_query(&source)));
+        for mode in 0..3 {
+            let ours = crate::plan::Pattern {
+                query: source.clone(),
+                mode: [crate::plan::SearchMode::Words, crate::plan::SearchMode::Literal, crate::plan::SearchMode::Regex][mode],
+                case_sensitive: rng.below(2) == 0,
+            };
+            let theirs = twin::plan::Pattern {
+                query: source.clone(),
+                mode: [twin::plan::SearchMode::Words, twin::plan::SearchMode::Literal, twin::plan::SearchMode::Regex][mode],
+                case_sensitive: ours.case_sensitive,
+            };
+            assert_eq!(dbg(&crate::plan::plan(&ours)), dbg(&twin::plan::plan(&theirs)));
+            assert_eq!(dbg(&ours.expressions()), dbg(&theirs.expressions()));
+        }
+        let text = rng.text(&['a', 'b', 'c', 'A', ' '], 24);
+        let ours = crate::trigram::TrigramQuery::literal(&source);
+        let theirs = twin::trigram::TrigramQuery::literal(&source);
+        assert_eq!(dbg(&ours), dbg(&theirs));
+        assert_eq!(ours.accepts(&text), theirs.accepts(&text));
+        assert_eq!(dbg(&ours.clone().limited(3)), dbg(&theirs.clone().limited(3)));
+    }
+}
+
+#[test]
+fn ranks_agree() {
+    let mut rng = Rng(17);
+    for _ in 0..200 {
+        let terms = 1 + rng.below(3);
+        let mut ours = Vec::new();
+        let mut theirs = Vec::new();
+        for r in 0..1 + rng.below(2) {
+            let mut files_ours = Vec::new();
+            let mut files_theirs = Vec::new();
+            for f in 0..1 + rng.below(4) {
+                let mut lines_ours = Vec::new();
+                let mut lines_theirs = Vec::new();
+                let mut line = 0;
+                for _ in 0..1 + rng.below(4) {
+                    line += 1 + rng.below(5) as u32;
+                    let bits = 1 + rng.below((1 << terms) - 1) as u32;
+                    let named = rng.below(4) == 0;
+                    lines_ours.push(crate::rank::FileLine { line, terms: bits, def: None, named, symbol: None });
+                    lines_theirs.push(twin::rank::FileLine { line, terms: bits, def: None, named, symbol: None });
+                }
+                let term_lines: Vec<u32> = (0..terms).map(|_| 1 + rng.below(5) as u32).collect();
+                let path = format!("dir{}/file{}.rs", rng.below(3), f);
+                let total_lines = 10 + rng.below(500) as u64;
+                let name_terms = rng.below(2) as u32;
+                let path_terms = rng.below(3) as u32;
+                files_ours.push(crate::rank::FileMatch {
+                    path: path.clone(),
+                    lang: None,
+                    total_lines,
+                    term_lines: term_lines.clone(),
+                    lines: lines_ours,
+                    symbols: Vec::new(),
+                    name_terms,
+                    path_terms,
+                });
+                files_theirs.push(twin::rank::FileMatch {
+                    path,
+                    lang: None,
+                    total_lines,
+                    term_lines,
+                    lines: lines_theirs,
+                    symbols: Vec::new(),
+                    name_terms,
+                    path_terms,
+                });
+            }
+            ours.push(crate::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_ours });
+            theirs.push(twin::rank::CodeSearch { repo: format!("repo{r}"), terms, files: files_theirs });
+        }
+        assert_eq!(dbg(&crate::rank::rank(&ours)), dbg(&twin::rank::rank(&theirs)));
+    }
+}
+
+#[test]
+#[unconfined]
+fn indexes_agree() {
+    let mut rng = Rng(99);
+    let alphabet = ['a', 'b', 'c', 'A', ' ', 'é'];
+    for _ in 0..60 {
+        let mut ours = crate::index::Batch::new();
+        let mut theirs = twin::index::Batch::new();
+        let mut texts = Vec::new();
+        for doc in 0..1 + rng.below(6) as u64 {
+            let text = rng.text(&alphabet, 20);
+            ours.add(doc, text.as_bytes()).unwrap();
+            theirs.add(doc, text.as_bytes()).unwrap();
+            texts.push(text);
+        }
+        let file = ours.encode().unwrap();
+        assert_eq!(file, theirs.encode().unwrap());
+        let mut index_ours = crate::index::TrigramIndex::from_files(&[file.clone()]).unwrap();
+        let mut index_theirs = twin::index::TrigramIndex::from_files(&[file]).unwrap();
+        for _ in 0..10 {
+            let source = &texts[rng.below(texts.len())];
+            let start = rng.below(source.len() + 1);
+            let piece: String = source.chars().skip(start % 7).take(3 + rng.below(4)).collect();
+            let q_ours = crate::trigram::TrigramQuery::literal(&piece);
+            let q_theirs = twin::trigram::TrigramQuery::literal(&piece);
+            assert_eq!(
+                dbg(&index_ours.candidates(&q_ours)),
+                dbg(&index_theirs.candidates(&q_theirs))
+            );
+        }
+    }
+}

@@ -1,0 +1,199 @@
+//! Verification: which lines of a text really match a pattern. The twin of
+//! `//rust/crates/exo_text/src/verify.rs`.
+//!
+//! A text is cut into lines as `str::lines` does: at `\n`, a `\r` before it is not part
+//! of the line, and a last line without a line feed counts. Lines are numbered from 1.
+//! Every expression of the pattern is tried on each line by itself. A text matches when
+//! every expression matches some line; its matching lines are those on which any
+//! expression matches.
+//!
+//! The matcher is the caller's, so the functions that call it carry no `#[total]`: a
+//! matcher may panic or loop, and these functions promise only memory safety then.
+
+ghost { use Rattle.exo_text_rt.specs.Text as twin };
+
+/// A compiled pattern: some number of expressions, each of which can be tried on a line.
+pub trait LineMatcher {
+    /// The number of expressions: 1 for a literal or a regular expression, one per
+    /// word otherwise.
+    fn terms(&self) -> usize;
+    /// Whether expression `term` matches somewhere in `line`, a text without line
+    /// breaks.
+    fn is_match(&self, term: usize, line: &str) -> bool;
+}
+
+/// Where the texts of candidate documents come from.
+pub trait Texts {
+    /// The text of document `doc`, or `None` when it is gone or is not text.
+    fn text(&mut self, doc: u64) -> Option<String>;
+}
+
+/// One matching line of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineMatch {
+    /// 1-based.
+    pub line: u32,
+    /// Which expressions of the pattern match this line: bit `i` for expression `i`,
+    /// and bit 31 for every expression from the 32nd on.
+    pub terms: u32,
+}
+
+impl LineMatch {
+    /// How many different expressions match the line (at most 32 are told apart).
+    #[total]
+    pub fn distinct_terms(&self) -> u32 {
+        self.terms.count_ones()
+    }
+}
+
+/// The verified matches of one text.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct TextMatch {
+    /// The matching lines in line order. Never empty.
+    pub lines: Vec<LineMatch>,
+    /// Per expression of the pattern, the number of lines it matches. No entry is 0.
+    pub term_lines: Vec<u32>,
+}
+
+#[total]
+fn term_bit(index: usize) -> u32 {
+    if index >= 31 { 1 << 31 } else { 1 << index }
+}
+
+#[total]
+fn saturating_u32(n: usize) -> u32 {
+    if n > 0xFFFF_FFFF { 0xFFFF_FFFF } else { n as u32 }
+}
+
+/// The number of lines in a file content: the number of `\n` bytes, plus one when the
+/// content does not end with one. Empty content has 0.
+#[total]
+pub fn count_lines(bytes: &[u8]) -> u64
+    ensures { result ≡ twin.count_lines bytes.now }
+{
+    let mut newlines: u64 = 0;
+    let mut last: u8 = 0;
+    for &b in bytes {
+        if b == 10 {
+            newlines += 1;
+        }
+        last = b;
+    }
+    if bytes.len() == 0 {
+        0
+    } else if last == 10 {
+        newlines
+    } else {
+        newlines + 1
+    }
+}
+
+/// The lines of `text`, as `str::lines` gives them: cut at `\n`, without it and
+/// without a `\r` just before it; a last line with no line feed counts and keeps a
+/// trailing `\r`.
+#[total]
+pub fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 10 {
+            let mut end = i;
+            if end > start && bytes[end - 1] == 13 {
+                end -= 1;
+            }
+            // Both ends are next to an ASCII byte, so they are character boundaries.
+            lines.push(text.get(start..end).unwrap_or(""));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        lines.push(text.get(start..bytes.len()).unwrap_or(""));
+    }
+    lines
+}
+
+/// How many expressions match `s`, taken as one line. Used for the path boost.
+pub fn terms_matching<M: LineMatcher>(matcher: &M, s: &str) -> u32 {
+    let mut count: usize = 0;
+    let terms = matcher.terms();
+    let mut term = 0;
+    while term < terms {
+        if matcher.is_match(term, s) {
+            count += 1;
+        }
+        term += 1;
+    }
+    saturating_u32(count)
+}
+
+/// The matching lines of `text`, or `None` when the text does not match: every
+/// expression on every line.
+pub fn match_by_line<M: LineMatcher>(matcher: &M, text: &str) -> Option<TextMatch> {
+    let terms = matcher.terms();
+    let mut lines: Vec<LineMatch> = Vec::new();
+    let mut term_lines: Vec<u32> = Vec::new();
+    let mut k = 0;
+    while k < terms {
+        term_lines.push(0);
+        k += 1;
+    }
+    let all = split_lines(text);
+    let mut at: usize = 0;
+    while at < all.len() {
+        let line = all[at];
+        at += 1;
+        let mut bits: u32 = 0;
+        let mut term = 0;
+        while term < terms {
+            if matcher.is_match(term, line) {
+                bits = bits | term_bit(term);
+                term_lines[term] = term_lines[term].saturating_add(1);
+            }
+            term += 1;
+        }
+        if bits != 0 {
+            lines.push(LineMatch { line: saturating_u32(at), terms: bits });
+        }
+    }
+    for &n in &term_lines {
+        if n == 0 {
+            return None;
+        }
+    }
+    Some(TextMatch { lines, term_lines })
+}
+
+/// The candidates that really match, in the order given, each with its matching
+/// lines. A candidate whose text is gone is left out.
+pub fn verify<M: LineMatcher, T: Texts>(
+    candidates: &[u64],
+    texts: &mut T,
+    matcher: &M,
+) -> Vec<(u64, TextMatch)> {
+    let mut found: Vec<(u64, TextMatch)> = Vec::new();
+    for &doc in candidates {
+        if let Some(text) = texts.text(doc) {
+            if let Some(matched) = match_by_line(matcher, &text) {
+                found.push((doc, matched));
+            }
+        }
+    }
+    found
+}
+
+/// The lines of `text` with the given 1-based numbers, without their line ends. A
+/// number past the end gives an empty string.
+#[total]
+pub fn lines_at(text: &str, wanted: &[u32]) -> Vec<String> {
+    let lines = split_lines(text);
+    let mut out: Vec<String> = Vec::new();
+    for &number in wanted {
+        let n = number as usize;
+        let line = if n >= 1 && n <= lines.len() { lines[n - 1] } else { "" };
+        out.push(String::from(line));
+    }
+    out
+}

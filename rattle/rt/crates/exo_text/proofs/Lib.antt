@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Ids
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_text_rt.crate.proofs.Ids use varint-small, varint-big, reads-advances
+from std.List use append-nil, append_assoc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances)

@@ -1,0 +1,59 @@
+#![dialect(Rust)]
+//! The tests of `fold.rt`, ported from //rust/crates/exo_text/src/fold.rs. They are in
+//! Rattle's Rust dialect, where a failed assertion panics.
+
+use crate::fold::*;
+
+#[test]
+fn ascii_and_the_known_odd_pairs() {
+    assert_eq!(fold_char('A'), 'a');
+    assert_eq!(fold_char('z'), 'z');
+    assert_eq!(fold_char('_'), '_');
+    assert_eq!(fold_char('\0'), ' ');
+    assert_eq!(fold_char('\n'), '\n');
+    assert_eq!(fold_char('\u{17F}'), 's', "long s");
+    assert_eq!(fold_char('\u{212A}'), 'k', "Kelvin sign");
+    assert_eq!(fold_char('\u{212B}'), '\u{E5}', "Angstrom sign");
+    assert_eq!(fold_char('É'), 'é');
+    assert_eq!(fold_char('é'), 'é');
+    assert_eq!(fold_char('Σ'), 'σ');
+    assert_eq!(fold_char('ς'), 'σ', "final sigma");
+    assert_eq!(fold_char('σ'), 'σ');
+    assert_eq!(fold_char('ß'), 'ß', "no fold to two characters");
+    assert_eq!(fold_char('\u{1E9E}'), 'ß', "capital sharp s");
+    assert_eq!(fold_char('\u{130}'), '\u{130}', "dotted capital I stays");
+    assert_eq!(fold_char('Д'), 'д');
+    assert_eq!(fold_char('語'), '語');
+    assert_eq!(fold_char('\u{1F600}'), '\u{1F600}');
+    assert_eq!(fold_char('\u{1FD3}'), '\u{390}');
+    assert_eq!(fold_char('\u{1FE3}'), '\u{3B0}');
+    assert_eq!(fold_char('\u{FB05}'), '\u{FB06}');
+}
+
+#[test]
+fn folding_is_idempotent_and_keeps_the_character_count() {
+    for c in ('\0'..='\u{2FFF}').chain('\u{A640}'..='\u{ABFF}') {
+        assert_eq!(fold_char(fold_char(c)), fold_char(c), "{c:?}");
+    }
+    let s = "Straße ΣΟΦΟΣ ſ\u{212A}\0x";
+    assert_eq!(fold_str(s).chars().count(), s.chars().count());
+    assert_eq!(fold_str(s), "straße σοφοσ sk x");
+    assert_eq!(fold_str(""), "");
+    assert_eq!(fold_str("Größe"), "größe");
+}
+
+/// Upper and lower case of one letter share a key wherever the mapping is one to
+/// one: the part of the reference's regex-engine check that needs no engine.
+#[test]
+fn single_character_case_pairs_share_a_key() {
+    let mut pairs = 0;
+    for c in '\0'..=char::MAX {
+        if let Some(u) = single(c.to_uppercase()) {
+            if u != c && single(u.to_lowercase()) == Some(c) {
+                assert_eq!(fold_char(u), fold_char(c), "{c:?} {u:?}");
+                pairs += 1;
+            }
+        }
+    }
+    assert!(pairs > 1000, "{pairs}");
+}

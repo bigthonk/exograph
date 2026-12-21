@@ -1,0 +1,65 @@
+-- Lemmas about the twins of src/ids.rt. They cite no goal.
+
+from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from native.List use length-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub leb128-small : (f v : ℕ) → v < 128 → leb128 f v ≡ [ v ]
+leb128-small zero v _ = refl
+leb128-small (suc f) v small = grind
+
+pub leb128-big : (f v : ℕ) → 128 ≤ v → leb128 (suc f) v ≡ (v % 128 + 128) ∷ leb128 f (v / 128)
+leb128-big f v big = grind
+
+-- Enough fuel gives the same bytes.
+pub leb128-fuel : (f g v : ℕ) → v ≤ f → v ≤ g → leb128 f v ≡ leb128 g v
+leb128-fuel zero g v vf vg = leb128-small zero v omega ∙ sym (leb128-small g v omega)
+leb128-fuel (suc f) zero v vf vg = leb128-small (suc f) v omega ∙ sym (leb128-small zero v omega)
+leb128-fuel (suc f) (suc g) v vf vg =
+  let cases : (v < 128) ⊎ (128 ≤ v) = omega in
+  elim cases [
+    inl small ↦ leb128-small (suc f) v small ∙ sym (leb128-small (suc g) v small)
+  | inr big ↦
+      leb128-big f v big
+      ∙ ap (λ rest. (v % 128 + 128) ∷ rest) (leb128-fuel f g (v / 128) omega omega)
+      ∙ sym (leb128-big g v big)
+  ]
+
+pub varint-small : (v : ℕ) → v < 128 → varint v ≡ [ v ]
+varint-small v small = leb128-small v v small
+
+varint-big-at : (v : ℕ) → 128 ≤ v → varint v ≡ (v % 128 + 128) ∷ varint (v / 128)
+varint-big-at zero big = absurd omega
+varint-big-at (suc k) big =
+  leb128-big k (suc k) big
+  ∙ ap (λ rest. (suc k % 128 + 128) ∷ rest) (leb128-fuel k (suc k / 128) (suc k / 128) omega omega)
+
+pub varint-big : (v : ℕ) → 128 ≤ v → varint v ≡ (v % 128 + 128) ∷ varint (v / 128)
+varint-big = varint-big-at
+
+-- A read takes at least one byte, and no more than there are.
+pub rd-bounds : (bs : List ℕ) (i s acc v n : ℕ) → rd i s acc bs ≡ Some (v, n) → (i < n) × (n ≤ i + length bs)
+rd-bounds [] i s acc v n found = absurd (cc found)
+rd-bounds (b ∷ rest) i s acc v n found =
+  grind (found, rd-bounds rest (suc i) (s * 128) (acc + b % 128 * s) v n)
+
+-- What `get_varint` returns, when it is a value, lies past `at` and within the bytes.
+pub reads-advances :
+    {E : Type 0} (bytes : List ℕ) (at v next : ℕ) (r : Result (ℕ × ℕ) E)
+    → ReadsAs (rd 0 1 0 (drop at bytes)) at r → r ≡ Ok (v, next) → (at < next) × (next ≤ length bytes)
+reads-advances bytes at v next r reads got = go (rd 0 1 0 (drop at bytes)) refl reads
+  where
+    go : (o : Option (ℕ × ℕ)) → rd 0 1 0 (drop at bytes) ≡ o → ReadsAs o at r → (at < next) × (next ≤ length bytes)
+    go None _ never = absurd (never v next got)
+    go (Some found) e gives =
+      let bounds : (0 < found.1) × (found.1 ≤ 0 + length (drop at bytes)) = rd-bounds (drop at bytes) 0 1 0 found.0 found.1 e in
+      let same : Ok (v, next) ≡ Ok (found.0, at + found.1) = sym got ∙ gives in
+      let moved : next ≡ at + found.1 = cc same in
+      let dropped : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+      omega

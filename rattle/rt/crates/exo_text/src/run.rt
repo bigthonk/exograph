@@ -1,0 +1,652 @@
+//! The sorted run: an immutable file of byte-string keys in sorted order, each with a
+//! postings list of document ids. The twin of the second half of
+//! `//rust/crates/exo_text/src/run.rs`; its NOTES.md gives the file format (version 1).
+//!
+//! Every function here is `#[total]`: no input, however damaged, makes a reader panic
+//! or loop, and every failure is a [`RunError`].
+
+use std::collections::BTreeMap;
+
+pub use crate::ids::{
+    RunError, Section, difference, fnv1a, fnv1a_more, get_ids, get_varint, intersect,
+    is_ascending, is_subset, put_ids, put_varint, union,
+};
+
+/// The first eight bytes of a run: `"EXORUN1\n"`.
+pub const MAGIC: [u8; 8] = [69, 88, 79, 82, 85, 78, 49, 10];
+/// The format version this module reads and writes.
+pub const VERSION: u32 = 1;
+/// The length of the header.
+pub const HEADER_LEN: usize = 112;
+/// The length of one table entry.
+pub const ENTRY_LEN: usize = 16;
+
+/// The header of a run, as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub kind: u32,
+    pub id_count: u64,
+    pub ids_len: u64,
+    pub removed_count: u64,
+    pub removed_len: u64,
+    pub key_count: u64,
+    pub keys_len: u64,
+    pub postings_len: u64,
+    pub ids_sum: u64,
+    pub removed_sum: u64,
+    pub table_sum: u64,
+    pub postings_sum: u64,
+}
+
+/// Where the sections of a run lie in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub removed_at: u64,
+    pub ids_at: u64,
+    pub table_at: u64,
+    pub table_len: u64,
+    pub keys_at: u64,
+    pub postings_at: u64,
+    /// The exact length of the file.
+    pub file_len: u64,
+}
+
+/// The little-endian `u32` at `at`, or `None` past the end.
+#[total]
+pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    if at > bytes.len() || bytes.len() - at < 4 {
+        return None;
+    }
+    Some(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]))
+}
+
+/// The little-endian `u64` at `at`, or `None` past the end.
+#[total]
+pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    if at > bytes.len() || bytes.len() - at < 8 {
+        return None;
+    }
+    Some(u64::from_le_bytes([
+        bytes[at],
+        bytes[at + 1],
+        bytes[at + 2],
+        bytes[at + 3],
+        bytes[at + 4],
+        bytes[at + 5],
+        bytes[at + 6],
+        bytes[at + 7],
+    ]))
+}
+
+#[total]
+fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
+    match u64_at(bytes, at) {
+        Some(v) => Ok(v),
+        None => Err(RunError::Truncated),
+    }
+}
+
+/// Reads a header from the first [`HEADER_LEN`] bytes of `bytes`.
+#[total]
+pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
+    if bytes.len() < 112 {
+        return Err(RunError::Truncated);
+    }
+    let head = &bytes[0..112];
+    let mut k = 0;
+    while k < 8 {
+        if head[k] != MAGIC[k] {
+            return Err(RunError::BadMagic);
+        }
+        k += 1;
+    }
+    if header_u64(head, 104)? != fnv1a(&head[0..104]) {
+        return Err(RunError::BadHeaderSum);
+    }
+    match u32_at(head, 8) {
+        Some(v) => {
+            if v != VERSION {
+                return Err(RunError::BadVersion);
+            }
+        }
+        None => return Err(RunError::BadVersion),
+    }
+    let kind = match u32_at(head, 12) {
+        Some(k) => k,
+        None => return Err(RunError::Truncated),
+    };
+    Ok(Header {
+        kind,
+        id_count: header_u64(head, 16)?,
+        ids_len: header_u64(head, 24)?,
+        removed_count: header_u64(head, 32)?,
+        removed_len: header_u64(head, 40)?,
+        key_count: header_u64(head, 48)?,
+        keys_len: header_u64(head, 56)?,
+        postings_len: header_u64(head, 64)?,
+        ids_sum: header_u64(head, 72)?,
+        removed_sum: header_u64(head, 80)?,
+        table_sum: header_u64(head, 88)?,
+        postings_sum: header_u64(head, 96)?,
+    })
+}
+
+/// The bytes of a header.
+#[total]
+pub fn encode_header(header: &Header) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&header.kind.to_le_bytes());
+    out.extend_from_slice(&header.id_count.to_le_bytes());
+    out.extend_from_slice(&header.ids_len.to_le_bytes());
+    out.extend_from_slice(&header.removed_count.to_le_bytes());
+    out.extend_from_slice(&header.removed_len.to_le_bytes());
+    out.extend_from_slice(&header.key_count.to_le_bytes());
+    out.extend_from_slice(&header.keys_len.to_le_bytes());
+    out.extend_from_slice(&header.postings_len.to_le_bytes());
+    out.extend_from_slice(&header.ids_sum.to_le_bytes());
+    out.extend_from_slice(&header.removed_sum.to_le_bytes());
+    out.extend_from_slice(&header.table_sum.to_le_bytes());
+    out.extend_from_slice(&header.postings_sum.to_le_bytes());
+    let sum = fnv1a(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out
+}
+
+/// Where the sections lie, or `BadLength` when the header's lengths overflow.
+#[total]
+pub fn layout(header: &Header) -> Result<Layout, RunError> {
+    let table_len = match header.key_count.checked_mul(16) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let removed_at: u64 = 112;
+    let ids_at = match removed_at.checked_add(header.removed_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let table_at = match ids_at.checked_add(header.ids_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let keys_at = match table_at.checked_add(table_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let postings_at = match keys_at.checked_add(header.keys_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    let file_len = match postings_at.checked_add(header.postings_len) {
+        Some(n) => n,
+        None => return Err(RunError::BadLength),
+    };
+    Ok(Layout { removed_at, ids_at, table_at, table_len, keys_at, postings_at, file_len })
+}
+
+/// Decodes one of the two document lists of a run and checks it against the header.
+#[total]
+pub fn parse_id_section(
+    bytes: &[u8],
+    count: u64,
+    sum: u64,
+    section: Section,
+) -> Result<Vec<u64>, RunError> {
+    if fnv1a(bytes) != sum {
+        return Err(RunError::BadSum(section));
+    }
+    let ids = get_ids(bytes, section)?;
+    if ids.len() as u64 != count {
+        return Err(RunError::BadIds(section));
+    }
+    Ok(ids)
+}
+
+/// The lookup table of a run with its keys, checked: what a reader keeps in memory.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Table {
+    table: Vec<u8>,
+    keys: Vec<u8>,
+    count: usize,
+}
+
+/// `a < b` as byte strings.
+#[total]
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+impl Table {
+    /// Checks the table and keys sections of a run against its header.
+    #[total]
+    pub fn parse(header: &Header, table: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError> {
+        if header.key_count > (table.len() as u64) {
+            return Err(RunError::BadTable);
+        }
+        let count = header.key_count as usize;
+        if count.checked_mul(ENTRY_LEN) != Some(table.len()) {
+            return Err(RunError::BadTable);
+        }
+        if keys.len() as u64 != header.keys_len {
+            return Err(RunError::BadTable);
+        }
+        if fnv1a_more(fnv1a(&table), &keys) != header.table_sum {
+            return Err(RunError::BadSum(Section::Table));
+        }
+        let checked = Table { table, keys, count };
+        let mut key_start: u64 = 0;
+        let mut postings_start: u64 = 0;
+        let mut i = 0;
+        while i < count {
+            let (key_end, postings_end) = match checked.ends(i) {
+                Some(ends) => ends,
+                None => return Err(RunError::BadTable),
+            };
+            if key_end < key_start || key_end > header.keys_len {
+                return Err(RunError::BadTable);
+            }
+            if postings_end <= postings_start || postings_end > header.postings_len {
+                return Err(RunError::BadTable);
+            }
+            if i > 0 {
+                match (checked.key(i - 1), checked.key(i)) {
+                    (Some(a), Some(b)) => {
+                        if !bytes_lt(a, b) {
+                            return Err(RunError::BadTable);
+                        }
+                    }
+                    _ => return Err(RunError::BadTable),
+                }
+            }
+            key_start = key_end;
+            postings_start = postings_end;
+            i += 1;
+        }
+        if key_start != header.keys_len || postings_start != header.postings_len {
+            return Err(RunError::BadTable);
+        }
+        Ok(checked)
+    }
+
+    /// The number of keys.
+    #[total]
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.count }
+    {
+        self.count
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Where key `i` and its postings end.
+    #[total]
+    fn ends(&self, i: usize) -> Option<(u64, u64)> {
+        let at = i.checked_mul(ENTRY_LEN)?;
+        let key_end = u64_at(&self.table, at)?;
+        let postings_end = u64_at(&self.table, at.checked_add(8)?)?;
+        Some((key_end, postings_end))
+    }
+
+    /// Where key `i` and its postings start.
+    #[total]
+    fn starts(&self, i: usize) -> Option<(u64, u64)> {
+        if i == 0 {
+            Some((0, 0))
+        } else {
+            self.ends(i - 1)
+        }
+    }
+
+    /// Key `i`, or `None` past the end.
+    #[total]
+    pub fn key(&self, i: usize) -> Option<&[u8]> {
+        if i >= self.count {
+            return None;
+        }
+        let (start, _) = self.starts(i)?;
+        let (end, _) = self.ends(i)?;
+        if start > end || end > (self.keys.len() as u64) {
+            return None;
+        }
+        Some(&self.keys[(start as usize)..(end as usize)])
+    }
+
+    /// The postings of key `i` as an offset into the postings section and a length.
+    #[total]
+    pub fn postings_range(&self, i: usize) -> Option<(u64, u64)> {
+        if i >= self.count {
+            return None;
+        }
+        let (_, start) = self.starts(i)?;
+        let (_, end) = self.ends(i)?;
+        let len = end.checked_sub(start)?;
+        Some((start, len))
+    }
+
+    /// The position of `key`, by binary search.
+    #[total]
+    pub fn find(&self, key: &[u8]) -> Option<usize> {
+        let mut low = 0;
+        let mut high = self.count;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let here = self.key(mid)?;
+            if bytes_lt(here, key) {
+                low = mid + 1;
+            } else if bytes_lt(key, here) {
+                high = mid;
+            } else {
+                return Some(mid);
+            }
+        }
+        None
+    }
+}
+
+/// A run, decoded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct RunData {
+    /// The caller's tag ([`Header::kind`]).
+    pub kind: u32,
+    /// Documents deleted by this run, ascending. None of them is in `ids`.
+    pub removed: Vec<u64>,
+    /// Documents this run describes, ascending.
+    pub ids: Vec<u64>,
+    /// Keys, strictly ascending, each with the ascending, non-empty list of documents
+    /// posted under it. Every document is in `ids`.
+    pub entries: Vec<(Vec<u8>, Vec<u64>)>,
+}
+
+/// Whether `data` keeps the rules written at its fields.
+#[total]
+fn check_data(data: &RunData) -> Result<(), RunError> {
+    if !is_ascending(&data.removed) || !is_ascending(&data.ids) {
+        return Err(RunError::NotSorted);
+    }
+    if !intersect(&data.removed, &data.ids).is_empty() {
+        return Err(RunError::BadMembership);
+    }
+    let mut i = 0;
+    while i < data.entries.len() {
+        let (key, posted) = &data.entries[i];
+        if i > 0 && !bytes_lt(&data.entries[i - 1].0, key) {
+            return Err(RunError::NotSorted);
+        }
+        if posted.is_empty() || !is_ascending(posted) {
+            return Err(RunError::NotSorted);
+        }
+        if !is_subset(posted, &data.ids) {
+            return Err(RunError::BadMembership);
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The file of a run. `Err` when `data` breaks the rules written at its fields.
+#[total]
+pub fn encode_run(data: &RunData) -> Result<Vec<u8>, RunError> {
+    check_data(data)?;
+    let mut removed: Vec<u8> = Vec::new();
+    put_ids(&mut removed, &data.removed);
+    let mut ids: Vec<u8> = Vec::new();
+    put_ids(&mut ids, &data.ids);
+    let mut table: Vec<u8> = Vec::new();
+    let mut keys: Vec<u8> = Vec::new();
+    let mut postings: Vec<u8> = Vec::new();
+    for entry in &data.entries {
+        keys.extend_from_slice(&entry.0);
+        put_ids(&mut postings, &entry.1);
+        table.extend_from_slice(&(keys.len() as u64).to_le_bytes());
+        table.extend_from_slice(&(postings.len() as u64).to_le_bytes());
+    }
+    let header = Header {
+        kind: data.kind,
+        id_count: data.ids.len() as u64,
+        ids_len: ids.len() as u64,
+        removed_count: data.removed.len() as u64,
+        removed_len: removed.len() as u64,
+        key_count: data.entries.len() as u64,
+        keys_len: keys.len() as u64,
+        postings_len: postings.len() as u64,
+        ids_sum: fnv1a(&ids),
+        removed_sum: fnv1a(&removed),
+        table_sum: fnv1a_more(fnv1a(&table), &keys),
+        postings_sum: fnv1a(&postings),
+    };
+    let mut out = encode_header(&header);
+    out.extend_from_slice(&removed);
+    out.extend_from_slice(&ids);
+    out.extend_from_slice(&table);
+    out.extend_from_slice(&keys);
+    out.extend_from_slice(&postings);
+    Ok(out)
+}
+
+/// `bytes[at..at + len]`, with every step checked.
+#[total]
+pub fn section(bytes: &[u8], at: u64, len: u64) -> Result<&[u8], RunError> {
+    let end = match at.checked_add(len) {
+        Some(e) => e,
+        None => return Err(RunError::BadLength),
+    };
+    if end > (bytes.len() as u64) {
+        return Err(RunError::Truncated);
+    }
+    Ok(&bytes[(at as usize)..(end as usize)])
+}
+
+/// Decodes one postings list read from a run. Never empty.
+#[total]
+pub fn parse_postings(bytes: &[u8]) -> Result<Vec<u64>, RunError> {
+    let ids = get_ids(bytes, Section::Postings)?;
+    if ids.is_empty() {
+        return Err(RunError::BadIds(Section::Postings));
+    }
+    Ok(ids)
+}
+
+/// Decodes a whole run and checks everything: lengths, all four checksums, order,
+/// and that postings only name documents of the run.
+#[total]
+pub fn parse_run(bytes: &[u8]) -> Result<RunData, RunError> {
+    let header = parse_header(bytes)?;
+    let at = layout(&header)?;
+    if at.file_len != bytes.len() as u64 {
+        return Err(RunError::BadLength);
+    }
+    let removed = parse_id_section(
+        section(bytes, at.removed_at, header.removed_len)?,
+        header.removed_count,
+        header.removed_sum,
+        Section::Removed,
+    )?;
+    let ids = parse_id_section(
+        section(bytes, at.ids_at, header.ids_len)?,
+        header.id_count,
+        header.ids_sum,
+        Section::Ids,
+    )?;
+    if !intersect(&removed, &ids).is_empty() {
+        return Err(RunError::BadMembership);
+    }
+    let table = Table::parse(
+        &header,
+        section(bytes, at.table_at, at.table_len)?.to_vec(),
+        section(bytes, at.keys_at, header.keys_len)?.to_vec(),
+    )?;
+    let postings = section(bytes, at.postings_at, header.postings_len)?;
+    if fnv1a(postings) != header.postings_sum {
+        return Err(RunError::BadSum(Section::Postings));
+    }
+    let mut entries: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
+    let mut i = 0;
+    while i < table.len() {
+        let key = match table.key(i) {
+            Some(k) => k.to_vec(),
+            None => return Err(RunError::BadTable),
+        };
+        let (start, len) = match table.postings_range(i) {
+            Some(range) => range,
+            None => return Err(RunError::BadTable),
+        };
+        let posted = parse_postings(section(postings, start, len)?)?;
+        if !is_subset(&posted, &ids) {
+            return Err(RunError::BadMembership);
+        }
+        entries.push((key, posted));
+        i += 1;
+    }
+    Ok(RunData { kind: header.kind, removed, ids, entries })
+}
+
+/// One run that means what the stack `runs` (oldest first) means: the documents that
+/// are not shadowed, with their postings, and no tombstones. Every run must be of kind
+/// `kind`; no runs give the empty run of that kind.
+#[total]
+pub fn merge_runs(kind: u32, runs: &[RunData]) -> Result<RunData, RunError> {
+    let mut shadow: Vec<u64> = Vec::new();
+    let mut ids: Vec<u64> = Vec::new();
+    let mut merged: BTreeMap<Vec<u8>, Vec<u64>> = BTreeMap::new();
+    let mut i = runs.len();
+    while i > 0 {
+        i -= 1;
+        let run = &runs[i];
+        if run.kind != kind {
+            return Err(RunError::KindMismatch);
+        }
+        ids = union(&ids, &difference(&run.ids, &shadow));
+        for entry in &run.entries {
+            let live = difference(&entry.1, &shadow);
+            if live.is_empty() {
+                continue;
+            }
+            let joined = match merged.get(&entry.0) {
+                Some(known) => union(known, &live),
+                None => live,
+            };
+            merged.insert(entry.0.clone(), joined);
+        }
+        shadow = union(&shadow, &union(&run.ids, &run.removed));
+    }
+    let mut entries: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
+    for (key, posted) in merged {
+        entries.push((key, posted));
+    }
+    Ok(RunData { kind, removed: Vec::new(), ids, entries })
+}
+
+/// Collects one batch of changes and gives the run for it. Calls may come in any
+/// order: the run depends only on the final state of each document.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct RunBuilder {
+    kind: u32,
+    /// Per touched document: true when present, false when removed.
+    state: BTreeMap<u64, bool>,
+    /// Per key, the documents posted under it, in no order and possibly repeated.
+    posted: BTreeMap<Vec<u8>, Vec<u64>>,
+}
+
+impl RunBuilder {
+    #[total]
+    pub fn new(kind: u32) -> RunBuilder {
+        RunBuilder { kind, state: BTreeMap::new(), posted: BTreeMap::new() }
+    }
+
+    /// True when nothing was added or removed.
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.state.is_empty()
+    }
+
+    /// Forgets what this batch posted for `id`.
+    #[total]
+    fn unpost(&mut self, id: u64) {
+        let mut kept_map: BTreeMap<Vec<u8>, Vec<u64>> = BTreeMap::new();
+        for (key, ids) in &self.posted {
+            let mut kept: Vec<u64> = Vec::new();
+            for &other in ids {
+                if other != id {
+                    kept.push(other);
+                }
+            }
+            if !kept.is_empty() {
+                kept_map.insert(key.clone(), kept);
+            }
+        }
+        self.posted = kept_map;
+    }
+
+    /// Starts document `id` afresh: it is in this run, with no postings yet. Whatever
+    /// this batch or an older run said about `id` is replaced.
+    #[total]
+    pub fn put(&mut self, id: u64) {
+        if self.state.insert(id, true) == Some(true) {
+            self.unpost(id);
+        }
+    }
+
+    /// Posts document `id` under `key`. A document not yet [`RunBuilder::put`] (or
+    /// removed) in this batch is put first.
+    #[total]
+    pub fn post(&mut self, key: &[u8], id: u64) {
+        if self.state.get(&id) != Some(&true) {
+            self.state.insert(id, true);
+        }
+        let mut ids: Vec<u64> = match self.posted.get(key) {
+            Some(known) => known.clone(),
+            None => Vec::new(),
+        };
+        ids.push(id);
+        self.posted.insert(key.to_vec(), ids);
+    }
+
+    /// Deletes document `id`, here and in every older run.
+    #[total]
+    pub fn remove(&mut self, id: u64) {
+        if self.state.insert(id, false) == Some(true) {
+            self.unpost(id);
+        }
+    }
+
+    /// The batch as a run.
+    #[total]
+    pub fn data(&self) -> RunData {
+        let mut removed: Vec<u64> = Vec::new();
+        let mut ids: Vec<u64> = Vec::new();
+        for (&id, &present) in &self.state {
+            if present {
+                ids.push(id);
+            } else {
+                removed.push(id);
+            }
+        }
+        let mut entries: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
+        for (key, posted) in &self.posted {
+            let mut sorted = posted.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            if !sorted.is_empty() {
+                entries.push((key.clone(), sorted));
+            }
+        }
+        RunData { kind: self.kind, removed, ids, entries }
+    }
+
+    /// The batch as the bytes of a run file.
+    #[total]
+    pub fn encode(&self) -> Result<Vec<u8>, RunError> {
+        encode_run(&self.data())
+    }
+}
