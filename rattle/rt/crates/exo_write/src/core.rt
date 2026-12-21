@@ -215,12 +215,14 @@ pub fn insert_block(original: &[u8], heading: &str, lines: &[String]) -> Inserte
 }
 
 /// The frontmatter and heading of a note `note_append` creates (contract 4.1).
+#[total]
 pub fn new_note_head(title: &str, type_: &str, agent: &str, today: NoteDate) -> String {
     format!(
-        "---\ntitle: {}\ntype: {}\nderived: true\nauthor: {}\ncreated: {today}\n---\n# {title}\n",
+        "---\ntitle: {}\ntype: {}\nderived: true\nauthor: {}\ncreated: {}\n---\n# {title}\n",
         write_scalar(title),
         write_scalar(type_),
         write_scalar(agent),
+        today.text(),
     )
 }
 

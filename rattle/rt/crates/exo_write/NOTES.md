@@ -62,7 +62,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 - `chars`, `skeleton`, `skeleton_table`, `error` and `validate` are plain. Every function
   in the first three is `#[total]`; in `error`, the constructors but `io` (it formats
   the `std::io::Error`), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
-  `relation_line` (step 2: they call the `Titles` trait and the types, still in the
+  `relation_line` (step 3: they call the `Titles` trait and the types, still in the
   dialect).
 - `skeleton` scans its tables in order instead of the twin's binary search, so that the
   contract is a walk of the list. The tables are flattened to lists of numbers
@@ -79,7 +79,9 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 
 - `core` is plain. Every function in it is `#[total]` but `plan` (it calls
   `validate::observation_line`/`relation_line` and `Author::actor_name`, which wait for
-  step 3) and `new_note_head` (`format!` may fail as far as the library says). `Plan`
+  step 3). `new_note_head` formats the date with `NoteDate::text()` (total) rather than
+  through `Display`, whose `format!` the library does not promise to succeed; the text is
+  the same. `Plan`
   lost its `PartialEq`/`Eq` derive (its `written` is a dialect `WrittenLine`); nothing
   compared plans.
 - `insert` (new, plain, every function `#[total]`) builds the run of bytes
@@ -188,7 +190,9 @@ order and repeated (vaults in order, notes in order with their places); the text
 code of `Error::Io`; every field of the author of a write; `insert_block` on about
 35,000 generated notes (every note of up to three of eleven kinds of line, with `\n`
 and `\r\n`, with and without a final line end, into either section, with zero, one
-and two lines); and PR #45's corpus:
+and two lines), and ten longer notes (headings after and inside frontmatter and fences,
+a level-3 heading of the same name, a `\r` inside a line, mixed line ends); and PR
+#45's corpus:
 `insert_block`, temporary names, validators, `new_note_head`, `write_atomically` on
 disk, a leftover temporary, a failed write, and refused escape paths.
 

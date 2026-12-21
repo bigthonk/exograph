@@ -156,6 +156,34 @@ fn generated_notes_insert_as_the_twin() {
         }
     }
     assert!(n > 30000);
+    // Longer notes: a heading after frontmatter or a fence, one inside them, a level-3
+    // heading of the same name, a `\r` inside a line, and mixed line ends.
+    let long_notes = [
+        "---\ntitle: x\n---\n# T\n\n## Observations\n\n- [a] one\n",
+        "# T\n\n```\n## Observations\n```\n\n## Observations\n- [a] one\n\ntext\n",
+        "# T\n\n```\n## Observations\n```\n",
+        "---\n## Observations\n---\n# T\n",
+        "# T\n\n### Observations\n\n- [a] one\n",
+        "# T\n\n## Observations\n\n- [a] o\rne\n\n## Relations\n\n- r [[X]]\n",
+        "# T\r\n\n## Observations\r\n- [a] one\n\r\n## Relations\n",
+        "# T\n\r\n## Observations\r\n\r\n- [a] one",
+        "# T\n\n## Observations\n\n- [a] one\n\n\n\n## Relations\n\n\n",
+        "# T\n\n## Relations\n\n- r [[X]]\n\n## Observations\n\n- [a] one\n\n# Other\n\ntext",
+    ];
+    for note in long_notes {
+        for heading in ["Observations", "Relations"] {
+            for lines in &line_sets {
+                let ours = insert_block(note.as_bytes(), heading, lines);
+                let twin = exo_write::core::insert_block(note.as_bytes(), heading, lines);
+                assert_eq!(ours.bytes, twin.bytes, "bytes {note:?} {heading}");
+                assert_eq!(ours.first, twin.first, "first {note:?} {heading}");
+                assert_eq!(ours.before, twin.before, "before {note:?} {heading}");
+                assert_eq!(ours.added, twin.added, "added {note:?} {heading}");
+                assert_eq!(ours.offset, twin.offset, "offset {note:?} {heading}");
+                assert_eq!(ours.len, twin.len, "len {note:?} {heading}");
+            }
+        }
+    }
 }
 
 #[test]
