@@ -512,3 +512,51 @@ fn differential_add_server_and_serde_words_match_the_twin() {
         );
     }
 }
+
+/// The same answer, cut by this crate and by the twin, prints the same JSON.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_fit_answer_matches_the_twin() {
+    let docs: &[(&str, usize)] = &[
+        ("{\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", 20),
+        ("{\"results\":[{\"path\":\"src/a.rs\",\"text\":\"éééééééééééééééééééé\"},{\"path\":\"src/b.rs\",\"text\":\"short\"}]}", 80),
+        ("{\"results\":[1,2,3,4,5,6,7,8,9,10],\"short\":[1,2]}", 40),
+        ("{\"tree\":{\"children\":[{\"node\":\"n0\",\"title\":\"tttttttttt\"}],\"summary\":\"ssssssssssssssssssss\"},\"path\":\"pppp\"}", 60),
+        ("{\"path\":\"pppppppppppppppppppppppppppppp\"}", 10),
+        ("\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"", 10),
+        ("{\"a\":[1,2,3,4,5,6,7,8],\"b\":[1,2,3,4,5,6,7,8]}", 24),
+        ("{\"tree\":{\"left\":[\"aaaaaaaa\",\"bbbbbbbb\"],\"right\":[\"aaaaaaaa\",\"bbbbbbbb\"]}}", 40),
+        ("{\"f\":1.5,\"n\":-3,\"u\":2}", 100),
+    ];
+    for (text, cap) in docs {
+        let mut ours = exo_json_rt::parse(text).unwrap();
+        ours.sort_all_keys();
+        let mut theirs = exo_json::parse(text).unwrap();
+        theirs.sort_all_keys();
+        let our_cut = crate::fit::fit_answer(&mut ours, *cap);
+        let their_cut = exo_cli::fit::fit_answer(&mut theirs, *cap);
+        assert_eq!(our_cut, their_cut, "{text}");
+        assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
+    }
+    // 150 copies of `"x` are 300 bytes, past the 256-byte floor, and each quote
+    // escapes, so the JSON is longer than the string and shortening can take
+    // more than one round. The float sits beside that string.
+    let mut escaped = String::from("{\"f\":1e300,\"text\":\"");
+    let mut n = 0;
+    while n < 150 {
+        escaped.push_str("\\\"x");
+        n += 1;
+    }
+    escaped.push_str("\"}");
+    let text = escaped.as_str();
+    let mut ours = exo_json_rt::parse(text).unwrap();
+    ours.sort_all_keys();
+    let mut theirs = exo_json::parse(text).unwrap();
+    theirs.sort_all_keys();
+    let our_cut = crate::fit::fit_answer(&mut ours, 280);
+    let their_cut = exo_cli::fit::fit_answer(&mut theirs, 280);
+    assert!(our_cut, "{text}");
+    assert_eq!(our_cut, their_cut, "{text}");
+    assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
+}

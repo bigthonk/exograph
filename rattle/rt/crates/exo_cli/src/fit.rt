@@ -1,46 +1,21 @@
-#![dialect(Rust)]
-
 //! The byte cap of every answer (contract 3.2, "Cuts"): a port of `fit_answer` in the
 //! reference's `src/mcp/support.rs`. `exo_mcp` leaves this duty to the binary.
 //!
 //! The reference works on a `serde_json::Value`, whose objects are sorted by key. The
 //! functions here keep an object sorted whenever they add `"cut"` to it, and
-//! [`fit_answer`] expects a sorted answer ([`exo_json::Value::sort_all_keys`]), so the
+//! [`fit_answer`] expects a sorted answer (`exo_json_rt::Value::sort_all_keys`), so the
 //! walks visit the same members in the same order and pick the same list on a tie.
+//! The walks use `exo_json_rt`, whose root is plain Rattle, so this module is plain
+//! Rattle and every function is `#[total]`.
 
-use exo_json::Value;
+use exo_json_rt::{Map, Value};
 
-/// The most bytes of compact JSON one answer holds.
-pub const ANSWER_MAX_BYTES: usize = exo_mcp::error::ANSWER_MAX_BYTES;
+/// The most bytes of compact JSON one answer holds. The twin reads the same number
+/// from `exo_mcp`; this module cannot call that dialect crate.
+pub const ANSWER_MAX_BYTES: usize = 256 * 1024;
 
 /// What a shortened content string keeps at least, in bytes.
 const CUT_KEEPS: usize = 256;
-
-/// The keys whose strings are verbatim content, and so may be shortened.
-const CONTENT_KEYS: [&str; 4] = ["text", "body", "signature", "subject"];
-
-/// The keys whose strings are locations, ids or cursors: the last guard shortens every
-/// string but these, which a client passes back.
-const LOCATION_KEYS: [&str; 18] = [
-    "repo",
-    "path",
-    "commit",
-    "symbol",
-    "note",
-    "checksum",
-    "line_id",
-    "vault",
-    "cursor",
-    "id",
-    "write_id",
-    "anchor",
-    "head",
-    "ref",
-    "parents",
-    "stopped_at",
-    "key",
-    "node",
-];
 
 /// The bytes `"cut":true,` adds to an object.
 const CUT_MARK_BYTES: usize = 11;
@@ -48,46 +23,69 @@ const CUT_MARK_BYTES: usize = 11;
 /// How many times the last guard cuts a nested list before it gives up.
 const LIST_ROUNDS: usize = 64;
 
+/// How many times shortening runs. Escapes can leave the JSON over the cap.
+const SHORTEN_ROUNDS: usize = 4;
+
 /// How deep the walks go. An answer nested deeper than this (no tool builds one) is
 /// left as it is below that depth; the caller checks the size of what is left.
 pub const MAX_DEPTH: usize = 128;
 
-#[unconfined]
+#[total]
 fn json_len(value: &Value) -> usize {
-    exo_json::to_vec(value).len()
+    exo_json_rt::to_vec(value).len()
 }
 
-#[unconfined]
-fn contains(keys: &[&str], key: &str) -> bool {
-    for one in keys {
-        if *one == key {
-            return true;
-        }
-    }
-    false
+/// The keys whose strings are verbatim content, and so may be shortened.
+#[total]
+fn is_content_key(key: &str) -> bool {
+    key == "text" || key == "body" || key == "signature" || key == "subject"
+}
+
+/// The keys whose strings are locations, ids or cursors: the last guard shortens every
+/// string but these, which a client passes back.
+#[total]
+fn is_location_key(key: &str) -> bool {
+    key == "repo"
+        || key == "path"
+        || key == "commit"
+        || key == "symbol"
+        || key == "note"
+        || key == "checksum"
+        || key == "line_id"
+        || key == "vault"
+        || key == "cursor"
+        || key == "id"
+        || key == "write_id"
+        || key == "anchor"
+        || key == "head"
+        || key == "ref"
+        || key == "parents"
+        || key == "stopped_at"
+        || key == "key"
+        || key == "node"
 }
 
 /// Which strings a round of shortening may shorten.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy)]
 enum Strings {
-    /// Those under [`CONTENT_KEYS`], or in a list under one.
+    /// Those under the content keys, or in a list under one.
     Content,
-    /// Every string but those under [`LOCATION_KEYS`].
+    /// Every string but those under the location keys.
     AllButLocations,
 }
 
 impl Strings {
-    #[unconfined]
+    #[total]
     fn under(self, key: &str) -> bool {
         match self {
-            Strings::Content => contains(&CONTENT_KEYS, key),
-            Strings::AllButLocations => !contains(&LOCATION_KEYS, key),
+            Strings::Content => is_content_key(key),
+            Strings::AllButLocations => !is_location_key(key),
         }
     }
 }
 
 /// Marks an object as cut, keeping its keys sorted.
-#[unconfined]
+#[total]
 fn mark_cut(value: &mut Value) {
     if let Value::Object(map) = value {
         map.insert("cut", Value::Bool(true));
@@ -105,7 +103,7 @@ fn mark_cut(value: &mut Value) {
 /// longest list with more than one item anywhere in the answer loses items from its
 /// end, until the answer fits or no list can lose more. Returns whether anything was
 /// cut; the caller checks the size of what is left.
-#[unconfined]
+#[total]
 pub fn fit_answer(answer: &mut Value, cap: usize) -> bool {
     let mut cut = shorten_strings(answer, cap, Strings::Content);
     if json_len(answer) <= cap {
@@ -120,32 +118,38 @@ pub fn fit_answer(answer: &mut Value, cap: usize) -> bool {
     if shorten_strings(answer, cap, Strings::AllButLocations) {
         cut = true;
     }
-    for _ in 0..LIST_ROUNDS {
+    let mut round = 0;
+    while round < LIST_ROUNDS {
         if json_len(answer) <= cap || !cut_longest_list(answer, cap) {
             break;
         }
         cut = true;
+        round += 1;
     }
     cut
 }
 
 /// What shortening every string longer than `keep` to `keep` bytes saves.
-#[unconfined]
+#[total]
 fn saves(lens: &[usize], keep: usize) -> usize {
     let mut total = 0usize;
-    for n in lens {
-        if *n > keep {
-            total = total.saturating_add((*n - keep).saturating_sub(CUT_MARK_BYTES));
+    let mut i = 0;
+    while i < lens.len() {
+        let n = lens[i];
+        if n > keep {
+            total = total.saturating_add((n - keep).saturating_sub(CUT_MARK_BYTES));
         }
+        i += 1;
     }
     total
 }
 
-#[unconfined]
+#[total]
 fn shorten_strings(answer: &mut Value, cap: usize, which: Strings) -> bool {
     let mut cut = false;
     // Escapes make the JSON longer than the strings, so it may take a few rounds.
-    for _ in 0..4 {
+    let mut round = 0;
+    while round < SHORTEN_ROUNDS {
         let size = json_len(answer);
         if size <= cap {
             return cut;
@@ -153,10 +157,12 @@ fn shorten_strings(answer: &mut Value, cap: usize, which: Strings) -> bool {
         let mut lens = Vec::new();
         string_lens(answer, false, which, &mut lens, 0);
         let mut longest = 0usize;
-        for n in &lens {
-            if *n > longest {
-                longest = *n;
+        let mut i = 0;
+        while i < lens.len() {
+            if lens[i] > longest {
+                longest = lens[i];
             }
+            i += 1;
         }
         if lens.is_empty() || longest <= CUT_KEEPS {
             break;
@@ -178,12 +184,13 @@ fn shorten_strings(answer: &mut Value, cap: usize, which: Strings) -> bool {
         }
         shorten(answer, lo, false, which, 0);
         cut = true;
+        round += 1;
     }
     cut
 }
 
 /// Drops items from the end of `items`, keeping one, until `over` bytes are gone.
-#[unconfined]
+#[total]
 fn drop_tail(items: &mut Vec<Value>, over: usize) {
     let mut over = over;
     while over > 0 && items.len() > 1 {
@@ -197,34 +204,39 @@ fn drop_tail(items: &mut Vec<Value>, over: usize) {
 
 /// The longest list of the answer's own fields loses items from its end, keeping one,
 /// and the answer gets `"cut": true`. False when no such list has two items.
-#[unconfined]
+#[total]
 fn cut_top_list(answer: &mut Value, cap: usize) -> bool {
     let size = json_len(answer);
-    let fields = match answer.as_object_mut() {
-        Some(fields) => fields,
-        None => return false,
-    };
-    let mut longest: Option<(usize, String)> = None;
-    for (key, value) in fields.entries() {
-        if let Value::Array(items) = value {
-            if items.len() > 1 {
-                let len = json_len(value);
-                // The last of equals, as `max_by_key` picks.
-                let better = match &longest {
-                    Some((best, _)) => len >= *best,
-                    None => true,
-                };
-                if better {
-                    longest = Some((len, key.clone()));
+    let mut chosen: Option<String> = None;
+    let mut best = 0usize;
+    match answer.as_object() {
+        Some(fields) => {
+            let mut i = 0;
+            while i < fields.len() {
+                if let Some(key) = fields.keys().get(i) {
+                    if let Some(value) = fields.values().get(i) {
+                        if let Value::Array(items) = value {
+                            if items.len() > 1 {
+                                let len = json_len(value);
+                                // The last of equals, as `max_by_key` picks.
+                                if chosen.is_none() || len >= best {
+                                    best = len;
+                                    chosen = Some(key.clone());
+                                }
+                            }
+                        }
+                    }
                 }
+                i += 1;
             }
         }
+        None => return false,
     }
-    let key = match longest {
-        Some((_, key)) => key,
+    let key = match chosen {
+        Some(key) => key,
         None => return false,
     };
-    if let Some(Value::Array(items)) = fields.get_mut(&key) {
+    if let Some(Value::Array(items)) = answer.get_mut(key.as_str()) {
         drop_tail(items, size.saturating_add(CUT_MARK_BYTES).saturating_sub(cap));
     }
     mark_cut(answer);
@@ -232,17 +244,17 @@ fn cut_top_list(answer: &mut Value, cap: usize) -> bool {
 }
 
 /// One step from a value to a child: a key of an object or an index of a list.
-#[derive(Clone)]
+#[derive(Drop, Clone)]
 enum Step {
     Key(String),
     Index(usize),
 }
 
-#[unconfined]
+#[total]
 fn child<'a>(value: &'a mut Value, step: &Step) -> Option<&'a mut Value> {
     match step {
         Step::Key(key) => match value {
-            Value::Object(map) => map.get_mut(key),
+            Value::Object(map) => map.get_mut(key.as_str()),
             _ => None,
         },
         Step::Index(i) => match value {
@@ -255,7 +267,7 @@ fn child<'a>(value: &'a mut Value, step: &Step) -> Option<&'a mut Value> {
 /// The longest list with more than one item anywhere in the answer, by its bytes of
 /// JSON, loses items from its end, keeping one; the object that holds it and the answer
 /// get `"cut": true`. False when there is no such list.
-#[unconfined]
+#[total]
 fn cut_longest_list(answer: &mut Value, cap: usize) -> bool {
     let size = json_len(answer);
     let mut best: Option<(usize, Vec<Step>)> = None;
@@ -265,19 +277,21 @@ fn cut_longest_list(answer: &mut Value, cap: usize) -> bool {
         Some((_, path)) => path,
         None => return false,
     };
-    let (last, parents) = match path.split_last() {
-        Some(split) => split,
-        None => return false,
-    };
+    if path.len() == 0 {
+        return false;
+    }
+    let last_at = path.len() - 1;
     {
         let mut holder: &mut Value = &mut *answer;
-        for step in parents {
-            holder = match child(holder, step) {
+        let mut i = 0;
+        while i < last_at {
+            holder = match child(holder, &path[i]) {
                 Some(next) => next,
                 None => return false,
             };
+            i += 1;
         }
-        if let Some(Value::Array(items)) = child(holder, last) {
+        if let Some(Value::Array(items)) = child(holder, &path[last_at]) {
             drop_tail(items, size.saturating_add(2 * CUT_MARK_BYTES).saturating_sub(cap));
         }
         mark_cut(holder);
@@ -289,28 +303,46 @@ fn cut_longest_list(answer: &mut Value, cap: usize) -> bool {
 /// Walks `value` once and keeps in `best` the biggest list with more than one item,
 /// with the path to it. Returns the bytes of `value` as compact JSON, near enough to
 /// compare lists.
-#[unconfined]
-fn longest_list(value: &Value, at: &mut Vec<Step>, best: &mut Option<(usize, Vec<Step>)>, depth: usize) -> usize {
+#[total]
+fn longest_list(
+    value: &Value,
+    at: &mut Vec<Step>,
+    best: &mut Option<(usize, Vec<Step>)>,
+    depth: usize,
+) -> usize
+    requires { depth ≤ 128 }
+{
     if depth >= MAX_DEPTH {
         return json_len(value);
     }
     match value {
         Value::Object(map) => {
             let mut size = 2usize.saturating_add(map.len().saturating_sub(1));
-            for (key, item) in map.entries() {
-                at.push(Step::Key(key.clone()));
-                let inner = longest_list(item, at, best, depth + 1);
-                size = size.saturating_add(key.len()).saturating_add(3).saturating_add(inner);
-                at.pop();
+            let mut i = 0;
+            while i < map.len() {
+                if let Some(key) = map.keys().get(i) {
+                    if let Some(item) = map.values().get(i) {
+                        at.push(Step::Key(key.clone()));
+                        let inner = longest_list(item, at, best, depth + 1);
+                        size = size
+                            .saturating_add(key.len())
+                            .saturating_add(3)
+                            .saturating_add(inner);
+                        at.pop();
+                    }
+                }
+                i += 1;
             }
             size
         }
         Value::Array(items) => {
             let mut size = 2usize.saturating_add(items.len().saturating_sub(1));
-            for (i, item) in items.iter().enumerate() {
+            let mut i = 0;
+            while i < items.len() {
                 at.push(Step::Index(i));
-                size = size.saturating_add(longest_list(item, at, best, depth + 1));
+                size = size.saturating_add(longest_list(&items[i], at, best, depth + 1));
                 at.pop();
+                i += 1;
             }
             if items.len() > 1 && !at.is_empty() {
                 let better = match best {
@@ -328,20 +360,30 @@ fn longest_list(value: &Value, at: &mut Vec<Step>, best: &mut Option<(usize, Vec
 }
 
 /// The byte lengths of the strings `which` names under `value`.
-#[unconfined]
-fn string_lens(value: &Value, wanted: bool, which: Strings, out: &mut Vec<usize>, depth: usize) {
+#[total]
+fn string_lens(value: &Value, wanted: bool, which: Strings, out: &mut Vec<usize>, depth: usize)
+    requires { depth ≤ 128 }
+{
     if depth >= MAX_DEPTH {
         return;
     }
     match value {
         Value::Object(map) => {
-            for (key, item) in map.entries() {
-                string_lens(item, which.under(key), which, out, depth + 1);
+            let mut i = 0;
+            while i < map.len() {
+                if let Some(key) = map.keys().get(i) {
+                    if let Some(item) = map.values().get(i) {
+                        string_lens(item, which.under(key.as_str()), which, out, depth + 1);
+                    }
+                }
+                i += 1;
             }
         }
         Value::Array(items) => {
-            for item in items {
-                string_lens(item, wanted, which, out, depth + 1);
+            let mut i = 0;
+            while i < items.len() {
+                string_lens(&items[i], wanted, which, out, depth + 1);
+                i += 1;
             }
         }
         Value::String(s) => {
@@ -356,24 +398,32 @@ fn string_lens(value: &Value, wanted: bool, which: Strings, out: &mut Vec<usize>
 /// Shortens the strings `which` names under `value` to at most `keep` bytes, on a
 /// character boundary. Each object that held one gets `"cut": true`; returns whether a
 /// string was shortened that no object below has flagged yet.
-#[unconfined]
-fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: usize) -> bool {
+#[total]
+fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: usize) -> bool
+    requires { depth ≤ 128 }
+{
     if depth >= MAX_DEPTH {
         return false;
     }
     match value {
         Value::Object(map) => {
             let mut keys = Vec::with_capacity(map.len());
-            for key in map.keys() {
-                keys.push(key.to_string());
+            let mut i = 0;
+            while i < map.len() {
+                if let Some(key) = map.keys().get(i) {
+                    keys.push(key.clone());
+                }
+                i += 1;
             }
             let mut any = false;
-            for key in &keys {
-                if let Some(item) = map.get_mut(key) {
-                    if shorten(item, keep, which.under(key), which, depth + 1) {
+            let mut k = 0;
+            while k < keys.len() {
+                if let Some(item) = map.get_mut(keys[k].as_str()) {
+                    if shorten(item, keep, which.under(keys[k].as_str()), which, depth + 1) {
                         any = true;
                     }
                 }
+                k += 1;
             }
             if any {
                 map.insert("cut", Value::Bool(true));
@@ -383,10 +433,12 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
         }
         Value::Array(items) => {
             let mut any = false;
-            for item in items.iter_mut() {
-                if shorten(item, keep, wanted, which, depth + 1) {
+            let mut i = 0;
+            while i < items.len() {
+                if shorten(&mut items[i], keep, wanted, which, depth + 1) {
                     any = true;
                 }
+                i += 1;
             }
             any
         }
@@ -396,7 +448,11 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
                 while at > 0 && !s.is_char_boundary(at) {
                     at -= 1;
                 }
-                s.truncate(at);
+                // The walk stops on a boundary, and 0 is one. The check is what
+                // lets `truncate` stay total.
+                if s.is_char_boundary(at) {
+                    s.truncate(at);
+                }
                 true
             } else {
                 false
@@ -408,7 +464,7 @@ fn shorten(value: &mut Value, keep: usize, wanted: bool, which: Strings, depth: 
 
 /// [`fit_answer`] at the contract's cap, then the check of what is left: an answer that
 /// is over even with its text and lists cut is not served. `Err` holds the size.
-#[unconfined]
+#[total]
 pub fn fit_or_size(answer: &mut Value) -> Result<(), usize> {
     fit_answer(answer, ANSWER_MAX_BYTES);
     let size = json_len(answer);
