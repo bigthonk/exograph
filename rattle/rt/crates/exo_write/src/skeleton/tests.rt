@@ -1,0 +1,90 @@
+#![dialect(Rust)]
+//! The twin's tests of the look-alike checks.
+
+use super::*;
+
+#[test]
+fn the_tables_are_sorted_and_over_the_alphabet() {
+    let mut last = 0x7Fu32;
+    let mut i = 0;
+    while i < DROPPED.len() {
+        let (first, end) = (DROPPED[i], DROPPED[i + 1]);
+        assert!(first > last && end >= first, "{first:X}");
+        last = end;
+        i += 2;
+    }
+    let mut last = 0x7Fu32;
+    let mut i = 0;
+    while i < MAPPED.len() {
+        let (cp, code) = (MAPPED[i], MAPPED[i + 1]);
+        assert!(cp > last, "{cp:X}");
+        last = cp;
+        assert!(b"source.S".contains(&(code as u8)) && code < 0x80, "{cp:X} {code}");
+        assert!(!in_ranges(&DROPPED, cp));
+        i += 2;
+    }
+}
+
+#[test]
+fn sources_and_its_twins() {
+    for yes in [
+        "sources",
+        "Sources",
+        "SOURCES",
+        "\u{017F}ources",
+        "\u{0455}ources",
+        "s\u{043E}urces",
+        "\u{1E61}ources",
+        "\u{015D}ources",
+        "s\u{00F3}urces",
+        "\u{0282}ources",
+        "\u{A7A9}ources",
+        "\u{A645}ources",
+        "s\u{00F8}urces",
+        "sou\u{024D}ces",
+        "sour\u{023C}es",
+        "sourc\u{0247}s",
+        "so\u{0289}rces",
+        "s\u{0301}ources",
+        "\u{FF53}ources",
+        "\u{1D42C}ources",
+        "sources\u{0300}",
+    ] {
+        assert!(looks_like_sources(yes), "{yes:?}");
+    }
+    for no in [
+        "",
+        "source",
+        "sourcess",
+        "sources2",
+        "my sources",
+        "sources-old",
+        "s ources",
+        "\u{00F8}l",
+        "na\u{00EF}ve",
+        "\u{015D}ource",
+        "x",
+        "\u{4E2D}",
+    ] {
+        assert!(!looks_like_sources(no), "{no:?}");
+    }
+}
+
+#[test]
+fn dots_and_their_twins() {
+    for yes in [
+        ".git",
+        ".",
+        "..",
+        "\u{FE52}git",
+        "\u{2024}x",
+        "\u{0300}.x",
+        "\u{FF0E}a",
+        "\u{0660}",
+    ] {
+        assert!(looks_hidden(yes), "{yes:?}");
+    }
+    for no in ["", "a.b", "git", "\u{00F8}.", "-.", "\u{4E2D}."] {
+        assert!(!looks_hidden(no), "{no:?}");
+    }
+}

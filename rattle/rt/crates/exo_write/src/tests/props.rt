@@ -3,8 +3,8 @@
 //! writes. Each is a plain function of `crate::core`; these tests are the statements a
 //! proof would start from, run on many inputs.
 
-use exo_hash::{line_id, note_checksum};
-use exo_vault::Provenance;
+use exo_hash_rt::{line_id, note_checksum};
+use exo_vault_rt::Provenance;
 
 use crate::authors::session_author;
 use crate::core::{
@@ -359,7 +359,7 @@ fn a_sequence_of_writes_keeps_everything_every_earlier_write_put_there() {
         // Every line any write of the sequence wrote is still there, once per time it
         // was written, byte for byte.
         let text = String::from_utf8(current.content.clone()).unwrap();
-        let (parsed, _) = exo_vault::parse::parse_text("notes/n.md", &text, &current.content, REPO);
+        let (parsed, _) = exo_vault_rt::parse::parse_text("notes/n.md", &text, &current.content, REPO);
         let mut found: Vec<String> = parsed
             .observations
             .iter()
@@ -391,6 +391,7 @@ fn a_sequence_of_writes_keeps_everything_every_earlier_write_put_there() {
 }
 
 #[test]
+#[unconfined]
 fn on_disk_the_log_and_the_notes_agree_after_every_write() {
     let kit = Kit::new();
     kit.write("person/alex", "sources/s.md", "---\ntitle: S\n---\n# S\n");

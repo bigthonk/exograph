@@ -8,11 +8,11 @@
 //! The functions at the end state the properties of a plan as plain predicates, for
 //! tests now and for proofs later.
 
-use exo_hash::{line_id, note_checksum};
-use exo_vault::NoteDate;
-use exo_vault::frontmatter::write_scalar;
-use exo_vault::parse::{LineKind, classify, heading_of, parse_text};
-use exo_vault::text::count_lines;
+use exo_hash_rt::{line_id, note_checksum};
+use exo_vault_rt::NoteDate;
+use exo_vault_rt::frontmatter::write_scalar;
+use exo_vault_rt::parse::{LineKind, classify, heading_of, parse_text};
+use exo_vault_rt::text::count_lines;
 
 use crate::error::{Error, Result};
 use crate::logline::{Entry, LogLine, LoggedReadSet};

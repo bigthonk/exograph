@@ -1,4 +1,80 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
--- Loop invariants are filled in as the proved build names them.
+from RattleGenerated.Prelude use length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from Rattle.exo_write_rt.crate.given use
+    skeleton-in_ranges-given, skeleton-mapped_skel-given, skeleton-looks_like_sources-given,
+    skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
+    validate-split_path-given, validate-check_note_path-given, validate-shown-given,
+    validate-count_matches-given
+from Rattle.exo_write_rt.specs use
+    in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
+    split_slash, split_from, any_bad, any_dash, any_hidden
+from std.List use ◌++◌
+
+-- What is left of the table answers as all of it does: no range or key passed so far
+-- was the one.
+abbrev pub skeleton-in_ranges {𝓁} : skeleton-in_ranges-given {𝓁, _}
+skeleton-in_ranges = record {
+  ranges = λ now. in_ranges now.ranges.now now.cp ≡ in_ranges now.tail.now now.cp;
+  ranges-measure = λ now. length now.tail;
+}
+
+abbrev pub skeleton-mapped_skel {𝓁} : skeleton-mapped_skel-given {𝓁, _}
+skeleton-mapped_skel = record {
+  pairs = λ now. mapped_to now.pairs.now now.cp ≡ mapped_to now.tail.now now.cp;
+  pairs-measure = λ now. length now.tail;
+}
+
+-- The characters still to read, from byte `at` of `sources`, answer as the whole
+-- segment does from byte 0.
+abbrev pub skeleton-looks_like_sources {𝓁} : skeleton-looks_like_sources-given {𝓁, _}
+skeleton-looks_like_sources = record {
+  loop-c = λ now. IsUtf8 now.c-iterator × now.at ≤ 7
+    × (sources_from 0 (characters_of now.segment.now) ≡ sources_from now.at (characters_of now.c-iterator));
+}
+
+abbrev pub skeleton-looks_hidden {𝓁} : skeleton-looks_hidden-given {𝓁, _}
+skeleton-looks_hidden = record {
+  loop-c = λ now. IsUtf8 now.c-iterator
+    × (hidden (characters_of now.segment.now) ≡ hidden (characters_of now.c-iterator));
+}
+
+abbrev pub chars-any_unsafe_in_a_line {𝓁} : chars-any_unsafe_in_a_line-given {𝓁, _}
+chars-any_unsafe_in_a_line = record {
+  loop-c = λ now. IsUtf8 now.c-iterator
+    × (any_unsafe_line (characters_of now.text.now) ≡ any_unsafe_line (characters_of now.c-iterator));
+}
+
+abbrev pub chars-any_unsafe_in_a_path {𝓁} : chars-any_unsafe_in_a_path-given {𝓁, _}
+chars-any_unsafe_in_a_path = record {
+  loop-c = λ now. IsUtf8 now.c-iterator
+    × (any_unsafe_path (characters_of now.text.now) ≡ any_unsafe_path (characters_of now.c-iterator));
+}
+
+-- The segments cut so far, then the rest cut from the segment being cut, are the
+-- segments of the whole path.
+abbrev pub validate-split_path {𝓁} : validate-split_path-given {𝓁, _}
+validate-split_path = record {
+  loop-b = λ now. split_slash now.note.now ≡ now.segs ++ split_from now.cur now.b-iterator;
+}
+
+-- Each check over the segments: what is left answers as all of them do.
+abbrev pub validate-check_note_path {𝓁} : validate-check_note_path-given {𝓁, _}
+validate-check_note_path = record {
+  loop-s = λ now. any_bad now.segments ≡ any_bad now.s-iterator;
+  loop-s-2 = λ now. any_dash now.segments ≡ any_dash now.s-iterator;
+  loop-d = λ now. any_hidden now.segments ≡ any_hidden now.d-iterator;
+}
+
+abbrev pub validate-shown {𝓁} : validate-shown-given {𝓁, _}
+validate-shown = record {
+  loop-c = λ now. now.taken ≤ 80;
+}
+
+-- Each pass moves on, and counts at most one match per byte passed.
+abbrev pub validate-count_matches {𝓁} : validate-count_matches-given {𝓁, _}
+validate-count_matches = record {
+  scan = λ now. now.count ≤ now.at × 1 ≤ length now.pin.now;
+  scan-measure = λ now. length now.hay - now.at;
+}

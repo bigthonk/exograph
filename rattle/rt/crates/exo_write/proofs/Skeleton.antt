@@ -1,0 +1,59 @@
+-- The loops of `looks_hidden` and `looks_like_sources`: one character at a time, the
+-- answer for the whole segment is the answer for what is left.
+
+from RattleGenerated.Prelude use Bool, List, Option, false, ℕ, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes
+from Rattle.exo_write_rt.crate.proofs.Chars use chars_next, step_inv, took
+from Rattle.exo_write_rt.specs use hidden, hidden_step, or_else, or_false, skel, sources_from, sources_step
+from Rattle.exo_write_rt.types use skeleton-Skel as Skel
+from std.Option use none, some
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_after
+from std.Path use ap, sym, ◌∙◌
+
+-- The first character that decides gives the answer.
+pub hidden_answer : (whole old new : List ℕ) (r : Option ℕ) (c : ℕ) (s : Skel) (o : Option Bool) (b : Bool)
+    → r ≡ some c → Takes IsFirst old r new
+    → IsUtf8 old × (hidden whole ≡ hidden (characters_of old))
+    → s ≡ skel c → o ≡ hidden_step s → o ≡ some b
+    → b ≡ hidden whole
+hidden_answer whole old new r c s o b is t inv e1 e2 e3 =
+    sym (inv.1
+      ∙ ap hidden (chars_next c new (took old new r c is t) inv.0)
+      ∙ ap (or_else (hidden (characters_of new))) (ap hidden_step (sym e1) ∙ sym e2 ∙ e3))
+
+-- A character whose skeleton is empty leaves the answer to the rest.
+pub hidden_next : (whole old new : List ℕ) (r : Option ℕ) (c : ℕ) (s : Skel) (o : Option Bool)
+    → r ≡ some c → Takes IsFirst old r new
+    → IsUtf8 old × (hidden whole ≡ hidden (characters_of old))
+    → s ≡ skel c → o ≡ hidden_step s → o ≡ none
+    → IsUtf8 new × (hidden whole ≡ hidden (characters_of new))
+hidden_next whole old new r c s o is t inv e1 e2 e3 =
+    step_inv hidden whole old new c (took old new r c is t) inv
+      (ap (or_else (hidden (characters_of new))) (ap hidden_step (sym e1) ∙ sym e2 ∙ e3))
+
+-- A character that does not spell the next bytes of `sources` ends the reading.
+pub sources_stop : (whole old new : List ℕ) (r : Option ℕ) (c at : ℕ) (s : Skel) (o : Option ℕ)
+    → r ≡ some c → Takes IsFirst old r new
+    → IsUtf8 old × (at ≤ 7) × (sources_from 0 whole ≡ sources_from at (characters_of old))
+    → s ≡ skel c → o ≡ sources_step s at → o ≡ none
+    → false ≡ sources_from 0 whole
+sources_stop whole old new r c at s o is t inv e1 e2 e3 =
+    sym (inv.2
+      ∙ ap (sources_from at) (chars_next c new (took old new r c is t) inv.0)
+      ∙ ap (or_false (λ a. sources_from a (characters_of new)))
+          (ap (λ x. sources_step x at) (sym e1) ∙ sym e2 ∙ e3))
+
+-- One that does moves the reading on.
+pub sources_next : (whole old new : List ℕ) (r : Option ℕ) (c at a : ℕ) (s : Skel) (o : Option ℕ)
+    → r ≡ some c → Takes IsFirst old r new
+    → IsUtf8 old × (at ≤ 7) × (sources_from 0 whole ≡ sources_from at (characters_of old))
+    → s ≡ skel c → o ≡ sources_step s at → o ≡ some a → a ≤ 7
+    → IsUtf8 new × (a ≤ 7) × (sources_from 0 whole ≡ sources_from a (characters_of new))
+sources_next whole old new r c at a s o is t inv e1 e2 e3 small =
+    let first = took old new r c is t in
+    (utf8_after c new first inv.0, small,
+      inv.2
+      ∙ ap (sources_from at) (chars_next c new first inv.0)
+      ∙ ap (or_false (λ x. sources_from x (characters_of new)))
+          (ap (λ x. sources_step x at) (sym e1) ∙ sym e2 ∙ e3))

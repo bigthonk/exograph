@@ -1,0 +1,22 @@
+#![dialect(Rust)]
+//! The twin's tests of the character classes.
+
+use super::*;
+
+#[test]
+fn lines_and_paths() {
+    for c in [
+        '\n', '\r', '\0', '\t', '\u{7f}', '\u{85}', '\u{2028}', '\u{202E}', '\u{FEFF}',
+    ] {
+        assert!(unsafe_in_a_line(c), "{c:?}");
+        assert!(unsafe_in_a_path(c), "{c:?}");
+    }
+    for c in ['a', ' ', '\u{200C}', '\u{200D}', 'é', '\u{00A0}'] {
+        assert!(!unsafe_in_a_line(c), "{c:?}");
+    }
+    for c in ['\u{00A0}', '\u{200C}', '\u{3000}', '\u{FE0F}', '\u{E0041}'] {
+        assert!(unsafe_in_a_path(c), "{c:?}");
+    }
+    assert!(!unsafe_in_a_path('Å'));
+    assert_eq!(char_count("aé\u{1F600}"), 3);
+}

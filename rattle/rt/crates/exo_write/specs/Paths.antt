@@ -1,0 +1,83 @@
+-- The rules of a note path (validate::check_note_path), over its bytes. A path is cut at
+-- each '/' (47) into segments: the directories, then the file.
+
+from RattleGenerated.Prelude use Bool, List, Option, cond, false, length, true, ℕ, ◌&&◌, ◌||◌, ◌-◌, ◌≡◌, ◌++◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, take
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.exo_write_rt.specs.Chars use any_unsafe_path
+from Rattle.exo_write_rt.specs.Skeleton use hidden, sources_from
+
+-- The segments of a path, as `str::split('/')` gives them, when the segment being cut
+-- so far is cur: never none, and empty ones where two '/' meet or at either end.
+abbrev pub split_from : List ℕ → List ℕ → List (List ℕ)
+split_from cur [] = cur ∷ []
+split_from cur (b ∷ rest) = cond (eqb b 47) (cur ∷ split_from [] rest) (split_from (cur ++ (b ∷ [])) rest)
+
+abbrev pub split_slash : List ℕ → List (List ℕ)
+split_slash bytes = split_from [] bytes
+
+-- An empty segment, `.` or `..` (46 is '.').
+abbrev pub bad_segment : List ℕ → Bool
+bad_segment [] = true
+bad_segment (a ∷ []) = eqb a 46
+bad_segment (a ∷ b ∷ []) = eqb a 46 && eqb b 46
+bad_segment (a ∷ b ∷ c ∷ rest) = false
+
+abbrev pub any_bad : List (List ℕ) → Bool
+any_bad [] = false
+any_bad (s ∷ rest) = bad_segment s || any_bad rest
+
+-- A segment that starts with '-' (45).
+abbrev pub dash_start : List ℕ → Bool
+dash_start [] = false
+dash_start (a ∷ rest) = eqb a 45
+
+abbrev pub any_dash : List (List ℕ) → Bool
+any_dash [] = false
+any_dash (s ∷ rest) = dash_start s || any_dash rest
+
+-- A file name of more than three bytes that ends in ".md" (46, 109, 100): the twin's
+-- `ends_with(".md") && != ".md"`.
+abbrev pub md_name : List ℕ → Bool
+md_name s =
+    ltb 3 (length s)
+    && eqb (get_or s (length s - 3) 0) 46
+    && eqb (get_or s (length s - 2) 0) 109
+    && eqb (get_or s (length s - 1) 0) 100
+
+abbrev pub file_ok : Option (List ℕ) → Bool
+file_ok none = false
+file_ok (some f) = md_name f
+
+-- Some directory looks hidden: its skeleton starts with a dot.
+abbrev pub any_hidden : List (List ℕ) → Bool
+any_hidden [] = false
+any_hidden (d ∷ rest) = hidden (characters_of d) || any_hidden rest
+
+-- The first directory looks like `sources`.
+abbrev pub sources_first : List (List ℕ) → Bool
+sources_first [] = false
+sources_first (d ∷ rest) = sources_from 0 (characters_of d)
+
+abbrev pub dirs_of : List (List ℕ) → List (List ℕ)
+dirs_of ss = take (length ss - 1) ss
+
+abbrev pub file_of : List (List ℕ) → Option (List ℕ)
+file_of ss = get_elem? ss (length ss - 1)
+
+-- What check_note_path proves of a path it accepts, segment by segment: no character
+-- is unsafe in a path or a backslash; no segment is empty, `.` or `..`, or starts with
+-- '-'; the file is a name ending in ".md"; no directory looks hidden (a dot, or a
+-- character whose skeleton starts with one); and the first directory does not look like
+-- `sources` (in any case, folded, or with look-alike characters).
+abbrev pub PathRules : List ℕ → Type 0
+PathRules note =
+    (any_unsafe_path (characters_of note) ≡ false)
+    × (any_bad (split_slash note) ≡ false)
+    × (any_dash (split_slash note) ≡ false)
+    × (file_ok (file_of (split_slash note)) ≡ true)
+    × (any_hidden (dirs_of (split_slash note)) ≡ false)
+    × (sources_first (dirs_of (split_slash note)) ≡ false)

@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use exo_access::{Chain, Identity, VaultId, parse_rfc3339, reach};
-use exo_hash::{is_lower_hex, parse_checksum};
-use exo_json::write_escaped;
+use exo_access_rt::{Chain, Identity, VaultId, parse_rfc3339, reach};
+use exo_hash_rt::{is_lower_hex, parse_checksum};
+use exo_json_rt::write_escaped;
 
 use crate::logjson::{RawLine, read_raw_line};
 use crate::store::Config;
@@ -255,7 +255,7 @@ pub fn may_name_in_log(config: &Config, into: &str, of: &str) -> bool {
         (Ok(into), Ok(of)) => (into, of),
         _ => return false,
     };
-    let mut identities: Vec<exo_access::Result<Identity>> = Vec::new();
+    let mut identities: Vec<exo_access_rt::Result<Identity>> = Vec::new();
     for person in config.org.people() {
         identities.push(Identity::person(person.name()));
     }
@@ -284,8 +284,9 @@ pub fn left_out<'a>(
     config: &Config,
     vault: &str,
     set: &'a ReadSet,
-) -> BTreeMap<VaultId, Vec<ReadNote<'a>>> {
-    let mut out: BTreeMap<VaultId, Vec<ReadNote<'a>>> = BTreeMap::new();
+) -> Vec<(VaultId, Vec<ReadNote<'a>>)> {
+    // Keyed by kind, then name: the order of vault ids.
+    let mut out: BTreeMap<(u8, String), (VaultId, Vec<ReadNote<'a>>)> = BTreeMap::new();
     for (at, note) in set.notes.iter().enumerate() {
         if may_name_in_log(config, vault, &note.vault) {
             continue;
@@ -296,15 +297,23 @@ pub fn left_out<'a>(
                 checksum: &note.checksum,
                 at: at as u64,
             };
-            match out.get_mut(&of) {
-                Some(list) => list.push(read),
+            let key = (exo_access_rt::vault_id::kind_rank(of.kind()), match of.name() {
+                Some(name) => name.to_string(),
+                None => String::new(),
+            });
+            match out.get_mut(&key) {
+                Some(entry) => entry.1.push(read),
                 None => {
-                    out.insert(of, vec![read]);
+                    out.insert(key, (of, vec![read]));
                 }
             }
         }
     }
-    out
+    let mut sorted = Vec::new();
+    for (_, entry) in out {
+        sorted.push(entry);
+    }
+    sorted
 }
 
 // ---------------------------------------------------------------------------

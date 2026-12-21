@@ -7,14 +7,19 @@ rattle_library(
     # Duration::from_secs (src/fsio.rt) and, in tests, AtomicU64::new (src/testkit.rt).
     const_eval = True,
     deps = [
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_vault",
+        "//rt/crates/exo_access:exo_access_rt",
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_json:exo_json_rt",
+        "//rt/crates/exo_vault:exo_vault_rt",
         "@rattle//library/std",
     ],
     # Differential tests call the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_write"],
+    # The differential tests build the twin's arguments from the twin's own dependencies.
+    test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_vault",
+        "//rust/crates/exo_write",
+    ],
     visibility = ["//visibility:public"],
 )
 

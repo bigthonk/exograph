@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use exo_access::format_rfc3339;
-use exo_hash::{line_id, note_checksum};
-use exo_vault::{Provenance, parse_note};
+use exo_access_rt::format_rfc3339;
+use exo_hash_rt::{line_id, note_checksum};
+use exo_vault_rt::{Provenance, parse_note};
 
 use crate::authors::session_author;
 use crate::testkit::*;
@@ -22,6 +22,7 @@ fn the_clock_of_the_tests_is_the_references() {
 }
 
 #[test]
+#[unconfined]
 fn a_new_note_its_author_record_and_its_log_line() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -189,6 +190,7 @@ fn a_new_note_its_author_record_and_its_log_line() {
 }
 
 #[test]
+#[unconfined]
 fn appending_changes_no_existing_byte() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -237,6 +239,7 @@ fn appending_changes_no_existing_byte() {
 }
 
 #[test]
+#[unconfined]
 fn a_title_is_written_as_given_and_quoted_only_where_yaml_needs_it() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -259,6 +262,7 @@ fn a_title_is_written_as_given_and_quoted_only_where_yaml_needs_it() {
 }
 
 #[test]
+#[unconfined]
 fn a_replacing_line_is_written_supersedes_under_either_name() {
     let kit = Kit::new();
     let who = caller(&kit.config, "alex");
@@ -285,6 +289,7 @@ fn a_replacing_line_is_written_supersedes_under_either_name() {
 }
 
 #[test]
+#[unconfined]
 fn every_category_and_tag_is_written_and_read_back() {
     let kit = Kit::new();
     let who = caller(&kit.config, "alex");
@@ -334,6 +339,7 @@ fn every_category_and_tag_is_written_and_read_back() {
 }
 
 #[test]
+#[unconfined]
 fn a_write_must_present_the_checksum_of_the_note_as_it_is() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -380,6 +386,7 @@ fn a_write_must_present_the_checksum_of_the_note_as_it_is() {
 }
 
 #[test]
+#[unconfined]
 fn a_write_after_the_server_closes_its_writes_refuses_and_writes_nothing() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -401,6 +408,7 @@ fn a_write_after_the_server_closes_its_writes_refuses_and_writes_nothing() {
 }
 
 #[test]
+#[unconfined]
 fn a_caller_that_may_not_write_to_the_vault_is_refused() {
     let kit = Kit::new();
     let alex = caller(&kit.config, "alex");
@@ -435,6 +443,7 @@ fn a_caller_that_may_not_write_to_the_vault_is_refused() {
 }
 
 #[test]
+#[unconfined]
 fn broken_calls_are_invalid_arguments() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -507,6 +516,7 @@ fn broken_calls_are_invalid_arguments() {
 }
 
 #[test]
+#[unconfined]
 fn a_line_that_fails_validation_is_named_by_its_index() {
     let kit = Kit::new();
     kit.write(
@@ -640,6 +650,7 @@ fn a_line_that_fails_validation_is_named_by_its_index() {
 }
 
 #[test]
+#[unconfined]
 fn an_observation_cites_each_source_once_and_a_line_is_bounded() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -687,6 +698,7 @@ fn an_observation_cites_each_source_once_and_a_line_is_bounded() {
 }
 
 #[test]
+#[unconfined]
 fn a_source_is_preferred_over_a_derived_note_of_the_same_title() {
     let kit = Kit::new();
     kit.write(
@@ -703,6 +715,7 @@ fn a_source_is_preferred_over_a_derived_note_of_the_same_title() {
 }
 
 #[test]
+#[unconfined]
 fn a_pinned_agent_writes_as_configured_whatever_the_client_reports() {
     let kit = Kit::new();
     let who = caller(&kit.config, "pinned");
@@ -727,18 +740,19 @@ fn a_pinned_agent_writes_as_configured_whatever_the_client_reports() {
 }
 
 #[test]
+#[unconfined]
 fn a_credential_is_logged_and_a_local_caller_has_none() {
     let kit = Kit::new();
     let mut who = caller(&kit.config, "alex").unwrap();
     who.credential = Some("cred-7f3a".into());
-    who.trust = exo_access::IdentityTrust::Credential;
+    who.trust = exo_access_rt::IdentityTrust::Credential;
     let result = kit
         .append(&writer(Some(&who), 1), &create("new.md", "T"))
         .unwrap();
-    assert_eq!(
+    assert!(crate::types::same_trust(
         result.author.identity_trust,
-        exo_access::IdentityTrust::Credential
-    );
+        exo_access_rt::IdentityTrust::Credential
+    ));
     let lines = kit.log_lines(VAULT);
     assert!(
         lines[0].contains("\"author\":\"")
@@ -756,6 +770,7 @@ fn a_credential_is_logged_and_a_local_caller_has_none() {
 }
 
 #[test]
+#[unconfined]
 fn a_note_stays_within_the_size_that_is_read() {
     use crate::validate::MAX_NOTE_BYTES;
     let kit = Kit::new();

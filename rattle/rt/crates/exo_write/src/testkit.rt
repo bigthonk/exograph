@@ -8,8 +8,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use exo_access::{Caller, OrgBuilder, RandomSource, caller_from_flags};
-use exo_vault::{NoteDate, Provenance};
+use exo_access_rt::{Caller, OrgBuilder, RandomSource, caller_from_flags};
+use exo_vault_rt::{NoteDate, Provenance};
 
 use crate::error::{Error, Result};
 use crate::fsio::VaultInit;
@@ -36,6 +36,7 @@ pub struct TempDir {
 }
 
 impl TempDir {
+    #[unconfined]
     pub fn new() -> TempDir {
         let n = NEXT_DIR.fetch_add(1, Ordering::SeqCst);
         let base = std::env::temp_dir().join(format!("exo_write-{}-{n}", std::process::id()));
@@ -52,6 +53,7 @@ impl TempDir {
 }
 
 impl Drop for TempDir {
+    #[unconfined]
     fn drop(&mut self) {
         // Directories a test made unreadable are opened again first.
         open_up(&self.path);
@@ -59,6 +61,7 @@ impl Drop for TempDir {
     }
 }
 
+#[unconfined]
 fn open_up(dir: &Path) {
     if let Ok(meta) = std::fs::symlink_metadata(dir) {
         if meta.is_dir() {
@@ -76,7 +79,7 @@ fn open_up(dir: &Path) {
 pub struct SeqRandom(pub u64);
 
 impl RandomSource for SeqRandom {
-    fn fill(&mut self, bytes: &mut [u8]) -> exo_access::Result<()> {
+    fn fill(&mut self, bytes: &mut [u8]) -> exo_access_rt::Result<()> {
         for b in bytes.iter_mut() {
             self.0 = self
                 .0
@@ -92,8 +95,8 @@ impl RandomSource for SeqRandom {
 pub struct NoRandom;
 
 impl RandomSource for NoRandom {
-    fn fill(&mut self, _bytes: &mut [u8]) -> exo_access::Result<()> {
-        Err(exo_access::Error::internal("no entropy".to_string()))
+    fn fill(&mut self, _bytes: &mut [u8]) -> exo_access_rt::Result<()> {
+        Err(exo_access_rt::Error::internal("no entropy".to_string()))
     }
 }
 
@@ -105,6 +108,7 @@ pub struct GitMark {
 }
 
 impl VaultInit for GitMark {
+    #[unconfined]
     fn init_working_tree(&mut self, dir: &Path) -> Result<()> {
         self.calls.push(dir.to_path_buf());
         if self.fail {
@@ -167,6 +171,7 @@ pub struct Kit {
 impl Kit {
     /// A root with [`config`], the vault `person/alex` made as a plain directory, and
     /// one source note in it.
+    #[unconfined]
     pub fn new() -> Kit {
         let kit = Kit::with(config());
         kit.make_vault("person/alex");
@@ -175,6 +180,7 @@ impl Kit {
     }
 
     /// A root with `config` and no vault.
+    #[unconfined]
     pub fn with(config: Config) -> Kit {
         Kit {
             tmp: TempDir::new(),
@@ -188,15 +194,17 @@ impl Kit {
     }
 
     /// The root as a server opens it.
+    #[unconfined]
     pub fn root(&self) -> Root<'_> {
         std::fs::create_dir_all(self.dir()).unwrap();
         Root::open(&self.dir(), &self.config, &self.state).unwrap()
     }
 
     /// The root narrowed to `vault`.
+    #[unconfined]
     pub fn vault(&self, vault: &str) -> Root<'_> {
         self.root()
-            .for_vault(&exo_access::VaultId::parse(vault).unwrap())
+            .for_vault(&exo_access_rt::VaultId::parse(vault).unwrap())
             .unwrap()
     }
 
@@ -206,6 +214,7 @@ impl Kit {
     }
 
     /// Creates the directory of `vault`, open to others as a hand-made one is.
+    #[unconfined]
     pub fn make_vault(&self, vault: &str) {
         let dir = self.vault_dir(vault);
         std::fs::create_dir_all(&dir).unwrap();
@@ -213,21 +222,25 @@ impl Kit {
     }
 
     /// Writes a file into `vault`, creating its directories.
+    #[unconfined]
     pub fn write(&self, vault: &str, rel: &str, content: &str) {
         let path = self.vault_dir(vault).join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
 
+    #[unconfined]
     pub fn read(&self, vault: &str, rel: &str) -> String {
         std::fs::read_to_string(self.vault_dir(vault).join(rel)).unwrap()
     }
 
+    #[unconfined]
     pub fn checksum(&self, vault: &str, rel: &str) -> String {
-        exo_hash::note_checksum(&std::fs::read(self.vault_dir(vault).join(rel)).unwrap())
+        exo_hash_rt::note_checksum(&std::fs::read(self.vault_dir(vault).join(rel)).unwrap())
     }
 
     /// Every file under `vaults/`, by path, with its bytes. Links are named `-> link`.
+    #[unconfined]
     pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
         let mut out = BTreeMap::new();
         files_into(&self.dir().join("vaults"), "", &mut out);
@@ -235,6 +248,7 @@ impl Kit {
     }
 
     /// The lines of every write-log file of `vault`, in file order.
+    #[unconfined]
     pub fn log_lines(&self, vault: &str) -> Vec<String> {
         let mut out = Vec::new();
         let prefix = format!("{vault}/.exograph/writes/");
@@ -250,6 +264,7 @@ impl Kit {
 
     /// Appends as `writer`, with no read-set, the deterministic random source and no
     /// git.
+    #[unconfined]
     pub fn append(&self, writer: &Writer<'_>, request: &AppendRequest) -> Result<AppendResult> {
         let mut random = SeqRandom(u64::from(writer.seq));
         crate::append::append(
@@ -264,6 +279,7 @@ impl Kit {
     }
 
     /// Asserts that `request` is refused with `code` and that no file changed.
+    #[unconfined]
     pub fn refused(&self, writer: &Writer<'_>, request: &AppendRequest, code: &str) -> Error {
         let before = self.files();
         let error = match self.append(writer, request) {
@@ -280,6 +296,7 @@ impl Kit {
     }
 }
 
+#[unconfined]
 fn files_into(dir: &Path, rel: &str, out: &mut BTreeMap<String, Vec<u8>>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -386,6 +403,7 @@ pub fn add(note: &str, checksum: &str, text: &str) -> AppendRequest {
 }
 
 /// True when the tests run as the superuser, whom no permission stops.
+#[unconfined]
 pub fn is_superuser() -> bool {
     let probe = TempDir::new();
     let dir = probe.path().join("closed");

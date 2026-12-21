@@ -9,6 +9,7 @@ use crate::validate::{
 };
 use crate::testkit::date;
 
+#[unconfined]
 fn same_path(note: &str) {
     let ours = check_note_path(note);
     let twin = exo_write::validate::check_note_path(note);
@@ -23,6 +24,7 @@ fn same_path(note: &str) {
 }
 
 #[test]
+#[unconfined]
 fn note_paths_agree_with_the_twin() {
     let cases = [
         "",
@@ -74,6 +76,7 @@ fn note_paths_agree_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn insert_block_agrees_with_the_twin() {
     let notes: [&[u8]; 6] = [
         b"",
@@ -104,6 +107,7 @@ fn insert_block_agrees_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn new_note_head_agrees_with_the_twin() {
     let today = date("2026-11-30");
     let twin_today = exo_vault::NoteDate::parse("2026-11-30").unwrap();
@@ -113,6 +117,7 @@ fn new_note_head_agrees_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn temp_names_agree_with_the_twin() {
     assert_eq!(temp_stem("a.md"), exo_write::fsio::temp_stem("a.md"));
     let long = "n".repeat(250);
@@ -133,6 +138,7 @@ fn temp_names_agree_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn validators_agree_with_the_twin() {
     assert_eq!(valid_model("anthropic/claude"), exo_write::validate::valid_model("anthropic/claude"));
     assert_eq!(valid_model("bad"), exo_write::validate::valid_model("bad"));
@@ -147,6 +153,7 @@ fn validators_agree_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn write_atomically_matches_the_twin_on_disk() {
     let dir = std::env::temp_dir().join(format!(
         "exo_write_rt-diff-{}-{}",
@@ -181,6 +188,7 @@ fn write_atomically_matches_the_twin_on_disk() {
 }
 
 #[test]
+#[unconfined]
 fn a_leftover_temporary_does_not_change_the_note_on_either_crate() {
     let dir = std::env::temp_dir().join(format!(
         "exo_write_rt-diff-{}-{}",
@@ -217,6 +225,7 @@ fn a_leftover_temporary_does_not_change_the_note_on_either_crate() {
 }
 
 #[test]
+#[unconfined]
 fn a_failed_write_creates_no_note_on_either_crate() {
     let dir = std::env::temp_dir().join(format!(
         "exo_write_rt-diff-{}-{}",
@@ -267,6 +276,7 @@ fn a_failed_write_creates_no_note_on_either_crate() {
 }
 
 #[test]
+#[unconfined]
 fn refused_paths_do_not_escape() {
     for note in ["../x.md", "/etc/passwd.md", "a/../../x.md", "notes/../../x.md"] {
         assert!(check_note_path(note).is_err(), "{note}");
@@ -275,6 +285,25 @@ fn refused_paths_do_not_escape() {
 }
 
 struct Bytes(u64);
+
+impl Bytes {
+    fn step(&mut self, bytes: &mut [u8]) {
+        for b in bytes.iter_mut() {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *b = (self.0 >> 33) as u8;
+        }
+    }
+}
+
+impl exo_access_rt::RandomSource for Bytes {
+    fn fill(&mut self, bytes: &mut [u8]) -> exo_access_rt::Result<()> {
+        self.step(bytes);
+        Ok(())
+    }
+}
 
 impl exo_access::RandomSource for Bytes {
     fn fill(&mut self, bytes: &mut [u8]) -> exo_access::Result<()> {
@@ -289,12 +318,14 @@ impl exo_access::RandomSource for Bytes {
     }
 }
 
+#[unconfined]
 fn files_under(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut out = std::collections::BTreeMap::new();
     files_into(dir, "", &mut out);
     out
 }
 
+#[unconfined]
 fn files_into(
     dir: &std::path::Path,
     rel: &str,
@@ -320,6 +351,7 @@ fn files_into(
     }
 }
 
+#[unconfined]
 fn twin_org() -> exo_access::Org {
     let mut org = exo_access::OrgBuilder::new();
     org.person("alex", &[]).unwrap();
@@ -329,6 +361,7 @@ fn twin_org() -> exo_access::Org {
 }
 
 #[test]
+#[unconfined]
 fn append_matches_the_twin_on_a_new_note() {
     let kit = crate::testkit::Kit::new();
     let who = crate::testkit::caller(&kit.config, "claude-code");
@@ -415,6 +448,17 @@ fn append_matches_the_twin_on_a_new_note() {
     assert_eq!(ours.checksum, twin.checksum);
     assert_eq!(ours.write_id, twin.write_id);
     assert_eq!(ours.author.id, twin.author.id);
+    assert_eq!(ours.author.actor, twin.author.actor);
+    assert_eq!(ours.author.chain, twin.author.chain);
+    assert_eq!(ours.author.owners, twin.author.owners);
+    assert_eq!(ours.author.model, twin.author.model);
+    assert_eq!(ours.author.harness, twin.author.harness);
+    assert_eq!(format!("{:?}", ours.author.kind), format!("{:?}", twin.author.kind));
+    assert_eq!(format!("{:?}", ours.author.identity_trust), format!("{:?}", twin.author.identity_trust));
+    assert_eq!(format!("{:?}", ours.author.model_trust), format!("{:?}", twin.author.model_trust));
+    assert_eq!(format!("{:?}", ours.author.harness_trust), format!("{:?}", twin.author.harness_trust));
+    assert_eq!(format!("{:?}", ours.author.origin), format!("{:?}", twin.author.origin));
+    assert!(ours.author == ours.author.clone());
     assert_eq!(ours.written.len(), twin.written.len());
     assert_eq!(ours.written[0].line, twin.written[0].line);
     assert_eq!(ours.written[0].line_id, twin.written[0].line_id);
@@ -434,6 +478,7 @@ fn append_matches_the_twin_on_a_new_note() {
 }
 
 #[test]
+#[unconfined]
 fn refused_append_matches_the_twin_and_writes_nothing() {
     let kit = crate::testkit::Kit::new();
     let who = crate::testkit::caller(&kit.config, "claude-code");
@@ -513,4 +558,76 @@ fn refused_append_matches_the_twin_and_writes_nothing() {
     assert_eq!(twin.unwrap_err().code(), ours.unwrap_err().code());
     assert_eq!(files_under(&twin_root_dir.join("vaults")), before_twin);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The vaults of the reads in `left_out_matches_the_twin`, out of order and repeated.
+const READ_VAULTS: [&str; 12] = [
+    "agent/review-bot", "person/bob", "team/platform", "org", "person/alice", "",
+    "agent/juno", "person/bob", "nonsense", "agent/alice-assistant", "team/platform", "org",
+];
+
+#[test]
+#[unconfined]
+fn left_out_matches_the_twin() {
+    let config = crate::testkit::team_config();
+    let twin_config = {
+        let mut org = exo_access::OrgBuilder::new();
+        org.person("alice", &["platform"]).unwrap();
+        org.person("bob", &[]).unwrap();
+        org.agent("juno", Some("team:platform"), &["platform"], None).unwrap();
+        org.agent("review-bot", Some("team:platform"), &["platform"], None).unwrap();
+        org.agent("alice-assistant", Some("person:alice"), &[], None).unwrap();
+        exo_write::Config::new("larkspur", org.finish().unwrap())
+    };
+    let mut set = crate::types::ReadSet::default();
+    let mut twin_set = exo_write::ReadSet::default();
+    for (at, vault) in READ_VAULTS.iter().enumerate() {
+        let path = format!("notes/n{at}.md");
+        let checksum = format!("{at:08x}");
+        set.notes.push(crate::types::NoteRead {
+            vault: vault.to_string(),
+            path: path.clone(),
+            checksum: checksum.clone(),
+        });
+        twin_set.notes.push(exo_write::types::NoteRead {
+            vault: vault.to_string(),
+            path,
+            checksum,
+        });
+    }
+    for into in ["person/alice", "person/bob", "team/platform", "agent/juno", "org", "nonsense"] {
+        let ours = crate::logline::left_out(&config, into, &set);
+        let twin = exo_write::logline::left_out(&twin_config, into, &twin_set);
+        let mut ours_flat: Vec<(String, Vec<(String, String, u64)>)> = Vec::new();
+        for (of, notes) in ours {
+            let mut reads = Vec::new();
+            for n in notes {
+                reads.push((n.path.to_string(), n.checksum.to_string(), n.at));
+            }
+            ours_flat.push((of.text(), reads));
+        }
+        let mut twin_flat: Vec<(String, Vec<(String, String, u64)>)> = Vec::new();
+        for (of, notes) in twin {
+            let mut reads = Vec::new();
+            for n in notes {
+                reads.push((n.path.to_string(), n.checksum.to_string(), n.at));
+            }
+            twin_flat.push((of.to_string(), reads));
+        }
+        assert_eq!(ours_flat, twin_flat, "into {into}");
+    }
+}
+
+#[test]
+#[unconfined]
+fn io_errors_read_as_the_twin() {
+    for kind in [std::io::ErrorKind::NotFound, std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::Other] {
+        let ours = crate::error::Error::io("write /root/a.md".to_string(), std::io::Error::new(kind, "it failed"));
+        let twin = exo_write::Error::io("write /root/a.md".to_string(), std::io::Error::new(kind, "it failed"));
+        assert_eq!(ours.to_string(), twin.to_string());
+        assert_eq!(ours.code(), twin.code());
+        let ours = crate::error::Error::io("read /root/b.md".to_string(), std::io::Error::from(kind));
+        let twin = exo_write::Error::io("read /root/b.md".to_string(), std::io::Error::from(kind));
+        assert_eq!(ours.to_string(), twin.to_string());
+    }
 }

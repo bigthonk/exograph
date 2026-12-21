@@ -1,18 +1,38 @@
-from RattleGenerated.Prelude use ThisTarget, [], ◌≤◌, ◌≡◌, ◌+◌
+from RattleGenerated.Prelude use ThisTarget, [], ◌≤◌, ◌≡◌, ◌+◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Chars
+pub mod Skeleton
+
+from Rattle.exo_write_rt.crate.proofs.Chars use chars_step, chars_next, took, step_inv, ascii_first, took_ref
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_after
+from Rattle.exo_write_rt.crate.proofs.Skeleton use hidden_answer, hidden_next, sources_stop, sources_next
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 from Rattle.exo_write_rt.crate.needs use
     core-insert_block-returns-clause-one_run-goal,
-    validate-check_note_path-returns-clause-confined-goal
-from Rattle.exo_write_rt.specs use confined_note_path, one_run
+    validate-check_note_path-returns-clause-confined-goal,
+    validate-split_path-loop-b-preserved-goal,
+    chars-any_unsafe_in_a_line-loop-c-preserved-goal,
+    chars-any_unsafe_in_a_path-loop-c-preserved-goal,
+    skeleton-looks_hidden-returns-in-Some-goal,
+    skeleton-looks_hidden-loop-c-preserved-goal,
+    skeleton-looks_like_sources-returns-in-None-goal,
+    skeleton-looks_like_sources-loop-c-preserved-goal,
+    skeleton-skel_of-returns-goal
+from Rattle.exo_write_rt.specs use confined_note_path, one_run, any_unsafe_line, any_unsafe_path, characters_of
+from std.Bool use cond, false, ◌||◌
+from native.Bool use ltb
+from Rattle.exo_write_rt.specs use split_slash, split_from
+from Rattle.exo_write_rt.specs use ascii_skel, dropped, in_ranges, mapped, mapped_to, skel_of_mapped
+from Rattle.exo_write_rt.types use Dropped
 from native.List use
     drop, drop-append, drop-append_of_le, drop_left, get_elem?-eq-get_or as get_elem_get_or,
     length, length-append, length-set, length-take, lengths, take, take-append,
     take-append-drop, take-append_of_le, take_left, take_of_length-le
-from std.List use append-nil, append_assoc, ◌++◌
+from std.List use append-nil, append_assoc, ◌++◌, ◌∷◌
 from native.Nat use le_refl, min-eq_left
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
@@ -34,6 +54,9 @@ pub ruleset default_tactic = (
     lengths,
     take_left,
     drop_left,
+    chars_step,
+    chars_next,
+    utf8_after,
 )
 
 -- insert_block builds head ++ insert ++ tail, with head and tail the split of the
@@ -118,8 +141,109 @@ core-insert_block-returns-clause-one_run known =
     , rebuilt
     )
 
+
+
+-- Past a character that is not unsafe, what is left decides as the whole does.
+pub chars-any_unsafe_in_a_line-loop-c-preserved {𝓁} : chars-any_unsafe_in_a_line-loop-c-preserved-goal {𝓁}
+chars-any_unsafe_in_a_line-loop-c-preserved known =
+    let c = known.in-Some.field-0 in
+    let first = took known.loop-c.c-iterator known.borrow-next.new known.next.result c
+        known.in-Some.is known.next.ensures.value.lower in
+    let safe = sym known.unsafe_in_a_line.ensures.value ∙ known.if-unsafe_in_a_line.is in
+    step_inv any_unsafe_line (characters_of known.args.text.now) known.loop-c.c-iterator known.borrow-next.new c
+        first known.loop-c.invariant
+        (ap (λ b. b || any_unsafe_line (characters_of known.borrow-next.new)) safe)
+
+pub chars-any_unsafe_in_a_path-loop-c-preserved {𝓁} : chars-any_unsafe_in_a_path-loop-c-preserved-goal {𝓁}
+chars-any_unsafe_in_a_path-loop-c-preserved known =
+    let c = known.in-Some.field-0 in
+    let first = took known.loop-c.c-iterator known.borrow-next.new known.next.result c
+        known.in-Some.is known.next.ensures.value.lower in
+    step_inv any_unsafe_path (characters_of known.args.text.now) known.loop-c.c-iterator known.borrow-next.new c
+        first known.loop-c.invariant grind
+
+pub skeleton-looks_hidden-returns-in-Some {𝓁} : skeleton-looks_hidden-returns-in-Some-goal {𝓁}
+skeleton-looks_hidden-returns-in-Some known =
+    hidden_answer (characters_of known.args.segment.now) known.loop-c.c-iterator known.borrow-next.new
+        known.next.result known.in-Some.field-0 known.skel_of.result known.hidden_step.result
+        known.in-Some-hidden_step.field-0 known.in-Some.is known.next.ensures.value.lower
+        known.loop-c.invariant known.skel_of.ensures.value known.hidden_step.ensures.value
+        known.in-Some-hidden_step.is
+
+pub skeleton-looks_hidden-loop-c-preserved {𝓁} : skeleton-looks_hidden-loop-c-preserved-goal {𝓁}
+skeleton-looks_hidden-loop-c-preserved known =
+    hidden_next (characters_of known.args.segment.now) known.loop-c.c-iterator known.borrow-next.new
+        known.next.result known.in-Some.field-0 known.skel_of.result known.hidden_step.result
+        known.in-Some.is known.next.ensures.value.lower
+        known.loop-c.invariant known.skel_of.ensures.value known.hidden_step.ensures.value
+        known.in-None.is
+
+pub skeleton-looks_like_sources-returns-in-None {𝓁} : skeleton-looks_like_sources-returns-in-None-goal {𝓁}
+skeleton-looks_like_sources-returns-in-None known =
+    sources_stop (characters_of known.args.segment.now) known.loop-c.c-iterator known.borrow-next.new
+        known.next.result known.in-Some.field-0 known.loop-c.at known.skel_of.result
+        known.sources_step.result known.in-Some.is known.next.ensures.value.lower
+        known.loop-c.invariant known.skel_of.ensures.value known.sources_step.ensures.value
+        known.in-None.is
+
+pub skeleton-looks_like_sources-loop-c-preserved {𝓁} : skeleton-looks_like_sources-loop-c-preserved-goal {𝓁}
+skeleton-looks_like_sources-loop-c-preserved known =
+    sources_next (characters_of known.args.segment.now) known.loop-c.c-iterator known.borrow-next.new
+        known.next.result known.in-Some.field-0 known.loop-c.at known.in-Some-sources_step.field-0
+        known.skel_of.result known.sources_step.result known.in-Some.is
+        known.next.ensures.value.lower known.loop-c.invariant known.skel_of.ensures.value
+        known.sources_step.ensures.value known.in-Some-sources_step.is
+        (known.sources_step.ensures.within known.in-Some-sources_step.field-0 known.in-Some-sources_step.is)
+
+-- Past ASCII and the dropped ranges, the skeleton is what the mapped table says.
+pub skeleton-skel_of-returns {𝓁} : skeleton-skel_of-returns-goal {𝓁}
+skeleton-skel_of-returns known =
+    let c = known.args.c in
+    let tables = known.tables-dropped.ensures.value in
+    let e_cp : known.cp.result ≡ c = known.cp.is in
+    let above : 128 ≤ c = subst (λ x. 128 ≤ x) e_cp known.if-cp-lt128.is in
+    let big : ltb c 128 ≡ false = grind only above in
+    let not_dropped : in_ranges dropped c ≡ false =
+        subst (λ r. in_ranges r c ≡ false) tables.0
+          (subst (λ x. in_ranges known.tables-dropped.result.0.now x ≡ false) e_cp
+            (sym known.in_ranges.ensures.value ∙ known.if-in_ranges.is)) in
+    let found : known.mapped_skel.result ≡ skel_of_mapped (mapped_to mapped c) =
+        known.mapped_skel.ensures.value
+        ∙ ap (λ r. skel_of_mapped (mapped_to r known.cp.result)) tables.1
+        ∙ ap (λ x. skel_of_mapped (mapped_to mapped x)) e_cp in
+    found
+    ∙ sym (ap (λ b. cond b (ascii_skel c) (cond (in_ranges dropped c) Dropped (skel_of_mapped (mapped_to mapped c)))) big
+      ∙ ap (λ b. cond b Dropped (skel_of_mapped (mapped_to mapped c))) not_dropped)
+
 -- An accepted note path is non-empty, at most 1024 bytes, relative, ends with ".md",
 -- and has no "..", ".", empty segment, or segment that starts with '-'.
 pub validate-check_note_path-returns-clause-confined {𝓁} : validate-check_note_path-returns-clause-confined-goal {𝓁}
 unfolding confined_note_path
-validate-check_note_path-returns-clause-confined known = grind
+validate-check_note_path-returns-clause-confined known =
+    ( grind (known.is_empty.ensures.value, known.if-is_empty.is)
+    , grind (known.len.ensures.value, known.if-len-gt1024.is)
+    , grind (known.starts_with.ensures.value, known.if-starts_with.is)
+    , grind (known.starts_with-else-starts_with-2.ensures.value, known.if-starts_with-else-starts_with-2.is, ascii_first known.args.note.now 45)
+    , grind (known.starts_with-2.ensures.value, known.if-starts_with-2.is)
+    , grind (known.starts_with-else-starts_with.ensures.value, known.if-starts_with-else-starts_with.is)
+    , grind (known.contains.ensures.value, known.if-contains.is)
+    , grind (known.contains-else-contains.ensures.value, known.if-contains-else-contains.is)
+    , grind (known.contains-else-contains-2.ensures.value, known.if-contains-else-contains-2.is)
+    , grind (known.contains-else-contains-3.ensures.value, known.if-contains-else-contains-3.is)
+    , grind (known.ends_with.ensures.value, known.if-not-ends_with.is)
+    )
+
+-- A '/' ends the segment being cut; any other byte extends it.
+pub validate-split_path-loop-b-preserved {𝓁} : validate-split_path-loop-b-preserved-goal {𝓁}
+validate-split_path-loop-b-preserved known =
+    let b = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let step = took_ref known.loop-b.b-iterator new known.next.result known.in-Some.field-0
+        known.in-Some.is known.next.ensures.value.lower in
+    let whole : split_slash known.args.note.now ≡ known.loop-b.segs ++ split_from known.loop-b.cur (b ∷ new) =
+        known.loop-b.invariant ∙ ap (λ r. known.loop-b.segs ++ split_from known.loop-b.cur r) step in
+    elim known.if-b-eq47.branch [
+      inl w ↦ grind (whole, w.if-b-eq47.is, w.push.ensures.value, w.new-cur-then-b-eq47.ensures.value,
+        w.segs-is, w.cur-is, append_assoc)
+    | inr w ↦ grind (whole, w.if-b-eq47.is, w.push-else-b-eq47.ensures.value, w.segs-is, w.cur-is)
+    ]

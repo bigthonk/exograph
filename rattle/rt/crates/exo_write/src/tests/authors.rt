@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 
-use exo_access::{IdentityTrust, caller_from_flags};
+use exo_access_rt::{IdentityTrust, caller_from_flags};
 
 use crate::authors::{
     AuthorFields, MAX_RECORD_BYTES, RecordFile, UNKNOWN, author_id, collision, config_identities,
@@ -114,7 +114,7 @@ fn a_human_record_has_no_model() {
         ("person:alex", AuthorKind::Human)
     );
     assert!(human.owners.is_empty());
-    assert_eq!(human.identity_trust, IdentityTrust::Local);
+    assert!(crate::types::same_trust(human.identity_trust, IdentityTrust::Local));
     let mut person = Author {
         id: String::new(),
         kind: AuthorKind::Human,
@@ -248,7 +248,7 @@ fn implicit_authors_follow_the_legacy_table() {
 fn implicit_authors_take_their_kind_from_the_agents_table() {
     let mut config = config();
     config.legacy.insert("both".into(), AuthorKind::Human);
-    let mut org = exo_access::OrgBuilder::new();
+    let mut org = exo_access_rt::OrgBuilder::new();
     org.person("alex", &[]).unwrap();
     for agent in ["claude-code", "desk", "both"] {
         org.agent(agent, Some("person:alex"), &[], None).unwrap();
@@ -341,6 +341,7 @@ fn the_session_author_and_its_trust_labels() {
 }
 
 #[test]
+#[unconfined]
 fn a_record_is_written_once_and_never_rewritten() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -366,6 +367,7 @@ fn a_record_is_written_once_and_never_rewritten() {
 }
 
 #[test]
+#[unconfined]
 fn a_record_that_is_not_valid_or_a_link_stops_the_write() {
     let config = config();
     let who = caller(&config, "claude-code");
@@ -430,6 +432,7 @@ fn a_record_that_is_not_valid_or_a_link_stops_the_write() {
 }
 
 #[test]
+#[unconfined]
 fn an_id_taken_by_another_author_is_not_shared() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");

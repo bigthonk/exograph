@@ -1,15 +1,14 @@
-#![dialect(Rust)]
 //! The checks of a `note_append` call that need no file, and the lines it writes
 //! (`src/vault/append.rs`, "The target", "Lines" and the first half of "The call").
 //!
 //! Everything here is a function of its arguments. The one question a line asks of the
 //! vault, which note a `src:` title names, goes through [`Titles`].
 
-use exo_hash::parse_checksum;
-use exo_vault::parse::{RenderObservation, canonical_category, parse_line};
-use exo_vault::{Layer, NoteDate, Stamp, render_observation, render_relation};
+use exo_hash_rt::parse_checksum;
+use exo_vault_rt::parse::{RenderObservation, canonical_category, parse_line};
+use exo_vault_rt::{Layer, NoteDate, Stamp, render_observation, render_relation};
 
-use crate::chars::{any_unsafe_in_a_line, char_count, unsafe_in_a_line, unsafe_in_a_path};
+use crate::chars::{any_unsafe_in_a_line, any_unsafe_in_a_path, char_count, unsafe_in_a_line};
 use crate::error::{Error, Result};
 use crate::resolver::Titles;
 use crate::skeleton::{looks_hidden, looks_like_sources};
@@ -39,34 +38,88 @@ pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
 // The target
 // ---------------------------------------------------------------------------
 
+#[total]
 fn refuse_note(note: &str, why: &str) -> Error {
     Error::refused(format!("note {note:?}: {why}"))
+}
+
+/// The segments of a path, cut at each `/`, as byte strings: `str::split('/')`.
+#[total]
+pub fn split_path(note: &str) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.split_slash note.now }
+{
+    let mut segs: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    for b in note.as_bytes() {
+        if *b == b'/' {
+            segs.push(cur);
+            cur = Vec::new();
+        } else {
+            cur.push(*b);
+        }
+    }
+    segs.push(cur);
+    segs
+}
+
+/// An empty segment, `.` or `..`.
+#[total]
+fn bad_segment(s: &[u8]) -> bool
+    ensures { result ≡ specs.bad_segment s.now }
+{
+    match s.split_first() {
+        None => true,
+        Some((a, rest)) => match rest.split_first() {
+            None => *a == b'.',
+            Some((b, more)) => more.is_empty() && *a == b'.' && *b == b'.',
+        },
+    }
+}
+
+/// A segment that starts with `-`.
+#[total]
+fn dash_start(s: &[u8]) -> bool
+    ensures { result ≡ specs.dash_start s.now }
+{
+    match s.split_first() {
+        None => false,
+        Some((a, _)) => *a == b'-',
+    }
+}
+
+/// A file name that ends in `.md` and is not `.md` itself.
+#[total]
+fn md_name(s: &[u8]) -> bool
+    ensures { result ≡ specs.md_name s.now }
+{
+    let n = s.len();
+    n > 3 && s[n - 3] == b'.' && s[n - 2] == b'm' && s[n - 1] == b'd'
 }
 
 /// Checks the note path of a write as text: a clean relative path to a `.md` file that
 /// is not under `sources/`, not under a directory whose name starts with a dot, and
 /// with no segment that starts with `-`.
 ///
-/// An accepted path is confined to the vault as text: it is non-empty, at most
-/// [`MAX_PATH_BYTES`] long, relative, ends with `.md`, and has no `..`, `.` or
-/// empty segment and no segment that starts with `-`. The remaining checks
-/// (not `sources/`, not hidden, including look-alike spellings) are in the body;
-/// `specs.confined_note_path` names the proved facts.
+/// `confined` names what an accepted path is as text: non-empty, at most
+/// [`MAX_PATH_BYTES`] long, relative, ending with `.md`, with no `..`, `.` or empty
+/// segment and no segment that starts with `-`. `rules` says the same segment by segment
+/// (`specs.PathRules`), and adds the rest: no character is unsafe in a path or a
+/// backslash, no directory looks hidden, and the first directory does not look like
+/// `sources`, also in look-alike spellings.
+#[total]
 pub fn check_note_path(note: &str) -> Result<()>
     ensures confined {
         elim result [
           Ok _ ↦ specs.confined_note_path note.now
         | Err _ ↦ ⊤ ]
     }
-{
-
-    let mut unsafe_char = false;
-    for c in note.chars() {
-        if unsafe_in_a_path(c) || c == '\\' {
-            unsafe_char = true;
-        }
+    ensures rules {
+        elim result [
+          Ok _ ↦ specs.PathRules note.now
+        | Err _ ↦ ⊤ ]
     }
-    if note.is_empty() || note.len() > MAX_PATH_BYTES || unsafe_char {
+{
+    if note.is_empty() || note.len() > MAX_PATH_BYTES || any_unsafe_in_a_path(note) {
         return Err(refuse_note(
             note,
             "not a path inside the vault (empty, too long, or with a control or invisible character)",
@@ -75,9 +128,9 @@ pub fn check_note_path(note: &str) -> Result<()>
     if note.starts_with('/') {
         return Err(refuse_note(note, "the path must be relative to the vault"));
     }
-    let segments: Vec<&str> = note.split('/').collect();
+    let mut segments = split_path(note);
     for s in &segments {
-        if s.is_empty() || *s == "." || *s == ".." {
+        if bad_segment(s) {
             return Err(refuse_note(
                 note,
                 "the path leaves the vault or is not clean ('..', '.' or an empty segment)",
@@ -87,30 +140,41 @@ pub fn check_note_path(note: &str) -> Result<()>
     // A name that starts with `-` is read as an option by a command a person later
     // runs over the vault's files, at any depth.
     for s in &segments {
-        if s.starts_with('-') {
+        if dash_start(s) {
             return Err(refuse_note(
                 note,
                 "a file or directory name of the path starts with '-'",
             ));
         }
     }
-    let (file, dirs) = match segments.split_last() {
-        Some(split) => split,
+    // What is left after the file is the directories.
+    match segments.pop() {
+        Some(file) => {
+            if !md_name(&file) {
+                return Err(refuse_note(note, "a note is a file whose name ends in .md"));
+            }
+        }
         None => return Err(refuse_note(note, "a note is a file whose name ends in .md")),
-    };
-    if !file.ends_with(".md") || *file == ".md" {
-        return Err(refuse_note(note, "a note is a file whose name ends in .md"));
     }
-    for d in dirs {
-        if looks_hidden(d) {
+    for d in &segments {
+        // A segment of a text cut at '/' is text; the `Err` is never taken.
+        let hidden = match core::str::from_utf8(d) {
+            Ok(text) => looks_hidden(text),
+            Err(_) => true,
+        };
+        if hidden {
             return Err(refuse_note(
                 note,
                 "it is under a directory whose name starts with a dot, or with a character that looks like one",
             ));
         }
     }
-    if let Some(first) = dirs.first() {
-        if looks_like_sources(first) {
+    if !segments.is_empty() {
+        let sources = match core::str::from_utf8(&segments[0]) {
+            Ok(text) => looks_like_sources(text),
+            Err(_) => true,
+        };
+        if sources {
             return Err(refuse_note(
                 note,
                 "notes under sources/ are immutable, and a directory whose name folds to or looks like sources is refused",
@@ -118,13 +182,13 @@ pub fn check_note_path(note: &str) -> Result<()>
         }
     }
     // The last segment already ends with `.md`. This check is on the whole path, so
-    // the contract can name the suffix without reconstructing `split('/')`.
+    // the contract can name the suffix without the segments.
     if !note.ends_with(".md") {
         return Err(refuse_note(note, "a note is a file whose name ends in .md"));
     }
-    // The segment loop already refused `..`, `.`, an empty segment, and a segment
+    // The segment loops already refused `..`, `.`, an empty segment, and a segment
     // that starts with `-`. These checks say the same thing of the whole path, so
-    // the contract can name those facts without reconstructing `split('/')`.
+    // `confined` can name those facts without the segments.
     if note.starts_with("../")
         || note.starts_with("./")
         || note.starts_with('-')
@@ -146,6 +210,7 @@ pub fn check_note_path(note: &str) -> Result<()>
 // ---------------------------------------------------------------------------
 
 /// The start of a value, for an error message: a refused megabyte is not repeated.
+#[total]
 pub fn shown(value: &str) -> String {
     const SHOWN_CHARS: usize = 80;
     if char_count(value) <= SHOWN_CHARS {
@@ -165,6 +230,7 @@ pub fn shown(value: &str) -> String {
 }
 
 /// A lowercase letter, then lowercase letters, digits or one of `extra`.
+#[total]
 pub fn is_word(s: &str, extra: &[char]) -> bool {
     let mut first = true;
     for c in s.chars() {
@@ -180,6 +246,7 @@ pub fn is_word(s: &str, extra: &[char]) -> bool {
     !first
 }
 
+#[total]
 fn all_digits(s: &str) -> bool {
     if s.is_empty() {
         return false;
@@ -193,6 +260,7 @@ fn all_digits(s: &str) -> bool {
 }
 
 /// `m<number>`, `p.<number>` or `YYYY-MM-DD`: the place of a citation.
+#[total]
 pub fn valid_at(at: &str) -> bool {
     if let Some(rest) = at.strip_prefix('m') {
         return all_digits(rest);
@@ -204,6 +272,7 @@ pub fn valid_at(at: &str) -> bool {
 }
 
 /// `provider/model` of at most [`MAX_MODEL_BYTES`].
+#[total]
 pub fn valid_model(model: &str) -> bool {
     if model.len() > MAX_MODEL_BYTES {
         return false;
@@ -229,6 +298,7 @@ pub fn valid_model(model: &str) -> bool {
 }
 
 /// A `title` or `type` argument: one line, trimmed.
+#[total]
 pub fn one_line_argument(field: &str, value: &Option<String>) -> Result<Option<String>> {
     let v = match value {
         None => return Ok(None),
@@ -246,7 +316,7 @@ pub fn one_line_argument(field: &str, value: &Option<String>) -> Result<Option<S
 }
 
 /// The `title` and `type` of a call, as they will be written.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, Default, PartialEq, Eq)]
 pub struct Checked {
     pub title: Option<String>,
     pub type_: Option<String>,
@@ -255,6 +325,7 @@ pub struct Checked {
 /// The rules of the schema that need no file (step 2 of the reference's `append_impl`,
 /// up to the author): at least one line, at most [`MAX_LINES`] of each kind, a
 /// well-formed `expected_checksum`, one-line `title` and `type`, a well-formed `model`.
+#[total]
 pub fn check_request(request: &AppendRequest) -> Result<Checked> {
     if request.observations.is_empty() && request.relations.is_empty() {
         return Err(Error::invalid(
@@ -301,10 +372,12 @@ pub fn check_request(request: &AppendRequest) -> Result<Checked> {
 // Lines
 // ---------------------------------------------------------------------------
 
+#[total]
 fn bad(index: usize, reason: String) -> Error {
     Error::invalid_line(index, reason)
 }
 
+#[total]
 fn parse_date(index: usize, field: &str, value: &Option<String>) -> Result<Option<NoteDate>> {
     match value {
         None => Ok(None),
@@ -319,6 +392,7 @@ fn parse_date(index: usize, field: &str, value: &Option<String>) -> Result<Optio
 }
 
 /// How many times `needle` occurs in `text`, counting from the left without overlap.
+#[total]
 pub fn count_matches(text: &str, needle: &str) -> usize {
     let hay = text.as_bytes();
     let pin = needle.as_bytes();
@@ -327,7 +401,8 @@ pub fn count_matches(text: &str, needle: &str) -> usize {
     }
     let mut count = 0usize;
     let mut at = 0usize;
-    while at + pin.len() <= hay.len() {
+    // `at + pin.len() <= hay.len()`, written so that it cannot overflow.
+    'scan: while at <= hay.len() && pin.len() <= hay.len() - at {
         if hay.get(at..at + pin.len()) == Some(pin) {
             count += 1;
             at += pin.len();
@@ -338,6 +413,7 @@ pub fn count_matches(text: &str, needle: &str) -> usize {
     count
 }
 
+#[total]
 fn has_any(text: &str, chars: &[char]) -> bool {
     for c in text.chars() {
         if unsafe_in_a_line(c) || chars.contains(&c) {
@@ -347,6 +423,7 @@ fn has_any(text: &str, chars: &[char]) -> bool {
     false
 }
 
+#[total]
 fn pair_in(list: &[(&str, Option<&str>)], title: &str, place: Option<&str>) -> bool {
     for (t, p) in list {
         if *t == title && *p == place {
@@ -356,6 +433,7 @@ fn pair_in(list: &[(&str, Option<&str>)], title: &str, place: Option<&str>) -> b
     false
 }
 
+#[total]
 fn note_in(list: &[(usize, Option<&str>)], note: usize, place: Option<&str>) -> bool {
     for (n, p) in list {
         if *n == note && *p == place {

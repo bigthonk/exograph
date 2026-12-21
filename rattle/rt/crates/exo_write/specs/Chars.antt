@@ -1,0 +1,42 @@
+-- Which characters a written line and a note path may hold: the twins of
+-- `chars::unsafe_in_a_line` and `chars::unsafe_in_a_path`. A character is its number.
+
+from RattleGenerated.Prelude use Bool, List, [], false, ℕ, ◌||◌, ◌∷◌
+from native.Bool use eqb
+from Rattle.core.specs.Text.Char use is_control, is_within
+
+-- A control character, a line or paragraph separator, a bidirectional control, and the
+-- invisible U+200B, U+2060 and U+FEFF. The joiners U+200C and U+200D are allowed.
+abbrev pub unsafe_line : ℕ → Bool
+unsafe_line c =
+    is_control c
+    || eqb c 0x2028 || eqb c 0x2029
+    || eqb c 0x200E || eqb c 0x200F
+    || is_within 0x202A 0x202E c
+    || is_within 0x2066 0x2069 c
+    || eqb c 0x200B || eqb c 0x2060 || eqb c 0xFEFF
+
+-- Everything unsafe_line names, and every other invisible or look-alike space.
+abbrev pub unsafe_path : ℕ → Bool
+unsafe_path c =
+    unsafe_line c
+    || eqb c 0x00A0 || eqb c 0x00AD || eqb c 0x034F || eqb c 0x061C || eqb c 0x115F
+    || eqb c 0x1160 || eqb c 0x17B4 || eqb c 0x17B5
+    || is_within 0x180B 0x180F c
+    || is_within 0x2000 0x200F c
+    || eqb c 0x202F
+    || is_within 0x205F 0x206F c
+    || eqb c 0x3000 || eqb c 0x3164
+    || is_within 0xFE00 0xFE0F c
+    || eqb c 0xFFA0
+    || is_within 0xE0000 0xE0FFF c
+
+-- Whether some character of a list is unsafe in a line.
+abbrev pub any_unsafe_line : List ℕ → Bool
+any_unsafe_line [] = false
+any_unsafe_line (c ∷ rest) = unsafe_line c || any_unsafe_line rest
+
+-- Whether some character of a list is unsafe in a path, or is a backslash (92).
+abbrev pub any_unsafe_path : List ℕ → Bool
+any_unsafe_path [] = false
+any_unsafe_path (c ∷ rest) = unsafe_path c || eqb c 92 || any_unsafe_path rest
