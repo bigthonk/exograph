@@ -282,12 +282,18 @@ struct Slice {
 impl Slice {
     fn len1(&self) -> Result<i64, Stop>
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures span {
+            (n : ℤ) → result ≡ Ok n → (self.now.lo1 ≤ self.now.hi1) × (n ≡ pos (self.now.hi1 - self.now.lo1))
+        }
     {
         let n = self.hi1.checked_sub(self.lo1).ok_or(Stop::Internal)?;
         i64::try_from(n).map_err(|_| Stop::Internal)
     }
     fn len2(&self) -> Result<i64, Stop>
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures span {
+            (n : ℤ) → result ≡ Ok n → (self.now.lo2 ≤ self.now.hi2) × (n ≡ pos (self.now.hi2 - self.now.lo2))
+        }
     {
         let n = self.hi2.checked_sub(self.lo2).ok_or(Stop::Internal)?;
         i64::try_from(n).map_err(|_| Stop::Internal)
@@ -437,7 +443,12 @@ impl Myers<'_> {
     }
 
     fn new_search(&mut self, s: &Slice, back: bool) -> Result<Search, Stop>
+        requires { s.now.lo1 ≢ s.now.hi1 }
+        requires { s.now.lo2 ≢ s.now.hi2 }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures boxed {
+            (found : _) → result ≡ Ok found → specs.search_ok found.dmin found.kmin found.kmax found.dmax
+        }
     {
         let dmin = s.len2()?.checked_neg().ok_or(Stop::Internal)?;
         let dmax = s.len1()?;
@@ -461,7 +472,11 @@ impl Myers<'_> {
 
     /// Widens the diagonals in use by one each way, turning back at the box's edge.
     fn next_d(&mut self, search: &mut Search) -> Result<(), Stop>
+        requires { specs.search_ok search.old.dmin search.old.kmin search.old.kmax search.old.dmax }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures boxed {
+            result ≡ Ok tt → specs.search_ok search.new.dmin search.new.kmin search.new.kmax search.new.dmax
+        }
     {
         let init = if search.back {
             i64::from(i32::MAX)
@@ -494,15 +509,13 @@ impl Myers<'_> {
         other: Option<&Search>,
         budget: &mut Budget,
     ) -> Result<Step, Stop>
+        requires { search.now.kmin ≤ℤ search.now.kmax }
         ensures spent { (step : types.myers-Step) → result ≡ Ok step → budget.new.left < budget.old.left }
         ensures kept { budget.new.left ≤ budget.old.left }
         ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     {
         let (len1, len2) = (s.len1()?, s.len2()?);
-        // A search with no diagonal left cannot spend, and the split loop would not end.
-        if search.kmax < search.kmin {
-            return Err(Stop::Internal);
-        }
+        // A search always has a diagonal left (`search_ok`), so the loop below spends.
         let mut res = Step::Nothing;
         let mut k = search.kmax;
         while k >= search.kmin {
@@ -752,6 +765,8 @@ impl Myers<'_> {
 
     /// Where to cut the box in two: the middle snake, or a point a heuristic settles for.
     fn split(&mut self, s: &Slice, budget: &mut Budget) -> Result<Split, Stop>
+        requires { s.now.lo1 ≢ s.now.hi1 }
+        requires { s.now.lo2 ≢ s.now.hi2 }
         ensures spent { (split : _) → result ≡ Ok split → budget.new.left < budget.old.left }
         ensures kept { budget.new.left ≤ budget.old.left }
         ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }

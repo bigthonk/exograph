@@ -15,7 +15,7 @@ from Rattle.exo_diff_rt.crate.given use
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
     histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given
 from Rattle.exo_diff_rt.specs use
-    check_hunks_go, line_start, lines_eq, lines_now, nl_count, no_nl, scanned, split_lines
+    search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count, no_nl, scanned, split_lines
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -154,7 +154,8 @@ post-impl-Post-run = record {
   loop-self-2-measure = λ now. now.budget.left;
   loop-self-3 = λ now.
       (now.budget.old.left ≤ now.size_left)
-      × ((0 < now.down_steps) → (now.budget.old.left < now.size_left));
+      × ((0 < now.down_steps) → (now.budget.old.left < now.size_left))
+      × ((now.down_steps ≡ 0) → (now.self.old.hunk ≡ now.self-initial.old.hunk));
   loop-self-3-measure = λ now. now.budget.left;
   loop-self-then-is_modification = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
   loop-self-then-is_modification-measure = λ now. now.budget.left;
@@ -181,9 +182,14 @@ blame-blame_since generics = record {
 
 abbrev pub hunks-raw_diff {𝓁} : hunks-raw_diff-given {𝓁, _}
 hunks-raw_diff = record {
-  loop-prefix = λ now. now.prefix ≤ length now.before.now;
+  loop-prefix = λ now.
+      (now.prefix ≤ length now.before.now) × (now.prefix ≤ length now.after.now)
+      × (take now.prefix now.before.now ≡ take now.prefix now.after.now);
   loop-prefix-measure = λ now. length now.before - now.prefix;
-  loop-suffix = λ now. ⊤;
+  loop-suffix = λ now.
+      (now.prefix + now.suffix ≤ length now.before.now) × (now.prefix + now.suffix ≤ length now.after.now)
+      × (drop (length now.before.now - now.suffix) now.before.now
+          ≡ drop (length now.after.now - now.suffix) now.after.now);
   loop-suffix-measure = λ now. length now.before - now.suffix;
 }
 
@@ -294,17 +300,28 @@ myers-impl-Myers-step = record {
 
 abbrev pub myers-impl-Myers-split {𝓁} : myers-impl-Myers-split-given {𝓁, _}
 myers-impl-Myers-split = record {
-  loop-self = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self = λ now.
+      (now.budget.old.left ≤ now.budget-initial.old.left)
+      × search_ok now.forward.dmin now.forward.kmin now.forward.kmax now.forward.dmax
+      × search_ok now.backward.dmin now.backward.kmin now.backward.kmax now.backward.dmax;
   loop-self-measure = λ now. now.budget.left;
 }
 
 abbrev pub hunks-hunks_of {𝓁} : hunks-hunks_of-given {𝓁, _}
 hunks-hunks_of = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now.
+      (now.i ≤ now.j + length now.removed.now) × (now.j ≤ now.i + length now.added.now)
+      × ((now.i ≤ length now.removed.now) ⊎ (now.j ≤ length now.added.now));
   loop-i-measure = λ now. (2 ^ 64) - now.i;
-  loop-i-2 = λ now. now.b0 ≤ now.i;
+  loop-i-2 = λ now.
+      (now.b0 ≤ now.i)
+      × (now.i ≤ now.j + length now.removed.now) × (now.j ≤ now.i + length now.added.now)
+      × ((now.i ≤ length now.removed.now) ⊎ (now.j ≤ length now.added.now));
   loop-i-2-measure = λ now. length now.removed - now.i;
-  loop-j = λ now. now.a0 ≤ now.j;
+  loop-j = λ now.
+      (now.a0 ≤ now.j)
+      × (now.i ≤ now.j + length now.removed.now) × (now.j ≤ now.i + length now.added.now)
+      × ((now.i ≤ length now.removed.now) ⊎ (now.j ≤ length now.added.now));
   loop-j-measure = λ now. length now.added - now.j;
 }
 
