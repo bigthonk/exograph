@@ -149,10 +149,10 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 36.2 s after
-  the second review fixes, with Rattle's library already in the disk cache. The first
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 16.1 s after
+  the rebase onto main, with Rattle's library already in the disk cache. The first
   proved build of this crate took 56.8 s.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed in 54.5 s (the test itself
-  0.7 s): 36 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed, 0 failed. The
+  test itself took 0.7 s. After the rebase the test result was cached.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`
