@@ -7,6 +7,8 @@
 // The latency is measured twice per call, on the one clock of this machine: from the
 // moment this process read the call's answer, and from the time the server recorded
 // as the call's end (the event's `t`), to the moment the page's trace drawer showed it.
+// Over HTTP the first can be negative: the event can reach the page before this process
+// has read the answer's body.
 
 import type { Page } from '@playwright/test';
 
@@ -85,7 +87,7 @@ test.describe('live agent activity', () => {
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
     } finally {
-      agent.stop();
+      await agent.stop();
       test.info().annotations.push({ type: 'latency (stdio)', description: timings.join('; ') });
     }
     // The drawer names the agent and the transport's call, and opens as the Live trace log.
@@ -95,47 +97,83 @@ test.describe('live agent activity', () => {
     await expect(log).toContainText('search');
   });
 
-  test('an HTTP agent’s calls show in the trace drawer within 500ms, and MCP stays fast', async ({
-    page,
-    world,
-  }) => {
+  test('an HTTP agent’s calls show in the trace drawer within 500ms', async ({ page, world }) => {
     const hosted = await startHosted(world.root);
     const agent = new HttpAgent(hosted.origin, issue(world.root, 'agent:alice-assistant'));
     const timings: string[] = [];
     try {
       await agent.initialize();
-      // MCP call time with nobody watching, then with the page watching.
-      const quiet: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        const t = Date.now();
-        await agent.call('search', { query: `warmup${i}`, scope: ['notes'] });
-        quiet.push(Date.now() - t);
-      }
       await open(page, world.alice, '/atlas');
       await connected(page);
-      const watched: number[] = [];
       for (let i = 0; i < 3; i++) {
         const marker = `httpmarker${i}x${Date.now()}`;
         await watchDrawer(page, [marker]);
-        const t = Date.now();
         await agent.call('search', { query: marker, scope: ['notes'] });
         const answered = Date.now();
-        watched.push(answered - t);
         const seen = await seenAt(page, marker);
         const finished = await finishedAt((r, q) => world.alice.get(r, q), marker);
         timings.push(`answer→drawer ${seen - answered} ms, finish→drawer ${seen - finished} ms`);
         expect(seen - answered).toBeLessThan(BUDGET_MS);
         expect(seen - finished).toBeLessThan(BUDGET_MS);
       }
-      const median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? 0;
-      timings.push(
-        `MCP search median ${median(quiet)} ms unwatched, ${median(watched)} ms watched`,
-      );
-      // Watching must not slow the agent down: within 100ms of the unwatched median.
-      expect(median(watched)).toBeLessThan(median(quiet) + 100);
     } finally {
       await hosted.stop();
       test.info().annotations.push({ type: 'latency (http)', description: timings.join('; ') });
+    }
+  });
+
+  test('watching does not slow MCP calls, over stdio or HTTP', async ({ page, world }) => {
+    const hosted = await startHosted(world.root);
+    const http = new HttpAgent(hosted.origin, issue(world.root, 'agent:alice-assistant'));
+    const agents: Array<{ name: string; call: (query: string) => Promise<unknown> }> = [
+      { name: 'HTTP', call: (query) => http.call('search', { query, scope: ['notes'] }) },
+    ];
+    let stdio: StdioAgent | null = null;
+    const notes: string[] = [];
+    try {
+      await http.initialize();
+      stdio = await StdioAgent.start(world.root, 'agent:alice-assistant', 'person:alice');
+      const viaStdio = stdio;
+      agents.push({
+        name: 'stdio',
+        call: (query) => viaStdio.call('search', { query, scope: ['notes'] }),
+      });
+      /** Milliseconds of `n` searches by each agent, taken in turns. */
+      const times = async (label: string, n: number) => {
+        const out = new Map<string, number[]>(agents.map((a) => [a.name, []]));
+        for (let i = 0; i < n; i++) {
+          for (const agent of agents) {
+            const t = performance.now();
+            await agent.call(`${label}${i}x${Date.now()}`);
+            out.get(agent.name)?.push(performance.now() - t);
+          }
+        }
+        return out;
+      };
+      const median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? 0;
+      await times('warmup', 5);
+      // With nobody watching (the page is blank), then with the atlas and the open trace
+      // drawer on the event stream.
+      const quiet = await times('quiet', 20);
+      await open(page, world.alice, '/atlas');
+      await connected(page);
+      await page.locator('[data-trace-drawer] button').first().click();
+      await expect(page.getByRole('log', { name: 'Live trace' })).toBeVisible();
+      const watched = await times('watched', 20);
+      await expect(page.getByRole('log', { name: 'Live trace' })).toContainText('watched');
+      for (const { name } of agents) {
+        const before = median(quiet.get(name) ?? []);
+        const after = median(watched.get(name) ?? []);
+        notes.push(
+          `${name}: median ${before.toFixed(1)} ms unwatched, ${after.toFixed(1)} ms watched`,
+        );
+        // Within half again the unwatched median, and 10 ms for the noise of a short call.
+        expect(after, `${name} search median while watched`).toBeLessThanOrEqual(before * 1.5 + 10);
+      }
+    } finally {
+      await stdio?.stop();
+      await hosted.stop();
+      test.info().annotations.push({ type: 'MCP call time', description: notes.join('; ') });
     }
   });
 

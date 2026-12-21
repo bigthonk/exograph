@@ -12,6 +12,10 @@ const FRAME_P95_MS = Number(process.env['E2E_FRAME_P95_MS'] ?? 16.7);
 
 interface PerfWindow {
   __exographAtlasPerf?: { frames: number[]; crisp: number[] };
+  /** Input events the page received during the walk. */
+  __e2eEvents?: number;
+  /** Durations of long animation frames (over 50 ms) seen during the walk. */
+  __e2eLong?: number[];
 }
 
 function p95(values: number[]): number {
@@ -19,8 +23,10 @@ function p95(values: number[]): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] ?? 0;
 }
 
+/** The zoom the atlas toolbar shows. */
 async function zoomPercent(page: Page): Promise<number> {
   const text = await page
+    .getByRole('group', { name: 'Atlas controls' })
     .getByText(/^\d+%$/)
     .first()
     .textContent();
@@ -39,6 +45,10 @@ async function openBigVault(page: Page, link: string) {
   ).toBeVisible({ timeout: 30_000 });
   return { tree, vault };
 }
+
+// Playwright's trace snapshots the DOM on every action, on the page's main thread; that
+// would be measured as the atlas's own work.
+test.use({ trace: 'off' });
 
 test.describe('the atlas at 1,200 notes', () => {
   test('lists every readable vault with its count, and loads the big vault in full', async ({
@@ -63,11 +73,36 @@ test.describe('the atlas at 1,200 notes', () => {
     if (!box) throw new Error('no canvas');
     const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.evaluate(() => {
-      const perf = (window as PerfWindow).__exographAtlasPerf;
+      const w = window as PerfWindow;
+      const perf = w.__exographAtlasPerf;
       if (!perf) throw new Error('the atlas frame probe is off');
       perf.frames.length = 0;
       perf.crisp.length = 0;
+      w.__e2eEvents = 0;
+      w.__e2eLong = [];
+      for (const type of ['wheel', 'pointermove', 'pointerdown', 'pointerup', 'keydown']) {
+        window.addEventListener(
+          type,
+          () => {
+            w.__e2eEvents = (w.__e2eEvents ?? 0) + 1;
+          },
+          { capture: true, passive: true },
+        );
+      }
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.__e2eLong?.push(entry.duration);
+      }).observe({ type: 'long-animation-frame' });
     });
+    // The draw is not all of a frame: profile the page's JavaScript (handlers, React, the
+    // draw, GC) over the whole walk. The browser's own rendering is timed beside it.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const busy = async () =>
+      (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration')
+        ?.value ?? 0;
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.start');
+    const busyBefore = await busy();
     const levels: Record<string, number> = {};
     // Fit view, then zoom in step by step through each level of detail, panning at each.
     await page.getByRole('button', { name: 'Fit the atlas' }).click();
@@ -91,20 +126,49 @@ test.describe('the atlas at 1,200 notes', () => {
     for (let i = 0; i < 6; i++) await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Fit the atlas' }).press('Enter');
     await page.waitForTimeout(300);
-    const { frames, crisp } = await page.evaluate(() => {
-      const perf = (window as PerfWindow).__exographAtlasPerf;
-      return { frames: perf?.frames ?? [], crisp: perf?.crisp ?? [] };
+    const mainThreadMs = ((await busy()) - busyBefore) * 1000;
+    const { profile } = await cdp.send('Profiler.stop');
+    const notScript = new Set(['(program)', '(idle)', '(root)']);
+    const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+    const deltas = profile.timeDeltas ?? [];
+    let scriptMs = 0;
+    for (const [i, id] of (profile.samples ?? []).entries()) {
+      const name = nodes.get(id)?.callFrame.functionName ?? '(root)';
+      if (!notScript.has(name)) scriptMs += (deltas[i] ?? 0) / 1000;
+    }
+    await cdp.detach();
+    const { frames, crisp, events, long } = await page.evaluate(() => {
+      const w = window as PerfWindow;
+      const perf = w.__exographAtlasPerf;
+      return {
+        frames: perf?.frames ?? [],
+        crisp: perf?.crisp ?? [],
+        events: w.__e2eEvents ?? 0,
+        long: w.__e2eLong ?? [],
+      };
     });
+    const perEvent = scriptMs / Math.max(events, 1);
     const zooms = Object.values(levels);
     test.info().annotations.push({
       type: 'frames',
-      description: `${frames.length} frames, p95 ${p95(frames).toFixed(2)} ms, max ${Math.max(...frames).toFixed(2)} ms; crisp p95 ${p95(crisp).toFixed(2)} ms; zoom ${Math.min(...zooms)}%..${Math.max(...zooms)}%`,
+      description: `${frames.length} draws, p95 ${p95(frames).toFixed(2)} ms, max ${Math.max(...frames).toFixed(2)} ms; crisp p95 ${p95(crisp).toFixed(2)} ms; zoom ${Math.min(...zooms)}%..${Math.max(...zooms)}%`,
+    });
+    test.info().annotations.push({
+      type: 'main thread',
+      description: `${events} input events: JavaScript ${scriptMs.toFixed(0)} ms (${perEvent.toFixed(2)} ms an event); all main-thread tasks ${mainThreadMs.toFixed(0)} ms, the rest being the browser's own rendering (software, headless); ${long.length} long animation frames${long.length ? ` (max ${Math.max(...long).toFixed(0)} ms)` : ''}`,
     });
     expect(Math.max(...zooms), 'the walk reached the line-mark level (above 120%)').toBeGreaterThan(
       120,
     );
     expect(frames.length).toBeGreaterThan(100);
-    expect(p95(frames)).toBeLessThanOrEqual(FRAME_P95_MS);
+    expect(p95(frames), 'p95 cost of drawing a frame').toBeLessThanOrEqual(FRAME_P95_MS);
+    // Every input event's JavaScript (handlers, React, the draw, GC) fits in a frame on
+    // average, and nothing holds the main thread for a long animation frame. The browser's
+    // rendering is not held to the budget here: headless Chromium on a machine without a
+    // GPU rasterises in software, which says nothing of a person's browser.
+    expect(events, 'the walk sent input events').toBeGreaterThan(300);
+    expect(perEvent, 'JavaScript time per input event').toBeLessThanOrEqual(FRAME_P95_MS);
+    expect(long, 'long animation frames (over 50 ms)').toEqual([]);
   });
 
   test('every pan and zoom action has a keyboard path, and the tree moves by arrows', async ({

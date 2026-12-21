@@ -284,13 +284,57 @@ impl Server {
     }
 }
 
-fn issue(root: &Path, as_: &str) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
+/// Runs a command of the binary to its end, failing the test if it takes longer than
+/// [`ANSWER`] (the child is killed), so a hung command does not hang `cargo test`.
+fn output(command: &mut Command) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        stdout.read_to_end(&mut buf).unwrap();
+        buf
+    });
+    let err = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        stderr.read_to_end(&mut buf).unwrap();
+        buf
+    });
+    let deadline = Instant::now() + ANSWER;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{command:?} did not finish within {ANSWER:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    std::process::Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    }
+}
+
+/// `exograph credential issue --as <as_> [--for <for_>]`: the issued token.
+fn issue(root: &Path, as_: &str, for_: Option<&str>) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exograph"));
+    command
         .args(["credential", "issue", "--root"])
         .arg(root)
-        .args(["--as", as_])
-        .output()
-        .unwrap();
+        .args(["--as", as_]);
+    if let Some(for_) = for_ {
+        command.args(["--for", for_]);
+    }
+    let out = output(&mut command);
     assert!(out.status.success(), "{out:?}");
     let issued: Value = serde_json::from_slice(&out.stdout).unwrap();
     issued["token"].as_str().unwrap().to_string()
@@ -332,6 +376,11 @@ fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 
 /// What the page reads, answer by answer, as `token` on `server`.
 fn page_reads(server: &Server, token: &str) -> BTreeMap<String, Value> {
+    // Each answer must be a 200, so two identical errors never pass for the same memory.
+    fn ok(what: &str, (status, body): (u16, Value)) -> Value {
+        assert_eq!(status, 200, "{what}: {body}");
+        body
+    }
     let mut out = BTreeMap::new();
     for (vault, note) in [
         ("org", "deploys.md"),
@@ -340,37 +389,29 @@ fn page_reads(server: &Server, token: &str) -> BTreeMap<String, Value> {
         ("team/platform", "runbooks/restart.md"),
     ] {
         let args = json!({"vault": vault, "note": note, "verbosity": "detailed"});
-        out.insert(
-            format!("read {vault}/{note}"),
-            server.api(token, "read", &args).1,
-        );
+        let what = format!("read {vault}/{note}");
+        out.insert(what.clone(), ok(&what, server.api(token, "read", &args)));
         let args = json!({"vault": vault, "note": note, "direction": "both"});
-        out.insert(
-            format!("links {vault}/{note}"),
-            server.api(token, "links", &args).1,
-        );
+        let what = format!("links {vault}/{note}");
+        out.insert(what.clone(), ok(&what, server.api(token, "links", &args)));
     }
     for query in ["Thursday", "Hotfixes", "friendly", "kestrelquill"] {
         let args = json!({"query": query, "verbosity": "detailed"});
-        out.insert(
-            format!("search {query}"),
-            server.api(token, "search", &args).1,
-        );
+        let what = format!("search {query}");
+        out.insert(what.clone(), ok(&what, server.api(token, "search", &args)));
+    }
+    let map = server.api(token, "map", &json!({"verbosity": "detailed"}));
+    out.insert("map".into(), ok("map", map));
+    out.insert("graph".into(), ok("graph", server.get(token, "graph", "")));
+    for vault in ["org", "person%2Falice", "team%2Fplatform"] {
+        let what = format!("graph {vault}");
+        let answer = server.get(token, "graph", &format!("vault={vault}"));
+        out.insert(what.clone(), ok(&what, answer));
     }
     out.insert(
-        "map".into(),
-        server
-            .api(token, "map", &json!({"verbosity": "detailed"}))
-            .1,
+        "review".into(),
+        ok("review", server.get(token, "review", "")),
     );
-    out.insert("graph".into(), server.get(token, "graph", "").1);
-    for vault in ["org", "person%2Falice", "team%2Fplatform"] {
-        out.insert(
-            format!("graph {vault}"),
-            server.get(token, "graph", &format!("vault={vault}")).1,
-        );
-    }
-    out.insert("review".into(), server.get(token, "review", "").1);
     out
 }
 
@@ -442,24 +483,24 @@ fn a_ui_write_and_an_agent_write_survive_deleting_the_index() {
     assert!(!record.contains("model:"), "{record}");
 
     // An agent's write through MCP (`exograph call` runs the same tools).
-    let out = Command::new(env!("CARGO_BIN_EXE_exograph"))
-        .args(["call", "--root"])
-        .arg(&root)
-        .args([
-            "--as",
-            "agent:alice-assistant",
-            "--for",
-            "person:alice",
-            "note_append",
-        ])
-        .arg(
-            json!({"vault": "person/alice", "note": "agent-notes.md", "title": "Agent notes",
+    let out = output(
+        Command::new(env!("CARGO_BIN_EXE_exograph"))
+            .args(["call", "--root"])
+            .arg(&root)
+            .args([
+                "--as",
+                "agent:alice-assistant",
+                "--for",
+                "person:alice",
+                "note_append",
+            ])
+            .arg(
+                json!({"vault": "person/alice", "note": "agent-notes.md", "title": "Agent notes",
                    "observations": [{"category": "fact", "text": "The vendor call was friendly",
                                      "provenance": "hunch", "unsourced": "a call"}]})
-            .to_string(),
-        )
-        .output()
-        .unwrap();
+                .to_string(),
+            ),
+    );
     assert!(out.status.success(), "{out:?}");
 
     eventually("both writes are indexed", || {
@@ -501,8 +542,8 @@ fn masked(answer: &(u16, Value), vault: &str) -> (u16, String) {
 fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exist() {
     let (_tmp, root) = root();
     let server = hosted(&root);
-    let bob = issue(&root, "person:bob");
-    let alice = issue(&root, "person:alice");
+    let bob = issue(&root, "person:bob", None);
+    let alice = issue(&root, "person:alice", None);
 
     let hidden = "person/alice";
     let missing = "person/nobody";
@@ -579,14 +620,26 @@ fn the_api_refuses_a_write_that_is_not_a_persons_stated_line() {
     let (status, answer) = ui.api(ui.token(), "note_append", &guess);
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error"]["code"], "invalid_argument");
+    assert!(
+        answer.to_string().contains("observations[0].provenance"),
+        "{answer}"
+    );
     drop(ui);
 
     let server = hosted(&root);
-    let agent = issue(&root, "agent:alice-assistant");
+    // An agent for alice: a chain MCP lets write in her vault, which the UI's rule refuses.
+    let agent = issue(&root, "agent:alice-assistant", Some("person:alice"));
     let mut stated = guess.clone();
     stated["observations"][0]["provenance"] = json!("stated");
     let (status, answer) = server.api(&agent, "note_append", &stated);
     assert_eq!(status, 403, "{answer}");
     assert_eq!(answer["error"]["code"], "refused");
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("the UI writes only as a person"),
+        "{answer}"
+    );
     assert_eq!(vault_files(&root), files, "nothing was written");
 }

@@ -4,7 +4,7 @@
 // directory; nothing is mocked.
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -39,6 +39,16 @@ export function run(args: string[]): string {
 /** A fresh root in its own temporary directory. */
 export function tempRoot(name: string): string {
   return join(mkdtempSync(join(tmpdir(), `exograph-e2e-${name}-`)), 'root');
+}
+
+/** Removes a root made by `tempRoot`, with its temporary directory; stop its servers first. */
+export function removeRoot(root: string): void {
+  rmSync(dirname(root), { recursive: true, force: true });
+}
+
+/** A server's log as it may be shown in an error: without the token of a printed link. */
+function redacted(log: string[]): string {
+  return log.join('\n').replace(/#token=\S+/g, '#token=<redacted>');
 }
 
 /**
@@ -140,11 +150,11 @@ function start(
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`exograph ${args[0] ?? ''} did not start:\n${log.join('\n')}`));
+      reject(new Error(`exograph ${args[0] ?? ''} did not start:\n${redacted(log)}`));
     }, START);
     child.once('exit', (code) => {
       clearTimeout(timer);
-      reject(new Error(`exograph ${args[0] ?? ''} exited (${String(code)}):\n${log.join('\n')}`));
+      reject(new Error(`exograph ${args[0] ?? ''} exited (${String(code)}):\n${redacted(log)}`));
     });
     createInterface({ input: child.stderr }).on('line', (line) => {
       log.push(line);
@@ -300,9 +310,15 @@ export class StdioAgent {
   readonly child: ChildProcess;
   private id = 0;
   private readonly waiting = new Map<number, (message: unknown) => void>();
+  private readonly exit: Promise<void>;
 
   private constructor(child: ChildProcess) {
     this.child = child;
+    this.exit = new Promise((resolveExit) => {
+      child.once('exit', () => {
+        resolveExit();
+      });
+    });
     if (!child.stdout) throw new Error('no standard output');
     createInterface({ input: child.stdout }).on('line', (line) => {
       let message: { id?: number };
@@ -323,11 +339,16 @@ export class StdioAgent {
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     const agent = new StdioAgent(child);
-    await agent.request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'e2e-stdio-agent', version: '1.0.0' },
-    });
+    try {
+      await agent.request('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'e2e-stdio-agent', version: '1.0.0' },
+      });
+    } catch (error) {
+      await agent.stop();
+      throw error;
+    }
     agent.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     return agent;
   }
@@ -340,6 +361,7 @@ export class StdioAgent {
     const id = ++this.id;
     return new Promise((resolvePromise, reject) => {
       const timer = setTimeout(() => {
+        this.child.kill('SIGKILL');
         reject(new Error(`no answer to ${method}`));
       }, START);
       this.waiting.set(id, (message) => {
@@ -355,8 +377,13 @@ export class StdioAgent {
     return this.request('tools/call', { name, arguments: args });
   }
 
-  stop(): void {
+  /** Ends the session (stdin closed, SIGTERM) and waits for the server to exit. */
+  async stop(): Promise<void> {
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
     this.child.stdin?.end();
     this.child.kill('SIGTERM');
+    const timer = setTimeout(() => this.child.kill('SIGKILL'), 10_000);
+    await this.exit;
+    clearTimeout(timer);
   }
 }

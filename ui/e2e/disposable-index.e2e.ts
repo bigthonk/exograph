@@ -7,16 +7,29 @@
 // Issue 34: "Disposable index invariant holds: deleting and rebuilding the SQLite index
 // loses no durable vault data."
 
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { vaultDigest } from './support/disk.ts';
-import { type UiServer, StdioAgent, makeFixtureRoot, startUi } from './support/exograph.ts';
+import {
+  type UiServer,
+  StdioAgent,
+  makeFixtureRoot,
+  removeRoot,
+  startUi,
+} from './support/exograph.ts';
 import { expect, test } from './support/test.ts';
 import { AI_LINES, HANDBOOK } from './support/vaults.ts';
 
-/** What the page reads, per route: compared before and after the rebuild. */
+/**
+ * What the page reads, per route: compared before and after the rebuild. Each answer
+ * must be a 200, so two identical errors never pass for the same memory.
+ */
 async function answers(server: UiServer) {
+  const ok = ({ status, body }: { status: number; body: unknown }, what: string) => {
+    expect(status, `${what} answers 200: ${JSON.stringify(body)}`).toBe(200);
+    return body;
+  };
   const notes: Array<[string, string]> = [
     ['org', HANDBOOK.path],
     ['org', 'handbook/oncall.md'],
@@ -27,29 +40,37 @@ async function answers(server: UiServer) {
   ];
   const out: Record<string, unknown> = {};
   for (const [vault, note] of notes) {
-    out[`read ${vault}/${note}`] = (
-      await server.api('read', { vault, note, verbosity: 'detailed' })
-    ).body;
-    out[`links ${vault}/${note}`] = (
-      await server.api('links', { vault, note, direction: 'both' })
-    ).body;
+    out[`read ${vault}/${note}`] = ok(
+      await server.api('read', { vault, note, verbosity: 'detailed' }),
+      `read ${vault}/${note}`,
+    );
+    out[`links ${vault}/${note}`] = ok(
+      await server.api('links', { vault, note, direction: 'both' }),
+      `links ${vault}/${note}`,
+    );
   }
-  out['search'] = (
-    await server.api('search', { query: 'Kestrelquill', verbosity: 'detailed' })
-  ).body;
-  out['search human'] = (
-    await server.api('search', { query: 'Hotfixes', verbosity: 'detailed' })
-  ).body;
-  out['search agent'] = (
-    await server.api('search', { query: 'friendly', verbosity: 'detailed' })
-  ).body;
-  out['search all'] = (await server.api('search', { query: 'platformword', limit: 50 })).body;
-  out['graph'] = (await server.get('graph')).body;
+  out['search'] = ok(
+    await server.api('search', { query: 'Kestrelquill', verbosity: 'detailed' }),
+    'search',
+  );
+  out['search human'] = ok(
+    await server.api('search', { query: 'Hotfixes', verbosity: 'detailed' }),
+    'search human',
+  );
+  out['search agent'] = ok(
+    await server.api('search', { query: 'friendly', verbosity: 'detailed' }),
+    'search agent',
+  );
+  out['search all'] = ok(
+    await server.api('search', { query: 'platformword', limit: 50 }),
+    'search all',
+  );
+  out['graph'] = ok(await server.get('graph'), 'graph');
   for (const vault of ['org', 'person/alice', 'team/platform']) {
-    out[`graph ${vault}`] = (await server.get('graph', { vault })).body;
+    out[`graph ${vault}`] = ok(await server.get('graph', { vault }), `graph ${vault}`);
   }
-  out['review'] = (await server.get('review')).body;
-  out['map'] = (await server.api('map', { verbosity: 'detailed' })).body;
+  out['review'] = ok(await server.get('review'), 'review');
+  out['map'] = ok(await server.api('map', { verbosity: 'detailed' }), 'map');
   return out;
 }
 
@@ -91,20 +112,23 @@ test('deleting the index and rebuilding it loses nothing a person or an agent wr
     });
     expect(human.status).toBe(200);
     const agent = await StdioAgent.start(root, 'agent:alice-assistant', 'person:alice');
-    await agent.call('note_append', {
-      vault: 'person/alice',
-      note: 'agent-notes.md',
-      title: 'Agent notes',
-      observations: [
-        {
-          category: 'fact',
-          text: 'The vendor call was friendly',
-          provenance: 'hunch',
-          sources: [{ title: 'Vendor call 2026-12-04' }],
-        },
-      ],
-    });
-    agent.stop();
+    try {
+      await agent.call('note_append', {
+        vault: 'person/alice',
+        note: 'agent-notes.md',
+        title: 'Agent notes',
+        observations: [
+          {
+            category: 'fact',
+            text: 'The vendor call was friendly',
+            provenance: 'hunch',
+            sources: [{ title: 'Vendor call 2026-12-04' }],
+          },
+        ],
+      });
+    } finally {
+      await agent.stop();
+    }
     // Both writes indexed before anything is compared.
     await expect
       .poll(
@@ -135,7 +159,8 @@ test('deleting the index and rebuilding it loses nothing a person or an agent wr
 
     // Delete the whole index while no server runs, then start a new one: it rebuilds.
     await ui.stop();
-    rmSync(join(root, 'index'), { recursive: true, force: true });
+    expect(existsSync(join(root, 'index')), 'the index is where the test deletes it').toBe(true);
+    rmSync(join(root, 'index'), { recursive: true });
     ui = await startUi(root, 'person:alice');
     await indexed(ui, notes);
 
@@ -153,5 +178,6 @@ test('deleting the index and rebuilding it loses nothing a person or an agent wr
     await expect(page.getByRole('treeitem', { name: /^team\/platform, 40 notes/ })).toBeVisible();
   } finally {
     await ui.stop();
+    removeRoot(root);
   }
 });

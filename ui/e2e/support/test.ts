@@ -8,7 +8,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { type Page, expect, test as base } from '@playwright/test';
 
-import { type UiServer, makeFixtureRoot, startUi } from './exograph.ts';
+import { type UiServer, makeFixtureRoot, removeRoot, startUi } from './exograph.ts';
 
 export interface World {
   root: string;
@@ -26,10 +26,17 @@ export const test = base.extend<Fixtures, { world: World }>({
     // eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
     async ({}, use, workerInfo) => {
       const root = makeFixtureRoot(`w${workerInfo.workerIndex}`);
-      const alice = await startUi(root, 'person:alice');
-      const bob = await startUi(root, 'person:bob');
-      await use({ root, alice, bob });
-      await Promise.all([alice.stop(), bob.stop()]);
+      const servers: UiServer[] = [];
+      try {
+        const alice = await startUi(root, 'person:alice');
+        servers.push(alice);
+        const bob = await startUi(root, 'person:bob');
+        servers.push(bob);
+        await use({ root, alice, bob });
+      } finally {
+        await Promise.all(servers.map((server) => server.stop()));
+        removeRoot(root);
+      }
     },
     { scope: 'worker', timeout: 120_000 },
   ],
@@ -104,17 +111,26 @@ export async function expectAccessible(page: Page, what: string): Promise<void> 
   expect.soft(found, `axe on ${what}`).toEqual([]);
 }
 
-/** Text of every `/api/*` answer the page received from here on, for leak checks. */
-export function recordApi(page: Page): { bodies: string[]; urls: string[] } {
-  const seen = { bodies: [] as string[], urls: [] as string[] };
+/** Every `/api/*` answer the page receives from here on, for leak checks. */
+export interface ApiRecord {
+  /** Waits for the bodies of every answer seen so far, each with its URL. */
+  answers(): Promise<Array<{ url: string; body: string }>>;
+}
+
+/** Records the `/api/*` answers the page receives (not the event stream), with their bodies. */
+export function recordApi(page: Page): ApiRecord {
+  const pending: Array<Promise<{ url: string; body: string }>> = [];
   page.on('response', (response) => {
     const url = new URL(response.url());
     if (!url.pathname.startsWith('/api/') || url.pathname === '/api/events') return;
-    seen.urls.push(url.pathname + url.search);
-    response.text().then(
-      (text) => seen.bodies.push(text),
-      () => undefined,
+    const where = url.pathname + url.search;
+    pending.push(
+      response.text().then(
+        (body) => ({ url: where, body }),
+        // The page navigated away before the body was read: nothing reached it.
+        () => ({ url: where, body: '' }),
+      ),
     );
   });
-  return seen;
+  return { answers: () => Promise.all(pending) };
 }

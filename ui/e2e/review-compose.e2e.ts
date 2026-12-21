@@ -8,8 +8,8 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
-import { issue, makeFixtureRoot, startHosted, startUi } from './support/exograph.ts';
-import type { UiServer } from './support/exograph.ts';
+import { issue, makeFixtureRoot, removeRoot, startHosted, startUi } from './support/exograph.ts';
+import type { Server, UiServer } from './support/exograph.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 import { expect, open, test } from './support/test.ts';
 
@@ -165,135 +165,163 @@ test.describe('Review triage', () => {
   });
 });
 
+/**
+ * A root of its own for each writing test, with alice's `exograph ui`: the writes change
+ * the review queues and the notes, which the other journeys read from the shared root.
+ */
+const writes = test.extend<{ desk: { root: string; alice: UiServer } }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
+  desk: async ({}, use, testInfo) => {
+    const root = makeFixtureRoot(`write${testInfo.workerIndex}`, { atlasNotes: 3 });
+    try {
+      const alice = await startUi(root, 'person:alice');
+      try {
+        await use({ root, alice });
+      } finally {
+        await alice.stop();
+      }
+    } finally {
+      removeRoot(root);
+    }
+  },
+});
+
 test.describe('human writes from the browser', () => {
-  test('Supersede on an AI #inferred line appends one #stated [supersedes] line under alice', async ({
-    page,
-    world,
-  }) => {
-    const vault = 'person/alice';
-    const path = 'vendor-shortlist.md';
-    const before = noteLines(world.root, vault, path);
-    const original = before.find((l) => l.includes(AI_LINES.vendor)) ?? '';
-    expect(original).toContain('#inferred');
+  writes(
+    'Supersede on an AI #inferred line appends one #stated [supersedes] line under alice',
+    async ({ page, desk }) => {
+      const vault = 'person/alice';
+      const path = 'vendor-shortlist.md';
+      const before = noteLines(desk.root, vault, path);
+      const original = before.find((l) => l.includes(AI_LINES.vendor)) ?? '';
+      expect(original).toContain('#inferred');
 
-    const sessions = watchSessions(page);
-    await open(page, world.alice, '/review?kind=inference');
-    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Writing as person:alice');
-    // The draft names the line it replaces, and the original's source is offered unchecked.
-    const text = dialog.getByRole('textbox', { name: /^Text/ });
-    await expect(text).toHaveValue(/\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/);
-    const pointer =
-      /\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/.exec(await text.inputValue())?.[0] ?? '';
-    const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
-    await expect(source).not.toBeChecked();
-    await source.check();
-    await text.fill(`Kestrelquill is the second cheapest, per the call ${pointer}`);
-    await text.press('ControlOrMeta+Enter');
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
+      const sessions = watchSessions(page);
+      await open(page, desk.alice, '/review?kind=inference');
+      await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('Writing as person:alice');
+      // The draft names the line it replaces, and the original's source is offered unchecked.
+      const text = dialog.getByRole('textbox', { name: /^Text/ });
+      await expect(text).toHaveValue(/\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/);
+      const pointer =
+        /\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/.exec(await text.inputValue())?.[0] ?? '';
+      const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
+      await expect(source).not.toBeChecked();
+      await source.check();
+      await text.fill(`Kestrelquill is the second cheapest, per the call ${pointer}`);
+      await text.press('ControlOrMeta+Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
 
-    const line = expectHumanLine(world.root, vault, path, before, 'supersedes');
-    await expectWriteSession(world.alice, sessions);
-    expect(line).toContain(pointer);
-    expect(line).toContain('src:[[Vendor call 2026-12-04]]');
-    // The original stays, and leaves the queue once the index has the pointer.
-    expect(noteLines(world.root, vault, path)).toContain(original);
-    await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
-  });
+      const line = expectHumanLine(desk.root, vault, path, before, 'supersedes');
+      await expectWriteSession(desk.alice, sessions);
+      expect(line).toContain(pointer);
+      expect(line).toContain('src:[[Vendor call 2026-12-04]]');
+      // The original stays, and leaves the queue once the index has the pointer.
+      expect(noteLines(desk.root, vault, path)).toContain(original);
+      await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
+    },
+  );
 
-  test('Correct on a line with no provenance tag, with an unsourced marker, by keyboard', async ({
-    page,
-    world,
-  }) => {
-    const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
-    const sessions = watchSessions(page);
-    await open(page, world.alice, '/review?kind=defect');
-    await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).focus();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    const append = dialog.getByRole('button', { name: 'Append' });
-    // No evidence yet: Append stays aria-disabled, with its reason, and in the tab order.
-    await expect(append).toHaveAttribute('aria-disabled', 'true');
-    await dialog.getByRole('radio', { name: 'Unsourced' }).focus();
-    await page.keyboard.press('Space');
-    await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
-    await page.keyboard.press('Tab');
-    await expect(dialog.getByRole('textbox', { name: 'Where the owner stated it' })).toBeFocused();
-    await page.keyboard.type('on-call handover, 2026-12-21');
-    await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(dialog).toHaveCount(0);
-    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
-    await expectWriteSession(world.alice, sessions);
-    expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
-  });
+  writes(
+    'Correct on a line with no provenance tag, with an unsourced marker, by keyboard',
+    async ({ page, desk }) => {
+      const before = noteLines(desk.root, DEFECT.vault, DEFECT.path);
+      const sessions = watchSessions(page);
+      await open(page, desk.alice, '/review?kind=defect');
+      await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).focus();
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      const append = dialog.getByRole('button', { name: 'Append' });
+      // No evidence yet: Append stays aria-disabled, with its reason, and in the tab order.
+      await expect(append).toHaveAttribute('aria-disabled', 'true');
+      await dialog.getByRole('radio', { name: 'Unsourced' }).focus();
+      await page.keyboard.press('Space');
+      await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
+      await page.keyboard.press('Tab');
+      await expect(
+        dialog.getByRole('textbox', { name: 'Where the owner stated it' }),
+      ).toBeFocused();
+      await page.keyboard.type('on-call handover, 2026-12-21');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(dialog).toHaveCount(0);
+      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
+      await expectWriteSession(desk.alice, sessions);
+      expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
+    },
+  );
 
-  test('Endorse on an AI #hunch line appends a #stated [endorsed] line', async ({
-    page,
-    world,
-  }) => {
-    const path = 'handbook/release-train.md';
-    const before = noteLines(world.root, 'org', path);
-    const sessions = watchSessions(page);
-    await open(page, world.alice, '/review?kind=inference');
-    await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
-    const dialog = page.getByRole('dialog');
-    await evidence(dialog, 'Unsourced');
-    await dialog
-      .getByRole('textbox', { name: 'Where the owner stated it' })
-      .fill('release planning, 2026-12-21');
-    await dialog.getByRole('button', { name: 'Append' }).click();
-    await expect(dialog).toHaveCount(0);
-    const line = expectHumanLine(world.root, 'org', path, before, 'endorsed');
-    await expectWriteSession(world.alice, sessions);
-    expect(line).toContain('[[Release train#^');
-  });
+  writes(
+    'Endorse on an AI #hunch line appends a #stated [endorsed] line',
+    async ({ page, desk }) => {
+      const path = 'handbook/release-train.md';
+      const before = noteLines(desk.root, 'org', path);
+      const sessions = watchSessions(page);
+      await open(page, desk.alice, '/review?kind=inference');
+      await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
+      const dialog = page.getByRole('dialog');
+      await evidence(dialog, 'Unsourced');
+      await dialog
+        .getByRole('textbox', { name: 'Where the owner stated it' })
+        .fill('release planning, 2026-12-21');
+      await dialog.getByRole('button', { name: 'Append' }).click();
+      await expect(dialog).toHaveCount(0);
+      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      await expectWriteSession(desk.alice, sessions);
+      expect(line).toContain('[[Release train#^');
+    },
+  );
 
-  test('New observation from the Inspector, by keyboard: one #stated line on disk under alice', async ({
-    page,
-    world,
-  }) => {
-    const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
-    const sessions = watchSessions(page);
-    // The tab reads another note first, in its browse session; the write's read-set
-    // must not hold it.
-    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(HANDBOOK.path)}`);
-    await expect(page.getByRole('listbox').first()).toContainText(HANDBOOK.line);
-    await page.goto(world.alice.link(`/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`));
-    await expect(page.getByRole('listbox').first()).toBeVisible();
-    await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
-    await page.keyboard.press('n');
-    const dialog = page.getByRole('dialog', { name: 'New observation' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Writing as person:alice');
-    await dialog.getByRole('combobox', { name: 'Category' }).fill('fact');
-    await dialog.getByRole('textbox', { name: /^Text/ }).fill('The rota handover is at nine');
-    await evidence(dialog, 'Unsourced');
-    await dialog
-      .getByRole('textbox', { name: 'Where the owner stated it' })
-      .fill('on-call handover, 2026-12-21');
-    await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(dialog).toHaveCount(0);
-    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'fact', [
-      HANDBOOK.path,
-    ]);
-    await expectWriteSession(world.alice, sessions);
-    expect(line).toContain('The rota handover is at nine #stated');
-    // The page shows the new line, provisionally, until the index has it.
-    await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
-  });
+  writes(
+    'New observation from the Inspector, by keyboard: one #stated line on disk under alice',
+    async ({ page, desk }) => {
+      const before = noteLines(desk.root, DEFECT.vault, DEFECT.path);
+      const sessions = watchSessions(page);
+      // The tab reads another note first, in its browse session; the write's read-set
+      // must not hold it.
+      await open(page, desk.alice, `/inspect?vault=org&note=${encodeURIComponent(HANDBOOK.path)}`);
+      await expect(page.getByRole('listbox').first()).toContainText(HANDBOOK.line);
+      await page.goto(
+        desk.alice.link(`/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`),
+      );
+      await expect(page.getByRole('listbox').first()).toBeVisible();
+      await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
+      await page.keyboard.press('n');
+      const dialog = page.getByRole('dialog', { name: 'New observation' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('Writing as person:alice');
+      await dialog.getByRole('combobox', { name: 'Category' }).fill('fact');
+      await dialog.getByRole('textbox', { name: /^Text/ }).fill('The rota handover is at nine');
+      await evidence(dialog, 'Unsourced');
+      await dialog
+        .getByRole('textbox', { name: 'Where the owner stated it' })
+        .fill('on-call handover, 2026-12-21');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(dialog).toHaveCount(0);
+      const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'fact', [
+        HANDBOOK.path,
+      ]);
+      await expectWriteSession(desk.alice, sessions);
+      expect(line).toContain('The rota handover is at nine #stated');
+      // The page shows the new line, provisionally, until the index has it.
+      await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
+    },
+  );
 });
 
 test.describe('the write rule on the server', () => {
   test('refuses a write the UI must never make: another provenance, or an agent', async () => {
     const root = makeFixtureRoot('refuse', { atlasNotes: 3 });
     const before = vaultDigest(root);
-    const alice = await startUi(root, 'person:alice');
-    const hosted = await startHosted(root);
+    const servers: Server[] = [];
     try {
+      const alice = await startUi(root, 'person:alice');
+      servers.push(alice);
+      const hosted = await startHosted(root);
+      servers.push(hosted);
       const guess = {
         vault: 'person/alice',
         note: 'guess.md',
@@ -303,6 +331,9 @@ test.describe('the write rule on the server', () => {
         ],
       };
       const asPerson = await alice.api('note_append', guess);
+      expect(asPerson.status).toBe(400);
+      expect(JSON.stringify(asPerson.body)).toContain('observations[0].provenance');
+      // An agent for alice: a chain MCP lets write in her vault, which the UI's rule refuses.
       const agentToken = issue(root, 'agent:alice-assistant', 'person:alice');
       const asAgent = await fetch(`${hosted.origin}/api/note_append`, {
         method: 'POST',
@@ -312,11 +343,12 @@ test.describe('the write rule on the server', () => {
           observations: [{ ...guess.observations[0], provenance: 'stated' }],
         }),
       });
-      expect(asPerson.status).toBe(400);
       expect(asAgent.status).toBe(403);
+      expect(await asAgent.text()).toContain('the UI writes only as a person');
       expect(vaultDigest(root), 'nothing was written').toEqual(before);
     } finally {
-      await Promise.all([alice.stop(), hosted.stop()]);
+      await Promise.all(servers.map((server) => server.stop()));
+      removeRoot(root);
     }
   });
 });

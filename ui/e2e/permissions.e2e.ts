@@ -66,7 +66,7 @@ async function aliceAgentWorks(root: string) {
     await agent.call('read', { vault: 'team/platform', note: 'services/note-0000.md' });
     await agent.call('links', { vault: 'person/alice', note: 'vendors.md' });
   } finally {
-    agent.stop();
+    await agent.stop();
   }
 }
 
@@ -109,9 +109,9 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     await page.waitForTimeout(1500);
     expectNoSecret(await page.locator('body').innerText(), 'the page with the trace open');
     await expect(page.locator('[data-trace-drawer]')).not.toContainText('alice-assistant');
-    expect(seen.urls.length).toBeGreaterThan(5);
-    for (const [i, body] of seen.bodies.entries())
-      expectNoSecret(body, `answer ${seen.urls[i] ?? i}`);
+    const answers = await seen.answers();
+    expect(answers.filter((a) => a.body !== '').length).toBeGreaterThan(5);
+    for (const { url, body } of answers) expectNoSecret(body, `answer ${url}`);
     // The same page, as alice, does show her vaults: the check is not vacuous.
     await open(page, world.alice, '/atlas');
     await expect(page.getByRole('treeitem', { name: /^person\/alice/ })).toBeVisible();
@@ -132,8 +132,7 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     const bobAgent = await StdioAgent.start(world.root, 'agent:bob-assistant', 'person:bob');
     const own = await readEvents(world.bob, 1000, async () => {
       await bobAgent.call('search', { query: 'ledgerword', scope: ['notes'] });
-    });
-    bobAgent.stop();
+    }).finally(() => bobAgent.stop());
     expect(own).toContain('bob-assistant');
     expectNoSecret(own, "bob's event stream with his own agent");
   });
@@ -160,8 +159,8 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
     const hidden = await world.bob.get('graph', { vault: 'person/alice' });
     const none = await world.bob.get('graph', { vault: 'person/nobody' });
     expect(hidden.status).toBe(none.status);
-    expect(JSON.stringify(hidden.body).replace('person/alice', 'X')).toBe(
-      JSON.stringify(none.body).replace('person/nobody', 'X'),
+    expect(JSON.stringify(hidden.body).replaceAll('person/alice', 'X')).toBe(
+      JSON.stringify(none.body).replaceAll('person/nobody', 'X'),
     );
     for (const route of ['session', 'graph', 'review', 'trace']) {
       const { status, body } = await world.bob.get(route);
@@ -187,7 +186,9 @@ test.describe('a person who cannot read a vault sees nothing of it', () => {
       await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
       await expect(page.getByRole('treeitem', { name: /^team\/finance/ })).toBeVisible();
       await walkEveryView(page);
-      for (const body of seen.bodies) expectNoSecret(body, 'a hosted answer');
+      const answers = await seen.answers();
+      expect(answers.filter((a) => a.body !== '').length).toBeGreaterThan(5);
+      for (const { url, body } of answers) expectNoSecret(body, `hosted answer ${url}`);
       // A wrong token is refused and says so; the field stays, and nothing is shown.
       const other = await page.context().newPage();
       await other.goto(`${hosted.origin}/atlas`);

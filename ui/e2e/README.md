@@ -26,6 +26,9 @@ binary built elsewhere; the setup refuses a binary without the UI built in, whic
 The report, traces and screenshots of failures go to `target/ui-e2e/` at the
 repository root (`results.json`, `report/`, `artifacts/`). Timings and measurements
 (frame times, live latency, bytes sent) are annotations on each test in the report.
+The traces and the HTML report hold the sign-in links of the servers a run started,
+tokens included: they are good only on loopback and only while that run lasts, but share
+the annotations or a summary, never the traces or the report.
 
 | Variable           | Does                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------- |
