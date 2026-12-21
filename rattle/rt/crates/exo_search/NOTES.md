@@ -21,11 +21,11 @@ crate that is not marked total. Each such function names its callee in its modul
 | `#[partial]` here | because of |
 |---|---|
 | `text_batch`, `memory_index` (`index.rt`) | `exo_text_rt`'s `Batch::new`, `add`, `remove`, `is_empty`, `encode`, `TrigramIndex::from_files` |
-| `collect` (`collect.rt`) | `exo_text_rt`'s `plan::plan` and `TrigramIndex::candidates` |
+| `collect` (`collect.rt`) | `exo_text_rt`'s `plan::plan`, `TrigramIndex::candidates` and `IndexError`'s derived `Debug` |
 | `Matcher::new`, `with_options`, `regex_error_text` (`matcher.rt`) | `exo_regex_rt`'s `Error` `Display` (Rust-dialect `error.rt`) |
 | `search` (`hits.rt`) | `Matcher::with_options` and `collect` |
 | the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derives on `Pattern`, `CodeSearch` and `Group` |
-| `repo.rt`, the IO edge | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` |
+| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`; `RepoSource`, `RepoError` and `RepoSearch` are `#[partial]` types since dropping a `Repo` or an `exo_git_rt::Error` may do IO |
 | hand-written `Debug` impls | `std::fmt` |
 
 Functions that read contents through `BlobSource::read`, which may do IO, are
@@ -51,9 +51,9 @@ repository test compares the two graphs by their encodings.
 | `order.rt` | paging, the served order of hits and groups | plain, total |
 | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
-| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; partial (`exo_text_rt` batches) |
+| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | plain; `is_text` total, `text_batch` and `memory_index` partial (`exo_text_rt` batches) |
 | `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate`, `definition_line` total, `collect` partial |
-| `hits.rt` | `search`: order, page, hits, groups | plain; `order`, `score_share`, `hits`, `group_counts`, `validate` total, `search` partial |
+| `hits.rt` | `search`: order, page, hits, groups | plain; `order`, `score_share`, `hits`, `group_counts`, `validate`, `Request::new` total; `search` and the `Request`/`SearchResult` derives partial |
 | `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | plain; the IO edge, partial |
 
 `index.rt`, `collect.rt` and `hits.rt` call the proved modules for every decision they make (the expressions,
@@ -66,8 +66,9 @@ which required-literal set to keep), so those decisions carry the proofs.
 is left open, no contract was weakened to close one, and nothing uses `proved = False`,
 `unproved` or an axiom.
 
-- **Totality of the plain modules, and so of query parsing.** The crate is `#![total]`.
-  In the plain modules no function panics, every loop ends (each `while` and `for` has a
+- **Totality of the total functions, and so of query parsing.** The crate is
+  `#![total]`. In every function not marked `#[partial]` (see Layout) nothing panics,
+  every loop ends (each `while` and `for` has a
   measure or an invariant in `proofs/Invariants.antt`) and every `+`, `-`, `*`, cast,
   index and slice is a proof obligation, so nothing overflows and **nothing reads out of
   bounds** on any input. That covers parsing a query (`query_words`, `expressions`,
@@ -175,9 +176,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   does not print an error and is total.
 - **The search pipeline is proved safe, not correct.** `annotate`, `order`,
   `score_share`, `hits`, `group_counts` and `validate` are total: nothing panics,
-  overflows or reads out of bounds, and every loop ends. `text_batch`, `collect` and
-  `search` are plain but partial (see Layout), so their arithmetic and indexing are
-  still proved in bounds, but not that they end. None of them has a contract of what
+  overflows or reads out of bounds, and every loop ends. `text_batch`,
+  `memory_index`, `collect`, `search` and the `repo.rt` functions are plain but
+  partial (see Layout), so their arithmetic and indexing are still proved in bounds,
+  but not that they end. None of them has a contract of what
   it returns. A spec of `search` as a whole (candidates → verified lines → order →
   page) would need contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
 - **`score_share`** divides on `MaybeNan` (no precondition, so a NaN share is allowed
@@ -299,7 +301,8 @@ All give the same results on the same inputs; the differential tests check it.
   `PathGlob::matches` keeps.
 - `specs/Required.antt`: `shortest`, `prefers` and `kept`.
 - `proofs/Invariants.antt`: invariants and measures of the loops of `glob`, `lines`,
-  `needle`, `query`, `order`, `places`, `required` and `matcher`.
+  `needle`, `query`, `order`, `places`, `required`, `matcher` and `collect`
+  (`annotate`).
 - `proofs/Order.antt`: `key_le-refl`, `key_le-antisym`, `sorted-tail`, `head-least`,
   `heads-equal`, `sorted-unique`.
 - `proofs/Glob.antt`: the flag row means the recursive glob, and a finished reading
@@ -311,7 +314,8 @@ All give the same results on the same inputs; the differential tests check it.
 
 - A `derive(Debug)` on a type with a field from a Rust-dialect crate "may do any IO", so
   in a `#![total]` crate it does not build; `#[partial]` on the type fixes it for
-  derived impls but is refused on a generic struct with no derives (`CodeIndex<S>`), and
+  derived impls but was refused on a generic struct with no derives (`CodeIndex<S>`,
+  which now derives `Drop` and needs no mark), and
   `#[unconfined]` is not accepted on a type at all (on a `Copy` type it gave an
   unrelated `false ≡ true` error). Hand-written `Debug` impls marked
   `#[partial] #[unconfined]` work; `core::fmt` is not in scope there, `std::fmt` is.

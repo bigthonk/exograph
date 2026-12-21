@@ -8,8 +8,9 @@
 //!
 //! Plain Rattle. `annotate`, `definition_line` and `span_of` are total. `collect` reads
 //! contents through `BlobSource::read`, which may do IO, so it is `#[unconfined]`; it
-//! is `#[partial]` only because `exo_text_rt`'s `plan::plan` and
-//! `TrigramIndex::candidates` are not marked total. Ranking rows and verification types
+//! is `#[partial]` only because `exo_text_rt`'s `plan::plan`,
+//! `TrigramIndex::candidates` and `IndexError`'s derived `Debug` (printed when the index
+//! cannot be read) are not marked total. Ranking rows and verification types
 //! are `exo_text_rt`. The lookups it makes go through the total functions of
 //! `places.rt`.
 
@@ -252,7 +253,11 @@ pub fn collect<S: Source, B: BlobSource>(
             Some(lang) => Some(lang.name()),
             None => None,
         };
-        if meta.class != TextClass::Text || !lang_passes(&query.langs, lang) {
+        let text_class = match meta.class {
+            TextClass::Text => true,
+            _ => false,
+        };
+        if !text_class || !lang_passes(&query.langs, lang) {
             continue;
         }
         if let Some(candidates) = &candidates {

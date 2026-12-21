@@ -5,8 +5,10 @@
 //! trigram index, so it is `#[unconfined]`. It is `#[partial]` because what it calls is:
 //! `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob` and `blob_size`,
 //! `exo_code_rt::index_commit` (which parses with the Rust `exo_syntax`), and
-//! `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. The batch it commits is the one
-//! `index::text_batch` makes.
+//! `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. `RepoSource`, `RepoError` and
+//! `RepoSearch` are `#[partial]` types, since dropping a `Repo` or an `exo_git_rt::Error`
+//! may do IO; `RepoSource::new`, `cached_bytes` and `clear_cache` are total. The batch
+//! it commits is the one `index::text_batch` makes.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -38,22 +40,16 @@ pub struct RepoSource {
 impl RepoSource {
     /// `cache_budget` bytes of contents are kept; 0 keeps none. Once full, nothing
     /// more is kept: contents never change under their id, so nothing goes stale.
-    #[partial]
-    #[unconfined]
     pub fn new(repo: Repo, cache_budget: u64) -> RepoSource {
         RepoSource { repo, cache: BTreeMap::new(), cached_bytes: 0, cache_budget }
     }
 
     /// The bytes of contents held in memory.
-    #[partial]
-    #[unconfined]
     pub fn cached_bytes(&self) -> u64 {
         self.cached_bytes
     }
 
     /// Forgets the contents held in memory.
-    #[partial]
-    #[unconfined]
     pub fn clear_cache(&mut self) {
         self.cache.clear();
         self.cached_bytes = 0;
