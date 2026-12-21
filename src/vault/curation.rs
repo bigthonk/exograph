@@ -386,6 +386,7 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Accepted", &loaded)?,
             };
+            require_current_drift_anchors(ctx, &loaded, &text)?;
             endorse(
                 ctx,
                 &triage.line,
@@ -399,12 +400,7 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Dismissed", &loaded)?,
             };
-            if line_has_open_drift(ctx, &loaded)? && !text_clears_drift(ctx, &loaded, &text)? {
-                return Err(Error::invalid(
-                    "line",
-                    "a drifted line is dismissed only by an endorsement whose anchors are current; otherwise correct it",
-                ));
-            }
+            require_current_drift_anchors(ctx, &loaded, &text)?;
             endorse(
                 ctx,
                 &triage.line,
@@ -807,6 +803,20 @@ fn line_has_open_drift(ctx: &Ctx, loaded: &LoadedLine) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// An endorsement of a drifted line must carry a current anchor for every
+/// drifted target. Otherwise the write would clear a defect or an inference
+/// while asserting the claim at a commit the person has not confirmed, and
+/// the drift item would stay.
+fn require_current_drift_anchors(ctx: &Ctx, loaded: &LoadedLine, text: &str) -> Result<()> {
+    if line_has_open_drift(ctx, loaded)? && !text_clears_drift(ctx, loaded, text)? {
+        return Err(Error::invalid(
+            "line",
+            "a drifted line is endorsed only when the text carries a current anchor for every drifted target; otherwise correct it",
+        ));
+    }
+    Ok(())
 }
 
 /// True when `text` carries a current anchor for every drifted target of `loaded`,

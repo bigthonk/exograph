@@ -561,6 +561,22 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_dismissed_with_a_current_an
     )
     .unwrap_err();
     assert_eq!(refused.code(), "invalid_argument");
+    let accepted = triage(
+        &mut alex,
+        &Triage {
+            line: LineRef {
+                vault: VAULT.into(),
+                note: PRICING.into(),
+                line_id: line_id.clone(),
+            },
+            action: TriageAction::Accept,
+            text: Some(format!("Accepted [[Pricing#^{line_id}]]")),
+            evidence: unsourced_evidence(),
+            expected_checksum: checksum.clone(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(accepted.code(), "invalid_argument");
 
     let head = fx.repo.head();
     let dismissed = triage(
