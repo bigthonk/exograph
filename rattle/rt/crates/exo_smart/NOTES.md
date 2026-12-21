@@ -331,6 +331,10 @@ loopback servers), plus:
   read gives the same lines and body, and one that is always interrupted ends with
   `Interrupted` (pkt-lines and an HTTP response);
 - `locations_and_redaction_agree_on_generated_text` (above);
+- `a_line_takes_its_own_bytes_and_only_interruptions_are_retried`, for `read` and
+  `ended` on a slice stream (each line leaves exactly the bytes after its own, the end
+  none) and for `interrupted` (an interruption on the first byte or in the head is
+  retried, a `ConnectionReset` there is returned at once);
 - `pkt_heads_decode_as_the_spec_says`, `split_pkt_agrees_with_the_reader` and
   `demux_gives_the_band_1_payloads_as_fetch_response_writes_them`, for the contracts'
   functions;
@@ -358,7 +362,7 @@ loopback servers), plus:
 
 The library is about 2,910 lines (contracts and comments included), with 787 lines of
 specs and 1,245 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,423 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
