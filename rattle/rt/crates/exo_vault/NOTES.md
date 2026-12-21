@@ -9,13 +9,13 @@ twin's. The differences are listed below.
 | Module | Holds | Contracts |
 |---|---|---|
 | `model.rt` | `Provenance`, `Layer`, `Fragment`, `Anchor`, `CodeLoc`, `Stamp`, `Pointer`, `Observation`, `ParsedNote` | none (data) |
-| `date.rt` | `NoteDate`, the civil-day arithmetic | `parse` gives a valid date; ranges of `days_from_civil`, `civil_from_days`, `first` |
+| `date.rt` | `NoteDate`, the civil-day arithmetic | any date `parse` returns is valid; ranges of `days_from_civil`, `civil_from_days`, `first` |
 | `ids.rt` | `Oid`, lowercase hex | `hex_encode`, `hex_decode`, `hex_val`, `is_lower_hex` each equal their spec in `specs/Hex.antt` |
 | `text.rt` | line counting and splitting, character helpers | `count_lines` equals `specs/Lines.antt`; bounds of `find_bytes`, `has_at`, `next_char` |
 | `word.rt` | the `\w` table, as a binary search | none |
 | `scan.rt` | the hand-written token matchers | every returned offset is inside the text, and after where the scan started |
 | `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
-| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 digits, and a fragment comes with a non-empty path |
+| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse`: the commit is 7 to 64 bytes long, and a fragment comes with a non-empty path |
 | `parse.rt` | lines, notes, rendering | totality |
 | `differential.rt`, `*/tests.rt`, `*_tests.rt`, `testkit.rt` | tests (Rust dialect, `#![dialect(Rust)]`) | none |
 
@@ -44,11 +44,13 @@ module and no axiom.
    of 1 to 12, a day of 1 to 31, and no day without a month (`specs.valid_date`).
    `civil_from_days` returns a month of 1 to 12 and a day of 1 to 31 for any day count
    within 2^47 of the epoch, which covers every `i64` Unix time divided by 86,400.
-   `days_from_civil` stays within 2^29 days. So `start_unix`, `end_unix`, `day_after`
+   `days_from_civil` stays within 2^29 days for a year within 2^20 of 0 and a month
+   and day of at most 1,000, which are its `requires`. So `start_unix`, `end_unix`, `day_after`
    and `from_unix` cannot overflow, even for a `NoteDate` built by hand with out-of-range
    fields.
-5. **Anchors.** An anchor that `anchor::parse` returns has a commit of 7 to 64
-   characters, and it has a fragment only if its path is not empty.
+5. **Anchors.** An anchor that `anchor::parse` returns has a commit 7 to 64 bytes
+   long, and it has a fragment only if its path is not empty. That the commit's bytes
+   are lowercase hex digits is open (see open goal 7).
 6. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
    is proved to return one inside its text, and the loops that call them always move
    forward.
@@ -134,7 +136,9 @@ twin.
    property test here.
 6. **`days_from_civil ∘ civil_from_days ≡ id`.** Only the ranges are proved. The
    inverse is checked on about 4,000 day counts.
-7. **Checksum and line ids.** These come from unconfined `exo_hash`. That they are the
+7. **The commit's digits.** `commit_marker` counts only lowercase hex bytes, so the
+   commit `parse` returns is lowercase hex, but the contract states only its length.
+8. **Checksum and line ids.** These come from unconfined `exo_hash`. That they are the
    SHA-256 of the bytes and the `line_id` of the line text holds by construction in
    the wrappers, and is not a contract.
 

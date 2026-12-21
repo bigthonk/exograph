@@ -46,12 +46,15 @@ fn same_note(path: &str, bytes: &[u8], repos: &[&str]) {
 
 #[unconfined]
 fn same_line(line: &str, repos: &[&str]) {
-    let ours = crate::parse_line(3, line, repos);
-    let theirs = exo_vault::parse_line(3, line, repos);
+    // The line number is stored as given; vary it with the line.
+    let line_no = [0, 1, 3, u32::MAX][line.len() % 4];
+    let ours = crate::parse_line(line_no, line, repos);
+    let theirs = exo_vault::parse_line(line_no, line, repos);
     assert_eq!(debug(&ours), debug(&theirs), "{line:?}");
     let a = crate::anchor::parse(line, repos);
     let b = exo_vault::anchor::parse(line, repos);
     assert_eq!(debug(&a), debug(&b), "{line:?}");
+    assert_eq!(debug(&crate::parse_anchor(line, repos)), debug(&exo_vault::parse_anchor(line, repos)), "{line:?}");
     assert_eq!(
         debug(&crate::parse::heading_of(line)),
         debug(&exo_vault::parse::heading_of(line)),
@@ -173,7 +176,9 @@ fn generated_notes_read_the_same() {
             text.push_str(if rng.below(4) == 0 { "\r\n" } else { "\n" });
         }
         let path = ["n.md", "sources/a.md", "a/b c.md", "sources"][rng.below(4)];
-        same_note(path, text.as_bytes(), &REPOS);
+        for repos in repo_sets() {
+            same_note(path, text.as_bytes(), &repos);
+        }
     }
 }
 
@@ -198,7 +203,9 @@ fn mutated_fixture_bytes_read_the_same() {
                     _ => bytes.insert(at, odd[rng.below(odd.len())]),
                 }
             }
-            same_note(path, &bytes, &REPOS);
+            for repos in repo_sets() {
+                same_note(path, &bytes, &repos);
+            }
         }
     }
 }
@@ -224,6 +231,7 @@ fn anchors_read_and_write_the_same() {
                 let ours = crate::anchor::parse(&text, &repos);
                 let theirs = exo_vault::anchor::parse(&text, &repos);
                 assert_eq!(debug(&ours), debug(&theirs), "{text:?}");
+                assert_eq!(debug(&crate::parse_anchor(&text, &repos)), debug(&theirs), "{text:?}");
                 let line = format!("x {text} {text}");
                 let mut a = crate::anchor::LineAnchors::new(&line, &repos);
                 let mut b = exo_vault::anchor::LineAnchors::new(&line, &repos);
@@ -373,41 +381,58 @@ fn ids_lines_and_rendering_agree() {
         assert_eq!(crate::parse::file_stem(path), exo_vault::parse::file_stem(path));
         assert_eq!(debug(&crate::Layer::of_path(path)), debug(&exo_vault::Layer::of_path(path)));
     }
+    assert_eq!(crate::PARSER_SET, exo_vault::PARSER_SET);
     let today = "2026-12-01";
+    let categories = ["status", "fact", "", "a b", "]]", "日本"];
+    let texts = ["Live", "", "a ]] b", "日本 #hunch", " x ", "(by:a 2026)"];
+    let agents = [("a", "00000000"), ("claude-code", "015ee0e9"), ("", "")];
+    let mut turn = 0;
     for (effective, sources, unsourced) in [
         (None, vec![], None),
         (Some(("2026-06", None)), vec![("Book", Some("p.41")), ("Chat", Some("2026-11-28")), ("Plain", None)], None),
         (Some(("2026-06-10", Some("2026-07-27"))), vec![], Some("review")),
+        (Some(("2026", Some("2027"))), vec![("", None), ("a]]b", Some(""))], Some("")),
     ] {
-        let ours = crate::RenderObservation {
-            category: "status",
-            effective: effective.map(|(a, b): (&str, Option<&str>)| {
-                (crate::NoteDate::parse(a).unwrap(), b.map(|b| crate::NoteDate::parse(b).unwrap()))
-            }),
-            text: "Live",
-            provenance: crate::Provenance::Hunch,
-            agent: "a",
-            author_id: "00000000",
-            today: crate::NoteDate::parse(today).unwrap(),
-            sources: sources.clone(),
-            unsourced,
-            date: crate::NoteDate::parse("2026").unwrap(),
-        };
-        let theirs = exo_vault::RenderObservation {
-            category: "status",
-            effective: effective.map(|(a, b): (&str, Option<&str>)| {
-                (exo_vault::NoteDate::parse(a).unwrap(), b.map(|b| exo_vault::NoteDate::parse(b).unwrap()))
-            }),
-            text: "Live",
-            provenance: exo_vault::Provenance::Hunch,
-            agent: "a",
-            author_id: "00000000",
-            today: exo_vault::NoteDate::parse(today).unwrap(),
-            sources,
-            unsourced,
-            date: exo_vault::NoteDate::parse("2026").unwrap(),
-        };
-        assert_eq!(crate::render_observation(&ours), exo_vault::render_observation(&theirs));
+        for category in categories {
+            for text in texts {
+                turn += 1;
+                let (agent, author_id) = agents[turn % agents.len()];
+                let date = ["2026", "2026-11", "2026-11-30"][turn % 3];
+                let ours = crate::RenderObservation {
+                    category,
+                    effective: effective.map(|(a, b): (&str, Option<&str>)| {
+                        (crate::NoteDate::parse(a).unwrap(), b.map(|b| crate::NoteDate::parse(b).unwrap()))
+                    }),
+                    text,
+                    provenance: crate::Provenance::ALL[turn % 3],
+                    agent,
+                    author_id,
+                    today: crate::NoteDate::parse(today).unwrap(),
+                    sources: sources.clone(),
+                    unsourced,
+                    date: crate::NoteDate::parse(date).unwrap(),
+                };
+                let theirs = exo_vault::RenderObservation {
+                    category,
+                    effective: effective.map(|(a, b): (&str, Option<&str>)| {
+                        (exo_vault::NoteDate::parse(a).unwrap(), b.map(|b| exo_vault::NoteDate::parse(b).unwrap()))
+                    }),
+                    text,
+                    provenance: exo_vault::Provenance::ALL[turn % 3],
+                    agent,
+                    author_id,
+                    today: exo_vault::NoteDate::parse(today).unwrap(),
+                    sources: sources.clone(),
+                    unsourced,
+                    date: exo_vault::NoteDate::parse(date).unwrap(),
+                };
+                assert_eq!(crate::render_observation(&ours), exo_vault::render_observation(&theirs));
+            }
+        }
     }
-    assert_eq!(crate::render_relation("depends_on", "X Y"), exo_vault::render_relation("depends_on", "X Y"));
+    for kind in ["depends_on", "part_of", "", "x y", "日本"] {
+        for target in ["X Y", "", "]]", "a]]b", "日本", " a ", "[[x]]"] {
+            assert_eq!(crate::render_relation(kind, target), exo_vault::render_relation(kind, target));
+        }
+    }
 }
