@@ -1,0 +1,164 @@
+-- Twins of the crate's server-sent event writer and of its policy checks.
+--
+-- Events follow the WHATWG HTML "event stream" format (section 9.2.6): each field is a
+-- line `name: value` ended by LF, and an empty line ends the event. A line break in the
+-- data starts another `data: ` line, which a reader joins back with LF. An `event` or
+-- `id` value that holds CR, LF or NUL cannot be written and is left out.
+--
+-- The policy twins state the `Host` and port rules of contract 7.4 on bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌
+from Rattle.exo_http_rt.specs.Rfc9112 use all, decimal_digits, list_eq, first_value, count_name, trim_ows
+from std.List use reverse
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric, is_ascii_digit, is_ascii_hexdigit
+from Rattle.exo_http_rt.types use response-Event, policy-AllowedHost, parse-Version, Http10, Http11
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true,
+    ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌
+
+-- ---- Server-sent events
+
+-- CR, LF and NUL: the bytes no `event` or `id` value may hold.
+abbrev pub sse_break : ℕ → Bool
+sse_break b = eqb b 13 || eqb b 10 || eqb b 0
+
+abbrev pub sse_plain : ℕ → Bool
+sse_plain b = not (sse_break b)
+
+abbrev pub event_label : List ℕ
+event_label = 101 ∷ 118 ∷ 101 ∷ 110 ∷ 116 ∷ 58 ∷ 32 ∷ []
+
+abbrev pub data_label : List ℕ
+data_label = 100 ∷ 97 ∷ 116 ∷ 97 ∷ 58 ∷ 32 ∷ []
+
+abbrev pub id_label : List ℕ
+id_label = 105 ∷ 100 ∷ 58 ∷ 32 ∷ []
+
+abbrev pub retry_label : List ℕ
+retry_label = 114 ∷ 101 ∷ 116 ∷ 114 ∷ 121 ∷ 58 ∷ 32 ∷ []
+
+-- `label value LF`, or nothing when the value holds a line break or NUL.
+abbrev pub event_field : List ℕ → List ℕ → List ℕ
+event_field label value = cond (all sse_plain value) (label ++ value ++ 10 ∷ []) []
+
+-- The data after its first `data: `, up to its last LF (not written here). CRLF, CR
+-- and LF each become LF `data: `. `after_cr` is whether the byte before was CR, so
+-- that the LF of a CRLF adds nothing.
+unfoldable pub data_body : Bool → List ℕ → List ℕ
+data_body after_cr [] = []
+data_body after_cr (b ∷ bs) =
+  cond (eqb b 10 && after_cr) (data_body false bs)
+    (cond (eqb b 13 || eqb b 10) ((10 ∷ data_label) ++ data_body (eqb b 13) bs)
+      (b ∷ data_body (eqb b 13) bs))
+
+abbrev pub data_lines : List ℕ → List ℕ
+data_lines bytes = data_label ++ data_body false bytes ++ 10 ∷ []
+
+abbrev pub opt_wire : {A : Type 0} → (A → List ℕ) → Option A → List ℕ
+opt_wire f None = []
+opt_wire f (Some a) = f a
+
+-- One event: its fields in the order `event`, `data`, `id`, `retry`, then an empty line.
+unfoldable pub event_wire : response-Event → List ℕ
+event_wire e =
+  opt_wire (event_field event_label) e.event
+    ++ opt_wire data_lines e.«data»
+    ++ opt_wire (event_field id_label) e.id
+    ++ opt_wire (λ r. retry_label ++ decimal_digits r ++ 10 ∷ []) e.retry
+    ++ 10 ∷ []
+
+-- ---- Policy (contract 7.4)
+
+-- The bytes of a host name or IP address: letters, digits, `-`, `.` and `:`.
+abbrev pub host_byte : ℕ → Bool
+host_byte b = is_ascii_alphanumeric b || eqb b 45 || eqb b 46 || eqb b 58
+
+-- The bytes of an IPv6 address in brackets: hex digits, `:` and `.`.
+abbrev pub ipv6_byte : ℕ → Bool
+ipv6_byte b = is_ascii_hexdigit b || eqb b 58 || eqb b 46
+
+-- A port: one or more ASCII digits, leading zeros allowed, at most 65535 at every step.
+abbrev pub port_acc : ℕ → List ℕ → Option ℕ
+port_acc n [] = Some n
+port_acc n (b ∷ bs) =
+  cond (is_ascii_digit b)
+    (cond (ltb 65535 (n * 10 + (b - 0x30))) None (port_acc (n * 10 + (b - 0x30)) bs))
+    None
+
+abbrev pub port : List ℕ → Option ℕ
+port [] = None
+port digits = port_acc 0 digits
+
+-- Whether a name with this host and port is one of `hosts`: the hosts are equal, and
+-- the allowed entry gives no port or the name's port.
+abbrev pub port_fits : Option ℕ → Option ℕ → Bool
+port_fits None named = true
+port_fits (Some p) None = false
+port_fits (Some p) (Some q) = eqb p q
+
+unfoldable pub allowed_by : List policy-AllowedHost → List ℕ → Option ℕ → Bool
+allowed_by [] host p = false
+allowed_by (a ∷ rest) host p = (list_eq a.host host && port_fits a.port p) || allowed_by rest host p
+
+-- The field names the refusal reads, in lower case.
+abbrev pub origin_name : List ℕ
+origin_name = 111 ∷ 114 ∷ 105 ∷ 103 ∷ 105 ∷ 110 ∷ []
+
+abbrev pub host_name : List ℕ
+host_name = 104 ∷ 111 ∷ 115 ∷ 116 ∷ []
+
+-- ---- Head accessors that decide how a connection goes on
+
+abbrev pub same_ci : List ℕ → List ℕ → Bool
+same_ci a b = list_eq (in_lowercase a) (in_lowercase b)
+
+abbrev pub expect_name : List ℕ
+expect_name = 101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ []
+
+abbrev pub continue_token : List ℕ
+continue_token = 49 ∷ 48 ∷ 48 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 117 ∷ 101 ∷ []
+
+-- The twin's reading of RFC 9110 section 10.1.1: an HTTP/1.1 client waits for 100
+-- Continue when the whole value of its first Expect field is `100-continue`, in any case.
+-- The RFC's Expect is a list, so this is narrower: `100-continue, foo`, or the expectation
+-- in a later Expect field, is not read as one. An HTTP/1.0 client never waits.
+abbrev pub expects_100 : parse-Version → List (List ℕ × List ℕ) → Bool
+expects_100 Http10 fields = false
+expects_100 Http11 fields =
+  elim (first_value fields expect_name) [ None ↦ false | Some v ↦ same_ci v continue_token ]
+
+-- The comma-separated items of a field value (RFC 9110 section 5.6.1), not trimmed and
+-- empty ones kept. `cur` is the item read so far, backwards.
+unfoldable pub items_acc : List ℕ → List ℕ → List (List ℕ)
+items_acc cur [] = reverse cur ∷ []
+items_acc cur (b ∷ bs) = cond (eqb b 44) (reverse cur ∷ items_acc [] bs) (items_acc (b ∷ cur) bs)
+
+-- Whether an item, its OWS trimmed, is `token` in any case.
+abbrev pub any_item : List ℕ → List (List ℕ) → Bool
+any_item token [] = false
+any_item token (it ∷ rest) = same_ci (trim_ows it) token || any_item token rest
+
+abbrev pub lists_token : List ℕ → List ℕ → Bool
+lists_token value token = any_item token (items_acc [] value)
+
+-- Whether a line with this name (in lower case) lists `token`.
+abbrev pub lists_in : List (List ℕ × List ℕ) → List ℕ → List ℕ → Bool
+lists_in [] name token = false
+lists_in (kv ∷ rest) name token = (list_eq kv.0 name && lists_token kv.1 token) || lists_in rest name token
+
+abbrev pub connection_field : List ℕ
+connection_field = 99 ∷ 111 ∷ 110 ∷ 110 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
+abbrev pub close_token : List ℕ
+close_token = 99 ∷ 108 ∷ 111 ∷ 115 ∷ 101 ∷ []
+
+abbrev pub keep_alive_token : List ℕ
+keep_alive_token = 107 ∷ 101 ∷ 101 ∷ 112 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 118 ∷ 101 ∷ []
+
+-- RFC 9112 section 9.3: an HTTP/1.1 connection persists unless `Connection` lists
+-- `close`; an HTTP/1.0 one only when it lists `keep-alive` and not `close`.
+abbrev pub keeps_alive : parse-Version → List (List ℕ × List ℕ) → Bool
+keeps_alive Http11 fields = not (lists_in fields connection_field close_token)
+keeps_alive Http10 fields =
+  not (lists_in fields connection_field close_token) && lists_in fields connection_field keep_alive_token

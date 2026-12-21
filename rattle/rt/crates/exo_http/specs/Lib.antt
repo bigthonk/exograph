@@ -3,9 +3,11 @@
 pub mod Parse
 pub mod Rfc9112
 pub mod Message
+pub mod Policy
 pub from Parse use *
 pub from Rfc9112 use *
 pub from Message use *
+pub from Policy use *
 -- These specs call other specs, or are named by the proofs as a whole, so an `abbrev`
 -- mark would not unfold them outside this module. The scan proofs name them on an `unfolding` line.
 unfoldable pub from Rfc9112 use
@@ -14,6 +16,7 @@ unfoldable pub from Rfc9112 use
     count_name, first_value, framing, fields_wire, encode_head, encode_full, reason_lookup,
     reason, managed, status_line, content_length_line, delimit_wire, connection_wire, date_wire
 unfoldable pub from Message use
-    line_of, head_line_of, head_from, body_from, request, request_line_t, field_line_t, framing_t,
+    line_of, head_line_of, head_from, body_from, request, request_at, request_line_t, field_line_t, framing_t,
     chunk_size_t
+unfoldable pub from Policy use data_body, event_wire, allowed_by, items_acc
 pub from Rattle.core.specs.Text.Utf8 use IsUtf8

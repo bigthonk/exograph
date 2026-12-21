@@ -469,7 +469,7 @@ below_pow16_16 n small =
   omega only (small, size)
 
 -- A number below the base is one digit.
-decimal_small : (n : ℕ) → n < 10 → decimal_digits n ≡ [ 0x30 + (n % 10) ]
+pub decimal_small : (n : ℕ) → n < 10 → decimal_digits n ≡ [ 0x30 + (n % 10) ]
 unfolding decimal_digits decimal_digits_fuel
 decimal_small zero _ = refl
 decimal_small (suc n) under =
@@ -477,7 +477,7 @@ decimal_small (suc n) under =
   let same : suc n % 10 ≡ suc n = grind only under in
   rw small (ap (λ d. [ 0x30 + d ]) (sym same))
 
-hex_small : (n : ℕ) → n < 16 → hex_digits n ≡ [ hex_digit (n % 16) ]
+pub hex_small : (n : ℕ) → n < 16 → hex_digits n ≡ [ hex_digit (n % 16) ]
 unfolding hex_digits hex_digits_fuel
 hex_small zero _ = refl
 hex_small (suc n) under =
@@ -582,7 +582,7 @@ hex_fuel_stable (suc fuel) (suc n) room =
       rw big (ap (λ digits. digits ++ [ hex_digit (suc n % 16) ]) rest))
 
 -- At least two digits: the spelling is the spelling of `n / 10`, then the last digit.
-decimal_step : (n : ℕ) → 10 ≤ n → n / 10 ≤ n - 1
+pub decimal_step : (n : ℕ) → 10 ≤ n → n / 10 ≤ n - 1
     → decimal_digits n ≡ decimal_digits (n / 10) ++ [ 0x30 + (n % 10) ]
 unfolding decimal_digits decimal_digits_fuel
 decimal_step zero wide _ = absurd (grind only wide)
@@ -593,7 +593,7 @@ decimal_step (suc n) wide fuel =
     decimal_fuel_stable n (suc n / 10) room in
   rw big (ap (λ digits. digits ++ [ 0x30 + (suc n % 10) ]) rest)
 
-hex_step : (n : ℕ) → 16 ≤ n → n / 16 ≤ n - 1
+pub hex_step : (n : ℕ) → 16 ≤ n → n / 16 ≤ n - 1
     → hex_digits n ≡ hex_digits (n / 16) ++ [ hex_digit (n % 16) ]
 unfolding hex_digits hex_digits_fuel
 hex_step zero wide _ = absurd (grind only wide)

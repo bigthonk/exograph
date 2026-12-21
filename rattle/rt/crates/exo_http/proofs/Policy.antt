@@ -1,0 +1,311 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Policy ⦃this_target : ThisTarget⦄ where
+
+-- The server-sent event writer and the policy checks, against specs/Policy.antt.
+
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.exo_http_rt.crate.needs use
+    response-push_field-returns-then-b-eq0-goal, response-push_field-returns-goal,
+    response-push_data-loop-b-preserved-goal, response-push_data-loop-b-preserved-2-goal,
+    response-push_data-returns-goal, response-encode_event-returns-goal,
+    policy-allows-returns-in-None-goal, policy-allows-returns-then-given-wanted-goal,
+    policy-allows-loop-allowed-1-preserved-goal, policy-allows-returns-goal
+from Rattle.exo_http_rt.contracts use policy-AllowedHost-Value
+from Rattle.exo_http_rt.crate.proofs.Grammar use rfc_eq, rfc_diff
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_http_rt.specs use
+    all, data_body, data_label, data_lines, event_field, event_label, event_wire, id_label, opt_wire,
+    retry_label, sse_plain, decimal_digits, allowed_by, list_eq, port_fits
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌≢◌,
+    ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- ---- One data line at a time
+
+data_skip : (bs : List ℕ) → data_body true (10 ∷ bs) ≡ data_body false bs
+unfolding data_body
+data_skip bs = refl
+
+data_break : (ac : Bool) (b : ℕ) (bs : List ℕ)
+    → (eqb b 10 && ac) ≡ false → (eqb b 13 || eqb b 10) ≡ true
+    → data_body ac (b ∷ bs) ≡ (10 ∷ data_label) ++ data_body (eqb b 13) bs
+unfolding data_body
+data_break ac b bs keep brk = rw keep (rw brk refl)
+
+data_plain : (ac : Bool) (b : ℕ) (bs : List ℕ)
+    → (eqb b 10 && ac) ≡ false → (eqb b 13 || eqb b 10) ≡ false
+    → data_body ac (b ∷ bs) ≡ b ∷ data_body (eqb b 13) bs
+unfolding data_body
+data_plain ac b bs keep brk = rw keep (rw brk refl)
+
+data_end : (ac : Bool) → data_body ac [] ≡ []
+unfolding data_body
+data_end ac = refl
+
+-- ---- push_field
+
+pub response-push_field-returns-then-b-eq0 {𝓁} : response-push_field-returns-then-b-eq0-goal {𝓁}
+response-push_field-returns-then-b-eq0 known =
+  let inv = known.loop-b.invariant in
+  let b = known.in-Some.field-0.now in
+  let step : known.loop-b.b-iterator ≡ b ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let stop : sse_plain b ≡ false =
+    elim known.after-if-b-eq13-2.branch [
+      | inl way ↦ elim way.after-if-b-eq13-3.branch [
+          | inl w ↦ grind w.if-b-eq13.is
+          | inr w ↦ grind w.if-b-eq10.is
+        ]
+      | inr way ↦ grind way.if-b-eq0.is
+    ] in
+  let bad : all sse_plain known.args.value.now ≡ false = inv ∙ ap (all sse_plain) step ∙ rw stop refl in
+  let none : event_field known.args.label.now known.args.value.now ≡ [] = rw bad refl in
+  known.end-out ∙ sym (append-nil known.args.out.old) ∙ ap (λ t. known.args.out.old ++ t) (sym none)
+
+pub response-push_field-returns {𝓁} : response-push_field-returns-goal {𝓁}
+response-push_field-returns known =
+  let inv = known.loop-b.invariant in
+  let ended : known.loop-b.b-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let good : all sse_plain known.args.value.now ≡ true = inv ∙ ap (all sse_plain) ended in
+  let label = known.args.label.now in
+  let value = known.args.value.now in
+  let some : event_field label value ≡ (label ++ value) ++ 10 ∷ [] = rw good refl in
+  let l1 : known.borrow-extend_from_slice.new ≡ known.args.out.old ++ label =
+    equal_appends known.extend_from_slice.ensures.value in
+  let l2 : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ value =
+    equal_appends known.extend_from_slice-2.ensures.value ∙ ap (λ v. known.borrow-extend_from_slice.new ++ v)
+      known.as_bytes-2.ensures.same in
+  let l3 : known.args.out.new ≡ known.borrow-extend_from_slice-2.new ++ 10 ∷ [] = known.push.ensures.value in
+  l3 ∙ ap (λ m. m ++ 10 ∷ []) (l2 ∙ ap (λ m. m ++ value) l1)
+    ∙ ap (λ m. m ++ 10 ∷ []) (append_assoc known.args.out.old label value)
+    ∙ append_assoc known.args.out.old (label ++ value) (10 ∷ [])
+    ∙ ap (λ t. known.args.out.old ++ t) (sym some)
+
+-- ---- push_data
+
+abbrev nl_data : List ℕ
+nl_data = 10 ∷ data_label
+
+pub response-push_data-loop-b-preserved {𝓁} : response-push_data-loop-b-preserved-goal {𝓁}
+response-push_data-loop-b-preserved known =
+  let inv = known.loop-b.invariant in
+  let b = known.in-Some.field-0.now in
+  let step : known.loop-b.b-iterator ≡ b ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let lf : b ≡ 10 = known.if-b-eq10.is in
+  let skipped : data_body known.loop-b.after_cr known.loop-b.b-iterator ≡ data_body false known.borrow-next.new =
+    rw known.if-after_cr.is (rw step (rw lf (data_skip known.borrow-next.new))) in
+  inv ∙ ap (λ t. known.loop-b.out ++ t) skipped
+
+pub response-push_data-loop-b-preserved-2 {𝓁} : response-push_data-loop-b-preserved-2-goal {𝓁}
+response-push_data-loop-b-preserved-2 known =
+  let inv = known.loop-b.invariant in
+  let b = known.in-Some.field-0.now in
+  let ac = known.loop-b.after_cr in
+  let rest = known.borrow-next.new in
+  let step : known.loop-b.b-iterator ≡ b ∷ rest =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let keep : (eqb b 10 && ac) ≡ false =
+    elim known.not-then-b-eq10.branch [
+      | inl way ↦ grind way.if-b-eq10.is
+      | inr way ↦ grind way.if-after_cr.is
+    ] in
+  let cr : known.after_cr.result ≡ eqb b 13 = known.after_cr.is in
+  let moved : known.loop-b.out ++ data_body ac (b ∷ rest)
+      ≡ known.after-if-b-eq13.out ++ data_body (eqb b 13) rest =
+    elim known.after-if-b-eq13.branch [
+      | inl way ↦
+          let brk : (eqb b 13 || eqb b 10) ≡ true =
+            elim way.after-if-b-eq13-2.branch [
+              | inl w ↦ grind w.if-b-eq13.is
+              | inr w ↦ grind w.if-b-eq10-else-b-eq13.is
+            ] in
+          let grown : known.after-if-b-eq13.out ≡ known.loop-b.out ++ nl_data =
+            way.out-is ∙ way.extend_from_slice-then-b-eq10.ensures.value.2
+              ∙ ap (λ c. known.loop-b.out ++ c) (equal_clones nl_data _ way.extend_from_slice-then-b-eq10.ensures.value.1) in
+          ap (λ t. known.loop-b.out ++ t) (data_break ac b rest keep brk)
+            ∙ sym (append_assoc known.loop-b.out nl_data (data_body (eqb b 13) rest))
+            ∙ ap (λ m. m ++ data_body (eqb b 13) rest) (sym grown)
+      | inr way ↦
+          let brk : (eqb b 13 || eqb b 10) ≡ false = grind (way.if-b-eq13.is, way.if-b-eq10-else-b-eq13.is) in
+          let grown : known.after-if-b-eq13.out ≡ known.loop-b.out ++ b ∷ [] =
+            way.out-is ∙ way.push.ensures.value in
+          ap (λ t. known.loop-b.out ++ t) (data_plain ac b rest keep brk)
+            ∙ sym (append_assoc known.loop-b.out (b ∷ []) (data_body (eqb b 13) rest))
+            ∙ ap (λ m. m ++ data_body (eqb b 13) rest) (sym grown)
+    ] in
+  inv ∙ ap (λ it. known.loop-b.out ++ data_body ac it) step ∙ moved
+    ∙ ap (λ c. known.after-if-b-eq13.out ++ data_body c rest) (sym cr)
+
+pub response-push_data-returns {𝓁} : response-push_data-returns-goal {𝓁}
+response-push_data-returns known =
+  let inv = known.loop-b.invariant in
+  let ended : known.loop-b.b-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let old = known.args.out.old in
+  let body = data_body false known.args.bytes.now in
+  let whole : known.loop-b.out ≡ (old ++ data_label) ++ body =
+    sym (inv ∙ ap (λ it. known.loop-b.out ++ data_body known.loop-b.after_cr it) ended
+      ∙ ap (λ t. known.loop-b.out ++ t) (data_end known.loop-b.after_cr) ∙ append-nil known.loop-b.out) in
+  known.push-2.ensures.value ∙ ap (λ m. m ++ 10 ∷ []) (whole ∙ append_assoc old data_label body)
+    ∙ append_assoc old (data_label ++ body) (10 ∷ [])
+
+-- ---- encode_event
+
+assoc5 : (o a b c d t : List ℕ)
+    → ((((o ++ a) ++ b) ++ c) ++ d) ++ t ≡ o ++ ((((a ++ b) ++ c) ++ d) ++ t)
+assoc5 o a b c d t =
+  ap (λ m. ((m ++ c) ++ d) ++ t) (append_assoc o a b)
+    ∙ ap (λ m. (m ++ d) ++ t) (append_assoc o (a ++ b) c)
+    ∙ ap (λ m. m ++ t) (append_assoc o ((a ++ b) ++ c) d)
+    ∙ append_assoc o (((a ++ b) ++ c) ++ d) t
+
+pub response-encode_event-returns {𝓁} : response-encode_event-returns-goal {𝓁}
+unfolding event_wire
+response-encode_event-returns known =
+  let e = known.args.event.now in
+  let old = known.args.out.old in
+  let s1 : known.after-match-event.out ≡ old ++ opt_wire (event_field event_label) e.event =
+    elim known.after-match-event.branch [
+      | inl way ↦
+          let text : way.deref.result.now ≡ way.in-Some.field-0 = grind way.deref.ensures.value in
+          way.out-is ∙ way.push_field.ensures.value
+            ∙ ap (λ v. old ++ event_field event_label v) text
+            ∙ ap (λ o. old ++ opt_wire (event_field event_label) o) (sym way.in-Some.is)
+      | inr way ↦
+          way.out-is ∙ sym (append-nil old)
+            ∙ ap (λ o. old ++ opt_wire (event_field event_label) o) (sym way.in-None.is)
+    ] in
+  let s2 : known.after-match-data.out ≡ known.after-match-event.out ++ opt_wire data_lines e.«data» =
+    elim known.after-match-data.branch [
+      | inl way ↦
+          let text : way.as_bytes.result.now ≡ way.in-Some-data.field-0 = way.as_bytes.ensures.same in
+          way.out-is ∙ way.push_data.ensures.value
+            ∙ ap (λ v. known.after-match-event.out ++ data_lines v) text
+            ∙ ap (λ o. known.after-match-event.out ++ opt_wire data_lines o) (sym way.in-Some-data.is)
+      | inr way ↦
+          way.out-is ∙ sym (append-nil known.after-match-event.out)
+            ∙ ap (λ o. known.after-match-event.out ++ opt_wire data_lines o) (sym way.in-None-data.is)
+    ] in
+  let s3 : known.after-match-id.out ≡ known.after-match-data.out ++ opt_wire (event_field id_label) e.id =
+    elim known.after-match-id.branch [
+      | inl way ↦
+          let text : way.deref-in-Some.result.now ≡ way.in-Some-id.field-0 = grind way.deref-in-Some.ensures.value in
+          way.out-is ∙ way.push_field-in-Some.ensures.value
+            ∙ ap (λ v. known.after-match-data.out ++ event_field id_label v) text
+            ∙ ap (λ o. known.after-match-data.out ++ opt_wire (event_field id_label) o) (sym way.in-Some-id.is)
+      | inr way ↦
+          way.out-is ∙ sym (append-nil known.after-match-data.out)
+            ∙ ap (λ o. known.after-match-data.out ++ opt_wire (event_field id_label) o) (sym way.in-None-id.is)
+    ] in
+  let R : ℕ → List ℕ = λ r. (retry_label ++ decimal_digits r) ++ 10 ∷ [] in
+  let s4 : known.after-match-retry.out ≡ known.after-match-id.out ++ opt_wire R e.retry =
+    elim known.after-match-retry.branch [
+      | inl way ↦
+          let n = way.in-Some-retry.field-0 in
+          let labelled : way.borrow-extend_from_slice.new ≡ known.after-match-id.out ++ retry_label =
+            way.extend_from_slice.ensures.value.2
+              ∙ ap (λ c. known.after-match-id.out ++ c) (equal_clones retry_label _ way.extend_from_slice.ensures.value.1) in
+          way.out-is ∙ way.push.ensures.value
+            ∙ ap (λ m. m ++ 10 ∷ []) (way.push_decimal.ensures.value
+                ∙ ap (λ m. m ++ decimal_digits n) labelled
+                ∙ append_assoc known.after-match-id.out retry_label (decimal_digits n))
+            ∙ append_assoc known.after-match-id.out (retry_label ++ decimal_digits n) (10 ∷ [])
+            ∙ ap (λ o. known.after-match-id.out ++ opt_wire R o) (sym way.in-Some-retry.is)
+      | inr way ↦
+          way.out-is ∙ sym (append-nil known.after-match-id.out)
+            ∙ ap (λ o. known.after-match-id.out ++ opt_wire R o) (sym way.in-None-retry.is)
+    ] in
+  known.push-2.ensures.value
+    ∙ ap (λ m. m ++ 10 ∷ []) (s4 ∙ ap (λ m. m ++ opt_wire R e.retry) (s3 ∙ ap (λ m. m ++ opt_wire (event_field id_label) e.id)
+        (s2 ∙ ap (λ m. m ++ opt_wire data_lines e.«data») s1)))
+    ∙ assoc5 old (opt_wire (event_field event_label) e.event) (opt_wire data_lines e.«data»)
+        (opt_wire (event_field id_label) e.id) (opt_wire R e.retry) (10 ∷ [])
+
+-- ---- allows
+
+same_host : (key name : List ℕ) → text_eq key name ≡ true → list_eq key name ≡ true
+same_host key name holds = rfc_eq key name (same_text key name holds)
+
+other_host : (key name : List ℕ) → text_eq key name ≡ false → list_eq key name ≡ false
+other_host key name misses =
+  let differs : key ≢ name = λ same. absurd (grind only (misses, (text_eq-eq key name).1 same)) in
+  rfc_diff key name differs
+
+allowed_hit : (a : policy-AllowedHost-Value) (rest : List policy-AllowedHost-Value) (host : List ℕ) (p : Option ℕ)
+    → list_eq a.host host ≡ true → port_fits a.port p ≡ true → allowed_by (a ∷ rest) host p ≡ true
+unfolding allowed_by
+allowed_hit a rest host p named fits = rw named (rw fits refl)
+
+allowed_miss : (a : policy-AllowedHost-Value) (rest : List policy-AllowedHost-Value) (host : List ℕ) (p : Option ℕ)
+    → (list_eq a.host host && port_fits a.port p) ≡ false → allowed_by (a ∷ rest) host p ≡ allowed_by rest host p
+unfolding allowed_by
+allowed_miss a rest host p nope = rw nope refl
+
+allowed_none : (host : List ℕ) (p : Option ℕ) → allowed_by [] host p ≡ false
+unfolding allowed_by
+allowed_none host p = refl
+
+pub policy-allows-returns-in-None {𝓁} : policy-allows-returns-in-None-goal {𝓁}
+policy-allows-returns-in-None known =
+  let a = known.in-Some.field-0.now in
+  let step : known.loop-allowed-1.allowed-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let named : list_eq a.host known.args.host.now ≡ true =
+    same_host a.host known.args.host.now
+      (ap (λ t. text_eq t known.args.host.now) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let fits : port_fits a.port known.args.port ≡ true = rw known.in-None.is refl in
+  sym (known.loop-allowed-1.invariant
+    ∙ ap (λ it. allowed_by it known.args.host.now known.args.port) step
+    ∙ allowed_hit a known.borrow-next.new known.args.host.now known.args.port named fits)
+
+pub policy-allows-returns-then-given-wanted {𝓁} : policy-allows-returns-then-given-wanted-goal {𝓁}
+policy-allows-returns-then-given-wanted known =
+  let a = known.in-Some.field-0.now in
+  let step : known.loop-allowed-1.allowed-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let named : list_eq a.host known.args.host.now ≡ true =
+    same_host a.host known.args.host.now
+      (ap (λ t. text_eq t known.args.host.now) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let fits : port_fits a.port known.args.port ≡ true =
+    rw known.in-Some-port.is (rw known.in-Some-port-2.is (rw known.if-given-wanted.is (grind))) in
+  sym (known.loop-allowed-1.invariant
+    ∙ ap (λ it. allowed_by it known.args.host.now known.args.port) step
+    ∙ allowed_hit a known.borrow-next.new known.args.host.now known.args.port named fits)
+
+pub policy-allows-loop-allowed-1-preserved {𝓁} : policy-allows-loop-allowed-1-preserved-goal {𝓁}
+policy-allows-loop-allowed-1-preserved known =
+  let a = known.in-Some.field-0.now in
+  let host = known.args.host.now in
+  let step : known.loop-allowed-1.allowed-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let text : known.as_str.result.now ≡ a.host = known.as_str.ensures.value in
+  let nope : (list_eq a.host host && port_fits a.port known.args.port) ≡ false =
+    elim known.if-eq.branch [
+      | inl way ↦
+          let named : list_eq a.host host ≡ true =
+            same_host a.host host (ap (λ t. text_eq t host) (sym text) ∙ sym known.eq.ensures.value ∙ way.if-eq.is) in
+          let unfit : port_fits a.port known.args.port ≡ false =
+            elim way.match-port-in-Some.branch [
+              | inl w ↦ rw way.in-Some-port.is (rw w.in-Some-port-2.is (grind w.if-given-wanted.is))
+              | inr w ↦ rw way.in-Some-port.is (rw w.in-None-port.is refl)
+            ] in
+          rw named (rw unfit refl)
+      | inr way ↦
+          let other : list_eq a.host host ≡ false =
+            other_host a.host host (ap (λ t. text_eq t host) (sym text) ∙ sym known.eq.ensures.value ∙ way.if-eq.is) in
+          rw other refl
+    ] in
+  known.loop-allowed-1.invariant
+    ∙ ap (λ it. allowed_by it host known.args.port) step
+    ∙ allowed_miss a known.borrow-next.new host known.args.port nope
+
+pub policy-allows-returns {𝓁} : policy-allows-returns-goal {𝓁}
+policy-allows-returns known =
+  let ended : known.loop-allowed-1.allowed-iterator ≡ [] = grind (known.next.ensures.value, known.in-None-next.is) in
+  sym (known.loop-allowed-1.invariant
+    ∙ ap (λ it. allowed_by it known.args.host.now known.args.port) ended
+    ∙ allowed_none known.args.host.now known.args.port)
