@@ -22,7 +22,7 @@ crate that is not marked total. Each such function names its callee in its modul
 |---|---|
 | `text_batch`, `memory_index` (`index.rt`) | `exo_text_rt`'s `Batch::new`, `add`, `remove`, `is_empty`, `encode`, `TrigramIndex::from_files` |
 | `collect` (`collect.rt`) | `exo_text_rt`'s `plan::plan`, `TrigramIndex::candidates` and `IndexError`'s derived `Debug` |
-| `Matcher::new`, `with_options`, `regex_error_text` (`matcher.rt`) | `exo_regex_rt`'s `Error` `Display` (Rust-dialect `error.rt`) |
+| `Matcher::new`, `with_options`, `regex_error_text` (`matcher.rt`) | `exo_regex_rt`'s `Error` `Display` (plain, not marked total) |
 | `search` (`hits.rt`) | `Matcher::with_options` and `collect` |
 | the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derived `PartialEq` on `Pattern`, `CodeSearch`, `GroupBy` and `Group`, and `Pattern`'s `Default` |
 | `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_text_rt`'s `IndexError` `Debug`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`; `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
@@ -194,9 +194,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   engine. `terms_matching` (the path and name boost) still decides a regex term with
   `is_match_with` and proves only its bound.
 - **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
-  pattern with `exo_regex_rt::Error`'s `Display`. That impl is in `exo_regex_rt`'s
-  Rust-dialect `error.rt` and is not marked total, so it may panic as far as a proof
-  can see. The tests require the reference's message byte for
+  pattern with `exo_regex_rt::Error`'s `Display`. That impl, in `exo_regex_rt`'s
+  `error.rt`, is plain Rattle but not marked total, so it may panic as far as a proof
+  can see. `Error::text`, which it prints, is now total; calling it instead is a
+  follow-up. The tests require the reference's message byte for
   byte, so `regex_error_text`, `new` and `with_options` are `#[partial]`. Matching
   does not print an error and is total.
 - **The search pipeline is proved safe, not correct.** `annotate`, `order`,
@@ -378,7 +379,7 @@ All give the same results on the same inputs; the differential tests check it.
   contracts give over the field `program`. `find_at_with` has `accepts`
   (`specs.Accepts`); `is_match_with` has no contract, so the passes that report lines
   call `find_at_with`.
-- `Error`'s `Display` (Rust-dialect, not marked total) may panic as far as a proof sees, so
+- `Error`'s `Display` (not marked total) may panic as far as a proof sees, so
   `format!("{error}")` is not total. `Term` cannot derive `Debug` for the same
   reason: `Regex::fmt` may panic or loop.
 - A loop invariant of a `MutValue` names the current list as `.old`. `.now` is the

@@ -327,8 +327,8 @@ fn holds_literal(literals: &[String], literal: &str) -> bool {
 }
 
 /// The engine's error, as the reference prints it after `not a valid regular expression:`.
-/// `Error`'s `Display` is in `exo_regex_rt`'s Rust-dialect `error.rt` and is not marked
-/// total, so this is partial.
+/// `Error`'s `Display` in `exo_regex_rt`'s `error.rt` is not marked total, so this is
+/// partial.
 #[partial]
 fn regex_error_text(error: &exo_regex_rt::Error) -> String {
     format!("{error}")
