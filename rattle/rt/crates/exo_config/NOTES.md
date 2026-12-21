@@ -10,7 +10,7 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,462 lines of code besides the tests (1,151), the differential tests
+The crate is 6,462 lines of code besides the tests (1,152), the differential tests
 (839) and the corpus (1,287). The specs are 629 lines and the proofs 2,905. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
@@ -123,8 +123,8 @@ the tests theorem. No goal uses `proved = False`.
   `config.principal` is the string under its `organisation` key
   (`specs.TableString`). It also ensures (`named`) that the key is there:
   `table_string organisation_key config.document.1 ≡ Some config.principal`,
-  the last `organisation` entry's string, a fold over the root's entries like
-  `table_setting`. `read_string` ensures `found` (`item_string item ≡ Some
+  the string under the root's `organisation` key, read by a fold over the
+  root's entries like `table_setting`. `read_string` ensures `found` (`item_string item ≡ Some
   text`) and `read_config`'s loop carries the fold (`settings`).
   The `TableString` fact is carried by `read_string` (`ensures
   string`), a fifth part of `read_config`'s loop invariant, `single_line`

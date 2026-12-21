@@ -593,7 +593,7 @@ KeysFrom waiting (event ∷ rest) =
 abbrev pub KeysClosed : List events-Event → Type 0
 KeysClosed events = KeysFrom false events × (waiting_after false events ≡ false)
 
--- The kind of the first event of `events` that is not white space.
+-- One event's step of `first_solid`: white space passes on what comes later.
 abbrev pub solid_step : events-EventKind → Option events-EventKind → Option events-EventKind
 solid_step types.events-EventKind.StdTableOpen _ = Some types.events-EventKind.StdTableOpen
 solid_step types.events-EventKind.StdTableClose _ = Some types.events-EventKind.StdTableClose
@@ -612,15 +612,16 @@ solid_step types.events-EventKind.Whitespace later = later
 solid_step types.events-EventKind.Comment _ = Some types.events-EventKind.Comment
 solid_step types.events-EventKind.Newline _ = Some types.events-EventKind.Newline
 
+-- The kind of the first event of `events` that is not white space.
 abbrev pub first_solid : List events-Event → Option events-EventKind
 first_solid [] = None
 first_solid (event ∷ rest) = solid_step event.kind (first_solid rest)
 
--- The kind of the event at `i`, if any.
 abbrev pub kind_of : Option events-Event → Option events-EventKind
 kind_of None = None
 kind_of (Some event) = Some event.kind
 
+-- The kind of the event at `i`, if any.
 abbrev pub kind_at : List events-Event → ℕ → Option events-EventKind
 kind_at events i = kind_of (get_elem? events i)
 

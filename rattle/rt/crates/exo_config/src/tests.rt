@@ -509,7 +509,8 @@ fn keys_with_dots_and_white_space() {
     assert!(toml_answer("a . . b = 1\n").starts_with("err "));
     let c = Config::parse("schema = 2\n\"organisation\" = \"alex\"\n").unwrap();
     assert_eq!(c.principal, "alex");
-    assert!(Config::parse("schema = 2\n").is_err());
+    let missing = refusal("schema = 2\n");
+    assert!(missing.contains("organisation must be a non-empty single line"), "{missing}");
 }
 
 #[test]
