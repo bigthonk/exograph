@@ -1,0 +1,197 @@
+//! The twin's unit tests for the code ported here, with the values they expect:
+//! `strings.rs`'s tests, `drift.rs`'s `line_spans` and `symbol_spans_take_the_first_of_a_name`,
+//! and the header cases of `tests/props.rs` (`bytes_that_are_not_an_index_are_refused`).
+
+use crate::bytes::{fnv1a, get_u32, get_u64, put_u32, put_u64};
+use crate::drift::{drift_basis_name, drift_state_name, line_span, symbol_bytes, DriftBasis, DriftState};
+use crate::header::{decode_header, encode_header, DecodeError, HEADER_LEN, MAGIC};
+use crate::strings::{bytes_eq, bytes_lt, Strings, NONE};
+
+#[unconfined]
+fn table(list: &[&[u8]]) -> Option<Strings> {
+    let mut owned: Vec<Vec<u8>> = Vec::new();
+    for &s in list {
+        owned.push(s.to_vec());
+    }
+    Strings::from_sorted(&owned)
+}
+
+#[test]
+#[unconfined]
+fn strings_are_found_by_id_and_by_text() {
+    let list: [&[u8]; 5] = [b"", b"a", b"ab", b"b", b"\xc3\xa9"];
+    let t = table(&list).unwrap();
+    assert!(t.len() == 5);
+    let mut i = 0usize;
+    while i < 5 {
+        assert!(bytes_eq(t.get(i as u32), list[i]));
+        assert!(t.find(list[i]) == Some(i as u32));
+        i += 1;
+    }
+    assert!(t.find(b"aa").is_none());
+    assert!(t.lower_bound(b"aa") == 2);
+    assert!(t.lower_bound(b"zz") == 4);
+    assert!(t.lower_bound(b"\xf4\x8f\xbf\xbf") == 5);
+    assert!(t.get(5).len() == 0);
+    assert!(t.get(NONE).len() == 0);
+    assert!(t.opt(NONE).is_none());
+    match t.opt(1) {
+        Some(s) => assert!(bytes_eq(s, b"a")),
+        None => assert!(false),
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_table_out_of_order_is_refused() {
+    let ba: [&[u8]; 2] = [b"b", b"a"];
+    let aa: [&[u8]; 2] = [b"a", b"a"];
+    let none: [&[u8]; 0] = [];
+    assert!(table(&ba).is_none());
+    assert!(table(&aa).is_none());
+    assert!(table(&none).unwrap().is_empty());
+}
+
+#[test]
+#[unconfined]
+fn parts_are_checked() {
+    let wrong: [&[u8]; 3] = [b"a", b"\xc3\xa9", b"z"];
+    assert!(table(&wrong).is_none(), "é sorts after z");
+    let right: [&[u8]; 3] = [b"a", b"z", b"\xc3\xa9"];
+    let t = table(&right).unwrap();
+    let back = Strings::from_parts(t.text().to_vec(), t.ends().to_vec()).unwrap();
+    assert!(bytes_eq(back.text(), t.text()) && back.len() == t.len());
+    // An end inside a character, a short table, ends that go back, a repeat.
+    assert!(Strings::from_parts(b"a\xc3\xa9".to_vec(), [1u32, 2].to_vec()).is_none());
+    assert!(Strings::from_parts(b"ab".to_vec(), [1u32].to_vec()).is_none());
+    assert!(Strings::from_parts(b"ab".to_vec(), [2u32, 1].to_vec()).is_none());
+    assert!(Strings::from_parts(b"aa".to_vec(), [1u32, 2].to_vec()).is_none());
+    assert!(Strings::from_parts(b"ba".to_vec(), [1u32, 2].to_vec()).is_none());
+    assert!(Strings::from_parts(Vec::new(), Vec::new()).is_some());
+    assert!(Strings::from_parts(Vec::new(), [0u32].to_vec()).is_some());
+    assert!(Strings::from_parts(Vec::new(), [0u32, 0].to_vec()).is_none());
+}
+
+#[test]
+#[unconfined]
+fn byte_order_is_strs_order() {
+    assert!(bytes_lt(b"", b"a"));
+    assert!(!bytes_lt(b"a", b""));
+    assert!(!bytes_lt(b"a", b"a"));
+    assert!(bytes_lt(b"a", b"ab"));
+    assert!(bytes_lt(b"ab", b"b"));
+    assert!(bytes_lt(b"z", b"\xc3\xa9"));
+    assert!(bytes_eq(b"abc", b"abc"));
+    assert!(!bytes_eq(b"abc", b"abd"));
+    assert!(!bytes_eq(b"abc", b"ab"));
+}
+
+#[test]
+#[unconfined]
+fn line_spans() {
+    let text: &[u8] = b"one\ntwo\nthree\n";
+    let one = line_span(text, 1, 1);
+    assert!(one.len() == 1 && bytes_eq(one[0], b"one"));
+    let two = line_span(text, 2, 3);
+    assert!(two.len() == 2 && bytes_eq(two[0], b"two") && bytes_eq(two[1], b"three"));
+    let three = line_span(text, 3, 9);
+    assert!(three.len() == 1 && bytes_eq(three[0], b"three"));
+    assert!(line_span(text, 4, 9).len() == 0);
+    assert!(line_span(b"", 1, 1).len() == 0);
+    let whole = line_span(b"no newline", 1, 1);
+    assert!(whole.len() == 1 && bytes_eq(whole[0], b"no newline"));
+    let blank = line_span(b"a\n\n", 2, 2);
+    assert!(blank.len() == 1 && blank[0].len() == 0);
+    assert!(line_span(text, 1, 4294967295).len() == 3);
+    let zero = line_span(text, 0, 0);
+    assert!(zero.len() == 1 && bytes_eq(zero[0], b"one"), "line 0 is read as line 1");
+    let newline = line_span(b"\n", 1, 1);
+    assert!(newline.len() == 1 && newline[0].len() == 0);
+    assert!(line_span(text, 9, 2).len() <= 1, "a span written backwards takes one line at most");
+}
+
+#[test]
+#[unconfined]
+fn symbol_spans_take_the_first_of_a_name() {
+    let content: &[u8] = b"fn a() {}\nfn a() { 1 }\n";
+    let mut spans: Vec<(Vec<u8>, u32, u32)> = Vec::new();
+    spans.push((b"a".to_vec(), 0, 9));
+    spans.push((b"a".to_vec(), 10, 22));
+    spans.push((b"b".to_vec(), 90, 99));
+    spans.push((b"c".to_vec(), 9, 3));
+    match symbol_bytes(content, &spans, b"a") {
+        Some(s) => assert!(bytes_eq(s, b"fn a() {}")),
+        None => assert!(false),
+    }
+    assert!(symbol_bytes(content, &spans, b"missing").is_none());
+    match symbol_bytes(content, &spans, b"b") {
+        Some(s) => assert!(s.len() == 0, "a span past the end is empty, not a panic"),
+        None => assert!(false),
+    }
+    match symbol_bytes(content, &spans, b"c") {
+        Some(s) => assert!(s.len() == 0, "a span that ends before it starts is empty"),
+        None => assert!(false),
+    }
+}
+
+#[test]
+#[unconfined]
+fn the_names_of_the_contract() {
+    assert!(bytes_eq(drift_state_name(DriftState::None).as_bytes(), b"none"));
+    assert!(bytes_eq(drift_state_name(DriftState::Changed).as_bytes(), b"changed"));
+    assert!(bytes_eq(drift_state_name(DriftState::Gone).as_bytes(), b"gone"));
+    assert!(bytes_eq(drift_state_name(DriftState::Unresolved).as_bytes(), b"unresolved"));
+    assert!(bytes_eq(drift_basis_name(DriftBasis::Symbol).as_bytes(), b"symbol"));
+    assert!(bytes_eq(drift_basis_name(DriftBasis::Lines).as_bytes(), b"lines"));
+    assert!(bytes_eq(drift_basis_name(DriftBasis::Blob).as_bytes(), b"blob"));
+}
+
+#[test]
+#[unconfined]
+fn integers_go_through_bytes() {
+    let mut out: Vec<u8> = Vec::new();
+    put_u32(&mut out, 305419896);
+    put_u64(&mut out, 18446744073709551615);
+    assert!(bytes_eq(&out[..4], b"\x78\x56\x34\x12"));
+    assert!(get_u32(&out, 0) == Some(305419896));
+    assert!(get_u64(&out, 4) == Some(18446744073709551615));
+    assert!(get_u32(&out, 9).is_none());
+    assert!(get_u64(&out, 5).is_none());
+    assert!(get_u32(&out, 4294967295).is_none());
+    // The FNV-1a 64 test vectors.
+    assert!(fnv1a(b"") == 14695981039346656037);
+    assert!(fnv1a(b"a") == 12638187200555641996);
+    assert!(fnv1a(b"foobar") == 9625390261332436968);
+}
+
+#[test]
+#[unconfined]
+fn headers_that_are_not_an_index_are_refused() {
+    let counts: [u32; 11] = [0; 11];
+    let good = encode_header(&counts, b"");
+    assert!(good.len() == HEADER_LEN);
+    assert!(get_u64(&good, 0) == Some(MAGIC));
+    assert!(decode_header(&good).is_ok());
+    assert!(matches!(decode_header(b""), Err(DecodeError::Short)));
+    let mut len = 0usize;
+    while len < HEADER_LEN {
+        assert!(matches!(decode_header(&good[..len]), Err(DecodeError::Short)), "cut");
+        len += 1;
+    }
+    let mut longer = good.clone();
+    longer.push(0);
+    assert!(matches!(decode_header(&longer), Err(DecodeError::BadLength)));
+    let mut magic = good.clone();
+    magic[0] = b'X';
+    assert!(matches!(decode_header(&magic), Err(DecodeError::BadMagic)));
+    let mut version = good.clone();
+    version[8] = 2;
+    assert!(matches!(decode_header(&version), Err(DecodeError::BadVersion(2))));
+    let mut at = 12usize;
+    while at < HEADER_LEN {
+        let mut bad = good.clone();
+        bad[at] = bad[at] ^ 1;
+        assert!(decode_header(&bad).is_err(), "byte changed");
+        at += 1;
+    }
+}

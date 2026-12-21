@@ -1,0 +1,247 @@
+//! The header of an index file and its string table: the first stage of the twin's
+//! `codec::decode`, with the same checks in the same order and the same errors.
+//!
+//! ```text
+//! header (64 bytes)
+//!   0  magic     8 bytes  "EXONOTE1"
+//!   8  version   u32      1
+//!  12  counts    11 x u32 strings, text bytes, vaults, notes, obs, rels, links,
+//!                         authors, writes, reads, oversize
+//!  56  body_sum  u64      FNV-1a 64 of every byte after the header
+//! header_sum     u64      FNV-1a 64 of the 64 bytes before it
+//! string ends    strings x u32: where each string ends in the text
+//! text           the strings concatenated, in ascending byte order, UTF-8
+//! ...            the nine row arrays, which the twin decodes
+//! ```
+
+use core::marker::Model;
+
+use crate::bytes::{fnv1a, get_u32, get_u64, put_u32, put_u64};
+use crate::strings::Strings;
+
+ghost { use Rattle.exo_notes_rt.specs.Bytes as bytes };
+ghost { use Rattle.exo_notes_rt.specs.Header as header };
+
+/// "EXONOTE1" as a little-endian u64: the first eight bytes of every index.
+pub const MAGIC: u64 = 3550336580844476485;
+pub const VERSION: u32 = 1;
+/// The bytes before `header_sum`.
+pub const HEAD: usize = 64;
+/// The header with its checksum.
+pub const HEADER_LEN: usize = 72;
+
+/// Why bytes are not an index, as far as this stage reads them. The twin's `BadFlag` and
+/// `BadRows` come from the row arrays, which this crate does not decode.
+#[derive(Clone, Copy)]
+pub enum DecodeError {
+    /// Shorter than a header.
+    Short,
+    BadMagic,
+    BadVersion(u32),
+    /// A checksum does not match: the header's, or the body's.
+    BadChecksum,
+    /// The length is not the one the header's counts give.
+    BadLength,
+    /// The text of the string table is not UTF-8, or the table breaks its rules.
+    BadStrings,
+}
+
+impl Model for DecodeError {
+    ghost Value = { header.Failure };
+    ghost Short = { header.Failure.short };
+    ghost BadMagic = { header.Failure.bad_magic };
+    ghost BadVersion = { header.Failure.bad_version };
+    ghost BadChecksum = { header.Failure.bad_checksum };
+    ghost BadLength = { header.Failure.bad_length };
+    ghost BadStrings = { header.Failure.bad_strings };
+}
+
+/// The eleven counts of a header, and the checksum of the body it promises.
+#[derive(Clone, Copy)]
+pub struct Header {
+    pub counts: [u32; 11],
+    pub body_sum: u64,
+}
+
+impl Model for Header {
+    ghost Value = { header.Head };
+    ghost Header = { λ counts body_sum. header.Head.head counts body_sum };
+}
+
+/// The length of the file whose header holds `counts`. It cannot overflow: eleven
+/// counts below 2^32, each times a width of at most 61 bytes.
+#[total]
+pub fn file_len(counts: &[u32; 11]) -> usize
+    ensures { result ≡ header.file_len counts.now }
+{
+    let c = counts;
+    72 + (c[0] as usize) * 4
+        + (c[1] as usize)
+        + (c[2] as usize) * 36
+        + (c[3] as usize) * 61
+        + (c[4] as usize) * 46
+        + (c[5] as usize) * 33
+        + (c[6] as usize) * 33
+        + (c[7] as usize) * 34
+        + (c[8] as usize) * 32
+        + (c[9] as usize) * 25
+        + (c[10] as usize) * 8
+}
+
+/// The u32 at `at`, which is there.
+#[total]
+fn word(b: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length b.now }
+    ensures { result ≡ header.word b.now at }
+{
+    match get_u32(b, at) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+/// The u64 at `at`, which is there.
+#[total]
+fn dword(b: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length b.now }
+    ensures { result ≡ header.dword b.now at }
+{
+    match get_u64(b, at) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+/// The 72 bytes of the header of a file whose counts are `counts` and whose body (every
+/// byte after the header) is `body`.
+#[total]
+pub fn encode_header(counts: &[u32; 11], body: &[u8]) -> Vec<u8>
+    ensures { result ≡ header.encode counts.now body.now }
+    ensures round {
+        header.file_len counts.now ≡ 72 + length body.now
+            → header.decode (result ++ body.now) ≡ Ok (header.Head.head counts.now (bytes.fnv body.now))
+    }
+{
+    let mut out: Vec<u8> = Vec::new();
+    put_u64(&mut out, MAGIC);
+    put_u32(&mut out, VERSION);
+    put_u32(&mut out, counts[0]);
+    put_u32(&mut out, counts[1]);
+    put_u32(&mut out, counts[2]);
+    put_u32(&mut out, counts[3]);
+    put_u32(&mut out, counts[4]);
+    put_u32(&mut out, counts[5]);
+    put_u32(&mut out, counts[6]);
+    put_u32(&mut out, counts[7]);
+    put_u32(&mut out, counts[8]);
+    put_u32(&mut out, counts[9]);
+    put_u32(&mut out, counts[10]);
+    put_u64(&mut out, fnv1a(body));
+    let sum = fnv1a(&out);
+    put_u64(&mut out, sum);
+    out
+}
+
+/// Reads and checks a header, in the twin's order: length, magic, version, the header's
+/// checksum, the length the counts give, the body's checksum.
+#[total]
+pub fn decode_header(b: &[u8]) -> Result<Header, DecodeError>
+    ensures { result ≡ header.decode b.now }
+{
+    if b.len() < HEADER_LEN {
+        return Err(DecodeError::Short);
+    }
+    if dword(b, 0) != MAGIC {
+        return Err(DecodeError::BadMagic);
+    }
+    let version = word(b, 8);
+    if version != VERSION {
+        return Err(DecodeError::BadVersion(version));
+    }
+    let counts = [
+        word(b, 12),
+        word(b, 16),
+        word(b, 20),
+        word(b, 24),
+        word(b, 28),
+        word(b, 32),
+        word(b, 36),
+        word(b, 40),
+        word(b, 44),
+        word(b, 48),
+        word(b, 52),
+    ];
+    let body_sum = dword(b, 56);
+    let header_sum = dword(b, 64);
+    if fnv1a(&b[..HEAD]) != header_sum {
+        return Err(DecodeError::BadChecksum);
+    }
+    if file_len(&counts) != b.len() {
+        return Err(DecodeError::BadLength);
+    }
+    if fnv1a(&b[HEADER_LEN..]) != body_sum {
+        return Err(DecodeError::BadChecksum);
+    }
+    Ok(Header { counts, body_sum })
+}
+
+/// Appends the string table's section: its ends, then its text.
+#[total]
+pub fn encode_strings(out: &mut Vec<u8>, table: &Strings) {
+    let ends = table.ends();
+    for &end in ends {
+        put_u32(out, end);
+    }
+    let text = table.text();
+    for &x in text {
+        out.push(x);
+    }
+}
+
+/// The string table of a file whose header checked: its ends, at `HEADER_LEN`, then its
+/// text. `BadStrings` when the text is not UTF-8 or the table breaks a rule.
+#[total]
+pub fn decode_strings(b: &[u8], h: &Header) -> Result<Strings, DecodeError> {
+    let count = h.counts[0] as usize;
+    let text_len = h.counts[1] as usize;
+    if b.len() < HEADER_LEN || (b.len() - HEADER_LEN) / 4 < count {
+        return Err(DecodeError::BadLength);
+    }
+    let mut ends: Vec<u32> = Vec::new();
+    let mut i = 0usize;
+    while i < count {
+        match get_u32(b, HEADER_LEN + 4 * i) {
+            Some(end) => ends.push(end),
+            None => return Err(DecodeError::BadLength),
+        }
+        i += 1;
+    }
+    let from = HEADER_LEN + 4 * count;
+    if b.len() - from < text_len {
+        return Err(DecodeError::BadLength);
+    }
+    let mut text: Vec<u8> = Vec::new();
+    let mut k = 0usize;
+    while k < text_len {
+        text.push(b[from + k]);
+        k += 1;
+    }
+    match Strings::from_parts(text, ends) {
+        Some(table) => Ok(table),
+        None => Err(DecodeError::BadStrings),
+    }
+}
+
+/// The header and the string table of an index file: what the twin's `decode` reads
+/// before the row arrays, with the same errors for the same bytes.
+#[total]
+pub fn decode_prefix(b: &[u8]) -> Result<(Header, Strings), DecodeError> {
+    let h = match decode_header(b) {
+        Ok(h) => h,
+        Err(e) => return Err(e),
+    };
+    match decode_strings(b, &h) {
+        Ok(table) => Ok((h, table)),
+        Err(e) => Err(e),
+    }
+}

@@ -1,0 +1,104 @@
+//! Drift of `code://` anchors, the comparisons that need no repository: the twin's
+//! `drift.rs` (`line_span`, `symbol_bytes`, and the names of contract 4.3).
+
+use crate::strings::bytes_eq;
+
+ghost { use Rattle.exo_notes_rt.specs.Drift as drift };
+
+/// Contract 4.3.
+#[derive(Clone, Copy)]
+pub enum DriftState {
+    None,
+    Changed,
+    Gone,
+    Unresolved,
+}
+
+/// What a drift check compared.
+#[derive(Clone, Copy)]
+pub enum DriftBasis {
+    Symbol,
+    Lines,
+    Blob,
+}
+
+#[total]
+pub fn drift_state_name(state: DriftState) -> &'static str {
+    match state {
+        DriftState::None => "none",
+        DriftState::Changed => "changed",
+        DriftState::Gone => "gone",
+        DriftState::Unresolved => "unresolved",
+    }
+}
+
+#[total]
+pub fn drift_basis_name(basis: DriftBasis) -> &'static str {
+    match basis {
+        DriftBasis::Symbol => "symbol",
+        DriftBasis::Lines => "lines",
+        DriftBasis::Blob => "blob",
+    }
+}
+
+/// How many lines `first..=last` asks for: one at least, so that a span written
+/// backwards takes one line.
+#[total]
+fn span_count(first: u32, last: u32) -> usize
+    ensures { result ≡ (last - first) + 1 }
+{
+    if last > first { (last - first) as usize + 1 } else { 1 }
+}
+
+/// The lines `first..=last` (1-based; line 0 is read as line 1) of a content, without
+/// their line ends. Lines past the end are not there.
+#[total]
+pub fn line_span(bytes: &[u8], first: u32, last: u32) -> Vec<&[u8]>
+    ensures { length result ≤ (last - first) + 1 }
+{
+    let mut out: Vec<&[u8]> = Vec::new();
+    if bytes.len() == 0 {
+        return out;
+    }
+    let body = if bytes[bytes.len() - 1] == 10 { bytes.len() - 1 } else { bytes.len() };
+    let skip = if first > 0 { (first - 1) as usize } else { 0 };
+    let take = span_count(first, last);
+    let mut index = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i <= body {
+        if i == body || bytes[i] == 10 {
+            if index >= skip {
+                if out.len() >= take {
+                    return out;
+                }
+                out.push(&bytes[start..i]);
+            }
+            index += 1;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The bytes of the first symbol with this qualified name, from `(name, start, end)`
+/// spans in file order. A span past the end of the content is empty.
+#[total]
+pub fn symbol_bytes<'a>(bytes: &'a [u8], spans: &[(Vec<u8>, u32, u32)], qname: &[u8]) -> Option<&'a [u8]>
+    ensures { (s : _) → result ≡ Some s → s.now ≡ drift.symbol bytes.now spans.now qname.now }
+    ensures missing { (result ≡ None) ↔ (drift.named spans.now qname.now ≡ false) }
+{
+    for span in spans {
+        if !bytes_eq(&span.0, qname) {
+            continue;
+        }
+        let start = span.1 as usize;
+        let end = if (span.2 as usize) < bytes.len() { span.2 as usize } else { bytes.len() };
+        if start > end {
+            return Some(&[]);
+        }
+        return Some(&bytes[start..end]);
+    }
+    None
+}

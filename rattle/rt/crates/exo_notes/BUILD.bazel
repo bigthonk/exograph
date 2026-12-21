@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of the pure core of //rust/crates/exo_notes (issue #10). The
+# crate is called exo_notes_rt so that its differential tests can link the Rust-dialect
+# twin beside it.
+rattle_library(
+    name = "exo_notes_rt",
+    deps = ["@rattle//library/std"],
+    # The differential tests in src/differential.rt call the twin, and build its indexes
+    # with an organisation and a configuration from its own dependencies.
+    test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_notes",
+        "//rust/crates/exo_text",
+        "//rust/crates/exo_write",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_notes_rt_test",
+    size = "small",
+    crate = ":exo_notes_rt",
+)

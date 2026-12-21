@@ -1,0 +1,159 @@
+-- Lemmas on byte order and byte equality that cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, eqb, false, inl, inr, ltb, refl, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌↔◌, ◌∷◌, ◌≡◌,
+    ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_notes_rt.specs.Strings use Sorted, at, between, list_eqb, lex_lt, start
+from native.List use drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop
+from std.Bool use false≢true
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub lex_lt-trans : (a b c : List ℕ) → lex_lt a b ≡ true → lex_lt b c ≡ true → lex_lt a c ≡ true
+lex_lt-trans [] [] _ ab _ = grind
+lex_lt-trans [] (_ ∷ _) [] _ bc = grind
+lex_lt-trans [] (_ ∷ _) (_ ∷ _) _ _ = refl
+lex_lt-trans (_ ∷ _) [] _ ab _ = grind
+lex_lt-trans (_ ∷ _) (_ ∷ _) [] _ bc = grind
+lex_lt-trans (x ∷ xs) (y ∷ ys) (z ∷ zs) ab bc = grind (lex_lt-trans xs ys zs)
+
+pub lex_lt-irrefl : (a : List ℕ) → lex_lt a a ≡ false
+lex_lt-irrefl [] = refl
+lex_lt-irrefl (x ∷ xs) = grind (lex_lt-irrefl xs)
+
+pub lex_lt-asym : (a b : List ℕ) → lex_lt a b ≡ true → lex_lt b a ≡ false
+lex_lt-asym [] [] ab = refl
+lex_lt-asym [] (_ ∷ _) ab = refl
+lex_lt-asym (_ ∷ _) [] ab = grind
+lex_lt-asym (x ∷ xs) (y ∷ ys) ab = grind (lex_lt-asym xs ys)
+
+pub lex_lt-nil : (l : List ℕ) → lex_lt [] l ≡ ltb 0 (length l)
+lex_lt-nil [] = refl
+lex_lt-nil (x ∷ xs) = grind
+
+pub lex_lt-nil-right : (l : List ℕ) → lex_lt l [] ≡ false
+lex_lt-nil-right [] = refl
+lex_lt-nil-right (x ∷ xs) = refl
+
+-- Where a comparison by index ends: one of the two has run out.
+pub lex_lt-drop-end : (a b : List ℕ) (i : ℕ) → i ≤ length a → i ≤ length b
+    → ((length a ≤ i) ⊎ (length b ≤ i)) → lex_lt (drop i a) (drop i b) ≡ ltb (length a) (length b)
+lex_lt-drop-end a b i ha hb cases = elim cases [
+  | inl la ↦ grind (drop_of_length-le a la, lex_lt-nil (drop i b), length-drop i b)
+  | inr lb ↦ grind (drop_of_length-le b lb, lex_lt-nil-right (drop i a))
+]
+
+pub list_eqb-sound : (a b : List ℕ) → list_eqb a b ≡ true → a ≡ b
+list_eqb-sound [] [] _ = refl
+list_eqb-sound [] (_ ∷ _) h = grind
+list_eqb-sound (_ ∷ _) [] h = grind
+list_eqb-sound (x ∷ xs) (y ∷ ys) h = grind (list_eqb-sound xs ys)
+
+pub list_eqb-refl : (a : List ℕ) → list_eqb a a ≡ true
+list_eqb-refl [] = refl
+list_eqb-refl (x ∷ xs) = grind (list_eqb-refl xs)
+
+pub list_eqb-iff : (a b : List ℕ) → (list_eqb a b ≡ true) ↔ (a ≡ b)
+list_eqb-iff a b = (list_eqb-sound a b, λ same. subst (λ c. list_eqb a c ≡ true) same (list_eqb-refl a))
+
+-- Where the string after `k` starts.
+pub start-next : (ends : List ℕ) (k : ℕ) → start ends (k + 1) ≡ get_or ends k 0
+start-next ends k = let e : k + 1 ≡ suc k = omega in ap (start ends) e
+
+
+-- Two answers for one test cannot both hold.
+pub clash : {b : Bool} → b ≡ true → b ≡ false → ⊥
+clash hit miss = false≢true (sym miss ∙ hit)
+
+pub not_true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not_true true never = absurd (never refl)
+not_true false _ = refl
+
+-- What an index gives is the element with 0 as its default.
+pub got : (l : List ℕ) (n v : ℕ) → get_elem? l n ≡ Some v → v ≡ get_or l n 0
+got l n v found = grind (get_elem?-eq-get_or l 0 (at_bound l n found), found)
+
+pub at-eq : (text ends : List ℕ) (k : ℕ) → k < length ends
+    → at text ends k ≡ between text (start ends k) (get_or ends k 0)
+at-eq text ends k lt = grind
+
+-- Binary search over a sorted table: everything up to a string below `s` is below it, and
+-- nothing from a string not below `s` on is.
+pub below-upto : (text ends s : List ℕ) (m : ℕ) → Sorted text ends → m < length ends
+    → lex_lt (at text ends m) s ≡ true
+    → (j : ℕ) → j < m + 1 → lex_lt (at text ends j) s ≡ true
+below-upto text ends s m sorted mlen hit j jlt =
+    let cases : (j < m) ⊎ (j ≡ m) = omega in
+    elim cases [
+      | inl lt ↦ lex_lt-trans (at text ends j) (at text ends m) s (sorted j m lt mlen) hit
+      | inr same ↦ subst (λ k. lex_lt (at text ends k) s ≡ true) (sym same) hit
+    ]
+
+pub above-from : (text ends s : List ℕ) (m : ℕ) → Sorted text ends
+    → lex_lt (at text ends m) s ≡ false
+    → (j : ℕ) → m ≤ j → j < length ends → lex_lt (at text ends j) s ≡ false
+above-from text ends s m sorted miss j mj jlen =
+    let cases : (m < j) ⊎ (m ≡ j) = omega in
+    elim cases [
+      | inl lt ↦ not_true (lex_lt (at text ends j) s) (λ hit.
+          clash (lex_lt-trans (at text ends m) (at text ends j) s (sorted m j lt jlen) hit) miss)
+      | inr same ↦ subst (λ k. lex_lt (at text ends k) s ≡ false) same miss
+    ]
+
+-- No string of a sorted table equals `s`, when the strings before `lb` are below it, the
+-- rest are not, and string `lb` (if there is one) is not `s`.
+pub absent : (text ends s : List ℕ) (lb : ℕ) → Sorted text ends
+    → ((j : ℕ) → j < lb → lex_lt (at text ends j) s ≡ true)
+    → ((j : ℕ) → lb ≤ j → j < length ends → lex_lt (at text ends j) s ≡ false)
+    → (lb < length ends → at text ends lb ≡ s → ⊥)
+    → (i : ℕ) → i < length ends → at text ends i ≡ s → ⊥
+absent text ends s lb sorted below above miss i ilt same =
+    let cases : (i < lb) ⊎ ((i ≡ lb) ⊎ (lb < i)) = omega in
+    elim cases [
+      | inl lt ↦ clash (subst (λ x. lex_lt x s ≡ true) same (below i lt)) (lex_lt-irrefl s)
+      | inr rest ↦ elim rest [
+          | inl eq ↦ miss (omega) (subst (λ k. at text ends k ≡ s) eq same)
+          | inr gt ↦ clash (subst (λ x. lex_lt (at text ends lb) x ≡ true) same (sorted lb i gt ilt)) (above lb (omega) (omega))
+        ]
+    ]
+
+-- The steps of `Strings::from_parts`'s loop.
+pub ranges-step : (text ends : List ℕ) (i i2 cur end : ℕ) → i2 ≡ i + 1
+    → ((k : ℕ) → k < i → (start ends k ≤ get_or ends k 0) × (get_or ends k 0 ≤ length text))
+    → cur ≡ start ends i → cur ≤ end → end ≤ length text → end ≡ get_or ends i 0
+    → (k : ℕ) → k < i2 → (start ends k ≤ get_or ends k 0) × (get_or ends k 0 ≤ length text)
+ranges-step text ends i i2 cur end next old hc ce et he k lt =
+    let cases : (k < i) ⊎ (k ≡ i) = omega in
+    elim cases [
+      | inl l ↦ old k l
+      | inr same ↦ subst (λ j. (start ends j ≤ get_or ends j 0) × (get_or ends j 0 ≤ length text)) (sym same)
+          (rw (← hc, ← he) (ce, et))
+    ]
+
+pub pairs-step : (text ends : List ℕ) (i i2 : ℕ) → i2 ≡ i + 1
+    → ((a b : ℕ) → a < b → b < i → lex_lt (at text ends a) (at text ends b) ≡ true)
+    → (0 < i → lex_lt (at text ends (i - 1)) (at text ends i) ≡ true)
+    → (a b : ℕ) → a < b → b < i2 → lex_lt (at text ends a) (at text ends b) ≡ true
+pairs-step text ends i i2 next old step a b ab bi =
+    let cases : (b < i) ⊎ (b ≡ i) = omega in
+    elim cases [
+      | inl lt ↦ old a b ab lt
+      | inr same ↦
+          let near : lex_lt (at text ends (i - 1)) (at text ends i) ≡ true = step (omega) in
+          let cases2 : (a ≡ i - 1) ⊎ (a < i - 1) = omega in
+          elim cases2 [
+            | inl prev ↦ rw (prev, same) near
+            | inr lt2 ↦ rw same (lex_lt-trans (at text ends a) (at text ends (i - 1)) (at text ends i)
+                (old a (i - 1) lt2 (omega)) near)
+          ]
+    ]
+
+pub check-step : (text ends : List ℕ) (i before cur end : ℕ) → 0 < i → i < length ends
+    → before ≡ start ends (i - 1) → cur ≡ start ends i → end ≡ get_or ends i 0
+    → lex_lt (between text before cur) (between text cur end) ≡ true
+    → lex_lt (at text ends (i - 1)) (at text ends i) ≡ true
+check-step text ends i before cur end pos lt hb hc he cmp =
+    let back : i ≡ (i - 1) + 1 = omega in
+    let prev : cur ≡ get_or ends (i - 1) 0 = hc ∙ ap (start ends) back ∙ start-next ends (i - 1) in
+    rw (at-eq text ends (i - 1) (omega), at-eq text ends i lt, ← hb, ← prev, ← hc, ← he) cmp

@@ -1,0 +1,68 @@
+-- The twins of src/header.rt: the header of an index file, written and checked.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], cond, eqb, ltb, not, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌∷◌
+from native.List use drop, get_or, length, take
+from Rattle.exo_notes_rt.specs.Bytes use fnv, le, value
+
+-- Why bytes are not an index (the model of `DecodeError`).
+pub data Failure : Type 0 where
+  short : Failure
+  bad_magic : Failure
+  bad_version : ℕ → Failure
+  bad_checksum : Failure
+  bad_length : Failure
+  bad_strings : Failure
+
+-- The eleven counts of a header and the checksum of its body (the model of `Header`).
+pub data Head : Type 0 where
+  head : List ℕ → ℕ → Head
+
+-- "EXONOTE1" as a little-endian number.
+abbrev pub magic : ℕ
+magic = 3550336580844476485
+
+-- The u32 and the u64 at `at`.
+abbrev pub word : List ℕ → ℕ → ℕ
+word bs at = value (take 4 (drop at bs))
+
+abbrev pub dword : List ℕ → ℕ → ℕ
+dword bs at = value (take 8 (drop at bs))
+
+-- The length of the file whose header holds these counts: the header, the string ends,
+-- the text, and each row array at its width.
+abbrev pub file_len : List ℕ → ℕ
+file_len c =
+    72 + get_or c 0 0 * 4 + get_or c 1 0 + get_or c 2 0 * 36 + get_or c 3 0 * 61
+    + get_or c 4 0 * 46 + get_or c 5 0 * 33 + get_or c 6 0 * 33 + get_or c 7 0 * 34
+    + get_or c 8 0 * 32 + get_or c 9 0 * 25 + get_or c 10 0 * 8
+
+-- The 64 bytes before the header's own checksum.
+abbrev pub head_of : List ℕ → List ℕ → List ℕ
+head_of c body =
+    le 8 magic ++ le 4 1
+    ++ le 4 (get_or c 0 0) ++ le 4 (get_or c 1 0) ++ le 4 (get_or c 2 0) ++ le 4 (get_or c 3 0)
+    ++ le 4 (get_or c 4 0) ++ le 4 (get_or c 5 0) ++ le 4 (get_or c 6 0) ++ le 4 (get_or c 7 0)
+    ++ le 4 (get_or c 8 0) ++ le 4 (get_or c 9 0) ++ le 4 (get_or c 10 0)
+    ++ le 8 (fnv body)
+
+-- The header of a file with these counts and this body.
+abbrev pub encode : List ℕ → List ℕ → List ℕ
+encode c body = head_of c body ++ le 8 (fnv (head_of c body))
+
+-- The counts a header holds.
+abbrev pub counts_of : List ℕ → List ℕ
+counts_of bs =
+    word bs 12 ∷ word bs 16 ∷ word bs 20 ∷ word bs 24 ∷ word bs 28 ∷ word bs 32
+    ∷ word bs 36 ∷ word bs 40 ∷ word bs 44 ∷ word bs 48 ∷ word bs 52 ∷ []
+
+-- The twin's checks, in its order.
+abbrev pub decode : List ℕ → Result Head Failure
+decode bs =
+    cond (ltb (length bs) 72) (Err short)
+    (cond (not (eqb (dword bs 0) magic)) (Err bad_magic)
+    (cond (not (eqb (word bs 8) 1)) (Err (bad_version (word bs 8)))
+    (cond (not (eqb (fnv (take 64 bs)) (dword bs 64))) (Err bad_checksum)
+    (cond (not (eqb (file_len (counts_of bs)) (length bs))) (Err bad_length)
+    (cond (not (eqb (fnv (drop 72 bs)) (dword bs 56))) (Err bad_checksum)
+    (Ok (head (counts_of bs) (dword bs 56))))))))

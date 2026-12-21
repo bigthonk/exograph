@@ -1,0 +1,37 @@
+-- The twins of src/bytes.rt: little-endian numbers and FNV-1a 64.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], bit_xor, cond, leb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌∷◌
+from native.List use drop, length, take
+from std.List use foldl
+
+-- `v` as `n` bytes, least significant first. Only `v % 256 ^ n` is written.
+abbrev pub le : ℕ → ℕ → List ℕ
+le zero _ = []
+le (suc n) v = v % 256 ∷ le n (v / 256)
+
+-- The number that little-endian bytes stand for.
+abbrev pub value : List ℕ → ℕ
+value [] = 0
+value (b ∷ rest) = b + 256 * value rest
+
+-- The `n` bytes at `at` as a number, if they are all there.
+abbrev pub get_le : ℕ → List ℕ → ℕ → Option ℕ
+get_le n bs at = cond (leb (at + n) (length bs)) (Some (value (take n (drop at bs)))) None
+
+abbrev pub fnv_prime : ℕ
+fnv_prime = 1099511628211
+
+abbrev pub fnv_basis : ℕ
+fnv_basis = 14695981039346656037
+
+-- One byte of FNV-1a 64: xor, then multiply modulo 2 ^ 64.
+abbrev pub fnv_step : ℕ → ℕ → ℕ
+fnv_step hash byte = bit_xor hash byte * fnv_prime % 2 ^ 64
+
+abbrev pub fnv_from : ℕ → List ℕ → ℕ
+fnv_from state bs = foldl fnv_step state bs
+
+abbrev pub fnv : List ℕ → ℕ
+fnv bs = fnv_from fnv_basis bs

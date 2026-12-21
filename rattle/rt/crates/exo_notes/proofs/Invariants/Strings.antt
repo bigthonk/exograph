@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Strings {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use false, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.exo_notes_rt.specs.Strings use at, lex_lt, start
+from native.List use drop, get_or, length, take
+
+abbrev pub strings-bytes_eq : given.strings-bytes_eq-given
+strings-bytes_eq = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now)
+      × (take now.i now.a.now ≡ take now.i now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub strings-bytes_lt : given.strings-bytes_lt-given
+strings-bytes_lt = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+      × (lex_lt (drop now.i now.a.now) (drop now.i now.b.now) ≡ lex_lt now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub strings-impl-Strings-lower_bound : given.strings-impl-Strings-lower_bound-given
+strings-impl-Strings-lower_bound = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.ends)
+      × ((j : ℕ) → j < now.lo → lex_lt (at now.self.now.text now.self.now.ends j) now.s.now ≡ true)
+      × ((j : ℕ) → now.hi ≤ j → j < length now.self.now.ends
+          → lex_lt (at now.self.now.text now.self.now.ends j) now.s.now ≡ false);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub strings-impl-Strings-from_parts : given.strings-impl-Strings-from_parts-given
+strings-impl-Strings-from_parts = record {
+  loop-i = λ now.
+      (now.i ≤ length now.ends)
+      × (now.start ≡ start now.ends now.i)
+      × (length now.ends < 4294967295)
+      × (length now.text ≤ 4294967295)
+      × ((length now.ends ≡ 0) → length now.text ≡ 0)
+      × ((n : ℕ) → length now.ends ≡ suc n → get_or now.ends n 0 ≡ length now.text)
+      × ((k : ℕ) → k < now.i
+          → (start now.ends k ≤ get_or now.ends k 0) × (get_or now.ends k 0 ≤ length now.text))
+      × ((a b : ℕ) → a < b → b < now.i → lex_lt (at now.text now.ends a) (at now.text now.ends b) ≡ true);
+  loop-i-measure = λ now. length now.ends - now.i;
+}
+
+abbrev pub strings-impl-Strings-from_sorted : given.strings-impl-Strings-from_sorted-given
+strings-impl-Strings-from_sorted = record {
+  loop-i = λ now. now.total ≤ 4294967295;
+  loop-i-measure = λ now. length now.sorted - now.i;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.sorted - now.k;
+  loop-x = λ now. ⊤;
+}

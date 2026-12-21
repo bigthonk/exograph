@@ -1,0 +1,293 @@
+//! The small enums of the index as one-byte codes: the twin's `rows.rs`, "Small enums as
+//! numbers". Contracts see each enum as its code, so `X_of(X_code(x)) == Some(x)` and
+//! `X_of(c) == Some(x) → X_code(x) == c` follow from the clauses alone.
+//!
+//! The twin takes `Layer` and `Provenance` from exo_vault, `AuthorKind`, `AuthorOrigin` and
+//! `Trust` from exo_write, and `IdentityTrust` from exo_access. A native crate may not
+//! depend on another stream's `.rt` crate, so the enums are declared here with the same
+//! variants in the same order; the differential tests map each twin enum onto them.
+
+use core::marker::Model;
+
+ghost { use Rattle.exo_notes_rt.specs.Codes as codes };
+
+/// `write_read.kind`.
+#[derive(Clone, Copy)]
+pub enum ReadKind {
+    Code,
+    Commit,
+    Note,
+    Tool,
+}
+
+impl Model for ReadKind {
+    ghost Value = { ℕ };
+    ghost Code = { 0 };
+    ghost Commit = { 1 };
+    ghost Note = { 2 };
+    ghost Tool = { 3 };
+}
+
+/// Where a note sits: under `sources/` or not.
+#[derive(Clone, Copy)]
+pub enum Layer {
+    Source,
+    Derived,
+}
+
+impl Model for Layer {
+    ghost Value = { ℕ };
+    ghost Source = { 0 };
+    ghost Derived = { 1 };
+}
+
+/// The epistemic tag of an observation line. No tag is code 0.
+#[derive(Clone, Copy)]
+pub enum Provenance {
+    Stated,
+    Inferred,
+    Hunch,
+}
+
+impl Model for Provenance {
+    ghost Value = { ℕ };
+    ghost Stated = { 1 };
+    ghost Inferred = { 2 };
+    ghost Hunch = { 3 };
+}
+
+/// Who wrote a line.
+#[derive(Clone, Copy)]
+pub enum AuthorKind {
+    Human,
+    Ai,
+    Mixed,
+    Unknown,
+}
+
+impl Model for AuthorKind {
+    ghost Value = { ℕ };
+    ghost Human = { 0 };
+    ghost Ai = { 1 };
+    ghost Mixed = { 2 };
+    ghost Unknown = { 3 };
+}
+
+/// How far a model or harness name is trusted. None is code 0.
+#[derive(Clone, Copy)]
+pub enum Trust {
+    Configured,
+    ClientReported,
+}
+
+impl Model for Trust {
+    ghost Value = { ℕ };
+    ghost Configured = { 1 };
+    ghost ClientReported = { 2 };
+}
+
+/// How the caller's identity was established.
+#[derive(Clone, Copy)]
+pub enum IdentityTrust {
+    Credential,
+    Local,
+}
+
+impl Model for IdentityTrust {
+    ghost Value = { ℕ };
+    ghost Credential = { 0 };
+    ghost Local = { 1 };
+}
+
+/// Whether an author row came from a record or was implied by a legacy name.
+#[derive(Clone, Copy)]
+pub enum AuthorOrigin {
+    Record,
+    Implicit,
+}
+
+impl Model for AuthorOrigin {
+    ghost Value = { ℕ };
+    ghost Record = { 0 };
+    ghost Implicit = { 1 };
+}
+
+#[total]
+pub fn read_kind_code(kind: ReadKind) -> u8
+    ensures { result ≡ kind }
+    ensures small { result < 4 }
+{
+    match kind {
+        ReadKind::Code => 0,
+        ReadKind::Commit => 1,
+        ReadKind::Note => 2,
+        ReadKind::Tool => 3,
+    }
+}
+
+#[total]
+pub fn read_kind_of(code: u8) -> Option<ReadKind>
+    ensures { result ≡ codes.below 4 code }
+{
+    match code {
+        0 => Some(ReadKind::Code),
+        1 => Some(ReadKind::Commit),
+        2 => Some(ReadKind::Note),
+        3 => Some(ReadKind::Tool),
+        _ => None,
+    }
+}
+
+/// The name a read-set row's kind has in answers.
+#[total]
+pub fn read_kind_name(kind: ReadKind) -> &'static str {
+    match kind {
+        ReadKind::Code => "code",
+        ReadKind::Commit => "commit",
+        ReadKind::Note => "note",
+        ReadKind::Tool => "tool",
+    }
+}
+
+#[total]
+pub fn layer_code(layer: Layer) -> u8
+    ensures { result ≡ layer }
+    ensures small { result < 2 }
+{
+    match layer {
+        Layer::Source => 0,
+        Layer::Derived => 1,
+    }
+}
+
+#[total]
+pub fn layer_of(code: u8) -> Option<Layer>
+    ensures { result ≡ codes.below 2 code }
+{
+    match code {
+        0 => Some(Layer::Source),
+        1 => Some(Layer::Derived),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn provenance_code(p: Option<Provenance>) -> u8
+    ensures { result ≡ codes.or_zero p }
+    ensures small { result < 4 }
+{
+    match p {
+        None => 0,
+        Some(Provenance::Stated) => 1,
+        Some(Provenance::Inferred) => 2,
+        Some(Provenance::Hunch) => 3,
+    }
+}
+
+/// `Some(None)` for a line without a tag; `None` for a number that is no code.
+#[total]
+pub fn provenance_of(code: u8) -> Option<Option<Provenance>>
+    ensures { result ≡ codes.zero_or_below 4 code }
+{
+    match code {
+        0 => Some(None),
+        1 => Some(Some(Provenance::Stated)),
+        2 => Some(Some(Provenance::Inferred)),
+        3 => Some(Some(Provenance::Hunch)),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn kind_code(kind: AuthorKind) -> u8
+    ensures { result ≡ kind }
+    ensures small { result < 4 }
+{
+    match kind {
+        AuthorKind::Human => 0,
+        AuthorKind::Ai => 1,
+        AuthorKind::Mixed => 2,
+        AuthorKind::Unknown => 3,
+    }
+}
+
+#[total]
+pub fn kind_of(code: u8) -> Option<AuthorKind>
+    ensures { result ≡ codes.below 4 code }
+{
+    match code {
+        0 => Some(AuthorKind::Human),
+        1 => Some(AuthorKind::Ai),
+        2 => Some(AuthorKind::Mixed),
+        3 => Some(AuthorKind::Unknown),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn trust_code(trust: Option<Trust>) -> u8
+    ensures { result ≡ codes.or_zero trust }
+    ensures small { result < 3 }
+{
+    match trust {
+        None => 0,
+        Some(Trust::Configured) => 1,
+        Some(Trust::ClientReported) => 2,
+    }
+}
+
+#[total]
+pub fn trust_of(code: u8) -> Option<Option<Trust>>
+    ensures { result ≡ codes.zero_or_below 3 code }
+{
+    match code {
+        0 => Some(None),
+        1 => Some(Some(Trust::Configured)),
+        2 => Some(Some(Trust::ClientReported)),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn identity_trust_code(trust: IdentityTrust) -> u8
+    ensures { result ≡ trust }
+    ensures small { result < 2 }
+{
+    match trust {
+        IdentityTrust::Credential => 0,
+        IdentityTrust::Local => 1,
+    }
+}
+
+#[total]
+pub fn identity_trust_of(code: u8) -> Option<IdentityTrust>
+    ensures { result ≡ codes.below 2 code }
+{
+    match code {
+        0 => Some(IdentityTrust::Credential),
+        1 => Some(IdentityTrust::Local),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn origin_code(origin: AuthorOrigin) -> u8
+    ensures { result ≡ origin }
+    ensures small { result < 2 }
+{
+    match origin {
+        AuthorOrigin::Record => 0,
+        AuthorOrigin::Implicit => 1,
+    }
+}
+
+#[total]
+pub fn origin_of(code: u8) -> Option<AuthorOrigin>
+    ensures { result ≡ codes.below 2 code }
+{
+    match code {
+        0 => Some(AuthorOrigin::Record),
+        1 => Some(AuthorOrigin::Implicit),
+        _ => None,
+    }
+}

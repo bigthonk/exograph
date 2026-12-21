@@ -1,0 +1,155 @@
+-- The goals of src/strings.rt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Strings {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, false, inl, inr, refl, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    strings-bytes_eq-loop-i-preserved-goal, strings-bytes_eq-returns-goal,
+    strings-bytes_lt-loop-i-preserved-goal, strings-bytes_lt-returns-goal,
+    strings-bytes_lt-returns-then-a-b-goal, strings-impl-Strings-find-returns-clause-missing-goal,
+    strings-impl-Strings-from_parts-loop-i-preserved-goal,
+    strings-impl-Strings-lower_bound-loop-lo-preserved-goal
+from Rattle.exo_notes_rt.crate.proofs.Order use
+    above-from, absent, below-upto, check-step, got, lex_lt-drop-end, pairs-step, ranges-step,
+    start-next
+from Rattle.exo_notes_rt.specs.Strings use at, between, lex_lt, start
+from native.List use get_or, length, take, take_of_length-le
+from std.Bool use false≢true
+from std.Path use ap, sym, ◌∙◌
+
+pub strings-bytes_eq-loop-i-preserved : strings-bytes_eq-loop-i-preserved-goal
+strings-bytes_eq-loop-i-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let ta = take_next a i known.element-a.is in
+    let tb = take_next b i known.element-b.is in
+    ( omega (known.i.is, known.loop-i-test.is, known.len-3.ensures.value)
+    , inv.1
+    , grind (ta, tb, inv.2, known.i.is, known.if-a-b.is) )
+
+pub strings-bytes_eq-returns : strings-bytes_eq-returns-goal
+strings-bytes_eq-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let ea : take i a ≡ a = take_of_length-le a (omega (known.loop-i-test.is, known.len-3.ensures.value)) in
+    let eb : take i b ≡ b = take_of_length-le b (omega (known.loop-i-test.is, known.len-3.ensures.value, inv.1)) in
+    (λ _. sym ea ∙ inv.2 ∙ eb, λ _. refl)
+
+pub strings-bytes_lt-returns-then-a-b : strings-bytes_lt-returns-then-a-b-goal
+strings-bytes_lt-returns-then-a-b known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    grind (drop_next a i known.element-a.is, drop_next b i known.element-b.is, known.loop-i.invariant.2,
+        known.if-a-b.is)
+
+pub strings-bytes_lt-loop-i-preserved : strings-bytes_lt-loop-i-preserved-goal
+strings-bytes_lt-loop-i-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    ( omega (known.i.is, known.if-i-len.is, known.len.ensures.value)
+    , omega (known.i.is, known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value)
+    , grind (drop_next a i known.element-a.is, drop_next b i known.element-b.is, inv.2, known.if-a-b.is,
+        known.i.is) )
+
+pub strings-bytes_lt-returns : strings-bytes_lt-returns-goal
+strings-bytes_lt-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let ends : (length a ≤ i) ⊎ (length b ≤ i) = elim known.not-then-i-len.branch [
+      | inl way ↦ inl (omega (way.if-i-len.is, known.len.ensures.value))
+      | inr way ↦ inr (omega (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value))
+    ] in
+    let last = lex_lt-drop-end a b i inv.0 inv.1 ends in
+    grind (last, inv.2, known.len-2.ensures.value, known.len-3.ensures.value)
+
+pub strings-impl-Strings-lower_bound-loop-lo-preserved : strings-impl-Strings-lower_bound-loop-lo-preserved-goal
+strings-impl-Strings-lower_bound-loop-lo-preserved known =
+    let text = known.args.self.now.text in
+    let ends = known.args.self.now.ends in
+    let s = known.args.s.now in
+    let inv = known.loop-lo.invariant in
+    let sorted = known.ranges.self-invariant.ok.5 in
+    let m = known.mid.result in
+    let mlen : m < length ends = omega (known.mid.is, known.loop-lo-test.is, inv.1) in
+    let cmp : known.bytes_lt.result ≡ lex_lt (known.get.result.now) s = known.bytes_lt.ensures.value in
+    elim known.if-bytes_lt.branch [
+      | inl way ↦
+          let hit : lex_lt (at text ends m) s ≡ true = rw known.get.ensures.value at (sym cmp ∙ way.if-bytes_lt.is) in
+          ( omega (way.lo-is, way.lo.is, way.hi-is, known.mid.is, known.loop-lo-test.is)
+          , omega (way.hi-is, inv.1)
+          , λ j jlt. below-upto text ends s m sorted mlen hit j (omega (jlt, way.lo-is, way.lo.is))
+          , λ j hj jn. inv.3 j (omega (hj, way.hi-is)) jn )
+      | inr way ↦
+          let miss : lex_lt (at text ends m) s ≡ false = rw known.get.ensures.value at (sym cmp ∙ way.if-bytes_lt.is) in
+          ( omega (way.lo-is, way.hi-is, known.mid.is, known.loop-lo-test.is)
+          , omega (way.hi-is, mlen)
+          , λ j jlt. inv.2 j (omega (jlt, way.lo-is))
+          , λ j hj jn. above-from text ends s m sorted miss j (omega (hj, way.hi-is)) jn )
+    ]
+
+pub strings-impl-Strings-find-returns-clause-missing : strings-impl-Strings-find-returns-clause-missing-goal
+strings-impl-Strings-find-returns-clause-missing known none =
+    let text = known.args.self.now.text in
+    let ends = known.args.self.now.ends in
+    let s = known.args.s.now in
+    let lb = known.lower_bound-at.result in
+    let found = known.lower_bound-at.ensures in
+    let sorted = known.ranges.self-invariant.ok.5 in
+    elim known.after-if-at-len.branch [
+      | inl way ↦ λ i ilt same. absurd (grind (none, way.value-is))
+      | inr way ↦ absent text ends s lb sorted found.below found.above (λ lt same.
+          elim way.not-then-at-len.branch [
+            | inl w ↦ absurd (omega (lt, w.if-at-len.is, known.len.ensures.value))
+            | inr w ↦ false≢true (sym w.if-bytes_eq.is ∙ (w.bytes_eq.ensures.value.1 (w.get.ensures.value ∙ same)))
+          ])
+    ]
+
+pub strings-impl-Strings-from_parts-loop-i-preserved : strings-impl-Strings-from_parts-loop-i-preserved-goal
+strings-impl-Strings-from_parts-loop-i-preserved known =
+    let text = known.args.text in
+    let ends = known.args.ends in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let ilt : i < length ends = omega (known.loop-i-test.is, known.len-4.ensures.value) in
+    let he : known.end.result ≡ get_or ends i 0 =
+        known.end.is ∙ got ends i _ (rw known.deref-2.ensures.value at known.element-value.is) in
+    let endlen : known.end.result ≤ length text = omega (known.if-end-len.is, known.len-else-end-start.ensures.value) in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    ( omega (next, ilt)
+    , he ∙ sym (start-next ends i) ∙ ap (start ends) (sym next)
+    , inv.2
+    , inv.3
+    , inv.4
+    , inv.5
+    , ranges-step text ends i known.i.result known.loop-i.start known.end.result next inv.6 inv.1
+        known.if-end-start.is endlen he
+    , pairs-step text ends i known.i.result next inv.7 (λ pos.
+        elim known.if-i-gt0.branch [
+          | inl way ↦
+              let before = way.if-i-eq1.before in
+              let cmp : lex_lt (between text before known.loop-i.start) (between text known.loop-i.start known.end.result) ≡ true =
+                  grind (way.bytes_lt.ensures.value, way.if-not-bytes_lt.is, way.index.ensures.value,
+                      way.deref-then-i-gt0.ensures.value, way.index-then-i-gt0.ensures.value,
+                      way.deref-then-i-gt0-2.ensures.value) in
+              let hb : before ≡ start ends (i - 1) = elim way.if-i-eq1.branch [
+                | inl w ↦ let zero : i - 1 ≡ 0 = omega (w.if-i-eq1.is) in w.before-is ∙ sym (ap (start ends) zero)
+                | inr w ↦
+                    let back : (i - 2) + 1 ≡ i - 1 = omega (w.if-i-eq1.is, pos) in
+                    w.before-is ∙ w.before-2.is
+                    ∙ got ends (i - 2) _ (rw w.deref-else-i-eq1.ensures.value at w.element-value-2.is)
+                    ∙ sym (start-next ends (i - 2)) ∙ ap (start ends) back
+              ] in
+              check-step text ends i before known.loop-i.start known.end.result pos ilt hb inv.1 he cmp
+          | inr way ↦ absurd (omega (pos, way.if-i-gt0.is))
+        ]) )

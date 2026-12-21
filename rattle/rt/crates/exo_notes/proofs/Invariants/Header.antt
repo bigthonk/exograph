@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Header {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from native.List use length
+
+abbrev pub header-decode_strings : given.header-decode_strings-given
+header-decode_strings = record {
+  loop-i = λ now. (now.i ≤ now.count) × (72 + 4 * now.count ≤ length now.b.now);
+  loop-i-measure = λ now. now.count - now.i;
+  loop-k = λ now. (now.k ≤ now.text_len) × (now.from + now.text_len ≤ length now.b.now);
+  loop-k-measure = λ now. now.text_len - now.k;
+}

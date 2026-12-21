@@ -1,0 +1,17 @@
+-- The twins of src/codes.rt. Contracts see each small enum as its one-byte code.
+
+from RattleGenerated.Prelude use None, Option, Some, cond, ltb, ℕ
+
+-- The enum whose code is `code`, for an enum with codes `0..n`.
+abbrev pub below : ℕ → ℕ → Option ℕ
+below n code = cond (ltb code n) (Some code) None
+
+-- The code of an optional enum whose own codes start at 1: no value is 0.
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some code) = code
+
+-- The optional enum with code `code`: 0 is `Some None`, `1..n` is `Some (Some code)`,
+-- anything else is no code at all.
+abbrev pub zero_or_below : ℕ → ℕ → Option (Option ℕ)
+zero_or_below n code = cond (ltb code 1) (Some None) (cond (ltb code n) (Some (Some code)) None)

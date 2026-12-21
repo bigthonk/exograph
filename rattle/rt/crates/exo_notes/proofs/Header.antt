@@ -1,0 +1,125 @@
+-- The goals of src/header.rt: a header that `encode_header` writes reads back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Header {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Ok, Some, [], refl, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌++◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.crate.needs {𝓁} use header-encode_header-returns-clause-round-goal
+from Rattle.exo_notes_rt.specs.Bytes use fnv, fnv_basis, fnv_from, fnv_step, le, value
+from Rattle.exo_notes_rt.specs.Header use counts_of, decode, dword, encode, file_len, head, head_of, magic, word
+from native.List use drop, get_elem?, length, length-append, take, take-length
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- FNV-1a 64 stays below 2 ^ 64.
+pub fnv-small : (s : ℕ) (bs : List ℕ) → s < 2 ^ 64 → fnv_from s bs < 2 ^ 64
+fnv-small s [] small = small
+fnv-small s (x ∷ xs) small = fnv-small (fnv_step s x) xs (omega)
+
+pub fnv-bound : (bs : List ℕ) → fnv bs < 2 ^ 64
+fnv-bound bs = fnv-small fnv_basis bs (omega)
+
+value-le4 : (v : ℕ) → v < 2 ^ 32 → value (le 4 v) ≡ v
+value-le4 v small = omega
+
+value-le8 : (v : ℕ) → v < 2 ^ 64 → value (le 8 v) ≡ v
+value-le8 v small = omega
+
+-- One more element off the front of `drop i l`.
+take_at : (l : List ℕ) (i j n : ℕ) {x : ℕ} → j ≡ i + 1 → get_elem? l i ≡ Some x
+    → take (suc n) (drop i l) ≡ x ∷ take n (drop j l)
+take_at l i j n {x} next found =
+    ap (take (suc n)) (drop_next l i found) ∙ ap (λ k. x ∷ take n (drop k l)) (sym next)
+
+-- A list of eleven, element by element.
+pub eleven : (c : List ℕ) (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 : ℕ) → length c ≡ 11
+    → get_elem? c 0 ≡ Some v0 → get_elem? c 1 ≡ Some v1 → get_elem? c 2 ≡ Some v2
+    → get_elem? c 3 ≡ Some v3 → get_elem? c 4 ≡ Some v4 → get_elem? c 5 ≡ Some v5
+    → get_elem? c 6 ≡ Some v6 → get_elem? c 7 ≡ Some v7 → get_elem? c 8 ≡ Some v8
+    → get_elem? c 9 ≡ Some v9 → get_elem? c 10 ≡ Some v10
+    → c ≡ v0 ∷ v1 ∷ v2 ∷ v3 ∷ v4 ∷ v5 ∷ v6 ∷ v7 ∷ v8 ∷ v9 ∷ v10 ∷ []
+eleven c v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 len e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 =
+    let whole : c ≡ take 11 c = sym (take-length c) ∙ ap (λ k. take k c) len in
+    let front : take 11 c ≡ take 11 (drop 0 c) = refl in
+    whole ∙ front
+    ∙ take_at c 0 1 10 refl e0
+    ∙ ap (λ r. v0 ∷ r) (take_at c 1 2 9 refl e1
+    ∙ ap (λ r. v1 ∷ r) (take_at c 2 3 8 refl e2
+    ∙ ap (λ r. v2 ∷ r) (take_at c 3 4 7 refl e3
+    ∙ ap (λ r. v3 ∷ r) (take_at c 4 5 6 refl e4
+    ∙ ap (λ r. v4 ∷ r) (take_at c 5 6 5 refl e5
+    ∙ ap (λ r. v5 ∷ r) (take_at c 6 7 4 refl e6
+    ∙ ap (λ r. v6 ∷ r) (take_at c 7 8 3 refl e7
+    ∙ ap (λ r. v7 ∷ r) (take_at c 8 9 2 refl e8
+    ∙ ap (λ r. v8 ∷ r) (take_at c 9 10 1 refl e9
+    ∙ ap (λ r. v9 ∷ r) (take_at c 10 11 0 refl e10))))))))))
+
+-- What `decode` gives once each of its checks passes.
+pub decode-ok : (bs : List ℕ) → 72 ≤ length bs → dword bs 0 ≡ magic → word bs 8 ≡ 1
+    → fnv (take 64 bs) ≡ dword bs 64 → file_len (counts_of bs) ≡ length bs
+    → fnv (drop 72 bs) ≡ dword bs 56
+    → decode bs ≡ Ok (head (counts_of bs) (dword bs 56))
+decode-ok bs long m v h n b = grind (long, m, v, h, n, b)
+
+-- The round trip, for counts that are listed.
+pub round : (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 : ℕ) (body : List ℕ)
+    → v0 < 2 ^ 32 → v1 < 2 ^ 32 → v2 < 2 ^ 32 → v3 < 2 ^ 32 → v4 < 2 ^ 32 → v5 < 2 ^ 32
+    → v6 < 2 ^ 32 → v7 < 2 ^ 32 → v8 < 2 ^ 32 → v9 < 2 ^ 32 → v10 < 2 ^ 32
+    → file_len (v0 ∷ v1 ∷ v2 ∷ v3 ∷ v4 ∷ v5 ∷ v6 ∷ v7 ∷ v8 ∷ v9 ∷ v10 ∷ []) ≡ 72 + length body
+    → decode (encode (v0 ∷ v1 ∷ v2 ∷ v3 ∷ v4 ∷ v5 ∷ v6 ∷ v7 ∷ v8 ∷ v9 ∷ v10 ∷ []) body ++ body)
+        ≡ Ok (head (v0 ∷ v1 ∷ v2 ∷ v3 ∷ v4 ∷ v5 ∷ v6 ∷ v7 ∷ v8 ∷ v9 ∷ v10 ∷ []) (fnv body))
+round v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 body r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 len =
+    let c = v0 ∷ v1 ∷ v2 ∷ v3 ∷ v4 ∷ v5 ∷ v6 ∷ v7 ∷ v8 ∷ v9 ∷ v10 ∷ [] in
+    let h = head_of c body in
+    let enc = encode c body in
+    let bs = enc ++ body in
+    let lengths : length bs ≡ 72 + length body = length-append enc body ∙ omega in
+    let m0 : dword bs 0 ≡ value (le 8 magic) = refl in
+    let m : dword bs 0 ≡ magic = m0 ∙ value-le8 magic (omega) in
+    let ver : word bs 8 ≡ value (le 4 1) = refl in
+    let v : word bs 8 ≡ 1 = ver ∙ value-le4 1 (omega) in
+    let t64 : take 64 bs ≡ h = refl in
+    let s64 : dword bs 64 ≡ value (le 8 (fnv h)) = refl in
+    let hs : fnv (take 64 bs) ≡ dword bs 64 = ap fnv t64 ∙ sym (s64 ∙ value-le8 (fnv h) (fnv-bound h)) in
+    let listed : counts_of bs
+        ≡ value (le 4 v0) ∷ value (le 4 v1) ∷ value (le 4 v2) ∷ value (le 4 v3) ∷ value (le 4 v4)
+          ∷ value (le 4 v5) ∷ value (le 4 v6) ∷ value (le 4 v7) ∷ value (le 4 v8) ∷ value (le 4 v9)
+          ∷ value (le 4 v10) ∷ [] = refl in
+    let folded : value (le 4 v0) ∷ value (le 4 v1) ∷ value (le 4 v2) ∷ value (le 4 v3) ∷ value (le 4 v4)
+          ∷ value (le 4 v5) ∷ value (le 4 v6) ∷ value (le 4 v7) ∷ value (le 4 v8) ∷ value (le 4 v9)
+          ∷ value (le 4 v10) ∷ [] ≡ c =
+        rw (value-le4 v0 r0, value-le4 v1 r1, value-le4 v2 r2, value-le4 v3 r3, value-le4 v4 r4,
+            value-le4 v5 r5, value-le4 v6 r6, value-le4 v7 r7, value-le4 v8 r8, value-le4 v9 r9,
+            value-le4 v10 r10) refl in
+    let counts : counts_of bs ≡ c = listed ∙ folded in
+    let n : file_len (counts_of bs) ≡ length bs = ap file_len counts ∙ len ∙ sym lengths in
+    let rest : drop 72 bs ≡ body = refl in
+    let s56 : dword bs 56 ≡ value (le 8 (fnv body)) = refl in
+    let sum : dword bs 56 ≡ fnv body = s56 ∙ value-le8 (fnv body) (fnv-bound body) in
+    let b : fnv (drop 72 bs) ≡ dword bs 56 = ap fnv rest ∙ sym sum in
+    decode-ok bs (omega) m v hs n b
+    ∙ ap (λ x. Ok (head x (dword bs 56))) counts
+    ∙ ap (λ s. Ok (head c s)) sum
+
+pub header-encode_header-returns-clause-round : header-encode_header-returns-clause-round-goal
+header-encode_header-returns-clause-round known =
+    let c = known.args.counts.now in
+    let body = known.args.body.now in
+    let result = known.borrow-put_u64-3.new in
+    let whole : result ≡ encode c body = grind (with_elements, append_assoc) in
+    let listed = eleven c _ _ _ _ _ _ _ _ _ _ _ known.ranges.counts-length
+        known.element-counts.is known.element-counts-2.is known.element-counts-3.is
+        known.element-counts-4.is known.element-counts-5.is known.element-counts-6.is
+        known.element-counts-7.is known.element-counts-8.is known.element-counts-9.is
+        known.element-counts-10.is known.element-counts-11.is in
+    let trip = round _ _ _ _ _ _ _ _ _ _ _ body
+        known.ranges-counts.value known.ranges-counts-2.value known.ranges-counts-3.value
+        known.ranges-counts-4.value known.ranges-counts-5.value known.ranges-counts-6.value
+        known.ranges-counts-7.value known.ranges-counts-8.value known.ranges-counts-9.value
+        known.ranges-counts-10.value known.ranges-counts-11.value in
+    let back = subst (λ l. file_len l ≡ 72 + length body → decode (encode l body ++ body) ≡ Ok (head l (fnv body)))
+        (sym listed) trip in
+    rw whole back

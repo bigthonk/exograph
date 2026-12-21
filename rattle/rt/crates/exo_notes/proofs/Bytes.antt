@@ -1,0 +1,95 @@
+-- The goals of src/bytes.rt, and the lemmas on little-endian bytes they use.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, leb, refl, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    bytes-get_u32-returns-goal, bytes-get_u64-returns-goal, bytes-put_u32-returns-clause-round-goal,
+    bytes-put_u64-returns-clause-round-goal
+from Rattle.exo_notes_rt.specs.Bytes use get_le, le, value
+from native.List use drop, drop_left, get_elem?, length, length-append, take, take-length
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+-- One more byte off the front of `drop i l`.
+take_at : (l : List ℕ) (i j n : ℕ) {x : ℕ} → j ≡ i + 1 → get_elem? l i ≡ Some x
+    → take (suc n) (drop i l) ≡ x ∷ take n (drop j l)
+take_at l i j n {x} next found =
+    ap (take (suc n)) (drop_next l i found) ∙ ap (λ k. x ∷ take n (drop k l)) (sym next)
+
+pub take4 : (l : List ℕ) (at a b c d : ℕ)
+    → get_elem? l at ≡ Some a → get_elem? l (at + 1) ≡ Some b
+    → get_elem? l (at + 2) ≡ Some c → get_elem? l (at + 3) ≡ Some d
+    → take 4 (drop at l) ≡ a ∷ b ∷ c ∷ d ∷ []
+take4 l at a b c d ea eb ec ed =
+    take_at l at (at + 1) 3 refl ea
+    ∙ ap (λ r. a ∷ r) (take_at l (at + 1) (at + 2) 2 (omega) eb
+    ∙ ap (λ r. b ∷ r) (take_at l (at + 2) (at + 3) 1 (omega) ec
+    ∙ ap (λ r. c ∷ r) (take_at l (at + 3) (at + 4) 0 (omega) ed)))
+
+pub take8 : (l : List ℕ) (at b0 b1 b2 b3 b4 b5 b6 b7 : ℕ)
+    → get_elem? l at ≡ Some b0 → get_elem? l (at + 1) ≡ Some b1
+    → get_elem? l (at + 2) ≡ Some b2 → get_elem? l (at + 3) ≡ Some b3
+    → get_elem? l (at + 4) ≡ Some b4 → get_elem? l (at + 5) ≡ Some b5
+    → get_elem? l (at + 6) ≡ Some b6 → get_elem? l (at + 7) ≡ Some b7
+    → take 8 (drop at l) ≡ b0 ∷ b1 ∷ b2 ∷ b3 ∷ b4 ∷ b5 ∷ b6 ∷ b7 ∷ []
+take8 l at b0 b1 b2 b3 b4 b5 b6 b7 e0 e1 e2 e3 e4 e5 e6 e7 =
+    take_at l at (at + 1) 7 refl e0
+    ∙ ap (λ r. b0 ∷ r) (take_at l (at + 1) (at + 2) 6 (omega) e1
+    ∙ ap (λ r. b1 ∷ r) (take_at l (at + 2) (at + 3) 5 (omega) e2
+    ∙ ap (λ r. b2 ∷ r) (take_at l (at + 3) (at + 4) 4 (omega) e3
+    ∙ ap (λ r. b3 ∷ r) (take_at l (at + 4) (at + 5) 3 (omega) e4
+    ∙ ap (λ r. b4 ∷ r) (take_at l (at + 5) (at + 6) 2 (omega) e5
+    ∙ ap (λ r. b5 ∷ r) (take_at l (at + 6) (at + 7) 1 (omega) e6
+    ∙ ap (λ r. b6 ∷ r) (take_at l (at + 7) (at + 8) 0 (omega) e7)))))))
+
+-- Reading back what was written.
+pub value-le4 : (v : ℕ) → v < 2 ^ 32 → value (le 4 v) ≡ v
+value-le4 v small = omega
+
+pub value-le8 : (v : ℕ) → v < 2 ^ 64 → value (le 8 v) ≡ v
+value-le8 v small = omega
+
+pub get_le-end : (n : ℕ) (p q : List ℕ) → length q ≡ n → get_le n (p ++ q) (length p) ≡ Some (value q)
+get_le-end n p q len =
+    let lengths : length (p ++ q) ≡ length p + n = length-append p q ∙ ap (λ k. length p + k) len in
+    let rest : drop (length p) (p ++ q) ≡ q = drop_left p q in
+    let whole : take n q ≡ q = ap (λ k. take k q) (sym len) ∙ take-length q in
+    grind (lengths, rest, whole)
+
+-- Four and eight pushes are one append.
+pub pushes4 : (o0 o1 o2 o3 o4 : List ℕ) (a b c d : ℕ)
+    → o1 ≡ o0 ++ [ a ] → o2 ≡ o1 ++ [ b ] → o3 ≡ o2 ++ [ c ] → o4 ≡ o3 ++ [ d ]
+    → o4 ≡ o0 ++ (a ∷ b ∷ c ∷ d ∷ [])
+pushes4 o0 o1 o2 o3 o4 a b c d e1 e2 e3 e4 =
+    rw (e4, e3, e2, e1) (simp append_assoc refl)
+
+pub bytes-put_u32-returns-clause-round : bytes-put_u32-returns-clause-round-goal
+bytes-put_u32-returns-clause-round known =
+    let v = known.args.v in
+    let old = known.args.out.old in
+    let whole : known.args.out.new ≡ old ++ le 4 v = grind (append_assoc) in
+    rw whole (get_le-end 4 old (le 4 v) refl ∙ ap Some (value-le4 v known.ranges.v))
+
+pub bytes-put_u64-returns-clause-round : bytes-put_u64-returns-clause-round-goal
+bytes-put_u64-returns-clause-round known =
+    let v = known.args.v in
+    let old = known.args.out.old in
+    let whole : known.args.out.new ≡ old ++ le 8 v = grind (append_assoc) in
+    rw whole (get_le-end 8 old (le 8 v) refl ∙ ap Some (value-le8 v known.ranges.v))
+
+pub bytes-get_u32-returns : bytes-get_u32-returns-goal
+bytes-get_u32-returns known =
+    let bytes = take4 known.args.b.now known.args.at _ _ _ _
+        known.element-b.is known.element-b-2.is known.element-b-3.is known.element-b-4.is in
+    grind (bytes)
+
+pub bytes-get_u64-returns : bytes-get_u64-returns-goal
+bytes-get_u64-returns known =
+    let bytes = take8 known.args.b.now known.args.at _ _ _ _ _ _ _ _
+        known.element-b.is known.element-b-2.is known.element-b-3.is known.element-b-4.is
+        known.element-b-5.is known.element-b-6.is known.element-b-7.is known.element-b-8.is in
+    grind (bytes)

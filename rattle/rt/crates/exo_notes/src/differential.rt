@@ -1,0 +1,469 @@
+//! Differential tests: the native crate and its Rust-dialect twin, `//rust/crates/exo_notes`
+//! (with `exo_text::run::fnv1a`), on the same inputs. The twin's indexes are built by its
+//! own `build` from small vaults, encoded by its own `encode`, and read back here.
+
+use exo_notes::codec as twin_codec;
+use exo_notes::rows as twin_rows;
+use exo_notes::strings::Strings as TwinStrings;
+
+use crate::bytes::{fnv1a, put_u32, put_u64};
+use crate::codes;
+use crate::drift;
+use crate::header::{decode_header, decode_prefix, encode_header, encode_strings, DecodeError, HEADER_LEN};
+use crate::strings::{bytes_eq, Strings, NONE};
+
+/// Inputs that exercise every branch: empty, one byte, every byte, and long runs.
+#[unconfined]
+fn samples() -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    out.push(Vec::new());
+    out.push(b"a".to_vec());
+    out.push(b"EXONOTE1".to_vec());
+    out.push(b"hello, world\n".to_vec());
+    let mut all: Vec<u8> = Vec::new();
+    let mut b = 0u32;
+    while b < 256 {
+        all.push(b as u8);
+        b += 1;
+    }
+    out.push(all);
+    let mut long: Vec<u8> = Vec::new();
+    let mut i = 0u32;
+    while i < 5000 {
+        long.push((i % 251) as u8);
+        i += 1;
+    }
+    out.push(long);
+    out
+}
+
+#[test]
+#[unconfined]
+fn fnv1a_matches_the_twin() {
+    let inputs = samples();
+    for input in &inputs {
+        assert!(fnv1a(input) == exo_text::run::fnv1a(input));
+    }
+}
+
+#[test]
+#[unconfined]
+fn integers_are_written_as_the_twin_writes_them() {
+    let values: [u64; 8] = [0, 1, 255, 256, 65535, 4294967295, 4294967296, 18446744073709551615];
+    for &v in &values {
+        let mut out: Vec<u8> = Vec::new();
+        put_u64(&mut out, v);
+        assert!(bytes_eq(&out, &v.to_le_bytes()));
+        let small = (v % 4294967296) as u32;
+        let mut out4: Vec<u8> = Vec::new();
+        put_u32(&mut out4, small);
+        assert!(bytes_eq(&out4, &small.to_le_bytes()));
+    }
+}
+
+fn twin_error(e: &twin_codec::DecodeError) -> u64 {
+    match e {
+        twin_codec::DecodeError::Short => 1,
+        twin_codec::DecodeError::BadMagic => 2,
+        twin_codec::DecodeError::BadVersion(v) => 1000 + (*v as u64),
+        twin_codec::DecodeError::BadChecksum => 3,
+        twin_codec::DecodeError::BadLength => 4,
+        twin_codec::DecodeError::BadStrings => 5,
+        twin_codec::DecodeError::BadFlag => 6,
+        twin_codec::DecodeError::BadRows(_) => 7,
+    }
+}
+
+fn native_error(e: DecodeError) -> u64 {
+    match e {
+        DecodeError::Short => 1,
+        DecodeError::BadMagic => 2,
+        DecodeError::BadVersion(v) => 1000 + (v as u64),
+        DecodeError::BadChecksum => 3,
+        DecodeError::BadLength => 4,
+        DecodeError::BadStrings => 5,
+    }
+}
+
+/// The native first stage agrees with the twin's whole decode: the same error when the
+/// native one refuses, and when it accepts, the twin either accepts with the same string
+/// table or refuses a row (which this crate does not read).
+#[unconfined]
+fn agrees(bytes: &[u8]) {
+    let twin = twin_codec::decode(bytes);
+    match decode_prefix(bytes) {
+        Err(e) => match &twin {
+            Ok(_) => assert!(false),
+            Err(t) => assert!(native_error(e) == twin_error(t)),
+        },
+        Ok((_, table)) => match &twin {
+            Ok(index) => {
+                let theirs = index.strings();
+                assert!(table.len() == theirs.len());
+                let mut i = 0usize;
+                while i < table.len() && i < 4294967295 {
+                    assert!(bytes_eq(table.get(i as u32), theirs.get(i as u32).as_bytes()));
+                    i += 1;
+                }
+            }
+            Err(t) => {
+                let code = twin_error(t);
+                assert!(code == 6 || code == 7);
+            }
+        },
+    }
+}
+
+/// Small indexes from the twin's own `build`: an empty world, and vaults with derived
+/// notes, a source, relations and an anchor.
+#[unconfined]
+fn twin_indexes() -> Vec<Vec<u8>> {
+    let mut org = exo_access::OrgBuilder::new();
+    org.person("alex", &[]).unwrap();
+    let config = exo_write::Config::new("alex", org.finish().unwrap());
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let empty: Vec<exo_notes::build::VaultInput> = Vec::new();
+    out.push(twin_codec::encode(&exo_notes::build::build(&config, &empty).unwrap()));
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push((
+        "decisions/retry.md".to_string(),
+        b"# Retry policy\n\n- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]\n- [idea] see [[Topic]] code://payments/src/retry.rs@0123456\n".to_vec(),
+    ));
+    notes.push(("sources/memo.md".to_string(), b"# Memo\n\nA source, caf\xc3\xa9.\n".to_vec()));
+    notes.push(("topic.md".to_string(), b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n".to_vec()));
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "person/alex".to_string(),
+        notes,
+        log: exo_notes::build::VaultLog::default(),
+    });
+    let mut org_notes: Vec<(String, Vec<u8>)> = Vec::new();
+    org_notes.push(("handbook.md".to_string(), b"# Handbook\n\n- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n".to_vec()));
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "org".to_string(),
+        notes: org_notes,
+        log: exo_notes::build::VaultLog::default(),
+    });
+    out.push(twin_codec::encode(&exo_notes::build::build(&config, &inputs).unwrap()));
+    out
+}
+
+#[test]
+#[unconfined]
+fn the_twins_indexes_are_read_alike() {
+    let files = twin_indexes();
+    for bytes in &files {
+        // The whole file, and the header written again from its counts and body.
+        agrees(bytes);
+        let h = match decode_header(bytes) {
+            Ok(h) => h,
+            Err(_) => {
+                assert!(false);
+                return;
+            }
+        };
+        let again = encode_header(&h.counts, &bytes[HEADER_LEN..]);
+        assert!(bytes_eq(&again, &bytes[..HEADER_LEN]));
+        // The string section written again from the decoded table.
+        match decode_prefix(bytes) {
+            Ok((_, table)) => {
+                let mut section: Vec<u8> = Vec::new();
+                encode_strings(&mut section, &table);
+                let from = HEADER_LEN;
+                let to = HEADER_LEN + section.len();
+                assert!(to <= bytes.len());
+                assert!(bytes_eq(&section, &bytes[from..to]));
+            }
+            Err(_) => assert!(false),
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn damaged_files_are_refused_alike() {
+    let files = twin_indexes();
+    for bytes in &files {
+        // Every cut.
+        let mut len = 0usize;
+        while len < bytes.len() {
+            agrees(&bytes[..len]);
+            len += 1;
+        }
+        // One byte more.
+        let mut longer = bytes.clone();
+        longer.push(0);
+        agrees(&longer);
+        // Every byte changed, in the header and the string section and beyond.
+        let mut at = 0usize;
+        while at < bytes.len() {
+            let mut bad = bytes.clone();
+            bad[at] = bad[at] ^ 1;
+            agrees(&bad);
+            let mut worse = bytes.clone();
+            worse[at] = worse[at] ^ 128;
+            agrees(&worse);
+            at += 1;
+        }
+    }
+}
+
+/// A file whose header checks but whose string table is bad: the twin's `BadStrings`
+/// cases, with checksums made right so that the table itself is what is read.
+#[unconfined]
+fn with_strings(ends: &[u32], text: &[u8]) -> Vec<u8> {
+    assert!(ends.len() < 65536 && text.len() < 65536);
+    let mut body: Vec<u8> = Vec::new();
+    for &e in ends {
+        put_u32(&mut body, e);
+    }
+    for &x in text {
+        body.push(x);
+    }
+    let counts: [u32; 11] = [ends.len() as u32, text.len() as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut file = encode_header(&counts, &body);
+    for &x in &body {
+        file.push(x);
+    }
+    file
+}
+
+#[test]
+#[unconfined]
+fn string_tables_are_checked_alike() {
+    agrees(&with_strings(&[], b""));
+    agrees(&with_strings(&[0], b""));
+    agrees(&with_strings(&[0, 0], b""));
+    agrees(&with_strings(&[1, 2], b"ab"));
+    agrees(&with_strings(&[1, 2], b"ba"));
+    agrees(&with_strings(&[1, 2], b"aa"));
+    agrees(&with_strings(&[2, 1], b"ab"));
+    agrees(&with_strings(&[1], b"ab"));
+    agrees(&with_strings(&[1, 3], b"a\xc3\xa9"));
+    agrees(&with_strings(&[2, 3], b"a\xc3\xa9"));
+    agrees(&with_strings(&[1, 2], b"a\xff"));
+    agrees(&with_strings(&[1, 2, 4], b"az\xc3\xa9"));
+    agrees(&with_strings(&[1, 3, 4], b"a\xc3\xa9z"));
+}
+
+/// The tables the twin's own tests use, and some more.
+#[unconfined]
+fn tables() -> Vec<Vec<Vec<u8>>> {
+    let mut out: Vec<Vec<Vec<u8>>> = Vec::new();
+    out.push(Vec::new());
+    let mut t: Vec<Vec<u8>> = Vec::new();
+    t.push(b"".to_vec());
+    t.push(b"a".to_vec());
+    t.push(b"ab".to_vec());
+    t.push(b"b".to_vec());
+    t.push(b"\xc3\xa9".to_vec());
+    out.push(t);
+    let mut u: Vec<Vec<u8>> = Vec::new();
+    u.push(b"a".to_vec());
+    u.push(b"z".to_vec());
+    u.push(b"\xc3\xa9".to_vec());
+    out.push(u);
+    let mut v: Vec<Vec<u8>> = Vec::new();
+    v.push(b"b".to_vec());
+    v.push(b"a".to_vec());
+    out.push(v);
+    let mut w: Vec<Vec<u8>> = Vec::new();
+    w.push(b"a".to_vec());
+    w.push(b"a".to_vec());
+    out.push(w);
+    let mut many: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0u32;
+    while i < 200 {
+        let mut s: Vec<u8> = Vec::new();
+        s.push(b'k');
+        s.push((48 + i / 100) as u8);
+        s.push((48 + (i / 10) % 10) as u8);
+        s.push((48 + i % 10) as u8);
+        many.push(s);
+        i += 1;
+    }
+    out.push(many);
+    out
+}
+
+#[unconfined]
+fn queries() -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    out.push(b"".to_vec());
+    out.push(b"a".to_vec());
+    out.push(b"aa".to_vec());
+    out.push(b"ab".to_vec());
+    out.push(b"b".to_vec());
+    out.push(b"zz".to_vec());
+    out.push(b"\xc3\xa9".to_vec());
+    out.push(b"\xf4\x8f\xbf\xbf".to_vec());
+    out.push(b"k000".to_vec());
+    out.push(b"k099".to_vec());
+    out.push(b"k0995".to_vec());
+    out.push(b"k199".to_vec());
+    out.push(b"k2".to_vec());
+    out
+}
+
+#[test]
+#[unconfined]
+fn string_tables_answer_alike() {
+    let all = tables();
+    let asks = queries();
+    for list in &all {
+        let mut owned: Vec<String> = Vec::new();
+        for s in list {
+            owned.push(String::from_utf8(s.clone()).unwrap());
+        }
+        let theirs = TwinStrings::from_sorted(&owned);
+        let ours = Strings::from_sorted(list);
+        match (&ours, &theirs) {
+            (None, None) => {}
+            (Some(t), Some(u)) => {
+                assert!(t.len() == u.len());
+                assert!(bytes_eq(t.text(), u.text().as_bytes()));
+                let ours_ends = t.ends();
+                let theirs_ends = u.ends();
+                assert!(ours_ends.len() == theirs_ends.len());
+                let mut k = 0usize;
+                while k < ours_ends.len() && k < theirs_ends.len() {
+                    assert!(ours_ends[k] == theirs_ends[k]);
+                    k += 1;
+                }
+                let mut id = 0u32;
+                while id < 205 {
+                    assert!(bytes_eq(t.get(id), u.get(id).as_bytes()));
+                    id += 1;
+                }
+                assert!(bytes_eq(t.get(NONE), u.get(NONE).as_bytes()));
+                assert!(t.opt(NONE).is_none() && u.opt(NONE).is_none());
+                for q in &asks {
+                    let text = String::from_utf8(q.clone()).unwrap();
+                    assert!(t.lower_bound(q) == u.lower_bound(&text));
+                    assert!(t.find(q) == u.find(&text));
+                }
+                // And through the parts, as the codec reads them.
+                let back = Strings::from_parts(t.text().to_vec(), t.ends().to_vec());
+                assert!(back.is_some());
+            }
+            _ => assert!(false),
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn parts_are_checked_alike() {
+    let cases: [(&[u8], &[u32]); 9] = [
+        (b"a\xc3\xa9", &[1, 2]),
+        (b"ab", &[1]),
+        (b"ab", &[2, 1]),
+        (b"aa", &[1, 2]),
+        (b"ba", &[1, 2]),
+        (b"", &[]),
+        (b"", &[0]),
+        (b"", &[0, 0]),
+        (b"az\xc3\xa9", &[1, 2, 4]),
+    ];
+    for &(text, ends) in &cases {
+        let ours = Strings::from_parts(text.to_vec(), ends.to_vec());
+        let theirs = TwinStrings::from_parts(String::from_utf8(text.to_vec()).unwrap(), ends.to_vec());
+        assert!(ours.is_some() == theirs.is_some());
+    }
+    // Text that is not UTF-8 is refused; the twin cannot even hold it.
+    assert!(Strings::from_parts(b"\xff".to_vec(), [1u32].to_vec()).is_none());
+}
+
+#[test]
+#[unconfined]
+fn codes_match_the_twin() {
+    let mut c = 0u32;
+    while c < 256 {
+        let b = c as u8;
+        // Each `X_of` gives a value exactly where the twin's does, and that value's code
+        // is the byte again on both sides.
+        match (codes::read_kind_of(b), twin_rows::ReadKind::from_code(b)) {
+            (Some(k), Some(t)) => assert!(codes::read_kind_code(k) == t.code() && t.code() == b),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::layer_of(b), twin_rows::layer_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::layer_code(k) == twin_rows::layer_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::provenance_of(b), twin_rows::provenance_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::provenance_code(k) == twin_rows::provenance_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::kind_of(b), twin_rows::kind_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::kind_code(k) == twin_rows::kind_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::trust_of(b), twin_rows::trust_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::trust_code(k) == twin_rows::trust_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::identity_trust_of(b), twin_rows::identity_trust_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::identity_trust_code(k) == twin_rows::identity_trust_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        match (codes::origin_of(b), twin_rows::origin_of(b)) {
+            (Some(k), Some(t)) => assert!(codes::origin_code(k) == twin_rows::origin_code(t)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+        c += 1;
+    }
+    // The names of the read kinds.
+    let kinds = [twin_rows::ReadKind::Code, twin_rows::ReadKind::Commit, twin_rows::ReadKind::Note, twin_rows::ReadKind::Tool];
+    for t in &kinds {
+        match codes::read_kind_of(t.code()) {
+            Some(k) => assert!(bytes_eq(codes::read_kind_name(k).as_bytes(), t.as_str().as_bytes())),
+            None => assert!(false),
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn drift_spans_match_the_twin() {
+    let texts: [&[u8]; 7] = [b"one\ntwo\nthree\n", b"", b"no newline", b"a\n\n", b"\n", b"\n\n\nx", b"a\nb\nc\nd\ne"];
+    let bounds: [u32; 7] = [0, 1, 2, 3, 4, 9, 4294967295];
+    for &text in &texts {
+        for &first in &bounds {
+            for &last in &bounds {
+                let ours = drift::line_span(text, first, last);
+                let theirs = exo_notes::drift::line_span(text, first, last);
+                assert!(ours.len() == theirs.len());
+                let mut i = 0usize;
+                while i < ours.len() {
+                    assert!(bytes_eq(ours[i], theirs[i]));
+                    i += 1;
+                }
+            }
+        }
+    }
+    let content: &[u8] = b"fn a() {}\nfn a() { 1 }\n";
+    let mut ours_spans: Vec<(Vec<u8>, u32, u32)> = Vec::new();
+    let mut their_spans: exo_notes::drift::Spans = Vec::new();
+    let rows: [(&[u8], u32, u32); 4] = [(b"a", 0, 9), (b"a", 10, 22), (b"b", 90, 99), (b"c", 9, 3)];
+    for &(name, start, end) in &rows {
+        ours_spans.push((name.to_vec(), start, end));
+        their_spans.push((String::from_utf8(name.to_vec()).unwrap(), start, end));
+    }
+    let names: [&[u8]; 4] = [b"a", b"b", b"c", b"missing"];
+    for &q in &names {
+        let ours = drift::symbol_bytes(content, &ours_spans, q);
+        let theirs = exo_notes::drift::symbol_bytes(content, &their_spans, &String::from_utf8(q.to_vec()).unwrap());
+        match (ours, theirs) {
+            (Some(a), Some(b)) => assert!(bytes_eq(a, b)),
+            (None, None) => {}
+            _ => assert!(false),
+        }
+    }
+}
