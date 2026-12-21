@@ -15,7 +15,7 @@ Inj n f = (i j : ℕ) → i < n → j < n → f i ≡ f j → i ≡ j
 abbrev pub Onto : ℕ → (ℕ → ℕ) → Type 0
 Onto n f = (y : ℕ) → y < n → (i : ℕ) × (i < n) × (f i ≡ y)
 
-dec : (a b : ℕ) → (a ≡ b) ⊎ ¬ (a ≡ b)
+pub dec : (a b : ℕ) → (a ≡ b) ⊎ ¬ (a ≡ b)
 dec a b = omega
 
 -- f on [0, n), with the value n replaced by f n.

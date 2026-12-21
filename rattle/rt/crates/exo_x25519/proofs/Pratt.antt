@@ -11,7 +11,7 @@ from native.Nat use
     mod-eq-zero_of_dvd, mul-div_cancel', mul-div_cancel_left, pow-add,
     pos_of_dvd_of_pos, pow-suc, pow-zero, zero-mod
 from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul, cmul-l, cmul-r, cof
-from Rattle.exo_x25519_rt.crate.proofs.PH use Inj, Into, onto
+from Rattle.exo_x25519_rt.crate.proofs.PH use Inj, Into, dec, onto
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
@@ -27,9 +27,6 @@ prod (q ∷ qs) = q * prod qs
 abbrev pub Every : (ℕ → Type 0) → List ℕ → Type 0
 Every P [] = (0 ≤ 0)
 Every P (q ∷ qs) = P q × Every P qs
-
-dec : (a b : ℕ) → (a ≡ b) ⊎ ¬ (a ≡ b)
-dec a b = omega
 
 -- Powers.
 pub pow-mul : (a m k : ℕ) → a ^ (m * k) ≡ (a ^ m) ^ k
