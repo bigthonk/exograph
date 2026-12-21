@@ -113,7 +113,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 17 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 18 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -131,20 +131,23 @@ Unit tests (`src/tests.rt`):
 - the answer cut.
 
 Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo_tools`,
-`exo_cli`, `exo_config`, `exo_git` and `exo_history`:
+`exo_cli`, `exo_config`, `exo_git`, `exo_history` and `exo_text`:
 
 - **Corpus.** It starts from 19 valid calls across the eight tools. For 48 member
   names (the schema's names and others), each member of each call is removed, then
-  set to each of 84 hostile or borderline values and to 31 values at and just past
+  set to each of 84 hostile or borderline values and to 40 values at and just past
   the contract's limits. The limit values are:
   - path globs of 64 and 65 segments, some padded with empty and `.` segments;
   - strings at and past each `maxLength`;
   - arrays at and past each `maxItems`, including 51 observations, 51 relations,
-    21 sources, and an observation text of 2,001 characters.
+    21 sources, and an observation text of 2,001 characters;
+  - queries of 64 and 65 words, 65 case spellings of one word, and short Unicode
+    and control strings.
 
   Nine more calls cover the `links` symbol refusals, `links` paths, and search plans
-  with non-date `When` arguments. Then 6,000 random two-member changes are added.
-  That makes about 111,000 calls.
+  with non-date `When` arguments. Another 28 try the word rules by mode, by case,
+  and in history pickaxe. Then 6,000 random two-member changes are added. That makes
+  about 119,000 calls.
 - **`validation_agrees_with_exo_mcp_on_the_corpus`.** The native schema walk and rules
   against `exo_mcp`'s `validate_arguments` and `rules::check`. It compares the
   validated arguments or the error JSON, and requires more than 1,000 calls accepted
@@ -182,6 +185,18 @@ Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo
   messages and fields past the cap with escapes and with `é`, `€` and `😀` (two,
   three and four bytes) at the cut. It also checks `capped` leaves each answer as it
   is.
+- **`the_word_rules_agree_with_exo_text_at_their_bounds`.** It compares `handle`'s
+  query verdict with `exo_text`'s `Pattern::expressions` in all three modes. Each
+  query sits at a bound, so its verdict turns on one character:
+  - 63 words plus two spellings that Rust folds together or apart, such as final
+    sigma, `İ`, `ǅ`/`Ǆ`/`ǆ`, the Ohm and Kelvin signs, and `ẞ`;
+  - 65 words joined by one candidate break, either C0, DEL, C1, U+0085, U+00A0,
+    U+1680, U+2028, U+3000 or tab, or by a non-break (U+200B, U+FEFF, U+00AD);
+  - a query made only of breaks.
+
+  The test also asserts the verdict Rust gives for each case, so it cannot pass if
+  both sides are wrong in the same way. Dropping C1 from the native word breaks
+  failed it.
 - **`the_catalog_is_the_contract`.** See above.
 
 A one-character change to one rules message failed both corpus tests, so the corpus
@@ -228,10 +243,10 @@ reaches the rules.
   3. not empty.
 
   Word breaks and case folding use Rattle std's `char::is_whitespace` and
-  `str::to_lowercase`. The corpus tests them against Rust's on U+3000, U+0085, C0
-  and C1 controls, final sigma (`ΑΣ ας`), dotted `İ` and titlecase `ǅ`. That they
-  agree on every character is a property of Rattle's Unicode tables, and it is not
-  proved here.
+  `str::to_lowercase`. The tests compare them with Rust's at the characters
+  listed under `the_word_rules_agree_with_exo_text_at_their_bounds`. Agreement on
+  every other character depends on Rattle's Unicode tables. It is not proved here,
+  and it is tested only where a verdict depends on it.
 
   The native crate does not depend on another stream's rt crate (`exo_regex_rt`), and
   `exo_regex` is Rust-dialect.

@@ -948,3 +948,116 @@ fn an_error_answer_prints_as_exo_mcp_prints_it() {
         assert_eq!(text, exo_json::to_string(&crate::to_mcp(e).to_json()), "{}", e.code);
     }
 }
+
+/// `exo_text`'s verdict on a query: `None` when its rules accept it, or the error as
+/// the twin's `err::search` prints it.
+#[unconfined]
+#[partial]
+fn twin_query_verdict(query: &str, mode: &str, case_sensitive: bool) -> Option<String> {
+    let pattern = exo_text::plan::Pattern {
+        query: String::from(query),
+        mode: exo_text::plan::SearchMode::parse(mode).unwrap(),
+        case_sensitive,
+    };
+    match pattern.expressions() {
+        Ok(_) => None,
+        Err(e) => Some(format!("query: {}", e.message())),
+    }
+}
+
+/// The native verdict of `handle` on a `search` of only `query`, `mode` and the case.
+#[unconfined]
+#[partial]
+fn native_query_verdict(query: &str, mode: &str, case_sensitive: bool) -> Option<String> {
+    let mut call = Map::new();
+    call.insert("query", query);
+    call.insert("mode", mode);
+    call.insert("case_sensitive", case_sensitive);
+    let mut given = Doc::new();
+    let given_at = crate::from_map(&call, &mut given);
+    match crate::handle(&crate::catalog::catalog(), "search", &given, given_at).unwrap() {
+        Ok(_) => None,
+        Err(e) => Some(e.message),
+    }
+}
+
+/// `n` ASCII words `w0 w1 ...` and then `tail`, joined by spaces.
+#[unconfined]
+#[partial]
+fn padded(n: usize, tail: &[&str]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for i in 0..n {
+        parts.push(format!("w{i}"));
+    }
+    for word in tail {
+        parts.push(String::from(*word));
+    }
+    parts.join(" ")
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_word_rules_agree_with_exo_text_at_their_bounds() {
+    // Each query sits at a bound, so its verdict turns on one character's handling:
+    // 63 words and two spellings make 64 words if the spellings fold together and 65
+    // (refused) if not; 65 words split by one character are refused only if it is a
+    // break; a query of breaks alone is empty.
+    let mut cases: Vec<(String, bool, bool)> = Vec::new(); // (query, case_sensitive, refused)
+    for (a, b) in [
+        ("Ab", "aB"),
+        ("ǅx", "ǆx"),
+        ("Ǆx", "ǆx"),
+        ("ǅx", "Ǆx"),
+        ("İx", "i\u{307}x"),
+        ("ΑΣ", "ας"),
+        ("ΣΑ", "σα"),
+        ("ΑΣΑ", "ασα"),
+        ("\u{2126}x", "ωx"),
+        ("\u{212a}x", "kx"),
+        ("ÉCOLE", "école"),
+        ("ẞx", "ßx"),
+    ] {
+        cases.push((padded(63, &[a, b]), false, false));
+        cases.push((padded(63, &[a, b]), true, true));
+    }
+    // Folded apart by Rust: a final sigma is ς, not σ, and İ is i with a dot above.
+    for (a, b) in [("ΑΣ", "ασ"), ("İx", "ix")] {
+        cases.push((padded(63, &[a, b]), false, true));
+    }
+    for glue in ["\u{1}", "\u{1f}", "\u{7f}", "\u{85}", "\u{9f}", "\u{a0}", "\u{1680}", "\u{2028}", "\u{3000}", "\t"] {
+        let mut query = String::new();
+        for i in 0..65 {
+            if i > 0 {
+                query.push_str(glue);
+            }
+            query.push_str(&format!("w{i}"));
+        }
+        cases.push((query, false, true));
+        cases.push((glue.repeat(3), false, true));
+    }
+    // Not breaks: zero-width and format characters keep 65 words as one.
+    for glue in ["\u{200b}", "\u{feff}", "\u{ad}"] {
+        let mut query = String::new();
+        for i in 0..65 {
+            if i > 0 {
+                query.push_str(glue);
+            }
+            query.push_str(&format!("w{i}"));
+        }
+        cases.push((query, false, false));
+    }
+    for (query, case_sensitive, refused) in &cases {
+        for mode in ["words", "literal", "regex"] {
+            let twin = twin_query_verdict(query, mode, *case_sensitive);
+            let native = native_query_verdict(query, mode, *case_sensitive);
+            assert_eq!(native, twin, "{mode} {case_sensitive} {query:?}");
+            if mode == "words" {
+                // What Rust's tables say, so that the comparison is not vacuous.
+                assert_eq!(twin.is_some(), *refused, "{case_sensitive} {query:?}");
+            } else {
+                assert_eq!(twin, None, "{mode} {query:?}");
+            }
+        }
+    }
+}
