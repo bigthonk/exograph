@@ -133,6 +133,11 @@ pub struct Graph {
         (length by_name ≡ length syms) × specs.AllBelow by_name (length syms)
       × ((node : ℕ) → node < length syms → specs.Has by_name node)
     },
+    ghost files: {
+        (length dep_off ≡ length files + 1) × specs.Ascends dep_off (length dep_dst) × specs.AllBelow dep_dst (length files)
+      × (length use_off ≡ length files + 1) × specs.Ascends use_off (length use_src) × specs.AllBelow use_src (length files)
+      × specs.Transposed dep_off dep_dst use_off use_src
+    },
     ghost dirs: {
         (length file_dir ≡ length files) × (length dir_file ≤ length files) × specs.AllBelow dir_file (length files)
       × specs.AllBelow file_dir (length dir_file)
@@ -183,60 +188,6 @@ fn node_in(start: u32, end: u32, local: Option<u32>) -> u32 {
         },
         None => NONE,
     }
-}
-
-/// `count + 1` zeros.
-#[total]
-fn zeros(count: usize) -> Vec<u32>
-    requires { count < 2 ^ 32 }
-{
-    let mut rows: Vec<u32> = Vec::with_capacity(count + 1);
-    let mut k = 0;
-    while k <= count {
-        rows.push(0);
-        k += 1;
-    }
-    rows
-}
-
-/// Rows from keys: `rows[k]..rows[k + 1]` are the places, in a list sorted by key, of
-/// the entries whose key is `k`. Keys at or above `count` are not counted.
-#[total]
-fn offsets(keys: &[u32], count: usize) -> Vec<u32>
-    requires { count < 2 ^ 32 }
-{
-    let mut rows = zeros(count);
-    let mut i = 0;
-    while i < keys.len() {
-        let at = keys[i] as usize + 1;
-        if at < rows.len() {
-            rows[at] = rows[at].saturating_add(1);
-        }
-        i += 1;
-    }
-    let mut k = 1;
-    while k < rows.len() {
-        rows[k] = rows[k].saturating_add(rows[k - 1]);
-        k += 1;
-    }
-    rows
-}
-
-/// A list of pairs sorted by their first part, as rows: for each first part below
-/// `count`, the second parts in order.
-#[total]
-fn rows_of(pairs: &[(u32, u32)], count: usize) -> (Vec<u32>, Vec<u32>)
-    requires { count < 2 ^ 32 }
-{
-    let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
-    let mut values: Vec<u32> = Vec::with_capacity(pairs.len());
-    let mut i = 0;
-    while i < pairs.len() {
-        keys.push(pairs[i].0);
-        values.push(pairs[i].1);
-        i += 1;
-    }
-    (offsets(&keys, count), values)
 }
 
 /// A list of words in ascending order, with the same words.
@@ -296,20 +247,6 @@ fn split_rows(packed: &[u64], count: usize) -> Vec<u32>
         k += 1;
     }
     rows
-}
-
-/// Removes repeats from a sorted list.
-#[total]
-fn dedup_pairs(sorted: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(sorted.len());
-    let mut i = 0;
-    while i < sorted.len() {
-        if i == 0 || sorted[i - 1] != sorted[i] {
-            out.push(sorted[i]);
-        }
-        i += 1;
-    }
-    out
 }
 
 impl Graph {
@@ -608,22 +545,10 @@ fn key_below(edge: &Edge, file: u32, local_id: u32) -> bool {
 #[total]
 pub fn finish(p: Primary) -> Graph {
     let sym_count = p.syms.len();
-    let file_count = p.files.len();
     let (rev_off, rev_src) = reverse_rows(&p.fwd_off, &p.fwd_dst, sym_count);
-    let file_pairs = file_pairs(&p);
     let (enc_off, enc_site) = enclosing_rows(&p.sites, sym_count);
     let by_name = by_name(&p.syms);
-
-    // Which files depend on which: one entry per pair of different files.
-    let (dep_off, dep_dst) = rows_of(&file_pairs, clamp_len(file_count));
-    let mut turned: Vec<(u32, u32)> = Vec::with_capacity(file_pairs.len());
-    let mut k = 0;
-    while k < file_pairs.len() {
-        turned.push((file_pairs[k].1, file_pairs[k].0));
-        k += 1;
-    }
-    turned.sort_unstable();
-    let (use_off, use_src) = rows_of(&turned, clamp_len(file_count));
+    let (dep_off, dep_dst, use_off, use_src) = file_rows(&p);
     let (file_dir, dir_file) = directories(&p.str_off, p.str_text.as_str(), &p.files);
 
     Graph {
@@ -707,10 +632,37 @@ fn edge_pairs(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> Vec<u64>
     pairs
 }
 
-/// The pairs of different files that an edge joins, sorted, each once.
+/// Which files depend on which, both ways: row `f` of `dep` holds the files that `f` has
+/// an edge into, and row `g` of `use` the files with an edge into `g`, each once and in
+/// ascending order. The two are each other's transpose.
 #[total]
-fn file_pairs(p: &Primary) -> Vec<(u32, u32)> {
-    let mut file_pairs: Vec<(u32, u32)> = Vec::new();
+fn file_rows(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>)
+    ensures { length result.0 ≡ length p.now.files + 1 }
+    ensures { specs.Ascends result.0 (length result.1) }
+    ensures { specs.AllBelow result.1 (length p.now.files) }
+    ensures { length result.2 ≡ length p.now.files + 1 }
+    ensures { specs.Ascends result.2 (length result.3) }
+    ensures { specs.AllBelow result.3 (length p.now.files) }
+    ensures { specs.Transposed result.0 result.1 result.2 result.3 }
+{
+    let file_count = p.files.len();
+    let pairs = file_pairs(p);
+    let back = sorted(turned(&pairs));
+    (split_rows(&pairs, file_count), values_of(&pairs), split_rows(&back, file_count), values_of(&back))
+}
+
+/// The pairs of different files that an edge joins, packed as `(source file, target file)`,
+/// sorted, each once. A graph's file ids are all files, so the test that both are below the
+/// file count keeps every pair the twin keeps.
+#[total]
+fn file_pairs(p: &Primary) -> Vec<u64>
+    ensures { specs.Nondecreasing result }
+    ensures { length result < 4294967296 }
+    ensures { specs.KeysBelow result (length p.now.files) }
+    ensures { specs.ValuesBelow result (length p.now.files) }
+{
+    let file_count = p.files.len();
+    let mut pairs: Vec<u64> = Vec::new();
     let site_count = clamp_len(p.sites.len());
     let mut site = 0;
     while site < site_count {
@@ -720,8 +672,8 @@ fn file_pairs(p: &Primary) -> Vec<(u32, u32)> {
         while at < end as usize && at < p.fwd_dst.len() {
             match p.syms.get(p.fwd_dst[at] as usize) {
                 Some(sym) => {
-                    if sym.file != src_file {
-                        file_pairs.push((src_file, sym.file));
+                    if sym.file != src_file && (src_file as usize) < file_count && (sym.file as usize) < file_count {
+                        pairs.push(pack(src_file, sym.file));
                     }
                 }
                 None => {}
@@ -730,8 +682,45 @@ fn file_pairs(p: &Primary) -> Vec<(u32, u32)> {
         }
         site += 1;
     }
-    file_pairs.sort_unstable();
-    dedup_pairs(file_pairs)
+    distinct(sorted(pairs))
+}
+
+/// A sorted list without its repeats. It stops at `2 ^ 32 - 1` words, which a list of file
+/// pairs never reaches: each pair needs an edge of its own, and there are fewer edges.
+#[total]
+fn distinct(items: Vec<u64>) -> Vec<u64>
+    requires { specs.Nondecreasing items }
+    ensures { specs.Nondecreasing result }
+    ensures { length result < 4294967296 }
+    ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.Has items v }
+{
+    let mut out: Vec<u64> = Vec::with_capacity(items.len());
+    let mut i = 0;
+    while i < items.len() && out.len() < 4294967295 {
+        if i == 0 || items[i - 1] != items[i] {
+            out.push(items[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Each packed pair with its halves swapped.
+#[total]
+fn turned(pairs: &[u64]) -> Vec<u64>
+    ensures { length result ≡ length pairs.now }
+    ensures {
+        (i v : ℕ) → get_elem? pairs.now i ≡ Some v
+      → get_elem? result i ≡ Some (specs.value_of v * 4294967296 + specs.key_of v)
+    }
+{
+    let mut out: Vec<u64> = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        out.push(pack((pairs[i] % 4294967296) as u32, (pairs[i] / 4294967296) as u32));
+        i += 1;
+    }
+    out
 }
 
 /// The sites inside each symbol, as rows: every site whose `enclosing` is a symbol, packed

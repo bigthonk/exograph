@@ -1,0 +1,278 @@
+-- Which files depend on which (csr.rt: file_rows, file_pairs, distinct, turned): the rows
+-- cut from the distinct file pairs and from the same pairs turned round are each other's
+-- transpose.
+from RattleGenerated.Prelude use ThisTarget
+mod Files ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-distinct-loop-i-preserved-goal, csr-file_pairs-loop-at-preserved-goal, csr-file_pairs-returns-clause-unnamed-3-goal,
+    csr-file_pairs-returns-clause-unnamed-4-goal, csr-file_rows-returns-clause-unnamed-3-goal,
+    csr-file_rows-returns-clause-unnamed-6-goal, csr-file_rows-returns-clause-unnamed-7-goal,
+    csr-file_rows-split_rows-2-requires-goal, csr-turned-loop-i-preserved-goal, csr-turned-returns-clause-unnamed-2-goal
+from Rattle.exo_graph_rt.crate.proofs.Derived use pushed
+from Rattle.exo_graph_rt.crate.proofs.Packed use into_row, out_of_row, values_below
+from Rattle.exo_graph_rt.crate.proofs.Pairs use pushed_at
+from Rattle.exo_graph_rt.crate.proofs.Rows use length_snoc
+from Rattle.exo_graph_rt.crate.proofs.Transpose use has_perm_back
+from Rattle.exo_graph_rt.specs use
+    AllBelow, Ascends, Has, InRow, KeysBelow, Nondecreasing, Splits, ValuesBelow, ValuesOf, key_of, value_of
+from native.Bridge use le_prop
+from native.List use Perm-length-eq, get_elem?
+from std.List use Perm
+use std.List.Perm
+from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- turned
+
+pub csr-turned-loop-i-preserved {𝓁} : csr-turned-loop-i-preserved-goal {𝓁}
+csr-turned-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let push = known.push.ensures.value in
+    let pk = known.pack.ensures.value in
+    let old = known.loop-i.out in
+    let new = known.borrow-push.new in
+    let p = known.pack.result in
+    let len_new : length new ≡ length old + 1 = rw push (length_snoc old p) in
+    ( omega (known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , omega (len_new, inv.1, known.i.is)
+    , λ j v lt hv.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (lt, known.i.is) in
+        elim cases [
+        | inl before ↦ rw (push, at_front old [ p ] j (omega (before, inv.1))) (inv.2 j v before hv)
+        | inr eq ↦
+            let same : v ≡ known.element-pairs.value = cc (hv, known.element-pairs.is, eq) in
+            rw (push, at_back old [ p ] j 0 (omega (eq, inv.1)), same, pk) refl
+        ] )
+
+pub csr-turned-returns-clause-unnamed-2 {𝓁} : csr-turned-returns-clause-unnamed-2-goal {𝓁}
+csr-turned-returns-clause-unnamed-2 known = λ i v hv.
+    let inv = known.loop-i.invariant in
+    let b = at_bound _ i hv in
+    inv.2 i v (omega (b, known.loop-i-test.is, known.len-2.ensures.value)) hv
+
+-- An entry of the turned list is an entry of the list, turned.
+pub turned_at : (pairs out : List ℕ) → length out ≡ length pairs
+    → ((i v : ℕ) → get_elem? pairs i ≡ Some v → get_elem? out i ≡ Some (value_of v * 4294967296 + key_of v))
+    → (i w : ℕ) → get_elem? out i ≡ Some w
+    → (v : ℕ) × (get_elem? pairs i ≡ Some v) × (w ≡ value_of v * 4294967296 + key_of v)
+turned_at pairs out len each i w hw =
+    let b = at_bound out i hw in
+    let there = has_some pairs i (omega (b, len)) in
+    let both : Some w ≡ Some (value_of there.0 * 4294967296 + key_of there.0) = sym hw ∙ each i there.0 there.1 in
+    let e : w ≡ value_of there.0 * 4294967296 + key_of there.0 = cc both in
+    (there.0, there.1, e)
+
+-- ---- distinct
+
+pub csr-distinct-loop-i-preserved {𝓁} : csr-distinct-loop-i-preserved-goal {𝓁}
+csr-distinct-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let items = known.args.items in
+    let i = known.loop-i.i in
+    let old = known.loop-i.out in
+    let i_lt : i < length items = omega (known.if-i-len.is, known.len-2.ensures.value) in
+    let prev = has_some items (i - 1) (omega i_lt) in
+    let cur = has_some items i i_lt in
+    let step : prev.0 ≤ cur.0 = known.requires (i - 1) i prev.0 cur.0 (omega) prev.1 cur.1 in
+    let old_le : (j v : ℕ) → get_elem? old j ≡ Some v → v ≤ cur.0 =
+        λ j v hv. let a = inv.4 j v prev.0 hv prev.1 in omega (a, step) in
+    let ii : known.i.result - 1 ≡ i = omega known.i.is in
+    let at_cur : (w : ℕ) → get_elem? items (known.i.result - 1) ≡ Some w → w ≡ cur.0 =
+        λ w hw. let hw2 = subst (λ k. get_elem? items k ≡ Some w) ii hw in
+          let both : Some w ≡ Some cur.0 = sym hw2 ∙ cur.1 in cc both in
+    elim known.after-if-i-eq0.branch [
+    | inl way ↦
+        let push = way.push.ensures.value in
+        let new = way.borrow-push.new in
+        let x = way.element-value.value in
+        let at_x : get_elem? items i ≡ Some x =
+            subst (λ l. get_elem? l i ≡ Some x) way.deref-then-deref-deref.ensures.value way.element-value.is in
+        let x_cur : x ≡ cur.0 = let both : Some x ≡ Some cur.0 = sym at_x ∙ cur.1 in cc both in
+        let len_new : length new ≡ length old + 1 = rw push (length_snoc old x) in
+        rw way.out-is
+        ( omega (i_lt, known.i.is)
+        , λ j j2 a b le ha hb. elim (pushed old new x j a push ha) [
+            | inl ha_old ↦ elim (pushed old new x j2 b push hb) [
+                | inl hb_old ↦ inv.1 j j2 a b le ha_old hb_old
+                | inr hb_new ↦ let a_le = old_le j a ha_old in omega (a_le, hb_new.0, x_cur)
+                ]
+            | inr ha_new ↦ elim (pushed old new x j2 b push hb) [
+                | inl hb_old ↦ let bb = at_bound old j2 hb_old in absurd (omega (bb, ha_new.1, le))
+                | inr hb_new ↦ omega (ha_new.0, hb_new.0)
+                ]
+            ]
+        , omega (len_new, known.if-len-lt4294967295.is, known.len-then-i-len.ensures.value)
+        , λ j v hv. elim (pushed old new x j v push hv) [
+            | inl h ↦ inv.3 j v h
+            | inr last ↦ subst (λ y. Has items y) (sym last.0) ∣ (i, at_x) ∣₁
+            ]
+        , λ j v w hv hw. let w_cur = at_cur w hw in elim (pushed old new x j v push hv) [
+            | inl h ↦ let a = old_le j v h in omega (a, w_cur)
+            | inr last ↦ omega (last.0, x_cur, w_cur)
+            ] )
+    | inr way ↦
+        let a1 : get_elem? items (i - 1) ≡ Some way.element-value.value =
+            subst (λ l. get_elem? l (i - 1) ≡ Some way.element-value.value) way.deref.ensures.value way.element-value.is in
+        let a2 : get_elem? items i ≡ Some way.element-value-2.value =
+            subst (λ l. get_elem? l i ≡ Some way.element-value-2.value) way.deref-else-i-eq0.ensures.value way.element-value-2.is in
+        let p_is : prev.0 ≡ way.element-value.value = let both : Some prev.0 ≡ Some way.element-value.value = sym prev.1 ∙ a1 in cc both in
+        let c_is : cur.0 ≡ way.element-value-2.value = let both : Some cur.0 ≡ Some way.element-value-2.value = sym cur.1 ∙ a2 in cc both in
+        rw way.out-is
+        ( omega (i_lt, known.i.is)
+        , inv.1
+        , inv.2
+        , inv.3
+        , λ j v w hv hw. let w_cur = at_cur w hw in let a = inv.4 j v prev.0 hv prev.1 in
+            omega (a, w_cur, p_is, c_is, way.if-deref-deref.is) )
+    ]
+
+-- ---- file_pairs
+
+pub csr-file_pairs-loop-at-preserved {𝓁} : csr-file_pairs-loop-at-preserved-goal {𝓁}
+csr-file_pairs-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let old = known.loop-at.pairs in
+    let fc = known.len-file_count.result in
+    let fc_small : fc < 4294967296 = omega (known.ranges.p-invariant.counts.3, known.len-file_count.ensures.value) in
+    elim known.match-get.branch [
+    | inl way ↦ rw way.pairs-is (elim way.after-if-file-src_file.branch [
+        | inl w ↦
+            let push = w.push.ensures.value in
+            let pk = w.pack.ensures.value in
+            let p = w.pack.result in
+            let new = w.borrow-push.new in
+            rw w.pairs-is
+            ( λ i v hv. elim (pushed_at old new p i v push hv) [
+                | inl h ↦ inv.0 i v h
+                | inr same ↦ omega (same, pk, w.if-src_file-file_count.is, w.if-file-file_count.is, fc_small)
+                ]
+            , λ i v hv. elim (pushed_at old new p i v push hv) [
+                | inl h ↦ inv.1 i v h
+                | inr same ↦ omega (same, pk, w.if-src_file-file_count.is, w.if-file-file_count.is, fc_small)
+                ] )
+        | inr w ↦ rw w.pairs-is inv
+        ])
+    | inr way ↦ rw way.pairs-is inv
+    ]
+
+pub csr-file_pairs-returns-clause-unnamed-3 {𝓁} : csr-file_pairs-returns-clause-unnamed-3-goal {𝓁}
+csr-file_pairs-returns-clause-unnamed-3 known = λ i v hv.
+    let has = known.distinct.ensures.unnamed-3 i v hv in
+    ∥∥₁_elim (has_perm_back known.loop-site.pairs known.sorted.result v known.sorted.ensures.unnamed-2 has) le_prop (λ u.
+      let b = known.loop-site.invariant.0 u.0 v u.1 in omega (b, known.len-file_count.ensures.value))
+
+pub csr-file_pairs-returns-clause-unnamed-4 {𝓁} : csr-file_pairs-returns-clause-unnamed-4-goal {𝓁}
+csr-file_pairs-returns-clause-unnamed-4 known = λ i v hv.
+    let has = known.distinct.ensures.unnamed-3 i v hv in
+    ∥∥₁_elim (has_perm_back known.loop-site.pairs known.sorted.result v known.sorted.ensures.unnamed-2 has) le_prop (λ u.
+      let b = known.loop-site.invariant.1 u.0 v u.1 in omega (b, known.len-file_count.ensures.value))
+
+-- ---- file_rows
+
+pub csr-file_rows-split_rows-2-requires {𝓁} : csr-file_rows-split_rows-2-requires-goal {𝓁}
+csr-file_rows-split_rows-2-requires known =
+    let D = known.file_pairs-pairs.result in
+    let U = known.turned.result in
+    let T = known.sorted-back.result in
+    let dD : known.deref.result.now ≡ D = known.deref.ensures.value in
+    let same4 : known.deref-4.result.now ≡ T = known.deref-4.ensures.value in
+    let perm = known.sorted-back.ensures.unnamed-2 in
+    let fc_eq = known.len-file_count.ensures.value in
+    let tlen : length U ≡ length D = known.turned.ensures.value ∙ ap length dD in
+    let each = subst (λ l. (i v : ℕ) → get_elem? l i ≡ Some v → get_elem? U i ≡ Some (value_of v * 4294967296 + key_of v))
+        dD known.turned.ensures.unnamed-2 in
+    let short : length T < 4294967296 = omega (Perm-length-eq perm, tlen, known.file_pairs-pairs.ensures.unnamed-2) in
+    record {
+      unnamed-1 = omega (known.ranges.p-invariant.counts.3, fc_eq);
+      unnamed-2 = rw same4 short;
+      unnamed-3 = subst (λ l. Nondecreasing l) (sym same4) known.sorted-back.ensures.value;
+      unnamed-4 = λ i v hv.
+        let at_T : get_elem? T i ≡ Some v = subst (λ l. get_elem? l i ≡ Some v) same4 hv in
+        ∥∥₁_elim (has_perm_back U T v perm ∣ (i, at_T) ∣₁) le_prop (λ u.
+          let t = turned_at D U tlen each u.0 v u.1 in
+          let b = known.file_pairs-pairs.ensures.unnamed-4 u.0 t.0 t.1 in
+          let k = known.file_pairs-pairs.ensures.unnamed-3 u.0 t.0 t.1 in
+          omega (t.2, b, k, fc_eq, known.ranges.p-invariant.counts.3));
+    }
+
+pub csr-file_rows-returns-clause-unnamed-3 {𝓁} : csr-file_rows-returns-clause-unnamed-3-goal {𝓁}
+csr-file_rows-returns-clause-unnamed-3 known =
+    let D = known.file_pairs-pairs.result in
+    let values = subst (λ l. ValuesOf known.values_of.result l) known.deref-3.ensures.value known.values_of.ensures.value in
+    values_below D D known.values_of.result (length known.args.p.now.files) known.file_pairs-pairs.ensures.unnamed-4
+      (Perm.refl D) values
+
+pub csr-file_rows-returns-clause-unnamed-6 {𝓁} : csr-file_rows-returns-clause-unnamed-6-goal {𝓁}
+csr-file_rows-returns-clause-unnamed-6 known =
+    let D = known.file_pairs-pairs.result in
+    let U = known.turned.result in
+    let T = known.sorted-back.result in
+    let dD : known.deref.result.now ≡ D = known.deref.ensures.value in
+    let tlen : length U ≡ length D = known.turned.ensures.value ∙ ap length dD in
+    let each = subst (λ l. (i v : ℕ) → get_elem? l i ≡ Some v → get_elem? U i ≡ Some (value_of v * 4294967296 + key_of v))
+        dD known.turned.ensures.unnamed-2 in
+    let values = subst (λ l. ValuesOf known.values_of-2.result l) known.deref-5.ensures.value known.values_of-2.ensures.value in
+    values_below U T known.values_of-2.result (length known.args.p.now.files)
+      (λ i w hw.
+        let t = turned_at D U tlen each i w hw in
+        let b = known.file_pairs-pairs.ensures.unnamed-3 i t.0 t.1 in
+        omega (t.2, b))
+      known.sorted-back.ensures.unnamed-2 values
+
+pub csr-file_rows-returns-clause-unnamed-7 {𝓁} : csr-file_rows-returns-clause-unnamed-7-goal {𝓁}
+csr-file_rows-returns-clause-unnamed-7 known =
+    let D = known.file_pairs-pairs.result in
+    let U = known.turned.result in
+    let T = known.sorted-back.result in
+    let fc = known.len-file_count.result in
+    let fc_eq = known.len-file_count.ensures.value in
+    let fc_small : fc < 4294967296 = omega (known.ranges.p-invariant.counts.3, fc_eq) in
+    let dD : known.deref.result.now ≡ D = known.deref.ensures.value in
+    let perm = known.sorted-back.ensures.unnamed-2 in
+    let tlen : length U ≡ length D = known.turned.ensures.value ∙ ap length dD in
+    let each = subst (λ l. (i v : ℕ) → get_elem? l i ≡ Some v → get_elem? U i ≡ Some (value_of v * 4294967296 + key_of v))
+        dD known.turned.ensures.unnamed-2 in
+    let rows1 = known.split_rows.result in
+    let vals1 = known.values_of.result in
+    let rows2 = known.split_rows-2.result in
+    let vals2 = known.values_of-2.result in
+    let splits1 = subst (λ l. Splits rows1 l) known.deref-2.ensures.value known.split_rows.ensures.unnamed-3 in
+    let asc1 = subst (λ l. Ascends rows1 (length l)) known.deref-2.ensures.value known.split_rows.ensures.unnamed-2 in
+    let values1 = subst (λ l. ValuesOf vals1 l) known.deref-3.ensures.value known.values_of.ensures.value in
+    let splits2 = subst (λ l. Splits rows2 l) known.deref-4.ensures.value known.split_rows-2.ensures.unnamed-3 in
+    let asc2 = subst (λ l. Ascends rows2 (length l)) known.deref-4.ensures.value known.split_rows-2.ensures.unnamed-2 in
+    let values2 = subst (λ l. ValuesOf vals2 l) known.deref-5.ensures.value known.values_of-2.ensures.value in
+    let keys = known.file_pairs-pairs.ensures.unnamed-3 in
+    let vals = known.file_pairs-pairs.ensures.unnamed-4 in
+    -- An edge of `dep`, turned round, is an edge of `use`.
+    let there : (i v : ℕ) → get_elem? D i ≡ Some v → InRow rows2 vals2 (value_of v) (key_of v) =
+        λ i v hv.
+          let kv = keys i v hv in
+          let vv = vals i v hv in
+          into_row U T rows2 vals2 fc (value_of v) (key_of v) perm splits2 known.split_rows-2.ensures.value values2
+            (omega (vv, fc_eq)) (omega (kv, fc_eq, fc_small)) ∣ (i, each i v hv) ∣₁ in
+    -- An edge of `use`, turned back, is an edge of `dep`.
+    let back : (i w : ℕ) → get_elem? U i ≡ Some w → InRow rows1 vals1 (value_of w) (key_of w) =
+        λ i w hw.
+          let t = turned_at D U tlen each i w hw in
+          let v = t.0 in
+          let kv = keys i v t.1 in
+          let k_small : key_of v < 4294967296 = omega (kv, fc_eq, fc_small) in
+          let kw : key_of w ≡ value_of v = omega (t.2) in
+          let vw : value_of w ≡ key_of v = omega (t.2, k_small) in
+          let whole : v ≡ key_of v * 4294967296 + value_of v = omega in
+          let r = into_row D D rows1 vals1 fc (key_of v) (value_of v) (Perm.refl D) splits1 known.split_rows.ensures.value
+              values1 (omega (kv, fc_eq)) (omega) ∣ (i, subst (λ x. get_elem? D i ≡ Some x) whole t.1) ∣₁ in
+          subst (λ a. InRow rows1 vals1 a (key_of w)) (sym vw) (subst (λ b. InRow rows1 vals1 (key_of v) b) (sym kw) r) in
+    λ s d.
+      ( λ h. out_of_row D D rows1 vals1 (λ a b. InRow rows2 vals2 b a) (λ a b. ∥∥₁_prop) there (Perm.refl D) splits1 asc1
+          values1 s d h
+      , λ h. out_of_row U T rows2 vals2 (λ a b. InRow rows1 vals1 b a) (λ a b. ∥∥₁_prop) back perm splits2 asc2
+          values2 d s h )

@@ -1,0 +1,118 @@
+-- Order does not matter: a sorted list is determined by its elements, and so are the rows
+-- and values cut from it. So rows built from packed pairs by `sorted`, `split_rows` and
+-- `values_of` (csr.rt: reverse_rows, enclosing_rows, by_name, file_rows) depend only on
+-- which pairs there are, not on the order they came in.
+--
+-- `sorted-unique` follows rt/crates/exo_search/proofs/Order.antt, restated here for `ℕ` under
+-- `Nondecreasing` (a crate may not depend on another stream's proofs). On `ℕ`, `≤` is
+-- antisymmetric, so equal elements need no tie-break.
+from RattleGenerated.Prelude use ThisTarget
+mod Order ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], inl, inr, length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some, same_elements
+from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
+from Rattle.exo_graph_rt.specs use Ascends, Nondecreasing, Splits, ValuesOf, key_of
+from native.Bridge use le_prop
+from native.List use get_elem?
+from std.List use Perm
+use std.List.Perm
+use std.List.Permᴰ
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Sorted permutations are equal
+
+pub sorted-tail : (x : ℕ) (xs : List ℕ) → Nondecreasing (x ∷ xs) → Nondecreasing xs
+sorted-tail x xs s i j a b le fa fb = s (suc i) (suc j) a b (omega only (le)) fa fb
+
+-- The head of a sorted list is at most every element of it.
+pub head-least : (x y : ℕ) (xs : List ℕ) → Nondecreasing (x ∷ xs) → (i : ℕ) → get_elem? (x ∷ xs) i ≡ Some y → x ≤ y
+head-least x y xs s zero found = let e : Some x ≡ Some y = found in let xy : x ≡ y = cc e in omega xy
+head-least x y xs s (suc i) found = s zero (suc i) x y (omega) refl found
+
+-- The heads of two sorted permutations are equal.
+pub heads-equal : (x y : ℕ) (xs ys : List ℕ) → Nondecreasing (x ∷ xs) → Nondecreasing (y ∷ ys)
+    → Perm (x ∷ xs) (y ∷ ys) → x ≡ y
+heads-equal x y xs ys sa sb p =
+    let y_ge : x ≤ y = ∥∥₁_elim p le_prop (λ d. let w = moves_to (Permᴰ.symm d) 0 y refl in head-least x y xs sa w.0 w.1) in
+    let x_ge : y ≤ x = ∥∥₁_elim p le_prop (λ d. let w = moves_to d 0 x refl in head-least y x ys sb w.0 w.1) in
+    omega (y_ge, x_ge)
+
+pub sorted-unique : (a b : List ℕ) → Nondecreasing a → Nondecreasing b → Perm a b → a ≡ b
+sorted-unique [] [] _ _ _ = refl
+sorted-unique [] (y ∷ ys) _ _ p = absurd (grind only (Perm.nil-eq p))
+sorted-unique (x ∷ xs) [] _ _ p = absurd (grind only (Perm.eq-nil p))
+sorted-unique (x ∷ xs) (y ∷ ys) sa sb p =
+    let e : x ≡ y = heads-equal x y xs ys sa sb p in
+    let q : Perm (x ∷ xs) (x ∷ ys) = subst (λ z. Perm (x ∷ xs) (z ∷ ys)) (sym e) p in
+    let rest : xs ≡ ys = sorted-unique xs ys (sorted-tail x xs sa) (sorted-tail y ys sb) (Perm.cons_inv q) in
+    λ i. e i ∷ rest i
+
+-- ---- Rows and values are determined by the sorted list
+
+pub get_none : {A : Type 0} (xs : List A) (i : ℕ) → length xs ≤ i → get_elem? xs i ≡ None
+get_none [] i _ = refl
+get_none (x ∷ xs) zero le = absurd (omega only (le))
+get_none (x ∷ xs) (suc i) le = get_none xs i (omega only (le))
+
+-- Two cuts of one list that both ascend to its length are the same cut.
+pub rows_unique : (xs r1 r2 : List ℕ) → Splits r1 xs → Splits r2 xs → Ascends r1 (length xs) → Ascends r2 (length xs)
+    → length r1 ≡ length r2 → r1 ≡ r2
+rows_unique xs r1 r2 s1 s2 a1 a2 len = same_elements r1 r2 (λ i.
+    let cases : (i < length r1) ⊎ (length r1 ≤ i) = omega in
+    elim cases [
+    | inl lt ↦
+        let h1 = has_some r1 i lt in
+        let h2 = has_some r2 i (omega (lt, len)) in
+        let x1 = at_most_total r1 (length xs) a1 i h1.0 h1.1 in
+        let x2 = at_most_total r2 (length xs) a2 i h2.0 h2.1 in
+        let first_lt : (a b : ℕ) → (ra rb : List ℕ) → Splits ra xs → Splits rb xs → get_elem? ra i ≡ Some a
+            → get_elem? rb i ≡ Some b → a < b → b ≤ length xs → a < a =
+            λ a b ra rb sa sb ha hb ab bl.
+              let there = has_some xs a (omega (ab, bl)) in
+              let in_b = (sb i b hb a there.0 there.1).0 ab in
+              (sa i a ha a there.0 there.1).1 in_b in
+        let order : (h1.0 < h2.0) ⊎ ((h1.0 ≡ h2.0) ⊎ (h2.0 < h1.0)) = omega in
+        let eq : h1.0 ≡ h2.0 = elim order [
+            | inl lt12 ↦ absurd (omega (first_lt h1.0 h2.0 r1 r2 s1 s2 h1.1 h2.1 lt12 x2))
+            | inr rest ↦ elim rest [
+                | inl e ↦ e
+                | inr lt21 ↦ absurd (omega (first_lt h2.0 h1.0 r2 r1 s2 s1 h2.1 h1.1 lt21 x1))
+                ]
+            ] in
+        h1.1 ∙ ap Some eq ∙ sym h2.1
+    | inr ge ↦ get_none r1 i ge ∙ sym (get_none r2 i (omega (ge, len)))
+    ])
+
+-- The values of one list are unique.
+pub values_unique : (xs v1 v2 : List ℕ) → ValuesOf v1 xs → ValuesOf v2 xs → v1 ≡ v2
+values_unique xs v1 v2 h1 h2 = same_elements v1 v2 (λ j.
+    let cases : (j < length xs) ⊎ (length xs ≤ j) = omega in
+    elim cases [
+    | inl lt ↦ let s = has_some xs j lt in h1.1 j s.0 s.1 ∙ sym (h2.1 j s.0 s.1)
+    | inr ge ↦ get_none v1 j (omega (ge, h1.0)) ∙ sym (get_none v2 j (omega (ge, h2.0)))
+    ])
+
+-- Rows cut from two orderings of the same packed pairs are the same rows. Each side is what
+-- `sorted`, `split_rows` and `values_of` promise of their results.
+pub packed_rows_order_free : (P1 P2 S1 S2 r1 r2 v1 v2 : List ℕ) (n : ℕ) → Perm P1 P2
+    → Perm P1 S1 → Nondecreasing S1 → Splits r1 S1 → Ascends r1 (length S1) → length r1 ≡ n + 1 → ValuesOf v1 S1
+    → Perm P2 S2 → Nondecreasing S2 → Splits r2 S2 → Ascends r2 (length S2) → length r2 ≡ n + 1 → ValuesOf v2 S2
+    → (r1 ≡ r2) × (v1 ≡ v2)
+packed_rows_order_free P1 P2 S1 S2 r1 r2 v1 v2 n p12 p1 n1 s1 a1 l1 o1 p2 n2 s2 a2 l2 o2 =
+    let perm : Perm S1 S2 = Perm.trans (Perm.symm p1) (Perm.trans p12 p2) in
+    let same : S1 ≡ S2 = sorted-unique S1 S2 n1 n2 perm in
+    ( rows_unique S1 r1 r2 s1 (subst (λ l. Splits r2 l) (sym same) s2) a1
+        (subst (λ l. Ascends r2 (length l)) (sym same) a2) (l1 ∙ sym l2)
+    , values_unique S1 v1 v2 o1 (subst (λ l. ValuesOf v2 l) (sym same) o2) )
+
+-- The values alone (csr.rt: by_name, which keeps no rows).
+pub packed_values_order_free : (P1 P2 S1 S2 v1 v2 : List ℕ) → Perm P1 P2
+    → Perm P1 S1 → Nondecreasing S1 → ValuesOf v1 S1 → Perm P2 S2 → Nondecreasing S2 → ValuesOf v2 S2 → v1 ≡ v2
+packed_values_order_free P1 P2 S1 S2 v1 v2 p12 p1 n1 o1 p2 n2 o2 =
+    let same : S1 ≡ S2 = sorted-unique S1 S2 n1 n2 (Perm.trans (Perm.symm p1) (Perm.trans p12 p2)) in
+    values_unique S1 v1 v2 o1 (subst (λ l. ValuesOf v2 l) (sym same) o2)

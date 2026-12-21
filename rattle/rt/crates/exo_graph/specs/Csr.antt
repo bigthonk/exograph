@@ -25,6 +25,9 @@ Nondecreasing xs = (i j a b : ℕ) → i ≤ j → get_elem? xs i ≡ Some a →
 abbrev pub KeysBelow : List ℕ → ℕ → Type 0
 KeysBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → key_of v < n
 
+abbrev pub ValuesBelow : List ℕ → ℕ → Type 0
+ValuesBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → value_of v < n
+
 -- `rows[r]` splits the packed list: the entries before it are those whose key is below `r`.
 abbrev pub Splits : List ℕ → List ℕ → Type 0
 Splits rows xs =
