@@ -10,7 +10,8 @@
 //!   endorsed `#hunch`, a drifted line a `[supersedes]` line replaces, and a drifted line
 //!   an `[endorsed]` line with a sound anchor to the same code reviews (one anchored to
 //!   other code does not clear it). An `[endorsed]` line
-//!   written later takes its line out; one in another vault does not (contract row 39).
+//!   written later takes its line out once the index holds it; one in another vault
+//!   does not (contract row 39).
 //! - `kind`, `limit` and the cursor: bound to its `kind` (a page may change `limit`, as
 //!   with the tools), expired by a change to a readable vault and only by one, also by
 //!   a file of the queue edited on disk before the index saw it.
@@ -249,7 +250,12 @@ fn the_queue_follows_the_rule_of_section_8_5() {
     let mut ctx = juno.ctx(&o);
     let now = items(&answer(&mut ctx, &all(None)).unwrap());
     assert_eq!(now, got, "a pointer of team/platform does not reach org");
+    // Written but not yet indexed: the item stays until the index holds the pointer
+    // (design spec 8.4, 8.5).
     o.write("org", "seen.md", &endorse);
+    let mut ctx = juno.ctx(&o);
+    let now = items(&answer(&mut ctx, &all(None)).unwrap());
+    assert_eq!(now, got, "the index has not seen the endorsement yet");
     o.sync();
     let mut ctx = juno.ctx(&o);
     let now = items(&answer(&mut ctx, &all(Some("inference"))).unwrap());

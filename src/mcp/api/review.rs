@@ -33,6 +33,11 @@
 //! the catalog's `rel` and `link` tables. Only notes the index holds something to
 //! review in are read. With no catalog yet the answer is `not_indexed`.
 //!
+//! **After a write.** The UI only appends lines (an `[endorsed]` or `[supersedes]` line,
+//! a new observation), and the pointers that take a line out of the queue are read from
+//! the index. So an item stays until the index holds the line that reviews it, as
+//! section 8.4 says, while its own facts are those of its line as the file has it now.
+//!
 //! **Seam.** [`queue`] is the only function that decides what is in the inbox. The M3
 //! curation backend replaces its body; paging, the size cap and the JSON stay.
 //!

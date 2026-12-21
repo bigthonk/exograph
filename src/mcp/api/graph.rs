@@ -160,6 +160,9 @@ pub fn answer(ctx: &mut Ctx, query: &GraphQuery) -> Result<Value> {
     if let (Some(day), Some(input)) = (&day, &query.as_of) {
         answer["resolved"] = json!({ "input": input, "date": day.first_day() });
     }
+    // The overview is never paged, and `resolved` came after the page was measured: the
+    // whole answer is held to the cap once more.
+    super::fit(&mut answer, &KEEP)?;
     Ok(answer)
 }
 
@@ -675,7 +678,9 @@ fn superseded_lines(
 }
 
 /// The scope of a vault page's cursor: the call's `vault`, `folder` and `as_of`, and the
-/// indexed notes of the readable vaults by path and checksum, as `links` keeps it.
+/// heads `links` checks its cursor against ([`super::index_heads`]): every tracked ref's
+/// indexed head, each repository's derived head, and the indexed notes of the readable
+/// vaults by path and checksum.
 fn cursor_scope(
     catalog: &Connection,
     query: &GraphQuery,
