@@ -5,12 +5,9 @@
 //! Ids, trees and repositories come from `exo_git_rt`, and the facts and the graph from
 //! `exo_graph_rt`, both native. Detection, classification, line counts, the facts-cache
 //! codec, the in-memory pipeline's steps, the snapshot and the graph build, the report,
-//! the per-repository facts and the cross-repository links are total: they end and do
-//! not panic on any input. The interface and manifest rows come from `exo_syntax_rt`.
-//! Extraction (`analyze`, and so `update`) still calls the Rust twin of `exo_syntax`'s
-//! `extract`, whose root is a `.rs` file, so it is unconfined, until `exo_syntax_rt`
-//! reads JavaScript and TypeScript; the repository edge and the cache directory do IO.
-//! See `NOTES.md`.
+//! the per-repository facts, the cross-repository links and extraction (`analyze`, on
+//! `exo_syntax_rt`, and so `update`) are total: they end and do not panic on any input.
+//! Only the repository edge and the cache directory do IO. See `NOTES.md`.
 
 #![targets("x86_64-linux")]
 

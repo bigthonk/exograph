@@ -13,9 +13,9 @@
 //! hash's length are zero, and a SHA-1 id sorts before a SHA-256 id with the same first
 //! 20 bytes in both).
 //!
-//! Everything here is total except `extract`, [`update`] and the two traits' methods:
-//! `extract` calls [`analyze`], which calls the twin's `extract`, `update` calls
-//! `extract`, and the traits stand for a repository and a cache directory, which do IO.
+//! Everything here is total, [`update`] included: it is generic over the two traits,
+//! whose methods it assumes end. An impl that does IO (a repository, a cache
+//! directory) marks its methods `#[unconfined]`, and so do its callers.
 
 use core::cmp::Ordering;
 
@@ -104,18 +104,14 @@ pub struct Listed {
 /// Where contents come from. The errors are texts for the report.
 pub trait BlobSource {
     /// The size of a content in bytes, without reading it when that is possible.
-    #[unconfined]
     fn size(&mut self, oid: &Oid) -> Result<u64, String>;
-    #[unconfined]
     fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String>;
 }
 
 /// Where records are kept between runs. A cache may lose anything: a record it does
 /// not give back is made again from the content.
 pub trait RecordCache {
-    #[unconfined]
     fn load(&mut self, oid: &Oid) -> Option<Record>;
-    #[unconfined]
     fn save(&mut self, oid: &Oid, record: &Record);
 }
 
@@ -124,14 +120,12 @@ pub trait RecordCache {
 pub struct NoCache;
 
 impl RecordCache for NoCache {
-    #[unconfined]
-    #[partial]
+    #[total]
     fn load(&mut self, _oid: &Oid) -> Option<Record> {
         None
     }
 
-    #[unconfined]
-    #[partial]
+    #[total]
     fn save(&mut self, _oid: &Oid, _record: &Record) {}
 }
 
@@ -207,14 +201,12 @@ impl MemCache {
 }
 
 impl RecordCache for MemCache {
-    #[unconfined]
-    #[partial]
+    #[total]
     fn load(&mut self, oid: &Oid) -> Option<Record> {
         self.get(oid)
     }
 
-    #[unconfined]
-    #[partial]
+    #[total]
     fn save(&mut self, oid: &Oid, record: &Record) {
         self.put(oid, record)
     }
@@ -554,8 +546,7 @@ fn facts_of(oid: &Oid, record: Record) -> (BlobMeta, BlobFacts) {
 }
 
 /// Reads and extracts one content. `Err` is why it could not be read.
-#[unconfined]
-#[partial]
+#[total]
 fn extract<S: BlobSource + Drop>(
     oid: &Oid,
     path: &str,
@@ -635,8 +626,7 @@ fn reuse_previous(
 /// its parser, as in the reference); else the content is read and extracted, and the
 /// record saved. Nothing fails the run: a content that cannot be read is listed without
 /// rows and reported in [`RunStats::errors`].
-#[unconfined]
-#[partial]
+#[total]
 pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
     previous: Inputs,
     files: &[Listed],
@@ -670,10 +660,8 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
         metas: Vec::with_capacity(distinct.len()),
         facts: Vec::with_capacity(distinct.len()),
     };
-    let mut e = 0;
-    while e < distinct.len() {
-        let oid = distinct[e].0;
-        let path: &str = match files.get(distinct[e].1) {
+    'distinct: for (oid, at) in distinct {
+        let path: &str = match files.get(at) {
             Some(file) => file.path.as_str(),
             None => "",
         };
@@ -703,7 +691,6 @@ pub fn update<S: BlobSource + Drop, C: RecordCache + Drop>(
         inputs.oids.push(oid);
         inputs.metas.push(meta);
         inputs.facts.push(facts);
-        e += 1;
     }
     inputs.files = files;
     Indexed { inputs, run }

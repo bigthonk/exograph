@@ -1128,3 +1128,122 @@ fn differential_generated_xedges_match_the_twin() {
     assert!(kinds[0] >= 150 && kinds[1] >= 70 && kinds[2] >= 200, "every kind of edge");
     assert_eq!(capped, 15);
 }
+
+/// One file in each of the eleven languages, with definitions, documentation,
+/// imports, calls, routes and client URLs, and a proto and an OpenAPI document (read
+/// as interfaces, numbered on from the language rows).
+const GEN_SOURCES: &[(&str, &[u8])] = &[
+    (
+        "src/lib.rs",
+        b"//! Crate.\nuse std::fmt;\n\n/// A point.\npub struct P { x: i32 }\n\nimpl P {\n    /// New.\n    pub fn new(x: i32) -> Self { helper(x); P { x } }\n}\n\nfn helper(x: i32) -> i32 { x + 1 }\n\nmod inner { pub trait T { fn t(&self); } }\n",
+    ),
+    (
+        "app/svc.py",
+        b"import requests\nfrom flask import Flask\n\napp = Flask(__name__)\n\nclass Store:\n    \"\"\"Store.\"\"\"\n    def get(self, id):\n        return requests.get(\"http://x.test/v1/items/\" + id)\n\n@app.get(\"/v1/users/<id>\")\ndef user(id):\n    return Store().get(id)\n",
+    ),
+    (
+        "web/app.js",
+        b"import { f } from './lib';\nconst g = require('g');\n\n/** Doc. */\nexport function h(id) {\n  fetch(`/v1/users/${id}`);\n  return f(g(id));\n}\n\nclass K extends Base {\n  m() { return this.n(); }\n}\napp.get('/v1/items/:id', (req, res) => res.send(h(1)));\n",
+    ),
+    (
+        "web/api.ts",
+        b"import type { A } from './types';\nexport interface Q { a: A; b?: string }\nexport type Id = string | number;\nenum Color { Red, Green }\n\n/** Get. */\nexport async function get(id: Id): Promise<Q> {\n  const r = await fetch('/v1/q/' + id);\n  return r.json() as Q;\n}\nexport class S<T> implements Q { a!: A; constructor(private t: T) {} }\n",
+    ),
+    (
+        "web/App.tsx",
+        b"import React from 'react';\nimport { useState } from 'react';\n\ntype Props = { name: string };\n\nexport function App({ name }: Props) {\n  const [n, setN] = useState<number>(0);\n  return <div onClick={() => setN(n + 1)}>{name} {n > 1 ? <b>x</b> : null}</div>;\n}\n\nexport default App;\n",
+    ),
+    (
+        "cmd/main.go",
+        b"package main\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\n// Server serves.\ntype Server struct{ n int }\n\nfunc (s *Server) Get(w http.ResponseWriter, r *http.Request) { fmt.Println(s.n) }\n\nfunc main() {\n\thttp.HandleFunc(\"/v1/users/\", nil)\n\thttp.Get(\"http://x.test/v1/items\")\n}\n",
+    ),
+    (
+        "src/A.java",
+        b"package a.b;\n\nimport java.util.List;\n\n/** A. */\n@RestController\npublic class A extends B implements C {\n    private int n;\n    @GetMapping(\"/v1/users/{id}\")\n    public List<String> get(int id) { return helper(id); }\n    interface I { void i(); }\n}\n",
+    ),
+    (
+        "src/A.cs",
+        b"using System;\nusing System.Net.Http;\n\nnamespace A.B {\n    /// <summary>A.</summary>\n    public class A : B {\n        public int N { get; set; }\n        [HttpGet(\"/v1/users/{id}\")]\n        public string Get(int id) { return Helper(id); }\n    }\n    public enum E { X, Y }\n}\n",
+    ),
+    (
+        "src/a.c",
+        b"#include <stdio.h>\n#include \"a.h\"\n\n#define MAX 10\n\n/* A point. */\nstruct p { int x; };\n\nstatic int helper(int x) { return x + 1; }\n\nint main(void) {\n    printf(\"%d\\n\", helper(MAX));\n    return 0;\n}\n",
+    ),
+    (
+        "src/a.cpp",
+        b"#include <vector>\n\nnamespace n {\n/// A.\ntemplate <typename T>\nclass A : public B<T> {\n public:\n  int get(int x) const { return helper(x); }\n};\nint A<int>::get(int x) const;\n}  // namespace n\n\nint main() { std::vector<int> v; return n::A<int>().get(1); }\n",
+    ),
+    (
+        "lib/a.rb",
+        b"require 'net/http'\nrequire_relative 'b'\n\n# A.\nmodule M\n  class A < B\n    def get(id)\n      Net::HTTP.get(URI(\"http://x.test/v1/users/#{id}\"))\n    end\n  end\nend\n\nget '/v1/items/:id' do\n  A.new.get(params[:id])\nend\n",
+    ),
+    (
+        "proto/pricing.proto",
+        b"syntax = \"proto3\";\npackage acme.v1;\nimport \"proto/money.proto\";\nservice Pricing {\n  rpc Get (A) returns (B);\n}\nmessage A { int64 n = 1; }\n",
+    ),
+    (
+        "openapi.yaml",
+        b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get: {}\n  /v1/items:\n    post: {}\n",
+    ),
+];
+
+/// Every content of `GEN_SOURCES` read by both `analyze`s: whole, cut at 30 places,
+/// with 30 single bytes replaced by brackets, quotes, newlines or invalid UTF-8, and
+/// nested too deep or with a long line. Both records must agree field by field.
+#[test]
+#[unconfined]
+#[partial]
+fn differential_generated_analyze_matches_the_twin() {
+    let options = Options::DEFAULT;
+    let twin_options = exo_code::Options::DEFAULT;
+    let mut rng = Rng(0xa11a_1e5e_2026_1221);
+    let mut parses = [0usize; 8];
+    let mut rows = [0usize; 4];
+    let marks: &[u8] = b"{}()[]<>\"'`/*#\n;:=,.\\ \xff";
+    for (path, source) in GEN_SOURCES {
+        let mut variants: Vec<Vec<u8>> = vec![source.to_vec()];
+        let mut cut = 0;
+        while cut < 30 {
+            variants.push(source[..source.len() * cut / 30].to_vec());
+            cut += 1;
+        }
+        let mut flip = 0;
+        while flip < 30 {
+            let mut bytes = source.to_vec();
+            let at = rng.below(bytes.len());
+            bytes[at] = marks[rng.below(marks.len())];
+            variants.push(bytes);
+            flip += 1;
+        }
+        let mut deep = vec![b'('; 5001];
+        deep.extend_from_slice(source);
+        variants.push(deep);
+        let mut long = source.to_vec();
+        long.extend_from_slice(&[b'a'; 5000]);
+        variants.push(long);
+        for bytes in &variants {
+            let native = analyze(path, bytes, &options);
+            let twin = exo_code::analyze(path, bytes, &twin_options);
+            assert!(records_agree(&native, &twin), "{path}: {:?}", String::from_utf8_lossy(bytes));
+            let k = match native.meta.parse {
+                Parse::None => 0,
+                Parse::Ok => 1,
+                Parse::Partial => 2,
+                Parse::Unsupported => 3,
+                Parse::FailedTooLarge => 4,
+                Parse::FailedNesting => 5,
+                Parse::FailedLongLines => 6,
+                Parse::FailedNotUtf8 => 7,
+            };
+            parses[k] += 1;
+            rows[0] += native.syms.len();
+            rows[1] += native.refs.len();
+            rows[2] += native.apis.len();
+            rows[3] += native.deps.len();
+        }
+    }
+    eprintln!("generated analyze: parses {parses:?} (none ok partial unsupported large nesting long utf8), rows {rows:?} (syms refs apis deps)");
+    assert!(parses[1] >= 250 && parses[2] >= 300, "parse outcomes");
+    assert!(parses[5] == 11 && parses[6] == 11, "one too deep and one too long per language");
+    assert!(rows[0] >= 2000 && rows[1] >= 3000 && rows[2] >= 200, "rows");
+}
