@@ -342,7 +342,8 @@ pub fn apply_correction(ctx: &mut Ctx, correction: &Correction) -> Result<Append
 
 /// Appends an `[endorsed]` line that points at `line`. `expected_checksum` is
 /// the checksum the person was shown; a note that changed since then is
-/// `stale_checksum`.
+/// `stale_checksum`. A drifted line is endorsed only when `text` carries a
+/// current anchor for every drifted target.
 pub fn endorse(
     ctx: &mut Ctx,
     line: &LineRef,
@@ -353,6 +354,7 @@ pub fn endorse(
     require_person(ctx)?;
     let loaded = load_line(ctx, line)?;
     require_review_line(ctx, "endorsed", text, &loaded, &line.line_id)?;
+    require_current_drift_anchors(ctx, &loaded, text)?;
     let request = StatedAppend {
         vault: Some(line.vault.clone()),
         note: loaded.path,
@@ -386,7 +388,6 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Accepted", &loaded)?,
             };
-            require_current_drift_anchors(ctx, &loaded, &text)?;
             endorse(
                 ctx,
                 &triage.line,
@@ -400,7 +401,6 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Dismissed", &loaded)?,
             };
-            require_current_drift_anchors(ctx, &loaded, &text)?;
             endorse(
                 ctx,
                 &triage.line,
@@ -1147,8 +1147,8 @@ enum ReviewKindOfPointer {
 
 /// The whole review queue of the vaults the caller reads, in queue order:
 /// defects, then drift, then inferences, each by vault, note and line.
-/// [`review_inbox`] pages this list. A handler of `GET /api/review` pages and
-/// caps the same list, so the route and the library apply one queue rule.
+/// [`review_inbox`] pages this list. `GET /api/review` can page the same list
+/// once that route clears an item from the vault file, as this queue does.
 pub fn collect_inbox(ctx: &Ctx) -> Result<Vec<ReviewItem>> {
     let readable = readable_vaults(&ctx.root, ctx.caller.as_ref());
     let writable: BTreeSet<String> = crate::mcp::writable_vaults(&ctx.root, ctx.caller.as_ref())

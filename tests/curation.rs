@@ -691,6 +691,71 @@ fn endorse_requires_the_pointer_and_human_provenance() {
 }
 
 #[test]
+fn endorse_of_a_drifted_line_requires_a_current_anchor() {
+    let mut fx = fixture();
+    let first = fx.repo.head();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let anchor = format!("code://{PAYMENTS}/src/price.rs@{first}");
+    let written = append_stated(
+        &mut alex,
+        &StatedAppend {
+            vault: Some(VAULT.into()),
+            note: PRICING.into(),
+            expected_checksum: Some(checksum),
+            title: None,
+            type_: None,
+            observations: vec![StatedObservation {
+                category: "fact".into(),
+                text: format!("Price lives in {anchor}"),
+                sources: Vec::new(),
+                unsourced: None,
+                date: None,
+                effective_from: None,
+                effective_to: None,
+            }],
+            relations: Vec::new(),
+        },
+    )
+    .unwrap();
+    let line_id = written.written[0].line_id.clone();
+    drop(alex);
+
+    fx.repo
+        .write("src/price.rs", "pub fn price() -> u32 { 2 }\n");
+    fx.repo.commit("Raise the price");
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let line = LineRef {
+        vault: VAULT.into(),
+        note: PRICING.into(),
+        line_id: line_id.clone(),
+    };
+    let refused = endorse(
+        &mut alex,
+        &line,
+        &format!("Still current [[Pricing#^{line_id}]]"),
+        &unsourced_evidence(),
+        &checksum,
+    )
+    .unwrap_err();
+    assert_eq!(refused.code(), "invalid_argument");
+
+    let head = fx.repo.head();
+    let ok = endorse(
+        &mut alex,
+        &line,
+        &format!("Still current [[Pricing#^{line_id}]] code://{PAYMENTS}/src/price.rs@{head}"),
+        &unsourced_evidence(),
+        &checksum,
+    )
+    .unwrap();
+    assert_eq!(ok.author.kind, AuthorKind::Human);
+}
+
+#[test]
 fn inbox_answers_are_the_same_after_the_index_is_rebuilt() {
     let fx = fixture();
     let mut alex = holder(&fx.t, Some("alex"));
