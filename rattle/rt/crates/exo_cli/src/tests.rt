@@ -555,8 +555,8 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     );
 }
 
-/// Every directory and file under `dir`, with each file's bytes and each entry's
-/// modification time. A directory has no bytes.
+/// Every directory and file under `dir`, and `dir` itself, with each file's bytes and
+/// each entry's modification time. A directory has no bytes.
 #[unconfined]
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
     let mut seen = Vec::new();
@@ -575,6 +575,8 @@ fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
         }
     }
     seen.sort();
+    // The root itself last: a file made and removed in it changes its time.
+    seen.push((String::from("."), Vec::new(), std::fs::metadata(dir).unwrap().modified().unwrap()));
     seen
 }
 
@@ -594,8 +596,8 @@ fn init_on_an_existing_root_writes_nothing_under_it() {
     std::fs::create_dir_all(root.join("vaults/person/dan")).unwrap();
     std::fs::write(root.join("vaults/person/dan/note.md"), "mine\n").unwrap();
     let before = snapshot(&root);
-    // exograph.toml, vaults, vaults/person, vaults/person/dan, and the note.
-    assert_eq!(before.len(), 5);
+    // exograph.toml, vaults, vaults/person, vaults/person/dan, the note, and the root.
+    assert_eq!(before.len(), 6);
 
     // A home where Cursor is installed, so that registering writes, outside the root.
     std::fs::create_dir_all(home.join(".cursor")).unwrap();

@@ -124,12 +124,18 @@ depend on the proved crate `exo_json_rt`.
    `init_on_an_existing_root_writes_nothing_under_it` runs `init` six ways on a root
    that has two people and a note (kept, `--name bob`, `--client`, an unknown
    `--name`, `--org`, `--repo`) with Cursor installed, and requires the same
-   directories, files, bytes and modification times under the root after each run.
+   directories, files, bytes and modification times under the root, and the same
+   modification time of the root itself, after each run.
    `differential_command_output_matches_the_rust_twin` runs `init` five times again on
    the root it made, beside the twin, and requires the same code and streams. Each of
    those runs has `--no-clients`, because without it both crates would look at the
-   clients of the machine that runs the test. The client rows and the login-name path
-   are compared with the twin through the twin's text, copied into the ported tests.
+   clients of the machine that runs the test. The first `init` and the kept run must
+   exit 0, and the kept run must print `Using the root at <root> as person:alice`. The
+   client rows are compared with the twin through the twin's text, copied into the
+   ported tests. The twin has no test of an existing root picked by the login name or
+   of the `say which person` error; `init_asks_which_person_when_the_root_does_not_say`
+   and `the_decisions_of_init` write those expectations from `init.rs`'s format
+   strings.
 
 ## Open goals
 
@@ -159,6 +165,9 @@ which this crate does not state as contracts:
   `fit_or_size` returns `Err` when the fitted size is over 262144, and `call` turns that
   into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
   session test, not a contract.
+- `selected_clients` with `--client` keeps the names given, in order, and drops the
+  unknown ones; `report`'s text is the twin's. Both are tests, not contracts. The
+  contracts cover the `--no-clients` and the all-clients cases, and `failed`.
 - `init` on an existing root writes nothing under it. `root_step` proves the decision,
   and `init` writes the config only in the `Make` arm. `init` is unconfined, so the
   claim about the whole command (that `open_root`, `Config::load` and the client

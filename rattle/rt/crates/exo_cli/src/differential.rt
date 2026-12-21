@@ -406,17 +406,20 @@ fn differential_command_output_matches_the_rust_twin() {
     ];
     let (ours_code, ours_out, ours_err) = run_ours(&ours_init);
     let (theirs_code, theirs_out, theirs_err) = run_theirs(&theirs_init);
+    assert!(ours_code == 0);
     assert!(ours_code == theirs_code);
     assert!(replace_root(&ours_out, &ours_text) == replace_root(&theirs_out, &theirs_text));
     assert!(replace_root(&ours_err, &ours_text) == replace_root(&theirs_err, &theirs_text));
 
     // `init` again on the root each side made: kept, refused, and an unknown person.
-    same_rooted(
+    let (kept_code, kept_out) = same_rooted(
         &["init", "--root", ours_text.as_str(), "--no-clients"],
         &["init", "--root", theirs_text.as_str(), "--no-clients"],
         &ours_text,
         &theirs_text,
     );
+    assert!(kept_code == 0);
+    assert!(kept_out.starts_with(b"Using the root at <root> as person:alice; its exograph.toml is unchanged.\n"));
     same_rooted(
         &["init", "--root", ours_text.as_str(), "--name", "alice", "--no-clients"],
         &["init", "--root", theirs_text.as_str(), "--name", "alice", "--no-clients"],
@@ -466,12 +469,14 @@ fn differential_command_output_matches_the_rust_twin() {
 
 #[partial]
 #[unconfined]
-fn same_rooted(ours_args: &[&str], theirs_args: &[&str], ours_root: &str, theirs_root: &str) {
+fn same_rooted(ours_args: &[&str], theirs_args: &[&str], ours_root: &str, theirs_root: &str) -> (u8, Vec<u8>) {
     let (ours_code, ours_out, ours_err) = run_ours(ours_args);
     let (theirs_code, theirs_out, theirs_err) = run_theirs(theirs_args);
     assert!(ours_code == theirs_code);
-    assert!(replace_root(&ours_out, ours_root) == replace_root(&theirs_out, theirs_root));
+    let shown = replace_root(&ours_out, ours_root);
+    assert!(shown == replace_root(&theirs_out, theirs_root));
     assert!(replace_root(&ours_err, ours_root) == replace_root(&theirs_err, theirs_root));
+    (ours_code, shown)
 }
 
 #[partial]
