@@ -106,10 +106,10 @@ These are total, but no contract says more than the table above:
 - **Differential (8).** `src/tests/differential.rt`, against `//rust/crates/exo_hash`
   (`test_deps`):
   - one-shot hashes on every length from 0 to 200 and long inputs;
-  - streaming in every piece size from 1 to 70;
+  - streaming in every piece size from 1 to 70, with an empty `update` between pieces;
   - hex encode, decode and `is_lower_hex`, with corruptions;
   - `hex_val` on all 256 bytes;
-  - array decode for N = 0, 1, 20, 32;
+  - array decode for N = 0, 1, 20 and 32, on odd lengths and on a bad digit at either end;
   - `ct_eq`;
   - the digests, prefixes and `parse_checksum`;
   - `line_body` and `line_id` on Unicode-whitespace lines.
@@ -119,6 +119,6 @@ These are total, but no contract says more than the table above:
 
 ## Size
 
-728 lines of code (`src/*.rt` without the tests), 704 of tests, 335 of specs and 995 of
+729 lines of code (`src/*.rt` without the tests), 725 of tests, 335 of specs and 1000 of
 proofs. The crate is under the thousand-line guide, so it isn't split. If it grows, SHA-1
 (`src/sha1.rt`, `specs/Sha1.antt`) is the clean cut.

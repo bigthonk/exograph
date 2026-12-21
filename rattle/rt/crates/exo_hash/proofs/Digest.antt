@@ -6,7 +6,8 @@ mod Digest ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, inl, inr, ℕ, ◌*◌, ◌≡◌, ◌≤◌
 from Rattle.exo_hash_rt.crate.needs use
     digest-sha256_hex-returns-clause-length-goal, digest-sha256_hex-returns-clause-ascii-goal,
-    digest-sha1_hex-returns-clause-length-goal, digest-sha256_hex_prefix-returns-goal
+    digest-sha1_hex-returns-clause-length-goal, digest-sha1_hex-returns-clause-ascii-goal,
+    digest-sha256_hex_prefix-returns-goal
 from Rattle.exo_hash_rt.crate.proofs.Hex use hex-ascii, hex-length
 from Rattle.exo_hash_rt.specs.Hex use Ascii
 from native.List use length, take, take_of_length-le
@@ -27,6 +28,10 @@ digest-sha1_hex-returns-clause-length known =
 pub digest-sha256_hex-returns-clause-ascii {𝓁} : digest-sha256_hex-returns-clause-ascii-goal {𝓁}
 digest-sha256_hex-returns-clause-ascii known =
     subst Ascii (sym known.hex_encode.ensures.value) (hex-ascii known.sha256.result known.sha256.range-items)
+
+pub digest-sha1_hex-returns-clause-ascii {𝓁} : digest-sha1_hex-returns-clause-ascii-goal {𝓁}
+digest-sha1_hex-returns-clause-ascii known =
+    subst Ascii (sym known.hex_encode.ensures.value) (hex-ascii known.sha1.result known.sha1.range-items)
 
 pub digest-sha256_hex_prefix-returns {𝓁} : digest-sha256_hex_prefix-returns-goal {𝓁}
 digest-sha256_hex_prefix-returns known =

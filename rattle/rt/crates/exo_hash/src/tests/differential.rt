@@ -55,6 +55,11 @@ fn streaming_hashes_agree() {
             twin.update(&m[at..end]);
             ours1.update(&m[at..end]);
             twin1.update(&m[at..end]);
+            // An empty update between pieces changes nothing.
+            ours.update(&[]);
+            twin.update(&[]);
+            ours1.update(&[]);
+            twin1.update(&[]);
             at = end;
         }
         assert_eq!(ours.finalize(), twin.finalize(), "sha256 in pieces of {piece}");
@@ -112,6 +117,22 @@ fn array_decode_agrees() {
         assert_eq!(hex_decode_array::<32>(&s), exo_hash::hex_decode_array::<32>(&s));
         let odd = &s[..s.len().saturating_sub(1)];
         assert_eq!(hex_decode_array::<20>(odd), exo_hash::hex_decode_array::<20>(odd));
+        // A bad digit at either end, at the right length for N = len.
+        if len == 1 || len == 20 || len == 32 {
+            for c in ['g', 'A', ' '] {
+                let mut front = String::new();
+                front.push(c);
+                front.push_str(&s[1..]);
+                let mut back = String::new();
+                back.push_str(&s[..s.len() - 1]);
+                back.push(c);
+                for bad in [&front, &back] {
+                    assert_eq!(hex_decode_array::<1>(bad), exo_hash::hex_decode_array::<1>(bad), "{bad:?}");
+                    assert_eq!(hex_decode_array::<20>(bad), exo_hash::hex_decode_array::<20>(bad), "{bad:?}");
+                    assert_eq!(hex_decode_array::<32>(bad), exo_hash::hex_decode_array::<32>(bad), "{bad:?}");
+                }
+            }
+        }
     }
 }
 

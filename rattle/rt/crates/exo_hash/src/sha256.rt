@@ -24,7 +24,7 @@ const K: [u32; 64] = [
 ///
 /// A contract sees `(state, pending, total)`: the eight chaining words, the message bytes
 /// of the block being filled, and the count of message bytes modulo 2^64.
-#[derive(Drop)]
+#[derive(Debug, Drop)]
 pub struct Sha256 {
     state: [u32; 8],
     /// The bytes of the block being filled; `buf[..filled]` is message data.

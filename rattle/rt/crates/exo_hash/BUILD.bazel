@@ -5,7 +5,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "exo_hash_rt",
     deps = ["@rattle//library/std"],
-    # The differential tests in src/differential.rt call the twin on the same inputs.
+    # The differential tests in src/tests/differential.rt call the twin on the same inputs.
     test_deps = ["//rust/crates/exo_hash"],
     visibility = ["//visibility:public"],
 )

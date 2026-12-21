@@ -20,6 +20,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String
 pub fn sha1_hex(bytes: &[u8]) -> String
     ensures { result ≡ specs.hex (specs.sha1 bytes.now) }
     ensures length { length result ≡ 40 }
+    ensures ascii { specs.Ascii result }
 {
     hex_encode(&sha1(bytes))
 }
