@@ -3,7 +3,10 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, length, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌,
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?, get_or
+from native.List use drop, get_elem?, get_or, take
+from native.Bool use eqb, leb
+from std.Bool use not, ◌&&◌, ◌||◌
+from Rattle.core.specs.Traits.Cmp use Greater, Less, text_cmp
 
 -- An offsets array: it starts at 0, never descends, and ends at `total`.
 abbrev pub Ascends : List ℕ → ℕ → Type 0
@@ -94,3 +97,65 @@ abbrev pub Joins : {S Y : Type 0} → List S → (S → ℕ) → List Y → (Y �
 Joins {S} {Y} sites sfile syms yfile off dst f g =
   ∥ ((s : ℕ) × (d : ℕ) × (field_of (get_elem? sites s) sfile ≡ Some f) × InRow off dst s d
     × (field_of (get_elem? syms d) yfile ≡ Some g) × (f ≢ g)) ∥₁
+
+-- The directory of a path, read from the end as `dir_of` reads it: the bytes before the
+-- last `/` among the first `n` bytes, or none.
+abbrev pub is_slash : Option ℕ → Bool
+is_slash None = false
+is_slash (Some b) = eqb b 47
+
+abbrev pub dir_back : List ℕ → ℕ → List ℕ
+dir_back path zero = []
+dir_back path (suc n) = cond (is_slash (get_elem? path n)) (take n path) (dir_back path n)
+
+abbrev pub dir_spec : List ℕ → List ℕ
+dir_spec path = dir_back path (length path)
+
+-- A place where a text may be cut: not past its end, and not before a byte inside a
+-- character (`specs.str.IsBoundary`, as a test).
+abbrev pub not_inside : Option ℕ → Bool
+not_inside None = true
+not_inside (Some byte) = not (eqb (byte / 64) 2)
+
+abbrev pub boundary_b : List ℕ → ℕ → Bool
+boundary_b text p = leb p (length text) && (eqb p 0 || not_inside (get_elem? text p))
+
+abbrev pub string_cut : List ℕ → Option ℕ → Option ℕ → List ℕ
+string_cut text (Some a) (Some b) = cond (leb a b && boundary_b text a && boundary_b text b) (drop a (take b text)) []
+string_cut text (Some a) None = []
+string_cut text None e = []
+
+-- String `id` of a table, as `string_at` reads it: the text between offsets `id` and
+-- `id + 1` when those exist and cut the text at character boundaries, else nothing.
+abbrev pub string_spec : List ℕ → List ℕ → ℕ → List ℕ
+string_spec off text id = string_cut text (get_elem? off id) (get_elem? off (id + 1))
+
+abbrev pub dir_of_record : {F : Type 0} → List ℕ → List ℕ → (F → ℕ) → Option F → List ℕ
+dir_of_record {F} off text path None = []
+dir_of_record {F} off text path (Some r) = dir_spec (string_spec off text (path r))
+
+-- The directory of file `f`'s path (none for a file that isn't there).
+abbrev pub dir_of_file : {F : Type 0} → List ℕ → List ℕ → List F → (F → ℕ) → ℕ → List ℕ
+dir_of_file {F} off text files path f = dir_of_record off text path (get_elem? files f)
+
+abbrev pub TextBefore : List ℕ → List ℕ → Type 0
+TextBefore a b = text_cmp a b ≡ Less
+
+abbrev pub TextAtMost : List ℕ → List ℕ → Type 0
+TextAtMost a b = text_cmp a b ≢ Greater
+
+-- Every number below `n` is the key of an element.
+abbrev pub Covers : {A : Type 0} → List A → (A → ℕ) → ℕ → Type 0
+Covers {A} xs key n = (f : ℕ) → f < n → ∥ ((i : ℕ) × (x : A) × (get_elem? xs i ≡ Some x) × (key x ≡ f)) ∥₁
+
+-- `file_dir` numbers the directories of the paths in name order: two files have the same
+-- number exactly when their directories are the same, and a smaller number exactly when
+-- their directory comes first. `dir_file[d]` is a file in directory `d`.
+abbrev pub DirsNamed : {F : Type 0} → List ℕ → List ℕ → List F → (F → ℕ) → List ℕ → List ℕ → Type 0
+DirsNamed {F} off text files path file_dir dir_file =
+    ((f g c e : ℕ) → get_elem? file_dir f ≡ Some c → get_elem? file_dir g ≡ Some e
+      → ((c ≡ e) → (dir_of_file off text files path f ≡ dir_of_file off text files path g))
+      × ((dir_of_file off text files path f ≡ dir_of_file off text files path g) → (c ≡ e))
+      × ((c < e) → TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g))
+      × (TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g) → (c < e)))
+  × ((d f : ℕ) → get_elem? dir_file d ≡ Some f → get_elem? file_dir f ≡ Some d)
