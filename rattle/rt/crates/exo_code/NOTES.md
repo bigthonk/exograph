@@ -58,11 +58,12 @@ no contract was weakened to close one, and nothing uses `proved = False`.
 
 `bazel test //rt/crates/exo_code:exo_code_rt_test` runs the twin's unit tests: detection,
 classification, extraction, the codec, the in-memory pipeline, the cache directory, and
-the cross-repository edges. The codec test reseals damaged payloads, so the reader
-behind the header sees hostile counts, lengths, and varints. Four differential tests
-compare detection and classification, analyze and the codec (including resealed hostile
-payloads and a cross decode), `package_key`, and a small pipeline whose encoded graphs
-match.
+the cross-repository edges. The round-trip test covers `sample_records`, including the
+odd record with ids out of order, an unlisted kind, an empty kind, and `u32::MAX` links.
+The codec test reseals damaged payloads, so the reader behind the header sees hostile
+counts, lengths, and varints. Four differential tests compare detection and
+classification, analyze and the codec (including resealed hostile payloads and a cross
+decode), `package_key`, and a small pipeline whose encoded graphs match.
 
 ## Build
 
@@ -75,5 +76,5 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 bazel run //rt/crates/exo_code:exo_code_rt.tests.dev
 ```
 
-The proved build of this crate took 13 seconds on a warm output base. The test target
-passed.
+The proved build of this crate took 8 seconds on a warm output base. The test target
+passed, 35 tests.

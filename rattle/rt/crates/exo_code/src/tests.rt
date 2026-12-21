@@ -240,10 +240,19 @@ fn a_content_gets_its_rows_its_language_and_its_parse_status() {
     assert!(record.meta.parse == Parse::Ok);
     assert!(record.meta.size == RUST_A.len() as u64 && record.meta.lines == 6);
     assert!(record.syms.len() == 3);
-    assert!(record.syms[0].local_id == 0 && record.syms[0].kind == "struct" && record.syms[0].qname == "A");
-    assert!(record.syms[1].parent == Some(0) && record.syms[1].kind == "method");
-    assert!(record.syms[2].kind == "function" && record.syms[2].qname == "helper");
+    assert!(record.syms[0].local_id == 0 && record.syms[0].parent.is_none() && record.syms[0].kind == "struct");
+    assert!(record.syms[0].qname == "A" && record.syms[0].start_line == 2 && record.syms[0].end_line == 2);
+    assert!(record.syms[0].doc_start == Some(0) && record.syms[0].doc_end == Some(8));
+    assert!(record.syms[1].local_id == 1 && record.syms[1].parent == Some(0) && record.syms[1].kind == "method");
+    assert!(record.syms[1].qname == "A.m" && record.syms[1].start_line == 4 && record.syms[1].doc_start.is_none());
+    assert!(record.syms[2].local_id == 2 && record.syms[2].parent.is_none() && record.syms[2].kind == "function");
+    assert!(record.syms[2].qname == "helper" && record.syms[2].start_line == 6 && record.syms[2].end_line == 6);
+    assert!(record.syms[2].doc_start.is_none());
     assert!(record.refs.len() == 2);
+    assert!(record.refs[0].local_id == 0 && record.refs[0].kind == "type" && record.refs[0].name == "A");
+    assert!(record.refs[0].enclosing.is_none() && record.refs[0].line == 3);
+    assert!(record.refs[1].local_id == 1 && record.refs[1].kind == "call" && record.refs[1].name == "helper");
+    assert!(record.refs[1].enclosing == Some(1) && record.refs[1].line == 4);
     assert!(record.deps.is_empty());
 }
 
@@ -255,18 +264,57 @@ fn manifests_text_and_odd_bytes() {
     assert!(cargo.meta.lang.is_none() && cargo.meta.parse == Parse::None);
     assert!(cargo.meta.manifest_read);
     assert!(cargo.deps.len() == 2);
+    assert!(cargo.deps[0].local_id == 0 && cargo.deps[0].ecosystem == "cargo" && cargo.deps[0].role == "provides");
+    assert!(cargo.deps[0].package == "a" && cargo.deps[0].version.as_deref() == Some("1.0.0") && cargo.deps[0].line == Some(2));
+    assert!(cargo.deps[1].local_id == 1 && cargo.deps[1].ecosystem == "cargo" && cargo.deps[1].role == "requires");
+    assert!(cargo.deps[1].package == "b" && cargo.deps[1].version.as_deref() == Some("2") && cargo.deps[1].line == Some(6));
     let plain = analyze("notes/Cargo.toml.txt", CARGO, &Options::DEFAULT);
     assert!(plain.deps.is_empty() && plain.meta.manifest.is_none());
+    let npm = analyze("package.json", b"{\"name\": \"x\"}\n", &Options::DEFAULT);
+    assert!(npm.meta.manifest.unwrap().name() == "npm");
+    assert!(npm.meta.manifest_read && npm.deps.len() == 1);
     let js = analyze("web/app.js", b"function f() { return 1; }\n", &Options::DEFAULT);
     assert!(js.meta.lang == lang("javascript") && js.meta.parse == Parse::Ok);
     assert!(js.syms.len() == 1);
+    let cpp = analyze("web/app.cpp", b"int f() { return 1; }\n", &Options::DEFAULT);
+    assert!(cpp.meta.lang == lang("cpp") && cpp.meta.parse == Parse::Ok);
+    assert!(cpp.syms.len() == 1);
+    let broken = analyze("a.rs", b"fn ok() {}\nfn broken( {\n", &Options::DEFAULT);
+    assert!(broken.meta.parse == Parse::Ok || broken.meta.parse == Parse::Partial);
+    let mut saw_ok = false;
+    let mut b = 0;
+    while b < broken.syms.len() {
+        if broken.syms[b].name == "ok" {
+            saw_ok = true;
+        }
+        b += 1;
+    }
+    assert!(saw_ok);
     let not_utf8 = analyze("b.rs", b"fn a() {}\n\xff\xfe", &Options::DEFAULT);
     assert!(not_utf8.meta.class == TextClass::NotUtf8);
+    assert!(not_utf8.meta.lang.is_none() && not_utf8.meta.parse == Parse::None);
     assert!(not_utf8.syms.is_empty());
     let binary = analyze("c.rs", b"fn a() {}\0", &Options::DEFAULT);
     assert!(binary.meta.class == TextClass::Binary && binary.meta.lang.is_none());
+    let text = analyze("notes.txt", b"just words\n", &Options::DEFAULT);
+    assert!(text.meta.class == TextClass::Text && text.meta.lang.is_none() && text.meta.parse == Parse::None);
+    let mut minified = b"x = [".to_vec();
+    let mut n = 0;
+    while n < 5000 {
+        minified.push(b'1');
+        n += 1;
+    }
+    minified.extend_from_slice(b"]\n");
+    let failed = analyze("gen.py", &minified, &Options::DEFAULT);
+    assert!(failed.meta.parse == Parse::FailedLongLines);
+    assert!(failed.meta.parse.reference_text() == Some("failed"));
+    assert!(failed.meta.lang == lang("python"));
+    assert!(failed.syms.is_empty());
     let script = analyze("bin/run", b"#!/usr/bin/env python3\ndef main():\n    pass\n", &Options::DEFAULT);
     assert!(script.meta.shebang == lang("python") && script.meta.lang == lang("python"));
+    assert!(script.syms.len() == 1);
+    let named = analyze("run.txt", b"#!/usr/bin/env python3\ndef main():\n    pass\n", &Options::DEFAULT);
+    assert!(named.meta.shebang == lang("python") && named.meta.lang.is_none());
 }
 
 #[test]
@@ -275,10 +323,22 @@ fn manifests_text_and_odd_bytes() {
 fn interfaces_are_read_after_the_walk() {
     let py = analyze("srv.py", ROUTES_PY, &Options::DEFAULT);
     assert!(py.apis.len() == 2);
+    assert!(py.apis[0].local_id == 0 && py.apis[0].kind == "route" && py.apis[0].name == "/a/{}");
+    assert!(py.apis[0].method.as_deref() == Some("GET") && py.apis[0].source == "annotation");
+    assert!(py.apis[0].sym == Some(0) && py.apis[0].line == Some(1));
+    assert!(py.apis[1].local_id == 1 && py.apis[1].kind == "route" && py.apis[1].name == "/a/{}");
+    assert!(py.apis[1].method.as_deref() == Some("POST") && py.apis[1].source == "annotation");
+    assert!(py.apis[1].sym == Some(0) && py.apis[1].line == Some(1));
     let proto = analyze("api.proto", PROTO, &Options::DEFAULT);
     assert!(proto.meta.lang.is_none());
     assert!(proto.apis.len() == 2);
+    assert!(proto.apis[0].local_id == 0 && proto.apis[0].name == "p.v1.S/A" && proto.apis[0].line == Some(4));
+    assert!(proto.apis[1].local_id == 1 && proto.apis[1].name == "p.v1.S/B" && proto.apis[1].line == Some(5));
     assert!(proto.refs.len() == 1);
+    assert!(proto.refs[0].local_id == 0 && proto.refs[0].kind == "import" && proto.refs[0].name == "common/m.proto");
+    let yaml = analyze("openapi.yaml", b"openapi: 3\npaths:\n  /v1/x:\n    get: {}\n", &Options::DEFAULT);
+    assert!(yaml.apis.len() == 1);
+    assert!(yaml.apis[0].source == "openapi" && yaml.apis[0].line == Some(4));
     assert!(analyze("api.proto", b"service S {\0 rpc A (X) returns (Y); }", &Options::DEFAULT).apis.is_empty());
 }
 
@@ -286,14 +346,7 @@ fn interfaces_are_read_after_the_walk() {
 #[unconfined]
 #[partial]
 fn records_round_trip_and_the_bytes_are_canonical() {
-    let records = [
-        analyze("src/a.rs", RUST_A, &Options::DEFAULT),
-        analyze("Cargo.toml", CARGO, &Options::DEFAULT),
-        analyze("api.proto", PROTO, &Options::DEFAULT),
-        analyze("srv.py", ROUTES_PY, &Options::DEFAULT),
-        Record::not_text(u64::MAX, TextClass::Oversize),
-        Record::not_text(0, TextClass::Unreadable),
-    ];
+    let records = sample_records();
     let mut i = 0;
     while i < records.len() {
         let key = "0123456789abcdef0123456789abcdef01234567";
@@ -342,6 +395,82 @@ fn damaged_records_are_refused_and_never_panic() {
     let mut longer = good.clone();
     longer.push(0);
     assert!(is_length_err(decode_record(&longer)));
+    let mut other = good.clone();
+    other[0] = b'X';
+    assert!(matches!(decode_record(&other), Err(CacheError::Magic)));
+    let mut other = good.clone();
+    other[8] = 2;
+    assert!(matches!(decode_record(&other), Err(CacheError::Version)));
+    let mut other = good.clone();
+    other[12] ^= 0xff;
+    assert!(matches!(decode_record(&other), Err(CacheError::Rules)));
+    let mut other = good.clone();
+    other[24] ^= 1;
+    assert!(matches!(decode_record(&other), Err(CacheError::Checksum)));
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut accepted = 0;
+    let records = sample_records();
+    let mut r = 0;
+    while r < records.len() {
+        let good = encode_record("ab", &records[r]);
+        let mut n = 0;
+        while n < 4000 {
+            let mut bad = good.clone();
+            let mut flips = 0;
+            let flips_n = 1 + rng.below(3);
+            while flips < flips_n {
+                let at = 32 + rng.below(bad.len() - 32);
+                let choice = rng.below(4);
+                if choice == 0 {
+                    bad[at] = rng.next() as u8;
+                } else if choice == 1 {
+                    bad[at] = 0xff;
+                } else if choice == 2 {
+                    bad.remove(at);
+                } else {
+                    bad.insert(at, rng.next() as u8);
+                }
+                if bad.len() <= 32 {
+                    break;
+                }
+                flips += 1;
+            }
+            if bad.len() >= 32 {
+                reseal(&mut bad);
+                if let Ok((key, found)) = decode_record(&bad) {
+                    accepted += 1;
+                    assert!(encode_record(&key, &found) == bad);
+                }
+            }
+            n += 1;
+        }
+        r += 1;
+    }
+    assert!(accepted > 0);
+    let mut at = 32;
+    while at < good.len() {
+        let mut bad = good[..at].to_vec();
+        bad.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        bad.extend_from_slice(&good[at..]);
+        reseal(&mut bad);
+        assert!(is_err_cache(decode_record(&bad)));
+        at += 1;
+    }
+    let payloads: &[&[u8]] = &[
+        &[0x80, 0x00],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x81, 0x00],
+        &[0x80],
+        &[],
+    ];
+    let mut p = 0;
+    while p < payloads.len() {
+        let mut bad = good[..32].to_vec();
+        bad.extend_from_slice(payloads[p]);
+        reseal(&mut bad);
+        assert!(is_err_cache(decode_record(&bad)));
+        p += 1;
+    }
 }
 
 #[derive(Drop, Default)]
@@ -466,17 +595,87 @@ fn a_small_tree_becomes_a_linked_graph() {
     let mut source = MemSource::default();
     let files = mini(&mut source);
     let indexed = scratch(&mut source, &files, &SMALL);
-    assert!(indexed.inputs.oids.len() == indexed.inputs.metas.len());
-    assert!(indexed.inputs.oids.len() == indexed.inputs.facts.len());
+    check_inputs(&indexed.inputs);
     assert!(indexed.run.errors.is_empty());
     assert!(indexed.run.extracted == 12);
     assert!(source.sizes == 12);
     assert!(source.reads.len() == 11);
+    assert!(indexed.run.reused_previous == 0 && indexed.run.reused_cache == 0);
+    let snap = snapshot(&indexed.inputs);
+    assert!(snap.entries.len() == 13);
+    assert!(snap.entries[0].path == "Cargo.toml" && snap.entries[0].lang.is_none());
+    assert!(snap.entries[1].path == "README.md" && snap.entries[1].lang.is_none());
+    assert!(snap.entries[2].path == "big.txt" && snap.entries[2].lang.is_none());
+    assert!(snap.entries[3].path == "bin/run" && snap.entries[3].lang.as_deref() == Some("python"));
+    assert!(snap.entries[4].path == "latin.txt" && snap.entries[4].lang.is_none());
+    assert!(snap.entries[5].path == "logo.png" && snap.entries[5].lang.is_none());
+    assert!(snap.entries[6].path == "old/util_copy.rs" && snap.entries[6].lang.as_deref() == Some("rust"));
+    assert!(snap.entries[7].path == "py/app.py" && snap.entries[7].lang.as_deref() == Some("python"));
+    assert!(snap.entries[8].path == "py/helpers.py" && snap.entries[8].lang.as_deref() == Some("python"));
+    assert!(snap.entries[9].path == "src/main.rs" && snap.entries[9].lang.as_deref() == Some("rust"));
+    assert!(snap.entries[10].path == "src/util.rs" && snap.entries[10].lang.as_deref() == Some("rust"));
+    assert!(snap.entries[11].path == "web/app.js" && snap.entries[11].lang.as_deref() == Some("javascript"));
+    assert!(snap.entries[12].path == "web/package.json" && snap.entries[12].lang.is_none());
     let report = summary(&indexed.inputs);
     assert!(report.files == 13 && report.contents == 12);
     assert!(report.files_without_language == 6);
+    assert!(report.skipped_oversize == 1 && report.skipped_binary == 1 && report.skipped_not_utf8 == 1);
+    assert!(report.unreadable == 0);
+    assert!(report.langs.len() == 3);
+    assert!(report.langs[0].lang == "javascript" && report.langs[0].files == 1 && report.langs[0].contents == 1);
+    assert!(report.langs[0].ok == 1 && report.langs[0].unsupported == 0 && report.langs[0].failed == 0);
+    assert!(report.langs[1].lang == "python" && report.langs[1].files == 3 && report.langs[1].contents == 3);
+    assert!(report.langs[1].ok == 3 && report.langs[1].unsupported == 0 && report.langs[1].failed == 0);
+    assert!(report.langs[2].lang == "rust" && report.langs[2].files == 3 && report.langs[2].contents == 2);
+    assert!(report.langs[2].ok == 2 && report.langs[2].unsupported == 0 && report.langs[2].failed == 0);
+    assert!(report.langs[2].syms == 6);
+    assert!(report.manifests.len() == 2);
+    assert!(report.manifests[0].kind == "cargo" && report.manifests[0].files == 1 && report.manifests[0].read);
+    assert!(report.manifests[0].deps == 2);
+    assert!(report.manifests[1].kind == "npm" && report.manifests[1].files == 1 && report.manifests[1].read);
+    assert!(report.manifests[1].deps == 1);
+    assert!(report.deps == 3);
+    assert!(report.file_syms == report.syms + 3);
     let graph = build(&indexed.inputs).unwrap();
     assert!(graph.file_count() == 13);
+    assert!(graph.symbol_count() as u64 == report.file_syms);
+    assert!(graph.site_count() as u64 == report.file_refs);
+    let main = graph.file_by_path("src/main.rs").unwrap();
+    let util = graph.file_by_path("src/util.rs").unwrap();
+    let rounds = graph.definitions("round", &[], 10).unwrap();
+    assert!(rounds.len() == 2);
+    let mut target = rounds[0];
+    let mut d = 0;
+    while d < rounds.len() {
+        if graph.symbol(rounds[d]).unwrap().file == util {
+            target = rounds[d];
+        }
+        d += 1;
+    }
+    let callers = graph.references(&[target], 10);
+    let mut saw_main = false;
+    let mut c = 0;
+    while c < callers.len() {
+        if graph.site(callers[c].site).unwrap().file == main {
+            saw_main = true;
+        }
+        c += 1;
+    }
+    assert!(saw_main);
+    let doubles = graph.definitions("double", &[], 10).unwrap();
+    assert!(doubles.len() == 1);
+    let app = graph.file_by_path("py/app.py").unwrap();
+    let py_callers = graph.references(&doubles, 10);
+    let mut saw_app = false;
+    let mut p = 0;
+    while p < py_callers.len() {
+        if graph.site(py_callers[p].site).unwrap().file == app {
+            saw_app = true;
+        }
+        p += 1;
+    }
+    assert!(saw_app);
+    assert!(exo_graph::decode(&exo_graph::encode(&graph)).unwrap() == graph);
 }
 
 #[test]
@@ -485,9 +684,13 @@ fn a_small_tree_becomes_a_linked_graph() {
 fn an_empty_list_is_an_empty_graph() {
     let mut source = MemSource::default();
     let indexed = scratch(&mut source, &[], &SMALL);
-    assert!(indexed.inputs.files.is_empty());
+    assert!(indexed == Indexed::default());
     let graph = build(&indexed.inputs).unwrap();
     assert!(graph.file_count() == 0 && graph.edge_count() == 0);
+    assert!(summary(&indexed.inputs).files == 0);
+    let files = mini(&mut source);
+    let full = scratch(&mut source, &files, &SMALL);
+    assert!(update(full.inputs, &[], &mut source, &mut NoCache, &SMALL).inputs == Inputs::default());
 }
 
 #[test]
@@ -533,6 +736,7 @@ fn two_contents_with_one_short_id_do_not_meet_in_the_graph() {
     b[19] = 2;
     let (a, b) = (Oid::from_bytes(&a).unwrap(), Oid::from_bytes(&b).unwrap());
     assert!(blob_id(&a) == blob_id(&b));
+    assert!(blob_id(&a) == 0x0707_0707_0707_0707);
     let mut source = MemSource::default();
     source.blobs.push((a, b"fn a() {}\n".to_vec()));
     source.blobs.push((b, b"fn b() {}\n".to_vec()));
@@ -542,9 +746,13 @@ fn two_contents_with_one_short_id_do_not_meet_in_the_graph() {
         Listed { path: String::from("3.rs"), oid: b },
     ];
     let indexed = scratch(&mut source, &files, &SMALL);
+    check_inputs(&indexed.inputs);
     assert!(indexed.run.id_collisions == 2);
+    assert!(indexed.run.errors.len() == 2);
     assert!(indexed.inputs.files.len() == 1);
     assert!(indexed.inputs.files[0].path == "2.rs");
+    let graph = build(&indexed.inputs).unwrap();
+    assert!(graph.file_count() == 1 && graph.symbol_count() == 1);
 }
 
 fn reference_shebang(bytes: &[u8]) -> Option<&'static str> {
@@ -823,6 +1031,25 @@ fn check_inputs(inputs: &Inputs) {
         assert!(inputs.oids[j - 1] < inputs.oids[j]);
         j += 1;
     }
+    let mut k = 0;
+    while k < inputs.oids.len() {
+        assert!(inputs.facts[k].blob == blob_id(&inputs.oids[k]));
+        let mut found = false;
+        let mut f = 0;
+        while f < inputs.files.len() {
+            if inputs.files[f].oid == inputs.oids[k] {
+                found = true;
+            }
+            f += 1;
+        }
+        assert!(found);
+        k += 1;
+    }
+    let mut m = 0;
+    while m < inputs.files.len() {
+        assert!(inputs.blob_index(&inputs.files[m].oid).is_some());
+        m += 1;
+    }
 }
 
 #[unconfined]
@@ -1030,15 +1257,49 @@ fn trouble_with_one_file_is_reported_and_the_run_goes_on() {
     check_inputs(&indexed.inputs);
     assert!(indexed.run.duplicate_paths == 1);
     assert!(indexed.run.errors.len() == 2);
+    let mut saw_corrupt = false;
+    let mut saw_missing = false;
+    let mut e = 0;
+    while e < indexed.run.errors.len() {
+        if indexed.run.errors[e].path == "old/util_copy.rs" && indexed.run.errors[e].message == "corrupt: bad delta" {
+            saw_corrupt = true;
+        }
+        if indexed.run.errors[e].path == "gone.rs" && indexed.run.errors[e].message.starts_with("no object") {
+            saw_missing = true;
+        }
+        e += 1;
+    }
+    assert!(saw_corrupt && saw_missing);
     let report = summary(&indexed.inputs);
     assert!(report.unreadable == 2);
     assert!(report.files == 14);
+    let snap = snapshot(&indexed.inputs);
+    let mut u = 0;
+    let mut util_blank = false;
+    while u < snap.entries.len() {
+        if snap.entries[u].path == "src/util.rs" {
+            assert!(snap.entries[u].lang.is_none());
+            util_blank = true;
+        }
+        u += 1;
+    }
+    assert!(util_blank);
     assert!(build(&indexed.inputs).is_ok());
     assert!(cache.entries.len() == 11);
     source.broken.clear();
     let retried = update(indexed.inputs, &files, &mut source, &mut cache, &SMALL);
     assert!(retried.run.extracted == 1);
     assert!(retried.run.errors.len() == 1);
+    let mut rust_files = 0;
+    let langs = summary(&retried.inputs);
+    let mut l = 0;
+    while l < langs.langs.len() {
+        if langs.langs[l].lang == "rust" {
+            rust_files = langs.langs[l].files;
+        }
+        l += 1;
+    }
+    assert!(rust_files == 3);
 }
 
 #[unconfined]
@@ -1071,6 +1332,12 @@ fn the_cache_directory_keeps_one_file_per_content() {
     let hex = oid.to_hex();
     let file = root.join(format!("r{}", RULES_VERSION)).join(&hex[..2]).join(&hex[2..]);
     assert!(std::fs::read(&file).unwrap() == bytes);
+    let mut left = 0;
+    for entry in std::fs::read_dir(file.parent().unwrap()).unwrap() {
+        let _ = entry.unwrap();
+        left += 1;
+    }
+    assert!(left == 1);
     let mut second = CacheDir::new(&root);
     assert!(same_loaded(second.load(&oid), &record));
     std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
