@@ -14,13 +14,13 @@ contract is a statement about FIPS 180-4 SHA-256.
 | Module | Holds | Contracts |
 |---|---|---|
 | `model.rt` | `Provenance`, `Layer`, `Fragment`, `Anchor`, `CodeLoc`, `Stamp`, `Pointer`, `Observation`, `ParsedNote` | none (data) |
-| `date.rt` | `NoteDate`, the civil-day arithmetic | `NoteDate::parse` equals its spec `parse_date` and returns real dates; `days_from_civil` equals its spec; `civil_from_days` round-trips through it both ways; ranges |
+| `date.rt` | `NoteDate`, the civil-day arithmetic | `NoteDate::parse` equals its spec `parse_date` and returns real dates; `days_from_civil` equals its spec; `civil_from_days` round-trips through it both ways; `text` and `first_day` equal their specs `date_text` and `first_day_text`; ranges |
 | `ids.rt` | `Oid` | `from_hex` then `to_hex` gives the text back; `from_bytes`, `as_bytes`, `to_hex` equal their specs |
-| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines, and they are its spec `text_lines` of the text; `has_at` and `find_bytes` against `MarkerAt`; `space_end` against `specs.upto specs.is_space`; bounds of `next_char` |
+| `text.rt` | line counting and splitting, character helpers | `count_lines` equals its spec; `split_lines` gives `count_lines` lines, and they are its spec `text_lines` of the text; `push_padded` writes `specs.padded`; `has_at` and `find_bytes` against `MarkerAt`; `space_end` against `specs.upto specs.is_space`; bounds of `next_char` |
 | `word.rt` | the `\w` table, as two arrays of range ends | `is_word_char` equals `specs.is_word` (ASCII, then membership in the table) |
 | `scan.rt` | the hand-written token matchers | DATE, `\b`, the wiki-link, the stamp, `@effective`, the unsourced marker, the citation tail and the closing date match their pattern specs; every returned offset is inside the text and moves forward |
 | `frontmatter.rt` | the YAML subset | `parse` uses at most the lines it gets; the quoted-scalar readers stay inside their text and move forward |
-| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse` equals its spec `parse_anchor`, and so do its parts (`decode`, `place_of`, `fragment_of`, `commit_marker`); the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last`; `LineAnchors::at(pos)` equals `parse_anchor` of the line from `pos`, in any order of calls |
+| `anchor.rt` | `code://` reader and writer, `LineAnchors` | `parse` equals its spec `parse_anchor`, and so do its parts (`decode`, `place_of`, `fragment_of`, `commit_marker`); the commit is 7 to 64 lowercase hex digits, a fragment comes with a non-empty path, a line span has `1 ≤ first ≤ last`; `LineAnchors::at(pos)` equals `parse_anchor` of the line from `pos`, in any order of calls; `Fragment::as_text` equals `fragment_text` |
 | `parse.rt` | lines, notes, rendering | the checksum is SHA-256 of the bytes; every line id has 12 characters; `lines` is `count_lines` |
 | `differential.rt`, `*/tests.rt`, `*_tests.rt`, `testkit.rt` | tests (Rust dialect, `#![dialect(Rust)]`) | none |
 
@@ -189,7 +189,17 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    promises `hex (oid_bytes o) ≡ h` (from `exo_hash_rt::hex_decode`'s `round_trip`
    clause and the copy loop of `from_bytes`), and `to_hex` equals
    `hex (oid_bytes self)`.
-8. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
+8. **Numbers and dates as text** (`specs/Write.antt`). `text::push_padded(out, value,
+   width)` appends `specs.padded width value`: `value` in decimal with at least `width`
+   digits, zeros in front, which is what `format!("{value:0width$}")` writes, and with
+   `width` 0 what `value.to_string()` writes. The spec counts the digits with `width`
+   (one for 0) and writes each with `decimal`, from the place of the first one down.
+   With it, `NoteDate::text` equals `specs.date_text` (`YYYY`, `YYYY-MM` or
+   `YYYY-MM-DD`), `NoteDate::first_day` equals `specs.first_day_text` (a missing month
+   or day as 1), and `Fragment::as_text` equals `specs.fragment_text` (`L<first>`,
+   `L<first>-L<last>` when the two differ, or the symbol's name). These hold for every
+   value of the fields, not only for dates that `parse` returns.
+9. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
    into the text it is given is proved to return one inside that text (`key_colon` and
    `trailing_backslashes` got their clauses in this version), and the loops that call
    them always move forward. `frontmatter::least_indent` is not one of them: it returns
@@ -228,9 +238,13 @@ clause and watching the build fail:
   trusted at `plain_from` itself; the empty suffix of the decoded bytes marked as not
   UTF-8; a `#` listed one decoded byte late; `is_utf8_after` reading the suffix at the
   `#` instead of after it; `without_cr` looking at the first byte; `split_lines`
-  starting the next line at the `\n`; `specs.body_end` keeping a last `\n`. Each made
-  the build fail. One more, for the test: a `\w` range ending one
-  code point early made `word_characters_agree_at_every_code_point` fail.
+  starting the next line at the `\n`; `specs.body_end` keeping a last `\n`;
+- the writer version: `specs.padded` padding with spaces; `specs.width_n` counting 9
+  as two digits; `push_padded` writing one zero too few, and missing a digit at each
+  power of ten; `NoteDate::text` writing `/` before the day; `first_day` writing the day
+  plus one; `write_lines` writing `L5-L3` as `L5`. Each made the build fail. One more,
+  for the test: a `\w` range ending one code point early made
+  `word_characters_agree_at_every_code_point` fail.
 
 ## Deliberate differences from the twin
 
@@ -266,6 +280,12 @@ Each one is behaviour-preserving, and the differential tests check that.
   being small: `scan::byte_at` uses `saturating_add`, `anchor::number` uses checked
   arithmetic, and `text::indent_of` uses `saturating_sub`. On every input these give
   the twin's values.
+- **`NoteDate::text`, `NoteDate::first_day` and `anchor::write_lines`** write their
+  numbers with `text::push_padded`, where the twin writes them with `{:04}` and `{:02}`
+  (`write!` in its `Display`, `format!` in `first_day`) and `u32::to_string`. The text
+  is the same (`push_padded_writes_what_format_writes` compares `push_padded` with
+  `format!`), and `first_day` reads the month and day itself instead of through
+  `first`.
 - **No `.to_string()` on `&str`**: it uses `String::from`. Rattle's blanket
   `ToString` goes through `Display`, whose totality is a goal of its own (see the
   library gaps).
@@ -340,9 +360,12 @@ twin. They are being closed in this order, one pull request each.
 
 1. **The anchor round trip**: `anchor::format_*` then `parse`. It needs a spec
    of `encode_into` (whitespace, `%` and, in the place, `#`, as UTF-8 bytes in
-   uppercase hex) and its inverse under `decode_bytes`, and for line spans a spec of
-   `u32::to_string`, which goes through `Display`. `Fragment::as_text` / `from_text`
-   need the same.
+   uppercase hex) and its inverse under `decode_bytes`. Line spans are written by
+   `push_padded`, which has its spec, and read by `number`, which has its own, so what
+   is left for them is that `number` reads back what `padded 0` writes.
+   `Fragment::from_text` after `as_text` needs the same, and holds only for some
+   fragments: `Lines(0, _)`, `Lines(5, 3)` and a symbol named like a line span (`L10`)
+   come back otherwise, as the twin's comment on `from_text` says.
 2. **The frontmatter round trip**: `frontmatter::write_scalar` then
    `frontmatter::parse`. It needs a functional spec of the YAML subset that `parse`
    reads (lines, keys, indentation, plain, quoted and block scalars, escapes, `\u`
@@ -381,7 +404,7 @@ twin. They are being closed in this order, one pull request each.
 
 ## Tests
 
-`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 117 tests:
+`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 118 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
   `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
@@ -391,6 +414,9 @@ twin. They are being closed in this order, one pull request each.
   end), on every text of up to 10 bytes over `1`, `-`, `x` and of up to 8 bytes over
   `[`, `]`, `a`, at every position up to one past the end. The twin's `scan` module is
   private, so these compare with the regexes' definitions rather than with the twin.
+- **1 writer test**: `push_padded` against `format!("{value:0width$}")` for every
+  power of ten below `u32::MAX` and its neighbours, and other values, at every width
+  up to twelve (`src/text/tests.rt`).
 - **2 reader tests**: `LineAnchors::at` against `parse` at every offset of five lines
   of many anchors and fragments, asked in increasing, decreasing and shuffled order
   (`src/anchor/tests.rt`); and `split_lines` against the reference split (without
@@ -417,11 +443,11 @@ twin. They are being closed in this order, one pull request each.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,598 |
-| Contract clauses (`requires` / `ensures`) in that code | 254 |
-| Specs (`specs/*.antt`: anchors 356, scans 219, patterns 163, dates 149, the rest 88) | 975 |
-| Proofs (`proofs/*.antt`: hand answers and ruleset 1,654, invariants 418, anchors 357, the line reader 241, UTF-8 suffixes and spans 228, the `FindLast` walk and runs 146, lines 90, dates 58, words 51, line ids 10) | 3,253 |
-| Tests (ported tests, the pattern and reader tests, and `differential.rt`) | 4,541 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,652 |
+| Contract clauses (`requires` / `ensures`) in that code | 259 |
+| Specs (`specs/*.antt`: anchors 356, scans 219, patterns 163, dates 149, writers 65, the rest 90) | 1,042 |
+| Proofs (`proofs/*.antt`: hand answers and ruleset 1,709, invariants 436, anchors 357, the line reader 241, UTF-8 suffixes and spans 228, the `FindLast` walk and runs 146, lines 90, dates 58, words 51, digit counts 29, line ids 10) | 3,355 |
+| Tests (ported tests, the pattern, reader and writer tests, and `differential.rt`) | 4,566 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 

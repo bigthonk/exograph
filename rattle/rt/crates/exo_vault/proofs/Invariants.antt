@@ -6,16 +6,17 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from std.List use map
 
-from native.List use get_elem?
+from native.List use get_elem?, replicate
+from RattleGenerated.Prelude use ◌^◌
 from RattleGenerated.Prelude use Option
 from Rattle.exo_vault_rt.types use model-Stamp as Stamp, date-NoteDate as NoteDate
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
     ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take, ◌∷◌, []
-from Rattle.exo_vault_rt.specs use strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
+from Rattle.exo_vault_rt.specs use width, decimal, padded, strip_cr, prepend, pieces, byte_is, HashesBelow, SuffixesFrom, lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt, ranges_below, dec_at, MarkerAt, UnsourcedFrom, LastUnsourced, run_end, not_close, is_name_byte, is_digit, StampsFrom, LastStamp, is_blank, EffectivesFrom, LastEffective, decode, segments_end, empty_segment,
     is_slash, longest_id, starts, run_digits, dec_digits, digits_value, dash_l, upto, marker_below, run_len, is_space
 from Rattle.exo_vault_rt.crate.given use
-    text-count_lines-given, text-split_lines-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
+    text-count_lines-given, text-split_lines-given, text-push_padded-given, text-char_before-given, text-has_at-given, text-find_bytes-given,
     word-is_word_char-given, ids-impl-Oid-from_bytes-given,
     scan-digits_end-given, scan-name_end_from-given, scan-hex_end_from-given, scan-last_stamp-given,
     scan-last_unsourced-given, scan-close_from-given, scan-blanks_end-given, scan-last_effective-given,
@@ -40,6 +41,23 @@ text-count_lines = record {
   loop-b = λ now.
     (now.lines + lines_after now.started now.b-iterator ≡ lines_after false now.bytes.now)
     × (now.lines + cond now.started 1 0 + length now.b-iterator ≤ length now.bytes.now);
+}
+
+abbrev pub text-push_padded {𝓁} : text-push_padded-given {𝓁, _}
+text-push_padded = record {
+  loop-place = λ now.
+    (1 ≤ now.count) × (now.count ≤ now.place) × (now.place ≡ 10 ^ (now.count - 1))
+    × (width now.value ≡ now.count - 1 + width (now.value / now.place));
+  loop-place-measure = λ now. now.value - now.place;
+  loop-written = λ now.
+    (now.count ≤ now.written) × ((now.written ≡ now.count) ⊎ (now.written ≤ now.width))
+    × (now.count ≡ width now.value) × (now.place ≡ 10 ^ (now.count - 1))
+    × (now.out.old ≡ now.args.out.old ++ replicate (now.written - now.count) 48);
+  loop-written-measure = λ now. now.width - now.written;
+  loop-left = λ now.
+    (1 ≤ now.left → now.place ≡ 10 ^ (now.left - 1))
+    × (now.out.old ++ decimal now.left now.place now.value ≡ now.args.out.old ++ padded now.width now.value);
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub text-split_lines {𝓁} : text-split_lines-given {𝓁, _}

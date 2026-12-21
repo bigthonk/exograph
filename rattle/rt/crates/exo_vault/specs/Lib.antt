@@ -6,10 +6,12 @@ pub mod Note
 pub mod Patterns
 pub mod Scans
 pub mod Anchors
+pub mod Write
 pub from Lines use *
 pub from Dates use *
 pub from Note use *
 pub from Patterns use *
 pub from Scans use *
 pub from Anchors use *
+pub from Write use *
 pub from Rattle.core.specs.Text.Str use is_utf8

@@ -9,6 +9,7 @@ pub mod Dates
 pub mod Word
 pub mod Reader
 pub mod Suffixes
+pub mod Write
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -90,7 +91,14 @@ from Rattle.exo_vault_rt.crate.needs use
     anchor-decode_with_hashes-loop-i-preserved-goal, anchor-utf8_bytes-returns-goal,
     anchor-utf8_suffixes-loop-j-init-goal, anchor-utf8_suffixes-loop-j-preserved-goal,
     anchor-impl-Fragments-read-returns-goal, anchor-impl-Token-fragment-returns-clause-exact-goal,
-    text-split_lines-loop-i-preserved-goal, text-split_lines-returns-clause-lines-goal
+    text-split_lines-loop-i-preserved-goal, text-split_lines-returns-clause-lines-goal,
+    text-push_padded-overflow_add-count-goal, text-push_padded-loop-place-preserved-goal,
+    text-push_padded-loop-written-preserved-goal
+from Rattle.exo_vault_rt.crate.proofs.Write use width-step, replicate-snoc
+from Rattle.exo_vault_rt.specs use width
+from native.Nat use le-div_iff_mul-le, div-div-eq-div-mul, pow-suc
+from native.List use replicate
+from RattleGenerated.Prelude use ◌^◌, ◌/◌
 from Rattle.exo_vault_rt.specs use prepend, pieces, strip_cr, text_lines, body_end, ends_with, onto, newlines
 from Rattle.exo_vault_rt.crate.proofs.Lines use prepend-open, prepend-snoc, map-snoc, nl-boundary
 from Rattle.core.specs.Text.Str use IsRange
@@ -1652,3 +1660,50 @@ text-split_lines-returns-clause-lines known =
     tl0 ∙ ap (λ k. map strip_cr (pieces (take k text))) ends.1 ∙ ap (λ t. map strip_cr (pieces (take e t))) (sym same) in
   ap (map (λ l. l.now)) known.push-2.ensures.value ∙ map-snoc (λ l. l.now) lines w
     ∙ ap (λ h. map (λ l. l.now) lines ++ (h ∷ [])) w_now ∙ fin ∙ sym tl
+
+-- ---- `text::push_padded`
+
+-- The count stays below the place, so it cannot overflow.
+pub text-push_padded-overflow_add-count {𝓁} : text-push_padded-overflow_add-count-goal {𝓁}
+text-push_padded-overflow_add-count known =
+  let inv = known.loop-place.invariant in
+  grind (inv.1, known.ranges-loop-place.place, known.target-width, known.wide_words.address_space)
+
+-- One more digit: the place grows tenfold, and the tenth of what is left has one digit
+-- less.
+pub text-push_padded-loop-place-preserved {𝓁} : text-push_padded-loop-place-preserved-goal {𝓁}
+text-push_padded-loop-place-preserved known =
+  let inv = known.loop-place.invariant in
+  let v = known.args.value in
+  let c = known.loop-place.count in
+  let p = known.loop-place.place in
+  let pos : 1 ≤ p = grind (inv.0, inv.1) in
+  let big : p * 10 ≤ v = (le-div_iff_mul-le {k = 10} (omega)).0 known.loop-place-test.is in
+  let ten : 10 ≤ v / p = (le-div_iff_mul-le {k = p} (omega (pos))).1 (omega (big)) in
+  let tenth : v / p / 10 ≡ v / (p * 10) = div-div-eq-div-mul v p 10 in
+  let w : width (v / p) ≡ 1 + width (v / (p * 10)) = width-step (v / p) ten ∙ ap (λ m. 1 + width m) tenth in
+  let pw : p * 10 ≡ 10 ^ (c + 1 - 1) =
+    let e : c + 1 - 1 ≡ suc (c - 1) = omega (inv.0) in
+    ap (λ q. q * 10) inv.2 ∙ sym (pow-suc 10 (c - 1)) ∙ ap (λ k. 10 ^ k) (sym e) in
+  ( omega
+  , grind (known.count.is, known.place.is, inv.0, inv.1, pos)
+  , known.place.is ∙ pw ∙ ap (λ k. 10 ^ (k - 1)) (sym known.count.is)
+  , grind (inv.3, w, known.count.is, known.place.is, inv.0) )
+
+-- One more zero.
+pub text-push_padded-loop-written-preserved {𝓁} : text-push_padded-loop-written-preserved-goal {𝓁}
+text-push_padded-loop-written-preserved known =
+  let inv = known.loop-written.invariant in
+  let wr = known.loop-written.written in
+  let c = known.loop-place.count in
+  let out = known.loop-written.out in
+  let pushed : known.borrow-push.new ≡ out ++ (48 ∷ []) = grind (known.push.ensures.value) in
+  let more : wr + 1 - c ≡ (wr - c) + 1 = omega (inv.0) in
+  ( grind (known.written.is, inv.0)
+  , inr (grind (known.written.is, known.loop-written-test.is))
+  , inv.2
+  , inv.3
+  , pushed ∙ ap (λ o. o ++ (48 ∷ [])) inv.4
+      ∙ append_assoc known.args.out.old (replicate (wr - c) 48) (48 ∷ [])
+      ∙ ap (λ r. known.args.out.old ++ r) (sym (replicate-snoc (wr - c) 48))
+      ∙ ap (λ k. known.args.out.old ++ replicate k 48) (sym more ∙ ap (λ n. n - c) (sym known.written.is)) )

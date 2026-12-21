@@ -1,0 +1,29 @@
+-- Why `text::push_padded` writes `padded`: the first loop counts the digits (`width`),
+-- the second writes the zeros in front, and the third the digit at each place.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌++◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌/◌, cond, ltb
+from native.List use replicate, replicate-append-replicate
+from std.Path use ap, sym, ◌∙◌, refl
+from Rattle.exo_vault_rt.specs use width, width_n
+
+-- More steps give the same count, once there are at least `n` of them.
+pub width-fuel : (f g n : ℕ) → n ≤ f → n ≤ g → width_n f n ≡ width_n g n
+width-fuel zero zero n _ _ = refl
+width-fuel zero (suc g) n a b = grind (a)
+width-fuel (suc f) zero n a b = grind (b)
+width-fuel (suc f) (suc g) n a b =
+  let h = width-fuel f g (n / 10) (omega (a)) (omega (b)) in
+  grind (h)
+
+-- A number of ten or more has one digit more than its tenth.
+pub width-step : (n : ℕ) → 10 ≤ n → width n ≡ 1 + width (n / 10)
+width-step zero h = absurd (omega (h))
+width-step (suc f) h =
+  let e = width-fuel f (suc f / 10) (suc f / 10) (omega (h)) (omega) in
+  grind (h, e)
+
+-- One more zero in front.
+pub replicate-snoc : (k a : ℕ) → replicate (k + 1) a ≡ replicate k a ++ (a ∷ [])
+unfolding replicate
+replicate-snoc k a = sym (replicate-append-replicate k 1 a)
