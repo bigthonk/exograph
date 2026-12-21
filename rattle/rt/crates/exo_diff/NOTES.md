@@ -49,7 +49,7 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   `prove!`s replace the runtime checks there. `Post::next_hunk` moves the unchanged
   offset or the removed-side cursor.
 - Three fallbacks that the first total port added are proved unreachable, and are gone
-  from the code. A fourth, in `blame_since`, is folded into the commit-limit test:
+  from the code:
   - `hunks_of` keeps `i ≤ j + |removed|` and `j ≤ i + |added|`, with one cursor still
     within its side. Its cursors are then at most `|removed| + |added|`, so `i += 1`
     and `j += 1` cannot overflow.
@@ -62,11 +62,6 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
     its loop invariant. `split` and `new_search` require both sides of the box to be
     non-empty, which `Myers::run` has checked before it calls `split`. `step` requires
     `kmin ≤ kmax`, so its `kmax < kmin` check is gone.
-  - `blame_since` tests `walked >= max_commits` before it adds one. The twin adds one
-    first and then tests `walked > max_commits`. For any count below `u64::MAX` the two
-    tests agree. The count is below `max_commits` before the add, and at most
-    `max_commits` after it, so the add cannot overflow. The separate overflow cut is
-    gone, but the difference it covered remains (see "Differences from the twin").
   The test functions in `tests.rt` and `differential.rt`, and their helpers that may
   panic, are `#[partial]` because a failing test panics.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
@@ -169,14 +164,19 @@ tests, the results match the twin.
   overflowing.
 - Where the twin would loop forever, overflow, or panic, the `#![total]` port stops
   with `Stop::Internal` (seen as `Cut::Internal` or `BlameError::Internal`), or stops
-  early. One such check is left. `Post::next_hunk` returns `Internal` when neither
-  cursor would move (`src/post.rt`); the twin would loop forever. That needs marks
-  whose unchanged lines do not pair up, which a unit test builds by hand. The
-  `process_changes`, `hunks_of`, `Post::run`, and Myers `step` checks were proved
-  unreachable and removed (see "Proved").
-- With `max_commits = u64::MAX`, `blame_since` stops with the commit-limit cut on the
-  2^64th commit. There the twin's counter overflows: it panics in a debug build and
-  wraps to 0 in a release build.
+  early. Two of the checks that stop a loop the twin would not stop are left:
+  - `Post::next_hunk` returns `Internal` when neither cursor would move
+    (`src/post.rt`); the twin would loop forever. That needs marks whose unchanged
+    lines do not pair up, which a unit test builds by hand.
+  - `blame_since` returns the commit-limit cut when its commit counter would pass
+    `u64::MAX`. That is exactly where the twin's `walked += 1` overflows: it panics in
+    a debug build and wraps to 0 in a release build. Below that, the two take the same
+    steps. This is a real difference, reachable only by a history of more than 2^64
+    commits, not an unreachable check.
+
+  The loop checks in `process_changes`, `hunks_of`, `Post::run`, and Myers `step` were
+  proved unreachable and removed (see "Proved"). The `checked_*` and index fallbacks
+  listed above remain, and are not proved unreachable.
 
 ## Split
 
@@ -238,7 +238,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3779 lines of code, 1695 lines of tests, 175 lines of specs, and 4335 lines of
-proofs. The latest proved build exited 0 in 11s, rechecking only the changed functions.
+About 3782 lines of code, 1695 lines of tests, 175 lines of specs, and 4335 lines of
+proofs. The latest proved build exited 0 in 14s, rechecking only the changed functions.
 The full proved build before that took 37.50s. The test target exited 0 with 30 tests
 passed.
