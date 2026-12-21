@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! Authors (contract 5.1 and 7.5): the immutable records under `.exograph/authors/`,
 //! the implicit authors of legacy names, and the author a session writes as
 //! (`src/vault/authors.rs`, with the author ids of `src/util.rs`).
@@ -43,7 +42,7 @@ pub const SALT_HEX: usize = 16;
 // ---------------------------------------------------------------------------
 
 /// The fields a version 1 author id is computed over (contract 5.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthorFields<'a> {
     /// `human`, `ai`, `mixed` or `unknown`.
     pub kind: &'a str,
@@ -58,6 +57,7 @@ pub struct AuthorFields<'a> {
 
 /// The author id: the first 8 hex digits of the SHA-256 of the eight-line block in
 /// contract 5.1.
+#[total]
 pub fn author_id(f: &AuthorFields<'_>) -> String {
     let block = format!(
         "exograph-author/1\nkind={}\nprincipal={}\nagent={}\nmodel={}\nmodel_trust={}\nharness={}\nharness_trust={}\n",
@@ -73,7 +73,7 @@ pub fn author_id(f: &AuthorFields<'_>) -> String {
 }
 
 /// The fields a version 2 author id is computed over (contract 7.5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthorFieldsV2<'a> {
     pub kind: &'a str,
     /// `person:alice > agent:alice-assistant`.
@@ -91,6 +91,7 @@ pub struct AuthorFieldsV2<'a> {
 /// The version 2 author id: the first 8 hex digits of the SHA-256 of the nine-line
 /// block in contract 7.5, followed, for a record that carries a `salt`, by
 /// `salt=<salt>` and a line feed.
+#[total]
 pub fn author_id_v2_salted(f: &AuthorFieldsV2<'_>, salt: Option<&str>) -> String {
     let mut block = format!(
         "exograph-author/2\nkind={}\nchain={}\nowners={}\nidentity_trust={}\nmodel={}\nmodel_trust={}\nharness={}\nharness_trust={}\n",
@@ -111,6 +112,7 @@ pub fn author_id_v2_salted(f: &AuthorFieldsV2<'_>, salt: Option<&str>) -> String
 
 /// The `owners` line of a record and of the id block: `agent=owner` for each agent of
 /// the chain, in chain order, joined with `; `. Empty when the chain has no agent.
+#[total]
 pub fn owners_line(chain: &[String], owners: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     for id in chain {
@@ -126,6 +128,7 @@ pub fn owners_line(chain: &[String], owners: &BTreeMap<String, String>) -> Strin
     out
 }
 
+#[total]
 fn parse_owners(text: &str) -> Option<BTreeMap<String, String>> {
     let mut owners = BTreeMap::new();
     if text.trim().is_empty() {
@@ -152,6 +155,7 @@ fn parse_owners(text: &str) -> Option<BTreeMap<String, String>> {
     Some(owners)
 }
 
+#[total]
 fn trust_str(trust: Option<Trust>) -> Option<&'static str> {
     match trust {
         Some(trust) => Some(trust.as_str()),
@@ -160,11 +164,13 @@ fn trust_str(trust: Option<Trust>) -> Option<&'static str> {
 }
 
 /// The version 2 id of `author`'s fields (contract 7.5).
+#[total]
 pub fn id_of(author: &Author) -> String {
     id_of_salted(author, None)
 }
 
 /// [`id_of`] for a record that carries `salt`.
+#[total]
 pub fn id_of_salted(author: &Author, salt: Option<&str>) -> String {
     author_id_v2_salted(
         &AuthorFieldsV2 {
@@ -183,6 +189,7 @@ pub fn id_of_salted(author: &Author, salt: Option<&str>) -> String {
 
 /// `kind:name`, for a name that need not be one an identity may have (a legacy name is
 /// any text).
+#[total]
 fn identity_text(kind: IdentityKind, name: &str) -> String {
     format!("{}:{name}", kind.as_str())
 }
@@ -191,6 +198,7 @@ fn identity_text(kind: IdentityKind, name: &str) -> String {
 /// identity, and the owner of the agent. In version 1 the principal is the one person
 /// and every agent belongs to them; an author whose agent name is the principal's own
 /// is that person.
+#[total]
 pub fn present_v1(principal: &str, agent: &str) -> (String, Vec<String>, BTreeMap<String, String>) {
     if agent == principal {
         let actor = identity_text(IdentityKind::Person, agent);
@@ -258,6 +266,7 @@ pub fn same_fields(a: &Author, b: &Author) -> bool {
 }
 
 /// The agent names of the config, in name order.
+#[total]
 fn agent_names(config: &Config) -> Vec<String> {
     let mut names = Vec::new();
     for agent in config.org.agents() {
@@ -301,6 +310,7 @@ pub fn collision<'a>(known: &'a [Author], candidate: &Author) -> Option<&'a Auth
     None
 }
 
+#[total]
 fn scalar(front: &frontmatter::Frontmatter, key: &str) -> Option<String> {
     match front.values.get(key) {
         Some(Value::Scalar(s)) => {
@@ -314,6 +324,7 @@ fn scalar(front: &frontmatter::Frontmatter, key: &str) -> Option<String> {
     }
 }
 
+#[total]
 fn need(front: &frontmatter::Frontmatter, key: &str) -> std::result::Result<String, String> {
     match scalar(front, key) {
         Some(value) => Ok(value),
@@ -321,6 +332,7 @@ fn need(front: &frontmatter::Frontmatter, key: &str) -> std::result::Result<Stri
     }
 }
 
+#[total]
 fn trust_of(
     front: &frontmatter::Frontmatter,
     key: &str,
@@ -479,6 +491,7 @@ pub fn parse_record(stem: &str, bytes: &[u8]) -> std::result::Result<Author, Str
     Ok(author)
 }
 
+#[total]
 fn push_field(out: &mut String, key: &str, value: &str) {
     out.push_str(key);
     out.push_str(": ");
@@ -520,6 +533,7 @@ pub fn render_record(author: &Author, salt: Option<&str>, created: NoteDate) -> 
 
 /// One line of printable text: control characters become spaces, runs of white space
 /// one space; `None` when nothing is left.
+#[total]
 pub fn one_line(value: &str) -> Option<String> {
     let mut cleaned = String::with_capacity(value.len());
     for c in value.chars() {
@@ -540,6 +554,7 @@ pub fn one_line(value: &str) -> Option<String> {
 }
 
 /// The refusal of a write through a server that was started with no caller.
+#[total]
 pub fn no_caller() -> Error {
     Error::refused(
         "this server was started without an agent or an identity (--agent, or --as), so it cannot write"
@@ -547,6 +562,7 @@ pub fn no_caller() -> Error {
     )
 }
 
+#[total]
 fn pinned_or_reported(
     pinned: Option<String>,
     reported: Option<String>,
@@ -620,7 +636,7 @@ pub fn session_author(
 // ---------------------------------------------------------------------------
 
 /// What is at the place of an author record.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum RecordFile {
     /// Nothing.
     Missing,
@@ -685,7 +701,7 @@ pub fn read_record_file(path: &Path) -> std::io::Result<RecordFile> {
 }
 
 /// The author records of a vault.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default)]
 pub struct Records {
     /// By id.
     pub valid: BTreeMap<String, Author>,
@@ -774,7 +790,7 @@ pub fn read_records(root: &Root<'_>) -> Result<Records> {
 /// writes under the id of its own salted record there, or a new one. Called under the
 /// write lock.
 #[unconfined]
-pub fn settle_id<R: RandomSource>(
+pub fn settle_id<R: RandomSource + Drop>(
     root: &Root<'_>,
     author: Author,
     random: &mut R,
@@ -790,7 +806,7 @@ pub fn settle_id<R: RandomSource>(
     let own = dir.join(format!("{}.md", author.id));
     let taken_by_another = match read_record_file(&own) {
         Ok(RecordFile::Bytes(bytes)) => match parse_record(&author.id, &bytes) {
-            Ok(existing) => existing != author,
+            Ok(existing) => !crate::types::same_author(&existing, &author),
             Err(_) => false,
         },
         // A file there that is not a valid record was tampered with or damaged: it is
@@ -831,7 +847,7 @@ pub fn settle_id<R: RandomSource>(
 /// never rewritten: one that is not this author's, or is not valid, or a link in its
 /// place, stops the write.
 #[unconfined]
-pub fn ensure_record<R: RandomSource>(
+pub fn ensure_record<R: RandomSource + Drop>(
     root: &Root<'_>,
     author: &Author,
     salt: Option<&str>,
@@ -856,7 +872,7 @@ pub fn ensure_record<R: RandomSource>(
         Ok(RecordFile::Bytes(bytes)) => {
             return match parse_record(&author.id, &bytes) {
                 Ok(existing) => {
-                    if existing == *author {
+                    if crate::types::same_author(&existing, author) {
                         Ok(())
                     } else {
                         Err(Error::internal(format!(

@@ -20,8 +20,8 @@ of pull requests to main, each opened after the previous one merges.
 | Step | Modules | State |
 |---|---|---|
 | 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
-| 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | this PR |
-| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors`; the lines of `validate`; `plan` | to do |
+| 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
+| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` | this PR |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
 
 Why `types` moves with its users (found in step 2): a dialect module's `BTreeMap` is
@@ -75,7 +75,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   (a segment of a text cut at `/` is text; the `Err` arm refuses and is never taken).
   The refusals, their order and their messages are the twin's.
 
-### Step 2 (this PR)
+### Step 2 (#137)
 
 - `core` is plain. Every function in it is `#[total]` but `plan` (it calls
   `validate::observation_line`/`relation_line` and `Author::actor_name`, which wait for
@@ -93,6 +93,30 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 - A few `+ 1` on indices that cannot reach `usize::MAX` became `saturating_add(1)`, and
   `*end > 0 && … *end - 1` became `checked_sub`: the same values, without an overflow
   goal.
+
+### Step 3 (this PR)
+
+- `types`, `resolver`, `logjson`, `logline` and `authors` are plain, together, as step 2
+  found they must be. `types` re-exports the plain `std::collections::BTreeMap` as
+  `crate::types::BTreeMap`; the dialect tests build the maps of `types` (an author's
+  owners, a read-set's tools) through it.
+- `Author` has no `PartialEq` any more: a hand-written one in plain Rattle owes a spec of
+  `eq` and the laws of an equivalence, and `IdentityTrust` has no `PartialEq` to derive
+  from. `types::same_author` compares every field, as the old impl did; `authors` uses it
+  where it compared records, and so do the tests. `AppendResult` and `authors::Records`
+  lost their `PartialEq`/`Eq` derives with it.
+- `#[total]`: every function of `types` but `same_author`, every function of `resolver`
+  (`accepted` matches on `Layer` rather than `==`, and `MemTitles::new` builds its
+  resolvers with `Resolver::empty` rather than the derived `Default`), most of
+  `logline` (all but `parse_any`, `parse_entry`, `order_of`, `in_write_order`, `grown`
+  and `entry_charge`), most of `authors`, `validate::relation_line`, and in `logjson` the
+  small helpers. The rest are open goals below.
+- Counters and charge sums that cannot reach their type's limit use saturating
+  arithmetic (`saturating_add` in `hex4`, the surrogate pair, `redacted`, `pieces`,
+  `entry_charge` and `read_charge`; `saturating_mul` in `hex4` and `map_heap`): the same
+  values, without an overflow goal.
+- `logjson`'s `Fields` trait asks for `Drop`, and `settle_id`/`ensure_record` ask for
+  `R: RandomSource + Drop`.
 
 ## Proved
 
@@ -142,8 +166,16 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Open goals
 
-- The rest of the port (steps 3 and 4 above). Until then the dialect modules have no
+- The rest of the port (step 4 above). Until then the dialect modules have no
   contracts and are not `#[total]`.
+- Not yet `#[total]`: `validate::observation_line` and so `core::plan` (they compare
+  `exo_vault_rt` values with `==`; see the library gaps), `logjson`'s reader (its
+  `while` loops need measures over the position), `logline::parse_any`/`parse_entry`
+  (through the reader), `order_of`, `in_write_order`, `grown`, `entry_charge`, and in
+  `authors` `implicit_author`, `same_fields`, `config_identities`, `collision`,
+  `parse_record`, `render_record` and `session_author`. The functions that do IO
+  (`#[unconfined]`: in `authors`, `read_record_file`, `read_records`, `settle_id` and
+  `ensure_record`) are not `#[total]` either.
 - `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
   (for example that the heading is there exactly when the note has no such section);
   the differential tests check those choices against the twin.
@@ -166,6 +198,12 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Library gaps
 
+- The `PartialEq` that `exo_vault_rt` derives for `Provenance`, `Stamp`, `NoteDate`,
+  `Anchor` and its other model types does not promise to end (`eq-ends` goals), so a
+  `#[total]` function cannot compare them with `==`. `core` and `resolver` match on
+  `LineKind` and `Layer` instead; `observation_line` compares too many of them for that.
+  The fix belongs in `exo_vault_rt`, outside this crate.
+
 - `std::fs::rename` has no atomicity contract: `library/std/src/fs/rename.rt`, the public
   function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures
   `specs.paths.IsRename`.
@@ -179,23 +217,25 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Differential tests
 
-`src/tests/differential.rt` and `src/tests/rules_diff.rt` run this crate and the twin on
-the same inputs: every character of the Basic Multilingual Plane, every 7th code above
-it, and both sides of every table edge (classes and skeletons); about 8,000 generated
-segments (`looks_like_sources`, `looks_hidden`, both `any_unsafe_*`, `char_count`);
-about 4,400 generated paths and four over the length limit, one with a backslash
-(`check_note_path`'s verdict, code and message, the backslash and unsafe characters, and
-`split_path` against `str::split('/')`); `left_out` on reads of every vault kind, out of
-order and repeated (vaults in order, notes in order with their places); the text and
-code of `Error::Io`; every field of the author of a write; `insert_block` on about
-35,000 generated notes (every note of up to three of eleven kinds of line, with `\n`
-and `\r\n`, with and without a final line end, into either section, with zero, one
-and two lines), and fourteen longer notes (headings after and inside frontmatter and
-fences, a level-3 heading of the same name, look-alike headings, a `\r` inside a line,
-mixed line ends, bytes that are not UTF-8); and PR
-#45's corpus:
-`insert_block`, temporary names, validators, `new_note_head`, `write_atomically` on
-disk, a leftover temporary, a failed write, and refused escape paths.
+`src/tests/differential.rt`, `src/tests/rules_diff.rt` and `src/tests/log_diff.rt` run
+this crate and the twin on the same inputs: every character of the Basic Multilingual
+Plane, every 7th code above it, and both sides of every table edge (classes and
+skeletons); about 8,000 generated segments (`looks_like_sources`, `looks_hidden`, both
+`any_unsafe_*`, `char_count`); about 4,400 generated paths and four over the length
+limit, one with a backslash (`check_note_path`'s verdict, code and message, the
+backslash and unsafe characters, and `split_path` against `str::split('/')`); `left_out`
+on reads of every vault kind, out of order and repeated (vaults in order, notes in order
+with their places); the text and code of `Error::Io`; every field of the author of a
+write; `insert_block` on about 35,000 generated notes (every note of up to three of
+eleven kinds of line, with `\n` and `\r\n`, with and without a final line end, into
+either section, with zero, one and two lines), and fourteen longer notes (headings after
+and inside frontmatter and fences, a level-3 heading of the same name, look-alike
+headings, a `\r` inside a line, mixed line ends, bytes that are not UTF-8); log lines
+(an entry, an older entry, a read line, an entry by position, every prefix of each and a
+dozen variants: `parse_any`'s verdict and value, `entry_charge`/`read_charge`, `pieces`,
+`order_of`); and PR #45's corpus: `insert_block`, temporary names, validators,
+`new_note_head`, `write_atomically` on disk, a leftover temporary, a failed write, and
+refused escape paths.
 
 ## Verification
 
