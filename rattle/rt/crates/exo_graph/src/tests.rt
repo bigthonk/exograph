@@ -1,0 +1,714 @@
+//! Tests, and differential tests against the Rust twin `rust/crates/exo_graph`.
+//!
+//! The module is in the Rust dialect: a test may panic, and its values drop as in Rust.
+//! The twin links each input (`exo_graph::link`), so both sides build from the same
+//! edges; the native graph must then give the twin's bytes and the twin's rows, and
+//! native `decode` must agree with the twin's on every damaged input tried here.
+#![dialect(Rust)]
+
+use crate::codec::{decode, encode, fnv1a, DecodeError};
+use crate::csr::{Graph, NONE};
+use crate::facts::{BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
+
+// ---- Converting the twin's inputs ----
+
+#[unconfined]
+
+fn opt_string(value: &Option<String>) -> Option<String> {
+    match value {
+        Some(text) => Some(text.clone()),
+        None => None,
+    }
+}
+
+#[unconfined]
+
+fn native_snapshot(snapshot: &exo_graph::Snapshot) -> Snapshot {
+    let mut entries = Vec::new();
+    for entry in &snapshot.entries {
+        entries.push(TreeEntry { path: entry.path.clone(), blob: entry.blob, lang: opt_string(&entry.lang) });
+    }
+    Snapshot { entries }
+}
+
+#[unconfined]
+
+fn native_facts(facts: &[exo_graph::BlobFacts]) -> Vec<BlobFacts> {
+    let mut out = Vec::new();
+    for blob in facts {
+        let mut syms = Vec::new();
+        for sym in &blob.syms {
+            syms.push(SymFact {
+                local_id: sym.local_id,
+                parent: sym.parent,
+                kind: sym.kind.clone(),
+                name: sym.name.clone(),
+                qname: sym.qname.clone(),
+                start_line: sym.start_line,
+                end_line: sym.end_line,
+                start_byte: sym.start_byte,
+                end_byte: sym.end_byte,
+                signature: opt_string(&sym.signature),
+                doc_start: sym.doc_start,
+                doc_end: sym.doc_end,
+            });
+        }
+        let mut refs = Vec::new();
+        for reference in &blob.refs {
+            refs.push(RefFact {
+                local_id: reference.local_id,
+                kind: reference.kind.clone(),
+                name: reference.name.clone(),
+                enclosing: reference.enclosing,
+                line: reference.line,
+                start_byte: reference.start_byte,
+                end_byte: reference.end_byte,
+            });
+        }
+        let mut deps = Vec::new();
+        for dep in &blob.deps {
+            deps.push(DepFact {
+                local_id: dep.local_id,
+                ecosystem: dep.ecosystem.clone(),
+                role: dep.role.clone(),
+                package: dep.package.clone(),
+                version: opt_string(&dep.version),
+                scope: opt_string(&dep.scope),
+                line: dep.line,
+            });
+        }
+        out.push(BlobFacts { blob: blob.blob, syms, refs, deps });
+    }
+    out
+}
+
+#[unconfined]
+
+fn native_edges(edges: &[exo_graph::Edge]) -> Vec<Edge> {
+    let mut out = Vec::new();
+    for edge in edges {
+        out.push(Edge {
+            src_file: edge.src_file,
+            src_ref: edge.src_ref,
+            dst_file: edge.dst_file,
+            dst_sym: edge.dst_sym,
+            tier: edge.resolver.tier(),
+        });
+    }
+    out
+}
+
+#[unconfined]
+
+fn same_error(native: &InputError, twin: &exo_graph::InputError) -> bool {
+    match (native, twin) {
+        (InputError::DuplicatePath(a), exo_graph::InputError::DuplicatePath(b)) => a == b,
+        (InputError::DuplicateBlob(a), exo_graph::InputError::DuplicateBlob(b)) => a == b,
+        (InputError::DuplicateLocalId(a), exo_graph::InputError::DuplicateLocalId(b)) => a == b,
+        (InputError::TooLarge, exo_graph::InputError::TooLarge) => true,
+        (InputError::Reserved(a), exo_graph::InputError::Reserved(b)) => a == b,
+        _ => false,
+    }
+}
+
+#[unconfined]
+
+fn same_decode_error(native: DecodeError, twin: exo_graph::DecodeError) -> bool {
+    match (native, twin) {
+        (DecodeError::Length, exo_graph::DecodeError::Length) => true,
+        (DecodeError::Magic, exo_graph::DecodeError::Magic) => true,
+        (DecodeError::Version, exo_graph::DecodeError::Version) => true,
+        (DecodeError::Checksum, exo_graph::DecodeError::Checksum) => true,
+        (DecodeError::Strings, exo_graph::DecodeError::Strings) => true,
+        (DecodeError::Files, exo_graph::DecodeError::Files) => true,
+        (DecodeError::Symbols, exo_graph::DecodeError::Symbols) => true,
+        (DecodeError::Sites, exo_graph::DecodeError::Sites) => true,
+        (DecodeError::Edges, exo_graph::DecodeError::Edges) => true,
+        _ => false,
+    }
+}
+
+// ---- Inputs ----
+
+/// (path, language, [(kind, qualified name)], [(kind, name, enclosing)])
+struct Hand {
+    path: &'static str,
+    lang: &'static str,
+    syms: Vec<(&'static str, &'static str)>,
+    refs: Vec<(&'static str, &'static str, Option<u32>)>,
+}
+
+#[unconfined]
+
+fn hand(
+    path: &'static str,
+    lang: &'static str,
+    syms: &[(&'static str, &'static str)],
+    refs: &[(&'static str, &'static str, Option<u32>)],
+) -> Hand {
+    let mut s = Vec::new();
+    for x in syms {
+        s.push(*x);
+    }
+    let mut r = Vec::new();
+    for x in refs {
+        r.push(*x);
+    }
+    Hand { path, lang, syms: s, refs: r }
+}
+
+#[unconfined]
+
+fn last_part(qname: &str) -> String {
+    let bytes = qname.as_bytes();
+    let mut at = bytes.len();
+    while at > 0 && bytes[at - 1] != b'.' {
+        at -= 1;
+    }
+    String::from(&qname[at..])
+}
+
+#[unconfined]
+
+fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let mut snapshot = exo_graph::Snapshot::default();
+    let mut facts = Vec::new();
+    let mut index = 0;
+    while index < files.len() {
+        let file = &files[index];
+        let blob = 100 + index as u64;
+        let lang = if file.lang.is_empty() { None } else { Some(String::from(file.lang)) };
+        snapshot.entries.push(exo_graph::TreeEntry { path: String::from(file.path), blob, lang });
+        let mut out = exo_graph::BlobFacts { blob, ..exo_graph::BlobFacts::default() };
+        let mut local = 0;
+        while local < file.syms.len() {
+            let (kind, qname) = file.syms[local];
+            out.syms.push(exo_graph::SymFact {
+                local_id: local as u32,
+                kind: String::from(kind),
+                name: last_part(qname),
+                qname: String::from(qname),
+                start_line: local as u32 + 1,
+                end_line: local as u32 + 1,
+                ..exo_graph::SymFact::default()
+            });
+            local += 1;
+        }
+        let mut local = 0;
+        while local < file.refs.len() {
+            let (kind, name, enclosing) = file.refs[local];
+            out.refs.push(exo_graph::RefFact {
+                local_id: local as u32,
+                kind: String::from(kind),
+                name: String::from(name),
+                enclosing,
+                line: local as u32 + 1,
+                start_byte: local as u32,
+                end_byte: local as u32 + 1,
+            });
+            local += 1;
+        }
+        facts.push(out);
+        index += 1;
+    }
+    (snapshot, facts)
+}
+
+/// A small generator (xorshift64*), so that every run sees the same inputs.
+struct Rng(u64);
+
+impl Rng {
+    #[unconfined]
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    #[unconfined]
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+
+    #[unconfined]
+
+    fn shuffle<T>(&mut self, list: &mut Vec<T>) {
+        let mut i = list.len();
+        while i > 1 {
+            let j = self.below(i);
+            i -= 1;
+            list.swap(i, j);
+        }
+    }
+}
+
+const DIRS: [&str; 4] = ["", "src/", "src/util/", "lib/"];
+const NAMES: [&str; 6] = ["run", "parse", "Parser", "helper", "new", "émoji"];
+const KINDS: [&str; 4] = ["function", "class", "method", "struct"];
+const LANGS: [&str; 3] = ["python", "rust", ""];
+
+/// A tree of a few files in one language family, with symbols and references that the
+/// twin's linker resolves to one another.
+#[unconfined]
+fn generated(rng: &mut Rng) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let lang = LANGS[rng.below(LANGS.len())];
+    let ext = if lang == "rust" { ".rs" } else { ".py" };
+    let file_count = rng.below(6);
+    let mut files = Vec::new();
+    let mut used_paths: Vec<String> = Vec::new();
+    let mut f = 0;
+    while f < file_count {
+        let mut path = String::from(DIRS[rng.below(DIRS.len())]);
+        path.push_str(NAMES[rng.below(NAMES.len())]);
+        path.push_str(&f.to_string());
+        path.push_str(ext);
+        if !used_paths.contains(&path) {
+            used_paths.push(path.clone());
+            let mut syms = Vec::new();
+            let sym_count = rng.below(5);
+            let mut k = 0;
+            while k < sym_count {
+                syms.push((KINDS[rng.below(KINDS.len())], NAMES[rng.below(NAMES.len())]));
+                k += 1;
+            }
+            let mut refs = Vec::new();
+            let ref_count = rng.below(6);
+            let mut k = 0;
+            while k < ref_count {
+                let kind = if rng.below(5) == 0 { "route" } else { "call" };
+                let enclosing = if sym_count > 0 && rng.below(3) > 0 {
+                    Some(rng.below(sym_count + 1) as u32)
+                } else {
+                    None
+                };
+                refs.push((kind, NAMES[rng.below(NAMES.len())], enclosing));
+                k += 1;
+            }
+            files.push((path, syms, refs));
+        }
+        f += 1;
+    }
+    let mut snapshot = exo_graph::Snapshot::default();
+    let mut facts = Vec::new();
+    let mut index = 0;
+    while index < files.len() {
+        let (path, syms, refs) = &files[index];
+        // Two files may share one content.
+        let blob = if index > 0 && rng.below(6) == 0 { 500 } else { 500 + index as u64 };
+        let lang = if lang.is_empty() { None } else { Some(String::from(lang)) };
+        snapshot.entries.push(exo_graph::TreeEntry { path: path.clone(), blob, lang });
+        let mut out = exo_graph::BlobFacts { blob, ..exo_graph::BlobFacts::default() };
+        let mut local = 0;
+        while local < syms.len() {
+            let (kind, name) = syms[local];
+            let signature = if rng.below(2) == 0 { None } else { Some(String::from("fn x()")) };
+            out.syms.push(exo_graph::SymFact {
+                local_id: local as u32,
+                parent: if local > 0 && rng.below(2) == 0 { Some(0) } else { None },
+                kind: String::from(kind),
+                name: String::from(name),
+                qname: String::from(name),
+                start_line: local as u32,
+                end_line: local as u32 + rng.below(3) as u32,
+                start_byte: rng.below(1000) as u32,
+                end_byte: rng.below(1000) as u32,
+                signature,
+                doc_start: if rng.below(3) == 0 { Some(1) } else { None },
+                doc_end: if rng.below(3) == 0 { Some(2) } else { None },
+            });
+            local += 1;
+        }
+        let mut local = 0;
+        while local < refs.len() {
+            let (kind, name, enclosing) = refs[local];
+            out.refs.push(exo_graph::RefFact {
+                local_id: 2 * local as u32 + rng.below(2) as u32,
+                kind: String::from(kind),
+                name: String::from(name),
+                enclosing,
+                line: local as u32,
+                start_byte: local as u32,
+                end_byte: local as u32 + 1,
+            });
+            local += 1;
+        }
+        let mut seen = false;
+        let mut k = 0;
+        while k < facts.len() {
+            let other: &exo_graph::BlobFacts = &facts[k];
+            if other.blob == blob {
+                seen = true;
+            }
+            k += 1;
+        }
+        if !seen {
+            facts.push(out);
+        }
+        index += 1;
+    }
+    // Facts that no file uses change nothing.
+    if rng.below(3) == 0 {
+        facts.push(exo_graph::BlobFacts { blob: 9999, ..exo_graph::BlobFacts::default() });
+    }
+    (snapshot, facts)
+}
+
+#[unconfined]
+
+fn shuffled(
+    snapshot: &exo_graph::Snapshot,
+    facts: &[exo_graph::BlobFacts],
+    rng: &mut Rng,
+) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let mut snapshot = snapshot.clone();
+    let mut facts = facts.to_vec();
+    rng.shuffle(&mut snapshot.entries);
+    rng.shuffle(&mut facts);
+    let mut k = 0;
+    while k < facts.len() {
+        rng.shuffle(&mut facts[k].syms);
+        rng.shuffle(&mut facts[k].refs);
+        rng.shuffle(&mut facts[k].deps);
+        k += 1;
+    }
+    (snapshot, facts)
+}
+
+#[unconfined]
+
+fn hand_inputs() -> Vec<(exo_graph::Snapshot, Vec<exo_graph::BlobFacts>)> {
+    let mut all = Vec::new();
+    all.push((exo_graph::Snapshot::default(), Vec::new()));
+    all.push(by_hand(&[hand("a.py", "python", &[("function", "f")], &[("call", "f", Some(0))])]));
+    all.push(by_hand(&[
+        hand("a.py", "python", &[("function", "f"), ("function", "g")], &[("call", "f", Some(0)), ("call", "g", Some(1))]),
+        hand("b.py", "python", &[("function", "h")], &[("call", "f", Some(0))]),
+    ]));
+    all.push(by_hand(&[
+        hand("src/lib.rs", "rust", &[("module", "util"), ("function", "main")], &[("call", "util::helper", Some(1)), ("import", "crate::util", None)]),
+        hand("src/util.rs", "rust", &[("function", "helper"), ("struct", "Parser"), ("method", "Parser.new")], &[("call", "Parser::new", Some(0)), ("type", "Parser", Some(2))]),
+        hand("src/other.rs", "rust", &[("function", "helper")], &[("call", "helper", Some(0))]),
+        hand("README", "", &[], &[("call", "helper", None)]),
+    ]));
+    all.push(by_hand(&[
+        hand("x/a.c", "c", &[("function", "run")], &[("call", "run", Some(0)), ("call", "stop", Some(0))]),
+        hand("x/a.h", "c", &[("function", "run"), ("function", "stop")], &[]),
+        hand("y/b.c", "c", &[("function", "stop")], &[("call", "run", None)]),
+    ]));
+    all
+}
+
+/// Both sides build the input; the native graph must equal the twin's, byte for byte and
+/// row for row.
+#[unconfined]
+fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Vec<u8> {
+    let twin = exo_graph::Graph::build(snapshot, facts);
+    let native_snapshot = native_snapshot(snapshot);
+    let native_facts = native_facts(facts);
+    let twin = match twin {
+        Ok(twin) => twin,
+        Err(error) => {
+            match Graph::build(&native_snapshot, &native_facts, &[]) {
+                Ok(_) => panic!("the twin refused an input that the native build took"),
+                Err(native) => assert!(same_error(&native, &error)),
+            }
+            return Vec::new();
+        }
+    };
+    let edges = native_edges(&exo_graph::link(snapshot, facts).unwrap());
+    let native = match Graph::build(&native_snapshot, &native_facts, &edges) {
+        Ok(native) => native,
+        Err(_) => panic!("the native build refused an input that the twin took"),
+    };
+    let bytes = encode(&native);
+    assert!(bytes == exo_graph::encode(&twin));
+    assert_eq!(native.file_count(), twin.file_count());
+    assert_eq!(native.symbol_count(), twin.symbol_count());
+    assert_eq!(native.site_count(), twin.site_count());
+    assert_eq!(native.edge_count(), twin.edge_count());
+    assert_eq!(native.dir_count(), twin.dir_count());
+    let mut node = 0;
+    while node < native.symbol_count() + 2 {
+        assert!(native.sites_to(node) == twin.sites_to(node));
+        assert!(native.sites_in(node) == twin.sites_in(node));
+        node += 1;
+    }
+    let mut site = 0;
+    while site < native.site_count() + 2 {
+        let (targets, tiers) = twin.site_edges(site);
+        assert!(native.site_targets(site) == targets);
+        assert!(native.site_tiers(site) == tiers);
+        site += 1;
+    }
+    let mut file = 0;
+    while file < native.file_count() + 2 {
+        assert!(native.file_dependencies(file) == twin.file_dependencies(file, usize::MAX));
+        assert!(native.file_dependents(file) == twin.file_dependents(file, usize::MAX));
+        assert_eq!(native.dir_of_file(file), twin.dir_of_file(file));
+        assert_eq!(native.file_symbols(file), twin.file_symbols(file));
+        assert_eq!(native.file_sites(file), twin.file_sites(file));
+        assert!(native.path(file) == twin.path(file));
+        file += 1;
+    }
+    let mut id = 0;
+    while id < native.string_count() + 2 {
+        assert!(native.string(id) == twin.string(id));
+        id += 1;
+    }
+    // by_name: every symbol once, by name id and then node id.
+    let by_name = native.symbols_by_name();
+    assert_eq!(by_name.len(), native.symbol_count() as usize);
+    let mut k = 1;
+    while k < by_name.len() {
+        let a = native.symbol(by_name[k - 1]).unwrap().name;
+        let b = native.symbol(by_name[k]).unwrap().name;
+        assert!(a < b || (a == b && by_name[k - 1] < by_name[k]));
+        k += 1;
+    }
+    bytes
+}
+
+// ---- The tests ----
+
+#[test]
+#[unconfined]
+fn hand_written_inputs_build_the_twins_graph() {
+    for (snapshot, facts) in hand_inputs() {
+        compare(&snapshot, &facts);
+    }
+}
+
+#[test]
+#[unconfined]
+fn generated_inputs_build_the_twins_graph() {
+    let mut rng = Rng(0x5eed_1234_abcd_0001);
+    let mut round = 0;
+    while round < 200 {
+        let (snapshot, facts) = generated(&mut rng);
+        compare(&snapshot, &facts);
+        round += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn the_same_input_in_any_order_builds_the_same_bytes() {
+    let mut rng = Rng(0x0dd5_eed5_0000_0042);
+    let mut inputs = hand_inputs();
+    let mut k = 0;
+    while k < 40 {
+        inputs.push(generated(&mut rng));
+        k += 1;
+    }
+    for (snapshot, facts) in &inputs {
+        let first = compare(snapshot, facts);
+        let mut turn = 0;
+        while turn < 5 {
+            let (s, f) = shuffled(snapshot, facts, &mut rng);
+            assert!(compare(&s, &f) == first);
+            turn += 1;
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn input_that_a_key_forbids_is_the_twins_error() {
+    let entry = |path: &str, blob: u64| exo_graph::TreeEntry { path: String::from(path), blob, lang: None };
+    let sym = |local_id: u32| exo_graph::SymFact { local_id, kind: String::from("function"), ..exo_graph::SymFact::default() };
+    let two_paths = exo_graph::Snapshot { entries: vec![entry("a.py", 1), entry("a.py", 2)] };
+    compare(&two_paths, &[]);
+    let empty = exo_graph::Snapshot::default();
+    let twice = vec![exo_graph::BlobFacts { blob: 4, ..exo_graph::BlobFacts::default() }; 2];
+    compare(&empty, &twice);
+    let same_id = vec![exo_graph::BlobFacts { blob: 5, syms: vec![sym(0), sym(0)], ..exo_graph::BlobFacts::default() }];
+    compare(&empty, &same_id);
+    let same_ref = vec![exo_graph::BlobFacts {
+        blob: 5,
+        refs: vec![exo_graph::RefFact::default(), exo_graph::RefFact::default()],
+        ..exo_graph::BlobFacts::default()
+    }];
+    compare(&empty, &same_ref);
+    let same_dep = vec![exo_graph::BlobFacts {
+        blob: 6,
+        deps: vec![exo_graph::DepFact::default(), exo_graph::DepFact::default()],
+        ..exo_graph::BlobFacts::default()
+    }];
+    compare(&empty, &same_dep);
+    let mut reserved = sym(0);
+    reserved.doc_end = Some(u32::MAX);
+    let facts = vec![exo_graph::BlobFacts { blob: 8, syms: vec![reserved], ..exo_graph::BlobFacts::default() }];
+    compare(&empty, &facts);
+    // Symbols after a gap in the ids are dropped, as the twin drops them.
+    let gap = vec![exo_graph::BlobFacts { blob: 1, syms: vec![sym(3), sym(0), sym(1), sym(4)], ..exo_graph::BlobFacts::default() }];
+    let one = exo_graph::Snapshot { entries: vec![entry("a.py", 1)] };
+    compare(&one, &gap);
+}
+
+#[unconfined]
+
+fn error_of(bytes: &[u8]) -> Option<DecodeError> {
+    match decode(bytes) {
+        Ok(_) => None,
+        Err(error) => Some(error),
+    }
+}
+
+#[unconfined]
+
+fn resealed(mut bytes: Vec<u8>) -> Vec<u8> {
+    let body = bytes.len() - 8;
+    let sum = fnv1a(&bytes[..body]).to_le_bytes();
+    let mut k = 0;
+    while k < 8 {
+        bytes[body + k] = sum[k];
+        k += 1;
+    }
+    bytes
+}
+
+/// Native and twin `decode` agree: the same error, or graphs with the same bytes.
+#[unconfined]
+fn agree(bytes: &[u8]) -> bool {
+    match (decode(bytes), exo_graph::decode(bytes)) {
+        (Ok(native), Ok(twin)) => {
+            let again = encode(&native);
+            assert!(again == exo_graph::encode(&twin));
+            assert!(again == bytes);
+            true
+        }
+        (Err(native), Err(twin)) => {
+            assert!(same_decode_error(native, twin));
+            false
+        }
+        _ => panic!("native and twin decode disagree"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_graph_survives_encoding_and_decoding() {
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut inputs = hand_inputs();
+    let mut k = 0;
+    while k < 40 {
+        inputs.push(generated(&mut rng));
+        k += 1;
+    }
+    for (snapshot, facts) in &inputs {
+        let bytes = compare(snapshot, facts);
+        if !bytes.is_empty() {
+            assert!(agree(&bytes));
+            let back = decode(&bytes).ok().unwrap();
+            assert!(encode(&back) == bytes);
+        }
+    }
+    let empty = Graph::build(&Snapshot { entries: Vec::new() }, &[], &[]).ok().unwrap();
+    let bytes = encode(&empty);
+    assert_eq!(bytes.len(), 36 + 4 + 4 + 4 + 4 + 8);
+    assert!(agree(&bytes));
+}
+
+#[test]
+#[unconfined]
+fn the_layout_of_the_bytes_is_fixed() {
+    let (snapshot, facts) = by_hand(&[hand("a.py", "python", &[("function", "f")], &[("call", "f", Some(0))])]);
+    let bytes = compare(&snapshot, &facts);
+    assert!(&bytes[..8] == b"EXOGRAPH");
+    let mut words = Vec::new();
+    let mut at = 8;
+    while at < 36 {
+        words.push(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]));
+        at += 4;
+    }
+    assert!(words == [1, 5, 23, 1, 1, 1, 1]);
+    assert!(&bytes[36 + 24..36 + 24 + 23] == b"a.pycallffunctionpython");
+    assert_eq!(bytes.len(), 36 + 24 + 23 + 16 + 8 + 8 + 48 + 32 + 8 + 4 + 1 + 8);
+    assert_eq!(bytes[bytes.len() - 9], 3);
+}
+
+#[test]
+#[unconfined]
+fn bytes_cut_short_or_changed_anywhere_agree_with_the_twin() {
+    let (snapshot, facts) = &hand_inputs()[4];
+    let bytes = compare(snapshot, facts);
+    let mut len = 0;
+    while len < bytes.len() {
+        assert!(!agree(&bytes[..len]));
+        len += 1;
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(!agree(&longer));
+    let mut at = 0;
+    while at < bytes.len() {
+        for flip in [0x01u8, 0x80, 0xff] {
+            let mut bad = bytes.clone();
+            bad[at] ^= flip;
+            assert!(!agree(&bad));
+        }
+        at += 1;
+    }
+    assert!(error_of(b"") == Some(DecodeError::Length));
+    assert!(error_of(&[0u8; 43]) == Some(DecodeError::Length));
+    assert!(error_of(&[0u8; 44]) == Some(DecodeError::Magic));
+}
+
+#[test]
+#[unconfined]
+fn counts_that_do_not_fit_the_length_agree_with_the_twin() {
+    let (snapshot, facts) = &hand_inputs()[3];
+    let bytes = compare(snapshot, facts);
+    let mut field = 0;
+    while field < 6 {
+        for value in [0u32, 1, 0x7fff_ffff, u32::MAX - 1, u32::MAX] {
+            let mut bad = bytes.clone();
+            let at = 12 + 4 * field;
+            let le = value.to_le_bytes();
+            let mut k = 0;
+            while k < 4 {
+                bad[at + k] = le[k];
+                k += 1;
+            }
+            agree(&resealed(bad));
+        }
+        field += 1;
+    }
+}
+
+/// Every byte of a well-formed body set to other values, with the checksum made right:
+/// native and twin refuse the same bytes with the same error, and accept the same bytes.
+#[test]
+#[unconfined]
+fn a_damaged_body_with_a_good_checksum_agrees_with_the_twin() {
+    let mut accepted = 0;
+    let mut refused = 0;
+    for index in [2usize, 3, 4] {
+        let (snapshot, facts) = &hand_inputs()[index];
+        let bytes = compare(snapshot, facts);
+        let mut at = 0;
+        while at < bytes.len() - 8 {
+            for value in [0x00u8, 0x01, 0x02, 0x7f, 0xff, bytes[at] ^ 0x01, bytes[at].wrapping_add(1)] {
+                if bytes[at] != value {
+                    let mut bad = bytes.clone();
+                    bad[at] = value;
+                    if agree(&resealed(bad)) {
+                        accepted += 1;
+                    } else {
+                        refused += 1;
+                    }
+                }
+            }
+            at += 1;
+        }
+    }
+    assert!(accepted > 0 && refused > accepted);
+}
+
+#[test]
+#[unconfined]
+fn none_is_the_largest_word() {
+    assert_eq!(NONE, u32::MAX);
+}

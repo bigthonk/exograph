@@ -1,0 +1,843 @@
+//! The graph as flat arrays, built once by sorting and never changed.
+//!
+//! Three dense `u32` id spaces: files in path order; symbols file by file in `local_id`
+//! order (symbol `l` of file `f` is node `file_sym[f] + l`); sites (references as
+//! written) file by file in `local_id` order. Every string is stored once, in byte
+//! order. Edges go from a site to the symbols it resolved to, in compressed sparse rows:
+//! `fwd_off[s]..fwd_off[s + 1]` are the places in `fwd_dst` and `fwd_res` of the edges
+//! out of site `s`. The rest is derived by `finish`.
+//!
+//! The graph invariant is the ghost fields of `Graph` (`specs/Csr.antt`): every offsets
+//! array starts at 0, ascends and ends at the length of what it indexes, every id is in
+//! range or `NONE`, and the reverse rows are the transpose of the forward rows.
+
+use crate::facts::{normalise, BlobFacts, BlobId, Edge, InputError, Normal, NormalBlob, Snapshot, LIMIT};
+
+/// "No value" in a field that holds a string id, a node id, a line or a byte offset.
+pub const NONE: u32 = 4294967295;
+
+/// One file of the snapshot.
+#[derive(Copy, Clone, Drop, PartialEq, Eq)]
+pub struct FileRec {
+    pub path: u32,
+    pub lang: u32,
+    pub blob: BlobId,
+}
+
+/// One definition at one path: a `sym` row.
+#[derive(Copy, Clone, Drop, PartialEq, Eq)]
+pub struct SymRec {
+    pub file: u32,
+    pub parent: u32,
+    pub kind: u32,
+    pub name: u32,
+    pub qname: u32,
+    pub signature: u32,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+    pub doc_start: u32,
+    pub doc_end: u32,
+}
+
+/// One reference at one path: a `ref` row, of any kind.
+#[derive(Copy, Clone, Drop, PartialEq, Eq)]
+pub struct SiteRec {
+    pub file: u32,
+    pub local_id: u32,
+    pub kind: u32,
+    pub name: u32,
+    pub enclosing: u32,
+    pub line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+}
+
+/// The arrays a graph is defined by. The rest of a `Graph` is computed from them.
+#[derive(Drop)]
+pub struct Primary {
+    pub str_off: Vec<u32>,
+    pub str_text: String,
+    pub files: Vec<FileRec>,
+    pub file_sym: Vec<u32>,
+    pub file_site: Vec<u32>,
+    pub syms: Vec<SymRec>,
+    pub sites: Vec<SiteRec>,
+    pub fwd_off: Vec<u32>,
+    pub fwd_dst: Vec<u32>,
+    pub fwd_res: Vec<u8>,
+}
+
+/// The code graph of one snapshot.
+#[derive(Drop)]
+pub struct Graph {
+    pub str_off: Vec<u32>,
+    pub str_text: String,
+    pub files: Vec<FileRec>,
+    pub file_sym: Vec<u32>,
+    pub file_site: Vec<u32>,
+    pub syms: Vec<SymRec>,
+    pub sites: Vec<SiteRec>,
+    pub fwd_off: Vec<u32>,
+    pub fwd_dst: Vec<u32>,
+    pub fwd_res: Vec<u8>,
+    // Derived.
+    pub rev_off: Vec<u32>,
+    pub rev_src: Vec<u32>,
+    pub enc_off: Vec<u32>,
+    pub enc_site: Vec<u32>,
+    pub by_name: Vec<u32>,
+    pub dep_off: Vec<u32>,
+    pub dep_dst: Vec<u32>,
+    pub use_off: Vec<u32>,
+    pub use_src: Vec<u32>,
+    pub file_dir: Vec<u32>,
+    pub dir_file: Vec<u32>,
+}
+
+/// The place of `wanted` in a sorted list of distinct strings.
+#[total]
+fn id_of(sorted: &[&str], wanted: &str) -> u32 {
+    let mut low: usize = 0;
+    let mut high: usize = sorted.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if sorted[mid] < wanted {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < 4294967295 { low as u32 } else { NONE }
+}
+
+#[total]
+fn id_of_option(sorted: &[&str], wanted: Option<&str>) -> u32 {
+    match wanted {
+        Some(wanted) => id_of(sorted, wanted),
+        None => NONE,
+    }
+}
+
+#[total]
+fn or_none(value: Option<u32>) -> u32 {
+    match value {
+        Some(value) => value,
+        None => NONE,
+    }
+}
+
+/// `start + local` when that is a node below `end`.
+#[total]
+fn node_in(start: u32, end: u32, local: Option<u32>) -> u32 {
+    match local {
+        Some(local) => match start.checked_add(local) {
+            Some(node) => {
+                if node < end { node } else { NONE }
+            }
+            None => NONE,
+        },
+        None => NONE,
+    }
+}
+
+/// `count + 1` zeros.
+#[total]
+fn zeros(count: usize) -> Vec<u32>
+    requires { count < 2 ^ 32 }
+{
+    let mut rows: Vec<u32> = Vec::with_capacity(count + 1);
+    let mut k = 0;
+    while k <= count {
+        rows.push(0);
+        k += 1;
+    }
+    rows
+}
+
+/// Rows from keys: `rows[k]..rows[k + 1]` are the places, in a list sorted by key, of
+/// the entries whose key is `k`. Keys at or above `count` are not counted.
+#[total]
+fn offsets(keys: &[u32], count: usize) -> Vec<u32>
+    requires { count < 2 ^ 32 }
+{
+    let mut rows = zeros(count);
+    let mut i = 0;
+    while i < keys.len() {
+        let at = keys[i] as usize + 1;
+        if at < rows.len() {
+            rows[at] = rows[at].saturating_add(1);
+        }
+        i += 1;
+    }
+    let mut k = 1;
+    while k < rows.len() {
+        rows[k] = rows[k].saturating_add(rows[k - 1]);
+        k += 1;
+    }
+    rows
+}
+
+/// A list of pairs sorted by their first part, as rows: for each first part below
+/// `count`, the second parts in order.
+#[total]
+fn rows_of(pairs: &[(u32, u32)], count: usize) -> (Vec<u32>, Vec<u32>)
+    requires { count < 2 ^ 32 }
+{
+    let mut keys: Vec<u32> = Vec::with_capacity(pairs.len());
+    let mut values: Vec<u32> = Vec::with_capacity(pairs.len());
+    let mut i = 0;
+    while i < pairs.len() {
+        keys.push(pairs[i].0);
+        values.push(pairs[i].1);
+        i += 1;
+    }
+    (offsets(&keys, count), values)
+}
+
+/// Removes repeats from a sorted list.
+#[total]
+fn dedup_pairs(sorted: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(sorted.len());
+    let mut i = 0;
+    while i < sorted.len() {
+        if i == 0 || sorted[i - 1] != sorted[i] {
+            out.push(sorted[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+impl Graph {
+    /// Builds the graph of a snapshot from its facts and the edges its linker found.
+    #[total]
+    pub fn build(snapshot: &Snapshot, facts: &[BlobFacts], edges: &[Edge]) -> Result<Graph, InputError> {
+        let normal = match normalise(snapshot, facts) {
+            Ok(normal) => normal,
+            Err(error) => return Err(error),
+        };
+        match assemble(&normal, edges) {
+            Ok(primary) => Ok(finish(primary)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Every string of the input, in order, each once.
+#[total]
+fn all_strings<'a>(normal: &Normal<'a>) -> Vec<&'a str> {
+    let mut all: Vec<&'a str> = Vec::new();
+    let mut used: Vec<bool> = Vec::with_capacity(normal.blobs.len());
+    let mut slot = 0;
+    while slot < normal.blobs.len() {
+        used.push(false);
+        slot += 1;
+    }
+    let mut f = 0;
+    while f < normal.files.len() {
+        let file = &normal.files[f];
+        all.push(file.path);
+        match file.lang {
+            Some(lang) => all.push(lang),
+            None => {}
+        }
+        if file.slot < used.len() {
+            used[file.slot] = true;
+        }
+        f += 1;
+    }
+    // Facts no file of the snapshot uses add no strings: slot by slot, used ones only.
+    let mut slot = 0;
+    while slot < normal.blobs.len() && slot < used.len() {
+        if used[slot] {
+            add_blob_strings(&mut all, &normal.blobs[slot]);
+        }
+        slot += 1;
+    }
+    all.sort_unstable();
+    let mut out: Vec<&'a str> = Vec::with_capacity(all.len());
+    let mut i = 0;
+    while i < all.len() {
+        if i == 0 || all[i - 1] != all[i] {
+            out.push(all[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn add_blob_strings<'a>(all: &mut Vec<&'a str>, blob: &NormalBlob<'a>) {
+    let mut i = 0;
+    while i < blob.syms.len() {
+        let sym = blob.syms[i];
+        all.push(sym.kind.as_str());
+        all.push(sym.name.as_str());
+        all.push(sym.qname.as_str());
+        match &sym.signature {
+            Some(signature) => all.push(signature.as_str()),
+            None => {}
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < blob.refs.len() {
+        let reference = blob.refs[i];
+        all.push(reference.kind.as_str());
+        all.push(reference.name.as_str());
+        i += 1;
+    }
+}
+
+/// The primary arrays of the graph of a normalised input and its edges.
+#[total]
+pub fn assemble(normal: &Normal<'_>, edges: &[Edge]) -> Result<Primary, InputError> {
+    let strings = all_strings(normal);
+    if strings.len() > LIMIT {
+        return Err(InputError::TooLarge);
+    }
+    let mut str_off: Vec<u32> = Vec::with_capacity(strings.len() + 1);
+    let mut str_text = String::new();
+    str_off.push(0);
+    let mut i = 0;
+    while i < strings.len() {
+        str_text.push_str(strings[i]);
+        if str_text.len() > 4294967295 {
+            return Err(InputError::TooLarge);
+        }
+        str_off.push(str_text.len() as u32);
+        i += 1;
+    }
+
+    let mut files: Vec<FileRec> = Vec::with_capacity(normal.files.len());
+    let mut file_sym: Vec<u32> = Vec::with_capacity(normal.files.len() + 1);
+    let mut file_site: Vec<u32> = Vec::with_capacity(normal.files.len() + 1);
+    let mut syms: Vec<SymRec> = Vec::new();
+    let mut sites: Vec<SiteRec> = Vec::new();
+    file_sym.push(0);
+    file_site.push(0);
+    let mut index = 0;
+    while index < normal.files.len() {
+        if index >= LIMIT {
+            return Err(InputError::TooLarge);
+        }
+        let file = &normal.files[index];
+        files.push(FileRec {
+            path: id_of(&strings, file.path),
+            lang: id_of_option(&strings, file.lang),
+            blob: file.blob,
+        });
+        let blob = match normal.blobs.get(file.slot) {
+            Some(blob) => blob,
+            None => return Err(InputError::TooLarge),
+        };
+        if syms.len() > LIMIT || LIMIT - syms.len() < blob.syms.len() {
+            return Err(InputError::TooLarge);
+        }
+        if sites.len() > LIMIT || LIMIT - sites.len() < blob.refs.len() {
+            return Err(InputError::TooLarge);
+        }
+        let sym_start = syms.len() as u32;
+        let sym_end = (syms.len() + blob.syms.len()) as u32;
+        let site_end = (sites.len() + blob.refs.len()) as u32;
+        let mut j = 0;
+        while j < blob.syms.len() {
+            let sym = blob.syms[j];
+            let signature = match &sym.signature {
+                Some(signature) => Some(signature.as_str()),
+                None => None,
+            };
+            syms.push(SymRec {
+                file: index as u32,
+                parent: node_in(sym_start, sym_end, sym.parent),
+                kind: id_of(&strings, sym.kind.as_str()),
+                name: id_of(&strings, sym.name.as_str()),
+                qname: id_of(&strings, sym.qname.as_str()),
+                signature: id_of_option(&strings, signature),
+                start_line: sym.start_line,
+                end_line: sym.end_line,
+                start_byte: sym.start_byte,
+                end_byte: sym.end_byte,
+                doc_start: or_none(sym.doc_start),
+                doc_end: or_none(sym.doc_end),
+            });
+            j += 1;
+        }
+        let mut j = 0;
+        while j < blob.refs.len() {
+            let reference = blob.refs[j];
+            sites.push(SiteRec {
+                file: index as u32,
+                local_id: reference.local_id,
+                kind: id_of(&strings, reference.kind.as_str()),
+                name: id_of(&strings, reference.name.as_str()),
+                enclosing: node_in(sym_start, sym_end, reference.enclosing),
+                line: reference.line,
+                start_byte: reference.start_byte,
+                end_byte: reference.end_byte,
+            });
+            j += 1;
+        }
+        file_sym.push(sym_end);
+        file_site.push(site_end);
+        index += 1;
+    }
+
+    // Sites and edges are both in (file, local_id) order: one pass over each.
+    if edges.len() > LIMIT {
+        return Err(InputError::TooLarge);
+    }
+    let mut fwd_off: Vec<u32> = Vec::with_capacity(sites.len() + 1);
+    let mut fwd_dst: Vec<u32> = Vec::with_capacity(edges.len());
+    let mut fwd_res: Vec<u8> = Vec::with_capacity(edges.len());
+    fwd_off.push(0);
+    let mut next: usize = 0;
+    let mut s = 0;
+    while s < sites.len() {
+        let site = sites[s];
+        while next < edges.len() && key_below(&edges[next], site.file, site.local_id) {
+            next += 1;
+        }
+        while next < edges.len() && edges[next].src_file == site.file && edges[next].src_ref == site.local_id {
+            let edge = edges[next];
+            let start = match file_sym.get(edge.dst_file as usize) {
+                Some(start) => *start,
+                None => NONE,
+            };
+            let end = match file_sym.get(edge.dst_file as usize + 1) {
+                Some(end) => *end,
+                None => 0,
+            };
+            let dst = node_in(start, end, Some(edge.dst_sym));
+            if dst != NONE {
+                fwd_dst.push(dst);
+                fwd_res.push(edge.tier);
+            }
+            next += 1;
+        }
+        if fwd_dst.len() > LIMIT {
+            return Err(InputError::TooLarge);
+        }
+        fwd_off.push(fwd_dst.len() as u32);
+        s += 1;
+    }
+    Ok(Primary { str_off, str_text, files, file_sym, file_site, syms, sites, fwd_off, fwd_dst, fwd_res })
+}
+
+/// `(edge.src_file, edge.src_ref) < (file, local_id)`.
+#[total]
+fn key_below(edge: &Edge, file: u32, local_id: u32) -> bool {
+    edge.src_file < file || (edge.src_file == file && edge.src_ref < local_id)
+}
+
+/// Derives the rest of a graph from the arrays that define it.
+#[total]
+pub fn finish(p: Primary) -> Graph {
+    let sym_count = p.syms.len();
+    let file_count = p.files.len();
+    let (rev_off, rev_src, file_pairs) = reverse(&p);
+    let (enc_off, enc_site) = enclosing_rows(&p.sites, sym_count);
+    let by_name = by_name(&p.syms);
+
+    // Which files depend on which: one entry per pair of different files.
+    let (dep_off, dep_dst) = rows_of(&file_pairs, clamp_len(file_count));
+    let mut turned: Vec<(u32, u32)> = Vec::with_capacity(file_pairs.len());
+    let mut k = 0;
+    while k < file_pairs.len() {
+        turned.push((file_pairs[k].1, file_pairs[k].0));
+        k += 1;
+    }
+    turned.sort_unstable();
+    let (use_off, use_src) = rows_of(&turned, clamp_len(file_count));
+    let (file_dir, dir_file) = directories(&p.str_off, p.str_text.as_str(), &p.files);
+
+    Graph {
+        str_off: p.str_off,
+        str_text: p.str_text,
+        files: p.files,
+        file_sym: p.file_sym,
+        file_site: p.file_site,
+        syms: p.syms,
+        sites: p.sites,
+        fwd_off: p.fwd_off,
+        fwd_dst: p.fwd_dst,
+        fwd_res: p.fwd_res,
+        rev_off,
+        rev_src,
+        enc_off,
+        enc_site,
+        by_name,
+        dep_off,
+        dep_dst,
+        use_off,
+        use_src,
+        file_dir,
+        dir_file,
+    }
+}
+
+/// A count below `2 ^ 32`: the graph's counts all are.
+#[total]
+fn clamp_len(count: usize) -> usize
+    ensures { result < 2 ^ 32 }
+    ensures { result ≤ count }
+{
+    if count < 4294967295 { count } else { 4294967295 }
+}
+
+/// The reverse rows, by counting: edges are read in site order, so each row comes out
+/// ascending. Also the pairs of different files that an edge joins, sorted, each once.
+#[total]
+fn reverse(p: &Primary) -> (Vec<u32>, Vec<u32>, Vec<(u32, u32)>) {
+    let sym_count = clamp_len(p.syms.len());
+    let edge_count = p.fwd_dst.len();
+    let rev_off = offsets(&p.fwd_dst, sym_count);
+    let mut fill: Vec<u32> = Vec::with_capacity(sym_count);
+    let mut k = 0;
+    while k < sym_count {
+        let start = match rev_off.get(k) {
+            Some(start) => *start,
+            None => 0,
+        };
+        fill.push(start);
+        k += 1;
+    }
+    let mut rev_src: Vec<u32> = Vec::with_capacity(edge_count);
+    let mut k = 0;
+    while k < edge_count {
+        rev_src.push(0);
+        k += 1;
+    }
+    let mut file_pairs: Vec<(u32, u32)> = Vec::new();
+    let site_count = clamp_len(p.sites.len());
+    let mut site = 0;
+    while site < site_count {
+        let src_file = p.sites[site].file;
+        let (start, end) = bounds(&p.fwd_off, site as u32);
+        let mut at = start as usize;
+        while at < end as usize && at < p.fwd_dst.len() {
+            let dst = p.fwd_dst[at] as usize;
+            if dst < fill.len() {
+                let slot = fill[dst] as usize;
+                if slot < rev_src.len() {
+                    rev_src[slot] = site as u32;
+                }
+                fill[dst] = fill[dst].saturating_add(1);
+            }
+            match p.syms.get(dst) {
+                Some(sym) => {
+                    if sym.file != src_file {
+                        file_pairs.push((src_file, sym.file));
+                    }
+                }
+                None => {}
+            }
+            at += 1;
+        }
+        site += 1;
+    }
+    file_pairs.sort_unstable();
+    (rev_off, rev_src, dedup_pairs(file_pairs))
+}
+
+/// The sites inside each symbol, as rows.
+#[total]
+fn enclosing_rows(sites: &[SiteRec], sym_count: usize) -> (Vec<u32>, Vec<u32>) {
+    let mut enclosed: Vec<(u32, u32)> = Vec::new();
+    let site_count = clamp_len(sites.len());
+    let mut site = 0;
+    while site < site_count {
+        let enclosing = sites[site].enclosing;
+        if enclosing != NONE {
+            enclosed.push((enclosing, site as u32));
+        }
+        site += 1;
+    }
+    enclosed.sort_unstable();
+    rows_of(&enclosed, clamp_len(sym_count))
+}
+
+/// Every symbol, by name id and then by node id.
+#[total]
+fn by_name(syms: &[SymRec]) -> Vec<u32> {
+    let sym_count = clamp_len(syms.len());
+    let mut named: Vec<(u32, u32)> = Vec::with_capacity(sym_count);
+    let mut node = 0;
+    while node < sym_count {
+        named.push((syms[node].name, node as u32));
+        node += 1;
+    }
+    named.sort_unstable();
+    let mut by_name: Vec<u32> = Vec::with_capacity(sym_count);
+    let mut k = 0;
+    while k < named.len() {
+        by_name.push(named[k].1);
+        k += 1;
+    }
+    by_name
+}
+
+/// Directories, numbered in name order: each file's number, and the first file of each.
+#[total]
+fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>) {
+    let file_count = clamp_len(files.len());
+    let mut in_dirs: Vec<(&str, u32)> = Vec::with_capacity(file_count);
+    let mut file = 0;
+    while file < file_count {
+        let path = string_at(str_off, str_text, files[file].path);
+        in_dirs.push((dir_of(path), file as u32));
+        file += 1;
+    }
+    in_dirs.sort_unstable();
+    let mut file_dir: Vec<u32> = Vec::with_capacity(file_count);
+    let mut k = 0;
+    while k < file_count {
+        file_dir.push(0);
+        k += 1;
+    }
+    let mut dir_file: Vec<u32> = Vec::new();
+    let mut k = 0;
+    while k < in_dirs.len() {
+        if k == 0 || in_dirs[k - 1].0 != in_dirs[k].0 {
+            dir_file.push(in_dirs[k].1);
+        }
+        let at = in_dirs[k].1 as usize;
+        let count = dir_file.len();
+        if at < file_dir.len() && count > 0 && count <= 4294967296 {
+            file_dir[at] = (count - 1) as u32;
+        }
+        k += 1;
+    }
+    (file_dir, dir_file)
+}
+
+/// String `id` of a table, or the empty string when there is none.
+#[total]
+pub fn string_at<'a>(offsets: &[u32], text: &'a str, id: u32) -> &'a str {
+    let start = match offsets.get(id as usize) {
+        Some(start) => *start as usize,
+        None => return "",
+    };
+    let end = match offsets.get(id as usize + 1) {
+        Some(end) => *end as usize,
+        None => return "",
+    };
+    match text.get(start..end) {
+        Some(s) => s,
+        None => "",
+    }
+}
+
+/// The directory of a path, without a trailing slash; empty for a top-level file.
+#[total]
+pub fn dir_of(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut at = bytes.len();
+    while at > 0 {
+        at -= 1;
+        if bytes[at] == 47 {
+            return match path.get(..at) {
+                Some(dir) => dir,
+                None => "",
+            };
+        }
+    }
+    ""
+}
+
+/// The part `offsets[key]..offsets[key + 1]` of `values`; empty for a key with no row.
+#[total]
+pub fn row<'a>(offsets: &[u32], values: &'a [u32], key: u32) -> &'a [u32] {
+    let start = match offsets.get(key as usize) {
+        Some(start) => *start as usize,
+        None => return &[],
+    };
+    let end = match offsets.get(key as usize + 1) {
+        Some(end) => *end as usize,
+        None => return &[],
+    };
+    match values.get(start..end) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+#[total]
+fn row_u8<'a>(offsets: &[u32], values: &'a [u8], key: u32) -> &'a [u8] {
+    let start = match offsets.get(key as usize) {
+        Some(start) => *start as usize,
+        None => return &[],
+    };
+    let end = match offsets.get(key as usize + 1) {
+        Some(end) => *end as usize,
+        None => return &[],
+    };
+    match values.get(start..end) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+// ---- Reading a graph ----
+
+impl Graph {
+    #[total]
+    pub fn file_count(&self) -> u32 {
+        clamp(self.files.len())
+    }
+
+    #[total]
+    pub fn symbol_count(&self) -> u32 {
+        clamp(self.syms.len())
+    }
+
+    #[total]
+    pub fn site_count(&self) -> u32 {
+        clamp(self.sites.len())
+    }
+
+    #[total]
+    pub fn edge_count(&self) -> u32 {
+        clamp(self.fwd_dst.len())
+    }
+
+    #[total]
+    pub fn string_count(&self) -> u32 {
+        clamp(self.str_off.len().saturating_sub(1))
+    }
+
+    /// String `id`; empty for `NONE` or an id that is not in the table.
+    #[total]
+    pub fn string(&self, id: u32) -> &str {
+        string_at(&self.str_off, self.str_text.as_str(), id)
+    }
+
+    /// The id of a string that is in the table.
+    #[total]
+    pub fn string_id(&self, wanted: &str) -> Option<u32> {
+        let count = self.string_count();
+        let mut low: u32 = 0;
+        let mut high: u32 = count;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.string(mid) < wanted {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if low < count && self.string(low) == wanted { Some(low) } else { None }
+    }
+
+    #[total]
+    pub fn file(&self, file: u32) -> Option<&FileRec> {
+        self.files.get(file as usize)
+    }
+
+    #[total]
+    pub fn symbol(&self, symbol: u32) -> Option<&SymRec> {
+        self.syms.get(symbol as usize)
+    }
+
+    #[total]
+    pub fn site(&self, site: u32) -> Option<&SiteRec> {
+        self.sites.get(site as usize)
+    }
+
+    /// The path of a file; empty when there is no such file.
+    #[total]
+    pub fn path(&self, file: u32) -> &str {
+        match self.files.get(file as usize) {
+            Some(rec) => self.string(rec.path),
+            None => "",
+        }
+    }
+
+    /// The symbols of a file: node ids from the first to before the second.
+    #[total]
+    pub fn file_symbols(&self, file: u32) -> (u32, u32) {
+        bounds(&self.file_sym, file)
+    }
+
+    /// The sites of a file: ids from the first to before the second.
+    #[total]
+    pub fn file_sites(&self, file: u32) -> (u32, u32) {
+        bounds(&self.file_site, file)
+    }
+
+    /// The edges out of a site: the symbols it resolved to, ascending.
+    #[total]
+    pub fn site_targets(&self, site: u32) -> &[u32] {
+        row(&self.fwd_off, &self.fwd_dst, site)
+    }
+
+    /// The tier of each edge out of a site.
+    #[total]
+    pub fn site_tiers(&self, site: u32) -> &[u8] {
+        row_u8(&self.fwd_off, &self.fwd_res, site)
+    }
+
+    /// The sites that resolved to a symbol, ascending.
+    #[total]
+    pub fn sites_to(&self, symbol: u32) -> &[u32] {
+        row(&self.rev_off, &self.rev_src, symbol)
+    }
+
+    /// The sites directly inside a symbol, ascending.
+    #[total]
+    pub fn sites_in(&self, symbol: u32) -> &[u32] {
+        row(&self.enc_off, &self.enc_site, symbol)
+    }
+
+    /// The other files that a file has an edge into, ascending.
+    #[total]
+    pub fn file_dependencies(&self, file: u32) -> &[u32] {
+        row(&self.dep_off, &self.dep_dst, file)
+    }
+
+    /// The other files with an edge into a file, ascending.
+    #[total]
+    pub fn file_dependents(&self, file: u32) -> &[u32] {
+        row(&self.use_off, &self.use_src, file)
+    }
+
+    /// How many directories hold files.
+    #[total]
+    pub fn dir_count(&self) -> u32 {
+        clamp(self.dir_file.len())
+    }
+
+    /// The directory number of a file: directories are numbered in name order.
+    #[total]
+    pub fn dir_of_file(&self, file: u32) -> Option<u32> {
+        match self.file_dir.get(file as usize) {
+            Some(dir) => Some(*dir),
+            None => None,
+        }
+    }
+
+    /// Every symbol, by name id and then by node id.
+    #[total]
+    pub fn symbols_by_name(&self) -> &[u32] {
+        self.by_name.as_slice()
+    }
+}
+
+#[total]
+fn clamp(value: usize) -> u32 {
+    if value < 4294967295 { value as u32 } else { NONE }
+}
+
+#[total]
+fn bounds(offsets: &[u32], key: u32) -> (u32, u32) {
+    let start = match offsets.get(key as usize) {
+        Some(start) => *start,
+        None => return (0, 0),
+    };
+    match offsets.get(key as usize + 1) {
+        Some(end) => (start, *end),
+        None => (0, 0),
+    }
+}

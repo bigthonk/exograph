@@ -1,0 +1,18 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+abbrev pub le32 : ℕ → List ℕ
+le32 v = [ v % 256, v / 256 % 256, v / 65536 % 256, v / 16777216 ]
+
+abbrev pub fnv_step : ℕ → ℕ → ℕ
+fnv_step hash byte = bit_xor hash byte * 1099511628211 % 2 ^ 64
+
+abbrev pub fnv_from : ℕ → List ℕ → ℕ
+fnv_from hash [] = hash
+fnv_from hash (byte ∷ rest) = fnv_from (fnv_step hash byte) rest
+
+abbrev pub fnv : List ℕ → ℕ
+fnv bytes = fnv_from 14695981039346656037 bytes

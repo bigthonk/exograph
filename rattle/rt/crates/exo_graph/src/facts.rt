@@ -1,0 +1,304 @@
+//! What the graph is built from: the facts of each file content, a snapshot of the tree,
+//! and the edges the linker found. The records mirror the reference's rows column for
+//! column (`docs/contract/shard-v1.sql`), as in `rust/crates/exo_graph/src/facts.rs`.
+//!
+//! `normalise` checks an input and puts it in order: files by path, facts by
+//! `local_id`. Its result is a function of the input's elements, never of their order.
+
+/// What names one file content. Stored and handed back, never ordered by.
+pub type BlobId = u64;
+
+/// A definition: one `sym` row.
+#[derive(Drop)]
+pub struct SymFact {
+    pub local_id: u32,
+    pub parent: Option<u32>,
+    pub kind: String,
+    pub name: String,
+    pub qname: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+    pub signature: Option<String>,
+    pub doc_start: Option<u32>,
+    pub doc_end: Option<u32>,
+}
+
+/// A reference as written: one `ref` row.
+#[derive(Drop)]
+pub struct RefFact {
+    pub local_id: u32,
+    pub kind: String,
+    pub name: String,
+    pub enclosing: Option<u32>,
+    pub line: u32,
+    pub start_byte: u32,
+    pub end_byte: u32,
+}
+
+/// A package a manifest names: one `dep` row. Only its `local_id` is read here.
+#[derive(Drop)]
+pub struct DepFact {
+    pub local_id: u32,
+    pub ecosystem: String,
+    pub role: String,
+    pub package: String,
+    pub version: Option<String>,
+    pub scope: Option<String>,
+    pub line: Option<u32>,
+}
+
+/// Everything extracted from one file content.
+#[derive(Drop)]
+pub struct BlobFacts {
+    pub blob: BlobId,
+    pub syms: Vec<SymFact>,
+    pub refs: Vec<RefFact>,
+    pub deps: Vec<DepFact>,
+}
+
+/// One file of the tree.
+#[derive(Drop)]
+pub struct TreeEntry {
+    pub path: String,
+    pub blob: BlobId,
+    pub lang: Option<String>,
+}
+
+/// The files at one head.
+#[derive(Drop)]
+pub struct Snapshot {
+    pub entries: Vec<TreeEntry>,
+}
+
+/// One edge the linker found: from reference `src_ref` (a `local_id`) of file `src_file`
+/// to symbol `dst_sym` (a `local_id`) of file `dst_file`, files numbered in path order.
+/// `tier` is 2 (import), 3 (unique name) or 4 (fuzzy).
+#[derive(Copy, Clone, Drop)]
+pub struct Edge {
+    pub src_file: u32,
+    pub src_ref: u32,
+    pub dst_file: u32,
+    pub dst_sym: u32,
+    pub tier: u8,
+}
+
+/// Why an input cannot be built. The same cases as the Rust twin's `InputError`.
+#[derive(Drop)]
+pub enum InputError {
+    DuplicatePath(String),
+    DuplicateBlob(BlobId),
+    DuplicateLocalId(BlobId),
+    TooLarge,
+    Reserved(BlobId),
+}
+
+/// The facts of one content, in `local_id` order.
+#[derive(Drop)]
+pub struct NormalBlob<'a> {
+    pub blob: BlobId,
+    /// A symbol's place is its `local_id`: the list stops at the first gap, as the
+    /// reference's loader does.
+    pub syms: Vec<&'a SymFact>,
+    pub refs: Vec<&'a RefFact>,
+}
+
+#[derive(Drop)]
+pub struct NormalFile<'a> {
+    pub path: &'a str,
+    pub lang: Option<&'a str>,
+    pub blob: BlobId,
+    /// Index into `Normal::blobs`. Slot 0 is empty and serves every content without facts.
+    pub slot: usize,
+}
+
+/// An input checked and put in order: files by path, facts by `local_id`.
+#[derive(Drop)]
+pub struct Normal<'a> {
+    pub files: Vec<NormalFile<'a>>,
+    pub blobs: Vec<NormalBlob<'a>>,
+}
+
+/// The largest count of files, symbols, references or strings: `u32::MAX - 1`.
+pub const LIMIT: usize = 4294967294;
+
+/// The positions of `ids` in ascending order of id. `None` when two are equal.
+#[total]
+fn order_by_id(ids: &[u32]) -> Option<Vec<usize>> {
+    let mut keyed: Vec<(u32, usize)> = Vec::with_capacity(ids.len());
+    let mut i = 0;
+    while i < ids.len() {
+        keyed.push((ids[i], i));
+        i += 1;
+    }
+    keyed.sort_unstable();
+    let mut order: Vec<usize> = Vec::with_capacity(keyed.len());
+    let mut k = 0;
+    while k < keyed.len() {
+        if k > 0 && keyed[k - 1].0 == keyed[k].0 {
+            return None;
+        }
+        order.push(keyed[k].1);
+        k += 1;
+    }
+    Some(order)
+}
+
+#[total]
+fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
+    let mut ids: Vec<u32> = Vec::with_capacity(facts.syms.len());
+    let mut i = 0;
+    while i < facts.syms.len() {
+        let sym = &facts.syms[i];
+        if is_max(sym.doc_start) || is_max(sym.doc_end) {
+            return Err(InputError::Reserved(facts.blob));
+        }
+        ids.push(sym.local_id);
+        i += 1;
+    }
+    let order = match order_by_id(&ids) {
+        Some(order) => order,
+        None => return Err(InputError::DuplicateLocalId(facts.blob)),
+    };
+    let mut syms: Vec<&'a SymFact> = Vec::new();
+    let mut k = 0;
+    while k < order.len() {
+        let sym = match facts.syms.get(order[k]) {
+            Some(sym) => sym,
+            None => break,
+        };
+        // `local_id` is the position; a gap would break every lookup by it.
+        if sym.local_id as usize != syms.len() {
+            break;
+        }
+        syms.push(sym);
+        k += 1;
+    }
+
+    let mut ids: Vec<u32> = Vec::with_capacity(facts.refs.len());
+    let mut i = 0;
+    while i < facts.refs.len() {
+        ids.push(facts.refs[i].local_id);
+        i += 1;
+    }
+    let order = match order_by_id(&ids) {
+        Some(order) => order,
+        None => return Err(InputError::DuplicateLocalId(facts.blob)),
+    };
+    let mut refs: Vec<&'a RefFact> = Vec::with_capacity(order.len());
+    let mut k = 0;
+    while k < order.len() {
+        match facts.refs.get(order[k]) {
+            Some(reference) => refs.push(reference),
+            None => {}
+        }
+        k += 1;
+    }
+
+    let mut ids: Vec<u32> = Vec::with_capacity(facts.deps.len());
+    let mut i = 0;
+    while i < facts.deps.len() {
+        ids.push(facts.deps[i].local_id);
+        i += 1;
+    }
+    match order_by_id(&ids) {
+        Some(_order) => {}
+        None => return Err(InputError::DuplicateLocalId(facts.blob)),
+    }
+    Ok(NormalBlob { blob: facts.blob, syms, refs })
+}
+
+#[total]
+fn is_max(value: Option<u32>) -> bool {
+    match value {
+        Some(value) => value == 4294967295,
+        None => false,
+    }
+}
+
+/// The slot of a content among blobs sorted by id (slot 0 aside), or 0.
+#[total]
+fn slot_of(blobs: &[NormalBlob<'_>], blob: BlobId) -> usize {
+    let mut low = 1;
+    let mut high = blobs.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if blobs[mid].blob < blob {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < blobs.len() && blobs[low].blob == blob { low } else { 0 }
+}
+
+/// An input checked and put in order. Two inputs that differ only in the order of their
+/// lists have the same `Normal`.
+#[total]
+pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<Normal<'a>, InputError> {
+    let mut by_blob: Vec<(u64, usize)> = Vec::with_capacity(facts.len());
+    let mut i = 0;
+    while i < facts.len() {
+        by_blob.push((facts[i].blob, i));
+        i += 1;
+    }
+    by_blob.sort_unstable();
+    let mut blobs: Vec<NormalBlob<'a>> = Vec::new();
+    blobs.push(NormalBlob { blob: 0, syms: Vec::new(), refs: Vec::new() });
+    let mut k = 0;
+    while k < by_blob.len() {
+        if k > 0 && by_blob[k - 1].0 == by_blob[k].0 {
+            return Err(InputError::DuplicateBlob(by_blob[k].0));
+        }
+        match facts.get(by_blob[k].1) {
+            Some(fact) => match normal_blob(fact) {
+                Ok(normal) => blobs.push(normal),
+                Err(error) => return Err(error),
+            },
+            None => {}
+        }
+        k += 1;
+    }
+
+    let mut by_path: Vec<(&'a str, usize)> = Vec::with_capacity(snapshot.entries.len());
+    let mut i = 0;
+    while i < snapshot.entries.len() {
+        by_path.push((snapshot.entries[i].path.as_str(), i));
+        i += 1;
+    }
+    by_path.sort_unstable();
+    if by_path.len() > LIMIT {
+        return Err(InputError::TooLarge);
+    }
+    let mut files: Vec<NormalFile<'a>> = Vec::with_capacity(by_path.len());
+    let mut syms: usize = 0;
+    let mut refs: usize = 0;
+    let mut k = 0;
+    while k < by_path.len() {
+        if k > 0 && by_path[k - 1].0 == by_path[k].0 {
+            return Err(InputError::DuplicatePath(String::from(by_path[k].0)));
+        }
+        let entry = match snapshot.entries.get(by_path[k].1) {
+            Some(entry) => entry,
+            None => return Err(InputError::TooLarge),
+        };
+        let slot = slot_of(&blobs, entry.blob);
+        let (sym_count, ref_count) = match blobs.get(slot) {
+            Some(blob) => (blob.syms.len(), blob.refs.len()),
+            None => (0, 0),
+        };
+        syms = syms.saturating_add(sym_count);
+        refs = refs.saturating_add(ref_count);
+        if syms > LIMIT || refs > LIMIT {
+            return Err(InputError::TooLarge);
+        }
+        let lang = match &entry.lang {
+            Some(lang) => Some(lang.as_str()),
+            None => None,
+        };
+        files.push(NormalFile { path: entry.path.as_str(), lang, blob: entry.blob, slot });
+        k += 1;
+    }
+    Ok(Normal { files, blobs })
+}
