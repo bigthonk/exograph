@@ -12,7 +12,7 @@ from Rattle.exo_cli_rt.crate.given use
     fit-cut_longest_list-given, fit-cut_top_list-given, fit-drop_tail-given, fit-fit_answer-given,
     fit-longest_list-given, fit-saves-given, fit-shorten-given, fit-shorten_strings-given, fit-string_lens-given,
     fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type,
-    init_plan-push_decimal-given, init_plan-rows_fail-given
+    init_plan-push_decimal-given, init_plan-rows_fail-given, status_plan-segment_match-given
 use Rattle.exo_cli_rt.crate.given as given
 from Rattle.exo_json_rt.specs use keys_of
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
@@ -318,4 +318,15 @@ init_plan-push_decimal = record {
   digits-measure = λ now. now.rest;
   emit = λ now. now.k ≤ length now.digits;
   emit-measure = λ now. now.k;
+}
+
+-- The glob matcher of src/status_plan.rt, as in exo_history_rt: every index in bounds.
+abbrev pub status_plan-segment_match {𝓁} : status_plan-segment_match-given {𝓁, _}
+status_plan-segment_match = record {
+  init = λ now. (now.n ≡ length now.pattern.now) × (now.j ≤ now.init-end) × (now.init-end ≡ now.n) × (length now.reach ≡ now.j + 1);
+  text = λ now. (now.n ≡ length now.pattern.now) × (now.i ≤ now.text-end) × (now.text-end ≡ length now.text.now) × (length now.reach ≡ now.n + 1);
+  row = λ now.
+    (now.n ≡ length now.pattern.now) × (now.i < length now.text.now)
+    × (now.j ≤ now.row-end) × (now.row-end ≡ now.n)
+    × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1);
 }
