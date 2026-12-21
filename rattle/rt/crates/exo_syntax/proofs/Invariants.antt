@@ -2129,3 +2129,212 @@ cpp_scan-scopes_to_dots = record {
   bytes = λ now. ⊤;
   bytes-measure = λ now. length now.bytes - now.p;
 }
+
+-- The Ruby lexer and scanner (`rb_lex.rt`, `rb_scan.rt`). Nothing recurses. Every
+-- loop walks forward over the bytes to the end of the source, back down a stack or
+-- an offset, or counts down the entries it started with; the main loop moves
+-- forward on every turn (`forward`).
+
+abbrev pub rb_lex-ident_end {𝓁} : given.rb_lex-ident_end-given {𝓁, _}
+rb_lex-ident_end = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub rb_lex-symbol_char {𝓁} : given.rb_lex-symbol_char-given {𝓁, _}
+rb_lex-symbol_char = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. now.len - now.k;
+}
+
+abbrev pub rb_lex-symbol_end {𝓁} : given.rb_lex-symbol_end-given {𝓁, _}
+rb_lex-symbol_end = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_lex-hex_end {𝓁} : given.rb_lex-hex_end-given {𝓁, _}
+rb_lex-hex_end = record {
+  hex = λ now. ⊤;
+  hex-measure = λ now. length now.src - now.q;
+}
+
+abbrev pub rb_lex-number_end {𝓁} : given.rb_lex-number_end-given {𝓁, _}
+rb_lex-number_end = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_lex-global_end {𝓁} : given.rb_lex-global_end-given {𝓁, _}
+rb_lex-global_end = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.p;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_lex-heredoc {𝓁} : given.rb_lex-heredoc-given {𝓁, _}
+rb_lex-heredoc = record {
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.src - now.q;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.src - now.q;
+}
+
+abbrev pub rb_lex-heredoc_ends {𝓁} : given.rb_lex-heredoc_ends-given {𝓁, _}
+rb_lex-heredoc_ends = record {
+  word = λ now. ⊤;
+  word-measure = λ now. length now.word - now.k;
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-run {𝓁} : given.rb_scan-impl-R-a-run-given {𝓁, _}
+rb_scan-impl-R-a-run = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. now.n - now.i;
+}
+
+abbrev pub rb_scan-impl-R-a-finish {𝓁} : given.rb_scan-impl-R-a-finish-given {𝓁, _}
+rb_scan-impl-R-a-finish = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. now.turns;
+}
+
+abbrev pub rb_scan-impl-R-a-base_kind {𝓁} : given.rb_scan-impl-R-a-base_kind-given {𝓁, _}
+rb_scan-impl-R-a-base_kind = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. now.i;
+}
+
+abbrev pub rb_scan-impl-R-a-comment {𝓁} : given.rb_scan-impl-R-a-comment-given {𝓁, _}
+rb_scan-impl-R-a-comment = record {
+  line = λ now. ⊤;
+  line-measure = λ now. length now.src - now.end;
+  cr = λ now. ⊤;
+  cr-measure = λ now. now.text_end;
+  back = λ now. ⊤;
+  back-measure = λ now. now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-see_comment {𝓁} : given.rb_scan-impl-R-a-see_comment-given {𝓁, _}
+rb_scan-impl-R-a-see_comment = record {
+  cmds = λ now. ⊤;
+  cmds-measure = λ now. now.i;
+}
+
+abbrev pub rb_scan-impl-R-a-block_comment {𝓁} : given.rb_scan-impl-R-a-block_comment-given {𝓁, _}
+rb_scan-impl-R-a-block_comment = record {
+  line = λ now. ⊤;
+  line-measure = λ now. length now.src - now.p;
+  find = λ now. ⊤;
+  find-measure = λ now. length now.src - now.q;
+  rest = λ now. ⊤;
+  rest-measure = λ now. length now.src - now.end;
+  cr = λ now. ⊤;
+  cr-measure = λ now. now.text_end;
+}
+
+abbrev pub rb_scan-impl-R-a-newline {𝓁} : given.rb_scan-impl-R-a-newline-given {𝓁, _}
+rb_scan-impl-R-a-newline = record {
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-pop_frame {𝓁} : given.rb_scan-impl-R-a-pop_frame-given {𝓁, _}
+rb_scan-impl-R-a-pop_frame = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. now.frame.scopes - now.k;
+}
+
+abbrev pub rb_scan-impl-R-a-pop_cmds {𝓁} : given.rb_scan-impl-R-a-pop_cmds-given {𝓁, _}
+rb_scan-impl-R-a-pop_cmds = record {
+  cmds = λ now. ⊤;
+  cmds-measure = λ now. now.turns;
+}
+
+abbrev pub rb_scan-impl-R-a-end_pending {𝓁} : given.rb_scan-impl-R-a-end_pending-given {𝓁, _}
+rb_scan-impl-R-a-end_pending = record {
+  pending = λ now. ⊤;
+  pending-measure = λ now. now.turns;
+}
+
+abbrev pub rb_scan-impl-R-a-close_lost {𝓁} : given.rb_scan-impl-R-a-close_lost-given {𝓁, _}
+rb_scan-impl-R-a-close_lost = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. now.i;
+  pop = λ now. ⊤;
+  pop-measure = λ now. now.turns;
+}
+
+abbrev pub rb_scan-impl-R-a-after_blanks {𝓁} : given.rb_scan-impl-R-a-after_blanks-given {𝓁, _}
+rb_scan-impl-R-a-after_blanks = record {
+  blanks = λ now. now.start ≤ now.p;
+  blanks-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-quote_follows {𝓁} : given.rb_scan-impl-R-a-quote_follows-given {𝓁, _}
+rb_scan-impl-R-a-quote_follows = record {
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-literal {𝓁} : given.rb_scan-impl-R-a-literal-given {𝓁, _}
+rb_scan-impl-R-a-literal = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.p;
+  flags = λ now. ⊤;
+  flags-measure = λ now. length now.src - now.p;
+  escape = λ now. ⊤;
+  escape-measure = λ now. length now.src - now.k;
+}
+
+abbrev pub rb_scan-impl-R-a-here_body {𝓁} : given.rb_scan-impl-R-a-here_body-given {𝓁, _}
+rb_scan-impl-R-a-here_body = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.p;
+  indent = λ now. now.p ≤ now.q;
+  indent-measure = λ now. length now.src - now.q;
+}
+
+abbrev pub rb_scan-impl-R-a-keyword {𝓁} : given.rb_scan-impl-R-a-keyword-given {𝓁, _}
+rb_scan-impl-R-a-keyword = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. length now.self.frames - now.k;
+}
+
+abbrev pub rb_scan-impl-R-a-do_kw {𝓁} : given.rb_scan-impl-R-a-do_kw-given {𝓁, _}
+rb_scan-impl-R-a-do_kw = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. now.i;
+}
+
+abbrev pub rb_scan-impl-R-a-end_kw {𝓁} : given.rb_scan-impl-R-a-end_kw-given {𝓁, _}
+rb_scan-impl-R-a-end_kw = record {
+  find = λ now. ⊤;
+  find-measure = λ now. now.i;
+  pop = λ now. ⊤;
+  pop-measure = λ now. now.turns;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. now.scopes - now.k;
+}
+
+abbrev pub rb_scan-impl-R-a-method_names {𝓁} : given.rb_scan-impl-R-a-method_names-given {𝓁, _}
+rb_scan-impl-R-a-method_names = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.n + 1 - now.p;
+}
+
+abbrev pub rb_scan-impl-R-a-class_head {𝓁} : given.rb_scan-impl-R-a-class_head-given {𝓁, _}
+rb_scan-impl-R-a-class_head = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. length now.src - now.p;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.parts - now.k;
+}
+
+abbrev pub rb_scan-impl-R-a-def_head {𝓁} : given.rb_scan-impl-R-a-def_head-given {𝓁, _}
+rb_scan-impl-R-a-def_head = record {
+  paren = λ now. ⊤;
+  paren-measure = λ now. length now.src - now.q;
+}

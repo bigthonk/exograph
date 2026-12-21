@@ -6,7 +6,7 @@
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
 //! (`manifest.rt`); and the scanning: [`extract`], what every language shares
-//! (`out.rt`) and, so far, the Python, Go, Java, C#, C and C++ scanners, with what the
+//! (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++ and Ruby scanners, with what the
 //! languages with brackets share (`brace.rt`). The other scanners, `iface` and the manifest readers
 //! are not ported yet (`NOTES.md`).
 //!
@@ -26,6 +26,7 @@
 //! | `cs_lex.rt`, `cs_scan.rt` | C# |
 //! | `c_lex.rt`, `c_scan.rt` | C |
 //! | `cpp_scan.rt` | C++, over the tokens of `c_lex.rt` |
+//! | `rb_lex.rt`, `rb_scan.rt` | Ruby, read byte by byte |
 
 #![targets("x86_64-linux")]
 
@@ -45,6 +46,8 @@ mod out;
 mod py_lex;
 mod py_scan;
 mod py_stmt;
+mod rb_lex;
+mod rb_scan;
 mod route;
 mod signature;
 mod text;
@@ -79,7 +82,7 @@ pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascr
 
 /// The languages this crate extracts today. The twin has all eleven; the others are
 /// not ported yet and give [`Error::Unsupported`] here.
-pub const SUPPORTED: [&str; 6] = ["c", "c_sharp", "cpp", "go", "java", "python"];
+pub const SUPPORTED: [&str; 7] = ["c", "c_sharp", "cpp", "go", "java", "python", "ruby"];
 
 /// Extracts the definitions and references of one file content.
 ///
@@ -138,6 +141,8 @@ pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: 
         go_scan::scan(out)
     } else if lang == "java" {
         java_scan::scan(out)
+    } else if lang == "ruby" {
+        rb_scan::scan(out)
     } else {
         py_scan::scan(&mut out);
         out
