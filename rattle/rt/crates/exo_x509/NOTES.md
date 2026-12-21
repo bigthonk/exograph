@@ -34,7 +34,9 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
     digest);
   - `TbsIs`: the version (`[0] EXPLICIT`, v1 when absent), a DER serialNumber, the inner
     signature whose whole encoding equals the outer one, `c.issuer` and `c.subject` as
-    the whole encodings of their SEQUENCEs, a validity of two values, the public key
+    the whole encodings of their SEQUENCEs, a validity of two values whose times are
+    `c.not_before` and `c.not_after` (exo_der_rt's `specs.time`: UTCTime or
+    GeneralizedTime in RFC 5280's forms, as Unix seconds; since #132), the public key
     (`KeyIs`: rsaEncryption with NULL parameters and an RSAPublicKey of two
     non-negative INTEGERs whose magnitudes are `n` and `e`; id-ecPublicKey on P-256 or
     P-384 with the point as it is; anything else is `Unsupported`), the optional
@@ -147,9 +149,6 @@ nameConstraints from `is_known`.
 - **Only the `Ok` direction for parsing.** The contracts say what an `Ok` implies; a
   certificate that breaks them gets an `Err`. That every well-formed certificate gets an
   `Ok` (completeness), and which error it gets, is not stated.
-- **The validity times are not specified.** `CertIs` reads the two values of the
-  validity, but `c.not_before` and `c.not_after` have no spec: exo_der_rt's `time` has
-  no contract. The differential tests compare them with the twin.
 - **`signature_algorithm ≡ None`** (an algorithm outside the supported list) is
   `SigAlgIs v None = ⊤`: it is not stated which algorithms give None.
 - **`Verified` and `Refused` are not shown to exclude each other.** For RSA,

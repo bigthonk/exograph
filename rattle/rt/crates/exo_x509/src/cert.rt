@@ -5,9 +5,9 @@
 //! contracts say that it fails closed (a certificate that it returns has no extension
 //! marked critical other than the five it processes, `specs/Extensions.antt`), and that
 //! the fields it returns are what RFC 5280's structure gives over that DER spec
-//! (`specs/Cert.antt`, `CertIs`): all of them but the two validity times, which
-//! exo_der_rt's `time` gives without a contract, and a `signature_algorithm` of None,
-//! which is not characterized.
+//! (`specs/Cert.antt`, `CertIs`), the two validity times included (exo_der_rt's `time`,
+//! RFC 5280's UTCTime and GeneralizedTime as Unix seconds): all of them but a
+//! `signature_algorithm` of None, which is not characterized.
 
 use crate::X509Error;
 use crate::oids;
@@ -452,7 +452,7 @@ fn tbs_fields<'a>(tbs: &'a [u8], alg: &[u8]) -> Result<Tbs<'a>, X509Error>
         (t : _) → result ≡ Ok t
           → specs.TbsIs tbs.now alg.now t.version t.issuer.now t.subject.now t.public_key
               t.ext.basic_constraints t.ext.key_usage t.ext.ext_key_usage
-              t.ext.subject_alt_names t.ext.has_name_constraints
+              t.ext.subject_alt_names t.ext.has_name_constraints t.not_before t.not_after
     }
 {
     let mut t = Reader::new(tbs);
