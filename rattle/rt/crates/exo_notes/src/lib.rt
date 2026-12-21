@@ -2,8 +2,8 @@
 //! (issue #10): the one-byte codes of the index's enums, its little-endian integers and
 //! FNV-1a checksums, the string table, the header and string section of the index file,
 //! the row arrays, `Index::seal`, the loose `Tables` form and its seal, the whole-index
-//! codec, and the byte comparisons of drift. See this crate's NOTES.md for what is
-//! proved and what is left to the Rust-dialect twin.
+//! codec, the resolver, the text of notes, and the byte comparisons of drift. See this
+//! crate's NOTES.md for what is proved and what is left to the Rust-dialect twin.
 #![targets("x86_64-linux")]
 
 pub mod bytes;
@@ -15,6 +15,7 @@ pub mod resolve;
 pub mod rows;
 pub mod strings;
 pub mod tables;
+pub mod text;
 
 #[cfg(test)]
 mod differential;
