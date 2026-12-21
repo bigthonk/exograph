@@ -28,7 +28,8 @@ rattle_library(
         # written in the native types of these crates, and the native dispatch
         # (src/tools.rt): exo_cli_rt's answer cut (src/answer.rt), the read set's
         # anchors (exo_git_rt's ids, exo_vault_rt's anchors) into exo_write_rt's
-        # ReadSet (src/readset.rt), and the session id (exo_write_rt's random_hex).
+        # ReadSet (src/readset.rt), and the session id (exo_write_rt's random_hex
+        # over exo_access_rt's OsRandom, or exo_hash_rt's digest).
         "//rt/crates/exo_access:exo_access_rt",
         "//rt/crates/exo_cli:exo_cli_rt",
         "//rt/crates/exo_config:exo_config_rt",

@@ -1469,3 +1469,154 @@ fn the_call_reads_its_arguments_as_the_twin_does() {
     let ours = crate::call::Call { tool: "search", args: &empty, given: &empty };
     assert_eq!((ours.limit(), ours.detailed()), (theirs.limit(), theirs.detailed()));
 }
+
+/// What of a `note_append` answer does not depend on the session's random id or the
+/// written lines' random ids: the write's number within the session, the note, the
+/// vault, the author and the read set it recorded (`served`), as text.
+#[unconfined]
+#[partial]
+fn write_shape(answer: &Value) -> String {
+    let map = match answer.as_object() {
+        Some(map) => map,
+        None => return format!("not an object: {}", exo_json::to_string(answer)),
+    };
+    let write_id = match map.get("write_id") {
+        Some(value) => value.as_str(),
+        None => None,
+    };
+    let seq = match write_id {
+        Some(id) => match id.rsplit_once('.') {
+            Some((_, seq)) => seq.to_string(),
+            None => format!("no seq in {id}"),
+        },
+        None => "no write_id".to_string(),
+    };
+    let mut out = format!("seq {seq}");
+    for key in ["vault", "note", "author", "served"] {
+        let text = match map.get(key) {
+            Some(value) => exo_json::to_string(value),
+            None => "-".to_string(),
+        };
+        out.push_str(&format!("; {key} {text}"));
+    }
+    let written = match map.get("written") {
+        Some(Value::Array(items)) => items.len(),
+        _ => 0,
+    };
+    out.push_str(&format!("; {written} written"));
+    out
+}
+
+/// Keeps a test's report where Bazel keeps a test's outputs (or in the temporary
+/// directory): the harness prints only that a test panicked.
+#[unconfined]
+#[partial]
+fn keep(name: &str, report: &str) {
+    let dir = match std::env::var("TEST_UNDECLARED_OUTPUTS_DIR") {
+        Ok(dir) => std::path::PathBuf::from(dir),
+        Err(_) => std::env::temp_dir(),
+    };
+    let _ = std::fs::write(dir.join(name), report);
+}
+
+/// One session's calls through `Source`'s `Set` and through the twin's `Tools`, each on
+/// a root of its own: a read, then a write citing what was read, twice. The writes are
+/// numbered 1 and 2 in both, so the write count is carried from call to call, and each
+/// write records the session's read set so far, so the read set reaches the twin's
+/// `note_append` unchanged.
+#[unconfined]
+#[partial]
+#[test]
+fn a_session_carries_its_writes_and_reads_as_the_twin() {
+    let native_dir = root("carry-native");
+    let twin_dir = root("carry-twin");
+    let config = exo_config::Config::load(&twin_dir).unwrap();
+    let native_config = exo_config_rt::Config::load(&native_dir).ok().unwrap();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    let source = crate::Source::new();
+    let mut ours = exo_cli_rt::ToolSource::open(&source, &native_dir, &native_config);
+    let mut twin_tools = exo_tools::Tools::new();
+    let twin_caller = exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap());
+    let native_caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
+    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let mut report = String::new();
+    let mut shapes: Vec<(String, String)> = Vec::new();
+    for round in 0..2 {
+        let read = exo_json::parse(r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#).unwrap();
+        let mut checksums: Vec<String> = Vec::new();
+        for native_side in [true, false] {
+            report.push_str(&format!("round {round} read, native {native_side}\n"));
+            keep("carry.txt", &report);
+            let Value::Object(args) = read.clone() else { panic!("not an object") };
+            let validated = twin_validate(&theirs, "read", &args).unwrap();
+            let answer = if native_side {
+                let given = rt_map(&args);
+                let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+                match exo_cli_rt::ToolSet::call(&mut ours, "read", &rt_map(&validated), Some(&native_caller), &context, &session) {
+                    Some(Ok(value)) => twin_value(&value),
+                    Some(Err(e)) => {
+                        report.push_str(&format!("error {}\n", exo_json_rt::to_string(&e.to_json())));
+                        keep("carry.txt", &report);
+                        panic!("native read")
+                    }
+                    None => panic!("native read: none"),
+                }
+            } else {
+                match twin_tools.run("read", &validated, &args, Some(&twin_caller), None, &twin_dir, &config) {
+                    Some(Ok(value)) => value,
+                    Some(Err(e)) => {
+                        report.push_str(&format!("error {}\n", exo_json::to_string(&e.to_json())));
+                        keep("carry.txt", &report);
+                        panic!("twin read")
+                    }
+                    None => panic!("twin read: none"),
+                }
+            };
+            let served = exo_tools::readset::collect(&answer);
+            match served.notes.iter().next() {
+                Some(note) => checksums.push(note.2.clone()),
+                None => checksums.push(String::new()),
+            }
+        }
+        report.push_str(&format!("round {round} checksums {checksums:?}\n"));
+        keep("carry.txt", &report);
+        for (i, native_side) in [true, false].into_iter().enumerate() {
+            let text = format!(
+                r#"{{"vault":"person/alex","note":"decisions/ledger.md","expected_checksum":"{}","observations":[{{"category":"decision","text":"round {round}","provenance":"stated","unsourced":"a test"}}],"verbosity":"detailed"}}"#,
+                checksums[i]
+            );
+            let Value::Object(args) = exo_json::parse(&text).unwrap() else { panic!("not an object") };
+            let validated = twin_validate(&theirs, "note_append", &args).unwrap();
+            let outcome = if native_side {
+                let given = rt_map(&args);
+                let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+                match exo_cli_rt::ToolSet::call(&mut ours, "note_append", &rt_map(&validated), Some(&native_caller), &context, &session) {
+                    Some(Ok(value)) => write_shape(&twin_value(&value)),
+                    Some(Err(e)) => format!("error {}", exo_json::to_string(&twin_error(&e).to_json())),
+                    None => "none".to_string(),
+                }
+            } else {
+                match twin_tools.run("note_append", &validated, &args, Some(&twin_caller), None, &twin_dir, &config) {
+                    Some(Ok(value)) => write_shape(&value),
+                    Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+                    None => "none".to_string(),
+                }
+            };
+            report.push_str(&format!("round {round} native {native_side}: {outcome}\n"));
+            keep("carry.txt", &report);
+            if native_side {
+                shapes.push((outcome, String::new()));
+            } else if let Some(last) = shapes.last_mut() {
+                last.1 = outcome;
+            }
+        }
+    }
+    assert_eq!(shapes.len(), 2);
+    for (round, (native, twin)) in shapes.iter().enumerate() {
+        assert_eq!(native, twin, "{report}");
+        assert!(native.starts_with(&format!("seq {}", round + 1)), "{report}");
+    }
+    let _ = std::fs::remove_dir_all(&native_dir);
+    let _ = std::fs::remove_dir_all(&twin_dir);
+}

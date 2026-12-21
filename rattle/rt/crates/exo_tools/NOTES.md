@@ -55,7 +55,8 @@ stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and `exo_regex_rt`.)
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
 `exo_access_rt` (its types). The native dispatch (`tools.rt`) and its helpers need
 `exo_cli_rt` (its answer cut, `fit_or_size`), `exo_write_rt` (the `ReadSet` a session
-keeps, and `random_hex` for the session id), `exo_git_rt` (object ids) and
+keeps, and `random_hex` for the session id), `exo_access_rt` (`OsRandom`) and
+`exo_hash_rt` (the digest a session id falls back on), `exo_git_rt` (object ids) and
 `exo_vault_rt` (anchors), all native. Then come the Rust-dialect crates that are the
 tools themselves:
 `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements, through which its
@@ -216,7 +217,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 25 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 26 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -327,6 +328,13 @@ through their JSON text, which both JSON crates print alike. The tests are:
 - **`the_answer_is_sorted_and_cut_as_the_twin_does`.** `answer::finish` against the
   twin's sort and `exo_cli::fit::fit_or_size`: an answer that fits, two that are cut,
   and one that cannot fit, whose error must print as the twin's.
+- **`a_session_carries_its_writes_and_reads_as_the_twin`.** One session through
+  `Source`'s `Set` and one through the twin's `Tools`, each on a root of its own, with
+  a local caller: a read, then a `note_append` citing the checksum read, twice. The
+  writes must be numbered 1 and 2 in both (the write count and the twin's write-log
+  state carry from call to call), and each write's note, vault, author, number of
+  lines and recorded read set (`served`) must match. That is the read set reaching
+  the twin's `note_append` through `delegate`.
 - **`the_call_reads_its_arguments_as_the_twin_does`.** Every accessor of `call::Call`
   against the twin's `Call` on the same arguments, including values past `u32`,
   negative numbers, non-strings in a string list, and absent keys.
