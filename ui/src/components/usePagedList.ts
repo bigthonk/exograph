@@ -1,0 +1,177 @@
+// A list the server answers a page at a time (the Review Inbox, Agent Activity): the
+// first page for a query, More to follow the cursor, a quiet refresh while a write is
+// being indexed, and the `cursor_expired` rule of design spec section 9 (start the
+// listing again from the first page, and say so). Owned by the review and activity
+// views.
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { ApiError } from '../api/client';
+
+/** One page of a listing, as the read routes answer. */
+export interface ListPage<T> {
+  items: T[];
+  more: boolean;
+  cursor?: string | undefined;
+  /** For a queue: how many items it holds in all. */
+  total?: number | undefined;
+  /** The server shortened something to the byte cap. */
+  cut?: boolean | undefined;
+}
+
+/** Fetches one page: from `cursor`, or the first page; `limit` only for a refresh. */
+export type FetchPage<Q, T> = (
+  query: Q,
+  page: { cursor?: string; limit?: number },
+  signal: AbortSignal,
+) => Promise<ListPage<T>>;
+
+export interface PagedList<T> {
+  items: T[];
+  total: number | undefined;
+  more: boolean;
+  cut: boolean;
+  /** The first page is on its way (a refresh and More do not count). */
+  loading: boolean;
+  /** More is on its way. */
+  loadingMore: boolean;
+  /** Why the latest fetch failed. */
+  error: ApiError | undefined;
+  /** The listing started over because its cursor expired. */
+  restarted: boolean;
+  loadMore: () => void;
+  /** Fetches the first page again, showing the loading state. */
+  reload: () => void;
+  /** Fetches again as many items as are shown, keeping them on screen meanwhile. */
+  refresh: () => void;
+}
+
+interface Ask {
+  key: string | null;
+  n: number;
+  mode: 'first' | 'more' | 'refresh';
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+interface Settled<T> {
+  key: string;
+  n: number;
+  items: T[];
+  more: boolean;
+  cursor: string | undefined;
+  total: number | undefined;
+  cut: boolean;
+  error: ApiError | undefined;
+  restarted: boolean;
+}
+
+function asApiError(error: unknown): ApiError {
+  return error instanceof ApiError
+    ? error
+    : new ApiError(0, 'internal', error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * Pages through `fetch` for `query`; a null query fetches nothing. `maxLimit` bounds a
+ * refresh: it asks for as many items as are shown, up to that.
+ */
+export function usePagedList<Q, T>(
+  query: Q | null,
+  fetch: FetchPage<Q, T>,
+  { maxLimit = 200 }: { maxLimit?: number } = {},
+): PagedList<T> {
+  const key = query === null ? null : JSON.stringify(query);
+  const [ask, setAsk] = useState<Ask>({ key, n: 0, mode: 'first' });
+  if (ask.key !== key) setAsk({ key, n: ask.n + 1, mode: 'first' });
+  const [settled, setSettled] = useState<Settled<T> | null>(null);
+
+  useEffect(() => {
+    if (ask.key === null || ask.key !== key) return;
+    const controller = new AbortController();
+    const q = JSON.parse(ask.key) as Q;
+    const page: { cursor?: string; limit?: number } = {};
+    if (ask.cursor !== undefined) page.cursor = ask.cursor;
+    if (ask.limit !== undefined) page.limit = ask.limit;
+    const askKey = ask.key;
+    fetch(q, page, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        setSettled((prev) => {
+          const same = prev?.key === askKey;
+          return {
+            key: askKey,
+            n: ask.n,
+            items: ask.mode === 'more' && same ? [...prev.items, ...result.items] : result.items,
+            more: result.more,
+            cursor: result.cursor,
+            total: result.total,
+            cut: Boolean(result.cut) || (ask.mode === 'more' && same && prev.cut),
+            error: undefined,
+            restarted: ask.mode === 'more' ? false : same && ask.mode === 'first' && prev.restarted,
+          };
+        });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const failure = asApiError(error);
+        if (failure.code === 'cursor_expired' && ask.mode === 'more') {
+          // Start again from the first page, and say so (spec 9).
+          setSettled((prev) =>
+            prev?.key === askKey ? { ...prev, restarted: true, error: undefined } : prev,
+          );
+          setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'first' }));
+          return;
+        }
+        setSettled((prev) => ({
+          key: askKey,
+          n: ask.n,
+          items: prev?.key === askKey ? prev.items : [],
+          more: prev?.key === askKey ? prev.more : false,
+          cursor: prev?.key === askKey ? prev.cursor : undefined,
+          total: prev?.key === askKey ? prev.total : undefined,
+          cut: prev?.key === askKey ? prev.cut : false,
+          error: failure,
+          restarted: false,
+        }));
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [ask, key, fetch]);
+
+  const current = settled?.key === key ? settled : null;
+  const shown = current?.items.length ?? 0;
+  const cursor = current?.cursor;
+  const loadMore = useCallback(() => {
+    if (!cursor) return;
+    setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'more', cursor }));
+  }, [cursor]);
+  const reload = useCallback(() => {
+    setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'first' }));
+  }, []);
+  const refresh = useCallback(() => {
+    setAsk((a) => ({
+      key: a.key,
+      n: a.n + 1,
+      mode: 'refresh',
+      limit: Math.min(Math.max(shown, 1), maxLimit),
+    }));
+  }, [shown, maxLimit]);
+
+  const pending = key !== null && current?.n !== ask.n;
+  return {
+    items: current?.items ?? [],
+    total: current?.total,
+    more: current?.more ?? false,
+    cut: current?.cut ?? false,
+    loading: pending && ask.mode === 'first',
+    loadingMore: pending && ask.mode === 'more',
+    error: pending && ask.mode !== 'refresh' ? undefined : current?.error,
+    restarted: current?.restarted ?? false,
+    loadMore,
+    reload,
+    refresh,
+  };
+}
