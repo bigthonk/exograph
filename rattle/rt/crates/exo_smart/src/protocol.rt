@@ -20,6 +20,7 @@ const MAX_CAPABILITIES: usize = 1000;
 #[total]
 fn is_listable_name(name: &str) -> bool
     ensures { result ≡ true → (0 < length name.now) × (length name.now ≤ 4096) }
+    ensures exact { result ≡ specs.listable name.now }
 {
     if name.is_empty() || name.len() > MAX_REF_NAME {
         return false;
@@ -72,6 +73,7 @@ fn too_large(why: &str) -> FetchError {
 #[total]
 pub fn is_oid(s: &str) -> bool
     ensures { result ≡ true → length s.now ≡ 40 }
+    ensures exact { result ≡ specs.oid_text s.now }
 {
     if s.len() != 40 {
         return false;
@@ -250,6 +252,7 @@ fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
     ensures named {
         (r : _) → result ≡ Ok r → (0 < length r.0.name) × (length r.0.name ≤ 4096)
     }
+    ensures shaped { (r : _) → result ≡ Ok r → specs.ref_shaped r.0 ≡ true }
 {
     let mut words = line.split(' ');
     let id = words.next().unwrap_or("");
@@ -290,7 +293,10 @@ fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
 
 /// Reads an `ls-refs` response: one line per ref, then a flush.
 #[total]
-pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, FetchError> {
+pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, FetchError>
+    ensures bounded { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ 1000000 }
+    ensures shaped { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → specs.all_shaped refs ≡ true }
+{
     ls_refs_response_within(body, MAX_REFS, MAX_REFS_BYTES)
 }
 
@@ -302,6 +308,7 @@ pub fn ls_refs_response_within<R: Read + Drop>(
     max_bytes: usize,
 ) -> Result<Vec<RemoteRef>, FetchError>
     ensures { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ max_refs }
+    ensures shaped { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → specs.all_shaped refs ≡ true }
 {
     let mut r = PktReader::new(body);
     let mut refs: Vec<RemoteRef> = Vec::new();

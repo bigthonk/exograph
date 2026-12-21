@@ -64,6 +64,35 @@ the stream readers included.
   ends with exactly those bytes appended; for a generic stream whose members are the
   default `⊤` it names no bytes (see Library gaps).
 
+**What `ls-refs` returns and sends (`src/protocol.rt`, `src/lib.rt`; `specs/Refs.antt`,
+`specs/Http.antt`).**
+
+- `is_oid` equals the spec `oid_text` (40 lower-case hex digits), and
+  `is_listable_name` equals `listable` (1 to 4096 bytes, none below a space, no DEL).
+- `ref_line`'s `shaped`: an accepted line's ref is `ref_shaped`: its name is
+  `listable`, its id (none for `unborn`) and its peeled id are `oid_text`, and its
+  symref target is `listable`.
+- `ls_refs_response_within`'s `shaped`: every ref returned is `ref_shaped`
+  (`all_shaped`), besides at most `max_refs` of them. `ls_refs_response` carries both,
+  with `MAX_REFS` (1,000,000) as the bound (`bounded`).
+- `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: a stream went through one
+  successful `write_all` of exactly `request_of` with the method `POST`, the target
+  `<repo path>/git-upload-pack`, the accepted type `application/x-git-upload-pack-result`,
+  the URL's credentials and the body with its type
+  `application/x-git-upload-pack-request`, then one successful `flush`. Like
+  `write_request`'s `sent`, it is stated with the connector's stream's own
+  `write_all_gives` and `flush_gives`, so for a stream whose members are the default
+  `⊤` it names no bytes, and it does not say the stream is the one the connector
+  returned (no contract names `connect`'s result).
+- `Remote::ls_refs` carries `bounded`, `shaped` and `sent`, the last with the body
+  `ls_refs_of` the advertised `object-format` and `unborn` and the prefixes: the
+  request is exactly the `ls-refs` command for those prefixes.
+- `Body`'s `Read` sets `read_gives` to `reads_at_most` (std's `AtMost`): each `read` of
+  a response body gives at most as many bytes as it was lent, whatever its inner
+  stream claims (an inner count above the room is an error, as before). This is the
+  first `Read` in the crate with a defined `read_gives`; it bounds counts and does not
+  name the bytes.
+
 **URLs (`src/url.rt`, `src/lib.rt`; `specs/Url.antt`, `specs/Dots.antt`,
 `specs/Location.antt`).**
 
@@ -158,7 +187,11 @@ a URL redirected to another host; and, for this round, `/.` moved instead of dro
 `drop_segment` keeping the `/`, `/..` at the end leaving no `/`, `/info` for `/info/`,
 `redact` writing the userinfo after `://`, or the whole userinfo without a scheme, or
 cutting at the first `@`, `is_absolute` not stopping at the first `/`, and `fill` not
-counting its interrupted reads (no measure).
+counting its interrupted reads (no measure); and, for the `ls-refs` contracts, a
+peeled id kept with its `peeled:` prefix, `ls_refs` sending the request without its
+prefixes, `post` sending to `/info/refs?service=git-upload-pack`, `g` taken as a hex
+digit in `is_oid`, a finished chunked body claiming 2 bytes, and `ls_refs_response`
+allowing `MAX_REFS + 1` refs.
 
 ## Open goals
 
@@ -186,11 +219,14 @@ counting its interrupted reads (no measure).
   contracts. What `redact` hides follows from `redacted_of`, not from a separate
   clause: with a scheme, nothing between `://` and the last `@`; without one, the
   password after the login's `:` (the login itself, an ssh user, stays).
-- `capabilities` and `ls_refs_response(_within)` are total, but say only what their
-  clauses say (`ls_refs_response_within`: at most `max_refs` refs). Their lines go
-  through `capability` and `ref_line`, which are total but also say little: once set,
-  the `ls-refs` and `fetch` flags stay set (`fetch_kept`, `ls_refs_kept`), and an
-  accepted ref name is 1 to 4096 bytes (`named`). The parse itself is covered by the
+- `capabilities` says only what its clauses say: once set, the `ls-refs` and `fetch`
+  flags stay set (`fetch_kept`, `ls_refs_kept`).
+- That the refs `ls_refs_response` returns are the response's ref lines, in order (one
+  `RemoteRef` per line, with the symref target and peeled id the line names). The
+  contracts give the count bound and each ref's shape, not which refs. Stating it
+  needs a pure spec of the `ls-refs` body, the bytes `PktReader` reads through its
+  buffer, and a relation that chains a stream's reads (as `Wrote` chains writes); that
+  is the next work, in its own changes. The parse itself is covered by the
   differential tests.
 
 ## Differences from the twin
@@ -256,8 +292,8 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,770 lines (contracts and comments included), with 580 lines of
-specs and 785 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+The library is about 2,810 lines (contracts and comments included), with 660 lines of
+specs and 865 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
 tests are 2,320 lines. As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
@@ -271,7 +307,9 @@ own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 - `Read::read` has no contract that bounds the count it returns, so each read whose
   count is used (`fill`, `read_response`, `Body::raw`) is checked against the room
   lent. The first-byte read of `PktReader::next` only asks for a count above 0, as the
-  twin does; the byte is in `head[0]` whatever the count.
+  twin does; the byte is in `head[0]` whatever the count. `Body`'s own `read` now
+  states the bound (`reads_at_most`), but `PktReader` is generic over its stream, so it
+  keeps its check.
 - `SystemTime::now` is `#[unconfined]` (`library/std/src/time/system.rt`), so the
   `Read` and `Write` impls of the timed TCP stream are `#[unconfined]`.
 - `exo_tls_rt`'s `TlsStream::connect`, `Read`/`Write` and `TlsError` formatting are

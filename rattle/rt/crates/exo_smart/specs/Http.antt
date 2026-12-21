@@ -3,9 +3,10 @@
 from Prim.Native.Nat use ℕ
 from native.List use length
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, true, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌
+    Bool, List, None, Ok, Option, Some, [], cond, eqb, false, ltb, true, ◌≡◌, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌
 from RattleOwnership.References use RefValue
 from Rattle.exo_smart_rt.specs.Url use decimal
+from Rattle.std.specs.System.Io.Streams use Answer, AtMost, Giving, Writing
 
 -- The base64 alphabet (RFC 4648, section 4): the byte for a 6-bit value.
 abbrev pub b64 : ℕ → ℕ
@@ -67,3 +68,36 @@ request_of host method target accept credentials body =
       ++ accept
       ++ [ 13, 10, 71, 105, 116, 45, 80, 114, 111, 116, 111, 99, 111, 108, 58, 32, 118, 101, 114, 115, 105, 111, 110, 61, 50, 13, 10, 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 58, 32, 99, 108, 111, 115, 101, 13, 10 ] in
   with_body (with_type (with_auth start credentials) body ++ [ 13, 10 ]) body
+
+-- What `Remote`'s commands send: `POST <repo>/git-upload-pack`, accepting and carrying
+-- the upload-pack media types.
+abbrev pub post_method : List ℕ
+post_method = [ 80, 79, 83, 84 ]
+
+abbrev pub upload_pack : List ℕ
+upload_pack = [ 47, 103, 105, 116, 45, 117, 112, 108, 111, 97, 100, 45, 112, 97, 99, 107 ]
+
+abbrev pub result_type : List ℕ
+result_type = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 120, 45, 103, 105, 116, 45, 117, 112, 108, 111, 97, 100, 45, 112, 97, 99, 107, 45, 114, 101, 115, 117, 108, 116 ]
+
+abbrev pub request_type : List ℕ
+request_type = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 120, 45, 103, 105, 116, 45, 117, 112, 108, 111, 97, 100, 45, 112, 97, 99, 107, 45, 114, 101, 113, 117, 101, 115, 116 ]
+
+-- A stream went from `before` through one successful `write_all` of a command request
+-- (`POST <path>/git-upload-pack` to `host`, with `credentials`, carrying `body`), then
+-- one successful `flush`, as the stream's own `write_all_gives` and `flush_gives` tell
+-- it: with the default `⊤` of a generic stream it names no bytes.
+abbrev pub Posted :
+    {S : Type 0} → Writing S (Unit {0}) → Giving S (Unit {0})
+    → (host path : List ℕ) → Option (List ℕ) → (body : List ℕ) → Type 0
+Posted writes flushes host path credentials body =
+  (before : _) × (written : _) × (after : _) × (typed : RefValue (List ℕ) × RefValue (List ℕ))
+  × writes before
+      (request_of host post_method (path ++ upload_pack) result_type credentials (Some typed))
+      (Ok tt) written
+  × flushes written (Ok tt) after
+  × (typed.0.now ≡ request_type) × (typed.1.now ≡ body)
+
+-- A read of a response body: it gives at most as many bytes as it was lent.
+abbrev pub reads_at_most : List ℕ → Answer ℕ → Type 0
+reads_at_most lent result = AtMost lent result
