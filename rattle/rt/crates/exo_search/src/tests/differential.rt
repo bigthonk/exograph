@@ -9,6 +9,10 @@
 //! random text from every start; the argument rules at each of their edges; and the
 //! compiled pattern, its literal and its required literals for every query of the corpus.
 //! The generator is the twin's xorshift with fixed seeds, so a failure repeats.
+//!
+//! This crate's `Pattern`, `MemSource` and ranked rows are `exo_text_rt`'s. The twin's
+//! are the Rust `exo_text` types. The helpers below copy fields across that split and
+//! compare the copies, so a search of one crate is judged against the other.
 
 #![dialect(Rust)]
 
@@ -16,9 +20,11 @@ use std::collections::BTreeMap;
 
 use exo_code::{BlobSource, Inputs};
 use exo_git::{Kind, Oid, Repo, hash_object, loose_path};
-use exo_text::plan::{Pattern, SearchMode, query_words as twin_query_words};
-use exo_text::rank::{CodeSearch, FileLine, FileMatch, GroupBy, Ranked, SymSpan};
-use exo_text::store::MemSource;
+use exo_text::plan::query_words as twin_query_words;
+use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::rank::{CodeSearch, FileLine, FileMatch, Group, GroupBy, Ranked, SymSpan};
+use exo_text_rt::store::MemSource;
+use exo_text_rt::verify::{LineMatch, TextMatch};
 
 use crate::tests::fixture::{code_fixture, corpus, queries, texts};
 use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern};
@@ -26,12 +32,135 @@ use crate::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// The twin's mode of this crate's.
+#[partial]
+#[unconfined]
+fn twin_mode(mode: SearchMode) -> exo_text::plan::SearchMode {
+    match mode {
+        SearchMode::Words => exo_text::plan::SearchMode::Words,
+        SearchMode::Literal => exo_text::plan::SearchMode::Literal,
+        SearchMode::Regex => exo_text::plan::SearchMode::Regex,
+    }
+}
+
+/// The twin's pattern of this crate's.
+#[partial]
+#[unconfined]
+fn twin_pattern(p: &Pattern) -> exo_text::plan::Pattern {
+    exo_text::plan::Pattern {
+        query: p.query.clone(),
+        mode: twin_mode(p.mode),
+        case_sensitive: p.case_sensitive,
+    }
+}
+
+/// The twin's grouping of this crate's.
+#[partial]
+#[unconfined]
+fn twin_group(by: GroupBy) -> exo_text::rank::GroupBy {
+    match by {
+        GroupBy::Repo => exo_text::rank::GroupBy::Repo,
+        GroupBy::Path => exo_text::rank::GroupBy::Path,
+        GroupBy::Lang => exo_text::rank::GroupBy::Lang,
+        GroupBy::Kind => exo_text::rank::GroupBy::Kind,
+    }
+}
+
+/// The twin's symbol span of this crate's.
+#[partial]
+#[unconfined]
+fn twin_sym(sym: &SymSpan) -> exo_text::rank::SymSpan {
+    exo_text::rank::SymSpan {
+        local_id: sym.local_id,
+        kind: sym.kind.clone(),
+        name: sym.name.clone(),
+        qname: sym.qname.clone(),
+        start_line: sym.start_line,
+        end_line: sym.end_line,
+        signature: sym.signature.clone(),
+    }
+}
+
+/// The twin's matching line of this crate's.
+#[partial]
+#[unconfined]
+fn twin_line_match(m: &LineMatch) -> exo_text::verify::LineMatch {
+    exo_text::verify::LineMatch { line: m.line, terms: m.terms }
+}
+
+/// The twin's file line of this crate's.
+#[partial]
+#[unconfined]
+fn twin_file_line(line: &FileLine) -> exo_text::rank::FileLine {
+    exo_text::rank::FileLine {
+        line: line.line,
+        terms: line.terms,
+        def: line.def,
+        named: line.named,
+        symbol: line.symbol,
+    }
+}
+
+/// The twin's file match of this crate's.
+#[partial]
+#[unconfined]
+fn twin_file(file: &FileMatch) -> exo_text::rank::FileMatch {
+    let mut lines = Vec::new();
+    let mut i = 0;
+    while i < file.lines.len() {
+        lines.push(twin_file_line(&file.lines[i]));
+        i += 1;
+    }
+    let mut symbols = Vec::new();
+    let mut s = 0;
+    while s < file.symbols.len() {
+        symbols.push(twin_sym(&file.symbols[s]));
+        s += 1;
+    }
+    exo_text::rank::FileMatch {
+        path: file.path.clone(),
+        lang: file.lang.clone(),
+        total_lines: file.total_lines,
+        term_lines: file.term_lines.clone(),
+        lines,
+        symbols,
+        name_terms: file.name_terms,
+        path_terms: file.path_terms,
+    }
+}
+
+/// The twin's search of this crate's.
+#[partial]
+#[unconfined]
+fn twin_search_of(search: &CodeSearch) -> exo_text::rank::CodeSearch {
+    let mut files = Vec::new();
+    let mut i = 0;
+    while i < search.files.len() {
+        files.push(twin_file(&search.files[i]));
+        i += 1;
+    }
+    exo_text::rank::CodeSearch { repo: search.repo.clone(), terms: search.terms, files }
+}
+
+/// The twin's searches of this crate's.
+#[partial]
+#[unconfined]
+fn twin_searches(searches: &[CodeSearch]) -> Vec<exo_text::rank::CodeSearch> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < searches.len() {
+        out.push(twin_search_of(&searches[i]));
+        i += 1;
+    }
+    out
+}
+
 /// Both indexes of one commit: ours and the twin's, over the same contents.
 #[partial]
 #[unconfined]
 fn both_indexes(
     files: &BTreeMap<String, Vec<u8>>,
-) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<MemSource>) {
+) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<exo_text::store::MemSource>) {
     let (mut blobs, inputs) = commit_of(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let (text, stats) = memory_index(&inputs, &mut blobs).unwrap();
     let (twin_text, twin_stats) = exo_search::memory_index(&inputs, &mut blobs).unwrap();
@@ -96,7 +225,7 @@ fn same_result(
             assert!(a.next_offset == b.next_offset, "{what}: next_offset");
             assert!(a.total == b.total, "{what}: total {} against {}", a.total, b.total);
             same_stats(&a.stats, &b.stats);
-            assert!(a.groups == b.groups, "{what}: groups");
+            same_groups(&a.groups, &b.groups, what);
             match (&a.hits, &b.hits) {
                 (Some(x), Some(y)) => {
                     assert!(x.len() == y.len(), "{what}: page length");
@@ -115,22 +244,94 @@ fn same_result(
     }
 }
 
+/// Groups of one page, field by field. The two crates' `Group` types differ.
+#[partial]
+#[unconfined]
+fn same_groups(a: &Option<Vec<Group>>, b: &Option<Vec<exo_text::rank::Group>>, what: &str) {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            assert!(x.len() == y.len(), "{what}: group length");
+            let mut k = 0;
+            while k < x.len() {
+                assert!(x[k].key == y[k].key && x[k].count == y[k].count, "{what}: group {k}");
+                k += 1;
+            }
+        }
+        (None, None) => {}
+        _ => panic!("{what}: groups against hits"),
+    }
+}
+
 /// The same call through both crates.
 #[partial]
 #[unconfined]
 fn twin_request(r: &Request) -> exo_search::Request {
     exo_search::Request {
         query: exo_search::CodeQuery {
-            pattern: r.query.pattern.clone(),
+            pattern: twin_pattern(&r.query.pattern),
             path: r.query.path.clone(),
             langs: r.query.langs.clone(),
             kinds: r.query.kinds.clone(),
         },
-        group_by: r.group_by,
+        group_by: match r.group_by {
+            Some(by) => Some(twin_group(by)),
+            None => None,
+        },
         limit: r.limit,
         offset: r.offset,
         detailed: r.detailed,
         literal_fast_path: r.literal_fast_path,
+    }
+}
+
+/// One text match of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_text_match(a: &Option<TextMatch>, b: &Option<exo_text::verify::TextMatch>, what: &str) {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            assert!(x.term_lines == y.term_lines, "{what}: term_lines");
+            assert!(x.lines.len() == y.lines.len(), "{what}: line count");
+            let mut k = 0;
+            while k < x.lines.len() {
+                assert!(x.lines[k].line == y.lines[k].line && x.lines[k].terms == y.lines[k].terms, "{what}: line {k}");
+                k += 1;
+            }
+        }
+        (None, None) => {}
+        _ => panic!("{what}: one text matched and the other did not"),
+    }
+}
+
+/// One collected search of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_code_search(a: &CodeSearch, b: &exo_text::rank::CodeSearch, what: &str) {
+    assert!(a.repo == b.repo && a.terms == b.terms, "{what}: search");
+    assert!(a.files.len() == b.files.len(), "{what}: files");
+    let mut f = 0;
+    while f < a.files.len() {
+        let x = &a.files[f];
+        let y = &b.files[f];
+        assert!(x.path == y.path && x.lang == y.lang && x.total_lines == y.total_lines, "{what}: file {f}");
+        assert!(x.term_lines == y.term_lines && x.name_terms == y.name_terms && x.path_terms == y.path_terms, "{what}: file terms {f}");
+        assert!(x.lines.len() == y.lines.len() && x.symbols.len() == y.symbols.len(), "{what}: file rows {f}");
+        let mut k = 0;
+        while k < x.lines.len() {
+            let p = &x.lines[k];
+            let q = &y.lines[k];
+            assert!(p.line == q.line && p.terms == q.terms && p.def == q.def && p.named == q.named && p.symbol == q.symbol, "{what}: file line {f}.{k}");
+            k += 1;
+        }
+        let mut s = 0;
+        while s < x.symbols.len() {
+            let p = &x.symbols[s];
+            let q = &y.symbols[s];
+            assert!(p.local_id == q.local_id && p.kind == q.kind && p.name == q.name && p.qname == q.qname, "{what}: symbol {f}.{s}");
+            assert!(p.start_line == q.start_line && p.end_line == q.end_line && p.signature == q.signature, "{what}: symbol span {f}.{s}");
+            s += 1;
+        }
+        f += 1;
     }
 }
 
@@ -139,7 +340,7 @@ fn twin_request(r: &Request) -> exo_search::Request {
 fn compare_search(
     blobs: &mut MemBlobs,
     ours: &mut CodeIndex<MemSource>,
-    twin: &mut exo_search::CodeIndex<MemSource>,
+    twin: &mut exo_search::CodeIndex<exo_text::store::MemSource>,
     request: &Request,
 ) -> usize {
     let a = search(ours, blobs, request);
@@ -284,12 +485,24 @@ fn tie_searches(rng: &mut Rng) -> Vec<CodeSearch> {
 
 #[partial]
 #[unconfined]
-fn same_ranked(a: &[Ranked], b: &[Ranked]) {
+fn same_ranked(a: &[Ranked], b: &[exo_text::rank::Ranked]) {
     assert!(a.len() == b.len());
     let mut k = 0;
     while k < a.len() {
         assert!(a[k].search == b[k].search && a[k].file == b[k].file && a[k].line == b[k].line, "at {k}");
         assert!(a[k].score.to_bits() == b[k].score.to_bits(), "score at {k}");
+        k += 1;
+    }
+}
+
+/// Group counts of this crate against the twin's, field by field.
+#[partial]
+#[unconfined]
+fn same_group_list(a: &[Group], b: &[exo_text::rank::Group]) {
+    assert!(a.len() == b.len());
+    let mut k = 0;
+    while k < a.len() {
+        assert!(a[k].key == b[k].key && a[k].count == b[k].count, "group {k}");
         k += 1;
     }
 }
@@ -302,12 +515,13 @@ fn the_order_and_the_groups_agree() {
     let mut rng = Rng(0x5EED);
     for _ in 0..400 {
         let searches = tie_searches(&mut rng);
-        same_ranked(&order(&searches), &exo_search::order(&searches));
+        let twin = twin_searches(&searches);
+        same_ranked(&order(&searches), &exo_search::order(&twin));
         for by in [GroupBy::Path, GroupBy::Lang, GroupBy::Kind, GroupBy::Repo] {
-            assert!(group_counts(&searches, by) == exo_search::group_counts(&searches, by));
+            same_group_list(&group_counts(&searches, by), &exo_search::group_counts(&twin, twin_group(by)));
         }
     }
-    same_ranked(&order(&[]), &exo_search::order(&[]));
+    same_ranked(&order(&[]), &exo_search::order(&[] as &[exo_text::rank::CodeSearch]));
     // The searches of the corpus.
     let files = corpus(&mut Rng(3));
     let (mut blobs, mut ours, mut twin) = both_indexes(&files);
@@ -316,16 +530,70 @@ fn the_order_and_the_groups_agree() {
             Ok(m) => m,
             Err(_) => continue,
         };
-        let twin_matcher = exo_search::Matcher::new(&p).unwrap();
+        let twin_matcher = exo_search::Matcher::new(&twin_pattern(&p)).unwrap();
         let query = CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
-        let twin_query = exo_search::CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
+        let twin_query = exo_search::CodeQuery { pattern: twin_pattern(&p), path: None, langs: Vec::new(), kinds: Vec::new() };
         let a = collect(&mut ours, &mut blobs, &query, &matcher).unwrap();
         let b = exo_search::collect(&mut twin, &mut blobs, &twin_query, &twin_matcher).unwrap();
-        assert!(a.search == b.search && a.blobs == b.blobs && a.commit == b.commit, "{p:?}");
+        same_code_search(&a.search, &b.search, &format!("{p:?}"));
+        assert!(a.blobs == b.blobs && a.commit == b.commit, "{p:?}");
         same_stats(&a.stats, &b.stats);
-        let searches = [a.search.clone(), b.search.clone()];
-        same_ranked(&order(&searches), &exo_search::order(&searches));
+        let searches = [a.search.clone(), twin_search_of_as_ours(&b.search)];
+        let twin_pair = twin_searches(&searches);
+        same_ranked(&order(&searches), &exo_search::order(&twin_pair));
     }
+}
+
+/// A twin search copied back into this crate's type, so both collected searches can
+/// be ranked together the way the original test ranked them.
+#[partial]
+#[unconfined]
+fn twin_search_of_as_ours(search: &exo_text::rank::CodeSearch) -> CodeSearch {
+    let mut files = Vec::new();
+    let mut f = 0;
+    while f < search.files.len() {
+        let file = &search.files[f];
+        let mut lines = Vec::new();
+        let mut k = 0;
+        while k < file.lines.len() {
+            let line = &file.lines[k];
+            lines.push(FileLine {
+                line: line.line,
+                terms: line.terms,
+                def: line.def,
+                named: line.named,
+                symbol: line.symbol,
+            });
+            k += 1;
+        }
+        let mut symbols = Vec::new();
+        let mut s = 0;
+        while s < file.symbols.len() {
+            let sym = &file.symbols[s];
+            symbols.push(SymSpan {
+                local_id: sym.local_id,
+                kind: sym.kind.clone(),
+                name: sym.name.clone(),
+                qname: sym.qname.clone(),
+                start_line: sym.start_line,
+                end_line: sym.end_line,
+                signature: sym.signature.clone(),
+            });
+            s += 1;
+        }
+        files.push(FileMatch {
+            path: file.path.clone(),
+            lang: file.lang.clone(),
+            total_lines: file.total_lines,
+            term_lines: file.term_lines.clone(),
+            lines,
+            symbols,
+            name_terms: file.name_terms,
+            path_terms: file.path_terms,
+        });
+        f += 1;
+    }
+    CodeSearch { repo: search.repo.clone(), terms: search.terms, files }
 }
 
 /// Scores as shares, bit for bit, at the edges.
@@ -527,7 +795,7 @@ fn compiled_patterns_agree() {
     for p in &all {
         let words = query_words(&p.query);
         assert!(words == twin_query_words(&p.query), "{p:?}");
-        match (expressions(&p.query, mode_of(p.mode), p.case_sensitive), p.expressions()) {
+        match (expressions(&p.query, mode_of(p.mode), p.case_sensitive), twin_pattern(p).expressions()) {
             (Ok(a), Ok(b)) => {
                 assert!(a.len() == b.len());
                 let mut k = 0;
@@ -540,11 +808,11 @@ fn compiled_patterns_agree() {
             _ => panic!("{p:?}: expressions"),
         }
         for fast in [true, false] {
-            match (Matcher::with_options(p, fast), exo_search::Matcher::with_options(p, fast)) {
+            match (Matcher::with_options(p, fast), exo_search::Matcher::with_options(&twin_pattern(p), fast)) {
                 (Ok(a), Ok(b)) => {
                     assert!(a.terms() == b.terms() && a.literal_terms() == b.literal_terms(), "{p:?}");
                     for (_, text) in texts(&files) {
-                        assert!(a.match_text(text) == b.match_text(text), "{p:?}");
+                        same_text_match(&a.match_text(text), &b.match_text(text), &format!("{p:?}"));
                     }
                     for s in ["src/price.rs", "price", "", "PRICE quote"] {
                         assert!(a.terms_matching(s) == b.terms_matching(s));
@@ -675,22 +943,49 @@ fn annotations_agree() {
                 });
             }
         }
-        let lines = exo_text::verify::split_lines(text);
+        let lines = exo_text_rt::verify::split_lines(text);
         for sym in &symbols {
-            assert!(definition_line(sym, &lines) == exo_search::definition_line(sym, &lines));
+            assert!(definition_line(sym, &lines) == exo_search::definition_line(&twin_sym(sym), &lines));
         }
         for q in ["price", "q", "Quote", "fn", "e"] {
             let p = pattern(q, SearchMode::Literal, false);
             let m = Matcher::new(&p).unwrap();
-            let tm = exo_search::Matcher::new(&p).unwrap();
+            let tm = exo_search::Matcher::new(&twin_pattern(&p)).unwrap();
             let found = match m.match_text(text) {
                 Some(found) => found.lines,
                 None => continue,
             };
+            let mut twin_found = Vec::new();
+            let mut n = 0;
+            while n < found.len() {
+                twin_found.push(twin_line_match(&found[n]));
+                n += 1;
+            }
+            let mut twin_symbols = Vec::new();
+            let mut s = 0;
+            while s < symbols.len() {
+                twin_symbols.push(twin_sym(&symbols[s]));
+                s += 1;
+            }
             for kinds in [vec![], vec!["function".to_string()], vec!["struct".to_string(), "field".to_string()]] {
                 let a = annotate(&found, symbols.clone(), text, &kinds, &m);
-                let b = exo_search::annotate(&found, symbols.clone(), text, &kinds, &tm);
-                assert!(a == b, "{path} {q}");
+                let b = exo_search::annotate(&twin_found, twin_symbols.clone(), text, &kinds, &tm);
+                assert!(a.0.len() == b.0.len() && a.1.len() == b.1.len(), "{path} {q}");
+                let mut k = 0;
+                while k < a.0.len() {
+                    let x = &a.0[k];
+                    let y = &b.0[k];
+                    assert!(x.line == y.line && x.terms == y.terms && x.def == y.def && x.named == y.named && x.symbol == y.symbol, "{path} {q} line {k}");
+                    k += 1;
+                }
+                let mut t = 0;
+                while t < a.1.len() {
+                    let x = &a.1[t];
+                    let y = &b.1[t];
+                    assert!(x.local_id == y.local_id && x.kind == y.kind && x.name == y.name && x.qname == y.qname, "{path} {q} symbol {t}");
+                    assert!(x.start_line == y.start_line && x.end_line == y.end_line && x.signature == y.signature, "{path} {q} span {t}");
+                    t += 1;
+                }
             }
         }
     }

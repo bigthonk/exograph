@@ -9,12 +9,12 @@
 use std::collections::BTreeMap;
 
 use exo_code::{BlobSource, TextClass, blob_id};
-use exo_regex::{Regex, escape};
-use exo_text::index::TrigramIndex;
-use exo_text::plan::{Pattern, SearchMode};
-use exo_text::rank::{GroupBy, SymSpan};
-use exo_text::store::MemSource;
-use exo_text::verify::LineMatch;
+use exo_regex_rt::{Regex, escape};
+use exo_text_rt::index::TrigramIndex;
+use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::rank::{GroupBy, SymSpan};
+use exo_text_rt::store::MemSource;
+use exo_text_rt::verify::LineMatch;
 
 use crate::collect::{CodeQuery, annotate, collect, definition_line};
 use crate::glob::PathGlob;
@@ -864,10 +864,10 @@ fn the_order_is_by_served_score_then_place_and_pages_are_slices() {
     let searches = std::slice::from_ref(&found.search);
     let ordered = order(searches);
     assert!(ordered.len() > 1000);
-    let raw = exo_text::rank::rank(searches);
+    let raw = exo_text_rt::rank::rank(searches);
     assert_eq!(raw.len(), ordered.len());
     let best = raw[0].score;
-    let place = |r: &exo_text::rank::Ranked| (found.search.files[r.file].path.clone(), found.search.files[r.file].lines[r.line].line);
+    let place = |r: &exo_text_rt::rank::Ranked| (found.search.files[r.file].path.clone(), found.search.files[r.file].lines[r.line].line);
     let mut ties = 0;
     for w in ordered.windows(2) {
         assert!(w[0].score > w[1].score || (w[0].score == w[1].score && place(&w[0]) < place(&w[1])));
@@ -1095,7 +1095,7 @@ fn the_index_directory_follows_commits() {
     assert_eq!((stats.added, stats.removed, blobs.reads - reads, opened_dir.run_count()), (0, 0, 0, 1));
 
     let request = words("price_lookup");
-    let on_disk = |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text::index::TrigramDir| {
+    let on_disk = |inputs: &exo_code::Inputs, blobs: &mut MemBlobs, dir: &exo_text_rt::index::TrigramDir| {
         let mut index = CodeIndex {
             repo: REPO.to_string(),
             commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),

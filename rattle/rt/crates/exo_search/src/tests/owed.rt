@@ -8,9 +8,9 @@
 
 use std::collections::BTreeSet;
 
-use exo_regex::{Regex, RegexBuilder, case_fold_partners};
-use exo_text::fold::fold_char;
-use exo_text::plan::{Pattern, SearchMode, plan, regex_query};
+use exo_regex_rt::{Regex, RegexBuilder, case_fold_partners};
+use exo_text_rt::fold::fold_char;
+use exo_text_rt::plan::{Pattern, SearchMode, plan, regex_query};
 
 use crate::matcher::{Matcher, engine_config};
 use crate::tests::testkit::Rng;
@@ -100,7 +100,7 @@ fn a_planned_requirement_never_rejects_a_matching_line() {
             }
             // The fast path must agree with the engine wherever it steps in.
             let fast = Matcher::new(&p).unwrap();
-            let mut scratch = exo_regex::Scratch::new();
+            let mut scratch = exo_regex_rt::Scratch::new();
             for line in &lines {
                 let is_match = regex.is_match_with(&mut scratch, line);
                 if fast.literal_terms() == 1 && !line.contains(['\n', '\r']) {
@@ -210,7 +210,7 @@ fn characters_the_regex_engine_equates_share_a_key() {
     assert!(cased.len() > 2000, "the standard library knows case pairs");
     let haystack: String = cased.iter().collect();
     let mut pairs = 0;
-    let mut scratch = exo_regex::Scratch::new();
+    let mut scratch = exo_regex_rt::Scratch::new();
     for c in &cased {
         let re = Regex::new(&format!("(?i)\\x{{{:X}}}", *c as u32)).unwrap();
         let mut equated: Vec<char> = Vec::new();
@@ -292,7 +292,7 @@ fn no_case_pair_reaches_outside_the_checked_set() {
     }
     class.push(']');
     let closure = RegexBuilder::new(&class).case_insensitive(true).build().unwrap();
-    let mut scratch = exo_regex::Scratch::new();
+    let mut scratch = exo_regex_rt::Scratch::new();
     let mut outside = 0u32;
     let mut buffer = [0u8; 4];
     for d in '\0'..=char::MAX {

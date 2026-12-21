@@ -7,8 +7,9 @@
 //! descending, then repository, path and line: two hits whose shares round to the same
 //! number are in path order even when their raw scores differ.
 //!
-//! This module calls `exo_text`, `exo_code` and `exo_graph`, whose crate roots are `.rs`
-//! files, so it is unconfined, in the Rust dialect, and `#[partial]`. The decisions are
+//! This module calls `exo_code` and `exo_graph`, whose crate roots are `.rs` files,
+//! and ranks with `exo_text_rt`, so it is unconfined, in the Rust dialect, and
+//! `#[partial]`. The decisions are
 //! the total functions of plain Rattle: `query::validate_args` reads the arguments,
 //! `order::sort_keys` puts the hits in order (proved sorted by a key that tells every
 //! two hits apart, so the order is determined), and `order::page` cuts the page.
@@ -19,10 +20,10 @@ use std::collections::BTreeMap;
 
 use exo_code::BlobSource;
 use exo_git::Oid;
-use exo_text::plan::Pattern;
-use exo_text::rank::{CodeSearch, Group, GroupBy, NO_GROUP, Ranked, groups, rank};
-use exo_text::store::Source;
-use exo_text::verify::lines_at;
+use exo_text_rt::plan::Pattern;
+use exo_text_rt::rank::{CodeSearch, Group, GroupBy, NO_GROUP, Ranked, groups, rank};
+use exo_text_rt::store::Source;
+use exo_text_rt::verify::lines_at;
 
 use crate::collect::{CodeQuery, Found, SearchStats, collect};
 use crate::index::CodeIndex;

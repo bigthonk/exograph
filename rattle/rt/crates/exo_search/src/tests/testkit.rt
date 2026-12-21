@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use exo_code::{BlobSource, Inputs, Listed, NoCache, Options, update};
 use exo_git::{Kind, Oid, hash_object};
-use exo_text::plan::{Pattern, SearchMode};
-use exo_text::store::MemSource;
+use exo_text_rt::plan::{Pattern, SearchMode};
+use exo_text_rt::store::MemSource;
 
 use crate::index::{CodeIndex, memory_index};
 

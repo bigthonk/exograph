@@ -1,9 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+use Rattle.exo_search_rt.crate.given as given
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max,
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max, ⊤,
     min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from native.List use get_or, take
 from Rattle.core.specs.Text.Str use IsBoundary
@@ -17,7 +19,11 @@ from Rattle.exo_search_rt.crate.given use
     order-group_order-given, places-path_order-given, places-dense_ranks-given, places-symbol_around-given,
     places-file_name-given, places-definition_line_of-given,
     needle-impl-Needle-find-given, query-char_count-given, query-push_decimal-given, needle-impl-Needle-matches_at-given,
-    required-weakest-given
+    needle-impl-Needle-new-given, required-weakest-given,
+    matcher-chars_of-given, matcher-regex_literal-given, matcher-required_in-given, matcher-holds_literal-given,
+    matcher-dedup_starts-given, matcher-impl-Matcher-literal_terms-given, matcher-impl-Matcher-terms_matching-given,
+    matcher-impl-Matcher-match_text-given, matcher-impl-Matcher-line_pass-given, matcher-impl-Matcher-required_pass-given,
+    matcher-impl-Matcher-whole_pass-given, matcher-impl-Matcher-with_options-given
 
 abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
 glob-segment_match = record {
@@ -193,3 +199,104 @@ required-weakest = record {
     × ((length now.literals.now - length now.each-iterator ≢ 0)
        → now.least ≡ shortest (take (length now.literals.now - length now.each-iterator) now.literals.now));
 }
+
+abbrev pub matcher-required_in-size {𝓁} : given.matcher-required_in-size-type {𝓁}
+matcher-required_in-size hir depth = depth
+
+abbrev pub needle-impl-Needle-new {𝓁} : needle-impl-Needle-new-given {𝓁, _}
+needle-impl-Needle-new = record {
+  loop-c = λ now. ⊤;
+  partners = λ now. now.k ≤ length now.partners;
+  partners-measure = λ now. length now.partners - now.k;
+}
+
+abbrev pub matcher-chars_of {𝓁} : matcher-chars_of-given {𝓁, _}
+matcher-chars_of = record {
+  parts = λ now. now.i ≤ length now.parts.now;
+  parts-measure = λ now. length now.parts - now.i;
+}
+
+abbrev pub matcher-regex_literal {𝓁} : matcher-regex_literal-given {𝓁, _}
+matcher-regex_literal = record {
+  folded = λ now. now.k ≤ length now.parts.now;
+  folded-measure = λ now. length now.parts - now.k;
+  ranges = λ now. now.r ≤ length now.ranges.now;
+  ranges-measure = λ now. length now.ranges - now.r;
+  members = λ now. now.m ≤ length now.members;
+  members-measure = λ now. length now.members - now.m;
+  chars = λ now. now.i ≤ length now.chars;
+  chars-measure = λ now. length now.chars - now.i;
+}
+
+abbrev pub matcher-required_in {𝓁} : matcher-required_in-given {𝓁, _}
+matcher-required_in = record {
+  parts = λ now. now.i ≤ length now.parts.now;
+  parts-measure = λ now. length now.parts - now.i;
+  branches = λ now. now.b ≤ length now.branches.now;
+  branches-measure = λ now. length now.branches - now.b;
+  found = λ now. now.f ≤ length now.found;
+  found-measure = λ now. length now.found - now.f;
+}
+
+abbrev pub matcher-holds_literal {𝓁} : matcher-holds_literal-given {𝓁, _}
+matcher-holds_literal = record {
+  each = λ now. now.i ≤ length now.literals.now;
+  each-measure = λ now. length now.literals - now.i;
+}
+
+abbrev pub matcher-dedup_starts {𝓁} : matcher-dedup_starts-given {𝓁, _}
+matcher-dedup_starts = record {
+  each = λ now. now.i ≤ length now.starts.old;
+  each-measure = λ now. length now.starts - now.i;
+}
+
+abbrev pub matcher-impl-Matcher-with_options {𝓁} : matcher-impl-Matcher-with_options-given {𝓁, _}
+matcher-impl-Matcher-with_options = record {
+  expressions-2 = λ now. now.e ≤ length now.expressions;
+  required = λ now. now.r ≤ length now.literals;
+}
+
+abbrev pub matcher-impl-Matcher-literal_terms {𝓁} : matcher-impl-Matcher-literal_terms-given {𝓁, _}
+matcher-impl-Matcher-literal_terms = record {
+  terms = λ now. (now.i ≤ length now.self.now.terms) × (now.n ≤ now.i);
+  terms-measure = λ now. length now.self.terms - now.i;
+}
+
+abbrev pub matcher-impl-Matcher-terms_matching {𝓁} : matcher-impl-Matcher-terms_matching-given {𝓁, _}
+matcher-impl-Matcher-terms_matching = record {
+  terms = λ now. (now.i ≤ length now.self.now.terms) × (now.count ≤ now.i);
+  terms-measure = λ now. length now.self.terms - now.i;
+}
+
+abbrev pub matcher-impl-Matcher-match_text {𝓁} : matcher-impl-Matcher-match_text-given {𝓁, _}
+matcher-impl-Matcher-match_text = record {
+  terms = λ now. (now.i ≤ length now.self.now.terms) × (length now.term_lines ≡ now.i);
+  terms-measure = λ now. length now.self.terms - now.i;
+  found = λ now. now.f ≤ length now.found;
+  found-measure = λ now. length now.found - now.f;
+}
+
+abbrev pub matcher-impl-Matcher-line_pass {𝓁} : matcher-impl-Matcher-line_pass-given {𝓁, _}
+matcher-impl-Matcher-line_pass = record {
+  lines = λ now. (now.start ≤ length now.bytes.now) × (length now.args.found.old ≤ length now.found.old);
+  lines-measure = λ now. length now.bytes - now.start;
+}
+
+abbrev pub matcher-impl-Matcher-required_pass {𝓁} : matcher-impl-Matcher-required_pass-given {𝓁, _}
+matcher-impl-Matcher-required_pass = record {
+  needles = λ now. now.n ≤ length now.term.now.required;
+  needles-measure = λ now. length now.term.required - now.n;
+  hits = λ now. now.at ≤ length now.bytes.now + 1;
+  hits-measure = λ now. length now.bytes + 1 - now.at;
+  starts = λ now. (now.s ≤ length now.starts) × (length now.args.found.old ≤ length now.found.old);
+  starts-measure = λ now. length now.starts - now.s;
+}
+
+abbrev pub matcher-impl-Matcher-whole_pass {𝓁} : matcher-impl-Matcher-whole_pass-given {𝓁, _}
+matcher-impl-Matcher-whole_pass = record {
+  matches = λ now. (now.at ≤ length now.bytes.now + 1) × (length now.args.found.old ≤ length now.found.old);
+  matches-measure = λ now. length now.bytes + 1 - now.at;
+  eol = λ now. now.k ≤ now.rest_len;
+  eol-measure = λ now. now.rest_len - now.k;
+}
+

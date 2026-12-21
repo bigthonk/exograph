@@ -1,7 +1,7 @@
 //! exo_search_rt: the native Rattle rewrite of `//rust/crates/exo_search` (issue #10),
 //! the code path of the `search` tool. A query becomes a requirement on trigrams
-//! (`exo_text`), the trigram index gives candidate contents, each candidate is read
-//! (`exo_git`) and checked line by line (`exo_regex`, or a substring search for
+//! (`exo_text_rt`), the trigram index gives candidate contents, each candidate is read
+//! (`exo_git`) and checked line by line (`exo_regex_rt`, or a substring search for
 //! literals), and the verified lines are tied to symbols (`exo_code`, `exo_graph`),
 //! ordered and paged as the Rust reference does. It gives the same answers as the twin
 //! on the same inputs.
@@ -10,19 +10,19 @@
 //! |---|---|---|
 //! | `query.rt` | the query as expressions, the argument rules, `SearchError` | plain, total |
 //! | `glob.rt` | `PathGlob`, the `path` filter | plain, total |
-//! | `needle.rt` | `Needle`: substring search with simple case folding | plain, total (but `new`) |
+//! | `needle.rt` | `Needle`: substring search with simple case folding | plain, total |
 //! | `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
 //! | `places.rt` | which symbol a line is in, membership, file order | plain, total |
 //! | `order.rt` | paging, the served order of hits and groups | plain, total |
 //! | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
-//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
+//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain, total |
 //! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | Rust, unconfined |
 //! | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
 //! | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
 //! | `repo.rt` | `open_search`: a repository and an index directory | Rust, unconfined |
 //!
 //! The crate is `#![total]`. The modules in plain Rattle are total and carry the
-//! contracts; the five in the Rust dialect call the Rust-dialect crates (whose roots
+//! contracts; the four in the Rust dialect call the Rust-dialect crates (whose roots
 //! are `.rs` files, so calling them is unconfined) and are `#[partial]` and
 //! `#[unconfined]`. See `NOTES.md` for what is proved.
 

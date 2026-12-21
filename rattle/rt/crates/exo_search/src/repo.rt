@@ -12,8 +12,8 @@ use std::path::Path;
 
 use exo_code::{BlobSource, Inputs, NoCache, Options, RepoIndex, index_commit};
 use exo_git::{Oid, Repo};
-use exo_text::index::{IndexError, TrigramDir};
-use exo_text::store::FileSource;
+use exo_text_rt::index::{IndexError, TrigramDir};
+use exo_text_rt::store::FileSource;
 
 use crate::index::{BuildStats, CodeIndex, text_batch};
 
