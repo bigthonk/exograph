@@ -21,7 +21,8 @@ from Rattle.exo_text_rt.crate.needs use
     fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal,
     plan-query_words-loop-at-init-goal, plan-query_words-loop-at-preserved-goal, plan-query_words-returns-clause-words-goal, plan-plan-loop-word-preserved-goal
 from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
-from Rattle.exo_text_rt.contracts use trigram-TrigramQuery-impl-Ord-members, trigram-TrigramQuery-impl-Ord-cmp-steps
+from Rattle.exo_text_rt.specs.Order use same_query
+from Rattle.exo_text_rt.specs.Plan use qcmp
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
 from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
@@ -103,59 +104,8 @@ pub insert_every : (text : List ℕ) (cmp : trigram-TrigramQuery → trigram-Tri
 insert_every text cmp old new key alters h k =
     subst (λ l. every text (keys l)) (sym alters.1) (every_altered text (cmp key) key old h k)
 
--- ---- The derived order of queries: `Equal` only for the same query
-
--- One layer of the derived `cmp`, from what the compiler states about it.
-unfolds {𝓁} : (x y : trigram-TrigramQuery)
-    → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y
-      ≡ (trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).steps.member
-          ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view x) ((trigram-TrigramQuery-impl-Ord-cmp-steps {𝓁}).view y)
-unfolds x y = (trigram-TrigramQuery-impl-Ord-cmp-steps).unfolds x y
-
-then_equal : (r s : Ordering) → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
-then_equal Less _ e = absurd (grind only e)
-then_equal Equal _ e = (refl, e)
-then_equal Greater _ e = absurd (grind only e)
-
-same_byte : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
-same_byte x y e = same_nat x y (ap is_eq e)
-
-mutual
-  pub same_query {𝓁} : (x y : trigram-TrigramQuery)
-      → (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y ≡ Equal → x ≡ y
-  same_query All All _ = refl
-  same_query (Tri s) (Tri t) e =
-      let tied = then_equal (list_cmp nat_cmp s t) Equal (sym (unfolds (Tri s) (Tri t)) ∙ e) in
-      ap Tri (same_if_list_cmp nat_cmp s t tied.0 same_byte)
-  same_query (And ps) (And qs) e =
-      let tied = then_equal _ Equal (sym (unfolds (And ps) (And qs)) ∙ e) in
-      ap And (same_parts ps qs tied.0)
-  same_query (Or ps) (Or qs) e =
-      let tied = then_equal _ Equal (sym (unfolds (Or ps) (Or qs)) ∙ e) in
-      ap Or (same_parts ps qs tied.0)
-  same_query All (Tri b) e = absurd (grind only (sym (unfolds All (Tri b)) ∙ e))
-  same_query All (And b) e = absurd (grind only (sym (unfolds All (And b)) ∙ e))
-  same_query All (Or b) e = absurd (grind only (sym (unfolds All (Or b)) ∙ e))
-  same_query (Tri a) All e = absurd (grind only (sym (unfolds (Tri a) All) ∙ e))
-  same_query (Tri a) (And b) e = absurd (grind only (sym (unfolds (Tri a) (And b)) ∙ e))
-  same_query (Tri a) (Or b) e = absurd (grind only (sym (unfolds (Tri a) (Or b)) ∙ e))
-  same_query (And a) All e = absurd (grind only (sym (unfolds (And a) All) ∙ e))
-  same_query (And a) (Tri b) e = absurd (grind only (sym (unfolds (And a) (Tri b)) ∙ e))
-  same_query (And a) (Or b) e = absurd (grind only (sym (unfolds (And a) (Or b)) ∙ e))
-  same_query (Or a) All e = absurd (grind only (sym (unfolds (Or a) All) ∙ e))
-  same_query (Or a) (Tri b) e = absurd (grind only (sym (unfolds (Or a) (Tri b)) ∙ e))
-  same_query (Or a) (And b) e = absurd (grind only (sym (unfolds (Or a) (And b)) ∙ e))
-
-  pub same_parts {𝓁} : (ps qs : trigram-TrigramQuery-list)
-      → list_cmp (λ x y. (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp x y)
-          (trigram-TrigramQuery-list-view ps) (trigram-TrigramQuery-list-view qs) ≡ Equal
-      → ps ≡ qs
-  same_parts trigram-TrigramQuery-list-nil trigram-TrigramQuery-list-nil _ = refl
-  same_parts trigram-TrigramQuery-list-nil (trigram-TrigramQuery-list-cons _ _) e = absurd (grind only e)
-  same_parts (trigram-TrigramQuery-list-cons _ _) trigram-TrigramQuery-list-nil e = absurd (grind only e)
-  same_parts (trigram-TrigramQuery-list-cons p ps) (trigram-TrigramQuery-list-cons q qs) e =
-      let tied = then_equal _ _ e in
-      λ i. trigram-TrigramQuery-list-cons (same_query p q tied.0 i) (same_parts ps qs tied.1 i)
+-- ---- The order of queries: `Equal` only for the same query (`same_query`,
+-- specs/Order.antt)
 
 -- Inserting a key keeps a member that holds, and if the key holds, it or the stored key
 -- that the order calls equal to it is a member. `same` makes that one the key itself.
@@ -182,8 +132,8 @@ some_altered text q key same (first ∷ rest) h =
         | inr k ↦ inr (some_altered text q key same rest (inr k))
       ])
 
-pub insert_some {𝓁} : (text : List ℕ) (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
-    → Alters (trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp old new ((trigram-TrigramQuery-impl-Ord-members {𝓁}).cmp key)
+pub insert_some : (text : List ℕ) (old new : BTreeMap trigram-TrigramQuery (Unit {0})) (key : trigram-TrigramQuery)
+    → Alters qcmp old new (qcmp key)
         (some (key, tt)) (some tt)
     → some_of text (members old) ⊎ holds text key → some_of text (members new)
 insert_some text old new key alters h =
