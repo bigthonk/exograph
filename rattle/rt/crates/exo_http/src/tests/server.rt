@@ -226,8 +226,12 @@ fn find_mark(rest: &[u8], mark: &[u8]) -> Option<usize> {
     while i <= last {
         let end = i.saturating_add(mark.len());
         match rest.get(i..end) {
-            Some(window) if window == mark => return Some(i),
-            _ => {}
+            Some(window) => {
+                if window == mark {
+                    return Some(i);
+                }
+            }
+            None => {}
         }
         i = i.saturating_add(1);
     }
@@ -265,10 +269,13 @@ impl Client {
                 }
                 true
             }
-            Err(e) if e.kind() == ErrorKind::ConnectionReset => false,
-            Err(_) => {
-                assert!(false);
-                false
+            Err(e) => {
+                if e.kind() == ErrorKind::ConnectionReset {
+                    false
+                } else {
+                    assert!(false);
+                    false
+                }
             }
         }
     }
@@ -388,8 +395,12 @@ impl Client {
                     assert!(false);
                     return false;
                 }
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => return true,
-                Err(_) => return false,
+                Err(e) => {
+                    if e.kind() == ErrorKind::ConnectionReset {
+                        return true;
+                    }
+                    return false;
+                }
             }
         }
     }
@@ -966,7 +977,10 @@ fn a_stopped_server_takes_no_more_connections() {
             let _ = stream.set_read_timeout(Some(WAIT));
             let _ = stream.write_all(b"GET / HTTP/1.1\r\n\r\n");
             let mut buf = [0u8; 16];
-            assert!(!matches!(stream.read(&mut buf), Ok(n) if n > 0));
+            match stream.read(&mut buf) {
+                Ok(n) => assert!(n == 0),
+                Err(_) => {}
+            }
         }
     }
 }
