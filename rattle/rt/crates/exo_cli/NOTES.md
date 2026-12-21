@@ -5,7 +5,9 @@ The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Ra
 so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
 The command shell still depends on the Rust-dialect crates `exo_access`, `exo_config`,
 `exo_http`, `exo_json`, `exo_mcp` and `exo_write`. `add_server` and `fit_answer` also
-depend on the proved crate `exo_json_rt`.
+depend on the proved crate `exo_json_rt`. The tool seam is written in the native types
+of `exo_json_rt`, `exo_access_rt`, `exo_config_rt` and `exo_mcp_rt` (see "The tool
+seam").
 
 | Module | Holds | Proof |
 |---|---|---|
@@ -342,7 +344,7 @@ Rattle. `tools.rt` converts between `exo_json::Value` and `exo_json_rt::Value` b
 a confined function cannot name the dialect type.
 
 `Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
-`OpenRoot` and `SessionInfo` hold a `Config`, `Session` holds a `Caller`, and
+`OpenRoot` holds a `Config` (and the native one), `SessionInfo` an `exo_config_rt::Config`, `Session` holds a `Caller`, and
 `Failure` holds a `ToolError`; those derived `Debug` impls may do IO, or their
 contracts allow a panic. `SyncDone` holds a `Value`, whose derived `Debug`, `Clone`
 and `PartialEq` may panic or run forever. `InitOptions`, `InitEnv`, `InitReport`,
@@ -356,6 +358,44 @@ drop, and a pattern may name them. `HttpServer::run` destructures every field.
 `args` also exports `quote_debug`, `looks_like_option`, `unknown_option_message`,
 `unexpected_argument_message` and `kept_as_positional`, which the twin keeps private.
 The contracts and the pin test name them.
+
+## The tool seam
+
+`ToolSet`, `ToolSource`, `SessionInfo` and `SyncDone` (`tools.rt`) are written in the
+native types: arguments and answers are `exo_json_rt` values, the caller is
+`exo_access_rt`'s, the config `exo_config_rt`'s, and the call context and errors
+`exo_mcp_rt`'s. A tools crate can then implement the seam without naming a Rust-dialect
+crate; `exo_tools_rt::Source` does.
+
+The server and the commands are still the dialect `exo_mcp`'s and read the dialect
+`exo_config`, so the crossing happens in this crate:
+
+- `init::load_config` reads `exograph.toml` once and parses the text with both
+  `exo_config` and `exo_config_rt`, so a session holds two configs of the same file.
+  `OpenRoot::native` and `SessionTools` hold the native one behind an `Arc`, since
+  `exo_config_rt::Config` has no `Clone`. `open_root` and every HTTP session read
+  through it; `HttpServer::bind` and `serve_http` take the native config only (the
+  dialect one was only ever given to the seam). An error of reading or of `exo_config`
+  is the twin's; a text `exo_config_rt` refused after `exo_config` took it would be a
+  config error (the two crates' differential tests say it does not happen).
+- `tools::call_set`, which `SessionTools` runs for each call, converts the arguments,
+  what the caller gave, the caller (by the chain text `a > b > c`, the trust and the
+  credential), the client and the request id to the native types, and the answer or
+  error back. A caller the native parser refused is never dropped: the call is
+  answered `internal` with `seam::CALLER_NOT_PASSED`.
+- `run.rt`'s `sync` converts the report back to print it, and its error to the twin's.
+- `caller_from_rt`, `tool_error_to_rt` and the four value conversions are public for a
+  tools crate whose tools are still in the Rust dialect (`exo_tools_rt::source`).
+
+`the_seam_hands_the_set_the_call_in_native_types` checks what a set receives over
+stdio: the arguments and what the caller gave, a credential's caller (two steps, trust
+and credential, written out by hand), the client and protocol of
+`initialize`, a number and a string request id, and the native config's principal.
+`the_seam_conversions_keep_every_field` converts callers (with and without a
+credential), an error with members and request ids both ways. `OneTool`, `HookSet` and
+the other test sets implement the native seam. A `call_set`
+that dropped the caller failed the first test, and a `caller_to_rt` that dropped the
+credential failed both.
 
 ## Differences from the Rust twin
 

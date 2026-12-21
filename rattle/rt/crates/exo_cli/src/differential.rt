@@ -1016,7 +1016,8 @@ fn differential_stdio_log_matches_the_twin() {
     let mut ours_log: Vec<u8> = Vec::new();
     let mut theirs_out: Vec<u8> = Vec::new();
     let mut theirs_log: Vec<u8> = Vec::new();
-    let ours = crate::serve::serve_stdio(&root, config.clone(), None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
+    let native = std::sync::Arc::new(exo_config_rt::Config::load(&root).ok().unwrap());
+    let ours = crate::serve::serve_stdio(&root, config.clone(), native, None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
     let theirs = exo_cli::serve::serve_stdio(&root, config, None, &exo_cli::NoTools, &b""[..], &mut theirs_out, &mut theirs_log);
     assert!(ours.is_ok() && theirs.is_ok());
     assert!(ours_out == theirs_out && ours_out.is_empty());

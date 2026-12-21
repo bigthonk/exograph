@@ -20,7 +20,12 @@ rattle_library(
         "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",
         "//rust/crates/exo_write",
+        # The tool seam (src/tools.rt) is written in these native types, so that a
+        # native crate can implement it.
+        "//rt/crates/exo_access:exo_access_rt",
+        "//rt/crates/exo_config:exo_config_rt",
         "//rt/crates/exo_json:exo_json_rt",
+        "//rt/crates/exo_mcp:exo_mcp_rt",
     ],
     # The differential tests call the twin on the same inputs.
     test_deps = ["//rust/crates/exo_cli"],

@@ -1,5 +1,5 @@
 //! The IO around startup and dispatch: printing the answers this crate gives itself, and
-//! handing every command to `exo_cli_rt` with `exo_tools` behind it ([`crate::tools`]).
+//! handing every command to `exo_cli_rt` with the tools behind it (`exo_tools_rt::Source`).
 //!
 //! Each function here is `#[unconfined]`, since it writes to the process's streams or
 //! runs a command, which does IO. `run` and `answer_with` still carry contracts on their
@@ -116,8 +116,8 @@ fn print_err<E: Write + Drop>(err: &mut E, text: &str) {
 }
 
 /// A command for `exo_cli_rt`: the Rust binary's `run_process`, with this process's
-/// standard input and the streams given, and the root of a command without `--root`
-/// from `exo_config_rt`.
+/// standard input and the streams given, the tools of `exo_tools_rt`, and the root of
+/// a command without `--root` from `exo_config_rt`.
 #[unconfined]
 fn delegate<O: Write + Drop, E: Write + Drop>(texts: Vec<String>, out: &mut O, err: &mut E) -> u8 {
     let mut args: Vec<OsString> = Vec::with_capacity(texts.len());
@@ -125,7 +125,7 @@ fn delegate<O: Write + Drop, E: Write + Drop>(texts: Vec<String>, out: &mut O, e
         args.push(OsString::from(text));
     }
     let platform = exo_cli_rt::Platform {
-        tools: crate::tools::Source::new(),
+        tools: exo_tools_rt::Source::new(),
         runner: exo_cli_rt::NoRunner,
         shutdown: exo_cli_rt::NoSignals,
     };

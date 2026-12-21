@@ -28,7 +28,7 @@ use crate::exit;
 use crate::run_plan::{self, CallerFlags, CredentialFacts};
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
 use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
-use crate::tools::{SessionTools, ToolSource, tool_error, value_from_rt};
+use crate::tools::{SessionTools, ToolSource, tool_error, tool_error_from_rt, value_from_rt};
 
 pub use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE};
 
@@ -149,8 +149,8 @@ pub use crate::run_plan::SYNC_NOT_BUILT;
 fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args: Value, source: &S) -> Result<Value, Failure> {
     let catalog = contract_catalog()?;
     let known = catalog.find(tool).is_some();
-    let set = source.open(&root.dir, &root.config);
-    let mut tools = SessionTools::new(catalog, &root.dir, root.config.clone(), set);
+    let set = source.open(&root.dir, &root.native);
+    let mut tools = SessionTools::new(catalog, &root.dir, root.config.clone(), root.native.clone(), set);
     let empty = Map::new();
     let is_object = match &args {
         Value::Object(_) => true,
@@ -200,14 +200,14 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         Command::Serve { root, who } => {
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
-            serve_stdio(&root.dir, root.config, caller, &platform.tools, stdin, out, err)?;
+            serve_stdio(&root.dir, root.config, root.native, caller, &platform.tools, stdin, out, err)?;
             Ok(exit::EXIT_OK)
         }
         Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {
             let root = open_root(&root)?;
             serve_http(
                 &root.dir,
-                &root.config,
+                &root.native,
                 &addr,
                 allow_remote,
                 &allowed_hosts,
@@ -266,9 +266,9 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         }
         Command::Sync { root, fetch, repo } => {
             let root = open_root(&root)?;
-            let done = match platform.tools.sync(&root.dir, &root.config, fetch, repo.as_deref()) {
+            let done = match platform.tools.sync(&root.dir, &root.native, fetch, repo.as_deref()) {
                 Some(Ok(done)) => done,
-                Some(Err(e)) => return Err(Failure::Command(e)),
+                Some(Err(e)) => return Err(Failure::Command(tool_error_from_rt(&e))),
                 None => {
                     return Err(Failure::Command(ToolError::refused(SYNC_NOT_BUILT).with("not_built", Value::Bool(true))));
                 }
@@ -276,8 +276,9 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             for note in &done.notes {
                 print_err(err, &run_plan::error_line(note));
             }
-            print_json(out, &done.report)?;
-            let ok = match done.report.get("ok") {
+            let report = value_from_rt(&done.report);
+            print_json(out, &report)?;
+            let ok = match report.get("ok") {
                 Some(Value::Bool(ok)) => *ok,
                 _ => false,
             };
