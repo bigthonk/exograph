@@ -1,11 +1,11 @@
 -- SHA-256 as FIPS 180-4 sections 4.1.2, 4.2.2, 5.3.3 and 6.2 define it, over ℕ modulo
--- 2^32. The twins of src/sha256.rt.
+-- 2^32, with the constants of specs/Constants.antt. The twins of src/sha256.rt.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌++◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
-from Rattle.exo_hash_rt.types use sha256-INIT, sha256-K
+from Rattle.exo_hash_rt.specs.Constants use sha256_init, sha256_k
 from Rattle.exo_hash_rt.specs.Stream use absorb, finish, fips
 from Rattle.exo_hash_rt.specs.Words use add32, ch, maj, rotr
 from native.List use get_or
@@ -47,7 +47,7 @@ Vars = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
 
 abbrev pub sha256_round : List ℕ → ℕ → Vars → Vars
 sha256_round w t v =
-    let t1 = add32 (add32 (add32 (add32 v.7 (sha256_S1 v.4)) (ch v.4 v.5 v.6)) (get_or sha256-K t 0)) (get_or w t 0) in
+    let t1 = add32 (add32 (add32 (add32 v.7 (sha256_S1 v.4)) (ch v.4 v.5 v.6)) (get_or sha256_k t 0)) (get_or w t 0) in
     let t2 = add32 (sha256_S0 v.0) (maj v.0 v.1 v.2) in
     (add32 t1 t2, v.0, v.1, v.2, add32 v.3 t1, v.4, v.5, v.6)
 
@@ -71,8 +71,8 @@ sha256_compress st block =
 
 -- What `sha256` returns: a fresh state, the message, then the padding.
 abbrev pub sha256 : List ℕ → List ℕ
-sha256 msg = finish sha256_compress (absorb sha256_compress (sha256-INIT, [], 0) msg)
+sha256 msg = finish sha256_compress (absorb sha256_compress (sha256_init, [], 0) msg)
 
 -- SHA-256 as FIPS 180-4 writes it.
 abbrev pub sha256_fips : List ℕ → List ℕ
-sha256_fips msg = fips sha256_compress sha256-INIT msg
+sha256_fips msg = fips sha256_compress sha256_init msg
