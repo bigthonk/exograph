@@ -8,13 +8,14 @@
 //! module makes them, and every method that takes one asks the decision again, so a
 //! view made for one gate gives nothing more through another.
 //!
-//! There is no way to read the shared string table by id: a string leaves the gate only
-//! as a column of a row of a visible vault (a note's path or title, a write's id), so
-//! the contract of the method that reads it covers it. This is what the twin leaves to
-//! a test (its `Gate::str` is `pub(crate)`).
+//! There is no public way to read the shared string table by id: a string leaves the
+//! gate only as a column of a row of a visible vault (a note's path or title, a write's
+//! id), so the contract of the method that reads it covers it. The query modules of
+//! this crate read columns of the rows the gate gave them with the crate-private
+//! `string` and `opt_string`, as the twin's queries use its `pub(crate)` `Gate::str`.
 
 use exo_access_rt::{Reach, VaultId, VaultKind};
-use exo_notes_rt::rows::{AuthorRow, LinkRow, NoteRow, ObsRow, ReadRow, RelRow};
+use exo_notes_rt::rows::{AuthorRow, LinkRow, NoteRow, ObsRow, ReadRow, RelRow, WriteRow};
 use exo_notes_rt::strings::{NONE, bytes_eq};
 
 use crate::snapshot::Snapshot;
@@ -117,7 +118,7 @@ pub struct VNote {
 /// A write of a vault the caller may read.
 #[derive(Clone, Copy, Drop, Debug)]
 pub struct VWrite {
-    w: u32,
+    pub(crate) w: u32,
 }
 
 // Views by place, for the tests that hand a gate views it did not make.
@@ -232,7 +233,7 @@ pub(crate) fn copy_bytes(bytes: &[u8]) -> Vec<u8>
     out
 }
 
-fn hex_digit(n: u8) -> u8
+pub(crate) fn hex_digit(n: u8) -> u8
     requires { n < 16 }
     ensures { result ≡ specs.hex n }
 {
@@ -317,6 +318,38 @@ impl Gate {
             return false;
         }
         self.admit_v(p.notes[i].vault)
+    }
+
+    /// A string of the table by id, for the query modules: only for ids read from rows
+    /// the gate gave them.
+    pub(crate) fn string(&self, id: u32) -> &[u8]
+        ensures { result.now ≡ specs.string (specs.parts self.now) id }
+    {
+        self.snap.index.parts().strings.get(id)
+    }
+
+    /// `string`, or `None` for the id that names no string.
+    pub(crate) fn opt_string(&self, id: u32) -> Option<&[u8]> {
+        self.snap.index.parts().strings.opt(id)
+    }
+
+    /// The row of a write the caller may read.
+    pub(crate) fn write_row(&self, write: VWrite) -> Option<WriteRow>
+        ensures {
+            (r : _) → result ≡ Some r
+            → slice.HasAt (specs.parts self.now).writes write.w r × specs.Visible self.now r.vault
+        }
+    {
+        let p = self.snap.index.parts();
+        let w = write.w as usize;
+        if w >= p.writes.len() {
+            return None;
+        }
+        let r = p.writes[w];
+        if !self.admit_at(r.vault) {
+            return None;
+        }
+        Some(r)
     }
 
     /// The configured repository ids. They are configuration, not rows of a vault.

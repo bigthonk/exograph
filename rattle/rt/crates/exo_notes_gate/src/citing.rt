@@ -1,0 +1,178 @@
+//! The notes that cite a piece of code: the twin's `citing.rs` (the reference's
+//! `notes_citing_impl` and `notes_citing_repos_impl`).
+
+use exo_notes_rt::strings::bytes_eq;
+
+use crate::gate::{Gate, NoteLoc};
+use crate::msg::{last_is, trim_byte};
+
+/// True when `path` is `at`, or lies under it; an empty `at` is the whole repository.
+pub(crate) fn at_or_below(path: &[u8], at: &[u8]) -> bool {
+    let at = trim_byte(at, b'/');
+    let n = at.len();
+    if n == 0 || bytes_eq(path, at.as_slice()) {
+        return true;
+    }
+    if path.len() <= n {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < n {
+        if path[i] != at[i] {
+            return false;
+        }
+        i += 1;
+    }
+    path[n] == b'/'
+}
+
+/// A number of decimal digits that fits a `u32`; `None` for anything else.
+fn number(digits: &[u8]) -> Option<u32> {
+    if digits.len() == 0 {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut i = 0usize;
+    while i < digits.len() {
+        let b = digits[i];
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        let d = (b - b'0') as u32;
+        if value > (u32::MAX - d) / 10 {
+            return None;
+        }
+        value = value * 10 + d;
+        i += 1;
+    }
+    Some(value)
+}
+
+/// The line span a stored fragment names (`L10` or `L10-L42`, first at least 1 and not
+/// after last): the twin's `Fragment::from_text` giving `Fragment::Lines`. `None` for
+/// a symbol.
+pub(crate) fn fragment_lines(text: &[u8]) -> Option<(u32, u32)> {
+    let n = text.len();
+    if n == 0 || text[0] != b'L' {
+        return None;
+    }
+    // `split_once("-L")` of what follows the `L`: at the first `-L`.
+    let mut cut = n;
+    let mut i = 1usize;
+    while i < n {
+        if text[i] == b'-' && i + 1 < n && text[i + 1] == b'L' {
+            cut = i;
+            break;
+        }
+        i += 1;
+    }
+    let (first, last) = if cut + 2 <= n {
+        (number(&text[1..cut])?, number(&text[cut + 2..])?)
+    } else {
+        let line = number(&text[1..])?;
+        (line, line)
+    };
+    if first >= 1 && first <= last {
+        Some((first, last))
+    } else {
+        None
+    }
+}
+
+/// Observation lines whose anchors point at `repo`, at or below `path` (a file or a
+/// directory; empty for the whole repository), optionally only those that overlap
+/// `lines` of that file. In (vault, path, line) order, each line once.
+pub fn notes_citing(gate: &Gate, repo: &[u8], path: &[u8], lines: Option<(u32, u32)>) -> Vec<NoteLoc>
+    ensures { specs.all (λ l. specs.Shown gate.now l) result }
+{
+    let mut out: Vec<NoteLoc> = Vec::new();
+    let wanted = trim_byte(path, b'/');
+    let found = gate.links_into(repo);
+    let mut k = 0usize;
+    while k < found.len() {
+        let (note, link) = found[k];
+        k += 1;
+        let obs = match gate.obs_at(note, link.line) {
+            Some(obs) => obs,
+            None => continue,
+        };
+        let anchored = gate.string(link.path);
+        if !at_or_below(anchored, path) {
+            continue;
+        }
+        if let Some((first, last)) = lines {
+            // A span of one file: a line-span anchor must overlap it. A symbol anchor
+            // counts for the whole file, as an anchor to the file itself does.
+            if !bytes_eq(anchored, wanted.as_slice()) {
+                continue;
+            }
+            if let Some(fragment) = gate.opt_string(link.fragment) {
+                if let Some((a, b)) = fragment_lines(fragment) {
+                    if b < first || a > last {
+                        continue;
+                    }
+                }
+            }
+        }
+        let loc = match gate.line_loc(note, obs.line, Some(gate.string(obs.line_id))) {
+            Some(loc) => loc,
+            None => continue,
+        };
+        if !last_is(out.as_slice(), &loc) {
+            out.push(loc);
+        }
+    }
+    out
+}
+
+/// Observation lines with an anchor into any of `repos` (repository ids as anchors
+/// write them), each line once, in (vault, path, line) order.
+pub fn notes_citing_repos(gate: &Gate, repos: &[Vec<u8>]) -> Vec<NoteLoc>
+    ensures { specs.all (λ l. specs.Shown gate.now l) result }
+{
+    let mut out: Vec<NoteLoc> = Vec::new();
+    if repos.len() == 0 {
+        return out;
+    }
+    let vaults = gate.vaults();
+    let mut v = 0usize;
+    while v < vaults.len() {
+        let notes = gate.notes(vaults[v]);
+        let mut n = 0usize;
+        while n < notes.len() {
+            let links = gate.links(notes[n]);
+            let mut l = 0usize;
+            while l < links.len() {
+                let link = links[l];
+                l += 1;
+                let repo = gate.string(link.repo);
+                let mut wanted = false;
+                let mut r = 0usize;
+                while r < repos.len() {
+                    if bytes_eq(repos[r].as_slice(), repo) {
+                        wanted = true;
+                    }
+                    r += 1;
+                }
+                if !wanted {
+                    continue;
+                }
+                let obs = match gate.obs_at(notes[n], link.line) {
+                    Some(obs) => obs,
+                    None => continue,
+                };
+                let loc = match gate.line_loc(notes[n], obs.line, Some(gate.string(obs.line_id))) {
+                    Some(loc) => loc,
+                    None => continue,
+                };
+                // A line with two anchors into the selection is one line.
+                if !last_is(out.as_slice(), &loc) {
+                    out.push(loc);
+                }
+            }
+            n += 1;
+        }
+        v += 1;
+    }
+    out
+}

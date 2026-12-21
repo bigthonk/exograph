@@ -5,6 +5,7 @@
 #![dialect(Rust)]
 
 mod fixture;
+mod queries;
 mod word_index;
 
 use crate::*;

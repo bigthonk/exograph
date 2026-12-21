@@ -13,6 +13,7 @@ from Rattle.exo_notes_rt.types use
     rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-Parts as Parts,
     rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow,
     text-WordDoc as WordDoc
+from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -234,3 +235,7 @@ abbrev pub DocOf : Parts → List (Option (List ℕ)) → WordDoc → Type 0
 DocOf p texts d =
     (r : NoteRow) × HasAt p.notes d.id r × (t : List ℕ) × HasAt texts d.id (Some t)
     × (d.title ≡ string p r.title) × (d.front ≡ r.front)
+
+-- A place a query answers with is in a vault the gate's reach reads.
+abbrev pub Shown : Gate → NoteLoc → Type 0
+Shown g l = admits g.read l.vault ≡ true

@@ -1,0 +1,205 @@
+//! The note a call names (contract 7.6): the twin's `names.rs` (the reference's
+//! `Env::named` and `Env::named_in`), over a gate.
+//!
+//! A name is a vault path, with or without `.md`, or a title; when no title matches
+//! exactly, a title that differs only in case. Only vaults the caller may read are
+//! looked in, so a vault outside the reach holds nothing: the answer is `not_found`
+//! with the words a vault that does not exist gets, and an ambiguity counts and lists
+//! only what the caller may read.
+
+use exo_notes_rt::resolve::Resolver;
+
+use crate::error::Error;
+use crate::gate::{Gate, NoteLoc, VNote, VVault};
+use crate::msg::{joined, push_debug, push_decimal, trim};
+
+/// The most bytes the twin's build reads of a note (`exo_notes::build::MAX_NOTE_BYTES`).
+pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// True for a clean vault path to a `.md` file outside every dot-directory: what the
+/// reference's `note_file` takes before it looks at the file system.
+pub fn is_note_path(path: &[u8]) -> bool {
+    let n = path.len();
+    if n < 3 || path[n - 3] != b'.' || path[n - 2] != b'm' || path[n - 1] != b'd' {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < n {
+        if path[i] == b'\\' || path[i] == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    // Each segment: not empty, `.` or `..`, and only the last may start with a dot.
+    let mut start = 0usize;
+    let mut k = 0usize;
+    while k <= n {
+        if k == n || path[k] == b'/' {
+            let len = k - start;
+            if len == 0 {
+                return false;
+            }
+            if len == 1 && path[start] == b'.' {
+                return false;
+            }
+            if len == 2 && path[start] == b'.' && path[start + 1] == b'.' {
+                return false;
+            }
+            if k < n && path[start] == b'.' {
+                return false;
+            }
+            start = k + 1;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// What `named_in` finds in one vault: a note, nothing, or an ambiguity.
+enum Found {
+    One(VNote),
+    Nothing,
+    Several(Error),
+}
+
+/// The note a name means in one vault. `Nothing` when it means none; `Several` when a
+/// title names several notes.
+fn named_in(gate: &Gate, vault: VVault, name: &[u8]) -> Found
+    ensures {
+        ((n : _) → result ≡ types.One n → specs.NoteSeen gate.now n.id)
+        × ((e : _) → result ≡ types.Several e
+           → (message candidates : _) × (e ≡ types.Ambiguous message candidates) × specs.all (λ l. specs.Shown gate.now l) candidates)
+    }
+{
+    if is_note_path(name) {
+        if let Some(note) = gate.note_at(vault, name) {
+            return Found::One(note);
+        }
+    }
+    let with_md = joined(name, b".md");
+    if is_note_path(with_md.as_slice()) {
+        if let Some(note) = gate.note_at(vault, with_md.as_slice()) {
+            return Found::One(note);
+        }
+    }
+    let notes = gate.notes(vault);
+    let mut resolver = Resolver::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        resolver.add(gate.path(notes[i]), gate.title(notes[i]));
+        i += 1;
+    }
+    let exact = resolver.titled(name);
+    let titled = if exact.len() == 0 { resolver.titled_ignoring_case(name) } else { exact };
+    if titled.len() == 0 {
+        return Found::Nothing;
+    }
+    if titled.len() == 1 {
+        if titled[0] < notes.len() {
+            // The gate's own view of the note, which carries its decision.
+            if let Some(note) = gate.note(notes[titled[0]].id) {
+                return Found::One(note);
+            }
+        }
+        return Found::Nothing;
+    }
+    let mut candidates: Vec<NoteLoc> = Vec::new();
+    let mut k = 0usize;
+    while k < titled.len() {
+        if titled[k] < notes.len() {
+            if let Some(loc) = gate.loc(notes[titled[k]]) {
+                candidates.push(loc);
+            }
+        }
+        k += 1;
+    }
+    let mut message: Vec<u8> = Vec::new();
+    push_decimal(&mut message, titled.len() as u64);
+    message.extend_from_slice(b" notes have the title ");
+    push_debug(&mut message, name);
+    Found::Several(Error::Ambiguous { message, candidates })
+}
+
+/// The note a `read` or `links` call names: in `vault` when it is given, else in
+/// every vault the caller may read. A name that means a note in exactly one vault
+/// resolves there; in several it is `ambiguous`.
+pub fn named(gate: &Gate, vault: Option<&[u8]>, name: &[u8]) -> Result<VNote, Error>
+    ensures {
+        ((n : _) → result ≡ Ok n → specs.NoteSeen gate.now n.id)
+        × ((message candidates : _) → result ≡ Err (types.Ambiguous message candidates) → specs.all (λ l. specs.Shown gate.now l) candidates)
+    }
+{
+    let name = trim(name);
+    let name = name.as_slice();
+    let vaults: Vec<VVault> = match vault {
+        Some(v) => match gate.vault(v) {
+            Some(found) => {
+                let mut one: Vec<VVault> = Vec::new();
+                one.push(found);
+                one
+            }
+            None => Vec::new(),
+        },
+        None => gate.vaults(),
+    };
+    let mut found: Vec<VNote> = Vec::new();
+    let mut i = 0usize;
+    while i < vaults.len() {
+        match named_in(gate, vaults[i], name) {
+            Found::One(note) => found.push(note),
+            Found::Nothing => {}
+            Found::Several(e) => return Err(e),
+        }
+        i += 1;
+    }
+    if found.len() == 0 {
+        // A note over the size limit is not served, and the answer says why.
+        let with_md = joined(name, b".md");
+        let mut k = 0usize;
+        while k < vaults.len() {
+            let big = (is_note_path(name) && gate.is_oversize(vaults[k], name))
+                || (is_note_path(with_md.as_slice()) && gate.is_oversize(vaults[k], with_md.as_slice()));
+            if big {
+                let mut m: Vec<u8> = Vec::new();
+                m.extend_from_slice(b"the note ");
+                push_debug(&mut m, name);
+                m.extend_from_slice(b" in vault ");
+                m.extend_from_slice(gate.vault_name(vaults[k]));
+                m.extend_from_slice(b" is larger than ");
+                push_decimal(&mut m, MAX_NOTE_BYTES / (1024 * 1024));
+                m.extend_from_slice(b" MiB, the most the server reads: it is not indexed or served (status counts it under vault.skipped.oversize)");
+                return Err(Error::NotFound(m));
+            }
+            k += 1;
+        }
+        let mut m: Vec<u8> = Vec::new();
+        match vault {
+            Some(v) => {
+                m.extend_from_slice(b"no note in vault ");
+                m.extend_from_slice(v);
+                m.extend_from_slice(b" has the path or the title ");
+            }
+            None => m.extend_from_slice(b"no note has the path or the title "),
+        }
+        push_debug(&mut m, name);
+        m.extend_from_slice(b" (a title is matched whole, with case ignored only when no title matches exactly; frontmatter aliases are not looked at)");
+        return Err(Error::NotFound(m));
+    }
+    if found.len() == 1 {
+        return Ok(found[0]);
+    }
+    let mut candidates: Vec<NoteLoc> = Vec::new();
+    let mut k = 0usize;
+    while k < found.len() {
+        if let Some(loc) = gate.loc(found[k]) {
+            candidates.push(loc);
+        }
+        k += 1;
+    }
+    let mut message: Vec<u8> = Vec::new();
+    push_decimal(&mut message, found.len() as u64);
+    message.extend_from_slice(b" vaults hold a note named ");
+    push_debug(&mut message, name);
+    message.extend_from_slice(b": give vault to choose one");
+    Err(Error::Ambiguous { message, candidates })
+}
