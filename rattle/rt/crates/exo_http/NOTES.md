@@ -11,6 +11,11 @@ the `#[test]` functions.
 - Every function in `parse`, `response` and `policy` is `#[total]`, including
   `NoStream::next`: it does not panic, it ends, and it does no IO. `#![total(derives)]`
   makes the standard derives total. The crate does not use a crate-wide `#![total]`.
+- The default bodies of `Handler::too_large` and `Handler::notice` are `#[total]`. The
+  mark covers the default body only; an impl that overrides either method keeps its own
+  marks. `Handler::admit`, `Handler::handle` and `EventStream::next` have no default:
+  the caller writes them, and a real handler reads a store, takes locks, logs, or waits
+  for events, so the trait does not require them to be total.
 - The RFC 9112 twins live in `specs/Rfc9112.antt`. Parser leaves are proved equal to those
   twins: `trim_ows`, `is_token_byte`, `is_token`, `find_byte`, `parse_decimal`,
   `is_target`, `strip_prefix_ignore_case`, `parse_request_line`,
