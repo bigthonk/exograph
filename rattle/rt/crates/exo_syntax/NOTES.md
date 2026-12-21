@@ -42,7 +42,7 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/route.rt` | routes, HTTP methods, gRPC names | `route.rs` |
 | `src/model.rt` | `SymKind`, `RefKind` | `model.rs` |
 | `src/manifest.rt` | `manifest_kind` | `manifest.rs` |
-| `src/tests.rt` | the twin's cases, and differential tests | `tests/*.rs` |
+| `src/tests.rt` | the twin's cases, and differential tests | `src/tests/*.rs` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | 22 loop invariants, with their measures, for 19 functions | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -194,9 +194,13 @@ its functions are unconfined and the tests that call them are `#[unconfined]`.
   twin's texts, `SymKind`'s against the order of declaration. The twin's own `Ord` and
   `PartialEq` are impls of the Rust dialect, which a plain test cannot call.
 
-The root Rust (`src/syntax`) is tree-sitter based and has no counterpart of these
-functions but `signature_text`'s cut; the twin's own tests compare it with the root's
-stored rows.
+The root Rust has counterparts of most of these functions (`src/syntax/walk.rs`:
+`nests_too_deep`, `has_very_long_lines`, the signature text; `src/syntax/iface.rs`:
+the route functions and the gRPC test; `src/syntax/manifest.rs`: the manifest kind).
+The tests here compare only the dialect twin: the root crate is built by cargo alone,
+so a `rattle_test` cannot link it. The twin's own tests carry the root's cases and the
+rows the root stored for its fixtures, so the chain is root, then twin, then this
+crate.
 
 ## Library gaps and Rattle notes
 

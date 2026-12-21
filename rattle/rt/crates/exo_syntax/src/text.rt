@@ -1,7 +1,8 @@
 //! Text helpers on bytes, from `text.rs` of the Rust twin. Everything here cuts only
 //! inside the slice it is given and falls back to nothing when a range is out of
 //! bounds. Each function is total, and all but `trim` have an `ensures` that says
-//! exactly what they return, in terms of a twin in `specs/Text.antt`.
+//! exactly what they return: `at` by the library's `get_or`, `count_le` by the
+//! sorted partition of its result, and the rest by a twin in `specs/Text.antt`.
 
 ghost { from native.List use get_or, take, drop };
 
