@@ -371,6 +371,25 @@ sound_upto lines tokens n =
 abbrev pub below_upto : List ℕ → ℕ → ℕ → Type 0
 below_upto tokens n next = (k : ℕ) → k < n → get_or tokens k 0 < next
 
+-- Tokens numbered from `next` in order of first appearance: each is at most the next new
+-- one, and the next new one moves on when it is used.
+unfoldable pub numbered : List ℕ → ℕ → Bool
+numbered [] next = true
+numbered (t ∷ ts) next = leb t next && numbered ts (cond (eqb t next) (next + 1) next)
+
+-- The next new token after `ts`, numbering from `next`.
+unfoldable pub fresh_after : List ℕ → ℕ → ℕ
+fresh_after [] next = next
+fresh_after (t ∷ ts) next = fresh_after ts (cond (eqb t next) (next + 1) next)
+
+-- Every token is below `n`.
+abbrev pub toks_below : List ℕ → ℕ → Type 0
+toks_below tokens n = (k : ℕ) → k < length tokens → get_or tokens k 0 < n
+
+-- Every entry is 0.
+abbrev pub all_zero : List ℕ → Type 0
+all_zero xs = (k : ℕ) → get_or xs k 0 ≡ 0
+
 -- Equal tokens stand for equal lines.
 abbrev pub tokens_sound : List (List ℕ) → List ℕ → Type 0
 tokens_sound lines tokens = sound_upto lines tokens (length tokens)
@@ -444,7 +463,15 @@ clamp32 n = cond (ltb n 4294967296) n 4294967295
 -- The `LineHunk` (1-based starts and counts) the line diff makes of a raw hunk.
 abbrev pub line_hunk : ℕ × ℕ × ℕ × ℕ → ℕ × ℕ × ℕ × ℕ
 line_hunk h =
-    (clamp32 (min (h.0 + 1) (2 ^ 64 - 1)), clamp32 (h.1 - h.0), clamp32 (min (h.2 + 1) (2 ^ 64 - 1)), clamp32 (h.3 - h.2))
+    (clamp32 (h.0 + 1), clamp32 (h.1 - h.0), clamp32 (h.2 + 1), clamp32 (h.3 - h.2))
+
+-- A raw hunk runs forward on both sides, well inside `usize`.
+abbrev pub hunk_fits : ℕ × ℕ × ℕ × ℕ → Type 0
+hunk_fits h = (h.0 ≤ h.1) × (h.2 ≤ h.3) × (h.1 < 2 ^ 63) × (h.3 < 2 ^ 63)
+
+-- Every raw hunk fits.
+abbrev pub raw_bounded : List (ℕ × ℕ × ℕ × ℕ) → Type 0
+raw_bounded hs = (k : ℕ) → k < length hs → hunk_fits (get_or hs k (0, 0, 0, 0))
 
 -- `hunks_of` has walked to `i`, `j` and found the hunks `out`: they end at `pi`, `pj`, the
 -- lines from there to the cursors pair up, the lines past the cursors keep the same tokens
@@ -458,6 +485,11 @@ hunks_walk rem add B A out i j =
         raw_ok (same_at B A) (length rem) (length add) 0 0 0 (out ++ hs))
 
 -- ---- Where the histogram's anchors point
+
+-- The histogram's tables fit: a count per token, a next per old line, and the old
+-- side's tokens index them.
+abbrev pub occ_fit : List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+occ_fit first count next B = (length count ≡ length first) × (length next ≡ length B) × toks_below B (length first)
 
 -- `first` names no line: every entry, and every index past its end, is `NONE`.
 abbrev pub all_none : List ℕ → Type 0

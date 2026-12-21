@@ -20,16 +20,17 @@ from std.Option use some-injective
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_diff_rt.specs use
-    check_hunk, check_hunks_go, clamp32, hunks_walk, kept, line_at, line_hunk, line_start, lines_eq, lines_eq_go,
-    nl_count, raw_ok, reconstructs, run_true, same_at, same_bytes_go, split_lines, tail_ok, tokens_sound, win
+    check_hunk, check_hunks_go, clamp32, hunk_fits, hunks_walk, kept, line_at, line_hunk, line_start, lines_eq, lines_eq_go,
+    nl_count, raw_bounded, raw_ok, reconstructs, run_true, same_at, same_bytes_go, split_lines, tail_ok, tokens_sound, win
 from Rattle.exo_diff_rt.crate.proofs use
     check_hunk_ready, eqb_false, eqb_true, hunk_rest_ok, leb_false, line_start_le, ltb_false, or_false,
     reconstructs_walked, same_bytes_go_self, split_len_of, split_lines_count, tail_ok_true, walk_cons, walk_nil
 from Rattle.exo_diff_rt.crate.proofs.Keep use kept_end, kept_split, win_true_span
 from Rattle.exo_diff_rt.crate.needs use
     hunks-hunks_of-returns-then-j-len-clause-fits-goal, hunks-hunks_of-returns-then-j-len-2-clause-fits-goal,
-    hunks-hunks_of-loop-i-preserved-goal, hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits-goal,
-    hunks-raw_diff-returns-clause-fits-goal, hunks-diff_lines_limited-loop-k-preserved-goal,
+    hunks-hunks_of-loop-i-preserved-goal, hunks-raw_diff-returns-then-old_mid-max_lines-clause-fits-goal,
+    hunks-raw_diff-returns-clause-fits-goal, hunks-diff_lines_limited-loop-k-init-goal,
+    hunks-diff_lines_limited-loop-k-preserved-goal,
     hunks-diff_lines_limited-returns-clause-applied-goal
 
 -- ---- Small tools
@@ -461,9 +462,9 @@ hunks-hunks_of-loop-i-preserved known =
 
 -- ---- `raw_diff`
 
-pub hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits {𝓁} :
-    hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits-goal {𝓁}
-hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits known =
+pub hunks-raw_diff-returns-then-old_mid-max_lines-clause-fits {𝓁} :
+    hunks-raw_diff-returns-then-old_mid-max_lines-clause-fits-goal {𝓁}
+hunks-raw_diff-returns-then-old_mid-max_lines-clause-fits known =
     let B = known.args.input.now.before in
     let A = known.args.input.now.after in
     let p = known.loop-prefix.prefix in
@@ -471,19 +472,15 @@ hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits known =
     let pb : p + s ≤ length B = known.loop-suffix.invariant.0 in
     let pa : p + s ≤ length A = known.loop-suffix.invariant.1 in
     let e1 : known.len-3.result ≡ length B = known.len-3.ensures.value in
-    let e2 : known.saturating_sub-2.result ≡ known.len-3.result - p = known.saturating_sub-2.ensures.value in
-    let e3 : known.saturating_sub-old_mid.result ≡ known.saturating_sub-2.result - s =
-      known.saturating_sub-old_mid.ensures.value in
+    let e3 : known.old_mid.result ≡ (known.len-3.result - p) - s = known.old_mid.is in
     let e4 : known.len-4.result ≡ length A = known.len-4.ensures.value in
-    let e5 : known.saturating_sub-3.result ≡ known.len-4.result - p = known.saturating_sub-3.ensures.value in
-    let e6 : known.saturating_sub-new_mid.result ≡ known.saturating_sub-3.result - s =
-      known.saturating_sub-new_mid.ensures.value in
+    let e6 : known.new_mid.result ≡ (known.len-4.result - p) - s = known.new_mid.is in
     let r1 = known.len-3.range in
     let r2 = known.len-4.range in
     let aw = known.wide_words.address_space in
-    raw_whole B A p s known.saturating_sub-old_mid.result known.saturating_sub-new_mid.result known.whole.result
+    raw_whole B A p s known.old_mid.result known.new_mid.result known.whole.result
       pb pa (omega) (omega) (omega) (omega) known.loop-prefix.invariant.2 known.loop-suffix.invariant.2
-      known.whole.ensures.none known.whole.ensures.one
+      known.whole.ensures.none (λ nz l1 l2. known.whole.ensures.one nz)
 
 pub hunks-raw_diff-returns-clause-fits {𝓁} : hunks-raw_diff-returns-clause-fits-goal {𝓁}
 hunks-raw_diff-returns-clause-fits known =
@@ -491,24 +488,22 @@ hunks-raw_diff-returns-clause-fits known =
     let A = known.args.input.now.after in
     let p = known.loop-prefix.prefix in
     let s = known.loop-suffix.suffix in
-    let om = known.saturating_sub-old_mid.result in
-    let nm = known.saturating_sub-new_mid.result in
+    let om = known.old_mid.result in
+    let nm = known.new_mid.result in
     let pb : p + s ≤ length B = known.loop-suffix.invariant.0 in
     let pa : p + s ≤ length A = known.loop-suffix.invariant.1 in
     let e1 : known.len-3.result ≡ length B = known.len-3.ensures.value in
-    let e2 : known.saturating_sub-2.result ≡ known.len-3.result - p = known.saturating_sub-2.ensures.value in
-    let e3 : om ≡ known.saturating_sub-2.result - s = known.saturating_sub-old_mid.ensures.value in
+    let e3 : om ≡ (known.len-3.result - p) - s = known.old_mid.is in
     let e4 : known.len-4.result ≡ length A = known.len-4.ensures.value in
-    let e5 : known.saturating_sub-3.result ≡ known.len-4.result - p = known.saturating_sub-3.ensures.value in
-    let e6 : nm ≡ known.saturating_sub-3.result - s = known.saturating_sub-new_mid.ensures.value in
+    let e6 : nm ≡ (known.len-4.result - p) - s = known.new_mid.is in
     let r1 = known.len-3.range in
     let r2 = known.len-4.range in
     let aw = known.wide_words.address_space in
     let whole_for : (hs : List (ℕ × ℕ × ℕ × ℕ)) → (nm ≡ 0 → om ≡ 0 → hs ≡ []) →
-        ((nm ≢ 0) ⊎ (om ≢ 0) → p + om < 2 ^ 64 → p + nm < 2 ^ 64 → hs ≡ [ (p, p + om, p, p + nm) ]) →
+        ((nm ≢ 0) ⊎ (om ≢ 0) → hs ≡ [ (p, p + om, p, p + nm) ]) →
         raw_ok (same_at B A) (length B) (length A) 0 0 0 hs =
       λ hs none one. raw_whole B A p s om nm hs pb pa (omega) (omega) (omega) (omega)
-        known.loop-prefix.invariant.2 known.loop-suffix.invariant.2 none one in
+        known.loop-prefix.invariant.2 known.loop-suffix.invariant.2 none (λ nz l1 l2. one nz) in
     elim known.match-result.branch [
     | inl way ↦
         let R1 : known.deref_mut.result.new ≡ way.deref-in-Ok.result.now =
@@ -522,7 +517,7 @@ hunks-raw_diff-returns-clause-fits known =
           ap length (sym R2) ∙ known.deref_mut-2.range-last_length ∙ ap length known.deref_mut-2.ensures.before
             ∙ known.vec!from_zero-added.ensures.len ∙ known.vec!len-2.ensures.value in
         let K : kept way.deref-in-Ok.result.now B 0 ≡ kept way.deref-in-Ok-2.result.now A 0 =
-          ap (λ m. kept m B 0) (sym R1) ∙ known.mark-result.ensures.paired way.in-Ok-result.is
+          ap (λ m. kept m B 0) (sym R1) ∙ known.mark-result.ensures.paired way.in-Ok.is
             ∙ ap (λ m. kept m A 0) R2 in
         let f = way.hunks_of.ensures.fits B A K in
         subst (λ v. raw_ok (same_at B A) (length B) (length A) 0 0 0 v.0) (sym way.value-is)
@@ -597,15 +592,31 @@ clamp_exact n lt = ap (λ c. cond c n 4294967295) ((ltb-eq-true_iff n 4294967296
 line_hunk_exact : (h : ℕ × ℕ × ℕ × ℕ) → h.0 ≤ h.1 → h.2 ≤ h.3 → h.1 < 4294967295 → h.3 < 4294967295 →
     line_hunk h ≡ (h.0 + 1, h.1 - h.0, h.2 + 1, h.3 - h.2)
 line_hunk_exact h a b c d =
-    let le1 : h.0 + 1 ≤ 2 ^ 64 - 1 = omega in
-    let le3 : h.2 + 1 ≤ 2 ^ 64 - 1 = omega in
-    let m1 : min (h.0 + 1) (2 ^ 64 - 1) ≡ h.0 + 1 = min-eq_left le1 in
-    let m3 : min (h.2 + 1) (2 ^ 64 - 1) ≡ h.2 + 1 = min-eq_left le3 in
     tuple4 _ _ _ _ (h.0 + 1) (h.1 - h.0) (h.2 + 1) (h.3 - h.2)
-      (ap (λ n. clamp32 n) m1 ∙ clamp_exact (h.0 + 1) (omega))
+      (clamp_exact (h.0 + 1) (omega))
       (clamp_exact (h.1 - h.0) (omega))
-      (ap (λ n. clamp32 n) m3 ∙ clamp_exact (h.2 + 1) (omega))
+      (clamp_exact (h.2 + 1) (omega))
       (clamp_exact (h.3 - h.2) (omega))
+
+raw_fits_at : (h : ℕ × ℕ × ℕ × ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) → hunk_fits h → raw_bounded hs →
+    (n : ℕ) → n < length (h ∷ hs) → hunk_fits (get_or (h ∷ hs) n (0, 0, 0, 0))
+raw_fits_at h hs here rest zero lt = here
+raw_fits_at h hs here rest (suc n) lt = rest n (omega)
+
+-- Hunks that pair lines in order stay well inside `usize`.
+raw_ok_fits : (same : ℕ → ℕ → Type 0) (nb na k i j : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    nb < 2 ^ 63 → na < 2 ^ 63 → raw_ok same nb na k i j hs → raw_bounded hs
+unfolding raw_ok
+raw_ok_fits same nb na k i j [] lb la r = λ n lt. let never : ⊥ = omega in absurd never
+raw_ok_fits same nb na k i j (h ∷ hs) lb la r =
+    let f4 : h.0 ≤ h.1 = r.4 in
+    let f5 : h.2 ≤ h.3 = r.5 in
+    let f7 : h.1 ≤ nb = r.7 in
+    let f8 : h.3 ≤ na = r.8 in
+    let here : hunk_fits h = (f4, f5, omega, omega) in
+    let rest : raw_bounded hs = raw_ok_fits same nb na (k + 1) h.1 h.3 hs lb la r.10 in
+    λ n lt. raw_fits_at h hs here rest n lt
+
 
 ordered_ok : (k os at_o ns at_n : ℕ) → at_o ≤ os → at_n ≤ ns → (0 < k → at_o < os) → (0 < k → at_n < ns) →
     cond (eqb k 0) (ltb os at_o || ltb ns at_n) (leb os at_o || leb ns at_n) ≡ false
@@ -730,19 +741,10 @@ hunks-diff_lines_limited-loop-k-preserved known =
     let raw = known.match-intern.value-field-0 in
     let k = known.loop-k.k in
     let f = known.fields_of-h in
-    let W : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
-    let sa1 : known.saturating_add.result ≡ min (f.b0 + 1) (2 ^ 64 - 1) =
-      known.saturating_add.ensures.value ∙ ap (λ M. min (f.b0 + 1) (M - 1)) W in
-    let sa2 : known.saturating_add-2.result ≡ min (f.a0 + 1) (2 ^ 64 - 1) =
-      known.saturating_add-2.ensures.value ∙ ap (λ M. min (f.a0 + 1) (M - 1)) W in
-    let c1 : known.clamp.result ≡ clamp32 (min (f.b0 + 1) (2 ^ 64 - 1)) =
-      known.clamp.ensures.value ∙ ap (λ n. clamp32 n) sa1 in
-    let c2 : known.clamp-2.result ≡ clamp32 (f.b1 - f.b0) =
-      known.clamp-2.ensures.value ∙ ap (λ n. clamp32 n) known.saturating_sub.ensures.value in
-    let c3 : known.clamp-3.result ≡ clamp32 (min (f.a0 + 1) (2 ^ 64 - 1)) =
-      known.clamp-3.ensures.value ∙ ap (λ n. clamp32 n) sa2 in
-    let c4 : known.clamp-4.result ≡ clamp32 (f.a1 - f.a0) =
-      known.clamp-4.ensures.value ∙ ap (λ n. clamp32 n) known.saturating_sub-2.ensures.value in
+    let c1 : known.clamp.result ≡ clamp32 (f.b0 + 1) = known.clamp.ensures.value in
+    let c2 : known.clamp-2.result ≡ clamp32 (f.b1 - f.b0) = known.clamp-2.ensures.value in
+    let c3 : known.clamp-3.result ≡ clamp32 (f.a0 + 1) = known.clamp-3.ensures.value in
+    let c4 : known.clamp-4.result ≡ clamp32 (f.a1 - f.a0) = known.clamp-4.ensures.value in
     let h : ℕ × ℕ × ℕ × ℕ = (f.b0, f.b1, f.a0, f.a1) in
     let hn : (known.clamp.result, known.clamp-2.result, known.clamp-3.result, known.clamp-4.result) ≡ line_hunk h =
       tuple4 _ _ _ _ _ _ _ _ c1 c2 c3 c4 in
@@ -758,13 +760,15 @@ hunks-diff_lines_limited-loop-k-preserved known =
     let aw = known.wide_words.address_space in
     let km : (k + 1) % 2 ^ 64 ≡ suc k = omega in
     let kk : (k + 1) % address_space known.target ≡ suc k = ap (λ M. (k + 1) % M) aw ∙ km in
+    let hs : known.borrow-push.new ≡ map line_hunk (take ((k + 1) % address_space known.target) raw) =
     known.push.ensures.value
       ∙ ap (λ H. H ++ [ (known.clamp.result, known.clamp-2.result, known.clamp-3.result, known.clamp-4.result) ])
-          known.loop-k.invariant
+          known.loop-k.invariant.0
       ∙ ap (λ x. map line_hunk (take k raw) ++ [ x ]) hn
       ∙ sym (map-append line_hunk (take k raw) [ h ])
       ∙ ap (λ xs. map line_hunk xs) (sym tk)
-      ∙ ap (λ n. map line_hunk (take n raw)) (sym kk)
+      ∙ ap (λ n. map line_hunk (take n raw)) (sym kk) in
+    (hs, known.loop-k.invariant.1)
 
 pub hunks-diff_lines_limited-returns-clause-applied {𝓁} : hunks-diff_lines_limited-returns-clause-applied-goal {𝓁}
 hunks-diff_lines_limited-returns-clause-applied known =
@@ -804,11 +808,54 @@ hunks-diff_lines_limited-returns-clause-applied known =
             (omega) (omega) (omega) (omega) (omega) (omega)
             (λ d lt. let never : ⊥ = omega in absurd never) (λ e lt. let never : ⊥ = omega in absurd never)
             (λ e1 e2. way.value-field-0-is ∙ way.whole.ensures.none e1 e2)
-            (λ nz l1 l2. way.value-field-0-is ∙ way.whole.ensures.one nz l1 l2)
+            (λ nz l1 l2. way.value-field-0-is ∙ way.whole.ensures.one nz)
       ] in
     let t1 : known.len-3.result ≤ known.loop-k.k = known.loop-k-test.is in
     let t2 : known.len-3.result ≡ length raw = known.len-3.ensures.value in
     let le : length raw ≤ known.loop-k.k = omega in
     let hk : known.loop-k.hunks ≡ map line_hunk raw =
-      known.loop-k.invariant ∙ ap (λ xs. map line_hunk xs) (take_of_length-le raw {i = known.loop-k.k} le) in
+      known.loop-k.invariant.0 ∙ ap (λ xs. map line_hunk xs) (take_of_length-le raw {i = known.loop-k.k} le) in
     subst (λ hs. reconstructs old new hs ≡ true) (sym hk) (raw_reconstructs old new raw ba bb ok)
+
+pub hunks-diff_lines_limited-loop-k-init {𝓁} : hunks-diff_lines_limited-loop-k-init-goal {𝓁}
+hunks-diff_lines_limited-loop-k-init known =
+    let old = known.args.old.now in
+    let new = known.args.new.now in
+    let a = split_lines old in
+    let b = split_lines new in
+    let raw = known.match-intern.value-field-0 in
+    let q1 : length old < 4294967295 = known.requires.unnamed-1 in
+    let q2 : length new < 4294967295 = known.requires.unnamed-2 in
+    let s1 : length a ≤ length old = split_lines_le old in
+    let s2 : length b ≤ length new = split_lines_le new in
+    let ba : length a < 4294967295 = omega in
+    let bb : length b < 4294967295 = omega in
+    let ok : raw_ok (LSame a b) (length a) (length b) 0 0 0 raw =
+      elim known.match-intern.branch [
+      | inl way ↦
+          let input = way.in-Some.field-0 in
+          let f0 : raw_ok (same_at input.before input.after) (length input.before) (length input.after) 0 0 0 raw =
+            subst (λ r. raw_ok (same_at input.before input.after) (length input.before) (length input.after) 0 0 0 r)
+              (sym way.value-field-0-is) way.raw_diff-raw.ensures.fits in
+          let sides : length input.before ≡ length a = known.intern.ensures.sides input way.in-Some.is in
+          let sized : length input.before + length input.after ≡ length a + length b =
+            known.intern.ensures.sized input way.in-Some.is in
+          let sound = known.intern.ensures.sound input way.in-Some.is in
+          let la : length input.after ≡ length b = omega in
+          let f1 = raw_ok_mono (same_at input.before input.after) (LSame a b) (length input.before) (length input.after)
+            0 0 0 raw (λ x y lx ly s. cross a b input.before input.after sides sized sound x y lx ly s) f0 in
+          raw_len (LSame a b) (length input.before) (length input.after) (length a) (length b) 0 0 0 raw sides la f1
+      | inr way ↦
+          let nb : way.len.result ≡ length a =
+            split_len_of way.split_lines.result old way.len.result way.split_lines.ensures.value way.len.ensures.value in
+          let na : way.len-in-None.result ≡ length b =
+            split_len_of way.split_lines-in-None.result new way.len-in-None.result way.split_lines-in-None.ensures.value
+              way.len-in-None.ensures.value in
+          whole_ok (LSame a b) (length a) (length b) 0 0 way.len.result way.len-in-None.result raw
+            (omega) (omega) (omega) (omega) (omega) (omega)
+            (λ d lt. let never : ⊥ = omega in absurd never) (λ e lt. let never : ⊥ = omega in absurd never)
+            (λ e1 e2. way.value-field-0-is ∙ way.whole.ensures.none e1 e2)
+            (λ nz l1 l2. way.value-field-0-is ∙ way.whole.ensures.one nz)
+      ] in
+    let fits : raw_bounded raw = raw_ok_fits (LSame a b) (length a) (length b) 0 0 0 raw (omega) (omega) ok in
+    (known.with_capacity-hunks.ensures.value, fits)

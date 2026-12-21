@@ -69,7 +69,7 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
     marks are done and pair up, and each box it finishes keeps the same tokens unmarked
     on each side (`specs.frontier`, `specs.chain`, `specs.leaf`). A common stretch it
     splits at holds the same tokens on both sides (`find_lcs`'s `stretch`, below).
-    `fill` ensures `filled`.
+    `fill_in` ensures `filled`.
   - `myers::diff` ensures `paired` as a `specs.leaf` on its region. `prune` keeps the
     tokens of the lines it keeps (`specs.toks_at`). `Myers::run` pairs the kept lines in
     index space with the same frontier argument, and two loops copy its marks back to
@@ -115,6 +115,30 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
     `kmin ≤ kmax`, so its `kmax < kmin` check is gone.
   The test functions in `tests.rt` and `differential.rt`, and their helpers that may
   panic, are `#[partial]` because a failing test panics.
+- The index and arithmetic fallbacks of the histogram pass, `raw_diff` and the hunk
+  helpers are proved unreachable and are gone. These now index and add plainly, as the
+  twin does:
+  - `intern` ensures `below`: every token is below the number of distinct lines
+    (`specs.toks_below`, from `specs.numbered` in `intern_hashed` and `intern_sorted`).
+    It also ensures `small`: the two sides together have fewer than `i32::MAX` lines.
+    `raw_diff`, `mark` and `histogram::diff` require both.
+  - `histogram::diff` carries the mark and occurrence lengths in its loop invariants
+    (`specs.occ_fit`). `Occurrences::populate`, `clear`, `find_lcs` and `update_lcs`
+    index `first`, `count`, `next` and the token lists directly. `populate` and `clear`
+    no longer return a `Result`. The `b_past`/`a_past` `checked_add`s are plain
+    additions, proved in range by the region bounds. `fill_in` marks a range the caller
+    proved in bounds. The old `fill`, `elem`, `put` and `bump` stay for the passes
+    that still use them.
+  - `raw_diff` scans the common ends with direct indexing and plain subtraction.
+    `whole` requires its hunk to fit in `2^63` and adds plainly. `work` is
+    `max_work - budget.left()`: `Budget::new` ensures `left ≡ steps` and `mark` ensures
+    `kept`.
+  - `diff_lines_limited` builds each line hunk with plain `+ 1` and `-`: the raw hunks
+    lie in order inside both sides (`specs.raw_ok`), so each is ordered and below
+    `2^63` (`specs.raw_bounded`).
+  - `diff_work` is the twin's code. `map_line` indexes the hunks directly and adds the
+    shift plainly: its loop keeps `|shift| ≤ 2^33`. `intern_fits` adds the two line
+    counts plainly.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
   because `raw_diff` computes `work` as `max_work` less what is left in the budget,
   whatever the passes spent. It is not a proof of the algorithm's cost; the loop
@@ -124,7 +148,7 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   `update_lcs`, `myers::diff`, `Myers::run`, `step`, `split`, `best_slider_end`,
   `Post::run`, `postprocess`, and `Budget::spend_len`) ensures `drained`: a
   `Stop::Work` error leaves the budget at 0. Every helper that fails without spending
-  (`elem`, `put`, `bump`, the histogram and Myers helpers, and the hunk cursors in
+  (`elem`, `put`, `bump`, `fill`, the Myers helpers, and the hunk cursors in
   `post.rt`) ensures `internal`: its only error is `Stop::Internal`.
 - `checked_diff`, `hunks::diff_lines_limited`, and `raw_diff` ensure the same work
   clauses as `diff_lines_limited`.
@@ -205,16 +229,18 @@ tests, the results match the twin.
 - `diff_lines`, `diff_lines_limited`, and `whole_file_hunks` require each input to be
   shorter than 4294967295 bytes, because line counts are `u32`. The twin has no such
   precondition.
-- Arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same
-  saturating forms in several places, and plain arithmetic elsewhere. Where the twin
-  would overflow, this crate stops or saturates.
+- Outside the functions listed under "Proved" as indexing and adding plainly,
+  arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same saturating forms in
+  several places, and plain arithmetic elsewhere. Where the twin would overflow, this
+  crate stops or saturates.
 - `intern_sorted` and several index paths return `None` instead of panicking when an
   index does not fit.
-- `line_counts` adds with `saturating_add`.
+- `line_counts` adds with `saturating_add`; the twin adds plainly. The sum is over the
+  caller's slice, which can hold enough hunks to pass `u64::MAX`, so this difference is
+  reachable and stays.
 - `Myers::run` marks the kept lines by their place among the kept lines, in two arrays
   of its own. `myers::diff` then copies those marks to the whole sides. The twin marks
   the whole sides from inside the search. The marks are the same.
-- `map_line` returns `None` when the `i64` shift does not fit.
 - `blame` reports `BlameError::Internal` where a checked subtraction fails, instead of
   overflowing.
 - Where the twin would loop forever, overflow, or panic, the `#![total]` port stops
@@ -228,8 +254,10 @@ tests, the results match the twin.
 
   The loop checks in `process_changes`, `hunks_of`, `Post::run`, `Post::next_hunk` and
   Myers `step`, `checked_diff`'s reconstruction fallback, and `histogram::diff`'s
-  stretch check were all proved unreachable and removed (see "Proved"). The `checked_*` and
-  index fallbacks listed above remain, and are not proved unreachable.
+  stretch check were all proved unreachable and removed (see "Proved"), as were the
+  histogram, `raw_diff`, line hunk, `diff_work`, `map_line` and `intern_fits` fallbacks.
+  The other `checked_*` and index fallbacks listed above remain, and are not proved
+  unreachable.
 
 ## Split
 
@@ -268,8 +296,8 @@ differential tests are what checks them:
 
 - A contract cannot call a Rattle function, so `split_lines`, `reconstructs`,
   `same_bytes`, and `intern_fits` are restated in `specs/Lib.antt`.
-- Library `ensures` print as `…-ensures-as-written`. The proofs open `usize::checked_add`
-  and slice `last` with `checked_add_open` and `last_open`, each proved by `refl`.
+- Library `ensures` print as `…-ensures-as-written`. The proofs open slice `last` with
+  `last_open`, proved by `refl`.
 - `suc i` and `i + 1` are not definitionally equal. The count-lines proofs transport
   with `suc_add`.
 - This worktree's `MODULE.bazel` resolves `rattle` as `../../rattle/rattle`, which is
@@ -278,7 +306,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 4008 lines of code, 1677 lines of tests, 486 lines of specs, and 9544 lines of
+About 3988 lines of code, 1677 lines of tests, 518 lines of specs, and 9877 lines of
 proofs. The latest proved build and test run of `exo_diff_rt` and `exo_history_rt`
-exited 0 in 66s.
+exited 0 in 94s.
 The test target exited 0 with 30 tests passed.

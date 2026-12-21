@@ -10,7 +10,10 @@ from Rattle.exo_diff_rt.crate.needs use
     lines-intern_sorted-loop-n-preserved-goal, lines-intern_sorted-loop-i-2-preserved-goal,
     lines-intern_hashed-loop-i-preserved-goal, lines-intern-returns-clause-sides-goal,
     lines-intern-returns-clause-sound-goal, hunks-diff_lines_limited-returns-clause-lines_fit-goal,
-    checked_diff-returns-clause-lines_fit-goal
+    checked_diff-returns-clause-lines_fit-goal, lines-intern_hashed-loop-i-init-goal,
+    lines-intern_sorted-loop-i-2-init-goal, lines-intern_sorted-returns-clause-numbered-goal,
+    lines-intern-loop-i-init-goal, lines-intern-loop-i-preserved-goal,
+    lines-intern-returns-clause-below-goal
 from RattleLanguage.Target use address_space
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from native.Nat use mod-eq_of_lt
@@ -28,7 +31,10 @@ from Rattle.exo_diff_rt.crate.proofs use get_or_some, length_lines_now, line_at_
 from Rattle.core.specs.Traits.Clone use Equal, all_equal, same
 from std.Option use some-injective
 from native.List use drop-take, ext_get_or, get_or-drop, get_or-take, length-drop, length-take, take-append-drop
-from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq
+from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq, suc_add
+from Rattle.exo_diff_rt.specs use numbered, fresh_after, toks_below
+from native.Bool use leb-eq-true_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from native.List use take-suc, take-set_of_le, take_of_length-le
 
 pub lines-same_line-returns-clause-same {𝓁} : lines-same_line-returns-clause-same-goal {𝓁}
 lines-same_line-returns-clause-same known is_same =
@@ -157,6 +163,90 @@ below_copy t u n f next keeps at_n early below k lt =
         omega
     ]
 
+-- ---- Tokens numbered in order of first appearance
+
+pub and_parts : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+and_parts true b h = (refl, h)
+and_parts false b h = let never : ⊥ = cc h in absurd never
+
+pub and_both : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+and_both a b ha hb = subst (λ x. (x && b) ≡ true) (sym ha) hb
+
+pub leb_of : (x y : ℕ) → x ≤ y → leb x y ≡ true
+leb_of x y le = (leb-eq-true_iff x y).1 le
+
+pub le_of_leb : (x y : ℕ) → leb x y ≡ true → x ≤ y
+le_of_leb x y h = (leb-eq-true_iff x y).0 h
+
+-- The next new token after `t` when `f` was next.
+pub step_new : (t f : ℕ) → t ≡ f → cond (eqb t f) (f + 1) f ≡ f + 1
+step_new t f e = ap (λ b. cond b (f + 1) f) ((eqb-eq-true_iff t f).1 e)
+
+pub step_old : (t f : ℕ) → t < f → cond (eqb t f) (f + 1) f ≡ f
+step_old t f lt =
+    let ne : t ≢ f = λ e. omega in
+    ap (λ b. cond b (f + 1) f) ((eqb-eq-false_iff t f).1 ne)
+
+pub numbered_snoc :
+    (xs : List ℕ) (n t : ℕ) → numbered xs n ≡ true → t ≤ fresh_after xs n → numbered (xs ++ [ t ]) n ≡ true
+unfolding numbered fresh_after
+numbered_snoc [] n t h le = and_both (leb t n) true (leb_of t n le) refl
+numbered_snoc (x ∷ xs) n t h le =
+    let m = cond (eqb x n) (n + 1) n in
+    let p = and_parts (leb x n) (numbered xs m) h in
+    and_both (leb x n) (numbered (xs ++ [ t ]) m) p.0 (numbered_snoc xs m t p.1 le)
+
+pub fresh_snoc :
+    (xs : List ℕ) (n t : ℕ) →
+    fresh_after (xs ++ [ t ]) n ≡ cond (eqb t (fresh_after xs n)) (fresh_after xs n + 1) (fresh_after xs n)
+unfolding fresh_after
+fresh_snoc [] n t = refl
+fresh_snoc (x ∷ xs) n t = fresh_snoc xs (cond (eqb x n) (n + 1) n) t
+
+-- Each token is at most the next new one after the tokens before it.
+pub numbered_at :
+    (xs : List ℕ) (n i : ℕ) → numbered xs n ≡ true → i < length xs → get_or xs i 0 ≤ fresh_after (take i xs) n
+unfolding numbered fresh_after
+numbered_at [] n i h lt = let never : ⊥ = omega in absurd never
+numbered_at (x ∷ xs) n zero h lt =
+    le_of_leb x n (and_parts (leb x n) (numbered xs (cond (eqb x n) (n + 1) n)) h).0
+numbered_at (x ∷ xs) n (suc i) h lt =
+    let m = cond (eqb x n) (n + 1) n in
+    let lt' : i < length xs = omega in
+    numbered_at xs m i (and_parts (leb x n) (numbered xs m) h).1 lt'
+
+-- Appending a token at most the next new one keeps the numbering, and moves the next
+-- new one on exactly when it is that one.
+pub snoc_new :
+    (xs : List ℕ) (t next : ℕ) → numbered xs 0 ≡ true → fresh_after xs 0 ≡ next → t ≡ next →
+    (numbered (xs ++ [ t ]) 0 ≡ true) × (fresh_after (xs ++ [ t ]) 0 ≡ next + 1)
+snoc_new xs t next h f e =
+    let le : t ≤ fresh_after xs 0 = omega in
+    let e' : t ≡ fresh_after xs 0 = e ∙ sym f in
+    (numbered_snoc xs 0 t h le,
+     fresh_snoc xs 0 t ∙ step_new t (fresh_after xs 0) e' ∙ ap (λ k. k + 1) f)
+
+pub snoc_old :
+    (xs : List ℕ) (t next : ℕ) → numbered xs 0 ≡ true → fresh_after xs 0 ≡ next → t < next →
+    (numbered (xs ++ [ t ]) 0 ≡ true) × (fresh_after (xs ++ [ t ]) 0 ≡ next)
+snoc_old xs t next h f lt =
+    let le : t ≤ fresh_after xs 0 = omega in
+    let lt' : t < fresh_after xs 0 = omega in
+    (numbered_snoc xs 0 t h le, fresh_snoc xs 0 t ∙ step_old t (fresh_after xs 0) lt' ∙ f)
+
+pub take_set_snoc : (xs : List ℕ) (i v : ℕ) → i < length xs → take (i + 1) (set xs i v) ≡ take i xs ++ [ v ]
+take_set_snoc xs i v lt =
+    let ls : length (set xs i v) ≡ length xs = length-set xs i v in
+    let lt' : i < length (set xs i v) = omega in
+    let le : i ≤ i = omega in
+    ap (λ k. take k (set xs i v)) (sym (suc_add i))
+      ∙ take-suc (set xs i v) i 0 lt'
+      ∙ ap (◌++ [ get_or (set xs i v) i 0 ]) (take-set_of_le i xs i v le)
+      ∙ ap (λ y. take i xs ++ [ y ]) (get_or-set_same xs i v 0 lt)
+
+pub take_snoc : (xs : List ℕ) (i : ℕ) → i < length xs → take (i + 1) xs ≡ take i xs ++ [ get_or xs i 0 ]
+take_snoc xs i lt = ap (λ k. take k xs) (sym (suc_add i)) ∙ take-suc xs i 0 lt
+
 -- ---- Helpers for the goals
 
 -- A `put` whose `is_err` was false wrote.
@@ -255,7 +345,8 @@ lines-intern_sorted-loop-i-2-preserved known =
     let next = known.loop-i-2.next_token in
     let first = known.loop-n.first in
     let Goal : List ℕ → ℕ → ℕ → Type 0 = λ u nt n.
-        (length u ≡ length known.args.all.now) × firsts_sound L first × sound_upto L u n × below_upto u n nt in
+        (length u ≡ length known.args.all.now) × firsts_sound L first × sound_upto L u n × below_upto u n nt
+        × (numbered (take n u) 0 ≡ true) × (fresh_after (take n u) 0 ≡ nt) in
     let below_end : i < known.len-5.result = known.loop-i-2-test.is in
     let len5 : known.len-5.result ≡ length known.args.all.now = known.len-5.ensures.value in
     let end_room : known.len-5.result < address_space known.target = known.len-5.range in
@@ -292,8 +383,14 @@ lines-intern_sorted-loop-i-2-preserved known =
           let b : below_upto (set tokens i next) (i + 1) (next + 1) =
             below_fresh tokens (set tokens i next) i next (keeps_set tokens i next) at_i inv.3 in
           let l : length (set tokens i next) ≡ length known.args.all.now = length-set tokens i next ∙ tlen in
+          let tk : take (i + 1) (set tokens i next) ≡ take i tokens ++ [ next ] = take_set_snoc tokens i next fits in
+          let sn = snoc_new (take i tokens) next next inv.4 inv.5 refl in
+          let n1 : numbered (take (i + 1) (set tokens i next)) 0 ≡ true =
+            subst (λ xs. numbered xs 0 ≡ true) (sym tk) sn.0 in
+          let n2 : fresh_after (take (i + 1) (set tokens i next)) 0 ≡ next + 1 =
+            ap (λ xs. fresh_after xs 0) tk ∙ sn.1 in
           subst (λ u. Goal u known.if-lead-i.next_token (i + 1)) (sym u_is)
-            (subst (λ nt. Goal (set tokens i next) nt (i + 1)) (sym nt_is) (l, inv.1, s, b))
+            (subst (λ nt. Goal (set tokens i next) nt (i + 1)) (sym nt_is) (l, inv.1, s, b, n1, n2))
       | inr way ↦
           let early : lead < i = way.if-lead-i.is in
           let token = way.in-Ok-elem-3.field-0 in
@@ -318,8 +415,16 @@ lines-intern_sorted-loop-i-2-preserved known =
           let b : below_upto (set tokens i token) (i + 1) next =
             below_copy tokens (set tokens i token) i lead next (keeps_set tokens i token) at_i early inv.3 in
           let l : length (set tokens i token) ≡ length known.args.all.now = length-set tokens i token ∙ tlen in
+          let low : get_or tokens lead 0 < next = inv.3 lead early in
+          let low' : token < next = omega in
+          let tk : take (i + 1) (set tokens i token) ≡ take i tokens ++ [ token ] = take_set_snoc tokens i token fits in
+          let so = snoc_old (take i tokens) token next inv.4 inv.5 low' in
+          let n1 : numbered (take (i + 1) (set tokens i token)) 0 ≡ true =
+            subst (λ xs. numbered xs 0 ≡ true) (sym tk) so.0 in
+          let n2 : fresh_after (take (i + 1) (set tokens i token)) 0 ≡ next =
+            ap (λ xs. fresh_after xs 0) tk ∙ so.1 in
           subst (λ u. Goal u known.if-lead-i.next_token (i + 1)) (sym u_is)
-            (subst (λ nt. Goal (set tokens i token) nt (i + 1)) (sym way.next_token-is) (l, inv.1, s, b))
+            (subst (λ nt. Goal (set tokens i token) nt (i + 1)) (sym way.next_token-is) (l, inv.1, s, b, n1, n2))
       ] in
     subst (λ n. Goal known.if-lead-i.tokens known.if-lead-i.next_token n) (sym stepped) stepped_goal
 
@@ -335,7 +440,8 @@ lines-intern_hashed-loop-i-preserved known =
     let i = known.loop-i.i in
     let next = known.loop-i.next_token in
     let Goal : List ℕ → ℕ → ℕ → Type 0 = λ u nt n.
-        (length u ≡ n) × (n ≤ length known.args.all.now) × sound_upto L u n × below_upto u n nt in
+        (length u ≡ n) × (n ≤ length known.args.all.now) × sound_upto L u n × below_upto u n nt
+        × (numbered u 0 ≡ true) × (fresh_after u 0 ≡ nt) in
     let below_end : i < known.len-4.result = known.loop-i-test.is in
     let len4 : known.len-4.result ≡ length known.args.all.now = known.len-4.ensures.value in
     let end_room : known.len-4.result < address_space known.target = known.len-4.range in
@@ -361,8 +467,9 @@ lines-intern_hashed-loop-i-preserved known =
             below_fresh tokens (tokens ++ [ next ]) i next kept at_i inv.3 in
           let grown : length (tokens ++ [ next ]) ≡ length tokens + 1 = length-append tokens [ next ] in
           let l : length (tokens ++ [ next ]) ≡ i + 1 = omega in
+          let sn = snoc_new tokens next next inv.4 inv.5 refl in
           subst (λ u. Goal u known.after-loop-probes_left.next_token (i + 1)) (sym u_is)
-            (subst (λ nt. Goal (tokens ++ [ next ]) nt (i + 1)) (sym nt_is) (l, in_all, s, b))
+            (subst (λ nt. Goal (tokens ++ [ next ]) nt (i + 1)) (sym nt_is) (l, in_all, s, b, sn.0, sn.1))
       | inr way ↦
           let f = way.first.result in
           let x = way.in-Ok-elem-2.field-0 in
@@ -386,8 +493,11 @@ lines-intern_hashed-loop-i-preserved known =
             below_copy tokens (tokens ++ [ x ]) i f next kept at_i early inv.3 in
           let grown : length (tokens ++ [ x ]) ≡ length tokens + 1 = length-append tokens [ x ] in
           let l : length (tokens ++ [ x ]) ≡ i + 1 = omega in
+          let low : get_or tokens f 0 < next = inv.3 f early in
+          let low' : x < next = omega in
+          let so = snoc_old tokens x next inv.4 inv.5 low' in
           subst (λ u. Goal u known.after-loop-probes_left.next_token (i + 1)) (sym u_is)
-            (subst (λ nt. Goal (tokens ++ [ x ]) nt (i + 1)) (sym way.next_token-is) (l, in_all, s, b))
+            (subst (λ nt. Goal (tokens ++ [ x ]) nt (i + 1)) (sym way.next_token-is) (l, in_all, s, b, so.0, so.1))
       ] in
     subst (λ n. Goal known.after-loop-probes_left.tokens known.after-loop-probes_left.next_token n)
       (sym stepped) stepped_goal
@@ -552,3 +662,164 @@ checked_diff-returns-clause-lines_fit known not_lines not_internal =
         known.diff_lines_limited-diff.ensures.lines_fit
           (λ e. not_lines (cut_is ∙ e)) (λ e. not_internal (cut_is ∙ e))
     ]
+
+-- ---- Token bounds: every token is below the number of distinct lines
+
+pub lines-intern_hashed-loop-i-init {𝓁} : lines-intern_hashed-loop-i-init-goal {𝓁}
+unfolding numbered fresh_after
+lines-intern_hashed-loop-i-init known =
+    let L = lines_now known.args.all.now in
+    let Goal : List ℕ → Type 0 = λ u.
+        (length u ≡ 0) × (0 ≤ length known.args.all.now) × sound_upto L u 0 × below_upto u 0 0
+        × (numbered u 0 ≡ true) × (fresh_after u 0 ≡ 0) in
+    let z : 0 ≤ length known.args.all.now = omega in
+    let s : sound_upto L [] 0 = λ k1 k2 l1 l2 same. let never : ⊥ = omega in absurd never in
+    let b : below_upto [] 0 0 = λ k lt. let never : ⊥ = omega in absurd never in
+    subst Goal (sym known.with_capacity-tokens.ensures.value) (refl, z, s, b, refl, refl)
+
+pub lines-intern_sorted-loop-i-2-init {𝓁} : lines-intern_sorted-loop-i-2-init-goal {𝓁}
+unfolding numbered fresh_after
+lines-intern_sorted-loop-i-2-init known =
+    let L = lines_now known.args.all.now in
+    let T = known.vec!from_zero-tokens.result in
+    let len : length T ≡ length known.args.all.now =
+      known.vec!from_zero-tokens.ensures.len ∙ known.vec!len.ensures.value in
+    let s : sound_upto L T 0 = λ k1 k2 l1 l2 same. let never : ⊥ = omega in absurd never in
+    let b : below_upto T 0 0 = λ k lt. let never : ⊥ = omega in absurd never in
+    (len, known.loop-n.invariant.1, s, b, refl, refl)
+
+pub lines-intern_sorted-returns-clause-numbered {𝓁} : lines-intern_sorted-returns-clause-numbered-goal {𝓁}
+lines-intern_sorted-returns-clause-numbered known tokens is =
+    let inv = known.loop-i-2.invariant in
+    let T = known.loop-i-2.tokens in
+    let i = known.loop-i-2.i in
+    let e : T ≡ tokens = some-injective _ _ is in
+    let lenT : length T ≡ length known.args.all.now = inv.0 in
+    let le1 : known.len-5.result ≤ i = known.loop-i-2-test.is in
+    let l5 : known.len-5.result ≡ length known.args.all.now = known.len-5.ensures.value in
+    let full : length T ≤ i = omega in
+    subst (λ t. numbered t 0 ≡ true) e (subst (λ t. numbered t 0 ≡ true) (take_of_length-le T full) inv.4)
+
+pub lines-intern-loop-i-init {𝓁} : lines-intern-loop-i-init-goal {𝓁}
+unfolding fresh_after
+lines-intern-loop-i-init known =
+    let all = known.borrow-extend_from_slice.new in
+    let P : List ℕ → Type 0 = λ t. (length t ≡ length all) × (numbered t 0 ≡ true) in
+    let f : P known.match-intern_hashed.tokens =
+      elim known.match-intern_hashed.branch [
+      | inl way ↦
+          let x = way.in-Some.field-0 in
+          subst P (sym way.tokens-is)
+            (subst (λ xs. (length x ≡ length xs) × (numbered x 0 ≡ true)) known.deref-2.ensures.value
+              (known.intern_hashed.ensures.sized x way.in-Some.is, known.intern_hashed.ensures.numbered x way.in-Some.is))
+      | inr way ↦
+          let x = way.in-Some-intern_sorted.field-0 in
+          subst P (sym way.tokens-is)
+            (subst (λ xs. (length x ≡ length xs) × (numbered x 0 ≡ true)) way.deref-in-None.ensures.value
+              (way.intern_sorted.ensures.sized x way.in-Some-intern_sorted.is,
+               way.intern_sorted.ensures.numbered x way.in-Some-intern_sorted.is))
+      ] in
+    let T = known.match-intern_hashed.tokens in
+    let empty : 0 ≡ length known.new-lines.result = sym (ap length known.new-lines.ensures.value) in
+    let b : below_upto T 0 (length known.new-lines.result) = λ k lt. let never : ⊥ = omega in absurd never in
+    (f.0, f.1, empty, b)
+
+pub lines-intern-loop-i-preserved {𝓁} : lines-intern-loop-i-preserved-goal {𝓁}
+lines-intern-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let T = known.match-intern_hashed.tokens in
+    let all = known.borrow-extend_from_slice.new in
+    let i = known.loop-i.i in
+    let lines = known.loop-i.lines in
+    let L = length lines in
+    let t = known.element-value.value in
+    let lt3 : i < known.len-3.result = known.loop-i-test.is in
+    let l3 : known.len-3.result ≡ length all = known.len-3.ensures.value in
+    let end_room : known.len-3.result < address_space known.target = known.len-3.range in
+    let room : i + 1 < address_space known.target = omega in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let lenT : length T ≡ length all = inv.0 in
+    let fits : i < length T = omega in
+    let t_at : get_elem? T i ≡ Some t =
+      subst (λ xs. get_elem? xs i ≡ Some t) known.deref-token.ensures.value known.element-value.is in
+    let t_is : get_or T i 0 ≡ t = get_or_some T i t t_at in
+    let fr = fresh_after (take i T) 0 in
+    let fr_is : fr ≡ L = inv.2 in
+    let le0 : get_or T i 0 ≤ fr = numbered_at T 0 i inv.1 fits in
+    let le : t ≤ L = omega in
+    let tk : take (i + 1) T ≡ take i T ++ [ t ] = take_snoc T i fits ∙ ap (λ y. take i T ++ [ y ]) t_is in
+    let l4 : known.len-4.result ≡ L = known.len-4.ensures.value in
+    let Goal : ℕ → ℕ → Type 0 = λ n m.
+        (length T ≡ length all) × (numbered T 0 ≡ true) × (fresh_after (take n T) 0 ≡ m) × below_upto T n m in
+    let stepped_goal : Goal (i + 1) (length known.if-token-len.lines) =
+      elim known.if-token-len.branch [
+      | inl way ↦
+          let e : t ≡ L = way.if-token-len.is ∙ l4 in
+          let e' : t ≡ fr = e ∙ sym fr_is in
+          let fresh : fresh_after (take (i + 1) T) 0 ≡ L + 1 =
+            ap (λ xs. fresh_after xs 0) tk ∙ fresh_snoc (take i T) 0 t ∙ step_new t fr e' ∙ ap (λ k. k + 1) fr_is in
+          let grown : length known.if-token-len.lines ≡ L + 1 =
+            ap length (way.lines-is ∙ way.push.ensures.value) ∙ length-append lines [ way.element-value-2.value ] in
+          let below : below_upto T (i + 1) (L + 1) = λ k lt.
+              let c : (k < i) ⊎ (k ≡ i) = omega in
+              elim c [
+              | inl b ↦ let low : get_or T k 0 < L = inv.3 k b in omega
+              | inr ek ↦ let is : get_or T k 0 ≡ t = ap (λ j. get_or T j 0) ek ∙ t_is in omega
+              ] in
+          subst (λ m. Goal (i + 1) m) (sym grown) (inv.0, inv.1, fresh, below)
+      | inr way ↦
+          let ne : t ≢ L = λ e. way.if-token-len.is (e ∙ sym l4) in
+          let c : (t ≡ L) ⊎ (t < L) = omega in
+          let lt : t < L = elim c [ | inl e ↦ absurd (ne e) | inr b ↦ b ] in
+          let lt' : t < fr = omega in
+          let fresh : fresh_after (take (i + 1) T) 0 ≡ L =
+            ap (λ xs. fresh_after xs 0) tk ∙ fresh_snoc (take i T) 0 t ∙ step_old t fr lt' ∙ fr_is in
+          let same : length known.if-token-len.lines ≡ L = ap length way.lines-is in
+          let below : below_upto T (i + 1) L = λ k lt2.
+              let c2 : (k < i) ⊎ (k ≡ i) = omega in
+              elim c2 [
+              | inl b ↦ inv.3 k b
+              | inr ek ↦ let is : get_or T k 0 ≡ t = ap (λ j. get_or T j 0) ek ∙ t_is in omega
+              ] in
+          subst (λ m. Goal (i + 1) m) (sym same) (inv.0, inv.1, fresh, below)
+      ] in
+    subst (λ n. Goal n (length known.if-token-len.lines)) (sym stepped) stepped_goal
+
+pub below_split :
+    (B A : List ℕ) (L : ℕ) → ((k : ℕ) → k < length (B ++ A) → get_or (B ++ A) k 0 < L) →
+    toks_below B L × toks_below A L
+below_split B A L h =
+    let la : length (B ++ A) ≡ length B + length A = length-append B A in
+    (λ k lt.
+        let lt' : k < length (B ++ A) = omega in
+        subst (λ x. x < L) (get_or-append B A 0 k lt) (h k lt'),
+     λ k lt.
+        let lt' : length B + k < length (B ++ A) = omega in
+        let le : length B ≤ length B + k = omega in
+        let back : length B + k - length B ≡ k = omega in
+        subst (λ x. x < L) (get_or-append_right B A 0 (length B + k) le ∙ ap (λ j. get_or A j 0) back)
+          (h (length B + k) lt'))
+
+pub lines-intern-returns-clause-below {𝓁} : lines-intern-returns-clause-below-goal {𝓁}
+lines-intern-returns-clause-below known input is =
+    let inv = known.loop-i.invariant in
+    let T = known.match-intern_hashed.tokens in
+    let all = known.borrow-extend_from_slice.new in
+    let i = known.loop-i.i in
+    let L = length known.loop-i.lines in
+    let le1 : known.len-3.result ≤ i = known.loop-i-test.is in
+    let l3 : known.len-3.result ≡ length all = known.len-3.ensures.value in
+    let lenT : length T ≡ length all = inv.0 in
+    let s = known.len-split.result in
+    let parts : known.borrow-split_off.new ++ known.split_off-after.result ≡ T =
+      ap (◌++ known.split_off-after.result) known.split_off-after.ensures.front
+        ∙ ap (take s T ++◌) known.split_off-after.ensures.rest
+        ∙ take-append-drop s T in
+    let every : (k : ℕ) → k < length (known.borrow-split_off.new ++ known.split_off-after.result) →
+        get_or (known.borrow-split_off.new ++ known.split_off-after.result) k 0 < L = λ k lt.
+      let lt' : k < length T = subst (λ xs. k < length xs) parts lt in
+      let lti : k < i = omega in
+      subst (λ xs. get_or xs k 0 < L) (sym parts) (inv.3 k lti) in
+    let built = some-injective _ input is in
+    subst (λ r. toks_below r.before (length r.lines) × toks_below r.after (length r.lines)) built
+      (below_split known.borrow-split_off.new known.split_off-after.result L every)
