@@ -2,39 +2,80 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_x509_rt.crate.given use
-    name-label_end-given, name-labels-given, name-label_eq-given, name-dns_matches-given,
+    name-label_end-given, name-label_bytes_ok-given, name-labels-given, name-has_star-given,
+    name-any_star-given, name-label_eq-given, name-pairs_match-given, name-matches_dns_name-given,
+    name-matches_ip-given,
     cert-ext_key_usage-given, cert-subject_alt_names-given, cert-extensions-given
 from Rattle.exo_x509_rt.specs.Cert use ExtFieldsAre, Names, Oids
 from Rattle.exo_x509_rt.specs.Extensions use Entries
-from RattleGenerated.Prelude use drop, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from Rattle.exo_x509_rt.specs.Name use
+    all_ok, any_dns, any_ip, any_star, has_star, label_bytes_ok, label_eq, label_len, pairs_match,
+    split_dots, strip_dot
+from RattleGenerated.Prelude use Bool, drop, eqb, false, length, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌||◌, ⊤
 from std.List use List, map
 
+-- Each name loop walks a slice with `split_first`: the answer for the whole is the
+-- answer for what is left.
 abbrev pub name-label_end {𝓁} : name-label_end-given {𝓁, _}
 name-label_end = record {
-  scan = λ now. now.i ≤ length now.rest.now;
-  scan-measure = λ now. length now.rest - now.i;
+  scan = λ now. (now.i + length now.tail.now ≡ length now.rest.now)
+    × (label_len now.rest.now ≡ now.i + label_len now.tail.now);
+  scan-measure = λ now. length now.tail;
 }
 
+abbrev pub name-label_bytes_ok {𝓁} : name-label_bytes_ok-given {𝓁, _}
+name-label_bytes_ok = record {
+  bytes = λ now. label_bytes_ok now.label.now ≡ label_bytes_ok now.tail.now;
+  bytes-measure = λ now. length now.tail;
+}
+
+-- The labels pushed so far are plausible, and they, then the labels of what is left,
+-- are the labels of the whole.
 abbrev pub name-labels {𝓁} : name-labels-given {𝓁, _}
 name-labels = record {
-  labels = λ now. ⊤;
+  labels = λ now. (all_ok (map (λ l. l.now) now.out) ≡ true)
+    × (split_dots now.trimmed.now ≡ map (λ l. l.now) now.out ++ split_dots now.rest.now)
+    × (now.trimmed.now ≡ strip_dot now.name.now)
+    × ((eqb (length now.trimmed.now) 0 || ltb 253 (length now.trimmed.now)) ≡ false);
   labels-measure = λ now. length now.rest;
-  loop-b = λ now. ⊤;
-  loop-b-measure = λ now. length now.b-iterator;
+}
+
+abbrev pub name-has_star {𝓁} : name-has_star-given {𝓁, _}
+name-has_star = record {
+  bytes = λ now. has_star now.label.now ≡ has_star now.tail.now;
+  bytes-measure = λ now. length now.tail;
+}
+
+abbrev pub name-any_star {𝓁} : name-any_star-given {𝓁, _}
+name-any_star = record {
+  labels = λ now. any_star (map (λ l. l.now) now.all.now) ≡ any_star (map (λ l. l.now) now.tail.now);
+  labels-measure = λ now. length now.tail;
 }
 
 abbrev pub name-label_eq {𝓁} : name-label_eq-given {𝓁, _}
 name-label_eq = record {
-  bytes = λ now. length now.a.now ≡ length now.b.now;
-  bytes-measure = λ now. length now.a - now.i;
+  bytes = λ now. label_eq now.a.now now.b.now ≡ label_eq now.x.now now.y.now;
+  bytes-measure = λ now. length now.x;
 }
 
-abbrev pub name-dns_matches {𝓁} : name-dns_matches-given {𝓁, _}
-name-dns_matches = record {
-  pairs = λ now. length now.p ≡ length now.h;
-  pairs-measure = λ now. length now.p - now.i;
-  loop-label = λ now. ⊤;
-  loop-label-measure = λ now. length now.label-iterator;
+abbrev pub name-pairs_match {𝓁} : name-pairs_match-given {𝓁, _}
+name-pairs_match = record {
+  pairs = λ now. pairs_match (map (λ l. l.now) now.pattern.now) (map (λ l. l.now) now.host.now)
+    ≡ pairs_match (map (λ l. l.now) now.p.now) (map (λ l. l.now) now.h.now);
+  pairs-measure = λ now. length now.p;
+}
+
+abbrev pub name-matches_dns_name {𝓁} : name-matches_dns_name-given {𝓁, _}
+name-matches_dns_name = record {
+  names = λ now. (now.bytes.now ≡ now.host.now)
+    × (any_dns now.names.now now.host.now ≡ any_dns now.rest.now now.host.now);
+  names-measure = λ now. length now.rest;
+}
+
+abbrev pub name-matches_ip {𝓁} : name-matches_ip-given {𝓁, _}
+name-matches_ip = record {
+  names = λ now. any_ip now.names.now now.ip.now ≡ any_ip now.rest.now now.ip.now;
+  names-measure = λ now. length now.rest;
 }
 
 -- The purposes read so far, then those that the rest reads, are what the whole list

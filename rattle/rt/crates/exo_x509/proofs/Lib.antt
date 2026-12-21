@@ -8,7 +8,7 @@ from native.List use drop, drop_of_length-le
 from native.Bool use leb-eq-true_iff
 from std.List use append-nil, append_assoc, map
 from std.Option use map as option_map
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.exo_der_rt.specs use boolean, expect, expect_of, first, oid, read
@@ -21,7 +21,9 @@ from Rattle.exo_x509_rt.crate.needs use
     cert-ext_key_usage-purposes-preserved-goal, cert-ext_key_usage-returns-goal,
     cert-extensions-entries-preserved-goal, cert-extensions-returns-goal, cert-parse-returns-goal,
     cert-tbs_fields-returns-goal,
-    sig-hash_algorithm-returns-goal, sig-pss_params-returns-goal
+    sig-hash_algorithm-returns-goal, sig-pss_params-returns-goal, bytes_eq-returns-goal,
+    name-trim_dot-returns-goal, name-labels-returns-then-not-label_bytes_ok-goal,
+    name-labels-returns-in-None-goal, name-labels-labels-preserved-goal
 from Rattle.exo_x509_rt.specs.Extensions use
     CertFailsClosed, EntryIs, Entries, ExtsOk, FieldsOk, FlagIs, IsKnown, OptIs, field, fields_end, basic_constraints_id, entries_end, entries_next,
     ext_key_usage_id, key_usage_id, name_constraints_id, subject_alt_name_id
@@ -31,6 +33,10 @@ from Rattle.exo_x509_rt.specs.Cert use
 from Rattle.exo_x509_rt.specs.Sig use
     HashAlgIs, HashWrapIs, MgfIs, NullIs, PssIs, PssResult, SaltIs, hash_oid
 from Rattle.exo_rsa_rt.specs use hash_len
+from Rattle.exo_x509_rt.specs.Name use all_ok, cons_head, label_len, label_ok, split_dots, strip_dot
+from Rattle.core.specs.Sequences.Slice use Gets
+from native.List use take
+from RattleGenerated.Prelude use ◌<◌
 
 pub ruleset default_tactic = (with_elements)
 
@@ -669,3 +675,170 @@ sig-pss_params-returns known a got =
     | inr (inl way) ↦ subst (PssResult pv) (sym way.value-is ∙ ea) (refl, refl, subst (PssIs pv) way.in-Sha384.is pss)
     | inr (inr way) ↦ subst (PssResult pv) (sym way.value-is ∙ ea) (refl, refl, subst (PssIs pv) way.in-Sha512.is pss)
     ]
+
+-- ---- Byte equality
+
+pub same-is-same_bytes : (r : Bool) (a b : List ℕ) → ((r ≡ true) ↔ (a ≡ b)) → r ≡ same_bytes a b
+same-is-same_bytes true a b e = sym (subst (λ x. same_bytes a x ≡ true) (e.0 refl) (same_bytes-refl a))
+same-is-same_bytes false a b e =
+    sym (not-true (same_bytes a b) (λ t. absurd (grind_qf (e.1 (same_bytes-eq a b t)))))
+
+pub bytes_eq-returns {𝓁} : bytes_eq-returns-goal {𝓁}
+bytes_eq-returns known = same-is-same_bytes _ _ _ known.same.ensures.value
+
+-- ---- What a slice's `split_first` or `split_last` gave
+
+pub gets-none : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) → Gets F P o → o ≡ None → F → ⊥
+gets-none F P None g e = g
+gets-none F P (Some a) g e = absurd (grind_qf (e))
+
+pub gets-some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A) → Gets F P o → o ≡ Some a → P a
+gets-some F P None a g e = absurd (grind_qf (e))
+gets-some F P (Some b) a g e = subst P (cc e) g.1
+
+pub length-zero : (l : List ℕ) → (0 < length l → ⊥) → l ≡ []
+length-zero [] f = refl
+length-zero (x ∷ xs) f = absurd (f grind_qf)
+
+-- ---- One trailing dot
+
+pub cond-cons : (c : Bool) (b : ℕ) (xs ys : List ℕ) → b ∷ cond c xs ys ≡ cond c (b ∷ xs) (b ∷ ys)
+cond-cons true b xs ys = refl
+cond-cons false b xs ys = refl
+
+pub strip-snoc : (front : List ℕ) (x : ℕ) → strip_dot (front ++ [ x ]) ≡ cond (eqb x 46) front (front ++ [ x ])
+strip-snoc [] x = refl
+strip-snoc (b ∷ []) x = cond-cons (eqb x 46) b [] [ x ]
+strip-snoc (b ∷ c ∷ f) x =
+    ap (λ l. b ∷ l) (strip-snoc (c ∷ f) x) ∙ cond-cons (eqb x 46) b (c ∷ f) ((c ∷ f) ++ [ x ])
+
+pub name-trim_dot-returns {𝓁} : name-trim_dot-returns-goal {𝓁}
+name-trim_dot-returns known =
+    let name = known.args.name.now in
+    elim known.match-split_last.branch [
+      inl way ↦
+        let it = way.in-Some.field-0 in
+        let split : name ≡ it.1.now ++ [ it.0.now ] =
+            gets-some (0 < length name) (λ it. name ≡ it.1.now ++ [ it.0.now ]) known.split_last.result it
+              known.split_last.ensures.value way.in-Some.is in
+        let stripped : strip_dot name ≡ cond (eqb it.0.now 46) it.1.now (it.1.now ++ [ it.0.now ]) =
+            ap strip_dot split ∙ strip-snoc it.1.now it.0.now in
+        elim way.if-last-eq46.branch [
+          inl w ↦ grind_qf (stripped, w.if-last-eq46.is, w.value-is, way.value-is)
+        | inr w ↦ grind_qf (stripped, split, w.if-last-eq46.is, w.value-is, way.value-is)
+        ]
+    | inr way ↦
+        let empty : name ≡ [] =
+            length-zero name
+              (gets-none (0 < length name) (λ it. name ≡ it.1.now ++ [ it.0.now ]) known.split_last.result
+                known.split_last.ensures.value way.in-None.is) in
+        grind_qf (empty, way.value-is)
+    ]
+
+-- ---- Labels
+
+-- The labels after the one that a dot ended.
+abbrev pub after_dot : List ℕ → List (List ℕ)
+after_dot [] = []
+after_dot (d ∷ next) = split_dots next
+
+pub split-label-dot : (b : ℕ) (bs : List ℕ) (c : Bool) → eqb b 46 ≡ c
+    → split_dots bs ≡ take (label_len bs) bs ∷ after_dot (drop (label_len bs) bs)
+    → split_dots (b ∷ bs) ≡ take (label_len (b ∷ bs)) (b ∷ bs) ∷ after_dot (drop (label_len (b ∷ bs)) (b ∷ bs))
+split-label-dot b bs true e ih = grind_qf (e)
+split-label-dot b bs false e ih = grind_qf (e, ap (cons_head b) ih)
+
+-- The first label is the bytes before the first dot, and the rest are the labels after it.
+pub split-label : (rest : List ℕ) → split_dots rest ≡ take (label_len rest) rest ∷ after_dot (drop (label_len rest) rest)
+split-label [] = refl
+split-label (b ∷ bs) = split-label-dot b bs (eqb b 46) refl (split-label bs)
+
+pub all_ok-prefix : (xs ys : List (List ℕ)) → all_ok xs ≡ true → all_ok (xs ++ ys) ≡ all_ok ys
+all_ok-prefix [] ys h = refl
+all_ok-prefix (l ∷ ls) ys h =
+    let both = and-true (label_ok l) (all_ok ls) h in
+    grind_qf (both.0, all_ok-prefix ls ys both.1)
+
+pub leb-false : (m n : ℕ) → n < m → leb m n ≡ false
+leb-false m n h = not-true (leb m n) (λ t. absurd (grind_qf ((leb-eq-true_iff m n).0 t, h)))
+
+pub name-labels-returns-then-not-label_bytes_ok {𝓁} : name-labels-returns-then-not-label_bytes_ok-goal {𝓁}
+name-labels-returns-then-not-label_bytes_ok known =
+    let inv = known.labels.invariant in
+    let rest = known.labels.rest.now in
+    let label = known.split_at-label.result.0.now in
+    let after = known.split_at-label.result.1.now in
+    let sd : split_dots rest ≡ label ∷ after_dot after =
+        grind_qf (split-label rest, known.split_at-label.ensures.front, known.split_at-label.ensures.rest,
+                  known.label_end-end.ensures.spec) in
+    let out0 = map (λ l. l.now) known.labels.out in
+    let bad : label_ok label ≡ false =
+        elim known.after-if-is_empty-4.branch [
+          inl way ↦ elim way.after-if-is_empty-5.branch [
+              inl w ↦ grind_qf (w.if-is_empty-2.is, known.is_empty-2.ensures.value)
+            | inr w ↦ grind_qf (leb-false (length label) 63
+                                  (grind_qf (w.if-len-gt63.is, w.len-else-is_empty.ensures.value)))
+            ]
+        | inr way ↦ grind_qf (way.if-not-label_bytes_ok.is, way.label_bytes_ok.ensures.value)
+        ] in
+    let allf : all_ok (split_dots known.trim_dot-trimmed.result.now) ≡ false =
+        ap all_ok (inv.1 ∙ ap (λ z. out0 ++ z) sd) ∙ all_ok-prefix out0 (label ∷ after_dot after) inv.0
+        ∙ grind_qf (bad) in
+    grind_qf (inv.2, inv.3, allf)
+
+pub name-labels-returns-in-None {𝓁} : name-labels-returns-in-None-goal {𝓁}
+name-labels-returns-in-None known =
+    let inv = known.labels.invariant in
+    let rest = known.labels.rest.now in
+    let lab = known.split_at-label.result.0 in
+    let label = lab.now in
+    let after = known.split_at-label.result.1.now in
+    let sd : split_dots rest ≡ label ∷ after_dot after =
+        grind_qf (split-label rest, known.split_at-label.ensures.front, known.split_at-label.ensures.rest,
+                  known.label_end-end.ensures.spec) in
+    let out0 = map (λ l. l.now) known.labels.out in
+    let ok : label_ok label ≡ true =
+        grind_qf (known.if-is_empty-2.is, known.is_empty-2.ensures.value, known.if-len-gt63.is,
+                  known.len-else-is_empty.ensures.value, known.if-not-label_bytes_ok.is,
+                  known.label_bytes_ok.ensures.value) in
+    let ended : after ≡ [] =
+        length-zero after
+          (gets-none (0 < length after) (λ it. after ≡ it.0.now ∷ it.1.now) known.split_first.result
+            known.split_first.ensures.value known.in-None.is) in
+    let pushed : map (λ l. l.now) known.borrow-push.new ≡ out0 ++ [ label ] =
+        ap (map (λ l. l.now)) known.push.ensures.value ∙ map-snoc (λ l. l.now) known.labels.out lab in
+    let whole : split_dots known.trim_dot-trimmed.result.now ≡ map (λ l. l.now) known.borrow-push.new =
+        inv.1 ∙ ap (λ z. out0 ++ z) (sd ∙ ap (λ a. label ∷ after_dot a) ended) ∙ sym pushed in
+    let allt : all_ok (split_dots known.trim_dot-trimmed.result.now) ≡ true =
+        ap all_ok (inv.1 ∙ ap (λ z. out0 ++ z) sd) ∙ all_ok-prefix out0 (label ∷ after_dot after) inv.0
+        ∙ grind_qf (ok, ended) in
+    grind_qf (inv.2, inv.3, allt, whole)
+
+pub name-labels-labels-preserved {𝓁} : name-labels-labels-preserved-goal {𝓁}
+name-labels-labels-preserved known =
+    let inv = known.labels.invariant in
+    let rest = known.labels.rest.now in
+    let lab = known.split_at-label.result.0 in
+    let label = lab.now in
+    let after = known.split_at-label.result.1.now in
+    let sd : split_dots rest ≡ label ∷ after_dot after =
+        grind_qf (split-label rest, known.split_at-label.ensures.front, known.split_at-label.ensures.rest,
+                  known.label_end-end.ensures.spec) in
+    let out0 = map (λ l. l.now) known.labels.out in
+    let ok : label_ok label ≡ true =
+        grind_qf (known.if-is_empty-2.is, known.is_empty-2.ensures.value, known.if-len-gt63.is,
+                  known.len-else-is_empty.ensures.value, known.if-not-label_bytes_ok.is,
+                  known.label_bytes_ok.ensures.value) in
+    let it = known.in-Some.field-0 in
+    let next = it.1.now in
+    let split : after ≡ it.0.now ∷ next =
+        gets-some (0 < length after) (λ it. after ≡ it.0.now ∷ it.1.now) known.split_first.result it
+          known.split_first.ensures.value known.in-Some.is in
+    let sd2 : split_dots rest ≡ label ∷ split_dots next = sd ∙ ap (λ a. label ∷ after_dot a) split in
+    let pushed : map (λ l. l.now) known.borrow-push.new ≡ out0 ++ [ label ] =
+        ap (map (λ l. l.now)) known.push.ensures.value ∙ map-snoc (λ l. l.now) known.labels.out lab in
+    ( ap all_ok pushed ∙ all_ok-prefix out0 [ label ] inv.0 ∙ grind_qf (ok)
+    , inv.1 ∙ ap (λ z. out0 ++ z) sd2 ∙ sym (snoc-app out0 label (split_dots next))
+        ∙ ap (λ l. l ++ split_dots next) (sym pushed)
+    , inv.2
+    , inv.3 )

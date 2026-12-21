@@ -5,60 +5,100 @@
 //! (`*.example.com`), matches exactly one label, and needs at least two labels after it.
 //! Comparison is ASCII and case-insensitive; a host with non-ASCII characters (an
 //! IDN not in its `xn--` form) matches nothing.
+//!
+//! Each function returns what its namesake in specs/Name.antt computes, byte by byte.
+//! The loops walk a slice with `split_first`, so each one's invariant is "the answer for
+//! the whole is the answer for what is left".
 
 use crate::cert::GeneralName;
-use crate::same;
+use crate::{bytes_eq, same};
+
+ghost { from std.Option use map as option_map };
+ghost { from std.List use map };
 
 /// A byte that may stand in a label: a letter, a digit, `-`, `_` or `*`.
-fn is_label_byte(b: u8) -> bool {
+fn is_label_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_label_byte b }
+{
     (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-'
         || b == b'_' || b == b'*'
 }
 
 /// The byte with ASCII upper case made lower.
-fn lower(b: u8) -> u8 {
+fn lower(b: u8) -> u8
+    ensures { result ≡ specs.lower b }
+{
     if b >= b'A' && b <= b'Z' { b + 32 } else { b }
 }
 
 /// The length of the label at the start of `rest`: the bytes before the first dot.
 fn label_end(rest: &[u8]) -> usize
     ensures { result ≤ length rest.now }
+    ensures spec { result ≡ specs.label_len rest.now }
 {
     let mut i = 0;
-    'scan: while i < rest.len() {
-        if rest[i] == b'.' {
-            return i;
+    let mut tail = rest;
+    'scan: loop {
+        match tail.split_first() {
+            Some((b, next)) => {
+                if *b == b'.' {
+                    return i;
+                }
+                i += 1;
+                tail = next;
+            }
+            None => return i,
         }
-        i += 1;
     }
-    i
+}
+
+/// True when every byte of `label` may stand in a label.
+fn label_bytes_ok(label: &[u8]) -> bool
+    ensures { result ≡ specs.label_bytes_ok label.now }
+{
+    let mut tail = label;
+    'bytes: loop {
+        match tail.split_first() {
+            Some((b, next)) => {
+                if !is_label_byte(*b) {
+                    return false;
+                }
+                tail = next;
+            }
+            None => return true,
+        }
+    }
+}
+
+/// `name` without one trailing dot.
+fn trim_dot(name: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.strip_dot name.now }
+{
+    match name.split_last() {
+        Some((last, front)) => {
+            if *last == b'.' { front } else { name }
+        }
+        None => name,
+    }
 }
 
 /// The labels of a DNS name, or None if it is not a plausible one: empty, a label
 /// empty or longer than 63 bytes, a byte outside letters, digits, `-`, `_` and `*`, or
 /// longer than 253 bytes. One trailing dot is dropped.
-fn labels<'a>(name: &'a [u8]) -> Option<Vec<&'a [u8]>> {
-    let name = match name.split_last() {
-        Some((last, front)) => {
-            if *last == b'.' { front } else { name }
-        }
-        None => name,
-    };
-    if name.is_empty() || name.len() > 253 {
+fn labels<'a>(name: &'a [u8]) -> Option<Vec<&'a [u8]>>
+    ensures { option_map (λ v. map (λ l. l.now) v) result ≡ specs.labels name.now }
+{
+    let trimmed = trim_dot(name);
+    if trimmed.is_empty() || trimmed.len() > 253 {
         return None;
     }
     let mut out = Vec::new();
-    let mut rest = name;
+    let mut rest = trimmed;
     'labels: loop {
         let end = label_end(rest);
         let (label, after) = rest.split_at(end);
-        if label.is_empty() || label.len() > 63 {
+        if label.is_empty() || label.len() > 63 || !label_bytes_ok(label) {
             return None;
-        }
-        for b in label {
-            if !is_label_byte(*b) {
-                return None;
-            }
         }
         out.push(label);
         match after.split_first() {
@@ -70,32 +110,100 @@ fn labels<'a>(name: &'a [u8]) -> Option<Vec<&'a [u8]>> {
 }
 
 /// True when `label` holds a `*`.
-fn has_star(label: &[u8]) -> bool {
-    for b in label {
-        if *b == b'*' {
-            return true;
+fn has_star(label: &[u8]) -> bool
+    ensures { result ≡ specs.has_star label.now }
+{
+    let mut tail = label;
+    'bytes: loop {
+        match tail.split_first() {
+            Some((b, next)) => {
+                if *b == b'*' {
+                    return true;
+                }
+                tail = next;
+            }
+            None => return false,
         }
     }
-    false
+}
+
+/// True when some label holds a `*`.
+fn any_star(all: &[&[u8]]) -> bool
+    ensures { result ≡ specs.any_star (map (λ l. l.now) all.now) }
+{
+    let mut tail = all;
+    'labels: loop {
+        match tail.split_first() {
+            Some((label, next)) => {
+                if has_star(*label) {
+                    return true;
+                }
+                tail = next;
+            }
+            None => return false,
+        }
+    }
 }
 
 /// ASCII case-insensitive equality.
-fn label_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    'bytes: while i < a.len() {
-        if lower(a[i]) != lower(b[i]) {
-            return false;
+fn label_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.label_eq a.now b.now }
+{
+    let mut x = a;
+    let mut y = b;
+    'bytes: loop {
+        match x.split_first() {
+            Some((p, x_next)) => match y.split_first() {
+                Some((q, y_next)) => {
+                    if lower(*p) != lower(*q) {
+                        return false;
+                    }
+                    x = x_next;
+                    y = y_next;
+                }
+                None => return false,
+            },
+            None => match y.split_first() {
+                Some(_) => return false,
+                None => return true,
+            },
         }
-        i += 1;
     }
-    true
+}
+
+/// True when the pattern's labels and the host's are as many and each pair matches:
+/// equal, with no wildcard in the pattern's.
+fn pairs_match(pattern: &[&[u8]], host: &[&[u8]]) -> bool
+    ensures { result ≡ specs.pairs_match (map (λ l. l.now) pattern.now) (map (λ l. l.now) host.now) }
+{
+    let mut p = pattern;
+    let mut h = host;
+    'pairs: loop {
+        match p.split_first() {
+            Some((pl, p_next)) => match h.split_first() {
+                Some((hl, h_next)) => {
+                    // Partial wildcards (`f*.example.com`) and wildcards past the first
+                    // label match nothing.
+                    if has_star(*pl) || !label_eq(*pl, *hl) {
+                        return false;
+                    }
+                    p = p_next;
+                    h = h_next;
+                }
+                None => return false,
+            },
+            None => match h.split_first() {
+                Some(_) => return false,
+                None => return true,
+            },
+        }
+    }
 }
 
 /// True when the dNSName `pattern` from a certificate covers `host`.
-fn dns_matches(pattern: &[u8], host: &[u8]) -> bool {
+fn dns_matches(pattern: &[u8], host: &[u8]) -> bool
+    ensures { result ≡ specs.dns_matches pattern.now host.now }
+{
     let p = match labels(pattern) {
         Some(p) => p,
         None => return false,
@@ -105,59 +213,69 @@ fn dns_matches(pattern: &[u8], host: &[u8]) -> bool {
         None => return false,
     };
     // The host itself may not hold a wildcard.
-    for label in &h {
-        if has_star(label) {
-            return false;
-        }
-    }
-    if p.len() != h.len() {
+    if any_star(h.as_slice()) {
         return false;
     }
-    let mut i = 0;
-    'pairs: while i < p.len() {
-        let pl = p[i];
-        if i == 0 && same(pl, b"*") {
-            // `*.com` is refused: a wildcard needs two labels after it.
-            if p.len() < 3 {
-                return false;
+    match p.as_slice().split_first() {
+        Some((first, p_rest)) => match h.as_slice().split_first() {
+            Some((h_first, h_rest)) => {
+                let first_ok = if same(*first, b"*") {
+                    // `*.com` is refused: a wildcard needs two labels after it.
+                    p.len() >= 3
+                } else {
+                    !has_star(*first) && label_eq(*first, *h_first)
+                };
+                first_ok && pairs_match(p_rest, h_rest)
             }
-        } else if has_star(pl) || !label_eq(pl, h[i]) {
-            // Partial wildcards (`f*.example.com`) and wildcards in other labels match
-            // nothing.
-            return false;
-        }
-        i += 1;
+            None => false,
+        },
+        None => pairs_match(p.as_slice(), h.as_slice()),
     }
-    true
 }
 
 /// True when some dNSName of `names` covers `host` (a DNS name, not an IP address).
-pub fn matches_dns_name(names: &[GeneralName], host: &str) -> bool {
-    let host = host.as_bytes();
-    for name in names {
-        match name {
-            GeneralName::Dns(pattern) => {
-                if dns_matches(pattern, host) {
-                    return true;
+pub fn matches_dns_name(names: &[GeneralName], host: &str) -> bool
+    ensures { result ≡ specs.any_dns names.now host.now }
+{
+    let bytes = host.as_bytes();
+    let mut rest = names;
+    'names: loop {
+        match rest.split_first() {
+            Some((name, next)) => {
+                match name {
+                    GeneralName::Dns(pattern) => {
+                        if dns_matches(pattern, bytes) {
+                            return true;
+                        }
+                    }
+                    _ => {}
                 }
+                rest = next;
             }
-            _ => {}
+            None => return false,
         }
     }
-    false
 }
 
 /// True when some iPAddress of `names` is `ip` (4 or 16 bytes).
-pub fn matches_ip(names: &[GeneralName], ip: &[u8]) -> bool {
-    for name in names {
-        match name {
-            GeneralName::Ip(addr) => {
-                if same(addr, ip) {
-                    return true;
+pub fn matches_ip(names: &[GeneralName], ip: &[u8]) -> bool
+    ensures { result ≡ specs.any_ip names.now ip.now }
+{
+    let mut rest = names;
+    'names: loop {
+        match rest.split_first() {
+            Some((name, next)) => {
+                match name {
+                    GeneralName::Ip(addr) => {
+                        if bytes_eq(addr, ip) {
+                            return true;
+                        }
+                    }
+                    _ => {}
                 }
+                rest = next;
             }
-            _ => {}
+            None => return false,
         }
     }
-    false
 }

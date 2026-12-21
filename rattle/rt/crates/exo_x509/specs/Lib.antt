@@ -5,7 +5,9 @@
 pub mod Extensions
 pub mod Sig
 pub mod Cert
+pub mod Name
 
 pub from Extensions use *
 pub from Sig use *
 pub from Cert use *
+pub from Name use *

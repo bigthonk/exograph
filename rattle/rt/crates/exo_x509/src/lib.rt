@@ -9,12 +9,15 @@
 //! the trust store are `exo_trust`'s.
 //!
 //! What is proved (NOTES.md has the details):
-//! - the crate is `#![total]`: `parse`, `parse_algorithm`, `matches_dns_name` and
-//!   `matches_ip` never panic, always end and do no IO, on any input. Only
-//!   `verify_signature`, which calls the Rust-dialect crypto crates, is unconfined;
-//! - `parse` fails closed: a certificate it returns has no extension marked critical
-//!   other than the five it processes (`specs/Extensions.antt`, `CertFailsClosed`);
-//! - the DER reader reads exactly what the strict-DER spec `specs/Der.antt` says.
+//! - the crate is `#![total]`, `verify_signature` included: no function panics, loops
+//!   forever or does IO, on any input;
+//! - `parse` returns what the DER says (`specs/Cert.antt`, `CertIs`): every field of a
+//!   returned certificate is the RFC 5280 decoding of the input under exo_der_rt's spec of
+//!   strict DER, and it fails closed on extensions (`specs/Extensions.antt`);
+//! - `verify_signature` answers what exo_rsa_rt's RSASSA-PKCS1-v1_5 and RSASSA-PSS
+//!   verification and exo_ecdsa_rt's `verify` answer (`specs/Sig.antt`);
+//! - `matches_dns_name` and `matches_ip` compute the byte-level RFC 6125 matching of
+//!   `specs/Name.antt`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -77,4 +80,11 @@ fn same(a: &[u8], b: &[u8]) -> bool
     ensures { result ≡ true ↔ a.now ≡ b.now }
 {
     a == b
+}
+
+/// Byte-for-byte equality, as `specs.same_bytes` computes it.
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    same(a, b)
 }

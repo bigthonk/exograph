@@ -256,8 +256,14 @@ fn signatures_verify_as_the_twin_verifies_them() {
 #[partial]
 #[unconfined]
 fn host_names_and_addresses_match_as_the_twin_matches_them() {
-    let patterns: [&[u8]; 16] = [
+    let patterns: [&[u8]; 22] = [
         b"example.test",
+        b"*.Example.TEST",
+        b"*.a.b",
+        b"**.test",
+        b"*x.test",
+        b"a b.test",
+        b"a/b.test",
         b"*.wild.example.test",
         b"*.com",
         b"f*.part.test",
@@ -357,4 +363,38 @@ fn context_tags_are_exo_der_s() {
     assert_eq!(crate::tag::PRIMITIVE_1, exo_der::tag::context_primitive(1));
     assert_eq!(crate::tag::PRIMITIVE_2, exo_der::tag::context_primitive(2));
     assert_eq!(crate::tag::PRIMITIVE_7, exo_der::tag::context_primitive(7));
+}
+
+/// Every name of at most four bytes over `a`, `B`, `*`, `.` and `-`, as a pattern and as a
+/// host, against every other: the labels, wildcard and case rules of specs/Name.antt meet
+/// in these, and the twin must agree on all of them.
+#[test]
+#[partial]
+#[unconfined]
+fn every_short_name_matches_as_the_twin_matches_it() {
+    let alphabet = [b'a', b'B', b'*', b'.', b'-'];
+    let mut names: Vec<String> = vec![String::new()];
+    let mut start = 0;
+    for _ in 0..4 {
+        let end = names.len();
+        for i in start..end {
+            for c in alphabet {
+                let mut n = names[i].clone();
+                n.push(c as char);
+                names.push(n);
+            }
+        }
+        start = end;
+    }
+    for p in &names {
+        let ours = [GeneralName::Dns(p.as_bytes())];
+        let theirs = [exo_x509::GeneralName::Dns(p.as_bytes())];
+        for h in &names {
+            assert_eq!(
+                matches_dns_name(&ours, h),
+                exo_x509::matches_dns_name(&theirs, h),
+                "{h:?} against {p:?}"
+            );
+        }
+    }
 }
