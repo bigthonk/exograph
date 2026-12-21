@@ -1,0 +1,121 @@
+// Issue 34: "Single binary (`exograph ui`) launches and serves the full UI with zero
+// external runtime dependencies." Design spec sections 1, 12 and 14.
+
+import { expect, open, test } from './support/test.ts';
+
+test.describe('the single binary', () => {
+  test('serves every file of the UI itself, under its policy, and nothing from elsewhere', async ({
+    page,
+    world,
+  }) => {
+    const origins = new Set<string>();
+    page.on('request', (request) => origins.add(new URL(request.url()).origin));
+    const response = await page.goto(world.alice.link('/atlas'));
+    expect(response?.status()).toBe(200);
+    const headers = response?.headers() ?? {};
+    expect(headers['content-security-policy']).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(headers['referrer-policy']).toBe('no-referrer');
+    await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+    await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
+    // Visit every view, so each lazily loaded chunk is fetched too.
+    for (const name of ['Search', 'Inspector', 'Activity', 'Review', 'Status']) {
+      await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name }).click();
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    }
+    expect([...origins]).toEqual([world.alice.origin]);
+    const licences = await page.request.get(`${world.alice.origin}/licenses.txt`);
+    expect(licences.status()).toBe(200);
+    expect(await licences.text()).toContain('react');
+  });
+
+  test('takes the token out of the address bar and keeps it out of local storage', async ({
+    page,
+    world,
+  }) => {
+    await open(page, world.alice, '/status');
+    expect(page.url()).not.toContain('token');
+    const stored = await page.evaluate(() => ({
+      session: Object.values(sessionStorage as Record<string, string>),
+      local: Object.values(localStorage as Record<string, string>),
+      cookie: document.cookie,
+    }));
+    expect(stored.session).toContain(world.alice.token);
+    expect(stored.local.join(' ')).not.toContain(world.alice.token);
+    expect(stored.cookie).not.toContain(world.alice.token);
+    // A reload of the same tab keeps working from session storage.
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Status' })).toBeVisible();
+    await expect(page.getByText('person:alice').first()).toBeVisible();
+  });
+
+  test('without the token a fresh tab gets the sign-in page and no data', async ({
+    page,
+    world,
+  }) => {
+    await page.goto(`${world.alice.origin}/atlas`);
+    await expect(page.getByRole('textbox')).toBeVisible();
+    await expect(page.getByRole('tree')).toHaveCount(0);
+    const refused = await page.request.get(`${world.alice.origin}/api/session`);
+    expect(refused.status()).toBe(401);
+  });
+
+  test('first load: the shell answers the palette chord within 1.5s, the 1,200-note fit view within 3s', async ({
+    page,
+    world,
+  }) => {
+    const started = Date.now();
+    await page.goto(world.alice.link('/atlas'));
+    await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(
+      page.getByRole('combobox', { name: 'Search commands, views and notes' }),
+    ).toBeFocused();
+    const shell = Date.now() - started;
+    await page.keyboard.press('Escape');
+    await expect(
+      page.getByRole('treeitem', { name: /^team\/platform, 1,?200 notes/ }),
+    ).toBeVisible();
+    const fit = Date.now() - started;
+    test
+      .info()
+      .annotations.push({ type: 'timing', description: `shell ${shell} ms, fit view ${fit} ms` });
+    expect(shell).toBeLessThan(1500);
+    expect(fit).toBeLessThan(3000);
+  });
+
+  test('JavaScript as sent: the shell within 180 KiB and the atlas chunk within 120 KiB, compressed', async ({
+    page,
+    world,
+  }) => {
+    const scripts: Array<{ name: string; bytes: Promise<number>; encoding: string }> = [];
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if (!url.pathname.endsWith('.js')) return;
+      scripts.push({
+        name: url.pathname.split('/').pop() ?? '',
+        encoding: response.headers()['content-encoding'] ?? 'identity',
+        bytes: response
+          .request()
+          .sizes()
+          .then((sizes) => sizes.responseBodySize),
+      });
+    });
+    await page.goto(world.alice.link('/atlas'));
+    await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
+    const sized = await Promise.all(scripts.map(async (s) => ({ ...s, bytes: await s.bytes })));
+    const atlas = sized.filter((s) => s.name.startsWith('AtlasPage'));
+    const shell = sized.filter((s) => !s.name.startsWith('AtlasPage'));
+    const kib = (list: typeof sized) => list.reduce((n, s) => n + s.bytes, 0) / 1024;
+    test.info().annotations.push({
+      type: 'bytes',
+      description: `shell ${kib(shell).toFixed(1)} KiB, atlas ${kib(atlas).toFixed(1)} KiB, as sent (${sized.map((s) => `${s.name} ${s.encoding}`).join(', ')})`,
+    });
+    expect(atlas.length).toBeGreaterThan(0);
+    // The build keeps a gzip copy of every file of 1 KiB or more (scripts/postbuild.mjs).
+    for (const s of sized.filter((f) => f.bytes >= 1024)) expect(s.encoding, s.name).toBe('gzip');
+    expect(kib(shell)).toBeLessThanOrEqual(180);
+    expect(kib(atlas)).toBeLessThanOrEqual(120);
+  });
+});

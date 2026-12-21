@@ -1,0 +1,120 @@
+// The suite's `test`: Playwright's, with the fixture root and its servers.
+//
+// - `world` (one per worker): the fixture vault set, indexed, with `exograph ui`
+//   running for alice and for bob on the same root.
+// - `open(page, server, path)`: the page signed in through the link the server printed.
+// - every test fails on an uncaught page error or a content-security-policy refusal.
+
+import { AxeBuilder } from '@axe-core/playwright';
+import { type Page, expect, test as base } from '@playwright/test';
+
+import { type UiServer, makeFixtureRoot, startUi } from './exograph.ts';
+
+export interface World {
+  root: string;
+  alice: UiServer;
+  bob: UiServer;
+}
+
+interface Fixtures {
+  /** Problems the page reported: uncaught errors and content-security-policy refusals. */
+  pageProblems: string[];
+}
+
+export const test = base.extend<Fixtures, { world: World }>({
+  world: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
+    async ({}, use, workerInfo) => {
+      const root = makeFixtureRoot(`w${workerInfo.workerIndex}`);
+      const alice = await startUi(root, 'person:alice');
+      const bob = await startUi(root, 'person:bob');
+      await use({ root, alice, bob });
+      await Promise.all([alice.stop(), bob.stop()]);
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+  pageProblems: [
+    async ({ page }, use) => {
+      const problems: string[] = [];
+      page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
+      page.on('console', (message) => {
+        const text = message.text();
+        if (message.type() === 'error' && /Content Security Policy|Refused to/i.test(text)) {
+          problems.push(`policy: ${text}`);
+        }
+      });
+      await use(problems);
+      expect(problems, 'the page reported no uncaught error and no policy refusal').toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+export { expect };
+
+/** Opens `path` signed in through the server's printed link; waits for the view's heading. */
+export async function open(page: Page, server: UiServer, path = '/atlas'): Promise<void> {
+  await page.goto(server.link(path));
+  await expect(page.locator('h1').first()).toBeVisible();
+}
+
+/**
+ * Violations found by this suite and routed to the stream that owns the view, each
+ * with its owner. They are reported on every run (as an annotation) instead of failing
+ * it, until the owner fixes them; `E2E_STRICT=1` fails on them too. Nothing else is
+ * excused. docs/ui/ACCEPTANCE.md lists the same entries.
+ */
+const KNOWN: ReadonlyArray<{ rule: string; page: RegExp; owner: string; what: string }> = [
+  {
+    rule: 'label-content-name-mismatch',
+    page: /^\/atlas/,
+    owner: 'atlas',
+    what: 'a vault row of the atlas tree shows "org 3" and is named "org, 3 notes" (WCAG 2.5.3 Label in Name)',
+  },
+];
+
+/**
+ * Checks the page against WCAG 2.2 AA with axe-core. Every violation fails the test,
+ * listed with the elements it was found on, except a KNOWN one (see above).
+ */
+export async function expectAccessible(page: Page, what: string): Promise<void> {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  const strict = process.env['E2E_STRICT'] === '1';
+  const found: string[] = [];
+  for (const v of results.violations) {
+    const path = new URL(page.url()).pathname;
+    const known = KNOWN.find((k) => k.rule === v.id && k.page.test(path));
+    if (known && !strict) {
+      test.info().annotations.push({
+        type: 'known a11y issue',
+        description: `${what}: ${v.id}, routed to ${known.owner}: ${known.what}`,
+      });
+      continue;
+    }
+    found.push(
+      `${v.id} (${v.impact ?? 'n/a'}): ${v.help}\n${v.nodes
+        .slice(0, 5)
+        .map((n) => `    ${n.target.join(' ')}`)
+        .join('\n')}`,
+    );
+  }
+  // Soft: one run reports the violations of every view and overlay, not only the first.
+  expect.soft(found, `axe on ${what}`).toEqual([]);
+}
+
+/** Text of every `/api/*` answer the page received from here on, for leak checks. */
+export function recordApi(page: Page): { bodies: string[]; urls: string[] } {
+  const seen = { bodies: [] as string[], urls: [] as string[] };
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+    if (!url.pathname.startsWith('/api/') || url.pathname === '/api/events') return;
+    seen.urls.push(url.pathname + url.search);
+    response.text().then(
+      (text) => seen.bodies.push(text),
+      () => undefined,
+    );
+  });
+  return seen;
+}

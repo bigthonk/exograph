@@ -1,0 +1,353 @@
+// Runs the real `exograph` binary for the suite: `exograph ui` on loopback, a stdio MCP
+// server, `serve --http`, `call`, `sync` and `credential issue`. Every process is the
+// binary built with `--features ui` (global-setup.ts), against a root in a temporary
+// directory; nothing is mocked.
+
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+import { AGENT_WRITES, writeFixtureRoot } from './vaults.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+/** The repository's root directory. */
+export const REPO = resolve(here, '..', '..', '..');
+
+/** The binary under test: $EXOGRAPH_BIN, else the debug build in the cargo target dir. */
+export function binary(): string {
+  const fromEnv = process.env['EXOGRAPH_BIN'];
+  if (fromEnv) return fromEnv;
+  const target = process.env['CARGO_TARGET_DIR'] ?? join(REPO, 'target');
+  return join(resolve(REPO, target), 'debug', 'exograph');
+}
+
+/** How long a server may take to start or answer: the suite runs many processes. */
+const START = 60_000;
+
+/** Runs `exograph <args>` to its end and returns its standard output. */
+export function run(args: string[]): string {
+  return execFileSync(binary(), args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: START * 2,
+  });
+}
+
+/** A fresh root in its own temporary directory. */
+export function tempRoot(name: string): string {
+  return join(mkdtempSync(join(tmpdir(), `exograph-e2e-${name}-`)), 'root');
+}
+
+/**
+ * Writes the fixture vault set into a new root, makes the agent writes through the
+ * server, and indexes everything, so a server started on it answers at once.
+ */
+export function makeFixtureRoot(name: string, opts: { atlasNotes?: number } = {}): string {
+  const root = writeFixtureRoot(tempRoot(name), opts);
+  for (const write of AGENT_WRITES) {
+    run([
+      'call',
+      '--root',
+      root,
+      '--as',
+      write.as,
+      '--for',
+      write.for,
+      'note_append',
+      JSON.stringify(write.args),
+    ]);
+  }
+  sync(root);
+  return root;
+}
+
+/** `exograph sync --no-fetch`: brings the index up to date with the vaults. */
+export function sync(root: string): void {
+  run(['sync', '--root', root, '--no-fetch']);
+}
+
+/**
+ * A tool call through `exograph call`, as `who`: its JSON answer, the result or the
+ * error body (printed on standard output either way; an error exits 1).
+ */
+export function call(root: string, who: string[], tool: string, args: object): unknown {
+  const argv = ['call', '--root', root, ...who, tool, JSON.stringify(args)];
+  try {
+    return JSON.parse(run(argv));
+  } catch (error) {
+    const stdout = (error as { stdout?: string }).stdout;
+    if (typeof stdout === 'string' && stdout.trim().startsWith('{')) return JSON.parse(stdout);
+    throw error;
+  }
+}
+
+/** Issues a credential for the chain and returns its token. */
+export function issue(root: string, as: string, forChain?: string): string {
+  const out = run([
+    'credential',
+    'issue',
+    '--root',
+    root,
+    '--as',
+    as,
+    ...(forChain ? ['--for', forChain] : []),
+  ]);
+  const { token } = JSON.parse(out) as { token?: string };
+  if (!token) throw new Error(`no token in the output of credential issue: ${out}`);
+  return token;
+}
+
+/** A running server process and its log. */
+export class Server {
+  readonly log: string[] = [];
+  readonly child: ChildProcess;
+  readonly origin: string;
+  private exited = false;
+
+  constructor(child: ChildProcess, origin: string) {
+    this.child = child;
+    this.origin = origin;
+    child.on('exit', () => {
+      this.exited = true;
+    });
+  }
+
+  /** Stops the server (SIGTERM) and waits for it to exit. */
+  async stop(): Promise<void> {
+    if (this.exited) return;
+    const done = new Promise<void>((resolve) => {
+      this.child.once('exit', () => {
+        resolve();
+      });
+    });
+    this.child.kill('SIGTERM');
+    const timer = setTimeout(() => this.child.kill('SIGKILL'), 10_000);
+    await done;
+    clearTimeout(timer);
+  }
+}
+
+/** Starts `exograph <args>` and waits for a line of its standard error to match. */
+function start(
+  args: string[],
+  ready: RegExp,
+): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
+  const child = spawn(binary(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const log: string[] = [];
+  return new Promise((resolvePromise, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`exograph ${args[0] ?? ''} did not start:\n${log.join('\n')}`));
+    }, START);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`exograph ${args[0] ?? ''} exited (${String(code)}):\n${log.join('\n')}`));
+    });
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      log.push(line);
+      const match = ready.exec(line);
+      if (match) {
+        clearTimeout(timer);
+        child.removeAllListeners('exit');
+        resolvePromise({ child, match, log });
+      }
+    });
+  });
+}
+
+/** `exograph ui` for one person: the server, and the link it printed. */
+export class UiServer extends Server {
+  readonly token: string;
+  readonly person: string;
+
+  constructor(child: ChildProcess, origin: string, token: string, person: string) {
+    super(child, origin);
+    this.token = token;
+    this.person = person;
+  }
+
+  /** The link the server printed: the page moves the token into session storage. */
+  link(path = '/'): string {
+    return `${this.origin}${path}#token=${this.token}`;
+  }
+
+  /** `POST /api/<tool>` with this server's token, as the page sends it. */
+  async api(tool: string, args: object): Promise<{ status: number; body: unknown }> {
+    const response = await fetch(`${this.origin}/api/${tool}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  /** `GET /api/<route>?<query>`. */
+  async get(
+    route: string,
+    query: Record<string, string> = {},
+  ): Promise<{ status: number; body: unknown }> {
+    const qs = new URLSearchParams(query).toString();
+    const response = await fetch(`${this.origin}/api/${route}${qs ? `?${qs}` : ''}`, {
+      headers: { authorization: `Bearer ${this.token}` },
+    });
+    return { status: response.status, body: await response.json() };
+  }
+}
+
+export async function startUi(root: string, person: string): Promise<UiServer> {
+  const { child, match, log } = await start(
+    ['ui', '--root', root, '--as', person, '--port', '0'],
+    /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
+  );
+  const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
+  server.log.push(...log);
+  return server;
+}
+
+/** `exograph serve --http 127.0.0.1:0 --ui`: a hosted server; each caller brings a credential. */
+export async function startHosted(root: string): Promise<Server> {
+  const { child, match, log } = await start(
+    ['serve', '--root', root, '--http', '127.0.0.1:0', '--ui'],
+    / over HTTP at (http:\/\/127\.0\.0\.1:\d+)\/mcp/,
+  );
+  const server = new Server(child, match[1] ?? '');
+  server.log.push(...log);
+  return server;
+}
+
+/** One MCP call over streamable HTTP, with a bearer credential; resolves on its answer. */
+export class HttpAgent {
+  readonly origin: string;
+  readonly token: string;
+  private session: string | null = null;
+  private id = 0;
+
+  constructor(origin: string, token: string) {
+    this.origin = origin;
+    this.token = token;
+  }
+
+  private async post(message: object): Promise<{ status: number; body: unknown }> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.token}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    };
+    if (this.session) headers['mcp-session-id'] = this.session;
+    const response = await fetch(`${this.origin}/mcp`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(message),
+    });
+    this.session = response.headers.get('mcp-session-id') ?? this.session;
+    const text = await response.text();
+    return { status: response.status, body: parseMcpBody(text) };
+  }
+
+  async initialize(): Promise<void> {
+    await this.post({
+      jsonrpc: '2.0',
+      id: ++this.id,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'e2e-http-agent', version: '1.0.0' },
+      },
+    });
+    await this.post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  }
+
+  /** A `tools/call`; resolves when the answer has been read. */
+  async call(name: string, args: object): Promise<unknown> {
+    const { body } = await this.post({
+      jsonrpc: '2.0',
+      id: ++this.id,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    });
+    return body;
+  }
+}
+
+/** The JSON-RPC message of an MCP answer, sent as JSON or as one server-sent event. */
+function parseMcpBody(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) return JSON.parse(trimmed);
+  const data = trimmed
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trim())
+    .join('');
+  return data ? JSON.parse(data) : null;
+}
+
+/** `exograph serve` over stdio: an MCP client's agent, called one request at a time. */
+export class StdioAgent {
+  readonly child: ChildProcess;
+  private id = 0;
+  private readonly waiting = new Map<number, (message: unknown) => void>();
+
+  private constructor(child: ChildProcess) {
+    this.child = child;
+    if (!child.stdout) throw new Error('no standard output');
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      let message: { id?: number };
+      try {
+        message = JSON.parse(line) as { id?: number };
+      } catch {
+        return;
+      }
+      if (typeof message.id === 'number') {
+        this.waiting.get(message.id)?.(message);
+        this.waiting.delete(message.id);
+      }
+    });
+  }
+
+  static async start(root: string, as: string, forChain: string): Promise<StdioAgent> {
+    const child = spawn(binary(), ['serve', '--root', root, '--as', as, '--for', forChain], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const agent = new StdioAgent(child);
+    await agent.request('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'e2e-stdio-agent', version: '1.0.0' },
+    });
+    agent.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    return agent;
+  }
+
+  private send(message: object) {
+    this.child.stdin?.write(`${JSON.stringify(message)}\n`);
+  }
+
+  request(method: string, params: object): Promise<unknown> {
+    const id = ++this.id;
+    return new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`no answer to ${method}`));
+      }, START);
+      this.waiting.set(id, (message) => {
+        clearTimeout(timer);
+        resolvePromise(message);
+      });
+      this.send({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  /** A `tools/call`; resolves when its answer has been read. */
+  call(name: string, args: object): Promise<unknown> {
+    return this.request('tools/call', { name, arguments: args });
+  }
+
+  stop(): void {
+    this.child.stdin?.end();
+    this.child.kill('SIGTERM');
+  }
+}

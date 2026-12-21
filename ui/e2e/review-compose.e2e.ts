@@ -1,0 +1,243 @@
+// Human editing and curation (issue 34 M3; design spec 8.4 and 8.5): Review triage, and
+// writes from the browser that land on disk as `#stated` lines under the person's own
+// human author record, through `note_append` only.
+//
+// Issue 34: "Every UI write flows exclusively through `note_append` with verified human
+// provenance (`kind: human`, `#stated`)."
+
+import type { Locator, Page } from '@playwright/test';
+
+import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
+import { issue, makeFixtureRoot, startHosted, startUi } from './support/exograph.ts';
+import { needs, servesWriteSessions } from './support/features.ts';
+import { AI_LINES, DEFECT } from './support/vaults.ts';
+import { expect, open, test } from './support/test.ts';
+
+/** Picks a kind of evidence by its label, as a person clicks it. */
+async function evidence(dialog: Locator, kind: string) {
+  const radio = dialog.getByRole('radio', { name: kind });
+  await dialog.locator('label').filter({ has: radio }).click();
+  await expect(radio).toBeChecked();
+}
+
+/** The inbox card that holds `text`. */
+function card(page: Page, text: string) {
+  return page
+    .getByRole('list', { name: 'Review inbox' })
+    .getByRole('listitem')
+    .filter({ hasText: text });
+}
+
+/**
+ * Checks the one line the UI appended to a note: `#stated`, stamped with alice's author
+ * id, whose record says a human wrote it through the UI, and whose write log entry is a
+ * `note_append` of that line after the UI read the note.
+ */
+function expectHumanLine(
+  root: string,
+  vault: string,
+  path: string,
+  before: string[],
+  category: string,
+) {
+  const after = noteLines(root, vault, path);
+  const added = after.filter((line) => !before.includes(line));
+  expect(added, 'exactly one new line, and no line edited').toHaveLength(1);
+  for (const line of before.filter((l) => l.startsWith('- ['))) expect(after).toContain(line);
+  const line = added[0] ?? '';
+  expect(line).toMatch(new RegExp(`^- \\[${category}\\] `));
+  expect(line).toContain(' #stated ');
+  expect(line).not.toMatch(/#inferred|#hunch/);
+  const stamp = stampOf(line);
+  expect(stamp?.name).toBe('alice');
+  const record = authorRecord(root, vault, stamp?.id ?? '');
+  expect(record).toMatchObject({
+    type: 'author',
+    kind: 'human',
+    actor: 'person:alice',
+    chain: 'person:alice',
+    identity_trust: 'local',
+  });
+  expect(record['harness']).toMatch(/^exograph-ui /);
+  expect(record['model']).toBeUndefined();
+  const entry = writeLog(root, vault).find((e) => e.lines.includes(line));
+  expect(entry, 'the write log holds the write').toBeDefined();
+  expect(entry?.author).toBe(stamp?.id);
+  expect(entry?.note).toBe(path);
+  expect(
+    entry?.served.notes.map((n) => n.path),
+    'the write session read the note first',
+  ).toContain(path);
+  return line;
+}
+
+test.describe('Review triage', () => {
+  test('lists defects and unreviewed inferences of readable vaults, by queue, with j/k and Enter', async ({
+    page,
+    world,
+  }) => {
+    await open(page, world.alice, '/review');
+    const inbox = page.getByRole('list', { name: 'Review inbox' });
+    await expect(card(page, DEFECT.line)).toBeVisible();
+    await expect(card(page, AI_LINES.vendor)).toBeVisible();
+    await expect(card(page, AI_LINES.train)).toBeVisible();
+    // The label rule: Correct on a line with no provenance tag, Supersede on an AI guess.
+    await expect(card(page, DEFECT.line).getByRole('button', { name: 'Correct' })).toBeVisible();
+    await expect(
+      card(page, AI_LINES.train).getByRole('button', { name: 'Supersede' }),
+    ).toBeVisible();
+
+    const queues = page.getByRole('navigation', { name: 'Review queues' });
+    await queues.getByRole('link', { name: /^Defects/ }).click();
+    await expect(page).toHaveURL(/\/review\?kind=defect/);
+    await expect(inbox.getByRole('listitem')).toHaveCount(1);
+    await expect(card(page, DEFECT.line)).toBeVisible();
+    await queues.getByRole('link', { name: /^Unreviewed inferences/ }).click();
+    await expect(page).toHaveURL(/kind=inference/);
+    await expect(card(page, DEFECT.line)).toHaveCount(0);
+    await expect(card(page, AI_LINES.train)).toBeVisible();
+
+    // j and k move between items; Enter opens the focused item in the Inspector, on its line.
+    await page.getByRole('heading', { level: 1, name: 'Review' }).focus();
+    await page.keyboard.press('j');
+    const focused = page.locator(':focus');
+    await expect(focused).toHaveAttribute('href', /^\/inspect\?vault=.+&note=.+&line=[0-9a-f]+$/);
+    const first = await focused.getAttribute('href');
+    await page.keyboard.press('j');
+    await expect(page.locator(':focus')).not.toHaveAttribute('href', first ?? '');
+    await page.keyboard.press('k');
+    await expect(page.locator(':focus')).toHaveAttribute('href', first ?? '');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${world.alice.origin}${first ?? ''}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
+  });
+});
+
+test.describe('human writes from the browser', () => {
+  test.beforeEach(async ({ world }) => {
+    needs(
+      await servesWriteSessions(world.alice),
+      'server routes',
+      'POST /api/session/new and DELETE /api/session/<id> (design spec 8.4 and 16); without them the composer cannot open a write session, so no write from the page goes through',
+    );
+  });
+
+  test('Supersede on an AI #inferred line appends one #stated [supersedes] line under alice', async ({
+    page,
+    world,
+  }) => {
+    const vault = 'person/alice';
+    const path = 'vendor-shortlist.md';
+    const before = noteLines(world.root, vault, path);
+    const original = before.find((l) => l.includes(AI_LINES.vendor)) ?? '';
+    expect(original).toContain('#inferred');
+
+    await open(page, world.alice, '/review?kind=inference');
+    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Writing as person:alice');
+    // The draft names the line it replaces, and the original's source is offered unchecked.
+    const text = dialog.getByRole('textbox', { name: /^Text/ });
+    await expect(text).toHaveValue(/\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/);
+    const pointer =
+      /\[\[Vendor shortlist#\^[0-9a-f]{12}\]\]/.exec(await text.inputValue())?.[0] ?? '';
+    const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
+    await expect(source).not.toBeChecked();
+    await source.check();
+    await text.fill(`Kestrelquill is the second cheapest, per the call ${pointer}`);
+    await text.press('ControlOrMeta+Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
+
+    const line = expectHumanLine(world.root, vault, path, before, 'supersedes');
+    expect(line).toContain(pointer);
+    expect(line).toContain('src:[[Vendor call 2026-12-04]]');
+    // The original stays, and leaves the queue once the index has the pointer.
+    expect(noteLines(world.root, vault, path)).toContain(original);
+    await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test('Correct on a line with no provenance tag, with an unsourced marker, by keyboard', async ({
+    page,
+    world,
+  }) => {
+    const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
+    await open(page, world.alice, '/review?kind=defect');
+    await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const append = dialog.getByRole('button', { name: 'Append' });
+    // No evidence yet: Append stays aria-disabled, with its reason, and in the tab order.
+    await expect(append).toHaveAttribute('aria-disabled', 'true');
+    await dialog.getByRole('radio', { name: 'Unsourced' }).focus();
+    await page.keyboard.press('Space');
+    await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('textbox', { name: 'Where the owner stated it' })).toBeFocused();
+    await page.keyboard.type('on-call handover, 2026-12-21');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(dialog).toHaveCount(0);
+    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
+    expect(line).toContain('(unsourced - on-call handover, 2026-12-21)');
+  });
+
+  test('Endorse on an AI #hunch line appends a #stated [endorsed] line', async ({
+    page,
+    world,
+  }) => {
+    const path = 'handbook/release-train.md';
+    const before = noteLines(world.root, 'org', path);
+    await open(page, world.alice, '/review?kind=inference');
+    await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
+    const dialog = page.getByRole('dialog');
+    await evidence(dialog, 'Unsourced');
+    await dialog
+      .getByRole('textbox', { name: 'Where the owner stated it' })
+      .fill('release planning, 2026-12-21');
+    await dialog.getByRole('button', { name: 'Append' }).click();
+    await expect(dialog).toHaveCount(0);
+    const line = expectHumanLine(world.root, 'org', path, before, 'endorsed');
+    expect(line).toContain('[[Release train#^');
+  });
+});
+
+test.describe('the write rule on the server', () => {
+  test('refuses a write the UI must never make: another provenance, or an agent', async () => {
+    const root = makeFixtureRoot('refuse', { atlasNotes: 3 });
+    const before = vaultDigest(root);
+    const alice = await startUi(root, 'person:alice');
+    const hosted = await startHosted(root);
+    try {
+      const guess = {
+        vault: 'person/alice',
+        note: 'guess.md',
+        title: 'Guess',
+        observations: [
+          { category: 'fact', text: 'A guess', provenance: 'inferred', unsourced: 'nowhere' },
+        ],
+      };
+      const asPerson = await alice.api('note_append', guess);
+      const agentToken = issue(root, 'agent:alice-assistant', 'person:alice');
+      const asAgent = await fetch(`${hosted.origin}/api/note_append`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${agentToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...guess,
+          observations: [{ ...guess.observations[0], provenance: 'stated' }],
+        }),
+      });
+      needs(
+        asPerson.status !== 200 && asAgent.status !== 200,
+        'server routes',
+        '/api/note_append answers as MCP does; design spec 8.4 and 18 ask it to refuse provenance other than stated (400) and any caller that is not one person (403)',
+      );
+      expect(asPerson.status).toBe(400);
+      expect(asAgent.status).toBe(403);
+      expect(vaultDigest(root), 'nothing was written').toEqual(before);
+    } finally {
+      await Promise.all([alice.stop(), hosted.stop()]);
+    }
+  });
+});
