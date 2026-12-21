@@ -3,15 +3,17 @@
 //! column (`docs/contract/shard-v1.sql`), as in `rust/crates/exo_graph/src/facts.rs`.
 //!
 //! `normalise` checks an input and puts it in order: files by path, facts by
-//! `local_id`. What it accepts depends on the input's elements, not on their order:
-//! `order_free` proves that for two accepted inputs, and the tests check it (`NOTES.md`).
+//! `local_id`. When two inputs with the same elements are both accepted, the results are
+//! equal whatever the order of the lists (`order_free`). Whether one order of the same
+//! lists is accepted exactly when another is, is open (`NOTES.md`).
 
 use crate::csr::same_text;
 
 ghost { from std.List use Perm };
 ghost { from native.List use drop, get_elem? };
 
-/// What names one file content. Stored and handed back, never ordered by.
+/// What names one file content. Stored and handed back; `normalise` sorts and matches blobs
+/// by it.
 pub type BlobId = u64;
 
 /// A definition: one `sym` row.
@@ -191,8 +193,8 @@ fn sorted_keyed(items: Vec<(u32, usize)>) -> Vec<(u32, usize)>
     items
 }
 
-/// The places of `items` in ascending order of id, where `ids[i]` is the id of `items[i]`.
-/// `None` when two ids are equal.
+/// The items in ascending order of id, where `ids[i]` is the id of `items[i]`. `None` when
+/// two ids are equal.
 #[total]
 fn in_order<'a, T>(items: &'a [T], ids: &[u32]) -> Option<Vec<&'a T>>
     requires { length ids.now ≡ length items.now }
@@ -438,8 +440,9 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
 
 /// What `normalise` ensures of an accepted input fixes its result: two inputs whose lists hold
 /// the same elements (the facts of a blob compared list by list, as sets) give the same
-/// `Normal`. Each `requires` group below is `normalise`'s `ensures` for one of them. A proof
-/// only: nothing calls it.
+/// `Normal` when both are accepted. The first two `requires` relate the inputs; each group of
+/// five after them is `normalise`'s `ensures` for one input and its result. A proof only:
+/// nothing calls it.
 #[total]
 fn order_free<'a>(
     snapshot: &'a Snapshot,

@@ -175,7 +175,8 @@ length (see Differences).
   clauses fix `n`. Two inputs whose entry lists hold the same elements (`specs.SameElems`), and
   whose fact lists pair up blob by blob with the same `blob` and the same elements in `syms`,
   `refs` and `deps` (`specs.SameUpTo`), give equal `Normal`s when both are accepted. Its
-  `requires` are `normalise`'s `ensures`, once for each input. The proof rests on
+  first two `requires` relate the inputs as above; the other ten are `normalise`'s five
+  `ensures`, once for each input and its result. The proof rests on
   `strict_unique`: two lists that are strictly ascending under a strict order and hold the same
   elements are equal. `prefix_unique`, `slot_unique` and `same_opt_unique` cover the symbol
   prefix, the slot and the language.
@@ -219,8 +220,8 @@ length (see Differences).
     symbol listed twice is `DuplicateLocalId`, listed once it is accepted. Under a permutation it
     holds, but stating it needs contracts for the `Err` cases, which `normalise` does not have.
 
-  `the_same_input_in_any_order_builds_the_same_bytes` shuffles 200 generated inputs and checks
-  that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
+  `the_same_input_in_any_order_builds_the_same_bytes` shuffles the hand-written inputs and 40
+  generated ones, five times each, and checks that the bytes stay the same. `links_in_every_language_do_not_depend_on_input_order` does the same for
   the linker's edges and the bytes in all eight language families.
 - **What the derived rows mean.** The ghost invariant gives the enclosing rows their meaning
   (site `s` is in row `d` exactly when it lies in `d`), and `by_name` is a permutation. It does
