@@ -59,7 +59,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{Ctx, SERVER_NAME, call_tool, panic_message};
+use super::{Ctx, SERVER_NAME, call_tool, events, panic_message};
 use super::{schema::tool_defs, served};
 use crate::access::Caller;
 use crate::error::{Error, Result};
@@ -305,6 +305,37 @@ pub(crate) fn run_tool_prepared(
             panic_message(panic.as_ref())
         )))
     })
+}
+
+/// Records a call that ran in the session `shared` as a live activity event
+/// ([`events::record`]): who called (read from the session in the call's own turn, so
+/// an HTTP call is recorded with its request's caller), the tool, what it served and
+/// how long it took. Never waits on the event file and never fails the call.
+fn record_call(
+    shared: &Shared,
+    tool: &str,
+    arguments: &Value,
+    outcome: &Result<Value>,
+    transport: events::Transport,
+    started: Instant,
+) {
+    let elapsed = started.elapsed();
+    let ctx = lock(shared);
+    events::record(
+        &ctx.root,
+        &events::Call {
+            tool,
+            args: arguments,
+            outcome: outcome.as_ref(),
+            caller: ctx.caller.as_ref(),
+            session: &ctx.session,
+            client: ctx.client.as_deref(),
+            transport,
+            via_ui: false,
+            elapsed,
+            finished: std::time::SystemTime::now(),
+        },
+    );
 }
 
 /// The eight tools as the protocol lists them.
@@ -699,7 +730,12 @@ impl Handler {
             // here, in the session's turn, so calls record it in the order they run.
             let announced = announced.take();
             let client = client.or(announced);
-            match base {
+            let transport = match base {
+                Some(_) => events::Transport::Http,
+                None => events::Transport::Stdio,
+            };
+            let started = Instant::now();
+            let outcome = match base {
                 Some(base) => super::http::run_call(
                     &base,
                     &shared,
@@ -713,7 +749,9 @@ impl Handler {
                         ctx.set_client(client);
                     }
                 }),
-            }
+            };
+            record_call(&shared, &tool, &arguments, &outcome, transport, started);
+            outcome
         })
         .await;
         outcome.unwrap_or_else(|join| {

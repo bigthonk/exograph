@@ -23,6 +23,7 @@
 //! | [`rules`] | "Exactly one of" and per-`op` rules |
 //! | [`support`] | The validated call, repository selection, `resolved`, paging, the `map` budget |
 //! | [`cursor`] | Opaque cursors that expire when an indexed head moves |
+//! | [`events`] | Live activity: each tool call recorded under `index/`, read back live for one viewer (issue 34, M4) |
 //! | [`anchor`] | Canonical `code://` anchors: [`crate::vault::anchor`], the one implementation, under this name |
 //! | [`readset`] | The read-set collector |
 //! | [`views`] | Open index files, reopened when they change |
@@ -41,6 +42,7 @@ pub mod api;
 pub mod clients;
 mod commits;
 pub mod cursor;
+pub mod events;
 pub mod http;
 pub mod readset;
 pub mod rules;
