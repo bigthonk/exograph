@@ -40,19 +40,41 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
 input to be shorter than 4294967295 bytes. Line counts are stored as `u32`, and a slice
 of that length has at most that many lines.
 
+## Public API
+
+- `diff_lines(old, new)` returns the hunks. `diff_lines_limited` also returns the cut and
+  the work spent.
+- `whole_file_hunks`, `count_lines`, `line_counts`, `diff_work`, `is_binary`, `overlaps`,
+  `hunks_touch`, `new_to_old`, `old_to_new`.
+- `split_lines` and `intern`.
+- `blame` and `blame_since`, over a caller-supplied `History`.
+- `hunks_apply` and `same_bytes` are the checkers used by the contracts. The twin does
+  not export them.
+
 ## Differential tests
 
 `bazel test //rt/crates/exo_diff:exo_diff_rt_test` passed. The tests compare this crate
 with `//rust/crates/exo_diff` on the same bytes: `diff_lines`, `diff_lines_limited`,
 `count_lines`, `diff_work`, `is_binary`, `whole_file_hunks`, `line_counts`, `split_lines`,
-`intern`, `new_to_old`, `old_to_new`, `overlaps`, `hunks_touch`, and one blame history.
-They also check that `hunks_apply` accepts the native hunks, and that a content diffed
-against itself gives no hunks.
+`intern`, `new_to_old`, `old_to_new`, `overlaps`, `hunks_touch`, and blame. The inputs
+include repeated lines past the histogram occurrence cap, indented lines, a line-limit
+cut, a work-limit cut, and a merge. Blame is also compared on `NotFound`, `BadSpan`, and
+`PastEnd`. The tests check that `hunks_apply` accepts the native hunks, and that a
+content diffed against itself gives no hunks. `src/tests.rt` ports the twin's public
+unit tests for line diffs, the binary test, work counts, whole-file hunks, overlaps, and
+line splitting.
 
 ## Differences from the twin
 
 These keep the proved build inside Rattle's checks. On the inputs in the differential
 tests, the results match the twin.
+
+- `diff_lines`, `diff_lines_limited`, and `whole_file_hunks` require each input to be
+  shorter than 4294967295 bytes, because line counts are `u32`. The twin has no such
+  precondition.
+- If the algorithm's hunks do not rebuild the new lines, `checked_diff` replaces them
+  with `whole_file_hunks` and sets `Cut::Internal`. The twin has no such fallback. The
+  differential tests have not seen the fallback fire.
 
 - Arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same
   saturating forms in several places, and plain arithmetic elsewhere. Where the twin
@@ -64,6 +86,11 @@ tests, the results match the twin.
 - `blame` reports `BlameError::Internal` where a checked subtraction fails, instead of
   overflowing.
 
+## Split
+
+The crate is past a thousand lines. Blame (`src/blame.rt`) is the clean split from the
+line diff. The histogram, Myers, and indent passes stay with the diff.
+
 ## Open goals
 
 The contract goals above are proved. These properties are not contracts, and the
@@ -71,8 +98,9 @@ differential tests are what checks them:
 
 - The hunk list equals the twin's histogram diff, slider, and indent heuristic. The
   contract asks that the hunks reconstruct the new lines, not that they are the twin's
-  particular hunks. `checked_diff` falls back to one whole-file hunk if reconstruction
-  fails.
+  particular hunks. The proof of `diff_lines` uses `hunks_apply`, and `checked_diff`
+  falls back to one whole-file hunk if that check fails. The histogram, Myers, and
+  indent passes are not themselves proved to produce those hunks.
 - `diff_lines_limited` reports the same cut and work count as the twin. Its contract
   states the length bound only.
 - Blame matches the twin on a supplied history. `blame` and `blame_since` have no
@@ -92,6 +120,6 @@ differential tests are what checks them:
 
 ## Size
 
-About 3568 lines of code, 544 lines of tests, 153 lines of specs, and 3904 lines of
-proofs. The warm proved build took 14 seconds. The differential test target passed in
-30 seconds, including the proof of the tests.
+About 3577 lines of code, 781 lines of tests, 153 lines of specs, and 3904 lines of
+proofs. The proved build after the review fixes took 22 seconds. The test target passed,
+including the proof of the tests.

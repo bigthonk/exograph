@@ -164,6 +164,20 @@ fn differential_reference_cases() {
 
 #[test]
 #[unconfined]
+fn differential_repeated_and_indented() {
+    same_diff(
+        b"a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n",
+        b"a\na\na\na\na\nb\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n",
+    );
+    same_diff(
+        b"    x\n    x\n    x\n    y\n",
+        b"  x\n  x\n  z\n  y\n",
+    );
+    same_diff(b"fn a() {\n    return;\n}\n", b"fn a() {\n    return 1;\n}\n");
+}
+
+#[test]
+#[unconfined]
 fn differential_more_pairs() {
     same_diff(b"one\ntwo\nthree\nfour\nfive\n", b"one\nTWO\nthree\nfour\nFIVE\nsix\n");
     same_diff(b"aaa\nbbb\naaa\nbbb\n", b"bbb\naaa\nbbb\naaa\n");
@@ -206,6 +220,8 @@ fn differential_limits_and_binary() {
     let twin_limited = exo_diff::diff_lines_limited(old, new, twin_work);
     assert_eq!(native_hunks(&native_work.hunks), twin_hunks(&twin_limited.hunks));
     assert_eq!(native_cut(native_work.cut), twin_cut(twin_limited.cut));
+    assert_eq!(native_work.work, twin_limited.work);
+    assert_eq!(native.work, twin.work);
 
 
     let mut bytes = Vec::new();
@@ -540,5 +556,70 @@ fn differential_blame() {
             assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
         }
         _ => panic!("bad span should fail on both sides"),
+    }
+
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    let native_past = blame(&mut native, 2, Some([9, 9]), BlameLimits::DEFAULT);
+    let twin_past = exo_diff::blame(&mut twin, 2, Some([9, 9]), exo_diff::BlameLimits::DEFAULT);
+    match (native_past, twin_past) {
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("a span past the end should fail on both sides"),
+    }
+
+    let mut missing = Vec::new();
+    missing.push(Commit {
+        time: 1,
+        parents: Vec::new(),
+        content: None,
+    });
+    let mut native = NativeMem {
+        commits: copy_commits(&missing),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&missing),
+    };
+    match (
+        blame(&mut native, 0, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 0, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("a missing file should fail on both sides"),
+    }
+
+    let mut merged = sample_history();
+    let mut parents = Vec::new();
+    parents.push(1);
+    parents.push(2);
+    merged.push(Commit {
+        time: 4,
+        parents,
+        content: Some(b"a\nB\nc\nd\ne\n".to_vec()),
+    });
+    let mut native = NativeMem {
+        commits: copy_commits(&merged),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&merged),
+    };
+    match (
+        blame(&mut native, 3, None, BlameLimits::DEFAULT),
+        exo_diff::blame(&mut twin, 3, None, exo_diff::BlameLimits::DEFAULT),
+    ) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("merge blame disagreed"),
     }
 }

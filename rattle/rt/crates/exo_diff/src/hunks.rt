@@ -57,7 +57,8 @@ pub enum Cut {
     Lines,
     /// `max_work` steps were not enough.
     Work,
-    /// 2^31 lines or more, or a defect in this crate.
+    /// 2^31 lines or more, or a defect in this crate. A reconstruction failure replaces
+    /// the hunks with one hunk covering each file whole.
     Internal,
 }
 
@@ -109,13 +110,6 @@ pub fn count_lines(bytes: &[u8]) -> u64
         Some(b'\n') => newlines,
         Some(_) => newlines + 1,
     }
-}
-
-/// The line diff from `old` to `new` as the reference computes it: histogram diff with
-/// git's slider and indent heuristics, lines split after `\n`, no white space ignored,
-/// under [`Limits::DEFAULT`].
-pub fn diff_lines(old: &[u8], new: &[u8]) -> Vec<LineHunk> {
-    diff_lines_limited(old, new, Limits::DEFAULT).hunks
 }
 
 /// [`diff_lines`] under the given limits, saying whether a limit cut it.

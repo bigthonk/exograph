@@ -1,0 +1,156 @@
+//! The twin's public unit tests, checked against the same expected hunks and against
+//! `//rust/crates/exo_diff`.
+#![dialect(Rust)]
+
+use crate::hunks::{
+    count_lines, diff_work, hunks_touch, is_binary, line_counts, overlaps, whole_file_hunks, Cut,
+    Limits, LineHunk,
+};
+use crate::lines::split_lines;
+use crate::{diff_lines, diff_lines_limited};
+
+#[unconfined]
+fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineHunk {
+    LineHunk {
+        old_start,
+        old_lines,
+        new_start,
+        new_lines,
+    }
+}
+
+#[unconfined]
+fn tuples(hunks: &[LineHunk]) -> Vec<(u32, u32, u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+        i += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn line_diffs() {
+    let old = b"a\nb\nc\nd\n";
+    let new = b"a\nB\nc\nd\ne\n";
+    let hunks = diff_lines(old, new);
+    assert_eq!(
+        tuples(&hunks),
+        [(2, 1, 2, 1), (5, 0, 5, 1)]
+    );
+    assert_eq!(line_counts(&hunks), (2, 1));
+    assert!(diff_lines(old, old).is_empty());
+    assert_eq!(tuples(&diff_lines(b"", b"x\ny\n")), [(1, 0, 1, 2)]);
+    assert_eq!(tuples(&diff_lines(b"x\ny\n", b"")), [(1, 2, 1, 0)]);
+    assert!(is_binary(b"\x89PNG\x00\x01"));
+    assert!(!is_binary(b"plain text\n"));
+    assert!(!is_binary(b""));
+    assert_eq!(
+        tuples(&diff_lines(old, new)),
+        {
+            let twin = exo_diff::diff_lines(old, new);
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < twin.len() {
+                let h = twin[i];
+                out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+                i += 1;
+            }
+            out
+        }
+    );
+}
+
+#[test]
+#[unconfined]
+fn is_binary_looks_at_the_first_8000_bytes() {
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    while i < 9000 {
+        bytes.push(b'a');
+        i += 1;
+    }
+    bytes[8000] = 0;
+    assert!(!is_binary(&bytes));
+    bytes[7999] = 0;
+    assert!(is_binary(&bytes));
+    assert!(is_binary(&[0]));
+}
+
+#[test]
+#[unconfined]
+fn diff_work_counts_the_lines_between_the_common_ends() {
+    assert_eq!(diff_work(b"a\nb\nc\n", b"a\nx\ny\nc\n"), 3);
+    assert_eq!(diff_work(b"a\n", b"a\n"), 0);
+    assert_eq!(diff_work(b"a\na\n", b"a\n"), 1);
+    assert_eq!(diff_work(b"", b"a\n"), 1);
+    assert_eq!(diff_work(b"a\nb", b"a\nb\n"), 0);
+    assert_eq!(count_lines(b"a\nb\nc"), 3);
+    assert_eq!(count_lines(b""), 0);
+}
+
+#[test]
+#[unconfined]
+fn whole_file_hunks_cover_each_side() {
+    assert_eq!(tuples(&whole_file_hunks(b"", b"a\nb\n")), [(1, 0, 1, 2)]);
+    assert_eq!(tuples(&whole_file_hunks(b"a\nb\nc", b"")), [(1, 3, 1, 0)]);
+    assert_eq!(tuples(&whole_file_hunks(b"target", b"a\nb\n")), [(1, 1, 1, 2)]);
+    assert!(whole_file_hunks(b"", b"").is_empty());
+    assert_eq!(
+        tuples(&diff_lines(b"a\nb\nc\n", b"a\nB\nc\nd\n")),
+        [(2, 1, 2, 1), (4, 0, 4, 1)]
+    );
+    assert!(diff_lines(b"a\n", b"a\n").is_empty());
+}
+
+#[test]
+#[unconfined]
+fn overlaps_is_inclusive_and_does_not_overflow() {
+    assert!(overlaps(3, 1, &[(3, 3)]));
+    assert!(overlaps(1, 3, &[(3, 9)]));
+    assert!(!overlaps(1, 2, &[(3, 9)]));
+    assert!(!overlaps(10, 5, &[(3, 9)]));
+    assert!(overlaps(9, 5, &[(3, 9)]));
+    assert!(!overlaps(5, 0, &[(1, 9)]));
+    assert!(overlaps(u32::MAX, u32::MAX, &[(u32::MAX, u32::MAX)]));
+    assert!(!overlaps(u32::MAX, 1, &[(1, 5)]));
+    assert!(!hunks_touch(&[], &[(1, 2)], &[(1, 2)]));
+}
+
+#[test]
+#[unconfined]
+fn lines_keep_their_line_feed() {
+    assert!(split_lines(b"").is_empty());
+    let split = split_lines(b"a\nb");
+    assert_eq!(split.len(), 2);
+    assert_eq!(split[0], b"a\n");
+    assert_eq!(split[1], b"b");
+    let split = split_lines(b"a\nb\n");
+    assert_eq!(split[0], b"a\n");
+    assert_eq!(split[1], b"b\n");
+}
+
+#[test]
+#[unconfined]
+fn hostile_bytes_are_ordinary_line_content() {
+    assert_eq!(tuples(&diff_lines(b"a\0b\nc\n", b"a\0b\nd\n")), [(2, 1, 2, 1)]);
+    assert_eq!(tuples(&diff_lines(b"\xff\xfe\n", b"\xff\n")), [(1, 1, 1, 1)]);
+    let old = b"a\nb\nc\nd\ne\nf\ng\nh\n";
+    let new = b"h\ng\nf\ne\nd\nc\nb\na\n";
+    let native = diff_lines(old, new);
+    let twin = exo_diff::diff_lines(old, new);
+    assert_eq!(native.len(), twin.len());
+    let limited = diff_lines_limited(
+        old,
+        new,
+        Limits {
+            max_lines: Limits::DEFAULT.max_lines,
+            max_work: 1,
+        },
+    );
+    assert_eq!(limited.cut, Some(Cut::Work));
+    assert!(limited.work <= 1);
+}

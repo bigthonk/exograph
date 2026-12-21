@@ -678,7 +678,11 @@ impl Myers<'_> {
                     break;
                 }
                 match (elem(self.t1, at1), elem(self.t2, at2)) {
-                    (Ok(left), Ok(right)) if left == right => {}
+                    (Ok(left), Ok(right)) => {
+                        if left != right {
+                            return false;
+                        }
+                    }
                     _ => return false,
                 }
             }
@@ -702,7 +706,11 @@ impl Myers<'_> {
                     None => return false,
                 };
                 match (elem(self.t1, at1), elem(self.t2, at2)) {
-                    (Ok(left), Ok(right)) if left == right => {}
+                    (Ok(left), Ok(right)) => {
+                        if left != right {
+                            return false;
+                        }
+                    }
                     _ => return false,
                 }
             }

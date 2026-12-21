@@ -29,6 +29,8 @@ pub use lines::{Interned, intern, split_lines};
 
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod tests;
 
 /// Whether the two contents together have fewer than `i32::MAX` lines, so `intern` can number them.
 fn intern_fits(old: &[u8], new: &[u8]) -> bool
