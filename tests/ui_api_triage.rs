@@ -641,10 +641,7 @@ fn a_triage_write_records_what_its_write_session_served() {
         BTreeSet::from(["org/handbook.md".to_string()]),
         "{answer}"
     );
-    assert!(
-        answer["served"]["tools"]["read"].as_u64().unwrap() >= 1,
-        "{answer}"
-    );
+    let in_session_reads = answer["served"]["tools"]["read"].as_u64().unwrap();
 
     // Without the header, a triage write is the API session's, which served the
     // browsed note as well as the line it reviews.
@@ -665,6 +662,18 @@ fn a_triage_write_records_what_its_write_session_served() {
         &[],
     );
     assert_eq!(dismissed.status, 200, "{}", dismissed.body);
+    // Accept and dismiss run the same reads. Before its write, the write session read
+    // once (the draft) and the API session twice (the browse and the draft), so the
+    // draft counted in the write's read-set: draft and write share one session.
+    let api_reads = dismissed.json()["served"]["tools"]["read"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        in_session_reads + 1,
+        api_reads,
+        "{answer}\n{}",
+        dismissed.body
+    );
     assert_eq!(
         served_notes(&dismissed.json()),
         BTreeSet::from([
@@ -679,11 +688,14 @@ fn a_triage_write_records_what_its_write_session_served() {
 #[test]
 fn a_write_session_runs_one_triage_write_at_a_time_and_writes_once() {
     let o = org();
-    // Many notes make the inbox check of a write slow (it reads every vault the
-    // caller reads), so of two writes sent together, one arrives while the other runs.
+    // Many notes make the inbox check of a write slow: it runs after the write has
+    // taken the session (`Sessions::begin`) and reads every vault the caller reads.
+    // Two writes sent together then meet inside that window, which is far longer
+    // than the gap between their arrivals. They go in `person/carol`, which sorts
+    // after `org`, so once indexed they do not push `handbook.md` off the inbox page.
     for i in 0..300 {
         o.write(
-            "org",
+            "person/carol",
             &format!("bulk/n{i}.md"),
             &format!(
                 "---\ntitle: Bulk {i}\n---\n# Bulk {i}\n\n## Observations\n\n- [fact] Bulk gap {i}\n"
@@ -731,6 +743,12 @@ fn a_write_session_runs_one_triage_write_at_a_time_and_writes_once() {
     let mut statuses: Vec<u16> = answers.iter().map(|a| a.status).collect();
     statuses.sort_unstable();
     let bodies: Vec<&str> = answers.iter().map(|a| a.body.as_str()).collect();
+    assert_ne!(
+        statuses,
+        [200, 404],
+        "the second write arrived after the first had ended, outside the window this \
+         test relies on: {bodies:?}"
+    );
     assert_eq!(statuses, [200, 403], "{bodies:?}");
     let refused = answers.iter().find(|a| a.status == 403).unwrap().json();
     assert_eq!(refused["error"]["code"], "refused", "{refused}");
