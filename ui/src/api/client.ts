@@ -5,6 +5,11 @@
 // route of the views (GET /api/graph, GET /api/review) takes its query in the query
 // string and answers the same way. The caller is whoever the token names; nothing the UI
 // sends can change that.
+//
+// A composer works in a write session of its own (design spec 8.4): openSession() opens
+// one, every call made with { session } runs in it (the Exograph-Session header), so its
+// note_append records what the composer read and not what the tab browsed, and the
+// write ends it. closeSession() ends it when the composer is cancelled.
 
 import {
   ROUTES,
@@ -17,7 +22,11 @@ import {
   type ToolArgs,
   type ToolName,
   type ToolResult,
+  type WriteSession,
 } from './generated';
+
+/** The header that names the write session a call runs in. */
+export const SESSION_HEADER = 'Exograph-Session';
 
 /** A failed call: the server's error code and message, or a transport failure. */
 export class ApiError extends Error {
@@ -68,11 +77,30 @@ export interface ClientOptions {
 
 export interface CallOptions {
   signal?: AbortSignal;
+  /**
+   * A write session from openSession(): the call runs in it. Only tool calls use it; a
+   * session that has ended, or is another credential's, is a 404 not_found ApiError.
+   */
+  session?: string;
 }
+
+/** The options of a call that runs in no write session. */
+export type PlainCallOptions = Omit<CallOptions, 'session'>;
 
 export interface ApiClient {
   /** GET /api/session: who the caller is and what it reaches. */
-  session(options?: CallOptions): Promise<Session>;
+  session(options?: PlainCallOptions): Promise<Session>;
+  /**
+   * POST /api/session/new: a write session for one composer, its id to pass as
+   * CallOptions.session. It ends when a note_append in it succeeds, on closeSession(), or
+   * after five minutes without a call; a refused write leaves it open.
+   */
+  openSession(options?: PlainCallOptions): Promise<string>;
+  /**
+   * DELETE /api/session/<id>: ends a write session. One that has ended already (its
+   * write succeeded, or it sat idle) resolves too: either way it is gone.
+   */
+  closeSession(id: string, options?: PlainCallOptions): Promise<void>;
   /** POST /api/<tool>. */
   call<K extends ToolName>(
     tool: K,
@@ -83,7 +111,7 @@ export interface ApiClient {
   get<K extends GetRouteName>(
     route: K,
     query?: GetQuery[K],
-    options?: CallOptions,
+    options?: PlainCallOptions,
   ): Promise<GetResult[K]>;
 }
 
@@ -123,7 +151,7 @@ export function createClient(options: ClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 
   async function request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body: unknown,
     call?: CallOptions,
@@ -132,6 +160,7 @@ export function createClient(options: ClientOptions): ApiClient {
     const token = options.getToken();
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (method === 'POST') headers['Content-Type'] = 'application/json';
+    if (call?.session) headers[SESSION_HEADER] = call.session;
     let response: Response;
     try {
       response = await fetchImpl(baseUrl + path, {
@@ -177,8 +206,29 @@ export function createClient(options: ClientOptions): ApiClient {
     );
   }
 
+  // Only a tool call runs in a write session; the other routes are sent without one.
+  const plain = (call?: CallOptions): PlainCallOptions | undefined =>
+    call?.signal ? { signal: call.signal } : undefined;
+
   return {
-    session: async (call) => (await request('GET', ROUTES.session, undefined, call)) as Session,
+    session: async (call) =>
+      (await request('GET', ROUTES.session, undefined, plain(call))) as Session,
+    openSession: async (call) => {
+      const opened = (await request('POST', ROUTES.session_new, {}, plain(call))) as WriteSession;
+      if (typeof opened.session !== 'string' || opened.session === '') {
+        throw new ApiError(200, 'internal', 'The server opened no write session.');
+      }
+      return opened.session;
+    },
+    closeSession: async (id, call) => {
+      const path = ROUTES.session_close.replace('{id}', encodeURIComponent(id));
+      try {
+        await request('DELETE', path, undefined, plain(call));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404 && error.code === 'not_found') return;
+        throw error;
+      }
+    },
     call: async (tool, args, call) =>
       (await request('POST', ROUTES[tool], args, call)) as ToolResult[typeof tool],
     get: async (route, query, call) =>
@@ -186,7 +236,7 @@ export function createClient(options: ClientOptions): ApiClient {
         'GET',
         ROUTES[route] + queryString(query),
         undefined,
-        call,
+        plain(call),
       )) as GetResult[typeof route],
   };
 }

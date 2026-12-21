@@ -59,7 +59,9 @@ are built side by side without touching each other.
 
 **Calling the server**: `useToolQuery('search', { query })` in a component, or
 `useApi().call('read', args)`; a view's read route with `useApi().get('graph', { vault })`
-(`GET /api/graph`, `GET /api/review`). Arguments and answers are typed from the contract. A
+(`GET /api/graph`, `GET /api/review`). A composer writes in a session of its own: `const id =
+await api.openSession()`, then its reads and its `note_append` with `{ session: id }`, and
+`api.closeSession(id)` if cancelled. Arguments and answers are typed from the contract. A
 failed call is an `ApiError` with the contract's `code`, `message`, `field` and HTTP
 `status`; a `401` signs the tab out.
 

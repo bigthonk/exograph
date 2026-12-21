@@ -17,6 +17,8 @@ function deferredClient() {
         pending.push({ args, resolve: resolve as (value: unknown) => void });
       }),
     get: () => Promise.reject(new Error('not used')),
+    openSession: () => Promise.reject(new Error('not used')),
+    closeSession: () => Promise.reject(new Error('not used')),
   };
   return { client, pending };
 }

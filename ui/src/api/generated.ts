@@ -917,6 +917,17 @@ export type Session = {
   cut?: true;
 };
 
+/** An empty object: the body of POST /api/session/new and the answer of DELETE /api/session/{id}. */
+export type Empty = Record<string, never>;
+
+/** POST /api/session/new: a write session for one composer, named on later calls by the Exograph-Session header (requests.write_session). */
+export type WriteSession = {
+  /** The session's id: 32 lowercase hex digits. */
+  session: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
 /** GET /api/graph parameters. No vault: every readable vault with its count of notes, no notes or edges. vault: that vault's notes, paged. folder and cursor need vault. */
 export type GraphQuery = {
   /** A day (YYYY-MM-DD) or an RFC 3339 time: count and draw the lines valid on that day. A ref or commit is 400. */
@@ -1156,6 +1167,8 @@ export interface GetResult {
 /** The path of each route. */
 export const ROUTES = {
   session: '/api/session',
+  session_new: '/api/session/new',
+  session_close: '/api/session/{id}',
   graph: '/api/graph',
   review: '/api/review',
   search: '/api/search',

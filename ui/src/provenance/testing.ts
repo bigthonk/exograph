@@ -168,6 +168,8 @@ export function scriptedClient(
       }
     },
     get: (route) => Promise.reject(new Error(`no answer for ${route}`)),
+    openSession: () => Promise.reject(new Error('the lineage opens no write session')),
+    closeSession: () => Promise.reject(new Error('the lineage opens no write session')),
   };
 }
 

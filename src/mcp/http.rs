@@ -29,7 +29,8 @@
 //!
 //! An issued credential and every credential exchanged from it, its line, may have
 //! [`MAX_SESSIONS_PER_LINE`] sessions open together, and the server [`MAX_SESSIONS`];
-//! fewer when the process has few file descriptors ([`SessionCaps`]). One more is
+//! fewer when the process has few file descriptors ([`SessionCaps`]). With `--ui` the
+//! web UI's write sessions count among them ([`super::api::session`]). One more is
 //! `429` or `503`. A line shares one count of exchanges
 //! ([`MAX_EXCHANGES_PER_WINDOW`]) and may have [`MAX_LIVE_EXCHANGED`] live exchanged
 //! credentials. The token check, the config, the exchange and the tool calls read and
@@ -622,6 +623,11 @@ struct Hosted {
     sessions: Mutex<HashMap<String, Bound>>,
     /// How many sessions it keeps open.
     caps: SessionCaps,
+    /// Held while a session is checked or admitted against the caps (an MCP session,
+    /// before and once rmcp has opened it, or a write session of the web UI), and while
+    /// `sessions` forgets the sessions rmcp no longer serves. Taken before `sessions`
+    /// and the write sessions' table, never while holding either.
+    admission: tokio::sync::Mutex<()>,
     /// Failed token attempts, by source and credential id.
     attempts: Attempts,
     /// Failed token attempts, by source.
@@ -836,21 +842,24 @@ fn free_descriptors(most: usize) -> usize {
 
 /// Forgets the sessions in `sessions` that are not `live`, then says why there is no
 /// room for one more session of `line`, if there is none: `429` when the line has
-/// `caps.per_line`, `503` when the server has `caps.total`.
+/// `caps.per_line`, `503` when the server has `caps.total`. The web UI's write sessions
+/// count too (design spec 8.4): `writes` of the line, and in all.
 fn no_room_for_session(
     sessions: &mut HashMap<String, Bound>,
     live: &HashSet<String>,
     line: &str,
     caps: SessionCaps,
+    writes: (usize, usize),
 ) -> Option<Response<Body>> {
     sessions.retain(|id, _| live.contains(id));
-    let mine = sessions.values().filter(|b| b.line == line).count();
+    let mine = sessions.values().filter(|b| b.line == line).count() + writes.0;
     if mine >= caps.per_line {
         return Some(json_response(
             StatusCode::TOO_MANY_REQUESTS,
             &Error::refused(format!(
                 "this credential, and those exchanged from the same issued credential, \
-                 have {} MCP sessions open, the most they may; end one (DELETE {MCP_PATH} \
+                 have {} sessions open (MCP sessions and the web UI's write sessions \
+                 together), the most they may; end one (DELETE {MCP_PATH} \
                  with its Mcp-Session-Id) or wait until one has had no request for five \
                  minutes",
                 caps.per_line
@@ -858,11 +867,12 @@ fn no_room_for_session(
             .to_json(),
         ));
     }
-    if sessions.len() >= caps.total {
+    if sessions.len() + writes.1 >= caps.total {
         return Some(json_response(
             StatusCode::SERVICE_UNAVAILABLE,
             &Error::refused(format!(
-                "the server has {} MCP sessions open, the most it serves at once; try \
+                "the server has {} sessions open (MCP sessions and the web UI's write \
+                 sessions together), the most it serves at once; try \
                  again later",
                 caps.total
             ))
@@ -1019,7 +1029,19 @@ impl Hosted {
                     token: token.unwrap_or_default(),
                 },
             };
-            return api.handle(request, caller).await;
+            // A write session counts toward the caps of MCP sessions (design spec 8.4),
+            // admitted as an MCP session is.
+            let line: &str = &top;
+            let others =
+                move || -> api::session::Counting<'_> { Box::pin(self.mcp_sessions_of(line)) };
+            let admission = api::session::Admission {
+                line,
+                per_line: self.caps.per_line,
+                total: self.caps.total,
+                lock: Some(&self.admission),
+                others: Some(&others),
+            };
+            return api.handle_in_line(request, caller, admission).await;
         }
         match request.uri().path() {
             MCP_PATH => {
@@ -1100,8 +1122,11 @@ impl Hosted {
         // A request outside a session may open one: refused at once when there is no
         // room for it.
         if session.is_none() && request.method() == Method::POST {
+            let _admitted = self.admission.lock().await;
             let live = self.live_sessions().await;
-            let refused = no_room_for_session(&mut self.sessions_lock(), &live, top, self.caps);
+            let writes = self.write_sessions_of(top);
+            let refused =
+                no_room_for_session(&mut self.sessions_lock(), &live, top, self.caps, writes);
             if let Some(refused) = refused {
                 return refused;
             }
@@ -1116,10 +1141,16 @@ impl Hosted {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
                 if let Some(opened) = opened {
-                    let live = self.live_sessions().await;
                     let refused = {
+                        // Admitted one at a time with the web UI's write sessions, which
+                        // count toward the same caps; the sessions rmcp serves are read
+                        // under the same lock, so none admitted meanwhile is forgotten.
+                        let _admitted = self.admission.lock().await;
+                        let live = self.live_sessions().await;
+                        let writes = self.write_sessions_of(top);
                         let mut sessions = self.sessions_lock();
-                        let refused = no_room_for_session(&mut sessions, &live, top, self.caps);
+                        let refused =
+                            no_room_for_session(&mut sessions, &live, top, self.caps, writes);
                         if refused.is_none() {
                             let bound = Bound {
                                 credential: credential.id.clone(),
@@ -1154,6 +1185,24 @@ impl Hosted {
             .keys()
             .map(|id| id.to_string())
             .collect()
+    }
+
+    /// Forgets the MCP sessions rmcp no longer serves, and counts the others: of `line`,
+    /// and in all. Called holding `admission`, so no session is admitted meanwhile and
+    /// then forgotten.
+    async fn mcp_sessions_of(&self, line: &str) -> (usize, usize) {
+        let live = self.live_sessions().await;
+        let mut sessions = self.sessions_lock();
+        sessions.retain(|id, _| live.contains(id));
+        let mine = sessions.values().filter(|b| b.line == line).count();
+        (mine, sessions.len())
+    }
+
+    /// The web UI's write sessions open: of `line`, and in all (none without `--ui`).
+    fn write_sessions_of(&self, line: &str) -> (usize, usize) {
+        self.ui
+            .as_ref()
+            .map_or((0, 0), |api| api.write_sessions(line))
     }
 
     fn sessions_lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Bound>> {
@@ -1571,6 +1620,7 @@ pub fn serve_http(
             manager,
             sessions: Mutex::new(HashMap::new()),
             caps,
+            admission: tokio::sync::Mutex::new(()),
             attempts: Attempts::default(),
             by_source: Attempts::with_limit(MAX_FAILED_PER_SOURCE),
             exchanges: Attempts::with_limit(MAX_EXCHANGES_PER_WINDOW),
@@ -2122,7 +2172,7 @@ mod tests {
         // Every session in the map still served by rmcp.
         let room = |sessions: &mut HashMap<String, Bound>, line: &str| {
             let live: HashSet<String> = sessions.keys().cloned().collect();
-            no_room_for_session(sessions, &live, line, caps).map(|refused| refused.status())
+            no_room_for_session(sessions, &live, line, caps, (0, 0)).map(|refused| refused.status())
         };
         let mut sessions: HashMap<String, Bound> = HashMap::new();
         // Line `a`: the issued credential and two exchanged from it share one count.
@@ -2147,9 +2197,20 @@ mod tests {
         // Sessions rmcp no longer serves are forgotten, and their places come back.
         let mut still: HashSet<String> = sessions.keys().cloned().collect();
         still.remove("a0");
-        assert!(no_room_for_session(&mut sessions, &still, "a", caps).is_none());
+        assert!(no_room_for_session(&mut sessions, &still, "a", caps, (0, 0)).is_none());
         assert!(!sessions.contains_key("a0"));
         assert_eq!(sessions.len(), MAX_SESSIONS - 1);
+        // The web UI's write sessions take places too: of the line, and of the server.
+        let full_line = no_room_for_session(&mut sessions, &still, "a", caps, (1, 1));
+        assert_eq!(
+            full_line.map(|r| r.status()),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+        let full = no_room_for_session(&mut sessions, &still, "c", caps, (0, 1));
+        assert_eq!(
+            full.map(|r| r.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
     }
 
     #[test]

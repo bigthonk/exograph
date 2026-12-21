@@ -34,20 +34,39 @@ export const STATUS: StatusResult = {
   },
 };
 
+/** A call a fake client was made: a read route's query as its `args`. */
+export interface FakeCall {
+  tool: ToolName | GetRouteName;
+  args: unknown;
+  /** The write session it ran in, when it ran in one. */
+  session?: string;
+}
+
 /**
  * A client that answers from `answers`, by tool or read route, and records the calls
- * made (a read route's query as its `args`).
+ * made, and the write sessions opened and closed (ids `fake-session-1`, ...).
  */
 export function fakeClient(
   answers: Partial<Record<ToolName | GetRouteName, unknown>> = {},
   session: Session | Error = SESSION,
-): ApiClient & { calls: Array<{ tool: ToolName | GetRouteName; args: unknown }> } {
-  const calls: Array<{ tool: ToolName | GetRouteName; args: unknown }> = [];
+): ApiClient & { calls: FakeCall[]; sessions: { opened: string[]; closed: string[] } } {
+  const calls: FakeCall[] = [];
+  const sessions = { opened: [] as string[], closed: [] as string[] };
   return {
     calls,
+    sessions,
     session: () => (session instanceof Error ? Promise.reject(session) : Promise.resolve(session)),
-    call: (tool, args) => {
-      calls.push({ tool, args });
+    openSession: () => {
+      const id = `fake-session-${sessions.opened.length + 1}`;
+      sessions.opened.push(id);
+      return Promise.resolve(id);
+    },
+    closeSession: (id) => {
+      sessions.closed.push(id);
+      return Promise.resolve();
+    },
+    call: (tool, args, options) => {
+      calls.push({ tool, args, ...(options?.session ? { session: options.session } : {}) });
       return tool in answers
         ? Promise.resolve(answers[tool] as never)
         : Promise.reject(new Error(`no answer for ${tool}`));

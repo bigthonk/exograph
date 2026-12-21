@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, createClient } from './client';
+import { ApiError, SESSION_HEADER, createClient, type CallOptions } from './client';
 import { ERROR_STATUS, GET_ROUTES, ROUTES, TOOLS } from './generated';
 
 function respond(status: number, body: unknown) {
@@ -198,5 +198,87 @@ describe('the read routes', () => {
   it('are the routes with a query in the contract, each under /api/', () => {
     expect([...GET_ROUTES]).toEqual(['graph', 'review', 'trace']);
     for (const route of GET_ROUTES) expect(ROUTES[route]).toBe(`/api/${route}`);
+  });
+});
+
+describe('write sessions', () => {
+  const id = '0123456789abcdef0123456789abcdef';
+
+  it('opens one with POST /api/session/new and {}, and answers its id', async () => {
+    const fetch = respond(200, { session: id });
+    const client = createClient({ getToken: () => 'exgui_abc', fetch });
+    await expect(client.openSession()).resolves.toBe(id);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe(ROUTES.session_new);
+    expect(url).toBe('/api/session/new');
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe('{}');
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer exgui_abc');
+    expect(headers.get('Content-Type')).toBe('application/json');
+    expect(headers.has(SESSION_HEADER)).toBe(false);
+  });
+
+  it('is an ApiError when the server opens none', async () => {
+    const full = createClient({
+      getToken: () => 't',
+      fetch: respond(429, { error: { code: 'refused', message: 'too many write sessions' } }),
+    });
+    await expect(full.openSession()).rejects.toMatchObject({ status: 429, code: 'refused' });
+    const empty = createClient({ getToken: () => 't', fetch: respond(200, {}) });
+    await expect(empty.openSession()).rejects.toMatchObject({ code: 'internal' });
+  });
+
+  it('runs a tool call in the session the call names, with the Exograph-Session header', async () => {
+    const fetch = respond(200, { note: 'n.md' });
+    const client = createClient({ getToken: () => 't', fetch });
+    await client.call('read', { note: 'n.md' }, { session: id });
+    await client.call('read', { note: 'n.md' });
+    const [inIt, without] = fetch.mock.calls.map(([, init]) => new Headers(init?.headers));
+    expect(SESSION_HEADER).toBe('Exograph-Session');
+    expect(inIt?.get('Exograph-Session')).toBe(id);
+    expect(without?.has('Exograph-Session')).toBe(false);
+  });
+
+  it('sends no session to the other routes', async () => {
+    const fetch = respond(200, {});
+    const client = createClient({ getToken: () => 't', fetch });
+    const options = { session: id } as CallOptions;
+    await client.get('review', {}, options);
+    await client.session(options);
+    for (const [, init] of fetch.mock.calls) {
+      expect(new Headers(init?.headers).has(SESSION_HEADER)).toBe(false);
+    }
+  });
+
+  it('closes one with DELETE /api/session/<id> and no body', async () => {
+    const fetch = respond(200, {});
+    const client = createClient({ getToken: () => 't', fetch });
+    await expect(client.closeSession(id)).resolves.toBeUndefined();
+    await client.closeSession('a/b c');
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe(`/api/session/${id}`);
+    expect(init?.method).toBe('DELETE');
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).has('Content-Type')).toBe(false);
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/session/a%2Fb%20c');
+  });
+
+  it('resolves closing one that has ended, and fails on anything else', async () => {
+    const gone = createClient({
+      getToken: () => 't',
+      fetch: respond(404, { error: { code: 'not_found', message: 'no write session' } }),
+    });
+    await expect(gone.closeSession(id)).resolves.toBeUndefined();
+    const onUnauthorized = vi.fn();
+    const refused = createClient({
+      getToken: () => 'exgui_old',
+      onUnauthorized,
+      fetch: respond(401, { error: { code: 'refused', message: 'unauthorized' } }),
+    });
+    await expect(refused.closeSession(id)).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
+    const down = createClient({ getToken: () => 't', fetch: respond(503, 'unavailable') });
+    await expect(down.closeSession(id)).rejects.toMatchObject({ status: 503, code: 'internal' });
   });
 });
