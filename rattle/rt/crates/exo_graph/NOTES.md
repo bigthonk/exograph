@@ -349,7 +349,8 @@ length (see Differences).
 - **`Graph::build(snapshot, facts)`** links and builds, as the twin's does. `build_with_edges`
   also takes edges found elsewhere, which the tests use to check that the twin's edges give the
   same graph. The edges must be as `link` returns them. One pass attaches them to the sites
-  in `(src_file, src_ref)` order, so an edge out of that order is dropped. Within a site, the
+  in `(src_file, src_ref)` order, so an edge out of that order is dropped, and so is an edge
+  whose `dst_sym` is not a symbol of `dst_file`. Within a site, the
   targets must ascend strictly, and every tier must be 2 to 4. Otherwise `build_with_edges`
   returns `InputError::TooLarge` rather than a graph `decode` would refuse.
 - **Bounded loops.** Where the twin climbs a path with an open `loop` (`rust_src_root`,

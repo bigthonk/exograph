@@ -328,7 +328,8 @@ impl Graph {
 
     /// Builds the graph of a snapshot from its facts and edges found elsewhere. `edges` must
     /// be as `link` returns them. They are in order by `(src_file, src_ref)`: one pass attaches
-    /// them to the sites, so an edge out of that order is dropped. Within a site, the targets
+    /// them to the sites, so an edge out of that order is dropped, and so is an edge whose
+    /// `dst_sym` is not a symbol of `dst_file`. Within a site, the targets
     /// ascend strictly and every tier is 2 to 4. Otherwise the result is
     /// `Err(InputError::TooLarge)`, not a graph that `decode` would refuse.
     #[total]
@@ -550,7 +551,8 @@ pub fn assemble(normal: &Normal<'_>, edges: &[Edge]) -> Result<Primary, InputErr
 
 /// The arrays as a `Primary`, when they meet its invariant. `decode` and `Graph::build` have
 /// checked more than this already, so for them it is never `None`; it is the step that
-/// proves it. `build_with_edges` gets `None` from edges that break `link`'s order or tiers.
+/// proves it. `build_with_edges` gets `None` from edges whose targets repeat or descend
+/// within a site, or whose tier is outside 2 to 4.
 #[total]
 pub fn primary(
     str_off: Vec<u32>,
