@@ -609,3 +609,42 @@ fn a_search_skips_to_where_a_match_can_start() {
     assert_eq!(Regex::new("^needle").unwrap().find(&text), None);
     assert_eq!(Regex::new(r"\Ax").unwrap().find(&text).map(|m| m.start()), Some(0));
 }
+
+#[test]
+fn the_work_of_a_search_is_within_its_proved_bound() {
+    // `vm::search_counted` is proved to do at most (length + 1) × (6 × instructions + 2)
+    // turns in all; these patterns make many threads live at once.
+    let texts = [
+        String::new(),
+        "a".repeat(300),
+        "ab".repeat(150) + "c",
+        "x".repeat(200) + "needle",
+        "né語 ".repeat(40),
+    ];
+    for pattern in ["(a|aa)*b", "(a*)*b", "(?:a?){30}a{30}", "[a-z]+c", "needle", r"\b\w+\b", "(?i)É語", "^a"] {
+        let regex = Regex::new(pattern).unwrap();
+        let size = regex.program_len();
+        for text in &texts {
+            for earliest in [false, true] {
+                let mut scratch = Scratch::new();
+                let (found, work) =
+                    crate::vm::search_counted(&regex.program, &mut scratch, text, 0, earliest);
+                let bound = (text.len() + 1) * (6 * size + 2);
+                assert!(work <= bound, "{pattern} on {} bytes: {work} > {bound}", text.len());
+                assert!(work >= 1);
+                if !earliest {
+                    assert_eq!(found, crate::vm::search(&regex.program, &mut scratch, text, 0, false));
+                }
+            }
+        }
+    }
+    // Nor is the bound loose by more than a constant: these reach over a quarter of it
+    // (5,430 of 16,440 and 5,710 of 16,856 turns).
+    for (pattern, text) in [("(?:a?){30}a{30}", "a".repeat(29)), ("(a|aa)*b", "a".repeat(300))] {
+        let regex = Regex::new(pattern).unwrap();
+        let mut scratch = Scratch::new();
+        let (_, work) = crate::vm::search_counted(&regex.program, &mut scratch, &text, 0, false);
+        let bound = (text.len() + 1) * (6 * regex.program_len() + 2);
+        assert!(work * 4 >= bound, "{pattern}: {work} against {bound}");
+    }
+}

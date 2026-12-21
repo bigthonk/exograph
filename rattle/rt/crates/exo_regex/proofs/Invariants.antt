@@ -18,10 +18,10 @@ from Rattle.exo_regex_rt.crate.given use
     compile-impl-Compiler-emit_alt-size-type, compile-impl-Compiler-emit_plus-size-type,
     compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
     ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
-    utf8-next_boundary-given, vm-add_thread-given, vm-search-given
+    utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AllBoundaries, AllIn, IsBoundary, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
+    AllBoundaries, AllIn, Fits, Fitted, IsBoundary, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from native.List use take
 from RattleGenerated.Prelude use List, None, Some, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -60,14 +60,20 @@ vm-add_thread = record {
     × (take (length now.args.threads.old.starts) now.threads.old.starts
         ≡ now.args.threads.old.starts)
     × ((text : List ℕ) → AllBoundaries text now.args.threads.old.starts → IsBoundary text now.start
-        → AllBoundaries text now.threads.old.starts);
+        → AllBoundaries text now.threads.old.starts)
+    × (now.threads.old.generation ≡ now.args.threads.old.generation)
+    × (length now.threads.old.marks ≡ length now.args.threads.old.marks)
+    × (Fits now.args.threads.old → Fits now.threads.old)
+    × (now.turns + 2 * unmarked now.threads.old.generation now.threads.old.marks + length now.stack.old
+        ≤ 2 * unmarked now.args.threads.old.generation now.args.threads.old.marks
+          + length now.args.stack.old + 1);
   walk-measure = λ now. 2 * unmarked now.threads.generation now.threads.marks + length now.stack;
 }
 
 -- The outer loop moves forward by at least one byte each time round, and the skip
 -- loop never moves backwards.
-abbrev pub vm-search {𝓁} : vm-search-given {𝓁, _}
-vm-search = record {
+abbrev pub vm-search_counted {𝓁} : vm-search_counted-given {𝓁, _}
+vm-search_counted = record {
   step = λ now. (now.at ≤ length now.bytes.now) × (now.start ≤ now.at)
       × AllIn now.start now.at now.scratch.old.current.starts
       × AllIn now.start now.at now.scratch.old.next.starts
@@ -75,9 +81,13 @@ vm-search = record {
       × (is_utf8 now.bytes.now ≡ true) × IsBoundary now.bytes.now now.at
       × AllBoundaries now.bytes.now now.scratch.old.current.starts
       × AllBoundaries now.bytes.now now.scratch.old.next.starts
-      × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e);
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
+      × Fitted now.size now.scratch.old
+      × (now.work ≤ now.at * (6 * now.size + 2))
+      × (now.at * (6 * now.size + 2) + (6 * now.size + 2) ≤ (length now.bytes.now + 1) * (6 * now.size + 2));
   step-measure = λ now. length now.bytes - now.at;
-  skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now);
+  skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now)
+      × (now.work ≤ now.from * (6 * now.size + 2) + 1 + (now.at - now.from));
   skip-measure = λ now. length now.bytes - now.at;
   threads = λ now. AllIn now.start now.at now.scratch.old.current.starts
       × AllIn now.start now.next_at now.scratch.old.next.starts
@@ -85,7 +95,11 @@ vm-search = record {
       × (is_utf8 now.bytes.now ≡ true) × IsBoundary now.bytes.now now.at
       × AllBoundaries now.bytes.now now.scratch.old.current.starts
       × AllBoundaries now.bytes.now now.scratch.old.next.starts
-      × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e);
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
+      × Fitted now.size now.scratch.old
+      × (now.work + 2 * unmarked now.scratch.old.next.generation now.scratch.old.next.marks
+          ≤ now.at * (6 * now.size + 2) + 4 * now.size + 2 + 2 * now.i)
+      × (now.at * (6 * now.size + 2) + (6 * now.size + 2) ≤ (length now.bytes.now + 1) * (6 * now.size + 2));
 }
 
 -- The compiler's recursion takes the tree apart: each call is on a smaller part, and
