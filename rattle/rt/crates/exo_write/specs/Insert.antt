@@ -1,0 +1,40 @@
+-- The run of bytes core::insert_block puts in a note (src/insert.rt): the caller's
+-- lines, each with the note's line end, after at most two line ends and the section
+-- heading, and before at most one line end.
+
+from RattleGenerated.Prelude use Bool, List, cond, ℕ, ◌≡◌, ◌++◌
+from std.List use [], ◌∷◌
+
+-- The line end of a note: "\r\n" when its first line ends so, else "\n".
+abbrev pub eol_of : Bool → List ℕ
+eol_of crlf = cond crlf (13 ∷ 10 ∷ []) (10 ∷ [])
+
+-- `text` when `flag`, else nothing.
+abbrev pub maybe : Bool → List ℕ → List ℕ
+maybe flag text = cond flag text []
+
+-- Each line followed by `eol`.
+abbrev pub rendered : List (List ℕ) → List ℕ → List ℕ
+rendered [] eol = []
+rendered (line ∷ rest) eol = line ++ (eol ++ rendered rest eol)
+
+-- "## <heading>", a line end, and a blank line.
+abbrev pub header : List ℕ → List ℕ → List ℕ
+header heading eol = 35 ∷ 35 ∷ 32 ∷ (heading ++ (eol ++ eol))
+
+-- The run put in: a line end that closes the last line (`close`), a blank line after a
+-- heading (`opened`), the new section's heading (`fresh`), the lines, and a blank line
+-- before text that follows (`post`).
+abbrev pub assembled : Bool → Bool → Bool → Bool → List ℕ → List (List ℕ) → Bool → List ℕ
+assembled crlf close opened fresh heading lines post =
+    maybe close (eol_of crlf)
+    ++ (maybe opened (eol_of crlf)
+    ++ (maybe fresh (header heading (eol_of crlf))
+    ++ (rendered lines (eol_of crlf)
+    ++ maybe post (eol_of crlf))))
+
+-- Some choice of the line end and of the four flags gives exactly `inserted`.
+abbrev pub InsertedSlice : List ℕ → List (List ℕ) → List ℕ → Type 0
+InsertedSlice heading lines inserted =
+    (crlf : Bool) × (close : Bool) × (opened : Bool) × (fresh : Bool) × (post : Bool)
+    × (inserted ≡ assembled crlf close opened fresh heading lines post)

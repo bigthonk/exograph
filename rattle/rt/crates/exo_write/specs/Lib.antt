@@ -4,10 +4,12 @@ pub mod Chars
 pub mod Skeleton
 pub mod SkeletonTable
 pub mod Paths
+pub mod Insert
 pub from Chars use *
 pub from Skeleton use *
 pub from SkeletonTable use *
 pub from Paths use *
+pub from Insert use *
 pub from Rattle.core.specs.Text.Characters use characters_of
 pub from Rattle.core.specs.Text.Utf8 use IsUtf8
 

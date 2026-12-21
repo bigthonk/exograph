@@ -19,11 +19,19 @@ of pull requests to main, each opened after the previous one merges.
 
 | Step | Modules | State |
 |---|---|---|
-| 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | this PR |
-| 2 | `types`, `resolver`, the rest of `validate` (the lines), `core` (the inserted slice) | to do |
-| 3 | `logjson`, `logline` | to do |
-| 4 | `authors` | to do |
-| 5 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
+| 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
+| 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | this PR |
+| 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors`; the lines of `validate`; `plan` | to do |
+| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
+
+Why `types` moves with its users (found in step 2): a dialect module's `BTreeMap` is
+`std::lang::rust::collections::BTreeMap`, not the plain `std::collections::BTreeMap`,
+and a dialect derive of `PartialEq` is not the plain one. `Author.owners` and
+`ReadSet.tools` are maps that `authors` and `logline` build and read, so a plain
+`types` does not type-check against the dialect `authors` and `logline` (8 errors), and
+a plain struct cannot derive `PartialEq` over a dialect one (`core::Plan` over
+`WrittenLine`). A module can go plain alone only where no map or derived trait crosses
+the boundary, as `core` does.
 
 With a plain root the crate is confined: a function may do IO only if it says
 `#[unconfined]`. The modules still in the dialect carry `#[unconfined]` on each function
@@ -33,7 +41,7 @@ cannot be `#![unconfined]` as a whole.
 through `R`, so they are as confined as the reader given them, and the trial accepts
 them unmarked; the callers that hand it a `File` are the ones marked.
 
-### Step 1 (this PR)
+### Step 1 (#114)
 
 - `lib.rt` is a plain root. `BUILD.bazel` depends on the four `_rt` crates, not on their
   Rust twins.
@@ -67,6 +75,23 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   (a segment of a text cut at `/` is text; the `Err` arm refuses and is never taken).
   The refusals, their order and their messages are the twin's.
 
+### Step 2 (this PR)
+
+- `core` is plain. Every function in it is `#[total]` but `plan` (it calls
+  `validate::observation_line`/`relation_line` and `Author::actor_name`, which wait for
+  step 3) and `new_note_head` (`format!` may fail as far as the library says). `Plan`
+  lost its `PartialEq`/`Eq` derive (its `written` is a dialect `WrittenLine`); nothing
+  compared plans.
+- `insert` (new, plain, every function `#[total]`) builds the run of bytes
+  `insert_block` puts in a note from five choices: the line end, closing the last line,
+  a blank line after the heading, a new section's heading, and a blank line before text
+  that follows. `insert_block` now decides those choices first and makes one call to
+  `insert::assemble`, where it pushed text in each branch; the bytes are the same (the
+  differential tests check it on about 35,000 notes).
+- A few `+ 1` on indices that cannot reach `usize::MAX` became `saturating_add(1)`, and
+  `*end > 0 && … *end - 1` became `checked_sub`: the same values, without an overflow
+  goal.
+
 ## Proved
 
 `bazel build //rt/crates/exo_write:exo_write_rt` proves the crate, tests included. No
@@ -98,20 +123,30 @@ goal is closed with `proved = False`, and there is no axiom.
 - `check_note_path` also keeps PR #45's `confined` clause (`specs.confined_note_path`:
   non-empty, at most 1024 bytes, relative, no `../`, `./`, leading `-`, `/../`, `/./`,
   `//`, `/-`, ends with `.md`).
-- `insert_block` (in `core`, still in the dialect): the offset is within the original,
-  the result is longer by the inserted length, and `specs.one_run` holds (unchanged from
-  PR #45).
+- `insert_block` (`core`, `#[total]`): the offset is within the original, the result
+  is longer by the inserted length, and `specs.one_run` holds (from PR #45).
+- **The inserted slice** (`specs/Insert.antt`). The bytes `insert_block` puts in,
+  `take len (drop offset bytes)`, satisfy `specs.InsertedSlice heading lines`: for some
+  line end (`\n` or `\r\n`) and flags, they are exactly `specs.assembled`: at most a
+  line end that closes the last line, a blank line, and `## <heading>` with a line end
+  and a blank line; then every line of `lines`, in order, each followed by the line
+  end (`specs.rendered`); then at most one more line end. Nothing else goes in.
+  `insert::assemble` is proved equal to `specs.assembled` of its arguments, and
+  `proofs/Lib.antt` (`splice_middle`) shows that the slice read back from the result is
+  the run spliced in.
 - Planted bugs: a false clause on `check_note_path` (every segment, the file included,
-  not hidden) and a wrong byte for `.` in `skeleton::hidden_step` both fail the build.
+  not hidden), a wrong byte for `.` in `skeleton::hidden_step`, and `# ` for `## ` in
+  `insert::header` all fail the build.
 
 ## Open goals
 
-- The rest of the port (steps 2 to 5 above). Until then the dialect modules have no
+- The rest of the port (steps 3 and 4 above). Until then the dialect modules have no
   contracts and are not `#[total]`.
-- The inserted slice of `insert_block` equals the rendered heading and lines
-  (step 2).
+- `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
+  (for example that the heading is there exactly when the note has no such section);
+  the differential tests check those choices against the twin.
 - `locate` keeps the resolved file inside the vault and refuses a symbolic link on the
-  way (step 5). `canonicalize` and `symlink_metadata` have no contracts that name the
+  way (step 4). `canonicalize` and `symlink_metadata` have no contracts that name the
   resolved path, so the proof will be about the checks `locate` makes on what they
   return, not about the file system.
 - Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
@@ -150,7 +185,10 @@ about 4,400 generated paths and four over the length limit, one with a backslash
 (`check_note_path`'s verdict, code and message, the backslash and unsafe characters, and
 `split_path` against `str::split('/')`); `left_out` on reads of every vault kind, out of
 order and repeated (vaults in order, notes in order with their places); the text and
-code of `Error::Io`; every field of the author of a write; and PR #45's corpus:
+code of `Error::Io`; every field of the author of a write; `insert_block` on about
+35,000 generated notes (every note of up to three of eleven kinds of line, with `\n`
+and `\r\n`, with and without a final line end, into either section, with zero, one
+and two lines); and PR #45's corpus:
 `insert_block`, temporary names, validators, `new_note_head`, `write_atomically` on
 disk, a leftover temporary, a failed write, and refused escape paths.
 

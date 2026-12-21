@@ -6,10 +6,11 @@ from Rattle.exo_write_rt.crate.given use
     skeleton-in_ranges-given, skeleton-mapped_skel-given, skeleton-looks_like_sources-given,
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
     validate-split_path-given, validate-check_note_path-given, validate-shown-given,
-    validate-count_matches-given
+    validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
+    core-insert_block-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
-    split_slash, split_from, any_bad, any_dash, any_hidden
+    split_slash, split_from, any_bad, any_dash, any_hidden, rendered
 from std.List use ◌++◌
 
 -- What is left of the table answers as all of it does: no range or key passed so far
@@ -77,4 +78,33 @@ abbrev pub validate-count_matches {𝓁} : validate-count_matches-given {𝓁, _
 validate-count_matches = record {
   scan = λ now. now.count ≤ now.at × 1 ≤ length now.pin.now;
   scan-measure = λ now. length now.hay - now.at;
+}
+
+-- The lines rendered so far, then the rest rendered, are all of them rendered.
+abbrev pub insert-rendered {𝓁} : insert-rendered-given {𝓁, _}
+insert-rendered = record {
+  loop-line = λ now. rendered now.lines.now now.eol.now ≡ now.out ++ rendered now.line-iterator now.eol.now;
+}
+
+-- The runs still to take out are the first `i`.
+abbrev pub core-is_old_with_runs_inserted {𝓁} : core-is_old_with_runs_inserted-given {𝓁, _}
+core-is_old_with_runs_inserted = record {
+  loop-i = λ now. now.i ≤ length now.runs.now;
+  loop-i-measure = λ now. now.i;
+}
+
+-- The lines are cut in order: each pass of the outer loop starts at `start` and the
+-- inner one finds the end of that line, at most the end of the note.
+abbrev pub core-insert_block {𝓁} : core-insert_block-given {𝓁, _}
+core-insert_block = record {
+  loop-start = λ now. ⊤;
+  loop-start-measure = λ now. length now.original - now.start;
+  loop-end = λ now. now.start ≤ now.end × now.end ≤ length now.original.now;
+  loop-end-measure = λ now. length now.original - now.end;
+  loop-s = λ now. ⊤;
+  loop-text = λ now. ⊤;
+  loop-i = λ now. ⊤;
+  loop-i-in-Some = λ now. ⊤;
+  loop-i-in-Some-2 = λ now. now.head ≤ now.i;
+  loop-i-in-Some-2-measure = λ now. now.i;
 }
