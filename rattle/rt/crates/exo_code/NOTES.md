@@ -34,7 +34,7 @@ Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for iss
 
 | | before (PR 46) | before PR 230 | PR 230 | now |
 |---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4425 | 0 of 4378 |
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 |
 | `#[total]` fns | 73 | 146 | 172 | 180 |
 | `#[unconfined]` fns | 41 | 22 | 20 | 10 |
 | fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 |
@@ -43,7 +43,7 @@ The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_com
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
 `place`, `disk_usage`, `load` and `save`, which read and write files. The traits
 `BlobSource` and `RecordCache` declare their methods without `#[unconfined]`, so the
-generic `update` is total over them; an impl that does IO (`GitSource`, `CacheDir`)
+generic `update` is total over them; an impl that does IO (`RepoSource`, `CacheDir`)
 marks its methods `#[unconfined] #[partial]`, and only unconfined callers can pass it.
 
 Every fn that is not `#[total]` says `#[partial]`: it may fail to end or may panic. In
@@ -208,7 +208,8 @@ compare the results:
   quotes, newlines, invalid UTF-8), nested too deep and with a long line: 819 records
   compared field by field with the twin's `analyze`. The run gave 299 `Ok`, 360
   `Partial`, 138 `None`, 11 each of `FailedNesting` and `FailedLongLines`, and 2266
-  symbols, 3490 references and 236 interface rows.
+  symbols, 3490 references and 236 API rows (the routes in the code, and the proto's
+  and OpenAPI document's interfaces).
 - `package_key`: `pypi`, `cargo`, `nuget`, `npm`, `go`, `maven`, the case-sensitive
   `PyPI`, and an empty ecosystem. It runs on names that are empty, all separators,
   non-ASCII or mixed case.
@@ -241,5 +242,5 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 
 On a warm output base, with the dependencies already built:
 
-- The proved build of the crate took about 8 seconds.
-- The test target took about 22 seconds and passed all 41 tests.
+- The proved build of the crate and the test target took about 21 seconds together,
+  and the tests passed all 43.
