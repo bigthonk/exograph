@@ -381,6 +381,66 @@ describe('the live trace drawer', () => {
     }
   });
 
+  it('replays the atlas’s evidence lookups in the list without painting them', async () => {
+    const api = {
+      call: vi.fn(() => Promise.resolve({ more: false, edges: [] })),
+    } as unknown as Pick<ApiClient, 'call'>;
+    await evidenceFor(
+      finishedCall({
+        seq: 1,
+        tool: 'note_append',
+        write: { vault: 'org', note: 'handbook.md', line_ids: ['l1'] },
+      }),
+      api,
+      { replayed: false, signal: new AbortController().signal, viewer: 'alice' },
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const published: Array<{ event: LiveEvent; replayed: boolean }> = [];
+    const unsubscribe = subscribeLiveEvents((event, meta) => {
+      published.push({ event, replayed: meta.replayed });
+    });
+    try {
+      const agentCall = finishedCall({ seq: 2, tool: 'search', args_summary: 'agent' });
+      // In the same session, so the replay plays it.
+      const lookup = finishedCall({
+        seq: 3,
+        tool: 'links',
+        via: 'ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      let handlers: Parameters<LiveSource['start']>[0] | null = null;
+      const source: LiveSource = {
+        start(next) {
+          handlers = next;
+          next.onOpen();
+        },
+      };
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      act(() => {
+        handlers?.onEvent(agentCall);
+        handlers?.onEvent(lookup);
+      });
+      const log = screen.getByRole('log', { name: 'Live trace' });
+      expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(
+        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+      ).toHaveLength(2);
+      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([agentCall]);
+    } finally {
+      unsubscribe();
+      forgetEvidence();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the drawer on the agent’s session, and paints nothing, for the atlas’s evidence lookups', async () => {
     // The atlas asked links about line l1 of handbook.md, as the viewer.
     const api = {
@@ -393,7 +453,7 @@ describe('the live trace drawer', () => {
         write: { vault: 'org', note: 'handbook.md', line_ids: ['l1'] },
       }),
       api,
-      { replayed: false, signal: new AbortController().signal },
+      { replayed: false, signal: new AbortController().signal, viewer: 'alice' },
     );
     const published: LiveEvent[] = [];
     const unsubscribe = subscribeLiveEvents((event) => {

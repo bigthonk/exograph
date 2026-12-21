@@ -14,10 +14,16 @@ export const EVIDENCE_LINES = 3;
 /** Each line's evidence is asked for at most this many edges. */
 const EVIDENCE_LIMIT = 50;
 /**
- * A write is indexed a moment after it lands, and `links` answers `not_indexed` until
+ * A write is indexed a moment after it lands, and `links` cannot find the new line until
  * then: it is asked again after each of these waits (about 8s in all), then given up.
  */
 export const INDEX_WAITS_MS = [250, 500, 1000, 2000, 4000] as const;
+/**
+ * What `links` answers before a new line is indexed: `not_indexed` while its note is not
+ * in the index at all (a new note), `not_found` while the note is but the line is not
+ * yet (an append to a note already there).
+ */
+const INDEXING: ReadonlySet<string> = new Set(['not_indexed', 'not_found']);
 /** Answers kept for replays, per viewer, least recently used first out. */
 const CACHE_SIZE = 200;
 /** Lookups in flight at once, across every write; more wait their turn. */
@@ -30,11 +36,13 @@ const LOOKUP_MEMORY_MS = 30_000;
 type Caller = Pick<ApiClient, 'call'>;
 
 /**
- * One viewer's answers and lookups. Keyed by the API client, which is the viewer's
- * credential: a viewer who signs in as someone else gets a new client, and no answer
- * of the one before.
+ * One viewer's answers and lookups, for one API client. The client outlives a change of
+ * credential (it reads the token on each call), so the store also names the viewer it
+ * holds answers for, and starts empty for another: no viewer's replay draws trails
+ * another viewer's `links` call found.
  */
 interface Store {
+  viewer: string;
   answers: Map<string, readonly Link[]>;
   pending: Map<string, Promise<readonly Link[]>>;
 }
@@ -42,12 +50,14 @@ interface Store {
 let stores = new WeakMap<Caller, Store>();
 let active = 0;
 let waiting: Array<() => void> = [];
+/** Bumped by forgetEvidence, so a turn taken before it does not count after it. */
+let generation = 0;
 const asked = new Map<string, number>();
 
-function storeOf(api: Caller): Store {
+function storeOf(api: Caller, viewer: string): Store {
   let store = stores.get(api);
-  if (!store) {
-    store = { answers: new Map(), pending: new Map() };
+  if (store?.viewer !== viewer) {
+    store = { viewer, answers: new Map(), pending: new Map() };
     stores.set(api, store);
   }
   return store;
@@ -58,6 +68,7 @@ export function forgetEvidence() {
   stores = new WeakMap();
   active = 0;
   waiting = [];
+  generation += 1;
   asked.clear();
 }
 
@@ -90,7 +101,9 @@ function keep(store: Store, key: string, links: readonly Link[]) {
  * or `signal` aborts first.
  */
 function turn(signal: AbortSignal): Promise<(() => void) | null> {
+  const taken = generation;
   const release = () => {
+    if (taken !== generation) return;
     active -= 1;
     waiting.shift()?.();
   };
@@ -194,11 +207,11 @@ export function evidenceTrail(event: LiveEvent, links: readonly Link[]): AtlasPu
 export async function evidenceFor(
   event: LiveEvent,
   api: Caller | null,
-  options: { replayed: boolean; signal: AbortSignal },
+  options: { replayed: boolean; signal: AbortSignal; viewer: string },
 ): Promise<AtlasPulse | null> {
   const write = event.ok ? event.write : undefined;
   if (!write || write.line_ids.length === 0 || !api) return null;
-  const store = storeOf(api);
+  const store = storeOf(api, options.viewer);
   const answers = await Promise.all(
     write.line_ids.slice(0, EVIDENCE_LINES).map((line): Promise<readonly Link[]> => {
       const key = lineKey(write.vault, write.note, line);
@@ -242,7 +255,7 @@ async function lookUp(
       .then(
         (result): readonly Link[] => result.edges ?? [],
         (error: unknown) =>
-          error instanceof ApiError && error.code === 'not_indexed' ? 'indexing' : 'failed',
+          error instanceof ApiError && INDEXING.has(error.code) ? 'indexing' : 'failed',
       )
       .finally(release);
     if (typeof answer !== 'string') {

@@ -68,6 +68,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const sessionLocked = useRef(false);
   const opened = useRef(false);
   const seen = useRef(new Set<string>());
+  // The atlas's evidence lookups, by session and seq, as they arrived.
+  const lookups = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
   const replayingRef = useRef(false);
@@ -112,7 +114,16 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
           // The atlas's own evidence lookups are listed with the viewer's calls, but they
           // neither take the drawer's session, nor paint, count or speak.
-          if (!hiddenOwn && !isEvidenceLookup(event)) {
+          const lookup = isEvidenceLookup(event);
+          if (lookup) {
+            lookups.current.add(key);
+            // No more than the trace keeps.
+            for (const old of lookups.current) {
+              if (lookups.current.size <= MAX_EVENTS) break;
+              lookups.current.delete(old);
+            }
+          }
+          if (!hiddenOwn && !lookup) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
               setSession(event.session);
             }
@@ -131,6 +142,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         onReset: () => {
           if (cancelled) return;
           seen.current = new Set();
+          lookups.current = new Set();
           setEvents([]);
           setHeld(0);
           setGap(false);
@@ -213,7 +225,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       }
       setReplayed((prev) => [...(prev ?? []), step]);
       // Replay redraws the recorded step on the atlas too, without calling the tool.
-      publishLiveEvent(step, { replayed: true });
+      // The atlas's own evidence lookups replay in the list, but paint nothing.
+      if (!lookups.current.has(`${step.session}-${String(step.seq)}`)) {
+        publishLiveEvent(step, { replayed: true });
+      }
       i += 1;
       replayTimer.current = window.setTimeout(play, replayDelay(step));
     };

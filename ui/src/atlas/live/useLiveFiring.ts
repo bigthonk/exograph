@@ -8,6 +8,7 @@
 import { useEffect } from 'react';
 
 import type { ApiClient } from '../../api/client';
+import { readToken } from '../../api/token';
 import { subscribeLiveEvents } from '../../live/bus';
 import { useAtlasFiring } from '../firing';
 import { evidenceFor } from './evidence';
@@ -27,11 +28,15 @@ export function useLiveFiring(on: boolean, api: Pick<ApiClient, 'call'> | null =
       const pulse = pulseFor(event);
       if (pulse) fire(pulse);
       if (!event.write) return;
-      void evidenceFor(event, api, { replayed: meta.replayed, signal: controller.signal }).then(
-        (trail) => {
-          if (trail && !controller.signal.aborted) fire(trail);
-        },
-      );
+      // The token names the viewer the answers are kept for.
+      const viewer = readToken() ?? '';
+      void evidenceFor(event, api, {
+        replayed: meta.replayed,
+        signal: controller.signal,
+        viewer,
+      }).then((trail) => {
+        if (trail && !controller.signal.aborted) fire(trail);
+      });
     });
     return () => {
       controller.abort();

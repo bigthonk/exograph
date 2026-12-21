@@ -90,7 +90,7 @@ describe('evidence trails', () => {
       l5: [evidence(note('org', 'oncall.md'), 'l5')],
     });
     const signal = new AbortController().signal;
-    const trail = await evidenceFor(write, api, { replayed: false, signal });
+    const trail = await evidenceFor(write, api, { replayed: false, signal, viewer: 'alice' });
     expect(calls.map((c) => c.args)).toEqual(
       lines.slice(0, EVIDENCE_LINES).map((line_id) => ({
         vault: 'org',
@@ -112,9 +112,9 @@ describe('evidence trails', () => {
   it('redraws a replayed write from the answer kept, and calls no tool', async () => {
     const { api, calls } = linksApi({ l1: [evidence(note('team/platform', 'runbook.md'))] });
     const signal = new AbortController().signal;
-    const live = await evidenceFor(WRITE, api, { replayed: false, signal });
+    const live = await evidenceFor(WRITE, api, { replayed: false, signal, viewer: 'alice' });
     expect(calls).toHaveLength(1);
-    const replayed = await evidenceFor(WRITE, api, { replayed: true, signal });
+    const replayed = await evidenceFor(WRITE, api, { replayed: true, signal, viewer: 'alice' });
     expect(calls).toHaveLength(1);
     expect(replayed).toEqual(live);
     // A replayed write never asked about live paints only its own pulse.
@@ -123,32 +123,37 @@ describe('evidence trails', () => {
       tool: 'note_append',
       write: { vault: 'org', note: 'oncall.md', line_ids: ['z1'] },
     });
-    expect(await evidenceFor(other, api, { replayed: true, signal })).toBeNull();
+    expect(await evidenceFor(other, api, { replayed: true, signal, viewer: 'alice' })).toBeNull();
     expect(calls).toHaveLength(1);
   });
 
   it('adds no trail for a failed call, a refused write, or a write with no new line', async () => {
     const signal = new AbortController().signal;
     const failing = linksApi({}, true);
-    expect(await evidenceFor(WRITE, failing.api, { replayed: false, signal })).toBeNull();
+    expect(
+      await evidenceFor(WRITE, failing.api, { replayed: false, signal, viewer: 'alice' }),
+    ).toBeNull();
     const { api, calls } = linksApi({ l1: [evidence(note('team/platform', 'runbook.md'))] });
     const refused = { ...WRITE, ok: false, error: { code: 'refused' } };
-    expect(await evidenceFor(refused, api, { replayed: false, signal })).toBeNull();
+    expect(
+      await evidenceFor(refused, api, { replayed: false, signal, viewer: 'alice' }),
+    ).toBeNull();
     const empty = { ...WRITE, write: { vault: 'org', note: 'handbook.md', line_ids: [] } };
-    expect(await evidenceFor(empty, api, { replayed: false, signal })).toBeNull();
+    expect(await evidenceFor(empty, api, { replayed: false, signal, viewer: 'alice' })).toBeNull();
     expect(calls).toHaveLength(0);
   });
 
   describe('while the new line is being indexed', () => {
     const notIndexed = () => new ApiError(409, 'not_indexed', 'note is not in the index yet');
+    const lineNotYet = () => new ApiError(404, 'not_found', 'note has no observation line with id');
 
-    /** links answers not_indexed `misses` times, then the evidence. */
-    function indexingApi(misses: number) {
+    /** links answers not_indexed (or `miss`) `misses` times, then the evidence. */
+    function indexingApi(misses: number, miss: () => ApiError = notIndexed) {
       let calls = 0;
       const api: Pick<ApiClient, 'call'> = {
         call: vi.fn(() => {
           calls += 1;
-          if (calls <= misses) return Promise.reject(notIndexed());
+          if (calls <= misses) return Promise.reject(miss());
           return Promise.resolve({
             more: false,
             edges: [evidence(note('team/platform', 'runbook.md'))],
@@ -168,6 +173,20 @@ describe('evidence trails', () => {
       const pending = evidenceFor(WRITE, api, {
         replayed: false,
         signal: new AbortController().signal,
+        viewer: 'alice',
+      });
+      await vi.advanceTimersByTimeAsync(INDEX_WAITS_MS[0] + INDEX_WAITS_MS[1]);
+      expect(calls()).toBe(3);
+      expect((await pending)?.places).toEqual([{ vault: 'team/platform', note: 'runbook.md' }]);
+    });
+
+    it('asks again for an append to a note already indexed, until its new line is', async () => {
+      vi.useFakeTimers();
+      const { api, calls } = indexingApi(2, lineNotYet);
+      const pending = evidenceFor(WRITE, api, {
+        replayed: false,
+        signal: new AbortController().signal,
+        viewer: 'alice',
       });
       await vi.advanceTimersByTimeAsync(INDEX_WAITS_MS[0] + INDEX_WAITS_MS[1]);
       expect(calls()).toBe(3);
@@ -180,6 +199,7 @@ describe('evidence trails', () => {
       const pending = evidenceFor(WRITE, never.api, {
         replayed: false,
         signal: new AbortController().signal,
+        viewer: 'alice',
       });
       await vi.advanceTimersByTimeAsync(INDEX_WAITS_MS.reduce((a, b) => a + b, 0));
       expect(await pending).toBeNull();
@@ -190,6 +210,7 @@ describe('evidence trails', () => {
       const stopped = evidenceFor(WRITE, aborted.api, {
         replayed: false,
         signal: controller.signal,
+        viewer: 'alice',
       });
       await vi.advanceTimersByTimeAsync(0);
       controller.abort();
@@ -201,20 +222,25 @@ describe('evidence trails', () => {
     it('does not ask again for any other error', async () => {
       const { api, calls } = linksApi({}, true);
       expect(
-        await evidenceFor(WRITE, api, { replayed: false, signal: new AbortController().signal }),
+        await evidenceFor(WRITE, api, {
+          replayed: false,
+          signal: new AbortController().signal,
+          viewer: 'alice',
+        }),
       ).toBeNull();
       expect(calls).toHaveLength(1);
       let refused = 0;
       const refusing: Pick<ApiClient, 'call'> = {
         call: vi.fn(() => {
           refused += 1;
-          return Promise.reject(new ApiError(404, 'not_found', 'no such note'));
+          return Promise.reject(new ApiError(400, 'invalid_argument', 'bad line id'));
         }),
       };
       expect(
         await evidenceFor(WRITE, refusing, {
           replayed: false,
           signal: new AbortController().signal,
+          viewer: 'alice',
         }),
       ).toBeNull();
       expect(refused).toBe(1);
@@ -255,7 +281,9 @@ describe('evidence trails', () => {
       const { api, calls, release } = heldApi();
       const signal = new AbortController().signal;
       const writes = [1, 2, 3].map((seq) => writeOf(seq, ['a', 'b', 'c']));
-      const done = writes.map((w) => evidenceFor(w, api, { replayed: false, signal }));
+      const done = writes.map((w) =>
+        evidenceFor(w, api, { replayed: false, signal, viewer: 'alice' }),
+      );
       await tick();
       expect(calls()).toBe(MAX_IN_FLIGHT);
       for (let i = 0; i < 9; i += 1) await release();
@@ -268,8 +296,8 @@ describe('evidence trails', () => {
       const { api, calls, release } = heldApi();
       const signal = new AbortController().signal;
       const write = writeOf(7, ['a']);
-      const first = evidenceFor(write, api, { replayed: false, signal });
-      const second = evidenceFor(write, api, { replayed: false, signal });
+      const first = evidenceFor(write, api, { replayed: false, signal, viewer: 'alice' });
+      const second = evidenceFor(write, api, { replayed: false, signal, viewer: 'alice' });
       await tick();
       await release();
       await Promise.all([first, second]);
@@ -285,23 +313,37 @@ describe('evidence trails', () => {
       }));
       const [oldest, second] = writes;
       if (!oldest || !second) throw new Error('no writes');
-      for (const w of writes.slice(0, 200)) await evidenceFor(w, api, { replayed: false, signal });
+      for (const w of writes.slice(0, 200))
+        await evidenceFor(w, api, { replayed: false, signal, viewer: 'alice' });
       // A replay of the oldest makes it the most recently used; the 201st pushes out the second.
-      expect(await evidenceFor(oldest, api, { replayed: true, signal })).not.toBeNull();
-      await evidenceFor(writes[200] ?? WRITE, api, { replayed: false, signal });
-      expect(await evidenceFor(oldest, api, { replayed: true, signal })).not.toBeNull();
-      expect(await evidenceFor(second, api, { replayed: true, signal })).toBeNull();
+      expect(
+        await evidenceFor(oldest, api, { replayed: true, signal, viewer: 'alice' }),
+      ).not.toBeNull();
+      await evidenceFor(writes[200] ?? WRITE, api, { replayed: false, signal, viewer: 'alice' });
+      expect(
+        await evidenceFor(oldest, api, { replayed: true, signal, viewer: 'alice' }),
+      ).not.toBeNull();
+      expect(
+        await evidenceFor(second, api, { replayed: true, signal, viewer: 'alice' }),
+      ).toBeNull();
       expect(calls).toHaveLength(201);
-      // Another viewer (another client) has none of these answers.
+      // Another viewer, on another client or on this one after a new sign-in, has none.
       const other = linksApi({});
-      expect(await evidenceFor(oldest, other.api, { replayed: true, signal })).toBeNull();
+      expect(
+        await evidenceFor(oldest, other.api, { replayed: true, signal, viewer: 'alice' }),
+      ).toBeNull();
+      expect(await evidenceFor(oldest, api, { replayed: true, signal, viewer: 'bob' })).toBeNull();
     });
   });
 
   describe('the atlas’s own lookups', () => {
     it('are known by their line while recent, and nothing else is', async () => {
       const { api } = linksApi({ l1: [] });
-      await evidenceFor(WRITE, api, { replayed: false, signal: new AbortController().signal });
+      await evidenceFor(WRITE, api, {
+        replayed: false,
+        signal: new AbortController().signal,
+        viewer: 'alice',
+      });
       const lookup = finishedCall({
         seq: 20,
         tool: 'links',
