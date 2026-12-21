@@ -36,6 +36,11 @@ abbrev pub ValuesOf : List ℕ → List ℕ → Type 0
 ValuesOf vals xs =
     (length vals ≡ length xs) × ((j v : ℕ) → get_elem? xs j ≡ Some v → get_elem? vals j ≡ Some (value_of v))
 
+-- A field of the element a lookup found, if it found one.
+abbrev pub field_of : {S : Type 0} → Option S → (S → ℕ) → Option ℕ
+field_of {S} None f = None
+field_of {S} (Some x) f = Some (f x)
+
 -- "No value" in an id field.
 abbrev pub NONE : ℕ
 NONE = 4294967295

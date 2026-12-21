@@ -81,7 +81,10 @@ pub struct Primary {
         specs.Ascends str_off (length str_text) × specs.Ascends file_sym (length syms) × specs.Ascends file_site (length sites)
       × (length file_sym ≡ length files + 1) × (length file_site ≡ length files + 1)
     },
-    ghost counts: { (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967296) },
+    ghost counts: {
+        (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967296)
+      × (length files < 4294967295)
+    },
 }
 
 /// The code graph of one snapshot.
@@ -121,6 +124,19 @@ pub struct Graph {
         specs.Ascends rev_off (length rev_src) × (length rev_off ≡ length syms + 1) × (length rev_src ≡ length fwd_dst)
     },
     ghost transposed: { specs.Transposed fwd_off fwd_dst rev_off rev_src },
+    ghost enclosing: {
+        (length enc_off ≡ length syms + 1) × specs.Ascends enc_off (length enc_site) × specs.AllBelow enc_site (length sites)
+      × ((s d : ℕ) → specs.InRow enc_off enc_site d s → specs.field_of (get_elem? sites s) (λ r. r.enclosing) ≡ Some d)
+      × ((s d : ℕ) → specs.field_of (get_elem? sites s) (λ r. r.enclosing) ≡ Some d → d < length syms → specs.InRow enc_off enc_site d s)
+    },
+    ghost names: {
+        (length by_name ≡ length syms) × specs.AllBelow by_name (length syms)
+      × ((node : ℕ) → node < length syms → specs.Has by_name node)
+    },
+    ghost dirs: {
+        (length file_dir ≡ length files) × (length dir_file ≤ length files) × specs.AllBelow dir_file (length files)
+      × specs.AllBelow file_dir (length dir_file)
+    },
 }
 
 /// The place of `wanted` in a sorted list of distinct strings.
@@ -546,7 +562,7 @@ pub fn primary(
     fwd_dst: Vec<u32>,
     fwd_res: Vec<u8>,
 ) -> Option<Primary> {
-    if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967296 {
+    if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967296 || files.len() >= 4294967295 {
         return None;
     }
     if fwd_off.len() != sites.len() + 1 || fwd_res.len() != fwd_dst.len() {
@@ -718,55 +734,95 @@ fn file_pairs(p: &Primary) -> Vec<(u32, u32)> {
     dedup_pairs(file_pairs)
 }
 
-/// The sites inside each symbol, as rows.
+/// The sites inside each symbol, as rows: every site whose `enclosing` is a symbol, packed
+/// as `(symbol, site)`, sorted, and cut where the symbol changes. Row `d` holds the sites
+/// inside `d`, in ascending order. A graph's `enclosing` is a symbol or `NONE`, so the
+/// test `enclosing < sym_count` keeps the same sites as the twin's `!= NONE`.
 #[total]
-fn enclosing_rows(sites: &[SiteRec], sym_count: usize) -> (Vec<u32>, Vec<u32>) {
-    let mut enclosed: Vec<(u32, u32)> = Vec::new();
-    let site_count = clamp_len(sites.len());
-    let mut site = 0;
-    while site < site_count {
+fn enclosing_rows(sites: &[SiteRec], sym_count: usize) -> (Vec<u32>, Vec<u32>)
+    requires { length sites.now < 4294967296 }
+    requires { sym_count < 4294967296 }
+    ensures { length result.0 ≡ sym_count + 1 }
+    ensures { specs.Ascends result.0 (length result.1) }
+    ensures { specs.AllBelow result.1 (length sites.now) }
+    ensures {
+        (s d : ℕ) → specs.InRow result.0 result.1 d s → specs.field_of (get_elem? sites.now s) (λ r. r.enclosing) ≡ Some d
+    }
+    ensures {
+        (s d : ℕ) → specs.field_of (get_elem? sites.now s) (λ r. r.enclosing) ≡ Some d → d < sym_count
+      → specs.InRow result.0 result.1 d s
+    }
+{
+    let pairs = sorted(enclosed_pairs(sites, sym_count));
+    (split_rows(&pairs, sym_count), values_of(&pairs))
+}
+
+/// Every site inside a symbol below `sym_count`, as the packed pair `(symbol, site)`.
+#[total]
+fn enclosed_pairs(sites: &[SiteRec], sym_count: usize) -> Vec<u64>
+    requires { length sites.now < 4294967296 }
+    ensures { length result ≤ length sites.now }
+    ensures {
+        (i v : ℕ) → get_elem? result i ≡ Some v
+      → (specs.key_of v < sym_count) × (specs.field_of (get_elem? sites.now (specs.value_of v)) (λ r. r.enclosing) ≡ Some (specs.key_of v))
+    }
+    ensures {
+        (s d : ℕ) → specs.field_of (get_elem? sites.now s) (λ r. r.enclosing) ≡ Some d → d < sym_count
+      → specs.Has result (d * 4294967296 + s)
+    }
+{
+    let mut pairs: Vec<u64> = Vec::with_capacity(sites.len());
+    let mut site: usize = 0;
+    while site < sites.len() {
         let enclosing = sites[site].enclosing;
-        if enclosing != NONE {
-            enclosed.push((enclosing, site as u32));
+        if (enclosing as usize) < sym_count {
+            pairs.push(pack(enclosing, site as u32));
         }
         site += 1;
     }
-    enclosed.sort_unstable();
-    rows_of(&enclosed, clamp_len(sym_count))
+    pairs
 }
 
-/// Every symbol, by name id and then by node id.
+/// Every symbol, by name id and then by node id: each `(name, node)` packed, sorted, and
+/// read for its node. So it holds each node exactly once.
 #[total]
-fn by_name(syms: &[SymRec]) -> Vec<u32> {
-    let sym_count = clamp_len(syms.len());
-    let mut named: Vec<(u32, u32)> = Vec::with_capacity(sym_count);
-    let mut node = 0;
-    while node < sym_count {
-        named.push((syms[node].name, node as u32));
+fn by_name(syms: &[SymRec]) -> Vec<u32>
+    requires { length syms.now < 4294967296 }
+    ensures { length result ≡ length syms.now }
+    ensures { specs.AllBelow result (length syms.now) }
+    ensures { (node : ℕ) → node < length syms.now → specs.Has result node }
+{
+    let pairs = sorted(named_pairs(syms));
+    values_of(&pairs)
+}
+
+/// Each symbol as the packed pair `(name, node)`, at its own place.
+#[total]
+fn named_pairs(syms: &[SymRec]) -> Vec<u64>
+    requires { length syms.now < 4294967296 }
+    ensures { length result ≡ length syms.now }
+    ensures { (i v : ℕ) → get_elem? result i ≡ Some v → specs.value_of v ≡ i }
+{
+    let mut pairs: Vec<u64> = Vec::with_capacity(syms.len());
+    let mut node: usize = 0;
+    while node < syms.len() {
+        pairs.push(pack(syms[node].name, node as u32));
         node += 1;
     }
-    named.sort_unstable();
-    let mut by_name: Vec<u32> = Vec::with_capacity(sym_count);
-    let mut k = 0;
-    while k < named.len() {
-        by_name.push(named[k].1);
-        k += 1;
-    }
-    by_name
+    pairs
 }
 
 /// Directories, numbered in name order: each file's number, and the first file of each.
 #[total]
-fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>) {
-    let file_count = clamp_len(files.len());
-    let mut in_dirs: Vec<(&str, u32)> = Vec::with_capacity(file_count);
-    let mut file = 0;
-    while file < file_count {
-        let path = string_at(str_off, str_text, files[file].path);
-        in_dirs.push((dir_of(path), file as u32));
-        file += 1;
-    }
-    in_dirs.sort_unstable();
+fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>)
+    requires { length files.now < 4294967295 }
+    ensures { length result.0 ≡ length files.now }
+    ensures { length result.1 ≤ length files.now }
+    ensures { specs.AllBelow result.1 (length files.now) }
+    ensures { specs.AllBelow result.0 (length result.1) }
+{
+    let file_count = files.len();
+    let in_dirs = files_by_dir(str_off, str_text, files);
     let mut file_dir: Vec<u32> = Vec::with_capacity(file_count);
     let mut k = 0;
     while k < file_count {
@@ -787,6 +843,25 @@ fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>,
         k += 1;
     }
     (file_dir, dir_file)
+}
+
+/// Each file with its directory, sorted by directory and then by file.
+#[total]
+fn files_by_dir<'a>(str_off: &[u32], str_text: &'a str, files: &[FileRec]) -> Vec<(&'a str, u32)>
+    requires { length files.now < 4294967295 }
+    ensures { length result ≡ length files.now }
+    ensures { (i : ℕ) (x : _) → get_elem? result i ≡ Some x → x.1 < length files.now }
+{
+    let file_count = files.len();
+    let mut in_dirs: Vec<(&str, u32)> = Vec::with_capacity(file_count);
+    let mut file = 0;
+    while file < file_count {
+        let path = string_at(str_off, str_text, files[file].path);
+        in_dirs.push((dir_of(path), file as u32));
+        file += 1;
+    }
+    in_dirs.sort_unstable();
+    in_dirs
 }
 
 /// String `id` of a table, or the empty string when there is none.
