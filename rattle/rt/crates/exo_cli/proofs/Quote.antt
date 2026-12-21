@@ -1,0 +1,274 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Quote ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, encode_length, took_first, utf8_ended
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Char use digit_char, is_ascii_control
+from Rattle.core.specs.Text.Escape use hex_digits, hex_length, unicode
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode
+from Rattle.exo_cli_rt.specs.Quote use debug_escaped
+from native.Bool use eqb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use ◌||◌
+from Rattle.exo_cli_rt.specs.Quote use
+    escaped_ranges, in_escaped_range, in_escaped_ranges, in_escaped_ranges_from, quote_char, quote_chars,
+    quote_debug
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, drop, false, length, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use drop_left, drop_of_length-le, get_or, length-append
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, has_some
+from native.List use get_elem?-eq-get_or
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub characters_nil : characters_of [] ≡ []
+characters_nil = refl
+
+pub characters_after :
+    (text : List ℕ) (c : ℕ) (rest : List ℕ)
+    → IsUtf8 text → IsFirst text c rest
+    → characters_of text ≡ c ∷ characters_of rest
+characters_after text c rest whole first =
+    let encoded = has_its_characters text whole in
+    let taken = took_first (characters_of text) c rest encoded.0 (first.0, sym encoded.1 ∙ first.1) in
+    let rest_chars : characters_of rest ≡ taken.0 =
+      ap characters_of taken.2 ∙ characters_back taken.0 taken.1 in
+    ap characters_of encoded.1
+      ∙ characters_back (characters_of text) encoded.0
+      ∙ taken.3
+      ∙ ap (λ later. c ∷ later) (sym rest_chars)
+
+pub characters_ended : (text rest : List ℕ) → IsUtf8 text → Takes IsFirst text none rest → text ≡ []
+characters_ended text rest whole took = utf8_ended text took.1 whole
+
+pub rest_after :
+    (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst text c rest → rest ≡ drop (length (encode c)) text
+rest_after text c rest first =
+    sym (ap (drop (length (encode c))) first.1 ∙ drop_left (encode c) rest)
+
+pub shorter_after :
+    (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst text c rest → length rest < length text
+shorter_after text c rest first =
+    grind (first.1, length-append (encode c) rest, encode_length c)
+
+pub quote_chars_nil : quote_chars [] ≡ []
+quote_chars_nil = refl
+
+pub quote_chars_append : (xs ys : List ℕ) → quote_chars (xs ++ ys) ≡ quote_chars xs ++ quote_chars ys
+quote_chars_append [] ys = refl
+quote_chars_append (x ∷ xs) ys = grind (quote_chars_append xs ys, append_assoc)
+
+pub quote_chars_snoc : (xs : List ℕ) (c : ℕ) → quote_chars (xs ++ [ c ]) ≡ quote_chars xs ++ quote_char c
+quote_chars_snoc xs c = grind (quote_chars_append xs [ c ], append-nil)
+
+pub quote_debug_of : (text : List ℕ)
+    → quote_debug text ≡ [ 0x22 ] ++ (quote_chars (characters_of text) ++ [ 0x22 ])
+quote_debug_of _ = refl
+
+pub ascii_bytes : (c : ℕ) → c < 0x80 → encode c ≡ [ c ]
+ascii_bytes c small = encode_ascii small
+
+abbrev pub range_at : ℕ → ℕ × ℕ
+range_at i = get_or escaped_ranges i (0, 0)
+
+abbrev pub misses_before : ℕ → ℕ → Type 0
+misses_before code i = (j : ℕ) → j < i → in_escaped_range code (range_at j) ≡ false
+
+pub ranges_length : length escaped_ranges ≡ 908
+ranges_length = refl
+
+pub scan_done : (code i : ℕ) → length escaped_ranges ≤ i → in_escaped_ranges_from code (drop i escaped_ranges) ≡ false
+scan_done code i past =
+    let empty : drop i escaped_ranges ≡ [] = drop_of_length-le escaped_ranges past in
+    ap (in_escaped_ranges_from code) empty
+
+pub low_nibble : (n : ℕ) → bit_and n 15 ≡ n % 16
+low_nibble n = bit_and-two-pow-sub-one 4 n
+
+pub hex_length_bounds : (c : ℕ) → 1 ≤ hex_length c × hex_length c ≤ 6
+hex_length_bounds c = grind
+
+pub hex_last : (c n : ℕ) → 1 ≤ n → hex_digits c n ≡ take (n - 1) (hex_digits c n) ++ [ digit_char (c % 16) ]
+hex_last c n positive = last n positive
+  where
+    last : (n : ℕ) → 1 ≤ n → hex_digits c n ≡ take (n - 1) (hex_digits c n) ++ [ digit_char (c % 16) ]
+    last zero small = absurd (grind only small)
+    last (suc zero) _ = grind
+    last (suc (suc n)) _ =
+      let ih = last (suc n) omega in
+      grind (ih)
+
+pub unicode_of : (c : ℕ) → unicode c ≡ [ 0x5c, 0x75, 0x7b ] ++ (hex_digits c (hex_length c) ++ [ 0x7d ])
+unicode_of _ = refl
+
+-- `count` hex digits of `c`, starting at power `high` and going down.
+abbrev pub emit_digits : ℕ → ℕ → ℕ → List ℕ
+emit_digits _ _ zero = []
+emit_digits c high (suc n) = digit_char (c / 16 ^ high % 16) ∷ emit_digits c (high - 1) n
+
+pub emit_snoc :
+    (c high n : ℕ) → n ≤ high → emit_digits c high (suc n) ≡ emit_digits c high n ++ [ digit_char (c / 16 ^ (high - n) % 16) ]
+emit_snoc c high zero _ =
+    let same : high - 0 ≡ high = grind in
+    ap (λ power. [ digit_char (c / 16 ^ power % 16) ]) (sym same)
+emit_snoc c high (suc n) within =
+    let step : high - 1 - n ≡ high - suc n = grind only within in
+    ap (λ rest. digit_char (c / 16 ^ high % 16) ∷ rest) (emit_snoc c (high - 1) n (grind only within))
+      ∙ ap (λ power. emit_digits c high (suc n) ++ [ digit_char (c / 16 ^ power % 16) ]) step
+
+pub emit_hex : (c n : ℕ) → 1 ≤ n → emit_digits c (n - 1) n ≡ hex_digits c n
+emit_hex c zero small = absurd (grind only small)
+emit_hex c (suc zero) _ = refl
+emit_hex c (suc (suc n)) _ =
+    let back : suc (suc n) - 1 ≡ suc n = grind in
+    ap (λ power. emit_digits c power (suc (suc n))) back
+      ∙ ap (λ rest. digit_char (c / 16 ^ (suc n) % 16) ∷ rest) (emit_hex c (suc n) (grind))
+
+-- Digits already written, from the highest down to `place`, once a digit has been kept.
+abbrev pub kept_digits : ℕ → ℕ → List ℕ
+kept_digits c place = emit_digits c (hex_length c - 1) (hex_length c - place)
+
+pub char_below_hex6 : (c : ℕ) → c < 0x110000 → c < 16 ^ 6
+char_below_hex6 c small = grind only small
+
+pub shift_mod : (shift : ℕ) → shift ≤ 20 → shift % 4 ≡ 0 → shift < 4 → shift ≡ 0
+shift_mod shift bound aligned small = grind only (bound, aligned, small)
+
+pub kept_none : (c place : ℕ) → hex_length c ≤ place → kept_digits c place ≡ []
+kept_none c place past = grind only (past)
+
+pub kept_step :
+    (c place : ℕ)
+    → 1 ≤ place → place ≤ hex_length c
+    → kept_digits c place ++ [ digit_char (c / 16 ^ (place - 1) % 16) ] ≡ kept_digits c (place - 1)
+kept_step c place positive within =
+    let room : hex_length c - place ≤ hex_length c - 1 = grind only (positive, within) in
+    let count : suc (hex_length c - place) ≡ hex_length c - (place - 1) = grind only (positive, within) in
+    let power : hex_length c - 1 - (hex_length c - place) ≡ place - 1 = grind only (positive, within) in
+    ap (λ at. kept_digits c place ++ [ digit_char (c / 16 ^ at % 16) ]) (sym power)
+      ∙ sym (emit_snoc c (hex_length c - 1) (hex_length c - place) room)
+      ∙ ap (λ n. emit_digits c (hex_length c - 1) n) count
+
+pub kept_last : (c : ℕ) → 1 ≤ hex_length c → kept_digits c 1 ++ [ digit_char (c % 16) ] ≡ hex_digits c (hex_length c)
+kept_last c positive =
+    let room : hex_length c - 1 ≤ hex_length c - 1 = grind in
+    let count : suc (hex_length c - 1) ≡ hex_length c = grind only positive in
+    let power : hex_length c - 1 - (hex_length c - 1) ≡ 0 = grind in
+    let low : c / 16 ^ 0 % 16 ≡ c % 16 = grind in
+    ap (λ digit. kept_digits c 1 ++ [ digit_char digit ]) (sym low)
+      ∙ ap (λ at. kept_digits c 1 ++ [ digit_char (c / 16 ^ at % 16) ]) (sym power)
+      ∙ sym (emit_snoc c (hex_length c - 1) (hex_length c - 1) room)
+      ∙ ap (λ n. emit_digits c (hex_length c - 1) n) count
+      ∙ emit_hex c (hex_length c) positive
+
+pub low_digit : (c : ℕ) → c < 16 → hex_length c ≡ 1 × digit_char (c % 16) ≡ digit_char c
+low_digit c small = grind only small
+
+-- A character below 16 is one hex digit.
+pub one_hex : (c : ℕ) → c < 16 → hex_digits c 1 ≡ [ digit_char c ]
+one_hex c small = grind only small
+
+-- A quote or a backslash is written as a backslash and the character.
+pub quoted_char : (c : ℕ) → c ≡ 0x22 ⊎ c ≡ 0x5c → quote_char c ≡ [ 0x5c, c ]
+unfolding quote_char
+quoted_char c quoted =
+    elim quoted [
+      inl is_quote ↦ rw is_quote refl
+    | inr is_slash ↦ rw is_slash refl
+    ]
+
+pub started_place : (c place : ℕ) → 1 ≤ place → place ≤ 6 → c < 0x110000 → c / 16 ^ (place - 1) % 16 ≢ 0 → place ≤ hex_length c
+started_place c place positive within bound nonzero = grind only (positive, within, bound, nonzero)
+
+pub skip_zero : (c place : ℕ) → 1 ≤ place → c < 16 ^ place → c / 16 ^ (place - 1) % 16 ≡ 0 → c < 16 ^ (place - 1)
+skip_zero c place positive bound missed = grind only (positive, bound, missed)
+
+pub drop_range : (i : ℕ) → i < 908 → drop i escaped_ranges ≡ range_at i ∷ drop (i + 1) escaped_ranges
+drop_range i inside =
+    let bound : i < length escaped_ranges = grind only (inside, ranges_length) in
+    let found = has_some escaped_ranges i bound in
+    let same : found.0 ≡ range_at i = grind (found.1, get_elem?-eq-get_or escaped_ranges (0, 0) {n = i} bound) in
+    let next : suc i ≡ i + 1 = grind in
+    drop_at escaped_ranges i found.1
+      ∙ ap (λ range. range ∷ drop (suc i) escaped_ranges) same
+      ∙ ap (λ at. range_at i ∷ drop at escaped_ranges) next
+
+pub scan_cons :
+    (code : ℕ) (range : ℕ × ℕ) (rest : List (ℕ × ℕ))
+    → in_escaped_ranges_from code (range ∷ rest)
+      ≡ cond (in_escaped_range code range) true (in_escaped_ranges_from code rest)
+scan_cons _ _ _ = refl
+
+pub misses_step : (code i : ℕ) → misses_before code i → in_escaped_range code (range_at i) ≡ false → misses_before code (i + 1)
+misses_step code i misses missed j before =
+    let split : (j < i) ⊎ (j ≡ i) = grind only before in
+    elim split [
+      inl earlier ↦ misses j earlier
+    | inr same ↦ rw same missed
+    ]
+
+pub scan_prefix :
+    (code i : ℕ) → i ≤ 908 → misses_before code i
+    → in_escaped_ranges_from code escaped_ranges ≡ in_escaped_ranges_from code (drop i escaped_ranges)
+scan_prefix code zero _ _ = refl
+scan_prefix code (suc i) within misses =
+    let earlier : i ≤ 908 = grind only within in
+    let before : i < suc i = grind only in
+    let missed : in_escaped_range code (range_at i) ≡ false = misses i before in
+    let rest : misses_before code i = λ j seen. misses j (grind only (seen, before)) in
+    let inside : i < 908 = grind only within in
+    let next : suc i ≡ i + 1 = grind in
+    scan_prefix code i earlier rest
+      ∙ ap (in_escaped_ranges_from code) (drop_range i inside)
+      ∙ scan_cons code (range_at i) (drop (i + 1) escaped_ranges)
+      ∙ rw missed refl
+      ∙ ap (in_escaped_ranges_from code) (ap (λ at. drop at escaped_ranges) (sym next))
+
+pub scan_hit :
+    (code i : ℕ) → i < 908 → misses_before code i → in_escaped_range code (range_at i) ≡ true
+    → in_escaped_ranges code ≡ true
+scan_hit code i inside misses hit =
+    scan_prefix code i (grind only inside) misses
+      ∙ ap (in_escaped_ranges_from code) (drop_range i inside)
+      ∙ scan_cons code (range_at i) (drop (i + 1) escaped_ranges)
+      ∙ rw hit refl
+
+pub scan_miss :
+    (code i : ℕ) → 908 ≤ i → misses_before code i → in_escaped_ranges code ≡ false
+scan_miss code i past misses =
+    let within : 908 ≤ i = past in
+    let all : misses_before code 908 = λ j before. misses j (grind only (before, within)) in
+    scan_prefix code 908 (grind) all ∙ scan_done code 908 (grind only (ranges_length))
+
+-- A character that `Debug` leaves alone, and that is not a quote or a backslash,
+-- is written as its own UTF-8.
+pub plain_quote :
+    (c : ℕ) → c ≢ 0x22 → c ≢ 0x5c → debug_escaped c ≡ false → encode c ≡ quote_char c
+plain_quote c not_quote not_slash plain =
+    (elim (ltb c 0x80) as (λ bit. ltb c 0x80 ≡ bit → encode c ≡ quote_char c) [
+      | true ↦ λ ascii.
+        let small : c < 0x80 = (ltb-eq-true_iff c 0x80).0 ascii in
+        let shown : debug_escaped c ≡ is_ascii_control c = rw (ascii, debug_escaped) refl in
+        let control : is_ascii_control c ≡ false = sym shown ∙ plain in
+        let above : 0x20 ≤ c = grind only control in
+        let not_nul : eqb c 0 ≡ false = grind only above in
+        let not_tab : eqb c 0x09 ≡ false = grind only above in
+        let not_lf : eqb c 0x0a ≡ false = grind only above in
+        let not_cr : eqb c 0x0d ≡ false = grind only above in
+        let not_quoted : (eqb c 0x22 || eqb c 0x5c) ≡ false = grind only (not_quote, not_slash) in
+        let bare : quote_char c ≡ [ c ] =
+          rw not_nul (rw not_tab (rw not_lf (rw not_cr (rw not_quoted (rw plain (rw ascii refl)))))) in
+        encode_ascii small ∙ sym bare
+    | false ↦ λ wide.
+        let past : 0x80 ≤ c = (ltb-eq-false_iff c 0x80).0 wide in
+        let not_nul : eqb c 0 ≡ false = grind only past in
+        let not_tab : eqb c 0x09 ≡ false = grind only past in
+        let not_lf : eqb c 0x0a ≡ false = grind only past in
+        let not_cr : eqb c 0x0d ≡ false = grind only past in
+        let not_quoted : (eqb c 0x22 || eqb c 0x5c) ≡ false = grind only (not_quote, not_slash) in
+        rw not_nul (rw not_tab (rw not_lf (rw not_cr (rw not_quoted (rw plain (rw wide refl))))))
+    ]) refl
