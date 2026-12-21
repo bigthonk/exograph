@@ -1487,3 +1487,33 @@ fn what_cannot_be_served_over_http_is_refused_before_anything_is_bound() {
     );
     assert_eq!(bind("127.0.0.1:0", false, &["a.example", "b.example:8443", "[::1]:1"]), "bound");
 }
+
+#[test]
+#[unconfined]
+fn the_exit_code_is_0_1_or_2() {
+    assert_eq!(crate::exit::exit_code(true, false), EXIT_USAGE);
+    assert_eq!(crate::exit::exit_code(true, true), EXIT_USAGE);
+    assert_eq!(crate::exit::exit_code(false, false), EXIT_OK);
+    assert_eq!(crate::exit::exit_code(false, true), EXIT_FAILED);
+    assert_eq!(crate::exit::command_exit(false), EXIT_OK);
+    assert_eq!(crate::exit::command_exit(true), EXIT_FAILED);
+    assert_eq!(crate::exit::after_command(0), EXIT_OK);
+    assert_eq!(crate::exit::after_command(1), EXIT_FAILED);
+    assert_eq!(crate::exit::after_command(2), EXIT_FAILED);
+    let ran = run(&["--help"]);
+    assert_eq!((ran.code, ran.err.as_str()), (EXIT_OK, ""));
+    let ran = run(&["index"]);
+    assert_eq!((ran.code, ran.out.as_str()), (EXIT_USAGE, ""));
+    let dir = temp_dir("exit-noroot");
+    let shown = dir.display().to_string();
+    let ran = run(&["serve", "--root", &shown]);
+    assert_eq!((ran.code, ran.out.as_str()), (EXIT_FAILED, ""));
+    let mut owned = Vec::new();
+    owned.push(std::ffi::OsString::from_vec(vec![0xff]));
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_main(owned, None, platform(), &b""[..], &mut out, &mut err);
+    assert_eq!(code, EXIT_USAGE);
+    assert!(out.is_empty());
+    assert!(String::from_utf8(err).unwrap().contains("is not valid UTF-8"));
+}

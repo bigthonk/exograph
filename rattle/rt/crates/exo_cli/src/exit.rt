@@ -1,0 +1,57 @@
+//! The exit code of the command line. The decision is total: every pair of flags
+//! returns 0, 1, or 2, and 2 exactly when the command line could not be read.
+//! `run_main` stays unconfined because it prints and runs the command; every code
+//! it returns comes from [`exit_code`].
+
+/// The exit code of a command that worked.
+pub const EXIT_OK: u8 = 0;
+/// The exit code of a command that failed.
+pub const EXIT_FAILED: u8 = 1;
+/// The exit code of a command line that could not be read.
+pub const EXIT_USAGE: u8 = 2;
+
+/// The code a finished command gives: 1 when it failed, else 0.
+#[total]
+pub fn command_exit(failed: bool) -> u8
+    ensures {
+        elim failed [
+          | true ↦ result ≡ 1
+          | false ↦ result ≡ 0
+        ]
+    }
+{
+    if failed { EXIT_FAILED } else { EXIT_OK }
+}
+
+/// The code `run_main` returns. `parse_failed` is true when `utf8_args` or
+/// `parse_args` returned an error. Then the code is 2. Otherwise it is
+/// [`command_exit`] of `command_failed`.
+#[total]
+pub fn exit_code(parse_failed: bool, command_failed: bool) -> u8
+    ensures {
+        elim parse_failed [
+          | true ↦ result ≡ 2
+          | false ↦ elim command_failed [
+              | true ↦ result ≡ 1
+              | false ↦ result ≡ 0
+            ]
+        ]
+    }
+{
+    if parse_failed {
+        EXIT_USAGE
+    } else {
+        command_exit(command_failed)
+    }
+}
+
+/// The code for a command that returned `code`: 0 stays 0, and every other value
+/// is a failure.
+#[total]
+pub fn after_command(code: u8) -> u8
+    ensures {
+        (code ≡ 0 → result ≡ 0) × (¬ (code ≡ 0) → result ≡ 1)
+    }
+{
+    command_exit(code != EXIT_OK)
+}
