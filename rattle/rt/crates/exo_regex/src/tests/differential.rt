@@ -436,7 +436,8 @@ fn searches_across_the_generation_wrap_agree_with_the_twin() {
 const NEAR_PATTERNS: &[&str] = &[
     "", "a", "b", "A", "\\x41", "\\u{41}", "\\x{41}", "\\.", "\\n", "\\t", ".", "(?s).", "^", "$",
     "(?m)^", "(?m)$", "\\A", "\\z", "\\b", "\\B", "\\<", "\\>", "\\b{start-half}", "\\b{end-half}",
-    "(?-u)\\b", "a*", "a*?", "a+", "a+?", "a?", "a??", "a{2}", "a{3}", "a{2,}", "a{2,3}",
+    "(?-u)\\b", "(?-u)\\B", "(?-u)\\<", "(?-u)\\>", "(?-u)\\b{start-half}",
+    "(?-u)\\b{end-half}", "a*", "a*?", "a+", "a+?", "a?", "a??", "a{2}", "a{3}", "a{2,}", "a{2,3}",
     "a{2,4}", "a{2}?", "(a)", "(b)", "((a))", "(?P<n>a)", "(?P<m>a)", "(?<n>a)", "(?:a)",
     "(?i:a)", "(?-i:a)", "(?i)a", "(?im)a", "(?mi)a", "(?i-m)a", "(?x)a", "(?R)a", "(?U)a",
     "(?u)a", "(?s)a", "ab", "ba", "a|b", "b|a", "a|b|c", "(a|b)c", "a(b|c)", "\\d", "\\D", "\\w",
@@ -531,4 +532,290 @@ fn tree_equality_agrees_with_the_twin() {
     // Some different patterns have equal trees ("A" and "\x41" lower alike), so both
     // answers are seen.
     assert!(equal_hirs > 0, "{equal_hirs}");
+}
+
+/// Asserts that `==` holds exactly on the diagonal of `values`, which are all different
+/// (as the derived `==` of the twin would say).
+#[unconfined]
+fn only_equal_to_itself<T: PartialEq + std::fmt::Debug>(what: &str, values: &[T]) {
+    for (i, x) in values.iter().enumerate() {
+        for (j, y) in values.iter().enumerate() {
+            assert_eq!(*x == *y, i == j, "{what}: {x:?} and {y:?}");
+        }
+    }
+}
+
+/// `==` tells apart values that differ in one leaf only, which patterns can't always
+/// reach (a `LiteralKind` with the same span and character, a `Look` with and without
+/// Unicode for every kind, class indices, items deep in a class): every variant of
+/// every leaf type, and nodes that differ in one field or one nested part.
+#[test]
+#[unconfined]
+fn equality_tells_one_leaf_apart() {
+    use crate::ast::*;
+    use crate::class::ClassSet;
+    use crate::hir::{Hir, Look, Lowered};
+    let span = |start: usize, end: usize| Span { start, end };
+    let looks = [
+        Look::Start,
+        Look::End,
+        Look::StartLf,
+        Look::EndLf,
+        Look::StartCrlf,
+        Look::EndCrlf,
+    ];
+    let mut hirs: Vec<Hir> = looks.iter().map(|l| Hir::Look(*l)).collect();
+    for unicode in [false, true] {
+        hirs.push(Hir::Look(Look::Word { unicode }));
+        hirs.push(Hir::Look(Look::NotWord { unicode }));
+        hirs.push(Hir::Look(Look::WordStart { unicode }));
+        hirs.push(Hir::Look(Look::WordEnd { unicode }));
+        hirs.push(Hir::Look(Look::WordStartHalf { unicode }));
+        hirs.push(Hir::Look(Look::WordEndHalf { unicode }));
+    }
+    let a = || Box::new(Hir::Char('a'));
+    hirs.extend([
+        Hir::Empty,
+        Hir::Char('a'),
+        Hir::Char('b'),
+        Hir::Class(0),
+        Hir::Class(1),
+        Hir::Repeat { min: 0, max: None, greedy: true, sub: a() },
+        Hir::Repeat { min: 1, max: None, greedy: true, sub: a() },
+        Hir::Repeat { min: 0, max: Some(0), greedy: true, sub: a() },
+        Hir::Repeat { min: 0, max: Some(1), greedy: true, sub: a() },
+        Hir::Repeat { min: 0, max: None, greedy: false, sub: a() },
+        Hir::Repeat { min: 0, max: None, greedy: true, sub: Box::new(Hir::Char('b')) },
+        Hir::Capture { index: 1, name: None, sub: a() },
+        Hir::Capture { index: 2, name: None, sub: a() },
+        Hir::Capture { index: 1, name: Some(String::from("n")), sub: a() },
+        Hir::Capture { index: 1, name: Some(String::from("m")), sub: a() },
+        Hir::Capture { index: 1, name: Some(String::new()), sub: a() },
+        Hir::Capture { index: 1, name: None, sub: Box::new(Hir::Empty) },
+        Hir::Concat(vec![]),
+        Hir::Concat(vec![Hir::Char('a')]),
+        Hir::Concat(vec![Hir::Char('a'), Hir::Char('b')]),
+        Hir::Concat(vec![Hir::Char('b'), Hir::Char('a')]),
+        Hir::Concat(vec![Hir::Char('a'), Hir::Char('a')]),
+        Hir::Alt(vec![]),
+        Hir::Alt(vec![Hir::Char('a')]),
+        Hir::Alt(vec![Hir::Char('a'), Hir::Char('b')]),
+        Hir::Alt(vec![Hir::Char('a'), Hir::Concat(vec![Hir::Class(0)])]),
+        Hir::Alt(vec![Hir::Char('a'), Hir::Concat(vec![Hir::Class(1)])]),
+    ]);
+    only_equal_to_itself("Hir", &hirs);
+
+    let lowered = |hir: Hir, ranges: Vec<Vec<(u32, u32)>>| Lowered {
+        hir,
+        classes: ranges.into_iter().map(|r| ClassSet { ranges: r }).collect(),
+    };
+    let loweds = [
+        lowered(Hir::Class(0), vec![]),
+        lowered(Hir::Class(0), vec![vec![]]),
+        lowered(Hir::Class(0), vec![vec![(1, 2)]]),
+        lowered(Hir::Class(0), vec![vec![(1, 3)]]),
+        lowered(Hir::Class(0), vec![vec![(0, 2)]]),
+        lowered(Hir::Class(0), vec![vec![(1, 2), (4, 5)]]),
+        lowered(Hir::Class(0), vec![vec![(1, 2)], vec![]]),
+        lowered(Hir::Class(1), vec![vec![(1, 2)]]),
+    ];
+    only_equal_to_itself("Lowered", &loweds);
+
+    let literal = |kind: LiteralKind, c: char| Literal { span: span(0, 1), kind, c };
+    let mut asts: Vec<Ast> = [
+        LiteralKind::Verbatim,
+        LiteralKind::Escaped,
+        LiteralKind::Special,
+        LiteralKind::HexByte,
+        LiteralKind::Hex,
+    ]
+    .iter()
+    .map(|k| Ast::Literal(literal(*k, 'a')))
+    .collect();
+    asts.push(Ast::Literal(literal(LiteralKind::Verbatim, 'b')));
+    asts.push(Ast::Literal(Literal { span: span(0, 2), kind: LiteralKind::Verbatim, c: 'a' }));
+    asts.push(Ast::Literal(Literal { span: span(1, 1), kind: LiteralKind::Verbatim, c: 'a' }));
+    for kind in [
+        AssertionKind::StartLine,
+        AssertionKind::EndLine,
+        AssertionKind::StartText,
+        AssertionKind::EndText,
+        AssertionKind::WordBoundary,
+        AssertionKind::NotWordBoundary,
+        AssertionKind::WordStart,
+        AssertionKind::WordEnd,
+        AssertionKind::WordStartHalf,
+        AssertionKind::WordEndHalf,
+    ] {
+        asts.push(Ast::Assertion(kind));
+    }
+    for kind in [ClassPerlKind::Digit, ClassPerlKind::Space, ClassPerlKind::Word] {
+        for negated in [false, true] {
+            asts.push(Ast::ClassPerl(ClassPerl { span: span(0, 2), kind, negated }));
+        }
+    }
+    asts.push(Ast::ClassPerl(ClassPerl { span: span(0, 3), kind: ClassPerlKind::Digit, negated: false }));
+    let unicode = |negated: bool, kind: ClassUnicodeKind| ClassUnicode { span: span(0, 3), negated, kind };
+    let named_value = |name: &str, value: &str, not_equal: bool| ClassUnicodeKind::NamedValue {
+        name: String::from(name),
+        value: String::from(value),
+        not_equal,
+    };
+    for kind in [
+        ClassUnicodeKind::OneLetter('L'),
+        ClassUnicodeKind::OneLetter('N'),
+        ClassUnicodeKind::Named(String::from("Greek")),
+        ClassUnicodeKind::Named(String::from("Latin")),
+        named_value("sc", "Greek", false),
+        named_value("sc", "Greek", true),
+        named_value("sc", "Latin", false),
+        named_value("gc", "Greek", false),
+    ] {
+        asts.push(Ast::ClassUnicode(unicode(false, kind)));
+    }
+    asts.push(Ast::ClassUnicode(unicode(true, ClassUnicodeKind::OneLetter('L'))));
+    let mut flag_lists: Vec<Vec<FlagItem>> = vec![vec![], vec![FlagItem::Negation]];
+    for flag in [
+        Flag::CaseInsensitive,
+        Flag::MultiLine,
+        Flag::DotMatchesNewLine,
+        Flag::SwapGreed,
+        Flag::Unicode,
+        Flag::Crlf,
+        Flag::IgnoreWhitespace,
+    ] {
+        flag_lists.push(vec![FlagItem::Flag(flag)]);
+    }
+    flag_lists.push(vec![FlagItem::Negation, FlagItem::Flag(Flag::Unicode)]);
+    flag_lists.push(vec![FlagItem::Flag(Flag::Unicode), FlagItem::Negation]);
+    for flags in &flag_lists {
+        asts.push(Ast::Flags(flags.clone()));
+    }
+    asts.push(Ast::Empty);
+    asts.push(Ast::Dot(span(0, 1)));
+    asts.push(Ast::Dot(span(1, 2)));
+    let lit = |c: char| Ast::Literal(literal(LiteralKind::Verbatim, c));
+    for kind in [
+        RepetitionKind::ZeroOrOne,
+        RepetitionKind::ZeroOrMore,
+        RepetitionKind::OneOrMore,
+        RepetitionKind::Exactly(1),
+        RepetitionKind::Exactly(2),
+        RepetitionKind::AtLeast(1),
+        RepetitionKind::AtLeast(2),
+        RepetitionKind::Bounded(1, 2),
+        RepetitionKind::Bounded(1, 3),
+        RepetitionKind::Bounded(2, 2),
+    ] {
+        asts.push(Ast::Repetition(Repetition { kind, greedy: true, ast: Box::new(lit('a')) }));
+    }
+    asts.push(Ast::Repetition(Repetition { kind: RepetitionKind::ZeroOrOne, greedy: false, ast: Box::new(lit('a')) }));
+    asts.push(Ast::Repetition(Repetition { kind: RepetitionKind::ZeroOrOne, greedy: true, ast: Box::new(lit('b')) }));
+    let mut group_kinds = vec![
+        GroupKind::Capture(1),
+        GroupKind::Capture(2),
+        GroupKind::CaptureName { index: 1, name: String::from("n") },
+        GroupKind::CaptureName { index: 2, name: String::from("n") },
+        GroupKind::CaptureName { index: 1, name: String::from("m") },
+    ];
+    for flags in &flag_lists {
+        group_kinds.push(GroupKind::NonCapturing(flags.clone()));
+    }
+    for kind in group_kinds {
+        asts.push(Ast::Group(Group { kind, ast: Box::new(lit('a')) }));
+    }
+    asts.push(Ast::Group(Group { kind: GroupKind::Capture(1), ast: Box::new(lit('b')) }));
+    asts.push(Ast::Alternation(vec![]));
+    asts.push(Ast::Alternation(vec![lit('a')]));
+    asts.push(Ast::Alternation(vec![lit('a'), lit('b')]));
+    asts.push(Ast::Alternation(vec![lit('b'), lit('a')]));
+    asts.push(Ast::Concat(vec![]));
+    asts.push(Ast::Concat(vec![lit('a')]));
+    asts.push(Ast::Concat(vec![lit('a'), lit('b')]));
+    asts.push(Ast::Concat(vec![lit('a'), Ast::Concat(vec![lit('b')])]));
+    asts.push(Ast::Concat(vec![lit('a'), Ast::Concat(vec![lit('c')])]));
+
+    let item_lit = |c: char| ClassSetItem::Literal(literal(LiteralKind::Verbatim, c));
+    let mut items = vec![
+        ClassSetItem::Empty,
+        item_lit('a'),
+        item_lit('b'),
+        ClassSetItem::Range(literal(LiteralKind::Verbatim, 'a'), literal(LiteralKind::Verbatim, 'b')),
+        ClassSetItem::Range(literal(LiteralKind::Verbatim, 'a'), literal(LiteralKind::Verbatim, 'c')),
+        ClassSetItem::Range(literal(LiteralKind::Verbatim, 'b'), literal(LiteralKind::Verbatim, 'b')),
+        ClassSetItem::Unicode(unicode(false, ClassUnicodeKind::OneLetter('L'))),
+        ClassSetItem::Perl(ClassPerl { span: span(0, 2), kind: ClassPerlKind::Digit, negated: false }),
+        ClassSetItem::Union(vec![]),
+        ClassSetItem::Union(vec![item_lit('a')]),
+        ClassSetItem::Union(vec![item_lit('a'), item_lit('b')]),
+        ClassSetItem::Union(vec![item_lit('b'), item_lit('a')]),
+        ClassSetItem::Union(vec![item_lit('a'), ClassSetItem::Union(vec![item_lit('b')])]),
+        ClassSetItem::Union(vec![item_lit('a'), ClassSetItem::Union(vec![item_lit('c')])]),
+    ];
+    for kind in [
+        ClassAsciiKind::Alnum,
+        ClassAsciiKind::Alpha,
+        ClassAsciiKind::Ascii,
+        ClassAsciiKind::Blank,
+        ClassAsciiKind::Cntrl,
+        ClassAsciiKind::Digit,
+        ClassAsciiKind::Graph,
+        ClassAsciiKind::Lower,
+        ClassAsciiKind::Print,
+        ClassAsciiKind::Punct,
+        ClassAsciiKind::Space,
+        ClassAsciiKind::Upper,
+        ClassAsciiKind::Word,
+        ClassAsciiKind::Xdigit,
+    ] {
+        items.push(ClassSetItem::Ascii { span: span(0, 9), kind, negated: false });
+    }
+    items.push(ClassSetItem::Ascii { span: span(0, 9), kind: ClassAsciiKind::Alnum, negated: true });
+    items.push(ClassSetItem::Ascii { span: span(0, 8), kind: ClassAsciiKind::Alnum, negated: false });
+    let bracketed = |negated: bool, set: ClassSetNode| ClassBracketed { span: span(0, 3), negated, set };
+    let item = |c: char| ClassSetNode::Item(item_lit(c));
+    let op = |kind: ClassSetOpKind, lhs: ClassSetNode, rhs: ClassSetNode| ClassSetNode::BinaryOp {
+        kind,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+    };
+    let nodes = vec![
+        item('a'),
+        item('b'),
+        op(ClassSetOpKind::Intersection, item('a'), item('b')),
+        op(ClassSetOpKind::Difference, item('a'), item('b')),
+        op(ClassSetOpKind::SymmetricDifference, item('a'), item('b')),
+        op(ClassSetOpKind::Intersection, item('b'), item('b')),
+        op(ClassSetOpKind::Intersection, item('a'), item('a')),
+        op(ClassSetOpKind::Intersection, item('a'), op(ClassSetOpKind::Difference, item('a'), item('b'))),
+        op(ClassSetOpKind::Intersection, item('a'), op(ClassSetOpKind::Difference, item('a'), item('c'))),
+    ];
+    only_equal_to_itself("ClassSetNode", &nodes);
+    let mut classes = Vec::new();
+    for node in &nodes {
+        classes.push(bracketed(false, node.clone()));
+    }
+    classes.push(bracketed(true, item('a')));
+    classes.push(ClassBracketed { span: span(0, 4), negated: false, set: item('a') });
+    only_equal_to_itself("ClassBracketed", &classes);
+    items.push(ClassSetItem::Bracketed(Box::new(bracketed(false, item('a')))));
+    items.push(ClassSetItem::Bracketed(Box::new(bracketed(false, item('b')))));
+    only_equal_to_itself("ClassSetItem", &items);
+    for class in classes {
+        asts.push(Ast::ClassBracketed(class));
+    }
+    only_equal_to_itself("Ast", &asts);
+
+    let repetitions: Vec<Repetition> = asts
+        .iter()
+        .filter_map(|a| if let Ast::Repetition(r) = a { Some(r.clone()) } else { None })
+        .collect();
+    assert!(repetitions.len() > 10);
+    only_equal_to_itself("Repetition", &repetitions);
+    let groups: Vec<Group> = asts
+        .iter()
+        .filter_map(|a| if let Ast::Group(g) = a { Some(g.clone()) } else { None })
+        .collect();
+    assert!(groups.len() > 10);
+    only_equal_to_itself("Group", &groups);
 }

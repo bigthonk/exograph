@@ -832,12 +832,15 @@ impl-Regex-find_at_with-returns-clause-pattern known =
     known.ranges.self-invariant.compiled
     (known.search-start.ensures.accepts found.0 found.1 known.in_ok-start.is)
 
--- A search that finds a match finds one of the pattern: the program is the pattern's.
+-- A search that finds a match finds a span of the text, between boundaries, that the
+-- pattern matches: the program is the pattern's.
 pub impl-Regex-is_match_with-returns-clause-pattern {𝓁} : impl-Regex-is_match_with-returns-clause-pattern-goal {𝓁}
 impl-Regex-is_match_with-returns-clause-pattern known matched = elim known.match-search.branch [
     inl way ↦
       let found = way.in-Some.field-0 in
-      ( found.0, found.1
+      let offsets = known.search.ensures.offsets found.0 found.1 way.in-Some.is in
+      let boundaries = known.search.ensures.boundaries found.0 found.1 way.in-Some.is in
+      ( found.0, found.1, offsets.1, offsets.2, boundaries.0, boundaries.1
       , compiled-sound known.args.self.now.hir known.args.self.now.program known.args.text.now found.0 found.1
           known.ranges.self-invariant.compiled (known.search.ensures.accepts found.0 found.1 way.in-Some.is) )
   | inr way ↦ absurd (grind only (matched, way.value-is)) ]

@@ -169,12 +169,15 @@ impl Regex {
     }
 
     /// Whether the pattern matches anywhere in `text`. When it says so, the pattern
-    /// matches some span of the text (that it finds every match is not proved yet).
+    /// matches some span of the text, between character boundaries (that it finds
+    /// every match is not proved yet).
     #[total]
     pub fn is_match(&self, text: &str) -> bool
         ensures pattern {
             result ≡ true
-              → (s : ℕ) × (e : ℕ) × specs.HirMatches self.now.program.classes text.now self.now.hir s e
+              → (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length text.now)
+                × specs.IsBoundary text.now s × specs.IsBoundary text.now e
+                × specs.HirMatches self.now.program.classes text.now self.now.hir s e
         }
     {
         let mut scratch = Scratch::new();
@@ -186,7 +189,9 @@ impl Regex {
     pub fn is_match_with(&self, scratch: &mut Scratch, text: &str) -> bool
         ensures pattern {
             result ≡ true
-              → (s : ℕ) × (e : ℕ) × specs.HirMatches self.now.program.classes text.now self.now.hir s e
+              → (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length text.now)
+                × specs.IsBoundary text.now s × specs.IsBoundary text.now e
+                × specs.HirMatches self.now.program.classes text.now self.now.hir s e
         }
     {
         match vm::search(&self.program, scratch, text, 0, true) {
