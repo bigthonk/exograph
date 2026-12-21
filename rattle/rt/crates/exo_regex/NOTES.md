@@ -302,7 +302,9 @@ Changes from the twin's code, none of them visible from outside:
    reports). `Empty` matches the empty span; `Char c` the character `c` where it
    is the text's first at `s` (`CharAt`, the library's `IsFirst`); `Class i` a
    character in the ranges of `classes[i]`; `Look` the empty span where `LookHolds` of
-   the characters on either side (the matcher's own spec, `ContextAt`); `Capture` what
+   the characters on either side (the matcher's own spec, `ContextAt`; which non-ASCII
+   characters are word characters is left open, see "Word characters beyond ASCII");
+   `Capture` what
    its part matches; `Concat` its parts in turn (`InTurn`); `Alt` any one branch
    (`OneOf`); `Repeat min max` its part `n` times in a row (`Times`) for some
    `min ≤ n`, and `n ≤ max` when there is a bound. Greediness only orders matches, so it
@@ -388,7 +390,13 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   characters and on `None`, and leaves which non-ASCII characters are word characters
   open (the Unicode tables are the twin's dialect code, with no contract). So for
   `\b` and the like with Unicode on, property 11 holds whichever answer the tables
-  give for a non-ASCII neighbour.
+  give for a non-ASCII neighbour. The same looseness is in property 12: a proof of
+  `HirMatches` picks the word-ness of a non-ASCII neighbour, so with Unicode on, `\b`
+  and `\B` can both hold beside `é` (`é\ba` "matches" "éa" by the spec, and no search
+  reports it). Soundness (step 8) is unaffected, since a looser spec only has more
+  matches; completeness (step 9) needs the word characters pinned first, either by a
+  contract on the Unicode tables or by restricting it to patterns without Unicode word
+  assertions.
 - **The class tables.** `specs.InClass` reads the program's ASCII table and class
   ranges as the matcher does: property 11 is about the compiled program, and that the
   tables hold the characters of the pattern's class is the compiler's part (above).
@@ -452,7 +460,8 @@ a series of pull requests, each after the previous one merges:
    that holds a `Regex` can state its contracts with. Which tree a pattern string
    lowers to stays open (see "The parser against the syntax").
 9. Completeness and leftmost-first order: a search finds a match when there is one, and
-   the one a backtracking engine would.
+   the one a backtracking engine would. This needs the word characters beyond ASCII
+   pinned down first (see "Word characters beyond ASCII").
 
 ## Rattle library gaps met
 
