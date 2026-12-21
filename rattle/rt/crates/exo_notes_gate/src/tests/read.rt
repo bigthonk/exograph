@@ -92,6 +92,7 @@ fn reads_are_the_twins() {
     let mut replaced = 0;
     let mut empty = 0;
     let mut errors = 0;
+    let mut unbound = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -127,6 +128,9 @@ fn reads_are_the_twins() {
                         (Err(e), Err(e_rs)) => {
                             assert_eq!(error_text(e), error_text_rs(e_rs), "{what}");
                             errors += 1;
+                            if error_text_rs(e_rs).contains("cannot be read") {
+                                unbound += 1;
+                            }
                         }
                         _ => panic!("{what}: one reads, the other fails"),
                     }
@@ -136,7 +140,7 @@ fn reads_are_the_twins() {
     }
     assert!(
         ok > 1000 && cut > 100 && anchors > 0 && superseded > 0 && lines > 100 && derived > 100 && replaced > 0
-            && empty > 0 && errors > 1000,
-        "{ok} {cut} {anchors} {superseded} {lines} {derived} {replaced} {empty} {errors}"
+            && empty > 0 && errors > 1000 && unbound > 0,
+        "{ok} {cut} {anchors} {superseded} {lines} {derived} {replaced} {empty} {errors} {unbound}"
     );
 }

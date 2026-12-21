@@ -129,6 +129,8 @@ fn write_root(dir: &PathBuf) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
+    // A note on disk only: the index holds it, and no document binds its text.
+    std::fs::write(dir.join("vaults/team/platform/misc/unbound.md"), "# Unbound\n\nNo text is bound.\n").unwrap();
 }
 
 /// The notes the test root has besides the fixture's, as `(vault, path in the vault,
@@ -483,8 +485,8 @@ fn the_snapshot_binds_what_the_twin_binds() {
         assert_eq!(mine.words_key(), twin.words_key(), "{with_texts}");
         assert_eq!(mine.index().notes().len(), twin.index().notes().len());
         if with_texts {
-            // Some notes are bound and some are not: the oversize note has no row, and
-            // the vaults hold only part of the fixture.
+            // Some notes are bound and some are not: the oversize note has no row, the
+            // vaults hold only part of the fixture, and one note is on disk only.
             assert!(mine.bound() > 10, "{}", mine.bound());
         } else {
             assert_eq!(mine.bound(), 0);
@@ -523,6 +525,7 @@ fn both_gates_show_the_same_rows() {
     let mut followed = 0;
     let mut refused_ptr = 0;
     let mut with_bytes = 0;
+    let mut without_bytes = 0;
     let mut by_id = 0;
     let mut served_to = 0;
     let mut code_reads = 0;
@@ -604,6 +607,8 @@ fn both_gates_show_the_same_rows() {
                 assert_eq!(gate.bytes(*n), n_rs.bytes(), "{what}");
                 if n_rs.bytes().is_some() {
                     with_bytes += 1;
+                } else {
+                    without_bytes += 1;
                 }
                 for path in [n_rs.path(), "missing.md", "", "big.md"] {
                     let at = gate.note_at(*v, path.as_bytes()).map(|x| text(gate.path(x)));
@@ -780,7 +785,7 @@ fn both_gates_show_the_same_rows() {
     assert!(followed > 0 && refused_ptr > 0, "{followed} {refused_ptr}");
     // The fixture has no two authors with one id, so `author_by_id` is the line's
     // author on every row here (`by_id` stays 0); the next test has such a pair.
-    assert!(with_bytes > 0 && by_id == 0, "{with_bytes} {by_id}");
+    assert!(with_bytes > 0 && without_bytes > 0 && by_id == 0, "{with_bytes} {without_bytes} {by_id}");
     assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
     assert!(counted > 0, "no chain counts notes, lines, anchors and defects");
     assert!(counted_oversize > 0, "no chain counts the oversize note");

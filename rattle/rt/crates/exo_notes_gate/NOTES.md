@@ -198,14 +198,15 @@ module, no axiom.
    max_lines, detailed)` has four clauses on an `Ok` answer:
    - `place`: the place's vault text is admitted, and there is a `NoteSeen` note `id`
      whose place it is (`PlaceAt`: the name of its vault row, its path, its
-     `sum_text`) and whose text it gives (`TextOf`: the snapshot's slot for `id` holds
+     `sum_text`, no line id) and whose text it gives (`TextOf`: the snapshot's slot for `id` holds
      bytes `b`, and when `b` is UTF-8 the text is a run of `b`, `Within`);
    - `anchors`: every anchor is `AnchorOf`;
    - `superseded`: every place that supersedes a line of the span is `Shown`;
    - `lines`: every line given at `detailed` is `LineOf`.
 
    Planted bugs refused: the text read lossily when it is UTF-8; an anchor whose text
-   is its link's path; the place of another note; the note's path given as its text.
+   is its link's path; the place of another note; the note's path given as its text;
+   a place given a line id.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
@@ -292,8 +293,8 @@ No goal is open. What the contracts leave unsaid:
   that the note is of that vault), or that a query lists every line it should. A
   place's lines are not tied to a row (they are the caller's span or the line asked
   for). Nothing is proved of an error's message: it is built from the caller's own
-  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain`)
-  the path of the note `named` found, which is `NoteSeen` (read in review); from no
+  input, counts, `vault_name`s of `Visible` vaults, and (in `supersession_chain` and
+  `read`) the path of the note `named` found, which is `NoteSeen` (read in review); from no
   other string by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
   `owners` are exactly the pieces the twin gives (split, sorted and made unique by
@@ -309,7 +310,8 @@ No goal is open. What the contracts leave unsaid:
 - **The read's span and text beyond their rows.** Not claimed: that the text is the
   lines the span names (only that it is a run of the note's bytes), nor, for a note
   that is not UTF-8, anything of it but the slot (it is `lossy` of the bytes, as the
-  twin's `from_utf8_lossy`); that `truncated` and `next` are the twin's; that the
+  twin's `from_utf8_lossy`; `lossy` has no contract, and one would need a spec of
+  UTF-8 decoding with replacement); that `truncated` and `next` are the twin's; that the
   anchors, superseded lines and lines are those of the span, or all of them. The
   differential tests compare all of it.
 - **Not yet ported:** the twin's `links.rs` and `search.rs`, and the `out.rs` types
@@ -514,11 +516,13 @@ treating a note as seen whatever its line.
 In `tests/read.rt`, for every chain, `read` with no vault and two vaults, for every
 note of the index and seven other names (titles, a title in another case, missing
 and empty names), over 16 spans and caps (none, single lines, a span reversed or from
-line 0, past the end, at `u32::MAX`, caps of 0, 1, 2 and `u32::MAX`, with and without
+line 0, past the end, at `u32::MAX`, caps of 0, 1, 2, 3, 1,000 and `u32::MAX`, with and without
 `detailed`): the same place, text, `truncated`, `next`, anchors, superseded lines and
 lines, or the same error. The root's extra notes are now bound too, and four more are
 added: one that is not UTF-8 with CRLF line ends, an empty one, one whose last line
-has no line feed, and one of blank lines. Over 5,000 reads agree (1,890 cut, 72 with
+has no line feed, and one of blank lines; and one note is on disk only, so that its
+text is not bound (some reads fail with "cannot be read", counted, and the gate test
+counts notes with and without bytes). Over 5,000 reads agree (1,890 cut, 72 with
 replaced bytes, 32 of empty notes), with 198 anchors, 1,192 superseded lines and
 35,006 detailed lines, and over 27,000 errors. Planted bugs caught: a text that is not
 UTF-8 copied as it is, `truncated` false for a span cut to one line, anchors past the
@@ -547,8 +551,8 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 3,873 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,483 |
-| Specs (`specs/*.antt`) | 372 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,492 |
+| Specs (`specs/*.antt`) | 374 |
 | Proofs (`proofs/*.antt`) | 783 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
