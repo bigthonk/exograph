@@ -1,0 +1,92 @@
+-- The goals of to_be_bytes: out of Montgomery form, then the bytes of the number.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-to_be_bytes-loop-i-init-goal, modulus-impl-Modulus-to_be_bytes-loop-i-preserved-goal,
+    modulus-impl-Modulus-to_be_bytes-returns-clause-size-goal
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use length-big_endian, set-zeros
+from Rattle.exo_bignum_rt.crate.invariants.Elems use mont-use, ok-inv
+from Rattle.exo_bignum_rt.crate.invariants.Facts use set-one
+from Rattle.exo_bignum_rt.crate.invariants.Math use from-mont
+from Rattle.exo_bignum_rt.crate.invariants.Reading use limb-byte
+from Rattle.exo_bignum_rt.crate.invariants.Values use found
+from Rattle.exo_bignum_rt.specs use Fits, IsOk, R, plain, rinv
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use get_or, get_or-eq_default, length, length-append, length-replicate, length-set, replicate, set
+from std.List use List, append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub modulus-impl-Modulus-to_be_bytes-loop-i-init {𝓁} : modulus-impl-Modulus-to_be_bytes-loop-i-init-goal {𝓁}
+modulus-impl-Modulus-to_be_bytes-loop-i-init known =
+    let fs = known.fields_of-self in
+    let md = known.args.self.now in
+    let mm = known.mont_mul-plain in
+    let ok : IsOk md = mm.ensures.valid in
+    let mv : md.value ≡ number fs.m = ap (λ d. d.value) fs.is in
+    let ml : md.limbs ≡ length fs.m = ap (λ d. d.limbs) fs.is in
+    let n = known.vec!len.result in
+    let z = known.vec!from_zero-one in
+    let d = known.deref_mut in
+    let ONE = known.borrow-deref_mut.new in
+    let oe : ONE ≡ set (replicate n 0) 0 1 =
+      sym d.ensures.after ∙ known.end-value ∙ ap (λ l. set l 0 1) (d.ensures.before ∙ z.ensures.elements) in
+    let one : number ONE ≡ 1 = ap number oe ∙ set-one n (omega only (known.vec!len.ensures.value, ml, ok.3)) in
+    let lenONE : length ONE ≡ md.limbs =
+      ap length oe ∙ length-set (replicate n 0) 0 1 ∙ length-replicate n 0 ∙ known.vec!len.ensures.value ∙ sym ml in
+    let A = known.fields_of-a.limbs in
+    let P = mm.result in
+    let o = known.vec!from_zero-out in
+    let len = known.byte_len-len.result in
+    (known.byte_len-len.ensures.value, omega only, mm.ensures.room.0, mm.ensures.room.1,
+      (λ fa.
+        let fa2 : Fits md A = subst (Fits md) known.fields_of-a.is fa in
+        let fone : Fits md ONE = (lenONE, omega only (one, ok.1)) in
+        let prod = mont-use md known.deref.result.now known.deref-2.result.now A ONE P
+          known.deref.ensures.value known.deref-2.ensures.value fa2 fone mm.ensures.value in
+        let back = from-mont md.value (R md) (rinv md) (number A) (number P) (ok-inv md ok) prod.0 (rw one at prod.1) in
+        rw known.fields_of-a.is back),
+      o.ensures.elements ∙ ap (λ k. replicate k 0) {x = len} {y = len - 0} (omega only) ∙ sym (append-nil (replicate (len - 0) 0)))
+
+pub modulus-impl-Modulus-to_be_bytes-loop-i-preserved {𝓁} : modulus-impl-Modulus-to_be_bytes-loop-i-preserved-goal {𝓁}
+modulus-impl-Modulus-to_be_bytes-loop-i-preserved known =
+    let L = known.loop-i in
+    let i = L.i in
+    let inv = L.invariant in
+    let P = known.mont_mul-plain.result in
+    let len = known.byte_len-len.result in
+    let lim : known.if-i-len.limb ≡ get_or P (i / 8) 0 = elim known.if-i-len.branch [
+        inl w ↦ w.limb-is ∙ sym (rw w.deref-limb.ensures.value at (found w.deref-limb.result.now (i / 8) w.element-value-2.is))
+      | inr w ↦ w.limb-is ∙ sym (get_or-eq_default P 0 {n = i / 8} (omega only (w.if-i-len.is, known.len.ensures.value))) ] in
+    let bv = known.if-i-len.limb / 2 ^ (8 * (i % 8)) % 256 in
+    let bvE : bv ≡ number P / 2 ^ (8 * i) % 256 =
+      ap (λ x. x / 2 ^ (8 * (i % 8)) % 256) lim ∙ limb-byte P i inv.2 in
+    let k = len - 1 - i in
+    let d = known.deref_mut-2 in
+    let newo : known.borrow-deref_mut-2.new ≡ set L.out k bv =
+      sym d.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l k bv) d.ensures.before in
+    let rep : replicate (len - i) 0 ≡ replicate (suc k) 0 =
+      ap (λ j. replicate j 0) {x = len - i} {y = suc k} (omega only known.loop-i-test.is) in
+    let step : known.borrow-deref_mut-2.new ≡ replicate k 0 ++ (bv ∷ big_endian i (number P)) =
+      newo ∙ ap (λ l. set l k bv) (inv.5 ∙ ap (λ l. l ++ big_endian i (number P)) rep) ∙ set-zeros k bv (big_endian i (number P)) in
+    let fin : known.borrow-deref_mut-2.new ≡ replicate (len - (i + 1)) 0 ++ big_endian (i + 1) (number P) =
+      step ∙ ap (λ j. replicate j 0 ++ (bv ∷ big_endian i (number P))) {x = k} {y = len - (i + 1)} (omega only)
+        ∙ ap (λ v. replicate (len - (i + 1)) 0 ++ (v ∷ big_endian i (number P))) bvE
+        ∙ ap (λ j. replicate (len - (i + 1)) 0 ++ big_endian j (number P)) {x = suc i} {y = i + 1} (omega only) in
+    rw known.i.is (inv.0, omega only (known.loop-i-test.is, known.i.is), inv.2, inv.3, inv.4, fin)
+
+pub modulus-impl-Modulus-to_be_bytes-returns-clause-size {𝓁} : modulus-impl-Modulus-to_be_bytes-returns-clause-size-goal {𝓁}
+modulus-impl-Modulus-to_be_bytes-returns-clause-size known =
+    let L = known.loop-i in
+    let inv = L.invariant in
+    let len = known.byte_len-len.result in
+    let P = known.mont_mul-plain.result in
+    let n : length L.out ≡ len =
+      ap length inv.5 ∙ length-append (replicate (len - L.i) 0) (big_endian L.i (number P))
+        ∙ ap (λ x. x + length (big_endian L.i (number P))) (length-replicate (len - L.i) 0)
+        ∙ ap (λ x. len - L.i + x) (length-big_endian L.i (number P)) ∙ omega only (inv.1, known.loop-i-test.is) in
+    n ∙ inv.0

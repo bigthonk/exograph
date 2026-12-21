@@ -1,0 +1,130 @@
+-- Modular arithmetic for Montgomery form, on plain numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use
+    add-mod, mod-lt, mod-mod, mod-eq_of_lt, mul-mod, mul-mod-mod, mod-mul-mod, mul_assoc, mul_comm,
+    mul-one, mul_left_comm, zero-mul, zero-mod, add-mul, pow-add, pow-suc, pow-zero, one-mul, add-mod_left, mul-add-mod_self_left, add-mul-mod_self_right,
+    div-add-mod, div-div-eq-div-mul
+from Rattle.core.specs.Numbers.Limbs use limb_weight
+from Rattle.exo_bignum_rt.crate.invariants.Values use weight_in_bits
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Congruence
+
+pub cong-mul : (M a b c : ℕ) → a % M ≡ b % M → a * c % M ≡ b * c % M
+cong-mul M a b c same =
+    rw (mul-mod a c M, mul-mod b c M, same)
+
+pub cong-add : (M a b c : ℕ) → a % M ≡ b % M → (a + c) % M ≡ (b + c) % M
+cong-add M a b c same =
+    rw (add-mod a c M, add-mod b c M, same)
+
+pub pow-mod : (M x : ℕ) (k : ℕ) → (x % M) ^ k % M ≡ x ^ k % M
+pow-mod M x zero = rw (pow-zero (x % M), pow-zero x)
+pow-mod M x (suc k) =
+    rw (pow-suc (x % M) k, pow-suc x k)
+      (cong-mul M ((x % M) ^ k) (x ^ k) (x % M) (pow-mod M x k)
+        ∙ mul-mod-mod (x ^ k) x M)
+
+pub mul-pow : (a b : ℕ) (k : ℕ) → (a * b) ^ k ≡ a ^ k * b ^ k
+mul-pow a b zero = rw (pow-zero (a * b), pow-zero a, pow-zero b)
+mul-pow a b (suc k) =
+    rw (pow-suc (a * b) k, pow-suc a k, pow-suc b k, mul-pow a b k) (grind only (mul_assoc, mul_comm))
+
+-- (M + 1)^k is 1 modulo M.
+pub succ-pow : (M : ℕ) → 2 ≤ M → (k : ℕ) → (M + 1) ^ k % M ≡ 1
+succ-pow M big zero = rw (pow-zero (M + 1)) (mod-eq_of_lt (omega only big))
+succ-pow M big (suc k) =
+    let step : (M + 1) ^ k * (M + 1) % M ≡ 1 * (M + 1) % M =
+      cong-mul M ((M + 1) ^ k) 1 (M + 1) (succ-pow M big k ∙ sym (mod-eq_of_lt (omega only big))) in
+    rw (pow-suc (M + 1) k) (step ∙ rw (one-mul (M + 1), add-mod_left M 1) (mod-eq_of_lt (omega only big)))
+
+-- 2^(64 n) × ((M + 1) / 2)^(64 n) is 1 modulo an odd M ≥ 3.
+pub r-rinv : (M n : ℕ) → M % 2 ≡ 1 → 2 ≤ M → limb_weight n * ((M + 1) / 2) ^ (64 * n) % M ≡ 1
+r-rinv M n odd big =
+    let two : 2 * ((M + 1) / 2) ≡ M + 1 = omega only odd in
+    rw (weight_in_bits n, ← mul-pow 2 ((M + 1) / 2) (64 * n), two) (succ-pow M big (64 * n))
+
+-- In what follows R × ri is 1 modulo M.
+
+-- Taking R out: r R ≡ x gives r ≡ x ri.
+pub unmont : (M R ri r x : ℕ) → R * ri % M ≡ 1 → r * R % M ≡ x % M → r % M ≡ x * ri % M
+unmont M R ri r x inv h =
+    let one : r * (R * ri) % M ≡ r % M =
+      sym (mul-mod-mod r (R * ri) M) ∙ rw inv (ap (λ y. y % M) (mul-one r)) in
+    let moved : r * (R * ri) % M ≡ x * ri % M =
+      rw (← mul_assoc r R ri) (cong-mul M (r * R) x ri h) in
+    sym one ∙ moved
+
+-- A Montgomery product, seen through ri.
+pub mont-plain : (M R ri a b r : ℕ) → R * ri % M ≡ 1 → r * R % M ≡ a * b % M
+    → r * ri % M ≡ a * ri % M * (b * ri % M) % M
+mont-plain M R ri a b r inv h =
+    let base = unmont M R ri r (a * b) inv h in
+    let lhs : r * ri % M ≡ a * b * ri * ri % M = cong-mul M r (a * b * ri) ri base in
+    let swap : a * b * ri * ri ≡ a * ri * (b * ri) = grind only (mul_assoc, mul_comm, mul_left_comm) in
+    lhs ∙ ap (λ y. y % M) swap ∙ mul-mod (a * ri) (b * ri) M
+
+-- Into Montgomery form: a product with R^2 stands for x.
+pub to-mont : (M R ri x r : ℕ) → R * ri % M ≡ 1 → r * R % M ≡ x * (R * R % M) % M
+    → r * ri % M ≡ x % M
+to-mont M R ri x r inv h =
+    let h2 : r * R % M ≡ x * R * R % M = h ∙ mul-mod-mod x (R * R) M ∙ ap (λ y. y % M) (sym (mul_assoc x R R)) in
+    let base : r % M ≡ x * R * R * ri % M = unmont M R ri r (x * R * R) inv h2 in
+    let drop_r : x * R * R * ri % M ≡ x * R % M =
+      rw (mul_assoc (x * R) R ri) (sym (mul-mod-mod (x * R) (R * ri) M) ∙ rw inv (ap (λ y. y % M) (mul-one (x * R)))) in
+    let lhs : r * ri % M ≡ x * R * ri % M = cong-mul M r (x * R) ri (base ∙ drop_r) in
+    let drop_x : x * R * ri % M ≡ x % M =
+      rw (mul_assoc x R ri) (sym (mul-mod-mod x (R * ri) M) ∙ rw inv (ap (λ y. y % M) (mul-one x))) in
+    lhs ∙ drop_x
+
+-- Out of Montgomery form: a product with 1, below M, is the number itself.
+pub from-mont : (M R ri a p : ℕ) → R * ri % M ≡ 1 → p < M → p * R % M ≡ a * 1 % M → p ≡ a * ri % M
+from-mont M R ri a p inv small h =
+    sym (mod-eq_of_lt small) ∙ unmont M R ri p a inv (rw (mul-one a) at h)
+
+-- Zero is the only number below M that stands for 0.
+pub plain-zero : (M R ri a : ℕ) → R * ri % M ≡ 1 → a < M → a * ri % M ≡ 0 → a ≡ 0
+plain-zero M R ri a inv small h =
+    let back : a % M ≡ a * ri * R % M =
+      let one : a * (ri * R) % M ≡ a % M =
+        sym (mul-mod-mod a (ri * R) M) ∙ rw (mul_comm ri R, inv) (ap (λ y. y % M) (mul-one a)) in
+      sym one ∙ ap (λ y. y % M) (sym (mul_assoc a ri R)) in
+    let zero_r : a * ri * R % M ≡ 0 = rw (mul-mod (a * ri) R M, h, zero-mul (R % M)) (zero-mod M) in
+    sym (mod-eq_of_lt small) ∙ back ∙ zero_r
+
+-- Sums and differences pass through ri.
+pub add-plain : (M ri a b r : ℕ) → r ≡ (a + b) % M → r * ri % M ≡ (a * ri % M + b * ri % M) % M
+add-plain M ri a b r h =
+    rw h (cong-mul M ((a + b) % M) (a + b) ri (mod-mod (a + b) M)
+      ∙ ap (λ y. y % M) (add-mul a b ri) ∙ add-mod (a * ri) (b * ri) M)
+
+pub sub-plain : (M ri a b r : ℕ) → (r + b) % M ≡ a % M → (r * ri % M + b * ri % M) % M ≡ a * ri % M
+sub-plain M ri a b r h =
+    sym (add-mod (r * ri) (b * ri) M) ∙ ap (λ y. y % M) (sym (add-mul r b ri)) ∙ cong-mul M (r + b) a ri h
+
+-- ---- Powers, for pow
+
+pub sq-step : (M b e : ℕ) → (b ^ e % M) * (b ^ e % M) % M ≡ b ^ (2 * e) % M
+sq-step M b e =
+    mod-mul-mod (b ^ e) (b ^ e % M) M ∙ mul-mod-mod (b ^ e) (b ^ e) M
+      ∙ ap (λ y. y % M) (sym (pow-add b e e) ∙ ap (λ k. b ^ k) {x = e + e} {y = 2 * e} (omega only))
+
+pub mul-step : (M b e : ℕ) → (b ^ e % M) * b % M ≡ b ^ (e + 1) % M
+mul-step M b e =
+    mod-mul-mod (b ^ e) b M ∙ ap (λ y. y % M) (sym (pow-suc b e) ∙ ap (λ k. b ^ k) {x = suc e} {y = e + 1} (omega only))
+
+-- One more bit of the exponent byte x, read from the top.
+pub bits-step : (T x bit : ℕ) → 0 < bit → bit ≤ 8
+    → T * 2 ^ (8 - (bit - 1)) + x / 2 ^ (bit - 1) ≡ 2 * (T * 2 ^ (8 - bit) + x / 2 ^ bit) + x / 2 ^ (bit - 1) % 2
+bits-step T x bit pos le =
+    let p1 : 2 ^ (8 - (bit - 1)) ≡ 2 ^ (8 - bit) * 2 =
+      ap (λ k. 2 ^ k) {x = 8 - (bit - 1)} {y = suc (8 - bit)} (omega only (pos, le)) ∙ pow-suc 2 (8 - bit) in
+    let t1 : T * 2 ^ (8 - (bit - 1)) ≡ 2 * (T * 2 ^ (8 - bit)) =
+      ap (λ y. T * y) p1 ∙ grind only (mul_assoc, mul_comm, mul_left_comm) in
+    let p2 : 2 ^ bit ≡ 2 ^ (bit - 1) * 2 = ap (λ k. 2 ^ k) {x = bit} {y = suc (bit - 1)} (omega only pos) ∙ pow-suc 2 (bit - 1) in
+    let q : x / 2 ^ (bit - 1) / 2 ≡ x / 2 ^ bit =
+      div-div-eq-div-mul x (2 ^ (bit - 1)) 2 ∙ ap (λ y. x / y) (sym p2) in
+    let t2 : x / 2 ^ (bit - 1) ≡ 2 * (x / 2 ^ bit) + x / 2 ^ (bit - 1) % 2 =
+      sym (div-add-mod (x / 2 ^ (bit - 1)) 2) ∙ ap (λ y. 2 * y + x / 2 ^ (bit - 1) % 2) q in
+    omega only (t1, t2)

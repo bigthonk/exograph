@@ -1,0 +1,184 @@
+-- The goals of the arithmetic on `Elem`s: mul, add, sub and is_zero.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Elems ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-mul-returns-goal, modulus-impl-Modulus-add-returns-goal,
+    modulus-impl-Modulus-sub-returns-goal, modulus-impl-Modulus-is_zero-returns-goal,
+    modulus-impl-Modulus-is_zero-returns-then-deref-ne0-goal
+from Rattle.exo_bignum_rt.crate.invariants.Elems use
+    add-select, mont-use, mul-math, nonzero-plain, sub-math, zero-plain
+from Rattle.exo_bignum_rt.crate.invariants.Facts use below-value
+from Rattle.exo_bignum_rt.crate.invariants.Math use add-plain
+from Rattle.exo_bignum_rt.crate.invariants.Values use found, value_fits
+from Rattle.exo_bignum_rt.specs use Fits, IsModulus, IsOk, bit, mod_of, plain, rinv
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from native.List use get_or, length
+from std.Bool use Bool, false, true, true≢false
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a `Modulus`'s fields give its model.
+pub modulus-ok : (m : List ℕ) (mi : ℕ) (r2 : List ℕ) (bits : ℕ) → IsModulus m mi r2 bits → IsOk (mod_of m bits)
+modulus-ok m mi r2 bits inv =
+    (inv.odd, inv.big, value_fits m (length m) inv.fit, inv.some, inv.few, inv.width)
+
+pub modulus-impl-Modulus-mul-returns {𝓁} : modulus-impl-Modulus-mul-returns-goal {𝓁}
+modulus-impl-Modulus-mul-returns known fa fb =
+    let md = known.args.self.now in
+    let mm = known.mont_mul in
+    let A = known.fields_of-a.limbs in
+    let B = known.fields_of-b.limbs in
+    let fa2 : Fits md A = subst (Fits md) known.fields_of-a.is fa in
+    let fb2 : Fits md B = subst (Fits md) known.fields_of-b.is fb in
+    let prod = mont-use md known.deref.result.now known.deref-2.result.now A B mm.result
+      known.deref.ensures.value known.deref-2.ensures.value fa2 fb2 mm.ensures.value in
+    rw (known.fields_of-a.is, known.fields_of-b.is) (mul-math md A B mm.result mm.ensures.valid mm.ensures.room.1 prod)
+
+pub modulus-impl-Modulus-add-returns {𝓁} : modulus-impl-Modulus-add-returns-goal {𝓁}
+modulus-impl-Modulus-add-returns known fa fb =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid) in
+    let mv : md.value ≡ number m = ap (λ d. d.value) fs.is in
+    let ml : md.limbs ≡ length m = ap (λ d. d.limbs) fs.is in
+    let A = known.fields_of-a.limbs in
+    let B = known.fields_of-b.limbs in
+    let fa2 : Fits md A = subst (Fits md) known.fields_of-a.is fa in
+    let fb2 : Fits md B = subst (Fits md) known.fields_of-b.is fb in
+    let wn = limb_weight md.limbs in
+    let c0 : known.clone-out.result ≡ A = equal_clones A known.clone-out.result known.clone-out.ensures.value in
+    let dm = known.deref_mut in
+    let aold : dm.result.old ≡ A = dm.ensures.before ∙ c0 in
+    let O = known.borrow-deref_mut.new in
+    let onew : dm.result.new ≡ O = dm.ensures.after in
+    let lenA : length dm.result.old ≡ md.limbs = ap length aold ∙ fa2.0 in
+    let ai = known.add_in_place-carry in
+    let vb : value_below known.deref.result.now (length dm.result.old) ≡ number B =
+      ap (λ l. value_below l (length dm.result.old)) known.deref.ensures.value ∙ ap (value_below B) (lenA ∙ sym fb2.0) in
+    let split : number O + bit ai.result * wn ≡ number A + number B =
+      omega only (ai.ensures.value, vb, ap number aold, ap number onew, ap (λ k. bit ai.result * limb_weight k) lenA) in
+    let fitO : AreLimbs O = subst AreLimbs onew ai.ensures.room in
+    let lenO : length O ≡ md.limbs = sym (ap length onew) ∙ dm.range-last_length ∙ lenA in
+    let oS : number O < wn = omega only (value_fits O (length O) fitO, ap limb_weight lenO) in
+    let mS : number m ≡ value_below m (length O) = ap (value_below m) (sym ml ∙ sym lenO) in
+    let r = known.after-if-carry.out in
+    let finish : length r ≡ md.limbs → (number r < md.value) × (number r ≡ (number A + number B) % md.value)
+        → Fits md r × (plain md r ≡ (plain md A + plain md B) % md.value) =
+      λ len got. ((len, got.0), add-plain md.value (rinv md) (number A) (number B) (number r) got.1) in
+    let lenOm : length O ≡ length m = lenO ∙ ml in
+    rw (known.fields_of-a.is, known.fields_of-b.is) (elim known.after-if-carry.branch [
+        inl w ↦
+          let dmt = w.deref_mut-then-not-below in
+          let dt = w.deref-then-not-below in
+          let sub = w.sub_in_place in
+          let lenT : length dmt.result.old ≡ md.limbs = ap length dmt.ensures.before ∙ lenO in
+          let vm : value_below dt.result.now (length dmt.result.old) ≡ md.value =
+            ap (λ l. value_below l (length dmt.result.old)) dt.ensures.value ∙ ap (value_below m) (lenT ∙ ml) ∙ sym mv in
+          let toR : dmt.result.new ≡ r = dmt.ensures.after ∙ sym w.out-is in
+          let subeq : number r + md.value ≡ number O + bit sub.result * wn =
+            omega only (sub.ensures.value, vm, ap number toR, ap number dmt.ensures.before,
+              ap (λ k. bit sub.result * limb_weight k) lenT) in
+          let cond : (ai.result ≡ true) ⊎ (md.value ≤ number O) = elim w.after-if-carry-2.branch [
+              inl v ↦ inl v.if-carry.is
+            | inr v ↦
+                let be = v.below.ensures.value in
+                let be2 = rw (v.deref-else-carry.ensures.value, v.deref-else-carry-2.ensures.value) at be in
+                inr (omega only ((below-value O m v.below.result lenOm be2).0 v.if-not-below.is, mv)) ] in
+          let fitR : AreLimbs r = subst AreLimbs toR sub.ensures.room in
+          let lenR : length r ≡ md.limbs = sym (ap length toR) ∙ dmt.range-last_length ∙ lenT in
+          let rS : number r < wn = omega only (value_fits r (length r) fitR, ap limb_weight lenR) in
+          finish lenR
+            (add-select md.value wn (number A) (number B) (number O) (number r) ai.result sub.result
+              fa2.1 fb2.1 ok.2 oS rS split (inl (cond, subeq)))
+      | inr w ↦
+          let be = w.below.ensures.value in
+          let be2 = rw (w.deref-else-carry.ensures.value, w.deref-else-carry-2.ensures.value) at be in
+          let lt : number O < md.value = omega only ((below-value O m w.below.result lenOm be2).1 w.if-not-below.is, mv) in
+          let lenR : length r ≡ md.limbs = ap length w.out-is ∙ lenO in
+          let rS : number r < wn = omega only (ap number w.out-is, oS) in
+          finish lenR
+            (add-select md.value wn (number A) (number B) (number O) (number r) ai.result false
+              fa2.1 fb2.1 ok.2 oS rS split (inr (w.if-carry.is, lt, ap number w.out-is))) ])
+
+pub modulus-impl-Modulus-sub-returns {𝓁} : modulus-impl-Modulus-sub-returns-goal {𝓁}
+modulus-impl-Modulus-sub-returns known fa fb =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid) in
+    let mv : md.value ≡ number m = ap (λ d. d.value) fs.is in
+    let ml : md.limbs ≡ length m = ap (λ d. d.limbs) fs.is in
+    let A = known.fields_of-a.limbs in
+    let B = known.fields_of-b.limbs in
+    let fa2 : Fits md A = subst (Fits md) known.fields_of-a.is fa in
+    let fb2 : Fits md B = subst (Fits md) known.fields_of-b.is fb in
+    let wn = limb_weight md.limbs in
+    let c0 : known.clone-out.result ≡ A = equal_clones A known.clone-out.result known.clone-out.ensures.value in
+    let dm = known.deref_mut in
+    let aold : dm.result.old ≡ A = dm.ensures.before ∙ c0 in
+    let O = known.borrow-deref_mut.new in
+    let onew : dm.result.new ≡ O = dm.ensures.after in
+    let lenA : length dm.result.old ≡ md.limbs = ap length aold ∙ fa2.0 in
+    let si = known.sub_in_place in
+    let vb : value_below known.deref.result.now (length dm.result.old) ≡ number B =
+      ap (λ l. value_below l (length dm.result.old)) known.deref.ensures.value ∙ ap (value_below B) (lenA ∙ sym fb2.0) in
+    let diff : number O + number B ≡ number A + bit si.result * wn =
+      omega only (si.ensures.value, vb, ap number aold, ap number onew, ap (λ k. bit si.result * limb_weight k) lenA) in
+    let fitO : AreLimbs O = subst AreLimbs onew si.ensures.room in
+    let lenO : length O ≡ md.limbs = sym (ap length onew) ∙ dm.range-last_length ∙ lenA in
+    let oS : number O < wn = omega only (value_fits O (length O) fitO, ap limb_weight lenO) in
+    let r = known.if-sub_in_place.out in
+    rw (known.fields_of-a.is, known.fields_of-b.is) (elim known.if-sub_in_place.branch [
+        inl w ↦
+          let dmt = w.deref_mut-then-sub_in_place in
+          let dt = w.deref-then-sub_in_place in
+          let ad = w.add_in_place in
+          let lenT : length dmt.result.old ≡ md.limbs = ap length dmt.ensures.before ∙ lenO in
+          let vm : value_below dt.result.now (length dmt.result.old) ≡ md.value =
+            ap (λ l. value_below l (length dmt.result.old)) dt.ensures.value ∙ ap (value_below m) (lenT ∙ ml) ∙ sym mv in
+          let toR : dmt.result.new ≡ r = dmt.ensures.after ∙ sym w.out-is in
+          let added : number r + bit ad.result * wn ≡ number O + md.value =
+            omega only (ad.ensures.value, vm, ap number toR, ap number dmt.ensures.before,
+              ap (λ k. bit ad.result * limb_weight k) lenT) in
+          let fitR : AreLimbs r = subst AreLimbs toR ad.ensures.room in
+          let lenR : length r ≡ md.limbs = sym (ap length toR) ∙ dmt.range-last_length ∙ lenT in
+          let rS : number r < wn = omega only (value_fits r (length r) fitR, ap limb_weight lenR) in
+          let got = sub-math md A B (number O) (number r) si.result ad.result ok fa2 fb2 oS rS diff
+            (λ _. added) (λ f. absurd (true≢false (sym w.if-sub_in_place.is ∙ f))) in
+          ((lenR, got.0), got.1)
+      | inr w ↦
+          let lenR : length r ≡ md.limbs = ap length w.out-is ∙ lenO in
+          let rS : number r < wn = omega only (ap number w.out-is, oS) in
+          let got = sub-math md A B (number O) (number r) si.result false ok fa2 fb2 oS rS diff
+            (λ t. absurd (true≢false (sym t ∙ w.if-sub_in_place.is))) (λ _. ap number w.out-is) in
+          ((lenR, got.0), got.1) ])
+
+pub modulus-impl-Modulus-is_zero-returns {𝓁} : modulus-impl-Modulus-is_zero-returns-goal {𝓁}
+modulus-impl-Modulus-is_zero-returns known fa =
+    let md = known.args.self.now in
+    let A = known.fields_of-a.limbs in
+    let inv = known.loop-i.invariant in
+    let z : (k : ℕ) → k < length A → get_or A k 0 ≡ 0 =
+      λ k lt. inv.1 k (omega only (lt, known.loop-i-test.is, known.len.ensures.value)) in
+    (λ _. rw known.fields_of-a.is (zero-plain md A z), λ _. refl)
+
+pub modulus-impl-Modulus-is_zero-returns-then-deref-ne0 {𝓁} : modulus-impl-Modulus-is_zero-returns-then-deref-ne0-goal {𝓁}
+modulus-impl-Modulus-is_zero-returns-then-deref-ne0 known fa =
+    let fs = known.fields_of-self in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok fs.m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid) in
+    let A = known.fields_of-a.limbs in
+    let fa2 : Fits md A = subst (Fits md) known.fields_of-a.is fa in
+    let i = known.loop-i.i in
+    let ev : get_or A i 0 ≡ known.element-value.value =
+      sym (ap (λ l. get_or l i 0) known.deref.ensures.value) ∙ found known.deref.result.now i known.element-value.is in
+    let lt : i < length A = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let nz : get_or A i 0 ≡ 0 → ⊥ = λ e. known.if-deref-ne0.is (sym ev ∙ e) in
+    (λ e. absurd (true≢false (sym e)),
+     λ h. absurd (nonzero-plain md A i ok fa2 known.invariant_of-a.fit lt nz (subst (λ a. plain md a ≡ 0) known.fields_of-a.is h)))

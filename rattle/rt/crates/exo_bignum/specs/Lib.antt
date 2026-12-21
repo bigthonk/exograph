@@ -1,0 +1,105 @@
+-- What exo_bignum_rt's contracts mean. A list of limbs is a number by `number` and a list
+-- of bytes by `of_big_endian`, both from Rattle's core specs (Numbers/Limbs.antt and
+-- Numbers/Bits.antt). The rest is defined here.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, ltb, length, true, ℕ, ⊤,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from native.List use get_or
+
+-- ---- Numbers as limbs
+
+-- A bool as a number, as `b as u64` is.
+abbrev pub bit : Bool → ℕ
+bit true = 1
+bit false = 0
+
+-- The order of two numbers, as `Ord::cmp` gives it.
+abbrev pub order_of : ℕ → ℕ → Ordering
+order_of a b = cond (ltb a b) Less (cond (ltb b a) Greater Equal)
+
+-- b is the number of bits of n: the least b with n < 2^b.
+abbrev pub IsBitLength : ℕ → ℕ → Type 0
+IsBitLength n b = (n < 2 ^ b) × (0 < b → 2 ^ (b - 1) ≤ n)
+
+-- `out` holds `value` in as few limbs as it can, and no more than `max`.
+pub record IsLimbsOf (value max : ℕ) (out : List ℕ) : Type 0 where
+  pub fit : AreLimbs out
+  pub same : number out ≡ value
+  pub few : length out ≤ max
+  pub top : 0 < length out → limb_weight (length out - 1) ≤ value
+
+-- ---- The modulus
+
+-- What a contract sees of a `Modulus`.
+pub record Mod : Type 0 where
+  pub value : ℕ
+  pub limbs : ℕ
+  pub bits : ℕ
+
+abbrev pub mod_of : List ℕ → ℕ → Mod
+mod_of m bits = record { value = number m; limbs = length m; bits = bits }
+
+-- A modulus that `Modulus::new` accepts: odd, at least 3, and at most 8192 bits.
+abbrev pub IsValid : ℕ → Type 0
+IsValid n = (n % 2 ≡ 1) × (3 ≤ n) × (n < 2 ^ 8192)
+
+-- The invariant of a `Modulus`'s fields.
+pub record IsModulus (m : List ℕ) (m_inv : ℕ) (r2 : List ℕ) (bits : ℕ) : Type 0 where
+  pub fit : AreLimbs m
+  pub some : 1 ≤ length m
+  pub few : length m ≤ 128
+  pub odd : number m % 2 ≡ 1
+  pub big : 3 ≤ number m
+  pub top : limb_weight (length m - 1) ≤ number m
+  pub inverse : (get_or m 0 0 * m_inv + 1) % 2 ^ 64 ≡ 0
+  pub r2_fit : AreLimbs r2
+  pub r2_length : length r2 ≡ length m
+  pub r2_value : number r2 ≡ limb_weight (2 * length m) % number m
+  pub width : IsBitLength (number m) bits
+
+-- `md` is the modulus of the number `n`.
+pub record IsModulusOf (n : ℕ) (md : Mod) : Type 0 where
+  pub value : md.value ≡ n
+  pub valid : IsValid n
+  pub width : IsBitLength n md.bits
+  pub limbs : (limb_weight (md.limbs - 1) ≤ n) × (n < limb_weight md.limbs) × (1 ≤ md.limbs)
+
+-- What every `Modulus` meets, as a contract sees it.
+abbrev pub IsOk : Mod → Type 0
+IsOk md =
+    (md.value % 2 ≡ 1) × (3 ≤ md.value) × (md.value < limb_weight md.limbs) × (1 ≤ md.limbs)
+    × (md.limbs ≤ 128) × IsBitLength md.value md.bits
+
+abbrev pub byte_len : Mod → ℕ
+byte_len md = (md.bits + 7) / 8
+
+-- ---- Montgomery form
+
+-- R = 2^(64 n).
+abbrev pub R : Mod → ℕ
+R md = limb_weight md.limbs
+
+-- An inverse of R modulo an odd M: ((M + 1) / 2) is the inverse of 2.
+abbrev pub rinv : Mod → ℕ
+rinv md = ((md.value + 1) / 2) ^ (64 * md.limbs)
+
+-- The number that the limbs of an `Elem` stand for: e × R^-1 modulo M.
+abbrev pub plain : Mod → List ℕ → ℕ
+plain md e = number e * rinv md % md.value
+
+-- `e` is a number below M of n limbs, as each `Elem` that `md` makes is.
+abbrev pub Fits : Mod → List ℕ → Type 0
+Fits md e = (length e ≡ md.limbs) × (number e < md.value)
+
+-- r is the Montgomery product of a and b: a × b × R^-1 modulo M.
+abbrev pub IsMontProduct : Mod → ℕ → ℕ → ℕ → Type 0
+IsMontProduct md a b r = (r < md.value) × (r * R md % md.value ≡ a * b % md.value)
+
+-- One reducing step of CIOS: t2 × 2^64 is t + q × M for some word q, up to the n + 2
+-- limbs that hold it.
+abbrev pub Reduces : (M n t t2 : ℕ) → Type 0
+Reduces M n t t2 = (q : ℕ) × (q < 2 ^ 64) × (t2 * 2 ^ 64 ≡ (t + q * M) % limb_weight (n + 2))

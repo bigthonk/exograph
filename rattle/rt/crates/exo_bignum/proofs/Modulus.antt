@@ -1,0 +1,201 @@
+-- The goals of modulus.rt's helpers that the default tactic leaves: the two halves of a
+-- CIOS step, the Newton inverse, doubling and padding.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Modulus ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-mul_add_row-loop-j-init-goal, modulus-mul_add_row-loop-j-preserved-goal,
+    modulus-mul_add_row-returns-clause-room-goal, modulus-mul_add_row-returns-goal,
+    modulus-reduce_row-loop-j-init-goal, modulus-reduce_row-loop-j-preserved-goal,
+    modulus-reduce_row-returns-clause-room-goal, modulus-reduce_row-returns-goal,
+    modulus-neg_inverse-loop-step-init-goal, modulus-neg_inverse-loop-step-preserved-goal,
+    modulus-neg_inverse-returns-goal,
+    modulus-double-loop-i-init-goal, modulus-double-loop-i-preserved-goal,
+    modulus-pad-loop-v-preserved-goal
+from Rattle.exo_bignum_rt.crate.invariants.Facts use
+    doubling-start, mul-adding-start, number-snoc-zero, snoc-fits
+from Rattle.exo_bignum_rt.crate.invariants.Newton use newton-base, newton-done, newton-final, newton-step-at
+from Rattle.exo_bignum_rt.crate.invariants.Steps use
+    doubling-step, first-zero, mul-adding-end, mul-adding-step, reducing-end, reducing-start, reducing-step
+from Rattle.exo_bignum_rt.crate.invariants.Values use found, set-fits
+from native.List use get_or, get_or-eq_default, get_or-set-ne, length, length-append, length-set, set
+from std.Logic use inl, inr
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.exo_bignum_rt.specs use Reduces
+from Rattle.core.specs.Numbers.Limbs use number, value_below
+
+-- ---- mul_add_row
+
+pub modulus-mul_add_row-loop-j-init {𝓁} : modulus-mul_add_row-loop-j-init-goal {𝓁}
+modulus-mul_add_row-loop-j-init known =
+    (omega only, known.wide_bi.is,
+      mul-adding-start known.args.t.old known.args.a.now known.args.bi known.requires.0)
+
+pub modulus-mul_add_row-loop-j-preserved {𝓁} : modulus-mul_add_row-loop-j-preserved-goal {𝓁}
+modulus-mul_add_row-loop-j-preserved known =
+    let L = known.loop-j in
+    let inv = L.invariant in
+    let j = L.j in
+    let a = known.args.a.now in
+    let bi = known.args.bi in
+    let et : get_or L.t j 0 ≡ known.element-t.value = found L.t j known.element-t.is in
+    let ae : get_or a j 0 ≡ known.if-j-len.aj = elim known.if-j-len.branch [
+        inl w ↦ found a j w.element-a.is ∙ sym w.aj.is ∙ sym w.aj-is
+      | inr w ↦ get_or-eq_default a 0 {n = j} (omega only (w.if-j-len.is, known.len.ensures.value)) ∙ sym w.aj-is ] in
+    let s = known.sum.result in
+    let se : s ≡ get_or L.t j 0 + get_or a j 0 * bi + L.carry = rw (et, ae, ← known.wide_bi.is) known.sum.is in
+    let inside : j < length L.t = omega only (known.loop-j-test.is, L.t-keeps_length, known.requires.2) in
+    let step = mul-adding-step known.args.t.old L.t a bi j L.carry s inside known.sum.range se inv.2 in
+    rw (known.j.is, known.low-t.ensures.value, known.carry.is)
+      (omega only known.loop-j-test.is, inv.1, step)
+
+pub modulus-mul_add_row-returns-clause-room {𝓁} : modulus-mul_add_row-returns-clause-room-goal {𝓁}
+modulus-mul_add_row-returns-clause-room known =
+    let L = known.loop-j in
+    let n = known.args.n in
+    let once = set L.t n known.low-t-2.result in
+    rw known.end-t
+      (set-fits once (n + 1) known.high-t.result
+        (set-fits L.t n known.low-t-2.result L.invariant.2.0 known.low-t-2.range) known.high-t.range)
+
+pub modulus-mul_add_row-returns {𝓁} : modulus-mul_add_row-returns-goal {𝓁}
+modulus-mul_add_row-returns known =
+    let L = known.loop-j in
+    let inv = L.invariant in
+    let n = known.args.n in
+    let jn : L.j ≡ n = omega only (known.loop-j-test.is, inv.0) in
+    let h = inv.2 in
+    let at_n = rw jn at h in
+    let et : get_or L.t n 0 ≡ known.element-t.value = found L.t n known.element-t.is in
+    let se : known.sum.result ≡ get_or L.t n 0 + L.carry = rw et known.sum.is in
+    rw (known.end-t, known.low-t-2.ensures.value, known.high-t.ensures.value)
+      (mul-adding-end known.args.t.old L.t known.args.a.now known.args.bi n L.carry known.sum.result
+        known.requires.2 se at_n)
+
+-- ---- reduce_row
+
+pub modulus-reduce_row-loop-j-init {𝓁} : modulus-reduce_row-loop-j-init-goal {𝓁}
+modulus-reduce_row-loop-j-init known =
+    let T = known.args.t.old in
+    let m = known.args.m.now in
+    let t0 = known.element-t.value in
+    let m0 = known.element-m.value in
+    let mi = known.args.m_inv in
+    let et : get_or T 0 0 ≡ t0 = found T 0 known.element-t.is in
+    let em : get_or m 0 0 ≡ m0 = found m 0 known.element-m.is in
+    let q = known.q.result in
+    let h : (m0 * mi + 1) % 2 ^ 64 ≡ 0 = rw (← em) known.requires.4 in
+    let exact : known.first.result % 2 ^ 64 ≡ 0 =
+      rw (known.first.is, known.q.is, known.wrapping_mul.ensures.value) (first-zero t0 m0 mi h) in
+    let sum : known.first.result ≡ get_or T 0 0 + q * get_or m 0 0 = rw (et, em) known.first.is in
+    let start = reducing-start T m q known.first.result known.requires.2 known.requires.0 sum exact known.first.range in
+    (omega only, omega only (known.requires.2, known.len-n.ensures.value), known.len-n.ensures.value,
+      omega only (known.q.is, known.wrapping_mul.range), rw known.carry.is start)
+
+pub modulus-reduce_row-loop-j-preserved {𝓁} : modulus-reduce_row-loop-j-preserved-goal {𝓁}
+modulus-reduce_row-loop-j-preserved known =
+    let L = known.loop-j in
+    let inv = L.invariant in
+    let j = L.j in
+    let m = known.args.m.now in
+    let T = known.args.t.old in
+    let q = known.q.result in
+    let s = known.sum.result in
+    let et : get_or L.t j 0 ≡ known.element-t-2.value = found L.t j known.element-t-2.is in
+    let em : get_or m j 0 ≡ known.element-m-2.value = found m j known.element-m-2.is in
+    let jj : j - 1 + 1 ≡ j = omega only inv.0 in
+    let se : s ≡ get_or L.t (j - 1 + 1) 0 + q * get_or m (j - 1 + 1) 0 + L.carry = rw (jj, et, em) known.sum.is in
+    let room : j - 1 + 2 ≤ length m = omega only (inv.0, inv.2, known.loop-j-test.is) in
+    let step = reducing-step T L.t m q (j - 1) L.carry s room known.requires.3 known.sum.range se inv.4 in
+    let e2 : j + 1 - 1 ≡ j - 1 + 1 = omega only inv.0 in
+    rw (known.j.is, known.low-t.ensures.value, known.carry-2.is, e2)
+      (omega only, omega only known.loop-j-test.is, inv.2, inv.3, step)
+
+pub modulus-reduce_row-returns-clause-room {𝓁} : modulus-reduce_row-returns-clause-room-goal {𝓁}
+modulus-reduce_row-returns-clause-room known =
+    let L = known.loop-j in
+    let inv = L.invariant in
+    let n = known.len-n.result in
+    let low = known.low-t-2.result in
+    let top = known.wrapping_add-t.result in
+    let once = set L.t (n - 1) low in
+    rw known.end-t
+      (set-fits once n top (set-fits L.t (n - 1) low inv.4.0 known.low-t-2.range) known.wrapping_add-t.range,
+        length-set once n top ∙ length-set L.t (n - 1) low ∙ inv.4.1)
+
+pub modulus-reduce_row-returns {𝓁} : modulus-reduce_row-returns-goal {𝓁}
+modulus-reduce_row-returns known =
+    let L = known.loop-j in
+    let inv = L.invariant in
+    let m = known.args.m.now in
+    let T = known.args.t.old in
+    let n = known.len-n.result in
+    let s = known.sum.result in
+    let low = known.low-t-2.result in
+    let jn : L.j ≡ n = omega only (known.loop-j-test.is, inv.1) in
+    let h = inv.4 in
+    let at_n = rw jn at h in
+    let lm : length m ≡ n = sym known.len-n.ensures.value in
+    let et : get_or L.t n 0 ≡ known.element-t-2.value = found L.t n known.element-t-2.is in
+    let se : s ≡ get_or L.t n 0 + L.carry = rw et known.sum.is in
+    let e4 : get_or L.t (n + 1) 0 ≡ known.element-t-4.value =
+      sym (get_or-set-ne L.t (n - 1) (n + 1) low 0 (λ e. omega only e))
+        ∙ found (set L.t (n - 1) low) (n + 1) known.element-t-4.is in
+    let topis : known.wrapping_add-t.result ≡ (get_or L.t (n + 1) 0 + s / 2 ^ 64) % 2 ^ 64 =
+      rw (e4, ← known.high.ensures.value) known.wrapping_add-t.ensures.value in
+    let t2 = set (set L.t (n - 1) (s % 2 ^ 64)) n known.wrapping_add-t.result in
+    let r = reducing-end T L.t m n known.q.result L.carry s known.wrapping_add-t.result
+      lm (omega only (known.requires.2, lm)) (omega only (known.requires.3, lm)) inv.3 se topis at_n in
+    rw (known.end-t, known.low-t-2.ensures.value)
+      (subst (λ k. Reduces (number m) k (number T) (value_below t2 (k + 1))) (sym lm) r)
+
+-- ---- neg_inverse
+
+pub modulus-neg_inverse-loop-step-init {𝓁} : modulus-neg_inverse-loop-step-init-goal {𝓁}
+modulus-neg_inverse-loop-step-init known = (omega only, newton-base known.args.m0 known.requires)
+
+pub modulus-neg_inverse-loop-step-preserved {𝓁} : modulus-neg_inverse-loop-step-preserved-goal {𝓁}
+modulus-neg_inverse-loop-step-preserved known =
+    let L = known.loop-step in
+    let inv = L.invariant in
+    rw (known.step.is, known.wrapping_mul-x.ensures.value, known.wrapping_sub.ensures.value,
+        known.wrapping_mul.ensures.value)
+      (omega only known.loop-step-test.is, newton-step-at known.args.m0 L.x L.step inv.1)
+
+pub modulus-neg_inverse-returns {𝓁} : modulus-neg_inverse-returns-goal {𝓁}
+modulus-neg_inverse-returns known =
+    let L = known.loop-step in
+    let inv = L.invariant in
+    let done = newton-done known.args.m0 L.x L.step (omega only (known.loop-step-test.is, inv.0)) inv.1 in
+    rw known.wrapping_neg.ensures.value (newton-final known.args.m0 L.x done known.ranges-loop-step.x)
+
+-- ---- double
+
+pub modulus-double-loop-i-init {𝓁} : modulus-double-loop-i-init-goal {𝓁}
+modulus-double-loop-i-init known = (omega only, doubling-start known.args.x.old known.requires)
+
+pub modulus-double-loop-i-preserved {𝓁} : modulus-double-loop-i-preserved-goal {𝓁}
+modulus-double-loop-i-preserved known =
+    let L = known.loop-i in
+    let inv = L.invariant in
+    let i = L.i in
+    let ev : get_or L.x i 0 ≡ known.element-x.value = found L.x i known.element-x.is in
+    let inside : i < length L.x = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let step = doubling-step known.args.x.old L.x i L.carry inside inv.1 in
+    let limb = get_or L.x i 0 * 2 % 2 ^ 64 + L.carry in
+    rw (known.i.is, known.next.is, ← ev)
+      (omega only (length-set L.x i limb, inside), step)
+
+-- ---- pad
+
+pub modulus-pad-loop-v-preserved {𝓁} : modulus-pad-loop-v-preserved-goal {𝓁}
+modulus-pad-loop-v-preserved known =
+    let L = known.loop-v in
+    let inv = L.invariant in
+    rw known.push.ensures.value
+      (snoc-fits L.v inv.0,
+        omega only (length-append L.v [ 0 ], known.len.ensures.value, known.loop-v-test.is),
+        number-snoc-zero L.v ∙ inv.2)

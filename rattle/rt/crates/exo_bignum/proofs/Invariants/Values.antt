@@ -1,0 +1,183 @@
+-- The value of a list of limbs, and the steps that work on it one limb at a time. The
+-- first lemmas are adapted from Rattle's library proofs (Numbers/Floats/Limbs.antt and
+-- Numbers/Elementary/Nearest/Limbs.antt, Apache-2.0), which other crates can't import.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from native.Decide use dec_le, le_ind
+from std.Logic use inl, inr, ◌⊎◌
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, get_or-replicate,
+    get_or-set-ne, get_or-set_same, length, length-replicate, length-set, replicate, set
+from native.Nat use
+    add-mul-div_left, add-mul-mod_self_left, div-eq_of_lt, mod-eq_of_lt, mul-le-mul_right, mul_assoc,
+    mul_comm, mul_left_comm, ne_of_gt, pow-add, zero-add
+from native.Bits use two-pow-pos
+from native.Numerals use add-one
+from std.List use List
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub zeros : (n i : ℕ) → get_or {A = ℕ} (replicate n 0) i 0 ≡ 0
+zeros n i = grind only (get_or-replicate, get_or-eq_default, length-replicate)
+
+pub found : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+found xs i there = grind only (there, get_elem?-eq-get_or, get_elem?-eq-none)
+
+pub limb_weight-zero : limb_weight 0 ≡ 1
+unfolding limb_weight
+limb_weight-zero = refl
+
+pub limb_weight-add : (i j : ℕ) → limb_weight (i + j) ≡ limb_weight i * limb_weight j
+unfolding limb_weight
+limb_weight-add i j = pow-add (2 ^ 64) i j
+
+pub limb_weight-suc : (i : ℕ) → limb_weight (i + 1) ≡ limb_weight i * 2 ^ 64
+unfolding limb_weight
+limb_weight-suc i = pow-add (2 ^ 64) i 1
+
+pub weight_in_bits : (i : ℕ) → limb_weight i ≡ 2 ^ (64 * i)
+unfolding limb_weight
+weight_in_bits zero = refl
+weight_in_bits (suc i) =
+    let bits : 64 * suc i ≡ 64 * i + 64 = omega only in
+    rw (bits, pow-add 2 (64 * i) 64, ← weight_in_bits i) (omega only)
+
+pub value_below-zero : (xs : List ℕ) → value_below xs 0 ≡ 0
+unfolding value_below
+value_below-zero _ = refl
+
+pub value_below-suc : (xs : List ℕ) (i : ℕ)
+    → value_below xs (i + 1) ≡ value_below xs i + get_or xs i 0 * limb_weight i
+unfolding value_below
+value_below-suc _ i = rw (add-one i)
+
+pub value_below_same : (xs ys : List ℕ) (n : ℕ)
+    → ((i : ℕ) → i < n → get_or xs i 0 ≡ get_or ys i 0)
+    → value_below xs n ≡ value_below ys n
+unfolding value_below
+value_below_same _ _ zero _ = refl
+value_below_same xs ys (suc n) agree =
+    rw (agree n (omega only), value_below_same xs ys n λ i inside. agree i (omega only inside))
+
+pub value_below-set : (xs : List ℕ) (i v : ℕ)
+    → i < length xs
+    → value_below (set xs i v) (i + 1) ≡ value_below xs i + v * limb_weight i
+value_below-set xs i v inside =
+    let untouched =
+      value_below_same (set xs i v) xs i λ k lower. get_or-set-ne xs i k v 0 (ne_of_gt lower) in
+    rw (value_below-suc (set xs i v) i, untouched, get_or-set_same xs i v 0 inside)
+
+pub value_below_zeros : (xs : List ℕ) (n m : ℕ)
+    → ((i : ℕ) → n ≤ i → get_or xs i 0 ≡ 0)
+    → n ≤ m
+    → value_below xs m ≡ value_below xs n
+unfolding value_below
+value_below_zeros xs n m empty =
+    le_ind (λ i. value_below xs i ≡ value_below xs n) refl
+      (λ i past so_far. rw (empty i past) (omega only so_far)) m
+
+pub value_fits : (xs : List ℕ) (n : ℕ) → AreLimbs xs → value_below xs n < limb_weight n
+unfolding value_below limb_weight
+value_fits _ zero _ = omega only
+value_fits xs (suc n) fit =
+    omega only (value_fits xs n fit, mul-le-mul_right (limb_weight n) (fit n))
+
+-- Writing limb i of a list changes its value by the difference at weight i.
+pub changed : (now : List ℕ) (i limb : ℕ) → i < length now
+    → number (set now i limb) + get_or now i 0 * limb_weight i ≡ number now + limb * limb_weight i
+changed now i limb inside = rw length-set (up_to (length now) (omega only inside))
+  where
+    up_to : (n : ℕ)
+        → i + 1 ≤ n
+        → value_below (set now i limb) n + get_or now i 0 * limb_weight i
+          ≡ value_below now n + limb * limb_weight i
+    up_to =
+        le_ind {n = i + 1}
+          (λ n.
+            value_below (set now i limb) n + get_or now i 0 * limb_weight i
+            ≡ value_below now n + limb * limb_weight i)
+          (omega only (value_below-set now i limb inside, value_below-suc now i, 
+            value_below_same (set now i limb) now i λ k lower. get_or-set-ne now i k limb 0 (ne_of_gt lower)))
+          λ n past h.
+            unfold value_below in
+            rw (get_or-set-ne now i n limb 0 λ e. omega only (e, past)) (omega only h)
+
+pub set-fits : (now : List ℕ) (i limb : ℕ) → AreLimbs now → limb < 2 ^ 64 → AreLimbs (set now i limb)
+set-fits now i limb fit small j = grind only (fit j, small, get_or-set-ne, get_or-set_same, get_or-eq_default, length-set)
+
+-- One more in the top limb outweighs all the limbs under it.
+pub value_below_less : (xs ys : List ℕ) (i : ℕ)
+    → AreLimbs xs
+    → get_or xs i 0 < get_or ys i 0
+    → value_below xs (i + 1) < value_below ys (i + 1)
+value_below_less xs ys i fit top =
+    rw (value_below-suc xs i, value_below-suc ys i)
+      (omega only (value_fits xs i fit, mul-le-mul_right (limb_weight i) top))
+
+-- Limbs that agree from i up to k add the same to both values.
+pub value_below_agree : (xs ys : List ℕ) (i k : ℕ)
+    → ((j : ℕ) → i ≤ j → j < k → get_or xs j 0 ≡ get_or ys j 0)
+    → i ≤ k
+    → value_below xs k + value_below ys i ≡ value_below ys k + value_below xs i
+unfolding value_below
+value_below_agree xs ys i k agree le =
+    le_ind {n = i} (λ n. ((j : ℕ) → i ≤ j → j < n → get_or xs j 0 ≡ get_or ys j 0)
+        → value_below xs n + value_below ys i ≡ value_below ys n + value_below xs i)
+      (λ _. omega only)
+      (λ n past h same.
+        let below = h λ j low high. same j low (omega only high) in
+        let top = same n past (omega only) in
+        rw top (omega only below))
+      k le agree
+
+-- The limb at k is the k-th digit, base 2^64, of the value of more limbs.
+pub limb-digit : (xs : List ℕ) (k n : ℕ) → AreLimbs xs → k < n
+    → value_below xs n / limb_weight k % 2 ^ 64 ≡ get_or xs k 0
+limb-digit xs k n fit inside =
+    let w_pos : 0 < limb_weight k = rw (weight_in_bits k) (two-pow-pos (64 * k)) in
+    let base : value_below xs (k + 1) / limb_weight k % 2 ^ 64 ≡ get_or xs k 0 =
+      let low = value_fits xs k fit in
+      rw (value_below-suc xs k, mul_comm (get_or xs k 0) (limb_weight k),
+          add-mul-div_left (value_below xs k) (get_or xs k 0) w_pos, div-eq_of_lt low)
+        (rw (zero-add (get_or xs k 0)) (mod-eq_of_lt (fit k))) in
+    le_ind {n = k + 1} (λ n. value_below xs n / limb_weight k % 2 ^ 64 ≡ get_or xs k 0)
+      base
+      (λ m past so_far.
+        let parts : limb_weight m ≡ limb_weight k * (2 ^ 64 * limb_weight (m - k - 1)) =
+          let e1 : limb_weight m ≡ limb_weight (k + (m - k - 1 + 1)) = ap limb_weight (omega only past) in
+          e1 ∙ limb_weight-add k (m - k - 1 + 1)
+            ∙ ap (λ x. limb_weight k * x) (limb_weight-suc (m - k - 1) ∙ mul_comm _ _) in
+        let shift : value_below xs (suc m) / limb_weight k
+            ≡ value_below xs m / limb_weight k + 2 ^ 64 * (get_or xs m 0 * limb_weight (m - k - 1)) =
+          let swap : get_or xs m 0 * (limb_weight k * (2 ^ 64 * limb_weight (m - k - 1)))
+              ≡ limb_weight k * (2 ^ 64 * (get_or xs m 0 * limb_weight (m - k - 1))) =
+            grind only (mul_assoc, mul_comm, mul_left_comm) in
+          rw (ap (value_below xs) {x = suc m} {y = m + 1} (omega only), value_below-suc xs m, parts, swap)
+            (add-mul-div_left (value_below xs m) _ w_pos) in
+        rw shift (add-mul-mod_self_left _ (2 ^ 64) _ ∙ so_far))
+      n (omega only inside)
+
+-- The parity of a number is its lowest limb's.
+pub number-parity : (xs : List ℕ) → number xs % 2 ≡ get_or xs 0 0 % 2
+number-parity xs =
+  let cases : (1 ≤ length xs) ⊎ (length xs < 1) = omega only in
+  elim cases [
+    inl nonempty ↦ from_one (length xs) nonempty
+  | inr empty_ ↦
+      let empty : length xs ≡ 0 = omega only empty_ in
+      rw (empty, get_or-eq_default xs 0 {n = 0} (omega only empty), value_below-zero xs) ]
+  where
+    from_one : (n : ℕ) → 1 ≤ n → value_below xs n % 2 ≡ get_or xs 0 0 % 2
+    from_one =
+        le_ind {n = 1} (λ n. value_below xs n % 2 ≡ get_or xs 0 0 % 2)
+          (rw (value_below-suc xs 0, value_below-zero xs, limb_weight-zero) (ap (λ x. x % 2) (omega only)))
+          (λ m past so_far.
+            let even : limb_weight m ≡ 2 * (2 ^ 63 * limb_weight (m - 1)) =
+              let e1 : limb_weight m ≡ limb_weight (m - 1 + 1) = ap limb_weight (omega only past) in
+              let e2 : limb_weight (m - 1) * 2 ^ 64 ≡ 2 * (2 ^ 63 * limb_weight (m - 1)) = omega only in
+              e1 ∙ limb_weight-suc (m - 1) ∙ e2 in
+            rw (ap (value_below xs) {x = suc m} {y = m + 1} (omega only), value_below-suc xs m, even)
+              (let swap : get_or xs m 0 * (2 * (2 ^ 63 * limb_weight (m - 1)))
+                   ≡ 2 * (get_or xs m 0 * (2 ^ 63 * limb_weight (m - 1))) = grind only (mul_left_comm) in
+               rw swap (add-mul-mod_self_left _ 2 _ ∙ so_far)))

@@ -1,0 +1,193 @@
+-- Reading big-endian bytes into limbs: where byte i from the end lands, and what that
+-- adds.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.exo_bignum_rt.crate.invariants.Values use weight_in_bits, changed, limb-digit, value_below_zeros, value_below-zero, value_fits, zeros
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use of_big_endian-cons-le
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use two-pow-eight
+from native.Bits use two-pow-pos, two-pow-le-two-pow
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_or, get_or-eq_default, length, length-drop, length-replicate, replicate, set
+from std.List use [], ◌∷◌
+from native.Nat use pow-suc, min-eq_left, div-lt_iff_lt-mul, mod-le, pow-add, mul_assoc, add-mul, mul-le-mul_right,
+    add-mul-div_left, add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, mod-lt, mul_comm, mul_left_comm, zero-mod
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+-- Too many bytes for max limbs: the value outweighs them all.
+pub too-many : (max bytes v : ℕ) → 8 * max < bytes → 256 ^ (bytes - 1) ≤ v → limb_weight max ≤ v
+too-many max bytes v many top =
+    let le : 2 ^ (64 * max) ≤ 2 ^ (8 * (bytes - 1)) =
+      two-pow-le-two-pow (64 * max) (8 * (bytes - 1)) (omega only many) in
+    let e = two-pow-eight (bytes - 1) in
+    let w = weight_in_bits max in
+    omega only (le, e, top, w)
+
+-- The top limb is in use: it starts at or under the top byte.
+pub top-limb : (bytes v : ℕ) → 0 < (bytes + 7) / 8 → 256 ^ (bytes - 1) ≤ v
+    → limb_weight ((bytes + 7) / 8 - 1) ≤ v
+top-limb bytes v pos top =
+    let le : 2 ^ (64 * ((bytes + 7) / 8 - 1)) ≤ 2 ^ (8 * (bytes - 1)) =
+      two-pow-le-two-pow (64 * ((bytes + 7) / 8 - 1)) (8 * (bytes - 1)) (omega only pos) in
+    let e = two-pow-eight (bytes - 1) in
+    let w = weight_in_bits ((bytes + 7) / 8 - 1) in
+    omega only (le, e, top, w)
+
+-- Byte i from the end weighs 256^i: bit 8 × (i % 8) of limb i / 8.
+pub byte-weight : (i : ℕ) → 256 ^ i ≡ 2 ^ (8 * (i % 8)) * limb_weight (i / 8)
+byte-weight i =
+    sym (two-pow-eight i)
+      ∙ ap (λ e. 2 ^ e) {x = 8 * i} {y = 8 * (i % 8) + 64 * (i / 8)} (omega only)
+      ∙ pow-add 2 (8 * (i % 8)) (64 * (i / 8))
+      ∙ ap (λ x. 2 ^ (8 * (i % 8)) * x) (sym (weight_in_bits (i / 8)))
+
+-- Under 256^i, the bits of limb i / 8 from 8 × (i % 8) up are still 0.
+pub slot-free : (out : List ℕ) (i : ℕ) → AreLimbs out → i / 8 < length out → number out < 256 ^ i
+    → get_or out (i / 8) 0 < 2 ^ (8 * (i % 8))
+slot-free out i fit inside small =
+    let w = limb_weight (i / 8) in
+    let s = 2 ^ (8 * (i % 8)) in
+    let wpos : 0 < w = omega only (weight_in_bits (i / 8), two-pow-pos (64 * (i / 8))) in
+    let under : number out < s * w = omega only (small, byte-weight i) in
+    let q : number out / w < s = (div-lt_iff_lt-mul wpos).1 (omega only under) in
+    let digit : number out / w % 2 ^ 64 ≡ get_or out (i / 8) 0 = limb-digit out (i / 8) (length out) fit inside in
+    omega only (digit, mod-le (number out / w) (2 ^ 64), q)
+
+-- A byte added in the free bits keeps the limb under 2^64.
+pub slot-sum : (old byte r : ℕ) → r < 8 → old < 2 ^ (8 * r) → byte < 256
+    → old + byte * 2 ^ (8 * r) < 2 ^ 64
+slot-sum old byte r small o b =
+    let s = 2 ^ (8 * r) in
+    let up : 2 ^ (8 * r + 8) ≤ 2 ^ 64 = two-pow-le-two-pow (8 * r + 8) 64 (omega only small) in
+    let e : 2 ^ (8 * r + 8) ≡ s * 2 ^ 8 = pow-add 2 (8 * r) 8 in
+    let b2 : byte ≤ 255 = omega only b in
+    let m : byte * s ≤ 255 * s = mul-le-mul_right s b2 in
+    omega only (up, e, m, o)
+
+-- Adding byte i from the end adds byte × 256^i.
+pub reading-step : (out : List ℕ) (i byte : ℕ) → i / 8 < length out
+    → number (set out (i / 8) (get_or out (i / 8) 0 + byte * 2 ^ (8 * (i % 8))))
+      ≡ number out + byte * 256 ^ i
+reading-step out i byte inside =
+    let w = limb_weight (i / 8) in
+    let old = get_or out (i / 8) 0 in
+    let s = 2 ^ (8 * (i % 8)) in
+    let ch = changed out (i / 8) (old + byte * s) inside in
+    let expand : (old + byte * s) * w ≡ old * w + byte * (s * w) =
+      add-mul old (byte * s) w ∙ ap (λ x. old * w + x) (mul_assoc byte s w) in
+    let b2 : byte * 256 ^ i ≡ byte * (s * w) = ap (λ x. byte * x) (byte-weight i) in
+    omega only (ch, expand, b2)
+
+-- ---- limbs_of
+
+-- A leading zero byte adds nothing.
+pub drop-zero-step : (be : List ℕ) (s : ℕ) → s < length be → get_or be s 0 ≡ 0
+    → of_big_endian (drop (s + 1) be) ≡ of_big_endian (drop s be)
+drop-zero-step be s lt z =
+    let rest = drop (suc s) be in
+    let e1 : of_big_endian (drop s be) ≡ get_or be s 0 * 256 ^ length rest + of_big_endian rest =
+      ap of_big_endian (drop-eq-get_or-cons be s 0 lt) in
+    let e2 : get_or be s 0 * 256 ^ length rest + of_big_endian rest ≡ 0 * 256 ^ length rest + of_big_endian rest =
+      ap (λ x. x * 256 ^ length rest + of_big_endian rest) z in
+    let e3 : of_big_endian (drop (s + 1) be) ≡ of_big_endian rest =
+      ap (λ k. of_big_endian (drop k be)) {x = s + 1} {y = suc s} (omega only) in
+    omega only (e1, e2, e3)
+
+-- A leading byte that is not 0 weighs at least its place.
+pub lead-weight : (be : List ℕ) (s : ℕ) → s < length be → 1 ≤ get_or be s 0
+    → 256 ^ (length be - s - 1) ≤ of_big_endian (drop s be)
+lead-weight be s lt top =
+    let x = get_or be s 0 in
+    let rest = drop (suc s) be in
+    let e1 : of_big_endian (drop s be) ≡ of_big_endian (x ∷ rest) = ap of_big_endian (drop-eq-get_or-cons be s 0 lt) in
+    let len : length rest ≡ length be - s - 1 = length-drop (suc s) be ∙ omega only in
+    let le = of_big_endian-cons-le x rest in
+    let p : 256 ^ length rest ≡ 256 ^ (length be - s - 1) = ap (λ k. 256 ^ k) len in
+    let m : 1 * 256 ^ length rest ≤ x * 256 ^ length rest = mul-le-mul_right (256 ^ length rest) top in
+    omega only (e1, le, p, m)
+
+-- The bytes from the end, one more.
+pub reading-value-step : (be : List ℕ) (i : ℕ) → i < length be
+    → of_big_endian (drop (length be - (i + 1)) be)
+      ≡ get_or be (length be - 1 - i) 0 * 256 ^ i + of_big_endian (drop (length be - i) be)
+reading-value-step be i lt =
+    let k = length be - 1 - i in
+    let rest = drop (suc k) be in
+    let e1 : of_big_endian (drop k be) ≡ get_or be k 0 * 256 ^ length rest + of_big_endian rest =
+      ap of_big_endian (drop-eq-get_or-cons be k 0 (omega only lt)) in
+    let len : length rest ≡ i = length-drop (suc k) be ∙ omega only lt in
+    let e2 : drop (length be - (i + 1)) be ≡ drop k be = ap (λ j. drop j be) {x = length be - (i + 1)} {y = k} (omega only lt) in
+    let e3 : drop (suc k) be ≡ drop (length be - i) be = ap (λ j. drop j be) {x = suc k} {y = length be - i} (omega only lt) in
+    ap of_big_endian e2 ∙ e1
+      ∙ ap (λ t. get_or be k 0 * 256 ^ t + of_big_endian rest) len
+      ∙ ap (λ r. get_or be k 0 * 256 ^ i + of_big_endian r) e3
+
+-- Zero limbs.
+pub zeros-number : (n : ℕ) → number (replicate n 0) ≡ 0
+zeros-number n =
+    let all = value_below_zeros (replicate n 0) 0 (length (replicate n 0)) (λ k _. zeros n k) (omega only) in
+    all ∙ value_below-zero (replicate n 0)
+
+pub zeros-fit : (n : ℕ) → AreLimbs (replicate n 0)
+zeros-fit n k = rw (zeros n k) (omega only)
+
+pub nothing-read : (be : List ℕ) → of_big_endian (drop (length be - 0) be) ≡ 0
+nothing-read be = ap of_big_endian (drop_of_length-le be {i = length be - 0} (omega only))
+
+-- `div_ceil b 8`.
+pub div-ceil-eight : (b : ℕ) → b / 8 + min 1 (b % 8) ≡ (b + 7) / 8
+div-ceil-eight b =
+    let cases : (b % 8 ≡ 0) ⊎ (1 ≤ b % 8) = omega only in
+    elim cases [
+        inl z ↦ rw z (omega only z)
+      | inr p ↦ let m : min 1 (b % 8) ≡ 1 = min-eq_left {n = 1} {m = b % 8} p in rw m (omega only p) ]
+
+-- One more byte keeps the value below 256^(i + 1).
+pub read-bound : (v byte i : ℕ) → v < 256 ^ i → byte < 256 → v + byte * 256 ^ i < 256 ^ (i + 1)
+read-bound v byte i small b =
+    let p : 256 ^ (i + 1) ≡ 256 ^ i * 256 = ap (λ k. 256 ^ k) {x = i + 1} {y = suc i} (omega only) ∙ pow-suc 256 i in
+    let b2 : byte ≤ 255 = omega only b in
+    let m : byte * 256 ^ i ≤ 255 * 256 ^ i = mul-le-mul_right (256 ^ i) b2 in
+    omega only (p, m, small)
+
+-- ---- Writing bytes out of limbs
+
+-- A byte of the low 64 bits of Q, below bit 64, is that byte of Q.
+pub low-byte : (Q r : ℕ) → r < 8 → Q % 2 ^ 64 / 2 ^ (8 * r) % 256 ≡ Q / 2 ^ (8 * r) % 256
+low-byte Q r small =
+    let a = 2 ^ (8 * r) in
+    let c = 2 ^ (56 - 8 * r) in
+    let H = Q / 2 ^ 64 in
+    let L = Q % 2 ^ 64 in
+    let e : 2 ^ 64 ≡ a * (256 * c) =
+      ap (λ k. 2 ^ k) {x = 64} {y = 8 * r + (8 + (56 - 8 * r))} (omega only small)
+        ∙ pow-add 2 (8 * r) (8 + (56 - 8 * r)) ∙ ap (λ y. a * y) (pow-add 2 8 (56 - 8 * r)) in
+    let split : Q ≡ L + a * (256 * (c * H)) =
+      sym (div-add-mod Q (2 ^ 64)) ∙ grind only (e, mul_assoc, mul_comm, mul_left_comm) in
+    let q : Q / a ≡ L / a + 256 * (c * H) = ap (λ x. x / a) split ∙ add-mul-div_left L (256 * (c * H)) {y = a} (two-pow-pos (8 * r)) in
+    sym (ap (λ x. x % 256) q ∙ add-mul-mod_self_left (L / a) 256 (c * H))
+
+-- Byte i of the number that the limbs p stand for, the lowest first, from its limb.
+pub limb-byte : (p : List ℕ) (i : ℕ) → AreLimbs p
+    → get_or p (i / 8) 0 / 2 ^ (8 * (i % 8)) % 256 ≡ number p / 2 ^ (8 * i) % 256
+limb-byte p i fit =
+    let k = i / 8 in
+    let r = i % 8 in
+    let Q = number p / limb_weight k in
+    let cases : (k < length p) ⊎ (length p ≤ k) = omega only in
+    let g : get_or p k 0 ≡ Q % 2 ^ 64 = elim cases [
+        inl lt ↦ sym (limb-digit p k (length p) fit lt)
+      | inr ge ↦
+          let w : limb_weight (length p) ≤ limb_weight k =
+            rw (weight_in_bits (length p), weight_in_bits k) (two-pow-le-two-pow (64 * length p) (64 * k) (omega only ge)) in
+          let q0 : Q ≡ 0 = div-eq_of_lt (omega only (value_fits p (length p) fit, w)) in
+          get_or-eq_default p 0 {n = k} ge ∙ sym (ap (λ x. x % 2 ^ 64) q0 ∙ zero-mod (2 ^ 64)) ] in
+    let rs : r < 8 = mod-lt i {m = 8} (omega only) in
+    let wi : 2 ^ (8 * i) ≡ limb_weight k * 2 ^ (8 * r) =
+      ap (λ x. 2 ^ x) {x = 8 * i} {y = 64 * k + 8 * r} (omega only (div-add-mod i 8))
+        ∙ pow-add 2 (64 * k) (8 * r) ∙ ap (λ y. y * 2 ^ (8 * r)) (sym (weight_in_bits k)) in
+    let d : number p / 2 ^ (8 * i) ≡ Q / 2 ^ (8 * r) =
+      ap (λ x. number p / x) wi ∙ sym (div-div-eq-div-mul (number p) (limb_weight k) (2 ^ (8 * r))) in
+    ap (λ x. x / 2 ^ (8 * r) % 256) g ∙ low-byte Q r rs ∙ sym (ap (λ x. x % 256) d)

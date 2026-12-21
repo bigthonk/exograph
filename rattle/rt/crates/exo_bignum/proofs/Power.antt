@@ -1,0 +1,186 @@
+-- The goals of pow (square and multiply over the exponent's bits, from the top) and
+-- inverse_prime (the bytes of m - 2, then pow).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Power ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-pow-loop-bit-preserved-goal, modulus-impl-Modulus-pow-loop-i-preserved-goal,
+    modulus-impl-Modulus-pow-returns-goal,
+    modulus-impl-Modulus-inverse_prime-loop-i-init-goal, modulus-impl-Modulus-inverse_prime-loop-i-preserved-goal,
+    modulus-impl-Modulus-inverse_prime-returns-goal
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use length-big_endian, of_big_endian-append, of_big_endian-big_endian, of_big_endian-snoc, take-snoc
+from Rattle.exo_bignum_rt.crate.invariants.Math use bits-step, mul-step, sq-step
+from Rattle.exo_bignum_rt.crate.invariants.Values use found, limb_weight-suc, limb_weight-zero, value_below-suc, value_below-zero, value_below_zeros, value_fits
+from Rattle.exo_bignum_rt.specs use Fits, bit, plain
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from native.List use get_or, get_or-eq_default, length, length-append, take, take_of_length-le
+from native.Nat use add-mul, div-one, mod-eq_of_lt, mod-lt, mul_assoc, mul_comm, mul_left_comm
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A bit that is not 1 is 0.
+zero-of : (v : ℕ) → v % 2 ≢ 1 → v % 2 ≡ 0
+zero-of v h =
+    let small = mod-lt v {m = 2} (omega only) in
+    let cases : (v % 2 ≡ 0) ⊎ (v % 2 ≡ 1) = omega only small in
+    elim cases [ inl z ↦ z | inr o ↦ absurd (h o) ]
+
+pub modulus-impl-Modulus-pow-loop-bit-preserved {𝓁} : modulus-impl-Modulus-pow-loop-bit-preserved-goal {𝓁}
+modulus-impl-Modulus-pow-loop-bit-preserved known =
+    let md = known.args.self.now in
+    let M = md.value in
+    let exp = known.args.exp.now in
+    let b = plain md known.args.base.now in
+    let Lb = known.loop-bit in
+    let B = Lb.bit in
+    let i = known.loop-i.i in
+    let inv = Lb.invariant in
+    let T = of_big_endian (take i exp) in
+    let g = get_or exp i 0 in
+    let E = T * 2 ^ (8 - B) + g / 2 ^ B in
+    let gx : g ≡ known.element-exp.value = found exp i known.element-exp.is in
+    let bs = bits-step T g B known.loop-bit-test.is inv.1 in
+    rw known.bit.is
+      (inv.0, omega only (inv.1, known.loop-bit-test.is),
+        λ fb.
+          let r = inv.2 fb in
+          let m1 = known.mul-acc.ensures.value r.0 r.0 in
+          let m1v = m1.1 in
+          let p1a = rw r.1 at m1v in
+          let p1 : plain md known.mul-acc.result ≡ b ^ (2 * E) % M = p1a ∙ sq-step M b E in
+          elim known.if-exp-eq1.branch [
+            inl w ↦
+              let is0 = w.if-exp-eq1.is in
+              let d1 : g / 2 ^ (B - 1) % 2 ≡ 1 = rw (known.bit.is, ← gx) at is0 in
+              let m2 = w.mul-acc-then-exp-eq1.ensures.value m1.0 fb in
+              let m2v = m2.1 in
+              let p2a = rw p1 at m2v in
+              let p2 : plain md w.mul-acc-then-exp-eq1.result ≡ b ^ (2 * E + 1) % M = p2a ∙ mul-step M b (2 * E) in
+              (subst (Fits md) (sym w.acc-is) m2.0,
+                ap (plain md) w.acc-is ∙ p2 ∙ ap (λ e. b ^ e % M) (omega only (bs, d1)))
+          | inr w ↦
+              let is0 = w.if-exp-eq1.is in
+              let n1 : g / 2 ^ (B - 1) % 2 ≢ 1 = rw (known.bit.is, ← gx) at is0 in
+              let d0 = zero-of (g / 2 ^ (B - 1)) n1 in
+              (subst (Fits md) (sym w.acc-is) m1.0,
+                ap (plain md) w.acc-is ∙ p1 ∙ ap (λ e. b ^ e % M) (omega only (bs, d0))) ])
+
+pub modulus-impl-Modulus-pow-loop-i-preserved {𝓁} : modulus-impl-Modulus-pow-loop-i-preserved-goal {𝓁}
+modulus-impl-Modulus-pow-loop-i-preserved known =
+    let md = known.args.self.now in
+    let M = md.value in
+    let exp = known.args.exp.now in
+    let b = plain md known.args.base.now in
+    let Lb = known.loop-bit in
+    let B = Lb.bit in
+    let i = known.loop-i.i in
+    let inv = Lb.invariant in
+    let T = of_big_endian (take i exp) in
+    let g = get_or exp i 0 in
+    let e0 : B ≡ 0 = omega only known.loop-bit-test.is in
+    let ex : T * 2 ^ (8 - B) + g / 2 ^ B ≡ of_big_endian (take (i + 1) exp) =
+      ap (λ k. T * 2 ^ (8 - k) + g / 2 ^ k) e0 ∙ ap (λ y. T * 256 + y) (div-one g)
+        ∙ sym (ap of_big_endian (take-snoc exp i inv.0) ∙ of_big_endian-snoc (take i exp) g) in
+    rw known.i.is
+      (omega only (inv.0, known.i.is),
+        λ fb. let r = inv.2 fb in (r.0, r.1 ∙ ap (λ e. b ^ e % M) ex))
+
+pub modulus-impl-Modulus-pow-returns {𝓁} : modulus-impl-Modulus-pow-returns-goal {𝓁}
+modulus-impl-Modulus-pow-returns known fb =
+    let exp = known.args.exp.now in
+    let inv = known.loop-i.invariant in
+    let all : take known.loop-i.i exp ≡ exp = take_of_length-le exp (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    let r = inv.1 fb in
+    (r.0, r.1 ∙ ap (λ l. plain known.args.self.now known.args.base.now ^ of_big_endian l % known.args.self.now.value) all)
+
+-- ---- inverse_prime
+
+-- Subtracting 2 from a number of at least 3 does not borrow.
+no-borrow : (br : Bool) (x M W : ℕ) → x + 2 ≡ M + bit br * W → x < W → 3 ≤ M → x + 2 ≡ M
+no-borrow true x M W e small big = absurd (omega only (e, small, big))
+no-borrow false x M W e small big = omega only e
+
+-- The value of [2] in L ≥ 1 limbs.
+two-value : (L : ℕ) → 1 ≤ L → value_below (2 ∷ []) L ≡ 2
+two-value L h =
+    let z = value_below_zeros (2 ∷ []) 1 L (λ j k. get_or-eq_default (2 ∷ []) 0 {n = j} k) h in
+    let one : value_below (2 ∷ []) (0 + 1) ≡ value_below (2 ∷ []) 0 + get_or (2 ∷ []) 0 0 * limb_weight 0 = value_below-suc (2 ∷ []) 0 in
+    omega only (z, one, value_below-zero (2 ∷ []), limb_weight-zero)
+
+pub modulus-impl-Modulus-inverse_prime-loop-i-init {𝓁} : modulus-impl-Modulus-inverse_prime-loop-i-init-goal {𝓁}
+modulus-impl-Modulus-inverse_prime-loop-i-init known =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let inv = known.invariant_of-self.valid in
+    let c0 : known.clone-exp.result ≡ m = equal_clones m known.clone-exp.result known.clone-exp.ensures.value in
+    let d = known.deref_mut in
+    let X = known.borrow-deref_mut.new in
+    let old : d.result.old ≡ m = d.ensures.before ∙ c0 in
+    let lenOld : length d.result.old ≡ length m = ap length old in
+    let lenX : length X ≡ length m = sym (ap length d.ensures.after) ∙ d.range-last_length ∙ lenOld in
+    let fitX : AreLimbs X = subst AreLimbs d.ensures.after known.sub_in_place.ensures.room in
+    let sv = known.sub_in_place.ensures.value in
+    let two : value_below (2 ∷ []) (length d.result.old) ≡ 2 = two-value (length d.result.old) (omega only (lenOld, inv.some)) in
+    let e : number X + 2 ≡ number m + bit known.sub_in_place.result * limb_weight (length m) =
+      omega only (sv, two, ap number d.ensures.after, ap number old, ap (λ k. bit known.sub_in_place.result * limb_weight k) lenOld) in
+    let xs : number X < limb_weight (length m) = omega only (value_fits X (length X) fitX, ap limb_weight lenX) in
+    let ex = no-borrow known.sub_in_place.result (number X) (number m) (limb_weight (length m)) e xs inv.big in
+    let L = known.len-i.result in
+    let lx : L ≡ length X = known.len-i.ensures.value in
+    let be0 = known.with_capacity-be.ensures.value in
+    (fitX, lenX, ex, omega only lx, rw be0 (omega only lx),
+      rw be0 (ap (λ y. 0 * limb_weight L + y) (ap (value_below X) lx) ∙ omega only))
+
+pub modulus-impl-Modulus-inverse_prime-loop-i-preserved {𝓁} : modulus-impl-Modulus-inverse_prime-loop-i-preserved-goal {𝓁}
+modulus-impl-Modulus-inverse_prime-loop-i-preserved known =
+    let X = known.borrow-deref_mut.new in
+    let L = known.loop-i in
+    let i = L.i in
+    let inv = L.invariant in
+    let k = i - 1 in
+    let x = known.element-value.value in
+    let gx : get_or X k 0 ≡ x = rw known.deref.ensures.value at (found known.deref.result.now k known.element-value.is) in
+    let bytes = known.to_be_bytes-bytes in
+    let bb : bytes.result ≡ big_endian 8 x = bytes.ensures.value in
+    let newbe : known.borrow-extend_from_slice.new ≡ L.be ++ big_endian 8 x =
+      equal_appends known.extend_from_slice.ensures.value ∙ ap (λ l. L.be ++ l) bb in
+    let B = of_big_endian L.be in
+    let w = limb_weight k in
+    let ki : k + 1 ≡ i = omega only known.loop-i-test.is in
+    let lwi : limb_weight i ≡ w * 2 ^ 64 = ap limb_weight (sym ki) ∙ limb_weight-suc k in
+    let vbi : value_below X i ≡ value_below X k + x * w =
+      ap (value_below X) (sym ki) ∙ value_below-suc X k ∙ ap (λ y. value_below X k + y * w) gx in
+    let obe : of_big_endian (L.be ++ big_endian 8 x) ≡ B * 2 ^ 64 + x =
+      of_big_endian-append L.be (big_endian 8 x) ∙ ap (λ n. B * 256 ^ n + of_big_endian (big_endian 8 x)) (length-big_endian 8 x)
+        ∙ ap (λ y. B * 2 ^ 64 + y) (of_big_endian-big_endian 8 x ∙ mod-eq_of_lt known.ranges-value.value) in
+    let spread : (B * 2 ^ 64 + x) * w ≡ B * (w * 2 ^ 64) + x * w =
+      add-mul (B * 2 ^ 64) x w ∙ ap (λ y. y + x * w) (grind only (mul_assoc, mul_comm, mul_left_comm)) in
+    let value : of_big_endian known.borrow-extend_from_slice.new * w + value_below X k ≡ number X =
+      omega only (ap (λ l. of_big_endian l * w) newbe, ap (λ y. y * w) obe, spread, ap (λ y. B * y) lwi, vbi, inv.5) in
+    let lenbe : length known.borrow-extend_from_slice.new ≡ 8 * (length X - k) =
+      ap length newbe ∙ length-append L.be (big_endian 8 x) ∙ ap (λ n. length L.be + n) (length-big_endian 8 x)
+        ∙ omega only (inv.4, inv.3, known.loop-i-test.is) in
+    rw known.i.is (inv.0, inv.1, inv.2, omega only (inv.3), lenbe, value)
+
+pub modulus-impl-Modulus-inverse_prime-returns {𝓁} : modulus-impl-Modulus-inverse_prime-returns-goal {𝓁}
+modulus-impl-Modulus-inverse_prime-returns known fa =
+    let fs = known.fields_of-self in
+    let md = known.args.self.now in
+    let mv : md.value ≡ number fs.m = ap (λ d. d.value) fs.is in
+    let X = known.borrow-deref_mut.new in
+    let L = known.loop-i in
+    let inv = L.invariant in
+    let i0 : L.i ≡ 0 = omega only known.loop-i-test.is in
+    let v0 = inv.5 in
+    let v1 : of_big_endian L.be * limb_weight 0 + value_below X 0 ≡ number X = rw i0 at v0 in
+    let be : of_big_endian L.be ≡ md.value - 2 =
+      omega only (v1, ap (λ y. of_big_endian L.be * y) limb_weight-zero, value_below-zero X, inv.2, mv) in
+    let p = known.pow.ensures.value fa in
+    let ed : of_big_endian known.deref-2.result.now ≡ md.value - 2 = ap of_big_endian known.deref-2.ensures.value ∙ be in
+    (p.0, p.1 ∙ ap (λ e. plain md known.args.a.now ^ e % md.value) ed)

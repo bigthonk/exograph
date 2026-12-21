@@ -1,0 +1,179 @@
+-- Facts that the proofs of the functions use: bit lengths, comparisons, padding.
+
+from Prim.Native.Nat use min, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.exo_bignum_rt.specs use IsBitLength, bit
+from Rattle.exo_bignum_rt.crate.invariants.Steps use IsAddingIn, IsDoubling, IsMulAdding, IsSubtractingIn, add-carry, sub-borrow
+from native.Bool use leb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true, ◌||◌
+from Rattle.exo_bignum_rt.crate.invariants.Reading use zeros-number
+from Rattle.exo_bignum_rt.crate.invariants.Values use changed, limb_weight-zero, zeros, value_below_less, value_below_agree, value_below_same, value_below_zeros, value_below-zero, value_below-suc, value_fits, weight_in_bits
+from native.Bits use log2_self-le, lt-log2_self
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append, length-replicate, replicate, set
+from std.List use [], ◌++◌, ◌∷◌
+from native.Nat use min-eq_left, mul-le-mul_right, mul-mod-mod, pow-add, pow-suc, add-mul, one-mul, mul_comm
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+-- Limbs that are 0 from i up have the value of the first i.
+pub zero-above : (xs : List ℕ) (i : ℕ) → i ≤ length xs
+    → ((k : ℕ) → i ≤ k → get_or xs k 0 ≡ 0) → number xs ≡ value_below xs i
+zero-above xs i le z = value_below_zeros xs i (length xs) z le
+
+-- All limbs 0: no bits.
+pub bits-none : (xs : List ℕ) (i : ℕ) → i ≤ 0
+    → ((k : ℕ) → i ≤ k → get_or xs k 0 ≡ 0) → IsBitLength (number xs) 0
+bits-none xs i none z =
+    let e = value_below_zeros xs 0 (length xs) (λ k _. z k (omega only none)) (omega only) in
+    let e0 = value_below-zero xs in
+    (omega only (e, e0), λ h. omega only h)
+
+-- The top limb that is not 0, and its bit length, give the number's.
+pub bits-top : (xs : List ℕ) (i top lz : ℕ) → AreLimbs xs → 0 < i → i ≤ length xs
+    → ((k : ℕ) → i ≤ k → get_or xs k 0 ≡ 0)
+    → get_or xs (i - 1) 0 ≡ top → 0 < top
+    → log2 top + 1 + lz ≡ 64
+    → IsBitLength (number xs) ((i - 1) * 64 + (64 - lz))
+bits-top xs i top lz fit pos le z is nz width =
+    let j = i - 1 in
+    let w = limb_weight j in
+    let L = log2 top in
+    let whole : number xs ≡ value_below xs j + top * w =
+      zero-above xs i le z ∙ ap (value_below xs) {x = i} {y = j + 1} (omega only pos)
+        ∙ value_below-suc xs j ∙ ap (λ t. value_below xs j + t * w) is in
+    let low = value_fits xs j fit in
+    let ww : w ≡ 2 ^ (64 * j) = weight_in_bits j in
+    let lo = log2_self-le top nz in
+    let hi : top < 2 ^ (L + 1) =
+      rw (ap (λ e. 2 ^ e) {x = L + 1} {y = suc L} (omega only)) (lt-log2_self top) in
+    let hi2 : top + 1 ≤ 2 ^ (L + 1) = omega only hi in
+    let up : (top + 1) * w ≤ 2 ^ (L + 1) * w = mul-le-mul_right w hi2 in
+    let down : 2 ^ L * w ≤ top * w = mul-le-mul_right w lo in
+    let spread : (top + 1) * w ≡ top * w + w = add-mul top 1 w ∙ ap (λ t. top * w + t) (one-mul w) in
+    let p1 : 2 ^ (64 * j + (L + 1)) ≡ w * 2 ^ (L + 1) = pow-add 2 (64 * j) (L + 1) ∙ ap (λ t. t * 2 ^ (L + 1)) (sym ww) in
+    let p0 : 2 ^ (64 * j + L) ≡ w * 2 ^ L = pow-add 2 (64 * j) L ∙ ap (λ t. t * 2 ^ L) (sym ww) in
+    let c1 : w * 2 ^ (L + 1) ≡ 2 ^ (L + 1) * w = mul_comm w (2 ^ (L + 1)) in
+    let c0 : w * 2 ^ L ≡ 2 ^ L * w = mul_comm w (2 ^ L) in
+    let b1 : (i - 1) * 64 + (64 - lz) ≡ 64 * j + (L + 1) = omega only (width, pos) in
+    let b0 : (i - 1) * 64 + (64 - lz) - 1 ≡ 64 * j + L = omega only (width, pos) in
+    (rw b1 (omega only (whole, low, up, spread, p1, c1)),
+      λ _. rw b0 (omega only (whole, down, p0, c0)))
+
+-- Limbs that agree from i up to m, and differ at i - 1, compare as limb i - 1 does.
+pub top-differs : (xs ys : List ℕ) (i m : ℕ) → AreLimbs xs → 0 < i → i ≤ m
+    → ((j : ℕ) → i ≤ j → j < m → get_or xs j 0 ≡ get_or ys j 0)
+    → get_or xs (i - 1) 0 < get_or ys (i - 1) 0
+    → value_below xs m < value_below ys m
+top-differs xs ys i m fit pos le agree lt =
+    let less = value_below_less xs ys (i - 1) fit lt in
+    let same = value_below_agree xs ys i m agree le in
+    let e : i - 1 + 1 ≡ i = omega only pos in
+    omega only (less, same, ap (value_below xs) e, ap (value_below ys) e)
+
+-- Limbs that agree below i, from 0 up to m, give equal values.
+pub all-agree : (xs ys : List ℕ) (i m : ℕ) → i ≤ 0
+    → ((j : ℕ) → i ≤ j → j < m → get_or xs j 0 ≡ get_or ys j 0)
+    → value_below xs m ≡ value_below ys m
+all-agree xs ys i m none agree = value_below_same xs ys m (λ j lt. agree j (omega only none) lt)
+
+-- `b as u64`.
+pub bit-cond : (b : Bool) → cond b 1 0 ≡ bit b
+bit-cond true = refl
+bit-cond false = refl
+
+-- `x.overflowing_sub(y)`, then the borrow in: a word of `a -= b`.
+pub sub-word : (x y c d1 d2 : ℕ) (o1 o2 b b2 : Bool) → x < 2 ^ 64 → y < 2 ^ 64
+    → c ≡ bit b → d1 ≡ (x + 2 ^ 64 - y) % 2 ^ 64 → o1 ≡ ltb x y
+    → d2 ≡ (d1 + 2 ^ 64 - c) % 2 ^ 64 → o2 ≡ ltb d1 c → b2 ≡ (o1 || o2)
+    → d2 + y + bit b ≡ x + bit b2 * 2 ^ 64
+sub-word x y c d1 d2 o1 o2 b b2 xs ys ce d1e o1e d2e o2e b2e =
+    rw (b2e, o1e, o2e, d2e, d1e, ce) (sub-borrow x y b xs ys)
+
+-- `x.overflowing_add(y)`, then the carry in: a word of `a += b`.
+pub add-word : (x y c s1 s2 : ℕ) (o1 o2 b b2 : Bool) → x < 2 ^ 64 → y < 2 ^ 64
+    → c ≡ bit b → s1 ≡ (x + y) % 2 ^ 64 → o1 ≡ leb (2 ^ 64) (x + y)
+    → s2 ≡ (s1 + c) % 2 ^ 64 → o2 ≡ leb (2 ^ 64) (s1 + c) → b2 ≡ (o1 || o2)
+    → s2 + bit b2 * 2 ^ 64 ≡ x + y + bit b
+add-word x y c s1 s2 o1 o2 b b2 xs ys ce s1e o1e s2e o2e b2e =
+    rw (b2e, o1e, o2e, s2e, s1e, ce) (add-carry x y b xs ys)
+
+-- The `||` of two flags, from the branches that compute it.
+pub or-true : (o1 o2 : Bool) → o1 ≡ true → true ≡ (o1 || o2)
+or-true o1 o2 e = rw e refl
+pub or-second : (o1 o2 : Bool) → o1 ≡ false → o2 ≡ true → true ≡ (o1 || o2)
+or-second o1 o2 e f = rw (e, f) refl
+pub or-false : (o1 o2 : Bool) → o1 ≡ false → o2 ≡ false → false ≡ (o1 || o2)
+or-false o1 o2 e f = rw (e, f) refl
+
+pub subtracting-start : (a b : List ℕ) → AreLimbs a → IsSubtractingIn a a b 0 false
+subtracting-start a b fit = (fit, refl, omega only, omega only (value_below-zero b))
+
+pub adding-start : (a b : List ℕ) → AreLimbs a → IsAddingIn a a b 0 false
+adding-start a b fit = (fit, refl, omega only, omega only (value_below-zero b))
+
+pub mul-adding-start : (t a : List ℕ) (bi : ℕ) → AreLimbs t → IsMulAdding t t a bi 0 0
+mul-adding-start t a bi fit =
+    let z : value_below a 0 * bi ≡ 0 * bi = ap (λ x. x * bi) (value_below-zero a) in
+    (fit, refl, omega only, λ k _. refl, omega only z)
+
+pub doubling-start : (x : List ℕ) → AreLimbs x → IsDoubling x x 0 0
+doubling-start x fit = (fit, refl, omega only, λ k _. refl, omega only (value_below-zero x))
+
+-- A zero limb on top changes nothing.
+pub number-snoc-zero : (xs : List ℕ) → number (xs ++ [ 0 ]) ≡ number xs
+number-snoc-zero xs =
+    let n = length xs in
+    let len : length (xs ++ [ 0 ]) ≡ n + 1 = length-append xs [ 0 ] in
+    let below = value_below_same (xs ++ [ 0 ]) xs n (λ i lt. get_or-append xs [ 0 ] 0 i lt) in
+    let top : get_or (xs ++ [ 0 ]) n 0 ≡ 0 = get_or-append_right xs [ 0 ] 0 n (omega only) ∙ zero-at (n - n) in
+    rw len (rw (value_below-suc (xs ++ [ 0 ]) n, below, top) (omega only))
+  where
+    zero-at : (k : ℕ) → get_or {A = ℕ} [ 0 ] k 0 ≡ 0
+    zero-at zero = refl
+    zero-at (suc k) = refl
+
+pub snoc-fits : (xs : List ℕ) → AreLimbs xs → AreLimbs (xs ++ [ 0 ])
+snoc-fits xs fit i =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega only in
+    elim cases [
+        inl lt ↦ rw (get_or-append xs [ 0 ] 0 i lt) (fit i)
+      | inr ge ↦ rw (get_or-append_right xs [ 0 ] 0 i ge) (some-zero (i - length xs)) ]
+  where
+    some-zero : (k : ℕ) → get_or {A = ℕ} [ 0 ] k 0 < 2 ^ 64
+    some-zero zero = omega only
+    some-zero (suc k) = omega only
+
+-- What `below` returns, for two numbers of as many limbs.
+pub below-value : (x y : List ℕ) (b : Bool) → length x ≡ length y
+    → b ≡ ltb (value_below x (min (length x) (length y))) (value_below y (min (length x) (length y)))
+    → (b ≡ false → number y ≤ number x) × (b ≡ true → number x < number y)
+below-value x y b same e =
+    let mn : min (length x) (length y) ≡ length x = min-eq_left {n = length x} {m = length y} (omega only same) in
+    let ey : value_below y (length x) ≡ number y = ap (value_below y) same in
+    let e2 : b ≡ ltb (number x) (number y) = rw (mn, ey) at e in
+    (λ f. (ltb-eq-false_iff (number x) (number y)).0 (sym e2 ∙ f),
+     λ t. (ltb-eq-true_iff (number x) (number y)).0 (sym e2 ∙ t))
+
+-- R^2's start: 1 in the lowest of n zero limbs.
+pub set-one : (n : ℕ) → 1 ≤ n → number (set (replicate n 0) 0 1) ≡ 1
+set-one n h =
+    let inside : 0 < length (replicate n 0) = rw (length-replicate {A = ℕ} n 0) (omega only h) in
+    omega only (changed (replicate n 0) 0 1 inside, ap (λ y. y * limb_weight 0) (zeros n 0), zeros-number n, limb_weight-zero)
+
+-- Doubling a power of 2 modulo M.
+pub pow-double : (M s : ℕ) → 2 * (2 ^ s % M) % M ≡ 2 ^ (s + 1) % M
+pow-double M s = mul-mod-mod 2 (2 ^ s) M ∙ ap (λ y. y % M) (omega only (pow-suc 2 s))
+
+-- v in the lowest of n zero limbs.
+pub set-low : (n v : ℕ) → 1 ≤ n → number (set (replicate n 0) 0 v) ≡ v
+set-low n v h =
+    let inside : 0 < length (replicate n 0) = rw (length-replicate {A = ℕ} n 0) (omega only h) in
+    omega only (changed (replicate n 0) 0 v inside, ap (λ y. y * limb_weight 0) (zeros n 0), zeros-number n,
+      ap (λ y. v * y) limb_weight-zero, limb_weight-zero)
+
+-- The value of one limb is that limb.
+pub one-limb : (xs : List ℕ) → length xs ≡ 1 → number xs ≡ get_or xs 0 0
+one-limb xs one =
+    let e : value_below xs (0 + 1) ≡ value_below xs 0 + get_or xs 0 0 * limb_weight 0 = value_below-suc xs 0 in
+    omega only (ap (value_below xs) one, e, value_below-zero xs, ap (λ y. get_or xs 0 0 * y) limb_weight-zero)

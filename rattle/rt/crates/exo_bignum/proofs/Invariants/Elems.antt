@@ -1,0 +1,95 @@
+-- What the arithmetic on `Elem`s comes to, in the terms of the specs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.exo_bignum_rt.specs use Fits, IsMontProduct, IsOk, Mod, R, bit, plain, rinv
+from Rattle.exo_bignum_rt.crate.invariants.Math use add-plain, mont-plain, plain-zero, r-rinv, sub-plain, to-mont
+from Rattle.exo_bignum_rt.crate.invariants.Steps use select-sub, selected-mod, sub-mod
+from Rattle.exo_bignum_rt.crate.invariants.Values use limb-digit, limb_weight-add, value_below_zeros, value_below-zero
+from native.List use get_or, get_or-eq_default, length
+from native.Nat use mod-eq_of_lt, zero-div, zero-mod, zero-mul
+from std.Bool use Bool, false, true, true≢false
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌, ◌≢◌
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ok-inv : (md : Mod) → IsOk md → R md * rinv md % md.value ≡ 1
+ok-inv md ok = r-rinv md.value md.limbs ok.0 (omega only ok.1)
+
+-- mont_mul's contract, at the limbs that its slices hold.
+pub mont-use : (md : Mod) (a b A B r : List ℕ) → a ≡ A → b ≡ B → Fits md A → Fits md B
+    → ((length a ≤ md.limbs) → (number a < md.value) → (length b ≤ md.limbs)
+       → IsMontProduct md (number a) (number b) (number r))
+    → IsMontProduct md (number A) (number B) (number r)
+mont-use md a b A B r ea eb fa fb h =
+    let h2 = h (rw ea (omega only fa.0)) (rw ea fa.1) (rw eb (omega only fb.0)) in
+    rw (ea, eb) at h2
+
+-- A Montgomery product of two elements is their product.
+pub mul-math : (md : Mod) (A B r : List ℕ) → IsOk md → length r ≡ md.limbs
+    → IsMontProduct md (number A) (number B) (number r)
+    → Fits md r × (plain md r ≡ plain md A * plain md B % md.value)
+mul-math md A B r ok len prod =
+    ((len, prod.0), mont-plain md.value (R md) (rinv md) (number A) (number B) (number r) (ok-inv md ok) prod.1)
+
+-- a + b, less m when it carried or is not below m.
+pub add-select : (M wn A B O r : ℕ) (c br : Bool) → A < M → B < M → M < wn → O < wn → r < wn
+    → O + bit c * wn ≡ A + B
+    → (((c ≡ true) ⊎ (M ≤ O)) × (r + M ≡ O + bit br * wn)) ⊎ ((c ≡ false) × (O < M) × (r ≡ O))
+    → (r < M) × (r ≡ (A + B) % M)
+add-select M wn A B O r c br sa sb room so sr split which = elim which [
+    inl taken ↦
+      let cond2 : (1 ≤ bit c) ⊎ (M ≤ O) = elim taken.0 [ inl e ↦ inl (rw e (omega only)) | inr le ↦ inr le ] in
+      let e = select-sub M wn (A + B) O (bit c) r br (sym split) so (omega only (sa, sb)) room cond2 taken.1 sr in
+      let small : r < M = omega only (e, sa, sb) in
+      (small, selected-mod M (A + B) r (inr e) small)
+  | inr kept ↦
+      let z : bit c * wn ≡ 0 * wn = ap (λ x. x * wn) (rw kept.0 refl) in
+      let e : r ≡ A + B = omega only (kept.2, split, z) in
+      let small : r < M = omega only (kept.2, kept.1) in
+      (small, selected-mod M (A + B) r (inl e) small) ]
+
+-- a - b, plus m when it borrowed.
+pub sub-math : (md : Mod) (A B : List ℕ) (o r : ℕ) (br c : Bool) → IsOk md → Fits md A → Fits md B
+    → o < limb_weight md.limbs → r < limb_weight md.limbs
+    → o + number B ≡ number A + bit br * limb_weight md.limbs
+    → (br ≡ true → r + bit c * limb_weight md.limbs ≡ o + md.value)
+    → (br ≡ false → r ≡ o)
+    → (r < md.value) × ((r * rinv md % md.value + plain md B) % md.value ≡ plain md A)
+sub-math md A B o r br c ok fa fb so sr diff added kept =
+    let (small, h) = sub-mod md.value (limb_weight md.limbs) (number A) (number B) o r br c fa.1 fb.1 ok.2 so sr diff added kept in
+    (small, sub-plain md.value (rinv md) (number A) (number B) r h)
+
+-- A limb that is not 0 makes the number not 0.
+pub limb-nonzero : (xs : List ℕ) (i : ℕ) → AreLimbs xs → i < length xs → get_or xs i 0 ≢ 0 → number xs ≢ 0
+limb-nonzero xs i fit lt nz z =
+    let d = limb-digit xs i (length xs) fit lt in
+    nz (sym d ∙ ap (λ v. v / limb_weight i % 2 ^ 64) z ∙ ap (λ v. v % 2 ^ 64) (zero-div (limb_weight i)) ∙ zero-mod (2 ^ 64))
+
+-- No limb that is not 0: the element stands for 0.
+pub zero-plain : (md : Mod) (A : List ℕ) → ((k : ℕ) → k < length A → get_or A k 0 ≡ 0) → plain md A ≡ 0
+zero-plain md A z =
+    let all : (k : ℕ) → 0 ≤ k → get_or A k 0 ≡ 0 = λ k _.
+      let cases : (k < length A) ⊎ (length A ≤ k) = omega only in
+      elim cases [ inl lt ↦ z k lt | inr ge ↦ get_or-eq_default A 0 {n = k} ge ] in
+    let n0 : number A ≡ 0 = value_below_zeros A 0 (length A) all (omega only) ∙ value_below-zero A in
+    ap (λ v. v * rinv md % md.value) n0 ∙ ap (λ v. v % md.value) (zero-mul (rinv md)) ∙ zero-mod md.value
+
+-- A limb that is not 0: the element does not stand for 0.
+pub nonzero-plain : (md : Mod) (A : List ℕ) (i : ℕ) → IsOk md → Fits md A → AreLimbs A → i < length A
+    → get_or A i 0 ≢ 0 → plain md A ≢ 0
+nonzero-plain md A i ok fa fit lt nz h =
+    limb-nonzero A i fit lt nz (plain-zero md.value (R md) (rinv md) (number A) (ok-inv md ok) fa.1 h)
+
+-- A Montgomery product with R^2 modulo M, of a number below M, stands for that number.
+pub into-mont : (md : Mod) (L r2 r : List ℕ) → IsOk md → number r2 ≡ limb_weight (2 * md.limbs) % md.value
+    → number L < md.value → length r ≡ md.limbs
+    → IsMontProduct md (number L) (number r2) (number r)
+    → Fits md r × (plain md r ≡ number L)
+into-mont md L r2 r ok r2v small len prod =
+    let RR : limb_weight (2 * md.limbs) ≡ R md * R md =
+      ap limb_weight {x = 2 * md.limbs} {y = md.limbs + md.limbs} (omega only) ∙ limb_weight-add md.limbs md.limbs in
+    let h : number r * R md % md.value ≡ number L * (R md * R md % md.value) % md.value =
+      rw (r2v, RR) at prod.1 in
+    ((len, prod.0),
+      to-mont md.value (R md) (rinv md) (number L) (number r) (ok-inv md ok) h ∙ mod-eq_of_lt small)

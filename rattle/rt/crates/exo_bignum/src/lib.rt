@@ -1,0 +1,48 @@
+//! exo_bignum_rt: arithmetic modulo an odd number, in Montgomery form, for checking RSA and
+//! ECDSA signatures. The native Rattle rewrite of `//rust/crates/exo_bignum` (issue #10).
+//!
+//! **For public values only.** Signature checks handle no secret: the key, the message
+//! and the signature are all public. So nothing here is constant-time: comparisons and
+//! exponentiation branch on the values, exactly as in the Rust twin. Do not use it with a
+//! private key.
+//!
+//! Numbers are little-endian vectors of 64-bit limbs, all of the modulus's length.
+//! Products are 128-bit. Every function of the arithmetic (`limbs` and `modulus`, so all
+//! of the API but `BigError`'s `Display`) is `#[total]`: none panics or loops on any
+//! input, and the contracts say what each one computes, in terms of `specs/` (NOTES.md).
+
+#![targets("x86_64-linux")]
+
+mod limbs;
+mod modulus;
+
+pub use modulus::{Elem, Modulus};
+
+/// The largest modulus accepted, in bits. RSA keys in certificates are at most 8192 bits.
+pub const MAX_BITS: usize = 8192;
+
+/// MAX_BITS / 64, written out: proofs see a constant's value, not its expression.
+const MAX_LIMBS: usize = 128;
+
+/// Why a number or a modulus was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BigError {
+    /// The modulus is even, below 3, or longer than [`MAX_BITS`].
+    BadModulus,
+    /// A number is not below the modulus.
+    OutOfRange,
+}
+
+impl std::fmt::Display for BigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BigError::BadModulus => f.write_str("modulus is even, too small or too long"),
+            BigError::OutOfRange => f.write_str("number is not below the modulus"),
+        }
+    }
+}
+
+impl std::error::Error for BigError {}
+
+#[cfg(test)]
+mod tests;

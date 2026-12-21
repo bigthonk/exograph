@@ -1,0 +1,106 @@
+-- The goals of r_squared: R^2 modulo m, by doubling 1 and keeping it below m.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Square ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-r_squared-loop-step-init-goal, modulus-r_squared-loop-step-preserved-goal, modulus-r_squared-returns-goal
+from Rattle.exo_bignum_rt.crate.proofs.Mont use pos
+from Rattle.exo_bignum_rt.crate.invariants.Facts use below-value, pow-double, set-one
+from Rattle.exo_bignum_rt.crate.invariants.Reading use zeros-fit
+from Rattle.exo_bignum_rt.crate.invariants.Steps use doubled-mod, select-sub
+from Rattle.exo_bignum_rt.crate.invariants.Values use set-fits, value_fits, weight_in_bits
+from Rattle.exo_bignum_rt.specs use bit
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from native.List use length, length-set, replicate, set
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub modulus-r_squared-loop-step-init {𝓁} : modulus-r_squared-loop-step-init-goal {𝓁}
+modulus-r_squared-loop-step-init known =
+    let m = known.args.m.now in
+    let n = known.len-n.result in
+    let v = known.vec!from_zero-x in
+    let d = known.deref_mut in
+    let x0 : d.result.old ≡ replicate n 0 = d.ensures.before ∙ v.ensures.elements in
+    let X = known.borrow-deref_mut.new in
+    let xe : X ≡ set (replicate n 0) 0 1 = sym d.ensures.after ∙ known.end-value ∙ ap (λ l. set l 0 1) x0 in
+    let nm : n ≡ length m = known.len-n.ensures.value in
+    let one : number X ≡ 1 = ap number xe ∙ set-one n (omega only (known.requires.1, nm)) in
+    (subst AreLimbs (sym xe) (set-fits (replicate n 0) 0 1 (zeros-fit n) (omega only)),
+      ap length xe ∙ length-set (replicate n 0) 0 1 ∙ sym (ap length v.ensures.elements) ∙ v.ensures.len ∙ nm,
+      nm, omega only known.doublings.is, omega only,
+      one ∙ sym (mod-eq_of_lt {m = number m} (omega only known.requires.3)))
+
+pub modulus-r_squared-loop-step-preserved {𝓁} : modulus-r_squared-loop-step-preserved-goal {𝓁}
+modulus-r_squared-loop-step-preserved known =
+    let m = known.args.m.now in
+    let M = number m in
+    let L = known.loop-step in
+    let inv = L.invariant in
+    let s = L.step in
+    let X = L.x in
+    let n = known.len-n.result in
+    let wn = limb_weight (length m) in
+    let d2 = known.deref_mut-2 in
+    let dc = known.double-carry in
+    let c = dc.result in
+    let Y = known.borrow-deref_mut-2.new in
+    let lenOld : length d2.result.old ≡ length m = ap length d2.ensures.before ∙ inv.1 in
+    let lenY : length Y ≡ length m = sym (ap length d2.ensures.after) ∙ dc.ensures.room.1 ∙ lenOld in
+    let fitY : AreLimbs Y = subst AreLimbs d2.ensures.after dc.ensures.room.0 in
+    let mpos : 0 < M = omega only known.requires.3 in
+    let x0 = number X in
+    let xS : x0 < M = omega only (inv.5, mod-lt (2 ^ s) {m = M} mpos) in
+    let o = number Y in
+    let split : o + c * wn ≡ x0 + x0 =
+      omega only (dc.ensures.value, ap number d2.ensures.after, ap number d2.ensures.before,
+        ap (λ k. c * limb_weight k) lenOld) in
+    let mS : M < wn = value_fits m (length m) known.requires.0 in
+    let oS : o < wn = omega only (value_fits Y (length Y) fitY, ap limb_weight lenY) in
+    let lenYm : length Y ≡ length m = lenY in
+    let r = known.after-if-carry-ne0.x in
+    let picked : AreLimbs r × (length r ≡ length m) × ((number r ≡ x0 + x0) ⊎ (number r + M ≡ x0 + x0)) × (number r < M) =
+      elim known.after-if-carry-ne0.branch [
+        inl w ↦
+          let dmt = w.deref_mut-then-not-below in
+          let sub = w.sub_in_place in
+          let lenT : length dmt.result.old ≡ length m = ap length dmt.ensures.before ∙ lenY in
+          let vm : value_below m (length dmt.result.old) ≡ M = ap (value_below m) lenT in
+          let toR : dmt.result.new ≡ r = dmt.ensures.after ∙ sym w.x-is in
+          let subeq : number r + M ≡ o + bit sub.result * wn =
+            omega only (sub.ensures.value, vm, ap number toR, ap number dmt.ensures.before,
+              ap (λ k. bit sub.result * limb_weight k) lenT) in
+          let cond : (1 ≤ c) ⊎ (M ≤ o) = elim w.after-if-carry-ne0-2.branch [
+              inl v ↦ inl (pos c v.if-carry-ne0.is)
+            | inr v ↦
+                let be = v.below.ensures.value in
+                let be2 = rw v.deref.ensures.value at be in
+                inr ((below-value Y m v.below.result lenYm be2).0 v.if-not-below.is) ] in
+          let fitR : AreLimbs r = subst AreLimbs toR sub.ensures.room in
+          let lenR : length r ≡ length m = sym (ap length toR) ∙ dmt.range-last_length ∙ lenT in
+          let rS : number r < wn = omega only (value_fits r (length r) fitR, ap limb_weight lenR) in
+          let less = select-sub M wn (x0 + x0) o c (number r) sub.result (sym split) oS (omega only xS) mS cond subeq rS in
+          (fitR, lenR, inr less, omega only (less, xS))
+      | inr w ↦
+          let be = w.below.ensures.value in
+          let be2 = rw w.deref.ensures.value at be in
+          let small : o < M = (below-value Y m w.below.result lenYm be2).1 w.if-not-below.is in
+          let same : number r ≡ o = ap number w.x-is in
+          let flat = rw w.if-carry-ne0.is at split in
+          (subst AreLimbs (sym w.x-is) fitY, ap length w.x-is ∙ lenY, inl (omega only (same, flat)), omega only (same, small)) ] in
+    let val : number r ≡ 2 ^ (s + 1) % M =
+      doubled-mod M wn x0 o c (number r) xS mS oS split picked.2 picked.3
+        ∙ ap (λ y. 2 * y % M) inv.5 ∙ pow-double M s in
+    rw known.step.is
+      (picked.0, picked.1, inv.2, inv.3, omega only (known.loop-step-test.is, known.step.is), val)
+
+pub modulus-r_squared-returns {𝓁} : modulus-r_squared-returns-goal {𝓁}
+modulus-r_squared-returns known =
+    let m = known.args.m.now in
+    let L = known.loop-step in
+    let inv = L.invariant in
+    let e : L.step ≡ 64 * (2 * length m) = omega only (inv.2, inv.3, inv.4, known.loop-step-test.is) in
+    inv.5 ∙ ap (λ k. 2 ^ k % number m) e ∙ sym (ap (λ y. y % number m) (weight_in_bits (2 * length m)))

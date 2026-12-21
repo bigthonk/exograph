@@ -1,0 +1,67 @@
+-- The invariants of the longer loops, by name.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.exo_bignum_rt.specs use Fits, Mod, byte_len, plain
+from Rattle.exo_bignum_rt.crate.invariants.Steps use IsMontLoop
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- limbs_of, reading byte i from the end: the bytes from `start` on (no leading zero)
+-- are `bytes` long and fit in `count` limbs; `out` holds the last i of them.
+abbrev pub IsReadingAt : (be : List ℕ) (max start bytes count : ℕ) (out : List ℕ) (i : ℕ) → Type 0
+IsReadingAt be max start bytes count out i =
+    (start + bytes ≡ length be) × (count ≡ (bytes + 7) / 8) × (count ≤ max)
+    × (of_big_endian (drop start be) ≡ of_big_endian be)
+    × (start < length be → 1 ≤ get_or be start 0)
+    × AreLimbs out × (length out ≡ count) × (i ≤ bytes)
+    × (number out ≡ of_big_endian (drop (length be - i) be)) × (number out < 256 ^ i)
+
+-- mont_mul after i steps: t (its first n + 1 limbs) is a × b's first i limbs plus a
+-- multiple of m, over 2^(64 i), and below 2m.
+abbrev pub IsMontLoopAt : (m a b : List ℕ) (n : ℕ) (t : List ℕ) (i : ℕ) → Type 0
+IsMontLoopAt m a b n t i =
+    AreLimbs t × (length t ≡ n + 2) × (i ≤ n) × (n ≡ length m)
+    × (value_below a n < number m
+       → IsMontLoop (number m) (value_below a n) (value_below t (n + 1)) (value_below b i) (limb_weight i))
+
+-- The first k limbs of t copied into out.
+abbrev pub IsCopying : (t out : List ℕ) (n k : ℕ) → Type 0
+IsCopying t out n k = AreLimbs out × (length out ≡ n) × (k ≤ n) × (value_below out k ≡ value_below t k)
+
+-- pow after the first i bytes of the exponent.
+abbrev pub IsPowerAt : (md : Mod) (base exp acc : List ℕ) (i : ℕ) → Type 0
+IsPowerAt md base exp acc i =
+    (i ≤ length exp)
+    × (Fits md base → Fits md acc × (plain md acc ≡ plain md base ^ of_big_endian (take i exp) % md.value))
+
+-- pow within byte i, with `bit` bits of it left.
+abbrev pub IsBitAt : (md : Mod) (base exp acc : List ℕ) (i bit : ℕ) → Type 0
+IsBitAt md base exp acc i bit =
+    (i < length exp) × (bit ≤ 8)
+    × (Fits md base
+       → Fits md acc
+         × (plain md acc
+            ≡ plain md base ^ (of_big_endian (take i exp) * 2 ^ (8 - bit) + get_or exp i 0 / 2 ^ bit) % md.value))
+
+-- elem_reduced after the first i bytes.
+abbrev pub IsHornerAt : (md : Mod) (be base acc : List ℕ) (i : ℕ) → Type 0
+IsHornerAt md be base acc i =
+    (i ≤ length be) × Fits md base × (plain md base ≡ 256 % md.value)
+    × Fits md acc × (plain md acc ≡ of_big_endian (take i be) % md.value)
+
+-- inverse_prime, gathering the bytes of exp = m - 2 from its top limb down to limb i.
+abbrev pub IsGatheringAt : (m exp be : List ℕ) (i : ℕ) → Type 0
+IsGatheringAt m exp be i =
+    AreLimbs exp × (length exp ≡ length m) × (number exp + 2 ≡ number m) × (i ≤ length exp)
+    × (length be ≡ 8 * (length exp - i))
+    × (of_big_endian be * limb_weight i + value_below exp i ≡ number exp)
+
+-- to_be_bytes, with the last i bytes written.
+abbrev pub IsWritingAt : (md : Mod) (a p : List ℕ) (len : ℕ) (out : List ℕ) (i : ℕ) → Type 0
+IsWritingAt md a p len out i =
+    (len ≡ byte_len md) × (i ≤ len) × AreLimbs p × (length p ≡ md.limbs)
+    × (Fits md a → number p ≡ plain md a)
+    × (out ≡ replicate (len - i) 0 ++ big_endian i (number p))

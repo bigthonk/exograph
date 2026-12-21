@@ -1,0 +1,89 @@
+-- Big-endian bytes as numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.Bits use two-pow-pos
+from native.List use drop, get_or, length, length-append, replicate, set, take
+from native.Nat use
+    add-mod, mul-mod, add-mul-mod_self_left, div-add-mod, mod-eq_of_lt, mod-lt, mul_assoc, mul_comm, pow-add, pow-suc,
+    pow-zero, div-div-eq-div-mul, mul-add, add-mul, mul-le-mul_left, mul-le-mul_right
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub of_big_endian-append : (xs ys : List ℕ)
+    → of_big_endian (xs ++ ys) ≡ of_big_endian xs * 256 ^ length ys + of_big_endian ys
+of_big_endian-append [] ys = omega only
+of_big_endian-append (x ∷ xs) ys =
+    let rest = of_big_endian-append xs ys in
+    let power : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
+      rw (length-append xs ys) (pow-add 256 (length xs) (length ys)) in
+    rw power (grind only (rest, mul_assoc, add-mul))
+
+pub of_big_endian-snoc : (xs : List ℕ) (x : ℕ) → of_big_endian (xs ++ [ x ]) ≡ of_big_endian xs * 256 + x
+of_big_endian-snoc xs x = of_big_endian-append xs [ x ] ∙ omega only
+
+pub length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero _ = refl
+length-big_endian (suc count) n = rw (length-big_endian count n) (omega only)
+
+pub two-pow-eight : (c : ℕ) → 2 ^ (8 * c) ≡ 256 ^ c
+two-pow-eight zero = refl
+two-pow-eight (suc c) =
+    let bits : 8 * suc c ≡ 8 * c + 8 = omega only in
+    rw (bits, pow-add 2 (8 * c) 8, pow-suc 256 c, two-pow-eight c) (omega only)
+
+-- n % (p × q) is n % p and the next digit (n / p) % q, at weight p.
+pub mod-mul-split : (n p q : ℕ) → 0 < p → 0 < q → n % (p * q) ≡ n % p + p * (n / p % q)
+mod-mul-split n p q pos_p pos_q =
+    let lo = n % p in
+    let mid = n / p % q in
+    let hi = n / p / q in
+    let whole : n ≡ (lo + p * mid) + (p * q) * hi =
+      let first = div-add-mod n p in
+      let second = div-add-mod (n / p) q in
+      omega only (first, second, ap (λ k. p * k) second, mul-add p (q * hi) mid, mul_assoc p q hi) in
+    let small : lo + p * mid < p * q =
+      let lo_small = mod-lt n {m = p} pos_p in
+      let mid_small = mod-lt (n / p) {m = q} pos_q in
+      omega only (lo_small, mul-le-mul_left p mid_small, mul-add p mid 1) in
+    rw (ap (λ k. k % (p * q)) whole) (add-mul-mod_self_left (lo + p * mid) (p * q) hi ∙ mod-eq_of_lt small)
+
+pub of_big_endian-big_endian : (count n : ℕ) → of_big_endian (big_endian count n) ≡ n % 256 ^ count
+of_big_endian-big_endian zero n = omega only
+of_big_endian-big_endian (suc count) n =
+    let p = 256 ^ count in
+    let split = mod-mul-split n p 256 (rw (← two-pow-eight count) (two-pow-pos (8 * count))) (omega only) in
+    rw (length-big_endian count n, of_big_endian-big_endian count n, two-pow-eight count, pow-suc 256 count)
+      (omega only (split, mul_comm p (n / p % 256)))
+
+-- Leading zero bytes add nothing.
+pub of_big_endian-zeros : (k : ℕ) (xs : List ℕ)
+    → ((j : ℕ) → j < k → get_or xs j 0 ≡ 0)
+    → of_big_endian xs ≡ of_big_endian (drop k xs)
+of_big_endian-zeros zero xs _ = refl
+of_big_endian-zeros (suc k) [] _ = refl
+of_big_endian-zeros (suc k) (x ∷ xs) none =
+    let first : x ≡ 0 = none 0 (omega only) in
+    let rest = of_big_endian-zeros k xs λ j inside. none (suc j) (omega only inside) in
+    rw first (omega only rest)
+
+-- The top byte counts at least its weight.
+pub of_big_endian-cons-le : (x : ℕ) (xs : List ℕ) → x * 256 ^ length xs ≤ of_big_endian (x ∷ xs)
+of_big_endian-cons-le x xs = omega only
+
+-- Writing the last zero before `ys` puts a byte in front of it.
+pub set-zeros : (k v : ℕ) (ys : List ℕ) → set (replicate (suc k) 0 ++ ys) k v ≡ replicate k 0 ++ (v ∷ ys)
+unfolding replicate set
+set-zeros zero v ys = refl
+set-zeros (suc k) v ys = rw (set-zeros k v ys)
+
+-- One more byte taken.
+pub take-snoc : (xs : List ℕ) (i : ℕ) → i < length xs → take (i + 1) xs ≡ take i xs ++ [ get_or xs i 0 ]
+take-snoc [] i h = absurd (omega only h)
+take-snoc (x ∷ xs) zero h = refl
+take-snoc (x ∷ xs) (suc i) h =
+    ap (λ k. take k (x ∷ xs)) {x = suc i + 1} {y = suc (i + 1)} (omega only) ∙ ap (λ l. x ∷ l) (take-snoc xs i (omega only h))
+
+-- Horner's step, modulo M.
+pub horner-mod : (M a b : ℕ) → ((a % M) * (256 % M) % M + b % M) % M ≡ (a * 256 + b) % M
+horner-mod M a b = sym (add-mod (a * 256) b M ∙ ap (λ y. (y + b % M) % M) (mul-mod a 256 M))

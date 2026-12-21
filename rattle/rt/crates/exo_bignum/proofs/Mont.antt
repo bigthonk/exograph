@@ -1,0 +1,211 @@
+-- The goals of mont_mul: the CIOS rows, the copy out of t, and the last subtraction.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Mont ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-mont_mul-loop-i-init-goal, modulus-impl-Modulus-mont_mul-loop-i-preserved-goal,
+    modulus-impl-Modulus-mont_mul-loop-k-init-goal, modulus-impl-Modulus-mont_mul-loop-k-preserved-goal,
+    modulus-impl-Modulus-mont_mul-returns-clause-valid-goal, modulus-impl-Modulus-mont_mul-returns-goal
+from Rattle.exo_bignum_rt.crate.proofs.Elems use modulus-ok
+from Rattle.exo_bignum_rt.crate.invariants.Facts use below-value
+from Rattle.exo_bignum_rt.crate.invariants.Loops use IsMontLoopAt
+from Rattle.exo_bignum_rt.crate.invariants.Reading use zeros-fit
+from Rattle.exo_bignum_rt.crate.invariants.Steps use IsMontLoop, mont-final, mont-start, mont-step, select-keep, select-sub
+from Rattle.exo_bignum_rt.crate.invariants.Values use
+    found, limb_weight-suc, set-fits, value_below-set, value_below-suc, value_below-zero, value_below_zeros, value_fits, zeros
+from Rattle.exo_bignum_rt.specs use IsMontProduct, IsOk, Reduces, bit
+from Rattle.core.specs.Numbers.Limbs use AreLimbs, limb_weight, number, value_below
+from native.List use get_or, get_or-eq_default, length, length-set, replicate, set
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The value of the first k limbs of a list that is 0 from l up, for l ≤ k.
+short : (xs : List ℕ) (k : ℕ) → length xs ≤ k → value_below xs k ≡ number xs
+short xs k le = value_below_zeros xs (length xs) k (λ j h. get_or-eq_default xs 0 {n = j} h) le
+
+pub modulus-impl-Modulus-mont_mul-loop-i-init {𝓁} : modulus-impl-Modulus-mont_mul-loop-i-init-goal {𝓁}
+modulus-impl-Modulus-mont_mul-loop-i-init known =
+    let fs = known.fields_of-self in
+    let ok = modulus-ok fs.m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid in
+    let n = known.len-n.result in
+    let v = known.vec!from_zero-t in
+    let t = v.result in
+    let tz : value_below t (n + 1) ≡ 0 =
+      rw v.ensures.elements
+        (value_below_zeros (replicate (n + 2) 0) 0 (n + 1) (λ k _. zeros (n + 2) k) (omega only)
+          ∙ value_below-zero (replicate (n + 2) 0)) in
+    (subst AreLimbs (sym v.ensures.elements) (zeros-fit (n + 2)), v.ensures.len, omega only,
+      known.len-n.ensures.value,
+      λ _. rw (tz, value_below-zero known.args.b.now) (omega only ok.1, (0, omega only)))
+
+pub modulus-impl-Modulus-mont_mul-loop-i-preserved {𝓁} : modulus-impl-Modulus-mont_mul-loop-i-preserved-goal {𝓁}
+modulus-impl-Modulus-mont_mul-loop-i-preserved known =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let ok = modulus-ok m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid in
+    let n = known.len-n.result in
+    let L = known.loop-i in
+    let i = L.i in
+    let inv = L.invariant in
+    let b = known.args.b.now in
+    let a = known.args.a.now in
+    let bi = known.if-i-len.bi in
+    let nm : n ≡ length m = inv.3 in
+    let bie : get_or b i 0 ≡ bi = elim known.if-i-len.branch [
+        inl w ↦ found b i w.element-b.is ∙ sym w.bi-is
+      | inr w ↦ get_or-eq_default b 0 {n = i} (omega only (w.if-i-len.is, known.len.ensures.value)) ∙ sym w.bi-is ] in
+    let d1 = known.deref_mut in
+    let d2 = known.deref_mut-2 in
+    let ma = known.mul_add_row in
+    let rr = known.reduce_row in
+    let T2 = known.borrow-deref_mut-2.new in
+    let dm : known.deref.result.now ≡ m = known.deref.ensures.value in
+    let len1 : length d2.result.old ≡ n + 2 =
+      ap length (d2.ensures.before ∙ sym d1.ensures.after) ∙ d1.range-last_length ∙ ap length d1.ensures.before ∙ inv.1 in
+    let lenT2 : length T2 ≡ n + 2 = sym (ap length d2.ensures.after) ∙ rr.ensures.room.1 ∙ len1 in
+    let tv = value_below L.t (n + 1) in
+    let t1 = number d2.result.old in
+    let sum : t1 ≡ tv + value_below a n * bi =
+      ap number (d2.ensures.before ∙ sym d1.ensures.after) ∙ ma.ensures.value
+        ∙ ap (λ l. value_below l (n + 1) + value_below a n * bi) d1.ensures.before in
+    let red0 = rr.ensures.value in
+    let red1 = rw (dm, d2.ensures.after) at red0 in
+    let red = subst (λ k. Reduces (number m) k (number d2.result.old) (value_below T2 (k + 1))) (sym nm) red1 in
+    let wi = limb_weight i in
+    let step : value_below b i + bi * wi ≡ value_below b (i + 1) =
+      sym (value_below-suc b i ∙ ap (λ x. value_below b i + x * wi) bie) in
+    rw known.i.is
+      (subst AreLimbs d2.ensures.after rr.ensures.room.0, lenT2,
+        omega only (known.loop-i-test.is, known.i.is), nm,
+        λ lt.
+          let next = mont-step (number m) n (value_below a n) bi (value_below b i) tv t1 (value_below T2 (n + 1)) wi
+            (omega only (ok.2, ap limb_weight nm)) lt known.ranges-if-i-len.bi sum red (inv.4 lt) in
+          rw (step, ← limb_weight-suc i) at next)
+
+pub modulus-impl-Modulus-mont_mul-loop-k-init {𝓁} : modulus-impl-Modulus-mont_mul-loop-k-init-goal {𝓁}
+modulus-impl-Modulus-mont_mul-loop-k-init known =
+    let L = known.loop-i in
+    let inv = L.invariant in
+    let n = known.len-n.result in
+    let v = known.vec!from_zero-out in
+    let fs = known.fields_of-self in
+    let done : L.i ≡ n = omega only (inv.2, known.loop-i-test.is) in
+    (subst (λ k. IsMontLoopAt fs.m known.args.a.now known.args.b.now n L.t k) done inv,
+      (subst AreLimbs (sym v.ensures.elements) (zeros-fit n), v.ensures.len, omega only,
+        value_below-zero v.result ∙ sym (value_below-zero L.t)))
+
+pub modulus-impl-Modulus-mont_mul-loop-k-preserved {𝓁} : modulus-impl-Modulus-mont_mul-loop-k-preserved-goal {𝓁}
+modulus-impl-Modulus-mont_mul-loop-k-preserved known =
+    let t = known.loop-i.t in
+    let Lk = known.loop-k in
+    let invk = Lk.invariant in
+    let k = Lk.k in
+    let out = Lk.out in
+    let v = known.element-value.value in
+    let ev0 = found known.deref-deref_mut.result.now k known.element-value.is in
+    let ev : get_or t k 0 ≡ v = rw known.deref-deref_mut.ensures.value at ev0 in
+    let d3 = known.deref_mut-3 in
+    let newo : known.borrow-deref_mut-3.new ≡ set out k v =
+      sym d3.ensures.after ∙ known.end-value ∙ ap (λ l. set l k v) d3.ensures.before in
+    let inside : k < length out = omega only (known.loop-k-test.is, invk.1.1) in
+    let vb : value_below (set out k v) (k + 1) ≡ value_below t (k + 1) =
+      omega only (value_below-set out k v inside, value_below-suc t k, invk.1.3, ap (λ x. x * limb_weight k) ev) in
+    rw (known.k.is, newo)
+      (invk.0, (set-fits out k v invk.1.0 known.ranges-value.value, length-set out k v ∙ invk.1.1,
+        omega only (known.loop-k-test.is, known.k.is), vb))
+
+pub modulus-impl-Modulus-mont_mul-returns-clause-valid {𝓁} : modulus-impl-Modulus-mont_mul-returns-clause-valid-goal {𝓁}
+modulus-impl-Modulus-mont_mul-returns-clause-valid known =
+    let fs = known.fields_of-self in
+    subst IsOk (sym fs.is) (modulus-ok fs.m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid)
+
+-- A count that is not 0 is at least 1.
+pub pos : (c : ℕ) → c ≢ 0 → 1 ≤ c
+pos zero h = absurd (h refl)
+pos (suc c) _ = omega only
+
+-- The loop's bound on t, and the final reduction, from the loop's facts.
+mont-below : (M A tv B wn : ℕ) → IsMontLoop M A tv B wn → tv < 2 * M
+mont-below M A tv B wn (below, _) = below
+
+mont-done : (M wn A B tv r : ℕ) → IsMontLoop M A tv B wn → (r ≡ tv) ⊎ (r + M ≡ tv) → r < M
+    → (r < M) × (r * wn % M ≡ A * B % M)
+mont-done M wn A B tv r (_, (Q, h)) which small = mont-final M wn A B Q tv r h which small
+
+pub modulus-impl-Modulus-mont_mul-returns {𝓁} : modulus-impl-Modulus-mont_mul-returns-goal {𝓁}
+modulus-impl-Modulus-mont_mul-returns known la lna lb =
+    let fs = known.fields_of-self in
+    let m = fs.m in
+    let ok = modulus-ok m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid in
+    let mv : known.args.self.now.value ≡ number m = ap (λ d. d.value) fs.is in
+    let ml : known.args.self.now.limbs ≡ length m = ap (λ d. d.limbs) fs.is in
+    let M = number m in
+    let n = known.len-n.result in
+    let wn = limb_weight n in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let t = known.loop-i.t in
+    let Lk = known.loop-k in
+    let invk = Lk.invariant in
+    let mi = invk.0 in
+    let nm : n ≡ length m = mi.3 in
+    let out = Lk.out in
+    let kn : Lk.k ≡ n = omega only (invk.1.2, known.loop-k-test.is) in
+    let cp0 = invk.1.3 in
+    let cp : value_below out n ≡ value_below t n = rw kn at cp0 in
+    let lenout : length out ≡ n = invk.1.1 in
+    let O = number out in
+    let Oe : O ≡ value_below t n = ap (value_below out) lenout ∙ cp in
+    let c = known.element-value.value in
+    let ce0 = found known.deref-2.result.now n known.element-value.is in
+    let ce : get_or t n 0 ≡ c = rw known.deref-2.ensures.value at ce0 in
+    let tv = value_below t (n + 1) in
+    let split : tv ≡ O + c * wn = omega only (value_below-suc t n, Oe, ap (λ x. x * wn) ce) in
+    let A = value_below a n in
+    let B = value_below b n in
+    let Ae : A ≡ number a = short a n (omega only (la, ml, nm)) in
+    let Be : B ≡ number b = short b n (omega only (lb, ml, nm)) in
+    let lt : A < M = omega only (lna, mv, Ae) in
+    let loop = mi.4 lt in
+    let tvS : tv < 2 * M = mont-below M A tv B wn loop in
+    let mS : M < wn = omega only (ok.2, ap limb_weight nm) in
+    let oS : O < wn = omega only (value_fits out (length out) invk.1.0, ap limb_weight lenout) in
+    let lenOm : length out ≡ length m = lenout ∙ nm in
+    let r = known.after-if-deref-ne0.out in
+    let picked : ((number r ≡ tv) ⊎ (number r + M ≡ tv)) × (number r < M) = elim known.after-if-deref-ne0.branch [
+        inl w ↦
+          let dmt = w.deref_mut-then-not-below in
+          let dt = w.deref-then-not-below in
+          let sub = w.sub_in_place in
+          let lenT : length dmt.result.old ≡ n = ap length dmt.ensures.before ∙ lenout in
+          let vm : value_below dt.result.now (length dmt.result.old) ≡ M =
+            ap (λ l. value_below l (length dmt.result.old)) dt.ensures.value ∙ ap (value_below m) (lenT ∙ nm) in
+          let toR : dmt.result.new ≡ r = dmt.ensures.after ∙ sym w.out-is in
+          let subeq : number r + M ≡ O + bit sub.result * wn =
+            omega only (sub.ensures.value, vm, ap number toR, ap number dmt.ensures.before,
+              ap (λ k. bit sub.result * limb_weight k) lenT) in
+          let cond : (1 ≤ c) ⊎ (M ≤ O) = elim w.after-if-deref-ne0-2.branch [
+              inl v ↦ inl (pos c v.if-deref-ne0.is)
+            | inr v ↦
+                let be = v.below.ensures.value in
+                let be2 = rw (v.deref-else-deref-ne0.ensures.value, v.deref-else-deref-ne0-2.ensures.value) at be in
+                inr ((below-value out m v.below.result lenOm be2).0 v.if-not-below.is) ] in
+          let fitR : AreLimbs r = subst AreLimbs toR sub.ensures.room in
+          let lenR : length r ≡ n = sym (ap length toR) ∙ dmt.range-last_length ∙ lenT in
+          let rS : number r < wn = omega only (value_fits r (length r) fitR, ap limb_weight lenR) in
+          let less = select-sub M wn tv O c (number r) sub.result split oS tvS mS cond subeq rS in
+          (inr less, omega only (less, tvS))
+      | inr w ↦
+          let be = w.below.ensures.value in
+          let be2 = rw (w.deref-else-deref-ne0.ensures.value, w.deref-else-deref-ne0-2.ensures.value) at be in
+          let small : O < M = (below-value out m w.below.result lenOm be2).1 w.if-not-below.is in
+          let same : number r ≡ O = ap number w.out-is in
+          (inl (select-keep M tv O c (number r) wn split w.if-deref-ne0.is same), omega only (same, small)) ] in
+    let res0 = mont-done M wn A B tv (number r) loop picked.0 picked.1 in
+    let res1 = rw (Ae, Be) at res0 in
+    let res = rw nm at res1 in
+    subst (λ s. IsMontProduct s (number a) (number b) (number r)) (sym fs.is) res

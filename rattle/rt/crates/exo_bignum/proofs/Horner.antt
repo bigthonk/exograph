@@ -1,0 +1,66 @@
+-- The goals of elem_reduced: Horner's rule over the bytes, in Montgomery form.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Horner ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_bignum_rt.crate.needs use
+    modulus-impl-Modulus-elem_reduced-loop-i-init-goal, modulus-impl-Modulus-elem_reduced-loop-i-preserved-goal,
+    modulus-impl-Modulus-elem_reduced-returns-goal
+from Rattle.exo_bignum_rt.crate.proofs.Elems use modulus-ok
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use horner-mod, of_big_endian-snoc, take-snoc
+from Rattle.exo_bignum_rt.crate.invariants.Reading use zeros-number
+from Rattle.exo_bignum_rt.crate.invariants.Values use found
+from Rattle.exo_bignum_rt.specs use IsOk, plain, rinv
+from Rattle.core.specs.Numbers.Limbs use number
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use get_or, length, take, take_of_length-le
+from native.Nat use zero-mul
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub modulus-impl-Modulus-elem_reduced-loop-i-init {𝓁} : modulus-impl-Modulus-elem_reduced-loop-i-init-goal {𝓁}
+modulus-impl-Modulus-elem_reduced-loop-i-init known =
+    let fs = known.fields_of-self in
+    let md = known.args.self.now in
+    let ok : IsOk md = subst IsOk (sym fs.is) (modulus-ok fs.m fs.m_inv fs.r2 fs.bits known.invariant_of-self.valid) in
+    let ml : md.limbs ≡ length fs.m = ap (λ d. d.limbs) fs.is in
+    let v = known.vec!from_zero in
+    let z : number v.result ≡ 0 = ap number v.ensures.elements ∙ zeros-number known.len-n.result in
+    let sb = known.small-base.ensures.value in
+    (omega only, sb.0, sb.1,
+      (v.ensures.len ∙ known.len-n.ensures.value ∙ sym ml, omega only (z, ok.1)),
+      rw (z, zero-mul (rinv md)) refl)
+
+pub modulus-impl-Modulus-elem_reduced-loop-i-preserved {𝓁} : modulus-impl-Modulus-elem_reduced-loop-i-preserved-goal {𝓁}
+modulus-impl-Modulus-elem_reduced-loop-i-preserved known =
+    let md = known.args.self.now in
+    let M = md.value in
+    let be = known.args.be.now in
+    let L = known.loop-i in
+    let i = L.i in
+    let inv = L.invariant in
+    let base = known.small-base.result in
+    let acc = L.acc in
+    let byte = known.element-be.value in
+    let T = of_big_endian (take i be) in
+    let lt : i < length be = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let mul = known.mul-acc.ensures.value inv.3 inv.1 in
+    let sm = known.small.ensures.value in
+    let ad = known.add-acc.ensures.value mul.0 sm.0 in
+    let s1 : plain md known.add-acc.result ≡ (plain md acc * plain md base % M + byte % M) % M =
+      ad.1 ∙ ap (λ y. (y + plain md known.small.result) % M) mul.1
+        ∙ ap (λ y. (plain md acc * plain md base % M + y) % M) sm.1 in
+    let s2 : (plain md acc * plain md base % M + byte % M) % M ≡ (T * 256 + byte) % M =
+      rw (inv.4, inv.2) (horner-mod M T byte) in
+    let gb : get_or be i 0 ≡ byte = found be i known.element-be.is in
+    let s3 : (T * 256 + byte) % M ≡ of_big_endian (take (i + 1) be) % M =
+      ap (λ y. y % M)
+        (sym (ap of_big_endian (take-snoc be i lt) ∙ of_big_endian-snoc (take i be) (get_or be i 0) ∙ ap (λ y. T * 256 + y) gb)) in
+    rw known.i.is (omega only (lt, known.i.is), inv.1, inv.2, ad.0, s1 ∙ s2 ∙ s3)
+
+pub modulus-impl-Modulus-elem_reduced-returns {𝓁} : modulus-impl-Modulus-elem_reduced-returns-goal {𝓁}
+modulus-impl-Modulus-elem_reduced-returns known =
+    let be = known.args.be.now in
+    let inv = known.loop-i.invariant in
+    let all : take known.loop-i.i be ≡ be = take_of_length-le be (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    (inv.3, inv.4 ∙ ap (λ l. of_big_endian l % known.args.self.now.value) all)

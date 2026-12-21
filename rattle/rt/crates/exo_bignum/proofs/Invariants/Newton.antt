@@ -1,0 +1,158 @@
+-- -m0^-1 modulo 2^64 by Newton's iteration.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.Nat use
+    add-mod-mod, add-mod_right, add-mul, add-mul-mod_self_left, div-add-mod, mod-add-mod, mod-eq_of_lt, mod-lt,
+    mod-mod, mul-add, mul-mod, mul-mod-mod, mul-one, mul_assoc, mul_comm, mul_left_comm, pow-add, mod-add-div,
+    mod_self, mul-zero, zero-mod
+from Rattle.exo_bignum_rt.crate.invariants.Math use cong-add, cong-mul
+from Rattle.exo_bignum_rt.crate.invariants.Bytes use mod-mul-split
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The bits that are right after each step: 3, 6, 12, 24, 48, 64.
+abbrev pub newton_bits : ℕ → ℕ
+newton_bits zero = 3
+newton_bits (suc s) = cond (ltb (2 * newton_bits s) 64) (2 * newton_bits s) 64
+
+pub newton_bits-range : (s : ℕ) → (1 ≤ newton_bits s) × (newton_bits s ≤ 64)
+newton_bits-range zero = (omega only, omega only)
+newton_bits-range (suc s) =
+    let (low, high) = newton_bits-range s in
+    pick (ltb (2 * newton_bits s) 64) refl low high
+  where
+    pick : (b : Bool) → ltb (2 * newton_bits s) 64 ≡ b → 1 ≤ newton_bits s → newton_bits s ≤ 64
+        → (1 ≤ cond b (2 * newton_bits s) 64) × (cond b (2 * newton_bits s) 64 ≤ 64)
+    pick true e low high = (omega only low, grind only (e))
+    pick false e low high = (omega only, omega only)
+
+
+-- Modulo a smaller power of two.
+pub mod-two-pow-le : (x i j : ℕ) → i ≤ j → x % 2 ^ j % 2 ^ i ≡ x % 2 ^ i
+mod-two-pow-le x i j le =
+    let p = 2 ^ i in
+    let q = 2 ^ (j - i) in
+    let e : 2 ^ j ≡ p * q = ap (λ k. 2 ^ k) {x = j} {y = i + (j - i)} (omega only le) ∙ pow-add 2 i (j - i) in
+    rw (e, mod-mul-split x p q (two-pow-pos i) (two-pow-pos (j - i)))
+      (add-mul-mod_self_left (x % p) p (x / p % q) ∙ mod-mod x p)
+
+-- Equal sums with c leave equal remainders.
+pub add-cancel : (n a b c : ℕ) → 0 < n → (a + c) % n ≡ (b + c) % n → a % n ≡ b % n
+add-cancel n a b c pos h =
+    let c2 = n - c % n in
+    let whole : c + c2 ≡ n * (c / n + 1) =
+      let parts = mod-add-div c n in
+      let small = mod-lt c {m = n} pos in
+      omega only (parts, small, mul-add n (c / n) 1) in
+    let gone : (y : ℕ) → (y + c + c2) % n ≡ y % n =
+      λ y. ap (λ k. k % n) {x = y + c + c2} {y = y + n * (c / n + 1)} (omega only whole) ∙ add-mul-mod_self_left y n (c / n + 1) in
+    sym (gone a) ∙ sym (mod-add-mod (a + c) n c2) ∙ ap (λ k. (k + c2) % n) h ∙ mod-add-mod (b + c) n c2 ∙ gone b
+
+-- One step doubles the bits of m0 × x that are right, up to 64.
+pub newton-step : (m0 x k K : ℕ) → 1 ≤ k → k ≤ 64 → 1 ≤ K → K ≤ 64 → K ≤ 2 * k
+    → m0 * x % 2 ^ k ≡ 1
+    → m0 * (x * ((2 + 2 ^ 64 - m0 * x % 2 ^ 64) % 2 ^ 64) % 2 ^ 64) % 2 ^ K ≡ 1
+newton-step m0 x k K k1 k64 K1 K64 K2k h =
+    let W = 2 ^ 64 in
+    let P = 2 ^ K in
+    let y = m0 * x % W in
+    let z = (2 + W - y) % W in
+    let ys : y < W = mod-lt (m0 * x) {m = W} (two-pow-pos 64) in
+    let ylow : y % 2 ^ k ≡ 1 = mod-two-pow-le (m0 * x) k 64 k64 ∙ h in
+    let d = y / 2 ^ k in
+    let e = 2 ^ k * d in
+    let yform : y ≡ e + 1 = sym (div-add-mod y (2 ^ k)) ∙ ap (λ r. e + r) ylow in
+    let zy : (z + y) % W ≡ 2 =
+      mod-add-mod (2 + W - y) W y
+        ∙ ap (λ r. r % W) {x = 2 + W - y + y} {y = 2 + W} (omega only ys)
+        ∙ add-mod_right 2 W ∙ mod-eq_of_lt {m = W} (omega only) in
+    let toP : (a b : ℕ) → a % W ≡ b % W → a % P ≡ b % P =
+      λ a b same. sym (mod-two-pow-le a K 64 K64) ∙ ap (λ r. r % P) same ∙ mod-two-pow-le b K 64 K64 in
+    let lhs : m0 * (x * z % W) % P ≡ y * z % P =
+      toP (m0 * (x * z % W)) (y * z)
+        (mul-mod-mod m0 (x * z) W ∙ ap (λ r. r % W) (sym (mul_assoc m0 x z))
+          ∙ sym (cong-mul W (m0 * x % W) (m0 * x) z (mod-mod (m0 * x) W))) in
+    let yy : (y * z + y * y) % P ≡ 2 * y % P =
+      toP (y * z + y * y) (2 * y)
+        (ap (λ r. r % W) (sym (mul-add y z y)) ∙ sym (mul-mod-mod y (z + y) W)
+          ∙ ap (λ r. y * r % W) zy ∙ ap (λ r. r % W) (mul_comm y 2)) in
+    let stuff = 2 ^ (2 * k - K) * (d * d) in
+    let ee : e * e ≡ P * stuff =
+      let powers : 2 ^ k * 2 ^ k ≡ P * 2 ^ (2 * k - K) =
+        sym (pow-add 2 k k) ∙ ap (λ r. 2 ^ r) {x = k + k} {y = K + (2 * k - K)} (omega only K2k) ∙ pow-add 2 K (2 * k - K) in
+      let regroup : e * e ≡ 2 ^ k * 2 ^ k * (d * d) = grind only (mul_assoc, mul_comm, mul_left_comm) in
+      regroup ∙ ap (λ r. r * (d * d)) powers ∙ mul_assoc P (2 ^ (2 * k - K)) (d * d) in
+    let sq : y * y ≡ e * e + 2 * e + 1 =
+      let expand : (e + 1) * (e + 1) ≡ e * e + 2 * e + 1 =
+        mul-add (e + 1) e 1 ∙ ap (λ r. r + (e + 1) * 1) (add-mul e 1 e) ∙ omega only in
+      ap (λ r. r * r) yform ∙ expand in
+    let s1 : (y * z + (2 * e + 1)) % P ≡ (1 + (2 * e + 1)) % P =
+      let a : y * z + y * y ≡ y * z + (2 * e + 1) + P * stuff = omega only (sq, ee) in
+      let b : 2 * y ≡ 1 + (2 * e + 1) = omega only yform in
+      sym (add-mul-mod_self_left (y * z + (2 * e + 1)) P stuff) ∙ ap (λ r. r % P) (sym a) ∙ yy ∙ ap (λ r. r % P) b in
+    let s2 = add-cancel P (y * z) 1 (2 * e + 1) (two-pow-pos K) s1 in
+    let big : 2 ^ 1 ≤ P = two-pow-le-two-pow 1 K K1 in
+    lhs ∙ s2 ∙ mod-eq_of_lt {m = P} (omega only big)
+
+-- A step never doubles past 2 × the bits it starts from.
+pub newton_bits-grow : (s : ℕ) → newton_bits (suc s) ≤ 2 * newton_bits s
+newton_bits-grow s =
+    let (low, high) = newton_bits-range s in
+    pick (ltb (2 * newton_bits s) 64) refl low
+  where
+    pick : (b : Bool) → ltb (2 * newton_bits s) 64 ≡ b → 1 ≤ newton_bits s
+        → cond b (2 * newton_bits s) 64 ≤ 2 * newton_bits s
+    pick true e low = omega only
+    pick false e low = grind only (e)
+
+-- Every odd square is 1 modulo 8.
+odd-square8 : (r : ℕ) → r < 8 → r % 2 ≡ 1 → r * r % 8 ≡ 1
+odd-square8 zero lt h = omega only h
+odd-square8 (suc zero) lt h = refl
+odd-square8 (suc (suc zero)) lt h = omega only h
+odd-square8 (suc (suc (suc zero))) lt h = refl
+odd-square8 (suc (suc (suc (suc zero)))) lt h = omega only h
+odd-square8 (suc (suc (suc (suc (suc zero))))) lt h = refl
+odd-square8 (suc (suc (suc (suc (suc (suc zero)))))) lt h = omega only h
+odd-square8 (suc (suc (suc (suc (suc (suc (suc zero))))))) lt h = refl
+odd-square8 (suc (suc (suc (suc (suc (suc (suc (suc r)))))))) lt h = omega only lt
+
+-- The start: an odd m0 is its own inverse modulo 2^3.
+pub newton-base : (m0 : ℕ) → m0 % 2 ≡ 1 → m0 * m0 % 2 ^ newton_bits 0 ≡ 1
+newton-base m0 odd =
+    let r = m0 % 8 in
+    let small : r < 8 = mod-lt m0 {m = 8} (omega only) in
+    let parity : r % 2 ≡ 1 = mod-two-pow-le m0 1 3 (omega only) ∙ odd in
+    mul-mod m0 m0 8 ∙ odd-square8 r small parity
+
+-- The end: the negation of the inverse.
+pub newton-final : (m0 x : ℕ) → m0 * x % 2 ^ 64 ≡ 1 → x < 2 ^ 64
+    → (m0 * ((2 ^ 64 - x) % 2 ^ 64) + 1) % 2 ^ 64 ≡ 0
+newton-final m0 x inv lt =
+    let W = 2 ^ 64 in
+    let neg = (W - x) % W in
+    let sum : (neg + x) % W ≡ 0 =
+      cong-add W ((W - x) % W) (W - x) x (mod-mod (W - x) W)
+        ∙ ap (λ k. k % W) {x = W - x + x} {y = W} (omega only lt) ∙ mod_self W in
+    ap (λ k. (m0 * neg + k) % W) (sym inv)
+      ∙ add-mod-mod (m0 * neg) (m0 * x) W
+      ∙ ap (λ k. k % W) (sym (mul-add m0 neg x))
+      ∙ sym (mul-mod-mod m0 (neg + x) W)
+      ∙ ap (λ k. m0 * k % W) sum
+      ∙ ap (λ k. k % W) (mul-zero m0) ∙ zero-mod W
+
+-- One step of the loop, by its count.
+pub newton-step-at : (m0 x s : ℕ) → m0 * x % 2 ^ newton_bits s ≡ 1
+    → m0 * (x * ((2 + 2 ^ 64 - m0 * x % 2 ^ 64) % 2 ^ 64) % 2 ^ 64) % 2 ^ newton_bits (s + 1) ≡ 1
+newton-step-at m0 x s h =
+    let e : newton_bits (s + 1) ≡ newton_bits (suc s) = ap newton_bits {x = s + 1} {y = suc s} (omega only) in
+    let (k1, k64) = newton_bits-range s in
+    let (K1, K64) = newton_bits-range (suc s) in
+    let grow = newton_bits-grow s in
+    rw e (newton-step m0 x (newton_bits s) (newton_bits (suc s)) k1 k64 K1 K64 grow h)
+
+-- After five steps, all 64 bits.
+pub newton-done : (m0 x s : ℕ) → s ≡ 5 → m0 * x % 2 ^ newton_bits s ≡ 1 → m0 * x % 2 ^ 64 ≡ 1
+newton-done m0 x s e h = ap (λ k. m0 * x % 2 ^ newton_bits k) (sym e) ∙ h
