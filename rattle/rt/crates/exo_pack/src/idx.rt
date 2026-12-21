@@ -6,6 +6,8 @@
 use crate::{Entry, Indexed, Oid, PackError};
 use exo_hash::{Sha1, sha1};
 
+ghost { from native.List use get_elem? };
+
 /// The first four bytes of a version 2 index.
 pub const IDX_SIGNATURE: [u8; 4] = [0xff, 0x74, 0x4f, 0x63];
 
@@ -15,7 +17,11 @@ fn corrupt(why: &str) -> PackError {
 }
 
 #[total]
-fn be32(data: &[u8], pos: usize) -> Option<u32> {
+fn be32(data: &[u8], pos: usize) -> Option<u32>
+    ensures read {
+        (v : _) → result ≡ Some v → specs.be32_at data.now pos ≡ Some v
+    }
+{
     if pos > data.len() || data.len() - pos < 4 {
         return None;
     }
@@ -49,6 +55,11 @@ fn be64(data: &[u8], pos: usize) -> Option<u64> {
 pub fn write_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
     requires { length entries.now ≤ 4294967295 }
     ensures long_enough { specs.idx_tables_len (length entries.now) ≤ length result }
+    ensures checksum {
+        length result ≥ 20
+        → (k : ℕ) → k < 20
+        → get_elem? result (length result - 20 + k) ≡ get_elem? pack_checksum.now k
+    }
 {
     let cap = match entries.len().checked_mul(28) {
         Some(n) => match n.checked_add(8 + 1024 + 20) {

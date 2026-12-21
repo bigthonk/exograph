@@ -61,8 +61,9 @@ with `proved = False`.
   refuses an index shorter than `specs.idx_min_len 0`.
 - `idx::write_tables` and `idx::decode_tables` are `#[total]`. They write and read
   the index tables without the trailing SHA-1. `write_tables` returns at least
-  `specs.idx_tables_len` of the entry count. `decode_tables` refuses tables shorter
-  than `specs.idx_tables_len 0`.
+  `specs.idx_tables_len` of the entry count, and its last 20 bytes are the pack
+  checksum. A successful `be32` agrees with `specs.be32_at`. `decode_tables`
+  refuses tables shorter than `specs.idx_tables_len 0`.
 - Binary search in `find`, `entry_at`, `range_of_usize` and `range_of_oid` stays
   inside the slice it searches.
 
@@ -73,11 +74,14 @@ with `proved = False`.
   is a `.rs` file, so those functions are unconfined and cannot be `#[total]`.
   Search: `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds no contract
   that a digest equals the SHA-1 of its input. The tables do not call SHA-1:
-  `write_tables` and `decode_tables` are total. A contract that
+  `write_tables` and `decode_tables` are total, and `write_tables` is proved to
+  end with the pack checksum. A contract that
   `decode_tables(write_tables(entries, checksum))` recovers the ids, offsets, CRCs
   and pack checksum is still open. Closing it needs a layout spec of the fan-out,
   the id table, the CRC table, the offset table and the 64-bit offset table, and
   loop invariants that the writer emits that layout and the reader recovers it.
+  The round trip also needs fewer than 2^31 large offsets, because the slot is
+  stored as `large.len() as u32`.
   The unit tests call `idx_round_trip` on the git packs and on a table with 64-bit
   offsets, and they also decode `write_tables` with `decode_tables`. The
   differential tests compare the index bytes with the twin and read them with
@@ -122,9 +126,9 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1571 lines (`lib`, `parse`, `idx`).
+- Library sources: 1582 lines (`lib`, `parse`, `idx`).
 - Tests and vectors: 1188 lines (`tests`, `differential`, `fixtures`, `vectors`).
-- Specs: 107 lines. Proofs: 848 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
+- Specs: 107 lines. Proofs: 890 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
   `Fan`, `Lib`).
 - The library is past the thousand-line guide. A later split can put the pack and
   delta parsers in one crate and the index encoder and decoder in another, and

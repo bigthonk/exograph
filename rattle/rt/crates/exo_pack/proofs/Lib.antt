@@ -4,16 +4,19 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Fan
 pub mod Leb
 
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use auto, with_powers
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
 from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Traits.Clone use Equal
 from Rattle.exo_pack_rt.crate.needs use
     idx-write_tables-loop-f-preserved-goal,
     idx-write_tables-loop-i-init-goal,
     idx-write_tables-loop-i-preserved-goal,
     idx-write_tables-overflow_add-fanout-goal,
     idx-write_tables-overflow_add-total-goal,
+    idx-write_tables-returns-clause-checksum-goal,
     parse-delta_varint-loop-delta-preserved-goal,
     parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal
 from Rattle.exo_pack_rt.crate.proofs.Fan use
@@ -28,6 +31,8 @@ from RattleGenerated.Prelude use
     ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
 from Rattle.core.specs.Lemmas.Traits.Clone use length-clones
 from native.List use get_elem?, length-append, length-replicate, replicate, set
+from native.Nat use le_of_suc-le-suc, sub-zero, suc-sub-suc
+from std.List use [], ◌++◌, ◌∷◌
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto, with_powers)
@@ -217,4 +222,41 @@ idx-write_tables-loop-f-preserved known =
     total-next ∙ ap (sum_prefix known.loop-i.fanout) (sym known.f.is),
     inv.4,
     grown ∙ grind (inv.5, cloned, known.to_be_bytes-2.range-length, known.f.is))
+
+-- Reading past a prefix gives the suffix.
+pub get-append-from : (xs ys : List ℕ) (i : ℕ)
+    → length xs ≤ i
+    → get_elem? (xs ++ ys) i ≡ get_elem? ys (i - length xs)
+get-append-from [] ys i _ = ap (λ n. get_elem? ys n) (sym (sub-zero i))
+get-append-from (x ∷ xs) ys zero beyond = absurd (omega only beyond)
+get-append-from (x ∷ xs) ys (suc i) beyond =
+  get-append-from xs ys i (le_of_suc-le-suc beyond)
+    ∙ ap (λ n. get_elem? ys n) (sym (suc-sub-suc i (length xs)))
+
+pub idx-write_tables-returns-clause-checksum {𝓁} :
+    idx-write_tables-returns-clause-checksum-goal {𝓁}
+idx-write_tables-returns-clause-checksum known long k below =
+  let appended = known.extend_from_slice-7.ensures.value in
+  let clones = appended.0 in
+  let same-bytes : clones ≡ known.args.pack_checksum.now =
+    equal_clones known.args.pack_checksum.now clones appended.1 in
+  let cloned : length clones ≡ length known.args.pack_checksum.now =
+    length-clones _ known.args.pack_checksum.now clones appended.1 in
+  let grown : length known.borrow-extend_from_slice-7.new
+      ≡ length known.loop-i-5.out + length clones =
+    ap length appended.2 ∙ length-append known.loop-i-5.out clones in
+  let twenty : length known.args.pack_checksum.now ≡ 20 =
+    known.ranges.pack_checksum-length in
+  let past : length known.loop-i-5.out
+      ≤ length known.borrow-extend_from_slice-7.new - 20 + k =
+    omega only (grown, cloned, twenty, below) in
+  let at : (length known.borrow-extend_from_slice-7.new - 20 + k)
+      - length known.loop-i-5.out ≡ k =
+    omega only (grown, cloned, twenty, below) in
+  ap (λ bytes. get_elem? bytes (length known.borrow-extend_from_slice-7.new - 20 + k))
+      appended.2
+    ∙ get-append-from known.loop-i-5.out clones
+        (length known.borrow-extend_from_slice-7.new - 20 + k) past
+    ∙ ap (λ n. get_elem? clones n) at
+    ∙ ap (λ bytes. get_elem? bytes k) same-bytes
 
