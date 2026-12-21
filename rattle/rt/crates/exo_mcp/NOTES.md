@@ -61,7 +61,8 @@ decide the phase or the answer count.
 closed with `proved = False` or by weakening a contract. Planting a bug makes the build
 fail on exactly the clause it breaks: `handle` passing `false` as the bit fails
 `follows` and `opens_exactly`, `classify` skipping the capabilities check fails
-`opens_bit`, and `is_string_list` testing for objects fails its contract and loop
+`opens_bit`, `classify` reading an `initialize` that also carries `_meta` as inline
+fails `class` and `opens_bit`, and `is_string_list` testing for objects fails its contract and loop
 invariant.
 
 - **Decoding is total.** `jsonrpc::decode` is `#[total]`: for every byte slice it ends,
@@ -84,15 +85,20 @@ invariant.
   well-formed client capabilities, that is not a `server/discover` with empty params,
   and whose `v` the server speaks (`is_supported`). Every reading in `opening.rt` has
   a contract that names its spec twin (`capabilities_ok`, `client_info`,
-  `initialize_params`, `meta_version`, `meta_capabilities`, `is_discover`,
-  `is_repeated`, `supported` and the field helpers), and all are `#[total]`. The loops
+  `initialize_params`, `initialize_version`, `meta_version`, `meta_capabilities`,
+  `meta_client`, `is_discover`, `is_repeated`, `supported` and the field helpers),
+  except the list of keys `missing_meta` names, and all are `#[total]`. The loops
   over lists, map values and icons carry the invariant "the answer for the whole list
   is the answer for what is left" (`proofs/Invariants.antt`).
-  `opening::classify`'s contract: `specs.class_opens result ≡ specs.request_opens
-  request` (the class opens exactly when the request does); `Inline v` only when
-  `specs.meta_version request.meta ≡ Some v` (the string under
-  `io.modelcontextprotocol/protocolVersion` in `_meta`) and `is_supported v`; `ping`
-  is `Ping`; `Initialize` and `Discover` only for those method names.
+  `opening::classify`'s contract: `specs.class_tag result ≡ specs.request_tag
+  request`, so the class is exactly the one the twin's `start` picks, in its order
+  (`ping`, a readable `initialize`, missing or malformed `_meta`, `server/discover`
+  with empty params, an unsupported version, inline); `specs.class_opens result ≡
+  specs.request_opens request` (the class opens exactly when the request does);
+  `Inline v` only when `specs.meta_version request.meta ≡ Some v` (the string under
+  `io.modelcontextprotocol/protocolVersion` in `_meta`) and `is_supported v`, and
+  `Unsupported v` only when `meta_version` is `Some v`. The keys a `MissingMeta`
+  carries are not in the contract.
   `opening::opens` is `specs.class_opens`.
 - **`handle` follows the tables exactly.** `machine::handle` is `#[unconfined]` (the
   tools do IO) and its contract holds whatever `start`, `dispatch` and the tools do:
@@ -229,6 +235,6 @@ alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4`
 
 ## Lines
 
-Library sources 6068 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening` and `machine` are 1524), tests 4395, specs 312, proofs 98. The test root is
+Library sources 6079 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
+`opening` and `machine` are 1535), tests 4410, specs 338, proofs 98. The test root is
 `src/tests.rt`.

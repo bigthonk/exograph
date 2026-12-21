@@ -9,16 +9,18 @@
 //! `#[total]`, and so is every reading of the JSON here: the values are `exo_json_rt`'s.
 //!
 //! Every reading has a contract that names its spec twin in `specs/Lib.antt`, over
-//! `exo_json_rt`'s model of a map (`lookup`). So [`classify`]'s contract says exactly
-//! when a request opens a session (`specs.request_opens`), and that the version an
-//! `Inline` class carries is the string under `io.modelcontextprotocol/protocolVersion`
-//! in the request's `_meta`, and one the server speaks.
+//! `exo_json_rt`'s model of a map (`lookup`), except the list of keys [`missing_meta`]
+//! names, which only the tests check. So [`classify`]'s contract says exactly which
+//! class a request is in (`specs.request_tag`) and when it opens a session
+//! (`specs.request_opens`), and that the version an `Inline` or `Unsupported` class
+//! carries is the string under `io.modelcontextprotocol/protocolVersion` in the
+//! request's `_meta` (for `Inline`, one the server speaks).
 
 use exo_json_rt::{Map, Value};
 
 use crate::jsonrpc::Request;
 
-ghost { from Rattle.exo_mcp_rt.types use Ping, Initialize, Discover, Inline };
+ghost { from Rattle.exo_mcp_rt.types use Ping, Initialize, Discover, Unsupported, Inline };
 ghost { from Rattle.exo_json_rt.specs use seen, is_some };
 
 /// The protocol versions the server speaks, oldest first.
@@ -79,6 +81,7 @@ pub enum Opening {
 /// way, in this order.
 #[total]
 pub fn classify(request: &Request) -> Opening
+    ensures class { specs.class_tag result ≡ specs.request_tag request.now }
     ensures opens_bit { specs.class_opens result ≡ specs.request_opens request.now }
     ensures ping { request.now.method ≡ specs.ping → result ≡ Ping }
     ensures initialize { result ≡ Initialize → request.now.method ≡ specs.initialize }
@@ -86,6 +89,10 @@ pub fn classify(request: &Request) -> Opening
     ensures inline {
         (version : List ℕ) → result ≡ Inline version
             → specs.meta_version request.now.meta ≡ Some version × specs.is_supported version ≡ true
+    }
+    ensures unsupported {
+        (version : List ℕ) → result ≡ Unsupported version
+            → specs.meta_version request.now.meta ≡ Some version
     }
 {
     if request.method.as_str() == "ping" {
@@ -191,7 +198,9 @@ pub fn initialize_params(request: &Request) -> Option<InitializeParams>
 
 /// The `protocolVersion` of a request that rmcp reads as `initialize`.
 #[total]
-pub fn initialize_version(request: &Request) -> Option<String> {
+pub fn initialize_version(request: &Request) -> Option<String>
+    ensures { is_some result ≡ specs.init_ok request.now }
+{
     match initialize_params(request) {
         Some(params) => Some(params.version),
         None => None,
@@ -261,7 +270,9 @@ pub fn missing_meta(meta: &Map) -> Vec<&'static str> {
 
 /// What `_meta` says the client is, when it says so in rmcp's shape.
 #[total]
-pub fn meta_client(meta: &Map) -> Option<ClientInfo> {
+pub fn meta_client(meta: &Map) -> Option<ClientInfo>
+    ensures { is_some result ≡ specs.meta_client_ok meta.now }
+{
     match meta.get(META_CLIENT_INFO) {
         Some(value) => client_info(value),
         None => None,

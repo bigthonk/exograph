@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
     ℕ, List, Bool, true, false, not, cond, eqb, None, Option, Some, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, ◌||◌, ◌&&◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.exo_mcp_rt.types use
-    Request, jsonrpc-Request, jsonrpc-Incoming as Incoming, opening-Opening as Opening, Initialize, Inline,
+    Request, jsonrpc-Request, jsonrpc-Incoming as Incoming, opening-Opening as Opening, Ping, Initialize, MissingMeta, Discover, Unsupported, Inline,
     phase-Phase as Phase, Start, Open, Failed
 from Rattle.exo_json_rt.types use
     value-Value as Value, map-Map as Map, value-Value-list-view, Null, Bool as Flag, String as Text, Array, Object
@@ -133,6 +133,9 @@ meta_protocol_version = [ 105, 111, 46, 109, 111, 100, 101, 108, 99, 111, 110, 1
 
 abbrev pub meta_client_capabilities : List ℕ
 meta_client_capabilities = [ 105, 111, 46, 109, 111, 100, 101, 108, 99, 111, 110, 116, 101, 120, 116, 112, 114, 111, 116, 111, 99, 111, 108, 47, 99, 108, 105, 101, 110, 116, 67, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115 ]
+
+abbrev pub meta_client_info : List ℕ
+meta_client_info = [ 105, 111, 46, 109, 111, 100, 101, 108, 99, 111, 110, 116, 101, 120, 116, 112, 114, 111, 116, 111, 99, 111, 108, 47, 99, 108, 105, 101, 110, 116, 73, 110, 102, 111 ]
 
 -- Whether the server speaks a version (`opening::supported`).
 abbrev pub is_supported : List ℕ → Bool
@@ -293,6 +296,29 @@ inline_at r (Some v) = meta_capabilities r.meta && not (discover_ok r) && is_sup
 -- Whether a request opens a session that has not opened yet: the twin's `start`.
 abbrev pub request_opens : jsonrpc-Request → Bool
 request_opens r = cond (text_eq r.method ping) false (init_ok r || inline_at r (meta_version r.meta))
+
+-- Which class the twin's `start` puts a request in: 0 `ping`, 1 an `initialize` rmcp
+-- reads, 2 missing or malformed metadata, 3 `server/discover`, 4 a version the server
+-- does not speak, 5 a request that opens with its own metadata. In this order.
+abbrev pub meta_tag : jsonrpc-Request → Option (List ℕ) → ℕ
+meta_tag _ None = 2
+meta_tag r (Some v) = cond (meta_capabilities r.meta) (cond (discover_ok r) 3 (cond (is_supported v) 5 4)) 2
+
+abbrev pub request_tag : jsonrpc-Request → ℕ
+request_tag r = cond (text_eq r.method ping) 0 (cond (init_ok r) 1 (meta_tag r (meta_version r.meta)))
+
+-- The same numbering of `opening::Opening`.
+abbrev pub class_tag : Opening → ℕ
+class_tag Ping = 0
+class_tag Initialize = 1
+class_tag (MissingMeta _) = 2
+class_tag Discover = 3
+class_tag (Unsupported _) = 4
+class_tag (Inline _) = 5
+
+-- Whether `_meta` says what the client is, in rmcp's shape (`opening::meta_client`).
+abbrev pub meta_client_ok : Map → Bool
+meta_client_ok meta = client_at (lookup meta meta_client_info)
 
 -- Whether a class of request opens the session (`opening::opens`).
 abbrev pub class_opens : Opening → Bool
