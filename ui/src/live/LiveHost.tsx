@@ -1,11 +1,14 @@
 // Mounts the live trace for the signed-in frame. Keys follow design spec section 6:
 // `t` toggles the drawer when character keys are on and nothing is being typed.
+// Until M4's routes are in the contract, the host renders nothing.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
 
+import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
 import { useLiveTrace } from './useLiveTrace';
@@ -19,7 +22,8 @@ export function LiveHost({
 }) {
   const { signOut } = useSession();
   const { pathname } = useLocation();
-  const trace = useLiveTrace(source);
+  const served = source !== undefined || liveBackendServed();
+  const trace = useLiveTrace(served ? source : undefined);
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => {
     setOpen((value) => !value);
@@ -27,7 +31,7 @@ export function LiveHost({
   const onAtlas = pathname === '/atlas' || pathname.startsWith('/atlas/');
 
   useCharacterKeys(
-    onAtlas
+    served && onAtlas
       ? {
           t: () => {
             toggle();
@@ -50,15 +54,21 @@ export function LiveHost({
   }, [open]);
 
   useEffect(() => {
-    if (trace.status === 'denied') signOut();
-  }, [trace.status, signOut]);
+    if (trace.status !== 'denied') return;
+    // A stream that still holds an older token must not sign out a newer one.
+    if (trace.deniedToken !== null && trace.deniedToken !== readToken()) return;
+    signOut();
+  }, [trace.status, trace.deniedToken, signOut]);
 
   const select = useCallback(
     (event: LiveEvent) => {
+      trace.setSession(event.session);
       onSelect?.(event);
     },
-    [onSelect],
+    [onSelect, trace],
   );
+
+  if (!served) return null;
 
   return <TraceDrawer trace={trace} open={open} onOpenChange={setOpen} onSelect={select} />;
 }

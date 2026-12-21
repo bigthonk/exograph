@@ -225,4 +225,43 @@ describe('the events stream', () => {
     expect(denied).toEqual(['unauthorized']);
     second.abort();
   });
+
+  it('retries a dropped stream after 1s', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetch = vi.fn<typeof globalThis.fetch>(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new TypeError('network'));
+      return Promise.resolve(
+        new Response(sseBody([]), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+    });
+    const source = createEventStream({ fetch, getToken: () => 't' });
+    const controller = new AbortController();
+    source.start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen: () => undefined,
+        onLost: () => undefined,
+        onDenied: () => undefined,
+      },
+      controller.signal,
+    );
+    await vi.waitFor(() => {
+      expect(calls).toBe(1);
+    });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => {
+      expect(calls).toBe(2);
+    });
+    controller.abort();
+    vi.useRealTimers();
+  });
 });

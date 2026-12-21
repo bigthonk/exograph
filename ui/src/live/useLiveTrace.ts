@@ -23,6 +23,8 @@ export interface LiveTrace {
   session: string | null;
   announcement: string;
   assertive: string;
+  lostMessage: string;
+  deniedToken: string | null;
   gap: boolean;
   setPaused: (paused: boolean) => void;
   setShowOwn: (on: boolean) => void;
@@ -55,10 +57,15 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const [replaying, setReplaying] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [assertive, setAssertive] = useState('');
+  const [lostMessage, setLostMessage] = useState('Live connection lost');
+  const [deniedToken, setDeniedToken] = useState<string | null>(null);
   const [gap, setGap] = useState(false);
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
   const showOwnRef = useRef(showOwn);
+  const sessionLocked = useRef(false);
+  const opened = useRef(false);
+  const seen = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
 
@@ -73,35 +80,42 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
+    opened.current = false;
     const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
         onOpen: () => {
           if (!cancelled) {
+            opened.current = true;
             setStatus('live');
             setAssertive('');
           }
         },
         onEvent: (event) => {
           if (cancelled) return;
+          const key = `${event.session}-${String(event.seq)}`;
+          if (seen.current.has(key)) return;
+          seen.current.add(key);
           setEvents((prev) => {
-            if (prev.some((e) => e.seq === event.seq && e.session === event.session)) return prev;
             const next = [...prev, event];
             return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
           });
           const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
           if (!hiddenOwn) {
-            setSession(event.session);
-            if (pausedRef.current) setHeld((n) => n + 1);
-            const now = Date.now();
-            if (now - lastSpoken.current >= ANNOUNCE_MS) {
-              lastSpoken.current = now;
-              setAnnouncement(spokenSummary(event));
+            if (!pausedRef.current && !sessionLocked.current) setSession(event.session);
+            if (opened.current && pausedRef.current) setHeld((n) => n + 1);
+            if (opened.current) {
+              const now = Date.now();
+              if (now - lastSpoken.current >= ANNOUNCE_MS) {
+                lastSpoken.current = now;
+                setAnnouncement(spokenSummary(event));
+              }
             }
           }
         },
         onReset: () => {
           if (cancelled) return;
+          seen.current = new Set();
           setEvents([]);
           setHeld(0);
           setGap(false);
@@ -109,13 +123,15 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         onGap: () => {
           if (!cancelled) setGap(true);
         },
-        onLost: () => {
+        onLost: (message) => {
           if (cancelled) return;
           setStatus('lost');
-          setAssertive('Live connection lost');
+          setLostMessage(message ?? 'Live connection lost');
+          setAssertive(message ?? 'Live connection lost');
         },
-        onDenied: () => {
+        onDenied: (_message, token) => {
           if (cancelled) return;
+          setDeniedToken(token ?? null);
           setStatus('denied');
           setAssertive('Live connection lost');
         },
@@ -136,9 +152,21 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const latestVisible = visibleOf(events, showOwn, session);
   const latest = latestVisible.length > 0 ? latestVisible[latestVisible.length - 1] : undefined;
 
-  const setPaused = useCallback((next: boolean) => {
-    setPausedState(next);
-    if (!next) setHeld(0);
+  const setPaused = useCallback(
+    (next: boolean) => {
+      setPausedState(next);
+      if (!next) {
+        setHeld(0);
+        const latestEvent = [...events].reverse().find((event) => showOwn || event.via !== 'ui');
+        if (latestEvent && !sessionLocked.current) setSession(latestEvent.session);
+      }
+    },
+    [events, showOwn],
+  );
+
+  const chooseSession = useCallback((next: string | null) => {
+    sessionLocked.current = next !== null;
+    setSession(next);
   }, []);
 
   const stopReplay = useCallback(() => {
@@ -191,10 +219,12 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     session,
     announcement,
     assertive,
+    lostMessage,
+    deniedToken,
     gap,
     setPaused,
     setShowOwn,
-    setSession,
+    setSession: chooseSession,
     replay,
     stopReplay,
     retry,

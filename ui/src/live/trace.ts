@@ -42,7 +42,10 @@ export function parseTracePage(body: unknown): TracePage | null {
 }
 
 export type TraceResult =
-  { kind: 'page'; page: TracePage } | { kind: 'missing' } | { kind: 'denied' } | { kind: 'lost' };
+  | { kind: 'page'; page: TracePage }
+  | { kind: 'missing' }
+  | { kind: 'denied' }
+  | { kind: 'lost'; message?: string };
 
 /** Loads one page of GET /api/trace. A 404 means the activity backend is not served yet. */
 export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceResult> {
@@ -71,6 +74,26 @@ export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceR
   }
   if (response.status === 404) return { kind: 'missing' };
   if (response.status === 401) return { kind: 'denied' };
+  if (response.status === 403) {
+    let message: string | undefined;
+    try {
+      const body = (await response.json()) as unknown;
+      if (
+        typeof body === 'object' &&
+        body !== null &&
+        'error' in body &&
+        typeof body.error === 'object' &&
+        body.error !== null &&
+        'message' in body.error &&
+        typeof body.error.message === 'string'
+      ) {
+        message = body.error.message;
+      }
+    } catch {
+      message = undefined;
+    }
+    return message === undefined ? { kind: 'lost' } : { kind: 'lost', message };
+  }
   if (!response.ok) return { kind: 'lost' };
   let body: unknown;
   try {

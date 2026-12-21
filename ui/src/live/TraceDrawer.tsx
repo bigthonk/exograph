@@ -11,16 +11,19 @@ import { agentName, agentTone, eventSummary, eventTime, handleLine } from './for
 import type { LiveEvent } from './types';
 import type { LiveTrace } from './useLiveTrace';
 
-function LostState({ onRetry }: { onRetry: () => void }) {
+function LostState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const lost = message === 'Live connection lost';
   return (
     <div
       role="alert"
       className="flex items-start gap-3 rounded-lg border border-danger bg-danger-soft p-4 text-md"
     >
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-fg">Live connection lost</p>
+        <p className="font-medium text-fg">{lost ? 'Live connection lost' : message}</p>
         <p className="mt-1 text-fg-muted">
-          The trace will retry. The rest of the inspector stays usable.
+          {lost
+            ? 'The trace will retry. The rest of the inspector stays usable.'
+            : 'The rest of the inspector stays usable.'}
         </p>
       </div>
       <Button variant="secondary" onClick={onRetry} className="shrink-0">
@@ -117,8 +120,15 @@ export function TraceDrawer({
       }
       panelRef.current?.focus();
     } else if (wasOpen.current) {
-      const target = opener.current?.isConnected === true ? opener.current : handleRef.current;
-      target?.focus();
+      const active = document.activeElement;
+      const inside =
+        active === document.body ||
+        active === panelRef.current ||
+        (panelRef.current !== null && active instanceof Node && panelRef.current.contains(active));
+      if (inside) {
+        const target = opener.current?.isConnected === true ? opener.current : handleRef.current;
+        target?.focus();
+      }
       opener.current = null;
     }
     wasOpen.current = open;
@@ -223,6 +233,7 @@ export function TraceDrawer({
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
               <LostState
+                message={trace.lostMessage}
                 onRetry={() => {
                   trace.retry();
                 }}
@@ -236,32 +247,29 @@ export function TraceDrawer({
                 }
               />
             ) : (
-              <ol
-                ref={listRef}
-                role="log"
-                aria-live="off"
-                aria-label="Live trace"
-                className="flex flex-col"
-              >
-                {trace.visible.map((event) => {
-                  const key = `${event.session}-${String(event.seq)}`;
-                  return (
-                    <StepRow
-                      key={key}
-                      event={event}
-                      selected={selected === key}
-                      onSelect={(next) => {
-                        setSelected(`${next.session}-${String(next.seq)}`);
-                        onSelect(next);
-                      }}
-                    />
-                  );
-                })}
-              </ol>
+              <div role="log" aria-live="off" aria-label="Live trace">
+                <ol ref={listRef} className="flex flex-col">
+                  {trace.visible.map((event) => {
+                    const key = `${event.session}-${String(event.seq)}`;
+                    return (
+                      <StepRow
+                        key={key}
+                        event={event}
+                        selected={selected === key}
+                        onSelect={(next) => {
+                          setSelected(`${next.session}-${String(next.seq)}`);
+                          onSelect(next);
+                        }}
+                      />
+                    );
+                  })}
+                </ol>
+              </div>
             )}
             {lost && trace.visible.length > 0 ? (
               <div className="p-2">
                 <LostState
+                  message={trace.lostMessage}
                   onRetry={() => {
                     trace.retry();
                   }}

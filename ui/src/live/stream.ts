@@ -27,6 +27,26 @@ function backoff(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
 }
 
+async function refusalMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as unknown;
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'error' in body &&
+      typeof body.error === 'object' &&
+      body.error !== null &&
+      'message' in body.error &&
+      typeof body.error.message === 'string'
+    ) {
+      return body.error.message;
+    }
+  } catch {
+    // The status is enough; the drawer falls back to the lost-stream sentence.
+  }
+  return 'refused';
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -50,6 +70,7 @@ async function readStream(
   handlers: StreamHandlers,
   lastId: { current: string | null },
   signal: AbortSignal,
+  token: string | null,
 ): Promise<'ended' | 'denied'> {
   const body = response.body;
   if (!body) {
@@ -76,7 +97,7 @@ async function readStream(
         } else if (frame.event === 'gap') {
           handlers.onGap();
         } else if (frame.event === 'denied') {
-          handlers.onDenied(deniedMessage(frame.data));
+          handlers.onDenied(deniedMessage(frame.data), token);
           return 'denied';
         } else if (frame.event === 'error') {
           handlers.onLost();
@@ -137,11 +158,11 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             continue;
           }
           if (response.status === 401) {
-            handlers.onDenied('unauthorized');
+            handlers.onDenied('unauthorized', token);
             return;
           }
           if (response.status === 403) {
-            handlers.onLost();
+            handlers.onLost(await refusalMessage(response));
             return;
           }
           if (!response.ok) {
@@ -157,7 +178,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
           attempt = 0;
           let result: 'ended' | 'denied';
           try {
-            result = await readStream(response, handlers, lastId, signal);
+            result = await readStream(response, handlers, lastId, signal, token);
           } catch (cause) {
             if (cause instanceof DOMException && cause.name === 'AbortError') return;
             handlers.onLost();

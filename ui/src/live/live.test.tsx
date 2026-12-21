@@ -14,7 +14,7 @@ import { LiveHost } from './LiveHost';
 import type { LiveSource } from './types';
 
 function renderHost(
-  source: LiveSource = createFixtureSource({ delayMs: 0, gapMs: 0 }),
+  source: LiveSource | null = createFixtureSource({ delayMs: 0, gapMs: 0 }),
   path = '/atlas',
 ) {
   render(
@@ -29,7 +29,7 @@ function renderHost(
               openKeyboardMap: () => undefined,
             }}
           >
-            <LiveHost source={source} />
+            <LiveHost {...(source ? { source } : {})} />
           </KeyboardContext.Provider>
         </MemoryRouter>
       </SessionProvider>
@@ -219,6 +219,53 @@ describe('the live trace drawer', () => {
     await screen.findByRole('button', { name: /trace/i });
     await user.keyboard('t');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+  });
+
+  it('hides the drawer until the activity routes are served', () => {
+    renderHost(null);
+    expect(screen.queryByRole('button', { name: /trace/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the paused session when another session arrives', async () => {
+    const source = createFixtureSource({
+      events: [finishedCall({ seq: 1, session: 'sess-a', tool: 'search', args_summary: 'alpha' })],
+      delayMs: 0,
+    });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    source.emit(finishedCall({ seq: 2, session: 'sess-b', tool: 'read', args_summary: 'bravo' }));
+    expect(screen.getByRole('log', { name: 'Live trace' })).toHaveTextContent('alpha');
+    expect(screen.getByRole('log', { name: 'Live trace' })).not.toHaveTextContent('bravo');
+  });
+
+  it('spaces replayed steps 400 ms apart', async () => {
+    const user = userEvent.setup();
+    renderHost(
+      createFixtureSource({
+        events: FIXTURE_EVENTS.slice(0, 2),
+        delayMs: 0,
+        gapMs: 0,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+    });
+    await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+    expect(
+      within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+    ).toHaveLength(1);
+    const started = performance.now();
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+      ).toHaveLength(2);
+    });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(350);
   });
 
   it('does not announce or count a hidden UI call', async () => {

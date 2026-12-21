@@ -60,8 +60,8 @@ export interface StreamHandlers {
   onReset: () => void;
   onGap: () => void;
   onOpen: () => void;
-  onLost: () => void;
-  onDenied: (message: string) => void;
+  onLost: (message?: string) => void;
+  onDenied: (message: string, token?: string | null) => void;
 }
 
 export interface LiveSource {

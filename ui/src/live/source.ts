@@ -1,11 +1,35 @@
 // Chooses the live source. Tests pass a source of their own. The signed-in app loads
 // GET /api/trace, then continues with GET /api/events?from=<newest>. Until those routes
-// are in the contract, the drawer stays empty rather than inventing calls.
+// are in the contract, LiveHost renders nothing.
 
 import { ROUTES } from '../api/generated';
 import { createEventStream } from './stream';
 import { fetchTracePage } from './trace';
 import type { LiveSource, StreamHandlers } from './types';
+
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
+
+function backoff(attempt: number): number {
+  return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function emptySource(): LiveSource {
   return {
@@ -29,42 +53,53 @@ export interface LiveSourceOptions {
 /**
  * History from GET /api/trace (newest first on the wire, shown oldest first), then the
  * SSE stream from the page's newest cursor so nothing is missed or shown twice.
+ * A failed history page retries with the same backoff as the stream.
  */
 export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
   const own = options.own ?? false;
   return {
     start(handlers, signal) {
       void (async () => {
-        const traceOptions: Parameters<typeof fetchTracePage>[0] = { own, signal };
-        if (options.fetch) traceOptions.fetch = options.fetch;
-        if (options.getToken) traceOptions.getToken = options.getToken;
-        const result = await fetchTracePage(traceOptions);
-        if (signal.aborted) return;
-        if (result.kind === 'denied') {
-          handlers.onDenied('unauthorized');
-          return;
-        }
-        if (result.kind === 'missing') {
+        let attempt = 0;
+        while (!signal.aborted) {
+          const traceOptions: Parameters<typeof fetchTracePage>[0] = { own, signal };
+          if (options.fetch) traceOptions.fetch = options.fetch;
+          if (options.getToken) traceOptions.getToken = options.getToken;
+          const result = await fetchTracePage(traceOptions);
+          if (result.kind === 'denied') {
+            handlers.onDenied('unauthorized', options.getToken?.() ?? null);
+            return;
+          }
+          if (result.kind === 'missing') {
+            handlers.onOpen();
+            return;
+          }
+          if (result.kind === 'lost') {
+            handlers.onLost(result.message);
+            if (result.message !== undefined) return;
+            try {
+              await sleep(backoff(attempt), signal);
+            } catch {
+              return;
+            }
+            attempt += 1;
+            continue;
+          }
+          if (result.page.reset) handlers.onReset();
+          const chronological = [...result.page.events].reverse();
+          for (const event of chronological) handlers.onEvent(event);
           handlers.onOpen();
+          const from = result.page.newest;
+          const streamOptions: Parameters<typeof createEventStream>[0] = {
+            own,
+            fromOldest: from === undefined,
+          };
+          if (from !== undefined) streamOptions.from = from;
+          if (options.fetch) streamOptions.fetch = options.fetch;
+          if (options.getToken) streamOptions.getToken = options.getToken;
+          createEventStream(streamOptions).start(handlers, signal);
           return;
         }
-        if (result.kind === 'lost') {
-          handlers.onLost();
-          return;
-        }
-        if (result.page.reset) handlers.onReset();
-        const chronological = [...result.page.events].reverse();
-        for (const event of chronological) handlers.onEvent(event);
-        handlers.onOpen();
-        const from = result.page.newest;
-        const streamOptions: Parameters<typeof createEventStream>[0] = {
-          own,
-          fromOldest: from === undefined,
-        };
-        if (from !== undefined) streamOptions.from = from;
-        if (options.fetch) streamOptions.fetch = options.fetch;
-        if (options.getToken) streamOptions.getToken = options.getToken;
-        createEventStream(streamOptions).start(handlers, signal);
       })().catch((cause: unknown) => {
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         handlers.onLost();
