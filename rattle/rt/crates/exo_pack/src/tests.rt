@@ -260,6 +260,35 @@ fn packs_concatenate_and_index_with_their_copies() {
     assert!(concatenate(&[&ofs, b"PACK"]).is_err());
 }
 
+/// Duplicate ref-delta chains in a merged pack scan the same child range once
+/// per copy. The walk bound has to cover that quadratic scan.
+#[test]
+#[unconfined]
+fn merged_duplicate_ref_chains_index() {
+    let w = b"w".to_vec();
+    let wx = b"wx".to_vec();
+    let pack = build(&[
+        Item::Whole(3, w.clone()),
+        Item::Ref(blob(&w), delta(w.len(), w.len(), b"x")),
+        Item::Ref(blob(&wx), delta(wx.len(), wx.len(), b"y")),
+    ]);
+    let mut copies: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0usize;
+    while i < 30 {
+        copies.push(pack.clone());
+        i += 1;
+    }
+    let mut refs: Vec<&[u8]> = Vec::new();
+    i = 0;
+    while i < copies.len() {
+        refs.push(&copies[i]);
+        i += 1;
+    }
+    let merged = concatenate(&refs).unwrap();
+    let indexed = index_merged_pack(&merged, &Limits::DEFAULT).unwrap();
+    assert_eq!(indexed.entries.len(), 90);
+}
+
 #[test]
 #[unconfined]
 fn parsers_refuse_short_and_hostile_headers() {

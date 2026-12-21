@@ -650,9 +650,11 @@ fn index(pack: &[u8], limits: &Limits, strict: bool) -> Result<Indexed, PackErro
             next_ref,
             end_ref,
         });
-        // Each entry is pushed and popped at most once, and each delta edge is
-        // followed at most once, so a few steps per entry are enough.
-        let mut fuel = raws.len().saturating_mul(8).saturating_add(1);
+        // Each entry is pushed and popped at most once. A frame scans its child
+        // range once, and duplicate ids make that range as long as the entry
+        // count, so the walk takes at most entries * entries steps.
+        let n = raws.len();
+        let mut fuel = n.saturating_mul(n).saturating_add(n).saturating_add(1);
         loop {
             if fuel == 0 {
                 return Err(corrupt("a delta chain does not end"));

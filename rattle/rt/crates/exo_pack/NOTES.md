@@ -8,7 +8,7 @@ The Bazel target and crate name are `exo_pack_rt`.
 The crate depends on `//rt/crates/exo_hash:exo_hash_rt` for SHA-1 and on
 `//rt/crates/exo_inflate:exo_inflate_rt` for CRC-32 and zlib. Differential tests
 link `//rust/crates/exo_pack` through `test_deps`. The test builders hash and
-compress with the same native crates.
+compress with those same rt crates.
 
 ## Done
 
@@ -61,7 +61,8 @@ with `proved = False`.
   raw entries, and only for a pack of at least 32 bytes. A successful `inflate_at`
   reads a slice that starts at or after the offset it was given and ends at or
   before the end it was given. The delta walk is bounded by a fuel counter of
-  `8 * entries + 1` steps.
+  `entries * entries + entries + 1` steps, which covers a merged pack whose
+  duplicate ids make one child range as long as the entry count.
 - `Indexed::name` returns 45 bytes. `Oid::as_bytes` returns 20 bytes, and the bytes
   are the id. `Oid::from_sha1` stores the 20 bytes it is given.
 - `idx::write` returns at least `specs.idx_min_len` of the entry count. `idx::decode`
@@ -135,8 +136,8 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1639 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 1196 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Library sources: 1641 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 1225 lines (`tests`, `differential`, `fixtures`, `vectors`).
 - Specs: 369 lines (`Lib`, `Idx`).
 - Proofs: 5486 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
   `Write`, `Read`, `Round`, `Recover`, `Lib`).
