@@ -62,7 +62,7 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `specs.char_count` (the bytes that do not continue a UTF-8 character).
 - **Lookups stay in bounds.** `Needle::find` returns a position from `from` to the end of
   the text; `next_line` gives `start ≤ end ≤ next ≤ len` and `start < next`, or `None` at
-  the end; `line_start(bytes, at) ≤ at`; `count_line_feeds ≤ len`; `symbol_around` gives
+  the end; `line_start(bytes, at) ≤ at`; `count_line_feeds ≤ len` (and is `specs.lf_count`); `symbol_around` gives
   an index of the spans whose span holds the line; `position` gives an index below the
   length of its list; `definition_line_of` stays in the symbol's lines; `dense_ranks` and
   `path_order` give one entry per input and `group_order` at most one per key.
@@ -96,30 +96,48 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Matching is total.** `match_text`, `terms_matching`, `line_pass`, `required_pass`,
   `whole_pass`, `regex_literal`, `required_literals` and `Needle::new` are total.
   `Matcher::terms` is the number of compiled expressions, and `literal_terms` is at
-  most that. On `Some`, `match_text` returns one `term_lines` entry per expression.
-  `terms_matching` returns a count that fits in `u32`. `line_pass`, `required_pass`
-  and `whole_pass` only add to `found`. `whole_pass` asks `find_at_with` for the next
-  match and continues from the engine's `m.start()`, which that method proves lies
-  inside the text.
+  most that. `terms_matching` returns a count that fits in `u32`.
+- **Every expression of a match found a line.** On `Some`, `match_text` returns one
+  `term_lines` count per expression, and every count is at least 1
+  (`specs.AllPositive`): a text that some expression does not match gives `None`.
+- **The whole-text passes report the lines where matches start.** `whole_pass` (a
+  regular expression) and `needle_pass` (a literal) keep what `found` held
+  (`keeps`), and every pair they add (`lines`, `specs.FoundFrom`) carries the term's
+  bit and the number `specs.line_of text p`: one more than the line feeds before byte
+  `p` (`specs.lf_count`), capped at `u32::MAX` as the matcher stores it. For
+  `whole_pass`, `p` is the start of a match that `exo_regex_rt`'s `find_at_with`
+  returned, so it is a character boundary of the text (`specs.IsBoundary`, from that
+  method's `boundaries` contract). For `needle_pass` it is a position that
+  `Needle::find` returned, inside the text. The line count is carried exactly through
+  both loops: `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the
+  next line adds exactly the one line feed it steps over (`proofs/Lines.antt`). The
+  clause quantifies `p` existentially, since a contract cannot name what a callee
+  returned inside the loop. What it pins is that each number is the exact line number
+  of a position of the text (so a line the text has: from 1 to its line feeds plus
+  one), with the right bit. The proof takes `p` from the match.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
-  `Needle::len`/`is_empty`, `needle_pass` only adds, `settle` and `falses` keep the row
-  lengths that `PathGlob::matches` indexes with.
+  `Needle::len`/`is_empty`, `line_pass` and `required_pass` only add to `found`,
+  `settle` and `falses` keep the row lengths that `PathGlob::matches` indexes with.
 
 ## Not proved (open goals)
 
 - **Functional correctness of needle search and word breaks.** `Needle::find` is proved
   in bounds, not proved to find the first match; `query_words` has no spec of word
   breaks. The differential tests compare them with the twin.
-- **The match itself is the engine's.** `term_matches` returns `Needle::is_match` or
-  `Regex::is_match_with`, and `whole_pass` takes each match from `find_at_with`, whose
-  contract is `start ≤ m.start ≤ m.end ≤ length text` on character boundaries. A
-  contract of this crate cannot name `is_match_with` or `find_at_with`: the spec of
-  `Regex` exposes only `pattern` and `program`. So `match_text` proves that a `Some`
-  carries one `term_lines` entry per expression, `terms_matching` proves its count
-  fits in `u32`, and the three passes prove `found` only grows. That a regex term
-  matches a line exactly when `exo_regex_rt` says so is checked by the owed tests
-  (`terms_matching` against `is_match`) and by the differential tests (`match_text`
-  against the twin).
+- **Which lines a pattern matches is the engine's word.** `exo_regex_rt` has no spec
+  of what a pattern matches: `is_match_with` has no contract, and `find_at_with`'s
+  contract gives only where a match lies (`start ≤ m.start ≤ m.end ≤ length text`, on
+  character boundaries), not that the pattern matches there or that no earlier match
+  was skipped. So the passes are proved sound only relative to what the engine
+  reports: `whole_pass` reports the line of each match start it was given, and nothing
+  shows it finds every matching line. `line_pass` and `required_pass` decide each line
+  with `is_match_with` and prove only that `found` grows; their line numbers are not
+  tied to `specs.line_of` (that would need a spec of `next_line`'s line ends).
+  `match_text` sorts and merges the pairs into `TextMatch::lines`; that every merged
+  line is one the passes reported is not carried through the sort and merge. That a
+  regex term matches a line exactly when `exo_regex_rt` says so is checked by the owed
+  tests (`terms_matching` against `is_match`) and by the differential tests
+  (`match_text` against the twin).
 - **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
   pattern with `exo_regex_rt::Error`'s `Display`. That impl is dialect code whose
   contract allows a panic, and the tests require the reference's message byte for

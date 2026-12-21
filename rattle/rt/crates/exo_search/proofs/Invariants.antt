@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
     min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from native.List use get_or, take
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.exo_search_rt.specs use
+from Rattle.exo_search_rt.specs use AllPositive, FoundFrom, lf_count,
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.exo_search_rt.crate.given use
@@ -96,7 +96,9 @@ lines-next_line = record {
 
 abbrev pub lines-count_line_feeds {𝓁} : lines-count_line_feeds-given {𝓁, _}
 lines-count_line_feeds = record {
-  loop-b = λ now. now.n + length now.b-iterator ≤ length now.bytes.now;
+  loop-b = λ now.
+    (now.n + length now.b-iterator ≤ length now.bytes.now)
+    × (now.n + lf_count now.b-iterator ≡ lf_count now.bytes.now);
 }
 
 abbrev pub lines-line_start {𝓁} : lines-line_start-given {𝓁, _}
@@ -108,11 +110,17 @@ lines-line_start = record {
 abbrev pub lines-needle_pass {𝓁} : lines-needle_pass-given {𝓁, _}
 lines-needle_pass = record {
   matches = λ now.
-    (now.line ≤ now.at) × (now.at ≤ length now.text.now) × (length now.args.found.old ≤ length now.found.old);
+    (now.line ≤ now.at) × (now.at ≤ length now.text.now) × (length now.args.found.old ≤ length now.found.old)
+    × (now.line ≡ lf_count (take now.at now.text.now))
+    × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
+    × FoundFrom (λ p. p ≤ length now.text.now) now.text.now now.bit (length now.args.found.old) now.found.old;
   matches-measure = λ now. length now.text + 1 - now.at;
   eol = λ now.
     (now.line ≤ now.start) × (now.at ≤ now.start) × (now.start ≤ now.k) × (now.k ≤ length now.text.now)
-    × (length now.args.found.old < length now.found.old);
+    × (length now.args.found.old < length now.found.old)
+    × (now.line ≡ lf_count (take now.k now.text.now))
+    × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
+    × FoundFrom (λ p. p ≤ length now.text.now) now.text.now now.bit (length now.args.found.old) now.found.old;
   eol-measure = λ now. length now.text - now.k;
 }
 
@@ -270,7 +278,7 @@ matcher-impl-Matcher-terms_matching = record {
 
 abbrev pub matcher-impl-Matcher-match_text {𝓁} : matcher-impl-Matcher-match_text-given {𝓁, _}
 matcher-impl-Matcher-match_text = record {
-  terms = λ now. (now.i ≤ length now.self.now.terms) × (length now.term_lines ≡ now.i);
+  terms = λ now. (now.i ≤ length now.self.now.terms) × (length now.term_lines ≡ now.i) × AllPositive now.term_lines;
   terms-measure = λ now. length now.self.terms - now.i;
   found = λ now. now.f ≤ length now.found;
   found-measure = λ now. length now.found - now.f;
@@ -294,9 +302,20 @@ matcher-impl-Matcher-required_pass = record {
 
 abbrev pub matcher-impl-Matcher-whole_pass {𝓁} : matcher-impl-Matcher-whole_pass-given {𝓁, _}
 matcher-impl-Matcher-whole_pass = record {
-  matches = λ now. (now.at ≤ length now.bytes.now + 1) × (length now.args.found.old ≤ length now.found.old);
+  matches = λ now.
+    (now.bytes.now ≡ now.text.now)
+    × (now.line ≤ now.at) × (now.at ≤ length now.bytes.now) × (length now.args.found.old ≤ length now.found.old)
+    × (now.line ≡ lf_count (take now.at now.bytes.now))
+    × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
+    × FoundFrom (λ p. IsBoundary now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old;
   matches-measure = λ now. length now.bytes + 1 - now.at;
-  eol = λ now. now.k ≤ now.rest_len;
-  eol-measure = λ now. now.rest_len - now.k;
+  eol = λ now.
+    (now.bytes.now ≡ now.text.now)
+    × (now.line ≤ now.start) × (now.at ≤ now.start) × (now.start ≤ now.k) × (now.k ≤ length now.bytes.now)
+    × (length now.args.found.old < length now.found.old)
+    × (now.line ≡ lf_count (take now.k now.bytes.now))
+    × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
+    × FoundFrom (λ p. IsBoundary now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old;
+  eol-measure = λ now. length now.bytes - now.k;
 }
 

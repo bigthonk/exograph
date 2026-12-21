@@ -2,13 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Glob
+pub mod Lines
 pub mod Order
 
 use Rattle.exo_search_rt.crate.needs as needs
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max,
-    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    min, not, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
     ◌⊎◌
 from RattleLanguage.Target use address_space
 from native.List use
@@ -59,6 +60,12 @@ from Rattle.exo_search_rt.specs use KeysSorted, Segment, Segments, char_count, f
 from std.List use Perm
 use std.List.Perm
 from Order use sorted-unique
+from Lines use
+    found-from-length, found-push, keeps-push, lf-feed, lf-le-length, lf-other, lf-take-at, lf-take-split,
+    lf-take-step, positive-push
+from Rattle.exo_search_rt.specs use FoundAt, lf_count, line_of
+from native.List use length-take_of_le
+from native.List use take-length
 
 pub segments-snoc : (xs : List str-RefStr-Value) (x : str-RefStr-Value) → Segments xs → Segment x.now → Segments (xs ++ [ x ])
 segments-snoc [] x _ one zero s found = let e : x ≡ s = grind only (found) in subst (λ t. Segment t.now) e one
@@ -70,7 +77,8 @@ pub char_count-le : (xs : List ℕ) → char_count xs ≤ length xs
 char_count-le [] = omega
 char_count-le (b ∷ bs) = grind (char_count-le bs)
 
-pub ruleset default_tactic = (auto, with_lists, with_elements, append-nil, append_assoc, segments-snoc, char_count-le)
+pub ruleset default_tactic = (auto, with_lists, with_elements, append-nil, append_assoc, segments-snoc, char_count-le,
+    lf-le-length, found-from-length, take-length)
 
 pub order-sort_keys-returns-clause-determined {𝓁} : needs.order-sort_keys-returns-clause-determined-goal {𝓁}
 order-sort_keys-returns-clause-determined known other p s =
@@ -1287,3 +1295,172 @@ required-weakest-returns known =
           ∙ ap shortest taken in
         way.value-is ∙ least-is
   ]
+
+-- ---- The passes report lines of the text (lines.rt needle_pass, matcher.rt whole_pass)
+
+pub lines-needle_pass-matches-init {𝓁} : needs.lines-needle_pass-matches-init-goal {𝓁}
+lines-needle_pass-matches-init known =
+  let text = known.args.text.now in
+  let o = known.args.found.old in
+  let zero-lf : 0 ≡ lf_count (take 0 text) = refl in
+  ( omega, omega, omega, zero-lf, take-length o
+  , found-from-length (λ p. p ≤ length text) text known.args.bit o )
+
+pub lines-needle_pass-eol-init {𝓁} : needs.lines-needle_pass-eol-init-goal {𝓁}
+lines-needle_pass-eol-init known =
+  let inv = known.matches.invariant in
+  let text = known.args.text.now in
+  let o = known.args.found.old in
+  let at = known.matches.at in
+  let s = known.in-Some.field-0 in
+  let fe = known.find.ensures.value s known.in-Some.is in
+  let pk : known.index.result.now ≡ drop at (take s text) = known.index.ensures.value in
+  let c2 : known.count_line_feeds.result ≡ lf_count (drop at (take s text)) =
+    known.count_line_feeds.ensures.count ∙ ap lf_count pk in
+  let split = lf-take-split at s text fe.0 in
+  let lineq : known.line.result ≡ lf_count (take s text) = omega (known.line.is, inv.3, c2, split) in
+  let le-s = lf-le-length (take s text) in
+  let len-s = length-take_of_le s text fe.1 in
+  let x : ℕ × ℕ = (known.saturating_u32.result, known.args.bit) in
+  let push : known.borrow-push.new ≡ known.matches.found ++ [ x ] = known.push.ensures.value in
+  let grown : length known.borrow-push.new ≡ length known.matches.found + 1 =
+    ap length push ∙ length-append known.matches.found [ x ] in
+  let sat : known.saturating_u32.result ≡ line_of text s =
+    known.saturating_u32.ensures.value ∙ ap (λ l. min (l + 1) 4294967295) lineq in
+  let one : FoundAt (λ p. p ≤ length text) text known.args.bit x = (refl, (s, fe.1, sat)) in
+  ( omega (lineq, le-s, len-s), fe.0, omega, fe.1, omega (inv.2, grown), lineq
+  , keeps-push o known.matches.found known.borrow-push.new x push inv.2 inv.4
+  , found-push (λ p. p ≤ length text) text known.args.bit (length o) known.matches.found known.borrow-push.new x
+      push inv.5 one )
+
+pub lines-needle_pass-eol-preserved {𝓁} : needs.lines-needle_pass-eol-preserved-goal {𝓁}
+lines-needle_pass-eol-preserved known =
+  let inv = known.eol.invariant in
+  let text = known.args.text.now in
+  let k = known.eol.k in
+  let lt : k < length text = omega (known.if-k-len.is, known.len-2.ensures.value) in
+  let v = known.element-text.value in
+  let step = lf-take-at text k v lt known.element-text.is in
+  let other = lf-other v known.if-text-ne10.is in
+  let at-k : lf_count (take known.k.result text) ≡ lf_count (take (k + 1) text) =
+    ap (λ j. lf_count (take j text)) known.k.is in
+  ( inv.0, inv.1, omega (inv.2, known.k.is), omega (lt, known.k.is), inv.4
+  , omega (inv.5, at-k, step, other), inv.6, inv.7 )
+
+pub lines-needle_pass-matches-preserved {𝓁} : needs.lines-needle_pass-matches-preserved-goal {𝓁}
+lines-needle_pass-matches-preserved known =
+  let inv = known.eol.invariant in
+  let text = known.args.text.now in
+  let k = known.eol.k in
+  let lt : k < length text = omega (known.if-k-len-2.is, known.len-3.ensures.value) in
+  let at-k : lf_count (take known.at.result text) ≡ lf_count (take (k + 1) text) =
+    ap (λ j. lf_count (take j text)) known.at.is in
+  let fed : known.line-2.result ≡ lf_count (take known.at.result text) =
+    elim known.not-then-k-len.branch [
+    | inl way ↦ absurd (omega (way.if-k-len.is, known.len-2.ensures.value, lt))
+    | inr way ↦
+        let step = lf-take-at text k way.element-text.value lt way.element-text.is in
+        let feed = lf-feed way.element-text.value way.if-text-ne10.is in
+        omega (known.line-2.is, inv.5, at-k, step, feed)
+    ] in
+  ( omega (known.line-2.is, known.at.is, inv.0, inv.2), omega (known.at.is, lt), omega (inv.4), fed, inv.6, inv.7 )
+
+pub matcher-impl-Matcher-whole_pass-matches-init {𝓁} : needs.matcher-impl-Matcher-whole_pass-matches-init-goal {𝓁}
+matcher-impl-Matcher-whole_pass-matches-init known =
+  let bytes = known.as_bytes-bytes.result.now in
+  let text = known.args.text.now in
+  let o = known.args.found.old in
+  let zero-lf : 0 ≡ lf_count (take 0 bytes) = refl in
+  ( known.as_bytes-bytes.ensures.same, omega, omega, omega, zero-lf, take-length o
+  , found-from-length (λ p. IsBoundary text p) text known.args.bit o )
+
+pub matcher-impl-Matcher-whole_pass-eol-init {𝓁} : needs.matcher-impl-Matcher-whole_pass-eol-init-goal {𝓁}
+matcher-impl-Matcher-whole_pass-eol-init known =
+  let inv = known.matches.invariant in
+  let bytes = known.as_bytes-bytes.result.now in
+  let text = known.args.text.now in
+  let bt : bytes ≡ text = known.as_bytes-bytes.ensures.same in
+  let o = known.args.found.old in
+  let at = known.matches.at in
+  let m = known.in-Some.field-0 in
+  let off : (at ≤ m.start) × (m.start ≤ m.end) × (m.end ≤ length text) =
+    subst (λ r. elim r [ | Some w ↦ (at ≤ w.start) × (w.start ≤ w.end) × (w.end ≤ length text) | None ↦ ⊤ ])
+      known.in-Some.is known.find_at_with.ensures.offsets in
+  let bnd : IsBoundary text m.start × IsBoundary text m.end =
+    subst (λ r. elim r [ | Some w ↦ IsBoundary text w.start × IsBoundary text w.end | None ↦ ⊤ ])
+      known.in-Some.is known.find_at_with.ensures.boundaries in
+  let s = known.start-start.result in
+  let se : s ≡ m.start = known.start-start.ensures.value in
+  let lens : length bytes ≡ length text = ap length bt in
+  let at-s : at ≤ s = omega (off.0, se) in
+  let s-len : s ≤ length bytes = omega (se, off.1, off.2, lens) in
+  let pk : known.index.result.now ≡ drop at (take s bytes) = known.index.ensures.value in
+  let c2 : known.count_line_feeds.result ≡ lf_count (drop at (take s bytes)) =
+    known.count_line_feeds.ensures.count ∙ ap lf_count pk in
+  let split = lf-take-split at s bytes at-s in
+  let lineq : known.line.result ≡ lf_count (take s bytes) = omega (known.line.is, inv.4, c2, split) in
+  let le-s = lf-le-length (take s bytes) in
+  let len-s = length-take_of_le s bytes s-len in
+  let x : ℕ × ℕ = (known.saturating_u32.result, known.args.bit) in
+  let push : known.borrow-push.new ≡ known.matches.found ++ [ x ] = known.push.ensures.value in
+  let grown : length known.borrow-push.new ≡ length known.matches.found + 1 =
+    ap length push ∙ length-append known.matches.found [ x ] in
+  let on-text : lf_count (take s bytes) ≡ lf_count (take s text) = ap (λ t. lf_count (take s t)) bt in
+  let sat : known.saturating_u32.result ≡ line_of text s =
+    known.saturating_u32.ensures.value ∙ ap (λ l. min (l + 1) 4294967295) (lineq ∙ on-text) in
+  let bs : IsBoundary text s = subst (λ q. IsBoundary text q) (sym se) bnd.0 in
+  let one : FoundAt (λ p. IsBoundary text p) text known.args.bit x = (refl, (s, bs, sat)) in
+  ( bt, omega (lineq, le-s, len-s), at-s, omega, s-len, omega (inv.3, grown), lineq
+  , keeps-push o known.matches.found known.borrow-push.new x push inv.3 inv.5
+  , found-push (λ p. IsBoundary text p) text known.args.bit (length o) known.matches.found known.borrow-push.new x
+      push inv.6 one )
+
+pub matcher-impl-Matcher-whole_pass-eol-preserved {𝓁} : needs.matcher-impl-Matcher-whole_pass-eol-preserved-goal {𝓁}
+matcher-impl-Matcher-whole_pass-eol-preserved known =
+  let inv = known.eol.invariant in
+  let bytes = known.as_bytes-bytes.result.now in
+  let k = known.eol.k in
+  let lt : k < length bytes = omega (known.if-k-len.is, known.len-2.ensures.value) in
+  let v = known.element-bytes.value in
+  let step = lf-take-at bytes k v lt known.element-bytes.is in
+  let other = lf-other v known.if-bytes-ne10.is in
+  let at-k : lf_count (take known.k.result bytes) ≡ lf_count (take (k + 1) bytes) =
+    ap (λ j. lf_count (take j bytes)) known.k.is in
+  ( inv.0, inv.1, inv.2, omega (inv.3, known.k.is), omega (lt, known.k.is), inv.5
+  , omega (inv.6, at-k, step, other), inv.7, inv.8 )
+
+pub matcher-impl-Matcher-whole_pass-matches-preserved {𝓁} : needs.matcher-impl-Matcher-whole_pass-matches-preserved-goal {𝓁}
+matcher-impl-Matcher-whole_pass-matches-preserved known =
+  let inv = known.eol.invariant in
+  let bytes = known.as_bytes-bytes.result.now in
+  let k = known.eol.k in
+  let lt : k < length bytes = omega (known.if-k-len-2.is, known.len-3.ensures.value) in
+  let at-k : lf_count (take known.at.result bytes) ≡ lf_count (take (k + 1) bytes) =
+    ap (λ j. lf_count (take j bytes)) known.at.is in
+  let fed : known.line-2.result ≡ lf_count (take known.at.result bytes) =
+    elim known.not-then-k-len.branch [
+    | inl way ↦ absurd (omega (way.if-k-len.is, known.len-2.ensures.value, lt))
+    | inr way ↦
+        let step = lf-take-at bytes k way.element-bytes.value lt way.element-bytes.is in
+        let feed = lf-feed way.element-bytes.value way.if-bytes-ne10.is in
+        omega (known.line-2.is, inv.6, at-k, step, feed)
+    ] in
+  ( inv.0, omega (known.line-2.is, known.at.is, inv.1, inv.3), omega (known.at.is, lt), omega (inv.5), fed
+  , inv.7, inv.8 )
+
+-- ---- Every term of a match found a line (matcher.rt match_text)
+
+pub matcher-impl-Matcher-match_text-terms-preserved {𝓁} : needs.matcher-impl-Matcher-match_text-terms-preserved-goal {𝓁}
+matcher-impl-Matcher-match_text-terms-preserved known =
+  let inv = known.terms.invariant in
+  let n = known.lines.result in
+  let cases : (n ≡ 0) ⊎ (1 ≤ n) = omega in
+  let nz : 1 ≤ n = elim cases [ | inl z ↦ absurd (known.if-lines-eq0.is z) | inr p ↦ p ] in
+  let x = known.saturating_u32.result in
+  let pos : 1 ≤ x = omega (known.saturating_u32.ensures.value, nz) in
+  let push : known.borrow-push.new ≡ known.terms.term_lines ++ [ x ] = known.push.ensures.value in
+  let grown : length known.borrow-push.new ≡ length known.terms.term_lines + 1 =
+    ap length push ∙ length-append known.terms.term_lines [ x ] in
+  ( omega (known.terms-test.is, known.len.ensures.value, known.i.is)
+  , omega (grown, inv.1, known.i.is)
+  , positive-push known.terms.term_lines known.borrow-push.new x push inv.2 pos )

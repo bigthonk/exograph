@@ -1,0 +1,34 @@
+-- Lines of a text, as the matcher numbers them: what the passes of `lines.rt` and
+-- `matcher.rt` report. A slice of bytes is its `List ℕ`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_elem?
+pub from Rattle.core.specs.Text.Str use IsBoundary
+
+-- The line feeds (byte 10) in `bytes`.
+abbrev pub lf_count : List ℕ → ℕ
+lf_count [] = 0
+lf_count (b ∷ bs) = cond (eqb b 10) 1 0 + lf_count bs
+
+-- The number of the line of `text` that holds byte `p`, counted from 1 and capped at
+-- `u32::MAX` as the matcher stores it: one more than the line feeds before `p`.
+abbrev pub line_of : List ℕ → ℕ → ℕ
+line_of text p = min (lf_count (take p text) + 1) 4294967295
+
+-- A `(line, bit)` pair that a pass adds for the term whose bit is `bit`: it carries
+-- that bit, and its line is the line of `text` that holds a position `p` of which
+-- `At p` holds (where the engine, or the needle, reported a match starting).
+abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
+FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
+
+-- Every pair of `found` from index `from` on is `FoundAt At text bit`: what a pass
+-- adds to the pairs that were there before it.
+abbrev pub FoundFrom : (ℕ → Type 0) → List ℕ → ℕ → ℕ → List (ℕ × ℕ) → Type 0
+FoundFrom At text bit from found =
+    (i : ℕ) (pair : ℕ × ℕ) → from ≤ i → get_elem? found i ≡ Some pair → FoundAt At text bit pair
+
+-- Every number of `xs` is at least 1: each term of a match found a line.
+abbrev pub AllPositive : List ℕ → Type 0
+AllPositive xs = (i x : ℕ) → get_elem? xs i ≡ Some x → 1 ≤ x

@@ -15,7 +15,7 @@
 //! | `places.rt` | which symbol a line is in, membership, file order | plain, total |
 //! | `order.rt` | paging, the served order of hits and groups | plain, total |
 //! | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
-//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain, total |
+//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
 //! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | Rust, unconfined |
 //! | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
 //! | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |

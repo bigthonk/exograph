@@ -49,7 +49,8 @@ pub fn next_line(bytes: &[u8], start: usize) -> Option<(usize, usize)>
 
 /// The number of line feeds in `bytes`.
 pub fn count_line_feeds(bytes: &[u8]) -> usize
-    ensures { result ≤ length bytes.now }
+    ensures bound { result ≤ length bytes.now }
+    ensures count { result ≡ specs.lf_count bytes.now }
 {
     let mut n: usize = 0;
     for b in bytes {
@@ -75,8 +76,14 @@ pub fn line_start(bytes: &[u8], at: usize) -> usize
 /// added to `found` in ascending order: one pass over the whole text, jumping from each
 /// match to the start of the next line. This is the twin's `whole_pass` for a literal,
 /// which may only be used when the literal holds no line break.
+///
+/// `lines`: every pair added carries `bit`, and its number is `specs.line_of` a
+/// position of the text where `Needle::find` reported a match: the 1-based line that
+/// holds it, capped at `u32::MAX`.
 pub fn needle_pass(needle: &Needle, text: &[u8], bit: u32, found: &mut Vec<(u32, u32)>)
-    ensures { length found.old ≤ length found.new }
+    ensures grows { length found.old ≤ length found.new }
+    ensures keeps { take (length found.old) found.new ≡ found.old }
+    ensures lines { specs.FoundFrom (λ p. p ≤ length text.now) text.now bit (length found.old) found.new }
 {
     // `at` bytes of the text lie before the current position, holding `line` line
     // feeds.
