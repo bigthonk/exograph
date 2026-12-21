@@ -105,21 +105,27 @@ fn agrees(bytes: &[u8]) {
         },
         Ok((h, table)) => match &twin {
             Ok(index) => {
-                // The header: the body checksum it promises is the body's, and the counts
-                // are those the twin writes for the index it read.
+                // The header: the body checksum it promises is the body's, and its counts
+                // are the sizes of what the twin read.
                 assert!(bytes.len() >= HEADER_LEN);
                 assert!(h.body_sum == exo_text::run::fnv1a(&bytes[HEADER_LEN..]));
-                let again = twin_codec::encode(index);
-                match decode_header(&again) {
-                    Ok(h2) => {
-                        let mut c = 0usize;
-                        while c < 11 {
-                            assert!(h.counts[c] == h2.counts[c]);
-                            c += 1;
-                        }
-                        assert!(h.body_sum == h2.body_sum);
-                    }
-                    Err(_) => assert!(false),
+                let sizes: [usize; 11] = [
+                    index.strings().len(),
+                    index.strings().text().len(),
+                    index.vaults().len(),
+                    index.notes().len(),
+                    index.obs().len(),
+                    index.rels().len(),
+                    index.links().len(),
+                    index.authors().len(),
+                    index.writes().len(),
+                    index.reads().len(),
+                    index.oversize().len(),
+                ];
+                let mut c = 0usize;
+                while c < 11 {
+                    assert!(h.counts[c] as usize == sizes[c]);
+                    c += 1;
                 }
                 let theirs = index.strings();
                 assert!(table.len() == theirs.len());

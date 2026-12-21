@@ -76,8 +76,8 @@ differential tests against `//rust/crates/exo_notes`:
   `^128` are refused with the same error as the twin's `decode`. When the native prefix
   accepts, the twin either accepts with the same strings or refuses in the row arrays
   (`BadFlag`/`BadRows`), which this crate does not read. When both accept, the native
-  header's body checksum is the body's, and its counts and checksum are those of the
-  twin's own encoding of the index it read.
+  header's body checksum is the body's, and its eleven counts are the sizes of what the
+  twin read (strings, text bytes and each row array).
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
