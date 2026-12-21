@@ -3,16 +3,25 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Drift {𝓁} ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, Some, [], false, inl, inr, min, refl, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    List, Some, [], cond, eqb, false, inl, inr, min, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.Bool use eqb-eq-true_iff
+from native.Nat use eq-or-lt_of_le, suc-ne-zero
 from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    drift-line_span-loop-i-init-goal, drift-line_span-loop-i-preserved-goal,
+    drift-line_span-returns-clause-contents-goal,
+    drift-line_span-returns-then-len-take-clause-contents-goal,
     drift-symbol_bytes-loop-span-preserved-goal, drift-symbol_bytes-returns-clause-missing-goal,
     drift-symbol_bytes-returns-goal, drift-symbol_bytes-returns-then-start-end-clause-missing-goal,
     drift-symbol_bytes-returns-then-start-end-goal
-from Rattle.exo_notes_rt.crate.proofs.Order use list_eqb-iff, list_eqb-sound, not_true
-from Rattle.exo_notes_rt.specs.Drift use cut, named, symbol
+from Rattle.exo_notes_rt.crate.proofs.Order use got, list_eqb-iff, list_eqb-sound, not_true
+from Rattle.exo_notes_rt.specs.Drift use
+    body_of, cons_head, cut, ends_at, line_span, lines_of, named, scanned, span_count, split_nl, symbol
 from Rattle.exo_notes_rt.specs.Strings use list_eqb
-from native.List use drop, drop_of_length-le, length, length-take, take
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, get_or-take, length, length-append, length-drop,
+    length-take, take, take-length, take-suc, take_of_length-le
 from std.Bool use false≢true
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -128,3 +137,368 @@ drift-symbol_bytes-returns-clause-missing known =
     let hit : named spans q ≡ true =
         sym (subst (λ it. named it q ≡ named spans q) step known.loop-span.invariant.1) ∙ named-hit span rest q same in
     (λ none. absurd (grind (none)), λ miss. absurd (false≢true (sym miss ∙ hit)))
+
+-- Newlines in a byte string, and the lines `split_nl` cuts.
+nl_count : List ℕ → ℕ
+nl_count [] = 0
+nl_count (x ∷ xs) = cond (eqb x 10) (suc (nl_count xs)) (nl_count xs)
+
+cons-len : (x : ℕ) (ls : List (List ℕ)) → 0 < length ls → length (cons_head x ls) ≡ length ls
+unfolding cons_head
+cons-len _ [] pos = absurd (omega pos)
+cons-len _ (_ ∷ _) _ = refl
+
+split-step : (x : ℕ) (xs : List ℕ) → length (split_nl xs) ≡ suc (nl_count xs)
+    → length (split_nl (x ∷ xs)) ≡ suc (nl_count (x ∷ xs))
+unfolding split_nl nl_count
+split-step x xs prev =
+    elim (eqb x 10) [
+      | true ↦ grind (prev)
+      | false ↦ grind (prev, cons-len x (split_nl xs) (rw prev omega))
+    ]
+
+length-split : (xs : List ℕ) → length (split_nl xs) ≡ suc (nl_count xs)
+unfolding split_nl nl_count
+length-split [] = refl
+length-split (x ∷ xs) = split-step x xs (length-split xs)
+
+nl_count-snoc : (xs : List ℕ) (b : ℕ) → nl_count (xs ++ [ b ]) ≡ nl_count xs + cond (eqb b 10) 1 0
+unfolding nl_count
+nl_count-snoc [] b = elim (eqb b 10) [ | true ↦ omega | false ↦ omega ]
+nl_count-snoc (x ∷ xs) b =
+    elim (eqb x 10) [
+      | true ↦ grind (nl_count-snoc xs b)
+      | false ↦ grind (nl_count-snoc xs b)
+    ]
+
+ends-before : (bytes : List ℕ) (body i : ℕ) → i < body → ends_at bytes body i ≡ eqb (get_or bytes i 0) 10
+ends-before bytes body i lt =
+    let differ : eqb i body ≡ false = grind (lt) in
+    grind (differ)
+
+ends-at-body : (bytes : List ℕ) (body : ℕ) → ends_at bytes body body ≡ true
+ends-at-body bytes body = grind
+
+scanned-step : (bytes : List ℕ) (body i : ℕ)
+    → scanned bytes body (i + 1) ≡ scanned bytes body i + cond (ends_at bytes body i) 1 0
+scanned-step bytes body i =
+    let next : i + 1 ≡ suc i = omega in
+    ap (scanned bytes body) next
+
+scanned-count : (bytes : List ℕ) (body k : ℕ) → k ≤ body → body ≤ length bytes
+    → scanned bytes body k ≡ nl_count (take k bytes)
+unfolding nl_count
+scanned-count bytes body zero _ _ = refl
+scanned-count bytes body (suc k) le wide =
+    let prev : k ≤ body = omega le in
+    let inside : k < body = omega le in
+    let step : suc k ≡ k + 1 = omega in
+    ap (scanned bytes body) step
+    ∙ scanned-step bytes body k
+    ∙ ap (λ n. scanned bytes body k + n)
+        (ap (λ e. cond e 1 0) (ends-before bytes body k inside))
+    ∙ ap (λ n. n + cond (eqb (get_or bytes k 0) 10) 1 0) (scanned-count bytes body k prev wide)
+    ∙ sym (nl_count-snoc (take k bytes) (get_or bytes k 0))
+    ∙ ap nl_count (sym (take-suc bytes k 0 (omega (inside, wide))))
+
+lines-open : (bytes : List ℕ) → 0 < length bytes → lines_of bytes ≡ split_nl (body_of bytes)
+unfolding lines_of
+lines-open [] pos = absurd (omega pos)
+lines-open (_ ∷ _) _ = refl
+
+scanned-lines : (bytes : List ℕ) (body : ℕ) → 0 < length bytes → body ≤ length bytes
+    → body_of bytes ≡ take body bytes
+    → length (lines_of bytes) ≡ scanned bytes body (body + 1)
+scanned-lines bytes body nonempty wide body_bytes =
+    let stepped : scanned bytes body (body + 1) ≡ suc (scanned bytes body body) =
+        scanned-step bytes body body
+        ∙ ap (λ n. scanned bytes body body + n) (ap (λ e. cond e 1 0) (ends-at-body bytes body))
+        ∙ omega in
+    ap length (lines-open bytes nonempty)
+    ∙ ap length (ap split_nl body_bytes)
+    ∙ length-split (take body bytes)
+    ∙ ap suc (sym (scanned-count bytes body body (omega) wide))
+    ∙ sym stepped
+
+scanned-mono : (bytes : List ℕ) (body i j : ℕ) → i ≤ j → scanned bytes body i ≤ scanned bytes body j
+scanned-mono bytes body i zero le =
+    let zero_i : i ≡ 0 = omega le in
+    rw zero_i omega
+scanned-mono bytes body i (suc j) le =
+    elim (eq-or-lt_of_le le) [
+      | inl eq ↦ rw eq omega
+      | inr lt ↦
+          let prev : scanned bytes body i ≤ scanned bytes body j =
+              scanned-mono bytes body i j (omega lt) in
+          let same : suc j ≡ j + 1 = omega in
+          let grown : scanned bytes body (suc j)
+              ≡ scanned bytes body j + cond (ends_at bytes body j) 1 0 =
+              ap (scanned bytes body) same ∙ scanned-step bytes body j in
+          omega (prev, grown)
+    ]
+
+pub drift-line_span-loop-i-init : drift-line_span-loop-i-init-goal
+drift-line_span-loop-i-init known =
+    let body_len : known.if-bytes-eq10.body ≡ length (take known.if-bytes-eq10.body known.args.bytes.now) =
+        elim known.if-bytes-eq10.branch [
+          | inl way ↦
+              let short : way.body.result ≤ length known.args.bytes.now =
+                  omega (way.body.is, way.len-then-bytes-eq10.ensures.value) in
+              let body = known.if-bytes-eq10.body in
+              let fits : body ≤ length known.args.bytes.now = omega (short, way.body-is) in
+              let folded : min body (length known.args.bytes.now) ≡ body = grind (fits) in
+              sym folded ∙ sym (length-take body known.args.bytes.now)
+          | inr way ↦
+              let body = known.if-bytes-eq10.body in
+              let same : body ≡ length known.args.bytes.now =
+                  way.body-is ∙ way.len-body.ensures.value in
+              same ∙ ap length (sym (take-length known.args.bytes.now))
+              ∙ ap length (ap (λ n. take n known.args.bytes.now) (sym same))
+        ] in
+    ( omega
+    , elim known.if-bytes-eq10.branch [
+        | inl way ↦ omega (way.body.is, way.len-then-bytes-eq10.ensures.value)
+        | inr way ↦ omega (way.body-is, way.len-body.ensures.value)
+      ]
+    , omega
+    , omega
+    , omega (ap length known.new-out.ensures.value)
+    , known.span_count-take.ensures.value
+    , omega (known.if-len-eq0.is, known.len.ensures.value)
+    , refl
+    , body_len
+    , ( λ _. ap length known.new-out.ensures.value
+      , λ skip0. let zero : known.if-first-gt0.skip ≡ 0 = omega skip0 in
+          ap length known.new-out.ensures.value ∙ sym (grind (zero, known.span_count-take.ensures.value)) ) )
+
+ends-yes : (bytes : List ℕ) (body i b : ℕ)
+    → (i ≡ body) ⊎ (b ≡ 10) → b ≡ get_or bytes i 0 → ends_at bytes body i ≡ true
+ends-yes bytes body i b hit same =
+    elim hit [
+      | inl eq ↦ grind (eq)
+      | inr nl ↦ grind (nl, same)
+    ]
+
+ends-no : (bytes : List ℕ) (body i b : ℕ)
+    → i ≢ body → b ≢ 10 → b ≡ get_or bytes i 0 → ends_at bytes body i ≡ false
+ends-no bytes body i b differ other same = grind (differ, other, same)
+
+body-take : (bytes : List ℕ) (len body last : ℕ)
+    → len ≡ length bytes → 0 < len → last ≡ get_or bytes (len - 1) 0
+    → ((last ≡ 10) × (body ≡ len - 1)) ⊎ ((last ≢ 10) × (body ≡ len))
+    → body_of bytes ≡ take body bytes
+unfolding body_of
+body-take bytes len body last wide nonempty same cases =
+    elim cases [
+      | inl way ↦
+          let hit : eqb (get_or bytes (length bytes - 1) 0) 10 ≡ true =
+              grind (way.0, same, wide) in
+          grind (hit, way.1, wide)
+      | inr way ↦
+          let miss : eqb (get_or bytes (length bytes - 1) 0) 10 ≡ false =
+              grind (way.0, same, wide) in
+          grind (miss, way.1, wide, take-length bytes)
+    ]
+
+skip-take : (first last skip take : ℕ)
+    → take ≡ (last - first) + 1
+    → ((0 < first) × (skip ≡ first - 1)) ⊎ ((first ≤ 0) × (skip ≡ 0))
+    → (skip ≡ cond (eqb 0 first) 0 (first - 1)) × (take ≡ span_count first last)
+skip-take first last skip take counted cases =
+    ( elim cases [
+        | inl way ↦ grind (way.0, way.1)
+        | inr way ↦ grind (way.0, way.1)
+      ]
+    , grind (counted) )
+
+span-length : (bytes : List ℕ) (first last skip take index : ℕ)
+    → 0 < length bytes
+    → skip ≡ cond (eqb 0 first) 0 (first - 1)
+    → take ≡ span_count first last
+    → length (line_span bytes first last)
+        ≡ min take (length (lines_of bytes) - skip)
+unfolding line_span
+span-length bytes first last skip take index nonempty skipped counted =
+    grind (skipped, counted, length-take take (drop skip (lines_of bytes)),
+        length-drop skip (lines_of bytes))
+
+pub drift-line_span-loop-i-preserved : drift-line_span-loop-i-preserved-goal
+drift-line_span-loop-i-preserved known =
+    let bytes = known.args.bytes.now in
+    let body = known.if-bytes-eq10.body in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let inside : i ≤ body = known.loop-i-test.is in
+    elim known.after-if-i-body.branch [
+      | inl way ↦
+          let ended : ends_at bytes body i ≡ true =
+              elim way.after-if-i-body-2.branch [
+                | inl hit ↦ grind (hit.if-i-body.is)
+                | inr hit ↦
+                    ends-yes bytes body i hit.element-bytes-2.value
+                      (inr hit.if-bytes-eq10-else-i-body.is)
+                      (got bytes i hit.element-bytes-2.value hit.element-bytes-2.is)
+              ] in
+          let stepped : known.loop-i.index + 1 ≡ scanned bytes body known.i.result =
+              ap (λ n. n + 1) inv.7
+              ∙ ap (λ c. scanned bytes body i + c) (sym (grind ended))
+              ∙ sym (scanned-step bytes body i)
+              ∙ ap (scanned bytes body) (sym next) in
+          let index_is : known.after-if-i-body.index ≡ known.loop-i.index + 1 =
+              way.index-is ∙ way.index.is in
+          let start_is : known.after-if-i-body.start ≡ i + 1 = way.start-is ∙ way.start.is in
+          elim way.if-index-skip.branch [
+            | inl push ↦
+                let grown : length known.after-if-i-body.out ≡ length known.loop-i.out + 1 =
+                    ap length (way.out-is ∙ push.out-is ∙ push.push.ensures.value)
+                    ∙ length-append known.loop-i.out [ push.index.result ]
+                    ∙ omega in
+                let short : length known.loop-i.out < known.span_count-take.result =
+                    rw (sym push.len-then-index-skip.ensures.value) push.if-len-take.is in
+                let held : length known.loop-i.out ≡ known.loop-i.index - known.if-first-gt0.skip =
+                    let capped = inv.9.1 push.if-index-skip.is in
+                    grind (capped, short) in
+                ( omega (next, inside)
+                , inv.1
+                , omega (start_is, next)
+                , omega (index_is, inv.3, next)
+                , omega (grown, short, inv.4)
+                , inv.5
+                , inv.6
+                , index_is ∙ stepped
+                , inv.8
+                , ( λ small. absurd (omega (small, push.if-index-skip.is, index_is))
+                  , λ _. grown ∙ ap (λ n. n + 1) held
+                      ∙ omega (index_is, push.if-index-skip.is, short) ) )
+            | inr skip ↦
+                let same_out : known.after-if-i-body.out ≡ known.loop-i.out =
+                    way.out-is ∙ skip.out-is in
+                let kept : length known.after-if-i-body.out ≡ length known.loop-i.out =
+                    ap length same_out in
+                ( omega (next, inside)
+                , inv.1
+                , omega (start_is, next, inv.2)
+                , omega (index_is, inv.3, next)
+                , rw kept inv.4
+                , inv.5
+                , inv.6
+                , index_is ∙ stepped
+                , inv.8
+                , ( λ small. rw kept (inv.9.0 (omega (skip.if-index-skip.is, small, index_is)))
+                  , λ big.
+                      let empty : length known.after-if-i-body.out ≡ 0 =
+                          rw kept (inv.9.0 (omega skip.if-index-skip.is)) in
+                      let cleared : min known.span_count-take.result
+                          (known.after-if-i-body.index - known.if-first-gt0.skip) ≡ 0 =
+                          omega (big, index_is, skip.if-index-skip.is) in
+                      empty ∙ sym cleared ) )
+          ]
+      | inr way ↦
+          let byte : way.element-bytes-2.value ≡ get_or bytes i 0 =
+              got bytes i way.element-bytes-2.value way.element-bytes-2.is in
+          let plain : ends_at bytes body i ≡ false =
+              ends-no bytes body i way.element-bytes-2.value way.if-i-body.is
+                way.if-bytes-eq10-else-i-body.is byte in
+          let quiet : cond (ends_at bytes body i) 1 0 ≡ 0 = grind plain in
+          let stepped : known.loop-i.index ≡ scanned bytes body known.i.result =
+              inv.7
+              ∙ sym (grind quiet)
+              ∙ ap (λ n. scanned bytes body i + n) (sym quiet)
+              ∙ sym (scanned-step bytes body i)
+              ∙ ap (scanned bytes body) (sym next) in
+          let before : i < body = omega (inside, way.if-i-body.is) in
+          ( omega (next, before)
+          , inv.1
+          , omega (way.start-is, inv.2, next)
+          , omega (way.index-is, inv.3, next)
+          , rw (ap length way.out-is) inv.4
+          , inv.5
+          , inv.6
+          , way.index-is ∙ stepped
+          , inv.8
+          , ( λ small. rw (ap length way.out-is) (inv.9.0 (rw (sym way.index-is) small))
+            , λ big. rw (ap length way.out-is) (inv.9.1 (rw (sym way.index-is) big))
+                ∙ ap (λ n. min known.span_count-take.result (n - known.if-first-gt0.skip))
+                    (sym way.index-is) ) )
+    ]
+
+
+pub drift-line_span-returns-then-len-take-clause-contents :
+    drift-line_span-returns-then-len-take-clause-contents-goal
+drift-line_span-returns-then-len-take-clause-contents known =
+    let bytes = known.args.bytes.now in
+    let inv = known.loop-i.invariant in
+    let skip = known.if-first-gt0.skip in
+    let want = known.span_count-take.result in
+    let full : length known.loop-i.out ≡ want =
+        omega (inv.4, known.if-len-take.is, known.len-then-index-skip.ensures.value) in
+    let held : length known.loop-i.out ≡ min want (known.loop-i.index - skip) =
+        inv.9.1 known.if-index-skip.is in
+    let room : want ≤ known.loop-i.index - skip = grind (full, held) in
+    let last = known.element-bytes.value in
+    let wide : known.len-2.result ≡ length bytes = known.len-2.ensures.value in
+    let found : get_elem? bytes (length bytes - 1) ≡ Some last =
+        rw wide at known.element-bytes.is in
+    let body_bytes : body_of bytes ≡ take known.if-bytes-eq10.body bytes =
+        body-take bytes (length bytes) known.if-bytes-eq10.body last refl
+          (omega (known.if-len-eq0.is, known.len.ensures.value, wide))
+          (got bytes (length bytes - 1) last found)
+          (elim known.if-bytes-eq10.branch [
+            | inl way ↦ inl (way.if-bytes-eq10.is, way.body-is ∙ way.body.is
+                ∙ ap (λ n. n - 1) way.len-then-bytes-eq10.ensures.value)
+            | inr way ↦ inr (way.if-bytes-eq10.is, way.body-is ∙ way.len-body.ensures.value)
+          ]) in
+    let skipped : skip ≡ cond (eqb 0 known.args.first) 0 (known.args.first - 1) =
+        elim known.if-first-gt0.branch [
+          | inl way ↦ grind (way.if-first-gt0.is, way.skip-is, way.skip.is)
+          | inr way ↦ grind (way.if-first-gt0.is, way.skip-is)
+        ] in
+    let lines : length (lines_of bytes)
+        ≡ scanned bytes known.if-bytes-eq10.body (known.if-bytes-eq10.body + 1) =
+        scanned-lines bytes known.if-bytes-eq10.body inv.6 inv.1 body_bytes in
+    let seen : known.loop-i.index ≤ length (lines_of bytes) =
+        rw lines (rw inv.7 (scanned-mono bytes known.if-bytes-eq10.body known.loop-i.i
+          (known.if-bytes-eq10.body + 1) (omega known.loop-i-test.is))) in
+    let spec : length (line_span bytes known.args.first known.args.last)
+        ≡ min want (length (lines_of bytes) - skip) =
+        span-length bytes known.args.first known.args.last skip want known.loop-i.index
+          inv.6 skipped (grind known.span_count-take.ensures.value) in
+    full ∙ sym (grind (room, seen, known.if-index-skip.is, spec))
+
+pub drift-line_span-returns-clause-contents : drift-line_span-returns-clause-contents-goal
+drift-line_span-returns-clause-contents known =
+    let bytes = known.args.bytes.now in
+    let inv = known.loop-i.invariant in
+    let skip = known.if-first-gt0.skip in
+    let want = known.span_count-take.result in
+    let done : known.loop-i.i ≡ known.if-bytes-eq10.body + 1 =
+        omega (known.loop-i-test.is, inv.0) in
+    let last = known.element-bytes.value in
+    let wide : known.len-2.result ≡ length bytes = known.len-2.ensures.value in
+    let found : get_elem? bytes (length bytes - 1) ≡ Some last =
+        rw wide at known.element-bytes.is in
+    let body_bytes : body_of bytes ≡ take known.if-bytes-eq10.body bytes =
+        body-take bytes (length bytes) known.if-bytes-eq10.body last refl
+          (omega (known.if-len-eq0.is, known.len.ensures.value, wide))
+          (got bytes (length bytes - 1) last found)
+          (elim known.if-bytes-eq10.branch [
+            | inl way ↦ inl (way.if-bytes-eq10.is, way.body-is ∙ way.body.is
+                ∙ ap (λ n. n - 1) way.len-then-bytes-eq10.ensures.value)
+            | inr way ↦ inr (way.if-bytes-eq10.is, way.body-is ∙ way.len-body.ensures.value)
+          ]) in
+    let skipped : skip ≡ cond (eqb 0 known.args.first) 0 (known.args.first - 1) =
+        elim known.if-first-gt0.branch [
+          | inl way ↦ grind (way.if-first-gt0.is, way.skip-is, way.skip.is)
+          | inr way ↦ grind (way.if-first-gt0.is, way.skip-is)
+        ] in
+    let lines : length (lines_of bytes) ≡ known.loop-i.index =
+        scanned-lines bytes known.if-bytes-eq10.body inv.6 inv.1 body_bytes
+        ∙ ap (scanned bytes known.if-bytes-eq10.body) (sym done) ∙ sym inv.7 in
+    let spec : length (line_span bytes known.args.first known.args.last)
+        ≡ min want (length (lines_of bytes) - skip) =
+        span-length bytes known.args.first known.args.last skip want known.loop-i.index
+          inv.6 skipped (grind known.span_count-take.ensures.value) in
+    let sized : length known.loop-i.out ≡ min want (length (lines_of bytes) - skip) =
+        grind (lines, inv.9.0, inv.9.1, skip, want) in
+    sized ∙ sym spec

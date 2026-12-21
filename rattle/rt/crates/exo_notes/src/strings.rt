@@ -8,6 +8,8 @@
 
 ghost { use Rattle.exo_notes_rt.specs.Strings as table };
 ghost { from native.List use get_or };
+ghost { from RattleGenerated.Prelude use [] };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
 
 /// The place of a string in the table.
 pub type StrId = u32;
@@ -57,13 +59,20 @@ pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool
     true
 }
 
-/// True when position `i` of UTF-8 `text` starts a character or is its end.
+/// True when position `i` of `text` is a character boundary: the end, the start, or a
+/// byte that does not continue a character. This is `IsBoundary`.
 #[total]
-fn is_boundary(text: &[u8], i: usize) -> bool {
-    if i >= text.len() {
-        return i == text.len();
+fn is_boundary(text: &[u8], i: usize) -> bool
+    ensures { (result ≡ true) ↔ IsBoundary text.now i }
+{
+    if i > text.len() {
+        return false;
     }
-    text[i] < 128 || text[i] >= 192
+    if i == 0 || i == text.len() {
+        return true;
+    }
+    let b = text[i];
+    b < 128 || b >= 192
 }
 
 impl Strings {
@@ -82,6 +91,7 @@ impl Strings {
     #[total]
     pub fn from_parts(text: Vec<u8>, ends: Vec<u32>) -> Option<Strings>
         ensures { (t : _) → result ≡ Some t → (t.text ≡ text) × (t.ends ≡ ends) }
+        ensures complete { table.Table text ends → result ≢ None }
     {
         if ends.len() >= 4294967295 || text.len() > 4294967295 {
             return None;
@@ -116,7 +126,14 @@ impl Strings {
     /// fewer than `u32::MAX` of them, under 4 GiB together, and UTF-8 (the twin takes
     /// `String`s, which always are).
     #[total]
-    pub fn from_sorted(sorted: &[Vec<u8>]) -> Option<Strings> {
+    pub fn from_sorted(sorted: &[Vec<u8>]) -> Option<Strings>
+        ensures holds {
+            (t : _) → result ≡ Some t
+                → (length t.ends ≡ length sorted.now)
+                × ((i : ℕ) → i < length sorted.now → table.at t.text t.ends i ≡ get_or sorted.now i [])
+        }
+        ensures complete { table.SortedList sorted.now → result ≢ None }
+    {
         if sorted.len() >= 4294967295 {
             return None;
         }
@@ -137,8 +154,10 @@ impl Strings {
         let mut k = 0usize;
         while k < sorted.len() {
             let s: &[u8] = &sorted[k];
-            for &x in s {
-                text.push(x);
+            let mut x = 0usize;
+            while x < s.len() {
+                text.push(s[x]);
+                x += 1;
             }
             if text.len() > 4294967295 {
                 return None;

@@ -89,6 +89,8 @@ fn native_error(e: DecodeError) -> u64 {
         DecodeError::BadChecksum => 3,
         DecodeError::BadLength => 4,
         DecodeError::BadStrings => 5,
+        DecodeError::BadFlag => 6,
+        DecodeError::BadRows(_) => 7,
     }
 }
 
@@ -137,12 +139,219 @@ fn prefix_matches_file(bytes: &[u8], h: &Header, table: &Strings) {
     }
 }
 
-/// The native first stage agrees with the twin's whole decode: the same error when the
-/// native one refuses, and when it accepts, the twin either accepts with the same string
-/// table or refuses a row (which this crate does not read).
+fn same_checksum(ours: &[u8; 32], theirs: &[u8; 32]) {
+    let mut i = 0usize;
+    while i < 32 {
+        assert!(ours[i] == theirs[i]);
+        i += 1;
+    }
+}
+
+/// Every string and every row field of a decoded index is the twin's.
+/// Slices and lengths stay in locals, and each loop tests both sides, so an index is in bounds.
+#[unconfined]
+fn same_rows(ours: &crate::rows::Index, theirs: &twin_rows::Index) {
+    let ours_strings = ours.strings();
+    let theirs_strings = theirs.strings();
+    let string_count = ours_strings.len();
+    assert!(string_count == theirs_strings.len());
+    assert!(string_count < 4294967295);
+    let mut s = 0usize;
+    while s < string_count && s < theirs_strings.len() {
+        let id = s as u32;
+        assert!(bytes_eq(ours_strings.get(id), theirs_strings.get(id).as_bytes()));
+        s += 1;
+    }
+    let ours_vaults = ours.vaults();
+    let theirs_vaults = theirs.vaults();
+    assert!(ours_vaults.len() == theirs_vaults.len());
+    let mut i = 0usize;
+    while i < ours_vaults.len() && i < theirs_vaults.len() {
+        let a = ours_vaults[i];
+        let b = theirs_vaults[i];
+        assert!(a.name == b.name);
+        assert!(a.rejected_authors == b.rejected_authors);
+        assert!(a.ignored_writes == b.ignored_writes);
+        assert!(a.unreadable == b.unreadable);
+        assert!(a.skipped == b.skipped);
+        i += 1;
+    }
+    let ours_notes = ours.notes();
+    let theirs_notes = theirs.notes();
+    assert!(ours_notes.len() == theirs_notes.len());
+    i = 0;
+    while i < ours_notes.len() && i < theirs_notes.len() {
+        let a = ours_notes[i];
+        let b = theirs_notes[i];
+        assert!(a.vault == b.vault);
+        assert!(a.path == b.path);
+        assert!(a.title == b.title);
+        assert!(a.type_ == b.type_);
+        assert!(a.layer == b.layer);
+        assert!(a.author == b.author);
+        same_checksum(&a.checksum, &b.checksum);
+        assert!(a.lines == b.lines);
+        assert!(a.front == b.front);
+        i += 1;
+    }
+    let ours_obs = ours.obs();
+    let theirs_obs = theirs.obs();
+    assert!(ours_obs.len() == theirs_obs.len());
+    i = 0;
+    while i < ours_obs.len() && i < theirs_obs.len() {
+        let a = ours_obs[i];
+        let b = theirs_obs[i];
+        assert!(a.note == b.note);
+        assert!(a.line == b.line);
+        assert!(a.line_id == b.line_id);
+        assert!(a.category == b.category);
+        assert!(a.provenance == b.provenance);
+        assert!(a.author == b.author);
+        assert!(a.by_date == b.by_date);
+        assert!(a.obs_date == b.obs_date);
+        assert!(a.valid_from == b.valid_from);
+        assert!(a.valid_to == b.valid_to);
+        assert!(a.write == b.write);
+        assert!(a.unsourced == b.unsourced);
+        assert!(a.has_evidence == b.has_evidence);
+        i += 1;
+    }
+    let ours_rels = ours.rels();
+    let theirs_rels = theirs.rels();
+    assert!(ours_rels.len() == theirs_rels.len());
+    i = 0;
+    while i < ours_rels.len() && i < theirs_rels.len() {
+        let a = ours_rels[i];
+        let b = theirs_rels[i];
+        assert!(a.note == b.note);
+        assert!(a.line == b.line);
+        assert!(a.ord == b.ord);
+        assert!(a.type_ == b.type_);
+        assert!(a.target == b.target);
+        assert!(a.to_note == b.to_note);
+        assert!(a.to_line_id == b.to_line_id);
+        assert!(a.at == b.at);
+        assert!(a.line_found == b.line_found);
+        i += 1;
+    }
+    let ours_links = ours.links();
+    let theirs_links = theirs.links();
+    assert!(ours_links.len() == theirs_links.len());
+    i = 0;
+    while i < ours_links.len() && i < theirs_links.len() {
+        let a = ours_links[i];
+        let b = theirs_links[i];
+        assert!(a.note == b.note);
+        assert!(a.line == b.line);
+        assert!(a.ord == b.ord);
+        assert!(a.repo == b.repo);
+        assert!(a.repo_known == b.repo_known);
+        assert!(a.path == b.path);
+        assert!(a.fragment == b.fragment);
+        assert!(a.commit == b.commit);
+        assert!(a.raw == b.raw);
+        i += 1;
+    }
+    let ours_authors = ours.authors();
+    let theirs_authors = theirs.authors();
+    assert!(ours_authors.len() == theirs_authors.len());
+    i = 0;
+    while i < ours_authors.len() && i < theirs_authors.len() {
+        let a = ours_authors[i];
+        let b = theirs_authors[i];
+        assert!(a.vault == b.vault);
+        assert!(a.id == b.id);
+        assert!(a.shadow == b.shadow);
+        assert!(a.kind == b.kind);
+        assert!(a.actor == b.actor);
+        assert!(a.chain == b.chain);
+        assert!(a.owners == b.owners);
+        assert!(a.identity_trust == b.identity_trust);
+        assert!(a.model == b.model);
+        assert!(a.model_trust == b.model_trust);
+        assert!(a.harness == b.harness);
+        assert!(a.harness_trust == b.harness_trust);
+        assert!(a.origin == b.origin);
+        i += 1;
+    }
+    let ours_writes = ours.writes();
+    let theirs_writes = theirs.writes();
+    assert!(ours_writes.len() == theirs_writes.len());
+    i = 0;
+    while i < ours_writes.len() && i < theirs_writes.len() {
+        let a = ours_writes[i];
+        let b = theirs_writes[i];
+        assert!(a.vault == b.vault);
+        assert!(a.id == b.id);
+        assert!(a.author_id == b.author_id);
+        assert!(a.session == b.session);
+        assert!(a.time == b.time);
+        assert!(a.note_path == b.note_path);
+        assert!(a.n_lines == b.n_lines);
+        i += 1;
+    }
+    let ours_reads = ours.reads();
+    let theirs_reads = theirs.reads();
+    assert!(ours_reads.len() == theirs_reads.len());
+    i = 0;
+    while i < ours_reads.len() && i < theirs_reads.len() {
+        let a = ours_reads[i];
+        let b = theirs_reads[i];
+        assert!(a.write == b.write);
+        assert!(a.ord == b.ord);
+        assert!(a.kind == b.kind);
+        assert!(a.target == b.target);
+        assert!(a.pin == b.pin);
+        assert!(a.note_vault == b.note_vault);
+        i += 1;
+    }
+    let ours_oversize = ours.oversize();
+    let theirs_oversize = theirs.oversize();
+    assert!(ours_oversize.len() == theirs_oversize.len());
+    i = 0;
+    while i < ours_oversize.len() && i < theirs_oversize.len() {
+        let a = ours_oversize[i];
+        let b = theirs_oversize[i];
+        assert!(a.vault == b.vault);
+        assert!(a.path == b.path);
+        i += 1;
+    }
+}
+
+/// The native decode agrees with the twin's: the same error, or the same strings and
+/// rows, and encoding the decoded index gives the file back.
 #[unconfined]
 fn agrees(bytes: &[u8]) {
     let twin = twin_codec::decode(bytes);
+    match crate::codec::decode(bytes) {
+        Ok(ours) => match &twin {
+            Ok(theirs) => {
+                assert!(ours.strings().len() == theirs.strings().len());
+                assert!(ours.vaults().len() == theirs.vaults().len());
+                assert!(ours.notes().len() == theirs.notes().len());
+                assert!(ours.obs().len() == theirs.obs().len());
+                assert!(ours.rels().len() == theirs.rels().len());
+                assert!(ours.links().len() == theirs.links().len());
+                assert!(ours.authors().len() == theirs.authors().len());
+                assert!(ours.writes().len() == theirs.writes().len());
+                assert!(ours.reads().len() == theirs.reads().len());
+                assert!(ours.oversize().len() == theirs.oversize().len());
+                same_rows(&ours, theirs);
+                let again = crate::codec::encode(&ours);
+                assert!(bytes_eq(&again, bytes), "encode(decode(b)) == b");
+                let twin_again = twin_codec::encode(theirs);
+                assert!(bytes_eq(&again, &twin_again));
+            }
+            Err(_) => assert!(false),
+        },
+        Err(e) => match &twin {
+            Ok(_) => assert!(false),
+            Err(t) => {
+                let code = native_error(e);
+                assert!(code == twin_error(t) || (code == 7 && twin_error(t) == 7));
+            }
+        },
+    }
     match decode_prefix(bytes) {
         Err(e) => match &twin {
             Ok(_) => assert!(false),
@@ -520,6 +729,29 @@ fn codes_match_the_twin() {
         match codes::read_kind_of(t.code()) {
             Some(k) => assert!(bytes_eq(codes::read_kind_name(k).as_bytes(), t.as_str().as_bytes())),
             None => assert!(false),
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn whole_indexes_round_trip_against_the_twin() {
+    let files = twin_indexes();
+    for bytes in &files {
+        agrees(bytes);
+        match crate::codec::decode(bytes) {
+            Ok(index) => {
+                let again = crate::codec::encode(&index);
+                assert!(bytes_eq(&again, bytes));
+                match crate::codec::decode(&again) {
+                    Ok(back) => {
+                        assert!(back.notes().len() == index.notes().len());
+                        assert!(back.strings().len() == index.strings().len());
+                    }
+                    Err(_) => assert!(false),
+                }
+            }
+            Err(_) => assert!(false),
         }
     }
 }

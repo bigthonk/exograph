@@ -3,21 +3,46 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Strings {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Some, false, inl, inr, refl, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], false, inl, inr, ltb, refl, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌≢◌, ◌⊎◌, ◌∷◌
+from native.Bool use ltb-eq-true_iff
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_append, utf8_empty
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsUtf8
 from Rattle.exo_notes_rt.crate.needs {𝓁} use
     strings-bytes_eq-loop-i-preserved-goal, strings-bytes_eq-returns-goal,
     strings-bytes_lt-loop-i-preserved-goal, strings-bytes_lt-returns-goal,
     strings-bytes_lt-returns-then-a-b-goal, strings-impl-Strings-find-returns-clause-missing-goal,
     strings-impl-Strings-from_parts-loop-i-preserved-goal,
-    strings-impl-Strings-lower_bound-loop-lo-preserved-goal
+    strings-impl-Strings-from_parts-returns-then-not-bytes_lt-clause-complete-goal,
+    strings-impl-Strings-from_sorted-loop-i-init-goal,
+    strings-impl-Strings-from_sorted-loop-i-preserved-goal,
+    strings-impl-Strings-from_sorted-loop-k-init-goal,
+    strings-impl-Strings-from_sorted-loop-k-preserved-goal,
+    strings-impl-Strings-from_sorted-loop-x-init-goal,
+    strings-impl-Strings-from_sorted-loop-x-preserved-goal,
+    strings-impl-Strings-from_sorted-returns-clause-complete-goal,
+    strings-impl-Strings-from_sorted-returns-clause-holds-goal,
+    strings-impl-Strings-from_sorted-returns-then-len-gt4294967295-clause-complete-goal,
+    strings-impl-Strings-from_sorted-returns-then-len-total-clause-complete-goal,
+    strings-impl-Strings-lower_bound-loop-lo-preserved-goal,
+    strings-is_boundary-returns-then-i-len-2-goal
 from Rattle.exo_notes_rt.crate.proofs.Order use
     above-from, absent, below-upto, check-step, got, lex_lt-drop-end, pairs-step, ranges-step,
     start-next
-from Rattle.exo_notes_rt.specs.Strings use at, between, lex_lt, start
-from native.List use get_or, length, take, take_of_length-le
+from Rattle.core.specs.Lemmas.Text.Str use between as boundary_between, test_in
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.exo_notes_rt.specs.Strings use
+    Boundary, SortedList, Table, at, between, concat, ends_of, lex_lt, map_add, start
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-length, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or,
+    get_or-drop, get_or-take, length, length-append, length-drop, length-take, length-take_of_le, take, take-add,
+    take-append-drop, take-length, take-suc, take_left, take_of_length-le
+from std.Option use some-injective
 from std.Bool use false≢true
-from std.Path use ap, sym, ◌∙◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub strings-bytes_eq-loop-i-preserved : strings-bytes_eq-loop-i-preserved-goal
 strings-bytes_eq-loop-i-preserved known =
@@ -79,7 +104,7 @@ strings-impl-Strings-lower_bound-loop-lo-preserved known =
     let ends = known.args.self.now.ends in
     let s = known.args.s.now in
     let inv = known.loop-lo.invariant in
-    let sorted = known.ranges.self-invariant.ok.5 in
+    let sorted = known.ranges.self-invariant.ok.6 in
     let m = known.mid.result in
     let mlen : m < length ends = omega (known.mid.is, known.loop-lo-test.is, inv.1) in
     let cmp : known.bytes_lt.result ≡ lex_lt (known.get.result.now) s = known.bytes_lt.ensures.value in
@@ -105,7 +130,7 @@ strings-impl-Strings-find-returns-clause-missing known none =
     let s = known.args.s.now in
     let lb = known.lower_bound-at.result in
     let found = known.lower_bound-at.ensures in
-    let sorted = known.ranges.self-invariant.ok.5 in
+    let sorted = known.ranges.self-invariant.ok.6 in
     elim known.after-if-at-len.branch [
       | inl way ↦ λ i ilt same. absurd (grind (none, way.value-is))
       | inr way ↦ absent text ends s lb sorted found.below found.above (λ lt same.
@@ -152,4 +177,425 @@ strings-impl-Strings-from_parts-loop-i-preserved known =
               ] in
               check-step text ends i before known.loop-i.start known.end.result pos ilt hb inv.1 he cmp
           | inr way ↦ absurd (omega (pos, way.if-i-gt0.is))
-        ]) )
+        ])
+    , inv.8
+    , λ k lt.
+        let cases : (k < i) ⊎ (k ≡ i) = omega in
+        elim cases [
+          | inl old ↦ inv.9 k old
+          | inr same ↦
+              let hit : IsBoundary known.deref-else-end-len.result.now known.end.result =
+                  known.is_boundary.ensures.value.0 known.if-not-is_boundary.is in
+              let on_text : IsBoundary text known.end.result =
+                  subst (λ bs. IsBoundary bs known.end.result)
+                    known.deref-else-end-len.ensures.value hit in
+              subst (λ j. Boundary text (get_or ends j 0)) (sym same)
+                (rw (← he) on_text)
+        ] )
+
+-- Position 0 and the end of a text are character boundaries.
+boundary-zero : (text : List ℕ) → IsBoundary text 0
+boundary-zero text = (omega, λ _ pos _. absurd (omega pos))
+
+boundary-end : (text : List ℕ) → IsBoundary text (length text)
+boundary-end text =
+    (omega, λ byte _ found. absurd (grind (found, get_elem?-eq-none text {n = length text} omega)))
+
+pub strings-is_boundary-returns-then-i-len-2 : strings-is_boundary-returns-then-i-len-2-goal
+strings-is_boundary-returns-then-i-len-2 known =
+    let text = known.args.text.now in
+    let i = known.args.i in
+    let yes : IsBoundary text i = elim known.after-if-i-eq0-2.branch [
+      | inl way ↦ subst (IsBoundary text) (sym way.if-i-eq0.is) (boundary-zero text)
+      | inr way ↦
+          let at_end : i ≡ length text =
+              way.if-i-len-else-i-eq0.is ∙ way.len-else-i-eq0.ensures.value in
+          subst (IsBoundary text) (sym at_end) (boundary-end text)
+    ] in
+    (λ _. yes, λ _. refl)
+
+-- The two strings the order check compares are the table's own strings.
+pub strings-impl-Strings-from_parts-returns-then-not-bytes_lt-clause-complete :
+    strings-impl-Strings-from_parts-returns-then-not-bytes_lt-clause-complete-goal
+strings-impl-Strings-from_parts-returns-then-not-bytes_lt-clause-complete known table =
+    let text = known.args.text in
+    let ends = known.args.ends in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let ilt : i < length ends = omega (known.loop-i-test.is, known.len-4.ensures.value) in
+    let pos : 0 < i = omega known.if-i-gt0.is in
+    let he : known.end.result ≡ get_or ends i 0 =
+        known.end.is ∙ got ends i _ (rw known.deref-2.ensures.value at known.element-value.is) in
+    let hb : known.if-i-eq1.before ≡ start ends (i - 1) = elim known.if-i-eq1.branch [
+      | inl w ↦ let zero : i - 1 ≡ 0 = omega (w.if-i-eq1.is) in
+          w.before-is ∙ sym (ap (start ends) zero)
+      | inr w ↦
+          let back : (i - 2) + 1 ≡ i - 1 = omega (w.if-i-eq1.is, pos) in
+          w.before-is ∙ w.before-2.is
+          ∙ got ends (i - 2) _ (rw w.deref-else-i-eq1.ensures.value at w.element-value-2.is)
+          ∙ sym (start-next ends (i - 2)) ∙ ap (start ends) back
+    ] in
+    let prev : i - 1 < i = omega pos in
+    let ordered : lex_lt (at text ends (i - 1)) (at text ends i) ≡ true =
+        table.6 (i - 1) i prev ilt in
+    let left : at text ends (i - 1) ≡ between text known.if-i-eq1.before known.loop-i.start =
+        grind (prev, ilt, hb, inv.1) in
+    let right : at text ends i ≡ between text known.loop-i.start known.end.result =
+        grind (ilt, inv.1, he) in
+    let slices : lex_lt (between text known.if-i-eq1.before known.loop-i.start)
+        (between text known.loop-i.start known.end.result) ≡ true =
+        rw (← left, ← right) ordered in
+    let cmp : known.bytes_lt.result ≡ lex_lt known.index.result.now known.index-then-i-gt0.result.now =
+        known.bytes_lt.ensures.value in
+    let seen : lex_lt known.index.result.now known.index-then-i-gt0.result.now ≡ true =
+        grind (slices, known.index.ensures.value, known.deref-then-i-gt0.ensures.value,
+            known.index-then-i-gt0.ensures.value, known.deref-then-i-gt0-2.ensures.value) in
+    absurd (false≢true (sym known.if-not-bytes_lt.is ∙ cmp ∙ seen))
+
+length-map_add : (n : ℕ) (xs : List ℕ) → length (map_add n xs) ≡ length xs
+length-map_add _ [] = refl
+length-map_add n (_ ∷ xs) = ap suc (length-map_add n xs)
+
+length-ends_of : (ss : List (List ℕ)) → length (ends_of ss) ≡ length ss
+length-ends_of [] = refl
+length-ends_of (_ ∷ rest) = ap suc (length-map_add _ (ends_of rest) ∙ length-ends_of rest)
+
+concat-append : (a b : List (List ℕ)) → concat (a ++ b) ≡ concat a ++ concat b
+concat-append [] _ = refl
+concat-append (x ∷ rest) b = ap (λ r. x ++ r) (concat-append rest b) ∙ sym (append_assoc x (concat rest) (concat b))
+
+concat-split : (ss : List (List ℕ)) (i : ℕ) → concat ss ≡ concat (take i ss) ++ concat (drop i ss)
+concat-split ss i = ap concat (sym (take-append-drop i ss)) ∙ concat-append (take i ss) (drop i ss)
+
+concat-snoc : (front : List (List ℕ)) (s : List ℕ) → concat (front ++ [ s ]) ≡ concat front ++ s
+concat-snoc front s = concat-append front [ s ] ∙ ap (λ r. concat front ++ r) (append-nil s)
+
+take-step-ss : (ss : List (List ℕ)) (k : ℕ) → k < length ss → take (k + 1) ss ≡ take k ss ++ [ get_or ss k [] ]
+take-step-ss ss k lt =
+    let suc_eq : k + 1 ≡ suc k = omega in
+    ap (λ n. take n ss) suc_eq ∙ take-suc ss k [] lt
+
+map-add-snoc : (n : ℕ) (xs : List ℕ) (y : ℕ) → map_add n (xs ++ [ y ]) ≡ map_add n xs ++ [ n + y ]
+map-add-snoc _ [] _ = refl
+map-add-snoc n (x ∷ xs) y = ap (λ r. (n + x) ∷ r) (map-add-snoc n xs y)
+
+ends-snoc : (front : List (List ℕ)) (s : List ℕ)
+    → ends_of (front ++ [ s ]) ≡ ends_of front ++ [ length (concat front ++ s) ]
+ends-snoc [] s = refl
+ends-snoc (x ∷ rest) s =
+    ap (λ r. length x ∷ map_add (length x) r) (ends-snoc rest s)
+    ∙ ap (λ r. length x ∷ r) (map-add-snoc (length x) (ends_of rest) (length (concat rest ++ s)))
+    ∙ ap (λ n. ends_of (x ∷ rest) ++ [ n ]) (sym (length-append x (concat rest ++ s))
+        ∙ ap length (sym (append_assoc x (concat rest) s)))
+
+map-get : (n : ℕ) (xs : List ℕ) (i d : ℕ) → i < length xs
+    → get_or (map_add n xs) i d ≡ n + get_or xs i 0
+map-get _ [] _ _ lt = absurd (omega lt)
+map-get n (_ ∷ _) zero _ _ = refl
+map-get n (_ ∷ xs) (suc i) d lt = map-get n xs i d (omega lt)
+
+last-end : (ss : List (List ℕ)) (i : ℕ) → length ss ≡ i + 1
+    → get_or (ends_of ss) i 0 ≡ length (concat ss)
+last-end [] i len = absurd (omega len)
+last-end (s ∷ rest) zero len =
+    let empty : rest ≡ [] = grind (len) in
+    rw empty (sym (ap length (append-nil s)))
+last-end (s ∷ rest) (suc i) len =
+    map-get (length s) (ends_of rest) i 0 (omega (len, length-ends_of rest))
+    ∙ ap (λ n. length s + n) (last-end rest i (omega len))
+    ∙ sym (length-append s (concat rest))
+
+ends_of-take : (ss : List (List ℕ)) (n : ℕ) → ends_of (take n ss) ≡ take n (ends_of ss)
+ends_of-take _ zero = refl
+ends_of-take [] (suc _) = refl
+ends_of-take (s ∷ rest) (suc n) =
+    ap (λ r. length s ∷ map_add (length s) r) (ends_of-take rest n)
+    ∙ ap (λ r. length s ∷ r) (map-take (length s) (ends_of rest) n)
+    where
+      map-take : (k : ℕ) (xs : List ℕ) (m : ℕ) → map_add k (take m xs) ≡ take m (map_add k xs)
+      map-take _ _ zero = refl
+      map-take _ [] (suc _) = refl
+      map-take k (x ∷ xs) (suc m) = ap (λ r. (k + x) ∷ r) (map-take k xs m)
+
+got-end : (ss : List (List ℕ)) (i : ℕ) → i < length ss
+    → get_or (ends_of ss) i 0 ≡ length (concat (take (i + 1) ss))
+got-end ss i lt =
+    let wide : i < i + 1 = omega in
+    let long : i + 1 ≤ length ss = omega lt in
+    sym (get_or-take (i + 1) (ends_of ss) i 0 wide)
+    ∙ ap (λ e. get_or e i 0) (sym (ends_of-take ss (i + 1)))
+    ∙ last-end (take (i + 1) ss) i (length-take_of_le (i + 1) ss long)
+
+concat-drop : (ss : List (List ℕ)) (i : ℕ) → i < length ss
+    → concat ss ≡ concat (take i ss) ++ (get_or ss i [] ++ concat (drop (i + 1) ss))
+concat-drop [] i lt = absurd (omega lt)
+concat-drop (s ∷ rest) zero _ = refl
+concat-drop (s ∷ rest) (suc i) lt =
+    let dropped : drop (suc i + 1) (s ∷ rest) ≡ drop (i + 1) rest =
+        let twice : suc i + 1 ≡ suc (suc i) = omega in
+        let once : suc i ≡ i + 1 = omega in
+        ap (λ n. drop n (s ∷ rest)) twice ∙ ap (λ n. drop n rest) once in
+    ap (λ r. s ++ r) (concat-drop rest i (omega lt))
+    ∙ sym (append_assoc s (concat (take i rest)) (get_or rest i [] ++ concat (drop (i + 1) rest)))
+    ∙ ap (λ d. (s ++ concat (take i rest)) ++ (get_or rest i [] ++ concat d)) (sym dropped)
+
+concat-take-suc : (ss : List (List ℕ)) (k : ℕ) → k < length ss
+    → concat (take (k + 1) ss) ≡ concat (take k ss) ++ get_or ss k []
+concat-take-suc ss k lt =
+    ap concat (take-step-ss ss k lt) ∙ concat-snoc (take k ss) (get_or ss k [])
+
+ends_of-take-suc : (ss : List (List ℕ)) (k : ℕ) → k < length ss
+    → ends_of (take (k + 1) ss) ≡ ends_of (take k ss) ++ [ length (concat (take (k + 1) ss)) ]
+ends_of-take-suc ss k lt =
+    ap ends_of (take-step-ss ss k lt)
+    ∙ ends-snoc (take k ss) (get_or ss k [])
+    ∙ ap (λ n. ends_of (take k ss) ++ [ n ])
+        (ap length (sym (concat-take-suc ss k lt)))
+
+start-ends : (ss : List (List ℕ)) (i : ℕ) → i ≤ length ss
+    → start (ends_of ss) i ≡ length (concat (take i ss))
+start-ends ss zero _ = refl
+start-ends ss (suc i) le =
+    let next : suc i ≡ i + 1 = omega in
+    got-end ss i (omega le) ∙ ap (λ n. length (concat (take n ss))) (sym next)
+
+-- The string a table of concatenated strings holds is the string that was concatenated.
+at-concat : (ss : List (List ℕ)) (i : ℕ) → i < length ss
+    → at (concat ss) (ends_of ss) i ≡ get_or ss i []
+at-concat ss i lt =
+    let ends = ends_of ss in
+    let text = concat ss in
+    let prefix = concat (take i ss) in
+    let piece = get_or ss i [] in
+    let tail = concat (drop (i + 1) ss) in
+    let in_ends : i < length ends = subst (λ n. i < n) (sym (length-ends_of ss)) lt in
+    let from : start ends i ≡ length prefix = start-ends ss i (omega lt) in
+    let grown : concat (take (i + 1) ss) ≡ prefix ++ piece = concat-take-suc ss i lt in
+    let stop : get_or ends i 0 ≡ length (prefix ++ piece) = got-end ss i lt ∙ ap length grown in
+    let flat : text ≡ (prefix ++ piece) ++ tail =
+        concat-drop ss i lt ∙ sym (append_assoc prefix piece tail) in
+    let taken : take (length (prefix ++ piece)) text ≡ prefix ++ piece =
+        ap (λ t. take (length (prefix ++ piece)) t) flat ∙ take_left (prefix ++ piece) tail in
+    let dropped : drop (length prefix) (prefix ++ piece) ≡ piece =
+        drop-append_of_le (length prefix) prefix piece (omega)
+        ∙ ap (λ r. r ++ piece) (drop-length prefix) in
+    let opened : at text ends i ≡ between text (start ends i) (get_or ends i 0) =
+        grind (in_ends, (ltb-eq-true_iff i (length ends)).1 in_ends) in
+    opened
+    ∙ ap (λ n. between text n (get_or ends i 0)) from
+    ∙ ap (λ n. between text (length prefix) n) stop
+    ∙ ap (drop (length prefix)) taken
+    ∙ dropped
+
+utf8-concat : (ss : List (List ℕ))
+    → ((i : ℕ) → i < length ss → IsUtf8 (get_or ss i []))
+    → IsUtf8 (concat ss)
+utf8-concat [] _ = utf8_empty
+utf8-concat (s ∷ rest) each =
+    utf8_append (each 0 omega) (utf8-concat rest (λ i lt.
+        subst (IsUtf8) (get_or-suc s rest i) (each (i + 1) (omega lt))))
+    where
+      get_or-suc : (head : List ℕ) (tail : List (List ℕ)) (j : ℕ)
+          → get_or (head ∷ tail) (j + 1) [] ≡ get_or tail j []
+      get_or-suc head tail j =
+          let next : j + 1 ≡ suc j = omega in
+          ap (λ n. get_or (head ∷ tail) n []) next
+
+boundary-concat : (ss : List (List ℕ)) (i : ℕ) → i ≤ length ss
+    → ((j : ℕ) → j < length ss → IsUtf8 (get_or ss j []))
+    → IsBoundary (concat ss) (length (concat (take i ss)))
+boundary-concat ss i le each =
+    let rest_utf8 : IsUtf8 (concat (drop i ss)) = utf8-concat (drop i ss) (λ j lt.
+        subst IsUtf8 (sym (get_or-drop i ss j [])) (each (i + j) (omega (lt, length-drop i ss, le)))) in
+    let split : concat ss ≡ concat (take i ss) ++ concat (drop i ss) = concat-split ss i in
+    subst (λ text. IsBoundary text (length (concat (take i ss)))) (sym split)
+      (boundary_between (concat (take i ss)) (concat (drop i ss)) (test_in rest_utf8))
+
+concat-take-le : (ss : List (List ℕ)) (n : ℕ) → n ≤ length ss
+    → length (concat (take n ss)) ≤ length (concat ss)
+concat-take-le ss n le =
+    rw (concat-split ss n) (omega (length-append (concat (take n ss)) (concat (drop n ss))))
+
+table-of-sorted : (ss : List (List ℕ)) → SortedList ss → Table (concat ss) (ends_of ss)
+table-of-sorted ss sorted =
+    ( rw (length-ends_of ss) sorted.0
+    , sorted.1
+    , utf8-concat ss sorted.2
+    , λ i lt.
+        let len : i < length ss = subst (λ n. i < n) (length-ends_of ss) lt in
+        let from = start-ends ss i (omega len) in
+        let to = got-end ss i len in
+        let grows : length (concat (take i ss)) ≤ length (concat (take (i + 1) ss)) =
+            rw (concat-take-suc ss i len) (omega (length-append (concat (take i ss)) (get_or ss i []))) in
+        let fits : length (concat (take (i + 1) ss)) ≤ length (concat ss) =
+            concat-take-le ss (i + 1) (omega len) in
+        ( rw (from, to) grows
+        , rw to fits
+        , rw from (boundary-concat ss i (omega len) sorted.2)
+        , rw to (boundary-concat ss (i + 1) (omega len) sorted.2) )
+    , λ empty. grind (empty, length-ends_of ss, take-length ss)
+    , λ n last.
+        let len : length ss ≡ suc n = sym (length-ends_of ss) ∙ last in
+        start-ends ss (suc n) (omega len)
+        ∙ ap length (ap concat (ap (λ m. take m ss) (sym len) ∙ take-length ss))
+    , λ a b ab blt.
+        let al : a < length ss = omega (ab, blt, length-ends_of ss) in
+        let bl : b < length ss = rw (sym (length-ends_of ss)) blt in
+        rw (at-concat ss a al, at-concat ss b bl) (sorted.3 a b ab bl) )
+
+pub strings-impl-Strings-from_sorted-loop-i-init : strings-impl-Strings-from_sorted-loop-i-init-goal
+strings-impl-Strings-from_sorted-loop-i-init known =
+    (omega, omega, omega (known.if-len-ge4294967295.is, known.len.ensures.value), refl)
+
+pub strings-impl-Strings-from_sorted-loop-i-preserved : strings-impl-Strings-from_sorted-loop-i-preserved-goal
+strings-impl-Strings-from_sorted-loop-i-preserved known =
+    let ss = known.args.sorted.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let lt : i < length ss = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+    let same : known.element-sorted.value ≡ get_or ss i [] =
+        some-injective _ _ (sym known.element-sorted.is ∙ get_elem?-eq-get_or ss [] lt) in
+    let grown : known.total.result ≡ length (concat (take known.i.result ss)) =
+        known.total.is ∙ ap (λ n. known.loop-i.total + n) (known.len-4.ensures.value ∙ ap length same)
+        ∙ ap (λ n. n + length (get_or ss i [])) inv.3
+        ∙ sym (length-append (concat (take i ss)) (get_or ss i []))
+        ∙ ap length (sym (concat-take-suc ss i lt))
+        ∙ ap (λ n. length (concat (take n ss))) (sym known.i.is) in
+    (omega (known.i.is, lt), omega (known.if-len-total.is, known.total.is, inv.1), inv.2, grown)
+
+pub strings-impl-Strings-from_sorted-loop-k-init : strings-impl-Strings-from_sorted-loop-k-init-goal
+strings-impl-Strings-from_sorted-loop-k-init known =
+    ( omega
+    , ap length known.new-ends.ensures.value
+    , omega (ap length known.new-text.ensures.value)
+    , known.new-text.ensures.value
+    , known.new-ends.ensures.value )
+
+pub strings-impl-Strings-from_sorted-loop-x-init : strings-impl-Strings-from_sorted-loop-x-init-goal
+strings-impl-Strings-from_sorted-loop-x-init known =
+    let ss = known.args.sorted.now in
+    let k = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let lt : k < length ss = omega (known.loop-k-test.is, known.len-5.ensures.value) in
+    let same : known.element-sorted.value ≡ get_or ss k [] =
+        some-injective _ _ (sym known.element-sorted.is ∙ get_elem?-eq-get_or ss [] lt) in
+    (omega, inv.3 ∙ sym (append-nil (concat (take k ss))),
+        known.deref-s.ensures.value ∙ same)
+
+pub strings-impl-Strings-from_sorted-loop-x-preserved : strings-impl-Strings-from_sorted-loop-x-preserved-goal
+strings-impl-Strings-from_sorted-loop-x-preserved known =
+    let inv = known.loop-x.invariant in
+    let x = known.loop-x.x in
+    let s = known.deref-s.result.now in
+    let lt : x < length s = omega (known.loop-x-test.is, known.len-6.ensures.value) in
+    let byte : known.element-s.value ≡ get_or s x 0 = got s x _ known.element-s.is in
+    ( omega (known.x.is, lt)
+    , known.push.ensures.value ∙ ap (λ t. t ++ [ known.element-s.value ]) inv.1
+      ∙ append_assoc (concat (take known.loop-k.k known.args.sorted.now)) (take known.loop-x.x s) [ known.element-s.value ]
+      ∙ ap (λ b. concat (take known.loop-k.k known.args.sorted.now) ++ b)
+          (ap (λ e. take x s ++ [ e ]) byte
+           ∙ sym (take-step s x lt)
+           ∙ ap (λ n. take n s) (sym (omega known.x.is)))
+    , inv.2 )
+    where
+      take-step : (l : List ℕ) (j : ℕ) → j < length l → take (j + 1) l ≡ take j l ++ [ get_or l j 0 ]
+      take-step l j bound =
+          let next : j + 1 ≡ suc j = omega in
+          ap (λ n. take n l) next ∙ take-suc l j 0 bound
+
+pub strings-impl-Strings-from_sorted-loop-k-preserved : strings-impl-Strings-from_sorted-loop-k-preserved-goal
+strings-impl-Strings-from_sorted-loop-k-preserved known =
+    let ss = known.args.sorted.now in
+    let k = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let lt : k < length ss = omega (known.loop-k-test.is, known.len-5.ensures.value) in
+    let s = known.deref-s.result.now in
+    let done_x : known.loop-x.x ≡ length s =
+        omega (known.loop-x-test.is, known.loop-x.invariant.0, known.len-6.ensures.value) in
+    let copied : known.loop-x.text ≡ concat (take known.k.result ss) =
+        known.loop-x.invariant.1
+        ∙ ap (λ t. concat (take k ss) ++ t)
+            (ap (λ n. take n s) done_x ∙ take-length s ∙ known.loop-x.invariant.2)
+        ∙ sym (concat-take-suc ss k lt)
+        ∙ ap (λ n. concat (take n ss)) (sym known.k.is) in
+    let ended : known.borrow-push-2.new ≡ ends_of (take known.k.result ss) =
+        known.push-2.ensures.value
+        ∙ ap (λ e. e ++ [ known.len-8.result ]) inv.4
+        ∙ ap (λ n. ends_of (take k ss) ++ [ n ])
+            (known.len-8.ensures.value ∙ ap length copied
+             ∙ ap (λ n. length (concat (take n ss))) known.k.is)
+        ∙ sym (ends_of-take-suc ss k lt)
+        ∙ ap (λ n. ends_of (take n ss)) (sym known.k.is) in
+    ( omega (known.k.is, lt)
+    , ap length ended
+      ∙ length-ends_of (take known.k.result ss)
+      ∙ ap (λ n. length (take n ss)) known.k.is
+      ∙ length-take_of_le (k + 1) ss (omega lt)
+      ∙ sym known.k.is
+    , omega (known.if-len-gt4294967295.is, known.len-7.ensures.value)
+    , copied
+    , ended )
+
+pub strings-impl-Strings-from_sorted-returns-then-len-total-clause-complete :
+    strings-impl-Strings-from_sorted-returns-then-len-total-clause-complete-goal
+strings-impl-Strings-from_sorted-returns-then-len-total-clause-complete known sorted =
+    let ss = known.args.sorted.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let lt : i < length ss = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+    let same : known.element-sorted.value ≡ get_or ss i [] =
+        some-injective _ _ (sym known.element-sorted.is ∙ get_elem?-eq-get_or ss [] lt) in
+    let next : known.loop-i.total + known.len-3.result ≡ length (concat (take (i + 1) ss)) =
+        ap (λ n. known.loop-i.total + n) (known.len-3.ensures.value ∙ ap length same)
+        ∙ ap (λ n. n + length (get_or ss i [])) inv.3
+        ∙ sym (length-append _ _) ∙ ap length (sym (concat-take-suc ss i lt)) in
+    let bound : known.loop-i.total + known.len-3.result ≤ 4294967295 =
+        rw next (omega (concat-take-le ss (i + 1) (omega lt), sorted.1)) in
+    absurd (omega (known.if-len-total.is, bound, inv.1))
+
+pub strings-impl-Strings-from_sorted-returns-then-len-gt4294967295-clause-complete :
+    strings-impl-Strings-from_sorted-returns-then-len-gt4294967295-clause-complete-goal
+strings-impl-Strings-from_sorted-returns-then-len-gt4294967295-clause-complete known sorted =
+    let ss = known.args.sorted.now in
+    let k = known.loop-k.k in
+    let lt : k < length ss = omega (known.loop-k-test.is, known.len-5.ensures.value) in
+    let s = known.deref-s.result.now in
+    let done_x : known.loop-x.x ≡ length s =
+        omega (known.loop-x-test.is, known.loop-x.invariant.0, known.len-6.ensures.value) in
+    let copied : known.loop-x.text ≡ concat (take (k + 1) ss) =
+        known.loop-x.invariant.1
+        ∙ ap (λ t. concat (take k ss) ++ t)
+            (ap (λ n. take n s) done_x ∙ take-length s ∙ known.loop-x.invariant.2)
+        ∙ sym (concat-take-suc ss k lt) in
+    let bound : length known.loop-x.text ≤ 4294967295 =
+        rw (ap length copied) (omega (concat-take-le ss (k + 1) (omega lt), sorted.1)) in
+    absurd (omega (known.if-len-gt4294967295.is, known.len-7.ensures.value, bound))
+
+pub strings-impl-Strings-from_sorted-returns-clause-holds :
+    strings-impl-Strings-from_sorted-returns-clause-holds-goal
+strings-impl-Strings-from_sorted-returns-clause-holds known t is =
+    let ss = known.args.sorted.now in
+    let inv = known.loop-k.invariant in
+    let done : known.loop-k.k ≡ length ss = omega (known.loop-k-test.is, known.len-5.ensures.value, inv.0) in
+    let text : known.loop-k.text ≡ concat ss =
+        inv.3 ∙ ap concat (ap (λ n. take n ss) done ∙ take-length ss) in
+    let ends : known.loop-k.ends ≡ ends_of ss =
+        inv.4 ∙ ap ends_of (ap (λ n. take n ss) done ∙ take-length ss) in
+    let parts = known.from_parts.ensures.value t is in
+    ( ap length parts.1 ∙ ap length ends ∙ length-ends_of ss
+    , λ i lt. rw (parts.0, parts.1, text, ends) (at-concat ss i lt) )
+
+pub strings-impl-Strings-from_sorted-returns-clause-complete :
+    strings-impl-Strings-from_sorted-returns-clause-complete-goal
+strings-impl-Strings-from_sorted-returns-clause-complete known sorted =
+    let ss = known.args.sorted.now in
+    let inv = known.loop-k.invariant in
+    let done : known.loop-k.k ≡ length ss = omega (known.loop-k-test.is, known.len-5.ensures.value, inv.0) in
+    let text : known.loop-k.text ≡ concat ss =
+        inv.3 ∙ ap concat (ap (λ n. take n ss) done ∙ take-length ss) in
+    let ends : known.loop-k.ends ≡ ends_of ss =
+        inv.4 ∙ ap ends_of (ap (λ n. take n ss) done ∙ take-length ss) in
+    let table : Table known.loop-k.text known.loop-k.ends =
+        subst (λ t. Table t known.loop-k.ends) (sym text)
+          (subst (λ e. Table (concat ss) e) (sym ends) (table-of-sorted ss sorted)) in
+    known.from_parts.ensures.complete table

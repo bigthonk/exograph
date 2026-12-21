@@ -2,8 +2,10 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, ltb, true, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+    Bool, List, [], cond, eqb, false, leb, ltb, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use drop, get_or, length, take
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Str use IsBoundary
 
 -- `a` sorts strictly before `b`, byte by byte, a prefix first: `str`'s order.
 abbrev pub lex_lt : List ℕ → List ℕ → Bool
@@ -29,17 +31,45 @@ at text ends i = cond (ltb i (length ends)) (between text (start ends i) (get_or
 abbrev pub Sorted : List ℕ → List ℕ → Type 0
 Sorted text ends = (i j : ℕ) → i < j → j < length ends → lex_lt (at text ends i) (at text ends j) ≡ true
 
--- The rules a table keeps: it is small enough for `u32` ids and offsets, each string is
--- a range of the text, the last ends at the end of the text, and the strings are
--- strictly ascending.
+-- A UTF-8 character boundary, or the end of the text.
+abbrev pub Boundary : List ℕ → ℕ → Type 0
+Boundary text i = IsBoundary text i
+
+-- The rules a table keeps: it is small enough for `u32` ids and offsets, the text is
+-- UTF-8, each string is a range of the text that starts and ends on a character
+-- boundary, the last ends at the end of the text, and the strings are strictly
+-- ascending.
 abbrev pub Table : List ℕ → List ℕ → Type 0
 Table text ends =
     (length ends < 4294967295)
     × (length text ≤ 4294967295)
-    × ((i : ℕ) → i < length ends → (start ends i ≤ get_or ends i 0) × (get_or ends i 0 ≤ length text))
+    × IsUtf8 text
+    × ((i : ℕ) → i < length ends → (start ends i ≤ get_or ends i 0) × (get_or ends i 0 ≤ length text)
+        × Boundary text (start ends i) × Boundary text (get_or ends i 0))
     × ((length ends ≡ 0) → length text ≡ 0)
     × ((n : ℕ) → length ends ≡ suc n → get_or ends n 0 ≡ length text)
     × Sorted text ends
+
+-- The strings of `sorted` concatenated, with their ends.
+abbrev pub concat : List (List ℕ) → List ℕ
+concat [] = []
+concat (s ∷ rest) = s ++ concat rest
+
+abbrev pub map_add : ℕ → List ℕ → List ℕ
+map_add _ [] = []
+map_add n (x ∷ xs) = (n + x) ∷ map_add n xs
+
+abbrev pub ends_of : List (List ℕ) → List ℕ
+ends_of [] = []
+ends_of (s ∷ rest) = length s ∷ map_add (length s) (ends_of rest)
+
+-- `sorted` is strictly ascending, each string is UTF-8, and the whole fits a table.
+abbrev pub SortedList : List (List ℕ) → Type 0
+SortedList sorted =
+    (length sorted < 4294967295)
+    × (length (concat sorted) ≤ 4294967295)
+    × ((i : ℕ) → i < length sorted → IsUtf8 (get_or sorted i []))
+    × ((i j : ℕ) → i < j → j < length sorted → lex_lt (get_or sorted i []) (get_or sorted j []) ≡ true)
 
 -- Equality of byte strings, as a test.
 abbrev pub list_eqb : List ℕ → List ℕ → Bool

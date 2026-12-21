@@ -6,9 +6,11 @@
 #![targets("x86_64-linux")]
 
 pub mod bytes;
+pub mod codec;
 pub mod codes;
 pub mod drift;
 pub mod header;
+pub mod rows;
 pub mod strings;
 
 #[cfg(test)]

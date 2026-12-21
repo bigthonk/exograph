@@ -1,0 +1,40 @@
+-- Goals of src/rows.rt that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use inl, inr
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    rows-impl-Index-note_at-loop-lo-preserved-goal, rows-impl-Index-write_at-loop-lo-preserved-goal
+
+pub rows-impl-Index-note_at-loop-lo-preserved : rows-impl-Index-note_at-loop-lo-preserved-goal
+rows-impl-Index-note_at-loop-lo-preserved known =
+    let inv = known.loop-lo.invariant in
+    elim known.if-path-id.branch [
+      | inl way ↦
+          ( omega (way.lo-is, way.lo.is, way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0)
+          , inv.1
+          , omega (way.hi-is, inv.2)
+          , inv.3 )
+      | inr way ↦
+          ( omega (way.lo-is, way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0)
+          , inv.1
+          , omega (way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0, inv.2)
+          , inv.3 )
+    ]
+
+pub rows-impl-Index-write_at-loop-lo-preserved : rows-impl-Index-write_at-loop-lo-preserved-goal
+rows-impl-Index-write_at-loop-lo-preserved known =
+    let inv = known.loop-lo.invariant in
+    elim known.if-id-sid.branch [
+      | inl way ↦
+          ( omega (way.lo-is, way.lo.is, way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0)
+          , inv.1
+          , omega (way.hi-is, inv.2)
+          , inv.3 )
+      | inr way ↦
+          ( omega (way.lo-is, way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0)
+          , inv.1
+          , omega (way.hi-is, known.mid.is, known.loop-lo-test.is, inv.0, inv.2)
+          , inv.3 )
+    ]

@@ -1,10 +1,14 @@
 # exo_notes_rt
 
-The first native Rattle slice of `exo_notes` (issue #10, the exo_notes stream): the parts
-of the twin `../../../rust/crates/exo_notes/` that every other part stands on, written in
-plain Rattle with contracts, AnTT specs and proofs. The twin stays the reference. The
-`exo_notes_rt_test` target runs this crate's tests next to it, and the differential tests
-check that the two give the same answers.
+The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream), written in
+plain Rattle with contracts, AnTT specs and proofs. The twin is
+`../../../rust/crates/exo_notes/` and stays the reference. The `exo_notes_rt_test`
+target runs this crate's tests next to it, and the differential tests check that the
+two give the same answers.
+
+This slice adds the row arrays, `Index::seal`, and the rest of `codec::encode` and
+`codec::decode`. The first slice (PR #37) covered codes, integers, FNV-1a, the string
+table, the header, and drift spans.
 
 ## What is here
 
@@ -13,9 +17,11 @@ check that the two give the same answers.
 | `src/codes.rt` | the one-byte codes of the index: `ReadKind`, `Layer`, `Provenance`, `AuthorKind`, `Trust`, `IdentityTrust`, `AuthorOrigin`, each with `*_code` and `*_of`, and `read_kind_name` | `codec.rs` (`*_code`/`*_of`), `rows.rs` (`ReadKind`), the enums of `exo_vault`, `exo_write`, `exo_access` |
 | `src/bytes.rt` | little-endian `u32`/`u64` written and read, FNV-1a 64 | `codec.rs` (`put_*`, `get_*`), `exo_text::run::fnv1a` |
 | `src/strings.rt` | `Strings`, the string table: `from_sorted`, `from_parts`, `get`, `opt`, `lower_bound`, `find`; `bytes_lt` (`str`'s order) and `bytes_eq` | `strings.rs` |
-| `src/header.rt` | the index file's header (`encode_header`, `decode_header`, `file_len`), its string section (`encode_strings`, `decode_strings`), and `decode_prefix`: the first stage of `codec::decode`, with its checks in the same order and the same errors | `codec.rs` |
+| `src/header.rt` | the index file's header (`encode_header`, `decode_header`, `file_len`), its string section (`encode_strings`, `decode_strings`), and `decode_prefix` | `codec.rs` |
+| `src/rows.rt` | the nine row types, `Parts`, `Index`, and `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders | `rows.rs` |
+| `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
-| `src/tests.rt` | the twin's tests of these parts, ported | `tests/` |
+| `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
 | `src/differential.rt` | the same inputs through both crates | none |
 
 Text is bytes here (`&[u8]`, `Vec<u8>`), not `str`/`String`: the byte order of UTF-8
@@ -23,7 +29,15 @@ text is `str`'s order, and the contracts speak of byte lists. The enums mirror t
 twin's dependency enums with the same variants and codes, so that this crate depends
 only on Rattle's `std`. The twin crates (`exo_access`, `exo_notes`, `exo_text`,
 `exo_write`) are `test_deps` only. No access check is ported yet, so nothing here
-calls `exo_access`. The visibility gate belongs to the exo_access stream.
+calls `exo_access`. The visibility gate belongs to the exo_access stream. This crate
+does not touch `exo_notes_gate`.
+
+`Index::seal` is the only way to make an `Index`. It refuses a table that breaks a
+row rule, with the twin's message, and on success stores the parts together with the
+derived offsets. The ghost invariant of `Index` records only that each row array is
+shorter than `2^32 − 1`, which is what `encode` needs to cast a length to `u32`.
+`decode` reads the header, the string section and the nine row arrays, then calls
+`seal`. A row that `seal` refuses is `BadRows`.
 
 ## What is proved
 
@@ -40,28 +54,41 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   2^64), and `fnv1a_more` continues from any state.
 - **String table.** A `Strings` carries the ghost invariant `table.Table text ends`, so
   it holds for every value of the type. Fewer than 2^32 − 1 strings and at most
-  2^32 − 1 bytes, each end within the text and not before the one before it, the last
-  at the end of the text, and the strings strictly ascending under `table.lex_lt`
+  2^32 − 1 bytes, the text is UTF-8, each end is within the text and not before the
+  one before it, each end and each start is a character boundary, the last end is the
+  end of the text, and the strings are strictly ascending under `table.lex_lt`
   (proved a strict order in `proofs/Order.antt`: transitive, irreflexive, asymmetric).
   `bytes_lt` is `table.lex_lt`, `bytes_eq` is equality, `get` is `table.at` (the empty
   string for an id that names none). `opt` is `None` exactly for `NONE` and otherwise
   `table.at`. `lower_bound` is the partition point: every string below it sorts before
   `s`, and none at or above it does. `find` returns an id only if its string is `s`, and
-  `None` only if no string is `s`. `from_parts` returns its own two parts when it
-  returns a table.
+  `None` only if no string is `s`.
+- **`from_parts` and `from_sorted`.** `from_parts` returns its own two parts when it
+  returns a table, and it returns `Some` whenever `table.Table text ends` holds.
+  `from_sorted` returns `Some` whenever `table.SortedList` holds. When it returns a
+  table, that table has one string per input string, and string `i` is input string `i`.
 - **Header.** `file_len` is `header.file_len`, which cannot overflow. `encode_header`
   is `header.encode`, and `decode_header` is `header.decode`, which is the twin's
   sequence of checks as a spec (short, magic, version, header checksum, length, body
   checksum). **Round trip:** whenever the counts promise the body's length,
   `header.decode (encode_header counts body ++ body) ≡ Ok (head counts (fnv body))`
   (`proofs/Header.antt`, with `fnv-bound`: FNV-1a stays below 2^64).
+- **String section.** `encode_strings` appends exactly
+  `header.string_section ends text` (the ends as little-endian `u32`s, then the text).
+  When `decode_strings` returns a table, that table's section is the corresponding
+  slice of the input.
+- **Rows and codec.** `seal`, `encode` and `decode` are total. `parts` returns the
+  index's own parts. `span` returns two values below 2^32. `encode` casts each row
+  count to `u32` because the index invariant bounds it. `take` returns exactly `n`
+  bytes when it succeeds.
 - **Drift.** `symbol_bytes` returns `drift.symbol` (the first span with that name,
   clipped to the content), and returns `None` exactly when no span has the name.
-  `line_span` returns at most `last − first + 1` lines.
+  `line_span` returns at most `last − first + 1` lines, and the number of lines it
+  returns is the number `drift.line_span` returns.
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 18 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 19 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -71,15 +98,12 @@ differential tests against `//rust/crates/exo_notes`:
 - Indexes that the twin builds (`exo_notes::build::build` over vaults with person and org
   notes, sources and anchors, then `codec::encode`) are read alike. Their header is
   written again byte for byte from the decoded counts, and their string section from
-  the decoded table.
+  the decoded table. When both sides accept, every string and every field of every row
+  is compared, `encode(decode(b))` is the file again, and the native encoding equals
+  the twin's encoding of the twin's index.
 - Every truncation of those files, one byte more, and every byte flipped by `^1` and
-  `^128` are refused with the same error as the twin's `decode`. When the native prefix
-  accepts, the twin either accepts with the same strings or refuses in the row arrays
-  (`BadFlag`/`BadRows`), which this crate does not read. Whenever the native prefix
-  accepts, its counts are the file's header words (read byte by byte in the test), and
-  its table equals the twin's `Strings::from_parts` of the file's ends and text. When
-  both accept, the native header's body checksum is the body's, and its eleven counts
-  are the sizes of what the twin read (strings, text bytes and each row array).
+  `^128` are refused with the same error as the twin's `decode`, or accepted with the
+  same rows.
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
@@ -90,34 +114,32 @@ differential tests against `//rust/crates/exo_notes`:
   the same code on both sides.
 - `line_span` and `symbol_bytes` agree with the twin's. The spans include ones inside the
   content, past it, backwards, and running over its end (clipped).
+- A decoded index encodes back to the same bytes, and decoding those bytes again gives
+  the same string count and note count.
 
 ## Open goals
 
 These are not claimed. Each one is either a stronger contract that is not proved yet or
 a part not ported yet. No goal is closed by weakening a contract.
 
-1. **The row arrays and `seal`.** `rows.rs` (`Tables`, `Index`, `Index::seal` and every
-   rule of the rows) and the rest of `codec::decode`/`encode` are not ported, so neither
-   is a whole-index round trip `decode (encode i) ≡ Ok i` or "a decoded index is sealed".
-   `decode_prefix` stops where the twin starts reading rows.
-2. **The string section's round trip.** `encode_strings` and `decode_strings` have no
-   functional contract. The differential test checks the round trip on the twin's files.
-   The proof would be `decode_strings` of a written section giving the same table.
-3. **UTF-8 in the table invariant.** `from_parts` checks `core::str::from_utf8` and that
-   every end falls on a character boundary, but `table.Table` does not record either.
-   `core::str::from_utf8` already ensures `specs.utf8.IsUtf8`, so this means adding it
-   (and the boundary rule) to `Table` and proving that `new` and `from_sorted` keep it.
-4. **What `from_parts` accepts.** It returns `Some` only with its own parts (proved),
-   but "it returns `Some` whenever `Table text ends` holds and the text is UTF-8" is not
-   stated. The same goes for `from_sorted`: there is no contract that its table's
-   strings are the input strings.
-5. **`line_span`'s contents.** Only its length bound is proved. A functional spec
-   (split on `\n`, drop the last empty line, skip `first − 1`, take `last − first + 1`)
-   is the next step. The differential test covers the cases the twin tests.
-6. **Not ported yet:** `build`/`World` (and "World after edits = build anew", order
-   independence), the gate (exo_access stream), the queries (`names`, `lines`, `read`,
-   `links`, `citing`, `readset`, `out`, `error`, `glob`), text and search, and `load`
-   (IO).
+1. **`seal`'s rules.** `seal` is total and refuses a broken table, and the differential
+   test checks that a decoded index has the twin's rows. The `Index` invariant does not
+   yet record the row rules themselves (order, references, used strings), and `seal`
+   has no contract that an `Ok` result keeps them.
+2. **The whole-index round trip.** The differential test checks
+   `encode(decode(b)) == b` and that a decoded index encodes back to the same bytes.
+   There is no contract `decode (encode i) ≡ Ok i`.
+3. **The string section's decode of an encode.** `encode_strings` writes the section
+   and a successful `decode_strings` returns a table whose section is the slice it
+   read. The contract that decoding a freshly written section gives the same table is
+   not stated. The differential test checks the round trip on the twin's files.
+4. **`line_span`'s line bytes.** The number of lines is the spec's number. That each
+   returned line is the corresponding line of `drift.line_span` is not stated. The
+   differential test compares the bytes.
+5. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
+   anew", order independence), the gate (exo_access stream), the queries (`names`,
+   `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
+   search, and `load` (IO). Queries need the gate, which this stream does not touch.
 
 ## Rattle notes
 
@@ -127,9 +149,12 @@ a part not ported yet. No goal is closed by weakening a contract.
 - Generated goal names follow the source. A test function needs its loops in a form
   whose bounds the checker can see (lengths in locals, both sides of an index in the
   loop test, `assert!` of a size bound before a cast).
-- No library gap blocked this slice. The proofs needed only `native.List` (`take`, `drop`,
-  `get_elem?`, `length-append`, `take-length`), `Rattle.core.specs.Lemmas.Unsafe.Elements`
-  (`drop_next`, `take_next`, `at_bound`), `std.List.append_assoc`, `std.Path` and
-  `omega`/`grind`. Lemmas this crate had to prove itself and that would fit a library:
-  `lex_lt` is a strict order (`proofs/Order.antt`), `value (le n v) ≡ v` for
-  `v < 256^n`, and a fold modulo 2^64 stays below 2^64 (`fnv-small`).
+- `DecodeError::BadRows` holds a `Vec<u8>`, so the error is not `Copy`. A test that
+  needs the error code binds it once.
+- No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
+  `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
+  `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,
+  `std.List.append_assoc`, and `omega`/`grind`. Lemmas this crate had to prove itself
+  and that would fit a library: `lex_lt` is a strict order (`proofs/Order.antt`),
+  `value (le n v) ≡ v` for `v < 256^n`, a fold modulo 2^64 stays below 2^64
+  (`fnv-small`), and the line count of a newline scan (`proofs/Drift.antt`).
