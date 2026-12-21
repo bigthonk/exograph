@@ -143,7 +143,7 @@ pub fn open_repo(path: &Path, rev: &str) -> Result<(RepoSource, Oid), RepoError>
     Ok((RepoSource::new(repo, DEFAULT_CACHE_BYTES), commit))
 }
 
-/// The files, contents and definitions of `commit` (`exo_code`, without its cache).
+/// The files, contents and definitions of `commit` (`exo_code_rt`, without its cache).
 #[partial]
 #[unconfined]
 pub fn commit_inputs(source: &mut RepoSource, commit: &Oid) -> Result<RepoIndex, RepoError> {

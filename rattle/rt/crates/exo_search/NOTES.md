@@ -23,7 +23,9 @@ with no `Ord`, so `RepoSource`'s `BTreeMap<Oid, Vec<u8>>` would not type-check a
 it either. Both move when `exo_code_rt` moves onto `exo_git_rt` and `exo_graph_rt`.
 The twin's `exo_search` still takes the Rust `exo_code`'s `Inputs` and `BlobSource`,
 so the tests build the twin's inputs with the twin's own `update` over the same files
-(`testkit::twin_inputs`) and compare them field by field with ours (`same_inputs`).
+(`testkit::twin_inputs`) and compare them with ours on everything the search reads
+(`same_inputs`: files, contents, facts, and each content's size, lines, class and
+language; not the manifest and parse fields).
 
 | File | Holds | Dialect |
 |---|---|---|
@@ -99,7 +101,7 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Matching is total.** `match_text`, `terms_matching`, `line_pass`, `required_pass`,
   `whole_pass`, `regex_literal`, `required_literals` and `Needle::new` are total.
   `Matcher::terms` is the number of compiled expressions, and `literal_terms` is at
-  most that. `terms_matching` counts at most one per expression.
+  most that. `terms_matching` returns at most the number of expressions.
 - **Every expression of a match found a line.** On `Some`, `match_text` returns one
   `term_lines` count per expression, and every count is at least 1
   (`specs.AllPositive`): a text that some expression does not match gives `None`.
@@ -111,13 +113,16 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   For `whole_pass`, `p` is a character boundary (`specs.IsBoundary`); for
   `needle_pass`, `p ≤ length text`. That is all the clause states. Every line start is
   such a `p`, so a pass that pushed `(1, bit)` would satisfy it too. What it rules out
-  is a number that is not a line of the text (0, or past the last line). The clause
+  is a number outside 1 to the text's line feeds plus one (`p = length text` is
+  allowed, so after a final line feed that is one past the last line `str::lines`
+  gives). The clause
   cannot say which line, because it cannot name the match (see "Not proved"). The
   proof takes `p` from the match start (`find_at_with`'s `boundaries` contract, or
   `Needle::find`'s bounds). It carries the line count exactly through both loops:
   `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
   adds exactly the one line feed it steps over (`proofs/Lines.antt`). A planted
-  off-by-one in either count fails the build.
+  off-by-one in either count fails the build, because the loop invariants tie `line`
+  to `lf_count`; the clause alone would not exclude every off-by-one.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
   `Needle::len`/`is_empty`, `line_pass` and `required_pass` only add to `found`,
   `settle` and `falses` keep the row lengths that `PathGlob::matches` indexes with.
@@ -131,17 +136,19 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   of what a pattern matches: `is_match_with` has no contract, and `find_at_with`'s
   contract gives only where a match lies (`start ≤ m.start ≤ m.end ≤ length text`, on
   character boundaries), not that the pattern matches there or that no earlier match
-  was skipped. So the passes are proved sound only relative to what the engine
-  reports: `whole_pass` reports the line of each match start it was given, and nothing
-  shows it finds every matching line. `line_pass` and `required_pass` decide each line
+  was skipped. So no contract here ties a reported line to a match: `whole_pass`'s
+  clause says only that each number is `line_of` some boundary (the proof uses the
+  match start, the clause cannot say so), and nothing shows it finds every matching
+  line. `line_pass` and `required_pass` decide each line
   with `is_match_with` and prove only that `found` grows; their line numbers are not
   tied to `specs.line_of` (that would need a spec of `next_line`'s line ends).
   `match_text` sorts and merges the pairs into `TextMatch::lines`; that every merged
   line is one the passes reported is not carried through the sort and merge, and
   that a pass adds its lines in ascending order is tested, not proved. That a regex
   term matches the lines `exo_regex_rt` matches is checked by the owed tests: every
-  generated expression on every line through `terms_matching`, `exo_regex_rt` and the
-  twin's independent Rust `exo_regex` engine. The differential tests also check it,
+  generated expression on every line against the twin's independent Rust `exo_regex`
+  engine, and `terms_matching` against the engine on every line in the noise test (and
+  for single-literal expressions in the planner test). The differential tests also check it,
   comparing `match_text` with the twin's on the Rust engine.
 - **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
   pattern with `exo_regex_rt::Error`'s `Display`. That impl is in `exo_regex_rt`'s
@@ -251,7 +258,7 @@ All give the same results on the same inputs; the differential tests check it.
     reached by a test: the sum in `checked_add` cannot overflow on contents that
     fit in memory; `sync_text_dir` fails its later `index`, `commit` or `merge`
     only if the directory changes under it; `open_search` sets `graph` to `None`
-    only when `exo_code::build` fails, which this fixture does not; and
+    only when `exo_code_rt::build` fails, which this fixture does not; and
     `BuildStats.failed` stays empty on the repository path, because every text
     content of the fixture can be read. Each test names its directories with the
     process id and removes only those.

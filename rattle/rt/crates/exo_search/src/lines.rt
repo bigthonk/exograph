@@ -79,7 +79,7 @@ pub fn line_start(bytes: &[u8], at: usize) -> usize
 ///
 /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
 /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` up to the
-/// end of the text: the exact number of a line the text has. The proof takes `p` from
+/// end of the text: so it lies from 1 to the text's line feeds plus one. The proof takes `p` from
 /// `Needle::find`, whose contract gives only bounds, so the clause cannot say more.
 pub fn needle_pass(needle: &Needle, text: &[u8], bit: u32, found: &mut Vec<(u32, u32)>)
     ensures grows { length found.old ≤ length found.new }

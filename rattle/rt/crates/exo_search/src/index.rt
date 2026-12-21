@@ -147,8 +147,8 @@ impl std::fmt::Debug for BuildStats {
     }
 }
 
-// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
-// and may do IO, so this one is unconfined. `exo_code_rt::Inputs` has no `Debug`, so
+// Written out, as the derive would but for `inputs`: the fields' `Debug` impls are in
+// Rust-dialect crates and may do IO, so this one is unconfined. `exo_code_rt::Inputs` has no `Debug`, so
 // the inputs are shown by their sizes (the twin prints them whole).
 impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
     #[partial]

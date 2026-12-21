@@ -920,6 +920,7 @@ fn text_batches_agree() {
     let files = corpus(&mut Rng(13));
     let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
     let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let mut present: Vec<u64> = Vec::new();
     let mut k = 0;
     for oid in &inputs.oids {
@@ -1068,6 +1069,7 @@ fn text_directories_agree() {
     let mut files = code_fixture();
     let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
     let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 8).unwrap();
     let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 8).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
@@ -1102,6 +1104,7 @@ fn text_directories_agree() {
     files.remove("README.md");
     let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
     let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
     let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
@@ -1132,6 +1135,7 @@ fn text_directories_agree() {
     files.insert("src/extra2.rs".to_string(), b"fn price_lookup_again() {}\n".to_vec());
     let (mut blobs, inputs) = commit_of(&files, exo_code_rt::DEFAULT_MAX_TEXT_BYTES);
     let twin_in = twin_inputs(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    same_inputs(&inputs, &twin_in);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
     let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &twin_in, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);

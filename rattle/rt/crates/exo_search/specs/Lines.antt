@@ -18,8 +18,9 @@ abbrev pub line_of : List ℕ → ℕ → ℕ
 line_of text p = min (lf_count (take p text) + 1) 4294967295
 
 -- A `(line, bit)` pair that a pass adds for the term whose bit is `bit`: it carries
--- that bit, and its line is the line of `text` that holds a position `p` of which
--- `At p` holds (where the engine, or the needle, reported a match starting).
+-- that bit, and its line is the line of `text` that holds some position `p` of which
+-- `At p` holds. The callers pass `IsBoundary text` or `p ≤ length text`; neither names
+-- a match, which no contract here can (the proofs use the match start for `p`).
 abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
 FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
 
