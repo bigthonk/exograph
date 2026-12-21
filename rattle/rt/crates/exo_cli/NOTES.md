@@ -18,7 +18,7 @@ depend on the proved crate `exo_json_rt`.
 | `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
 | `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host` | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
-| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and no flag names nobody |
+| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody` |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
 | `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer, the server refusals, `caller_of` and `credential_json` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
@@ -205,7 +205,9 @@ depend on the proved crate `exo_json_rt`.
    `run_plan.rt` holds the decisions and texts of `run.rt`, and every function there is
    `#[total]`. `caller_flags` ensures: with `--as a`, the result is `As(a, _)`
    (`specs.as_of result ≡ Some a`); without `--as`, `Agent(name)` for `--agent name`,
-   and `Nobody` when neither flag is given. `caller_of` in `run.rt` matches on that
+   and `Nobody` when neither flag is given. The contract does not state the `--for`
+   half of `As`: that `joined_for` joins the identities as the twin's `join(" > ")` is
+   checked by the tests, not proved. `caller_of` in `run.rt` matches on that
    result and only asks `exo_access` whether the chain may act. `joined_for` joins the
    `--for` identities with ` > `. `credential_json` builds what `exograph credential`
    prints with `exo_json_rt`, in the twin's member order (`id`, `ref`, `chain`,
@@ -220,8 +222,9 @@ depend on the proved crate `exo_json_rt`.
    flag sets on one root (7 callers, with the same chain and trust; 5 refusals, with the
    same code and text; and no caller). `differential_credential_json_matches_the_twin`
    issues a credential that never expires and one that expires into a real store,
-   revokes the second, and compares the printed JSON of each, in the states `live`,
-   `revoked` and `expired`, and the `issue` answer with its token.
+   revokes the second, exchanges a third for one that names its parent, and compares
+   the printed JSON of each, in the states `live`, `revoked` and `expired`, and the
+   `issue` answer with its token.
    `the_run_lines_are_the_twins` compares each line with the twin's `format!`, copied
    into the test, on four texts, and checks `expires_at` at `i64::MAX`. A
    `caller_flags` that let `--agent` win failed its contract, and with the contract
@@ -388,7 +391,7 @@ crates whose roots are `.rs` files.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,286 |
-| Tests (`tests.rt` and `differential.rt`) | 2,942 |
+| Tests (`tests.rt` and `differential.rt`) | 2,950 |
 | Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 

@@ -1143,10 +1143,6 @@ fn differential_caller_of_matches_the_twin() {
             _ => assert!(false),
         }
     }
-    if !(callers == 7 && refusals == 5) {
-        let _ = std::fs::create_dir_all("/tmp/exo_cli_rt-dbg");
-        let _ = std::fs::write("/tmp/exo_cli_rt-dbg/caller_of", format!("{callers} {refusals}"));
-    }
     assert!(callers == 7 && refusals == 5);
     // `--as` wins over `--agent`.
     let both = crate::Who { agent: Some("codex".to_string()), as_: Some("agent:claude-code".to_string()), for_: owned_list(&["person:alice"]) };
@@ -1156,8 +1152,8 @@ fn differential_caller_of_matches_the_twin() {
 }
 
 /// `credential_json` against the twin's on credentials a store really holds: one that
-/// never expires, one that expires, and one revoked; and the `issue` answer with its
-/// token.
+/// never expires, one that expires, one revoked, and one exchanged, which names its
+/// parent; and the `issue` answer with its token.
 #[test]
 #[partial]
 #[unconfined]
@@ -1171,8 +1167,18 @@ fn differential_credential_json_matches_the_twin() {
     let forever = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), None, now).unwrap();
     let day = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), Some(now + 86_400), now).unwrap();
     let revoked = exo_access::credential::revoke(&mut store, &day.credential.id, now + 60).unwrap();
+    let person = exo_access::caller_from_flags(&config.org, "person:alice", None).unwrap();
+    let top = exo_access::credential::issue(&mut store, &mut random, &config.org, person.chain.clone(), None, now).unwrap();
+    let child = exo_access::credential::exchange(&mut store, &mut random, &config.org, &top.credential, "claude-code", now).unwrap();
+    assert!(child.credential.parent == Some(top.credential.id.clone()));
     let mut shown = Vec::new();
-    for (credential, state) in [(&forever.credential, "live"), (&day.credential, "live"), (&revoked, "revoked"), (&revoked, "expired")] {
+    for (credential, state) in [
+        (&forever.credential, "live"),
+        (&day.credential, "live"),
+        (&revoked, "revoked"),
+        (&revoked, "expired"),
+        (&child.credential, "live"),
+    ] {
         let ours = exo_json::to_string_pretty(&crate::run::credential_json(credential, state));
         assert!(ours == exo_json::to_string_pretty(&exo_cli::run::credential_json(credential, state)));
         shown.push(ours);
@@ -1180,6 +1186,8 @@ fn differential_credential_json_matches_the_twin() {
     assert!(shown[0].contains("\"expires\": null") && shown[0].contains("\"revoked\": null"));
     assert!(!shown[1].contains("\"expires\": null") && shown[2].contains("\"state\": \"revoked\""));
     assert!(!shown[2].contains("\"revoked\": null"));
+    assert!(shown[0].contains("\"parent\": null") && !shown[4].contains("\"parent\": null"));
+    assert!(shown[4].contains(top.credential.id.as_str()));
     // The issue answer: the twin inserts the token into its own value.
     let ours = crate::run_plan::with_token(
         crate::run_plan::credential_json(&crate::run::credential_facts(&forever.credential), "live"),
