@@ -445,35 +445,42 @@ fn twin_limits(limits: Limits) -> exo_http::parse::Limits {
 }
 
 /// Feeds both parsers the same pieces and compares every poll, phase and buffer.
+/// Gives how many bodies both parsers finished.
 #[unconfined]
-fn same_feed(pieces: &[&[u8]], limits: Limits, max_body: usize) {
+fn same_feed(pieces: &[&[u8]], limits: Limits, max_body: usize) -> usize {
     let mut ours = Parser::new(limits);
     let mut theirs = exo_http::parse::Parser::new(twin_limits(limits));
+    let mut bodies = 0usize;
     for piece in pieces {
         ours.feed(piece);
         theirs.feed(piece);
         loop {
-            let our_head = ours.poll_head();
-            let their_head = theirs.poll_head();
-            match (&our_head, &their_head) {
-                (Ok(None), Ok(None)) => break,
-                (Ok(Some(head)), Ok(Some(twin))) => {
-                    assert!(head.method.as_str() == twin.method.as_str());
-                    assert!(head.target.as_str() == twin.target.as_str());
-                    assert!(head.path() == twin.path());
-                }
-                (Err(a), Err(b)) => {
-                    assert!(error_code(*a) == twin_error_code(*b));
-                    break;
-                }
-                _ => {
-                    assert!(false);
-                    break;
+            // `poll_head` gives `Ok(None)` for the whole body phase, so it is called
+            // only while the parser is still in the head.
+            if ours.phase() == Phase::Head {
+                match (ours.poll_head(), theirs.poll_head()) {
+                    (Ok(None), Ok(None)) => break,
+                    (Ok(Some(head)), Ok(Some(twin))) => {
+                        assert!(head.method.as_str() == twin.method.as_str());
+                        assert!(head.target.as_str() == twin.target.as_str());
+                        assert!(head.path() == twin.path());
+                    }
+                    (Err(a), Err(b)) => {
+                        assert!(error_code(a) == twin_error_code(b));
+                        break;
+                    }
+                    _ => {
+                        assert!(false);
+                        break;
+                    }
                 }
             }
             match (ours.poll_body(max_body), theirs.poll_body(max_body)) {
                 (Ok(None), Ok(None)) => break,
-                (Ok(Some(body)), Ok(Some(twin))) => assert!(body == twin),
+                (Ok(Some(body)), Ok(Some(twin))) => {
+                    assert!(body == twin);
+                    bodies = bodies.saturating_add(1);
+                }
                 (Err(a), Err(b)) => {
                     assert!(error_code(a) == twin_error_code(b));
                     break;
@@ -487,6 +494,7 @@ fn same_feed(pieces: &[&[u8]], limits: Limits, max_body: usize) {
         assert!(phase_code(ours.phase()) == twin_phase_code(theirs.phase()));
         assert!(ours.buffered() == theirs.buffered());
     }
+    bodies
 }
 
 fn byte_pieces(sample: &[u8]) -> Vec<&[u8]> {
@@ -515,8 +523,9 @@ fn incremental_parsing_agrees_with_the_twin() {
         b"POST / HTTP/1.1\r\nContent-Length: 65\r\n\r\n",
     ];
     for sample in samples {
-        same_feed(&[sample], Limits::standard(), 64);
-        same_feed(&byte_pieces(sample), Limits::standard(), 64);
+        let whole = same_feed(&[sample], Limits::standard(), 64);
+        let bytes = same_feed(&byte_pieces(sample), Limits::standard(), 64);
+        assert!(bytes == whole);
         same_feed(&[sample], small, 64);
         let mut cut = 0usize;
         while cut <= sample.len() {
@@ -528,9 +537,15 @@ fn incremental_parsing_agrees_with_the_twin() {
                 Some(part) => part,
                 None => &[],
             };
-            same_feed(&[a, b], Limits::standard(), 64);
+            assert!(same_feed(&[a, b], Limits::standard(), 64) == whole);
             cut += 1;
         }
+    }
+    // The second sample holds a body and a following request. A byte-at-a-time feed
+    // has to finish both, or the body path was never compared.
+    match samples.get(1) {
+        Some(sample) => assert!(same_feed(&byte_pieces(sample), Limits::standard(), 64) >= 2),
+        None => assert!(false),
     }
     // A rejected head stays rejected when the body is polled with no limit.
     let mut ours = Parser::new(Limits::standard());
