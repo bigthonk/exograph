@@ -1,13 +1,13 @@
 -- Lemmas about the twins of src/ids.rt. They cite no goal.
 
-from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs
+from Rattle.exo_text_rt.specs.Ids use fnv, leb128, varint, ascending, gaps, id_list, rd, ReadsAs, last_id
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from std.List use append-nil, append_assoc
-from native.List use get_elem?, length-drop, take-append-drop, drop-drop
+from native.List use get_elem?, length-append, length-drop, take-add, take-append-drop, take_left, drop-drop
 from native.Nat use mod-add-div, mul-le-mul_right, mul_assoc, mul_comm, pow-suc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -170,3 +170,76 @@ reads-canonical bytes at v next r reads small got = go (rd 0 1 0 (drop at bytes)
       let taken : take found.1 (drop at bytes) ≡ varint v =
           ap (λ m. take m (drop at bytes)) (sym z) ∙ c.2 ∙ ap varint dv in
       sym split ∙ rw (taken, drop-drop found.1 at bytes, moved) refl
+
+-- An id list grows at its end by the gap to its last id.
+pub gaps-snoc : (p x : ℕ) (ys : List ℕ) → gaps p (ys ++ [ x ]) ≡ gaps p ys ++ varint (x - last_id p ys - 1)
+gaps-snoc p x [] = append-nil (varint (x - p - 1))
+gaps-snoc p x (y ∷ ys) =
+  ap (λ t. varint (y - p - 1) ++ t) (gaps-snoc y x ys) ∙ sym (append_assoc (varint (y - p - 1)) (gaps y ys) (varint (x - last_id y ys - 1)))
+
+pub id_list-snoc : (x : ℕ) (ids : List ℕ) → id_list (ids ++ [ x ]) ≡ cond (eqb (length ids) 0) (varint x) (id_list ids ++ varint (x - last_id 0 ids - 1))
+id_list-snoc x [] = append-nil (varint x)
+id_list-snoc x (y ∷ ys) =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  rw e (ap (λ t. varint y ++ t) (gaps-snoc y x ys) ∙ sym (append_assoc (varint y) (gaps y ys) (varint (x - last_id y ys - 1))))
+
+pub ascending-snoc-at : (p x : ℕ) (ys : List ℕ) → ascending (p ∷ ys ++ [ x ]) ≡ (ascending (p ∷ ys) && ltb (last_id p ys) x)
+ascending-snoc-at p x [] = grind
+ascending-snoc-at p x (y ∷ ys) = grind (ascending-snoc-at y x ys)
+
+pub ascending-snoc : (x : ℕ) (ids : List ℕ) → ascending (ids ++ [ x ]) ≡ cond (eqb (length ids) 0) true (ascending ids && ltb (last_id 0 ids) x)
+ascending-snoc x [] = refl
+ascending-snoc x (y ∷ ys) = grind (ascending-snoc-at y x ys)
+
+pub leb128-nonempty : (f v : ℕ) → 1 ≤ length (leb128 f v)
+leb128-nonempty zero v = omega
+leb128-nonempty (suc f) v = grind
+
+pub varint-nonempty : (v : ℕ) → 1 ≤ length (varint v)
+varint-nonempty v = leb128-nonempty v v
+
+-- What was read so far grows by the varint read next.
+pub take-varint :
+    (bytes : List ℕ) (pos next v : ℕ) → next ≤ length bytes → drop pos bytes ≡ varint v ++ drop next bytes
+    → take next bytes ≡ take pos bytes ++ varint v
+take-varint bytes at next v le dropped =
+  let nz : 1 ≤ length (varint v) = varint-nonempty v in
+  let l1 : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+  let l2 : length (varint v ++ drop next bytes) ≡ length (varint v) + length (drop next bytes) =
+      length-append (varint v) (drop next bytes) in
+  let l3 : length (drop next bytes) ≡ length bytes - next = length-drop next bytes in
+  let l4 : length (drop at bytes) ≡ length (varint v ++ drop next bytes) = ap length dropped in
+  let k : next ≡ at + length (varint v) = omega in
+  rw (k, take-add at (length (varint v)) bytes, dropped, take_left (varint v) (drop next bytes)) refl
+
+pub last_id-snoc : (d x : ℕ) (ys : List ℕ) → last_id d (ys ++ [ x ]) ≡ x
+last_id-snoc d x [] = refl
+last_id-snoc d x (y ∷ ys) = last_id-snoc y x ys
+
+-- One more id read by `get_ids`: the first as is, a later one as a gap past the last.
+pub ascending-step :
+    (ids : List ℕ) (v id : ℕ) → ascending ids ≡ true → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v)
+    → ascending (ids ++ [ id ]) ≡ true
+ascending-step [] v id a c = refl
+ascending-step (y ∷ ys) v id a c =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  let picks : cond (eqb (length (y ∷ ys)) 0) v (last_id 0 (y ∷ ys) + 1 + v) ≡ last_id 0 (y ∷ ys) + 1 + v = rw e refl in
+  let m : id ≡ last_id 0 (y ∷ ys) + 1 + v = c ∙ picks in
+  let l : ltb (last_id 0 (y ∷ ys)) id ≡ true = grind (m) in
+  rw (ascending-snoc id (y ∷ ys), e, a, l) refl
+
+pub id_list-step :
+    (bytes ids : List ℕ) (at next v id : ℕ) → take at bytes ≡ id_list ids → take next bytes ≡ take at bytes ++ varint v
+    → id ≡ cond (eqb (length ids) 0) v (last_id 0 ids + 1 + v) → take next bytes ≡ id_list (ids ++ [ id ])
+id_list-step bytes [] at next v id t tk c =
+  let s : take next bytes ≡ varint v = tk ∙ ap (λ w. w ++ varint v) t in
+  let i : id ≡ v = c in
+  rw i (s ∙ sym (append-nil (varint v)))
+id_list-step bytes (y ∷ ys) at next v id t tk c =
+  let e : eqb (length (y ∷ ys)) 0 ≡ false = grind in
+  let picks : cond (eqb (length (y ∷ ys)) 0) v (last_id 0 (y ∷ ys) + 1 + v) ≡ last_id 0 (y ∷ ys) + 1 + v = rw e refl in
+  let m : id ≡ last_id 0 (y ∷ ys) + 1 + v = c ∙ picks in
+  let d : id - last_id 0 (y ∷ ys) - 1 ≡ v = omega in
+  let sn : id_list ((y ∷ ys) ++ [ id ]) ≡ id_list (y ∷ ys) ++ varint v =
+      rw (id_list-snoc id (y ∷ ys), e, d) refl in
+  tk ∙ ap (λ w. w ++ varint v) t ∙ sym sn

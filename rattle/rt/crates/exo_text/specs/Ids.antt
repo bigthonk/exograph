@@ -57,3 +57,8 @@ rd i s acc (b ∷ rest) =
 abbrev pub ReadsAs : {E : Type 0} → Option (ℕ × ℕ) → ℕ → Result (ℕ × ℕ) E → Type 0
 ReadsAs None _ r = (v n : ℕ) → r ≡ Ok (v, n) → ⊥
 ReadsAs (Some found) at r = r ≡ Ok (found.0, at + found.1)
+
+-- The last id after `d`, or `d` for none.
+abbrev pub last_id : ℕ → List ℕ → ℕ
+last_id d [] = d
+last_id _ (x ∷ rest) = last_id x rest

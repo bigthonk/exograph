@@ -173,8 +173,14 @@ pub fn put_ids(out: &mut Vec<u8>, ids: &[u64])
 }
 
 /// Decodes an id list that fills `bytes` exactly. The result is strictly ascending.
+///
+/// `canonical`: a list that is read is ascending and is written back as exactly the
+/// bytes it was read from, so there is one spelling of each list.
 #[total]
 pub fn get_ids(bytes: &[u8], section: Section) -> Result<Vec<u64>, RunError>
+    ensures canonical {
+        (xs : List ℕ) → result ≡ Ok xs → (twin.ascending xs ≡ true) × (twin.id_list xs ≡ bytes.now)
+    }
 {
     let mut ids: Vec<u64> = Vec::new();
     let mut pos = 0;

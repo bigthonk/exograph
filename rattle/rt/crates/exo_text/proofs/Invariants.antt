@@ -9,7 +9,7 @@ from Rattle.exo_text_rt.crate.given use
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
-from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd
+from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -50,7 +50,8 @@ ids-read_varint = record {
 
 abbrev pub ids-get_ids {𝓁} : ids-get_ids-given {𝓁, _}
 ids-get_ids = record {
-  loop-pos = λ now. now.pos ≤ length now.args.bytes.now;
+  loop-pos = λ now. (now.pos ≤ length now.args.bytes.now) × (ascending now.ids ≡ true)
+      × (take now.pos now.args.bytes.now ≡ id_list now.ids) × (now.prev ≡ last_id 0 now.ids);
   loop-pos-measure = λ now. length now.bytes - now.pos;
 }
 
