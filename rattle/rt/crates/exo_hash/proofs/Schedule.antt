@@ -1,0 +1,108 @@
+-- The loops of the two `schedule`s: the array's first `t` words are the spec's.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Schedule ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], cond, length, ltb, true, false, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌^◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌*◌
+from Rattle.exo_hash_rt.crate.needs use
+    sha256-schedule-words-preserved-goal, sha256-schedule-expand-preserved-goal,
+    sha1-schedule-words-preserved-goal, sha1-schedule-expand-preserved-goal
+from Rattle.exo_hash_rt.crate.proofs.Rounds use got, sha1_schedule-next, sha256_schedule-next
+from Rattle.exo_hash_rt.specs use
+    add32, block_word, rotl, sha1_next, sha1_schedule, sha256_next, sha256_s0, sha256_s1, sha256_schedule
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use get_elem?, get_or, get_or-take, length-set, set, take
+from std.Path use ap, sym, ◌∙◌
+
+-- A word that the loop wrote earlier is the spec's.
+pub read : (w s : List ℕ) (t j x : ℕ) → take t w ≡ s → j < t → get_elem? w j ≡ Some x → get_or s j 0 ≡ x
+read w s t j x same before found = ap (λ l. get_or l j 0) (sym same) ∙ get_or-take t w j 0 before ∙ got w j x found
+
+pub sha256-schedule-words-preserved {𝓁} : sha256-schedule-words-preserved-goal {𝓁}
+sha256-schedule-words-preserved known =
+    let inv = known.words.invariant in
+    let t = known.words.t in
+    let w = known.words.w in
+    let blk = known.args.block.now in
+    let v = known.from_be_bytes-w.result in
+    let x0 : get_or blk (4 * t) 0 ≡ known.element-block.value = got blk (4 * t) _ known.element-block.is in
+    let x1 : get_or blk (4 * t + 1) 0 ≡ known.element-block-2.value = got blk (4 * t + 1) _ known.element-block-2.is in
+    let x2 : get_or blk (4 * t + 2) 0 ≡ known.element-block-3.value = got blk (4 * t + 2) _ known.element-block-3.is in
+    let x3 : get_or blk (4 * t + 3) 0 ≡ known.element-block-4.value = got blk (4 * t + 3) _ known.element-block-4.is in
+    let early : ltb t 16 ≡ true = grind (known.words-test.is) in
+    let word : v ≡ block_word blk t = known.from_be_bytes-w.ensures.value.0 ∙ sym (grind_qf only (x0, x1, x2, x3)) in
+    let ve : v ≡ sha256_next blk t (sha256_schedule blk t) = word ∙ sym (grind_qf only (early)) in
+    let wn = written_next w t v (omega (known.words-test.is, inv.1)) in
+    let next : known.t.result ≡ t + 1 = known.t.is in
+    rw (next)
+      (omega (inv.0, known.words-test.is), length-set w t v ∙ inv.1,
+       wn ∙ ap (λ l. l ++ [ v ]) inv.2 ∙ ap (λ u. sha256_schedule blk t ++ [ u ]) ve ∙ sym (sha256_schedule-next blk t))
+
+pub sha256-schedule-expand-preserved {𝓁} : sha256-schedule-expand-preserved-goal {𝓁}
+sha256-schedule-expand-preserved known =
+    let inv = known.expand.invariant in
+    let t = known.expand.t in
+    let w = known.expand.w in
+    let blk = known.args.block.now in
+    let s = sha256_schedule blk t in
+    let r2 : get_or s (t - 2) 0 ≡ known.element-w.value = read w s t (t - 2) _ inv.3 (omega inv.0) known.element-w.is in
+    let r7 : get_or s (t - 7) 0 ≡ known.element-w-2.value = read w s t (t - 7) _ inv.3 (omega inv.0) known.element-w-2.is in
+    let r15 : get_or s (t - 15) 0 ≡ known.element-w-3.value = read w s t (t - 15) _ inv.3 (omega inv.0) known.element-w-3.is in
+    let r16 : get_or s (t - 16) 0 ≡ known.element-w-4.value = read w s t (t - 16) _ inv.3 (omega inv.0) known.element-w-4.is in
+    let late : ltb t 16 ≡ false = grind (inv.0) in
+    let a1 : known.wrapping_add.result ≡ (known.small_sigma1.result + known.element-w-2.value) % 2 ^ 32 =
+        known.wrapping_add.ensures.value in
+    let a2 : known.wrapping_add-2.result ≡ (known.wrapping_add.result + known.small_sigma0.result) % 2 ^ 32 =
+        known.wrapping_add-2.ensures.value in
+    let a3 : known.wrapping_add-w.result ≡ (known.wrapping_add-2.result + known.element-w-4.value) % 2 ^ 32 =
+        known.wrapping_add-w.ensures.value in
+    let v = known.wrapping_add-w.result in
+    let ve : v ≡ sha256_next blk t s =
+        grind_qf only (a1, a2, a3, r2, r7, r15, r16, late, known.small_sigma1.ensures.value, known.small_sigma0.ensures.value) in
+    let wn = written_next w t v (omega (known.expand-test.is, inv.2)) in
+    let next : known.t.result ≡ t + 1 = known.t.is in
+    rw (next)
+      (omega inv.0, omega (inv.1, known.expand-test.is), length-set w t v ∙ inv.2,
+       wn ∙ ap (λ l. l ++ [ v ]) inv.3 ∙ ap (λ u. s ++ [ u ]) ve ∙ sym (sha256_schedule-next blk t))
+
+pub sha1-schedule-words-preserved {𝓁} : sha1-schedule-words-preserved-goal {𝓁}
+sha1-schedule-words-preserved known =
+    let inv = known.words.invariant in
+    let t = known.words.t in
+    let w = known.words.w in
+    let blk = known.args.block.now in
+    let v = known.from_be_bytes-w.result in
+    let x0 : get_or blk (4 * t) 0 ≡ known.element-block.value = got blk (4 * t) _ known.element-block.is in
+    let x1 : get_or blk (4 * t + 1) 0 ≡ known.element-block-2.value = got blk (4 * t + 1) _ known.element-block-2.is in
+    let x2 : get_or blk (4 * t + 2) 0 ≡ known.element-block-3.value = got blk (4 * t + 2) _ known.element-block-3.is in
+    let x3 : get_or blk (4 * t + 3) 0 ≡ known.element-block-4.value = got blk (4 * t + 3) _ known.element-block-4.is in
+    let early : ltb t 16 ≡ true = grind (known.words-test.is) in
+    let word : v ≡ block_word blk t = known.from_be_bytes-w.ensures.value.0 ∙ sym (grind_qf only (x0, x1, x2, x3)) in
+    let ve : v ≡ sha1_next blk t (sha1_schedule blk t) = word ∙ sym (grind_qf only (early)) in
+    let wn = written_next w t v (omega (known.words-test.is, inv.1)) in
+    let next : known.t.result ≡ t + 1 = known.t.is in
+    rw (next)
+      (omega (inv.0, known.words-test.is), length-set w t v ∙ inv.1,
+       wn ∙ ap (λ l. l ++ [ v ]) inv.2 ∙ ap (λ u. sha1_schedule blk t ++ [ u ]) ve ∙ sym (sha1_schedule-next blk t))
+
+pub sha1-schedule-expand-preserved {𝓁} : sha1-schedule-expand-preserved-goal {𝓁}
+sha1-schedule-expand-preserved known =
+    let inv = known.expand.invariant in
+    let t = known.expand.t in
+    let w = known.expand.w in
+    let blk = known.args.block.now in
+    let s = sha1_schedule blk t in
+    let r3 : get_or s (t - 3) 0 ≡ known.element-w.value = read w s t (t - 3) _ inv.3 (omega inv.0) known.element-w.is in
+    let r8 : get_or s (t - 8) 0 ≡ known.element-w-2.value = read w s t (t - 8) _ inv.3 (omega inv.0) known.element-w-2.is in
+    let r14 : get_or s (t - 14) 0 ≡ known.element-w-3.value = read w s t (t - 14) _ inv.3 (omega inv.0) known.element-w-3.is in
+    let r16 : get_or s (t - 16) 0 ≡ known.element-w-4.value = read w s t (t - 16) _ inv.3 (omega inv.0) known.element-w-4.is in
+    let late : ltb t 16 ≡ false = grind (inv.0) in
+    let v = known.rotate_left-w.result in
+    let ve : v ≡ sha1_next blk t s =
+        grind_qf only (r3, r8, r14, r16, late, known.rotate_left-w.ensures.value) in
+    let wn = written_next w t v (omega (known.expand-test.is, inv.2)) in
+    let next : known.t.result ≡ t + 1 = known.t.is in
+    rw (next)
+      (omega inv.0, omega (inv.1, known.expand-test.is), length-set w t v ∙ inv.2,
+       wn ∙ ap (λ l. l ++ [ v ]) inv.3 ∙ ap (λ u. s ++ [ u ]) ve ∙ sym (sha1_schedule-next blk t))

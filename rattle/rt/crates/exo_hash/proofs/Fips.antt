@@ -1,0 +1,101 @@
+-- The block buffer is invisible: feeding a message and its padding one byte at a time
+-- compresses exactly the 64-byte blocks of FIPS 180-4's padded message.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, inl, inr, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.exo_hash_rt.specs.Stream use
+    Compress, absorb, blocks, feed, finish, fips, pad, pad_tail, push, words_be, zeros
+from Rattle.exo_hash_rt.crate.proofs.Stream use feed-append
+from native.List use
+    drop, drop-append, drop-drop, drop_of_length-le, length-append, length-drop, length-replicate,
+    replicate, take, take-append, take_of_length-le
+from Rattle.core.specs.Numbers.Bits use big_endian
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub blocks-suc : (c : Compress) (k : ℕ) (s q : List ℕ) →
+    blocks c (suc k) s q ≡ blocks c k (c s (take 64 q)) (drop 64 q)
+unfolding blocks
+blocks-suc c k s q = refl
+
+pub blocks-zero : (c : Compress) (s q : List ℕ) → blocks c 0 s q ≡ s
+unfolding blocks
+blocks-zero c s q = refl
+
+-- A full block at the front.
+pub split64 : (p : List ℕ) (x : ℕ) (rest : List ℕ) → length p + 1 ≡ 64 →
+    (take 64 (p ++ x ∷ rest) ≡ p ++ [ x ]) × (drop 64 (p ++ x ∷ rest) ≡ rest)
+split64 p x rest full =
+    let front : take 64 p ≡ p = take_of_length-le p {i = 64} (omega full) in
+    let back : drop 64 p ≡ [] = drop_of_length-le p {i = 64} (omega full) in
+    let one : 64 - length p ≡ 1 = omega full in
+    (grind (take-append 64 p (x ∷ rest), front, one), grind (drop-append 64 p (x ∷ rest), back, one))
+
+-- After any bytes, the state is the full blocks of what came, compressed, and the rest.
+pub feed-blocks : (c : Compress) (s p xs : List ℕ) → length p < 64 →
+    feed c (s, p) xs
+      ≡ (blocks c ((length p + length xs) / 64) s (p ++ xs),
+         drop (64 * ((length p + length xs) / 64)) (p ++ xs))
+feed-blocks c s p [] lt =
+    let none : (length p + 0) / 64 ≡ 0 = omega lt in
+    grind (none, blocks-zero c s (p ++ []), append-nil p)
+feed-blocks c s p (x ∷ rest) lt =
+    let cases : (length p + 1 ≡ 64) ⊎ (length p + 1 < 64) = omega lt in
+    elim cases [
+      | inl full ↦
+          let pushed : push c (s, p) x ≡ (c s (p ++ [ x ]), []) = grind (full) in
+          let more = feed-blocks c (c s (p ++ [ x ])) [] rest (omega) in
+          let count : (length p + suc (length rest)) / 64 ≡ suc ((0 + length rest) / 64) = omega full in
+          let parts = split64 p x rest full in
+          let skip : drop (64 * suc ((0 + length rest) / 64)) (p ++ x ∷ rest)
+                   ≡ drop (64 * ((0 + length rest) / 64)) rest =
+              let n = (0 + length rest) / 64 in
+              let sum : 64 * suc n ≡ 64 + 64 * n = omega in
+              ap (λ m. drop m (p ++ x ∷ rest)) sum
+                ∙ sym (drop-drop (64 * n) 64 (p ++ x ∷ rest))
+                ∙ ap (λ l. drop (64 * n) l) parts.1 in
+          grind (pushed, more, count, parts.0, parts.1, skip,
+                 blocks-suc c ((0 + length rest) / 64) s (p ++ x ∷ rest))
+      | inr room ↦
+          let pushed : push c (s, p) x ≡ (s, p ++ [ x ]) = grind (room) in
+          let more = feed-blocks c s (p ++ [ x ]) rest (omega (room, length-append p [ x ])) in
+          let joined : (p ++ [ x ]) ++ rest ≡ p ++ x ∷ rest = append_assoc p [ x ] rest in
+          let lengths : length (p ++ [ x ]) + length rest ≡ length p + suc (length rest) =
+              omega (length-append p [ x ]) in
+          grind (pushed, more, joined, lengths)
+    ]
+
+-- The padded message is whole blocks (FIPS 180-4 section 5.1.1).
+pub pad-whole-blocks : (msg : List ℕ) → length (pad msg) % 64 ≡ 0
+pad-whole-blocks msg =
+    let n = length msg in
+    let def : pad msg ≡ msg ++ ((128 ∷ replicate (zeros (n % 64)) 0) ++ big_endian 8 ((n * 8) % 2 ^ 64)) = refl in
+    let tail : length ((128 ∷ replicate (zeros (n % 64)) 0) ++ big_endian 8 ((n * 8) % 2 ^ 64))
+             ≡ 1 + zeros (n % 64) + 8 =
+        grind (length-append (replicate (zeros (n % 64)) 0) (big_endian 8 ((n * 8) % 2 ^ 64)),
+               length-replicate {A = ℕ} (zeros (n % 64)) 0) in
+    grind (def, length-append msg ((128 ∷ replicate (zeros (n % 64)) 0) ++ big_endian 8 ((n * 8) % 2 ^ 64)), tail)
+
+-- What `sha256` and `sha1` compute is the hash of FIPS 180-4, for every message.
+pub stream-is-fips : (c : Compress) (init msg : List ℕ) →
+    finish c (absorb c (init, [], 0) msg) ≡ fips c init msg
+stream-is-fips c init msg =
+    let n = length msg in
+    let r = feed c (init, []) msg in
+    let after : r ≡ (blocks c ((0 + n) / 64) init ([] ++ msg), drop (64 * ((0 + n) / 64)) ([] ++ msg)) =
+        feed-blocks c init [] msg (omega) in
+    let filled : length r.1 ≡ n % 64 =
+        ap (λ h. length h.1) after ∙ omega (length-drop (64 * ((0 + n) / 64)) msg) in
+    let bits : ((0 + n) % 2 ^ 64 * 8) % 2 ^ 64 ≡ (n * 8) % 2 ^ 64 = omega in
+    let rest = (128 ∷ replicate (zeros (n % 64)) 0) ++ big_endian 8 ((n * 8) % 2 ^ 64) in
+    let tail : pad_tail (length r.1) ((0 + n) % 2 ^ 64) ≡ rest =
+        grind (filled, bits) in
+    let joined : feed c (r.0, r.1) (pad_tail (length r.1) ((0 + n) % 2 ^ 64)) ≡ feed c (init, []) (pad msg) =
+        ap (λ t. feed c (r.0, r.1) t) tail ∙ sym (feed-append c (init, []) msg rest) in
+    let whole = feed-blocks c init [] (pad msg) (omega) in
+    let count : (0 + length (pad msg)) / 64 ≡ length (pad msg) / 64 = omega in
+    ap (λ h. words_be h.0) joined
+      ∙ ap (λ h. words_be h.0) whole
+      ∙ ap (λ k. words_be (blocks c k init (pad msg))) count

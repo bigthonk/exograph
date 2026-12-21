@@ -1,0 +1,224 @@
+//! SHA-1 (FIPS 180-4), for git object ids in SHA-1 repositories, in place of gix's.
+//!
+//! Plain SHA-1 with no collision detection: see `NOTES.md`.
+
+use std::marker::Model;
+
+/// The length of a SHA-1 digest in bytes.
+pub const SHA1_LEN: usize = 20;
+
+const INIT: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+
+/// A SHA-1 computation in progress: `new`, any number of `update`s, then `finalize`.
+///
+/// A contract sees `(state, pending, total)`: the five chaining words, the message bytes
+/// of the block being filled, and the count of message bytes modulo 2^64.
+#[derive(Drop)]
+pub struct Sha1 {
+    state: [u32; 5],
+    /// The bytes of the block being filled; `buf[..filled]` is message data.
+    buf: [u8; 64],
+    filled: usize,
+    /// Message bytes taken so far, modulo 2^64.
+    total: u64,
+    ghost within: { filled < 64 },
+}
+
+impl Model for Sha1 {
+    ghost Value = { List ℕ × List ℕ × ℕ };
+    ghost Sha1 = { λ state buf filled total. (state, take filled buf, total) };
+}
+
+impl Clone for Sha1 {
+    /// A clone is the same computation.
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    #[total]
+    fn clone(&self) -> Sha1 {
+        Sha1 { state: self.state, buf: self.buf, filled: self.filled, total: self.total }
+    }
+}
+
+impl Default for Sha1 {
+    #[total]
+    fn default() -> Sha1 {
+        Sha1::new()
+    }
+}
+
+impl Sha1 {
+    /// The state before any input.
+    #[total]
+    pub fn new() -> Sha1
+        ensures { result ≡ (types.sha1-INIT, [], 0) }
+    {
+        Sha1 { state: INIT, buf: [0u8; 64], filled: 0, total: 0 }
+    }
+
+    /// Appends `data` to the message.
+    #[total]
+    pub fn update(&mut self, data: &[u8])
+        ensures { self.new ≡ specs.absorb specs.sha1_compress self.old data.now }
+        ensures streaming {
+            (rest : List ℕ) →
+                specs.absorb specs.sha1_compress self.new rest
+                    ≡ specs.absorb specs.sha1_compress self.old (data.now ++ rest)
+        }
+    {
+        self.total = self.total.wrapping_add(data.len() as u64);
+        for &b in data {
+            self.push_byte(b);
+        }
+    }
+
+    /// The digest of everything given to `update`.
+    #[total]
+    pub fn finalize(mut self) -> [u8; 20]
+        ensures { result ≡ specs.finish specs.sha1_compress self }
+    {
+        // The length in bits, modulo 2^64 as FIPS 180-4 writes it.
+        let bits = self.total.wrapping_mul(8);
+        let zeros = if self.filled < 56 { 55 - self.filled } else { 119 - self.filled };
+        self.push_byte(0x80);
+        let mut j = 0;
+        while j < zeros {
+            self.push_byte(0);
+            j += 1;
+        }
+        let length = bits.to_be_bytes();
+        let mut i = 0;
+        while i < 8 {
+            self.push_byte(length[i]);
+            i += 1;
+        }
+        digest(&self.state)
+    }
+
+    /// Puts one byte in the block and compresses when the block is full. Does not count
+    /// the byte in `total`, so padding uses it too.
+    #[total]
+    fn push_byte(&mut self, b: u8)
+        ensures { self.new ≡ specs.step specs.sha1_compress self.old b }
+    {
+        let i = self.filled;
+        self.buf[i] = b;
+        if i + 1 == 64 {
+            compress(&mut self.state, &self.buf);
+            self.filled = 0;
+        } else {
+            self.filled = i + 1;
+        }
+    }
+}
+
+/// SHA-1 of `bytes`.
+#[total]
+pub fn sha1(bytes: &[u8]) -> [u8; 20]
+    ensures { result ≡ specs.sha1 bytes.now }
+    ensures fips { result ≡ specs.sha1_fips bytes.now }
+{
+    let mut h = Sha1::new();
+    h.update(bytes);
+    h.finalize()
+}
+
+/// The five words, big-endian.
+#[total]
+fn digest(state: &[u32; 5]) -> [u8; 20]
+    ensures { result ≡ specs.words_be state.now }
+{
+    let w0 = state[0].to_be_bytes();
+    let w1 = state[1].to_be_bytes();
+    let w2 = state[2].to_be_bytes();
+    let w3 = state[3].to_be_bytes();
+    let w4 = state[4].to_be_bytes();
+    [
+        w0[0], w0[1], w0[2], w0[3], w1[0], w1[1], w1[2], w1[3], w2[0], w2[1],
+        w2[2], w2[3], w3[0], w3[1], w3[2], w3[3], w4[0], w4[1], w4[2], w4[3],
+    ]
+}
+
+/// The message schedule of one block (FIPS 180-4 section 6.1.2, step 1).
+#[total]
+fn schedule(block: &[u8; 64]) -> [u32; 80]
+    ensures { result ≡ specs.sha1_schedule block.now 80 }
+{
+    let mut w = [0u32; 80];
+    let mut t = 0;
+    'words: while t < 16 {
+        w[t] = u32::from_be_bytes([block[4 * t], block[4 * t + 1], block[4 * t + 2], block[4 * t + 3]]);
+        t += 1;
+    }
+    'expand: while t < 80 {
+        w[t] = (w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]).rotate_left(1);
+        t += 1;
+    }
+    w
+}
+
+/// The round function of round `t` (FIPS 180-4 section 4.1.1).
+#[total]
+fn round_f(t: usize, b: u32, c: u32, d: u32) -> u32
+    ensures { result ≡ specs.sha1_f t b c d }
+{
+    if t < 20 {
+        (b & c) ^ (!b & d)
+    } else if t < 40 {
+        b ^ c ^ d
+    } else if t < 60 {
+        (b & c) ^ (b & d) ^ (c & d)
+    } else {
+        b ^ c ^ d
+    }
+}
+
+/// The constant of round `t` (FIPS 180-4 section 4.2.1).
+#[total]
+fn round_k(t: usize) -> u32
+    ensures { result ≡ specs.sha1_k t }
+{
+    if t < 20 {
+        0x5a827999
+    } else if t < 40 {
+        0x6ed9eba1
+    } else if t < 60 {
+        0x8f1bbcdc
+    } else {
+        0xca62c1d6
+    }
+}
+
+/// The compression function: folds one block into `state` (FIPS 180-4 section 6.1.2).
+#[total]
+fn compress(state: &mut [u32; 5], block: &[u8; 64])
+    ensures { state.new ≡ specs.sha1_compress state.old block.now }
+{
+    let w = schedule(block);
+    let mut a = state[0];
+    let mut b = state[1];
+    let mut c = state[2];
+    let mut d = state[3];
+    let mut e = state[4];
+    let mut t = 0;
+    'rounds: while t < 80 {
+        let temp = a
+            .rotate_left(5)
+            .wrapping_add(round_f(t, b, c, d))
+            .wrapping_add(e)
+            .wrapping_add(round_k(t))
+            .wrapping_add(w[t]);
+        e = d;
+        d = c;
+        c = b.rotate_left(30);
+        b = a;
+        a = temp;
+        t += 1;
+    }
+    *state = [
+        state[0].wrapping_add(a),
+        state[1].wrapping_add(b),
+        state[2].wrapping_add(c),
+        state[3].wrapping_add(d),
+        state[4].wrapping_add(e),
+    ];
+}

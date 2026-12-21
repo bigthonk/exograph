@@ -1,0 +1,142 @@
+//! The tests of `rust/crates/exo_hash/src/sha256.rs`, ported unchanged.
+
+use crate::*;
+
+const MSG_448: &[u8] = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+const MSG_896: &[u8] = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+fn hex(bytes: &[u8]) -> String {
+    hex_encode(&sha256(bytes))
+}
+
+#[test]
+fn fips_empty() {
+    assert_eq!(
+        hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+}
+
+#[test]
+fn fips_abc() {
+    assert_eq!(
+        hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
+fn fips_448_bits() {
+    assert_eq!(MSG_448.len() * 8, 448);
+    assert_eq!(
+        hex(MSG_448),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+}
+
+#[test]
+fn fips_896_bits() {
+    assert_eq!(MSG_896.len() * 8, 896);
+    assert_eq!(
+        hex(MSG_896),
+        "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+    );
+}
+
+#[test]
+fn fips_one_million_a() {
+    let mut h = Sha256::new();
+    let chunk = [b'a'; 1000];
+    for _ in 0..1000 {
+        h.update(&chunk);
+    }
+    assert_eq!(
+        hex_encode(&h.finalize()),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+    assert_eq!(
+        hex(&vec![b'a'; 1_000_000]),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+}
+
+/// Lengths around the padding boundaries (55, 56, 63, 64, 65 bytes and two blocks),
+/// checked against `shasum -a 256`.
+#[test]
+fn padding_boundaries() {
+    let cases: [(usize, &str); 8] = [
+        (55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"),
+        (56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"),
+        (57, "f13b2d724659eb3bf47f2dd6af1accc87b81f09f59f2b75e5c0bed6589dfe8c6"),
+        (63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"),
+        (64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"),
+        (65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"),
+        (119, "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"),
+        (128, "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e"),
+    ];
+    for (len, want) in cases {
+        assert_eq!(hex(&vec![b'a'; len]), want, "{len} bytes");
+    }
+}
+
+fn split_at_every_point(msg: &[u8]) {
+    let want = sha256(msg);
+    for cut in 0..=msg.len() {
+        let mut h = Sha256::new();
+        h.update(&msg[..cut]);
+        h.update(&msg[cut..]);
+        assert_eq!(h.finalize(), want, "cut at {cut} of {}", msg.len());
+    }
+}
+
+#[test]
+fn streaming_split_at_every_boundary() {
+    split_at_every_point(b"");
+    split_at_every_point(b"abc");
+    split_at_every_point(MSG_448);
+    split_at_every_point(MSG_896);
+    let mut long = Vec::new();
+    for i in 0..300u32 {
+        long.push((i.wrapping_mul(31) % 251) as u8);
+    }
+    split_at_every_point(&long);
+}
+
+#[test]
+fn streaming_one_byte_at_a_time_and_empty_updates() {
+    let mut h = Sha256::new();
+    h.update(b"");
+    for b in MSG_896 {
+        h.update(&[*b]);
+        h.update(b"");
+    }
+    assert_eq!(h.finalize(), sha256(MSG_896));
+}
+
+#[test]
+fn streaming_three_way_splits() {
+    let msg = MSG_896;
+    let want = sha256(msg);
+    for first in [0, 1, 55, 56, 63, 64, 65, 111] {
+        for second in first..=msg.len() {
+            let mut h = Sha256::new();
+            h.update(&msg[..first]);
+            h.update(&msg[first..second]);
+            h.update(&msg[second..]);
+            assert_eq!(h.finalize(), want, "{first} {second}");
+        }
+    }
+}
+
+#[test]
+fn clone_forks_the_state() {
+    let mut h = Sha256::new();
+    h.update(b"ab");
+    let mut fork = h.clone();
+    h.update(b"c");
+    fork.update(b"d");
+    assert_eq!(h.finalize(), sha256(b"abc"));
+    assert_eq!(fork.finalize(), sha256(b"abd"));
+    assert_eq!(Sha256::default().finalize(), sha256(b""));
+}

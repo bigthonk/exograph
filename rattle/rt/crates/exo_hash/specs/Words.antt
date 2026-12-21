@@ -1,0 +1,30 @@
+-- 32-bit words as the code computes them, each operation as its library contract says.
+
+from RattleGenerated.Prelude use bit_and, bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use rotate_left, rotate_right
+
+-- `wrapping_add`
+abbrev pub add32 : ℕ → ℕ → ℕ
+add32 a b = (a + b) % 2 ^ 32
+
+-- `rotate_right`, `rotate_left`
+abbrev pub rotr : ℕ → ℕ → ℕ
+rotr x n = rotate_right 32 x n
+
+abbrev pub rotl : ℕ → ℕ → ℕ
+rotl x n = rotate_left 32 x n
+
+-- `!x`
+abbrev pub not32 : ℕ → ℕ
+not32 x = 2 ^ 32 - 1 - x
+
+-- FIPS 180-4 section 4.1.2, also SHA-1's f for rounds 0 to 19.
+abbrev pub ch : ℕ → ℕ → ℕ → ℕ
+ch x y z = bit_xor (bit_and x y) (bit_and (not32 x) z)
+
+-- Also SHA-1's f for rounds 40 to 59.
+abbrev pub maj : ℕ → ℕ → ℕ → ℕ
+maj x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+abbrev pub parity : ℕ → ℕ → ℕ → ℕ
+parity x y z = bit_xor (bit_xor x y) z

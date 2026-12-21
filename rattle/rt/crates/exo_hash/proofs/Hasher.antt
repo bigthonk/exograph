@@ -1,0 +1,168 @@
+-- The hashers: `push_byte` is the spec's `step`, `finalize` feeds the padding, and the
+-- one-shot functions are FIPS 180-4's hash.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hasher ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.exo_hash_rt.crate.needs use
+    sha256-impl-Sha256-push_byte-returns-goal, sha1-impl-Sha1-push_byte-returns-goal,
+    sha256-sha256-returns-clause-fips-goal, sha1-sha1-returns-clause-fips-goal,
+    sha256-impl-Sha256-finalize-loop-j-init-goal, sha256-impl-Sha256-finalize-loop-j-preserved-goal,
+    sha1-impl-Sha1-finalize-loop-j-init-goal, sha1-impl-Sha1-finalize-loop-j-preserved-goal
+from Rattle.exo_hash_rt.crate.proofs.Stream use feed-snoc
+from Rattle.exo_hash_rt.specs.Stream use absorb, feed, finish, push, step, zeros
+from Rattle.exo_hash_rt.crate.proofs.Fips use stream-is-fips
+from Rattle.exo_hash_rt.specs use sha1_compress, sha256_compress
+from Rattle.exo_hash_rt.types use sha1-INIT, sha256-INIT
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from native.List use length-set, length-take_of_le, replicate, replicate-append-replicate, set, take, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+
+pub rep-zero : replicate {A = ℕ} 0 0 ≡ []
+unfolding replicate
+rep-zero = refl
+
+pub rep-snoc : (j : ℕ) → replicate {A = ℕ} (j + 1) 0 ≡ replicate j 0 ++ [ 0 ]
+unfolding replicate
+rep-snoc j = sym (replicate-append-replicate j 1 0)
+
+-- A write at `filled` extends the block's message bytes by one.
+pub written : (buf : List ℕ) (filled b : ℕ) → filled < length buf →
+    take (filled + 1) (set buf filled b) ≡ take filled buf ++ [ b ]
+written buf filled b lt = written_next buf filled b lt
+
+-- When that write fills the block, the block is those bytes.
+pub filled_block : (buf : List ℕ) (filled b : ℕ) → filled + 1 ≡ length buf →
+    set buf filled b ≡ take filled buf ++ [ b ]
+filled_block buf filled b full =
+    sym (take_of_length-le (set buf filled b) {i = filled + 1} (omega (full, length-set buf filled b)))
+      ∙ written_next buf filled b (omega full)
+
+pub sha256-impl-Sha256-push_byte-returns {𝓁} : sha256-impl-Sha256-push_byte-returns-goal {𝓁}
+sha256-impl-Sha256-push_byte-returns known =
+    let f = known.fields_of-self.filled in
+    let buf = known.fields_of-self.buf in
+    let b = known.args.b in
+    let lt : f < 64 = known.invariant_of-self.within in
+    let lb : length buf ≡ 64 = known.ranges-fields_of-self.self-buf-length in
+    let lp : length (take f buf) ≡ f = length-take_of_le f buf (omega (lt, lb)) in
+    elim known.if-i-eq64.branch [
+      | inl way ↦
+          let full = filled_block buf f b (omega (way.if-i-eq64.is, lb)) in
+          grind (known.end-self, known.fields_of-self.is, way.self-state-is, way.self-filled-is,
+                 way.compress.ensures.value, full, lp, way.if-i-eq64.is)
+      | inr way ↦
+          let more = written buf f b (omega (lt, lb)) in
+          grind (known.end-self, known.fields_of-self.is, way.self-state-is, way.self-filled-is, more, lp,
+                 way.if-i-eq64.is)
+    ]
+
+pub sha1-impl-Sha1-push_byte-returns {𝓁} : sha1-impl-Sha1-push_byte-returns-goal {𝓁}
+sha1-impl-Sha1-push_byte-returns known =
+    let f = known.fields_of-self.filled in
+    let buf = known.fields_of-self.buf in
+    let b = known.args.b in
+    let lt : f < 64 = known.invariant_of-self.within in
+    let lb : length buf ≡ 64 = known.ranges-fields_of-self.self-buf-length in
+    let lp : length (take f buf) ≡ f = length-take_of_le f buf (omega (lt, lb)) in
+    elim known.if-i-eq64.branch [
+      | inl way ↦
+          let full = filled_block buf f b (omega (way.if-i-eq64.is, lb)) in
+          grind (known.end-self, known.fields_of-self.is, way.self-state-is, way.self-filled-is,
+                 way.compress.ensures.value, full, lp, way.if-i-eq64.is)
+      | inr way ↦
+          let more = written buf f b (omega (lt, lb)) in
+          grind (known.end-self, known.fields_of-self.is, way.self-state-is, way.self-filled-is, more, lp,
+                 way.if-i-eq64.is)
+    ]
+
+pub sha256-sha256-returns-clause-fips {𝓁} : sha256-sha256-returns-clause-fips-goal {𝓁}
+sha256-sha256-returns-clause-fips known =
+    let made : known.new-h.result ≡ (sha256-INIT, [], 0) = known.new-h.ensures.value in
+    let fed : known.borrow-update.new ≡ absorb sha256_compress known.new-h.result known.args.bytes.now =
+        known.update.ensures.value in
+    known.finalize.ensures.value
+      ∙ ap (λ h. finish sha256_compress h) (fed ∙ ap (λ h. absorb sha256_compress h known.args.bytes.now) made)
+      ∙ stream-is-fips sha256_compress sha256-INIT known.args.bytes.now
+
+pub sha1-sha1-returns-clause-fips {𝓁} : sha1-sha1-returns-clause-fips-goal {𝓁}
+sha1-sha1-returns-clause-fips known =
+    let made : known.new-h.result ≡ (sha1-INIT, [], 0) = known.new-h.ensures.value in
+    let fed : known.borrow-update.new ≡ absorb sha1_compress known.new-h.result known.args.bytes.now =
+        known.update.ensures.value in
+    known.finalize.ensures.value
+      ∙ ap (λ h. finish sha1_compress h) (fed ∙ ap (λ h. absorb sha1_compress h known.args.bytes.now) made)
+      ∙ stream-is-fips sha1_compress sha1-INIT known.args.bytes.now
+
+pub sha256-impl-Sha256-finalize-loop-j-init {𝓁} : sha256-impl-Sha256-finalize-loop-j-init-goal {𝓁}
+sha256-impl-Sha256-finalize-loop-j-init known =
+    let m = known.args.self in
+    let f = known.fields_of-self.filled in
+    let buf = known.fields_of-self.buf in
+    let lt : f < 64 = known.invariant_of-self.within in
+    let lb : length buf ≡ 64 = known.ranges-fields_of-self.self-buf-length in
+    let st : known.borrow-push_byte.new ≡ step sha256_compress m 128 = known.push_byte.ensures.value in
+    let blocks : (known.borrow-push_byte.new.0, known.borrow-push_byte.new.1)
+               ≡ feed sha256_compress (m.0, m.1) (128 ∷ replicate 0 0) =
+        ap (λ h. (h.0, h.1)) st ∙ ap (λ l. feed sha256_compress (m.0, m.1) (128 ∷ l)) (sym rep-zero) in
+    let fl : length m.1 ≡ f =
+        ap (λ h. length h.1) known.fields_of-self.is ∙ length-take_of_le f buf (omega (lt, lb)) in
+    let zs : known.if-filled-lt56.zeros ≡ zeros (length m.1) =
+        elim known.if-filled-lt56.branch [
+          | inl way ↦ grind (way.zeros-is, way.zeros.is, way.if-filled-lt56.is, fl)
+          | inr way ↦ grind (way.zeros-is, way.zeros.is, way.if-filled-lt56.is, fl)
+        ] in
+    let bs : known.wrapping_mul-bits.result ≡ (m.2 * 8) % 2 ^ 64 =
+        known.wrapping_mul-bits.ensures.value ∙ ap (λ h. (h.2 * 8) % 2 ^ 64) (sym known.fields_of-self.is) in
+    (omega, zs, bs, blocks)
+
+pub sha256-impl-Sha256-finalize-loop-j-preserved {𝓁} : sha256-impl-Sha256-finalize-loop-j-preserved-goal {𝓁}
+sha256-impl-Sha256-finalize-loop-j-preserved known =
+    let m = known.args.self in
+    let inv = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let st : known.borrow-push_byte-2.new ≡ step sha256_compress known.loop-j.self 0 = known.push_byte-2.ensures.value in
+    let blocks : (known.borrow-push_byte-2.new.0, known.borrow-push_byte-2.new.1)
+               ≡ feed sha256_compress (m.0, m.1) (128 ∷ replicate (j + 1) 0) =
+        ap (λ h. (h.0, h.1)) st
+          ∙ ap (λ h. push sha256_compress h 0) inv.3
+          ∙ sym (feed-snoc sha256_compress (m.0, m.1) (128 ∷ replicate j 0) 0)
+          ∙ ap (λ l. feed sha256_compress (m.0, m.1) (128 ∷ l)) (sym (rep-snoc j)) in
+    rw (known.j.is) (omega (known.loop-j-test.is), inv.1, inv.2, blocks)
+
+pub sha1-impl-Sha1-finalize-loop-j-init {𝓁} : sha1-impl-Sha1-finalize-loop-j-init-goal {𝓁}
+sha1-impl-Sha1-finalize-loop-j-init known =
+    let m = known.args.self in
+    let f = known.fields_of-self.filled in
+    let buf = known.fields_of-self.buf in
+    let lt : f < 64 = known.invariant_of-self.within in
+    let lb : length buf ≡ 64 = known.ranges-fields_of-self.self-buf-length in
+    let st : known.borrow-push_byte.new ≡ step sha1_compress m 128 = known.push_byte.ensures.value in
+    let blocks : (known.borrow-push_byte.new.0, known.borrow-push_byte.new.1)
+               ≡ feed sha1_compress (m.0, m.1) (128 ∷ replicate 0 0) =
+        ap (λ h. (h.0, h.1)) st ∙ ap (λ l. feed sha1_compress (m.0, m.1) (128 ∷ l)) (sym rep-zero) in
+    let fl : length m.1 ≡ f =
+        ap (λ h. length h.1) known.fields_of-self.is ∙ length-take_of_le f buf (omega (lt, lb)) in
+    let zs : known.if-filled-lt56.zeros ≡ zeros (length m.1) =
+        elim known.if-filled-lt56.branch [
+          | inl way ↦ grind (way.zeros-is, way.zeros.is, way.if-filled-lt56.is, fl)
+          | inr way ↦ grind (way.zeros-is, way.zeros.is, way.if-filled-lt56.is, fl)
+        ] in
+    let bs : known.wrapping_mul-bits.result ≡ (m.2 * 8) % 2 ^ 64 =
+        known.wrapping_mul-bits.ensures.value ∙ ap (λ h. (h.2 * 8) % 2 ^ 64) (sym known.fields_of-self.is) in
+    (omega, zs, bs, blocks)
+
+pub sha1-impl-Sha1-finalize-loop-j-preserved {𝓁} : sha1-impl-Sha1-finalize-loop-j-preserved-goal {𝓁}
+sha1-impl-Sha1-finalize-loop-j-preserved known =
+    let m = known.args.self in
+    let inv = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    let st : known.borrow-push_byte-2.new ≡ step sha1_compress known.loop-j.self 0 = known.push_byte-2.ensures.value in
+    let blocks : (known.borrow-push_byte-2.new.0, known.borrow-push_byte-2.new.1)
+               ≡ feed sha1_compress (m.0, m.1) (128 ∷ replicate (j + 1) 0) =
+        ap (λ h. (h.0, h.1)) st
+          ∙ ap (λ h. push sha1_compress h 0) inv.3
+          ∙ sym (feed-snoc sha1_compress (m.0, m.1) (128 ∷ replicate j 0) 0)
+          ∙ ap (λ l. feed sha1_compress (m.0, m.1) (128 ∷ l)) (sym (rep-snoc j)) in
+    rw (known.j.is) (omega (known.loop-j-test.is), inv.1, inv.2, blocks)

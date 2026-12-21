@@ -1,0 +1,56 @@
+-- The recursive specs of the schedules and the rounds, one step at a time, as the loops
+-- of `schedule` and `compress` take them.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], refl, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.exo_hash_rt.specs.Sha256 use Vars, sha256_next, sha256_round, sha256_rounds, sha256_schedule
+from Rattle.exo_hash_rt.specs.Sha1 use Vars5, sha1_next, sha1_round, sha1_rounds, sha1_schedule
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, sym, ◌∙◌
+
+-- An index's fact as `get_or`.
+pub got : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → get_or l i 0 ≡ x
+got l i x found =
+    let both : Some x ≡ Some (get_or l i 0) = sym found ∙ get_elem?-eq-get_or l 0 (at_bound l i found) in
+    sym (cc (both))
+
+pub sha256_schedule-zero : (block : List ℕ) → sha256_schedule block 0 ≡ []
+unfolding sha256_schedule
+sha256_schedule-zero block = refl
+
+pub sha256_schedule-next : (block : List ℕ) (t : ℕ) →
+    sha256_schedule block (t + 1) ≡ sha256_schedule block t ++ [ sha256_next block t (sha256_schedule block t) ]
+unfolding sha256_schedule
+sha256_schedule-next block t =
+    let s : t + 1 ≡ suc t = omega in ap (λ n. sha256_schedule block n) s
+
+pub sha256_rounds-zero : (w : List ℕ) (v : Vars) → sha256_rounds w 0 v ≡ v
+unfolding sha256_rounds
+sha256_rounds-zero w v = refl
+
+pub sha256_rounds-next : (w : List ℕ) (t : ℕ) (v : Vars) →
+    sha256_rounds w (t + 1) v ≡ sha256_round w t (sha256_rounds w t v)
+unfolding sha256_rounds
+sha256_rounds-next w t v =
+    let s : t + 1 ≡ suc t = omega in ap (λ n. sha256_rounds w n v) s
+
+pub sha1_schedule-zero : (block : List ℕ) → sha1_schedule block 0 ≡ []
+unfolding sha1_schedule
+sha1_schedule-zero block = refl
+
+pub sha1_schedule-next : (block : List ℕ) (t : ℕ) →
+    sha1_schedule block (t + 1) ≡ sha1_schedule block t ++ [ sha1_next block t (sha1_schedule block t) ]
+unfolding sha1_schedule
+sha1_schedule-next block t =
+    let s : t + 1 ≡ suc t = omega in ap (λ n. sha1_schedule block n) s
+
+pub sha1_rounds-zero : (w : List ℕ) (v : Vars5) → sha1_rounds w 0 v ≡ v
+unfolding sha1_rounds
+sha1_rounds-zero w v = refl
+
+pub sha1_rounds-next : (w : List ℕ) (t : ℕ) (v : Vars5) →
+    sha1_rounds w (t + 1) v ≡ sha1_round w t (sha1_rounds w t v)
+unfolding sha1_rounds
+sha1_rounds-next w t v =
+    let s : t + 1 ≡ suc t = omega in ap (λ n. sha1_rounds w n v) s

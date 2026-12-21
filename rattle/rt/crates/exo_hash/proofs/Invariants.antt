@@ -1,0 +1,131 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_hash_rt.crate.given use
+    ct-ct_eq-given, hex-hex_decode-given, hex-hex_decode_array-given, hex-hex_encode-given,
+    hex-is_lower_hex-given, sha1-compress-given, sha1-impl-Sha1-finalize-given,
+    sha1-impl-Sha1-update-given, sha1-schedule-given, sha256-compress-given,
+    sha256-impl-Sha256-finalize-given, sha256-impl-Sha256-update-given, sha256-schedule-given
+from Rattle.exo_hash_rt.specs use
+    absorb, all_digits, feed, hex, is_lower_hex, prepend, sha1_compress, sha1_rounds, sha1_schedule,
+    sha1_start, sha256_compress, sha256_rounds, sha256_schedule, sha256_start, unhex, zeros
+from RattleGenerated.Prelude use
+    List, Some, [], length, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use drop, replicate, take
+from Rattle.core.specs.Numbers.Bits use big_endian
+
+abbrev pub ct-ct_eq {𝓁} : ct-ct_eq-given {𝓁, _}
+ct-ct_eq = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now) × (now.diff < 256)
+      × ((now.diff ≡ 0) ↔ (take now.i now.a.now ≡ take now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub hex-hex_encode {𝓁} : hex-hex_encode-given {𝓁, _}
+hex-hex_encode = record {
+  loop-b = λ now. now.out ++ hex now.b-iterator ≡ hex now.bytes.now;
+}
+
+abbrev pub hex-hex_decode {𝓁} : hex-hex_decode-given {𝓁, _}
+hex-hex_decode = record {
+  loop-i = λ now.
+      (now.h.now ≡ now.hex.now) × (2 * now.i ≤ length now.h.now) × (length now.h.now % 2 ≡ 0)
+      × (length now.out ≡ now.i)
+      × (unhex now.h.now ≡ prepend now.out (unhex (drop (2 * now.i) now.h.now)));
+  loop-i-measure = λ now. length now.h / 2 - now.i;
+}
+
+abbrev pub hex-hex_decode_array {𝓁} : (generics : _) → hex-hex_decode_array-given {𝓁, _} generics
+hex-hex_decode_array generics = record {
+  loop-i = λ now.
+      (now.h.now ≡ now.hex.now) × (now.i ≤ generics.N) × (length now.h.now ≡ 2 * generics.N) × (length now.out ≡ generics.N)
+      × (unhex now.h.now ≡ prepend (take now.i now.out) (unhex (drop (2 * now.i) now.h.now)));
+  loop-i-measure = λ now. generics.N - now.i;
+}
+
+abbrev pub hex-is_lower_hex {𝓁} : hex-is_lower_hex-given {𝓁, _}
+hex-is_lower_hex = record {
+  loop-c = λ now. (now.h.now ≡ now.s.now) × (is_lower_hex now.h.now ≡ all_digits now.c-iterator);
+}
+
+abbrev pub sha256-schedule {𝓁} : sha256-schedule-given {𝓁, _}
+sha256-schedule = record {
+  words = λ now. (now.t ≤ 16) × (length now.w ≡ 64) × (take now.t now.w ≡ sha256_schedule now.block.now now.t);
+  words-measure = λ now. 16 - now.t;
+  expand = λ now. (16 ≤ now.t) × (now.t ≤ 64) × (length now.w ≡ 64) × (take now.t now.w ≡ sha256_schedule now.block.now now.t);
+  expand-measure = λ now. 64 - now.t;
+}
+
+abbrev pub sha256-compress {𝓁} : sha256-compress-given {𝓁, _}
+sha256-compress = record {
+  rounds = λ now.
+      (now.t ≤ 64) × (now.w ≡ sha256_schedule now.block.now 64)
+      × ((now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h)
+          ≡ sha256_rounds now.w now.t (sha256_start now.state.old));
+  rounds-measure = λ now. 64 - now.t;
+}
+
+abbrev pub sha256-impl-Sha256-update {𝓁} : sha256-impl-Sha256-update-given {𝓁, _}
+sha256-impl-Sha256-update = record {
+  loop-b = λ now.
+      (now.fields_of-self.filled < 64)
+      × (now.self.old.2 ≡ (now.args.self.old.2 + length now.data.now) % 2 ^ 64)
+      × (feed sha256_compress (now.self.old.0, now.self.old.1) now.b-iterator
+          ≡ feed sha256_compress (now.args.self.old.0, now.args.self.old.1) now.data.now);
+}
+
+abbrev pub sha256-impl-Sha256-finalize {𝓁} : sha256-impl-Sha256-finalize-given {𝓁, _}
+sha256-impl-Sha256-finalize = record {
+  loop-j = λ now.
+      (now.j ≤ now.zeros) × (now.zeros ≡ zeros (length now.args.self.1))
+      × (now.bits ≡ (now.args.self.2 * 8) % 2 ^ 64)
+      × ((now.self.0, now.self.1) ≡ feed sha256_compress (now.args.self.0, now.args.self.1) (128 ∷ replicate now.j 0));
+  loop-j-measure = λ now. now.zeros - now.j;
+  loop-i = λ now.
+      (now.i ≤ 8) × (now.zeros ≡ zeros (length now.args.self.1))
+      × (now.length ≡ big_endian 8 ((now.args.self.2 * 8) % 2 ^ 64))
+      × ((now.self.0, now.self.1)
+          ≡ feed sha256_compress (now.args.self.0, now.args.self.1) ((128 ∷ replicate now.zeros 0) ++ take now.i now.length));
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub sha1-schedule {𝓁} : sha1-schedule-given {𝓁, _}
+sha1-schedule = record {
+  words = λ now. (now.t ≤ 16) × (length now.w ≡ 80) × (take now.t now.w ≡ sha1_schedule now.block.now now.t);
+  words-measure = λ now. 16 - now.t;
+  expand = λ now. (16 ≤ now.t) × (now.t ≤ 80) × (length now.w ≡ 80) × (take now.t now.w ≡ sha1_schedule now.block.now now.t);
+  expand-measure = λ now. 80 - now.t;
+}
+
+abbrev pub sha1-compress {𝓁} : sha1-compress-given {𝓁, _}
+sha1-compress = record {
+  rounds = λ now.
+      (now.t ≤ 80) × (now.w ≡ sha1_schedule now.block.now 80)
+      × ((now.a, now.b, now.c, now.d, now.e) ≡ sha1_rounds now.w now.t (sha1_start now.state.old));
+  rounds-measure = λ now. 80 - now.t;
+}
+
+abbrev pub sha1-impl-Sha1-update {𝓁} : sha1-impl-Sha1-update-given {𝓁, _}
+sha1-impl-Sha1-update = record {
+  loop-b = λ now.
+      (now.fields_of-self.filled < 64)
+      × (now.self.old.2 ≡ (now.args.self.old.2 + length now.data.now) % 2 ^ 64)
+      × (feed sha1_compress (now.self.old.0, now.self.old.1) now.b-iterator
+          ≡ feed sha1_compress (now.args.self.old.0, now.args.self.old.1) now.data.now);
+}
+
+abbrev pub sha1-impl-Sha1-finalize {𝓁} : sha1-impl-Sha1-finalize-given {𝓁, _}
+sha1-impl-Sha1-finalize = record {
+  loop-j = λ now.
+      (now.j ≤ now.zeros) × (now.zeros ≡ zeros (length now.args.self.1))
+      × (now.bits ≡ (now.args.self.2 * 8) % 2 ^ 64)
+      × ((now.self.0, now.self.1) ≡ feed sha1_compress (now.args.self.0, now.args.self.1) (128 ∷ replicate now.j 0));
+  loop-j-measure = λ now. now.zeros - now.j;
+  loop-i = λ now.
+      (now.i ≤ 8) × (now.zeros ≡ zeros (length now.args.self.1))
+      × (now.length ≡ big_endian 8 ((now.args.self.2 * 8) % 2 ^ 64))
+      × ((now.self.0, now.self.1)
+          ≡ feed sha1_compress (now.args.self.0, now.args.self.1) ((128 ∷ replicate now.zeros 0) ++ take now.i now.length));
+  loop-i-measure = λ now. 8 - now.i;
+}

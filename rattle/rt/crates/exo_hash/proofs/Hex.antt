@@ -1,0 +1,70 @@
+-- The hex round trip in both directions, on the twins of specs/Hex.antt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], inl, inr, refl, ℕ, ⊤, ◌%◌, ◌*◌, ◌^◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌≤◌
+from Rattle.exo_hash_rt.specs.Hex use Ascii, cons_byte, digit, hex, unhex, val
+from RattleChecker.Goals.EachItem {0} use EachItem
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌
+from Rattle.core.specs.Text.Utf8 use encode
+
+
+-- A digit is one byte of UTF-8.
+pub encode-digit-of : (n : ℕ) → n < 16 → encode (digit n) ≡ [ digit n ]
+encode-digit-of n lt = grind
+
+pub val-digit : (n : ℕ) → n < 16 → val (digit n) ≡ Some n
+val-digit n lt = grind
+
+pub digit-of-val : (c v : ℕ) → val c ≡ Some v → (v < 16) × (digit v ≡ c)
+digit-of-val c v found = grind
+
+-- What `cons_byte` needs to give a value.
+pub cons_byte-some : (a b : Option ℕ) (c : Option (List ℕ)) (l : List ℕ) → cons_byte a b c ≡ Some l →
+    (high : ℕ) × (low : ℕ) × (rest : List ℕ) × (a ≡ Some high) × (b ≡ Some low) × (c ≡ Some rest) × (l ≡ (high * 16 + low) ∷ rest)
+cons_byte-some None _ _ l e = absurd (grind_qf only (e))
+cons_byte-some (Some _) None _ l e = absurd (grind_qf only (e))
+cons_byte-some (Some _) (Some _) None l e = absurd (grind_qf only (e))
+cons_byte-some (Some high) (Some low) (Some rest) l e = (high, low, rest, refl, refl, refl, grind_qf only (e))
+
+-- Decoding what was encoded gives the bytes back.
+pub unhex-hex : (bytes : List ℕ) → EachItem ℕ (λ item. item < 2 ^ 8) bytes → unhex (hex bytes) ≡ Some bytes
+unhex-hex [] _ = refl
+unhex-hex (b ∷ rest) each =
+    let small : b < 2 ^ 8 = each zero b refl in
+    let high : val (digit (b / 16)) ≡ Some (b / 16) = val-digit (b / 16) (omega (small)) in
+    let low : val (digit (b % 16)) ≡ Some (b % 16) = val-digit (b % 16) (omega) in
+    let back : b / 16 * 16 + b % 16 ≡ b = omega in
+    grind (high, low, back, unhex-hex rest (λ j x e. each (suc j) x e))
+
+-- Decoding accepts only what encoding writes.
+pub hex-unhex : (text bytes : List ℕ) → unhex text ≡ Some bytes → hex bytes ≡ text
+hex-unhex [] bytes e = grind_qf only (e)
+hex-unhex (_ ∷ []) bytes e = absurd (grind_qf only (e))
+hex-unhex (x ∷ y ∷ rest) bytes e =
+    let parts = cons_byte-some (val x) (val y) (unhex rest) bytes e in
+    let hx = digit-of-val x parts.0 parts.3 in
+    let hy = digit-of-val y parts.1 parts.4 in
+    let more = hex-unhex rest parts.2 parts.5 in
+    let high : (parts.0 * 16 + parts.1) / 16 ≡ parts.0 = omega (hx.0, hy.0) in
+    let low : (parts.0 * 16 + parts.1) % 16 ≡ parts.1 = omega (hx.0, hy.0) in
+    grind (parts.6, hx.1, hy.1, more, high, low)
+
+-- Two digits a byte.
+pub hex-length : (bytes : List ℕ) → length (hex bytes) ≡ 2 * length bytes
+hex-length [] = refl
+hex-length (_ ∷ rest) = grind (hex-length rest)
+
+pub digit-ascii : (n : ℕ) → n < 16 → digit n < 128
+digit-ascii n lt = grind
+
+-- The hex of bytes is ASCII.
+pub hex-ascii : (bytes : List ℕ) → EachItem ℕ (λ item. item < 2 ^ 8) bytes → Ascii (hex bytes)
+hex-ascii [] _ index c found = absurd (grind_qf only (found))
+hex-ascii (b ∷ rest) each zero c found =
+    let small : b < 2 ^ 8 = each zero b refl in
+    grind (found, digit-ascii (b / 16) (omega (small)))
+hex-ascii (b ∷ rest) each (suc zero) c found = grind (found, digit-ascii (b % 16) omega)
+hex-ascii (b ∷ rest) each (suc (suc i)) c found = hex-ascii rest (λ j x e. each (suc j) x e) i c found

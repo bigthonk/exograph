@@ -1,0 +1,20 @@
+//! exo_hash_rt: the native Rattle rewrite of `//rust/crates/exo_hash`.
+#![targets("x86_64-linux")]
+
+mod ct;
+mod digest;
+mod hex;
+mod sha1;
+mod sha256;
+
+pub use ct::ct_eq;
+pub use digest::{
+    checksum_to_string, line_body, line_id, note_checksum, parse_checksum, sha1_hex, sha256_hex,
+    sha256_hex_prefix,
+};
+pub use hex::{hex_decode, hex_decode_array, hex_encode, hex_val, is_lower_hex};
+pub use sha1::{SHA1_LEN, Sha1, sha1};
+pub use sha256::{SHA256_LEN, Sha256, sha256};
+
+#[cfg(test)]
+mod tests;

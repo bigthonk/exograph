@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Rounds
+pub mod Stream
+pub mod Hex
+pub mod Ct
+pub mod Schedule
+pub mod Hasher
+pub mod Decode
+pub mod Fips
+pub mod Digest
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_hash_rt.crate.proofs.Rounds use
+    got, sha1_rounds-next, sha1_rounds-zero, sha1_schedule-next, sha1_schedule-zero, sha256_rounds-next,
+    sha256_rounds-zero, sha256_schedule-next, sha256_schedule-zero
+from Rattle.exo_hash_rt.crate.proofs.Stream use feed-append, feed-snoc
+from Rattle.exo_hash_rt.crate.proofs.Hex use encode-digit-of
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (
+    auto, got, sha256_schedule-zero, sha256_schedule-next, sha256_rounds-zero, sha256_rounds-next,
+    sha1_schedule-zero, sha1_schedule-next, sha1_rounds-zero, sha1_rounds-next, feed-append, feed-snoc,
+    encode-digit-of, append-nil, append_assoc)
