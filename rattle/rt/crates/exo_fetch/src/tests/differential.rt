@@ -1,0 +1,826 @@
+//! Differential tests: the native crate and its Rust-dialect twin,
+//! `//rust/crates/exo_fetch`, give the same answers on the same inputs.
+//!
+//! Ref names, ids and the choice of refs are compared on generated inputs, with
+//! `exo_git::is_safe_ref_name` and `Oid::from_hex` as the twin's checks. Clones, fetches,
+//! layout checks, clone leftovers and pack merges run on the same recorded responses
+//! and the same directories, and must leave the same files and fail with the same
+//! messages. The two crates' `Wanted`, `Options` and `Error` are distinct types, so
+//! results are compared as text: refs as `<name> <id> <peeled>` lines, errors by their
+//! `Display`.
+
+#![dialect(Rust)]
+
+use super::vectors::*;
+use super::{Replay, TempDir, url};
+use crate::*;
+use exo_smart::{RemoteRef, Url};
+
+/// A small deterministic generator (xorshift64).
+struct Rng(u64);
+
+impl Rng {
+    #[unconfined]
+    #[partial]
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    #[unconfined]
+    #[partial]
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+#[unconfined]
+#[partial]
+fn ours_wanted(r: &Result<Wanted>) -> String {
+    match r {
+        Ok(w) => {
+            let mut s = String::new();
+            for (name, oid, peeled) in &w.refs {
+                s.push_str(&format!("{name} {oid} {peeled:?}\n"));
+            }
+            s.push_str(&format!(
+                "head {:?} unborn {} detached {:?}",
+                w.head, w.head_unborn, w.head_detached
+            ));
+            s
+        }
+        Err(e) => format!("error {e}"),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn theirs_wanted(r: &exo_fetch::Result<exo_fetch::Wanted>) -> String {
+    match r {
+        Ok(w) => {
+            let mut s = String::new();
+            for (name, oid, peeled) in &w.refs {
+                let peeled = peeled.map(|p| p.to_hex());
+                s.push_str(&format!("{name} {} {peeled:?}\n", oid.to_hex()));
+            }
+            let detached = w.head_detached.map(|o| o.to_hex());
+            s.push_str(&format!(
+                "head {:?} unborn {} detached {:?}",
+                w.head, w.head_unborn, detached
+            ));
+            s
+        }
+        Err(e) => format!("error {e}"),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn remote_ref(name: &str, oid: Option<&str>, symref: Option<&str>, peeled: Option<&str>) -> RemoteRef {
+    RemoteRef {
+        name: name.to_string(),
+        oid: oid.map(str::to_string),
+        symref_target: symref.map(str::to_string),
+        peeled: peeled.map(str::to_string),
+    }
+}
+
+/// Every string of up to `max` pieces drawn from `pieces`.
+#[unconfined]
+#[partial]
+fn every_string(pieces: &[&str], max: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut layer = vec![String::new()];
+    for _ in 0..max {
+        let mut next = Vec::new();
+        for s in &layer {
+            for p in pieces {
+                next.push(format!("{s}{p}"));
+            }
+        }
+        out.extend(next.iter().cloned());
+        layer = next;
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn ref_names_and_ids_agree_with_the_twin() {
+    let mut names = every_string(
+        &["a", ".", "/", "@", "{", "l", "k", " ", "~", "\u{1}", "\u{7f}", "é", "-", "^"],
+        4,
+    );
+    names.extend(every_string(&["a", "/", ".lock", ".", "lock", "b.lock", "refs/"], 4));
+    for long in [4095, 4096, 4097] {
+        names.push("a".repeat(long));
+        names.push(format!("refs/{}", "b".repeat(long - 5)));
+    }
+    for name in [
+        "refs/heads/../../config",
+        "refs/heads/a..b",
+        "refs/tags/x.lock",
+        "refs/heads/a b",
+        "refs/heads/x.lock/y",
+        "refs/heads/x.locky",
+        "refs/heads/.lock",
+        "refs/heads/a@{1}",
+        "refs/heads/a@b",
+        "refs/heads/a\\b",
+        "refs/heads/a:b",
+        "refs/heads/a?b",
+        "refs/heads/a*b",
+        "refs/heads/a[b",
+        "refs/changes/1/1",
+        "refs/notes/commits",
+        "refs/pull/1/head",
+        "refs/headsx",
+        "refs/",
+        "HEAD",
+    ] {
+        names.push(name.to_string());
+    }
+    for name in &names {
+        assert_eq!(
+            is_safe_ref_name(name),
+            exo_git::is_safe_ref_name(name),
+            "is_safe_ref_name({name:?})"
+        );
+        assert_eq!(
+            needs_own_refspec(name),
+            exo_fetch::needs_own_refspec(name),
+            "needs_own_refspec({name:?})"
+        );
+    }
+    let digits: Vec<char> = "0123456789abcdefABg".chars().collect();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for case in 0..4000 {
+        let len = match case % 5 {
+            0 => 40,
+            1 => 64,
+            2 => rng.below(70),
+            _ => {
+                if case % 2 == 0 {
+                    40
+                } else {
+                    64
+                }
+            }
+        };
+        // Mostly lowercase digits, so that well-formed ids come up often.
+        let mut s = String::new();
+        for _ in 0..len {
+            let pick = if rng.below(20) == 0 {
+                digits[rng.below(digits.len())]
+            } else {
+                digits[rng.below(16)]
+            };
+            s.push(pick);
+        }
+        assert_eq!(is_oid(&s), exo_git::Oid::from_hex(&s).is_some(), "is_oid({s:?})");
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_choice_of_refs_agrees_with_the_twin() {
+    let one = "1".repeat(40);
+    let two = "2".repeat(40);
+    let long = "a".repeat(64);
+    let upper = "A".repeat(40);
+    // Good names come up more often than bad ones, so that most listings are kept.
+    let names = [
+        "HEAD",
+        "HEAD",
+        "refs/heads/main",
+        "refs/heads/main",
+        "refs/heads/dev",
+        "refs/heads/dev",
+        "refs/tags/v1",
+        "refs/tags/v1",
+        "refs/notes/commits",
+        "refs/pull/1/head",
+        "refs/pull/1/head",
+        "refs/changes/1/1",
+        "refs/changes/1/1",
+        "refs/changes/1/10",
+        "refs/remotes/origin/x",
+        "refs/headsx",
+        "main",
+        "refs/",
+        "refs/heads/../../config",
+        "refs/heads/a..b",
+        "refs/tags/x.lock",
+        "refs/heads/a b",
+        "refs/heads/",
+    ];
+    let oids: [Option<&str>; 9] = [
+        None,
+        Some(&one),
+        Some(&one),
+        Some(&two),
+        Some(&two),
+        Some(&long),
+        Some(&one),
+        Some("xyz"),
+        Some(&upper),
+    ];
+    let symrefs = [
+        None,
+        None,
+        Some("refs/heads/main"),
+        Some("refs/heads/main"),
+        Some("refs/heads/dev"),
+        Some("refs/tags/v1"),
+        Some("refs/heads/a..b"),
+        Some("refs/heads/unborn"),
+    ];
+    let tracked_pool = [
+        "refs/changes/1/1",
+        "main",
+        "refs/heads/main",
+        "refs/remotes/origin/x",
+        "refs/pull/1/head",
+        "refs/changes/1",
+    ];
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut kept_some = 0;
+    let mut refused = 0;
+    for _ in 0..3000 {
+        let count = rng.below(9);
+        let mut listed = Vec::new();
+        for _ in 0..count {
+            let name = names[rng.below(names.len())];
+            let oid = oids[rng.below(oids.len())];
+            let symref = if name == "HEAD" {
+                symrefs[rng.below(symrefs.len())]
+            } else {
+                None
+            };
+            // The server's peeled id is never taken, whatever it says.
+            let peeled = if rng.below(3) == 0 { Some(two.as_str()) } else { None };
+            listed.push(remote_ref(name, oid, symref, peeled));
+        }
+        let mut tracked = Vec::new();
+        for t in tracked_pool {
+            if rng.below(2) == 0 {
+                tracked.push(t.to_string());
+            }
+        }
+        let ours = ours_wanted(&choose(&listed, &tracked));
+        let theirs = theirs_wanted(&exo_fetch::choose(&listed, &tracked));
+        assert_eq!(ours, theirs, "{listed:?} tracked {tracked:?}");
+        if ours.starts_with("error") {
+            refused += 1;
+        } else if ours.contains("refs/") {
+            kept_some += 1;
+        }
+    }
+    // The generator reaches both outcomes often.
+    assert!(kept_some > 300 && refused > 300, "{kept_some} kept, {refused} refused");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn packed_refs_text_agrees_with_the_twin() {
+    let names = ["refs/heads/main", "refs/tags/v1", "refs/notes/commits", "refs/changes/1/1"];
+    let ids = ["1".repeat(40), "2".repeat(40), "a".repeat(64), "0123456789abcdef".repeat(4)];
+    let mut rng = Rng(7);
+    for _ in 0..200 {
+        let mut ours: Vec<Ref> = Vec::new();
+        let mut theirs: Vec<(String, exo_git::Oid, Option<exo_git::Oid>)> = Vec::new();
+        for _ in 0..rng.below(6) {
+            let name = names[rng.below(names.len())];
+            let id = &ids[rng.below(ids.len())];
+            let peeled = if rng.below(2) == 0 {
+                Some(ids[rng.below(ids.len())].clone())
+            } else {
+                None
+            };
+            ours.push((name.to_string(), id.clone(), peeled.clone()));
+            theirs.push((
+                name.to_string(),
+                exo_git::Oid::from_hex(id).unwrap(),
+                peeled.map(|p| exo_git::Oid::from_hex(&p).unwrap()),
+            ));
+        }
+        assert_eq!(packed_refs_text(&ours), exo_fetch::packed_refs_text(&theirs));
+    }
+}
+
+/// The files of a mirror that a clone or a fetch writes: `packed-refs`, `HEAD`,
+/// `config`, every file under `refs/`, and the names of the packs.
+#[unconfined]
+#[partial]
+fn mirror_files(path: &Path) -> String {
+    let mut out = String::new();
+    for name in ["packed-refs", "HEAD", "config"] {
+        let bytes = std::fs::read(path.join(name)).unwrap_or_default();
+        out.push_str(&format!("{name}: {}\n", String::from_utf8_lossy(&bytes)));
+    }
+    let mut stack = vec![path.join("refs")];
+    let mut files = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                files.push(p.strip_prefix(path).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut packs: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(path.join("objects/pack")).unwrap() {
+        packs.push(entry.unwrap().file_name().into_string().unwrap());
+    }
+    files.sort();
+    packs.sort();
+    out.push_str(&format!("loose: {files:?}\npacks: {packs:?}\n"));
+    out
+}
+
+#[unconfined]
+#[partial]
+fn ours_unit(r: Result<()>) -> String {
+    match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => format!("error {e}"),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn theirs_unit(r: exo_fetch::Result<()>) -> String {
+    match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => format!("error {e}"),
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_recorded_clone_and_fetch_leave_the_same_mirror() {
+    let tmp = TempDir::new("diff-replay");
+    let a = tmp.0.join("a/repo");
+    let b = tmp.0.join("b/repo");
+    let theirs = exo_fetch::ensure(
+        &a,
+        &url(),
+        Replay::new(&CLONE, 0),
+        &[],
+        &exo_fetch::Options::DEFAULT,
+    );
+    let ours = ensure(&b, &url(), Replay::new(&CLONE, 0), &[], &Options::DEFAULT);
+    assert!(theirs.unwrap() && ours.unwrap());
+    assert_eq!(mirror_files(&a), mirror_files(&b));
+    // A second ensure finds the mirror there.
+    assert!(!exo_fetch::ensure(&a, &url(), Replay::new(&[], 0), &[], &exo_fetch::Options::DEFAULT).unwrap());
+    assert!(!ensure(&b, &url(), Replay::new(&[], 0), &[], &Options::DEFAULT).unwrap());
+    // A fetch whose pack is cut fails the same way and changes nothing.
+    for cut in [1, 20, 100] {
+        let theirs = theirs_unit(exo_fetch::fetch(
+            &a,
+            &url(),
+            Replay::new(&FETCH, cut),
+            &[],
+            &exo_fetch::Options::DEFAULT,
+        ));
+        let ours = ours_unit(fetch(&b, &url(), Replay::new(&FETCH, cut), &[], &Options::DEFAULT));
+        assert!(ours.starts_with("error"));
+        assert_eq!(ours, theirs, "cut {cut}");
+        assert_eq!(mirror_files(&a), mirror_files(&b));
+    }
+    let theirs = theirs_unit(exo_fetch::fetch(
+        &a,
+        &url(),
+        Replay::new(&FETCH, 0),
+        &[],
+        &exo_fetch::Options::DEFAULT,
+    ));
+    let ours = ours_unit(fetch(&b, &url(), Replay::new(&FETCH, 0), &[], &Options::DEFAULT));
+    assert_eq!((ours.as_str(), theirs.as_str()), ("ok", "ok"));
+    assert_eq!(mirror_files(&a), mirror_files(&b));
+    // A pack over the limit is refused by both before anything is written.
+    let small = exo_fetch::Options {
+        max_pack_bytes: 100,
+        ..exo_fetch::Options::DEFAULT
+    };
+    let small_ours = Options {
+        max_pack_bytes: 100,
+        ..Options::DEFAULT
+    };
+    let c = tmp.0.join("c/repo");
+    let theirs = exo_fetch::ensure(&c, &url(), Replay::new(&CLONE, 0), &[], &small);
+    let theirs = match theirs {
+        Ok(v) => format!("{v}"),
+        Err(e) => format!("error {e}"),
+    };
+    let ours = match ensure(&c, &url(), Replay::new(&CLONE, 0), &[], &small_ours) {
+        Ok(v) => format!("{v}"),
+        Err(e) => format!("error {e}"),
+    };
+    assert!(ours.starts_with("error"), "{ours}");
+    assert_eq!(ours, theirs);
+    assert!(!c.exists());
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_cut_clone_fails_the_same_way() {
+    let tmp = TempDir::new("diff-cut");
+    let mirror = tmp.0.join("repo");
+    for cut in [1, 20, 100, 1000] {
+        let theirs = match exo_fetch::ensure(
+            &mirror,
+            &url(),
+            Replay::new(&CLONE, cut),
+            &[],
+            &exo_fetch::Options::DEFAULT,
+        ) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 0);
+        let ours = match ensure(&mirror, &url(), Replay::new(&CLONE, cut), &[], &Options::DEFAULT) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 0);
+        assert!(ours.starts_with("error"));
+        assert_eq!(ours, theirs, "cut {cut}");
+    }
+}
+
+/// A connector that never connects: a fetch that passes the layout checks fails when
+/// it opens the remote, the same way for both crates.
+struct Offline;
+
+impl Connector for Offline {
+    type Stream = std::io::Cursor<Vec<u8>>;
+    #[unconfined]
+    #[partial]
+    fn connect(&mut self, _url: &Url) -> core::result::Result<Self::Stream, FetchError> {
+        Err(FetchError::Unsupported("offline".to_string()))
+    }
+}
+
+/// Makes a fresh mirror at `path`, changed by `change`, and returns how a fetch into it
+/// ends for each crate (the mirror is made again between the two).
+#[unconfined]
+#[partial]
+fn both_fetch(path: &Path, change: &dyn Fn(&Path)) -> (String, String) {
+    let _ = std::fs::remove_dir_all(path);
+    init_bare(path).unwrap();
+    change(path);
+    let theirs = theirs_unit(exo_fetch::fetch(
+        path,
+        &url(),
+        Offline,
+        &[],
+        &exo_fetch::Options::DEFAULT,
+    ));
+    let after_theirs = mirror_files_or_none(path);
+    let _ = std::fs::remove_dir_all(path);
+    init_bare(path).unwrap();
+    change(path);
+    let ours = ours_unit(fetch(path, &url(), Offline, &[], &Options::DEFAULT));
+    assert_eq!(mirror_files_or_none(path), after_theirs);
+    (ours, theirs)
+}
+
+#[unconfined]
+#[partial]
+fn mirror_files_or_none(path: &Path) -> String {
+    if path.join("objects/pack").is_dir() && path.join("refs").is_dir() {
+        mirror_files(path)
+    } else {
+        String::new()
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn layout_checks_agree_with_the_twin() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new("diff-layout");
+    let path = tmp.0.join("m.git");
+    let outside = tmp.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("f"), "x").unwrap();
+    let mut heads: Vec<Vec<u8>> = Vec::new();
+    for text in [
+        &b"ref: refs/heads/x\n"[..],
+        b"ref:refs/heads/x",
+        b"ref: main\n",
+        b"nothing\n",
+        b"",
+        b"abc\n",
+        b"ref:\t refs/x",
+        b"ref:\xe3\x80\x80refs/x",
+        b"ref:\xc2\xa0refs/x",
+        b"ref:\xc2refs/x",
+        b"ref: \xe2\x80\x8brefs/x",
+        b"0123456789abcdef0123456789abcdef01234567",
+        b"0123456789ABCDEF0123456789abcdef01234567\n",
+        b"0123456789abcdef0123456789abcdef01234567\xe2\x80\xa9",
+        b"0123456789abcdef0123456789abcdef01234567\xe2\x80\x8b",
+        b"0123456789abcdef0123456789abcdef01234567\x0b\x0c\r\n",
+        b"0123456789abcdef0123456789abcdef01234567\xc2\x85",
+        b"0123456789abcdef0123456789abcdef01234567\xff",
+        b"0123456789abcdef0123456789abcdef0123456",
+        b" 0123456789abcdef0123456789abcdef01234567",
+        b"\xe1\x9a\x80",
+    ] {
+        heads.push(text.to_vec());
+    }
+    // HEAD read only to its first 256 bytes: whitespace past them is not seen.
+    let mut long = b"0123456789abcdef0123456789abcdef01234567".to_vec();
+    long.extend(std::iter::repeat(b' ').take(216));
+    heads.push(long.clone());
+    long.push(b'x');
+    heads.push(long);
+    let mut cut = b"ref: refs/heads/".to_vec();
+    cut.extend(std::iter::repeat(b'a').take(239));
+    cut.extend(b"\xe3\x80\x80");
+    heads.push(cut);
+    for text in &heads {
+        let (ours, theirs) = both_fetch(&path, &|p| std::fs::write(p.join("HEAD"), text).unwrap());
+        assert_eq!(ours, theirs, "HEAD {text:?}");
+    }
+    let changes: Vec<(&str, Box<dyn Fn(&Path)>)> = vec![
+        ("nothing", Box::new(|_| {})),
+        ("commondir", Box::new(|p| std::fs::write(p.join("commondir"), "x").unwrap())),
+        ("gitdir", Box::new(|p| std::fs::write(p.join("gitdir"), "x").unwrap())),
+        (".git", Box::new(|p| std::fs::create_dir(p.join(".git")).unwrap())),
+        (
+            "alternates",
+            Box::new(|p| std::fs::write(p.join("objects/info/alternates"), "/elsewhere\n").unwrap()),
+        ),
+        (
+            "pack is a file",
+            Box::new(|p| {
+                std::fs::remove_dir_all(p.join("objects/pack")).unwrap();
+                std::fs::write(p.join("objects/pack"), "x").unwrap();
+            }),
+        ),
+        (
+            "no refs/heads",
+            Box::new(|p| std::fs::remove_dir_all(p.join("refs/heads")).unwrap()),
+        ),
+        ("no refs", Box::new(|p| std::fs::remove_dir_all(p.join("refs")).unwrap())),
+        (
+            "HEAD is a directory",
+            Box::new(|p| {
+                std::fs::remove_file(p.join("HEAD")).unwrap();
+                std::fs::create_dir(p.join("HEAD")).unwrap();
+            }),
+        ),
+        (
+            "deep refs",
+            Box::new(|p| {
+                let mut dir = p.join("refs/heads");
+                for _ in 0..64 {
+                    dir = dir.join("d");
+                }
+                std::fs::create_dir_all(&dir).unwrap();
+            }),
+        ),
+        (
+            "refs just deep enough",
+            Box::new(|p| {
+                let mut dir = p.join("refs/heads");
+                for _ in 0..63 {
+                    dir = dir.join("d");
+                }
+                std::fs::create_dir_all(&dir).unwrap();
+            }),
+        ),
+    ];
+    for (what, change) in &changes {
+        let (ours, theirs) = both_fetch(&path, change.as_ref());
+        assert_eq!(ours, theirs, "{what}");
+    }
+    for inside in [
+        "HEAD",
+        "packed-refs",
+        "config",
+        "FETCH_HEAD",
+        "objects/info/alternates",
+        "objects/ab",
+        "objects/pack/pack-1.pack",
+        "refs/tags/t",
+        "refs/heads/deep/er",
+    ] {
+        let target = outside.join("f");
+        let (ours, theirs) = both_fetch(&path, &|p| {
+            let at = p.join(inside);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            let _ = std::fs::remove_file(&at);
+            symlink(&target, &at).unwrap();
+        });
+        assert!(ours.contains(inside), "{ours}");
+        assert_eq!(ours, theirs, "link at {inside}");
+    }
+    // The mirror itself a link, or a file.
+    let real = tmp.0.join("real.git");
+    init_bare(&real).unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+    symlink(&real, &path).unwrap();
+    let theirs = theirs_unit(exo_fetch::fetch(&path, &url(), Offline, &[], &exo_fetch::Options::DEFAULT));
+    let ours = ours_unit(fetch(&path, &url(), Offline, &[], &Options::DEFAULT));
+    assert_eq!(ours, theirs);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, "x").unwrap();
+    let theirs = theirs_unit(exo_fetch::fetch(&path, &url(), Offline, &[], &exo_fetch::Options::DEFAULT));
+    let ours = ours_unit(fetch(&path, &url(), Offline, &[], &Options::DEFAULT));
+    assert_eq!(ours, theirs);
+}
+
+#[unconfined]
+#[partial]
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        names.push(entry.unwrap().file_name().into_string().unwrap());
+    }
+    names.sort();
+    names
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn clone_leftovers_agree_with_the_twin() {
+    let tmp = TempDir::new("diff-leftovers");
+    let names = [
+        "m.cloning-1",
+        "m.cloning-999",
+        "m.cloning-0",
+        "m.cloning-x",
+        "m.cloning-",
+        "m.cloning-1x",
+        "m.cloning-\u{661}",
+        "m.cloning-12.git",
+        "n.cloning-1",
+        "mm.cloning-1",
+        "m",
+        "m.git",
+        "m.cloning",
+    ];
+    let mut kept = Vec::new();
+    for side in ["a", "b"] {
+        let dir = tmp.0.join(side);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, name) in names.iter().enumerate() {
+            if i % 2 == 0 {
+                std::fs::create_dir_all(dir.join(name).join("objects")).unwrap();
+            } else {
+                std::fs::write(dir.join(name), "x").unwrap();
+            }
+        }
+        if side == "a" {
+            exo_fetch::remove_clone_leftovers(&dir, "m").unwrap();
+        } else {
+            remove_clone_leftovers(&dir, "m").unwrap();
+        }
+        kept.push(listing(&dir));
+    }
+    assert_eq!(kept[0], kept[1]);
+    assert!(!kept[1].contains(&"m.cloning-1".to_string()));
+    assert!(kept[1].contains(&"m.cloning-x".to_string()));
+}
+
+#[unconfined]
+#[partial]
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let p = entry.path();
+        let q = to.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir(&p, &q);
+        } else {
+            std::fs::copy(&p, &q).unwrap();
+        }
+    }
+}
+
+/// Every object the mirror's refs reach can be read.
+#[unconfined]
+#[partial]
+fn reads_everything(path: &Path) -> usize {
+    let mut repo = exo_git::Repo::open(path).unwrap();
+    let mut stack: Vec<exo_git::Oid> = Vec::new();
+    for (_, oid) in repo.list_refs("refs/").unwrap() {
+        stack.push(oid);
+    }
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.to_hex()) {
+            continue;
+        }
+        let (kind, data) = repo.read_object_verified(&id).unwrap();
+        match kind {
+            exo_git::Kind::Commit => {
+                let c = exo_git::parse_commit(&data).unwrap();
+                stack.push(c.tree);
+                stack.extend(c.parents);
+            }
+            exo_git::Kind::Tree => {
+                for e in exo_git::parse_tree(&data, exo_git::HashKind::Sha1).unwrap() {
+                    stack.push(e.oid);
+                }
+            }
+            exo_git::Kind::Tag => stack.push(exo_git::parse_tag(&data).unwrap().target),
+            exo_git::Kind::Blob => {}
+        }
+    }
+    seen.len()
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn pack_merges_agree_with_the_twin() {
+    let tmp = TempDir::new("diff-merge");
+    let base = tmp.0.join("base");
+    ensure(&base, &url(), Replay::new(&CLONE, 0), &[], &Options::DEFAULT).unwrap();
+    fetch(&base, &url(), Replay::new(&FETCH, 0), &[], &Options::DEFAULT).unwrap();
+    // A third pack: the first two joined, so that three packs may be merged.
+    let pack_dir = base.join("objects/pack");
+    let mut packs: Vec<Vec<u8>> = Vec::new();
+    for name in listing(&pack_dir) {
+        if name.ends_with(".pack") {
+            packs.push(std::fs::read(pack_dir.join(name)).unwrap());
+        }
+    }
+    assert_eq!(packs.len(), 2);
+    let slices: Vec<&[u8]> = packs.iter().map(|p| p.as_slice()).collect();
+    let joined = exo_pack::concatenate(&slices).unwrap();
+    let indexed = exo_pack::index_merged_pack(&joined, &exo_pack::Limits::DEFAULT).unwrap();
+    std::fs::write(pack_dir.join(format!("{}.pack", indexed.name())), &joined).unwrap();
+    std::fs::write(pack_dir.join(format!("{}.idx", indexed.name())), indexed.idx_bytes()).unwrap();
+    let objects = reads_everything(&base);
+    // (merge_packs_at, max_pack_bytes, a .keep beside the smallest pack)
+    for (at, max, keep) in [
+        (3, 2u64 << 30, false),
+        (4, 2u64 << 30, false),
+        (3, 2u64 << 30, true),
+        (3, 64, false),
+        (3, (packs[0].len() + packs[1].len()) as u64 * 2, false),
+        (3, (packs[0].len() + packs[1].len()) as u64 * 2 - 1, false),
+    ] {
+        let a = tmp.0.join(format!("a-{at}-{max}-{keep}"));
+        let b = tmp.0.join(format!("b-{at}-{max}-{keep}"));
+        copy_dir(&base, &a);
+        copy_dir(&base, &b);
+        if keep {
+            let mut smallest = String::new();
+            let mut size = u64::MAX;
+            for name in listing(&pack_dir) {
+                if name.ends_with(".pack") {
+                    let len = std::fs::metadata(pack_dir.join(&name)).unwrap().len();
+                    if len < size {
+                        size = len;
+                        smallest = name.trim_end_matches(".pack").to_string();
+                    }
+                }
+            }
+            std::fs::write(a.join(format!("objects/pack/{smallest}.keep")), "").unwrap();
+            std::fs::write(b.join(format!("objects/pack/{smallest}.keep")), "").unwrap();
+        }
+        let theirs = exo_fetch::merge_small_packs(
+            &a,
+            &exo_fetch::Options {
+                merge_packs_at: at,
+                max_pack_bytes: max,
+                ..exo_fetch::Options::DEFAULT
+            },
+        )
+        .unwrap();
+        let ours = merge_small_packs(
+            &b,
+            &Options {
+                merge_packs_at: at,
+                max_pack_bytes: max,
+                ..Options::DEFAULT
+            },
+        )
+        .unwrap();
+        assert_eq!(ours, theirs, "at {at} max {max} keep {keep}");
+        assert_eq!(listing(&a.join("objects/pack")), listing(&b.join("objects/pack")));
+        assert_eq!(reads_everything(&b), objects);
+    }
+}

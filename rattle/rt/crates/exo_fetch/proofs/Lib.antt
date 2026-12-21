@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, Option, Some, false, length, ◌≡◌, ◌⊎◌, inl, inr
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_fetch_rt.crate.needs use
+    choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
+    update-commit_refs-requires-clause-exact-goal
+from Rattle.exo_fetch_rt.specs use id_of, same, sum, wanted
+from Rattle.std.contracts use string-String-read-Hidden
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use [], ◌∷◌, Ok
+from native.List use take, set
+from std.List use Perm, map
+use std.List.Perm
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The sum of the first `i + 1` sizes adds the size at `i`.
+pub sum-take-next : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → sum (take (i + 1) l) ≡ sum (take i l) + x
+sum-take-next [] _ _ found = absurd (grind only found)
+sum-take-next (y ∷ rest) zero x found = grind found
+sum-take-next (y ∷ rest) (suc i) x found = grind (sum-take-next rest i x found)
+
+-- Setting a ref's peeled id leaves every name and id as it was.
+pub ids-set : (l : List (List ℕ × List ℕ × Option (List ℕ))) (i : ℕ) (old : List ℕ × List ℕ × Option (List ℕ))
+    (p : Option (List ℕ)) → get_elem? l i ≡ Some old → map id_of (set l i (old.0, old.1, p)) ≡ map id_of l
+ids-set [] _ _ _ found = absurd (grind only found)
+ids-set (y ∷ rest) zero old p found = grind found
+ids-set (y ∷ rest) (suc i) old p found = grind (ids-set rest i old p found)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, sum-take-next, ids-set)
+
+-- The pair just compared differs, and the pairs before it did already.
+pub choose-choose_listed-twice-preserved {𝓁} : choose-choose_listed-twice-preserved-goal {𝓁}
+choose-choose_listed-twice-preserved known =
+  let inv = known.twice.invariant in
+  ( grind (inv.0, known.i.is)
+  , inv.1
+  , inv.2
+  , λ k x y below at_k at_next.
+      let cases : (k + 1 < known.twice.i) ⊎ (k + 1 ≡ known.twice.i) = grind (below, known.i.is) in
+      elim cases [
+        | inl before ↦ inv.3 k x y before at_k at_next
+        | inr last ↦
+          let prev : get_elem? known.deref-4.result.now (known.twice.i - 1) ≡ Some known.element-value.value =
+            known.element-value.is in
+          let here : get_elem? known.deref-5.result.now known.twice.i ≡ Some known.element-value-2.value =
+            known.element-value-2.is in
+          let x_is : x ≡ known.element-value.value =
+            grind (prev, at_k, last, known.deref-4.ensures.value, inv.0) in
+          let y_is : y ≡ known.element-value-2.value =
+            grind (here, at_next, last, known.deref-5.ensures.value) in
+          grind (x_is, y_is, known.same-2.ensures.value, known.if-same-2.is, known.as_bytes-2.ensures.same,
+                 known.as_bytes-3.ensures.same)
+      ]
+  )
+
+-- Every pair was compared by the time the loop ends.
+pub choose-choose_listed-returns-clause-apart {𝓁} : choose-choose_listed-returns-clause-apart-goal {𝓁}
+choose-choose_listed-returns-clause-apart known w k x y ok at_k at_next =
+  let inv = known.twice.invariant in
+  let bound : k + 1 < length w.refs = at_bound w.refs (k + 1) at_next in
+  let same_refs : w.refs ≡ known.borrow-deref_mut.new = grind ok in
+  let checked : k + 1 < known.twice.i =
+    grind (bound, same_refs, known.twice-test.is, known.len.ensures.value) in
+  inv.3 k x y checked (grind (at_k, same_refs)) (grind (at_next, same_refs))
+
+-- The refs written are the chosen ones with their peeled ids filled in, and peeling
+-- leaves every name and id as it was: so their names and ids are a permutation of
+-- those `specs.wanted` gives for what the remote listed.
+pub update-commit_refs-requires-clause-exact {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → update-commit_refs-requires-clause-exact-goal {𝓁}
+update-commit_refs-requires-clause-exact _ known =
+  let w = known.in-Ok-choose_native.field-0 in
+  let chosen : Perm (wanted known.args.tracked.now known.deref-3.result.now) w.refs =
+    known.choose_native.ensures.exact w known.in-Ok-choose_native.is in
+  let peeled_ok : known.peel_all.result ≡ Ok tt = grind known.in_ok-peel_all.is in
+  let kept : map id_of known.borrow-peel_all-2.new ≡ map id_of w.refs =
+    known.peel_all.ensures.ids peeled_ok in
+  let same_listed : known.deref-6.result.now ≡ known.deref-3.result.now =
+    grind (known.deref-6.ensures.value, known.deref-3.ensures.value) in
+  let same_refs : known.deref-5.result.now ≡ known.borrow-peel_all-2.new = grind known.deref-5.ensures.value in
+  let mapped : Perm (map id_of (wanted known.args.tracked.now known.deref-3.result.now)) (map id_of w.refs) =
+    Perm.map id_of chosen in
+  let written : map id_of known.deref-5.result.now ≡ map id_of w.refs = ap (map id_of) same_refs ∙ kept in
+  let listed : map id_of (wanted known.args.tracked.now known.deref-6.result.now)
+             ≡ map id_of (wanted known.args.tracked.now known.deref-3.result.now) =
+    ap (λ l. map id_of (wanted known.args.tracked.now l)) same_listed in
+  subst (λ l. Perm (map id_of (wanted known.args.tracked.now known.deref-6.result.now)) l) (sym written)
+    (subst (λ l. Perm l (map id_of w.refs)) (sym listed) mapped)

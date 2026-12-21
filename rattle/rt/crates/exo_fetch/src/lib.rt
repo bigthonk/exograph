@@ -1,0 +1,562 @@
+//! exo_fetch_rt: the native Rattle rewrite of `//rust/crates/exo_fetch` (issue #10).
+//! Clones and fetches bare mirrors over git's smart HTTP protocol, in process, for
+//! `exograph sync` (issue #7), as the reference does with system git in
+//! `src/git/mirror.rs`: `Mirror::ensure` (`git clone --bare --no-local` with the remote's
+//! notes) and `Mirror::fetch_tracking` (`git fetch --prune` of branches, tags and notes,
+//! tracked refs elsewhere on their own, every other ref dropped, HEAD following the
+//! remote's default branch).
+//!
+//! A fetch lists the remote's refs (`exo_smart`), asks for the objects the mirror lacks,
+//! indexes the pack (`exo_pack`), writes it with its index, checks that every object the
+//! new refs reach is there, and only then writes the refs: all of them in one new
+//! `packed-refs`, then removes the loose ones. A failure before the refs are written
+//! leaves the mirror's refs as they were.
+//!
+//! The decisions are total and proved (`names`, `choose`, `text`, `repack::merge_count`):
+//! which refs the mirror takes (exactly the listed branches, tags, notes and tracked
+//! refs, none lost or invented), where HEAD points, the text of `packed-refs`, and the
+//! bounds on what is written. Talking to the remote, reading objects and every file
+//! operation call the Rust-dialect crates or do IO, so those functions are
+//! `#[unconfined]` and `#[partial]`; their contracts are about bounds and the order of
+//! steps (`commit_refs` may run only after the connectivity check passed).
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod names;
+mod choose;
+mod text;
+mod connect;
+mod layout;
+mod refs;
+mod repack;
+
+#[cfg(test)]
+mod tests;
+
+ghost { from std.List use Perm };
+ghost { from std.List use map };
+
+pub use choose::{Listed, Ref, Refusal, Wanted, choose_listed, head_for, prefixes};
+pub use layout::{FOREIGN_ENTRIES, init_bare, remove_clone_leftovers};
+pub use names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec};
+pub use refs::{write_head, write_refs};
+pub use repack::{merge_count, merge_small_packs};
+pub use text::packed_refs_text;
+
+use exo_git::{Kind, Oid, Repo};
+use exo_pack::{Indexed, PackError, index_pack};
+use exo_smart::{Connector, FetchError, Remote, RemoteRef};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// The namespaces a mirror takes from its remote: branches, tags and notes. A host's
+/// other refs (GitHub's `refs/pull/*` above all, which anyone can push to) never reach
+/// the mirror.
+pub const KEPT_NAMESPACES: [&str; 3] = ["refs/heads/", "refs/tags/", "refs/notes/"];
+
+/// Most haves sent with a fetch: branches first, then other refs, as far as this goes.
+/// Fewer haves only mean a larger pack.
+const MAX_HAVES: usize = 1000;
+
+/// How many annotated tags deep a ref is peeled.
+const MAX_PEEL: usize = 64;
+
+/// Why a clone or a fetch failed.
+// `FetchError`, `PackError` and `exo_git::Error` are Rust-dialect types: their derived
+// Debug may do IO, so Debug and Display are written out and unconfined.
+#[partial]
+#[derive(Drop)]
+pub enum Error {
+    /// Talking to the remote failed.
+    Fetch(FetchError),
+    /// The pack it sent is not sound.
+    Pack(PackError),
+    /// The mirror could not be read.
+    Git(exo_git::Error),
+    /// Reading or writing the mirror's files failed.
+    Io(String),
+    /// The remote or the mirror holds something a mirror may not.
+    Refused(String),
+}
+
+impl std::fmt::Debug for Error {
+    #[unconfined]
+    #[partial]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Fetch(e) => {
+                f.write_str("Fetch(")?;
+                std::fmt::Debug::fmt(e, f)?;
+                f.write_str(")")
+            }
+            Error::Pack(e) => {
+                f.write_str("Pack(")?;
+                std::fmt::Debug::fmt(e, f)?;
+                f.write_str(")")
+            }
+            Error::Git(e) => {
+                f.write_str("Git(")?;
+                std::fmt::Debug::fmt(e, f)?;
+                f.write_str(")")
+            }
+            Error::Io(m) => {
+                f.write_str("Io(")?;
+                std::fmt::Debug::fmt(m, f)?;
+                f.write_str(")")
+            }
+            Error::Refused(m) => {
+                f.write_str("Refused(")?;
+                std::fmt::Debug::fmt(m, f)?;
+                f.write_str(")")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Error {
+    #[unconfined]
+    #[partial]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Fetch(e) => std::fmt::Display::fmt(e, f),
+            Error::Pack(e) => std::fmt::Display::fmt(e, f),
+            Error::Git(e) => std::fmt::Display::fmt(e, f),
+            Error::Io(m) => f.write_str(m),
+            Error::Refused(m) => f.write_str(m),
+        }
+    }
+}
+
+pub type Result<T> = core::result::Result<T, Error>;
+
+#[unconfined]
+#[partial]
+fn io(what: &str, path: &Path, e: &std::io::Error) -> Error {
+    Error::Io(format!("{what} {}: {e}", path.display()))
+}
+
+/// The bounds of one clone or fetch.
+#[derive(Clone, Copy)]
+pub struct Options {
+    /// The largest pack accepted, in bytes; it is held in memory while it is indexed.
+    pub max_pack_bytes: u64,
+    pub pack: exo_pack::Limits,
+    /// How many packs a mirror may have before a fetch merges its smaller ones
+    /// ([`merge_small_packs`]).
+    pub merge_packs_at: usize,
+}
+
+// `exo_pack::Limits`'s derived Debug may do IO, so this one is written out, as the
+// derive would print it.
+impl std::fmt::Debug for Options {
+    #[unconfined]
+    #[partial]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Options { max_pack_bytes: ")?;
+        std::fmt::Debug::fmt(&self.max_pack_bytes, f)?;
+        f.write_str(", pack: ")?;
+        std::fmt::Debug::fmt(&self.pack, f)?;
+        f.write_str(", merge_packs_at: ")?;
+        std::fmt::Debug::fmt(&self.merge_packs_at, f)?;
+        f.write_str(" }")
+    }
+}
+
+impl Options {
+    /// Packs of up to 2 GiB, `exo_pack`'s default limits, and merging at 50 packs (git's
+    /// `gc.autoPackLimit`).
+    pub const DEFAULT: Options = Options {
+        max_pack_bytes: 2147483648,
+        pack: exo_pack::Limits::DEFAULT,
+        merge_packs_at: 50,
+    };
+}
+
+/// What `exo_smart` listed, as [`Listed`]: the server's peeled ids are dropped.
+#[unconfined]
+#[partial]
+fn to_listed(listed: &[RemoteRef]) -> Vec<Listed> {
+    let mut native: Vec<Listed> = Vec::new();
+    for r in listed {
+        native.push(Listed {
+            name: r.name.clone(),
+            oid: r.oid.clone(),
+            symref_target: r.symref_target.clone(),
+        });
+    }
+    native
+}
+
+/// [`choose_listed`], with a refusal turned into [`Error::Refused`] with the
+/// reference's message.
+#[unconfined]
+#[partial]
+fn choose_native(native: &[Listed], tracked: &[String]) -> Result<Wanted>
+    ensures exact {
+        (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now native.now) w.refs
+    }
+{
+    match choose_listed(native, tracked) {
+        Ok(w) => Ok(w),
+        Err(Refusal::BadName(name)) => Err(Error::Refused(format!(
+            "the remote lists a ref name git does not allow: {name:?}"
+        ))),
+        Err(Refusal::BadId(hex)) => Err(Error::Refused(format!("{hex} is not an object id"))),
+        Err(Refusal::Twice(name)) => Err(Error::Refused(format!("the remote lists {name} twice"))),
+    }
+}
+
+/// Chooses [`Wanted`] from what `exo_smart` listed ([`choose_listed`]). A name git would
+/// refuse fails the fetch: it would be read as a path under the mirror.
+#[unconfined]
+#[partial]
+pub fn choose(listed: &[RemoteRef], tracked: &[String]) -> Result<Wanted> {
+    let native = to_listed(listed);
+    choose_native(&native, tracked)
+}
+
+/// Opens the mirror at `path`, cloning `url` into it first when it is not there, and
+/// returns whether it was just cloned. The clone is made in a sibling directory
+/// `<name>.cloning-<process id>` and renamed into place, so an interrupted clone never
+/// leaves a half-filled mirror; leftovers of earlier clones of it are removed first
+/// (the caller holds the root's lock, so no other clone of it runs).
+#[unconfined]
+#[partial]
+pub fn ensure<C: Connector + Drop>(
+    path: &Path,
+    url: &str,
+    connector: C,
+    tracked: &[String],
+    options: &Options,
+) -> Result<bool> {
+    if path.join("HEAD").exists() {
+        return Ok(false);
+    }
+    let parent = match path.parent() {
+        Some(p) => p,
+        None => return Err(no_parent(path)),
+    };
+    let name = match path.file_name() {
+        Some(n) => match n.to_str() {
+            Some(n) => n,
+            None => return Err(no_parent(path)),
+        },
+        None => return Err(no_parent(path)),
+    };
+    if let Err(e) = std::fs::create_dir_all(parent) {
+        return Err(io("create", parent, &e));
+    }
+    remove_clone_leftovers(parent, name)?;
+    let tmp = parent.join(format!("{name}.cloning-{}", std::process::id()));
+    init_bare(&tmp)?;
+    if let Err(e) = update(&tmp, url, connector, tracked, options, true) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(io("move the clone to", path, &e));
+    }
+    Ok(true)
+}
+
+#[unconfined]
+#[partial]
+fn no_parent(path: &Path) -> Error {
+    Error::Refused(format!("mirror path {} has no parent or name", path.display()))
+}
+
+/// Brings the mirror at `path` in line with `url`: its branches, tags and notes, and
+/// each tracked ref outside those namespaces that the remote has. Every other ref is
+/// dropped; HEAD follows the remote's default branch when the mirror has it.
+#[unconfined]
+#[partial]
+pub fn fetch<C: Connector + Drop>(
+    path: &Path,
+    url: &str,
+    connector: C,
+    tracked: &[String],
+    options: &Options,
+) -> Result<()> {
+    update(path, url, connector, tracked, options, false)
+}
+
+#[unconfined]
+#[partial]
+fn parse_oid(hex: &str) -> Result<Oid> {
+    match Oid::from_hex(hex) {
+        Some(o) => Ok(o),
+        None => Err(Error::Refused(format!("{hex} is not an object id"))),
+    }
+}
+
+/// The object `oid` peels to when it is an annotated tag (through tags of tags), or
+/// `None` when it is not a tag: what `packed-refs` records on a `^` line. At most
+/// `MAX_PEEL` tags deep.
+#[unconfined]
+#[partial]
+fn peel(repo: &mut Repo, oid: &Oid) -> Result<Option<Oid>> {
+    let mut current = *oid;
+    let mut depth = 0usize;
+    'tags: loop {
+        let kind = match repo.odb().header(&current) {
+            Ok(Some((k, _))) => k,
+            Ok(None) => return Err(missing_object(&current)),
+            Err(e) => return Err(Error::Git(e)),
+        };
+        let is_tag = match kind {
+            Kind::Tag => true,
+            _ => false,
+        };
+        if !is_tag {
+            if depth == 0 {
+                return Ok(None);
+            }
+            return Ok(Some(current));
+        }
+        if depth >= MAX_PEEL {
+            return Err(Error::Refused(format!(
+                "{} is a chain of more than {MAX_PEEL} tags",
+                oid.to_hex()
+            )));
+        }
+        current = match repo.tag(&current) {
+            Ok(t) => t.target,
+            Err(e) => return Err(Error::Git(e)),
+        };
+        depth += 1;
+    }
+}
+
+#[unconfined]
+#[partial]
+fn missing_object(id: &Oid) -> Error {
+    Error::Refused(format!(
+        "the mirror lacks object {} after the fetch",
+        id.to_hex()
+    ))
+}
+
+/// Fills in each ref's peeled id from the mirror's objects. Names and ids stay as they
+/// are, so the refs written are still exactly the chosen ones.
+#[unconfined]
+#[partial]
+fn peel_all(repo: &mut Repo, refs: &mut Vec<Ref>) -> Result<()>
+    ensures ids {
+        result ≡ Ok tt → map specs.id_of refs.new ≡ map specs.id_of refs.old
+    }
+{
+    let mut i = 0;
+    'refs: while i < refs.len() {
+        let oid = parse_oid(&refs[i].1)?;
+        let peeled = match peel(repo, &oid)? {
+            Some(p) => Some(p.to_hex()),
+            None => None,
+        };
+        refs[i].2 = peeled;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Writes the refs. The caller must prove two things: the connectivity check passed
+/// (its result is `Ok`), so every object the refs reach is in the mirror; and the refs'
+/// names and ids are a permutation of those of `specs.wanted` for what the remote
+/// listed, so no ref is lost or invented. `write_refs` writes exactly these refs into
+/// `packed-refs` and removes every loose ref, so the mirror is left with them alone.
+#[unconfined]
+#[partial]
+fn commit_refs(
+    git_dir: &Path,
+    refs: &[Ref],
+    head: Option<&str>,
+    connected: &Result<()>,
+    listed: &[Listed],
+    tracked: &[String],
+) -> Result<()>
+    requires connected { connected.now ≡ Ok tt }
+    requires exact { Perm (map specs.id_of (specs.wanted tracked.now listed.now)) (map specs.id_of refs.now) }
+{
+    write_refs(git_dir, refs, head)
+}
+
+/// Fetches the pack for `wants`, refuses one over `options.max_pack_bytes`, indexes it,
+/// writes it with its index, and checks that every object the wants reach is in the
+/// mirror. A failure after the pack was written removes it again. `Ok` only when the
+/// check passed.
+#[unconfined]
+#[partial]
+fn fetch_objects<C: Connector + Drop>(
+    git_dir: &Path,
+    repo: &mut Repo,
+    remote: &mut Remote<C>,
+    wants: &[Oid],
+    options: &Options,
+) -> Result<()> {
+    let haves = haves(repo)?;
+    let mut want_hex: Vec<String> = Vec::new();
+    for w in wants {
+        want_hex.push(w.to_hex());
+    }
+    let mut pack: Vec<u8> = Vec::new();
+    if let Err(e) = remote.fetch(&want_hex, &haves, &mut pack, options.max_pack_bytes) {
+        return Err(Error::Fetch(e));
+    }
+    // exo_smart stops at the limit; this keeps the bound on what is written here.
+    if pack.len() as u64 > options.max_pack_bytes {
+        return Err(Error::Refused(format!(
+            "the remote's pack is larger than {} bytes",
+            options.max_pack_bytes
+        )));
+    }
+    let indexed = match index_pack(&pack, &options.pack) {
+        Ok(i) => i,
+        Err(e) => return Err(Error::Pack(e)),
+    };
+    let written = write_pack(git_dir, &pack, &indexed, options.max_pack_bytes)?;
+    drop(pack);
+    let checked = match repo.refresh() {
+        Ok(_) => connect::check(repo, &indexed, wants),
+        Err(e) => Err(Error::Git(e)),
+    };
+    if let Err(e) = checked {
+        if let Some((pack_path, idx_path)) = written {
+            let _ = std::fs::remove_file(idx_path);
+            let _ = std::fs::remove_file(pack_path);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// One fetch into the mirror at `git_dir`. `cloning`: the mirror was just made, so an
+/// unborn default branch of the remote is taken for HEAD, as `git clone` takes it.
+///
+/// Fails closed: a failure to list refs, fetch, index or connect returns before any ref
+/// is written, because `commit_refs` requires the connectivity check's `Ok`.
+#[unconfined]
+#[partial]
+fn update<C: Connector + Drop>(
+    git_dir: &Path,
+    url: &str,
+    connector: C,
+    tracked: &[String],
+    options: &Options,
+    cloning: bool,
+) -> Result<()> {
+    layout::check(git_dir)?;
+    repack::merge_small_packs(git_dir, options)?;
+    let mut repo = match Repo::open(git_dir) {
+        Ok(r) => r,
+        Err(e) => return Err(Error::Git(e)),
+    };
+    let mut remote = match Remote::open(connector, url) {
+        Ok(r) => r,
+        Err(e) => return Err(Error::Fetch(e)),
+    };
+    let asked = prefixes(tracked);
+    let mut asked_refs: Vec<&str> = Vec::new();
+    for p in &asked {
+        asked_refs.push(p.as_str());
+    }
+    let listed = match remote.ls_refs(&asked_refs) {
+        Ok(l) => l,
+        Err(e) => return Err(Error::Fetch(e)),
+    };
+    let native = to_listed(&listed);
+    let mut wanted = match choose_native(&native, tracked) {
+        Ok(w) => w,
+        Err(e) => return Err(e),
+    };
+
+    // A new clone takes a detached HEAD's object too, as `git clone --bare` does.
+    let mut tips: Vec<Oid> = Vec::new();
+    for r in &wanted.refs {
+        tips.push(parse_oid(&r.1)?);
+    }
+    if cloning {
+        if let Some(hex) = &wanted.head_detached {
+            tips.push(parse_oid(hex)?);
+        }
+    }
+    let mut wants: Vec<Oid> = Vec::new();
+    let mut asked_ids: HashSet<Vec<u8>> = HashSet::new();
+    for oid in &tips {
+        if asked_ids.insert(oid.as_bytes().to_vec()) {
+            match repo.odb().contains(oid) {
+                Ok(true) => {}
+                Ok(false) => wants.push(*oid),
+                Err(e) => return Err(Error::Git(e)),
+            }
+        }
+    }
+    let connected: Result<()> = if wants.is_empty() {
+        Ok(())
+    } else {
+        fetch_objects(git_dir, &mut repo, &mut remote, &wants, options)
+    };
+    if connected.is_err() {
+        return connected;
+    }
+    peel_all(&mut repo, &mut wanted.refs)?;
+    let head = head_for(&wanted, cloning);
+    let head_text: Option<&str> = match &head {
+        Some(h) => Some(h.as_str()),
+        None => None,
+    };
+    commit_refs(git_dir, &wanted.refs, head_text, &connected, &native, tracked)
+}
+
+/// What the mirror has, for the server to leave out: the objects of its branches, then
+/// of its other refs, up to [`MAX_HAVES`], each once.
+#[unconfined]
+#[partial]
+fn haves(repo: &mut Repo) -> Result<Vec<String>>
+    ensures bounded { (hs : _) → result ≡ Ok hs → length hs ≤ 1000 }
+{
+    let mut out: Vec<String> = Vec::new();
+    for prefix in ["refs/heads/", "refs/"] {
+        let listed = match repo.list_refs(prefix) {
+            Ok(l) => l,
+            Err(e) => return Err(Error::Git(e)),
+        };
+        for (_, oid) in listed {
+            let hex = oid.to_hex();
+            if out.len() < MAX_HAVES && !out.contains(&hex) {
+                out.push(hex);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Writes `pack` and its index into `objects/pack/` under git's names, each through a
+/// new temporary file renamed into place, the index last (readers look for it). A pack
+/// already there is left as it is. Returns the paths written, if any. Never writes a
+/// pack over `max_pack_bytes`.
+#[unconfined]
+#[partial]
+fn write_pack(
+    git_dir: &Path,
+    pack: &[u8],
+    indexed: &Indexed,
+    max_pack_bytes: u64,
+) -> Result<Option<(PathBuf, PathBuf)>>
+    requires { length pack.now ≤ max_pack_bytes }
+{
+    let dir = git_dir.join("objects").join("pack");
+    let name = indexed.name();
+    let pack_path = dir.join(format!("{name}.pack"));
+    let idx_path = dir.join(format!("{name}.idx"));
+    // Looked at without following links (`check` refuses links in objects/pack too).
+    if layout::is_file(&idx_path) && layout::is_file(&pack_path) {
+        return Ok(None);
+    }
+    layout::write_new(&dir, &pack_path, pack)?;
+    if let Err(e) = layout::write_new(&dir, &idx_path, &indexed.idx_bytes()) {
+        let _ = std::fs::remove_file(&pack_path);
+        return Err(e);
+    }
+    Ok(Some((pack_path, idx_path)))
+}

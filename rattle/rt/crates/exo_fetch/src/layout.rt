@@ -1,0 +1,500 @@
+//! The mirror's directory: a new bare repository, the checks made before anything is
+//! written into one, files written through new temporary files, and leftovers of
+//! interrupted clones. All of it is file IO, so unconfined; the pure tests it makes
+//! (`head_is_sound`, `is_clone_leftover`) are total.
+
+use crate::{Error, Result, io};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Entries a mirror exograph made never holds, through which git would take the
+/// repository from somewhere else (the reference's list): `commondir` names another
+/// repository's directory, a `.git` inside is a repository git finds first, and
+/// `gitdir` belongs to a linked worktree.
+pub const FOREIGN_ENTRIES: [&str; 3] = ["commondir", ".git", "gitdir"];
+
+/// Files git reads, or writes in place, that must not be links (the reference's
+/// `UNLINKED_FILES`).
+const UNLINKED_FILES: [&str; 5] = [
+    "config",
+    "HEAD",
+    "packed-refs",
+    "FETCH_HEAD",
+    "objects/info/alternates",
+];
+
+/// How deep `refs/` may nest: `exo_git` reads refs no deeper, so a loose ref below
+/// would hide a packed value from git but not from this crate.
+pub const MAX_REF_DEPTH: usize = 64;
+
+/// Directories a fetch writes into, which must be directories and not links, so that
+/// nothing is written outside the mirror.
+const WRITTEN_DIRS: [&str; 4] = ["objects", "objects/pack", "refs", "refs/heads"];
+
+/// Most temporary names `write_new` tries before it gives up.
+const MAX_TEMP_TRIES: u32 = 100;
+
+/// Makes a new bare repository at `path`, which must not exist: the files and
+/// directories `git init --bare` makes that git needs to take it for a repository.
+#[unconfined]
+#[partial]
+pub fn init_bare(path: &Path) -> Result<()> {
+    if let Err(e) = std::fs::create_dir(path) {
+        return Err(io("create", path, &e));
+    }
+    // Once the directory is made, a failure removes it again.
+    let filled = fill_bare(path);
+    if filled.is_err() {
+        let _ = std::fs::remove_dir_all(path);
+    }
+    filled
+}
+
+#[unconfined]
+#[partial]
+fn fill_bare(path: &Path) -> Result<()> {
+    for dir in [
+        "objects",
+        "objects/pack",
+        "objects/info",
+        "refs",
+        "refs/heads",
+        "refs/tags",
+    ] {
+        let p = path.join(dir);
+        if let Err(e) = std::fs::create_dir(&p) {
+            return Err(io("create", &p, &e));
+        }
+    }
+    write_new(path, &path.join("HEAD"), b"ref: refs/heads/master\n")?;
+    write_new(
+        path,
+        &path.join("config"),
+        b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n",
+    )
+}
+
+/// A regular file, looked at without following links.
+#[unconfined]
+#[partial]
+pub fn is_file(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => m.is_file(),
+        Err(_) => false,
+    }
+}
+
+/// A directory, looked at without following links.
+#[unconfined]
+#[partial]
+fn is_dir(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => m.is_dir(),
+        Err(_) => false,
+    }
+}
+
+/// Whether anything (a link included) is at `path`.
+#[unconfined]
+#[partial]
+pub fn exists_unfollowed(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+#[unconfined]
+#[partial]
+fn is_link(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.file_type().is_symlink()),
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(false);
+            }
+            Err(io("read", path, &e))
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+fn link_refused(git_dir: &Path, inside: &Path) -> Error {
+    Error::Refused(format!(
+        "{}: `{}` in the mirror is a link, which a mirror exograph made never holds and through which git would read or write another directory or file; remove the mirror to have it cloned again",
+        git_dir.display(),
+        inside.display()
+    ))
+}
+
+/// The first link among [`UNLINKED_FILES`], the entries of `objects` and of
+/// `objects/pack`, and every entry under `refs` at any depth (a ref nested deeper than
+/// [`MAX_REF_DEPTH`] is refused too). Directories are walked with an explicit stack and
+/// no link is followed.
+#[unconfined]
+#[partial]
+fn check_links(git_dir: &Path) -> Result<()> {
+    for name in UNLINKED_FILES {
+        if is_link(&git_dir.join(name))? {
+            return Err(link_refused(git_dir, Path::new(name)));
+        }
+    }
+    for dir in ["objects", "objects/pack"] {
+        let listing = match std::fs::read_dir(git_dir.join(dir)) {
+            Ok(l) => l,
+            Err(e) => return Err(io("list", &git_dir.join(dir), &e)),
+        };
+        for entry in listing {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => return Err(io("list", &git_dir.join(dir), &e)),
+            };
+            if is_link(&entry.path())? {
+                return Err(link_refused(git_dir, &Path::new(dir).join(entry.file_name())));
+            }
+        }
+    }
+    let mut stack: Vec<(PathBuf, usize)> = Vec::new();
+    stack.push((PathBuf::from("refs"), 0));
+    'dirs: while let Some((dir, depth)) = stack.pop() {
+        let listing = match std::fs::read_dir(git_dir.join(&dir)) {
+            Ok(l) => l,
+            Err(e) => return Err(io("list", &git_dir.join(&dir), &e)),
+        };
+        for entry in listing {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => return Err(io("list", &git_dir.join(&dir), &e)),
+            };
+            let inside = dir.join(entry.file_name());
+            let meta = match std::fs::symlink_metadata(entry.path()) {
+                Ok(m) => m,
+                Err(e) => return Err(io("read", &entry.path(), &e)),
+            };
+            if meta.file_type().is_symlink() {
+                return Err(link_refused(git_dir, &inside));
+            }
+            if meta.is_dir() {
+                if depth >= MAX_REF_DEPTH {
+                    return Err(Error::Refused(format!(
+                        "{}: `{}` nests refs deeper than {MAX_REF_DEPTH} directories",
+                        git_dir.display(),
+                        inside.display()
+                    )));
+                }
+                stack.push((inside, depth + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether HEAD's text (its first 256 bytes) is what git takes, as the reference reads
+/// it: trailing whitespace dropped, then `ref:` and, after optional whitespace,
+/// `refs/...`; or 40 hex digits.
+pub fn head_is_sound(text: &[u8]) -> bool {
+    let mut end = text.len();
+    'trail: loop {
+        let n = space_before(text, end);
+        if n == 0 {
+            break;
+        }
+        end -= n;
+    }
+    let t = &text[..end];
+    if t.len() >= 4 && t[0] == b'r' && t[1] == b'e' && t[2] == b'f' && t[3] == b':' {
+        let mut i = 4;
+        'lead: loop {
+            let n = space_at(t, i);
+            if n == 0 {
+                break;
+            }
+            i += n;
+        }
+        let name = &t[i..];
+        return name.len() >= 5
+            && name[0] == b'r'
+            && name[1] == b'e'
+            && name[2] == b'f'
+            && name[3] == b's'
+            && name[4] == b'/';
+    }
+    if t.len() != 40 {
+        return false;
+    }
+    for &c in t {
+        let hex = (c >= b'0' && c <= b'9') || (c >= b'a' && c <= b'f') || (c >= b'A' && c <= b'F');
+        if !hex {
+            return false;
+        }
+    }
+    true
+}
+
+/// How many bytes the UTF-8 of a whitespace character (Unicode's White_Space, which
+/// `str::trim_end` and `trim_start` drop) takes at the start of `t`, or 0.
+fn space_len(t: &[u8]) -> usize
+    ensures { result ≤ length t.now }
+{
+    if t.len() >= 1 {
+        let b = t[0];
+        if b == b' ' || (b >= 0x09 && b <= 0x0d) {
+            return 1;
+        }
+    }
+    if t.len() >= 2 && t[0] == 0xc2 && (t[1] == 0x85 || t[1] == 0xa0) {
+        return 2;
+    }
+    if t.len() >= 3 {
+        let (a, b, c) = (t[0], t[1], t[2]);
+        // U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+        if (a == 0xe1 && b == 0x9a && c == 0x80)
+            || (a == 0xe2 && b == 0x80 && (c <= 0x8a && c >= 0x80 || c == 0xa8 || c == 0xa9 || c == 0xaf))
+            || (a == 0xe2 && b == 0x81 && c == 0x9f)
+            || (a == 0xe3 && b == 0x80 && c == 0x80)
+        {
+            return 3;
+        }
+    }
+    0
+}
+
+/// The length of a whitespace character that starts at `i` in `t`, or 0.
+fn space_at(t: &[u8], i: usize) -> usize
+    ensures { i + result ≤ length t.now ⊎ result ≡ 0 }
+{
+    if i >= t.len() {
+        return 0;
+    }
+    space_len(&t[i..])
+}
+
+/// The length of a whitespace character that ends at `end` in `text`, or 0. Every
+/// character `space_len` knows is at most 3 bytes, and UTF-8 finds where one starts.
+fn space_before(text: &[u8], end: usize) -> usize
+    ensures { result ≤ end }
+{
+    if end > text.len() {
+        return 0;
+    }
+    let mut n = 1;
+    'width: while n <= 3 && n <= end {
+        let start = end - n;
+        if space_len(&text[start..end]) == n {
+            return n;
+        }
+        n += 1;
+    }
+    0
+}
+
+/// git's own test for a repository directory, as the reference makes it
+/// (`is_git_directory`): `objects` and `refs` are directories, not links, and `HEAD` is
+/// a regular file that holds `ref: refs/...` or a whole object id. git looks past a
+/// directory it does not accept, for a repository further up; and a fetch would move
+/// the refs and then fail to write HEAD.
+#[unconfined]
+#[partial]
+fn check_repository(git_dir: &Path) -> Result<()> {
+    for dir in ["objects", "refs"] {
+        if !is_dir(&git_dir.join(dir)) {
+            return Err(not_a_repository(git_dir, &format!("`{dir}` is not a directory")));
+        }
+    }
+    let head = git_dir.join("HEAD");
+    if !is_file(&head) {
+        return Err(not_a_repository(git_dir, "`HEAD` is not a regular file"));
+    }
+    // git reads no more than this of HEAD when it decides.
+    let mut buf = [0u8; 256];
+    let mut len = 0usize;
+    match std::fs::File::open(&head) {
+        Ok(mut f) => {
+            use std::io::Read;
+            'read: while len < buf.len() {
+                match f.read(&mut buf[len..]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if n > buf.len() - len {
+                            return Err(Error::Io(format!("read {}: past the buffer", head.display())));
+                        }
+                        len += n;
+                    }
+                    Err(e) => return Err(io("read", &head, &e)),
+                }
+            }
+        }
+        Err(e) => return Err(io("open", &head, &e)),
+    }
+    let used = if len <= buf.len() { len } else { buf.len() };
+    if !head_is_sound(&buf[..used]) {
+        return Err(not_a_repository(
+            git_dir,
+            "`HEAD` holds neither `ref: refs/...` nor an object id",
+        ));
+    }
+    Ok(())
+}
+
+#[unconfined]
+#[partial]
+fn not_a_repository(git_dir: &Path, why: &str) -> Error {
+    Error::Refused(format!(
+        "{} is not a repository git would take: {why}",
+        git_dir.display()
+    ))
+}
+
+/// Refuses a mirror that is a link, that git would not take for a repository
+/// ([`check_repository`]), that holds one of [`FOREIGN_ENTRIES`] or an alternates file,
+/// or that has a link where git or a fetch reads or writes ([`check_links`]).
+#[unconfined]
+#[partial]
+pub fn check(git_dir: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(git_dir) {
+        Ok(m) => {
+            if !m.is_dir() {
+                return Err(Error::Refused(format!(
+                    "{} is not a directory (a link is not followed)",
+                    git_dir.display()
+                )));
+            }
+        }
+        Err(e) => return Err(io("read", git_dir, &e)),
+    }
+    check_repository(git_dir)?;
+    for name in FOREIGN_ENTRIES {
+        if exists_unfollowed(&git_dir.join(name)) {
+            return Err(Error::Refused(format!(
+                "{} holds `{name}`, which would make git read another repository; exograph never makes one",
+                git_dir.display()
+            )));
+        }
+    }
+    // Objects found through alternates would pass the connectivity check without being
+    // in the mirror; `git clone --bare` writes none.
+    if exists_unfollowed(&git_dir.join("objects/info/alternates")) {
+        return Err(Error::Refused(format!(
+            "{} has `objects/info/alternates`, which would make objects of another repository count as the mirror's; exograph never writes one",
+            git_dir.display()
+        )));
+    }
+    for dir in WRITTEN_DIRS {
+        let p = git_dir.join(dir);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) => {
+                if !m.is_dir() {
+                    return Err(Error::Refused(format!(
+                        "{} is not a directory (a link is not followed)",
+                        p.display()
+                    )));
+                }
+            }
+            Err(_) => {
+                if let Err(e) = std::fs::create_dir_all(&p) {
+                    return Err(io("create", &p, &e));
+                }
+            }
+        }
+    }
+    check_links(git_dir)
+}
+
+/// Writes `bytes` to `path` through a temporary file in `dir` that is new (so a link at
+/// its name is not followed), then renamed over `path` (so a link at `path` is
+/// replaced, not followed). Tries at most 101 temporary names, and writes `bytes` once.
+#[unconfined]
+#[partial]
+pub fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = match path.file_name() {
+        Some(n) => match n.to_str() {
+            Some(n) => n,
+            None => "file",
+        },
+        None => "file",
+    };
+    let mut n = 0u32;
+    'tries: loop {
+        let tmp = dir.join(format!("tmp_{name}_{}_{n}", std::process::id()));
+        match std::fs::File::create_new(&tmp) {
+            Ok(mut f) => {
+                let written = match f.write_all(bytes) {
+                    Ok(()) => f.flush(),
+                    Err(e) => Err(e),
+                };
+                drop(f);
+                if let Err(e) = written {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(io("write", &tmp, &e));
+                }
+                if let Err(e) = std::fs::rename(&tmp, path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(io("rename to", path, &e));
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::AlreadyExists || n >= MAX_TEMP_TRIES {
+                    return Err(io("create", &tmp, &e));
+                }
+                n += 1;
+            }
+        }
+    }
+}
+
+/// Whether `file_name` is a temporary clone directory of the mirror `name`:
+/// `<name>.cloning-` followed by one or more digits.
+pub fn is_clone_leftover(file_name: &[u8], name: &[u8]) -> bool {
+    if file_name.len() <= name.len() {
+        return false;
+    }
+    if !crate::names::starts_with(file_name, name) {
+        return false;
+    }
+    let rest = &file_name[name.len()..];
+    if rest.len() <= 9 || !crate::names::starts_with(rest, b".cloning-") {
+        return false;
+    }
+    for &b in &rest[9..] {
+        if !(b >= b'0' && b <= b'9') {
+            return false;
+        }
+    }
+    true
+}
+
+/// Removes from `parent` every temporary clone directory of the mirror `name`:
+/// `<name>.cloning-<digits>`, from any process (as the reference does). A link is
+/// removed as a link. Another entry's name, whose part after `.cloning-` is not all
+/// digits, stays.
+#[unconfined]
+#[partial]
+pub fn remove_clone_leftovers(parent: &Path, name: &str) -> Result<()> {
+    let listing = match std::fs::read_dir(parent) {
+        Ok(l) => l,
+        Err(_) => return Ok(()),
+    };
+    for entry in listing {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let file_name = entry.file_name();
+        let leftover = match file_name.to_str() {
+            Some(n) => is_clone_leftover(n.as_bytes(), name.as_bytes()),
+            None => false,
+        };
+        if !leftover {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if is_dir(&path) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(e) = removed {
+            return Err(io("remove", &path, &e));
+        }
+    }
+    Ok(())
+}

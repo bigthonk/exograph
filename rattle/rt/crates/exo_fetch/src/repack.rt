@@ -1,0 +1,193 @@
+//! Keeping the number of packs down. Each fetch that brings objects writes a pack, and
+//! nothing here runs `git gc`; `exo_git` refuses a repository with more than 4096 packs.
+//! Once a mirror has [`Options::merge_packs_at`] packs, the smaller ones are merged into
+//! one, as git's automatic gc repacks at `gc.autoPackLimit` (50) packs.
+//!
+//! How many packs are merged is `merge_count`, total and proved: their sizes add up to
+//! at most half of `max_pack_bytes`, which bounds what is read into memory.
+
+use crate::{Error, Options, Result, io, write_pack};
+use exo_pack::{concatenate, index_merged_pack};
+use std::path::Path;
+
+ghost { from native.List use take };
+
+/// Files next to a pack that say it must stay as it is: a `.keep` (git was asked to keep
+/// it), a `.promisor` (a partial clone's) or `.mtimes` (a cruft pack's). Such a pack is
+/// not merged.
+const KEEP_AS_IS: [&str; 3] = ["keep", "promisor", "mtimes"];
+
+/// Files next to a pack that git derives from it (its reverse index, a bitmap), which go
+/// with it when it is merged away, as `git repack -d` removes them.
+const DERIVED: [&str; 2] = ["rev", "bitmap"];
+
+/// How many of `sizes` (smallest first), from the front, fit in `budget` together; 0
+/// when fewer than two do, since merging one pack changes nothing.
+pub fn merge_count(sizes: &[u64], budget: u64) -> usize
+    ensures fits { result ≤ length sizes.now }
+    ensures within { specs.sum (take result sizes.now) ≤ budget }
+    ensures worth { (result ≡ 0) ⊎ (2 ≤ result) }
+{
+    let mut total: u64 = 0;
+    let mut count = 0;
+    'sizes: while count < sizes.len() {
+        let next = match total.checked_add(sizes[count]) {
+            Some(n) => n,
+            None => break,
+        };
+        if next > budget {
+            break;
+        }
+        total = next;
+        count += 1;
+    }
+    if count < 2 {
+        return 0;
+    }
+    count
+}
+
+#[unconfined]
+#[partial]
+fn regular_size(path: &Path) -> Option<u64> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => {
+            if m.is_file() {
+                Some(m.len())
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// Lists the packs of `pack_dir`: how many there are, and those that may be merged, as
+/// `(size, stem)`: `pack-<name>.pack` and `.idx`, regular files, none of
+/// [`KEEP_AS_IS`] beside them.
+#[unconfined]
+#[partial]
+fn list(pack_dir: &Path) -> Result<(usize, Vec<(u64, String)>)> {
+    let listing = match std::fs::read_dir(pack_dir) {
+        Ok(l) => l,
+        Err(e) => return Err(io("list", pack_dir, &e)),
+    };
+    let mut count = 0usize;
+    let mut candidates: Vec<(u64, String)> = Vec::new();
+    for entry in listing {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => return Err(io("list", pack_dir, &e)),
+        };
+        let file_name = entry.file_name();
+        let name = match file_name.to_str() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let stem = match name.strip_suffix(".idx") {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        if !stem.starts_with("pack-") {
+            continue;
+        }
+        count = count.saturating_add(1);
+        let idx_ok = regular_size(&pack_dir.join(&name)).is_some();
+        let size = regular_size(&pack_dir.join(format!("{stem}.pack")));
+        let mut alone = true;
+        for c in KEEP_AS_IS {
+            if crate::layout::exists_unfollowed(&pack_dir.join(format!("{stem}.{c}"))) {
+                alone = false;
+            }
+        }
+        if let Some(size) = size {
+            if idx_ok && alone {
+                candidates.push((size, stem));
+            }
+        }
+    }
+    Ok((count, candidates))
+}
+
+/// Once the mirror at `git_dir` has `options.merge_packs_at` packs or more, merges its
+/// smaller packs into one: every pack this module may merge but the largest (a clone's
+/// pack, usually), smallest first, up to half of `options.max_pack_bytes` together (the
+/// packs and the merged pack are held in memory at once). The merged pack is indexed and
+/// written before any pack it replaces is removed (index first, then the derived files,
+/// then the pack), so every object stays readable throughout. Returns how many packs
+/// were merged (0 when none were).
+#[unconfined]
+#[partial]
+pub fn merge_small_packs(git_dir: &Path, options: &Options) -> Result<usize> {
+    let pack_dir = git_dir.join("objects").join("pack");
+    let (count, mut candidates) = list(&pack_dir)?;
+    if count < options.merge_packs_at || candidates.len() < 3 {
+        return Ok(0);
+    }
+    // By size, then by name, as the reference sorts; names are unique.
+    candidates.sort_unstable();
+    candidates.pop();
+    let mut sizes: Vec<u64> = Vec::new();
+    for c in &candidates {
+        sizes.push(c.0);
+    }
+    let take = merge_count(&sizes, options.max_pack_bytes / 2);
+    if take < 2 {
+        return Ok(0);
+    }
+    let mut bytes: Vec<Vec<u8>> = Vec::new();
+    let mut stems: Vec<String> = Vec::new();
+    let mut i = 0;
+    'read: while i < take && i < candidates.len() {
+        let path = pack_dir.join(format!("{}.pack", candidates[i].1));
+        match std::fs::read(&path) {
+            Ok(b) => bytes.push(b),
+            Err(e) => return Err(io("read", &path, &e)),
+        }
+        stems.push(candidates[i].1.clone());
+        i += 1;
+    }
+    let mut slices: Vec<&[u8]> = Vec::new();
+    for b in &bytes {
+        slices.push(b.as_slice());
+    }
+    let merged = match concatenate(&slices) {
+        Ok(m) => m,
+        Err(e) => return Err(Error::Pack(e)),
+    };
+    drop(slices);
+    drop(bytes);
+    // The packs were at most half the limit when listed; one that grew since is not
+    // merged rather than written past the limit.
+    if merged.len() as u64 > options.max_pack_bytes {
+        return Ok(0);
+    }
+    let indexed = match index_merged_pack(&merged, &options.pack) {
+        Ok(i) => i,
+        Err(e) => return Err(Error::Pack(e)),
+    };
+    let name = indexed.name();
+    write_pack(git_dir, &merged, &indexed, options.max_pack_bytes)?;
+    for stem in &stems {
+        if *stem == name {
+            continue;
+        }
+        let path = pack_dir.join(format!("{stem}.idx"));
+        if let Err(e) = std::fs::remove_file(&path) {
+            return Err(io("remove", &path, &e));
+        }
+        for ext in DERIVED {
+            let path = pack_dir.join(format!("{stem}.{ext}"));
+            if crate::layout::exists_unfollowed(&path) {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    return Err(io("remove", &path, &e));
+                }
+            }
+        }
+        let path = pack_dir.join(format!("{stem}.pack"));
+        if let Err(e) = std::fs::remove_file(&path) {
+            return Err(io("remove", &path, &e));
+        }
+    }
+    Ok(stems.len())
+}
