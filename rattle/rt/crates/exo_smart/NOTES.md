@@ -323,26 +323,27 @@ loopback servers), plus:
   responses through replayed connections. The results (by `Debug`), the pack bytes and
   every request byte written must be equal. Each fixed case runs in whole reads and in
   reads of 7 and 1 bytes. The corpus covers URLs (57 texts), `redact`, `is_oid`, the
-  recorded session at four limits and cut at about 150 places, advertisements,
-  ls-refs and fetch bodies (every refusal, at six limits), HTTP framing (lengths,
-  chunks, trailers, heads and header counts at their limits), redirects (4 origins ×
-  28 locations × 5 codes), requests with and without object-format, unborn, prefixes,
-  wants and haves, 3,000 seeded random pkt-line streams, each read as a fetch, an
-  ls-refs and an advertisement (every tenth also in 7- and 1-byte reads), the
-  capability-line and no-pack-line bounds and the longest pkt-line at their edges,
-  3,000 generated `ls-refs` responses of one to three lines (ids, upper-case and short
-  ids, `unborn` as the id or the name, names with `é` or a control byte or 4,097 bytes,
-  good and bad `symref-target:` and `peeled:` words (upper-case and 41-digit peeled
-  ids among them), near misses, empty words from doubled spaces, a trailing space,
-  newline or both; every tenth also in 7- and 1-byte reads; the test checks that more
-  than 300 and fewer than 2,700 are taken), and both clients over loopback TCP through their own `NetConnector`, which must
-  give the same refs, pack and requests.
+  recorded session at four limits and cut at about 150 places, advertisements, ls-refs
+  and fetch bodies (every refusal, at six limits), HTTP framing (lengths, chunks,
+  trailers, heads and header counts at their limits), redirects (4 origins × 28
+  locations × 5 codes), requests with and without object-format, unborn, prefixes, wants
+  and haves, 3,000 seeded random pkt-line streams, each read as a fetch, an ls-refs and
+  an advertisement (every tenth also in 7- and 1-byte reads), the capability-line and
+  no-pack-line bounds and the longest pkt-line at their edges, 3,000 generated `ls-refs`
+  responses of one to three lines (ids, upper-case and short ids, `unborn` as the id or
+  the name, names with `é` or a control byte or 4,097 bytes, good and bad
+  `symref-target:` and `peeled:` words (upper-case, 41-digit and non-ASCII peeled ids
+  and a non-ASCII target among them), tabs inside a name and after an id, near misses,
+  empty words from doubled spaces, a trailing space, newline or both; every tenth also
+  in 7- and 1-byte reads; the test checks that more than 300 and fewer than 2,700 are
+  taken), and both clients over loopback TCP through their own `NetConnector`, which
+  must give the same refs, pack and requests.
 
 ## Size
 
 The library is about 2,880 lines (contracts and comments included), with 766 lines of
 specs and 1,067 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,416 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+tests are 2,420 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
