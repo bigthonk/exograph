@@ -1,29 +1,26 @@
 //! The index as a function of the vault files, the write logs and the author records.
 //! The twin is `build.rs`.
 //!
-//! This module calls `exo_access`, `exo_hash`, `exo_vault` and `exo_write`, whose crate
-//! roots are `.rs` files, so it is in the Rust dialect and its functions are
-//! `#[partial]` and `#[unconfined]`. The rows it builds are sealed by `Tables::seal`,
-//! which is plain Rattle and total.
+//! Plain Rattle over `exo_access_rt`, `exo_hash_rt`, `exo_vault_rt` and `exo_write_rt`.
+//! Every function here is `#[total]`: the pass ends, and no index, cast or arithmetic
+//! step can panic. Nothing here reads a file; `load.rt` is the file-system edge.
 
-#![dialect(Rust)]
+pub use std::collections::BTreeMap;
+pub use std::collections::BTreeSet;
 
-use std::collections::{BTreeMap, BTreeSet};
+use exo_access_rt::{IdentityKind, VaultId};
+use exo_hash_rt::checksum_to_string;
+use exo_vault_rt::parse::parse_text;
+use exo_vault_rt::text::split_lines;
+use exo_vault_rt::{Layer, Observation, ParsedNote, Stamp};
+use exo_write_rt::authors::{author_id, owners_line, AuthorFields, UNKNOWN};
+use exo_write_rt::logline::{Entry, ReadEntry};
+use exo_write_rt::{Author, Config};
 
-use exo_access::VaultId;
-use exo_hash::checksum_to_string;
-use exo_vault::parse::parse_text;
-use exo_vault::text::split_lines;
-use exo_vault::{Layer, Observation, ParsedNote, Stamp};
-use exo_write::authors::{UNKNOWN, implicit_author, owners_line, same_fields};
-use exo_write::logline::{Entry, ReadEntry, in_write_order};
-use exo_write::{Author, Config};
-
-use crate::codes::{
-    AuthorKind, AuthorOrigin, IdentityTrust, Provenance, ReadKind, Trust,
-};
+use crate::codes::{AuthorKind, AuthorOrigin, IdentityTrust, Provenance, ReadKind, Trust};
 use crate::resolve::Resolver;
 use crate::rows::Index;
+use crate::strings::{bytes_eq, bytes_lt};
 use crate::tables::{TAuthor, TLink, TNote, TObs, TRead, TRel, TVault, TWrite, Tables};
 
 /// A note larger than this is not indexed: it is listed as oversize instead.
@@ -34,7 +31,7 @@ pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
 pub const READ_LINE_ORD: u64 = 1 << 32;
 
 /// Why an index cannot be built from what was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Drop)]
 pub enum BuildError {
     /// The text is not the canonical id of a vault.
     BadVault(String),
@@ -49,8 +46,7 @@ pub enum BuildError {
 }
 
 impl BuildError {
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn message(&self) -> String {
         match self {
             BuildError::BadVault(v) => format!("{v:?} is not a vault id"),
@@ -65,7 +61,7 @@ impl BuildError {
 }
 
 /// What the pass reads of one vault besides its notes.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Drop)]
 pub struct VaultLog {
     /// The entries, as the log has them. They are put in write order when the log is set.
     pub entries: Vec<Entry>,
@@ -83,8 +79,31 @@ pub struct VaultLog {
     pub skipped: u64,
 }
 
+impl VaultLog {
+    /// No entries, no read lines, no records, nothing counted.
+    #[total]
+    pub fn empty() -> VaultLog {
+        VaultLog {
+            entries: Vec::new(),
+            reads: Vec::new(),
+            records: BTreeMap::new(),
+            rejected_authors: 0,
+            damaged: 0,
+            unreadable: 0,
+            skipped: 0,
+        }
+    }
+}
+
+impl Default for VaultLog {
+    #[total]
+    fn default() -> VaultLog {
+        VaultLog::empty()
+    }
+}
+
 /// One vault, as [`build`] takes it.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Drop)]
 pub struct VaultInput {
     /// The vault's id: `org`, `team/<name>`, `person/<name>` or `agent/<name>`.
     pub vault: String,
@@ -94,14 +113,14 @@ pub struct VaultInput {
 }
 
 /// A note as the pass keeps it between changes.
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 struct NoteDoc {
     bytes: Vec<u8>,
     parsed: ParsedNote,
     front: usize,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Drop)]
 struct VaultState {
     notes: BTreeMap<String, NoteDoc>,
     oversize: BTreeSet<String>,
@@ -110,28 +129,206 @@ struct VaultState {
     rows: Option<VaultRows>,
 }
 
+#[total]
+fn empty_state() -> VaultState {
+    VaultState {
+        notes: BTreeMap::new(),
+        oversize: BTreeSet::new(),
+        log: VaultLog::empty(),
+        rows: None,
+    }
+}
+
 /// The rows of one vault. Notes are numbered within the vault.
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 struct VaultRows {
     tables: Tables,
     ignored_writes: u64,
 }
 
 /// Everything the index is derived from.
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 pub struct World<'c> {
     config: &'c Config,
     vaults: BTreeMap<String, VaultState>,
 }
 
-#[partial]
-#[unconfined]
+// Comparisons. The `exo_write_rt` and `exo_vault_rt` types have no `PartialEq` a total
+// function may call, so these compare field by field.
+
+#[total]
+fn same_text(a: &str, b: &str) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    bytes_eq(a.as_bytes(), b.as_bytes())
+}
+
+#[total]
+fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    match (a, b) {
+        (Some(x), Some(y)) => same_text(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn same_texts(a: &[String], b: &[String]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (k, x) in a.iter().enumerate() {
+        match b.get(k) {
+            Some(y) => {
+                if !same_text(x, y) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+#[total]
+fn same_owners(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (k, v) in a.iter() {
+        match b.get(k) {
+            Some(w) => {
+                if !same_text(v, w) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+#[total]
+fn same_opt_bytes(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    match (a, b) {
+        (Some(x), Some(y)) => bytes_eq(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn kind_rank(kind: exo_write_rt::AuthorKind) -> u8 {
+    match kind {
+        exo_write_rt::AuthorKind::Human => 0,
+        exo_write_rt::AuthorKind::Ai => 1,
+        exo_write_rt::AuthorKind::Mixed => 2,
+        exo_write_rt::AuthorKind::Unknown => 3,
+    }
+}
+
+#[total]
+fn trust_rank(trust: &Option<exo_write_rt::Trust>) -> u8 {
+    match trust {
+        None => 0,
+        Some(exo_write_rt::Trust::Configured) => 1,
+        Some(exo_write_rt::Trust::ClientReported) => 2,
+    }
+}
+
+#[total]
+fn identity_rank(trust: exo_access_rt::IdentityTrust) -> u8 {
+    match trust {
+        exo_access_rt::IdentityTrust::Credential => 0,
+        exo_access_rt::IdentityTrust::Local => 1,
+    }
+}
+
+#[total]
+fn origin_rank(origin: exo_write_rt::AuthorOrigin) -> u8 {
+    match origin {
+        exo_write_rt::AuthorOrigin::Record => 0,
+        exo_write_rt::AuthorOrigin::Implicit => 1,
+    }
+}
+
+/// True when two authors have the same fields, whatever their ids and origins (the
+/// twin's `exo_write::authors::same_fields`).
+#[total]
+pub fn same_fields(a: &Author, b: &Author) -> bool {
+    kind_rank(a.kind) == kind_rank(b.kind)
+        && same_text(&a.actor, &b.actor)
+        && same_texts(&a.chain, &b.chain)
+        && same_owners(&a.owners, &b.owners)
+        && identity_rank(a.identity_trust) == identity_rank(b.identity_trust)
+        && same_opt_text(&a.model, &b.model)
+        && trust_rank(&a.model_trust) == trust_rank(&b.model_trust)
+        && same_opt_text(&a.harness, &b.harness)
+        && trust_rank(&a.harness_trust) == trust_rank(&b.harness_trust)
+}
+
+/// True when two authors are the same record: every field equal (the twin's derived
+/// `PartialEq` of `exo_write::Author`).
+#[total]
+pub fn same_author(a: &Author, b: &Author) -> bool {
+    same_text(&a.id, &b.id) && same_fields(a, b) && origin_rank(a.origin) == origin_rank(b.origin)
+}
+
+/// The implicit author of a legacy name (contract 5.1), as the twin's
+/// `exo_write::authors::implicit_author` makes it: the kind from `[legacy]`, else from
+/// `[agents.<name>]`, else `unknown`; no model, no harness; the version 1 id of the name
+/// under the config's principal.
+#[total]
+pub fn implicit_author(config: &Config, name: &str) -> Author {
+    let kind = match config.legacy.get(name) {
+        Some(kind) => *kind,
+        None => match config.agent(name) {
+            Some(agent) => agent.kind,
+            None => exo_write_rt::AuthorKind::Unknown,
+        },
+    };
+    let identity_kind = if config.org.has_person(name) {
+        IdentityKind::Person
+    } else {
+        IdentityKind::Agent
+    };
+    let actor = format!("{}:{name}", identity_kind.as_str());
+    let id = author_id(&AuthorFields {
+        kind: kind.as_str(),
+        principal: &config.principal,
+        agent: name,
+        model: None,
+        model_trust: None,
+        harness: None,
+        harness_trust: None,
+    });
+    let mut chain: Vec<String> = Vec::new();
+    chain.push(actor.clone());
+    Author {
+        id,
+        kind,
+        actor,
+        chain,
+        owners: BTreeMap::new(),
+        identity_trust: exo_access_rt::IdentityTrust::Local,
+        model: None,
+        model_trust: None,
+        harness: None,
+        harness_trust: None,
+        origin: exo_write_rt::AuthorOrigin::Implicit,
+    }
+}
+
+#[total]
 fn bytes_of(text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
-#[partial]
-#[unconfined]
+#[total]
 fn opt_bytes(text: &Option<String>) -> Option<Vec<u8>> {
     match text {
         Some(value) => Some(bytes_of(value)),
@@ -139,8 +336,32 @@ fn opt_bytes(text: &Option<String>) -> Option<Vec<u8>> {
     }
 }
 
-#[partial]
-#[unconfined]
+/// `n`, or `u32::MAX` when `n` does not fit.
+#[total]
+fn to_u32(n: usize) -> u32
+    ensures { n ≤ 4294967295 → result ≡ n }
+    ensures clamped { 4294967295 < n → result ≡ 4294967295 }
+{
+    if n > 4294967295 {
+        4294967295
+    } else {
+        n as u32
+    }
+}
+
+/// The 1-based line number of line `k` from 0, at most `u32::MAX`.
+#[total]
+fn line_no(k: usize) -> u32
+    ensures { k < 4294967295 → result ≡ k + 1 }
+{
+    if k >= 4294967295 {
+        4294967295
+    } else {
+        k as u32 + 1
+    }
+}
+
+#[total]
 fn layer_of(layer: Layer) -> crate::codes::Layer {
     match layer {
         Layer::Source => crate::codes::Layer::Source,
@@ -148,58 +369,61 @@ fn layer_of(layer: Layer) -> crate::codes::Layer {
     }
 }
 
-#[partial]
-#[unconfined]
-fn provenance_of(provenance: exo_vault::Provenance) -> Provenance {
+#[total]
+fn is_derived(layer: Layer) -> bool {
+    match layer {
+        Layer::Source => false,
+        Layer::Derived => true,
+    }
+}
+
+#[total]
+fn provenance_of(provenance: exo_vault_rt::Provenance) -> Provenance {
     match provenance {
-        exo_vault::Provenance::Stated => Provenance::Stated,
-        exo_vault::Provenance::Inferred => Provenance::Inferred,
-        exo_vault::Provenance::Hunch => Provenance::Hunch,
+        exo_vault_rt::Provenance::Stated => Provenance::Stated,
+        exo_vault_rt::Provenance::Inferred => Provenance::Inferred,
+        exo_vault_rt::Provenance::Hunch => Provenance::Hunch,
     }
 }
 
-#[partial]
-#[unconfined]
-fn kind_of(kind: exo_write::AuthorKind) -> AuthorKind {
+#[total]
+fn kind_of(kind: exo_write_rt::AuthorKind) -> AuthorKind {
     match kind {
-        exo_write::AuthorKind::Human => AuthorKind::Human,
-        exo_write::AuthorKind::Ai => AuthorKind::Ai,
-        exo_write::AuthorKind::Mixed => AuthorKind::Mixed,
-        exo_write::AuthorKind::Unknown => AuthorKind::Unknown,
+        exo_write_rt::AuthorKind::Human => AuthorKind::Human,
+        exo_write_rt::AuthorKind::Ai => AuthorKind::Ai,
+        exo_write_rt::AuthorKind::Mixed => AuthorKind::Mixed,
+        exo_write_rt::AuthorKind::Unknown => AuthorKind::Unknown,
     }
 }
 
-#[partial]
-#[unconfined]
-fn trust_of(trust: exo_write::Trust) -> Trust {
+#[total]
+fn trust_of(trust: &Option<exo_write_rt::Trust>) -> Option<Trust> {
     match trust {
-        exo_write::Trust::Configured => Trust::Configured,
-        exo_write::Trust::ClientReported => Trust::ClientReported,
+        Some(exo_write_rt::Trust::Configured) => Some(Trust::Configured),
+        Some(exo_write_rt::Trust::ClientReported) => Some(Trust::ClientReported),
+        None => None,
     }
 }
 
-#[partial]
-#[unconfined]
-fn identity_of(trust: exo_access::IdentityTrust) -> IdentityTrust {
+#[total]
+fn identity_of(trust: exo_access_rt::IdentityTrust) -> IdentityTrust {
     match trust {
-        exo_access::IdentityTrust::Credential => IdentityTrust::Credential,
-        exo_access::IdentityTrust::Local => IdentityTrust::Local,
+        exo_access_rt::IdentityTrust::Credential => IdentityTrust::Credential,
+        exo_access_rt::IdentityTrust::Local => IdentityTrust::Local,
     }
 }
 
-#[partial]
-#[unconfined]
-fn origin_of(origin: exo_write::AuthorOrigin) -> AuthorOrigin {
+#[total]
+fn origin_of(origin: exo_write_rt::AuthorOrigin) -> AuthorOrigin {
     match origin {
-        exo_write::AuthorOrigin::Record => AuthorOrigin::Record,
-        exo_write::AuthorOrigin::Implicit => AuthorOrigin::Implicit,
+        exo_write_rt::AuthorOrigin::Record => AuthorOrigin::Record,
+        exo_write_rt::AuthorOrigin::Implicit => AuthorOrigin::Implicit,
     }
 }
 
 /// The implicit author of a name, unless a record has the very same fields and so the
 /// same id: then the record is the author.
-#[partial]
-#[unconfined]
+#[total]
 fn implicit_or_record(config: &Config, records: &BTreeMap<String, Author>, name: &str) -> Author {
     let implicit = implicit_author(config, name);
     match records.get(&implicit.id) {
@@ -215,8 +439,7 @@ fn implicit_or_record(config: &Config, records: &BTreeMap<String, Author>, name:
 }
 
 /// The author a line resolves to (contract 4.2).
-#[partial]
-#[unconfined]
+#[total]
 pub fn line_author(
     config: &Config,
     records: &BTreeMap<String, Author>,
@@ -227,7 +450,7 @@ pub fn line_author(
         Some(stamp) => {
             if let Some(id) = &stamp.author_id {
                 if let Some(record) = records.get(id) {
-                    if record.actor_name() == stamp.name {
+                    if same_text(&record.actor, &stamp.name) {
                         return record.clone();
                     }
                 }
@@ -245,12 +468,11 @@ pub fn line_author(
 }
 
 /// `obs.valid_from`: the `@effective` start, else the observation date.
-#[partial]
-#[unconfined]
+#[total]
 pub fn valid_from(obs: &Observation) -> Option<String> {
-    match obs.effective {
+    match &obs.effective {
         Some((from, _)) => Some(from.first_day()),
-        None => match obs.obs_date {
+        None => match &obs.obs_date {
             Some(d) => Some(d.first_day()),
             None => None,
         },
@@ -258,18 +480,16 @@ pub fn valid_from(obs: &Observation) -> Option<String> {
 }
 
 /// The `@effective` end of a line, exclusive, if it has one.
-#[partial]
-#[unconfined]
+#[total]
 pub fn effective_end(obs: &Observation) -> Option<String> {
-    match obs.effective {
+    match &obs.effective {
         Some((_, Some(to))) => Some(to.first_day()),
         _ => None,
     }
 }
 
 /// The day from which a line supersedes what it points at.
-#[partial]
-#[unconfined]
+#[total]
 pub fn supersedes_from(obs: &Observation) -> Option<String> {
     match valid_from(obs) {
         Some(day) => Some(day),
@@ -280,9 +500,66 @@ pub fn supersedes_from(obs: &Observation) -> Option<String> {
     }
 }
 
+// The write order of a log (the twin's `exo_write::logline::in_write_order`).
+
+#[total]
+fn by_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    (a.order, &a.session, a.n, &a.note).cmp(&(b.order, &b.session, b.n, &b.note))
+}
+
+#[total]
+fn by_time(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    (a.time, &a.session, a.n, &a.note).cmp(&(b.time, &b.session, b.n, &b.note))
+}
+
+/// `entries` in the order they were written, as far as the log can say (contract 5.2).
+/// Entries that carry `order` are taken in that order; entries without it by time, then
+/// by session and number. The two runs are merged by time; within one second the
+/// entries without `order` come first.
+#[total]
+pub fn in_write_order(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut counted: Vec<Entry> = Vec::new();
+    let mut rest: Vec<Entry> = Vec::new();
+    for entry in entries {
+        if entry.order.is_some() {
+            counted.push(entry);
+        } else {
+            rest.push(entry);
+        }
+    }
+    counted.sort_by(|a, b| by_order(a, b));
+    rest.sort_by(|a, b| by_time(a, b));
+    let total = counted.len().saturating_add(rest.len());
+    let mut out: Vec<Entry> = Vec::with_capacity(total);
+    let mut rest = rest.into_iter();
+    let mut counted = counted.into_iter();
+    let mut next_rest = rest.next();
+    let mut next_counted = counted.next();
+    // Each turn takes one entry, so as many turns as entries.
+    for _ in 0..total {
+        let take_rest = match (&next_rest, &next_counted) {
+            (Some(r), Some(c)) => r.time <= c.time,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if take_rest {
+            if let Some(entry) = next_rest {
+                out.push(entry);
+            }
+            next_rest = rest.next();
+        } else {
+            if let Some(entry) = next_counted {
+                out.push(entry);
+            }
+            next_counted = counted.next();
+        }
+    }
+    out
+}
+
 /// Which entries of the log may be writes that landed, by the checksum chain.
-#[partial]
-#[unconfined]
+#[total]
 pub fn possible_writes(entries: &[Entry], current: &BTreeMap<&str, &str>) -> Vec<bool> {
     let mut found: BTreeSet<(&str, &str)> = BTreeSet::new();
     for entry in entries {
@@ -292,25 +569,39 @@ pub fn possible_writes(entries: &[Entry], current: &BTreeMap<&str, &str>) -> Vec
     }
     let mut groups: BTreeMap<(&str, Option<&str>), Vec<usize>> = BTreeMap::new();
     for (i, entry) in entries.iter().enumerate() {
-        let key = (entry.note.as_str(), entry.before.as_deref());
+        let before: Option<&str> = match &entry.before {
+            Some(b) => Some(b.as_str()),
+            None => None,
+        };
+        let key = (entry.note.as_str(), before);
         match groups.get_mut(&key) {
             Some(list) => list.push(i),
             None => {
-                groups.insert(key, vec![i]);
+                let mut list: Vec<usize> = Vec::new();
+                list.push(i);
+                groups.insert(key, list);
             }
         }
     }
-    let mut possible = vec![false; entries.len()];
+    let mut possible: Vec<bool> = Vec::with_capacity(entries.len());
+    for _ in entries {
+        possible.push(false);
+    }
     for group in groups.values() {
         let mut seen: Vec<bool> = Vec::with_capacity(group.len());
         let mut any_seen = false;
         for i in group {
-            let entry = &entries[*i];
-            let witnessed = match &entry.after {
-                Some(after) => {
-                    current.get(entry.note.as_str()).copied() == Some(after.as_str())
-                        || found.contains(&(entry.note.as_str(), after.as_str()))
-                }
+            let witnessed = match entries.get(*i) {
+                Some(entry) => match &entry.after {
+                    Some(after) => {
+                        let current_is = match current.get(entry.note.as_str()) {
+                            Some(sum) => same_text(sum, after),
+                            None => false,
+                        };
+                        current_is || found.contains(&(entry.note.as_str(), after.as_str()))
+                    }
+                    None => false,
+                },
                 None => false,
             };
             if witnessed {
@@ -318,29 +609,38 @@ pub fn possible_writes(entries: &[Entry], current: &BTreeMap<&str, &str>) -> Vec
             }
             seen.push(witnessed);
         }
-        let mut candidates: Vec<usize> = Vec::new();
-        for k in 0..group.len() {
-            if seen[k] || !any_seen {
-                candidates.push(group[k]);
+        let mut candidates: Vec<&Entry> = Vec::new();
+        let mut places: Vec<usize> = Vec::new();
+        for (k, i) in group.iter().enumerate() {
+            let this_seen = match seen.get(k) {
+                Some(s) => *s,
+                None => false,
+            };
+            if this_seen || !any_seen {
+                if let Some(entry) = entries.get(*i) {
+                    candidates.push(entry);
+                    places.push(*i);
+                }
             }
         }
-        for k in 0..candidates.len() {
-            let a = &entries[candidates[k]];
+        for (k, a) in candidates.iter().enumerate() {
             let mut retried = false;
-            for j in (k + 1)..candidates.len() {
-                let b = &entries[candidates[j]];
-                if b.after == a.after && b.lines == a.lines {
+            for (j, b) in candidates.iter().enumerate() {
+                if j > k && same_opt_text(&b.after, &a.after) && same_texts(&b.lines, &a.lines) {
                     retried = true;
                 }
             }
-            possible[candidates[k]] = !retried;
+            if let Some(place) = places.get(k) {
+                if let Some(slot) = possible.get_mut(*place) {
+                    *slot = !retried;
+                }
+            }
         }
     }
     possible
 }
 
-#[partial]
-#[unconfined]
+#[total]
 fn author_row(vault: &str, author: &Author, shadow: u8) -> TAuthor {
     TAuthor {
         vault: bytes_of(vault),
@@ -352,20 +652,15 @@ fn author_row(vault: &str, author: &Author, shadow: u8) -> TAuthor {
         owners: bytes_of(&owners_line(&author.chain, &author.owners)),
         identity_trust: identity_of(author.identity_trust),
         model: opt_bytes(&author.model),
-        model_trust: match author.model_trust {
-            Some(trust) => Some(trust_of(trust)),
-            None => None,
-        },
+        model_trust: trust_of(&author.model_trust),
         harness: opt_bytes(&author.harness),
-        harness_trust: match author.harness_trust {
-            Some(trust) => Some(trust_of(trust)),
-            None => None,
-        },
+        harness_trust: trust_of(&author.harness_trust),
         origin: origin_of(author.origin),
     }
 }
 
 /// The authors of one vault as the pass collects them.
+#[derive(Drop)]
 struct Authors {
     rows: BTreeMap<String, Author>,
     shadows: BTreeMap<String, Vec<Author>>,
@@ -373,8 +668,7 @@ struct Authors {
 
 impl Authors {
     /// Records the author of a line or a note, and says which row of its id it is.
-    #[partial]
-    #[unconfined]
+    #[total]
     fn place(&mut self, author: Author) -> Result<u8, BuildError> {
         match self.rows.get(&author.id) {
             None => {
@@ -382,7 +676,7 @@ impl Authors {
                 Ok(0)
             }
             Some(row) => {
-                if *row == author {
+                if same_author(row, &author) {
                     return Ok(0);
                 }
                 let id = author.id.clone();
@@ -392,15 +686,16 @@ impl Authors {
                 match self.shadows.get_mut(&id) {
                     Some(list) => {
                         for (i, known) in list.iter().enumerate() {
-                            if *known == author {
-                                return Ok(i as u8 + 1);
+                            if same_author(known, &author) {
+                                return Ok(shadow_no(i));
                             }
                         }
                         if list.len() >= 255 {
                             return Err(BuildError::TooManyShadows(id));
                         }
+                        let n = list.len();
                         list.push(author);
-                        Ok(list.len() as u8)
+                        Ok(shadow_no(n))
                     }
                     None => Ok(0),
                 }
@@ -409,22 +704,47 @@ impl Authors {
     }
 }
 
-#[partial]
-#[unconfined]
-fn opt_text<T: ToString>(value: Option<T>) -> Option<String> {
-    match value {
-        Some(v) => Some(v.to_string()),
-        None => None,
+/// The shadow number of shadow `i` from 0: `i + 1`, at most 255.
+#[total]
+fn shadow_no(i: usize) -> u8
+    ensures { i < 254 → result ≡ i + 1 }
+    ensures positive { 0 < result }
+{
+    if i >= 254 {
+        255
+    } else {
+        i as u8 + 1
     }
 }
 
-#[partial]
-#[unconfined]
+/// The lines of `bytes`, without their ends, the way line numbers count them.
+#[total]
+fn held_lines(bytes: &[u8], wanted: &BTreeSet<&str>) -> BTreeMap<String, Vec<u32>> {
+    let mut held: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let text = String::from_utf8_lossy(bytes);
+    let lines = split_lines(&text);
+    for (k, line) in lines.iter().enumerate() {
+        let line = line.trim_end();
+        if wanted.contains(line) {
+            match held.get_mut(line) {
+                Some(list) => list.push(line_no(k)),
+                None => {
+                    let mut list: Vec<u32> = Vec::new();
+                    list.push(line_no(k));
+                    held.insert(String::from(line), list);
+                }
+            }
+        }
+    }
+    held
+}
+
+#[total]
 fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultRows, BuildError> {
     let log = &state.log;
     let mut paths: Vec<&str> = Vec::with_capacity(state.notes.len());
     let mut docs: Vec<&NoteDoc> = Vec::with_capacity(state.notes.len());
-    for (path, doc) in &state.notes {
+    for (path, doc) in state.notes.iter() {
         paths.push(path.as_str());
         docs.push(doc);
     }
@@ -450,26 +770,19 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
     for doc in &docs {
         sums.push(checksum_to_string(&doc.parsed.checksum));
     }
-    for i in 0..docs.len() {
-        let doc = docs[i];
-        resolver.add(paths[i].as_bytes(), doc.parsed.title.as_bytes());
-        current.insert(paths[i], sums[i].as_str());
+    for (i, doc) in docs.iter().enumerate() {
+        let path: &str = match paths.get(i) {
+            Some(path) => path,
+            None => "",
+        };
+        resolver.add(path.as_bytes(), doc.parsed.title.as_bytes());
+        if let Some(sum) = sums.get(i) {
+            current.insert(path, sum.as_str());
+        }
         let mut held: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-        if doc.parsed.layer == Layer::Derived {
-            if let Some(wanted) = wanted.get(paths[i]) {
-                let text = String::from_utf8_lossy(&doc.bytes);
-                let lines = split_lines(&text);
-                for (k, line) in lines.iter().enumerate() {
-                    let line = line.trim_end();
-                    if wanted.contains(line) {
-                        match held.get_mut(line) {
-                            Some(list) => list.push(k as u32 + 1),
-                            None => {
-                                held.insert(line.to_string(), vec![k as u32 + 1]);
-                            }
-                        }
-                    }
-                }
+        if is_derived(doc.parsed.layer) {
+            if let Some(wanted) = wanted.get(path) {
+                held = held_lines(&doc.bytes, wanted);
             }
         }
         logged.push(held);
@@ -483,43 +796,55 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
     let mut written_by: BTreeMap<(usize, u32), &str> = BTreeMap::new();
     for (i, entry) in log.entries.iter().enumerate() {
         let note = match resolver.by_path(entry.note.as_bytes()) {
-            Some(n) => {
-                if docs[n].parsed.layer == Layer::Derived {
-                    Some(n)
-                } else {
-                    None
-                }
-            }
-            None => None,
-        };
-        let mut landed = false;
-        if let Some(n) = note {
-            if possible[i] {
-                for line in &entry.lines {
-                    if logged[n].contains_key(line.trim_end()) {
-                        landed = true;
+            Some(n) => match docs.get(n) {
+                Some(doc) => {
+                    if is_derived(doc.parsed.layer) {
+                        Some(n)
+                    } else {
+                        None
                     }
                 }
-            }
-        }
+                None => None,
+            },
+            None => None,
+        };
         let note = match note {
             Some(n) => n,
             None => {
-                ignored_writes += 1;
+                ignored_writes = ignored_writes.saturating_add(1);
                 continue;
             }
         };
+        let held = match logged.get(note) {
+            Some(held) => held,
+            None => {
+                ignored_writes = ignored_writes.saturating_add(1);
+                continue;
+            }
+        };
+        let may = match possible.get(i) {
+            Some(p) => *p,
+            None => false,
+        };
+        let mut landed = false;
+        if may {
+            for line in &entry.lines {
+                if held.contains_key(line.trim_end()) {
+                    landed = true;
+                }
+            }
+        }
         if !landed {
-            ignored_writes += 1;
+            ignored_writes = ignored_writes.saturating_add(1);
             continue;
         }
         if !log.records.contains_key(&entry.author) || writes.contains_key(entry.id.as_str()) {
-            ignored_writes += 1;
+            ignored_writes = ignored_writes.saturating_add(1);
             continue;
         }
         writes.insert(entry.id.as_str(), entry);
         for line in &entry.lines {
-            if let Some(copies) = logged[note].get(line.trim_end()) {
+            if let Some(copies) = held.get(line.trim_end()) {
                 for n in copies {
                     if !written_by.contains_key(&(note, *n)) {
                         written_by.insert((note, *n), entry.id.as_str());
@@ -543,14 +868,13 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 authors.rows.insert(author.id.clone(), author);
             }
         }
-        let mut ids = Vec::with_capacity(doc.parsed.observations.len());
+        let note_author: Option<&str> = match &doc.parsed.author {
+            Some(name) => Some(name.as_str()),
+            None => None,
+        };
+        let mut ids: Vec<(String, u8)> = Vec::with_capacity(doc.parsed.observations.len());
         for obs in &doc.parsed.observations {
-            let author = line_author(
-                config,
-                &log.records,
-                obs.stamp.as_ref(),
-                doc.parsed.author.as_deref(),
-            );
+            let author = line_author(config, &log.records, obs.stamp.as_ref(), note_author);
             let id = author.id.clone();
             let shadow = authors.place(author)?;
             ids.push((id, shadow));
@@ -561,7 +885,7 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
     // The line ids each note holds.
     let mut line_ids: Vec<BTreeSet<&str>> = Vec::with_capacity(docs.len());
     for doc in &docs {
-        let mut ids = BTreeSet::new();
+        let mut ids: BTreeSet<&str> = BTreeSet::new();
         for obs in &doc.parsed.observations {
             ids.insert(obs.line_id.as_str());
         }
@@ -572,9 +896,9 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
     let mut closes: BTreeMap<(usize, &str), String> = BTreeMap::new();
     let mut targets: Vec<Vec<(Option<usize>, bool)>> = Vec::with_capacity(docs.len());
     for doc in &docs {
-        let mut resolved = Vec::with_capacity(doc.parsed.pointers.len());
+        let mut resolved: Vec<(Option<usize>, bool)> = Vec::with_capacity(doc.parsed.pointers.len());
         for pointer in &doc.parsed.pointers {
-            let is_src = pointer.type_ == "src";
+            let is_src = same_text(&pointer.type_, "src");
             let mut line_found = false;
             let to = match &pointer.to_line_id {
                 Some(id) => {
@@ -584,7 +908,11 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                         let all = resolver.candidates(pointer.target.as_bytes());
                         let mut holder: Option<usize> = None;
                         for i in &all {
-                            if line_ids[*i].contains(id.as_str()) {
+                            let holds = match line_ids.get(*i) {
+                                Some(ids) => ids.contains(id.as_str()),
+                                None => false,
+                            };
+                            if holds {
                                 holder = Some(*i);
                                 break;
                             }
@@ -592,14 +920,17 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                         line_found = holder.is_some();
                         match holder {
                             Some(i) => Some(i),
-                            None => all.first().copied(),
+                            None => match all.first() {
+                                Some(i) => Some(*i),
+                                None => None,
+                            },
                         }
                     }
                 }
                 None => resolver.resolve(pointer.target.as_bytes(), is_src),
             };
             resolved.push((to, line_found));
-            if pointer.type_ != "supersedes" {
+            if !same_text(&pointer.type_, "supersedes") {
                 continue;
             }
             let (to, line_id) = match (to, &pointer.to_line_id) {
@@ -615,7 +946,7 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             }
             if let Some(from) = from {
                 let earlier = match closes.get(&(to, line_id)) {
-                    Some(day) => from < *day,
+                    Some(day) => bytes_lt(from.as_bytes(), day.as_bytes()),
                     None => true,
                 };
                 if earlier {
@@ -628,16 +959,20 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
 
     // Rows.
     let mut t = Tables::empty();
-    for i in 0..docs.len() {
-        let p = &docs[i].parsed;
-        let front = if docs[i].front as u64 > p.lines as u64 {
+    for (i, doc) in docs.iter().enumerate() {
+        let p = &doc.parsed;
+        let front = if doc.front as u64 > p.lines as u64 {
             p.lines
         } else {
-            docs[i].front as u32
+            to_u32(doc.front)
+        };
+        let path: &str = match paths.get(i) {
+            Some(path) => path,
+            None => "",
         };
         t.notes.push(TNote {
             vault: bytes_of(vault),
-            path: bytes_of(paths[i]),
+            path: bytes_of(path),
             title: bytes_of(&p.title),
             type_: opt_bytes(&p.type_),
             layer: layer_of(p.layer),
@@ -647,11 +982,11 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             front,
         });
     }
-    for (id, author) in &authors.rows {
+    for (id, author) in authors.rows.iter() {
         t.authors.push(author_row(vault, author, 0));
         if let Some(list) = authors.shadows.get(id) {
             for (k, shadow) in list.iter().enumerate() {
-                t.authors.push(author_row(vault, shadow, k as u8 + 1));
+                t.authors.push(author_row(vault, shadow, shadow_no(k)));
             }
         }
     }
@@ -663,24 +998,20 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             session: bytes_of(&entry.session),
             time: entry.time,
             note_path: bytes_of(&entry.note),
-            n_lines: if entry.lines.len() > u32::MAX as usize {
-                u32::MAX
-            } else {
-                entry.lines.len() as u32
-            },
+            n_lines: to_u32(entry.lines.len()),
         });
         let set = &entry.served;
         let mut ord: u64 = 0;
         for anchor in &set.code {
             t.reads.push(read_row(vault, entry, ord, ReadKind::Code, anchor, None, None));
-            ord += 1;
+            ord = ord.saturating_add(1);
         }
         for anchor in &set.commits {
             t.reads.push(read_row(vault, entry, ord, ReadKind::Commit, anchor, None, None));
-            ord += 1;
+            ord = ord.saturating_add(1);
         }
         for note in &set.notes {
-            let of = if note.vault.is_empty() {
+            let of: &str = if note.vault.is_empty() {
                 vault
             } else {
                 note.vault.as_str()
@@ -692,33 +1023,43 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 ReadKind::Note,
                 &note.path,
                 Some(note.checksum.clone()),
-                Some(of.to_string()),
+                Some(String::from(of)),
             ));
-            ord += 1;
+            ord = ord.saturating_add(1);
         }
-        for (tool, n) in &set.tools {
+        for (tool, n) in set.tools.iter() {
             t.reads.push(read_row(
                 vault,
                 entry,
                 ord,
                 ReadKind::Tool,
                 tool,
-                Some(n.to_string()),
+                Some(format!("{}", *n)),
                 None,
             ));
-            ord += 1;
+            ord = ord.saturating_add(1);
         }
     }
-    for i in 0..docs.len() {
-        let p = &docs[i].parsed;
+    for (i, doc) in docs.iter().enumerate() {
+        let p = &doc.parsed;
+        let note = to_u32(i);
         for (k, obs) in p.observations.iter().enumerate() {
             let valid_to = match effective_end(obs) {
                 Some(day) => Some(day),
-                None => closes.get(&(i, obs.line_id.as_str())).cloned(),
+                None => match closes.get(&(i, obs.line_id.as_str())) {
+                    Some(day) => Some(day.clone()),
+                    None => None,
+                },
             };
-            let (author_id, author_shadow) = obs_authors[i][k].clone();
+            let (author_id, author_shadow) = match obs_authors.get(i) {
+                Some(ids) => match ids.get(k) {
+                    Some(pair) => (pair.0.clone(), pair.1),
+                    None => (String::new(), 0),
+                },
+                None => (String::new(), 0),
+            };
             t.obs.push(TObs {
-                note: i as u32,
+                note,
                 line: obs.line,
                 line_id: bytes_of(&obs.line_id),
                 category: bytes_of(&obs.category),
@@ -729,10 +1070,13 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 author_id: bytes_of(&author_id),
                 author_shadow,
                 by_date: match &obs.stamp {
-                    Some(s) => Some(bytes_of(&s.date.to_string())),
+                    Some(s) => Some(bytes_of(&s.date.text())),
                     None => None,
                 },
-                obs_date: opt_bytes(&opt_text(obs.obs_date)),
+                obs_date: match &obs.obs_date {
+                    Some(d) => Some(bytes_of(&d.text())),
+                    None => None,
+                },
                 valid_from: opt_bytes(&valid_from(obs)),
                 valid_to: opt_bytes(&valid_to),
                 write_id: match written_by.get(&(i, obs.line)) {
@@ -744,15 +1088,21 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             });
         }
         for (k, pointer) in p.pointers.iter().enumerate() {
-            let (to, line_found) = targets[i][k];
+            let (to, line_found) = match targets.get(i) {
+                Some(list) => match list.get(k) {
+                    Some(pair) => (pair.0, pair.1),
+                    None => (None, false),
+                },
+                None => (None, false),
+            };
             t.rels.push(TRel {
-                note: i as u32,
+                note,
                 line: pointer.line,
                 ord: pointer.ord,
                 type_: bytes_of(&pointer.type_),
                 target: bytes_of(&pointer.target),
                 to_note: match to {
-                    Some(n) => Some(n as u32),
+                    Some(n) => Some(to_u32(n)),
                     None => None,
                 },
                 to_line_id: opt_bytes(&pointer.to_line_id),
@@ -760,9 +1110,9 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
                 line_found,
             });
         }
-        for (line, ord, anchor) in &p.anchors {
+        for (line, ord, anchor) in p.anchors.iter() {
             t.links.push(TLink {
-                note: i as u32,
+                note,
                 line: *line,
                 ord: *ord,
                 repo: bytes_of(&anchor.repo),
@@ -777,7 +1127,7 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
             });
         }
     }
-    for path in &state.oversize {
+    for path in state.oversize.iter() {
         t.oversize.push((bytes_of(vault), bytes_of(path)));
     }
     Ok(VaultRows {
@@ -786,8 +1136,7 @@ fn link_vault(config: &Config, vault: &str, state: &VaultState) -> Result<VaultR
     })
 }
 
-#[partial]
-#[unconfined]
+#[total]
 fn read_row(
     vault: &str,
     entry: &Entry,
@@ -808,35 +1157,66 @@ fn read_row(
     }
 }
 
-#[partial]
-#[unconfined]
+/// `Ok` when `vault` is the canonical text of a vault id.
+#[total]
 fn check_vault(vault: &str) -> Result<(), BuildError> {
     match VaultId::parse(vault) {
         Ok(id) => {
-            if id.to_string() == vault {
+            if same_text(&id.text(), vault) {
                 Ok(())
             } else {
-                Err(BuildError::BadVault(vault.to_string()))
+                Err(BuildError::BadVault(String::from(vault)))
             }
         }
-        Err(_) => Err(BuildError::BadVault(vault.to_string())),
+        Err(_) => Err(BuildError::BadVault(String::from(vault))),
     }
 }
 
 /// The order of read-set rows: (vault, write, ord), then the vault of the note, with
 /// the rows that name no vault last.
-#[partial]
-#[unconfined]
+#[total]
 fn read_order(a: &TRead, b: &TRead) -> std::cmp::Ordering {
     let ka = (&a.vault, &a.write_id, a.ord, a.note_vault.is_none(), &a.note_vault);
     let kb = (&b.vault, &b.write_id, b.ord, b.note_vault.is_none(), &b.note_vault);
     ka.cmp(&kb)
 }
 
+/// Whether a note path is one the world takes: not empty, and no NUL.
+#[total]
+fn is_note_path(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    for b in path.as_bytes() {
+        if *b == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// The ord of the note at `at` of a read line: `READ_LINE_ORD + at`, at most
+/// `i64::MAX`.
+#[total]
+fn read_line_ord(at: u64) -> u64
+    ensures { result ≤ 9223372036854775807 }
+    ensures exact { at + 4294967296 ≤ 9223372036854775807 → result ≡ at + 4294967296 }
+{
+    match READ_LINE_ORD.checked_add(at) {
+        Some(ord) => {
+            if ord > 9223372036854775807 {
+                9223372036854775807
+            } else {
+                ord
+            }
+        }
+        None => 9223372036854775807,
+    }
+}
+
 impl<'c> World<'c> {
     /// An empty world.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn new(config: &'c Config) -> World<'c> {
         World {
             config,
@@ -844,41 +1224,36 @@ impl<'c> World<'c> {
         }
     }
 
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn config(&self) -> &'c Config {
         self.config
     }
 
     /// Makes a vault known, with no notes and no log, unless it already is.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn add_vault(&mut self, vault: &str) -> Result<(), BuildError> {
         check_vault(vault)?;
         if !self.vaults.contains_key(vault) {
-            self.vaults.insert(vault.to_string(), VaultState::default());
+            self.vaults.insert(String::from(vault), empty_state());
         }
         Ok(())
     }
 
     /// Forgets a vault and everything in it.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn remove_vault(&mut self, vault: &str) {
         self.vaults.remove(vault);
     }
 
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn has_vault(&self, vault: &str) -> bool {
         self.vaults.contains_key(vault)
     }
 
     /// The vaults known, in id order.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn vault_names(&self) -> Vec<String> {
-        let mut out = Vec::with_capacity(self.vaults.len());
+        let mut out: Vec<String> = Vec::with_capacity(self.vaults.len());
         for name in self.vaults.keys() {
             out.push(name.clone());
         }
@@ -886,14 +1261,13 @@ impl<'c> World<'c> {
     }
 
     /// Sets a note to these bytes, replacing what the world held at that path.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn set_note(&mut self, vault: &str, path: &str, bytes: Vec<u8>) -> Result<(), BuildError> {
-        if path.is_empty() || path.contains('\0') {
-            return Err(BuildError::BadPath(path.to_string()));
+        if !is_note_path(path) {
+            return Err(BuildError::BadPath(String::from(path)));
         }
         self.add_vault(vault)?;
-        let repo_ids = self.config.repo_id_refs();
+        let config = self.config;
         let state = match self.vaults.get_mut(vault) {
             Some(state) => state,
             None => return Ok(()),
@@ -901,14 +1275,17 @@ impl<'c> World<'c> {
         state.rows = None;
         if bytes.len() as u64 > MAX_NOTE_BYTES {
             state.notes.remove(path);
-            state.oversize.insert(path.to_string());
+            state.oversize.insert(String::from(path));
             return Ok(());
         }
         state.oversize.remove(path);
-        let text = String::from_utf8_lossy(&bytes);
-        let (parsed, front) = parse_text(path, &text, &bytes, &repo_ids);
+        let repo_ids = config.repo_id_refs();
+        let (parsed, front) = {
+            let text = String::from_utf8_lossy(&bytes);
+            parse_text(path, &text, &bytes, &repo_ids)
+        };
         state.notes.insert(
-            path.to_string(),
+            String::from(path),
             NoteDoc {
                 bytes,
                 parsed,
@@ -919,24 +1296,22 @@ impl<'c> World<'c> {
     }
 
     /// Lists a note as over the size limit without holding its bytes.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn set_oversize(&mut self, vault: &str, path: &str) -> Result<(), BuildError> {
-        if path.is_empty() || path.contains('\0') {
-            return Err(BuildError::BadPath(path.to_string()));
+        if !is_note_path(path) {
+            return Err(BuildError::BadPath(String::from(path)));
         }
         self.add_vault(vault)?;
         if let Some(state) = self.vaults.get_mut(vault) {
             state.rows = None;
             state.notes.remove(path);
-            state.oversize.insert(path.to_string());
+            state.oversize.insert(String::from(path));
         }
         Ok(())
     }
 
     /// Forgets a note. True when the world held it.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn remove_note(&mut self, vault: &str, path: &str) -> bool {
         match self.vaults.get_mut(vault) {
             Some(state) => {
@@ -952,11 +1327,27 @@ impl<'c> World<'c> {
     }
 
     /// Sets the log and the author records of a vault.
-    #[partial]
-    #[unconfined]
-    pub fn set_log(&mut self, vault: &str, mut log: VaultLog) -> Result<(), BuildError> {
+    #[total]
+    pub fn set_log(&mut self, vault: &str, log: VaultLog) -> Result<(), BuildError> {
         self.add_vault(vault)?;
-        log.entries = in_write_order(log.entries);
+        let VaultLog {
+            entries,
+            reads,
+            records,
+            rejected_authors,
+            damaged,
+            unreadable,
+            skipped,
+        } = log;
+        let log = VaultLog {
+            entries: in_write_order(entries),
+            reads,
+            records,
+            rejected_authors,
+            damaged,
+            unreadable,
+            skipped,
+        };
         if let Some(state) = self.vaults.get_mut(vault) {
             state.log = log;
             state.rows = None;
@@ -965,12 +1356,11 @@ impl<'c> World<'c> {
     }
 
     /// The bytes of a note, as the world holds them.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn note_bytes(&self, vault: &str, path: &str) -> Option<&[u8]> {
         match self.vaults.get(vault) {
             Some(state) => match state.notes.get(path) {
-                Some(doc) => Some(&doc.bytes),
+                Some(doc) => Some(doc.bytes.as_slice()),
                 None => None,
             },
             None => None,
@@ -978,12 +1368,11 @@ impl<'c> World<'c> {
     }
 
     /// `(vault, path, bytes)` of every indexed note, in the order of their ids.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn documents(&self) -> Vec<(&str, &str, &[u8])> {
-        let mut out = Vec::new();
-        for (vault, state) in &self.vaults {
-            for (path, doc) in &state.notes {
+        let mut out: Vec<(&str, &str, &[u8])> = Vec::new();
+        for (vault, state) in self.vaults.iter() {
+            for (path, doc) in state.notes.iter() {
                 out.push((vault.as_str(), path.as_str(), doc.bytes.as_slice()));
             }
         }
@@ -991,10 +1380,9 @@ impl<'c> World<'c> {
     }
 
     /// The title and the lines of frontmatter of every indexed note.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn titles(&self) -> Vec<(&str, usize)> {
-        let mut out = Vec::new();
+        let mut out: Vec<(&str, usize)> = Vec::new();
         for state in self.vaults.values() {
             for doc in state.notes.values() {
                 out.push((doc.parsed.title.as_str(), doc.front));
@@ -1004,8 +1392,7 @@ impl<'c> World<'c> {
     }
 
     /// The rows of everything the world holds.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn tables(&mut self) -> Result<Tables, BuildError> {
         let config = self.config;
         for (name, state) in self.vaults.iter_mut() {
@@ -1016,12 +1403,12 @@ impl<'c> World<'c> {
         }
         let mut t = Tables::empty();
         let mut known_writes: BTreeSet<(&str, &str)> = BTreeSet::new();
-        for (name, state) in &self.vaults {
+        for (name, state) in self.vaults.iter() {
             let rows = match &state.rows {
                 Some(rows) => rows,
                 None => continue,
             };
-            let first = t.notes.len() as u32;
+            let first = to_u32(t.notes.len());
             t.vaults.push(TVault {
                 name: bytes_of(name),
                 rejected_authors: state.log.rejected_authors,
@@ -1035,28 +1422,32 @@ impl<'c> World<'c> {
             }
             for o in &v.obs {
                 let mut o = o.clone();
-                o.note += first;
+                o.note = o.note.saturating_add(first);
                 t.obs.push(o);
             }
             for r in &v.rels {
                 let mut r = r.clone();
-                r.note += first;
+                r.note = r.note.saturating_add(first);
                 r.to_note = match r.to_note {
-                    Some(n) => Some(n + first),
+                    Some(n) => Some(n.saturating_add(first)),
                     None => None,
                 };
                 t.rels.push(r);
             }
             for l in &v.links {
                 let mut l = l.clone();
-                l.note += first;
+                l.note = l.note.saturating_add(first);
                 t.links.push(l);
             }
             for a in &v.authors {
                 t.authors.push(a.clone());
             }
             for w in &v.writes {
-                known_writes.insert((name.as_str(), std::str::from_utf8(&w.id).unwrap_or("")));
+                let id: &str = match core::str::from_utf8(&w.id) {
+                    Ok(id) => id,
+                    Err(_) => "",
+                };
+                known_writes.insert((name.as_str(), id));
                 t.writes.push(w.clone());
             }
             for r in &v.reads {
@@ -1068,28 +1459,19 @@ impl<'c> World<'c> {
         }
 
         let mut seen: BTreeSet<(String, String, u64, String)> = BTreeSet::new();
-        for (holder, state) in &self.vaults {
+        for (holder, state) in self.vaults.iter() {
             for read in &state.log.reads {
-                if read.vault == *holder {
+                if same_text(&read.vault, holder) {
                     continue;
                 }
                 if !known_writes.contains(&(read.vault.as_str(), read.write.as_str())) {
                     continue;
                 }
                 for (at, path, checksum) in &read.notes {
-                    if *at > i64::MAX as u64 {
+                    if *at > 9223372036854775807 {
                         continue;
                     }
-                    let ord = match READ_LINE_ORD.checked_add(*at) {
-                        Some(ord) => {
-                            if ord > i64::MAX as u64 {
-                                i64::MAX as u64
-                            } else {
-                                ord
-                            }
-                        }
-                        None => i64::MAX as u64,
-                    };
+                    let ord = read_line_ord(*at);
                     let key = (read.vault.clone(), read.write.clone(), ord, holder.clone());
                     if seen.contains(&key) {
                         continue;
@@ -1107,15 +1489,16 @@ impl<'c> World<'c> {
                 }
             }
         }
-        t.reads.sort_by(read_order);
-        let mut reads: Vec<TRead> = Vec::with_capacity(t.reads.len());
-        for row in t.reads {
+        let mut sorted = std::mem::replace(&mut t.reads, Vec::new());
+        sorted.sort_by(|a, b| read_order(a, b));
+        let mut reads: Vec<TRead> = Vec::with_capacity(sorted.len());
+        for row in sorted {
             let same = match reads.last() {
                 Some(last) => {
-                    last.vault == row.vault
-                        && last.write_id == row.write_id
+                    bytes_eq(&last.vault, &row.vault)
+                        && bytes_eq(&last.write_id, &row.write_id)
                         && last.ord == row.ord
-                        && last.note_vault == row.note_vault
+                        && same_opt_bytes(&last.note_vault, &row.note_vault)
                 }
                 None => false,
             };
@@ -1128,8 +1511,7 @@ impl<'c> World<'c> {
     }
 
     /// The index of everything the world holds.
-    #[partial]
-    #[unconfined]
+    #[total]
     pub fn index(&mut self) -> Result<Index, BuildError> {
         let tables = self.tables()?;
         match tables.seal() {
@@ -1140,8 +1522,7 @@ impl<'c> World<'c> {
 }
 
 /// The index of `vaults`, given in any order with their notes in any order.
-#[partial]
-#[unconfined]
+#[total]
 pub fn build(config: &Config, vaults: &[VaultInput]) -> Result<Index, BuildError> {
     let mut world = World::new(config);
     load(&mut world, vaults)?;
@@ -1149,8 +1530,7 @@ pub fn build(config: &Config, vaults: &[VaultInput]) -> Result<Index, BuildError
 }
 
 /// Puts `vaults` into an empty world; an error when a vault or a note is given twice.
-#[partial]
-#[unconfined]
+#[total]
 pub fn load(world: &mut World<'_>, vaults: &[VaultInput]) -> Result<(), BuildError> {
     for input in vaults {
         if world.has_vault(&input.vault) {

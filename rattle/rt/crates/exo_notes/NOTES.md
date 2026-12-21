@@ -1,15 +1,18 @@
 # exo_notes_rt
 
-The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream). The
-plain modules are written in Rattle with contracts, AnTT specs and proofs.
-`build.rt` and `load.rt` are Rust-dialect ports, because they call crates whose
-roots are `.rs` files. The twin is
+The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream). Every
+module is plain Rattle, with contracts, AnTT specs and proofs. `build.rt` and
+`load.rt` depend on the native crates `exo_access_rt`, `exo_hash_rt`,
+`exo_vault_rt` and `exo_write_rt`. The twin is
 `../../../rust/crates/exo_notes/` and stays the reference. The `exo_notes_rt_test`
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds `load_root` and `vaults_on_disk`: reading a root from disk into a
-`World`. PR #127 added `build` and `World`. The first slice (PR #37) covered codes,
+This slice moves `build.rt` and `load.rt` out of the Rust dialect, onto the native
+crates. Every function of `build.rt` is `#[total]`. In `load.rt`, only the three
+functions that touch the file system are `#[unconfined]`, and what they read goes
+into the world through `#[total]` functions. The slice before it added
+`load_root` and `vaults_on_disk`. PR #127 added `build` and `World`. The first slice (PR #37) covered codes,
 integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the
 row arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
 PR #71 added the remaining index lookups. PR #84 added `Tables`, `Tables::seal`
@@ -30,8 +33,8 @@ index and the run codec it stores.
 | `src/resolve.rt` | `Resolver`: a wiki-link target to a note of one vault, by path, title, or file name | `resolve.rs` |
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
-| `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs` |
-| `src/load.rt` | `vaults_on_disk` and `load_root`, the file-system edge | `load.rs` |
+| `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables`; total copies of `exo_write`'s `implicit_author`, `same_fields` and `in_write_order` | `build.rs`, `exo_write::authors`, `exo_write::logline` |
+| `src/load.rt` | the file-system edge (`vaults_on_disk`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`) | `load.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -40,15 +43,25 @@ index and the run codec it stores.
 Text is bytes here (`&[u8]`, `Vec<u8>`), not `str`/`String`: the byte order of UTF-8
 text is `str`'s order, and the contracts speak of byte lists. The enums mirror the
 twin's dependency enums with the same variants and codes. The plain modules depend
-on Rattle's `std`. `build.rt` and `load.rt` are in the Rust dialect and call
-`exo_access`, `exo_hash`, `exo_vault` and `exo_write`, whose crate roots are `.rs`
-files, so their functions are `#[partial]` and `#[unconfined]`. The rows it builds are sealed by
-`Tables::seal`, which is plain Rattle and total. `VaultLog`, `VaultInput`,
-`NoteDoc`, `VaultState`, `VaultRows` and `World` do not implement `Debug`: native
-`Tables` is not `Debug`, and a derived `Debug` that calls a rust `Debug` impl is
-rejected unless the function is unconfined. The twin crates `exo_notes` and
-`exo_text` stay `test_deps`. No access check is ported: `build` asks
-`VaultId::parse` only whether a vault id is canonical. The visibility gate, the
+on Rattle's `std`. `build.rt` and `load.rt` also depend on `exo_access_rt`,
+`exo_hash_rt`, `exo_vault_rt` and `exo_write_rt`, which are merged and complete:
+the parsed note is `exo_vault_rt::ParsedNote`, the log entries and author records
+are `exo_write_rt`'s, and the vault id is `exo_access_rt::VaultId`. The rows the
+pass builds are sealed by `Tables::seal`. `VaultLog`, `VaultInput`, `NoteDoc`,
+`VaultState`, `VaultRows` and `World` do not implement `Debug`, because native
+`Tables` is not `Debug`. The twin crates `exo_notes`, `exo_text`, `exo_access`,
+`exo_hash`, `exo_vault` and `exo_write` are `test_deps` only: the differential tests
+build the twin's inputs and convert them field by field (`native_log`,
+`native_author`, `native_entry`). No access check is ported: `build` asks
+`VaultId::parse` only whether a vault id is canonical.
+
+`exo_write_rt` leaves `implicit_author`, `same_fields` and `in_write_order` without
+`#[total]` (its NOTES lists them as open goals), and a total function may not call
+them. `build.rt` has its own total copies, with the twin's behaviour.
+`same_fields` and `same_author` compare field by field, through `bytes_eq` and a
+rank of each enum. A derived `==` on another crate's types is not total.
+`in_write_order` merges the two sorted runs in a `for` loop of as many turns as
+entries. The visibility gate, the
 queries, and search belong to `exo_notes_gate_rt`. This crate does not touch
 `exo_notes_gate`.
 
@@ -139,9 +152,24 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   with the twin on those damaged run bytes, including the error kind. The twin's
   `BadSum` and `BadIds` also name a section; this crate's errors do not, and the
   test compares the kind only.
-- **Build.** `build`, `load` and every `World` function end when the twin crates
-  they call end. They are not `#[total]`, because those crates are unconfined.
-  There is no contract that `build` equals the twin. The differential test checks
+- **Build.** `build`, `load`, every `World` function, the vault pass
+  (`link_vault`, `possible_writes`, `Authors::place`), and the author and order
+  helpers are `#[total]`: they end, and no index, cast or arithmetic step can
+  panic. Indexes into the pass's per-note lists use `get`. Counters saturate
+  (`ignored_writes`, read-set `ord`, a note's offset into the whole index); none
+  can reach its limit before memory runs out. A count cast to `u32` goes through
+  `to_u32`, which is the count when it fits (`ensures`) and `u32::MAX` when it
+  does not. `line_no` is `k + 1`, and `shadow_no` is `i + 1` below 254 and is
+  never 0. `read_line_ord` is `2^32 + at` when that is at most `i64::MAX`, and
+  never more than `i64::MAX`. `same_text`, `same_opt_text` and `same_opt_bytes`
+  are equality.
+- **Load.** `vault_entry`, `vault_log` and `put_vault` are `#[total]`.
+  `vault_entry` says `Skipped` for a name that is not UTF-8. `vault_log` keeps the
+  log's damaged count and the walk's skipped count, counts the rejected records,
+  and adds the log's unreadable count to the edge's. `vaults_on_disk`, `read_vault`
+  and `load_root` are `#[unconfined]`, with no contract: they list directories,
+  read metadata and read files.
+- There is no contract that `build` equals the twin. The differential test checks
   that `build` and a `World` edited note by note encode to the twin's bytes, and
   that the tables, documents, titles and note bytes match. A seal error from
   `Tables::seal` is bytes; `World::index` turns those bytes into the `Rows`
@@ -292,8 +320,14 @@ differential tests against `//rust/crates/exo_notes`:
   `limit.md`, and that `person/alex` has `rejected_authors` equal to 1 and
   `ignored_writes` equal to 2, and that `org` has `unreadable` equal to 1. The
   vault ids, the skipped and unlistable counts, and the world's index match.
-  `load.rt` is unconfined, like `build.rt`. There is no contract that the loaded
-  world equals the twin's.
+  There is no contract that the loaded world equals the twin's.
+- The build and load tests build the twin's inputs (`exo_write` entries, read
+  lines and author records, `exo_access` organisations) and give the native
+  crate the same values converted field by field into `exo_write_rt` and
+  `exo_access_rt` values. The load tests open an `exo_write_rt::store::Root`
+  and an `exo_write::store::Root` on the same directory. A swap of `j > k` in
+  `possible_writes` fails `build_agrees_with_the_twin`, and a dot name read as
+  skipped in `vault_entry` fails `load_agrees_with_the_twin`.
 
 ## Open goals
 
@@ -340,6 +374,30 @@ a part not ported yet. No goal is closed by weakening a contract.
    `encode` gives the same key, ids and answers, and that the bytes are the twin's.
    There is no contract `decode (encode i) ≡ Some i`, and no contract that
    `parse_run (encode_run d)` returns `d`.
+
+10. **What the vault pass computes.** `build.rt` is total, but its contracts stop
+    at the helpers. No clause says that `possible_writes` returns one flag per
+    entry, that `in_write_order` returns a permutation of its entries, or what
+    rows `link_vault` makes from a vault. The differential tests check the rows
+    against the twin.
+11. **The file-system edge.** `vaults_on_disk`, `read_vault` and `load_root` are
+    `#[unconfined]` with no contract. Rattle's `std::fs` contracts do not tie a
+    directory listing or a read to the files on disk, so no clause could say what
+    they read. Their decisions are made in the total `vault_entry`, `vault_log`
+    and `put_vault`.
+12. **`LoadError::Write`'s text.** It is `exo_write_rt::Error`'s `Debug`, where the
+    twin's is `exo_write::Error`'s. The two differ for an IO error, because the
+    twin keeps the `std::io::Error` and `exo_write_rt` keeps its message. No test
+    reaches this error: it needs a write log that fails past what the reader
+    counts and goes on from.
+13. **The copies of `exo_write` functions.** `implicit_author`, `same_fields` and
+    `in_write_order` are copied into `build.rt` because `exo_write_rt`'s are not
+    `#[total]`. When they become total, `build.rt` should call them instead.
+14. **Counters past their type.** The twin adds `1` to `ignored_writes`, adds a
+    vault's first note id to its rows' note ids, and casts a line index to `u32`.
+    A debug build of the twin panics when one of these overflows. This crate
+    saturates. Neither can happen before memory runs out (2^32 notes, 2^64
+    writes).
 
 ## Split
 
@@ -396,7 +454,13 @@ which is what reads them.
   The differential test compares one such message. Non-ASCII escapes are open goal 6.
   The quoted name is absent from the vault list, so the ASCII rule on vault names
   does not limit this message. Both seals still agree on success or refusal.
-- No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
+- `exo_write_rt` gap (not a Rattle library gap): `implicit_author`,
+  `same_fields` and `in_write_order` are not `#[total]` there, so this crate has
+  its own copies (open goal 13). The plain port of `build.rt` and `load.rt`
+  needed no hand-written proof: the default tactic closed every goal, including
+  the clauses on `to_u32`, `line_no`, `shadow_no`, `read_line_ord`, `vault_entry`
+  and `vault_log`.
+- No Rattle library gap blocked this crate. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,
   `std.List.append_assoc`, and `omega`/`grind`. Lemmas this crate had to prove itself
