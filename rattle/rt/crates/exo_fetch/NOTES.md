@@ -15,7 +15,7 @@ depends on no other stream's `rt` crate.
 | File | What | Kind |
 |---|---|---|
 | `src/names.rt` | ref names git takes, object ids, which listed refs a mirror keeps | total, functional contracts |
-| `src/choose.rt` | which refs a mirror takes (`choose_listed`), where HEAD points (`head_for`), `prefixes` | total, functional contracts |
+| `src/choose.rt` | which refs a mirror takes (`choose_listed`), where HEAD points (`head_for`), the `ls-refs` prefixes (`prefixes`) | total; functional contracts on `choose_listed` and `head_for` |
 | `src/text.rt` | the text of `packed-refs` | total, functional contract |
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound` and `is_clone_leftover` total |
@@ -45,8 +45,11 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
 - `choose_listed`, `sound`: on `Ok`, every such ref had a name git takes
   (`specs.safe_name`, the twin of `exo_git::is_safe_ref_name`) and a well-formed id
   (`specs.is_oid`), and a detached HEAD a well-formed id (`specs.all_sound`).
-- `choose_listed`, `refused`: on `Err`, either `all_sound` is false or the refusal is
-  `Twice`: a listing is refused only for a bad name, a bad id or a name listed twice.
+- `choose_listed`, `refused`: on `Err`, either `all_sound` is false, or the refusal is
+  `Twice` and the wanted refs' names are not distinct (`¬ specs.distinct (specs.wanted
+  tracked listed)`, `distinct` being `Nodup` of the names). So a listing is refused only
+  for a bad name, a bad id or a name that really comes twice, and a sound listing with
+  distinct names is always taken (`proofs/Lib.antt`, `twice-not-distinct`).
 - `choose_listed`, `head`: on `Ok`, `(head, head_unborn, head_detached)` is
   `specs.heads_of listed`, what the listing's HEAD entries say in turn.
 - `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names (the list is
@@ -105,10 +108,11 @@ the build fail.
 
 ## Open
 
-- **Distinct names.** `apart` proves neighbouring names differ, and the library's
+- **Distinct names.** On `Ok`, `apart` proves neighbouring names differ, and the library's
   `sort_unstable` proves the list sorted by the tuple order. That every two names differ
-  follows, but proving it needs the lexicographic spec of the derived tuple order and of
-  `String::cmp`; it is not stated as a contract.
+  (`specs.distinct w.refs`) follows, but proving it needs the lexicographic spec of the
+  derived tuple order and of `String::cmp`; it is not stated as a contract. (The other
+  direction is proved: a `Twice` refusal means the names are not distinct.)
 - **What the Rust-dialect crates do.** `exo_smart`, `exo_pack` and `exo_git` have no
   functional contracts, so nothing is proved about what `ls-refs` returns, that
   `index_pack` checks a pack's hashes, that the connectivity walk is complete, or that a
@@ -118,8 +122,9 @@ the build fail.
   checks, merging packs) have no contracts on their effects: Rattle's IO contracts are
   about system calls, and these go through `std::fs`. That `packed-refs` ends up holding
   the text and that the loose refs are gone is tested, not proved.
-- `head_is_sound` and `is_clone_leftover` are total and proved safe, with no functional
-  contract; the differential tests check them against the twin.
+- `head_is_sound`, `is_clone_leftover` and `prefixes` are total and proved safe, with no
+  functional contract; the differential tests check them against the twin (`prefixes`
+  through the `ls-refs` requests the scripted tests compare).
 
 ## Differences from the twin
 
@@ -182,6 +187,7 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 ## Size
 
-The crate is about 1,850 lines of library `.rt` (1,500 without comments), 183 of spec and
-214 of proof, above the thousand lines `CONVENTIONS.md` asks for. If it grows, split the
-total core (`names`, `choose`, `text`, `merge_count`) from the IO shell.
+The crate is about 1,900 lines of library `.rt` (1,550 without comments or blank
+lines), 240 of spec, 310 of proof and 1,800 of tests. The library is above the thousand
+lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
+`text`, `merge_count`) from the IO shell.

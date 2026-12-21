@@ -7,9 +7,10 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
+    choose-choose_listed-returns-then-same-clause-refused-goal,
     update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
     repack-merge_count-returns-goal
-from Rattle.exo_fetch_rt.specs use fit, id_of, same, sum, wanted
+from Rattle.exo_fetch_rt.specs use distinct, fit, id_of, name_of, same, sum, wanted
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from native.List use drop, drop_of_length-le
 from Prim.Native.Nat use ◌^◌
@@ -20,8 +21,9 @@ from native.List use take, set
 from std.List use Perm, map
 use std.List.Perm
 from native.List use get_elem?
-from std.List use append-nil, append_assoc
-from std.Path use ap, subst, sym, ◌∙◌
+from std.List use append-nil, append_assoc, Pairwise, mem-cons_self
+from RattleGenerated.Prelude use true, Err
+from std.Path use ap, refl, subst, sym, ◌∙◌
 
 -- The sum of the first `i + 1` sizes adds the size at `i`.
 pub sum-take-next : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → sum (take (i + 1) l) ≡ sum (take i l) + x
@@ -35,6 +37,27 @@ pub ids-set : (l : List (List ℕ × List ℕ × Option (List ℕ))) (i : ℕ) (
 ids-set [] _ _ _ found = absurd (grind only found)
 ids-set (y ∷ rest) zero old p found = grind found
 ids-set (y ∷ rest) (suc i) old p found = grind (ids-set rest i old p found)
+
+-- Texts that are the same bytes are equal.
+pub same-eq : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same-eq [] [] _ = refl
+same-eq [] (_ ∷ _) is = absurd (grind only is)
+same-eq (_ ∷ _) [] is = absurd (grind only is)
+same-eq (x ∷ a) (y ∷ b) is = grind (is, same-eq a b (grind is))
+
+-- Two neighbours with the same name: the names are not distinct.
+pub twice-not-distinct : (l : List (List ℕ × List ℕ × Option (List ℕ))) (k : ℕ)
+    (x y : List ℕ × List ℕ × Option (List ℕ))
+    → get_elem? l k ≡ Some x → get_elem? l (k + 1) ≡ Some y → same x.0 y.0 ≡ true → ¬ (distinct l)
+twice-not-distinct [] _ _ _ found _ _ _ = absurd (grind only found)
+twice-not-distinct (a ∷ []) zero _ _ _ found _ _ = absurd (grind only found)
+twice-not-distinct (a ∷ b ∷ rest) zero x y at_x at_y named (Pairwise.cons apart _) =
+  let x_is : x ≡ a = grind at_x in
+  let y_is : y ≡ b = grind at_y in
+  let names : name_of a ≡ name_of b = grind (same-eq x.0 y.0 named, x_is, y_is) in
+  apart (name_of b) mem-cons_self names
+twice-not-distinct (a ∷ rest) (suc k) x y at_x at_y named (Pairwise.cons _ later) =
+  twice-not-distinct rest k x y (grind at_x) (grind at_y) named later
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, sum-take-next, ids-set)
 
@@ -73,6 +96,27 @@ choose-choose_listed-returns-clause-apart known w k x y ok at_k at_next =
   let checked : k + 1 < known.twice.i =
     grind (bound, same_refs, known.twice-test.is, known.len.ensures.value) in
   inv.3 k x y checked (grind (at_k, same_refs)) (grind (at_next, same_refs))
+
+-- A name comes twice: the two sorted neighbours are a permutation of the wanted refs, so
+-- the wanted names are not distinct.
+pub choose-choose_listed-returns-then-same-clause-refused {𝓁} :
+    choose-choose_listed-returns-then-same-clause-refused-goal {𝓁}
+choose-choose_listed-returns-then-same-clause-refused known e failed =
+  let inv = known.twice.invariant in
+  let refs = known.borrow-deref_mut.new in
+  let prev : get_elem? refs (known.twice.i - 1) ≡ Some known.element-value.value =
+    grind (known.element-value.is, known.deref-4.ensures.value) in
+  let here : get_elem? refs (known.twice.i - 1 + 1) ≡ Some known.element-value-2.value =
+    grind (known.element-value-2.is, known.deref-5.ensures.value, inv.0) in
+  let named : same known.element-value.value.0 known.element-value-2.value.0 ≡ true =
+    grind (known.same-2.ensures.value, known.if-same-2.is, known.as_bytes-2.ensures.same,
+           known.as_bytes-3.ensures.same) in
+  let moved : Perm (map name_of (wanted known.args.tracked.now known.args.listed.now)) (map name_of refs) =
+    Perm.map name_of inv.1 in
+  let not_distinct : ¬ (distinct (wanted known.args.tracked.now known.args.listed.now)) =
+    λ d. twice-not-distinct refs (known.twice.i - 1) known.element-value.value known.element-value-2.value
+           prev here named (Perm.nodup moved d) in
+  inr (known.clone-then-same.result, grind failed, not_distinct)
 
 -- The refs written are the chosen ones with their peeled ids filled in, and peeling
 -- leaves every name and id as it was: so their names and ids are a permutation of

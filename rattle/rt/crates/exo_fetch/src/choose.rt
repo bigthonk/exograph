@@ -1,8 +1,8 @@
 //! Which refs a mirror takes from what the remote listed, and where its HEAD points.
 //! Total and proved: `choose_listed` returns exactly the listed branches, tags, notes and
-//! tracked refs that have an object, each once (a permutation of the spec's `wanted`,
-//! sorted by name), and refuses a name git would not take, an id that is not one, and a
-//! name listed twice.
+//! tracked refs that have an object (a permutation of the spec's `wanted`, sorted by
+//! name), and refuses a name git would not take, an id that is not one, and a name that
+//! comes twice.
 
 use crate::names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
 
@@ -54,7 +54,9 @@ pub enum Refusal {
 /// HEAD, that the mirror keeps and that has an object, with its name and id as listed.
 /// None is lost and none is invented. Every such ref had a name git takes and a
 /// well-formed id, and HEAD is what the listing says (`specs.heads_of`). A listing is
-/// refused only when one of those checks fails (`all_sound`) or a name comes twice.
+/// refused only when one of those checks fails (`all_sound`) or two of the wanted refs
+/// have the same name (`specs.distinct` fails): so a sound listing with distinct names
+/// is always taken.
 pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Refusal>
     ensures exact {
         (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now listed.now) w.refs
@@ -68,7 +70,8 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
     }
     ensures refused {
         (e : types.choose-Refusal) → result ≡ Err e →
-          (specs.all_sound tracked.now listed.now ≡ false) ⊎ ((name : List ℕ) × (e ≡ types.Twice name))
+          (specs.all_sound tracked.now listed.now ≡ false)
+          ⊎ ((name : List ℕ) × (e ≡ types.Twice name) × ¬ (specs.distinct (specs.wanted tracked.now listed.now)))
     }
     ensures apart {
         (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →

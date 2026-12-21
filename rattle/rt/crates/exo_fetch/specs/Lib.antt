@@ -7,6 +7,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
     ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, eqb, length, not
 from native.List use drop
+from std.List use Nodup, map
 from Rattle.exo_fetch_rt.types use choose-Listed, choose-Wanted
 
 -- ---- Text
@@ -123,7 +124,8 @@ entry _ None = []
 entry name (Some id) = [ (name, id, None) ]
 
 -- The refs a mirror holds after a fetch, in the remote's order: every taken entry with
--- an object, each once, with its name and id as listed and no peeled id.
+-- an object, with its name and id as listed and no peeled id. A name listed twice gives
+-- two entries here; `choose_listed` refuses such a listing (`distinct` below).
 abbrev pub wanted : List (List ℕ) → List choose-Listed → List (List ℕ × List ℕ × Option (List ℕ))
 wanted _ [] = []
 wanted tracked (r ∷ rest) = cond (taken tracked r) (entry r.name r.oid) [] ++ wanted tracked rest
@@ -146,6 +148,14 @@ all_sound tracked (r ∷ rest) =
   cond (same r.name head_name) (head_sound r.symref_target r.oid)
     (cond (keeps tracked r.name) (safe_name r.name && id_ok r.oid) true)
     && all_sound tracked rest
+
+-- A ref's name.
+abbrev pub name_of : List ℕ × List ℕ × Option (List ℕ) → List ℕ
+name_of r = r.0
+
+-- No two refs have the same name.
+abbrev pub distinct : List (List ℕ × List ℕ × Option (List ℕ)) → Type 0
+distinct refs = Nodup (map name_of refs)
 
 -- ---- HEAD as listed: (default branch, whether it is unborn, detached object)
 
