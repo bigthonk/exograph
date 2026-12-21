@@ -1,6 +1,13 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-/** A view's frame: its title (also the document's), a line under it, and its content. */
+/** Whether a view has been shown yet: the first one, on load, does not take focus. */
+let shownBefore = false;
+
+/**
+ * A view's frame: its one h1 (the sidebar title, and the document's), a line under it,
+ * and its content, in a column of at most 1120px padded 24px, 16px below 768px (design
+ * spec, section 4). After a route change the h1 takes focus (section 7).
+ */
 export function Page({
   title,
   description,
@@ -12,18 +19,25 @@ export function Page({
   description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
-  /** Use the whole width, as the atlas does. */
+  /** Use the whole width, as the inspector does. */
   wide?: boolean;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = `${title} · Exograph`;
   }, [title]);
+  useEffect(() => {
+    if (shownBefore) heading.current?.focus();
+    shownBefore = true;
+  }, []);
   return (
-    <div className={`mx-auto w-full px-6 py-7 lg:px-10 ${wide ? '' : 'max-w-5xl'}`}>
+    <div className={`mx-auto w-full p-4 md:p-6 ${wide ? '' : 'max-w-[1120px]'}`}>
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-fg">{title}</h1>
-          {description ? <p className="mt-1 text-sm text-fg-muted">{description}</p> : null}
+          <h1 ref={heading} tabIndex={-1} className="text-xl text-fg">
+            {title}
+          </h1>
+          {description ? <p className="mt-1 text-md text-fg-muted">{description}</p> : null}
         </div>
         {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
       </header>

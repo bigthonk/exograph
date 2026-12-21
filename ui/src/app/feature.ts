@@ -16,6 +16,8 @@ export interface Feature {
   summary: string;
   /** Its route, such as `/atlas`; everything below it belongs to the view too. */
   path: string;
+  /** The second key of its `g` chord: `g` then `a` opens the Atlas (design spec, section 6). */
+  chord: string;
   icon: ComponentType<IconProps>;
   /** Loaded when first visited, so the first page stays small. */
   page: LazyExoticComponent<ComponentType>;
@@ -23,4 +25,12 @@ export interface Feature {
   commands?: readonly Command[];
   /** Commands for what was typed into the palette, such as "Search for …". */
   commandsFor?: (query: string) => Command[];
+  /** The keys the view binds (with useCharacterKeys), listed in the keyboard map. */
+  keys?: readonly KeyHint[];
+}
+
+/** One row of the keyboard map: keys pressed one after another, and what they do. */
+export interface KeyHint {
+  keys: readonly string[];
+  action: string;
 }

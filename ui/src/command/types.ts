@@ -7,6 +7,7 @@ import type { ThemePreference } from '../theme/theme-context';
 export interface CommandContext {
   navigate: (to: string) => void;
   setTheme: (preference: ThemePreference) => void;
+  openKeyboardMap: () => void;
 }
 
 /** One entry of the command palette (Cmd+K). */
@@ -14,7 +15,7 @@ export interface Command {
   /** Unique across the palette, such as `atlas.open`. */
   id: string;
   title: string;
-  /** The heading it is listed under: Go to, Search, Theme, ... */
+  /** The heading it is listed under: Go to, Search, Actions, Theme, ... */
   group: string;
   subtitle?: string;
   /** Other words it is found by. */

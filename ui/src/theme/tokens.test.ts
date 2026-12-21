@@ -1,0 +1,143 @@
+// The token sheet against the design spec (docs/ui/DESIGN.md, section 3): every colour
+// has the spec's value in both themes, every contrast pair section 3.6 lists holds at
+// the ratio it states and at least the WCAG AA minimum, and components use only the
+// spec's type sizes and spacing steps.
+
+import { describe, expect, it } from 'vitest';
+
+import spec from '../../../docs/ui/DESIGN.md?raw';
+import sheet from './tokens.css?raw';
+
+function section(from: string, to: string): string {
+  const start = spec.indexOf(from);
+  const end = spec.indexOf(to, start);
+  if (start < 0 || end < 0) throw new Error(`no section ${from}`);
+  return spec.slice(start, end);
+}
+
+/** `--name: #rrggbb;` declarations inside the first block that `selector` opens. */
+function block(selector: string): Map<string, string> {
+  const start = sheet.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`no block ${selector}`);
+  const body = sheet.slice(start, sheet.indexOf('\n}', start));
+  return new Map(
+    [...body.matchAll(/^\s*--([a-z0-9-]+):\s*(#[0-9a-f]{6});/gm)].map((m) => [
+      m[1] ?? '',
+      m[2] ?? '',
+    ]),
+  );
+}
+
+const LIGHT = block(':root');
+const DARK = new Map([...LIGHT, ...block(":root[data-theme='dark']")]);
+
+function specColours(from: string, to: string): Map<string, string> {
+  return new Map(
+    [...section(from, to).matchAll(/^\| `--([a-z0-9-]+)` \| `(#[0-9a-f]{6})` \|/gm)].map((m) => [
+      m[1] ?? '',
+      m[2] ?? '',
+    ]),
+  );
+}
+
+function luminance(hex: string): number {
+  const channel = (i: number) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function colour(theme: Map<string, string>, name: string): string {
+  const value = theme.get(name);
+  if (!value) throw new Error(`no token --${name}`);
+  return value;
+}
+
+describe('the token sheet', () => {
+  it('has every colour of the spec, at the spec value, in light and dark', () => {
+    const light = specColours('### 3.4', '### 3.5');
+    const dark = specColours('### 3.5', '### 3.6');
+    expect(light.size).toBeGreaterThan(40);
+    expect([...dark.keys()]).toEqual([...light.keys()]);
+    for (const [name, hex] of light) expect([name, LIGHT.get(name)]).toEqual([name, hex]);
+    for (const [name, hex] of dark) expect([name, DARK.get(name)]).toEqual([name, hex]);
+    // And no colour the spec does not have (section 17).
+    expect([...LIGHT.keys()].filter((name) => !light.has(name))).toEqual([]);
+  });
+
+  it('meets every contrast ratio section 3.6 states', () => {
+    const table = section('### 3.6', '## 4.');
+    let checked = 0;
+    // Text on the four chrome surfaces, one table per theme: 4.5:1.
+    for (const [theme, from, to] of [
+      [LIGHT, 'Light text on the four chrome surfaces', 'Dark text on'],
+      [DARK, 'Dark text on the four chrome surfaces', 'Paired fills'],
+    ] as const) {
+      const part = table.slice(table.indexOf(from), table.indexOf(to));
+      for (const m of part.matchAll(
+        /^\| `([a-z0-9-]+)` `#[0-9a-f]{6}` \| ([\d.]+) \| ([\d.]+) \| ([\d.]+) \| ([\d.]+) \|$/gm,
+      )) {
+        const fg = colour(theme, m[1] ?? '');
+        ['bg', 'surface', 'surface-2', 'surface-3'].forEach((bg, i) => {
+          const ratio = contrast(fg, colour(theme, bg));
+          expect([m[1], bg, ratio >= 4.5]).toEqual([m[1], bg, true]);
+          expect(ratio).toBeCloseTo(Number(m[i + 2]), 1);
+          checked += 1;
+        });
+      }
+    }
+    // Paired fills (text, 4.5:1) and non-text marks (3:1), light and dark.
+    for (const [from, to, minimum] of [
+      ['Paired fills', 'Non-text, 3:1 minimum', 4.5],
+      ['Non-text, 3:1 minimum', 'Colour is never the only carrier', 3],
+    ] as const) {
+      const part = spec.slice(spec.indexOf(from), spec.indexOf(to));
+      for (const m of part.matchAll(
+        /^\| `([a-z0-9-]+)` on `([a-z0-9-]+)` \| ([\d.]+) \| ([\d.]+) \|$/gm,
+      )) {
+        for (const [theme, stated] of [
+          [LIGHT, m[3]],
+          [DARK, m[4]],
+        ] as const) {
+          const ratio = contrast(colour(theme, m[1] ?? ''), colour(theme, m[2] ?? ''));
+          expect([m[1], m[2], ratio >= minimum]).toEqual([m[1], m[2], true]);
+          expect(ratio).toBeCloseTo(Number(stated), 1);
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(150);
+  });
+});
+
+describe('the components', () => {
+  const sources = import.meta.glob<string>(['../**/*.tsx', '!../**/*.test.tsx'], {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  });
+  const files = Object.entries(sources);
+
+  it('use only the spacing steps 4 8 12 16 20 24 32 40 48 64', () => {
+    const allowed = new Set(['0', '1', '2', '3', '4', '5', '6', '8', '10', '12', '16', 'auto']);
+    const spacing =
+      /(?<![\w-])-?(?:gap-x|gap-y|space-x|space-y|gap|px|py|pt|pb|ps|pe|pl|pr|p|mx|my|mt|mb|ms|me|ml|mr|m)-([\w.[\]/]+)/g;
+    const off = files.flatMap(([file, text]) =>
+      [...text.matchAll(spacing)]
+        // The palette sits 12vh from the top (section 5): a position, not a gap.
+        .filter((m) => !allowed.has(m[1] ?? '') && !/^\[\d+vh\]$/.test(m[1] ?? ''))
+        .map((m) => `${file}: ${m[0]}`),
+    );
+    expect(off).toEqual([]);
+  });
+
+  it('use only the type scale, never an arbitrary size', () => {
+    expect(files.filter(([, text]) => /\btext-\[\d/.test(text)).map(([file]) => file)).toEqual([]);
+  });
+});

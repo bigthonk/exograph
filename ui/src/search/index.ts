@@ -8,12 +8,13 @@ export const search: Feature = {
   title: 'Search',
   summary: 'Notes, code and history, faceted by provenance, author, vault and date.',
   path: '/search',
+  chord: 's',
   icon: SearchIcon,
   page: lazy(() => import('./SearchPage')),
   commands: [
     {
       id: 'search.open',
-      title: 'Open Search',
+      title: 'Search',
       group: 'Go to',
       keywords: ['find', 'query'],
       icon: SearchIcon,

@@ -1,7 +1,19 @@
-import { useId, useState } from 'react';
+// The states that replace the frame (design spec 8.7 and 13.11): sign-in, starting and
+// unreachable.
+
+import { useId, useState, type ReactNode } from 'react';
 
 import { Button } from '../components/Button';
-import { AlertIcon, LockIcon, LogoMark } from '../components/icons';
+import { AlertIcon, LogoMark } from '../components/icons';
+
+function Mark() {
+  return (
+    <div className="mb-6 flex items-center gap-3">
+      <LogoMark size={24} className="text-accent" />
+      <span className="text-lg font-semibold text-fg">Exograph</span>
+    </div>
+  );
+}
 
 /** Asks for a token: the tab has none, or the server refused the one it had. */
 export function SignIn({
@@ -13,25 +25,26 @@ export function SignIn({
 }) {
   const [token, setToken] = useState('');
   const id = useId();
+  const alertId = useId();
   return (
     <Centered>
-      <div className="mb-6 flex items-center gap-2.5">
-        <LogoMark size={26} className="text-accent" />
-        <span className="text-lg font-semibold tracking-tight">Exograph</span>
-      </div>
-      <h1 className="text-xl font-semibold tracking-tight">Sign in to the inspector</h1>
-      <p className="mt-2 text-sm leading-relaxed text-fg-muted">
-        On your own machine, open the link <code className="text-fg">exograph ui</code> printed: it
-        signs this tab in. On a shared server, paste the token of your own credential.
+      <Mark />
+      <h1 className="text-xl text-fg">Sign in to the inspector</h1>
+      <p className="mt-2 text-md text-fg-muted">
+        Open the link <code className="text-mono text-fg">exograph ui</code> printed, or paste your
+        credential token.
       </p>
       {rejected ? (
         <p
+          id={alertId}
           role="alert"
-          className="mt-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-fg"
+          className="mt-4 flex items-start gap-2 rounded-md border border-warning bg-warning-soft p-3 text-md text-fg"
         >
-          <AlertIcon className="mt-0.5 shrink-0 text-warning" size={16} />
-          That link or token is not valid any more. A link from an earlier run of{' '}
-          <code>exograph ui</code> stops working when it stops.
+          <AlertIcon className="mt-1 shrink-0 text-warning" size={16} />
+          <span>
+            That token was not accepted. A link from an earlier run of{' '}
+            <code className="text-mono">exograph ui</code> stops working when that run ends.
+          </span>
         </p>
       ) : null}
       <form
@@ -39,36 +52,30 @@ export function SignIn({
           event.preventDefault();
           if (token.trim()) onSignIn(token.trim());
         }}
-        className="mt-6 space-y-3"
+        className="mt-6 flex flex-col gap-3"
       >
-        <label htmlFor={id} className="block text-sm font-medium text-fg">
+        <label htmlFor={id} className="text-md font-medium text-fg">
           Token
         </label>
-        <div className="relative">
-          <LockIcon
-            size={16}
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle"
-          />
-          <input
-            id={id}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={token}
-            onChange={(event) => {
-              setToken(event.target.value);
-            }}
-            placeholder="exg_… or exgui_…"
-            className="h-10 w-full rounded-lg border border-line bg-surface pr-3 pl-9 font-mono text-sm text-fg shadow-sm outline-none placeholder:text-fg-subtle focus:border-focus focus:ring-2 focus:ring-focus/25"
-          />
+        <input
+          id={id}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={token}
+          aria-invalid={rejected || undefined}
+          aria-describedby={rejected ? alertId : undefined}
+          onChange={(event) => {
+            setToken(event.target.value);
+          }}
+          className="h-9 w-full rounded-md border border-line-control bg-surface px-3 font-mono text-mono text-fg"
+        />
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" disabled={!token.trim()}>
+            Sign in
+          </Button>
         </div>
-        <Button type="submit" variant="primary" className="w-full" disabled={!token.trim()}>
-          Sign in
-        </Button>
       </form>
-      <p className="mt-5 text-xs leading-relaxed text-fg-subtle">
-        The token stays in this tab only, and is sent to this server only.
-      </p>
     </Centered>
   );
 }
@@ -76,35 +83,35 @@ export function SignIn({
 export function Unreachable({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <Centered>
-      <div className="mb-4 grid size-11 place-items-center rounded-xl bg-danger-soft text-danger">
-        <AlertIcon />
-      </div>
-      <h1 className="text-xl font-semibold tracking-tight">The server is not answering</h1>
-      <p className="mt-2 text-sm leading-relaxed text-fg-muted">
-        Is <code className="text-fg">exograph ui</code> still running? {message}
+      <Mark />
+      <h1 className="text-xl text-fg">The server could not be reached</h1>
+      <p role="alert" className="mt-2 text-md text-fg-muted">
+        {message} Is <code className="text-mono text-fg">exograph ui</code> still running?
       </p>
-      <Button variant="primary" className="mt-6" onClick={onRetry}>
-        Try again
-      </Button>
+      <div className="mt-6 flex justify-end">
+        <Button variant="primary" onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
     </Centered>
   );
 }
 
 export function Starting() {
   return (
-    <div role="status" aria-live="polite" className="grid h-full place-items-center">
-      <div className="flex items-center gap-3 text-sm text-fg-muted">
-        <LogoMark size={22} className="animate-pulse text-accent" />
-        Connecting…
+    <div role="status" className="grid h-full place-items-center bg-bg">
+      <div className="flex items-center gap-3 text-md text-fg-muted">
+        <LogoMark size={24} className="text-accent motion-safe:animate-pulse" />
+        Opening the inspector
       </div>
     </div>
   );
 }
 
-function Centered({ children }: { children: React.ReactNode }) {
+function Centered({ children }: { children: ReactNode }) {
   return (
-    <div className="grid min-h-full place-items-center bg-bg px-4 py-12">
-      <main className="w-full max-w-sm rounded-2xl border border-line bg-surface p-8 shadow-md">
+    <div className="grid min-h-full place-items-center bg-bg p-4">
+      <main className="w-full max-w-sm rounded-xl border border-line bg-surface p-8 shadow-md">
         {children}
       </main>
     </div>

@@ -133,3 +133,10 @@ export const CompassIcon = (p: IconProps) => (
     <path d="m12.75 7.25-1.6 3.9-3.9 1.6 1.6-3.9z" />
   </Icon>
 );
+
+export const KeyboardIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.75" y="5.25" width="14.5" height="9.5" rx="1.75" />
+    <path d="M6 8.5h.01M9 8.5h.01M12 8.5h.01M15 8.5h-.01M7 11.75h6" />
+  </Icon>
+);

@@ -12,7 +12,7 @@ export function NotFound() {
         icon={<CompassIcon size={22} />}
         title="There is no view here"
         action={
-          <Link to={HOME} className="text-sm font-medium text-accent hover:underline">
+          <Link to={HOME} className="text-md font-medium text-accent hover:underline">
             Back to the Atlas
           </Link>
         }
@@ -32,7 +32,7 @@ export function RouteError() {
       ? error.message
       : String(error);
   return (
-    <div className="mx-auto max-w-xl px-6 py-16">
+    <div className="mx-auto max-w-xl p-6">
       <ErrorState
         error={new Error(`This view failed: ${message}`)}
         onRetry={() => {

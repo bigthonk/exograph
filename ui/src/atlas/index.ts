@@ -8,12 +8,13 @@ export const atlas: Feature = {
   title: 'Atlas',
   summary: 'Vaults as islands, notes and the code they cite, and every typed edge between them.',
   path: '/atlas',
+  chord: 'a',
   icon: AtlasIcon,
   page: lazy(() => import('./AtlasPage')),
   commands: [
     {
       id: 'atlas.open',
-      title: 'Open the Atlas',
+      title: 'Atlas',
       group: 'Go to',
       keywords: ['graph', 'map', 'brain'],
       icon: AtlasIcon,

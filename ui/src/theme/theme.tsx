@@ -1,67 +1,72 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { readStored, writeStored } from './storage';
 import {
   ThemeContext,
+  type MotionPreference,
   type ResolvedTheme,
   type ThemePreference,
   type ThemeValue,
 } from './theme-context';
 
-const KEY = 'exograph.theme';
+const THEME_KEY = 'exograph.theme';
+const MOTION_KEY = 'exograph.motion';
 const DARK = '(prefers-color-scheme: dark)';
+const REDUCE = '(prefers-reduced-motion: reduce)';
 
-function storedPreference(): ThemePreference {
-  try {
-    const value = window.localStorage.getItem(KEY);
-    return value === 'light' || value === 'dark' ? value : 'system';
-  } catch {
-    return 'system';
-  }
-}
-
-function systemTheme(): ResolvedTheme {
-  return window.matchMedia(DARK).matches ? 'dark' : 'light';
-}
-
-/** Applies the theme to <html>, where tokens.css and the `dark:` variant read it. */
-function applyTheme(resolved: ResolvedTheme, root: HTMLElement = document.documentElement) {
-  root.dataset['theme'] = resolved;
-  root.style.colorScheme = resolved;
-}
-
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreferenceState] = useState<ThemePreference>(storedPreference);
-  const [system, setSystem] = useState<ResolvedTheme>(systemTheme);
-
+/** Whether a media query matches, kept up to date. */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
-    const query = window.matchMedia(DARK);
+    const list = window.matchMedia(query);
     const changed = () => {
-      setSystem(query.matches ? 'dark' : 'light');
+      setMatches(list.matches);
     };
-    query.addEventListener('change', changed);
+    changed();
+    list.addEventListener('change', changed);
     return () => {
-      query.removeEventListener('change', changed);
+      list.removeEventListener('change', changed);
     };
-  }, []);
+  }, [query]);
+  return matches;
+}
 
-  const resolved: ResolvedTheme = preference === 'system' ? system : preference;
+/** Theme and motion: what the person chose, and what <html> shows (tokens.css reads it). */
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const [preference, setPreferenceState] = useState<ThemePreference>(() =>
+    readStored(THEME_KEY, ['light', 'dark', 'system'], 'system'),
+  );
+  const [motion, setMotionState] = useState<MotionPreference>(() =>
+    readStored(MOTION_KEY, ['reduce', 'full', 'system'], 'system'),
+  );
+  const systemDark = useMedia(DARK);
+  const systemReduce = useMedia(REDUCE);
+
+  const resolved: ResolvedTheme =
+    preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+  const reducedMotion = motion === 'system' ? systemReduce : motion === 'reduce';
+
   useEffect(() => {
-    applyTheme(resolved);
+    const root = document.documentElement;
+    root.dataset['theme'] = resolved;
+    root.style.colorScheme = resolved;
   }, [resolved]);
+  useEffect(() => {
+    document.documentElement.dataset['motion'] = reducedMotion ? 'reduce' : 'full';
+  }, [reducedMotion]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
-    try {
-      if (next === 'system') window.localStorage.removeItem(KEY);
-      else window.localStorage.setItem(KEY, next);
-    } catch {
-      // Storage may be off; the choice then lasts as long as the page.
-    }
+    writeStored(THEME_KEY, next, 'system');
+  }, []);
+  const setMotion = useCallback((next: MotionPreference) => {
+    setMotionState(next);
+    writeStored(MOTION_KEY, next, 'system');
   }, []);
 
   const value = useMemo<ThemeValue>(
-    () => ({ preference, resolved, setPreference }),
-    [preference, resolved, setPreference],
+    () => ({ preference, resolved, setPreference, motion, reducedMotion, setMotion }),
+    [preference, resolved, setPreference, motion, reducedMotion, setMotion],
   );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

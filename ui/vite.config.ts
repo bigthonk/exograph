@@ -14,6 +14,8 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: false,
     modulePreload: { polyfill: false },
+    // Nothing inline: the content security policy allows only the page's own files.
+    assetsInlineLimit: 0,
     reportCompressedSize: true,
   },
   server: {
@@ -34,7 +36,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    css: false,
+    // CSS is not processed in tests, except the token sheet, which tokens.test.ts reads.
+    css: { include: [/tokens\.css/] },
     restoreMocks: true,
   },
 });

@@ -18,9 +18,9 @@ function Card({
 }) {
   return (
     <section
-      className={`min-w-0 rounded-xl border border-line bg-surface p-5 shadow-sm ${className}`}
+      className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm ${className}`}
     >
-      <h2 className="mb-3 text-xs font-semibold tracking-wide text-fg-subtle uppercase">{title}</h2>
+      <h2 className="mb-3 text-sm font-semibold text-fg-muted">{title}</h2>
       {children}
     </section>
   );
@@ -39,22 +39,20 @@ function Stat({
     tone && value > 0 ? (tone === 'danger' ? 'text-danger' : 'text-warning') : 'text-fg';
   return (
     <div>
-      <dt className="text-xs text-fg-muted">{label}</dt>
-      <dd className={`mt-0.5 text-2xl font-semibold tracking-tight tabular-nums ${color}`}>
-        {value.toLocaleString()}
-      </dd>
+      <dt className="text-sm text-fg-muted">{label}</dt>
+      <dd className={`mt-1 text-2xl tabular-nums ${color}`}>{value.toLocaleString()}</dd>
     </div>
   );
 }
 
 function VaultChips({ vaults, empty }: { vaults: readonly string[]; empty: string }) {
-  if (vaults.length === 0) return <p className="text-sm text-fg-muted">{empty}</p>;
+  if (vaults.length === 0) return <p className="text-md text-fg-muted">{empty}</p>;
   return (
-    <ul className="flex flex-wrap gap-1.5">
+    <ul className="flex flex-wrap gap-2">
       {vaults.map((vault) => (
         <li
           key={vault}
-          className="rounded-md border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-fg"
+          className="rounded-sm border border-line bg-surface-2 px-2 py-1 font-mono text-mono text-fg"
         >
           {vault}
         </li>
@@ -73,7 +71,7 @@ function lag(repo: RepoStatus): string {
 function Repositories({ status }: { status: StatusResult }) {
   if (status.repos.length === 0) {
     return (
-      <p className="text-sm text-fg-muted">
+      <p className="text-md text-fg-muted">
         {status.totals.repos === 0
           ? 'No repository is configured. Add a [[repo]] table to exograph.toml.'
           : `All ${status.totals.repos} repositories are up to date.`}
@@ -81,25 +79,25 @@ function Repositories({ status }: { status: StatusResult }) {
     );
   }
   return (
-    <div className="-mx-5 overflow-x-auto">
-      <table className="w-full text-left text-sm">
+    <div className="-mx-4 overflow-x-auto">
+      <table className="w-full text-left text-md">
         <thead className="text-xs text-fg-subtle">
           <tr className="border-b border-line">
-            <th className="px-5 py-2 font-medium">Repository</th>
-            <th className="px-3 py-2 font-medium">Ref</th>
-            <th className="px-3 py-2 font-medium">Indexed</th>
-            <th className="px-5 py-2 text-right font-medium">Freshness</th>
+            <th className="px-4 py-2">Repository</th>
+            <th className="px-3 py-2">Ref</th>
+            <th className="px-3 py-2">Indexed</th>
+            <th className="px-4 py-2 text-right">Freshness</th>
           </tr>
         </thead>
         <tbody>
           {status.repos.map((repo) => (
             <tr key={`${repo.repo} ${repo.ref}`} className="border-b border-line last:border-0">
-              <td className="px-5 py-2.5 font-mono text-xs text-fg">{repo.repo}</td>
-              <td className="px-3 py-2.5 font-mono text-xs text-fg-muted">{repo.ref}</td>
-              <td className="px-3 py-2.5 font-mono text-xs text-fg-muted">
+              <td className="px-4 py-2 font-mono text-mono text-fg">{repo.repo}</td>
+              <td className="px-3 py-2 font-mono text-mono text-fg-muted">{repo.ref}</td>
+              <td className="px-3 py-2 font-mono text-mono text-fg-muted">
                 {repo.indexed ? repo.indexed.slice(0, 10) : '—'}
               </td>
-              <td className="px-5 py-2.5 text-right text-xs text-fg-muted">{lag(repo)}</td>
+              <td className="px-4 py-2 text-right text-fg-muted tabular-nums">{lag(repo)}</td>
             </tr>
           ))}
         </tbody>
@@ -122,24 +120,29 @@ export default function StatusPage() {
         </Button>
       }
     >
+      {status.error ? (
+        <div className="mb-4">
+          <ErrorState error={status.error} onRetry={status.reload} />
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card title="You">
-          <p className="font-mono text-sm text-fg">{session.caller.actor}</p>
+          <p className="font-mono text-mono text-fg">{session.caller.actor}</p>
           {session.caller.chain.length > 1 ? (
-            <p className="mt-1 text-xs text-fg-muted">
+            <p className="mt-1 text-sm text-fg-muted">
               acting for {session.caller.chain.slice(0, -1).join(' › ')}
             </p>
           ) : null}
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent-soft-fg">
+            <span className="rounded-full bg-accent-soft px-2 py-1 text-accent-soft-fg">
               {session.mode === 'local' ? 'Local, on this machine' : 'Hosted'}
             </span>
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-fg-muted">
+            <span className="rounded-full bg-surface-2 px-2 py-1 text-fg-muted">
               identity: {session.caller.identity_trust}
             </span>
             {author ? (
               <span
-                className={`rounded-full bg-surface-2 px-2 py-0.5 font-medium ${author.kind === 'human' ? 'text-author-human' : 'text-author-ai'}`}
+                className={`rounded-full bg-surface-2 px-2 py-1 ${author.kind === 'human' ? 'text-author-human' : 'text-author-ai'}`}
               >
                 writes as {author.kind}
               </span>
@@ -148,13 +151,15 @@ export default function StatusPage() {
         </Card>
         <Card title="Server">
           {status.data ? (
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-md">
               <dt className="text-fg-muted">Version</dt>
               <dd className="font-mono text-fg">{status.data.server.version}</dd>
               <dt className="text-fg-muted">Role</dt>
               <dd className="text-fg">{status.data.server.role}</dd>
               <dt className="text-fg-muted">Organisation</dt>
               <dd className="text-fg">{status.data.server.principal}</dd>
+              <dt className="text-fg-muted">Schema</dt>
+              <dd className="font-mono text-fg">{status.data.server.schema}</dd>
               <dt className="text-fg-muted">API</dt>
               <dd className="font-mono text-fg">v{session.api}</dd>
             </dl>
@@ -168,11 +173,6 @@ export default function StatusPage() {
         <Card title="Vaults you write to">
           <VaultChips vaults={session.vaults.write} empty="None: this caller cannot write." />
         </Card>
-        {status.error ? (
-          <div className="md:col-span-2">
-            <ErrorState error={status.error} onRetry={status.reload} />
-          </div>
-        ) : null}
         {status.data ? (
           <>
             <Card title="Notes" className="md:col-span-2">

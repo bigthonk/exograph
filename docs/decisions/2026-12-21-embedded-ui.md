@@ -54,7 +54,8 @@ to the data would be a second place to get access wrong.
    `https://` and exactly the request's `Host`), and refuse any other. `/mcp` and
    `/credential` keep refusing every `Origin`. Pages need no token: they hold no data,
    and every answer comes from `/api/*`. They are served with a strict content
-   security policy (no inline script, `connect-src 'self'`, `frame-ancestors 'none'`).
+   security policy, the one the design spec (`docs/ui/DESIGN.md`, section 14) sets: own
+   scripts, styles and images only, `connect-src 'self'`, `frame-ancestors 'none'`.
    The token is sent in an `Authorization` header and never in a cookie, so another
    site cannot make the browser send it.
 5. **The UI is built into the binary by the Cargo feature `ui`.** `npm run build` in

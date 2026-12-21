@@ -53,7 +53,7 @@ describe('the app shell', () => {
   it('asks for a token when the server refuses the one it had', async () => {
     renderApp(fakeClient({}, new ApiError(401, 'refused', 'unauthorized')));
     expect(await screen.findByRole('heading', { name: 'Sign in to the inspector' })).toBeVisible();
-    expect(screen.getByRole('alert')).toHaveTextContent('not valid any more');
+    expect(screen.getByRole('alert')).toHaveTextContent('not accepted');
     expect(screen.getByLabelText('Token')).toHaveAttribute('type', 'password');
   });
 
@@ -61,7 +61,7 @@ describe('the app shell', () => {
     renderApp(
       fakeClient({}, new ApiError(0, 'network', 'The Exograph server could not be reached.')),
     );
-    expect(await screen.findByText('The server is not answering')).toBeInTheDocument();
+    expect(await screen.findByText('The server could not be reached')).toBeInTheDocument();
   });
 
   it('switches theme from the sidebar and remembers it', async () => {
@@ -124,6 +124,31 @@ describe('the command palette', () => {
     expect(opener).toHaveFocus();
   });
 
+  it('lists Go to, Actions and Theme when nothing is typed', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(within(dialog).getByRole('listbox', { name: 'Commands' })).toBeInTheDocument();
+    expect(
+      within(dialog)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual([
+      'Atlas',
+      'Search',
+      'Inspector',
+      'Activity',
+      'Review',
+      'Status',
+      'Keyboard map',
+      'Light theme',
+      'Dark theme',
+      'System theme',
+    ]);
+  });
+
   it('runs a theme command', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient());
@@ -132,6 +157,105 @@ describe('the command palette', () => {
     await user.keyboard('dark theme{Enter}');
     await act(() => Promise.resolve());
     expect(document.documentElement.dataset['theme']).toBe('dark');
+  });
+});
+
+describe('the keyboard', () => {
+  it('opens the keyboard map on ?, and gives focus back on Escape', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    const help = screen.getByRole('button', { name: 'Keyboard map' });
+    help.focus();
+    await user.keyboard('?');
+    const map = screen.getByRole('dialog', { name: 'Keyboard map' });
+    expect(
+      within(map)
+        .getAllByRole('row')
+        .map((row) => row.textContent),
+    ).toEqual(expect.arrayContaining(['/Search', '?This map', 'gsSearch', 'gtStatus']));
+    expect(within(map).getByRole('switch', { name: 'Character key shortcuts' })).toHaveFocus();
+    // The frame behind it can be neither reached nor read.
+    expect(help.closest('[inert]')).not.toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(help).toHaveFocus();
+  });
+
+  it('keeps Tab inside a dialog', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await user.click(await screen.findByRole('button', { name: 'Keyboard map' }));
+    const map = screen.getByRole('dialog', { name: 'Keyboard map' });
+    const close = within(map).getByRole('button', { name: 'Close' });
+    close.focus();
+    await user.tab();
+    expect(within(map).getByRole('switch')).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+  });
+
+  it('goes to a view on g and its key, and moves focus to its heading', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient({ status: STATUS }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('gt');
+    expect(router.state.location.pathname).toBe('/status');
+    expect(await screen.findByRole('heading', { name: 'Status', level: 1 })).toHaveFocus();
+    await user.keyboard('gx');
+    expect(router.state.location.pathname).toBe('/status');
+  });
+
+  it('opens the palette on /, but not while typing', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('/');
+    const input = within(screen.getByRole('dialog')).getByRole('combobox');
+    // In the palette's own field, / and g are text.
+    await user.keyboard('g/?');
+    expect(input).toHaveValue('g/?');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('turns character keys off from the keyboard map, and remembers it', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('?');
+    await user.click(screen.getByRole('switch', { name: 'Character key shortcuts' }));
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    expect(window.localStorage.getItem('exograph.shortcuts')).toBe('off');
+    await user.keyboard('{Escape}');
+    await user.keyboard('gs?/');
+    expect(router.state.location.pathname).toBe('/atlas');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Cmd+K always works.
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+  });
+
+  it('sets motion from the keyboard map', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(document.documentElement.dataset['motion']).toBe('full');
+    await user.keyboard('?');
+    await user.selectOptions(screen.getByLabelText('Motion'), 'reduce');
+    expect(document.documentElement.dataset['motion']).toBe('reduce');
+    expect(window.localStorage.getItem('exograph.motion')).toBe('reduce');
+  });
+
+  it('opens the keyboard map from the palette', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient());
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}keyboard{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Keyboard map' })).toBeInTheDocument();
+    // And Cmd+K from the map swaps it for the palette.
+    await user.keyboard('{Control>}k{/Control}');
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Keyboard map' })).not.toBeInTheDocument();
   });
 });
 

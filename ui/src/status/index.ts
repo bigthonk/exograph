@@ -8,12 +8,13 @@ export const status: Feature = {
   title: 'Status',
   summary: 'Who you are here, what you reach, and how current the index is.',
   path: '/status',
+  chord: 't',
   icon: StatusIcon,
   page: lazy(() => import('./StatusPage')),
   commands: [
     {
       id: 'status.open',
-      title: 'Open Status',
+      title: 'Status',
       group: 'Go to',
       keywords: ['health', 'index', 'vaults', 'identity', 'whoami'],
       icon: StatusIcon,

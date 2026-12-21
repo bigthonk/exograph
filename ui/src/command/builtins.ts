@@ -1,11 +1,21 @@
-import { MonitorIcon, MoonIcon, SunIcon } from '../components/icons';
+import { KeyboardIcon, MonitorIcon, MoonIcon, SunIcon } from '../components/icons';
 import type { Command } from './types';
 
-/** Commands that belong to no view. */
+/** Commands that belong to no view, in the palette's order: Actions, then Theme. */
 export const BUILTIN_COMMANDS: readonly Command[] = [
   {
+    id: 'help.keys',
+    title: 'Keyboard map',
+    group: 'Actions',
+    keywords: ['shortcuts', 'keys', 'help', 'motion'],
+    icon: KeyboardIcon,
+    run: ({ openKeyboardMap }) => {
+      openKeyboardMap();
+    },
+  },
+  {
     id: 'theme.light',
-    title: 'Use the light theme',
+    title: 'Light theme',
     group: 'Theme',
     keywords: ['appearance', 'colour', 'color'],
     icon: SunIcon,
@@ -15,7 +25,7 @@ export const BUILTIN_COMMANDS: readonly Command[] = [
   },
   {
     id: 'theme.dark',
-    title: 'Use the dark theme',
+    title: 'Dark theme',
     group: 'Theme',
     keywords: ['appearance', 'colour', 'color', 'night'],
     icon: MoonIcon,
@@ -25,9 +35,9 @@ export const BUILTIN_COMMANDS: readonly Command[] = [
   },
   {
     id: 'theme.system',
-    title: 'Follow the system theme',
+    title: 'System theme',
     group: 'Theme',
-    keywords: ['appearance', 'auto'],
+    keywords: ['appearance', 'auto', 'follow'],
     icon: MonitorIcon,
     run: ({ setTheme }) => {
       setTheme('system');

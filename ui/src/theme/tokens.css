@@ -1,132 +1,152 @@
 /*
- * Exograph's design tokens. Components use the semantic names (bg-surface, text-fg-muted,
- * border-line, text-prov-stated, ...), never raw colours, so light and dark come from
- * here alone. The light values are the default; dark applies when the system asks for
- * it and no choice was made, or when [data-theme='dark'] is set (theme.tsx sets it from
- * the person's choice). Every text colour meets WCAG AA on the surfaces it is used on.
+ * Exograph's design tokens that change with the theme or the motion choice, as
+ * docs/ui/DESIGN.md section 3 sets them; the fixed scales (type, space, radius, easing)
+ * are the @theme block of styles.css. Raw values live in these two files alone:
+ * components use the semantic names (bg-surface, text-fg-muted, border-line-control,
+ * text-prov-stated, ...). Light is the default. theme.tsx writes the resolved theme to
+ * data-theme on <html>, and the resolved motion choice to data-motion. tokens.test.ts
+ * checks every colour against the spec and the contrast pairs of section 3.6.
  */
 
 :root {
   color-scheme: light;
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --surface-3: #e7eaef;
-  --line: #e2e5eb;
-  --line-strong: #cdd2db;
-  --fg: #12141a;
-  --fg-muted: #555c6b;
-  --fg-subtle: #7b8291;
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-fg: #ffffff;
-  --accent-soft: #eef0ff;
-  --accent-soft-fg: #3730a3;
-  --focus: #6366f1;
-  --danger: #c81e47;
-  --danger-soft: #fff0f3;
-  --warning: #a15c07;
-  --warning-soft: #fff7e6;
-  --success: #0f7a4f;
-  --success-soft: #e9f8f1;
 
-  /* Provenance of a note line (contract 4.2) and who wrote it (7.6). */
-  --prov-stated: #0f7a4f;
-  --prov-inferred: #9a5b00;
-  --prov-hunch: #a21caf;
-  --author-human: #0e6ba8;
-  --author-ai: #6d28d9;
-  /* Drift of a code:// anchor (4.3). */
-  --drift-changed: #a15c07;
-  --drift-gone: #c81e47;
-
+  /* 3.2 Elevation */
   --shadow-sm: 0 1px 2px rgb(16 18 27 / 0.06);
   --shadow-md: 0 4px 16px -4px rgb(16 18 27 / 0.12), 0 2px 4px rgb(16 18 27 / 0.04);
   --shadow-lg: 0 24px 64px -16px rgb(16 18 27 / 0.28), 0 4px 12px rgb(16 18 27 / 0.08);
   --overlay: rgb(15 17 23 / 0.36);
 
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* 3.3 Motion */
   --duration-fast: 120ms;
   --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --duration-live: 480ms;
+
+  /* 3.4 Colour: light */
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --surface-3: #e4e8ee;
+  --line: #d5dae3;
+  --line-control: #767f8d;
+  --mark-bg: #f3e2b3;
+  --mark-fg: #12141a;
+  --fg: #12141a;
+  --fg-muted: #3f4754;
+  --fg-subtle: #545c6a;
+  --accent: #4338ca;
+  --accent-hover: #3730a3;
+  --accent-fg: #ffffff;
+  --accent-soft: #eef0ff;
+  --accent-soft-fg: #312e81;
+  --focus: #4338ca;
+  --danger: #b4233a;
+  --danger-soft: #fff1f3;
+  --warning: #8a4f00;
+  --warning-soft: #fff6e8;
+  --success: #0c6a45;
+  --success-soft: #e8f7ef;
+  --prov-stated: #0c6a45;
+  --prov-inferred: #8a4f00;
+  --prov-hunch: #86198f;
+  --author-human: #0b5f96;
+  --author-ai: #5b21b6;
+  --drift-none: #0c6a45;
+  --drift-changed: #8a4f00;
+  --drift-gone: #b4233a;
+  --drift-unresolved: #545c6a;
+  --sea: #d7e3e8;
+  --land: #f7f1e4;
+  --coast: #3d5c68;
+  --vault-org: #3d5163;
+  --vault-team: #0f5f56;
+  --vault-person: #6b3d8f;
+  --vault-agent: #1e4f86;
+  --edge-relation: #3d5163;
+  --edge-citation: #6b5428;
+  --edge-anchor: #0c6a45;
+  --edge-evidence: #5b21b6;
+  --edge-supersedes: #8a4f00;
+  --firing: #0b6e7a;
+  --hit: #8a4f00;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-    --bg: #0a0c10;
-    --surface: #111419;
-    --surface-2: #171b22;
-    --surface-3: #1f242d;
-    --line: #232832;
-    --line-strong: #323946;
-    --fg: #e9ebf0;
-    --fg-muted: #a3aab9;
-    --fg-subtle: #737b8c;
-    --accent: #8b8dff;
-    --accent-hover: #a5a7ff;
-    --accent-fg: #0b0c1a;
-    --accent-soft: #1c1e3a;
-    --accent-soft-fg: #c7c8ff;
-    --focus: #8b8dff;
-    --danger: #ff6b8b;
-    --danger-soft: #2b1219;
-    --warning: #f5b453;
-    --warning-soft: #2a1f0d;
-    --success: #4ad295;
-    --success-soft: #0e2219;
-    --prov-stated: #4ad295;
-    --prov-inferred: #f5b453;
-    --prov-hunch: #e879f9;
-    --author-human: #5cb8f5;
-    --author-ai: #b394ff;
-    --drift-changed: #f5b453;
-    --drift-gone: #ff6b8b;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.6), 0 2px 4px rgb(0 0 0 / 0.3);
-    --shadow-lg: 0 24px 64px -16px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4);
-    --overlay: rgb(0 0 0 / 0.6);
-  }
-}
-
+/* 3.5 Colour: dark */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0a0c10;
-  --surface: #111419;
-  --surface-2: #171b22;
-  --surface-3: #1f242d;
-  --line: #232832;
-  --line-strong: #323946;
-  --fg: #e9ebf0;
-  --fg-muted: #a3aab9;
-  --fg-subtle: #737b8c;
-  --accent: #8b8dff;
-  --accent-hover: #a5a7ff;
-  --accent-fg: #0b0c1a;
-  --accent-soft: #1c1e3a;
-  --accent-soft-fg: #c7c8ff;
-  --focus: #8b8dff;
-  --danger: #ff6b8b;
-  --danger-soft: #2b1219;
-  --warning: #f5b453;
-  --warning-soft: #2a1f0d;
-  --success: #4ad295;
-  --success-soft: #0e2219;
-  --prov-stated: #4ad295;
-  --prov-inferred: #f5b453;
-  --prov-hunch: #e879f9;
-  --author-human: #5cb8f5;
-  --author-ai: #b394ff;
-  --drift-changed: #f5b453;
-  --drift-gone: #ff6b8b;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.6), 0 2px 4px rgb(0 0 0 / 0.3);
   --shadow-lg: 0 24px 64px -16px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4);
   --overlay: rgb(0 0 0 / 0.6);
+  --bg: #0b0d11;
+  --surface: #12151b;
+  --surface-2: #181c24;
+  --surface-3: #21262f;
+  --line: #2a303a;
+  --line-control: #7a8494;
+  --mark-bg: #4a3d18;
+  --mark-fg: #eef0f4;
+  --fg: #eef0f4;
+  --fg-muted: #c2c8d4;
+  --fg-subtle: #9aa3b2;
+  --accent: #a5a7ff;
+  --accent-hover: #c0c1ff;
+  --accent-fg: #0b0c1a;
+  --accent-soft: #1c1e3a;
+  --accent-soft-fg: #d4d5ff;
+  --focus: #a5a7ff;
+  --danger: #ff7a96;
+  --danger-soft: #2c141b;
+  --warning: #f0b45a;
+  --warning-soft: #2a210f;
+  --success: #4ad295;
+  --success-soft: #0e2219;
+  --prov-stated: #4ad295;
+  --prov-inferred: #f0b45a;
+  --prov-hunch: #e879f9;
+  --author-human: #6ec0f5;
+  --author-ai: #c0a4ff;
+  --drift-none: #4ad295;
+  --drift-changed: #f0b45a;
+  --drift-gone: #ff7a96;
+  --drift-unresolved: #9aa3b2;
+  --sea: #0e1418;
+  --land: #1a1814;
+  --coast: #8aa4ae;
+  --vault-org: #9bb0c2;
+  --vault-team: #5dcdc0;
+  --vault-person: #d0a6ea;
+  --vault-agent: #8ebcf0;
+  --edge-relation: #9bb0c2;
+  --edge-citation: #d4bc86;
+  --edge-anchor: #4ad295;
+  --edge-evidence: #c0a4ff;
+  --edge-supersedes: #f0b45a;
+  --firing: #4fd0dc;
+  --hit: #f0b45a;
 }
 
+/* Before the script has run and set data-theme, a dark system gets a dark page, not a flash. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0b0d11;
+  }
+}
+
+/* Section 10: reduced motion, from the system or the Motion switch. */
+:root[data-motion='reduce'] {
+  --duration-fast: 0ms;
+  --duration-base: 0ms;
+  --duration-slow: 0ms;
+  --duration-live: 0ms;
+}
 @media (prefers-reduced-motion: reduce) {
-  :root {
+  :root:not([data-motion]) {
     --duration-fast: 0ms;
     --duration-base: 0ms;
+    --duration-slow: 0ms;
+    --duration-live: 0ms;
   }
 }

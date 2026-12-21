@@ -1,16 +1,17 @@
-// The signed-in frame: the sidebar of views, the top bar, the command palette, and the
-// current view.
+// The signed-in frame (design spec, section 4): the skip link, the sidebar of views (a
+// tab bar below 768px), the top bar, the current view, and the two overlays the frame
+// owns: the command palette and the keyboard map.
 
 import { Suspense, useCallback, useMemo, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { BUILTIN_COMMANDS } from '../command/builtins';
 import { CommandPalette } from '../command/CommandPalette';
 import type { Command, CommandContext } from '../command/types';
-import { useCommandHotkey } from '../command/useHotkey';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
 import {
+  KeyboardIcon,
   LogoMark,
   LogOutIcon,
   MonitorIcon,
@@ -19,42 +20,25 @@ import {
   SunIcon,
 } from '../components/icons';
 import { LoadingState } from '../components/states';
+import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
+import { KeyboardMap } from '../keyboard/KeyboardMap';
+import { SEARCH_FIELD } from '../keyboard/keys';
+import { useFrameKeys } from '../keyboard/useFrameKeys';
+import { readStored, writeStored } from '../theme/storage';
 import { useTheme } from '../theme/theme-context';
 import type { ThemePreference } from '../theme/theme-context';
 import { FEATURES } from './features';
 import { useReadySession, useSession } from './session-context';
 
-/** The views, below the top bar on narrow screens, where the sidebar is hidden. */
-function TabBar() {
-  return (
-    <nav
-      aria-label="Views"
-      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface px-2 py-1.5 md:hidden"
-    >
-      {FEATURES.map((feature) => {
-        const Icon = feature.icon;
-        return (
-          <NavLink
-            key={feature.id}
-            to={feature.path}
-            className={({ isActive }) =>
-              `flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium ${
-                isActive ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg-muted hover:text-fg'
-              }`
-            }
-          >
-            <Icon size={15} />
-            {feature.title}
-          </NavLink>
-        );
-      })}
-    </nav>
-  );
-}
+const SHORTCUTS_KEY = 'exograph.shortcuts';
+
+/** The current view: accent-soft, a 2px accent bar on its leading edge, weight 600. */
+const CURRENT =
+  'bg-accent-soft text-accent-soft-fg font-semibold before:absolute before:rounded-full before:bg-accent';
 
 function Sidebar() {
   return (
-    <nav aria-label="Views" className="flex flex-col gap-0.5 p-3">
+    <nav aria-label="Views" className="flex flex-col gap-1 p-3">
       {FEATURES.map((feature) => {
         const Icon = feature.icon;
         return (
@@ -63,15 +47,45 @@ function Sidebar() {
             to={feature.path}
             title={feature.summary}
             className={({ isActive }) =>
-              `group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-(--duration-fast) ${
+              `relative flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-md transition-colors duration-(--duration-fast) ${
                 isActive
-                  ? 'bg-accent-soft text-accent-soft-fg'
-                  : 'text-fg-muted hover:bg-surface-2 hover:text-fg'
+                  ? `${CURRENT} before:inset-y-2 before:start-0 before:w-0.5`
+                  : 'font-medium text-fg-muted hover:bg-surface-2 hover:text-fg'
               }`
             }
           >
             <Icon />
             <span>{feature.title}</span>
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** The same views, under the top bar on narrow screens, where the sidebar is hidden. */
+function TabBar() {
+  return (
+    <nav
+      aria-label="Views"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface p-2 md:hidden"
+    >
+      {FEATURES.map((feature) => {
+        const Icon = feature.icon;
+        return (
+          <NavLink
+            key={feature.id}
+            to={feature.path}
+            className={({ isActive }) =>
+              `relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-3 py-1 text-sm ${
+                isActive
+                  ? `${CURRENT} before:inset-x-2 before:bottom-0 before:h-0.5`
+                  : 'font-medium text-fg-muted hover:text-fg'
+              }`
+            }
+          >
+            <Icon size={16} />
+            {feature.title}
           </NavLink>
         );
       })}
@@ -91,7 +105,7 @@ function ThemeSwitch() {
     <div
       role="radiogroup"
       aria-label="Theme"
-      className="flex rounded-lg border border-line bg-surface-2 p-0.5"
+      className="flex gap-1 rounded-md border border-line-control bg-surface-2 p-1"
     >
       {THEMES.map(({ value, label, Icon }) => (
         <button
@@ -104,45 +118,40 @@ function ThemeSwitch() {
           onClick={() => {
             setPreference(value);
           }}
-          className={`grid size-7 place-items-center rounded-md transition-colors duration-(--duration-fast) ${
-            preference === value ? 'bg-surface text-fg shadow-sm' : 'text-fg-subtle hover:text-fg'
+          className={`grid size-7 place-items-center rounded-sm transition-colors duration-(--duration-fast) ${
+            preference === value ? 'bg-surface text-fg shadow-sm' : 'text-fg-muted hover:text-fg'
           }`}
         >
-          <Icon size={15} />
-          <span className="sr-only">{label}</span>
+          <Icon size={16} />
         </button>
       ))}
     </div>
   );
 }
 
+/** Who is signed in: the actor's name, local or hosted, and how many vaults it reads. */
 function Identity() {
   const session = useReadySession();
   const { signOut } = useSession();
   const name = session.caller.actor.replace(/^(person|agent):/, '');
+  const vaults = session.vaults.read.length;
   return (
-    <div className="flex items-center gap-2">
-      {/* Hidden from sight on narrow screens, never from assistive technology. */}
-      <div className="sr-only text-right sm:not-sr-only">
-        <p className="text-sm leading-tight font-medium text-fg" title={session.caller.actor}>
+    <div className="flex items-center gap-3">
+      <div className="text-right">
+        <p className="text-md font-medium text-fg" title={session.caller.actor}>
           {name}
         </p>
-        <p className="text-[11px] leading-tight text-fg-subtle">
-          {session.mode === 'local' ? 'local' : 'hosted'} · {session.vaults.read.length} vaults
+        {/* Hidden from sight on narrow screens, never from assistive technology. */}
+        <p className="sr-only text-xs text-fg-subtle sm:not-sr-only">
+          {session.mode} · {vaults} {vaults === 1 ? 'vault' : 'vaults'}
         </p>
-      </div>
-      <div
-        aria-hidden="true"
-        className="grid size-8 place-items-center rounded-full bg-accent-soft text-sm font-semibold text-accent-soft-fg uppercase"
-      >
-        {name.charAt(0)}
       </div>
       {session.mode === 'hosted' ? (
         <button
           type="button"
           onClick={signOut}
           title="Sign out of this tab"
-          className="grid size-8 place-items-center rounded-lg text-fg-subtle hover:bg-surface-2 hover:text-fg"
+          className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
           <LogOutIcon size={16} />
           <span className="sr-only">Sign out</span>
@@ -152,14 +161,55 @@ function Identity() {
   );
 }
 
+function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => readStored(key, ['on', 'off'], 'on') === 'on');
+  const set = useCallback(
+    (next: boolean) => {
+      setOn(next);
+      writeStored(key, next ? 'on' : 'off', 'on');
+    },
+    [key],
+  );
+  return [on, set];
+}
+
 export function Shell() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { setPreference } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [characterKeys, setCharacterKeys] = useStoredSwitch(SHORTCUTS_KEY);
+  const overlayOpen = paletteOpen || mapOpen;
+
   const togglePalette = useCallback(() => {
+    setMapOpen(false);
     setPaletteOpen((open) => !open);
   }, []);
-  useCommandHotkey(togglePalette);
+  const openKeyboardMap = useCallback(() => {
+    setPaletteOpen(false);
+    setMapOpen(true);
+  }, []);
+
+  useFrameKeys({
+    characterKeys,
+    overlayOpen,
+    onPalette: togglePalette,
+    onSlash: () => {
+      const field = document.querySelector<HTMLElement>(`#main [${SEARCH_FIELD}]`);
+      if (field && pathname.startsWith('/search')) field.focus();
+      else setPaletteOpen(true);
+    },
+    onHelp: openKeyboardMap,
+    chords: Object.fromEntries(
+      FEATURES.map((f) => [
+        f.chord,
+        () => {
+          void navigate(f.path);
+        },
+      ]),
+    ),
+  });
 
   const commands = useMemo<Command[]>(
     () => [...FEATURES.flatMap((f) => f.commands ?? []), ...BUILTIN_COMMANDS],
@@ -175,47 +225,63 @@ export function Shell() {
         void navigate(to);
       },
       setTheme: setPreference,
+      openKeyboardMap,
     }),
-    [navigate, setPreference],
+    [navigate, setPreference, openKeyboardMap],
+  );
+  const keyboard = useMemo<KeyboardValue>(
+    () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap }),
+    [characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap],
   );
 
   return (
-    <div className="flex h-full">
-      {/* While the palette is open, the page behind it can be neither reached nor read. */}
-      <div className="flex min-w-0 flex-1" inert={paletteOpen}>
+    <KeyboardContext.Provider value={keyboard}>
+      {/* While an overlay is open, the frame behind it can be neither reached nor read. */}
+      <div className="flex h-full" inert={overlayOpen}>
         <a
           href="#main"
-          className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+          className="sr-only rounded-md bg-surface px-3 py-2 text-md text-fg shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
         >
           Skip to content
         </a>
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
-          <div className="flex h-14 items-center gap-2.5 border-b border-line px-5">
+        <aside className="z-10 hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
             <LogoMark size={22} className="text-accent" />
-            <span className="text-[15px] font-semibold tracking-tight">Exograph</span>
+            <span className="text-lg font-semibold text-fg">Exograph</span>
           </div>
           <Sidebar />
-          <div className="mt-auto border-t border-line p-4 text-[11px] leading-relaxed text-fg-subtle">
+          <p className="mt-auto border-t border-line p-4 text-sm text-fg-subtle">
             Every line here carries who wrote it, for whom, and on what evidence.
-          </div>
+          </p>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface/80 px-4 backdrop-blur lg:px-6">
+          <header className="z-10 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
             <button
               type="button"
               onClick={togglePalette}
               aria-haspopup="dialog"
               aria-keyshortcuts="Meta+K Control+K"
-              className="flex h-9 w-full max-w-md items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg-subtle transition-colors duration-(--duration-fast) hover:border-line-strong hover:text-fg-muted"
+              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
             >
-              <SearchIcon size={16} />
-              <span className="flex-1 text-left">Search or jump to…</span>
+              <SearchIcon size={16} className="shrink-0" />
+              <span className="flex-1 truncate text-left">Search or jump to…</span>
               <span className="hidden items-center gap-1 sm:flex">
                 <Kbd>{modKeyLabel()}</Kbd>
                 <Kbd>K</Kbd>
               </span>
             </button>
             <div className="ml-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={openKeyboardMap}
+                aria-haspopup="dialog"
+                aria-keyshortcuts={characterKeys ? 'Shift+?' : undefined}
+                title="Keyboard map"
+                className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
+              >
+                <KeyboardIcon />
+                <span className="sr-only">Keyboard map</span>
+              </button>
               <div className="hidden sm:block">
                 <ThemeSwitch />
               </div>
@@ -223,10 +289,10 @@ export function Shell() {
             </div>
           </header>
           <TabBar />
-          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
             <Suspense
               fallback={
-                <div className="mx-auto max-w-5xl px-10 py-10">
+                <div className="mx-auto w-full max-w-[1120px] p-4 md:p-6">
                   <LoadingState label="Loading the view" />
                 </div>
               }
@@ -245,6 +311,14 @@ export function Shell() {
         commandsFor={commandsFor}
         context={context}
       />
-    </div>
+      {mapOpen ? (
+        <KeyboardMap
+          features={FEATURES}
+          onClose={() => {
+            setMapOpen(false);
+          }}
+        />
+      ) : null}
+    </KeyboardContext.Provider>
   );
 }

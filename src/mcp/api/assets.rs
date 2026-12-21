@@ -55,13 +55,12 @@ fn has_index(files: &[File]) -> bool {
     files.iter().any(|f| f.path == "/index.html")
 }
 
-/// The policy of every page of the built UI: its own scripts only, styles from its own
-/// files (and the `style` attributes a renderer sets), images and fonts inline or its
-/// own, requests to this server only, no plugins, never in a frame.
+/// The policy of every page of the built UI, as the design spec (docs/ui/DESIGN.md,
+/// section 14) sets it: its own scripts, styles and images only, requests to this server
+/// only, never in a frame.
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-     connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; \
-     form-action 'self'; frame-ancestors 'none'";
+     style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; \
+     base-uri 'none'";
 
 /// The policy of [`NOT_BUILT`]: no script at all, its one inline style sheet.
 const NOT_BUILT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
@@ -393,9 +392,15 @@ mod tests {
             );
             assert_eq!(header_of(&response, "referrer-policy"), Some("no-referrer"));
         }
-        assert!(CONTENT_SECURITY_POLICY.contains("script-src 'self';"));
-        assert!(!CONTENT_SECURITY_POLICY.contains("unsafe-eval"));
-        assert!(CONTENT_SECURITY_POLICY.contains("frame-ancestors 'none'"));
+        assert!(!CONTENT_SECURITY_POLICY.contains("unsafe"));
+    }
+
+    #[test]
+    fn the_content_security_policy_is_the_one_the_design_spec_sets() {
+        let spec = include_str!("../../../docs/ui/DESIGN.md");
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let stated = format!("Content security policy: `{}`.", words(CONTENT_SECURITY_POLICY));
+        assert!(words(spec).contains(&stated), "{stated}");
     }
 
     #[test]

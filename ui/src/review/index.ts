@@ -8,12 +8,13 @@ export const review: Feature = {
   title: 'Review',
   summary: 'Lines without provenance or evidence, and anchors whose code has drifted.',
   path: '/review',
+  chord: 'r',
   icon: InboxIcon,
   page: lazy(() => import('./ReviewPage')),
   commands: [
     {
       id: 'review.open',
-      title: 'Open the Review inbox',
+      title: 'Review',
       group: 'Go to',
       keywords: ['defects', 'drift', 'triage', 'inbox'],
       icon: InboxIcon,
