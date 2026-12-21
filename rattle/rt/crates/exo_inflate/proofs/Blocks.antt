@@ -1,0 +1,98 @@
+-- The turns of the blocks' loop (specs/Deflate.antt, `next_block`), and that each block only
+-- adds to the output.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌≤◌
+from Rattle.exo_inflate_rt.crate.proofs.Grows use Lengthens, grows-next_symbol, looping-grows, state
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use same_or_not
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use loop-starts, then_gave
+from Rattle.exo_inflate_rt.specs.Bits use number
+from Rattle.exo_inflate_rt.specs.Deflate use block, header, next_block, next_symbol, stored, symbols
+from Rattle.exo_inflate_rt.specs.Parser use Turn, again, and_then, done, require, skip, times, if◌then◌else◌, ◌==◌
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- a turn, step by step
+
+pub next-no-last : {S U : List ℕ} → number 1 U ≡ none → next_block S U ≡ none
+unfolding next_block and_then
+next-no-last e = rw e refl
+
+mod _ {S U U1 : List ℕ} {last : ℕ} (e1 : number 1 U ≡ some (last, U1)) where
+  unfolding next_block and_then
+
+  pub next-no-kind : number 2 U1 ≡ none → next_block S U ≡ none
+  next-no-kind e = rw (e1, e) refl
+
+  mod _ {U2 : List ℕ} {kind : ℕ} (e2 : number 2 U1 ≡ some (kind, U2)) where
+    pub next-no-block : block kind S U2 ≡ none → next_block S U ≡ none
+    next-no-block e = rw (e1, e2, e) refl
+
+    pub next-block : {x r : List ℕ} → block kind S U2 ≡ some (x, r)
+        → next_block S U ≡ some (if last == 1 then done x else again x, r)
+    next-block e = rw (e1, e2, e) refl
+
+pub state-if : {x : List ℕ} (c : Bool) → state (if c then done x else again x) ≡ x
+unfolding if◌then◌else◌
+state-if true = refl
+state-if false = refl
+
+pub if-last : {x : List ℕ} {last : ℕ} → last ≡ 1 → (if last == 1 then done x else again x) ≡ done x
+unfolding if◌then◌else◌
+if-last is = rw is refl
+
+pub if-more : {x : List ℕ} {last : ℕ} → (last ≡ 1 → ⊥) → (if last == 1 then done x else again x) ≡ again x
+unfolding if◌then◌else◌
+if-more {last = last} ne = rw ((eqb-eq-false_iff last 1).1 ne) refl
+
+-- ---- each block only adds to the output
+
+stored-grows : (s input : List ℕ) (found : List ℕ × List ℕ) → stored s input ≡ some found
+    → length s ≤ length found.0
+unfolding stored and_then
+stored-grows s input found is =
+    let (_, r1, _, k1) = then_gave (skip (length input % 8) input) _ found is in
+    let (len, r2, _, k2) = then_gave (number 16 r1) _ found k1 in
+    let (nlen, r3, _, k3) = then_gave (number 16 r2) _ found k2 in
+    let (_, r4, _, k4) = then_gave (require (len + nlen == 65535) r3) _ found k3 in
+    let (bytes, r5, _, k5) = then_gave (times len (number 8) r4) _ found k4 in
+    let f : (s ++ bytes, r5) ≡ found = cc k5 in
+    rw (← f, length-append s bytes) omega
+
+symbols-grows : (L D s input : List ℕ) (found : List ℕ × List ℕ) → symbols L D s input ≡ some found
+    → length s ≤ length found.0
+symbols-grows L D s input found is =
+    looping-grows (next_symbol L D) (grows-next_symbol L D) (loop-starts _ s input) found is
+
+pub block-grows : (kind : ℕ) (s input : List ℕ) (found : List ℕ × List ℕ) → block kind s input ≡ some found
+    → length s ≤ length found.0
+unfolding block if◌then◌else◌ and_then
+block-grows kind s input found is = elim (same_or_not kind 0) [
+  | inl k0 ↦ stored-grows s input found (rw k0 at is)
+  | inr n0 ↦ elim (same_or_not kind 1) [
+    | inl k1 ↦ symbols-grows _ _ s input found (rw ((eqb-eq-false_iff kind 0).1 n0, k1) at is)
+    | inr n1 ↦ elim (same_or_not kind 2) [
+      | inl k2 ↦
+          let (codes, r, _, k) =
+            then_gave (header input) _ found (rw ((eqb-eq-false_iff kind 0).1 n0, (eqb-eq-false_iff kind 1).1 n1, k2) at is) in
+          symbols-grows codes.0 codes.1 s r found k
+      | inr n2 ↦
+          let bad = rw ((eqb-eq-false_iff kind 0).1 n0, (eqb-eq-false_iff kind 1).1 n1,
+                        (eqb-eq-false_iff kind 2).1 n2) at is in
+          absurd cc
+    ]
+  ]
+]
+
+pub grows-next_block : Lengthens next_block
+unfolding next_block and_then
+grows-next_block s input found is =
+    let (last, r1, _, k1) = then_gave (number 1 input) _ found is in
+    let (kind, r2, _, k2) = then_gave (number 2 r1) _ found k1 in
+    let (x, r3, b, k3) = then_gave (block kind s r2) _ found k2 in
+    let f : (if last == 1 then done x else again x, r3) ≡ found = cc k3 in
+    rw (← f, state-if {x = x} (last == 1)) (block-grows kind s r2 (x, r3) b)

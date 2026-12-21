@@ -1,0 +1,599 @@
+-- The goals of src/code.rt: the shape of a list of lengths, and a decoder that holds each
+-- symbol's word as specs/Huffman.antt gives it.
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod Codes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from RattleLanguage.Target use address_space
+from Rattle.exo_inflate_rt.crate.proofs.Building use
+    bl_count-zero, count-nil, count-take-other, count-take-same, get_or-zeros, next_code-suc, next_code-zero,
+    hit, miss, read, rev-step, short-of, take-all, used-nil, used-take-one, used-take-zero
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use Kraft, bl-count-pos, code-below, code-is, fits, lt_or_ge, same_or_not,
+    word-is
+from Rattle.exo_inflate_rt.specs.Bits use lsb, msb
+from Rattle.exo_inflate_rt.specs.Claims use unread
+from Rattle.exo_inflate_rt.specs.Huffman use bl_count, code_of, count, next_code, used, word
+from native.List use ext_get_or, get_elem?, get_or, get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length,
+    length-take_of_le, replicate, set, take
+from native.Nat use div-le_self, mod-eq_of_lt
+from native.Bits use two-pow-le-two-pow
+from native.Numerals use add-one
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- count_of
+
+pub code-count_of-loop-at-init : needs.code-count_of-loop-at-init-goal
+code-count_of-loop-at-init known = (sym (count-nil known.args.len), omega)
+
+pub code-count_of-loop-at-preserved : needs.code-count_of-loop-at-preserved-goal
+code-count_of-loop-at-preserved known =
+    let ls = known.args.lengths.now in
+    let at = known.loop-at.at in
+    let n = known.args.len in
+    let inv = known.loop-at.invariant in
+    let inside : at < length ls = omega (known.loop-at-test.is, known.len.ensures.value) in
+    let v_is : known.element-lengths.value ≡ get_or ls at 0 = read ls at known.element-lengths.is in
+    let wrap : (at + 1) % address_space known.target ≡ at + 1 =
+      mod-eq_of_lt (omega (known.loop-at-test.is, known.len.range)) in
+    rw wrap (elim known.if-lengths-len.branch [
+      | inl way ↦
+          let same : get_or ls at 0 ≡ n = sym v_is ∙ way.if-lengths-len.is in
+          let grown : known.if-lengths-len.n ≡ known.loop-at.n + 1 = way.n-is ∙ way.n.is in
+          (grown ∙ ap (λ k. k + 1) inv.0 ∙ sym (count-take-same ls at n inside same), omega (grown, inv.1))
+      | inr way ↦
+          let other : get_or ls at 0 ≡ n → ⊥ = λ e. way.if-lengths-len.is (v_is ∙ e) in
+          (way.n-is ∙ inv.0 ∙ sym (count-take-other ls at n inside other), omega (way.n-is, inv.1))
+    ])
+
+pub code-count_of-returns : needs.code-count_of-returns-goal
+code-count_of-returns known =
+    let ls = known.args.lengths.now in
+    let all : known.loop-at.at ≡ length ls =
+      omega (known.loop-at-test.is, known.loop-at.is-between, known.len.ensures.value) in
+    rw (all, take-all ls) at known.loop-at.invariant.0
+
+-- ---- reversed
+
+pub code-reversed-loop-to-init : needs.code-reversed-loop-to-init-goal
+unfolding msb
+code-reversed-loop-to-init known = (omega, known.requires, omega, omega, omega, refl)
+
+pub code-reversed-loop-to-preserved : needs.code-reversed-loop-to-preserved-goal
+code-reversed-loop-to-preserved known =
+    let i = known.loop-to.for-counter in
+    let w = known.args.word in
+    let inv = known.loop-to.invariant in
+    let wrap : (i + 1) % address_space known.target ≡ i + 1 =
+      mod-eq_of_lt (omega (known.loop-to-test.is, known.ranges.len)) in
+    let step = rev-step w i known.loop-to.to inv.2 inv.5 in
+    let to_is : known.to.result ≡ bit_or (known.loop-to.to * 2) (bit_and (w / 2 ^ i) 1) =
+      rw inv.4 at known.to.is in
+    let from_is : known.from.result ≡ w / 2 ^ (i + 1) = rw inv.4 at known.from.is ∙ step.2 in
+    let small : 2 ^ (i + 1) ≤ 2 ^ 15 = two-pow-le-two-pow (i + 1) 15 omega in
+    rw (wrap, to_is, from_is)
+      (omega (known.loop-to-test.is), known.requires, step.0, omega (step.0, small), refl, step.1)
+
+-- ---- matches
+
+pub code-impl-Code-matches-starts_with-requires : needs.code-impl-Code-matches-starts_with-requires-goal
+code-impl-Code-matches-starts_with-requires known =
+    let c = known.args.self.now in
+    let s = known.args.s in
+    let ok = known.ranges.self-invariant.valid in
+    let lv : known.len.result ≡ get_or c.lengths s 0 =
+      known.len.is ∙ read c.lengths s known.element-self-lengths.is in
+    let rv : known.element-self-reversed.value ≡ get_or c.reversed s 0 =
+      read c.reversed s known.element-self-reversed.is in
+    let short : get_or (take c.size c.lengths) s 0 ≤ 15 = ok.1.0 s in
+    let at : get_or (take c.size c.lengths) s 0 ≡ get_or c.lengths s 0 =
+      get_or-take c.size c.lengths s 0 known.if-s-size.is in
+    (omega (short, at, lv), rw (lv, rv) (ok.2 s known.if-s-size.is).0, known.requires)
+
+-- ---- shape
+
+pub code-shape-loop-at-init : needs.code-shape-loop-at-init-goal
+code-shape-loop-at-init known = (sym used-nil, sym (count-nil 1), λ v below. absurd (omega below), omega, omega)
+
+pub code-shape-returns-then-len-gt15 : needs.code-shape-returns-then-len-gt15-goal
+code-shape-returns-then-len-gt15 known = λ _ short.
+    let ls = known.args.lengths.now in
+    let at = known.loop-at.at in
+    let v_is : known.len-3.result ≡ get_or ls at 0 =
+      known.len-3.is ∙ read ls at known.element-lengths.is in
+    absurd (omega (short at, v_is, known.if-len-gt15.is))
+
+pub code-shape-overflow_add-ones : needs.code-shape-overflow_add-ones-goal
+code-shape-overflow_add-ones known =
+    omega (known.loop-at.invariant.4, known.loop-at-test.is, known.len-2.range)
+
+pub code-shape-loop-at-preserved : needs.code-shape-loop-at-preserved-goal
+code-shape-loop-at-preserved known =
+    let ls = known.args.lengths.now in
+    let at = known.loop-at.at in
+    let inv = known.loop-at.invariant in
+    let g = get_or ls at 0 in
+    let inside : at < length ls = omega (known.loop-at-test.is, known.len-2.ensures.value) in
+    let v_is : known.len-3.result ≡ g = known.len-3.is ∙ read ls at known.element-lengths.is in
+    let wrap : (at + 1) % address_space known.target ≡ at + 1 =
+      mod-eq_of_lt (omega (known.loop-at-test.is, known.len-2.range)) in
+    let whole : 1 * 2 ^ 15 % address_space known.target ≡ 2 ^ 15 =
+      rw known.wide_words.address_space (omega) in
+    let used_ok : (known.if-len-ne0.used ≡ used (take (at + 1) ls))
+        × (known.if-len-ne0.used ≤ (at + 1) * 2 ^ 15) =
+      elim known.if-len-ne0.branch [
+        | inl way ↦
+            let ne : g ≡ 0 → ⊥ = λ e. way.if-len-ne0.is (v_is ∙ e) in
+            let grown : known.if-len-ne0.used ≡ known.loop-at.used + 2 ^ 15 / 2 ^ g =
+              way.used-is ∙ way.used.is ∙ rw (whole, v_is) refl in
+            let part : 2 ^ 15 / 2 ^ g ≤ 2 ^ 15 = div-le_self (2 ^ 15) (2 ^ g) in
+            (grown ∙ ap (λ u. u + 2 ^ 15 / 2 ^ g) inv.0 ∙ sym (used-take-one ls at inside ne),
+             omega (grown, part, inv.3))
+        | inr way ↦
+            let zero_is : g ≡ 0 = sym v_is ∙ way.if-len-ne0.is in
+            (way.used-is ∙ inv.0 ∙ sym (used-take-zero ls at inside zero_is), omega (way.used-is, inv.3))
+      ] in
+    let ones_ok : (known.if-len-eq1.ones ≡ count (take (at + 1) ls) 1) × (known.if-len-eq1.ones ≤ at + 1) =
+      elim known.if-len-eq1.branch [
+        | inl way ↦
+            let same : g ≡ 1 = sym v_is ∙ way.if-len-eq1.is in
+            let grown : known.if-len-eq1.ones ≡ known.loop-at.ones + 1 = way.ones-is ∙ way.ones.is in
+            (grown ∙ ap (λ k. k + 1) inv.1 ∙ sym (count-take-same ls at 1 inside same),
+             omega (grown, inv.4))
+        | inr way ↦
+            let other : g ≡ 1 → ⊥ = λ e. way.if-len-eq1.is (v_is ∙ e) in
+            (way.ones-is ∙ inv.1 ∙ sym (count-take-other ls at 1 inside other), omega (way.ones-is, inv.4))
+      ] in
+    let short : (v : ℕ) → v < at + 1 → get_or ls v 0 ≤ 15 = λ v below.
+      elim (lt_or_ge v at) [
+        | inl before ↦ inv.2 v before
+        | inr here ↦
+            let same : v ≡ at = omega (below, here) in
+            rw same (omega (v_is, known.if-len-gt15.is))
+      ] in
+    rw wrap (used_ok.0, ones_ok.0, short, used_ok.1, ones_ok.1)
+
+pub code-shape-returns : needs.code-shape-returns-goal
+code-shape-returns known =
+    let ls = known.args.lengths.now in
+    let inv = known.loop-at.invariant in
+    let all : known.loop-at.at ≡ length ls =
+      omega (known.loop-at-test.is, known.loop-at.is-between, known.len-2.ensures.value) in
+    let whole : known.whole.result ≡ 2 ^ 15 =
+      known.whole.is ∙ rw known.wide_words.address_space (omega) in
+    let u : known.loop-at.used ≡ used ls = rw (all, take-all ls) at inv.0 in
+    let o : known.loop-at.ones ≡ count ls 1 = rw (all, take-all ls) at inv.1 in
+    let short = short-of ls (λ v below. inv.2 v (omega (below, all))) in
+    let few : length ls ≤ 288 = omega (known.if-len-gt288.is, known.len.ensures.value) in
+    elim known.if-used-whole.branch [
+      | inl way ↦ rw way.value-is (λ _ _. omega (way.if-used-whole.is, whole, u))
+      | inr way ↦ elim way.if-used-whole-else-used-whole.branch [
+          | inl w2 ↦ rw (way.value-is, w2.value-is)
+              (few, short, omega (w2.if-used-whole-else-used-whole.is, whole, u))
+          | inr w2 ↦ elim w2.if-used-eq0.branch [
+              | inl w3 ↦ rw (way.value-is, w2.value-is, w3.value-is)
+                  (few, short, omega (w3.if-used-eq0.is, u))
+              | inr w3 ↦ elim w3.after-if-used-whole.branch [
+                  | inl w4 ↦ rw (way.value-is, w2.value-is, w3.value-is, w4.value-is)
+                      (few, short, omega (w4.if-used-whole-else-used-eq0.is, whole, u),
+                       omega (w4.if-ones-eq1.is, o))
+                  | inr w4 ↦ rw (way.value-is, w2.value-is, w3.value-is, w4.value-is)
+                      (few, short,
+                       omega (way.if-used-whole.is, w2.if-used-whole-else-used-whole.is, whole, u),
+                       λ z. w3.if-used-eq0.is (u ∙ z),
+                       λ half one. elim w4.not-then-used-whole.branch [
+                         | inl w5 ↦ w5.if-used-whole-else-used-eq0.is (omega (half, whole, u))
+                         | inr w5 ↦ w5.if-ones-eq1.is (o ∙ one)
+                       ])
+                ]
+            ]
+        ]
+    ]
+
+-- ---- Code::new
+
+pub code-impl-Code-new-loop-len-init : needs.code-impl-Code-new-loop-len-init-goal
+code-impl-Code-new-loop-len-init known = λ l below.
+    let z : l ≡ 0 = omega below in
+    get_or-replicate zero 0 16 (omega below) ∙ rw z (sym (bl_count-zero known.args.lengths.now))
+
+pub code-impl-Code-new-loop-len-preserved : needs.code-impl-Code-new-loop-len-preserved-goal
+code-impl-Code-new-loop-len-preserved known =
+    let ls = known.args.lengths.now in
+    let len = known.loop-len.len in
+    let c = known.loop-len.count in
+    let wrap : (len + 1) % address_space known.target ≡ len + 1 =
+      mod-eq_of_lt (omega (known.loop-len-test.is)) in
+    rw wrap (λ l below. elim (lt_or_ge l len) [
+      | inl before ↦
+          get_or-set-ne c len l known.count_of.result 0 (λ e. omega (e, before))
+          ∙ known.loop-len.invariant l before
+      | inr here ↦
+          let same : l ≡ len = omega (below, here) in
+          rw same
+            (get_or-set_same c len known.count_of.result 0 (omega (known.ranges-loop-len.count-length, known.loop-len-test.is))
+             ∙ known.count_of.ensures.value ∙ sym (bl-count-pos ls len known.loop-len.is-between.0))
+    ])
+
+pub code-impl-Code-new-loop-len-2-init : needs.code-impl-Code-new-loop-len-2-init-goal
+code-impl-Code-new-loop-len-2-init known = λ l below.
+    let z : l ≡ 0 = omega below in
+    get_or-replicate zero 0 16 (omega below) ∙ rw z (sym (next_code-zero known.args.lengths.now))
+
+-- before the next length: the words up to it fit
+room : (ls : List ℕ) (b : ℕ) {n c : ℕ} → Kraft ls → b ≤ 14
+    → n ≡ next_code ls b → c ≡ bl_count ls b → n + c ≤ 2 ^ 14
+room ls b ok le n_is c_is =
+    let fit = fits ls b ok.0 ok.1 (omega le) in
+    let up : 2 ^ b ≤ 2 ^ 14 = two-pow-le-two-pow b 14 le in
+    omega (fit, up, n_is, c_is)
+
+pub code-impl-Code-new-overflow_add-next : needs.code-impl-Code-new-overflow_add-next-goal
+code-impl-Code-new-overflow_add-next known =
+    let ls = known.args.lengths.now in
+    let len = known.loop-len-2.len in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let n_is : known.element-next.value ≡ next_code ls (len - 1) =
+      read known.loop-len-2.next (len - 1) known.element-next.is
+      ∙ known.loop-len-2.invariant (len - 1) (omega known.loop-len-2.is-between.0) in
+    let c_is : known.element-count.value ≡ bl_count ls (len - 1) =
+      read known.loop-len.count (len - 1) known.element-count.is
+      ∙ known.loop-len.invariant (len - 1) (omega (known.loop-len-test.is, known.loop-len-2-test.is)) in
+    let fit = room ls (len - 1) ok (omega known.loop-len-2-test.is) n_is c_is in
+    rw known.wide_words.address_space (omega fit)
+
+pub code-impl-Code-new-overflow_mul-next : needs.code-impl-Code-new-overflow_mul-next-goal
+code-impl-Code-new-overflow_mul-next known =
+    let ls = known.args.lengths.now in
+    let len = known.loop-len-2.len in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let n_is : known.element-next.value ≡ next_code ls (len - 1) =
+      read known.loop-len-2.next (len - 1) known.element-next.is
+      ∙ known.loop-len-2.invariant (len - 1) (omega known.loop-len-2.is-between.0) in
+    let c_is : known.element-count.value ≡ bl_count ls (len - 1) =
+      read known.loop-len.count (len - 1) known.element-count.is
+      ∙ known.loop-len.invariant (len - 1) (omega (known.loop-len-test.is, known.loop-len-2-test.is)) in
+    let fit = room ls (len - 1) ok (omega known.loop-len-2-test.is) n_is c_is in
+    rw known.wide_words.address_space (omega fit)
+
+pub code-impl-Code-new-loop-len-2-preserved : needs.code-impl-Code-new-loop-len-2-preserved-goal
+code-impl-Code-new-loop-len-2-preserved known =
+    let ls = known.args.lengths.now in
+    let len = known.loop-len-2.len in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let n_is : known.element-next.value ≡ next_code ls (len - 1) =
+      read known.loop-len-2.next (len - 1) known.element-next.is
+      ∙ known.loop-len-2.invariant (len - 1) (omega known.loop-len-2.is-between.0) in
+    let c_is : known.element-count.value ≡ bl_count ls (len - 1) =
+      read known.loop-len.count (len - 1) known.element-count.is
+      ∙ known.loop-len.invariant (len - 1) (omega (known.loop-len-test.is, known.loop-len-2-test.is)) in
+    let fit = room ls (len - 1) ok (omega known.loop-len-2-test.is) n_is c_is in
+    let nx = known.loop-len-2.next in
+    let v = (known.element-next.value + known.element-count.value) * 2 in
+    let wrap : (len + 1) % address_space known.target ≡ len + 1 =
+      mod-eq_of_lt (omega (known.loop-len-2-test.is)) in
+    let back : len - 1 + 1 ≡ len = omega known.loop-len-2.is-between.0 in
+    rw wrap (λ l below. elim (lt_or_ge l len) [
+      | inl before ↦
+          get_or-set-ne nx len l v 0 (λ e. omega (e, before)) ∙ known.loop-len-2.invariant l before
+      | inr here ↦
+          let same : l ≡ len = omega (below, here) in
+          rw same
+            (get_or-set_same nx len v 0 (omega (known.ranges-loop-len-2.next-length, known.loop-len-2-test.is))
+             ∙ rw (n_is, c_is) refl ∙ sym (rw back at (next_code-suc ls (len - 1))))
+    ])
+
+pub code-impl-Code-new-loop-symbol-init : needs.code-impl-Code-new-loop-symbol-init-goal
+code-impl-Code-new-loop-symbol-init known =
+    let ls = known.args.lengths.now in
+    (λ l low high.
+       let none : count (take 0 ls) l ≡ 0 = count-nil l in
+       let at = known.loop-len-2.invariant l (omega (high, known.loop-len-2-test.is)) in
+       omega (none, at),
+     λ s below. absurd (omega below),
+     λ s below. absurd (omega below),
+     λ s _. get_or-zeros 288 s)
+
+-- what a step of the symbol loop knows about the symbol's length
+symbol-facts : (ls : List ℕ) (sy : ℕ) {v g : ℕ} → Kraft ls → sy < length ls
+    → get_elem? ls sy ≡ some v → g ≡ v → (g ≡ get_or ls sy 0) × (g ≤ 15)
+symbol-facts ls sy {g = g} ok inside at g_is =
+    let is : g ≡ get_or ls sy 0 = g_is ∙ read ls sy at in
+    (is, omega (is, ok.0 sy))
+
+pub code-impl-Code-new-in_bounds-next-3 : needs.code-impl-Code-new-in_bounds-next-3-goal
+code-impl-Code-new-in_bounds-next-3 known =
+    let ls = known.args.lengths.now in
+    let sy = known.loop-symbol.symbol in
+    let inv = known.loop-symbol.invariant in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let inside : sy < length ls = omega (known.loop-symbol-test.is, known.len.ensures.value) in
+    let few : length ls ≤ 288 = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).0 in
+    let g = known.len-2.result in
+    let facts = symbol-facts ls sy ok inside known.element-lengths.is known.len-2.is in
+    omega facts.1
+
+pub code-impl-Code-new-reversed-first-requires : needs.code-impl-Code-new-reversed-first-requires-goal
+code-impl-Code-new-reversed-first-requires known =
+    let ls = known.args.lengths.now in
+    let sy = known.loop-symbol.symbol in
+    let inv = known.loop-symbol.invariant in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let inside : sy < length ls = omega (known.loop-symbol-test.is, known.len.ensures.value) in
+    let few : length ls ≤ 288 = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).0 in
+    let g = known.len-2.result in
+    let facts = symbol-facts ls sy ok inside known.element-lengths.is known.len-2.is in
+    facts.1
+
+pub code-impl-Code-new-cast-words : needs.code-impl-Code-new-cast-words-goal
+code-impl-Code-new-cast-words known =
+    let ls = known.args.lengths.now in
+    let sy = known.loop-symbol.symbol in
+    let inv = known.loop-symbol.invariant in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let inside : sy < length ls = omega (known.loop-symbol-test.is, known.len.ensures.value) in
+    let few : length ls ≤ 288 = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).0 in
+    let g = known.len-2.result in
+    let facts = symbol-facts ls sy ok inside known.element-lengths.is known.len-2.is in
+    let up : 2 ^ g ≤ 2 ^ 15 = two-pow-le-two-pow g 15 facts.1 in
+    omega (known.reversed-first.ensures.value, up)
+
+pub code-impl-Code-new-overflow_add-next-then-len-ne0 : needs.code-impl-Code-new-overflow_add-next-then-len-ne0-goal
+code-impl-Code-new-overflow_add-next-then-len-ne0 known =
+    let ls = known.args.lengths.now in
+    let sy = known.loop-symbol.symbol in
+    let inv = known.loop-symbol.invariant in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let inside : sy < length ls = omega (known.loop-symbol-test.is, known.len.ensures.value) in
+    let few : length ls ≤ 288 = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).0 in
+    let g = known.len-2.result in
+    let facts = symbol-facts ls sy ok inside known.element-lengths.is known.len-2.is in
+    let pos : 1 ≤ get_or ls sy 0 = omega (facts.0, known.if-len-ne0.is) in
+    let code_is : known.element-next.value ≡ code_of ls sy =
+      read known.loop-symbol.next g known.element-next.is
+      ∙ inv.0 g (omega (facts.0, known.if-len-ne0.is)) facts.1
+      ∙ rw facts.0 (sym (code-is ls sy)) in
+    let below = code-below ls sy ok inside pos in
+    let up : 2 ^ get_or ls sy 0 ≤ 2 ^ 15 = two-pow-le-two-pow (get_or ls sy 0) 15 (ok.0 sy) in
+    rw known.wide_words.address_space (omega (code_is, below, up))
+
+pub code-impl-Code-new-loop-symbol-preserved : needs.code-impl-Code-new-loop-symbol-preserved-goal
+unfolding msb
+code-impl-Code-new-loop-symbol-preserved known =
+    let ls = known.args.lengths.now in
+    let sy = known.loop-symbol.symbol in
+    let inv = known.loop-symbol.invariant in
+    let ok = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).1 in
+    let inside : sy < length ls = omega (known.loop-symbol-test.is, known.len.ensures.value) in
+    let few : length ls ≤ 288 = (known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is).0 in
+    let g = known.len-2.result in
+    let facts = symbol-facts ls sy ok inside known.element-lengths.is known.len-2.is in
+    let wrap : (sy + 1) % address_space known.target ≡ sy + 1 =
+      mod-eq_of_lt (omega (known.loop-symbol-test.is, known.len.range)) in
+    let kept = known.loop-symbol.kept in
+    let kept_len : sy < length kept = omega (known.ranges-loop-symbol.kept-length, inside, few) in
+    let next_ok : (l : ℕ) → 1 ≤ l → l ≤ 15
+        → get_or known.if-len-ne0.next l 0 ≡ next_code ls l + count (take (sy + 1) ls) l =
+      λ l low high. elim known.if-len-ne0.branch [
+        | inl way ↦ elim (same_or_not l g) [
+            | inl same ↦
+                let at = inv.0 g (omega (same, low)) facts.1 in
+                let e_is : way.element-next.value ≡ next_code ls g + count (take sy ls) g =
+                  read known.loop-symbol.next g way.element-next.is ∙ at in
+                rw (way.next-is, same)
+                  (get_or-set_same known.loop-symbol.next g (way.element-next.value + 1) 0
+                     (omega (known.ranges-loop-symbol.next-length, facts.1))
+                   ∙ rw (e_is, count-take-same ls sy g inside (sym facts.0)) (omega))
+            | inr other ↦
+                rw way.next-is
+                  (get_or-set-ne known.loop-symbol.next g l (way.element-next.value + 1) 0 (λ e. other (sym e))
+                   ∙ inv.0 l low high
+                   ∙ rw (count-take-other ls sy l inside (λ e. other (sym (facts.0 ∙ e)))) refl)
+          ]
+        | inr way ↦
+            rw way.next-is
+              (inv.0 l low high
+               ∙ rw (count-take-other ls sy l inside (λ e. omega (e, facts.0, way.if-len-ne0.is, low))) refl)
+      ] in
+    let kept_ok : (s : ℕ) → s < sy + 1 → get_or (set kept sy g) s 0 ≡ get_or ls s 0 =
+      λ s below. elim (lt_or_ge s sy) [
+        | inl before ↦ get_or-set-ne kept sy s g 0 (λ e. omega (e, before)) ∙ inv.1 s before
+        | inr here ↦
+            let same : s ≡ sy = omega (below, here) in
+            rw same (get_or-set_same kept sy g 0 kept_len ∙ facts.0)
+      ] in
+    let words_ok : ((s : ℕ) → s < sy + 1
+          → (get_or known.if-len-ne0.words s 0 < 2 ^ get_or ls s 0)
+            × (lsb (get_or ls s 0) (get_or known.if-len-ne0.words s 0) ≡ word ls s))
+        × ((s : ℕ) → sy + 1 ≤ s → get_or known.if-len-ne0.words s 0 ≡ 0) =
+      elim known.if-len-ne0.branch [
+        | inl way ↦
+            let ws = known.loop-symbol.words in
+            let first = way.reversed-first.result in
+            let ws_len : sy < length ws = omega (known.ranges-loop-symbol.words-length, inside, few) in
+            let pos : 1 ≤ get_or ls sy 0 = omega (facts.0, way.if-len-ne0.is) in
+            let code_is : way.element-next.value ≡ code_of ls sy =
+              read known.loop-symbol.next g way.element-next.is
+              ∙ inv.0 g (omega (facts.0, way.if-len-ne0.is)) facts.1
+              ∙ rw facts.0 (sym (code-is ls sy)) in
+            (λ s below. elim (lt_or_ge s sy) [
+               | inl before ↦
+                   rw (way.words-is, get_or-set-ne ws sy s first 0 (λ e. omega (e, before))) (inv.2 s before)
+               | inr here ↦
+                   let same : s ≡ sy = omega (below, here) in
+                   rw (way.words-is, same, get_or-set_same ws sy first 0 ws_len, ← facts.0)
+                     (way.reversed-first.ensures.value,
+                      way.reversed-first.ensures.bits ∙ rw (code_is, facts.0) (sym (word-is ls sy)))
+             ],
+             λ s after.
+               rw (way.words-is, get_or-set-ne ws sy s first 0 (λ e. omega (e, after))) (inv.3 s (omega after)))
+        | inr way ↦
+            (λ s below. elim (lt_or_ge s sy) [
+               | inl before ↦ rw way.words-is (inv.2 s before)
+               | inr here ↦
+                   let same : s ≡ sy = omega (below, here) in
+                   let none : get_or ls sy 0 ≡ 0 = sym facts.0 ∙ way.if-len-ne0.is in
+                   let zero_w : get_or known.loop-symbol.words sy 0 ≡ 0 = inv.3 sy (omega) in
+                   rw (way.words-is, same, none, zero_w) (omega, rw (word-is ls sy, none) refl)
+             ],
+             λ s after. rw way.words-is (inv.3 s (omega after)))
+      ] in
+    rw wrap (next_ok, kept_ok, words_ok.0, words_ok.1)
+
+-- the kept lengths are the lengths
+kept-all : (ls kept : List ℕ) (n : ℕ) → n ≡ length ls → length ls ≤ length kept
+    → ((s : ℕ) → s < n → get_or kept s 0 ≡ get_or ls s 0) → take n kept ≡ ls
+kept-all ls kept n n_is room same =
+    ext_get_or 0 (take n kept) ls (length-take_of_le n kept (omega (n_is, room)) ∙ n_is)
+      (λ i below.
+         let short : i < n = omega (below, length-take_of_le n kept (omega (n_is, room))) in
+         get_or-take n kept i 0 short ∙ same i short)
+
+pub code-impl-Code-new-invariant_of-result : needs.code-impl-Code-new-invariant_of-result-goal
+code-impl-Code-new-invariant_of-result known =
+    let ls = known.args.lengths.now in
+    let inv = known.loop-symbol.invariant in
+    let pc = known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is in
+    let n = known.len-2.result in
+    let n_is : n ≡ length ls = known.len-2.ensures.value in
+    let done : known.loop-symbol.symbol ≡ n =
+      omega (known.loop-symbol-test.is, known.loop-symbol.is-between, known.len.ensures.value, n_is) in
+    let kept = known.loop-symbol.kept in
+    let all : take n kept ≡ ls =
+      kept-all ls kept n n_is (omega (known.ranges-loop-symbol.kept-length, pc.0))
+        (λ s below. inv.1 s (omega (below, done))) in
+    record {
+      valid = (omega (n_is, pc.0), rw all pc.1,
+        λ s below.
+          let at : get_or kept s 0 ≡ get_or ls s 0 = inv.1 s (omega (below, done)) in
+          rw (all, at) (inv.2 s (omega (below, done))));
+    }
+
+pub code-impl-Code-new-returns : needs.code-impl-Code-new-returns-goal
+code-impl-Code-new-returns known =
+    let ls = known.args.lengths.now in
+    let inv = known.loop-symbol.invariant in
+    let pc = known.is_prefix_code.ensures.yes known.if-not-is_prefix_code.is in
+    let n = known.len-2.result in
+    let n_is : n ≡ length ls = known.len-2.ensures.value in
+    let done : known.loop-symbol.symbol ≡ n =
+      omega (known.loop-symbol-test.is, known.loop-symbol.is-between, known.len.ensures.value, n_is) in
+    let kept = known.loop-symbol.kept in
+    let all : take n kept ≡ ls =
+      kept-all ls kept n n_is (omega (known.ranges-loop-symbol.kept-length, pc.0))
+        (λ s below. inv.1 s (omega (below, done))) in
+    all
+
+-- ---- Code::symbol
+
+pub code-impl-Code-symbol-returns-then-matches-clause-twin : needs.code-impl-Code-symbol-returns-then-matches-clause-twin-goal
+code-impl-Code-symbol-returns-then-matches-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.proposed.result in
+    let m = known.matches.ensures.yes known.if-matches.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    rw (← same)
+      (hit c.lengths c.size s (unread b1.word b1.count b1.next input) _ (omega ok.0) ok.1 m.0 m.1 m.3
+        (rw len_is at taken.1))
+
+pub code-impl-Code-symbol-returns-in_err-skip-clause-twin : needs.code-impl-Code-symbol-returns-in_err-skip-clause-twin-goal
+code-impl-Code-symbol-returns-in_err-skip-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.proposed.result in
+    let m = known.matches.ensures.yes known.if-matches.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let at : get_or (take c.size c.lengths) s 0 ≡ get_or c.lengths s 0 = get_or-take c.size c.lengths s 0 m.0 in
+    let short : get_or (take c.size c.lengths) s 0 ≤ 15 = ok.1.0 s in
+    elim (rw known.in_err-skip.is at known.skip.ensures.taken) [
+      | inl few ↦ absurd (omega (few, m.2, len_is))
+      | inr big ↦ absurd (omega (big, len_is, at, short))
+    ]
+
+pub code-impl-Code-symbol-returns-then-matches-2-clause-twin : needs.code-impl-Code-symbol-returns-then-matches-2-clause-twin-goal
+code-impl-Code-symbol-returns-then-matches-2-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.in-Ok.field-0 in
+    let m = known.matches-in-Ok.ensures.yes known.if-matches-in-Ok.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let taken = rw known.in_ok-skip-2.is at known.skip-then-matches.ensures.taken in
+    rw (← same)
+      (hit c.lengths c.size s (unread b1.word b1.count b1.next input) _ (omega ok.0) ok.1 m.0 m.1 m.3
+        (rw len_is at taken.1))
+
+pub code-impl-Code-symbol-returns-in_err-skip-2-clause-twin : needs.code-impl-Code-symbol-returns-in_err-skip-2-clause-twin-goal
+code-impl-Code-symbol-returns-in_err-skip-2-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.in-Ok.field-0 in
+    let m = known.matches-in-Ok.ensures.yes known.if-matches-in-Ok.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let at : get_or (take c.size c.lengths) s 0 ≡ get_or c.lengths s 0 = get_or-take c.size c.lengths s 0 m.0 in
+    let short : get_or (take c.size c.lengths) s 0 ≤ 15 = ok.1.0 s in
+    elim (rw known.in_err-skip-2.is at known.skip-then-matches.ensures.taken) [
+      | inl few ↦ absurd (omega (few, m.2, len_is))
+      | inr big ↦ absurd (omega (big, len_is, at, short))
+    ]
+
+pub code-impl-Code-symbol-returns-then-matches-3-clause-twin : needs.code-impl-Code-symbol-returns-then-matches-3-clause-twin-goal
+code-impl-Code-symbol-returns-then-matches-3-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.loop-s.s in
+    let m = known.matches-2.ensures.yes known.if-matches-2.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let taken = rw known.in_ok-skip-3.is at known.skip-then-matches-2.ensures.taken in
+    rw (← same)
+      (hit c.lengths c.size s (unread b1.word b1.count b1.next input) _ (omega ok.0) ok.1 m.0 m.1 m.3
+        (rw len_is at taken.1))
+
+pub code-impl-Code-symbol-returns-in_err-skip-3-clause-twin : needs.code-impl-Code-symbol-returns-in_err-skip-3-clause-twin-goal
+code-impl-Code-symbol-returns-in_err-skip-3-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let s = known.loop-s.s in
+    let m = known.matches-2.ensures.yes known.if-matches-2.is in
+    let len_is : known.element-self-lengths.value ≡ get_or c.lengths s 0 = read c.lengths s known.element-self-lengths.is in
+    let at : get_or (take c.size c.lengths) s 0 ≡ get_or c.lengths s 0 = get_or-take c.size c.lengths s 0 m.0 in
+    let short : get_or (take c.size c.lengths) s 0 ≤ 15 = ok.1.0 s in
+    elim (rw known.in_err-skip-3.is at known.skip-then-matches-2.ensures.taken) [
+      | inl few ↦ absurd (omega (few, m.2, len_is))
+      | inr big ↦ absurd (omega (big, len_is, at, short))
+    ]
+
+pub code-impl-Code-symbol-returns-clause-twin : needs.code-impl-Code-symbol-returns-clause-twin-goal
+code-impl-Code-symbol-returns-clause-twin known =
+    let c = known.args.self.now in
+    let ok = known.ranges.self-invariant.valid in
+    let b1 = known.borrow-refill.new in
+    let input = known.args.input.now in
+    let same = known.refill.ensures.same in
+    let done : known.loop-s.s ≡ c.size = omega (known.loop-s-test.is, known.loop-s.is-between) in
+    rw (← same)
+      (miss c.lengths c.size (unread b1.word b1.count b1.next input) (omega ok.0)
+        (λ u below. known.loop-s.invariant u (omega (below, done))))

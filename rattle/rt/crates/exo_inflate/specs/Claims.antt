@@ -1,0 +1,72 @@
+-- What the decoding functions answer, as relations between their results and the
+-- parsers of specs/Deflate.antt and specs/Zlib.antt. The shape follows the contracts of
+-- Rattle's verified zlib (examples/zlib/common/specs/Claims.antt).
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
+from Rattle.exo_inflate_rt.specs.Deflate use inflate
+from Rattle.exo_inflate_rt.specs.Zlib use decode, stream
+from Rattle.exo_inflate_rt.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- An answer for the stream at the start of `input`, which a parser gives as `answer`:
+-- the counts of bytes written to `out` and read from `input`. `Invalid` says that no
+-- stream starts `input`. `TooSmall` says that the data, if the stream is valid, is longer
+-- than `out`; a decoder may also say it of an invalid stream.
+abbrev pub Reads : (input out : List ℕ) → Option (List ℕ × List ℕ) → Result (ℕ × ℕ) Error → Type 0
+Reads input out answer (Ok n) =
+    (answer ≡ some (take n.0 out, drop n.1 input)) × n.0 ≤ length out × n.1 ≤ length input
+Reads input out answer (Err Error.Invalid) = answer ≡ none
+Reads input out answer (Err Error.TooSmall) =
+    (all : List ℕ × List ℕ) → answer ≡ some all → length out < length all.0
+
+-- `inflate`: one deflate stream (RFC 1951) at the start of `input`.
+abbrev pub Inflates : (input out : List ℕ) → Result (ℕ × ℕ) Error → Type 0
+Inflates input out result = Reads input out (inflate input) result
+
+-- `decompress_prefix`: one zlib stream (RFC 1950) at the start of `input`.
+abbrev pub DecodesPrefix : (input out : List ℕ) → Result (ℕ × ℕ) Error → Type 0
+DecodesPrefix input out result = Reads input out (stream input) result
+
+-- `decompress`: `input` is one whole zlib stream.
+abbrev pub Decodes : (input out : List ℕ) → Result ℕ Error → Type 0
+Decodes input out (Ok n) = (decode input ≡ some (take n out)) × n ≤ length out
+Decodes input out (Err Error.Invalid) = decode input ≡ none
+Decodes input out (Err Error.TooSmall) = (all : List ℕ) → decode input ≡ some all → length out < length all
+
+-- `decompress_prefix_to_vec`: the data, under `limit` bytes, and the count of bytes read.
+abbrev pub DecodesPrefixUnder : (input : List ℕ) (limit : ℕ) → Result (List ℕ × ℕ) Error → Type 0
+DecodesPrefixUnder input limit (Ok r) =
+    (stream input ≡ some (r.0, drop r.1 input)) × length r.0 ≤ limit × r.1 ≤ length input
+DecodesPrefixUnder input limit (Err Error.Invalid) = stream input ≡ none
+DecodesPrefixUnder input limit (Err Error.TooSmall) =
+    (all : List ℕ × List ℕ) → stream input ≡ some all → limit < length all.0
+
+-- `decompress_to_vec`: the data of one whole stream, under `limit` bytes.
+abbrev pub DecodesUnder : (input : List ℕ) (limit : ℕ) → Result (List ℕ) Error → Type 0
+DecodesUnder input limit (Ok r) = (decode input ≡ some r) × length r ≤ limit
+DecodesUnder input limit (Err Error.Invalid) = decode input ≡ none
+DecodesUnder input limit (Err Error.TooSmall) = (all : List ℕ) → decode input ≡ some all → limit < length all
+
+-- ---- A block's decoder
+
+-- What a block's decoder answers, against `answer`, its parser's answer from the output so
+-- far: `Ok n` when the output, now `take n out`, and the bits `left` are what the parser
+-- gives; `Invalid` when the parser fails; `TooSmall` when the output that it would give
+-- does not fit in `room` bytes.
+abbrev pub Gives : Option (List ℕ × List ℕ) → ℕ → List ℕ → List ℕ → Result ℕ Error → Type 0
+Gives answer room out left (Ok n) = answer ≡ some (take n out, left)
+Gives answer room out left (Err Error.Invalid) = answer ≡ none
+Gives answer room out left (Err Error.TooSmall) =
+    (all : List ℕ × List ℕ) → answer ≡ some all → room < length all.0
+
+-- ---- The decoder's state
+
+-- The bits that a reader at (word, count, next) has not taken from `input`: the `count`
+-- loaded bits of `word`, lowest first, then the bytes from `next` on.
+abbrev pub unread : (word count next : ℕ) (input : List ℕ) → List ℕ
+unread word count next input = lsb count word ++ bits (drop next input)

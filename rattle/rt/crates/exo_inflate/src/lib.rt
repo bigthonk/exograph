@@ -5,8 +5,9 @@
 //! The four functions on buffers (`compress`, `decompress`, `deflate`, `inflate`),
 //! with `compress_bound` and `Error`, have the signatures of Rattle's verified zlib
 //! (`examples/zlib`, crates `zip` and `codec`). Totality and the output/input bounds
-//! are proved. Functional agreement with the verified decoder is checked by tests
-//! against the Rust twin and the zlib vectors, and recorded in `NOTES.md`.
+//! are proved, and so is the decoders' agreement with the RFC 1951 and RFC 1950 specs
+//! in `specs/Deflate.antt` and `specs/Zlib.antt` (the `twin` contracts below and in
+//! `inflate.rt`). The encoder is checked by tests; see `NOTES.md`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -29,11 +30,14 @@ pub use checksum::{adler32, adler32_update, crc32, crc32_update};
 pub use deflate::{deflate, deflate_bound};
 pub use inflate::inflate;
 
+ghost { from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefix, DecodesPrefixUnder, DecodesUnder };
+
 /// Why a stream wasn't decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The input doesn't start with a valid stream: it is malformed, cut short, or its
-    /// checksum is wrong.
+    /// checksum is wrong. `decompress` and `decompress_to_vec` also say it of bytes after
+    /// the stream.
     Invalid,
     /// The data doesn't fit in the buffer or under the limit. A decoder may also say
     /// this of an invalid stream whose data, as far as it goes, doesn't fit.
@@ -89,6 +93,7 @@ pub fn decompress(stream: &[u8], out: &mut [u8]) -> Result<usize, Error>
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin { Decodes stream.now out.new result }
 {
     let (len, read) = decompress_prefix(stream, out)?;
     if read != stream.len() {
@@ -110,6 +115,7 @@ pub fn decompress_prefix(input: &[u8], out: &mut [u8]) -> Result<(usize, usize),
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin { DecodesPrefix input.now out.new result }
 {
     if input.len() < 2 || !is_header(input[0], input[1]) {
         return Err(Error::Invalid);
@@ -140,6 +146,7 @@ pub fn decompress_prefix_to_vec(input: &[u8], limit: usize) -> Result<(Vec<u8>, 
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin { DecodesPrefixUnder input.now limit result }
 {
     let mut room = limit.min(FIRST_ROOM);
     loop {
@@ -166,6 +173,7 @@ pub fn decompress_to_vec(stream: &[u8], limit: usize) -> Result<Vec<u8>, Error>
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin { DecodesUnder stream.now limit result }
 {
     let (out, read) = decompress_prefix_to_vec(stream, limit)?;
     if read != stream.len() {
@@ -193,6 +201,7 @@ const FIRST_ROOM: usize = 1 << 16;
 fn trimmed(mut out: Vec<u8>, len: usize) -> Vec<u8>
     requires { len ≤ length out }
     ensures { length result ≡ len }
+    ensures same { result ≡ take len out }
 {
     if len < out.len() / 2 {
         let mut small = Vec::new();

@@ -2,14 +2,22 @@
 //!
 //! It accepts and refuses the same streams as zlib, and as the reference decoder of
 //! Rattle's verified zlib (`examples/zlib/format/src/deflate.rt`), whose notes list where
-//! that differs from the RFC.
+//! that differs from the RFC. specs/Deflate.antt says what each stream decodes to, and
+//! each function here is proved to give what its parser there gives (`twin`), from the
+//! output so far `out[..end]` and the bits that `bits` has not taken (specs.unread).
 
 use crate::Error;
 use crate::bits::Bits;
-use crate::code::{Code, Shape, shape};
+use crate::code::{Code, is_complete_code, is_empty_code, is_lone_code};
 use crate::tables::{
-    DISTANCE_BASES, DISTANCE_EXTRAS, LENGTH_BASES, LENGTH_CODE_ORDER, LENGTH_EXTRAS,
+    DISTANCE_BASES, DISTANCE_EXTRAS, FIXED_LENGTHS, LENGTH_BASES, LENGTH_CODE_ORDER, LENGTH_EXTRAS,
 };
+
+ghost { use Rattle.exo_inflate_rt.specs.Deflate as twin };
+ghost { from Rattle.exo_inflate_rt.specs.Claims use Gives, Inflates, unread };
+ghost { from Rattle.exo_inflate_rt.specs.Codes use Kraft };
+ghost { from Rattle.exo_inflate_rt.specs.Parser use ◌>>=◌ };
+ghost { from native.List use drop, replicate, take };
 
 /// Decodes the deflate stream at the start of `input` into the start of `out`, and gives
 /// the counts of bytes written and of bytes read. Bytes after the stream are left alone.
@@ -25,64 +33,73 @@ pub fn inflate(input: &[u8], out: &mut [u8]) -> Result<(usize, usize), Error>
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin { Inflates input.now out.new result }
 {
     let mut bits = Bits::at(0);
     let mut end = 0;
-    let mut fuel = input.len().saturating_mul(8).saturating_add(64);
     loop {
-        if fuel == 0 {
-            return Err(Error::Invalid);
-        }
-        fuel -= 1;
         let last = bits.take(input, 1)?;
         let kind = bits.take(input, 2)?;
-        end = match kind {
-            0 => stored(input, &mut bits, out, end)?,
-            1 => fixed(input, &mut bits, out, end)?,
-            2 => dynamic(input, &mut bits, out, end)?,
-            _ => return Err(Error::Invalid),
-        };
+        end = block(kind, input, &mut bits, out, end)?;
         if last == 1 {
-            let read = bits.bytes_taken();
-            return Ok((end, read));
+            return Ok((end, bits.bytes_taken()));
         }
+    }
+}
+
+/// A block of the given type (3.2.3). Each of these gets the output so far as
+/// `out[..end]`, and gives the new `end`.
+#[total]
+fn block(kind: usize, input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<usize, Error>
+    requires { end ≤ length out.old × bits.old.next ≤ length input.now }
+    ensures {
+        elim result [
+          | Ok n ↦ end ≤ n × n ≤ length out.new × bits.new.next ≤ length input.now
+          | Err _ ↦ ⊤
+        ]
+    }
+    ensures twin {
+        Gives (twin.block kind (take end out.old) (unread bits.old.word bits.old.count bits.old.next input.now))
+          (length out.old) out.new (unread bits.new.word bits.new.count bits.new.next input.now) result
+    }
+{
+    match kind {
+        0 => stored(input, bits, out, end),
+        1 => fixed(input, bits, out, end),
+        2 => dynamic(input, bits, out, end),
+        _ => Err(Error::Invalid),
     }
 }
 
 // ---- A stored block (3.2.4)
 
-/// Each of these gets the output so far as `out[..end]`, and gives the new `end`.
 #[total]
 fn stored(input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<usize, Error>
     requires { end ≤ length out.old × bits.old.next ≤ length input.now }
     ensures {
         elim result [
           | Ok n ↦ end ≤ n × n ≤ length out.new × bits.new.next ≤ length input.now
-          | Err _ ↦ bits.new.next ≤ length input.now
+          | Err _ ↦ ⊤
         ]
     }
-{
-    let at = bits.bytes_taken();
-    let Some(rest) = input.get(at..) else {
-        return Err(Error::Invalid);
-    };
-    if rest.len() < 4 {
-        return Err(Error::Invalid);
+    ensures twin {
+        Gives (twin.stored (take end out.old) (unread bits.old.word bits.old.count bits.old.next input.now))
+          (length out.old) out.new (unread bits.new.word bits.new.count bits.new.next input.now) result
     }
-    let len = rest[0] as usize | (rest[1] as usize) << 8;
-    let check = rest[2] as usize | (rest[3] as usize) << 8;
-    if len + check != 0xffff || rest.len() - 4 < len {
+{
+    // up to the next byte
+    bits.skip(bits.loaded() % 8, input)?;
+    let len = bits.take(input, 16)?;
+    let check = bits.take(input, 16)?;
+    if len + check != 0xffff || bits.bytes_left(input) < len {
         return Err(Error::Invalid);
     }
     if out.len() - end < len {
         return Err(Error::TooSmall);
     }
-    out[end..end + len].copy_from_slice(&rest[4..4 + len]);
-    let next = at + 4 + len;
-    if input.len() < next {
-        return Err(Error::Invalid);
+    for i in 0..len {
+        out[end + i] = bits.take(input, 8)? as u8;
     }
-    *bits = Bits::at(next);
     Ok(end + len)
 }
 
@@ -97,15 +114,17 @@ fn fixed(input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<us
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin {
+        Gives
+          (twin.symbols twin.fixed_lengths twin.fixed_distances (take end out.old)
+            (unread bits.old.word bits.old.count bits.old.next input.now))
+          (length out.old) out.new (unread bits.new.word bits.new.count bits.new.next input.now) result
+    }
 {
-    let mut lengths = [8u8; 288];
-    for symbol in 144..256 {
-        lengths[symbol] = 9;
-    }
-    for symbol in 256..280 {
-        lengths[symbol] = 7;
-    }
-    let (Some(literals), Some(distances)) = (Code::new(&lengths), Code::new(&[5; 32])) else {
+    let Some(literals) = Code::new(&FIXED_LENGTHS) else {
+        return Err(Error::Invalid);
+    };
+    let Some(distances) = Code::new(&[5; 32]) else {
         return Err(Error::Invalid);
     };
     symbols(&literals, &distances, input, bits, out, end)
@@ -122,75 +141,142 @@ fn dynamic(input: &[u8], bits: &mut Bits, out: &mut [u8], end: usize) -> Result<
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin {
+        Gives
+          ((twin.header >>= λ codes. twin.symbols codes.0 codes.1 (take end out.old))
+            (unread bits.old.word bits.old.count bits.old.next input.now))
+          (length out.old) out.new (unread bits.new.word bits.new.count bits.new.next input.now) result
+    }
 {
-    let literal_count = bits.take(input, 5)? + 257;
-    let distance_count = bits.take(input, 5)? + 1;
-    let length_count = bits.take(input, 4)? + 4;
-    if literal_count > 286 || distance_count > 30 {
+    let mut lengths = [0u8; 286 + 30];
+    let (literal_count, distance_count) = header(input, bits, &mut lengths)?;
+    let Some(literals) = Code::new(&lengths[..literal_count]) else {
+        return Err(Error::Invalid);
+    };
+    let Some(distances) = Code::new(&lengths[literal_count..literal_count + distance_count]) else {
+        return Err(Error::Invalid);
+    };
+    symbols(&literals, &distances, input, bits, out, end)
+}
+
+/// The counts of the literal/length and the distance code lengths, which it puts at the
+/// start of `lengths`.
+#[total]
+fn header(input: &[u8], bits: &mut Bits, lengths: &mut [u8; 316]) -> Result<(usize, usize), Error>
+    requires { bits.old.next ≤ length input.now }
+    ensures within { bits.new.next ≤ length input.now }
+    ensures twin {
+        elim result [
+          | Ok counts ↦
+              (counts.0 ≤ 286) × (counts.1 ≤ 30)
+              × Kraft (take counts.0 lengths.new)
+              × Kraft (drop counts.0 (take (counts.0 + counts.1) lengths.new))
+              × (twin.header (unread bits.old.word bits.old.count bits.old.next input.now)
+                  ≡ Some ((take counts.0 lengths.new, drop counts.0 (take (counts.0 + counts.1) lengths.new)),
+                      unread bits.new.word bits.new.count bits.new.next input.now))
+          | Err _ ↦ twin.header (unread bits.old.word bits.old.count bits.old.next input.now) ≡ None
+        ]
+    }
+{
+    let hlit = bits.take(input, 5)?;
+    let hdist = bits.take(input, 5)?;
+    let hclen = bits.take(input, 4)?;
+    if hlit + 257 > 286 || hdist + 1 > 30 {
         return Err(Error::Invalid);
     }
 
     let mut length_lengths = [0u8; 19];
-    for place in 0..length_count {
-        length_lengths[LENGTH_CODE_ORDER[place]] = bits.take(input, 3)? as u8;
+    for i in 0..hclen + 4 {
+        length_lengths[LENGTH_CODE_ORDER[i]] = bits.take(input, 3)? as u8;
     }
-    if shape(&length_lengths) != Shape::Complete {
+    if !is_complete_code(&length_lengths) {
         return Err(Error::Invalid);
     }
     let Some(length_code) = Code::new(&length_lengths) else {
         return Err(Error::Invalid);
     };
 
-    let mut lengths = [0u8; 286 + 30];
-    let total = literal_count + distance_count;
-    runs(&length_code, &mut lengths[..total], input, bits)?;
-    let (literals, distances) = lengths[..total].split_at(literal_count);
-
-    let literal_shape = shape(literals);
-    if (literal_shape != Shape::Complete && literal_shape != Shape::Lone) || literals[256] == 0 {
+    let literal_count = hlit + 257;
+    let total = literal_count + (hdist + 1);
+    runs(&length_code, lengths, total, input, bits)?;
+    let literals = &lengths[..literal_count];
+    if !(is_complete_code(literals) || is_lone_code(literals)) || literals[256] == 0 {
         return Err(Error::Invalid);
     }
-    let distance_shape = shape(distances);
-    if distance_shape == Shape::Incomplete || distance_shape == Shape::Over {
+    let distances = &lengths[literal_count..total];
+    if !(is_complete_code(distances) || is_lone_code(distances) || is_empty_code(distances)) {
         return Err(Error::Invalid);
     }
-    let (Some(literals), Some(distances)) = (Code::new(literals), Code::new(distances)) else {
-        return Err(Error::Invalid);
-    };
-    symbols(&literals, &distances, input, bits, out, end)
+    Ok((literal_count, hdist + 1))
 }
 
-/// Fills `lengths` with the lengths of both codes, which a run may span. A repeat with
-/// no length before it is invalid, and so is a run that passes the end.
+/// Fills the first `total` lengths with the lengths of both codes, which a run may span. A
+/// repeat with no length before it is invalid, and so is a run that passes the end.
 #[total]
-fn runs(code: &Code, lengths: &mut [u8], input: &[u8], bits: &mut Bits) -> Result<(), Error>
-    requires { bits.old.next ≤ length input.now }
-    ensures { bits.new.next ≤ length input.now }
+fn runs(code: &Code, lengths: &mut [u8; 316], total: usize, input: &[u8], bits: &mut Bits) -> Result<(), Error>
+    requires { 1 ≤ total × total ≤ 316 × bits.old.next ≤ length input.now }
+    ensures within { bits.new.next ≤ length input.now }
+    ensures twin {
+        elim result [
+          | Ok _ ↦
+              twin.runs (take code.now.size code.now.lengths) total
+                (unread bits.old.word bits.old.count bits.old.next input.now)
+              ≡ Some (take total lengths.new, unread bits.new.word bits.new.count bits.new.next input.now)
+          | Err _ ↦
+              twin.runs (take code.now.size code.now.lengths) total
+                (unread bits.old.word bits.old.count bits.old.next input.now)
+              ≡ None
+        ]
+    }
 {
     let mut at = 0;
-    while at < lengths.len() {
+    loop {
         let symbol = code.symbol(bits, input)?;
-        let (value, run) = match symbol {
-            0..=15 => (symbol as u8, 1),
-            16 => {
-                if at == 0 {
-                    return Err(Error::Invalid);
-                }
-                (lengths[at - 1], 3 + bits.take(input, 2)?)
-            }
-            17 => (0, 3 + bits.take(input, 3)?),
-            18 => (0, 11 + bits.take(input, 7)?),
-            _ => return Err(Error::Invalid),
-        };
-        if run == 0 || lengths.len() - at < run {
+        let (value, count) = run(lengths, at, symbol, input, bits)?;
+        if total - at < count {
             return Err(Error::Invalid);
         }
-        for _ in 0..run {
+        for _ in 0..count {
             lengths[at] = value;
             at += 1;
         }
+        if at == total {
+            return Ok(());
+        }
     }
-    Ok(())
+}
+
+/// The lengths that a symbol of the code length code stands for, after `before[..at]`:
+/// `run` times the length `value`.
+#[total]
+fn run(before: &[u8; 316], at: usize, symbol: usize, input: &[u8], bits: &mut Bits) -> Result<(u8, usize), Error>
+    requires { at ≤ 316 }
+    ensures held { bits.new.count ≤ 64 }
+    ensures within { bits.old.next ≤ length input.now → bits.new.next ≤ length input.now }
+    ensures twin {
+        elim result [
+          | Ok r ↦
+              (1 ≤ r.1) × (r.1 ≤ 138)
+              × (twin.run (take at before.now) symbol (unread bits.old.word bits.old.count bits.old.next input.now)
+                  ≡ Some (replicate r.1 r.0, unread bits.new.word bits.new.count bits.new.next input.now))
+          | Err _ ↦
+              twin.run (take at before.now) symbol (unread bits.old.word bits.old.count bits.old.next input.now)
+              ≡ None
+        ]
+    }
+{
+    if symbol < 16 {
+        Ok((symbol as u8, 1))
+    } else if symbol == 16 {
+        if at == 0 {
+            return Err(Error::Invalid);
+        }
+        Ok((before[at - 1], 3 + bits.take(input, 2)?))
+    } else if symbol == 17 {
+        Ok((0, 3 + bits.take(input, 3)?))
+    } else {
+        Ok((0, 11 + bits.take(input, 7)?))
+    }
 }
 
 // ---- Compressed data (3.2.3, 3.2.5)
@@ -212,13 +298,15 @@ fn symbols(
           | Err _ ↦ ⊤
         ]
     }
+    ensures twin {
+        Gives
+          (twin.symbols (take literals.now.size literals.now.lengths)
+            (take distances.now.size distances.now.lengths) (take end out.old)
+            (unread bits.old.word bits.old.count bits.old.next input.now))
+          (length out.old) out.new (unread bits.new.word bits.new.count bits.new.next input.now) result
+    }
 {
-    let mut fuel = input.len().saturating_mul(8).saturating_add(out.len()).saturating_add(64);
     loop {
-        if fuel == 0 {
-            return Err(Error::Invalid);
-        }
-        fuel -= 1;
         let symbol = literals.symbol(bits, input)?;
         if symbol < 256 {
             if end >= out.len() {
@@ -247,34 +335,37 @@ fn symbols(
 /// code, and stand for nothing.
 #[total]
 fn match_length(symbol: usize, input: &[u8], bits: &mut Bits) -> Result<usize, Error>
+    requires { 257 ≤ symbol }
     ensures held { bits.new.count ≤ 64 }
     ensures within { bits.old.next ≤ length input.now → bits.new.next ≤ length input.now }
-    ensures {
+    ensures twin {
         elim result [
-          | Ok n ↦ 3 ≤ n × n ≤ 258
-          | Err _ ↦ ⊤
+          | Ok n ↦
+              twin.match_length symbol (unread bits.old.word bits.old.count bits.old.next input.now)
+              ≡ Some (n, unread bits.new.word bits.new.count bits.new.next input.now)
+          | Err _ ↦
+              twin.match_length symbol (unread bits.old.word bits.old.count bits.old.next input.now) ≡ None
         ]
     }
 {
-    if symbol < 257 || symbol > 285 {
+    if symbol > 285 {
         return Err(Error::Invalid);
     }
     let extra = bits.take(input, LENGTH_EXTRAS[symbol - 257])?;
-    let n = LENGTH_BASES[symbol - 257] + extra;
-    if n < 3 || 258 < n {
-        return Err(Error::Invalid);
-    }
-    Ok(n)
+    Ok(LENGTH_BASES[symbol - 257] + extra)
 }
 
 #[total]
 fn match_distance(symbol: usize, input: &[u8], bits: &mut Bits) -> Result<usize, Error>
     ensures held { bits.new.count ≤ 64 }
     ensures within { bits.old.next ≤ length input.now → bits.new.next ≤ length input.now }
-    ensures {
+    ensures twin {
         elim result [
-          | Ok n ↦ 1 ≤ n × n ≤ 32768
-          | Err _ ↦ ⊤
+          | Ok n ↦
+              twin.match_distance symbol (unread bits.old.word bits.old.count bits.old.next input.now)
+              ≡ Some (n, unread bits.new.word bits.new.count bits.new.next input.now)
+          | Err _ ↦
+              twin.match_distance symbol (unread bits.old.word bits.old.count bits.old.next input.now) ≡ None
         ]
     }
 {
@@ -282,26 +373,17 @@ fn match_distance(symbol: usize, input: &[u8], bits: &mut Bits) -> Result<usize,
         return Err(Error::Invalid);
     }
     let extra = bits.take(input, DISTANCE_EXTRAS[symbol])?;
-    let n = DISTANCE_BASES[symbol] + extra;
-    if n < 1 || 32768 < n {
-        return Err(Error::Invalid);
-    }
-    Ok(n)
+    Ok(DISTANCE_BASES[symbol] + extra)
 }
 
-/// Appends `len` bytes that start `distance` back. A match may reach into itself, and
-/// then it goes one byte at a time. The caller checked `1 <= distance <= end` and
-/// `end + len <= out.len()`.
+/// Appends `len` bytes that start `distance` back, one byte at a time, so that a match
+/// may reach into itself.
 #[total]
 fn copy_back(out: &mut [u8], end: usize, len: usize, distance: usize)
     requires { 1 ≤ distance × distance ≤ end × end + len ≤ length out.old }
+    ensures { take (end + len) out.new ≡ twin.copy_back len distance (take end out.old) }
 {
-    let from = end - distance;
-    if distance >= len {
-        out.copy_within(from..from + len, end);
-    } else {
-        for i in 0..len {
-            out[end + i] = out[from + i];
-        }
+    for i in 0..len {
+        out[end + i] = out[end + i - distance];
     }
 }

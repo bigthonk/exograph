@@ -1,6 +1,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Checksum
+mod Words
+mod Kraft
+mod Symbols
+mod Building
+mod Parsing
+mod Takes
+mod Lengths
+mod Grows
+pub mod Steps
+pub mod Fixed
+pub mod Stored
+pub mod Header
+pub mod Blocks
+pub mod Prefix
+pub mod Zlib
+pub mod Codes
+pub mod Inflate
+mod Reader
+pub mod Reading
+
 -- Default tactic. Open goals that it leaves are answered below or recorded in NOTES.md.
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same

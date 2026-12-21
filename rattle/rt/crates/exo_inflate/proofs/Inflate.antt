@@ -1,0 +1,1607 @@
+-- The goals of src/inflate.rt: each function gives what its parser in specs/Deflate.antt
+-- gives, from the output so far and the bits that are not yet read (specs.unread).
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod Inflate {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.crate.contracts {𝓁} use
+    tables-DISTANCE_BASES-value, tables-DISTANCE_EXTRAS-value, tables-FIXED_LENGTHS-value, tables-LENGTH_CODE_ORDER-value, tables-LENGTH_BASES-value,
+    tables-LENGTH_EXTRAS-value
+from RattleLanguage.Target use address_space
+from Rattle.exo_inflate_rt.crate.proofs.Building use read, take-set-last
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from Rattle.exo_inflate_rt.crate.proofs.Reader use length-bits, length-lsb
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, number
+from Rattle.exo_inflate_rt.specs.Claims use Gives, unread
+from Rattle.exo_inflate_rt.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.exo_inflate_rt.crate.proofs.Prefix use inflate-prefix
+from Rattle.exo_inflate_rt.crate.proofs.Grows use grows-next_symbol, length-copy_back, looping-grows
+from Rattle.exo_inflate_rt.crate.proofs.Fixed use distances-kraft, fixed-kraft
+from Rattle.exo_inflate_rt.crate.proofs.Stored use
+    stored-bad-check, stored-go, stored-no-check, stored-no-len, times-fails, times-length,
+    times-number-short, times-step
+from Rattle.exo_inflate_rt.crate.proofs.Header use
+    and-false, both-no-distances, both-no-literals, both-ok, code-incomplete, code-no-runs, code-runs,
+    has-code, header-bad-counts, header-counts, header-no-hclen, header-no-hdist, header-no-hlit,
+    short-prefix, short-suffix, take-prefix, then-none, then-some, used-three, used-two
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use
+    Short, element, length_code_last, next_triple, runs-gave, short-replicate, short-set, short-take
+from Rattle.exo_inflate_rt.specs.Deflate use header, length_code, place
+from Rattle.exo_inflate_rt.specs.Huffman use is_complete, is_empty, is_lone
+from native.Bool use ltb-eq-true_iff
+from native.List use length-take
+from Rattle.exo_inflate_rt.specs.Tables use length_code_order
+from std.Bool use ◌&&◌, ◌||◌
+from Rattle.exo_inflate_rt.crate.proofs.Blocks use
+    grows-next_block, if-last, if-more, next-block, next-no-block, next-no-kind, next-no-last, state-if
+from Rattle.exo_inflate_rt.crate.proofs.Grows use state, step-grows
+from Rattle.exo_inflate_rt.specs.Claims use Inflates, Reads
+from Rattle.exo_inflate_rt.specs.Deflate use blocks, inflate, next_block
+from Rattle.exo_inflate_rt.crate.proofs.Steps use
+    step-end, step-far, step-literal, step-match, step-no-distance, step-no-length, step-no-symbol
+from Rattle.exo_inflate_rt.specs.Deflate use block, stored, fixed_distances, fixed_lengths, next_symbol, copies_of, copy_back, match_distance, match_length, next_run, run, runs
+from Rattle.exo_inflate_rt.specs.Huffman use symbol
+from Rattle.exo_inflate_rt.specs.Parser use Turn, again, done, ◌leaving◌, ◌==◌
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use Looping, loop-ends, loop-fails, loop-starts, loop-turns
+from Rattle.exo_inflate_rt.crate.proofs.Takes use takes-next_block, takes-next_run, takes-next_symbol
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use run-16, run-17, run-18, run-one
+from Rattle.exo_inflate_rt.specs.Parser use and_then, times, pure, require, if◌then◌else◌, ◌<?◌, ◌>>=◌, ◌>>◌, ◌≤?◌
+from Rattle.exo_inflate_rt.specs.Tables use
+    distance_base, distance_bases, distance_extra, distance_extras, length_base, length_bases,
+    length_extra, length_extras
+from Rattle.exo_inflate_rt.types use
+    tables-DISTANCE_BASES, tables-DISTANCE_EXTRAS, tables-LENGTH_BASES, tables-LENGTH_EXTRAS
+from native.Bool use all_below, leb, leb-eq-false_iff, leb-eq-true_iff, of_all_below
+from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-take, length, length-append, length-drop, length-set,
+    length-take_of_le, length-replicate, replicate, replicate-append-replicate, set, take
+from std.List use append_assoc, append-nil
+from Rattle.exo_inflate_rt.crate.proofs.Zlib use
+    check-bad, check-ok, check-short, decode-err, decode-under-err, decode-more, decode-whole, reads-err, rest-drop, split,
+    stream-fail, stream-pass, stream-short, too-short, window
+from Rattle.exo_inflate_rt.specs.Zlib use big_endian, trailer
+from Rattle.exo_inflate_rt.specs.Checksum use adler32
+from Rattle.core.crate.impls.Scalars {𝓁} use cmp-scalars-impl-PartialEq-for-u8-eq
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from native.Nat use mod-eq_of_lt
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use lt_or_ge, same_or_not
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the bits not yet read
+
+pub length-unread : (w c next : ℕ) (input : List ℕ)
+    → length (unread w c next input) ≡ c + 8 * (length input - next)
+length-unread w c next input =
+    rw (length-append (lsb c w) (bits (drop next input)), length-lsb c w,
+        length-bits (drop next input), length-drop next input) refl
+
+pub bits-impl-Bits-bytes_left-returns : needs.bits-impl-Bits-bytes_left-returns-goal
+bits-impl-Bits-bytes_left-returns known =
+    let s = known.args.self.now in
+    rw (length-unread s.word s.count s.next known.args.input.now)
+      (omega (known.saturating_sub.ensures.value, known.len.ensures.value))
+
+-- ---- the tables
+
+-- an entry of a table of 29 or 30 numbers, each at most `most`
+entry-at-most : (table : List ℕ) (n most : ℕ) → length table ≡ n
+    → all_below n (λ j. leb (get_or table j 0) most) ≡ true → (k : ℕ) → get_or table k 0 ≤ most
+entry-at-most table n most count all k = elim (lt_or_ge k n) [
+  | inl inside ↦ (leb-eq-true_iff _ most).0 (of_all_below n (λ j. leb (get_or table j 0) most) all k inside)
+  | inr past ↦ rw (get_or-eq_default table 0 (omega (past, count))) omega
+]
+
+-- ---- lengths (3.2.5)
+
+mod _ (s : ℕ) (input : List ℕ) where
+  unfolding match_length and_then if◌then◌else◌
+
+  length-over : 285 < s → match_length s input ≡ none
+  length-over big = rw ((leb-eq-false_iff s 285).1 big) refl
+
+  length-fails : s ≤ 285 → number (length_extra (s - 257)) input ≡ none → match_length s input ≡ none
+  length-fails le e = rw ((leb-eq-true_iff s 285).1 le, e) refl
+
+  length-gives : {x : ℕ} {rest : List ℕ} → s ≤ 285 → number (length_extra (s - 257)) input ≡ some (x, rest)
+      → match_length s input ≡ some (length_base (s - 257) + x, rest)
+  length-gives le e = rw ((leb-eq-true_iff s 285).1 le, e) refl
+
+length-extra-is : {k v : ℕ} → get_elem? tables-LENGTH_EXTRAS-value k ≡ some v → v ≡ length_extra k
+unfolding length_extra length_extras
+length-extra-is {k} is = read tables-LENGTH_EXTRAS-value k is
+
+length-base-is : {k v : ℕ} → get_elem? tables-LENGTH_BASES-value k ≡ some v → v ≡ length_base k
+unfolding length_base length_bases
+length-base-is {k} is = read tables-LENGTH_BASES-value k is
+
+length-extra-small : (k : ℕ) → length_extra k ≤ 16
+unfolding length_extra length_extras
+length-extra-small = entry-at-most tables-LENGTH_EXTRAS 29 16 refl refl
+
+pub inflate-match_length-returns-then-symbol-gt285-clause-twin :
+    needs.inflate-match_length-returns-then-symbol-gt285-clause-twin-goal
+inflate-match_length-returns-then-symbol-gt285-clause-twin known =
+    length-over known.args.symbol _ known.if-symbol-gt285.is
+
+pub inflate-match_length-returns-in_err-extra-clause-twin :
+    needs.inflate-match_length-returns-in_err-extra-clause-twin-goal
+inflate-match_length-returns-in_err-extra-clause-twin known =
+    let n_is = length-extra-is {k = known.args.symbol - 257} known.element-value.is in
+    let failed = rw (known.in_err-extra.is, n_is) at known.take-extra.ensures.twin in
+    length-fails known.args.symbol _ known.if-symbol-gt285.is
+      (failed (length-extra-small (known.args.symbol - 257)))
+
+pub inflate-match_length-returns-clause-twin : needs.inflate-match_length-returns-clause-twin-goal
+inflate-match_length-returns-clause-twin known =
+    let n_is = length-extra-is {k = known.args.symbol - 257} known.element-value.is in
+    let gave = rw (known.in_ok-extra.is, n_is) at known.take-extra.ensures.twin in
+    rw (length-base-is {k = known.args.symbol - 257} known.element-value-2.is)
+      (length-gives known.args.symbol _ known.if-symbol-gt285.is gave)
+
+-- ---- distances (3.2.5)
+
+mod _ (s : ℕ) (input : List ℕ) where
+  unfolding match_distance and_then if◌then◌else◌
+
+  distance-over : 29 < s → match_distance s input ≡ none
+  distance-over big = rw ((leb-eq-false_iff s 29).1 big) refl
+
+  distance-fails : s ≤ 29 → number (distance_extra s) input ≡ none → match_distance s input ≡ none
+  distance-fails le e = rw ((leb-eq-true_iff s 29).1 le, e) refl
+
+  distance-gives : {x : ℕ} {rest : List ℕ} → s ≤ 29 → number (distance_extra s) input ≡ some (x, rest)
+      → match_distance s input ≡ some (distance_base s + x, rest)
+  distance-gives le e = rw ((leb-eq-true_iff s 29).1 le, e) refl
+
+distance-extra-is : {k v : ℕ} → get_elem? tables-DISTANCE_EXTRAS-value k ≡ some v → v ≡ distance_extra k
+unfolding distance_extra distance_extras
+distance-extra-is {k} is = read tables-DISTANCE_EXTRAS-value k is
+
+distance-base-is : {k v : ℕ} → get_elem? tables-DISTANCE_BASES-value k ≡ some v → v ≡ distance_base k
+unfolding distance_base distance_bases
+distance-base-is {k} is = read tables-DISTANCE_BASES-value k is
+
+distance-extra-small : (k : ℕ) → distance_extra k ≤ 16
+unfolding distance_extra distance_extras
+distance-extra-small = entry-at-most tables-DISTANCE_EXTRAS 30 16 refl refl
+
+-- every distance is at least 1
+pub distance-pos : (s : ℕ) (input : List ℕ) (found : ℕ × List ℕ) → match_distance s input ≡ some found → 1 ≤ found.0
+unfolding match_distance distance_base distance_bases
+distance-pos s input found is =
+    let (_, _, _, rest) = then_gave _ _ _ is in
+    let (x, r2, _, sum) = then_gave _ _ _ rest in
+    let low : s ≤ 29 = elim (lt_or_ge 29 s) [
+      | inl big ↦ absurd (cc (rw (distance-over s input big) at is))
+      | inr le ↦ le
+    ] in
+    let base : 1 ≤ get_or tables-DISTANCE_BASES s 0 =
+      (leb-eq-true_iff 1 _).0 (of_all_below 30 (λ k. leb 1 (get_or tables-DISTANCE_BASES k 0)) refl s (omega low)) in
+    let gave : (get_or tables-DISTANCE_BASES s 0 + x, r2) ≡ found = cc sum in
+    rw (← gave) (omega base)
+
+pub inflate-match_distance-returns-then-symbol-gt29-clause-twin :
+    needs.inflate-match_distance-returns-then-symbol-gt29-clause-twin-goal
+inflate-match_distance-returns-then-symbol-gt29-clause-twin known =
+    distance-over known.args.symbol _ known.if-symbol-gt29.is
+
+pub inflate-match_distance-returns-in_err-extra-clause-twin :
+    needs.inflate-match_distance-returns-in_err-extra-clause-twin-goal
+inflate-match_distance-returns-in_err-extra-clause-twin known =
+    let n_is = distance-extra-is {k = known.args.symbol} known.element-value.is in
+    let failed = rw (known.in_err-extra.is, n_is) at known.take-extra.ensures.twin in
+    distance-fails known.args.symbol _ known.if-symbol-gt29.is (failed (distance-extra-small known.args.symbol))
+
+pub inflate-match_distance-returns-clause-twin : needs.inflate-match_distance-returns-clause-twin-goal
+inflate-match_distance-returns-clause-twin known =
+    let n_is = distance-extra-is {k = known.args.symbol} known.element-value.is in
+    let gave = rw (known.in_ok-extra.is, n_is) at known.take-extra.ensures.twin in
+    rw (distance-base-is {k = known.args.symbol} known.element-value-2.is)
+      (distance-gives known.args.symbol _ known.if-symbol-gt29.is gave)
+
+-- ---- copies
+
+mod _ where
+  unfolding copy_back
+
+  pub inflate-copy_back-loop-i-preserved : needs.inflate-copy_back-loop-i-preserved-goal
+  inflate-copy_back-loop-i-preserved known =
+      let o = known.loop-i.out in
+      let e = known.args.end in
+      let i = known.loop-i.i in
+      let d = known.args.distance in
+      let v = known.element-out.value in
+      let req = known.requires in
+      let inside : e + i < length o = omega (known.loop-i.out-keeps_length, known.loop-i-test.is, req) in
+      let wrap : (i + 1) % address_space known.target ≡ i + 1 =
+        mod-eq_of_lt (omega (known.loop-i-test.is, known.ranges.len)) in
+      let X = take (e + i) o in
+      let lx : length X ≡ e + i = length-take_of_le (e + i) o (omega inside) in
+      let back : get_or X (length X - d) 0 ≡ v =
+        rw lx (get_or-take (e + i) o (e + i - d) 0 (omega req)) ∙ sym (read o (e + i - d) known.element-out.is) in
+      let grown : take (e + (i + 1)) (set o (e + i) v) ≡ X ++ [ get_or X (length X - d) 0 ] =
+        let assoc : e + (i + 1) ≡ e + i + 1 = omega in
+        rw (assoc, back) (take-set-last o (e + i) v inside) in
+      let left : known.args.len - i ≡ suc (known.args.len - (i + 1)) = omega known.loop-i-test.is in
+      rw wrap
+        (rw grown (rw left at known.loop-i.invariant.0),
+         rw (length-set o (e + i) v) known.loop-i.out-keeps_length)
+
+  pub inflate-copy_back-returns : needs.inflate-copy_back-returns-goal
+  inflate-copy_back-returns known =
+      let done : known.loop-i.i ≡ known.args.len = omega (known.loop-i-test.is, known.loop-i.is-between) in
+      let none : known.args.len - known.loop-i.i ≡ 0 = omega done in
+      let t = rw none at known.loop-i.invariant.0 in
+      rw known.end-out (rw done at t)
+
+-- ---- runs of lengths (3.2.7)
+
+mod _ {len least k : ℕ} {input : List ℕ} where
+  unfolding and_then
+
+  copies-gives : {v : ℕ} {rest : List ℕ} → number k input ≡ some (v, rest)
+      → copies_of len least k input ≡ some (replicate (least + v) len, rest)
+  copies-gives e = rw e refl
+
+  copies-fails : number k input ≡ none → copies_of len least k input ≡ none
+  copies-fails e = rw e refl
+
+mod _ {before : List ℕ} {len : ℕ} {input : List ℕ} where
+  unfolding and_then if◌then◌else◌
+
+  after-some : 1 ≤ length before
+      → (require (0 <? length before) >> copies_of len 3 2) input ≡ copies_of len 3 2 input
+  after-some many = rw ((leb-eq-true_iff 1 (length before)).1 many) refl
+
+  after-none : length before ≡ 0 → (require (0 <? length before) >> copies_of len 3 2) input ≡ none
+  after-none empty = rw empty refl
+
+pub inflate-run-returns-then-at-eq0-clause-twin : needs.inflate-run-returns-then-at-eq0-clause-twin-goal
+inflate-run-returns-then-at-eq0-clause-twin known =
+    rw (run-16 (take known.args.at known.args.before.now) known.args.symbol known.if-symbol-eq16.is,
+        known.if-at-eq0.is)
+      (after-none {before = take 0 known.args.before.now} refl)
+
+-- the previous length
+previous : (b : List ℕ) (at : ℕ) {v : ℕ} → 1 ≤ at → at ≤ length b → get_elem? b (at - 1) ≡ some v
+    → (1 ≤ length (take at b)) × (get_or (take at b) (length (take at b) - 1) 0 ≡ v)
+previous b at low high is =
+    let n : length (take at b) ≡ at = length-take_of_le at b high in
+    (omega n, rw n (get_or-take at b (at - 1) 0 (omega low)) ∙ sym (read b (at - 1) is))
+
+pub inflate-run-returns-in_err-take-clause-twin : needs.inflate-run-returns-in_err-take-clause-twin-goal
+inflate-run-returns-in_err-take-clause-twin known =
+    let b = take known.args.at known.args.before.now in
+    let p = previous known.args.before.now known.args.at (omega known.if-at-eq0.is)
+      (omega (known.requires, known.ranges.before-length)) known.element-before.is in
+    let failed = rw known.in_err-take.is at known.take.ensures.twin in
+    rw (run-16 b known.args.symbol known.if-symbol-eq16.is)
+      (after-some {before = b} p.0 ∙ copies-fails (failed omega))
+
+pub inflate-run-returns-in_err-take-2-clause-twin : needs.inflate-run-returns-in_err-take-2-clause-twin-goal
+inflate-run-returns-in_err-take-2-clause-twin known =
+    let failed = rw known.in_err-take-2.is at known.take-then-symbol-eq17.ensures.twin in
+    rw (run-17 (take known.args.at known.args.before.now) known.args.symbol known.if-symbol-eq17.is)
+      (copies-fails (failed omega))
+
+pub inflate-run-returns-in_err-take-3-clause-twin : needs.inflate-run-returns-in_err-take-3-clause-twin-goal
+inflate-run-returns-in_err-take-3-clause-twin known =
+    let failed = rw known.in_err-take-3.is at known.take-else-symbol-eq17.ensures.twin in
+    rw (run-18 (take known.args.at known.args.before.now) known.args.symbol
+          (omega (known.if-symbol-lt16.is, known.if-symbol-eq16.is, known.if-symbol-eq17.is)))
+      (copies-fails (failed omega))
+
+pub inflate-run-returns-clause-twin : needs.inflate-run-returns-clause-twin-goal
+unfolding replicate
+inflate-run-returns-clause-twin known =
+    let b = take known.args.at known.args.before.now in
+    let s = known.args.symbol in
+    elim known.if-symbol-lt16.branch [
+      | inl way ↦ rw (way.value-is, way.end-bits, run-one b s (omega way.if-symbol-lt16.is)) (omega, omega, refl)
+      | inr way ↦ elim way.if-symbol-eq16.branch [
+          | inl w2 ↦
+              let p = previous known.args.before.now known.args.at (omega w2.if-at-eq0.is)
+                (omega (known.requires, known.ranges.before-length)) w2.element-before.is in
+              let gave = rw w2.in_ok-take.is at w2.take.ensures.twin in
+              let small = rw w2.in_ok-take.is at w2.take.ensures.bits in
+              rw (way.value-is, w2.value-is, run-16 b s w2.if-symbol-eq16.is)
+                (omega, omega small.1,
+                 after-some {before = b} p.0 ∙ rw p.1 (copies-gives gave))
+          | inr w2 ↦ elim w2.if-symbol-eq17.branch [
+              | inl w3 ↦
+                  let gave = rw w3.in_ok-take-2.is at w3.take-then-symbol-eq17.ensures.twin in
+                  let small = rw w3.in_ok-take-2.is at w3.take-then-symbol-eq17.ensures.bits in
+                  rw (way.value-is, w2.value-is, w3.value-is, run-17 b s w3.if-symbol-eq17.is)
+                    (omega, omega small.1, copies-gives gave)
+              | inr w3 ↦
+                  let gave = rw w3.in_ok-take-3.is at w3.take-else-symbol-eq17.ensures.twin in
+                  let small = rw w3.in_ok-take-3.is at w3.take-else-symbol-eq17.ensures.bits in
+                  rw (way.value-is, w2.value-is, w3.value-is,
+                      run-18 b s (omega (way.if-symbol-lt16.is, w2.if-symbol-eq16.is, w3.if-symbol-eq17.is)))
+                    (omega, omega small.1, copies-gives gave)
+            ]
+        ]
+    ]
+
+-- a turn of the runs' loop, after its symbol and its run
+mod _ {code before input between rest : List ℕ} {total s value count : ℕ}
+    (first : symbol code input ≡ some (s, between))
+    (second : run before s between ≡ some (replicate count value, rest)) where
+  unfolding next_run and_then if◌then◌else◌
+
+  runs-over : total < length (before ++ replicate count value) → next_run code total before input ≡ none
+  runs-over big = rw (first, second, (leb-eq-false_iff _ total).1 big) refl
+
+  runs-done : length (before ++ replicate count value) ≡ total
+      → next_run code total before input ≡ some (done (before ++ replicate count value), rest)
+  runs-done all =
+      rw (first, second, (leb-eq-true_iff _ total).1 (omega all), (eqb-eq-true_iff _ total).1 all) refl
+
+  runs-again : length (before ++ replicate count value) < total
+      → next_run code total before input ≡ some (again (before ++ replicate count value), rest)
+  runs-again few =
+      rw (first, second, (leb-eq-true_iff _ total).1 (omega few),
+          (eqb-eq-false_iff _ total).1 (λ e. omega (e, few))) refl
+
+mod _ {code before input : List ℕ} {total : ℕ} where
+  unfolding next_run and_then
+
+  runs-no-symbol : symbol code input ≡ none → next_run code total before input ≡ none
+  runs-no-symbol e = rw e refl
+
+mod _ {code before input between : List ℕ} {total s : ℕ} where
+  unfolding next_run and_then
+
+  runs-no-run : symbol code input ≡ some (s, between) → run before s between ≡ none
+      → next_run code total before input ≡ none
+  runs-no-run e f = rw (e, f) refl
+
+-- the bits not read get fewer
+fewer : (aw ac an bw bc bn : ℕ) (input : List ℕ)
+    → length (unread bw bc bn input) < length (unread aw ac an input)
+    → bc + 8 * (length input - bn) < ac + 8 * (length input - an)
+fewer aw ac an bw bc bn input less = rw (length-unread bw bc bn input, length-unread aw ac an input) at less
+
+pub inflate-runs-loop-total-init : needs.inflate-runs-loop-total-init-goal
+inflate-runs-loop-total-init known = (loop-starts _ _ _, omega known.requires, known.requires.2)
+
+pub inflate-runs-returns-in_err-symbol-clause-twin : needs.inflate-runs-returns-in_err-symbol-clause-twin-goal
+unfolding ◌leaving◌
+inflate-runs-returns-in_err-symbol-clause-twin known =
+    let failed = rw known.in_err-symbol.is at known.symbol-symbol.ensures.twin in
+    sym (loop-fails _ known.loop-total.invariant.0 {rest = []} (runs-no-symbol failed))
+
+pub inflate-runs-returns-in_err-value-clause-twin : needs.inflate-runs-returns-in_err-value-clause-twin-goal
+unfolding ◌leaving◌
+inflate-runs-returns-in_err-value-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let failed = rw known.in_err-value.is at known.run-value.ensures.twin in
+    sym (loop-fails _ known.loop-total.invariant.0 {rest = []} (runs-no-run found failed))
+
+pub inflate-runs-returns-then-total-count-clause-twin :
+    needs.inflate-runs-returns-then-total-count-clause-twin-goal
+unfolding ◌leaving◌
+inflate-runs-returns-then-total-count-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let gave = rw known.in_ok-value.is at known.run-value.ensures.twin in
+    let L = known.loop-total.lengths in
+    let at = known.loop-total.at in
+    let r = known.in_ok-value.field-0 in
+    let long : length (take at L ++ replicate r.1 r.0) ≡ at + r.1 =
+      rw (length-append (take at L) (replicate r.1 r.0), length-replicate r.1 r.0,
+          length-take_of_le at L (omega (known.loop-total.invariant.1, known.requires, known.ranges-loop-total.lengths-length))) refl in
+    sym (loop-fails _ known.loop-total.invariant.0 {rest = []}
+      (runs-over found gave.2 (omega (long, known.if-total-count.is, known.loop-total.invariant.1))))
+
+pub inflate-runs-loop-at-init : needs.inflate-runs-loop-at-init-goal
+unfolding replicate
+inflate-runs-loop-at-init known =
+    (omega, omega (known.if-total-count.is, known.loop-total.invariant.1),
+     sym (append-nil (take known.loop-total.at known.loop-total.lengths)))
+
+pub inflate-runs-loop-at-preserved : needs.inflate-runs-loop-at-preserved-goal
+unfolding replicate
+inflate-runs-loop-at-preserved known =
+    let inv = known.loop-at.invariant in
+    let L = known.loop-at.lengths in
+    let at = known.loop-at.at in
+    let k = known.loop-at.for-counter in
+    let v = known.in_ok-value.field-0.0 in
+    let wrap : (k + 1) % address_space known.target ≡ k + 1 =
+      mod-eq_of_lt (omega (known.loop-at-test.is, known.ranges-value-field-0-2.value-field-1)) in
+    let inside : at < length L = omega (inv.0, inv.1, known.loop-at-test.is, known.requires, known.ranges-loop-at.lengths-length) in
+    let grown : take (at + 1) (set L at v) ≡ take known.loop-total.at known.loop-total.lengths ++ replicate (k + 1) v =
+      take-set-last L at v inside
+      ∙ ap (λ x. x ++ [ v ]) inv.2
+      ∙ append_assoc (take known.loop-total.at known.loop-total.lengths) (replicate k v) [ v ]
+      ∙ ap (λ x. take known.loop-total.at known.loop-total.lengths ++ x) (replicate-append-replicate k 1 v) in
+    rw (wrap, known.at.is) (omega inv.0, inv.1, grown)
+
+
+pub inflate-runs-returns-then-at-total-clause-twin : needs.inflate-runs-returns-then-at-total-clause-twin-goal
+unfolding ◌leaving◌
+inflate-runs-returns-then-at-total-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let gave = rw known.in_ok-value.is at known.run-value.ensures.twin in
+    let L = known.loop-total.lengths in
+    let at = known.loop-total.at in
+    let r = known.in_ok-value.field-0 in
+    let inv = known.loop-at.invariant in
+    let all : known.loop-at.for-counter ≡ r.1 = omega (known.loop-at-test.is, known.loop-at.is-between) in
+    let now : take known.loop-at.at known.loop-at.lengths ≡ take at L ++ replicate r.1 r.0 = rw all at inv.2 in
+    let long : length (take at L ++ replicate r.1 r.0) ≡ known.loop-at.at =
+      rw (length-append (take at L) (replicate r.1 r.0), length-replicate r.1 r.0,
+          length-take_of_le at L (omega (known.loop-total.invariant.1, known.requires, known.ranges-loop-total.lengths-length)))
+        (omega (inv.0, all)) in
+    let step = runs-done found gave.2 (long ∙ known.if-at-total.is) in
+    let t = sym (loop-ends _ known.loop-total.invariant.0 step) in
+    rw (known.end-bits, known.end-lengths) (rw known.if-at-total.is at (rw (← now) at t))
+
+pub inflate-runs-loop-total-preserved : needs.inflate-runs-loop-total-preserved-goal
+inflate-runs-loop-total-preserved known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let gave = rw known.in_ok-value.is at known.run-value.ensures.twin in
+    let L = known.loop-total.lengths in
+    let at = known.loop-total.at in
+    let r = known.in_ok-value.field-0 in
+    let inv = known.loop-at.invariant in
+    let all : known.loop-at.for-counter ≡ r.1 = omega (known.loop-at-test.is, known.loop-at.is-between) in
+    let now : take known.loop-at.at known.loop-at.lengths ≡ take at L ++ replicate r.1 r.0 = rw all at inv.2 in
+    let long : length (take at L ++ replicate r.1 r.0) ≡ known.loop-at.at =
+      rw (length-append (take at L) (replicate r.1 r.0), length-replicate r.1 r.0,
+          length-take_of_le at L (omega (known.loop-total.invariant.1, known.requires, known.ranges-loop-total.lengths-length)))
+        (omega (inv.0, all)) in
+    let few : known.loop-at.at < known.args.total = omega (inv.0, inv.1, known.if-at-total.is) in
+    let step = runs-again found gave.2 (omega (long, few)) in
+    let turned = loop-turns _ known.loop-total.invariant.0 (takes-next_run _ _ _) step in
+    let within : known.borrow-run.new.next ≤ length known.args.input.now =
+      known.run-value.ensures.within (known.symbol-symbol.ensures.within known.loop-total.invariant.2) in
+    (rw now turned.0, few, within)
+
+pub inflate-runs-loop-total-smaller : needs.inflate-runs-loop-total-smaller-goal
+inflate-runs-loop-total-smaller known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let gave = rw known.in_ok-value.is at known.run-value.ensures.twin in
+    let L = known.loop-total.lengths in
+    let at = known.loop-total.at in
+    let r = known.in_ok-value.field-0 in
+    let inv = known.loop-at.invariant in
+    let all : known.loop-at.for-counter ≡ r.1 = omega (known.loop-at-test.is, known.loop-at.is-between) in
+    let now : take known.loop-at.at known.loop-at.lengths ≡ take at L ++ replicate r.1 r.0 = rw all at inv.2 in
+    let long : length (take at L ++ replicate r.1 r.0) ≡ known.loop-at.at =
+      rw (length-append (take at L) (replicate r.1 r.0), length-replicate r.1 r.0,
+          length-take_of_le at L (omega (known.loop-total.invariant.1, known.requires, known.ranges-loop-total.lengths-length)))
+        (omega (inv.0, all)) in
+    let few : known.loop-at.at < known.args.total = omega (inv.0, inv.1, known.if-at-total.is) in
+    let step = runs-again found gave.2 (omega (long, few)) in
+    let turned = loop-turns _ known.loop-total.invariant.0 (takes-next_run _ _ _) step in
+    let a = known.loop-total.bits in
+    let b = known.borrow-run.new in
+    fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1
+
+-- ---- symbols
+
+-- a parser that fails gives `Invalid`, and `TooSmall` too
+gives-none : {answer : Option (List ℕ × List ℕ)} {room : ℕ} {out left : List ℕ}
+    → answer ≡ none → (e : Error) → Gives answer room out left (Err e)
+gives-none is Error.Invalid = is
+gives-none is Error.TooSmall = λ all e. let bad : none ≡ some all = sym is ∙ e in absurd cc
+
+pub inflate-symbols-loop-symbol-init : needs.inflate-symbols-loop-symbol-init-goal
+inflate-symbols-loop-symbol-init known = (loop-starts _ _ _, omega, known.requires.0, known.requires.1, refl)
+
+pub inflate-symbols-returns-in_err-symbol-clause-twin :
+    needs.inflate-symbols-returns-in_err-symbol-clause-twin-goal
+unfolding next_symbol and_then ◌leaving◌
+inflate-symbols-returns-in_err-symbol-clause-twin known =
+    let failed = rw known.in_err-symbol.is at known.symbol-symbol.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (sym (loop-fails _ known.loop-symbol.invariant.0 {rest = []} (rw failed refl)))
+      known.in_err-symbol.field-0
+
+pub inflate-symbols-returns-then-end-len-clause-twin :
+    needs.inflate-symbols-returns-then-end-len-clause-twin-goal
+inflate-symbols-returns-then-end-len-clause-twin known =
+    let inv = known.loop-symbol.invariant in
+    let O = known.loop-symbol.out in
+    let e = known.loop-symbol.end in
+    let s = known.in_ok-symbol.field-0 in
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) (step-literal found known.if-symbol-lt256.is) in
+    let long : length (take e O ++ [ s ]) ≡ e + 1 =
+      rw (length-append (take e O) [ s ], length-take_of_le e O inv.2) refl in
+    λ all is.
+      let grown = looping-grows _ (grows-next_symbol _ _) turned.0 all is in
+      omega (grown, long, inv.4, known.if-end-len.is, known.len.ensures.value)
+
+pub inflate-symbols-returns-then-symbol-eq256-clause-twin :
+    needs.inflate-symbols-returns-then-symbol-eq256-clause-twin-goal
+unfolding ◌leaving◌
+inflate-symbols-returns-then-symbol-eq256-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    rw (known.end-out, known.end-bits)
+      (sym (loop-ends _ known.loop-symbol.invariant.0 (step-end found known.if-symbol-eq256.is)))
+
+pub inflate-symbols-returns-in_err-len-clause-twin :
+    needs.inflate-symbols-returns-in_err-len-clause-twin-goal
+unfolding ◌leaving◌
+inflate-symbols-returns-in_err-len-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let failed = rw known.in_err-len.is at known.match_length-len.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (sym (loop-fails _ known.loop-symbol.invariant.0 {rest = []}
+      (step-no-length found known.if-symbol-lt256.is known.if-symbol-eq256.is failed)))
+      known.in_err-len.field-0
+
+pub inflate-symbols-returns-in_err-symbol-2-clause-twin :
+    needs.inflate-symbols-returns-in_err-symbol-2-clause-twin-goal
+unfolding ◌leaving◌
+inflate-symbols-returns-in_err-symbol-2-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let got = rw known.in_ok-len.is at known.match_length-len.ensures.twin in
+    let failed = rw known.in_err-symbol-2.is at known.symbol.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (sym (loop-fails _ known.loop-symbol.invariant.0 {rest = []}
+      (step-no-symbol found known.if-symbol-lt256.is known.if-symbol-eq256.is got failed)))
+      known.in_err-symbol-2.field-0
+
+pub inflate-symbols-returns-in_err-distance-clause-twin :
+    needs.inflate-symbols-returns-in_err-distance-clause-twin-goal
+unfolding ◌leaving◌
+inflate-symbols-returns-in_err-distance-clause-twin known =
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let got = rw known.in_ok-len.is at known.match_length-len.ensures.twin in
+    let dgot = rw known.in_ok-symbol-2.is at known.symbol.ensures.twin in
+    let failed = rw known.in_err-distance.is at known.match_distance-distance.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (sym (loop-fails _ known.loop-symbol.invariant.0 {rest = []}
+      (step-no-distance found known.if-symbol-lt256.is known.if-symbol-eq256.is got dgot failed)))
+      known.in_err-distance.field-0
+
+pub inflate-symbols-returns-then-distance-end-clause-twin :
+    needs.inflate-symbols-returns-then-distance-end-clause-twin-goal
+unfolding ◌leaving◌
+inflate-symbols-returns-then-distance-end-clause-twin known =
+    let inv = known.loop-symbol.invariant in
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let got = rw known.in_ok-len.is at known.match_length-len.ensures.twin in
+    let dgot = rw known.in_ok-symbol-2.is at known.symbol.ensures.twin in
+    let far = rw known.in_ok-distance.is at known.match_distance-distance.ensures.twin in
+    let pos = distance-pos _ _ _ far in
+    elim known.after-if-distance-eq0-else-symbol-eq256.branch [
+      | inl way ↦ absurd (omega (pos, way.if-distance-eq0.is))
+      | inr way ↦
+          sym (loop-fails _ inv.0 {rest = []}
+            (step-far found known.if-symbol-lt256.is known.if-symbol-eq256.is got dgot far
+              (rw (length-take_of_le known.loop-symbol.end known.loop-symbol.out inv.2) way.if-distance-end.is)))
+    ]
+
+pub inflate-symbols-returns-then-len-len-clause-twin :
+    needs.inflate-symbols-returns-then-len-len-clause-twin-goal
+inflate-symbols-returns-then-len-len-clause-twin known =
+    let inv = known.loop-symbol.invariant in
+    let O = known.loop-symbol.out in
+    let e = known.loop-symbol.end in
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let got = rw known.in_ok-len.is at known.match_length-len.ensures.twin in
+    let dgot = rw known.in_ok-symbol-2.is at known.symbol.ensures.twin in
+    let far = rw known.in_ok-distance.is at known.match_distance-distance.ensures.twin in
+    let near : known.in_ok-distance.field-0 ≤ length (take e O) =
+      rw (length-take_of_le e O inv.2) known.if-distance-end.is in
+    let step = step-match found known.if-symbol-lt256.is known.if-symbol-eq256.is got dgot far near in
+    let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) step in
+    let n = known.in_ok-len.field-0 in
+    let long : length (copy_back n known.in_ok-distance.field-0 (take e O)) ≡ e + n =
+      rw (length-copy_back n known.in_ok-distance.field-0 (take e O), length-take_of_le e O inv.2) refl in
+    λ all is.
+      let grown = looping-grows _ (grows-next_symbol _ _) turned.0 all is in
+      omega (grown, long, inv.2, inv.4, known.if-len-len.is, known.len-else-symbol-eq256.ensures.value)
+
+pub inflate-symbols-loop-symbol-preserved : needs.inflate-symbols-loop-symbol-preserved-goal
+inflate-symbols-loop-symbol-preserved known =
+    let inv = known.loop-symbol.invariant in
+    let O = known.loop-symbol.out in
+    let e = known.loop-symbol.end in
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    let w0 = known.symbol-symbol.ensures.within inv.3 in
+    elim known.if-symbol-lt256.branch [
+      | inl way ↦
+          let s = known.in_ok-symbol.field-0 in
+          let inside : e < length O = omega (way.if-end-len.is, way.len.ensures.value) in
+          let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) (step-literal found way.if-symbol-lt256.is) in
+          rw (way.bits-is, way.out-is, way.end-is, way.end.is, take-set-last O e s inside, length-set O e s)
+            (turned.0, omega (inv.1), omega inside, w0, inv.4)
+      | inr way ↦
+          let got = rw way.in_ok-len.is at way.match_length-len.ensures.twin in
+          let dgot = rw way.in_ok-symbol-2.is at way.symbol.ensures.twin in
+          let far = rw way.in_ok-distance.is at way.match_distance-distance.ensures.twin in
+          let near : way.in_ok-distance.field-0 ≤ length (take e O) =
+            rw (length-take_of_le e O inv.2) way.if-distance-end.is in
+          let step = step-match found way.if-symbol-lt256.is way.if-symbol-eq256.is got dgot far near in
+          let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) step in
+          let within = way.match_distance-distance.ensures.within
+            (way.symbol.ensures.within (way.match_length-len.ensures.within w0)) in
+          rw (way.bits-is, way.out-is, way.end-is, way.end.is, way.copy_back.ensures.value, way.borrow-copy_back.length)
+            (turned.0, omega (inv.1),
+             omega (way.if-len-len.is, way.len-else-symbol-eq256.ensures.value, inv.2), within, inv.4)
+    ]
+
+pub inflate-symbols-loop-symbol-smaller : needs.inflate-symbols-loop-symbol-smaller-goal
+inflate-symbols-loop-symbol-smaller known =
+    let inv = known.loop-symbol.invariant in
+    let O = known.loop-symbol.out in
+    let e = known.loop-symbol.end in
+    let a = known.loop-symbol.bits in
+    let found = rw known.in_ok-symbol.is at known.symbol-symbol.ensures.twin in
+    elim known.if-symbol-lt256.branch [
+      | inl way ↦
+          let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) (step-literal found way.if-symbol-lt256.is) in
+          let b = known.borrow-symbol.new in
+          rw way.bits-is (fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1)
+      | inr way ↦
+          let got = rw way.in_ok-len.is at way.match_length-len.ensures.twin in
+          let dgot = rw way.in_ok-symbol-2.is at way.symbol.ensures.twin in
+          let far = rw way.in_ok-distance.is at way.match_distance-distance.ensures.twin in
+          let near : way.in_ok-distance.field-0 ≤ length (take e O) =
+            rw (length-take_of_le e O inv.2) way.if-distance-end.is in
+          let step = step-match found way.if-symbol-lt256.is way.if-symbol-eq256.is got dgot far near in
+          let turned = loop-turns _ inv.0 (takes-next_symbol _ _ _) step in
+          let b = way.borrow-match_distance.new in
+          rw way.bits-is (fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1)
+    ]
+
+-- ---- the fixed codes
+
+mod _ where
+  unfolding fixed_lengths fixed_distances replicate
+
+  fixed-is : tables-FIXED_LENGTHS-value ≡ fixed_lengths
+  fixed-is = refl
+
+  pub inflate-fixed-returns-else-new-clause-twin : needs.inflate-fixed-returns-else-new-clause-twin-goal
+  inflate-fixed-returns-else-new-clause-twin known =
+      let none = rw known.in-None.is at known.new-literals.ensures.value in
+      absurd (none omega (rw fixed-is fixed-kraft))
+
+  pub inflate-fixed-returns-else-new-2-clause-twin : needs.inflate-fixed-returns-else-new-2-clause-twin-goal
+  inflate-fixed-returns-else-new-2-clause-twin known =
+      let none = rw known.in-None-new.is at known.new-distances.ensures.value in
+      absurd (none omega distances-kraft)
+
+  pub inflate-fixed-returns-clause-twin : needs.inflate-fixed-returns-clause-twin-goal
+  inflate-fixed-returns-clause-twin known =
+      let L = rw known.in-Some.is at known.new-literals.ensures.value in
+      let D = rw known.in-Some-new.is at known.new-distances.ensures.value in
+      rw known.end-out (rw (L, fixed-is, D) at known.symbols.ensures.twin)
+
+-- ---- a block, by its kind
+
+pub inflate-block-returns-clause-twin : needs.inflate-block-returns-clause-twin-goal
+unfolding block if◌then◌else◌
+inflate-block-returns-clause-twin known = elim known.match-kind.branch [
+  | inl w ↦ rw (known.end-out, w.out-is, w.value-is, w.in_0.is) w.stored.ensures.twin
+  | inr r ↦ elim r [
+    | inl w ↦ rw (known.end-out, w.out-is, w.value-is, w.in_1.is) w.fixed.ensures.twin
+    | inr r2 ↦ elim r2 [
+      | inl w ↦ rw (known.end-out, w.out-is, w.value-is, w.in_2.is) w.dynamic.ensures.twin
+      | inr w ↦
+          let k = known.args.kind in
+          let no = w.in_default.is in
+          rw (w.value-is, (eqb-eq-false_iff k 0).1 no.0, (eqb-eq-false_iff k 1).1 no.1.0,
+              (eqb-eq-false_iff k 2).1 no.1.1.0) refl
+    ]
+  ]
+]
+
+-- the bits not read, up to the next byte
+pub skipped : (w c nx : ℕ) (input : List ℕ) (k : ℕ) (rest : List ℕ) → k ≡ c
+    → rest ≡ drop (k % 8) (unread w c nx input)
+    → drop (length (unread w c nx input) % 8) (unread w c nx input) ≡ rest
+skipped w c nx input k rest is e =
+    let m : length (unread w c nx input) % 8 ≡ k % 8 = rw (length-unread w c nx input) (omega is) in
+    ap (λ j. drop j (unread w c nx input)) m ∙ sym e
+
+pub inflate-stored-returns-in_err-len-clause-twin : needs.inflate-stored-returns-in_err-len-clause-twin-goal
+inflate-stored-returns-in_err-len-clause-twin known =
+    let a = known.args.bits.old in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    let start = skipped a.word a.count a.next known.args.input.now _ _ known.loaded.ensures.value taken.1 in
+    let failed = rw known.in_err-len.is at known.take-len.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (stored-no-len (rw (← start) at (failed omega))) known.in_err-len.field-0
+
+pub inflate-stored-returns-in_err-check-clause-twin : needs.inflate-stored-returns-in_err-check-clause-twin-goal
+inflate-stored-returns-in_err-check-clause-twin known =
+    let a = known.args.bits.old in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    let start = skipped a.word a.count a.next known.args.input.now _ _ known.loaded.ensures.value taken.1 in
+    let first = rw known.in_ok-len.is at known.take-len.ensures.twin in
+    let failed = rw known.in_err-check.is at known.take-check.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (stored-no-check (rw (← start) at first) (failed omega)) known.in_err-check.field-0
+
+pub inflate-stored-returns-then-bytes_left-len-clause-twin :
+    needs.inflate-stored-returns-then-bytes_left-len-clause-twin-goal
+unfolding and_then
+inflate-stored-returns-then-bytes_left-len-clause-twin known =
+    let a = known.args.bits.old in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    let start = skipped a.word a.count a.next known.args.input.now _ _ known.loaded.ensures.value taken.1 in
+    let first = rw (← start) at (rw known.in_ok-len.is at known.take-len.ensures.twin) in
+    let second = rw known.in_ok-check.is at known.take-check.ensures.twin in
+    elim known.after-if-len-ne65535-2.branch [
+      | inl w ↦ stored-bad-check first second w.if-len-ne65535.is
+      | inr w ↦
+          let b = known.borrow-take-2.new in
+          let few = rw w.bytes_left.ensures.value at w.if-bytes_left-len.is in
+          rw (stored-go first second w.if-len-ne65535.is,
+              times-number-short known.in_ok-len.field-0 8 (unread b.word b.count b.next known.args.input.now)
+                (omega few)) refl
+    ]
+
+pub inflate-stored-returns-then-len-len-clause-twin : needs.inflate-stored-returns-then-len-len-clause-twin-goal
+inflate-stored-returns-then-len-len-clause-twin known =
+    let a = known.args.bits.old in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    let start = skipped a.word a.count a.next known.args.input.now _ _ known.loaded.ensures.value taken.1 in
+    let first = rw (← start) at (rw known.in_ok-len.is at known.take-len.ensures.twin) in
+    let second = rw known.in_ok-check.is at known.take-check.ensures.twin in
+    let O = known.args.out.old in
+    let e = known.args.end in
+    λ all is.
+      let gave = rw (stored-go first second known.if-len-ne65535.is) at is in
+      let (bytes, r, one, two) = then_gave _ _ _ gave in
+      let same : (take e O ++ bytes, r) ≡ all = cc in
+      let long = ap (λ p. length p.0) same in
+      let count = times-length _ _ _ bytes r one in
+      omega (long, count, length-append (take e O) bytes, length-take_of_le e O known.requires.0,
+             known.if-len-len.is, known.len.ensures.value)
+
+pub inflate-stored-loop-i-init : needs.inflate-stored-loop-i-init-goal
+inflate-stored-loop-i-init known =
+    let a = known.args.bits.old in
+    let taken = rw known.in_ok-skip.is at known.skip.ensures.taken in
+    let start = skipped a.word a.count a.next known.args.input.now _ _ known.loaded.ensures.value taken.1 in
+    let first = rw (← start) at (rw known.in_ok-len.is at known.take-len.ensures.twin) in
+    let second = rw known.in_ok-check.is at known.take-check.ensures.twin in
+    let within = known.take-check.ensures.within (known.take-len.ensures.within
+      (rw known.skip.ensures.next known.requires.1)) in
+    let z0 : known.in_ok-len.field-0 - 0 ≡ known.in_ok-len.field-0 = omega in
+    let z1 : known.args.end + 0 ≡ known.args.end = omega in
+    (rw (z0, z1) (stored-go first second known.if-len-ne65535.is), omega,
+     omega (known.if-len-len.is, known.len.ensures.value, known.requires.0), refl, within)
+
+pub inflate-stored-returns-in_err-take-clause-twin : needs.inflate-stored-returns-in_err-take-clause-twin-goal
+inflate-stored-returns-in_err-take-clause-twin known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let len = known.in_ok-len.field-0 in
+    let left : len - i ≡ suc (len - (i + 1)) = omega known.loop-i-test.is in
+    let failed = rw known.in_err-take.is at known.take.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (rw left at inv.0 ∙ times-fails _ _ _ _ (failed omega)) known.in_err-take.field-0
+
+pub inflate-stored-loop-i-preserved : needs.inflate-stored-loop-i-preserved-goal
+inflate-stored-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let O = known.loop-i.out in
+    let e = known.args.end in
+    let v = known.in_ok-take.field-0 in
+    let len = known.in_ok-len.field-0 in
+    let small = rw known.in_ok-len.is at known.take-len.ensures.bits in
+    let wrap : (i + 1) % address_space known.target ≡ i + 1 =
+      mod-eq_of_lt (omega (known.loop-i-test.is, small.1, known.wide_words.address_space)) in
+    let left : len - i ≡ suc (len - (i + 1)) = omega known.loop-i-test.is in
+    let inside : e + i < length O = omega (inv.2, known.loop-i-test.is) in
+    let got = rw known.in_ok-take.is at known.take.ensures.twin in
+    let plus : e + (i + 1) ≡ e + i + 1 = omega in
+    let same : (xs : List ℕ) → pure (take (e + i) O ++ (v ∷ xs)) ≡ pure (take (e + (i + 1)) (set O (e + i) v) ++ xs) =
+      λ xs. ap (λ l. pure l) (sym (
+        ap (λ j. take j (set O (e + i) v) ++ xs) plus
+        ∙ ap (λ l. l ++ xs) (take-set-last O (e + i) v inside)
+        ∙ append_assoc (take (e + i) O) [ v ] xs)) in
+    let step = times-step _ _ _ _ v _ _ got same in
+    rw (wrap, length-set O (e + i) v)
+      (rw left at inv.0 ∙ step, omega known.loop-i-test.is, inv.2, inv.3,
+       known.take.ensures.within inv.4)
+
+pub inflate-stored-returns-clause-twin : needs.inflate-stored-returns-clause-twin-goal
+unfolding times and_then
+inflate-stored-returns-clause-twin known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let O = known.loop-i.out in
+    let e = known.args.end in
+    let len = known.in_ok-len.field-0 in
+    let z : len - i ≡ 0 = omega (known.loop-i-test.is, inv.1) in
+    let all : i ≡ len = omega (known.loop-i-test.is, inv.1) in
+    let t = rw (append-nil (take (e + i) O)) at (rw z at inv.0) in
+    rw (known.end-out, known.end-bits) (rw all at t)
+
+-- ---- the header of a dynamic block
+
+mod _ where
+  unfolding length_code_order
+
+  order-is : tables-LENGTH_CODE_ORDER-value ≡ length_code_order
+  order-is = refl
+
+pub inflate-header-returns-in_err-hlit-clause-twin : needs.inflate-header-returns-in_err-hlit-clause-twin-goal
+inflate-header-returns-in_err-hlit-clause-twin known =
+    header-no-hlit ((rw known.in_err-hlit.is at known.take-hlit.ensures.twin) omega)
+
+pub inflate-header-returns-in_err-hdist-clause-twin : needs.inflate-header-returns-in_err-hdist-clause-twin-goal
+inflate-header-returns-in_err-hdist-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    header-no-hdist e1 ((rw known.in_err-hdist.is at known.take-hdist.ensures.twin) omega)
+
+pub inflate-header-returns-in_err-hclen-clause-twin : needs.inflate-header-returns-in_err-hclen-clause-twin-goal
+inflate-header-returns-in_err-hclen-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    header-no-hclen e1 e2 ((rw known.in_err-hclen.is at known.take-hclen.ensures.twin) omega)
+
+pub inflate-header-returns-then-hdist-gt30-clause-twin :
+    needs.inflate-header-returns-then-hdist-gt30-clause-twin-goal
+inflate-header-returns-then-hdist-gt30-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    elim known.after-if-hlit-gt286-2.branch [
+      | inl w ↦ header-bad-counts e1 e2 e3 (rw ((leb-eq-false_iff (hl + 257) 286).1 w.if-hlit-gt286.is) refl)
+      | inr w ↦
+          header-bad-counts e1 e2 e3
+            (rw ((leb-eq-true_iff (hl + 257) 286).1 w.if-hlit-gt286.is,
+                 (leb-eq-false_iff (hd + 1) 30).1 w.if-hdist-gt30.is) refl)
+    ]
+
+pub inflate-header-loop-i-init : needs.inflate-header-loop-i-init-goal
+unfolding length_code place
+inflate-header-loop-i-init known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let z : hc + 4 - 0 ≡ hc + 4 = omega in
+    ([], refl, refl, short-replicate 19 0 omega, rw z (header-counts e1 e2 e3 counts),
+     known.take-hclen.ensures.within (known.take-hdist.ensures.within (known.take-hlit.ensures.within known.requires)))
+
+pub inflate-header-returns-in_err-take-clause-twin : needs.inflate-header-returns-in_err-take-clause-twin-goal
+inflate-header-returns-in_err-take-clause-twin known =
+    let inv = known.loop-i.invariant in
+    let failed = rw known.in_err-take.is at known.take.ensures.twin in
+    inv.4 ∙ next_triple _ _ _ _ _ (omega known.loop-i-test.is) ∙ then-none (failed omega)
+
+pub inflate-header-loop-i-preserved : needs.inflate-header-loop-i-preserved-goal
+inflate-header-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let read = inv.0 in
+    let i = known.loop-i.i in
+    let t = known.in_ok-take.field-0 in
+    let v = known.element-value.value in
+    let hc = known.in_ok-hclen.field-0 in
+    let small = rw known.in_ok-hclen.is at known.take-hclen.ensures.bits in
+    let three = rw known.in_ok-take.is at known.take.ensures.bits in
+    let wrap : (i + 1) % address_space known.target ≡ i + 1 =
+      mod-eq_of_lt (omega (known.loop-i-test.is, small.1, known.wide_words.address_space)) in
+    let left : hc + 4 - (i + 1) ≡ hc + 4 - i - 1 = omega in
+    let ord : get_or length_code_order (length read) 0 ≡ v =
+      rw inv.1 (rw order-is at (element tables-LENGTH_CODE_ORDER-value i v known.element-value.is)) in
+    let code : set known.loop-i.length_lengths v t ≡ length_code (read ++ [ t ]) =
+      rw (length_code_last read t (omega (inv.1, known.loop-i-test.is, small.1)), ord, inv.2) refl in
+    let got = rw known.in_ok-take.is at known.take.ensures.twin in
+    rw (wrap, left)
+      (read ++ [ t ], rw (length-append read [ t ]) (omega inv.1), code,
+       short-set _ _ t inv.3 (omega three.1),
+       inv.4 ∙ next_triple _ _ _ _ _ (omega known.loop-i-test.is) ∙ then-some got,
+       known.take.ensures.within inv.5)
+
+pub inflate-header-returns-then-not-is_complete_code-clause-twin :
+    needs.inflate-header-returns-then-not-is_complete_code-clause-twin-goal
+inflate-header-returns-then-not-is_complete_code-clause-twin known =
+    let inv = known.loop-i.invariant in
+    let n0 : known.in_ok-hclen.field-0 + 4 - known.loop-i.i ≡ 0 =
+      omega (known.loop-i.is-between, known.loop-i-test.is) in
+    has-code inv.2 inv.4 n0
+      ∙ code-incomplete (sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is)
+
+pub inflate-header-returns-in_err-runs-clause-twin : needs.inflate-header-returns-in_err-runs-clause-twin-goal
+inflate-header-returns-in_err-runs-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let failed = rw (size-is, tot) at (rw known.in_err-runs.is at known.runs.ensures.twin) in
+    has-code inv.2 inv.4 n0 ∙ code-no-runs complete failed
+
+pub inflate-header-is_complete_code-2-requires : needs.inflate-header-is_complete_code-2-requires-goal
+inflate-header-is_complete_code-2-requires known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    rw lits-is fit-lits
+
+pub inflate-header-is_lone_code-requires : needs.inflate-header-is_lone_code-requires-goal
+inflate-header-is_lone_code-requires known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    rw lits-is fit-lits
+
+pub inflate-header-is_complete_code-3-requires : needs.inflate-header-is_complete_code-3-requires-goal
+inflate-header-is_complete_code-3-requires known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let pd : known.index-distances.result.now ≡ drop known.literal_count.result (take known.total.result L) =
+      known.index-distances.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    rw (pd, known.literal_count.is, tot) fit-dists
+
+pub inflate-header-is_lone_code-else-is_complete_code-requires :
+    needs.inflate-header-is_lone_code-else-is_complete_code-requires-goal
+inflate-header-is_lone_code-else-is_complete_code-requires known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let pd : known.index-distances.result.now ≡ drop known.literal_count.result (take known.total.result L) =
+      known.index-distances.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    rw (pd, known.literal_count.is, tot) fit-dists
+
+pub inflate-header-is_empty_code-requires : needs.inflate-header-is_empty_code-requires-goal
+inflate-header-is_empty_code-requires known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let pd : known.index-distances.result.now ≡ drop known.literal_count.result (take known.total.result L) =
+      known.index-distances.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    rw (pd, known.literal_count.is, tot) fit-dists
+
+pub inflate-header-returns-then-literals-eq0-clause-twin :
+    needs.inflate-header-returns-then-literals-eq0-clause-twin-goal
+inflate-header-returns-then-literals-eq0-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    let ls = known.index-literals.result.now in
+    let bad : ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ false =
+      elim known.after-if-is_complete_code-2.branch [
+        | inl w ↦
+            rw (sym known.is_complete_code-2.ensures.value ∙ w.if-is_complete_code.is,
+                sym w.is_lone_code.ensures.value ∙ w.if-is_lone_code.is) refl
+        | inr w ↦
+            rw (element ls 256 _ w.element-literals.is ∙ w.if-literals-eq0.is) (and-false _)
+      ] in
+    let bad2 = rw (lits-is, ← take-prefix (hl + 257) T L (omega)) at bad in
+    hdr ∙ both-no-literals bad2
+
+pub inflate-header-returns-else-is_empty_code-clause-twin :
+    needs.inflate-header-returns-else-is_empty_code-clause-twin-goal
+inflate-header-returns-else-is_empty_code-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let pd : known.index-distances.result.now ≡ drop known.literal_count.result (take known.total.result L) =
+      known.index-distances.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    let ls = known.index-literals.result.now in
+    let c-or-l : (is_complete ls || is_lone ls) ≡ true = elim known.after-if-is_complete_code-4.branch [
+      | inl w ↦ rw (sym known.is_complete_code-2.ensures.value ∙ w.if-is_complete_code.is) refl
+      | inr w ↦
+          rw (sym known.is_complete_code-2.ensures.value ∙ w.if-is_complete_code.is,
+              sym w.is_lone_code.ensures.value ∙ w.if-is_lone_code.is) refl
+    ] in
+    let at256 = element ls 256 _ known.element-literals.is in
+    let good1 : ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ true =
+      rw (c-or-l, at256, (ltb-eq-true_iff 0 known.element-literals.value).1 (omega known.if-literals-eq0.is)) refl in
+    let ds = known.index-distances.result.now in
+    let bad : (is_complete ds || is_lone ds || is_empty ds) ≡ false =
+      rw (sym known.is_complete_code-3.ensures.value ∙ known.if-is_complete_code-2.is,
+          sym known.is_lone_code-else-is_complete_code.ensures.value ∙ known.if-is_lone_code-else-is_complete_code.is,
+          sym known.is_empty_code.ensures.value ∙ known.if-is_empty_code.is) refl in
+    let good1' = rw (lits-is, ← take-prefix (hl + 257) T L (omega)) at good1 in
+    let bad' = rw (pd, known.literal_count.is, tot) at bad in
+    hdr ∙ both-no-distances good1' bad'
+
+pub inflate-header-returns-clause-twin : needs.inflate-header-returns-clause-twin-goal
+inflate-header-returns-clause-twin known =
+    let e1 = rw known.in_ok-hlit.is at known.take-hlit.ensures.twin in
+    let e2 = rw known.in_ok-hdist.is at known.take-hdist.ensures.twin in
+    let e3 = rw known.in_ok-hclen.is at known.take-hclen.ensures.twin in
+    let hl = known.in_ok-hlit.field-0 in
+    let hd = known.in_ok-hdist.field-0 in
+    let hc = known.in_ok-hclen.field-0 in
+    let counts : (hl + 257 ≤? 286 && hd + 1 ≤? 30) ≡ true =
+      rw ((leb-eq-true_iff (hl + 257) 286).1 known.if-hlit-gt286.is,
+          (leb-eq-true_iff (hd + 1) 30).1 known.if-hdist-gt30.is) refl in
+    let inv = known.loop-i.invariant in
+    let n0 : hc + 4 - known.loop-i.i ≡ 0 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let size-is = rw known.in-Some.is at known.new-length_code.ensures.value in
+    let tot : known.total.result ≡ hl + 257 + (hd + 1) = omega (known.total.is, known.literal_count.is) in
+    let complete : is_complete known.loop-i.length_lengths ≡ true =
+      sym known.is_complete_code.ensures.value ∙ known.if-not-is_complete_code.is in
+    let L = known.borrow-runs-2.new in
+    let T = hl + 257 + (hd + 1) in
+    let got = rw (size-is, tot) at (rw known.in_ok-runs.is at known.runs.ensures.twin) in
+    let all = runs-gave _ _ _ _ _ got in
+    let long : length L ≡ 316 = known.ranges-returned-lengths.lengths-length in
+    let hdr = has-code inv.2 inv.4 n0 ∙ code-runs complete got in
+    let pl : known.index-literals.result.now ≡ take known.literal_count.result L =
+      known.index-literals.ensures.value in
+    let pd : known.index-distances.result.now ≡ drop known.literal_count.result (take known.total.result L) =
+      known.index-distances.ensures.value in
+    let lits-is : known.index-literals.result.now ≡ take (hl + 257) L = rw known.literal_count.is at pl in
+    let fit-lits : (length (take (hl + 257) L) ≤ 288) × Short (take (hl + 257) L) =
+      (rw (length-take_of_le (hl + 257) L (omega long)) (omega known.if-hlit-gt286.is),
+       short-prefix (hl + 257) T L (omega) all.0) in
+    let fit-dists : (length (drop (hl + 257) (take T L)) ≤ 288) × Short (drop (hl + 257) (take T L)) =
+      (rw (length-drop (hl + 257) (take T L)) (omega (all.1, known.if-hdist-gt30.is)),
+       short-suffix (hl + 257) (take T L) all.0) in
+    let ls = known.index-literals.result.now in
+    let c-or-l : (is_complete ls || is_lone ls) ≡ true = elim known.after-if-is_complete_code-4.branch [
+      | inl w ↦ rw (sym known.is_complete_code-2.ensures.value ∙ w.if-is_complete_code.is) refl
+      | inr w ↦
+          rw (sym known.is_complete_code-2.ensures.value ∙ w.if-is_complete_code.is,
+              sym w.is_lone_code.ensures.value ∙ w.if-is_lone_code.is) refl
+    ] in
+    let at256 = element ls 256 _ known.element-literals.is in
+    let good1 : ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) ≡ true =
+      rw (c-or-l, at256, (ltb-eq-true_iff 0 known.element-literals.value).1 (omega known.if-literals-eq0.is)) refl in
+    let ds = known.index-distances.result.now in
+    let good2 : (is_complete ds || is_lone ds || is_empty ds) ≡ true =
+      elim known.after-if-is_complete_code-7.branch [
+        | inl w ↦ elim w.after-if-is_complete_code-8.branch [
+            | inl w2 ↦ rw (sym known.is_complete_code-3.ensures.value ∙ w2.if-is_complete_code-2.is) refl
+            | inr w2 ↦
+                rw (sym known.is_complete_code-3.ensures.value ∙ w2.if-is_complete_code-2.is,
+                    sym w2.is_lone_code-else-is_complete_code.ensures.value
+                      ∙ w2.if-is_lone_code-else-is_complete_code.is) refl
+          ]
+        | inr w ↦
+            rw (sym known.is_complete_code-3.ensures.value ∙ w.if-is_complete_code-2.is,
+                sym w.is_lone_code-else-is_complete_code.ensures.value ∙ w.if-is_lone_code-else-is_complete_code.is,
+                sym w.is_empty_code.ensures.value ∙ w.if-is_empty_code.is) refl
+      ] in
+    let good1' = rw (lits-is, ← take-prefix (hl + 257) T L (omega)) at good1 in
+    let good2' = rw (pd, known.literal_count.is, tot) at good2 in
+    let gives = rw (take-prefix (hl + 257) T L (omega)) at (hdr ∙ both-ok good1' good2') in
+    rw (known.end-lengths, known.literal_count.is)
+      (omega known.if-hlit-gt286.is, omega known.if-hdist-gt30.is,
+       (fit-lits.1, used-two _ (rw lits-is at c-or-l)),
+       (fit-dists.1, used-three _ (rw (pd, known.literal_count.is, tot) at good2)),
+       gives)
+
+-- ---- a dynamic block
+
+pub inflate-dynamic-returns-in_err-literal_count-clause-twin :
+    needs.inflate-dynamic-returns-in_err-literal_count-clause-twin-goal
+inflate-dynamic-returns-in_err-literal_count-clause-twin known =
+    let failed = rw known.in_err-literal_count.is at known.header-literal_count.ensures.twin in
+    gives-none {out = known.args.out.new}
+      {left = unread known.args.bits.new.word known.args.bits.new.count known.args.bits.new.next known.args.input.now}
+      (then-none failed) known.in_err-literal_count.field-0
+
+pub inflate-dynamic-returns-else-new-clause-twin : needs.inflate-dynamic-returns-else-new-clause-twin-goal
+inflate-dynamic-returns-else-new-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pl : known.index.result.now ≡ take c.0 L = known.index.ensures.value in
+    let none = rw known.in-None.is at known.new-literals.ensures.value in
+    absurd (none (rw (pl, length-take c.0 L) (omega got.0)) (rw pl got.2))
+
+pub inflate-dynamic-returns-else-new-2-clause-twin : needs.inflate-dynamic-returns-else-new-2-clause-twin-goal
+inflate-dynamic-returns-else-new-2-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pd : known.index-2.result.now ≡ drop c.0 (take (c.0 + c.1) L) = known.index-2.ensures.value in
+    let none = rw known.in-None-new.is at known.new-distances.ensures.value in
+    absurd (none
+      (rw (pd, length-drop c.0 (take (c.0 + c.1) L), length-take (c.0 + c.1) L) (omega got.1))
+      (rw pd got.3))
+
+pub inflate-dynamic-returns-clause-twin : needs.inflate-dynamic-returns-clause-twin-goal
+unfolding and_then
+inflate-dynamic-returns-clause-twin known =
+    let c = known.in_ok-literal_count.field-0 in
+    let L = known.borrow-header.new in
+    let got = rw known.in_ok-literal_count.is at known.header-literal_count.ensures.twin in
+    let pl : known.index.result.now ≡ take c.0 L = known.index.ensures.value in
+    let pd : known.index-2.result.now ≡ drop c.0 (take (c.0 + c.1) L) = known.index-2.ensures.value in
+    let lits-is = rw known.in-Some.is at known.new-literals.ensures.value in
+    let dists-is = rw known.in-Some-new.is at known.new-distances.ensures.value in
+    rw (got.4, known.end-out) (rw (lits-is, pl, dists-is, pd) at known.symbols.ensures.twin)
+
+-- ---- the stream
+
+-- a parser that fails gives `Invalid`, and `TooSmall` too
+reads-none : {input out : List ℕ} {answer : Option (List ℕ × List ℕ)}
+    → answer ≡ none → (e : Error) → Reads input out answer (Err e)
+reads-none is Error.Invalid = is
+reads-none is Error.TooSmall = λ all e. let bad : none ≡ some all = sym is ∙ e in absurd cc
+
+inflates-none : {input out : List ℕ} → blocks (bits input) ≡ none → (e : Error) → Inflates input out (Err e)
+unfolding inflate and_then
+inflates-none {input} {out} b e = let i : inflate input ≡ none = rw b refl in reads-none {input = input} {out = out} i e
+
+-- the blocks so far, and the next, do not fit
+inflates-grows : {input out S U r : List ℕ} {t : Turn (List ℕ)}
+    → Looping next_block S U (blocks (bits input))
+    → next_block S U ≡ some (t, r)
+    → length out < length (state t)
+    → Inflates input out (Err Error.TooSmall)
+unfolding inflate and_then
+inflates-grows {input} {out} it e lt all is =
+    let (x, rest, one, two) = then_gave (blocks (bits input)) _ all is in
+    let f : (x, drop (length input - length rest / 8) input) ≡ all = cc two in
+    let g = step-grows next_block grows-next_block it e (x, rest) one in
+    rw (← f) (omega (lt, g))
+
+-- a block that fails
+end-fails : {input out S U U1 U2 o l : List ℕ} {last kind room : ℕ}
+    → Looping next_block S U (blocks (bits input))
+    → number 1 U ≡ some (last, U1) → number 2 U1 ≡ some (kind, U2)
+    → length out ≡ room
+    → (e : Error) → Gives (block kind S U2) room o l (Err e) → Inflates input out (Err e)
+unfolding ◌leaving◌
+end-fails {out = out} it e1 e2 rm Error.Invalid g =
+    inflates-none {out = out} (sym (loop-fails _ it {rest = []} (next-no-block e1 e2 g))) Error.Invalid
+end-fails {input = input} {out = out} {S = S} {U2 = U2} {last = last} {kind = kind} it e1 e2 rm Error.TooSmall g =
+    by (block kind S U2) refl
+  where
+    by : (b : Option (List ℕ × List ℕ)) → block kind S U2 ≡ b → Inflates input out (Err Error.TooSmall)
+    by none b = inflates-none {out = out} (sym (loop-fails _ it {rest = []} (next-no-block e1 e2 b))) Error.TooSmall
+    by (some (x, r)) b =
+        inflates-grows it (next-block e1 e2 b) (rw (state-if {x = x} (last == 1)) (omega (rm, g (x, r) b)))
+
+pub inflate-inflate-loop-last-init : needs.inflate-inflate-loop-last-init-goal
+inflate-inflate-loop-last-init known =
+    let at = known.at-bits.ensures.value in
+    rw (at.0, at.1, at.2) (loop-starts _ _ _, omega, omega, refl)
+
+pub inflate-inflate-returns-in_err-last-clause-twin : needs.inflate-inflate-returns-in_err-last-clause-twin-goal
+unfolding ◌leaving◌
+inflate-inflate-returns-in_err-last-clause-twin known =
+    let failed = rw known.in_err-last.is at known.take-last.ensures.twin in
+    inflates-none {out = known.args.out.new} (sym (loop-fails _ known.loop-last.invariant.0 {rest = []} (next-no-last (failed omega))))
+      known.in_err-last.field-0
+
+pub inflate-inflate-returns-in_err-kind-clause-twin : needs.inflate-inflate-returns-in_err-kind-clause-twin-goal
+unfolding ◌leaving◌
+inflate-inflate-returns-in_err-kind-clause-twin known =
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let failed = rw known.in_err-kind.is at known.take-kind.ensures.twin in
+    inflates-none {out = known.args.out.new} (sym (loop-fails _ known.loop-last.invariant.0 {rest = []} (next-no-kind e1 (failed omega))))
+      known.in_err-kind.field-0
+
+pub inflate-inflate-returns-in_err-end-clause-twin : needs.inflate-inflate-returns-in_err-end-clause-twin-goal
+inflate-inflate-returns-in_err-end-clause-twin known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let g = rw known.in_err-end.is at known.block-end.ensures.twin in
+    let b = known.borrow-block.new in
+    end-fails {o = known.borrow-block-2.new} {l = unread b.word b.count b.next known.args.input.now}
+      inv.0 e1 e2 (ap length known.end-out ∙ known.borrow-block-2.length) known.in_err-end.field-0 g
+
+pub inflate-inflate-returns-then-last-eq1-clause-twin :
+    needs.inflate-inflate-returns-then-last-eq1-clause-twin-goal
+unfolding inflate and_then ◌leaving◌
+inflate-inflate-returns-then-last-eq1-clause-twin known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let fin = loop-ends _ inv.0 (rw (if-last known.if-last-eq1.is) at step) in
+    let b = known.borrow-block.new in
+    let n = known.in_ok-end.field-0 in
+    let O = known.borrow-block-2.new in
+    let input = known.args.input.now in
+    let arith : length input - length (unread b.word b.count b.next input) / 8 ≡ b.next - b.count / 8 =
+      rw (length-unread b.word b.count b.next input) (omega v.2) in
+    let eqn : inflate input ≡ some (take n O, drop (b.next - b.count / 8) input) =
+      rw (sym fin) (ap (λ k. some (take n O, drop k input)) arith) in
+    rw (known.end-out, known.bytes_taken.ensures.value) (eqn, v.1, omega v.2)
+
+pub inflate-inflate-loop-last-preserved : needs.inflate-inflate-loop-last-preserved-goal
+inflate-inflate-loop-last-preserved known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let turned = loop-turns _ inv.0 (takes-next_block _) (rw (if-more known.if-last-eq1.is) at step) in
+    (turned.0, v.1, v.2, known.borrow-block-2.length ∙ inv.3)
+
+pub inflate-inflate-loop-last-smaller : needs.inflate-inflate-loop-last-smaller-goal
+inflate-inflate-loop-last-smaller known =
+    let inv = known.loop-last.invariant in
+    let e1 = rw known.in_ok-last.is at known.take-last.ensures.twin in
+    let e2 = rw known.in_ok-kind.is at known.take-kind.ensures.twin in
+    let v = rw known.in_ok-end.is at known.block-end.ensures.value in
+    let got = rw known.in_ok-end.is at known.block-end.ensures.twin in
+    let step = next-block e1 e2 got in
+    let turned = loop-turns _ inv.0 (takes-next_block _) (rw (if-more known.if-last-eq1.is) at step) in
+    let a = known.loop-last.bits in
+    let b = known.borrow-block.new in
+    fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1
+
+-- ---- prefix independence
+
+-- What a second call answers, after a first one gave `n`.
+abbrev pub Again : (n : ℕ × ℕ) (out out2 : List ℕ) → Result (ℕ × ℕ) Error → Type 0
+Again n out out2 (Ok m) = (m.0 ≡ n.0) × (m.1 ≡ n.1) × (take m.0 out2 ≡ take n.0 out)
+Again n out out2 (Err e) = ⊥
+
+-- Whatever follows a stream that `inflate` decoded, `inflate` decodes the same from it, into
+-- any buffer with room: the same bytes, and the same count read. Both calls are described by
+-- the `twin` contract of `inflate` (`Inflates`), so this holds of the function itself.
+pub inflate-prefix-independent : (input more out out2 : List ℕ) (n : ℕ × ℕ) (r : Result (ℕ × ℕ) Error)
+    → Inflates input out (Ok n) → Inflates (input ++ more) out2 r → n.0 ≤ length out2
+    → Again n out out2 r
+inflate-prefix-independent input more out out2 n (Ok m) first second room =
+    let after = inflate-prefix input more _ _ first.0 in
+    let same = sym second.0 ∙ after in
+    let et : take m.0 out2 ≡ take n.0 out = cc same in
+    let ed : drop m.1 (input ++ more) ≡ drop n.1 input ++ more = cc same in
+    let lt = ap length et in
+    let ld = ap length ed in
+    (omega (lt, length-take_of_le m.0 out2 second.1, length-take_of_le n.0 out first.1),
+     omega (ld, length-drop m.1 (input ++ more), length-append input more,
+            length-append (drop n.1 input) more, length-drop n.1 input, second.2, first.2),
+     et)
+inflate-prefix-independent input more out out2 n (Err Error.Invalid) first second room =
+    let bad : none ≡ some (take n.0 out, drop n.1 input ++ more) =
+      sym second ∙ inflate-prefix input more _ _ first.0 in
+    absurd cc
+inflate-prefix-independent input more out out2 n (Err Error.TooSmall) first second room =
+    let small = second (take n.0 out, drop n.1 input ++ more) (inflate-prefix input more _ _ first.0) in
+    absurd (omega (small, length-take_of_le n.0 out first.1, room))
+
+-- ---- the zlib wrapper (src/lib.rt): `decompress_prefix` follows `stream`, `decompress` `decode`
+
+bytes-eq : (xs ys : List ℕ) → list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ true → xs ≡ ys
+bytes-eq xs ys e = (same_bytes xs ys).0 e
+
+bytes-ne : (xs ys : List ℕ) → list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ false → xs ≡ ys → ⊥
+bytes-ne xs ys f e =
+    let t : list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ true = (same_bytes xs ys).1 e in
+    let bad : false ≡ true = sym f ∙ t in
+    absurd cc
+
+pub decompress_prefix-returns-then-not-is_header-clause-twin : needs.decompress_prefix-returns-then-not-is_header-clause-twin-goal
+decompress_prefix-returns-then-not-is_header-clause-twin known =
+    let input = known.args.input.now in
+    elim known.after-if-len-lt2-2.branch [
+      | inl way ↦ stream-short input (omega (way.if-len-lt2.is, known.len.ensures.value))
+      | inr way ↦
+          stream-fail (split input way.element-input.is way.element-input-2.is)
+            (sym way.is_header.ensures.value ∙ way.if-not-is_header.is)
+    ]
+
+pub decompress_prefix-returns-in_err-len-clause-twin : needs.decompress_prefix-returns-in_err-len-clause-twin-goal
+decompress_prefix-returns-in_err-len-clause-twin known =
+    let input = known.args.input.now in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let twin = rw (known.in_err-len.is, body) at known.inflate-len.ensures.twin in
+    rw known.end-out (reads-err {out = known.borrow-inflate.new} pass known.in_err-len.field-0 twin)
+
+pub decompress_prefix-returns-else-get-clause-twin : needs.decompress_prefix-returns-else-get-clause-twin-goal
+decompress_prefix-returns-else-get-clause-twin known =
+    let input = known.args.input.now in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let nofit = rw known.in-None.is at known.get-trailer.ensures.value in
+    let short = too-short n.1 (length known.index-body.result.now) nofit in
+    let short2 : length (drop n.1 (drop 2 input)) < 4 =
+      omega (short, length-drop n.1 (drop 2 input), ap length body) in
+    at ∙ check-short _ _ short2
+
+pub decompress_prefix-returns-then-not-eq-clause-twin : needs.decompress_prefix-returns-then-not-eq-clause-twin-goal
+decompress_prefix-returns-then-not-eq-clause-twin known =
+    let input = known.args.input.now in
+    let O = known.borrow-inflate.new in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let got = rw known.in-Some.is at known.get-trailer.ensures.value in
+    let tr0 = got.1 ∙ window n.1 known.index-body.result.now in
+    let tr : known.in-Some.field-0.now ≡ take 4 (drop n.1 (drop 2 input)) = rw body at tr0 in
+    let dat : known.index.result.now ≡ take n.0 O = known.index.ensures.value in
+    let ex : known.as_slice.result.now ≡ trailer (take n.0 O) =
+      known.as_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (λ v. big_endian 4 v) (known.adler32.ensures.value ∙ ap adler32 dat) in
+    let v : known.eq.result ≡ list_eq cmp-scalars-impl-PartialEq-for-u8-eq known.in-Some.field-0.now known.as_slice.result.now =
+      known.eq.ensures.value in
+    let f = sym v ∙ known.if-not-eq.is in
+    at ∙ check-bad _ _ (λ e. bytes-ne _ _ f (tr ∙ e ∙ sym ex))
+
+pub decompress_prefix-returns-clause-twin : needs.decompress_prefix-returns-clause-twin-goal
+decompress_prefix-returns-clause-twin known =
+    let input = known.args.input.now in
+    let O = known.borrow-inflate.new in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let got = rw known.in-Some.is at known.get-trailer.ensures.value in
+    let tr0 = got.1 ∙ window n.1 known.index-body.result.now in
+    let tr : known.in-Some.field-0.now ≡ take 4 (drop n.1 (drop 2 input)) = rw body at tr0 in
+    let dat : known.index.result.now ≡ take n.0 O = known.index.ensures.value in
+    let ex : known.as_slice.result.now ≡ trailer (take n.0 O) =
+      known.as_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (λ v. big_endian 4 v) (known.adler32.ensures.value ∙ ap adler32 dat) in
+    let v : known.eq.result ≡ list_eq cmp-scalars-impl-PartialEq-for-u8-eq known.in-Some.field-0.now known.as_slice.result.now =
+      known.eq.ensures.value in
+    let same = sym tr ∙ bytes-eq _ _ (sym v ∙ known.if-not-eq.is) ∙ ex in
+    let ok = at ∙ check-ok _ _ same ∙ ap (λ r. some (take n.0 O, r)) (rest-drop n.1 input) in
+    rw known.end-out
+      (ok, twin.1,
+       omega (got.0.1, ap length body, length-drop 2 input, known.if-len-lt2.is, known.len.ensures.value))
+
+pub decompress-returns-in_err-len-clause-twin : needs.decompress-returns-in_err-len-clause-twin-goal
+decompress-returns-in_err-len-clause-twin known =
+    rw known.end-out
+      (decode-err {out = known.borrow-decompress_prefix.new} known.in_err-len.field-0
+        (rw known.in_err-len.is at known.decompress_prefix-len.ensures.twin))
+
+pub decompress-returns-then-read-len-clause-twin : needs.decompress-returns-then-read-len-clause-twin-goal
+decompress-returns-then-read-len-clause-twin known =
+    let tw = rw known.in_ok-len.is at known.decompress_prefix-len.ensures.twin in
+    decode-more tw.0 tw.2 (λ e. known.if-read-len.is (e ∙ sym known.len.ensures.value))
+
+pub decompress-returns-clause-twin : needs.decompress-returns-clause-twin-goal
+decompress-returns-clause-twin known =
+    let tw = rw known.in_ok-len.is at known.decompress_prefix-len.ensures.twin in
+    rw known.end-out (decode-whole tw.0 (known.if-read-len.is ∙ known.len.ensures.value), tw.1)
+
+pub decompress_to_vec-returns-in_err-out-clause-twin : needs.decompress_to_vec-returns-in_err-out-clause-twin-goal
+decompress_to_vec-returns-in_err-out-clause-twin known =
+    decode-under-err known.in_err-out.field-0
+      (rw known.in_err-out.is at known.decompress_prefix_to_vec-out.ensures.twin)
+
+pub decompress_to_vec-returns-then-read-len-clause-twin : needs.decompress_to_vec-returns-then-read-len-clause-twin-goal
+decompress_to_vec-returns-then-read-len-clause-twin known =
+    let tw = rw known.in_ok-out.is at known.decompress_prefix_to_vec-out.ensures.twin in
+    decode-more tw.0 tw.2 (λ e. known.if-read-len.is (e ∙ sym known.len.ensures.value))
+
+pub decompress_to_vec-returns-clause-twin : needs.decompress_to_vec-returns-clause-twin-goal
+decompress_to_vec-returns-clause-twin known =
+    let tw = rw known.in_ok-out.is at known.decompress_prefix_to_vec-out.ensures.twin in
+    (decode-whole tw.0 (known.if-read-len.is ∙ known.len.ensures.value), tw.1)

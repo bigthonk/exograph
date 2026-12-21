@@ -1,0 +1,161 @@
+-- CRC-32: the table's step is eight steps of the bit-serial register (specs/Checksum.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Checksum {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, bit_and, bit_xor, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌
+from Rattle.exo_inflate_rt.crate.needs {𝓁} use checksum-crc32_update-loop-byte-preserved-goal
+from Rattle.exo_inflate_rt.specs.Checksum use
+    Bytes, adler32, adler32_from, adler_step, adler_sums, adler_value, base, crc32, crc32_from, crc_bit,
+    crc_bits, crc_byte, not32, polynomial
+from Rattle.exo_inflate_rt.crate.contracts {𝓁} use checksum-CRC_TABLE-value
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mod-two-pow, bit_xor-zero, bit_xor_assoc,
+    bit_xor_comm, mul-two-pow-bit_xor
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?
+from native.Nat use mul_assoc, mul_comm, pow-succ'
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- xor of four, regrouped
+swap_middle : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+swap_middle a b c d =
+    bit_xor_assoc a b (bit_xor c d)
+    ∙ ap (bit_xor a) (sym (bit_xor_assoc b c d) ∙ ap (λ x. bit_xor x d) (bit_xor_comm b c) ∙ bit_xor_assoc c b d)
+    ∙ sym (bit_xor_assoc a c (bit_xor b d))
+
+times_poly : (x y : ℕ) → x < 2 → y < 2 → bit_xor x y * polynomial ≡ bit_xor (x * polynomial) (y * polynomial)
+times_poly zero zero _ _ = refl
+times_poly zero (suc zero) _ _ = refl
+times_poly (suc zero) zero _ _ = refl
+times_poly (suc zero) (suc zero) _ _ = refl
+times_poly (suc (suc x)) _ h _ = absurd omega
+times_poly zero (suc (suc y)) _ h = absurd omega
+times_poly (suc zero) (suc (suc y)) _ h = absurd omega
+
+bit_linear : (a b : ℕ) → crc_bit (bit_xor a b) ≡ bit_xor (crc_bit a) (crc_bit b)
+bit_linear a b =
+    let half : bit_xor a b / 2 ≡ bit_xor (a / 2) (b / 2) = bit_xor-div-two-pow 1 a b in
+    let low : bit_xor a b % 2 ≡ bit_xor (a % 2) (b % 2) = bit_xor-mod-two-pow 1 a b in
+    rw (half, low, times_poly (a % 2) (b % 2) omega omega) (swap_middle _ _ _ _)
+
+bits_linear : (k a b : ℕ) → crc_bits k (bit_xor a b) ≡ bit_xor (crc_bits k a) (crc_bits k b)
+unfolding crc_bits
+bits_linear zero a b = refl
+bits_linear (suc k) a b = rw (bit_linear a b) (bits_linear k (crc_bit a) (crc_bit b))
+
+bit_even : (m : ℕ) → crc_bit (m * 2) ≡ m
+bit_even m =
+    let half : m * 2 / 2 ≡ m = omega in
+    let low : m * 2 % 2 ≡ 0 = omega in
+    rw (half, low) (bit_xor-zero m)
+
+bits_shift : (k h : ℕ) → crc_bits k (h * 2 ^ k) ≡ h
+unfolding crc_bits
+bits_shift zero h = omega
+bits_shift (suc k) h =
+    let more : h * 2 ^ suc k ≡ h * 2 ^ k * 2 = rw (pow-succ' 2 k, mul_comm 2 (2 ^ k)) (sym (mul_assoc h (2 ^ k) 2)) in
+    rw (more, bit_even (h * 2 ^ k)) (bits_shift k h)
+
+split_byte : (x : ℕ) → bit_xor (x / 2 ^ 8 * 2 ^ 8) (x % 2 ^ 8) ≡ x
+split_byte x = mul-two-pow-bit_xor 8 (x / 2 ^ 8) (x % 2 ^ 8) omega ∙ omega
+
+-- The table step: a byte's 8 bits from the table, then the rest shifted.
+byte_by_table : (x : ℕ) → crc_bits 8 x ≡ bit_xor (crc_bits 8 (x % 2 ^ 8)) (x / 2 ^ 8)
+byte_by_table x =
+    let parts = bits_linear 8 (x / 2 ^ 8 * 2 ^ 8) (x % 2 ^ 8) in
+    rw (split_byte x, bits_shift 8 (x / 2 ^ 8), bit_xor_comm (x / 2 ^ 8) _) at parts
+
+-- each entry of a table, checked by computing
+table_ok : List ℕ → ℕ → Bool
+table_ok [] i = true
+table_ok (v ∷ vs) i = eqb v (crc_bits 8 i) && table_ok vs (suc i)
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true _ = (refl, refl)
+both true false is = absurd cc
+both false _ is = absurd cc
+
+table_entry : (vs : List ℕ) (i k v : ℕ) → table_ok vs i ≡ true → get_elem? vs k ≡ some v → v ≡ crc_bits 8 (i + k)
+unfolding table_ok
+table_entry [] i k v ok at = absurd cc
+table_entry (w ∷ vs) i zero v ok at =
+    let same : w ≡ v = cc at in
+    let none : i + 0 ≡ i = omega in
+    rw none (sym same ∙ (eqb-eq-true_iff w _).0 (both _ _ ok).0)
+table_entry (w ∷ vs) i (suc k) v ok at =
+    let later : suc i + k ≡ i + suc k = omega in
+    rw later at (table_entry vs (suc i) k v (both _ _ ok).1 at)
+
+table_checked : table_ok checksum-CRC_TABLE-value 0 ≡ true
+unfolding table_ok crc_bits
+table_checked = refl
+
+-- One turn of the loop: the table's entry for the low byte, and the rest shifted.
+pub table_step : (c b v : ℕ)
+    → b < 2 ^ 8
+    → get_elem? checksum-CRC_TABLE-value (bit_and (bit_xor c b) 255) ≡ some v
+    → bit_xor v (c / 2 ^ 8) ≡ crc_byte c b
+table_step c b v small at =
+    let x = bit_xor c b in
+    let low : bit_and x 255 ≡ x % 2 ^ 8 = bit_and-two-pow-sub-one 8 x in
+    let start : 0 + x % 2 ^ 8 ≡ x % 2 ^ 8 = omega in
+    let entry : v ≡ crc_bits 8 (x % 2 ^ 8) =
+      rw start at (table_entry checksum-CRC_TABLE-value 0 (x % 2 ^ 8) v table_checked (rw low at at)) in
+    let none : b / 2 ^ 8 ≡ 0 = omega in
+    let high : x / 2 ^ 8 ≡ c / 2 ^ 8 = rw (none, bit_xor-zero) at (bit_xor-div-two-pow 8 c b) in
+    rw (entry, ← high) (sym (byte_by_table x))
+
+pub checksum-crc32_update-loop-byte-preserved : checksum-crc32_update-loop-byte-preserved-goal
+checksum-crc32_update-loop-byte-preserved known =
+    let step : known.c-2.result ≡ crc_byte known.loop-byte.c known.in-Some.field-0.now =
+      known.c-2.is ∙ table_step _ _ _ known.ranges-byte.byte known.element-value.is in
+    grind (step)
+
+-- ---- Going on from an earlier checksum, as the doc comments of `adler32_update` and
+-- `crc32_update` say
+
+-- Adler-32
+
+abbrev Reduced : ℕ × ℕ → Type 0
+Reduced s = (s.0 < base) × (s.1 < base)
+
+adler_reduced : (s : ℕ × ℕ) (bytes : List ℕ) → Reduced s → Reduced (foldl adler_step s bytes)
+adler_reduced s [] r = r
+adler_reduced s (b ∷ bytes) r = adler_reduced (adler_step s b) bytes (omega, omega)
+
+sums_of_value : (s : ℕ × ℕ) → Reduced s → adler_sums (adler_value s) ≡ s
+sums_of_value (s0, s1) r =
+    let low : (s1 * 65536 + s0) % 65536 % base ≡ s0 = omega in
+    let high : (s1 * 65536 + s0) / 65536 % base ≡ s1 = omega in
+    rw (low, high) refl
+
+pub adler32-continues : (a b : List ℕ) → adler32_from (adler32 a) b ≡ adler32 (a ++ b)
+adler32-continues a b =
+    let s = foldl adler_step (1, 0) a in
+    rw (sums_of_value s (adler_reduced (1, 0) a (omega, omega)), foldl-append adler_step (1, 0) a b) refl
+
+-- ---- CRC-32
+
+bit_small : (c : ℕ) → c < 2 ^ 32 → crc_bit c < 2 ^ 32
+bit_small c small = bit_xor-lt-two-pow 32 (c / 2) (c % 2 * 0xedb88320) omega omega
+
+bits_small : (k c : ℕ) → c < 2 ^ 32 → crc_bits k c < 2 ^ 32
+unfolding crc_bits
+bits_small zero c small = small
+bits_small (suc k) c small = bits_small k (crc_bit c) (bit_small c small)
+
+crc_small : (c : ℕ) (bytes : List ℕ) → c < 2 ^ 32 → Bytes bytes → foldl crc_byte c bytes < 2 ^ 32
+unfolding Bytes
+crc_small c [] small _ = small
+crc_small c (b ∷ bytes) small each =
+    crc_small (crc_byte c b) bytes (bits_small 8 (bit_xor c b) (bit_xor-lt-two-pow 32 c b small omega)) each.1
+
+pub crc32-continues : (a b : List ℕ) → Bytes a → crc32_from (crc32 a) b ≡ crc32 (a ++ b)
+crc32-continues a b each =
+    let x = foldl crc_byte (not32 0) a in
+    let back : not32 (not32 x) ≡ x = omega (crc_small (not32 0) a omega each) in
+    rw (back, foldl-append crc_byte (not32 0) a b) refl

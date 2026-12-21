@@ -1,0 +1,30 @@
+-- What a decoder for one prefix code holds (src/code.rt), and the facts about a list of
+-- code lengths that it checks.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.exo_inflate_rt.specs.Bits use lsb
+from Rattle.exo_inflate_rt.specs.Huffman use used, word
+from native.List use get_or, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- No length is over 15.
+abbrev pub Short : List ℕ → Type 0
+Short ls = (v : ℕ) → get_or ls v 0 ≤ 15
+
+-- A prefix code: no length is over 15, and the words fit (Kraft's inequality, times 2^15).
+abbrev pub Kraft : List ℕ → Type 0
+Kraft ls = Short ls × (used ls ≤ 2 ^ 15)
+
+-- `stream` starts with `w`.
+abbrev pub Starts : List ℕ → List ℕ → Type 0
+Starts stream w = (rest : List ℕ) × (stream ≡ w ++ rest)
+
+-- The invariant of `Code`: its first `size` lengths are a prefix code, and each symbol's
+-- word, first bit lowest, is the number in `reversed`.
+abbrev pub Decodes : ℕ → List ℕ → List ℕ → Type 0
+Decodes size lengths reversed =
+    (size ≤ 288) × Kraft (take size lengths)
+    × ((s : ℕ) → s < size
+        → (get_or reversed s 0 < 2 ^ get_or lengths s 0)
+          × (lsb (get_or lengths s 0) (get_or reversed s 0) ≡ word (take size lengths) s))

@@ -1,0 +1,145 @@
+-- The zlib parser of specs/Zlib.antt (`stream`), step by step: its two header bytes, the
+-- deflate data, and the Adler-32 trailer after them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.crate.proofs.Header use then-none, then-some
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
+from Rattle.exo_inflate_rt.crate.proofs.Symbols use expect-gave, expect-ok
+from Rattle.exo_inflate_rt.specs.Bounds use is_header
+from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefixUnder, DecodesUnder, Reads
+from Rattle.exo_inflate_rt.specs.Deflate use inflate
+from Rattle.exo_inflate_rt.specs.Parser use and_then, expect, next, pure, if◌then◌else◌, ◌==◌
+from Rattle.exo_inflate_rt.specs.Zlib use decode, stream, trailer
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-false_iff, leb-eq-true_iff
+from Rattle.exo_inflate_rt.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, drop-drop, drop-take, drop_of_length-le, length-drop, get_elem?, length, length-take, take, take-append-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- what is left of the stream after the deflate data: the trailer of the data `x`
+abbrev pub check : List ℕ → List ℕ → Option (List ℕ × List ℕ)
+check x r = and_then (expect (trailer x) r) (λ _ r5. pure x r5)
+
+-- ---- the header
+
+pub split : (input : List ℕ) {a b : ℕ} → get_elem? input 0 ≡ some a → get_elem? input 1 ≡ some b
+    → input ≡ a ∷ b ∷ drop 2 input
+split [] e0 e1 = absurd cc
+split (_ ∷ []) e0 e1 = absurd cc
+split (x ∷ y ∷ rest) {a = a} {b = b} e0 e1 =
+    let ea : x ≡ a = cc e0 in
+    let eb : y ≡ b = cc e1 in
+    rw (ea, eb) refl
+
+pub stream-short : (input : List ℕ) → length input < 2 → stream input ≡ none
+unfolding next and_then
+stream-short [] _ = refl
+stream-short (_ ∷ []) _ = refl
+stream-short (_ ∷ _ ∷ _) l = absurd (omega l)
+
+pub stream-fail : {input body : List ℕ} {a b : ℕ} → input ≡ a ∷ b ∷ body → is_header a b ≡ false
+    → stream input ≡ none
+unfolding next and_then if◌then◌else◌
+stream-fail {body = body} {a = a} {b = b} s h =
+    let g : stream (a ∷ b ∷ body) ≡ none = rw h refl in
+    ap stream s ∙ g
+
+pub stream-pass : {input body : List ℕ} {a b : ℕ} → input ≡ a ∷ b ∷ body → is_header a b ≡ true
+    → stream input ≡ and_then (inflate body) check
+unfolding next and_then if◌then◌else◌
+stream-pass {body = body} {a = a} {b = b} s h =
+    let g : stream (a ∷ b ∷ body) ≡ and_then (inflate body) check = rw h refl in
+    ap stream s ∙ g
+
+-- ---- the trailer
+
+pub check-out : (x r : List ℕ) (all : List ℕ × List ℕ) → check x r ≡ some all → all.0 ≡ x
+check-out x r (o, left) is =
+    let (t, r5, one, two) = then_gave (expect (trailer x) r) (λ _ r5. pure x r5) (o, left) is in
+    let e : x ≡ o = cc two in
+    sym e
+
+pub check-bad : (x r : List ℕ) → (take 4 r ≡ trailer x → ⊥) → check x r ≡ none
+check-bad x r bad = by (expect (trailer x) r) refl
+  where
+    by : (d : Option (Unit × List ℕ)) → expect (trailer x) r ≡ d → check x r ≡ none
+    by none e = then-none e
+    by (some p) e = absurd (bad (ap (take 4) (expect-gave (trailer x) r p.1 p.0 e)))
+
+pub check-short : (x r : List ℕ) → length r < 4 → check x r ≡ none
+check-short x r l =
+    let l4 : length (trailer x) ≡ 4 = refl in
+    check-bad x r (λ e. omega (ap length e, l4, length-take 4 r, l))
+
+pub check-ok : (x r : List ℕ) → take 4 r ≡ trailer x → check x r ≡ some (x, drop 4 r)
+check-ok x r e =
+    then-some (expect-ok (trailer x) r (drop 4 r) (sym (take-append-drop 4 r) ∙ ap (λ t. t ++ drop 4 r) e))
+
+-- the trailer's four bytes, read from the deflate data's end
+pub window : (n : ℕ) (body : List ℕ) → drop n (take (n + 4) body) ≡ take 4 (drop n body)
+window n body =
+    let z : n + 4 - n ≡ 4 = omega in
+    drop-take n (n + 4) body ∙ ap (λ k. take k (drop n body)) z
+
+pub rest-drop : (n : ℕ) (input : List ℕ) → drop 4 (drop n (drop 2 input)) ≡ drop ((2 + n) + 4) input
+rest-drop n input = ap (drop 4) (drop-drop n 2 input) ∙ drop-drop 4 (2 + n) input
+
+-- ---- what `decompress_prefix` answers when `inflate` fails
+
+pub reads-err : {input body out : List ℕ} → stream input ≡ and_then (inflate body) check
+    → (e : Error) → Reads body out (inflate body) (Err e) → Reads input out (stream input) (Err e)
+reads-err {input = input} {body = body} {out = out} pass Error.Invalid r = pass ∙ then-none r
+reads-err {input = input} {body = body} {out = out} pass Error.TooSmall r = λ all s.
+    let (y, left, one, two) = then_gave (inflate body) check all (sym pass ∙ s) in
+    rw (check-out y left all two) (r (y, left) one)
+
+-- the trailer doesn't fit in the input
+pub too-short : (k m : ℕ) → ((k ≤ k + 4) × (k + 4 ≤ m) → ⊥) → m < k + 4
+too-short k m nofit = by (leb (k + 4) m) refl
+  where
+    by : (c : Bool) → leb (k + 4) m ≡ c → m < k + 4
+    by true e = absurd (nofit (omega, (leb-eq-true_iff (k + 4) m).0 e))
+    by false e = (leb-eq-false_iff (k + 4) m).0 e
+
+-- ---- `decode`: one whole stream
+
+if-some : (c : Bool) {x y : List ℕ} → (if c then some x else none) ≡ some y → y ≡ x
+unfolding if◌then◌else◌
+if-some true {x = x} {y = y} is = let e : x ≡ y = cc is in sym e
+if-some false {x = x} {y = y} is = absurd cc
+
+pub decode-whole : {input x : List ℕ} {k : ℕ} → stream input ≡ some (x, drop k input) → k ≡ length input
+    → decode input ≡ some x
+unfolding decode and_then if◌then◌else◌
+decode-whole {input = input} {x = x} {k = k} s e =
+    let d : drop k input ≡ [] = drop_of_length-le input (omega e) in
+    rw (s, d) refl
+
+pub decode-more : {input x : List ℕ} {k : ℕ} → stream input ≡ some (x, drop k input) → k ≤ length input
+    → (k ≡ length input → ⊥) → decode input ≡ none
+unfolding decode and_then if◌then◌else◌
+decode-more {input = input} {x = x} {k = k} s le ne =
+    let c : eqb (length (drop k input)) 0 ≡ false =
+      (eqb-eq-false_iff _ 0).1 (λ z. ne (omega (z, length-drop k input, le))) in
+    rw (s, c) refl
+
+pub decode-err : {input out : List ℕ} (e : Error) → Reads input out (stream input) (Err e)
+    → Decodes input out (Err e)
+unfolding decode and_then
+decode-err {input = input} {out = out} Error.Invalid r = rw r refl
+decode-err {input = input} {out = out} Error.TooSmall r = λ all d.
+    let (x, rest, one, two) =
+      then_gave (stream input) (λ x rest. if length rest == 0 then some x else none) all d in
+    rw (if-some (length rest == 0) two) (r (x, rest) one)
+
+pub decode-under-err : {input : List ℕ} {limit : ℕ} (e : Error) → DecodesPrefixUnder input limit (Err e)
+    → DecodesUnder input limit (Err e)
+unfolding decode and_then
+decode-under-err {input = input} {limit = limit} Error.Invalid r = rw r refl
+decode-under-err {input = input} {limit = limit} Error.TooSmall r = λ all d.
+    let (x, rest, one, two) =
+      then_gave (stream input) (λ x rest. if length rest == 0 then some x else none) all d in
+    rw (if-some (length rest == 0) two) (r (x, rest) one)
