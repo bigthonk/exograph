@@ -3199,3 +3199,422 @@ gem-gemspec = record {
   markers-measure = λ now. 3 - now.k;
   needs = λ now. ⊤;
 }
+
+-- The JavaScript lexer (`js_lex.rt`). Every loop goes forward over the bytes, to the
+-- end of the source or to a bound below it.
+
+abbrev pub js_lex-lex {𝓁} : given.js_lex-lex-given {𝓁, _}
+js_lex-lex = record {
+  shebang = λ now. ⊤;
+  shebang-measure = λ now. length now.src - now.i;
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.i;
+  modes = λ now. ⊤;
+}
+
+abbrev pub js_lex-impl-Lexer-a-code {𝓁} : given.js_lex-impl-Lexer-a-code-given {𝓁, _}
+js_lex-impl-Lexer-a-code = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub js_lex-impl-Lexer-a-string {𝓁} : given.js_lex-impl-Lexer-a-string-given {𝓁, _}
+js_lex-impl-Lexer-a-string = record {
+  text = λ now. ⊤;
+  text-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub js_lex-impl-Lexer-a-template_text {𝓁} : given.js_lex-impl-Lexer-a-template_text-given {𝓁, _}
+js_lex-impl-Lexer-a-template_text = record {
+  text = λ now. ⊤;
+  text-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub js_lex-impl-Lexer-a-starts_type_parameters {𝓁} : given.js_lex-impl-Lexer-a-starts_type_parameters-given {𝓁, _}
+js_lex-impl-Lexer-a-starts_type_parameters = record {
+  word = λ now. ⊤;
+  word-measure = λ now. length now.src - now.p;
+  blanks = λ now. ⊤;
+  blanks-measure = λ now. length now.src - now.p;
+  parens = λ now. ⊤;
+  parens-measure = λ now. now.stop - now.p;
+  after = λ now. ⊤;
+  after-measure = λ now. length now.src - now.p;
+  closers = λ now. ⊤;
+  closers-measure = λ now. now.stop - now.p;
+}
+
+abbrev pub js_lex-impl-Lexer-a-tag_name {𝓁} : given.js_lex-impl-Lexer-a-tag_name-given {𝓁, _}
+js_lex-impl-Lexer-a-tag_name = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub js_lex-impl-Lexer-a-closes_angles {𝓁} : given.js_lex-impl-Lexer-a-closes_angles-given {𝓁, _}
+js_lex-impl-Lexer-a-closes_angles = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. now.stop - now.p;
+}
+
+abbrev pub js_lex-impl-Lexer-a-tag {𝓁} : given.js_lex-impl-Lexer-a-tag-given {𝓁, _}
+js_lex-impl-Lexer-a-tag = record {
+  value = λ now. ⊤;
+  value-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub js_lex-impl-Lexer-a-children {𝓁} : given.js_lex-impl-Lexer-a-children-given {𝓁, _}
+js_lex-impl-Lexer-a-children = record {
+  text = λ now. ⊤;
+  text-measure = λ now. length now.src - now.p;
+  closer = λ now. ⊤;
+  closer-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub js_lex-number {𝓁} : given.js_lex-number-given {𝓁, _}
+js_lex-number = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub js_lex-regex {𝓁} : given.js_lex-regex-given {𝓁, _}
+js_lex-regex = record {
+  body = λ now. ⊤;
+  body-measure = λ now. length now.src - now.i;
+  flags = λ now. ⊤;
+  flags-measure = λ now. length now.src - now.i;
+}
+
+-- The JavaScript scanner (`js_scan.rt`). The main loop goes to `forward(i, next)`;
+-- the frame and scope stacks shrink on every turn of the loops that empty them, and
+-- the frame-leaving loop also counts down a budget of the frames there were. Loops
+-- whose bodies call methods on the scanner measure against `usize::MAX`, which needs
+-- nothing about the tokens after the call. The statement recursion: `statement` calls
+-- `ts_statement` and `export` at the same token, and they call `statement` only at a
+-- later one, so `4 * (usize::MAX - i) + rank` goes down on every call.
+
+abbrev pub js_scan-impl-Js-a-statement-size {𝓁} : given.js_scan-impl-Js-a-statement-size-type {𝓁}
+js_scan-impl-Js-a-statement-size _ i _ = 4 * (18446744073709551615 - i) + 2
+
+abbrev pub js_scan-impl-Js-a-export-size {𝓁} : given.js_scan-impl-Js-a-export-size-type {𝓁}
+js_scan-impl-Js-a-export-size _ i _ = 4 * (18446744073709551615 - i) + 1
+
+abbrev pub ts_scan-impl-Js-a-ts_statement-size {𝓁} : given.ts_scan-impl-Js-a-ts_statement-size-type {𝓁}
+ts_scan-impl-Js-a-ts_statement-size _ i _ = 4 * (18446744073709551615 - i) + 1
+
+abbrev pub js_scan-impl-Js-a-run {𝓁} : given.js_scan-impl-Js-a-run-given {𝓁, _}
+js_scan-impl-Js-a-run = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.n - now.i;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+  pops = λ now. ⊤;
+}
+
+abbrev pub js_scan-impl-Js-a-settle_references {𝓁} : given.js_scan-impl-Js-a-settle_references-given {𝓁, _}
+js_scan-impl-Js-a-settle_references = record {
+  refs = λ now. ⊤;
+  refs-measure = λ now. 18446744073709551615 - now.k;
+  up = λ now. ⊤;
+  up-measure = λ now. now.limit + 1 - now.steps;
+}
+
+abbrev pub js_scan-impl-Js-a-step {𝓁} : given.js_scan-impl-Js-a-step-given {𝓁, _}
+js_scan-impl-Js-a-step = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+  pops = λ now. ⊤;
+  leave = λ now. ⊤;
+  leave-measure = λ now. now.budget;
+}
+
+abbrev pub js_scan-impl-Js-a-end_before {𝓁} : given.js_scan-impl-Js-a-end_before-given {𝓁, _}
+js_scan-impl-Js-a-end_before = record {
+  search = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.spans);
+  search-measure = λ now. now.hi - now.lo;
+  spans = λ now. ⊤;
+  spans-measure = λ now. now.k;
+}
+
+abbrev pub js_scan-impl-Js-a-is_container {𝓁} : given.js_scan-impl-Js-a-is_container-given {𝓁, _}
+js_scan-impl-Js-a-is_container = record {
+  search = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.containers);
+  search-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub js_scan-impl-Js-a-after_string {𝓁} : given.js_scan-impl-Js-a-after_string-given {𝓁, _}
+js_scan-impl-Js-a-after_string = record {
+  holes = λ now. now.args.i ≤ now.p;
+  holes-measure = λ now. now.n - now.p;
+}
+
+abbrev pub js_scan-impl-Js-a-literal {𝓁} : given.js_scan-impl-Js-a-literal-given {𝓁, _}
+js_scan-impl-Js-a-literal = record {
+  text = λ now. ⊤;
+  text-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub js_scan-impl-Js-a-punct {𝓁} : given.js_scan-impl-Js-a-punct-given {𝓁, _}
+js_scan-impl-Js-a-punct = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub js_scan-impl-Js-a-open {𝓁} : given.js_scan-impl-Js-a-open-given {𝓁, _}
+js_scan-impl-Js-a-open = record {
+  bodies = λ now. ⊤;
+  bodies-measure = λ now. length now.self.bodies;
+}
+
+abbrev pub js_scan-impl-Js-a-first_argument {𝓁} : given.js_scan-impl-Js-a-first_argument-given {𝓁, _}
+js_scan-impl-Js-a-first_argument = record {
+  dot = λ now. now.last ≤ length now.name.now;
+  dot-measure = λ now. now.last;
+}
+
+abbrev pub js_scan-impl-Js-a-value_end {𝓁} : given.js_scan-impl-Js-a-value_end-given {𝓁, _}
+js_scan-impl-Js-a-value_end = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub js_scan-impl-Js-a-value {𝓁} : given.js_scan-impl-Js-a-value-given {𝓁, _}
+js_scan-impl-Js-a-value = record {
+  body = λ now. ⊤;
+  body-measure = λ now. now.q - now.b;
+}
+
+abbrev pub js_scan-impl-Js-a-class {𝓁} : given.js_scan-impl-Js-a-class-given {𝓁, _}
+js_scan-impl-Js-a-class = record {
+  body = λ now. ⊤;
+  body-measure = λ now. now.limit - now.body;
+}
+
+abbrev pub js_scan-impl-Js-a-heritage {𝓁} : given.js_scan-impl-Js-a-heritage-given {𝓁, _}
+js_scan-impl-Js-a-heritage = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.body - now.end;
+}
+
+abbrev pub js_scan-impl-Js-a-bound {𝓁} : given.js_scan-impl-Js-a-bound-given {𝓁, _}
+js_scan-impl-Js-a-bound = record {
+  entries = λ now. ⊤;
+  entries-measure = λ now. now.close - now.e;
+  entry = λ now. ⊤;
+  entry-measure = λ now. now.close - now.end;
+}
+
+abbrev pub js_scan-impl-Js-a-import {𝓁} : given.js_scan-impl-Js-a-import-given {𝓁, _}
+js_scan-impl-Js-a-import = record {
+  source = λ now. ⊤;
+  source-measure = λ now. now.limit - now.source;
+  names = λ now. ⊤;
+  names-measure = λ now. now.source - now.p;
+  specs = λ now. ⊤;
+  specs-measure = λ now. now.close - now.e;
+  spec = λ now. ⊤;
+  spec-measure = λ now. now.close - now.end;
+}
+
+abbrev pub js_scan-impl-Js-a-export {𝓁} : given.js_scan-impl-Js-a-export-given {𝓁, _}
+js_scan-impl-Js-a-export = record {
+  specs = λ now. ⊤;
+  specs-measure = λ now. now.close - now.e;
+  spec = λ now. ⊤;
+  spec-measure = λ now. now.close - now.end;
+}
+
+abbrev pub js_scan-impl-Js-a-member {𝓁} : given.js_scan-impl-Js-a-member-given {𝓁, _}
+js_scan-impl-Js-a-member = record {
+  decorators = λ now. ⊤;
+  decorators-measure = λ now. 18446744073709551615 - now.p;
+  names = λ now. now.at_name ≤ now.p;
+  names-measure = λ now. 18446744073709551615 - now.p;
+  modifiers = λ now. ⊤;
+  modifiers-measure = λ now. now.limit - now.p;
+}
+
+-- The TypeScript reader (`ts_scan.rt`). Its seventeen functions recurse: `ty` and
+-- `primary` call on only below `MAX_TYPE_DEPTH` (64) and pass on `d + 1`; every other
+-- call goes, at the same depth, to a function of a lower rank. So the sizes
+-- `32 * (64 - d) + rank` go down on every call. Its loops go forward over the tokens:
+-- to a bound, or, where they call the reader, against `usize::MAX`, as what the reader
+-- returns is never before where it started (the `ensures` of `ty` and the others).
+
+abbrev pub ts_scan-impl-Js-a-conditional-size {𝓁} : given.ts_scan-impl-Js-a-conditional-size-type {𝓁}
+ts_scan-impl-Js-a-conditional-size _ _ d = 32 * (64 - d) + 20
+
+abbrev pub ts_scan-impl-Js-a-primary_inner-size {𝓁} : given.ts_scan-impl-Js-a-primary_inner-size-type {𝓁}
+ts_scan-impl-Js-a-primary_inner-size _ _ d = 32 * (64 - d) + 19
+
+abbrev pub ts_scan-impl-Js-a-named-size {𝓁} : given.ts_scan-impl-Js-a-named-size-type {𝓁}
+ts_scan-impl-Js-a-named-size _ _ d = 32 * (64 - d) + 18
+
+abbrev pub ts_scan-impl-Js-a-simple-size {𝓁} : given.ts_scan-impl-Js-a-simple-size-type {𝓁}
+ts_scan-impl-Js-a-simple-size _ _ d = 32 * (64 - d) + 17
+
+abbrev pub ts_scan-impl-Js-a-postfix-size {𝓁} : given.ts_scan-impl-Js-a-postfix-size-type {𝓁}
+ts_scan-impl-Js-a-postfix-size _ _ d = 32 * (64 - d) + 16
+
+abbrev pub ts_scan-impl-Js-a-object_type-size {𝓁} : given.ts_scan-impl-Js-a-object_type-size-type {𝓁}
+ts_scan-impl-Js-a-object_type-size _ _ _ d = 32 * (64 - d) + 15
+
+abbrev pub ts_scan-impl-Js-a-type_member-size {𝓁} : given.ts_scan-impl-Js-a-type_member-size-type {𝓁}
+ts_scan-impl-Js-a-type_member-size _ _ _ d = 32 * (64 - d) + 14
+
+abbrev pub ts_scan-impl-Js-a-try_signature_tail-size {𝓁} : given.ts_scan-impl-Js-a-try_signature_tail-size-type {𝓁}
+ts_scan-impl-Js-a-try_signature_tail-size _ _ d = 32 * (64 - d) + 13
+
+abbrev pub ts_scan-impl-Js-a-signature_tail-size {𝓁} : given.ts_scan-impl-Js-a-signature_tail-size-type {𝓁}
+ts_scan-impl-Js-a-signature_tail-size _ _ d = 32 * (64 - d) + 12
+
+abbrev pub ts_scan-impl-Js-a-tuple-size {𝓁} : given.ts_scan-impl-Js-a-tuple-size-type {𝓁}
+ts_scan-impl-Js-a-tuple-size _ _ d = 32 * (64 - d) + 11
+
+abbrev pub ts_scan-impl-Js-a-type_args-size {𝓁} : given.ts_scan-impl-Js-a-type_args-size-type {𝓁}
+ts_scan-impl-Js-a-type_args-size _ _ d = 32 * (64 - d) + 10
+
+abbrev pub ts_scan-impl-Js-a-type_params-size {𝓁} : given.ts_scan-impl-Js-a-type_params-size-type {𝓁}
+ts_scan-impl-Js-a-type_params-size _ _ d = 32 * (64 - d) + 9
+
+abbrev pub ts_scan-impl-Js-a-try_params-size {𝓁} : given.ts_scan-impl-Js-a-try_params-size-type {𝓁}
+ts_scan-impl-Js-a-try_params-size _ _ d = 32 * (64 - d) + 8
+
+abbrev pub ts_scan-impl-Js-a-params-size {𝓁} : given.ts_scan-impl-Js-a-params-size-type {𝓁}
+ts_scan-impl-Js-a-params-size _ _ d = 32 * (64 - d) + 7
+
+abbrev pub ts_scan-impl-Js-a-try_type-size {𝓁} : given.ts_scan-impl-Js-a-try_type-size-type {𝓁}
+ts_scan-impl-Js-a-try_type-size _ _ d = 32 * (64 - d) + 6
+
+abbrev pub ts_scan-impl-Js-a-primary-size {𝓁} : given.ts_scan-impl-Js-a-primary-size-type {𝓁}
+ts_scan-impl-Js-a-primary-size _ _ d = 32 * (64 - d) + 5
+
+abbrev pub ts_scan-impl-Js-a-ty-size {𝓁} : given.ts_scan-impl-Js-a-ty-size-type {𝓁}
+ts_scan-impl-Js-a-ty-size _ _ d = 32 * (64 - d) + 4
+
+abbrev pub ts_scan-impl-Js-a-simple {𝓁} : given.ts_scan-impl-Js-a-simple-given {𝓁, _}
+ts_scan-impl-Js-a-simple = record {
+  members = λ now. now.args.i ≤ now.p;
+  members-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub ts_scan-impl-Js-a-postfix {𝓁} : given.ts_scan-impl-Js-a-postfix-given {𝓁, _}
+ts_scan-impl-Js-a-postfix = record {
+  suffixes = λ now. now.args.p ≤ now.q;
+  suffixes-measure = λ now. 18446744073709551615 - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-primary_inner {𝓁} : given.ts_scan-impl-Js-a-primary_inner-given {𝓁, _}
+ts_scan-impl-Js-a-primary_inner = record {
+  holes = λ now. ⊤;
+  holes-measure = λ now. now.after - now.c;
+}
+
+abbrev pub ts_scan-impl-Js-a-named {𝓁} : given.ts_scan-impl-Js-a-named-given {𝓁, _}
+ts_scan-impl-Js-a-named = record {
+  names = λ now. now.args.p ≤ now.q;
+  names-measure = λ now. 18446744073709551615 - now.q;
+  names-then-eq = λ now. now.args.p ≤ now.q;
+  names-then-eq-measure = λ now. 18446744073709551615 - now.q;
+  parts = λ now. now.args.p ≤ now.end;
+  parts-measure = λ now. 18446744073709551615 - now.end;
+}
+
+abbrev pub ts_scan-impl-Js-a-type_args {𝓁} : given.ts_scan-impl-Js-a-type_args-given {𝓁, _}
+ts_scan-impl-Js-a-type_args = record {
+  arguments = λ now. now.args.p ≤ now.q;
+  arguments-measure = λ now. 18446744073709551615 - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-type_params {𝓁} : given.ts_scan-impl-Js-a-type_params-given {𝓁, _}
+ts_scan-impl-Js-a-type_params = record {
+  parameters = λ now. now.args.p ≤ now.q;
+  parameters-measure = λ now. 18446744073709551615 - now.q;
+  modifiers = λ now. (now.args.p ≤ now.q) × (now.base ≤ now.q);
+  modifiers-measure = λ now. 18446744073709551615 - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-params {𝓁} : given.ts_scan-impl-Js-a-params-given {𝓁, _}
+ts_scan-impl-Js-a-params = record {
+  parameters = λ now. ⊤;
+  parameters-measure = λ now. now.close - now.q;
+  modifiers = λ now. now.base ≤ now.q;
+  modifiers-measure = λ now. 18446744073709551615 - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-tuple {𝓁} : given.ts_scan-impl-Js-a-tuple-given {𝓁, _}
+ts_scan-impl-Js-a-tuple = record {
+  elements = λ now. ⊤;
+  elements-measure = λ now. now.close - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-object_type {𝓁} : given.ts_scan-impl-Js-a-object_type-given {𝓁, _}
+ts_scan-impl-Js-a-object_type = record {
+  members = λ now. ⊤;
+  members-measure = λ now. now.close - now.m;
+}
+
+abbrev pub ts_scan-impl-Js-a-type_member {𝓁} : given.ts_scan-impl-Js-a-type_member-given {𝓁, _}
+ts_scan-impl-Js-a-type_member = record {
+  modifiers = λ now. ⊤;
+  modifiers-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub ts_scan-impl-Js-a-type_list {𝓁} : given.ts_scan-impl-Js-a-type_list-given {𝓁, _}
+ts_scan-impl-Js-a-type_list = record {
+  types = λ now. ⊤;
+  types-measure = λ now. 18446744073709551615 - now.p;
+}
+
+abbrev pub ts_scan-impl-Js-a-return_type {𝓁} : given.ts_scan-impl-Js-a-return_type-given {𝓁, _}
+ts_scan-impl-Js-a-return_type = record {
+  returns = λ now. ⊤;
+  returns-measure = λ now. length now.self.returns;
+  arrow = λ now. ⊤;
+  arrow-measure = λ now. now.end - now.q;
+  colon = λ now. ⊤;
+  colon-measure = λ now. now.end - now.c;
+}
+
+abbrev pub ts_scan-impl-Js-a-angle {𝓁} : given.ts_scan-impl-Js-a-angle-given {𝓁, _}
+ts_scan-impl-Js-a-angle = record {
+  commas = λ now. ⊤;
+  commas-measure = λ now. now.after - now.c;
+}
+
+abbrev pub ts_scan-impl-Js-a-ts_word {𝓁} : given.ts_scan-impl-Js-a-ts_word-given {𝓁, _}
+ts_scan-impl-Js-a-ts_word = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 18446744073709551615 - now.last;
+}
+
+abbrev pub ts_scan-impl-Js-a-namespace {𝓁} : given.ts_scan-impl-Js-a-namespace-given {𝓁, _}
+ts_scan-impl-Js-a-namespace = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 18446744073709551615 - now.end_tok;
+}
+
+abbrev pub ts_scan-impl-Js-a-class_body {𝓁} : given.ts_scan-impl-Js-a-class_body-given {𝓁, _}
+ts_scan-impl-Js-a-class_body = record {
+  superclass = λ now. ⊤;
+  superclass-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub ts_scan-impl-Js-a-ts_heritage {𝓁} : given.ts_scan-impl-Js-a-ts_heritage-given {𝓁, _}
+ts_scan-impl-Js-a-ts_heritage = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.body - now.end;
+}
+
+abbrev pub ts_scan-impl-Memo-slot {𝓁} : given.ts_scan-impl-Memo-slot-given {𝓁, _}
+ts_scan-impl-Memo-slot = record {
+  probe = λ now. ⊤;
+  probe-measure = λ now. now.len - now.seen;
+}
+
+abbrev pub ts_scan-impl-Memo-grow {𝓁} : given.ts_scan-impl-Memo-grow-given {𝓁, _}
+ts_scan-impl-Memo-grow = record {
+  fill = λ now. ⊤;
+  fill-measure = λ now. now.size - length now.keys;
+  move = λ now. ⊤;
+  move-measure = λ now. length now.self.keys - now.i;
+}
