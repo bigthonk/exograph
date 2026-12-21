@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use exo_access::{Error, Result};
+use exo_access_rt::{Error, Result};
 
 use crate::config::{Config, FILE_NAME, is_agent_name, is_local_path};
 
@@ -220,8 +220,6 @@ pub fn toml_string(s: &str) -> String {
 
 impl NewRoot {
     /// The text of the new root's `exograph.toml`, checked with [`Config::parse`].
-    #[partial]
-    #[unconfined]
     pub fn config_text(&self) -> Result<String> {
         let person = &self.person;
         let mut text = String::new();

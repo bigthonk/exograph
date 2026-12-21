@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use exo_access::{Error, Identity, VaultKind};
-use exo_write::AuthorKind;
+use exo_access_rt::{Error, Identity, Org, VaultKind};
+use exo_write_rt::AuthorKind;
 
 use crate::config::*;
 use crate::init::*;
@@ -113,7 +113,7 @@ fn config_dump(c: &Config) -> String {
     }
     for (n, a) in &c.agents {
         let mut ceiling: Vec<String> = Vec::new();
-        for kind in VaultKind::ALL {
+        for kind in crate::config::VAULT_KINDS {
             if a.ceiling.allows(kind) {
                 ceiling.push(kind.as_str().to_string());
             }
@@ -121,14 +121,14 @@ fn config_dump(c: &Config) -> String {
         ceiling.sort();
         s.push_str(&format!(
             "agent {:?} {:?} {} {:?} {:?} {:?} {:?}\n",
-            n, a.kind, a.owner, a.teams, ceiling, a.model, a.harness
+            n, a.kind, a.owner.text(), a.teams, ceiling, a.model, a.harness
         ));
     }
     for (n, k) in &c.legacy {
         s.push_str(&format!("legacy {n:?} {k:?}\n"));
     }
     for (team, members) in c.teams() {
-        let names: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+        let names: Vec<String> = members.iter().map(|m| m.text()).collect();
         s.push_str(&format!("team {team:?} {names:?}\n"));
     }
     s
@@ -139,7 +139,7 @@ fn config_dump(c: &Config) -> String {
 fn config_answer(doc: &str) -> String {
     match Config::parse(doc) {
         Ok(c) => format!("ok {}", config_dump(&c)),
-        Err(e) => format!("err {e}"),
+        Err(e) => format!("err {}", e.message()),
     }
 }
 
@@ -301,7 +301,7 @@ alex   = "human"
 #[partial]
 #[unconfined]
 fn refusal(text: &str) -> String {
-    Config::parse(text).unwrap_err().to_string()
+    Config::parse(text).unwrap_err().message()
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn schema_1_is_refused_and_says_what_to_do() {
     let withdrawn = "config: schema = 1 was withdrawn before the first release; this binary reads schema = 2. docs/decisions/2026-12-11-schema-1-withdrawn.md says how to convert a root";
     let e = Config::parse(CONTRACT_EXAMPLE).unwrap_err();
     assert!(matches!(e, Error::Config(_)));
-    assert_eq!(e.to_string(), withdrawn);
+    assert_eq!(e.message(), withdrawn);
     for text in [
         "schema = 1\n",
         "schema = 1\nprincipal = \"alex\"\n",
@@ -381,14 +381,14 @@ fn parses_the_schema_2_example() {
     assert_eq!(c.people["alice"].teams, ["platform"]);
     assert!(c.people["bob"].teams.is_empty());
     let juno = &c.agents["juno"];
-    assert_eq!(juno.owner.to_string(), "team:platform");
+    assert_eq!(juno.owner.text(), "team:platform");
     assert_eq!(juno.teams, ["platform"]);
-    for kind in VaultKind::ALL {
+    for kind in crate::config::VAULT_KINDS {
         assert!(juno.ceiling.allows(kind), "all four vault kinds by default");
     }
-    assert_eq!(c.agents["alice-assistant"].owner.to_string(), "person:alice");
+    assert_eq!(c.agents["alice-assistant"].owner.text(), "person:alice");
     let teams = c.teams();
-    let members: Vec<String> = teams["platform"].iter().map(|m| m.to_string()).collect();
+    let members: Vec<String> = teams["platform"].iter().map(|m| m.text()).collect();
     assert_eq!(members, ["person:alice", "agent:juno"]);
     let alice = Identity::person("alice").unwrap();
     assert!(c.is_member("platform", &alice));
@@ -407,7 +407,7 @@ fn parses_the_schema_2_example() {
         "{SCHEMA_2_EXAMPLE}[agents.old]\nowner = \"person:carol\"\n"
     ))
     .unwrap();
-    assert_eq!(left.agents["old"].owner.to_string(), "person:carol");
+    assert_eq!(left.agents["old"].owner.text(), "person:carol");
 }
 
 #[test]
@@ -421,20 +421,20 @@ fn the_config_feeds_the_access_and_write_crates() {
     assert_eq!(c.org.people().len(), 1);
     assert!(c.org.has_person("alex"));
     let desk = c.org.agent("desk").unwrap();
-    assert_eq!(desk.owner().to_string(), "person:alex");
+    assert_eq!(desk.owner().text(), "person:alex");
     assert_eq!(desk.teams(), ["ops"]);
     assert!(desk.ceiling().allows(VaultKind::Person));
     assert!(!desk.ceiling().allows(VaultKind::Org));
     assert_eq!(c.org.team_names(), ["ops"]);
 
-    let w = c.write_config();
+    let w = c.write_config().unwrap();
     assert_eq!(w.principal, "alex");
     assert_eq!(w.repo_ids, ["github.com/acme/payments"]);
     assert_eq!(w.legacy["alex"], AuthorKind::Human);
     assert_eq!(w.agent_meta["desk"].kind, AuthorKind::Human);
     assert_eq!(w.agent_meta["desk"].model.as_deref(), Some("m"));
     assert_eq!(w.agent_meta["claude-code"].kind, AuthorKind::Ai);
-    assert_eq!(w.org, c.org);
+    assert_eq!(org_text(&w.org), org_text(&c.org));
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn rejects_bad_configs() {
     for (text, needle) in cases {
         let err = Config::parse(&text).unwrap_err();
         assert!(matches!(err, Error::Config(_)), "{text}");
-        assert!(err.to_string().contains(needle), "{err} should mention {needle}");
+        assert!(err.message().contains(needle), "{} should mention {needle}", err.message());
     }
 }
 
@@ -689,7 +689,7 @@ fn repository_ids_from_urls() {
         assert!(repo_id_from_url(url).is_err(), "{url:?}");
     }
     assert_eq!(
-        repo_id_from_url(" ").unwrap_err().to_string(),
+        repo_id_from_url(" ").unwrap_err().message(),
         "config: cannot derive a repository id from \" \": the url is empty"
     );
 }
@@ -841,7 +841,7 @@ fn the_config_text_parses_as_what_was_asked() {
     let agents: Vec<&String> = config.agents.keys().collect();
     assert_eq!(agents, ["claude-code", "cursor"]);
     for agent in config.agents.values() {
-        assert_eq!(agent.owner.to_string(), "person:alice");
+        assert_eq!(agent.owner.text(), "person:alice");
     }
     assert!(config.repos.is_empty());
     assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
@@ -900,12 +900,12 @@ fn repo_values() {
         "git@github.com:a/b.git"
     );
     assert_eq!(
-        repo_url(" ", cwd).unwrap_err().to_string(),
+        repo_url(" ", cwd).unwrap_err().message(),
         "repo: a repository URL or path is empty"
     );
     assert!(repo_url("missing", cwd).is_err());
     std::fs::create_dir_all(cwd.join("plain")).unwrap();
-    let plain = repo_url("plain", cwd).unwrap_err().to_string();
+    let plain = repo_url("plain", cwd).unwrap_err().message();
     assert!(plain.ends_with("plain is not a git repository"), "{plain}");
     std::fs::create_dir_all(cwd.join("work/.git")).unwrap();
     let canon = std::fs::canonicalize(cwd.join("work")).unwrap();
@@ -923,7 +923,7 @@ fn an_existing_config_is_never_replaced() {
     let again = write_config(&root, "other\n").unwrap_err();
     assert_eq!(again.code(), "refused");
     assert_eq!(
-        again.to_string(),
+        again.message(),
         format!("{} exists already", root.join("exograph.toml").display())
     );
     assert_eq!(
@@ -931,7 +931,7 @@ fn an_existing_config_is_never_replaced() {
         "schema = 2\norganisation = \"o\"\n"
     );
     assert_eq!(Config::load(&root).unwrap().principal, "o");
-    let missing = Config::load(&dir.0.join("nowhere")).unwrap_err().to_string();
+    let missing = Config::load(&dir.0.join("nowhere")).unwrap_err().message();
     assert!(missing.starts_with("read "), "{missing}");
 }
 
@@ -1022,4 +1022,31 @@ fn depth_check_counts_tables_and_arrays() {
     });
     assert!(document::value_within(&array, 5));
     assert!(!document::value_within(&array, 4));
+}
+
+/// What an `Org` holds, in a form a test can compare with the twin's.
+#[partial]
+#[unconfined]
+pub(crate) fn org_text(org: &Org) -> String {
+    let mut s = String::new();
+    for p in org.people() {
+        s.push_str(&format!("person {:?} {:?}\n", p.name(), p.teams()));
+    }
+    for a in org.agents() {
+        let mut ceiling: Vec<&str> = Vec::new();
+        for kind in crate::config::VAULT_KINDS {
+            if a.ceiling().allows(kind) {
+                ceiling.push(kind.as_str());
+            }
+        }
+        s.push_str(&format!(
+            "agent {:?} {} {:?} {:?}\n",
+            a.name(),
+            a.owner().text(),
+            a.teams(),
+            ceiling
+        ));
+    }
+    s.push_str(&format!("teams {:?}\n", org.team_names()));
+    s
 }

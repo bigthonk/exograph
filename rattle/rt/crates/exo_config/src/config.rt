@@ -5,8 +5,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use exo_access::{Ceiling, Error, Identity, IdentityKind, Org, OrgBuilder, Result, VaultKind};
-use exo_write::{AgentMeta, AuthorKind};
+use exo_access_rt::org::{ceiling_all, ceiling_none};
+use exo_access_rt::vault_id::parse_kind;
+use exo_access_rt::{Ceiling, Error, Identity, IdentityKind, Org, OrgBuilder, Result, VaultKind};
+use exo_write_rt::{AgentMeta, AuthorKind};
 
 use crate::document;
 use crate::plain::check_plain;
@@ -63,9 +65,8 @@ fn default_commit_seconds(value: Option<u64>) -> u64
 
 /// A parsed and validated `exograph.toml`.
 ///
-/// `AuthorKind` comes from the Rust-dialect crate `exo_write`, whose `PartialEq` is
-/// the dialect's loose one, so this type does not derive lawful `PartialEq`/`Eq`.
-#[derive(Clone, Drop)]
+/// `Org` and `Identity` from `exo_access_rt` have no `Clone`, so neither has this type.
+#[derive(Drop)]
 pub struct Config {
     /// `organisation`. Implicit authors (contract 5.1) are hashed under this name.
     pub principal: String,
@@ -104,9 +105,7 @@ pub struct PersonConfig {
 }
 
 /// One `[agents.<name>]` table.
-///
-/// `kind` is `exo_write::AuthorKind`, whose equality is the dialect's loose one.
-#[derive(Clone, Drop)]
+#[derive(Drop)]
 pub struct AgentConfig {
     /// `human` or `ai`; `ai` when the key is absent.
     pub kind: AuthorKind,
@@ -119,8 +118,6 @@ pub struct AgentConfig {
     pub harness: Option<String>,
 }
 
-#[partial]
-#[unconfined]
 fn other_schema(schema: i64) -> Error {
     if schema == 1 {
         Error::config(SCHEMA_1_WITHDRAWN.to_string())
@@ -131,8 +128,6 @@ fn other_schema(schema: i64) -> Error {
     }
 }
 
-#[partial]
-#[unconfined]
 fn single_line(key: &str, value: Option<String>) -> Result<String> {
     if let Some(v) = value {
         if !v.trim().is_empty() && !v.contains('\n') {
@@ -154,8 +149,6 @@ fn listed_before(list: &[String], index: usize, value: &str) -> bool {
 }
 
 /// A list of team names: each a name, none twice.
-#[partial]
-#[unconfined]
 fn team_list(table: &str, teams: &[String]) -> Result<()> {
     for (i, team) in teams.iter().enumerate() {
         if !is_agent_name(team) {
@@ -193,9 +186,7 @@ fn lowercase(name: &str) -> String {
 }
 
 /// What the document says its schema is, when it is a document a plain table reads and
-/// `schema` is an integer. `check_plain` builds its refusal with `format!`, so this is
-/// partial with it.
-#[partial]
+/// `schema` is an integer.
 fn declared_schema(text: &str) -> Option<i64> {
     let table = match document::parse(text) {
         Ok(table) => table,
@@ -212,8 +203,6 @@ fn declared_schema(text: &str) -> Option<i64> {
 
 /// What `Config::parse` answers when the text is not TOML or its tables are not a
 /// configuration. A file of another schema is answered about its schema.
-#[partial]
-#[unconfined]
 fn toml_refusal(text: &str, e: TomlError) -> Error {
     match declared_schema(text) {
         Some(2) | None => Error::config(format!("exograph.toml: {}", e.render(text))),
@@ -229,15 +218,13 @@ impl Config {
         let path = root_dir.join(FILE_NAME);
         match std::fs::read_to_string(&path) {
             Ok(text) => Config::parse(&text),
-            Err(e) => Err(Error::io(format!("read {}", path.display()), e)),
+            Err(e) => Err(Error::io(format!("read {}", path.to_string_lossy()), e)),
         }
     }
 
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors.
     ///
     /// A file of another schema is answered about its schema, whatever else it holds.
-    #[partial]
-    #[unconfined]
     pub fn parse(text: &str) -> Result<Config> {
         let table = match document::parse(text) {
             Ok(table) => table,
@@ -248,8 +235,6 @@ impl Config {
 
     /// The configuration in `table`, the parsed `text`. A missing `[index]`, `[fetch]`
     /// or `[hosted]` table gives the default of its setting.
-    #[partial]
-    #[unconfined]
     fn from_table(text: &str, table: &Table) -> Result<Config>
         ensures defaults {
             (config : _) → result ≡ Ok config →
@@ -381,21 +366,22 @@ impl Config {
             };
             let owner = match Identity::parse(&owner) {
                 Ok(owner) => owner,
-                Err(e) => return Err(Error::config(format!("{table}: owner: {e}"))),
+                Err(e) => return Err(Error::config(format!("{table}: owner: {}", e.message()))),
             };
             if owner.is_agent() {
                 return Err(Error::config(format!(
-                    "{table}: owner {owner} is an agent; an owner is a person or a team"
+                    "{table}: owner {} is an agent; an owner is a person or a team",
+                    owner.text()
                 )));
             }
             let teams = a.teams.unwrap_or_default();
             team_list(&table, &teams)?;
             let ceiling = match a.ceiling {
-                None => Ceiling::ALL,
+                None => ceiling_all(),
                 Some(list) => {
-                    let mut set = Ceiling::NONE;
+                    let mut set = ceiling_none();
                     for value in list {
-                        let kind = match VaultKind::parse(&value) {
+                        let kind = match parse_kind(&value) {
                             Some(kind) => kind,
                             None => {
                                 return Err(Error::config(format!(
@@ -461,16 +447,12 @@ impl Config {
 
     /// Every team and its members, people then agents, each in name order. A team
     /// exists when a person or an agent names it.
-    #[partial]
-    #[unconfined]
     pub fn teams(&self) -> BTreeMap<String, Vec<Identity>> {
         teams_of_tables(&self.people, &self.agents)
     }
 
     /// The teams `identity` is in, as configured. Empty for a team or an identity the
     /// config does not hold.
-    #[partial]
-    #[unconfined]
     pub fn teams_of(&self, identity: &Identity) -> &[String] {
         match identity.kind() {
             IdentityKind::Person => match self.people.get(identity.name()) {
@@ -486,8 +468,6 @@ impl Config {
     }
 
     /// True when `identity` is a member of `team`.
-    #[partial]
-    #[unconfined]
     pub fn is_member(&self, team: &str, identity: &Identity) -> bool {
         for name in self.teams_of(identity) {
             if name == team {
@@ -499,13 +479,18 @@ impl Config {
 
     /// The `[[repo]]` entry with this id.
     pub fn repo(&self, id: &str) -> Option<&RepoConfig> {
-        self.repos.iter().find(|r| r.id == id)
+        for repo in &self.repos {
+            if repo.id == id {
+                return Some(repo);
+            }
+        }
+        None
     }
 
-    /// The part of the file a write reads, for `exo_write`.
-    #[partial]
-    #[unconfined]
-    pub fn write_config(&self) -> exo_write::Config {
+    /// The part of the file a write reads, for `exo_write`. `Org` has no `Clone`, so
+    /// the org is built again from the tables, as `Config::parse` built it; that fails
+    /// only for tables `parse` would have refused.
+    pub fn write_config(&self) -> Result<exo_write_rt::Config> {
         let mut repo_ids = Vec::with_capacity(self.repos.len());
         for repo in &self.repos {
             repo_ids.push(repo.id.clone());
@@ -521,19 +506,18 @@ impl Config {
                 },
             );
         }
-        exo_write::Config {
+        let org = build_org(&self.people, &self.agents)?;
+        Ok(exo_write_rt::Config {
             principal: self.principal.clone(),
-            org: self.org.clone(),
+            org,
             repo_ids,
-            // `exo_write` is a Rust-dialect crate, so its maps are the loose `BTreeMap`.
+            // `exo_write_rt::Config` is a Rust-dialect type, so its maps are the dialect's.
             legacy: std::lang::rust::collections::BTreeMap::from_native(self.legacy.clone()),
             agent_meta: std::lang::rust::collections::BTreeMap::from_native(agent_meta),
-        }
+        })
     }
 }
 
-#[partial]
-#[unconfined]
 fn teams_of_tables(
     people: &BTreeMap<String, PersonConfig>,
     agents: &BTreeMap<String, AgentConfig>,
@@ -543,14 +527,14 @@ fn teams_of_tables(
         // Every key passed the name rule when the tables were read.
         if let Ok(identity) = Identity::person(name) {
             for team in &person.teams {
-                teams.entry(team.clone()).or_default().push(identity.clone());
+                teams.entry(team.clone()).or_default().push(identity.copy());
             }
         }
     }
     for (name, agent) in agents {
         if let Ok(identity) = Identity::agent(name) {
             for team in &agent.teams {
-                teams.entry(team.clone()).or_default().push(identity.clone());
+                teams.entry(team.clone()).or_default().push(identity.copy());
             }
         }
     }
@@ -560,8 +544,6 @@ fn teams_of_tables(
 /// The rules that span tables (contract 7.1): names are unique across people, agents
 /// and teams, and an owner names a person or a team that exists. A person owner who is
 /// not under `[people]` has left; that is not an error.
-#[partial]
-#[unconfined]
 fn check_identities(
     people: &BTreeMap<String, PersonConfig>,
     agents: &BTreeMap<String, AgentConfig>,
@@ -614,14 +596,16 @@ fn check_identities(
             IdentityKind::Team => {
                 if !teams.contains_key(owner.name()) {
                     return Err(Error::config(format!(
-                        "[agents.{name}]: owner {owner} is a team that no person or agent names"
+                        "[agents.{name}]: owner {} is a team that no person or agent names",
+                        owner.text()
                     )));
                 }
             }
             IdentityKind::Person => {
                 if agents.contains_key(owner.name()) || teams.contains_key(owner.name()) {
                     return Err(Error::config(format!(
-                        "[agents.{name}]: owner {owner} is not a person; {} is an agent or a team",
+                        "[agents.{name}]: owner {} is not a person; {} is an agent or a team",
+                        owner.text(),
                         owner.name()
                     )));
                 }
@@ -632,9 +616,10 @@ fn check_identities(
     Ok(())
 }
 
+/// The vault kinds in the order `exo_access`'s `VaultKind::ALL` lists them.
+pub(crate) const VAULT_KINDS: [VaultKind; 4] = [VaultKind::Org, VaultKind::Team, VaultKind::Person, VaultKind::Agent];
+
 /// Hands the checked tables to `exo_access`, which applies the same rules again.
-#[partial]
-#[unconfined]
 fn build_org(
     people: &BTreeMap<String, PersonConfig>,
     agents: &BTreeMap<String, AgentConfig>,
@@ -644,9 +629,9 @@ fn build_org(
         builder.person(name, &as_strs(&person.teams))?;
     }
     for (name, agent) in agents {
-        let owner = agent.owner.to_string();
+        let owner = agent.owner.text();
         let mut ceiling: Vec<&str> = Vec::new();
-        for kind in VaultKind::ALL {
+        for kind in VAULT_KINDS {
             if agent.ceiling.allows(kind) {
                 ceiling.push(kind.as_str());
             }
@@ -706,16 +691,12 @@ pub fn is_local_path(url: &str) -> bool {
     }
 }
 
-#[partial]
-#[unconfined]
 fn no_id(url: &str, why: &str) -> Error {
     Error::config(format!(
         "cannot derive a repository id from {url:?}: {why}"
     ))
 }
 
-#[partial]
-#[unconfined]
 fn unusable(id: &str, why: &str) -> Error {
     Error::config(format!("repository id {id:?} is not usable: {why}"))
 }
@@ -723,8 +704,6 @@ fn unusable(id: &str, why: &str) -> Error {
 /// The repository id of a clone URL: its host and path, without credentials, port, a
 /// trailing `.git` or a trailing slash. The host is lowercased; the path is kept. A
 /// local path gets the host `localhost`.
-#[partial]
-#[unconfined]
 pub fn repo_id_from_url(url: &str) -> Result<String> {
         let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -797,8 +776,6 @@ pub fn repo_id_from_url(url: &str) -> Result<String> {
 /// `index/shards/`, so it must be a clean relative path: `/`-separated, no empty, `.`
 /// or `..` segment, no backslash, no control character, and no leading `-` in a
 /// segment.
-#[partial]
-#[unconfined]
 pub fn validate_repo_id(id: &str) -> Result<()> {
         if id.is_empty() {
         return Err(unusable(id, "it is empty"));

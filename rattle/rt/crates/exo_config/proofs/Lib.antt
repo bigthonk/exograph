@@ -17,6 +17,9 @@ from Rattle.std.specs.Collections.Walking use Reads
 from Rattle.exo_config_rt.contracts use
     value-Array-make-Array, value-Entry-Value, value-Item-Value, value-Table-make-Table
 from Rattle.exo_config_rt.crate.needs use
+    plain-check_value-check_value-in-Array-smaller-goal,
+    plain-check_value-check_value-smaller-goal,
+    plain-check_value-loop-entry-preserved-goal,
     raw-read_config-loop-key-preserved-goal,
     document-value_within-loop-at-preserved-goal,
     document-value_within-loop-entry-preserved-goal,
@@ -461,3 +464,60 @@ raw-read_config-loop-key-preserved known =
       λ absent. way.raw-poll_seconds-is ∙ invariant.2 absent,
       λ absent. way.raw-commit_seconds-is ∙ invariant.3 absent)
     ]
+
+-- The plain-table check `check_value`, the same steps as `value_within`.
+
+pub plain-check_value-check_value-smaller : plain-check_value-check_value-smaller-goal {𝓁}
+plain-check_value-check_value-smaller known _ =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-entry.entry-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let yielded : known.loop-entry.entry-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+        stepped.0 in
+    let smaller = suffix_entry_smaller known.fields_of-child.entries known.loop-entry.entry-iterator.left
+        (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) known.borrow-next.new.left
+        known.loop-entry.invariant yielded in
+    let value_size : size_value known.args.value.now ≡ suc (size_table known.in-Table.field-0) =
+        ap size_value known.in-Table.is in
+    let table_size : size_table known.in-Table.field-0
+          ≡ suc (size_entries (entries_of known.fields_of-child.entries)) =
+        ap size_table known.fields_of-child.is in
+    let entry_size : size_entry known.in-Some.field-0.1.now ≡ suc (size_item known.fields_of-entry.item) =
+        ap size_entry known.fields_of-entry.is in
+    let item_size : size_item known.fields_of-entry.item ≡ suc (size_value known.fields_of-entry-item.value) =
+        ap size_item known.fields_of-entry-item.is in
+    let below : size_value known.fields_of-entry-item.value < size_value known.args.value.now =
+        omega only (smaller, value_size, table_size, entry_size, item_size) in
+    below
+
+pub plain-check_value-loop-entry-preserved : plain-check_value-loop-entry-preserved-goal {𝓁}
+plain-check_value-loop-entry-preserved known =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy both_now) known.loop-entry.entry-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let pair : List ℕ × value-Entry-Value = (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) in
+    let rest = known.borrow-next.new.left in
+    let yielded : known.loop-entry.entry-iterator.left ≡ pair ∷ rest = stepped.0 in
+    let tail : IsSuffix rest known.loop-entry.entry-iterator.left =
+        subst (λ left. IsSuffix rest left) (sym yielded) (suffix-cons pair rest) in
+    IsSuffix-trans tail known.loop-entry.invariant
+
+pub plain-check_value-check_value-in-Array-smaller :
+    plain-check_value-check_value-in-Array-smaller-goal {𝓁}
+plain-check_value-check_value-in-Array-smaller known _ =
+    let items = known.fields_of-array.items in
+    let has : known.deref.result.now ≡ items = known.deref.ensures.value in
+    let found : get_elem? items known.loop-at.at ≡ some known.element-value.value =
+        subst (λ xs. get_elem? xs known.loop-at.at ≡ some known.element-value.value) has
+          known.element-value.is in
+    let within = item_within items known.loop-at.at known.element-value.value found in
+    let value_size : size_value known.args.value.now ≡ suc (size_array known.in-Array.field-0) =
+        ap size_value known.in-Array.is in
+    let array_size : size_array known.in-Array.field-0 ≡ suc (size_items (items_of items)) =
+        ap size_array known.fields_of-array.is in
+    let item_size : size_item known.element-value.value ≡ suc (size_value known.fields_of-value.value) =
+        ap size_item known.fields_of-value.is in
+    let below : size_value known.fields_of-value.value < size_value known.args.value.now =
+        omega only (within, value_size, array_size, item_size) in
+    below

@@ -7,12 +7,17 @@ rattle_library(
     # Tests use AtomicU32::new, which needs const_eval.
     const_eval = True,
     deps = [
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_write",
+        "//rt/crates/exo_access:exo_access_rt",
+        "//rt/crates/exo_write:exo_write_rt",
         "@rattle//library/std",
     ],
     # The differential tests in src/differential.rt call the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_config"],
+    # They build the twin's arguments from the twin's own dependencies.
+    test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_config",
+        "//rust/crates/exo_write",
+    ],
     visibility = ["//visibility:public"],
 )
 

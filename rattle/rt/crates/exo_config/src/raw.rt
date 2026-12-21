@@ -349,7 +349,6 @@ fn datetime_in_map(item: &Item, text: String, what: &str) -> TomlError {
     )
 }
 
-#[partial]
 fn read_people(item: &Item) -> Read<BTreeMap<String, RawPerson>> {
     match &item.value {
         Value::Table(table) => {
@@ -359,12 +358,11 @@ fn read_people(item: &Item) -> Read<BTreeMap<String, RawPerson>> {
             }
             Ok(out)
         }
-        Value::Datetime(d) => Err(datetime_in_map(item, d.to_string(), "RawPerson")),
+        Value::Datetime(d) => Err(datetime_in_map(item, d.text(), "RawPerson")),
         _ => Err(invalid_type(item, "a map")),
     }
 }
 
-#[partial]
 fn read_agents(item: &Item) -> Read<BTreeMap<String, RawAgent>> {
     match &item.value {
         Value::Table(table) => {
@@ -374,12 +372,11 @@ fn read_agents(item: &Item) -> Read<BTreeMap<String, RawAgent>> {
             }
             Ok(out)
         }
-        Value::Datetime(d) => Err(datetime_in_map(item, d.to_string(), "RawAgent")),
+        Value::Datetime(d) => Err(datetime_in_map(item, d.text(), "RawAgent")),
         _ => Err(invalid_type(item, "a map")),
     }
 }
 
-#[partial]
 fn read_legacy(item: &Item) -> Read<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     match &item.value {
@@ -391,7 +388,7 @@ fn read_legacy(item: &Item) -> Read<BTreeMap<String, String>> {
         }
         // The one key and its string are taken; the kind is refused later, by name.
         Value::Datetime(d) => {
-            out.insert(DATETIME_KEY.to_string(), d.to_string());
+            out.insert(DATETIME_KEY.to_string(), d.text());
             Ok(out)
         }
         _ => Err(invalid_type(item, "a map")),
@@ -426,7 +423,6 @@ const ROOT_FIELDS: [&str; 11] = [
 ];
 
 /// Reads the root table of a document. A setting whose table is missing stays `None`.
-#[partial]
 pub fn read_config(root: &Table) -> Read<RawConfig>
     ensures absent {
         (raw : _) → result ≡ Ok raw →

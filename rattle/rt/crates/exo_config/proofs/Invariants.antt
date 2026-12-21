@@ -33,7 +33,9 @@ from Rattle.exo_config_rt.crate.given use
     lexer-lex-given,
     lexer-literal_string_end-given,
     lexer-ml_string_end-given,
-    plain-walk-given,
+    init-impl-NewRoot-config_text-given,
+    plain-check_plain-given,
+    plain-check_value-given,
     raw-read_agents-given,
     raw-read_config-given,
     raw-read_legacy-given,
@@ -159,6 +161,7 @@ error-push_spaces = record {
 abbrev pub error-impl-TomlError-render {𝓁} : error-impl-TomlError-render-given {𝓁, _}
 error-impl-TomlError-render = record {
   loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.highlight_len - now.i;
 }
 
 abbrev pub error-translate_position {𝓁} : error-translate_position-given {𝓁, _}
@@ -372,11 +375,28 @@ document-impl-Builder-a-document = record {
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 
-abbrev pub plain-walk {𝓁} : plain-walk-given {𝓁, _}
-plain-walk = record {
-  loop-pending = λ now. ⊤;
+abbrev pub plain-check_value-size {𝓁} : given.plain-check_value-size-type {𝓁}
+plain-check_value-size value _ = size_value value.now
+
+-- As in `value_within`: the entries left are a suffix of the table's.
+abbrev pub plain-check_value {𝓁} : plain-check_value-given {𝓁, _}
+plain-check_value = record {
+  loop-entry = λ now. IsSuffix now.entry-iterator.left now.fields_of-child.entries;
+  loop-at = λ now. now.at ≤ length now.fields_of-array.items;
+  loop-at-measure = λ now. length now.fields_of-array.items - now.at;
+}
+
+abbrev pub plain-check_plain {𝓁} : plain-check_plain-given {𝓁, _}
+plain-check_plain = record {
   loop-entry = λ now. ⊤;
-  loop-child = λ now. ⊤;
+}
+
+abbrev pub init-impl-NewRoot-config_text {𝓁} : init-impl-NewRoot-config_text-given {𝓁, _}
+init-impl-NewRoot-config_text = record {
+  loop-agent = λ now. ⊤;
+  loop-url = λ now. ⊤;
+  loop-text = λ now. ⊤;
+  loop-text-measure = λ now. length now.text;
 }
 
 -- The entries still to read are a suffix of the root's. A setting stays `None` while

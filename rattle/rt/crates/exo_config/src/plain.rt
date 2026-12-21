@@ -3,13 +3,12 @@
 //! configuration. A plain table takes any value, but an integer must fit an `i64` and
 //! a float an `f64`.
 
-use crate::error::TomlError;
+use crate::error::{Span, TomlError};
 use crate::value::{Item, Table, Value, float_value};
 
 /// What `toml` says of one integer or float that a plain table cannot hold.
-#[partial]
-fn check_scalar(item: &Item) -> Result<(), TomlError> {
-    match &item.value {
+fn check_scalar(value: &Value, span: Span) -> Result<(), TomlError> {
+    match value {
         Value::Integer(integer) => {
             if integer.to_i64().is_some() {
                 return Ok(());
@@ -23,54 +22,51 @@ fn check_scalar(item: &Item) -> Result<(), TomlError> {
             } else {
                 "integer number overflowed".to_string()
             };
-            Err(TomlError::custom(message, Some(item.span)))
+            Err(TomlError::custom(message, Some(span)))
         }
         Value::Float(text) => match float_value(text) {
             Some(_) => Ok(()),
             None => Err(TomlError::custom(
                 "floating-point number overflowed".to_string(),
-                Some(item.span),
+                Some(span),
             )),
         },
         _ => Ok(()),
     }
 }
 
-/// Checks every value of `table`, in the order `toml` visits them, and returns the
-/// first refusal.
-#[partial]
+/// Checks every value of `table`, in the order `toml` visits them (each entry in key
+/// order, depth first), and returns the first refusal.
 pub fn check_plain(table: &Table) -> Result<(), TomlError> {
-    let mut pending: Vec<&Item> = Vec::new();
-    for entry in table.entries.values().rev() {
-        pending.push(&entry.item);
+    for (_, entry) in table.entries.iter() {
+        check_value(&entry.item.value, entry.item.span)?;
     }
-    walk(pending)
+    Ok(())
 }
 
 /// The same for one value and all it holds.
-#[partial]
 pub fn check_item(item: &Item) -> Result<(), TomlError> {
-    walk(vec![item])
+    check_value(&item.value, item.span)
 }
 
-/// Walks with a list of its own: a document may nest thousands deep through dotted
-/// keys in inline tables.
-#[partial]
-fn walk(mut pending: Vec<&Item>) -> Result<(), TomlError> {
-    while let Some(item) = pending.pop() {
-        match &item.value {
-            Value::Table(child) => {
-                for entry in child.entries.values().rev() {
-                    pending.push(&entry.item);
-                }
+/// `value`, written at `span`, and all it holds, depth first. The recursion is on the
+/// size of the value; `parse_toml` bounds its depth.
+fn check_value(value: &Value, span: Span) -> Result<(), TomlError> {
+    match value {
+        Value::Table(child) => {
+            for (_, entry) in child.entries.iter() {
+                check_value(&entry.item.value, entry.item.span)?;
             }
-            Value::Array(array) => {
-                for child in array.items.iter().rev() {
-                    pending.push(child);
-                }
-            }
-            _ => check_scalar(item)?,
+            Ok(())
         }
+        Value::Array(array) => {
+            let mut at = 0;
+            while at < array.items.len() {
+                check_value(&array.items[at].value, array.items[at].span)?;
+                at += 1;
+            }
+            Ok(())
+        }
+        _ => check_scalar(value, span),
     }
-    Ok(())
 }
