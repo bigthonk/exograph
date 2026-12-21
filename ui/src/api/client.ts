@@ -172,10 +172,13 @@ function httpDate(value: string, now: number): number | undefined {
   return new Date(at).getUTCDate() === day ? at : undefined;
 }
 
+/** The longest wait taken from `Retry-After`: a day. Longer asks are read as a day. */
+export const MAX_RETRY_AFTER = 86_400;
+
 /**
  * A `Retry-After` header as whole seconds from `now`: delta-seconds as given, an
- * HTTP-date as the seconds until then (rounded up, 0 once it has passed). Anything else,
- * or no header, is undefined.
+ * HTTP-date as the seconds until then (rounded up, 0 once it has passed), at most
+ * MAX_RETRY_AFTER. Anything else, or no header, is undefined.
  */
 export function parseRetryAfter(
   header: string | null | undefined,
@@ -185,10 +188,11 @@ export function parseRetryAfter(
   if (!value) return undefined;
   if (/^\d+$/.test(value)) {
     const seconds = Number(value);
-    return Number.isSafeInteger(seconds) ? seconds : undefined;
+    return Number.isSafeInteger(seconds) ? Math.min(seconds, MAX_RETRY_AFTER) : undefined;
   }
   const at = httpDate(value, now);
-  return at === undefined ? undefined : Math.max(0, Math.ceil((at - now) / 1000));
+  if (at === undefined) return undefined;
+  return Math.min(MAX_RETRY_AFTER, Math.max(0, Math.ceil((at - now) / 1000)));
 }
 
 function isErrorBody(value: unknown): value is ErrorBody {

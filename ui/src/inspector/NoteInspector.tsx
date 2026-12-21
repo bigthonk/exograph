@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
+import { MAX_RETRY_AFTER } from '../api/client';
 import type { AppendResult, Loc, NoteLoc } from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
 import { useReadySession } from '../app/session-context';
@@ -364,7 +365,8 @@ export function NoteInspector({
   // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
   const waiting = pending !== undefined && !pending.timedOut;
   const { reload, busy } = query;
-  const holdOff = query.error?.retryAfter ?? 0;
+  // At most a day (MAX_RETRY_AFTER), so the timer below can always hold it.
+  const holdOff = Math.min(query.error?.retryAfter ?? 0, MAX_RETRY_AFTER);
   // Retry after the 15 seconds waits out a 429 or 503 too (spec 9).
   const { wait: retryWait } = useRetryAfter(query.error);
   useEffect(() => {

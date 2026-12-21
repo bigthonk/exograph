@@ -626,8 +626,9 @@ describe('the lineage, read the way the server answers', () => {
       const retry = within(alert).getByRole('button', { name: 'Try again' });
       expect(retry).toHaveAttribute('aria-disabled', 'true');
       fail = false;
+      const before = client.calls.length;
       await user.click(retry);
-      expect(within(chain).queryByText('The refund window is 30 days')).not.toBeInTheDocument();
+      expect(client.calls.length).toBe(before);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });

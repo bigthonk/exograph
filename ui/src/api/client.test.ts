@@ -4,6 +4,7 @@ import {
   ApiError,
   SESSION_HEADER,
   createClient,
+  MAX_RETRY_AFTER,
   parseRetryAfter,
   type CallOptions,
 } from './client';
@@ -318,15 +319,22 @@ describe('Retry-After', () => {
   });
 
   it('reads a two-digit year as RFC 9110 says: not more than 50 years ahead', () => {
-    // 76 is 2076, 50 years ahead; 77 would be 51 ahead, so it is 1977 and long past.
-    expect(parseRetryAfter('Monday, 21-Dec-76 10:00:00 GMT', NOW)).toBe(
-      (Date.UTC(2076, 11, 21, 10) - NOW) / 1000,
-    );
+    // 76 is 2076, 50 years ahead, so still to come (and capped at a day); 77 would be 51
+    // ahead, so it is 1977 and long past.
+    expect(parseRetryAfter('Monday, 21-Dec-76 10:00:00 GMT', NOW)).toBe(MAX_RETRY_AFTER);
     expect(parseRetryAfter('Tuesday, 21-Dec-77 10:00:00 GMT', NOW)).toBe(0);
+    // Near enough to read the exact wait: 26 is this year.
+    expect(parseRetryAfter('Monday, 21-Dec-26 10:00:09 GMT', NOW)).toBe(9);
   });
 
   it('refuses a day the month does not have', () => {
     expect(parseRetryAfter('Wed, 31 Feb 2027 10:00:00 GMT', NOW)).toBeUndefined();
+  });
+
+  it('takes at most a day, so a timer can always hold it', () => {
+    expect(parseRetryAfter('3000000', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('Fri, 21 Dec 2029 10:00:00 GMT', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(MAX_RETRY_AFTER * 1000).toBeLessThan(2 ** 31 - 1);
   });
 
   it('takes a date already past as no wait', () => {
