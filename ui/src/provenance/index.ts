@@ -1,0 +1,56 @@
+// How every view shows who wrote a line, for whom, on what evidence, and what replaced
+// it (design spec 8.3, 11, 13.4, 13.15). The atlas, search, activity, review and the
+// composers import from here, read-only; this folder belongs to the inspector stream.
+//
+// | Export | What it is |
+// |---|---|
+// | `ProvenanceChip`, `AuthorChip`, `DriftChip`, `CategoryTag`, `SupersededMark`, `PendingMark` | Chips: a word, a glyph, a colour token |
+// | `ProvenanceGlyph`, `AuthorGlyph`, `DriftGlyph`, `CodeGlyph`, `CitationGlyph`, `SupersededGlyph` | The marks alone, for the atlas and dense lists |
+// | `LineRow`, `LineText` | One observation line as lists show it; no links inside, so it fits a listbox option |
+// | `LineagePanel` and its five sections | Author, Evidence, Time, Replacement, Cited by |
+// | `CodeReader` | A code span at a commit, and the lines that cite it |
+// | `inspectHref`, `inspectLineHref`, `codeReaderHref` | Where the inspector shows a line, a note or a code anchor |
+// | `replacementAction`, `isDefect`, `defectReason`, `hasDrift`, `worstDrift`, ... | The shared rules, as pure functions |
+// | `parseLine`, `lineBody`, `pointerText` | A raw line split into its tokens; the Correct/Supersede draft; `[[Title#^id]]` |
+// | `buildNote`, `rawLine`, `textByLine`, `noteTitle` | A note's rows and title from `read` answers |
+// | `ComposeRequest` | What the inspector hands a composer (compose.ts) |
+
+export {
+  AuthorChip,
+  CategoryTag,
+  DriftChip,
+  PendingMark,
+  ProvenanceChip,
+  SupersededMark,
+} from './chips';
+export {
+  AuthorGlyph,
+  CitationGlyph,
+  CodeGlyph,
+  DriftGlyph,
+  ProvenanceGlyph,
+  SupersededGlyph,
+} from './glyphs';
+export { LineRow, LineText } from './LineRow';
+export {
+  AuthorSection,
+  CitedBySection,
+  EvidenceSection,
+  LineagePanel,
+  ReplacementSection,
+  TimeSection,
+} from './Lineage';
+export { CodeReader } from './CodeReader';
+export {
+  CHAIN_PAGE,
+  usePagedLinks,
+  useReadCache,
+  useReplacementChain,
+  type ChainStep,
+  type PagedLinks,
+  type ReadCache,
+  type ReplacementChain,
+} from './data';
+export * from './model';
+export * from './note';
+export * from './compose';

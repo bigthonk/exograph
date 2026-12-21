@@ -1,0 +1,471 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+
+import { ApiError } from '../api/client';
+import type { Link, NoteLoc, ReadResult } from '../api/generated';
+import { AuthorChip, DriftChip, ProvenanceChip } from './chips';
+import { CodeReader } from './CodeReader';
+import { CHAIN_PAGE } from './data';
+import { LineagePanel } from './Lineage';
+import { LineRow } from './LineRow';
+import {
+  ADA,
+  ANCHOR,
+  CHECKSUM,
+  COMMIT,
+  CURSOR,
+  LINES,
+  NOTE,
+  NOTE_READ,
+  VAULT,
+  evidenceEdge,
+  noteLoc,
+  obsLine,
+  scriptedClient,
+  withSession,
+} from './testing';
+import { rawLine } from './note';
+
+function line(i: number) {
+  const found = LINES[i];
+  if (!found) throw new Error(`no line ${String(i)}`);
+  return found;
+}
+
+describe('chips say their fact in words (spec 11)', () => {
+  it('names each provenance, including a line with no tag', () => {
+    render(
+      <>
+        <ProvenanceChip provenance="stated" />
+        <ProvenanceChip provenance="inferred" />
+        <ProvenanceChip provenance="hunch" />
+        <ProvenanceChip provenance={null} />
+      </>,
+    );
+    for (const word of ['stated', 'inferred', 'hunch', 'no provenance tag']) {
+      expect(screen.getByText(word)).toBeInTheDocument();
+    }
+  });
+
+  it('gives an author chip the kind, the actor, whom it acted for and the chain', () => {
+    const { container } = render(
+      <>
+        <AuthorChip author={ADA} />
+        <AuthorChip author={CURSOR} />
+      </>,
+    );
+    const [human, ai] = [...container.querySelectorAll('[data-author-kind]')];
+    expect(human).toHaveTextContent('human ada');
+    expect(ai).toHaveTextContent('AI cursor-ada for ada, chain person:ada, agent:cursor-ada');
+    expect(ai).toHaveAttribute('title', 'person:ada → agent:cursor-ada');
+  });
+
+  it('names drift for assistive technology', () => {
+    const { container } = render(
+      <>
+        <DriftChip drift="changed" />
+        <DriftChip drift="gone" compact />
+      </>,
+    );
+    const [changed, gone] = [...container.querySelectorAll('[data-drift]')];
+    expect(changed).toHaveTextContent('Code anchor changed');
+    expect(gone).toHaveTextContent('Code anchor gone');
+  });
+});
+
+describe('a line row (spec 8.3)', () => {
+  it('shows category, words without the tokens the chips repeat, chips and dates', () => {
+    render(<LineRow line={line(0)} raw={rawLine(NOTE_READ, line(0))} />);
+    expect(screen.getByText('[decision]')).toBeInTheDocument();
+    expect(screen.getByText('The refund window is 30 days')).toBeInTheDocument();
+    expect(screen.queryByText(/by:ada/)).not.toBeInTheDocument();
+    expect(screen.getByText('stated')).toBeInTheDocument();
+    expect(screen.getByText('written 2026-11-02')).toBeInTheDocument();
+    expect(screen.getByText('observed 2026-11-01')).toBeInTheDocument();
+    expect(screen.getByText('superseded')).toBeInTheDocument();
+    expect(screen.getByText('1 source')).toBeInTheDocument();
+  });
+
+  it('keeps code anchors as plain text and marks drift', () => {
+    render(<LineRow line={line(1)} raw={rawLine(NOTE_READ, line(1))} />);
+    expect(screen.getByText(ANCHOR)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByText('Code anchor changed')).toBeInTheDocument();
+    expect(screen.getByText('AI')).toBeInTheDocument();
+  });
+
+  it('marks a defect and what a replacement replaces', () => {
+    const { rerender } = render(<LineRow line={line(3)} raw={rawLine(NOTE_READ, line(3))} />);
+    expect(screen.getByText('defect')).toBeInTheDocument();
+    expect(screen.getByText('no provenance tag')).toBeInTheDocument();
+    rerender(<LineRow line={line(2)} raw={rawLine(NOTE_READ, line(2))} />);
+    expect(screen.getByText('replaces #d7e2abc9b87a')).toBeInTheDocument();
+  });
+});
+
+/** Answers for the lineage of LINES: evidence, citing lines, the chain reads. */
+function lineageClient(
+  options: { evidence?: Link[]; citedBy?: Link[]; failEvidence?: boolean } = {},
+) {
+  return scriptedClient((tool, args) => {
+    if (tool === 'links') {
+      if (args['kind'] && (args['kind'] as string[]).includes('evidence')) {
+        if (options.failEvidence)
+          return new ApiError(409, 'not_indexed', 'The index is not ready.');
+        return { more: false, edges: options.evidence ?? [] };
+      }
+      return { more: false, edges: options.citedBy ?? [] };
+    }
+    if (tool === 'read') return NOTE_READ;
+    throw new Error(`unexpected ${tool}`);
+  });
+}
+
+describe('the lineage panel (spec 8.3)', () => {
+  it('has the five sections, headed as the spec names them', async () => {
+    render(
+      withSession(
+        <LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />,
+        lineageClient(),
+      ),
+    );
+    for (const name of ['Author', 'Evidence', 'Time', 'Replacement', 'Cited by']) {
+      expect(screen.getByRole('heading', { name: new RegExp(`^${name}`) })).toBeInTheDocument();
+    }
+    await screen.findByText('No line you can read points at this one.');
+  });
+
+  it('shows the full author chain with owners, model and harness and their trust', () => {
+    render(
+      withSession(
+        <LineagePanel line={line(1)} raw={rawLine(NOTE_READ, line(1))} />,
+        lineageClient(),
+      ),
+    );
+    const author = screen.getByRole('region', { name: 'Author' });
+    expect(within(author).getByText('person:ada')).toBeInTheDocument();
+    expect(within(author).getByText('agent:cursor-ada')).toBeInTheDocument();
+    expect(within(author).getByText('owned by ada')).toBeInTheDocument();
+    expect(within(author).getByText('example/model-1')).toBeInTheDocument();
+    expect(within(author).getByText('client-reported')).toBeInTheDocument();
+    expect(within(author).getByText('configured')).toBeInTheDocument();
+    expect(within(author).getByText('credential')).toBeInTheDocument();
+    expect(within(author).getByText('5e6f7a8b')).toBeInTheDocument();
+    expect(within(author).getByText('author record')).toBeInTheDocument();
+  });
+
+  it('says a local identity is applied, not proved', () => {
+    render(
+      withSession(
+        <LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />,
+        lineageClient(),
+      ),
+    );
+    expect(screen.getByText(/applied this identity; it did not prove it/)).toBeInTheDocument();
+  });
+
+  it('lists sources, code anchors as links with drift, and counts only the visible read-set', async () => {
+    const seen = noteLoc(3, 'aaaaaaaaaaaa', 'team/platform', 'sources/pricing-review.md');
+    const other = noteLoc(5, 'bbbbbbbbbbbb', 'org', 'projects/payments.md');
+    const client = lineageClient({
+      evidence: [
+        evidenceEdge(line(1).loc, seen),
+        evidenceEdge(line(1).loc, other),
+        {
+          kind: 'evidence',
+          from: line(1).loc,
+          to: { repo: 'example.test/acme/payments', path: 'src/refund.rs', commit: COMMIT },
+          depth: 1,
+        },
+      ],
+    });
+    render(withSession(<LineagePanel line={line(1)} raw={rawLine(NOTE_READ, line(1))} />, client));
+    const evidence = screen.getByRole('region', { name: 'Evidence' });
+    const anchor = within(evidence).getByRole('link', {
+      name: 'example.test/acme/payments/src/refund.rs#RefundService.check_window',
+    });
+    expect(anchor).toHaveAttribute('href', `/inspect?anchor=${encodeURIComponent(ANCHOR)}`);
+    expect(evidence.querySelector('[data-drift]')).toHaveTextContent('Code anchor changed');
+    expect(within(evidence).getByText('basis symbol')).toBeInTheDocument();
+    expect(await within(evidence).findByText('2 notes')).toBeInTheDocument();
+    const read = within(evidence).getByRole('list', { name: 'Had read' });
+    expect(within(read).getByRole('link', { name: 'pricing-review' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=sources%2Fpricing-review.md&line=aaaaaaaaaaaa',
+    );
+    expect(within(read).getByRole('link', { name: 'src/refund.rs' })).toBeInTheDocument();
+    expect(client.calls).toContainEqual({
+      tool: 'links',
+      args: {
+        note: NOTE,
+        vault: VAULT,
+        line_id: '7eb7bae91f7a',
+        kind: ['evidence'],
+        direction: 'out',
+        limit: 50,
+        verbosity: 'concise',
+      },
+    });
+  });
+
+  it('says nothing about read-set entries it was not given', async () => {
+    render(
+      withSession(
+        <LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />,
+        lineageClient(),
+      ),
+    );
+    expect(await screen.findByText('0 notes')).toBeInTheDocument();
+    expect(
+      screen.getByText('Nothing you can read was served to the writer before this line.'),
+    ).toBeInTheDocument();
+  });
+
+  it('flags a line with no evidence', async () => {
+    render(
+      withSession(
+        <LineagePanel line={line(3)} raw={rawLine(NOTE_READ, line(3))} />,
+        lineageClient(),
+      ),
+    );
+    expect(screen.getByText(/cites no source, anchors no code/)).toBeInTheDocument();
+    expect(await screen.findByText(/not written through note_append/)).toBeInTheDocument();
+  });
+
+  it('shows the error of a failed evidence call, and retries it', async () => {
+    const user = userEvent.setup();
+    const client = lineageClient({ failEvidence: true });
+    render(withSession(<LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />, client));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The index is not ready.');
+    expect(alert).toHaveTextContent('not_indexed');
+    const before = client.calls.length;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(client.calls.length).toBeGreaterThan(before);
+    });
+  });
+
+  it('shows the time of a line: observed, effective and valid', () => {
+    const raw =
+      '- [status] @effective[2026-06-10,2026-07-27) Quotes were cached #stated (2026-07-27)';
+    render(
+      withSession(
+        <LineagePanel
+          line={{ ...line(0), valid: { from: '2026-06-10', to: '2026-07-27' } }}
+          raw={raw}
+        />,
+        lineageClient(),
+      ),
+    );
+    const time = screen.getByRole('region', { name: 'Time' });
+    // Effective and valid agree here.
+    expect(within(time).getAllByText('2026-06-10 to 2026-07-27 (exclusive)')).toHaveLength(2);
+    expect(within(time).getByText('2026-11-01')).toBeInTheDocument();
+  });
+
+  it('walks the replacement chain oldest first, each step a link', async () => {
+    render(
+      withSession(
+        <LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />,
+        lineageClient(),
+      ),
+    );
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    await waitFor(() => {
+      expect(within(chain).getAllByRole('listitem')).toHaveLength(2);
+    });
+    const [first, second] = within(chain).getAllByRole('listitem');
+    expect(first).toHaveTextContent('#d7e2abc9b87a');
+    expect(first).toHaveTextContent('this line');
+    expect(
+      within(second as HTMLElement).getByRole('link', { name: '#a1b2c3d4e5f6' }),
+    ).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=decisions%2Frefund-window.md&line=a1b2c3d4e5f6',
+    );
+    expect(second).toHaveTextContent('The window becomes 45 days');
+  });
+
+  it('walks back from a replacement to what it replaced', async () => {
+    render(
+      withSession(
+        <LineagePanel line={line(2)} raw={rawLine(NOTE_READ, line(2))} />,
+        lineageClient(),
+      ),
+    );
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    await waitFor(() => {
+      expect(within(chain).getAllByRole('listitem')).toHaveLength(2);
+    });
+    const [first, second] = within(chain).getAllByRole('listitem');
+    expect(first).toHaveTextContent('#d7e2abc9b87a');
+    expect(first).toHaveTextContent('The refund window is 30 days');
+    expect(second).toHaveTextContent('this line');
+  });
+
+  it('says when a pointer in the chain does not resolve', async () => {
+    const broken = obsLine({
+      loc: noteLoc(10, 'a1b2c3d4e5f6'),
+      category: 'supersedes',
+      pointers: [
+        { type: 'supersedes', target: 'Gone note', line_id: 'cccccccccccc', resolved: false },
+      ],
+    });
+    render(withSession(<LineagePanel line={broken} raw={undefined} />, lineageClient()));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    expect(await within(chain).findByText('does not resolve')).toBeInTheDocument();
+  });
+
+  it('loads at most 20 steps of a long chain, then offers more', async () => {
+    const user = userEvent.setup();
+    // A line superseded by 25 lines in turn, each read from its own span.
+    const id = (n: number) => n.toString(16).padStart(12, '0');
+    const step = (n: number) =>
+      obsLine({
+        loc: noteLoc(100 + n, id(n)),
+        superseded_by: n < 25 ? [noteLoc(101 + n, id(n + 1))] : [],
+      });
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      const lines = args['lines'] as [number, number];
+      const n = lines[0] - 100;
+      const read: ReadResult = {
+        loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines },
+        text: `- [fact] Step ${String(n)} #stated\n`,
+        truncated: false,
+        lines: [step(n)],
+      };
+      return read;
+    });
+    render(withSession(<LineagePanel line={step(0)} raw="- [fact] Step 0 #stated" />, client));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    await waitFor(() => {
+      expect(within(chain).getAllByRole('listitem')).toHaveLength(CHAIN_PAGE + 1);
+    });
+    await user.click(screen.getByRole('button', { name: 'Load more of the chain' }));
+    await waitFor(() => {
+      expect(within(chain).getAllByRole('listitem')).toHaveLength(26);
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Load more of the chain' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('lists the lines that cite this one, with how they relate', async () => {
+    const from: NoteLoc = noteLoc(20, 'dddddddddddd', 'org', 'reviews/q4.md');
+    const citing: Link = {
+      kind: 'relation',
+      name: 'endorses',
+      from,
+      to: line(1).loc,
+      depth: 1,
+      by: { actor: 'person:ben', kind: 'human' },
+      text: '- [endorsed] Checked [[Refund window#^7eb7bae91f7a]] #stated (by:ben 2026-12-01) (2026-12-01)',
+    };
+    const client = lineageClient({ citedBy: [citing] });
+    render(withSession(<LineagePanel line={line(1)} raw={rawLine(NOTE_READ, line(1))} />, client));
+    const cited = screen.getByRole('region', { name: /^Cited by/ });
+    expect(await within(cited).findByText('endorses')).toBeInTheDocument();
+    expect(within(cited).getByRole('link', { name: /q4/ })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=reviews%2Fq4.md&line=dddddddddddd',
+    );
+    expect(within(cited).getByText('ben')).toBeInTheDocument();
+    expect(client.calls).toContainEqual({
+      tool: 'links',
+      args: {
+        note: NOTE,
+        vault: VAULT,
+        line_id: '7eb7bae91f7a',
+        kind: ['relation'],
+        direction: 'in',
+        limit: 20,
+        verbosity: 'detailed',
+      },
+    });
+  });
+
+  it('follows the cursor when more citing lines exist', async () => {
+    const user = userEvent.setup();
+    const edge = (n: number): Link => ({
+      kind: 'relation',
+      name: 'mentions',
+      from: noteLoc(n, n.toString(16).padStart(12, '0'), 'org', `n${String(n)}.md`),
+      to: line(0).loc,
+      depth: 1,
+    });
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'read') return NOTE_READ;
+      if ((args['kind'] as string[]).includes('evidence')) return { more: false, edges: [] };
+      return args['cursor'] === 'next'
+        ? { more: false, edges: [edge(2)] }
+        : { more: true, cursor: 'next', edges: [edge(1)] };
+    });
+    render(withSession(<LineagePanel line={line(0)} raw={undefined} />, client));
+    await user.click(await screen.findByRole('button', { name: 'Show more citing lines' }));
+    expect(await screen.findByRole('link', { name: /^n2/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^n1/ })).toBeInTheDocument();
+  });
+});
+
+describe('the code reader (spec 8.2, 13.15)', () => {
+  const SPAN: ReadResult = {
+    loc: {
+      repo: 'example.test/acme/payments',
+      path: 'src/refund.rs',
+      commit: COMMIT,
+      lines: [40, 42],
+    },
+    text: 'pub fn check_window(days: u32) -> bool {\n    days <= 30\n}\n',
+    truncated: false,
+    cited_by: [noteLoc(9, '7eb7bae91f7a')],
+  };
+
+  it('shows path, commit, numbered lines and the notes that cite the span', async () => {
+    const client = scriptedClient((_tool, args) => (args['anchor'] ? SPAN : NOTE_READ));
+    render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the span');
+    expect(await screen.findByRole('heading', { name: 'src/refund.rs' })).toBeInTheDocument();
+    expect(screen.getByText(COMMIT.slice(0, 10))).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('rowheader', { name: '41' })).toBeInTheDocument();
+    expect(within(table).getByText('days <= 30', { exact: false })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'refund-window' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=decisions%2Frefund-window.md&line=7eb7bae91f7a',
+    );
+    expect(await screen.findByText('inferred')).toBeInTheDocument();
+    expect(client.calls[0]).toEqual({
+      tool: 'read',
+      args: { anchor: ANCHOR, verbosity: 'detailed' },
+    });
+  });
+
+  it('says when no note cites the span', async () => {
+    const client = scriptedClient(() => ({ ...SPAN, cited_by: [] }));
+    render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    expect(await screen.findByText('This span has no citing notes.')).toBeInTheDocument();
+  });
+
+  it('shows the server error, and reads the next span of a long one', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const client = scriptedClient((_tool, args) => {
+      if (fail) {
+        fail = false;
+        return new ApiError(404, 'not_found', 'no such repository');
+      }
+      return args['lines']
+        ? { ...SPAN, loc: { ...SPAN.loc, lines: [43, 44] }, text: 'a\nb\n', cited_by: [] }
+        : { ...SPAN, truncated: true, next: [43, 44] };
+    });
+    render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('no such repository');
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await user.click(await screen.findByRole('button', { name: 'Read lines 43–44' }));
+    expect(await screen.findByRole('rowheader', { name: '44' })).toBeInTheDocument();
+  });
+});
