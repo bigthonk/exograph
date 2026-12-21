@@ -78,16 +78,20 @@ because they called the Rust-dialect `exo_x509`.
   - the leaf is the first of them and passed `check_leaf`'s checks other than the host
     name (`leaf_ok`);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
-    the leaf (`path_ok`);
+    the leaf (`path_ok`), and no certificate is on it twice (`distinct`, from `path_has`'s
+    new contract `absent`);
   - each certificate above the leaf is named as the issuer of the one below it (subject
     bytes equal to issuer bytes), and passed all of `may_issue`'s checks with the right
     number of intermediates below it (`link`);
+  - the top certificate has a signature algorithm that can be verified (every one below
+    it has one too, by `ca_passes`);
   - the anchor tried is one the filter kept, so it has no nameConstraints, and its
     subject is the top certificate's issuer.
 
-  The search loop's invariant holds `leaf_ok` and `path_ok` across every `pop`, every
-  `stack[top_at].next += 1` (a `set` that keeps the frame's node) and every `push`
-  (`proofs/Lib.antt`: `path_pop`, `path_set`, `path_push`, `set_step`).
+  The search loop's invariant holds `leaf_ok`, `path_ok` and `distinct` across every
+  `pop`, every `stack[top_at].next += 1` (a `set` that keeps the frame's node) and every
+  `push` (`proofs/Lib.antt`: `path_pop`, `path_set`, `path_push`, `distinct_pop`,
+  `distinct_set`, `distinct_push`, `set_step`).
 
   This replaces the earlier `anchor_may_vouch`, whose one requirement (the anchor has no
   nameConstraints) is part of `trusted_path`.
@@ -110,7 +114,9 @@ Each of these planted bugs was refused by `exo_trust_rt.dev`, where the property
 - the leaf's extKeyUsage or a CA's keyCertSign or signature algorithm not checked;
 - `allows_server_auth` accepting any purpose, or `allows_key_usage` accepting any
   overlapping bit;
-- `same` always true.
+- `same` always true;
+- `path_has` asked about the child rather than the candidate, or missing a match;
+- the signature algorithm read from the leaf rather than the top certificate.
 
 `allows_key_usage` returning true for a missing keyUsage is what the twin does. Making it
 false instead keeps the contract true, and that plant was caught by the tests (4 of them
@@ -195,7 +201,10 @@ above 255. Both reject the same inputs, and the differential tests check that.
     `X509Error` payload. `TrustError`'s `Debug` is now derived, and the payload is now
     `exo_x509_rt::X509Error`;
   - new: exo_x509's 17 test certificates (`src/x509_vectors.rt`, copied unchanged) run
-    through the store, as the leaf and as an intermediate, with several hosts. They cover
+    through the store, as the leaf and as an intermediate, with the hosts they name, so
+    that their chains reach path building and signature checks. The test asserts that
+    the ECDSA, RSA-PSS (SHA-256, SHA-512) and RSA-SHA384 leaves verify. It also asserts
+    that RSA-PSS with a 20-byte salt and SHA-1 reach no anchor. They cover
     RSA-PSS, SHA-1, a P-384 root, and certificates that `parse` refuses (unknown critical
     extension, duplicate extension, mismatched algorithms, v1, padded serial, trailing
     byte, truncated). Also covered: a middle certificate that does not parse, and a store

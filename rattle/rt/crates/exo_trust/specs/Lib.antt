@@ -119,16 +119,28 @@ path_ok nodes stack now =
   ((length stack ≡ 0) ⊎ (node_at stack 0 ≡ some 0))
     × ((k : ℕ) → 0 < k → k < length stack → link nodes stack now k)
 
--- What holds when `verify_server` returns `Ok`: the leaf passed its checks, the stack is
--- a path of 1 to 7 certificates up from it (at most 6 intermediates), and the anchor at
--- `candidate` was kept (no nameConstraints) and is named as the issuer of the top
--- certificate. Signatures and the host name are checked too, by exo_x509_rt functions
--- with no functional contract, so this says nothing of them.
+-- `index` is not the certificate of any of the first `n` frames of the stack.
+abbrev pub not_on : List Frame → ℕ → ℕ → Type 0
+not_on stack n index = (k : ℕ) → k < n → node_at stack k ≡ some index → ⊥
+
+-- No certificate is on the stack twice: a path uses each certificate once.
+abbrev pub distinct : List Frame → Type 0
+distinct stack =
+  (i j a b : ℕ) → i < j → node_at stack i ≡ some a → node_at stack j ≡ some b → a ≡ b → ⊥
+
+-- What holds when `verify_server` returns `Ok`: the leaf passed its checks other than the
+-- host name, the stack is a path of 1 to 7 distinct certificates up from it (at most 6
+-- intermediates), the top certificate has a signature algorithm that can be verified,
+-- and the anchor at `candidate` was kept (no nameConstraints) and is named as the issuer
+-- of the top certificate. Signatures and the host name are checked too, by exo_x509_rt
+-- functions with no functional contract, so this says nothing of them.
 abbrev pub trusted_path :
     List cert-Certificate → List cert-Certificate → List Frame → ℕ → ℤ → Type 0
 trusted_path nodes anchors stack candidate now =
-  leaf_ok nodes now × path_ok nodes stack now × (0 < length stack) × (length stack ≤ 7)
+  leaf_ok nodes now × path_ok nodes stack now × distinct stack
+    × (0 < length stack) × (length stack ≤ 7)
     × ((top : ℕ) × (node anchor : cert-Certificate)
         × (node_at stack (length stack - 1) ≡ some top) × (get_elem? nodes top ≡ some node)
+        × (node.signature_algorithm ≡ none → ⊥)
         × (get_elem? anchors candidate ≡ some anchor)
         × (anchor.subject.now ≡ node.issuer.now) × (anchor.has_name_constraints ≡ false))

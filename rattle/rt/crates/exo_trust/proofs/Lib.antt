@@ -17,18 +17,18 @@ from Rattle.exo_trust_rt.crate.needs use
     verify_server-search-preserved-5-goal, verify_server-search-preserved-6-goal,
     verify_server-search-preserved-7-goal, same-returns-goal
 from Rattle.exo_trust_rt.specs use
-    CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_ok, link, node_at, path_ok,
-    some_fails_closed, trusted_path
+    CertFailsClosed, all_fail_closed, ca_passes, distinct, kept_clear, leaf_ok, link, node_at,
+    not_on, path_ok, some_fails_closed, trusted_path
 from Rattle.exo_trust_rt.types use Frame
 from Rattle.exo_x509_rt.types use cert-Certificate
 from RattleIntegers.Integer use positive_part
 from native.Bits use bit_or-lt-two-pow, two-pow-pos
-from native.List use get_elem?, length-append, length-set, length-take_of_le, set, take
+from native.List use get_elem?, get_elem?-eq-none, length-append, length-set, length-take_of_le, set, take
 from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, pow-add
 from std.Bool use false
 from std.List use ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some, map as option_map
+from std.Option use none, some, map as option_map
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from RattleGenerated.Prelude use ℤ
 
@@ -275,21 +275,89 @@ path_push nodes s now f below child issuer nonempty top child_at issuer_at named
          (ok.1 k pos within)
    ])
 
+-- What is left after a pop is no longer than before.
+popped_length : (s : List Frame) → length (take (length s - 1) s) ≡ length s - 1
+popped_length s = length-take_of_le (length s - 1) s (omega)
+
+-- Writing a frame with the same node changes no frame's node.
+set_keeps :
+    (s : List Frame) (j : ℕ) (f v : Frame) →
+    get_elem? s j ≡ some f → v.node ≡ f.node → (i : ℕ) → node_at (set s j v) i ≡ node_at s i
+set_keeps s j f v found same i =
+  elim (same_or_not i j) [
+    | inl here ↦
+      let written : get_elem? (set s j v) i ≡ some v =
+        ap (get_elem? (set s j v)) here ∙ at_set_same s j v (at_bound s j found) in
+      let old : get_elem? s i ≡ some f = ap (get_elem? s) here ∙ found in
+      ap (option_map (λ x. x.node)) written ∙ ap some same ∙ sym (ap (option_map (λ x. x.node)) old)
+    | inr other ↦ ap (option_map (λ x. x.node)) (at_set_other s j i v other)
+  ]
+
+-- A frame found by `node_at` is within the stack.
+node_at_bound : (s : List Frame) (j b : ℕ) → node_at s j ≡ some b → j < length s
+node_at_bound s j b found =
+  let split : (j < length s) ⊎ (length s ≤ j) = omega in
+  elim split [
+    | inl inside ↦ inside
+    | inr past ↦
+      let gone : node_at s j ≡ none = ap (option_map (λ x. x.node)) (get_elem?-eq-none s past) in
+      absurd (grind (gone, found))
+  ]
+
+-- `pop` keeps the stack's certificates distinct.
+distinct_pop : (s : List Frame) → distinct s → distinct (take (length s - 1) s)
+distinct_pop s apart i j a b before inside_a inside_b same =
+  let shorter : length (take (length s - 1) s) ≡ length s - 1 = popped_length s in
+  let j_in : j < length s - 1 = grind (node_at_bound (take (length s - 1) s) j b inside_b, shorter) in
+  apart i j a b before
+    (sym (ap (option_map (λ x. x.node)) (at_take s (length s - 1) i (grind (before, j_in)))) ∙ inside_a)
+    (sym (ap (option_map (λ x. x.node)) (at_take s (length s - 1) j j_in)) ∙ inside_b)
+    same
+
+-- Writing a frame with the same node keeps the certificates distinct.
+distinct_set :
+    (s : List Frame) (j : ℕ) (f v : Frame) →
+    get_elem? s j ≡ some f → v.node ≡ f.node → distinct s → distinct (set s j v)
+distinct_set s j f v found same apart i k a b before inside_a inside_b equal =
+  apart i k a b before
+    (sym (set_keeps s j f v found same i) ∙ inside_a)
+    (sym (set_keeps s j f v found same k) ∙ inside_b)
+    equal
+
+-- Pushing a certificate that is not on the stack keeps them distinct.
+distinct_push :
+    (s : List Frame) (f : Frame) → distinct s → not_on s (length s) f.node → distinct (s ++ [ f ])
+distinct_push s f apart fresh i j a b before inside_a inside_b equal =
+  let keeps : (k : ℕ) → k < length s → node_at (s ++ [ f ]) k ≡ node_at s k =
+    λ k inside. ap (option_map (λ x. x.node)) (at_front s [ f ] k inside) in
+  let longer : length (s ++ [ f ]) ≡ length s + 1 = length-append s [ f ] in
+  let j_le : j ≤ length s =
+    grind (node_at_bound (s ++ [ f ]) j b inside_b, longer) in
+  elim (same_or_not j (length s)) [
+    | inl last ↦
+      let at_last : node_at (s ++ [ f ]) j ≡ some f.node =
+        ap (node_at (s ++ [ f ])) last ∙ ap (option_map (λ x. x.node)) (at_end s f) in
+      let b_is : b ≡ f.node = grind (inside_b, at_last) in
+      let i_in : i < length s = grind (before, last) in
+      fresh i i_in (sym (keeps i i_in) ∙ inside_a ∙ ap some (equal ∙ b_is))
+    | inr other ↦
+      let j_in : j < length s = grind (j_le, other) in
+      apart i j a b before (sym (keeps i (grind (before, j_in))) ∙ inside_a) (sym (keeps j j_in) ∙ inside_b) equal
+  ]
+
 -- After `stack[top_at].next += 1`, the stack is the old one with that frame's `next`
 -- changed and its node kept, so it is still a path, of the same length.
 set_step :
     (nodes : List cert-Certificate) (s new sold snew : List Frame) (now : ℤ) (j : ℕ) (f v : Frame) →
     sold ≡ s → snew ≡ new → snew ≡ set sold j v → get_elem? sold j ≡ some f → v.node ≡ f.node →
-    path_ok nodes s now → path_ok nodes new now × (length new ≡ length s)
-set_step nodes s new sold snew now j f v before after written found same ok =
+    path_ok nodes s now → distinct s →
+    path_ok nodes new now × (length new ≡ length s) × distinct new
+set_step nodes s new sold snew now j f v before after written found same ok apart =
   let is_set : new ≡ set s j v = sym after ∙ written ∙ ap (λ l. set l j v) before in
   let found_s : get_elem? s j ≡ some f = sym (ap (λ l. get_elem? l j) before) ∙ found in
   (subst (λ l. path_ok nodes l now) (sym is_set) (path_set nodes s now j f v found_s same ok),
-   ap length is_set ∙ length-set s j v)
-
--- What is left after a pop is no longer than before.
-popped_length : (s : List Frame) → length (take (length s - 1) s) ≡ length s - 1
-popped_length s = length-take_of_le (length s - 1) s (omega)
+   ap length is_set ∙ length-set s j v,
+   subst distinct (sym is_set) (distinct_set s j f v found_s same apart))
 
 pub verify_server-nodes-preserved {𝓁} : verify_server-nodes-preserved-goal {𝓁}
 verify_server-nodes-preserved known =
@@ -326,7 +394,8 @@ verify_server-search-preserved known =
   (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
    subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
      (path_pop known.nodes.nodes known.search.stack known.args.now inv.6),
-   grind (rest, popped_length known.search.stack, inv.7))
+   grind (rest, popped_length known.search.stack, inv.7),
+   subst distinct (sym rest) (distinct_pop known.search.stack inv.8))
 
 -- `stack.pop()` after the frame's `next` was moved on: the node is past the list.
 pub verify_server-search-preserved-2 {𝓁} : verify_server-search-preserved-2-goal {𝓁}
@@ -335,12 +404,13 @@ verify_server-search-preserved-2 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
   let rest = known.pop-then-node-len.ensures.rest in
   (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
    subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
      (path_pop known.nodes.nodes known.borrow-deref_mut.new known.args.now stepped.0),
-   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7))
+   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7),
+   subst distinct (sym rest) (distinct_pop known.borrow-deref_mut.new stepped.2))
 
 -- `stack.pop()` after the frame's `next` was moved on: no signature algorithm.
 pub verify_server-search-preserved-3 {𝓁} : verify_server-search-preserved-3-goal {𝓁}
@@ -349,12 +419,13 @@ verify_server-search-preserved-3 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
   let rest = known.pop-in-None.ensures.rest in
   (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
    subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym rest)
      (path_pop known.nodes.nodes known.borrow-deref_mut.new known.args.now stepped.0),
-   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7))
+   grind (rest, popped_length known.borrow-deref_mut.new, stepped.1, inv.7),
+   subst distinct (sym rest) (distinct_pop known.borrow-deref_mut.new stepped.2))
 
 -- `continue` after the frame's `next` was moved on: an anchor with another subject.
 pub verify_server-search-preserved-4 {𝓁} : verify_server-search-preserved-4-goal {𝓁}
@@ -363,8 +434,8 @@ verify_server-search-preserved-4 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
-  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7))
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7), stepped.2)
 
 -- `continue` after a signature check against an anchor failed.
 pub verify_server-search-preserved-5 {𝓁} : verify_server-search-preserved-5-goal {𝓁}
@@ -373,9 +444,9 @@ verify_server-search-preserved-5 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
   (grind (known.checks.is, known.if-checks-eq64.is, inv.0), inv.1, inv.2, inv.3, inv.4, inv.5,
-   stepped.0, grind (stepped.1, inv.7))
+   stepped.0, grind (stepped.1, inv.7), stepped.2)
 
 -- `continue` when the candidate intermediate may not issue.
 pub verify_server-search-preserved-6 {𝓁} : verify_server-search-preserved-6-goal {𝓁}
@@ -384,8 +455,8 @@ verify_server-search-preserved-6 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
-  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7))
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
+  (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, stepped.0, grind (stepped.1, inv.7), stepped.2)
 
 -- The end of the loop's body: a signature check against an intermediate, which is pushed
 -- if it verifies.
@@ -395,7 +466,7 @@ verify_server-search-preserved-7 known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
   let counted : known.checks.result ≤ 64 = grind (known.checks.is, known.if-checks-eq64-2.is, inv.0) in
   elim known.if-is_ok-2.branch [
     | inl verified ↦
@@ -433,15 +504,20 @@ verify_server-search-preserved-7 known =
         path_push known.nodes.nodes stack known.args.now record { node = known.index.result; next = 0 }
           known.element-value-4.value.node known.element-value-7.value known.element-value-8.value
           nonempty top child_at issuer_at named passes stepped.0 in
+      let fresh : not_on stack (length stack) known.index.result =
+        subst (λ l. not_on l (length l) known.index.result) known.deref-else-depth-gt6.ensures.value
+          (known.path_has.ensures.absent known.if-path_has.is) in
       (counted, inv.1, inv.2, inv.3, inv.4, inv.5,
        subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym pushed) path,
        grind (pushed, length-append stack [ record { node = known.index.result; next = 0 } ], stepped.1,
-              known.if-depth-gt6.is, known.len-depth.ensures.value))
+              known.if-depth-gt6.is, known.len-depth.ensures.value),
+       subst distinct (sym pushed) (distinct_push stack record { node = known.index.result; next = 0 } stepped.2 fresh))
     | inr refused ↦
       let same = refused.stack-is in
       (counted, inv.1, inv.2, inv.3, inv.4, inv.5,
        subst (λ l. path_ok known.nodes.nodes l known.args.now) (sym same) stepped.0,
-       grind (same, stepped.1, inv.7))
+       grind (same, stepped.1, inv.7),
+       subst distinct (sym same) stepped.2)
   ]
 
 -- The only `Ok`: the stack is a path up from the leaf, and the anchor tried is a kept
@@ -452,7 +528,7 @@ verify_server-path_found-requires known =
   let stepped = set_step known.nodes.nodes known.search.stack known.borrow-deref_mut.new
     known.deref_mut.result.old known.deref_mut.result.new known.args.now known.top_at.result
     known.element-value-3.value record { node = known.element-value-3.value.node; next = known.element-value-3.value.next + 1 }
-    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 in
+    known.deref_mut.ensures.before known.deref_mut.ensures.after known.end-value known.element-value-3.is refl inv.6 inv.8 in
   let stack = known.borrow-deref_mut.new in
   let nonempty : 0 < length stack =
     grind (known.search-test.is, known.is_empty-2.ensures.value, stepped.1) in
@@ -475,9 +551,15 @@ verify_server-path_found-requires known =
     grind (known.if-candidate-len.is, known.len-8.ensures.value) in
   let clear : known.element-value-6.value.has_name_constraints ≡ false =
     inv.3 known.element-value-2.value.next known.element-value-6.value inside anchor_at in
-  (inv.5, stepped.0, nonempty, grind (stepped.1, inv.7),
+  let checked_at : get_elem? known.nodes.nodes known.element-value-4.value.node ≡ some known.element-value-5.value =
+    sym (ap (λ l. get_elem? l known.element-value-4.value.node) known.deref-5.ensures.value)
+      ∙ known.element-value-5.is in
+  let one : known.element-value-5.value ≡ known.element-value-7.value = grind (checked_at, node_at_top) in
+  let has_algorithm : known.element-value-7.value.signature_algorithm ≡ none → ⊥ =
+    λ gone. grind (gone, ap (λ c. c.signature_algorithm) one, known.in-Some.is) in
+  (inv.5, stepped.0, stepped.2, nonempty, grind (stepped.1, inv.7),
    (known.element-value-4.value.node, known.element-value-7.value, known.element-value-6.value,
-    top, node_at_top, anchor_at, named, clear))
+    top, node_at_top, has_algorithm, anchor_at, named, clear))
 
 -- Slice `==` on bytes is equality of the bytes.
 pub same-returns {𝓁} : same-returns-goal {𝓁}

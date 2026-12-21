@@ -32,8 +32,8 @@ ghost { from native.List use get_elem? };
 ghost { from std.Option use some };
 ghost {
     from Rattle.exo_trust_rt.specs use
-        CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_passes, some_fails_closed,
-        trusted_path
+        CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_passes, not_on,
+        some_fails_closed, trusted_path
 };
 
 mod host;
@@ -376,11 +376,11 @@ fn leaf_cleared(leaf: &Certificate<'_>)
 }
 
 /// What holds where `verify_server` returns `Ok` (`specs.trusted_path`): the leaf passed
-/// `check_leaf`'s checks other than the host name; the stack is a path of 1 to 7 parsed
-/// certificates up from it, each above the leaf named as the issuer of the one below and
-/// passing all of `may_issue`'s checks; and the anchor
-/// at `candidate` was kept by the filter (no nameConstraints) and is named as the issuer
-/// of the top certificate. The call is the proof obligation.
+/// `check_leaf`'s checks other than the host name; the stack is a path of 1 to 7 distinct
+/// parsed certificates up from it, each above the leaf named as the issuer of the one
+/// below and passing all of `may_issue`'s checks; the top certificate has a signature
+/// algorithm; and the anchor at `candidate` was kept by the filter (no nameConstraints)
+/// and is named as the issuer of the top certificate. The call is the proof obligation.
 fn path_found(
     nodes: &Vec<Certificate<'_>>,
     anchors: &Vec<Certificate<'_>>,
@@ -402,7 +402,9 @@ struct Frame {
 
 /// True when `index` is already a certificate of the path on `stack`.
 #[total]
-fn path_has(stack: &[Frame], index: usize) -> bool {
+fn path_has(stack: &[Frame], index: usize) -> bool
+    ensures absent { result ≡ false → not_on stack.now (length stack.now) index }
+{
     let mut i = 0;
     'seen: while i < stack.len() {
         if stack[i].node == index {
