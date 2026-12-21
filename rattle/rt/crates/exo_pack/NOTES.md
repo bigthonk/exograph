@@ -6,7 +6,9 @@ resolves offset and ref deltas, names every object, and writes a version 2 index
 The Bazel target and crate name are `exo_pack_rt`.
 
 The crate depends on `//rust/crates/exo_hash` and `//rust/crates/exo_inflate`.
-Differential tests link `//rust/crates/exo_pack` through `test_deps`.
+Differential tests link `//rust/crates/exo_pack` through `test_deps`. Issue #10
+requires a dependency on `//rust/crates/<dep>`, not on another stream's rt crate,
+so this crate does not depend on `//rt/crates/exo_hash` or `//rt/crates/exo_inflate`.
 
 ## Done
 
@@ -17,10 +19,15 @@ Differential tests link `//rust/crates/exo_pack` through `test_deps`.
 - Unit tests from the twin run as `#[test]` functions, including the two packs git
   wrote and the indexes `git index-pack` wrote for them.
 - `differential` compares this crate with `//rust/crates/exo_pack` on those git packs,
-  on every prefix of the offset-delta pack, on byte changes, on concatenation, and on
-  the object-count and object-size bounds. Success compares ids, offsets, CRCs, kinds,
-  the pack checksum, the index bytes and the pack name. Failure compares the error
-  variant, because the twin wraps `exo_git` messages and this crate does not.
+  on every prefix of the offset-delta pack, on byte changes with and without a
+  rewritten checksum, on the synthetic packs from the unit tests, on concatenation,
+  and on the object-count, object-size, delta-depth and chain-byte bounds. Success
+  compares ids, offsets, CRCs, kinds, the pack checksum, the index bytes and the pack
+  name. Failure compares the error variant, because the twin wraps `exo_git` messages
+  and this crate does not.
+- The fan-out writer walks the sorted entries once. A forward pointer advances while
+  the next id's first byte is at most the current bucket, so writing the table is
+  linear in the entry count plus 256.
 
 ## Proved
 
@@ -32,8 +39,13 @@ with `proved = False`.
   refused. A successful pack header returns the object count named by
   `specs.pack_count` when `specs.pack_header_ok` holds. A successful entry header or
   delta header consumes between 1 byte and the length of the input.
+- A successful `delta_varint` agrees with `specs.delta_leb`: the value and the new
+  position are the spec's. A successful `delta_sizes` agrees with `specs.delta_header`.
 - `apply_delta` stays in bounds: a successful result has length at most `max_result`.
-  Every copy lies inside the base, and every insert lies inside the delta.
+  Every copy lies inside the base, and every insert lies inside the delta. On success
+  the result length is the size the delta declares, and the base length is the base
+  size the delta declares: `specs.delta_result delta.now ≡ Some (length out)` and
+  `specs.delta_base delta.now ≡ Some (length base.now)`.
 - `index_pack` and `index_merged_pack` return at most `limits.max_objects` entries.
   `read_entries` returns at most that many raw entries, and only for a pack of at
   least 32 bytes.
@@ -62,13 +74,12 @@ with `proved = False`.
 
 ## Library gaps
 
-- Contracts cannot call Rattle functions, so the header and length checks live in
-  `specs/Lib.antt`.
+- Contracts cannot call Rattle functions, so the header, length and delta-size checks
+  live in `specs/Lib.antt`.
 - `//rust/crates/exo_pack` exports no contracts. Search:
   `grep -n ensures rattle/rust/crates/exo_pack/src/*.rs` finds none.
-- The fan-out writer counts, for each first byte, the entries whose id starts at or
-  before that byte. That scan needs no separate sum lemma, and the git indexes in
-  the unit tests match the bytes it writes.
+- The fan-out writer relies on the entries being sorted by id, so the first bytes are
+  nondecreasing. The git indexes in the unit tests match the bytes it writes.
 
 ## Differences from the twin that the tests still match
 
@@ -80,9 +91,9 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1475 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 673 lines (`tests`, `differential`, `vectors`).
-- Specs: 44 lines. Proofs: 242 lines.
+- Library sources: 1490 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 753 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Specs: 90 lines. Proofs: 542 lines (`Invariants`, `Leb`, `Lib`).
 
 ## Build labels
 

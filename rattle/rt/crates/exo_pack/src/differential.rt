@@ -6,21 +6,8 @@
 #![dialect(Rust)]
 
 use crate::*;
+use crate::fixtures::*;
 use crate::vectors::*;
-
-#[unconfined]
-fn unhex(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        let hi = (b[i] as char).to_digit(16).unwrap();
-        let lo = (b[i + 1] as char).to_digit(16).unwrap();
-        out.push((hi * 16 + lo) as u8);
-        i += 2;
-    }
-    out
-}
 
 #[unconfined]
 fn twin_limits(limits: &Limits) -> exo_pack::Limits {
@@ -84,6 +71,14 @@ fn same_merged(pack: &[u8], limits: &Limits) {
             assert_eq!(a.entries.len(), b.entries.len());
             assert_eq!(a.checksum, b.checksum);
             assert_eq!(a.idx_bytes(), b.idx_bytes());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(a.entries[i].oid.as_bytes(), b.entries[i].oid.as_bytes());
+                assert_eq!(a.entries[i].offset, b.entries[i].offset);
+                assert_eq!(a.entries[i].crc32, b.entries[i].crc32);
+                assert_eq!(a.entries[i].kind.name(), b.entries[i].kind.name());
+                i += 1;
+            }
         }
         (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_twin(&b)),
         (Ok(_), Err(e)) => panic!("native merged accepted, twin refused: {e:?}"),
@@ -115,6 +110,67 @@ fn twin_refuses_the_same_cuts_and_changes() {
         same_index(&changed, &Limits::DEFAULT);
         i += 7;
     }
+    // A changed body with its checksum rewritten reaches the entry and delta checks.
+    let body_end = pack.len() - 20;
+    i = 0;
+    while i < body_end {
+        let mut changed = pack.clone();
+        changed[i] ^= 0x40;
+        rehash(&mut changed);
+        same_index(&changed, &Limits::DEFAULT);
+        same_merged(&changed, &Limits::DEFAULT);
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_agrees_on_built_packs() {
+    let a = b"the first version of a file\n".to_vec();
+    let mut b = a.clone();
+    b.extend_from_slice(b"more\n");
+    let ordered = build(&[
+        Item::Ref(blob(&b), delta(b.len(), b.len(), b"and more\n")),
+        Item::Whole(3, a.clone()),
+        Item::Ofs(0, delta(a.len(), a.len(), b"more\n")),
+        Item::Ofs(1, delta(a.len(), 10, b"!")),
+        Item::Whole(3, Vec::new()),
+    ]);
+    same_index(&ordered, &Limits::DEFAULT);
+    same_merged(&ordered, &Limits::DEFAULT);
+
+    let base = b"base\n".to_vec();
+    let missing = blob(b"not in the pack");
+    let thin = build(&[Item::Ref(missing, delta(15, 15, b"!"))]);
+    same_index(&thin, &Limits::DEFAULT);
+    let twice = build(&[Item::Whole(3, base.clone()), Item::Whole(3, base.clone())]);
+    same_index(&twice, &Limits::DEFAULT);
+    same_merged(&twice, &Limits::DEFAULT);
+    let bad_base = build(&[Item::Whole(3, base.clone()), Item::Ofs(0, delta(4, 4, b"!"))]);
+    same_index(&bad_base, &Limits::DEFAULT);
+
+    let chain_base = vec![b'x'; 100];
+    let mut items = vec![Item::Whole(3, chain_base.clone())];
+    for len in chain_base.len()..chain_base.len() + 3 {
+        items.push(Item::Ofs(0, delta(len, len, b"y")));
+    }
+    let chain = build(&items);
+    same_index(&chain, &Limits::DEFAULT);
+    let shallow = Limits {
+        max_delta_depth: 2,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &shallow);
+    let small_chain = Limits {
+        max_chain_bytes: 250,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &small_chain);
+    let small_object = Limits {
+        max_object_bytes: 99,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &small_object);
 }
 
 #[test]
@@ -148,4 +204,14 @@ fn twin_bounds_agree() {
         ..Limits::DEFAULT
     };
     same_index(&pack, &small);
+    let shallow = Limits {
+        max_delta_depth: 1,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &shallow);
+    let small_chain = Limits {
+        max_chain_bytes: 16,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &small_chain);
 }

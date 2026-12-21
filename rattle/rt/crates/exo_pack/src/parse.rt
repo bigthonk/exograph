@@ -219,6 +219,10 @@ fn delta_varint(delta: &[u8], pos: &mut usize) -> Result<u64, PackError>
     ensures advances_err {
         (e : _) → result ≡ Err e → pos.old ≤ pos.new
     }
+    ensures leb_ok {
+        (v : _) → result ≡ Ok v
+            → specs.delta_leb delta.now pos.old 0 10 ≡ Some (v, pos.new)
+    }
 {
     let mut value: u64 = 0;
     let mut shift: u32 = 0;
@@ -245,6 +249,10 @@ pub fn delta_sizes(delta: &[u8]) -> Result<DeltaSizes, PackError>
         (s : _) → result ≡ Ok s
             → (1 ≤ s.header_len) × (s.header_len ≤ length delta.now)
     }
+    ensures header {
+        (s : _) → result ≡ Ok s
+            → specs.delta_header delta.now ≡ Some (s.base, s.result, s.header_len)
+    }
 {
     let mut pos = 0usize;
     let base = match delta_varint(delta, &mut pos) {
@@ -269,6 +277,11 @@ pub fn delta_sizes(delta: &[u8]) -> Result<DeltaSizes, PackError>
 pub fn apply_delta(base: &[u8], delta: &[u8], max_result: u64) -> Result<Vec<u8>, PackError>
     ensures bounded {
         (out : _) → result ≡ Ok out → length out ≤ max_result
+    }
+    ensures declared {
+        (out : _) → result ≡ Ok out
+            → (specs.delta_result delta.now ≡ Some (length out))
+                × (specs.delta_base delta.now ≡ Some (length base.now))
     }
 {
     let sizes = match delta_sizes(delta) {

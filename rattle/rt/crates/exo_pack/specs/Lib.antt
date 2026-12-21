@@ -1,7 +1,8 @@
 -- Specs of exo_pack_rt. Contracts name these twins; they cannot call Rattle functions.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌≤◌
-from RattleGenerated.Prelude use List, None, Option, Some, length
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use
+    List, None, Option, Some, bit_and, cond, length, ltb
 from native.List use get_elem?
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
@@ -42,3 +43,48 @@ pack_header_ok pack =
 
 abbrev pub pack_count : List ℕ → Option ℕ
 pack_count pack = be32_at pack 8
+
+-- One delta size, as `delta_varint` reads it: little-endian base 128, at most the
+-- bytes whose shift is at most 56. `fuel` starts at 10. The result is the value and
+-- the position after it.
+abbrev pub delta_leb : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+delta_leb _ _ _ zero = None
+delta_leb bytes at shift (suc fuel) =
+  elim (get_elem? bytes at) [
+    None ↦ None
+  | Some b ↦
+      cond (ltb 56 shift) None
+        (cond (ltb b 128)
+          (Some (bit_and b 127 * (2 ^ shift), at + 1))
+          (elim (delta_leb bytes (at + 1) (shift + 7) fuel) [
+            None ↦ None
+          | Some next ↦
+              Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+          ]))
+  ]
+
+-- The two sizes at the front of a delta, and the bytes they take.
+abbrev pub delta_header : List ℕ → Option (ℕ × ℕ × ℕ)
+delta_header delta =
+  elim (delta_leb delta 0 0 10) [
+    None ↦ None
+  | Some base_at ↦
+      elim (delta_leb delta base_at.1 0 10) [
+        None ↦ None
+      | Some result_at ↦ Some (base_at.0, result_at.0, result_at.1)
+      ]
+  ]
+
+abbrev pub delta_base : List ℕ → Option ℕ
+delta_base delta =
+  elim (delta_header delta) [
+    None ↦ None
+  | Some h ↦ Some h.0
+  ]
+
+abbrev pub delta_result : List ℕ → Option ℕ
+delta_result delta =
+  elim (delta_header delta) [
+    None ↦ None
+  | Some h ↦ Some h.1
+  ]

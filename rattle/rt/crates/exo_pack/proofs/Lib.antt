@@ -1,6 +1,131 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Lemmas.Auto use auto
+pub mod Leb
 
-pub ruleset default_tactic = (auto)
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Auto use auto, with_powers
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from RattleOwnership.References use RefValue
+from Rattle.exo_pack_rt.crate.needs use
+    parse-delta_varint-loop-delta-preserved-goal,
+    parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal
+from Rattle.exo_pack_rt.crate.proofs.Leb use
+    fuel-suc, high-clear-ltb, high-set-ltb, leb-lift, leb-more, leb-stop, or-piece,
+    or-piece-bound
+from Rattle.exo_pack_rt.specs use delta_leb
+from RattleGenerated.Prelude use
+    List, None, Option, Some, bit_and, false, length, ltb, true, ℕ,
+    ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_powers)
+
+pub parse-delta_varint-returns-then-b-eq0-clause-leb_ok {𝓁} :
+    parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal {𝓁}
+parse-delta_varint-returns-then-b-eq0-clause-leb_ok known v ok =
+  let inv = known.loop-delta.invariant in
+  let start = known.args.pos.old in
+  let at = known.loop-delta.pos in
+  let k = at - start in
+  let b = known.in-Some.field-0.now in
+  let shift = known.loop-delta.shift in
+  let value = known.loop-delta.value in
+  let bytes = known.args.delta.now in
+  let found : get_elem? bytes at ≡ Some b =
+    grind (known.get.ensures.value, known.in-Some.is) in
+  let clear : bit_and b 128 ≡ 0 = known.if-b-eq0.is in
+  let last : ltb b 128 ≡ true = high-clear-ltb b known.ranges-v.v clear in
+  let fuel : 10 - k ≡ suc (9 - k) = fuel-suc k inv.3 in
+  let step : delta_leb bytes at shift (suc (9 - k))
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1) =
+    leb-stop bytes at b shift (9 - k) found known.if-shift-gt56.is last in
+  let rest : delta_leb bytes at shift (10 - k)
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1) =
+    ap (delta_leb bytes at shift) fuel ∙ step in
+  let joined : delta_leb bytes start 0 10
+      ≡ Some (value + bit_and b 127 * (2 ^ shift), at + 1) =
+    inv.5 ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+        None ↦ None
+      | Some next ↦ Some (value + next.0, next.1)
+      ]) rest in
+  let same : known.value.result ≡ value + bit_and b 127 * (2 ^ shift) =
+    known.value.is ∙ or-piece value b shift inv.4 known.if-shift-gt56.is in
+  let v_is : v ≡ known.value.result = grind_qf (ok) in
+  joined
+    ∙ ap (λ n. Some (n, at + 1)) (sym (v_is ∙ same))
+    ∙ ap (λ p. Some (v, p)) (sym known.end-pos)
+
+pub parse-delta_varint-loop-delta-preserved {𝓁} :
+    parse-delta_varint-loop-delta-preserved-goal {𝓁}
+parse-delta_varint-loop-delta-preserved known =
+  let inv = known.loop-delta.invariant in
+  let start = known.args.pos.old in
+  let at = known.loop-delta.pos in
+  let k = at - start in
+  let b = known.in-Some.field-0.now in
+  let shift = known.loop-delta.shift in
+  let value = known.loop-delta.value in
+  let bytes = known.args.delta.now in
+  let found : get_elem? bytes at ≡ Some b =
+    grind (known.get.ensures.value, known.in-Some.is) in
+  let set : bit_and b 128 ≢ 0 = known.if-b-eq0.is in
+  let more : ltb b 128 ≡ false = high-set-ltb b set in
+  let k_le : k ≤ 8 = omega (inv.2, inv.3, known.if-shift-gt56.is) in
+  let fuel : 10 - k ≡ suc (9 - k) = fuel-suc k inv.3 in
+  let step : delta_leb bytes at shift (suc (9 - k))
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+          as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ] =
+    leb-more bytes at b shift (9 - k) found known.if-shift-gt56.is more in
+  let rest : delta_leb bytes at shift (10 - k)
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+          as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ] =
+    ap (delta_leb bytes at shift) fuel ∙ step in
+  let next_k : (at + 1) - start ≡ k + 1 = omega (inv.1) in
+  let next_fuel : 10 - ((at + 1) - start) ≡ 9 - k = omega (next_k, inv.3) in
+  let same_value : known.value.result ≡ value + bit_and b 127 * (2 ^ shift) =
+    known.value.is ∙ or-piece value b shift inv.4 known.if-shift-gt56.is in
+  let bound : known.value.result < 2 ^ known.shift.result =
+    let raw : known.value.result < 2 ^ (shift + 7) =
+      omega (or-piece-bound value b shift inv.4 known.if-shift-gt56.is, known.value.is) in
+    let moved : known.value.result < 2 ^ known.shift.result =
+      subst (λ s. known.value.result < 2 ^ s) (sym known.shift.is) raw in
+    moved in
+  let shift_next : known.shift.result ≡ 7 * ((at + 1) - start) =
+    omega (known.shift.is, inv.2, next_k) in
+  (
+    omega (known.shift.is, known.if-shift-gt56.is),
+    omega (inv.1),
+    shift_next,
+    omega (k_le),
+    bound,
+    inv.5
+      ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (value + next.0, next.1)
+        ]) rest
+      ∙ leb-lift value (bit_and b 127 * (2 ^ shift))
+          (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+      ∙ ap (λ n. elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (n + next.0, next.1)
+          ]) (sym same_value)
+      ∙ ap (λ fuel_now. elim (delta_leb bytes (at + 1) (shift + 7) fuel_now)
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (known.value.result + next.0, next.1)
+          ]) (sym next_fuel)
+      ∙ ap (λ s. elim (delta_leb bytes (at + 1) s (10 - ((at + 1) - start)))
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (known.value.result + next.0, next.1)
+          ]) (sym known.shift.is)
+  )

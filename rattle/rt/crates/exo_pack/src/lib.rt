@@ -841,6 +841,8 @@ pub fn idx_round_trip(entries: &[Entry], checksum: &[u8; 20]) -> bool {
 }
 
 #[cfg(test)]
+mod fixtures;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vectors;

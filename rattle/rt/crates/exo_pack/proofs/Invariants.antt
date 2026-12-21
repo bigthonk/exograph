@@ -20,7 +20,9 @@ from Rattle.exo_pack_rt.crate.given use
     range_of_usize-given,
     read_entries-given
 from native.List use length
-from RattleGenerated.Prelude use ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
+from Rattle.exo_pack_rt.specs use delta_leb
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
 
 abbrev pub parse-push_u64 {𝓁} : parse-push_u64-given {𝓁, _}
 parse-push_u64 = record {
@@ -37,8 +39,19 @@ parse-push_u64 = record {
 abbrev pub parse-delta_varint {𝓁} : parse-delta_varint-given {𝓁, _}
 parse-delta_varint = record {
   loop-delta = λ now.
+      let start = now.pos-initial.old in
+      let at = now.pos.old in
+      let k = at - start in
       (now.shift ≤ 63)
-      × (now.pos-initial.old ≤ now.pos.old);
+      × (start ≤ at)
+      × (now.shift ≡ 7 * k)
+      × (k ≤ 9)
+      × (now.value < 2 ^ now.shift)
+      × (delta_leb now.delta.now start 0 10
+          ≡ elim (delta_leb now.delta.now at now.shift (10 - k)) [
+              None ↦ None
+            | Some rest ↦ Some (now.value + rest.0, rest.1)
+            ]);
   loop-delta-measure = λ now. 64 - now.shift;
 }
 
@@ -213,23 +226,25 @@ abbrev pub idx-write {𝓁} : idx-write-given {𝓁, _}
 idx-write = record {
   loop-f = λ now.
       (now.f ≤ 256)
+      × (now.counted ≤ length now.entries.now)
+      × (length now.entries.now ≤ 4294967295)
       × (length now.out ≡ 8 + 4 * now.f);
+  loop-counted = λ now.
+      (now.counted ≤ length now.entries.now)
+      × (now.f < 256)
+      × (length now.entries.now ≤ 4294967295);
   loop-i = λ now.
       (now.i ≤ length now.entries.now)
-      × (now.total ≤ now.i)
-      × (length now.entries.now ≤ 4294967295);
+      × (length now.out ≡ 1032 + 20 * now.i);
   loop-i-2 = λ now.
       (now.i ≤ length now.entries.now)
-      × (length now.out ≡ 1032 + 20 * now.i);
-  loop-i-3 = λ now.
-      (now.i ≤ length now.entries.now)
       × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
-  loop-i-4 = λ now.
+  loop-i-3 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.large ≤ now.i)
       × (length now.entries.now ≤ 4294967295)
       × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i);
-  loop-i-5 = λ now.
+  loop-i-4 = λ now.
       (now.i ≤ length now.large)
       × (length now.out
           ≡ 1032 + 28 * length now.entries.now + 8 * now.i);
