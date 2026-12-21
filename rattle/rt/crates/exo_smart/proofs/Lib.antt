@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Words
+pub mod Reads
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

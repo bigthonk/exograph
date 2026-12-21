@@ -18,6 +18,7 @@ from Rattle.exo_smart_rt.specs use
     dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute,
     printable, all_hex_lower, ref_shaped, all_shaped, first_word, after_space, starts_with,
     ref_line_of, with_attrs, words
+from Rattle.std.specs.System.Io.Streams use Received
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleGenerated.Prelude use cond, ltb, List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
@@ -84,17 +85,22 @@ url-percent_decode = record {
 
 -- The first byte's read is retried only while it is interrupted.
 abbrev pub pktline-impl-PktReader-R-next {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → pktline-impl-PktReader-R-next-given {𝓁, _} generics
-pktline-impl-PktReader-R-next _ = record {
-  first = λ now. now.interrupts ≤ 1048576;
+pktline-impl-PktReader-R-next generics = record {
+  -- Before the first byte the reads have given nothing.
+  first = λ now. (now.interrupts ≤ 1048576)
+      × Received generics.R-Read.read_gives now.self-initial.old.inner [] now.self.old.inner;
   first-measure = λ now. 1048576 - now.interrupts;
 }
 
 -- `buf` keeps its length; each read fills more of it or is one more interruption.
 abbrev pub pktline-impl-PktReader-R-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → pktline-impl-PktReader-R-fill-given {𝓁, _} generics
-pktline-impl-PktReader-R-fill _ = record {
+pktline-impl-PktReader-R-fill generics = record {
   bytes = λ now.
       (now.got ≤ length now.buf.old) × (length now.buf.old ≡ length now.args.buf.old)
-      × (now.interrupts ≤ 1048576);
+      × (now.interrupts ≤ 1048576)
+      -- The bytes filled so far are what the stream's reads gave.
+      × Received generics.R-Read.read_gives now.self-initial.old.inner (take now.got now.buf.old)
+          now.self.old.inner;
   bytes-measure = λ now. (length now.buf - now.got) + (1048576 - now.interrupts);
 }
 
