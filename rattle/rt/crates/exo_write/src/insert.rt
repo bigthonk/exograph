@@ -1,0 +1,73 @@
+//! The run of bytes [`crate::core::insert_block`] puts in a note, built from the
+//! choices it makes about the note: the line end, whether the last line needs closing,
+//! whether a blank line follows the heading, whether the section is new, and whether a
+//! blank line separates the run from text after it. Plain and proved: the result is
+//! exactly `specs.assembled` of those choices.
+
+/// The line end of a note: `\r\n` when its first line ends so, else `\n`.
+#[total]
+pub fn line_end(crlf: bool) -> &'static str
+    ensures { result.now ≡ specs.eol_of crlf }
+{
+    if crlf { "\r\n" } else { "\n" }
+}
+
+/// `text` when `flag`, else nothing.
+#[total]
+fn maybe<'a>(flag: bool, text: &'a str) -> &'a str
+    ensures { result.now ≡ specs.maybe flag text.now }
+{
+    if flag { text } else { "" }
+}
+
+/// Each of `lines` followed by `eol`.
+#[total]
+pub fn rendered(lines: &[String], eol: &str) -> String
+    ensures { result ≡ specs.rendered lines.now eol.now }
+{
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(line.as_str());
+        out.push_str(eol);
+    }
+    out
+}
+
+/// `## <heading>`, a line end, and a blank line.
+#[total]
+fn header(heading: &str, eol: &str) -> String
+    ensures { result ≡ specs.header heading.now eol.now }
+{
+    let mut out = String::new();
+    out.push_str("## ");
+    out.push_str(heading);
+    out.push_str(eol);
+    out.push_str(eol);
+    out
+}
+
+/// The run put in a note: see [`specs.assembled`].
+#[total]
+pub fn assemble(
+    crlf: bool,
+    close: bool,
+    opened: bool,
+    fresh: bool,
+    heading: &str,
+    lines: &[String],
+    post: bool,
+) -> String
+    ensures exact { result ≡ specs.assembled crlf close opened fresh heading.now lines.now post }
+    ensures shape { specs.InsertedSlice heading.now lines.now result }
+{
+    let eol = line_end(crlf);
+    let head = header(heading, eol);
+    let body = rendered(lines, eol);
+    let mut out = String::new();
+    out.push_str(maybe(close, eol));
+    out.push_str(maybe(opened, eol));
+    out.push_str(maybe(fresh, head.as_str()));
+    out.push_str(body.as_str());
+    out.push_str(maybe(post, eol));
+    out
+}

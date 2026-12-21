@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use ThisTarget, [], ◌≤◌, ◌≡◌, ◌+◌, inl, inr
+from RattleGenerated.Prelude use ThisTarget, List, ℕ, [], ◌≤◌, ◌≡◌, ◌+◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Chars
@@ -21,8 +21,14 @@ from Rattle.exo_write_rt.crate.needs use
     skeleton-looks_hidden-loop-c-preserved-goal,
     skeleton-looks_like_sources-returns-in-None-goal,
     skeleton-looks_like_sources-loop-c-preserved-goal,
-    skeleton-skel_of-returns-goal
-from Rattle.exo_write_rt.specs use confined_note_path, one_run, any_unsafe_line, any_unsafe_path, characters_of
+    skeleton-skel_of-returns-goal,
+    insert-rendered-loop-line-preserved-goal,
+    insert-rendered-returns-goal,
+    insert-header-returns-goal,
+    insert-assemble-returns-clause-exact-goal,
+    insert-assemble-returns-clause-shape-goal,
+    core-insert_block-returns-clause-inserted-goal
+from Rattle.exo_write_rt.specs use InsertedSlice, confined_note_path, one_run, any_unsafe_line, any_unsafe_path, characters_of
 from std.Bool use cond, false, ◌||◌
 from native.Bool use ltb
 from Rattle.exo_write_rt.specs use split_slash, split_from
@@ -93,7 +99,7 @@ core-insert_block-returns-clause-one_run known =
         ∙ ap (λ back. take offset original ++ (inserted ++ back)) tail_is in
     let len_insert : known.len-10.result ≡ length inserted =
         known.len-10.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
-    let fits : offset ≤ length original = known.split_at-head.ensures.fits in
+    let fits : offset ≤ length original = grind (known.min-offset.ensures.value) in
     let prefix_len : length (take offset original) ≡ offset =
         length-take offset original ∙ min-eq_left fits in
     let prefix_ge : offset ≤ length (take offset original) =
@@ -247,3 +253,92 @@ validate-split_path-loop-b-preserved known =
         w.segs-is, w.cur-is, append_assoc)
     | inr w ↦ grind (whole, w.if-b-eq47.is, w.push-else-b-eq47.ensures.value, w.segs-is, w.cur-is)
     ]
+
+
+-- Each line read is pushed with its line end.
+pub insert-rendered-loop-line-preserved {𝓁} : insert-rendered-loop-line-preserved-goal {𝓁}
+insert-rendered-loop-line-preserved known =
+    let step = took_ref known.loop-line.line-iterator known.borrow-next.new known.next.result
+        known.in-Some.field-0 known.in-Some.is known.next.ensures.value.lower in
+    grind (known.loop-line.invariant, step, known.push_str.ensures.value,
+        known.push_str-2.ensures.value, known.as_str.ensures.value, append_assoc)
+
+pub insert-rendered-returns {𝓁} : insert-rendered-returns-goal {𝓁}
+insert-rendered-returns known =
+    grind (known.loop-line.invariant, append-nil)
+
+pub insert-header-returns {𝓁} : insert-header-returns-goal {𝓁}
+insert-header-returns known =
+    grind (known.new-out.ensures.value, known.push_str.ensures.value, known.push_str-2.ensures.value,
+        known.push_str-3.ensures.value, known.push_str-4.ensures.value, append_assoc)
+
+pub insert-assemble-returns-clause-exact {𝓁} : insert-assemble-returns-clause-exact-goal {𝓁}
+insert-assemble-returns-clause-exact known =
+    grind (known.new-out.ensures.value, known.line_end-eol.ensures.value, known.header-head.ensures.value,
+        known.rendered-body.ensures.value, known.as_str.ensures.value, known.as_str-2.ensures.value, known.maybe.ensures.value, known.maybe-2.ensures.value,
+        known.maybe-3.ensures.value, known.maybe-4.ensures.value,
+        known.push_str.ensures.value, known.push_str-2.ensures.value, known.push_str-3.ensures.value,
+        known.push_str-4.ensures.value, known.push_str-5.ensures.value, append_assoc)
+
+-- The choices are the arguments.
+pub insert-assemble-returns-clause-shape {𝓁} : insert-assemble-returns-clause-shape-goal {𝓁}
+insert-assemble-returns-clause-shape known =
+    ( known.args.crlf, known.args.close, known.args.opened, known.args.fresh, known.args.post
+    , insert-assemble-returns-clause-exact known )
+
+-- Reading back as many bytes as were spliced in, from where they went, gives them.
+pub splice_middle : (original inserted result : List ℕ) (offset : ℕ)
+    → offset ≤ length original
+    → result ≡ take offset original ++ (inserted ++ drop offset original)
+    → take (length inserted) (drop offset result) ≡ inserted
+splice_middle original inserted result offset fits whole =
+    let prefix_len : length (take offset original) ≡ offset =
+        length-take offset original ∙ min-eq_left fits in
+    let after : drop offset result ≡ inserted ++ drop offset original =
+        ap (drop offset) whole
+        ∙ ap (λ n. drop n (take offset original ++ (inserted ++ drop offset original)))
+            (sym prefix_len)
+        ∙ drop_left (take offset original) (inserted ++ drop offset original) in
+    ap (take (length inserted)) after ∙ take_left inserted (drop offset original)
+
+-- The bytes spliced in are the run `assemble` built, whose shape it states.
+pub core-insert_block-returns-clause-inserted {𝓁} : core-insert_block-returns-clause-inserted-goal {𝓁}
+core-insert_block-returns-clause-inserted known =
+    let offset = known.min-offset.result in
+    let original = known.args.original.now in
+    let head = known.split_at-head.result.0.now in
+    let tail = known.split_at-head.result.1.now in
+    let inserted = known.as_bytes.result.now in
+    let empty : known.with_capacity-bytes.result ≡ [] =
+        known.with_capacity-bytes.ensures.value in
+    let head_is : head ≡ take offset original = known.split_at-head.ensures.front in
+    let tail_is : tail ≡ drop offset original = known.split_at-head.ensures.rest in
+    let first_is : known.borrow-extend_from_slice.new
+          ≡ known.with_capacity-bytes.result ++ head =
+        equal_appends known.extend_from_slice.ensures.value in
+    let second_is : known.borrow-extend_from_slice-2.new
+          ≡ known.borrow-extend_from_slice.new ++ inserted =
+        equal_appends known.extend_from_slice-2.ensures.value in
+    let third_is : known.borrow-extend_from_slice-3.new
+          ≡ known.borrow-extend_from_slice-2.new ++ tail =
+        equal_appends known.extend_from_slice-3.ensures.value in
+    let whole : known.borrow-extend_from_slice-3.new
+          ≡ take offset original ++ (inserted ++ drop offset original) =
+        third_is
+        ∙ ap (λ rest. rest ++ tail) second_is
+        ∙ ap (λ rest. (rest ++ inserted) ++ tail) first_is
+        ∙ ap (λ rest. (rest ++ head) ++ inserted ++ tail) empty
+        ∙ append_assoc head inserted tail
+        ∙ ap (λ front. front ++ (inserted ++ tail)) head_is
+        ∙ ap (λ back. take offset original ++ (inserted ++ back)) tail_is in
+    let len_insert : known.len-10.result ≡ length inserted =
+        known.len-10.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
+    let fits : offset ≤ length original = grind (known.min-offset.ensures.value) in
+    let middle : take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+          ≡ inserted =
+        ap (λ n. take n (drop offset known.borrow-extend_from_slice-3.new)) len_insert
+        ∙ splice_middle original inserted known.borrow-extend_from_slice-3.new offset fits whole in
+    let built : inserted ≡ known.assemble-insert.result =
+        known.as_bytes.ensures.same in
+    subst (λ s. InsertedSlice known.args.heading.now known.args.lines.now s)
+        (sym (middle ∙ built)) known.assemble-insert.ensures.shape

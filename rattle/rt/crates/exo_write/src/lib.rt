@@ -8,16 +8,16 @@
 //! The root is plain Rattle, so the crate is confined: a function does IO only if it
 //! says `#[unconfined]`. The port to plain, `#[total]` Rattle with contracts goes module
 //! by module, in a series of pull requests. `chars`, `skeleton`, `skeleton_table`,
-//! `error` and `validate` are plain; the rest are still `#![dialect(Rust)]` modules,
-//! with `#[unconfined]` on each function that does IO. `NOTES.md` says what is proved
-//! and what is open.
+//! `error`, `validate`, `insert` and `core` are plain; the rest are still
+//! `#![dialect(Rust)]` modules, with `#[unconfined]` on each function that does IO.
+//! `NOTES.md` says what is proved and what is open.
 //!
 //! The crate is laid out so that each group of modules could be a crate of its own:
 //!
 //! | Group | Modules | Holds | IO |
 //! |---|---|---|---|
 //! | request | `error`, `types`, `chars`, `skeleton`, `skeleton_table`, `resolver`, `validate` | the request, its checks, the lines it writes | none |
-//! | core | `core` | the note as it will be, the log entry, the properties | none |
+//! | core | `core`, `insert` | the note as it will be, the log entry, the properties | none |
 //! | log | `logjson`, `logline` | the lines of the write log, written and read | none |
 //! | authors | `authors` | author ids, records, the author of a caller | records on disk |
 //! | edge | `store`, `fsio`, `writelog`, `append` | the root, files, the lock, the log's files, the call | all of it |
@@ -32,6 +32,7 @@ pub mod authors;
 pub mod chars;
 pub mod core;
 pub mod error;
+pub mod insert;
 pub mod fsio;
 pub mod logjson;
 pub mod logline;
