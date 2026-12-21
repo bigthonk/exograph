@@ -2,6 +2,7 @@ use super::{bad, bad_bytes, keys_are, ok, prints, refuses, same};
 use crate::{ErrorKind, Map, Number, Value, parse, parse_bytes};
 
 #[test]
+#[partial]
 fn scalars() {
     assert!(same(&ok("null"), &Value::Null));
     assert!(same(&ok("true"), &Value::Bool(true)));
@@ -13,6 +14,7 @@ fn scalars() {
 }
 
 #[test]
+#[partial]
 fn whitespace_around_and_inside() {
     assert!(prints(&ok(" \t\r\n[ 1 ,\n2 ] \n"), "[1,2]"));
     assert!(prints(&ok("{ \"a\" : [ ] , \"b\" : { } }"), "{\"a\":[],\"b\":{}}"));
@@ -23,6 +25,7 @@ fn whitespace_around_and_inside() {
 }
 
 #[test]
+#[partial]
 fn containers() {
     assert!(same(&ok("[]"), &Value::Array(Vec::new())));
     assert!(same(&ok("{}"), &Value::Object(Map::new())));
@@ -34,6 +37,7 @@ fn containers() {
 }
 
 #[test]
+#[partial]
 fn objects_keep_insertion_order() {
     let value = ok("{\"zebra\":1,\"apple\":2,\"mango\":3}");
     let map = match value.as_object() {
@@ -45,12 +49,14 @@ fn objects_keep_insertion_order() {
 }
 
 #[test]
+#[partial]
 fn repeated_key_keeps_first_place_and_last_value() {
     assert!(prints(&ok("{\"a\":1,\"b\":2,\"a\":3,\"c\":4,\"b\":5,\"a\":6}"), "{\"a\":6,\"b\":5,\"c\":4}"));
     assert!(prints(&ok("{\"\":1,\"\":2}"), "{\"\":2}"));
 }
 
 #[test]
+#[partial]
 fn integers_are_exact() {
     assert!(ok("9223372036854775807").as_i64() == Some(9223372036854775807));
     assert!(ok("-9223372036854775808").as_i64() == Some(-9223372036854775807 - 1));
@@ -62,6 +68,7 @@ fn integers_are_exact() {
 }
 
 #[test]
+#[partial]
 fn integers_out_of_range_become_floats() {
     let above = match ok("18446744073709551616").as_number() {
         Some(number) => number,
@@ -79,6 +86,7 @@ fn integers_out_of_range_become_floats() {
 }
 
 #[test]
+#[partial]
 fn minus_zero_is_a_float() {
     let zero = match ok("-0").as_number() {
         Some(number) => number,
@@ -91,6 +99,7 @@ fn minus_zero_is_a_float() {
 }
 
 #[test]
+#[partial]
 fn floats() {
     assert!(ok("1.5").as_f64() == Some(1.5));
     assert!(ok("-0.25").as_f64() == Some(-0.25));
@@ -106,6 +115,7 @@ fn floats() {
 }
 
 #[test]
+#[partial]
 fn floats_round_to_nearest() {
     assert!(ok("0.1").as_f64() == Some(0.1));
     assert!(ok("0.30000000000000004").as_f64() == Some(0.30000000000000004));
@@ -123,6 +133,7 @@ fn floats_round_to_nearest() {
 }
 
 #[test]
+#[partial]
 fn floats_too_large_are_refused() {
     refuses("1e309", ErrorKind::NumberOutOfRange, 0);
     refuses("-1e400", ErrorKind::NumberOutOfRange, 0);
@@ -133,6 +144,7 @@ fn floats_too_large_are_refused() {
 }
 
 #[test]
+#[partial]
 fn number_grammar() {
     refuses("01", ErrorKind::InvalidNumber, 1);
     refuses("-01", ErrorKind::InvalidNumber, 2);
@@ -159,6 +171,7 @@ fn number_grammar() {
 }
 
 #[test]
+#[partial]
 fn string_escapes() {
     assert!(ok("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"").as_str() == Some("\"\\/\u{8}\u{c}\n\r\t"));
     assert!(ok("\"\\u0041\\u00e9\\u20AC\\u0000\"").as_str() == Some("A\u{e9}\u{20ac}\u{0}"));
@@ -170,6 +183,7 @@ fn string_escapes() {
 }
 
 #[test]
+#[partial]
 fn bad_escapes() {
     refuses("\"\\x41\"", ErrorKind::InvalidEscape, 2);
     refuses("\"\\a\"", ErrorKind::InvalidEscape, 2);
@@ -182,6 +196,7 @@ fn bad_escapes() {
 }
 
 #[test]
+#[partial]
 fn lone_surrogates() {
     refuses("\"\\ud800\"", ErrorKind::LoneSurrogate, 1);
     refuses("\"\\udc00\"", ErrorKind::LoneSurrogate, 1);
@@ -194,6 +209,7 @@ fn lone_surrogates() {
 }
 
 #[test]
+#[partial]
 fn control_characters_must_be_escaped() {
     refuses("\"a\nb\"", ErrorKind::ControlCharacter, 2);
     refuses("\"\t\"", ErrorKind::ControlCharacter, 1);
@@ -207,12 +223,14 @@ fn control_characters_must_be_escaped() {
     }
 }
 
+#[partial]
 fn utf8(bytes: &[u8], offset: usize) {
     let error = bad_bytes(bytes);
     assert!(error.kind == ErrorKind::InvalidUtf8 && error.offset == offset);
 }
 
 #[test]
+#[partial]
 fn invalid_utf8_is_refused() {
     utf8(b"\"\xff\"", 1);
     utf8(b"\"ab\x80\"", 3);
@@ -232,6 +250,7 @@ fn invalid_utf8_is_refused() {
 }
 
 #[test]
+#[partial]
 fn structure_errors() {
     refuses("", ErrorKind::UnexpectedEnd, 0);
     refuses("  ", ErrorKind::UnexpectedEnd, 2);
@@ -260,6 +279,7 @@ fn structure_errors() {
 }
 
 #[test]
+#[partial]
 fn trailing_data() {
     refuses("1 2", ErrorKind::TrailingData, 2);
     refuses("[] []", ErrorKind::TrailingData, 3);
@@ -272,6 +292,7 @@ fn trailing_data() {
 }
 
 #[test]
+#[partial]
 fn literals() {
     refuses("nul", ErrorKind::UnexpectedEnd, 3);
     refuses("t", ErrorKind::UnexpectedEnd, 1);
@@ -283,6 +304,7 @@ fn literals() {
 }
 
 #[test]
+#[partial]
 fn truncated_input_is_refused_at_every_cut() {
     let text = "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"a\\u00e9\\ud83d\\ude00\\n\",\"limit\":2.5e1,\"deep\":[true,false,null,-0.5,[{}]]}}}";
     assert!(parse(text).is_ok());
@@ -297,6 +319,7 @@ fn truncated_input_is_refused_at_every_cut() {
 }
 
 #[test]
+#[partial]
 fn error_display_and_position() {
     let text = "{\n  \"a\": [1,\n    oops]\n}";
     let error = bad(text);
@@ -309,6 +332,7 @@ fn error_display_and_position() {
 }
 
 #[test]
+#[partial]
 fn a_json_rpc_request() {
     let value = ok("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"note\":\"a.md\",\"max_lines\":40}}}");
     assert!(same(&value["jsonrpc"], &Value::from("2.0")));

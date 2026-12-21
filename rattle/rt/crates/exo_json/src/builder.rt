@@ -12,19 +12,32 @@ pub struct ObjectBuilder {
 
 impl ObjectBuilder {
     #[total]
-    pub fn new() -> ObjectBuilder {
+    pub fn new() -> ObjectBuilder
+        ensures { (specs.keys_of result.map ≡ []) × (specs.values_of result.map ≡ []) }
+        ensures unique { specs.Unique result.map }
+    {
         ObjectBuilder { map: Map::new() }
     }
 
     /// Adds a field.
-    pub fn field<V: Into<Value>>(mut self, key: &str, value: V) -> ObjectBuilder {
+    pub fn field<V: Into<Value>>(mut self, key: &str, value: V) -> ObjectBuilder
+        ensures { (item : types.value-Value) × V-Into.into_gives value item × (result.map ≡ specs.inserted self.map key.now item) }
+        ensures unique { specs.Unique self.map → specs.Unique result.map }
+    {
         let _old = self.map.insert(key, value);
         self
     }
 
     /// Adds a field if there is a value, and leaves it out otherwise. To write a `null`
     /// for `None`, pass the `Option` to [`ObjectBuilder::field`].
-    pub fn field_opt<V: Into<Value>>(self, key: &str, value: Option<V>) -> ObjectBuilder {
+    pub fn field_opt<V: Into<Value>>(self, key: &str, value: Option<V>) -> ObjectBuilder
+        ensures none { value ≡ None → result.map ≡ self.map }
+        ensures some {
+            (inner : V) → value ≡ Some inner
+            → (item : types.value-Value) × V-Into.into_gives inner item × (result.map ≡ specs.inserted self.map key.now item)
+        }
+        ensures unique { specs.Unique self.map → specs.Unique result.map }
+    {
         match value {
             Some(inner) => self.field(key, inner),
             None => self,
@@ -32,17 +45,29 @@ impl ObjectBuilder {
     }
 
     /// Adds a field if `condition` holds.
-    pub fn field_if<V: Into<Value> + Drop>(self, condition: bool, key: &str, value: V) -> ObjectBuilder {
+    pub fn field_if<V: Into<Value> + Drop>(self, condition: bool, key: &str, value: V) -> ObjectBuilder
+        ensures skipped { condition ≡ false → result.map ≡ self.map }
+        ensures added {
+            condition ≡ true
+            → (item : types.value-Value) × V-Into.into_gives value item × (result.map ≡ specs.inserted self.map key.now item)
+        }
+        ensures unique { specs.Unique self.map → specs.Unique result.map }
+    {
         if condition { self.field(key, value) } else { self }
     }
 
     #[total]
-    pub fn build(self) -> Value {
+    pub fn build(self) -> Value
+        ensures { result ≡ types.Object self.map }
+    {
         Value::Object(self.map)
     }
 
     #[total]
-    pub fn into_map(self) -> Map {
+    pub fn into_map(self) -> Map
+        ensures { result ≡ self.map }
+        ensures unique { specs.Unique self.map → specs.Unique result }
+    {
         self.map
     }
 }

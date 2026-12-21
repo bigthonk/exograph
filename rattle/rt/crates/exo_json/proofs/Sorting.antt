@@ -1,0 +1,93 @@
+-- Sorting every object's keys recurses into each child, which is smaller than its parent.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sorting ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Sequences.Slice use HasAt
+from native.List use get_elem?
+from Rattle.core.specs.Traits.Iterator use Lending, Lifted, YieldsFirstMut
+from Rattle.exo_json_rt.contracts use value-Value-make-Array, value-Value-make-Object
+from Rattle.exo_json_rt.crate.proofs.Printing use map-values-size
+from Rattle.exo_json_rt.crate.proofs.Sizes use in_vector
+from Rattle.exo_json_rt.specs use Smaller, map_size, size, sizes, values_of
+from Rattle.exo_json_rt.types use map-Map as Map, value-Value as Value, value-Value-list-back
+from RattleOwnership.References use MutValue
+from std.List use List, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An object's values, and an array's elements, are smaller than it.
+pub smaller-object {𝓁} : (whole : Value) (map : Map) → whole ≡ value-Value-make-Object {𝓁} map → Smaller whole (values_of map)
+smaller-object whole map is index value at =
+    let inner = in_vector (values_of map) index value at in
+    let outer = ap size is in
+    let map_is = map-values-size map in
+    omega only (inner, outer, map_is)
+
+pub smaller-array {𝓁} : (whole : Value) (items : List Value) → whole ≡ value-Value-make-Array {𝓁} items → Smaller whole items
+smaller-array whole items is index value at =
+    let inner = in_vector items index value at in
+    let outer = ap size is in
+    omega only (inner, outer)
+
+-- What a step of a lending iterator lends is its first item, and the rest is what is left.
+pub lent-first {ℓ} : (before after : Lending Value) (result : Option (MutValue Value)) (part : MutValue Value)
+    → result ≡ some part → Lifted {ℓ} YieldsFirstMut before result after → before.rest.old ≡ part.old ∷ after.rest.old
+lent-first before after result part is step =
+    (subst (λ r. Lifted {ℓ} YieldsFirstMut before r after) is step).lower.0
+
+pub smaller-head : (whole : Value) (first : Value) (rest : List Value) (list : List Value)
+    → list ≡ first ∷ rest → Smaller whole list → size first < size whole
+smaller-head whole first rest list is smaller = smaller 0 first (ap (λ l. get_elem? l 0) is)
+
+pub smaller-tail : (whole : Value) (first : Value) (rest : List Value) (list : List Value)
+    → list ≡ first ∷ rest → Smaller whole list → Smaller whole rest
+smaller-tail whole first rest list is smaller index value at =
+    smaller (suc index) value (ap (λ l. get_elem? l (suc index)) is ∙ at)
+
+pub value-impl-Value-sort_all_keys-loop-child-init {𝓁} : needs.value-impl-Value-sort_all_keys-loop-child-init-goal {𝓁}
+value-impl-Value-sort_all_keys-loop-child-init known =
+    let lent : known.into_iter.result.rest.old ≡ values_of known.in-Object.field-0 =
+      ap (λ r. r.old) known.into_iter.ensures.value.0 ∙ known.values_mut.ensures.before in
+    subst (λ l. Smaller known.args.self.old l) (sym lent)
+      (smaller-object {𝓁} known.args.self.old known.in-Object.field-0 known.in-Object.is)
+
+pub value-impl-Value-sort_all_keys-loop-child-preserved {𝓁} : needs.value-impl-Value-sort_all_keys-loop-child-preserved-goal {𝓁}
+value-impl-Value-sort_all_keys-loop-child-preserved known =
+    smaller-tail known.args.self.old known.in-Some.field-0.old known.borrow-next.new.rest.old known.loop-child.child-iterator.rest.old
+      (lent-first known.loop-child.child-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+        known.in-Some.is known.next.ensures.value)
+      known.loop-child.invariant
+
+pub value-impl-Value-sort_all_keys-sort_all_keys-smaller {𝓁} : needs.value-impl-Value-sort_all_keys-sort_all_keys-smaller-goal {𝓁}
+value-impl-Value-sort_all_keys-sort_all_keys-smaller known _ =
+    smaller-head known.args.self.old known.in-Some.field-0.old known.borrow-next.new.rest.old known.loop-child.child-iterator.rest.old
+      (lent-first known.loop-child.child-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+        known.in-Some.is known.next.ensures.value)
+      known.loop-child.invariant
+
+pub value-impl-Value-sort_all_keys-loop-child-in-Array-init {𝓁} : needs.value-impl-Value-sort_all_keys-loop-child-in-Array-init-goal {𝓁}
+value-impl-Value-sort_all_keys-loop-child-in-Array-init known =
+    let lent : known.into_iter-in-Array.result.rest.old ≡ known.in-Array.field-0 =
+      ap (λ r. r.old) known.into_iter-in-Array.ensures.value.0 ∙ known.as_mut_slice.ensures.before in
+    subst (λ l. Smaller known.args.self.old l) (sym lent)
+      (smaller-array {𝓁} known.args.self.old known.in-Array.field-0 known.in-Array.is)
+
+pub value-impl-Value-sort_all_keys-loop-child-in-Array-preserved {𝓁} : needs.value-impl-Value-sort_all_keys-loop-child-in-Array-preserved-goal {𝓁}
+value-impl-Value-sort_all_keys-loop-child-in-Array-preserved known =
+    smaller-tail known.args.self.old known.in-Some-next.field-0.old known.borrow-next-in-Array.new.rest.old
+      known.loop-child-in-Array.child-iterator.rest.old
+      (lent-first known.loop-child-in-Array.child-iterator known.borrow-next-in-Array.new known.next-in-Array.result
+        known.in-Some-next.field-0 known.in-Some-next.is known.next-in-Array.ensures.value)
+      known.loop-child-in-Array.invariant
+
+pub value-impl-Value-sort_all_keys-sort_all_keys-in-Array-smaller {𝓁} : needs.value-impl-Value-sort_all_keys-sort_all_keys-in-Array-smaller-goal {𝓁}
+value-impl-Value-sort_all_keys-sort_all_keys-in-Array-smaller known _ =
+    smaller-head known.args.self.old known.in-Some-next.field-0.old known.borrow-next-in-Array.new.rest.old
+      known.loop-child-in-Array.child-iterator.rest.old
+      (lent-first known.loop-child-in-Array.child-iterator known.borrow-next-in-Array.new known.next-in-Array.result
+        known.in-Some-next.field-0 known.in-Some-next.is known.next-in-Array.ensures.value)
+      known.loop-child-in-Array.invariant
+

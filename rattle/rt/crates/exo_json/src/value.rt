@@ -33,7 +33,9 @@ impl Default for Value {
 impl Value {
     /// The JSON name of this value's type, for error messages.
     #[total]
-    pub fn type_name(&self) -> &'static str {
+    pub fn type_name(&self) -> &'static str
+        ensures { result.now ≡ specs.type_name self.now }
+    {
         match self {
             Value::Null => "null",
             Value::Bool(_) => "boolean",
@@ -45,7 +47,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_null(&self) -> bool {
+    pub fn is_null(&self) -> bool
+        ensures { result ≡ specs.is_null self.now }
+    {
         match self {
             Value::Null => true,
             _ => false,
@@ -53,7 +57,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_bool(&self) -> bool {
+    pub fn is_bool(&self) -> bool
+        ensures { result ≡ specs.is_bool self.now }
+    {
         match self {
             Value::Bool(_) => true,
             _ => false,
@@ -61,7 +67,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_number(&self) -> bool {
+    pub fn is_number(&self) -> bool
+        ensures { result ≡ specs.is_number self.now }
+    {
         match self {
             Value::Number(_) => true,
             _ => false,
@@ -69,7 +77,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_string(&self) -> bool {
+    pub fn is_string(&self) -> bool
+        ensures { result ≡ specs.is_string self.now }
+    {
         match self {
             Value::String(_) => true,
             _ => false,
@@ -77,7 +87,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_array(&self) -> bool {
+    pub fn is_array(&self) -> bool
+        ensures { result ≡ specs.is_array self.now }
+    {
         match self {
             Value::Array(_) => true,
             _ => false,
@@ -85,7 +97,9 @@ impl Value {
     }
 
     #[total]
-    pub fn is_object(&self) -> bool {
+    pub fn is_object(&self) -> bool
+        ensures { result ≡ specs.is_object self.now }
+    {
         match self {
             Value::Object(_) => true,
             _ => false,
@@ -93,7 +107,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_bool(&self) -> Option<bool> {
+    pub fn as_bool(&self) -> Option<bool>
+        ensures { result ≡ specs.bool_of self.now }
+    {
         match self {
             Value::Bool(value) => Some(*value),
             _ => None,
@@ -101,7 +117,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_number(&self) -> Option<Number> {
+    pub fn as_number(&self) -> Option<Number>
+        ensures { result ≡ specs.number_of self.now }
+    {
         match self {
             Value::Number(number) => Some(*number),
             _ => None,
@@ -110,7 +128,9 @@ impl Value {
 
     /// The value as an `i64`, if it is an integer that fits. See [`Number::as_i64`].
     #[total]
-    pub fn as_i64(&self) -> Option<i64> {
+    pub fn as_i64(&self) -> Option<i64>
+        ensures { result ≡ specs.value_i64 self.now }
+    {
         match self {
             Value::Number(number) => number.as_i64(),
             _ => None,
@@ -119,7 +139,9 @@ impl Value {
 
     /// The value as a `u64`, if it is an integer that isn't negative.
     #[total]
-    pub fn as_u64(&self) -> Option<u64> {
+    pub fn as_u64(&self) -> Option<u64>
+        ensures { result ≡ specs.value_u64 self.now }
+    {
         match self {
             Value::Number(number) => number.as_u64(),
             _ => None,
@@ -128,7 +150,10 @@ impl Value {
 
     /// The value as an `f64`, if it is any number.
     #[total]
-    pub fn as_f64(&self) -> Option<f64> {
+    pub fn as_f64(&self) -> Option<f64>
+        ensures { specs.is_some result ≡ specs.is_number self.now }
+        ensures { (number : _) (x : _) → self.now ≡ types.Number number → number.repr ≡ types.Float x → result ≡ Some x }
+    {
         match self {
             Value::Number(number) => Some(number.as_f64()),
             _ => None,
@@ -136,7 +161,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str>
+        ensures { specs.seen result ≡ specs.string_of self.now }
+    {
         match self {
             Value::String(text) => Some(text.as_str()),
             _ => None,
@@ -144,7 +171,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_array(&self) -> Option<&[Value]> {
+    pub fn as_array(&self) -> Option<&[Value]>
+        ensures { specs.seen result ≡ specs.array_of self.now }
+    {
         match self {
             Value::Array(items) => Some(items.as_slice()),
             _ => None,
@@ -152,7 +181,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>> {
+    pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>>
+        ensures { specs.LendsItems self result }
+    {
         match self {
             Value::Array(items) => Some(items),
             _ => None,
@@ -160,7 +191,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_object(&self) -> Option<&Map> {
+    pub fn as_object(&self) -> Option<&Map>
+        ensures { specs.seen result ≡ specs.object_of self.now }
+    {
         match self {
             Value::Object(map) => Some(map),
             _ => None,
@@ -168,7 +201,9 @@ impl Value {
     }
 
     #[total]
-    pub fn as_object_mut(&mut self) -> Option<&mut Map> {
+    pub fn as_object_mut(&mut self) -> Option<&mut Map>
+        ensures { specs.LendsMap self result }
+    {
         match self {
             Value::Object(map) => Some(map),
             _ => None,
@@ -176,14 +211,20 @@ impl Value {
     }
 
     /// The value of `key`, if this is an object that has it.
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    #[total]
+    pub fn get(&self, key: &str) -> Option<&Value>
+        ensures { specs.seen result ≡ specs.member self.now key.now }
+    {
         match self {
             Value::Object(map) => map.get(key),
             _ => None,
         }
     }
 
-    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+    #[total]
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value>
+        ensures { specs.LendsMember self key.now result }
+    {
         match self {
             Value::Object(map) => map.get_mut(key),
             _ => None,
@@ -192,7 +233,9 @@ impl Value {
 
     /// The element at `index`, if this is an array that long.
     #[total]
-    pub fn at(&self, index: usize) -> Option<&Value> {
+    pub fn at(&self, index: usize) -> Option<&Value>
+        ensures { specs.seen result ≡ specs.element self.now index }
+    {
         match self {
             Value::Array(items) => items.get(index),
             _ => None,
@@ -200,7 +243,9 @@ impl Value {
     }
 
     #[total]
-    pub fn at_mut(&mut self, index: usize) -> Option<&mut Value> {
+    pub fn at_mut(&mut self, index: usize) -> Option<&mut Value>
+        ensures { specs.LendsElement self index result }
+    {
         match self {
             Value::Array(items) => items.get_mut(index),
             _ => None,
@@ -239,106 +284,65 @@ impl Value {
 
     /// Moves the value out and leaves `null`.
     #[total]
-    pub fn take(&mut self) -> Value {
+    pub fn take(&mut self) -> Value
+        ensures taken { result ≡ self.old }
+        ensures left { self.new ≡ types.Null }
+    {
         std::mem::replace(self, Value::Null)
     }
 
-    /// Sorts the keys of every object in the tree, in byte order. Without recursion.
+    /// Sorts the keys of every object in the tree, in byte order. Recursion goes as deep as
+    /// the value nests, as dropping it does.
     pub fn sort_all_keys(&mut self) {
-        let mut pending: Vec<&mut Value> = Vec::new();
-        pending.push(self);
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::Object(map) => {
-                    map.sort_keys();
-                    for child in map.values_mut() {
-                        pending.push(child);
-                    }
+        match self {
+            Value::Object(map) => {
+                for child in map.values_mut() {
+                    child.sort_all_keys();
                 }
-                Value::Array(items) => {
-                    for child in items.as_mut_slice() {
-                        pending.push(child);
-                    }
-                }
-                _ => {}
+                map.sort_keys();
             }
+            Value::Array(items) => {
+                for child in items.as_mut_slice() {
+                    child.sort_all_keys();
+                }
+            }
+            _ => {}
         }
     }
 
     /// Whether two values are equal, as `serde_json`'s `==` with `preserve_order`: objects
-    /// ignore key order, numbers compare as [`Number::same`]. Without recursion.
-    pub fn equals(&self, other: &Value) -> bool {
-        let mut pending: Vec<(&Value, &Value)> = Vec::new();
-        pending.push((self, other));
-        while let Some((left, right)) = pending.pop() {
-            match (left, right) {
-                (Value::Null, Value::Null) => {}
-                (Value::Bool(a), Value::Bool(b)) => {
-                    if *a != *b {
-                        return false;
-                    }
-                }
-                (Value::Number(a), Value::Number(b)) => {
-                    if !a.same(b) {
-                        return false;
-                    }
-                }
-                (Value::String(a), Value::String(b)) => {
-                    if a.as_str() != b.as_str() {
-                        return false;
-                    }
-                }
-                (Value::Array(a), Value::Array(b)) => {
-                    if a.len() != b.len() {
-                        return false;
-                    }
-                    let mut index = 0;
-                    while index < a.len() && index < b.len() {
-                        pending.push((&a[index], &b[index]));
-                        index += 1;
-                    }
-                }
-                (Value::Object(a), Value::Object(b)) => {
-                    if !pair_entries(a, b, &mut pending) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
+    /// ignore key order, numbers compare as [`Number::same`]. Recursion goes as deep as the
+    /// values nest, as dropping them does.
+    pub fn equals(&self, other: &Value) -> bool
+        ensures { result ≡ specs.same_value self.now other.now }
+    {
+        match (self, other) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => *a == *b,
+            (Value::Number(a), Value::Number(b)) => a.same(b),
+            (Value::String(a), Value::String(b)) => a.as_str() == b.as_str(),
+            (Value::Array(a), Value::Array(b)) => items_equal(self, a.as_slice(), b.as_slice()),
+            (Value::Object(a), Value::Object(b)) => a.equals(b),
+            _ => false,
         }
-        true
     }
 }
 
-/// Queues the values of two maps' equal keys for comparison, or says that their keys
-/// differ. Keys are unique and the lengths agree, so matching each of `a`'s keys in `b`
-/// shows that the two sets of keys are the same.
-fn pair_entries<'a>(a: &'a Map, b: &'a Map, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+/// Whether two arrays' elements are equal, in order. `whole` is the first array, for the
+/// recursion's measure.
+fn items_equal(whole: &Value, a: &[Value], b: &[Value]) -> bool
+    requires { specs.IsArrayOf whole.now a.now }
+    ensures { result ≡ specs.same_list a.now b.now }
+{
     if a.len() != b.len() {
         return false;
     }
-    let keys = a.keys();
-    let values = a.values();
     let mut index = 0;
-    while index < keys.len() && index < values.len() {
-        match b.get(keys[index].as_str()) {
-            Some(theirs) => pending.push((&values[index], theirs)),
-            None => return false,
-        }
-        index += 1;
-    }
-    true
-}
-
-pub(crate) fn maps_equal(a: &Map, b: &Map) -> bool {
-    let mut pending: Vec<(&Value, &Value)> = Vec::new();
-    if !pair_entries(a, b, &mut pending) {
-        return false;
-    }
-    while let Some((left, right)) = pending.pop() {
-        if !left.equals(right) {
+    while index < a.len() && index < b.len() {
+        if !a[index].equals(&b[index]) {
             return false;
         }
+        index += 1;
     }
     true
 }
@@ -440,6 +444,8 @@ impl Index<usize> for Value {
 }
 
 impl From<()> for Value {
+    ghost from_gives = { λ _ value. value ≡ types.Null };
+
     #[total]
     fn from(_unit: ()) -> Value {
         Value::Null
@@ -447,6 +453,8 @@ impl From<()> for Value {
 }
 
 impl From<bool> for Value {
+    ghost from_gives = { λ flag value. value ≡ types.Bool flag };
+
     #[total]
     fn from(value: bool) -> Value {
         Value::Bool(value)
@@ -454,6 +462,8 @@ impl From<bool> for Value {
 }
 
 impl From<Number> for Value {
+    ghost from_gives = { λ number value. value ≡ types.Number number };
+
     #[total]
     fn from(value: Number) -> Value {
         Value::Number(value)
@@ -461,6 +471,8 @@ impl From<Number> for Value {
 }
 
 impl From<u64> for Value {
+    ghost from_gives = { λ n value. specs.value_u64 value ≡ Some n };
+
     #[total]
     fn from(value: u64) -> Value {
         Value::Number(Number::from(value))
@@ -468,6 +480,8 @@ impl From<u64> for Value {
 }
 
 impl From<i64> for Value {
+    ghost from_gives = { λ n value. specs.value_i64 value ≡ Some n };
+
     #[total]
     fn from(value: i64) -> Value {
         Value::Number(Number::from(value))
@@ -475,6 +489,8 @@ impl From<i64> for Value {
 }
 
 impl From<u32> for Value {
+    ghost from_gives = { λ n value. specs.value_u64 value ≡ Some n };
+
     #[total]
     fn from(value: u32) -> Value {
         Value::Number(Number::from(value))
@@ -482,6 +498,8 @@ impl From<u32> for Value {
 }
 
 impl From<i32> for Value {
+    ghost from_gives = { λ n value. specs.value_i64 value ≡ Some n };
+
     #[total]
     fn from(value: i32) -> Value {
         Value::Number(Number::from(value))
@@ -489,6 +507,8 @@ impl From<i32> for Value {
 }
 
 impl From<usize> for Value {
+    ghost from_gives = { λ n value. specs.value_u64 value ≡ Some n };
+
     #[total]
     fn from(value: usize) -> Value {
         Value::Number(Number::from(value))
@@ -497,6 +517,8 @@ impl From<usize> for Value {
 
 /// A NaN or an infinity becomes `null`, as in `serde_json`.
 impl From<f64> for Value {
+    ghost from_gives = { specs.IsFloatValue };
+
     #[total]
     fn from(value: f64) -> Value {
         match Number::from_f64(value) {
@@ -507,12 +529,16 @@ impl From<f64> for Value {
 }
 
 impl From<&str> for Value {
+    ghost from_gives = { λ text value. value ≡ types.String text.now };
+
     fn from(value: &str) -> Value {
         Value::String(String::from(value))
     }
 }
 
 impl From<String> for Value {
+    ghost from_gives = { λ text value. value ≡ types.String text };
+
     #[total]
     fn from(value: String) -> Value {
         Value::String(value)
@@ -520,12 +546,16 @@ impl From<String> for Value {
 }
 
 impl From<&String> for Value {
+    ghost from_gives = { λ text value. value ≡ types.String text.now };
+
     fn from(value: &String) -> Value {
         Value::String(value.clone())
     }
 }
 
 impl From<Map> for Value {
+    ghost from_gives = { λ map value. value ≡ types.Object map };
+
     #[total]
     fn from(value: Map) -> Value {
         Value::Object(value)
@@ -533,6 +563,8 @@ impl From<Map> for Value {
 }
 
 impl<T: Into<Value> + Drop> From<Vec<T>> for Value {
+    ghost from_gives = { λ _ whole. specs.is_array whole ≡ true };
+
     fn from(items: Vec<T>) -> Value {
         let mut out: Vec<Value> = Vec::with_capacity(items.len());
         for item in items {
@@ -544,6 +576,8 @@ impl<T: Into<Value> + Drop> From<Vec<T>> for Value {
 
 /// `None` becomes `null`.
 impl<T: Into<Value>> From<Option<T>> for Value {
+    ghost from_gives = { specs.OptionGives T-Into.into_gives };
+
     fn from(value: Option<T>) -> Value {
         match value {
             Some(inner) => inner.into(),

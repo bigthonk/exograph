@@ -1,0 +1,207 @@
+-- Equality: the loops match `specs.same_list` and `specs.same_fields` an element at a time.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Equality ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_json_rt.crate.proofs.Maps use values-fields
+from Rattle.exo_json_rt.crate.proofs.Printing use back-view, map-values-size
+from Rattle.exo_json_rt.crate.proofs.Sizes use in_vector
+from Rattle.exo_json_rt.specs use
+    keys_of, lookup, map_size, same_fields, same_list, same_map, same_value, seen, size, sizes, values_of
+from Rattle.exo_json_rt.contracts use map-Map-make-Map
+from Rattle.exo_json_rt.types use make, map-Map as Map, value-Value as Value, value-Value-list-back
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, Option-elim, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use eqb
+
+-- An index within a list has an element there.
+mod _ {A : Type 0} where
+  pub element-exists : (list : List A) (i : ℕ) → i < length list → (x : A) × (get_elem? list i ≡ some x)
+  element-exists [] _ inside = absurd (omega only inside)
+  element-exists (x ∷ _) zero _ = (x, refl)
+  element-exists (_ ∷ rest) (suc i) inside = element-exists rest i (omega only inside)
+
+pub and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+-- Lists of different lengths are never equal.
+pub same_list-length : (a b : List Value) → (length a ≡ length b → ⊥) → same_list a b ≡ false
+same_list-length [] [] differ = absurd (differ refl)
+same_list-length [] (_ ∷ _) _ = refl
+same_list-length (_ ∷ _) [] _ = refl
+same_list-length (x ∷ a) (y ∷ b) differ =
+    ap (λ r. same_value x y && r) (same_list-length a b (λ e. differ (ap suc e))) ∙ and-false (same_value x y)
+
+-- Equal lists compare their first elements, then the rest.
+pub same_list-step : (a b : List Value) (i : ℕ) {x y : Value} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → same_list (drop i a) (drop i b) ≡ (same_value x y && same_list (drop (i + 1) a) (drop (i + 1) b))
+same_list-step a b i {x} {y} at_a at_b =
+    let rest = same_value x y && same_list (drop (i + 1) a) (drop (i + 1) b) in
+    subst (λ l. same_list l (drop i b) ≡ rest) (sym (drop_next a i at_a))
+      (subst (λ l. same_list (x ∷ drop (i + 1) a) l ≡ rest) (sym (drop_next b i at_b)) refl)
+
+-- A map's fields compare the first key's value in the other map, then the rest.
+pub same_fields-step : (keys : List (List ℕ)) (values : List Value) (other : Map) (i : ℕ) {key : List ℕ} {value : Value}
+    → get_elem? keys i ≡ some key → get_elem? values i ≡ some value
+    → same_fields (drop i keys) (value-Value-list-back (drop i values)) other
+      ≡ (Option-elim (lookup other key) false (λ theirs. same_value value theirs)
+         && same_fields (drop (i + 1) keys) (value-Value-list-back (drop (i + 1) values)) other)
+same_fields-step keys values other i {key} {value} at_key at_value =
+    let rest = Option-elim (lookup other key) false (λ theirs. same_value value theirs)
+      && same_fields (drop (i + 1) keys) (value-Value-list-back (drop (i + 1) values)) other in
+    subst (λ l. same_fields l (value-Value-list-back (drop i values)) other ≡ rest) (sym (drop_next keys i at_key))
+      (subst (λ l. same_fields (key ∷ drop (i + 1) keys) (value-Value-list-back l) other ≡ rest)
+        (sym (drop_next values i at_value)) refl)
+
+-- `same_map` by the map's keys and values.
+pub same_map-fields : (map other : Map) → same_map map other
+    ≡ (eqb (length (keys_of map)) (length (keys_of other))
+       && same_fields (keys_of map) (value-Value-list-back (values_of map)) other)
+same_map-fields (make keys values) other =
+    ap (λ vs. eqb (length keys) (length (keys_of other)) && same_fields keys vs other) (sym (back-view values))
+
+pub value-items_equal-returns-then-len-len {𝓁} : needs.value-items_equal-returns-then-len-len-goal {𝓁}
+value-items_equal-returns-then-len-len known =
+    sym (same_list-length known.args.a.now known.args.b.now
+      (λ e. known.if-len-len.is (known.len.ensures.value ∙ e ∙ sym known.len-2.ensures.value)))
+
+pub value-items_equal-equals-smaller {𝓁} : needs.value-items_equal-equals-smaller-goal {𝓁}
+value-items_equal-equals-smaller known _ =
+    let smaller = in_vector known.args.a.now known.loop-index.index known.element-a.value known.element-a.is in
+    let whole = ap size known.requires in
+    omega only (smaller, whole)
+
+pub value-items_equal-returns-then-not-equals {𝓁} : needs.value-items_equal-returns-then-not-equals-goal {𝓁}
+value-items_equal-returns-then-not-equals known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-index.index in
+    let differs : same_value known.element-a.value known.element-b.value ≡ false =
+      sym known.equals.ensures.value ∙ known.if-not-equals.is in
+    sym (known.loop-index.invariant.2 ∙ same_list-step a b i known.element-a.is known.element-b.is
+      ∙ ap (λ c. c && same_list (drop (i + 1) a) (drop (i + 1) b)) differs)
+
+pub value-items_equal-loop-index-preserved {𝓁} : needs.value-items_equal-loop-index-preserved-goal {𝓁}
+value-items_equal-loop-index-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-index.index in
+    let next_is : known.index.result ≡ i + 1 = known.index.is in
+    let agrees : same_value known.element-a.value known.element-b.value ≡ true =
+      sym known.equals.ensures.value ∙ known.if-not-equals.is in
+    let rest = same_list-step a b i known.element-a.is known.element-b.is
+      ∙ ap (λ c. c && same_list (drop (i + 1) a) (drop (i + 1) b)) agrees in
+    let longer : i < length a = omega only (known.if-index-len.is, known.len-3.ensures.value) in
+    (subst (λ n. n ≤ length a) (sym next_is) (omega only longer),
+     known.loop-index.invariant.1,
+     subst (λ n. same_list a b ≡ same_list (drop n a) (drop n b)) (sym next_is) (known.loop-index.invariant.2 ∙ rest))
+
+-- What the loop knows about the entry at `index`: its key, its value and what `get` found.
+pub map-entry-facts {𝓁} : (map other : Map) (keys : List (List ℕ)) (values : List Value) (i : ℕ)
+    (key_slice : List (List ℕ)) (value_slice : List Value) {key : List ℕ} {value : Value}
+    (text : List ℕ) (found : Option Value)
+    → map ≡ map-Map-make-Map {𝓁} keys values
+    → key_slice ≡ keys → get_elem? key_slice i ≡ some key
+    → value_slice ≡ values → get_elem? value_slice i ≡ some value
+    → text ≡ key → found ≡ lookup other text
+    → same_fields (drop i (keys_of map)) (value-Value-list-back (drop i (values_of map))) other
+      ≡ (Option-elim found false (λ theirs. same_value value theirs)
+         && same_fields (drop (i + 1) (keys_of map)) (value-Value-list-back (drop (i + 1) (values_of map))) other)
+map-entry-facts map other keys values i key_slice value_slice {key} {value} text found is ks k vs v t f =
+    let keys_is : keys_of map ≡ keys = ap keys_of is in
+    let values_is : values_of map ≡ values = values-fields {𝓁} map keys values is in
+    let at_key : get_elem? (keys_of map) i ≡ some key =
+      subst (λ l. get_elem? l i ≡ some key) (ks ∙ sym keys_is) k in
+    let at_value : get_elem? (values_of map) i ≡ some value =
+      subst (λ l. get_elem? l i ≡ some value) (vs ∙ sym values_is) v in
+    let looked : found ≡ lookup other key = f ∙ ap (lookup other) t in
+    same_fields-step (keys_of map) (values_of map) other i at_key at_value
+      ∙ ap (λ o. Option-elim o false (λ theirs. same_value value theirs)
+               && same_fields (drop (i + 1) (keys_of map)) (value-Value-list-back (drop (i + 1) (values_of map))) other)
+           (sym looked)
+
+pub map-impl-Map-equals-equals-smaller {𝓁} : needs.map-impl-Map-equals-equals-smaller-goal {𝓁}
+map-impl-Map-equals-equals-smaller known _ =
+    let values_slice : known.deref-in-Some.result.now ≡ known.fields_of-self.values = known.deref-in-Some.ensures.value in
+    let at : get_elem? known.fields_of-self.values known.loop-index.index ≡ some known.element-value-2.value =
+      subst (λ l. get_elem? l known.loop-index.index ≡ some known.element-value-2.value) values_slice known.element-value-2.is in
+    let smaller = in_vector known.fields_of-self.values known.loop-index.index known.element-value-2.value at in
+    let whole = ap map_size known.fields_of-self.is in
+    omega only (smaller, whole)
+
+pub map-impl-Map-equals-returns-then-not-equals {𝓁} : needs.map-impl-Map-equals-returns-then-not-equals-goal {𝓁}
+unfolding Option-elim
+map-impl-Map-equals-returns-then-not-equals known =
+    let map = known.args.self.now in
+    let other = known.args.other.now in
+    let i = known.loop-index.index in
+    let step = map-entry-facts {𝓁} map other known.fields_of-self.keys known.fields_of-self.values i
+      known.deref.result.now known.deref-in-Some.result.now known.as_str.result.now (seen known.get.result)
+      known.fields_of-self.is known.deref.ensures.value known.element-value.is
+      known.deref-in-Some.ensures.value known.element-value-2.is known.as_str.ensures.value known.get.ensures.value in
+    let differs : same_value known.element-value-2.value known.in-Some.field-0.now ≡ false =
+      sym known.equals.ensures.value ∙ known.if-not-equals.is in
+    let rest = same_fields (drop (i + 1) (keys_of map)) (value-Value-list-back (drop (i + 1) (values_of map))) other in
+    let lengths = eqb (length (keys_of map)) (length (keys_of other)) in
+    let none_left : Option-elim (seen known.get.result) false (λ theirs. same_value known.element-value-2.value theirs) ≡ false =
+      ap (λ o. Option-elim o false (λ theirs. same_value known.element-value-2.value theirs)) (ap seen known.in-Some.is) ∙ differs in
+    sym (same_map-fields map other ∙ ap (λ r. lengths && r) (known.loop-index.invariant.1 ∙ step ∙ ap (λ c. c && rest) none_left)
+      ∙ and-false lengths)
+
+pub map-impl-Map-equals-returns-in-None {𝓁} : needs.map-impl-Map-equals-returns-in-None-goal {𝓁}
+unfolding Option-elim
+map-impl-Map-equals-returns-in-None known =
+    let map = known.args.self.now in
+    let other = known.args.other.now in
+    let i = known.loop-index.index in
+    let missing : lookup other known.as_str.result.now ≡ none = sym known.get.ensures.value ∙ ap seen known.in-None.is in
+    let keys_is : keys_of map ≡ known.fields_of-self.keys = ap keys_of known.fields_of-self.is in
+    let values_is : values_of map ≡ known.fields_of-self.values =
+      values-fields {𝓁} map known.fields_of-self.keys known.fields_of-self.values known.fields_of-self.is in
+    let values_long : i < length known.fields_of-self.values =
+      omega only (known.if-index-len-then-index-len.is, known.len-then-index-len.ensures.value) in
+    let at_key : get_elem? (keys_of map) i ≡ some known.element-value.value =
+      let slice : known.deref.result.now ≡ known.fields_of-self.keys = known.deref.ensures.value in
+      subst (λ l. get_elem? l i ≡ some known.element-value.value) (slice ∙ sym keys_is) known.element-value.is in
+    let key_is : known.as_str.result.now ≡ known.element-value.value = known.as_str.ensures.value in
+    let there = element-exists (values_of map) i (subst (λ l. i < length l) (sym values_is) values_long) in
+    let lengths = eqb (length (keys_of map)) (length (keys_of other)) in
+    let rest = same_fields (drop (i + 1) (keys_of map)) (value-Value-list-back (drop (i + 1) (values_of map))) other in
+    let none_left : Option-elim (lookup other known.element-value.value) false (λ theirs. same_value there.0 theirs) ≡ false =
+      ap (λ o. Option-elim o false (λ theirs. same_value there.0 theirs)) (ap (lookup other) (sym key_is) ∙ missing) in
+    sym (same_map-fields map other
+      ∙ ap (λ r. lengths && r)
+          (known.loop-index.invariant.1 ∙ same_fields-step (keys_of map) (values_of map) other i at_key there.1
+            ∙ ap (λ c. c && rest) none_left)
+      ∙ and-false lengths)
+
+pub map-impl-Map-equals-loop-index-preserved {𝓁} : needs.map-impl-Map-equals-loop-index-preserved-goal {𝓁}
+unfolding Option-elim
+map-impl-Map-equals-loop-index-preserved known =
+    let map = known.args.self.now in
+    let other = known.args.other.now in
+    let i = known.loop-index.index in
+    let next_is : known.index.result ≡ i + 1 = known.index.is in
+    let step = map-entry-facts {𝓁} map other known.fields_of-self.keys known.fields_of-self.values i
+      known.deref.result.now known.deref-in-Some.result.now known.as_str.result.now (seen known.get.result)
+      known.fields_of-self.is known.deref.ensures.value known.element-value.is
+      known.deref-in-Some.ensures.value known.element-value-2.is known.as_str.ensures.value known.get.ensures.value in
+    let agrees : same_value known.element-value-2.value known.in-Some.field-0.now ≡ true =
+      sym known.equals.ensures.value ∙ known.if-not-equals.is in
+    let rest = same_fields (drop (i + 1) (keys_of map)) (value-Value-list-back (drop (i + 1) (values_of map))) other in
+    let found : Option-elim (seen known.get.result) false (λ theirs. same_value known.element-value-2.value theirs) ≡ true =
+      ap (λ o. Option-elim o false (λ theirs. same_value known.element-value-2.value theirs)) (ap seen known.in-Some.is) ∙ agrees in
+    let keys_is : keys_of map ≡ known.fields_of-self.keys = ap keys_of known.fields_of-self.is in
+    let longer : i < length (keys_of map) =
+      subst (λ l. i < length l) (sym keys_is) (omega only (known.if-index-len.is, known.len-3.ensures.value)) in
+    (subst (λ n. n ≤ length (keys_of map)) (sym next_is) (omega only longer),
+     subst (λ n. same_fields (keys_of map) (value-Value-list-back (values_of map)) other
+                 ≡ same_fields (drop n (keys_of map)) (value-Value-list-back (drop n (values_of map))) other)
+       (sym next_is) (known.loop-index.invariant.1 ∙ step ∙ ap (λ c. c && rest) found))

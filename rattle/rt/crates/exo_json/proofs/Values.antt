@@ -1,0 +1,123 @@
+-- What a value's accessors give.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Values ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.crate.proofs.Maps use gets-seen
+from Rattle.core.specs.Sequences.Slice use GetsOr, IsKept, LendsAt
+from Rattle.exo_json_rt.contracts use value-Value-make-Array, value-Value-make-Object
+from Rattle.exo_json_rt.specs use LendsElement, LendsMember, LendsValue, element, member, seen
+from Rattle.exo_json_rt.types use map-Map as Map, value-Value as Value, value-Value-list-view-back
+from RattleOwnership.References use MutValue
+from std.List use List
+from std.Option use Option, none, some
+from Prim.Native.Nat use ◌<◌, ◌≤◌
+from native.List use get_elem?, get_elem?-eq-none, length, set
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub value-impl-Value-at-returns {𝓁} : needs.value-impl-Value-at-returns-goal {𝓁}
+value-impl-Value-at-returns known =
+    let index = known.args.index in
+    let at = λ (v : Value). element v index in
+    elim known.match-self.branch [
+      | inl way ↦
+          let items = way.in-Array.field-0 in
+          let whole : element known.args.self.now index ≡ get_elem? items index =
+            ap at way.in-Array.is ∙ ap (λ l. get_elem? l index) (value-Value-list-view-back items) in
+          let slice : way.deref.result.now ≡ items = way.deref.ensures.value in
+          ap seen way.value-is ∙ gets-seen way.deref.result.now index way.get.result way.get.ensures.value
+            ∙ ap (λ l. get_elem? l index) slice ∙ sym whole
+      | inr way ↦
+          ap seen way.value-is ∙ elim way.in_default.is [
+            | inl c ↦ sym (ap at c.is)
+            | inr c ↦ elim c [
+                | inl c ↦ sym (ap at c.is)
+                | inr c ↦ elim c [
+                    | inl c ↦ sym (ap at c.is)
+                    | inr c ↦ elim c [ | inl c ↦ sym (ap at c.is) | inr c ↦ sym (ap at c.is) ]
+                  ]
+              ]
+          ]
+    ]
+
+-- What `Value::get_mut` lends, from what the map lends.
+pub lends-member {𝓁} : (value : MutValue Value) (key : List ℕ) (map : MutValue Map) (result : Option (MutValue Value))
+    → value.old ≡ value-Value-make-Object {𝓁} map.old
+    → value.new ≡ value-Value-make-Object {𝓁} map.new
+    → LendsValue map key result
+    → LendsMember value key result
+lends-member value key map none old new lends =
+    (ap (λ v. member v key) old ∙ lends.0, new ∙ ap (value-Value-make-Object {𝓁}) lends.1 ∙ sym old)
+lends-member value key map (some part) old new lends = (map, old, new, lends)
+
+pub value-impl-Value-get_mut-returns {𝓁} : needs.value-impl-Value-get_mut-returns-goal {𝓁}
+value-impl-Value-get_mut-returns known =
+    let key = known.args.key.now in
+    let get = λ (v : Value). member v key in
+    elim known.match-self.branch [
+      | inl way ↦
+          let map : MutValue Map = record { old = way.in-Object.field-0; new = way.borrow-map.new } in
+          subst (λ r. LendsMember known.args.self key r) (sym way.value-is)
+            (lends-member {𝓁} known.args.self key map way.get_mut.result way.in-Object.is
+              (known.end-self ∙ way.self-is) way.get_mut.ensures.value)
+      | inr way ↦
+          let missing : member known.args.self.old key ≡ none = elim way.in_default.is [
+            | inl c ↦ ap get c.is
+            | inr c ↦ elim c [
+                | inl c ↦ ap get c.is
+                | inr c ↦ elim c [
+                    | inl c ↦ ap get c.is
+                    | inr c ↦ elim c [ | inl c ↦ ap get c.is | inr c ↦ ap get c.is ]
+                  ]
+              ]
+          ] in
+          subst (λ r. LendsMember known.args.self key r) (sym way.value-is) (missing, known.end-self ∙ way.self-is)
+    ]
+
+-- What `Value::at_mut` lends, from what the slice lends.
+pub lends-element {𝓁} : (value : MutValue Value) (index : ℕ) (items new_items : List Value)
+    (slice : MutValue (List Value)) (result : Option (MutValue Value))
+    → value.old ≡ value-Value-make-Array {𝓁} items
+    → value.new ≡ value-Value-make-Array {𝓁} new_items
+    → slice.old ≡ items
+    → slice.new ≡ new_items
+    → GetsOr (index < length slice.old) (λ part. LendsAt slice index part) (IsKept slice) result
+    → LendsElement value index result
+lends-element value index items new_items slice none old new slice_old slice_new got =
+    let short : length items ≤ index = subst (λ l. length l ≤ index) slice_old (omega only got.0) in
+    let whole : element value.old index ≡ get_elem? items index =
+      ap (λ v. element v index) old ∙ ap (λ l. get_elem? l index) (value-Value-list-view-back items) in
+    let kept : new_items ≡ items = sym slice_new ∙ got.1 ∙ slice_old in
+    (whole ∙ get_elem?-eq-none items short, new ∙ ap (value-Value-make-Array {𝓁}) kept ∙ sym old)
+lends-element value index items new_items slice (some part) old new slice_old slice_new got =
+    let lent = got.1 in
+    (items, old,
+     subst (λ l. get_elem? l index ≡ some part.old) slice_old lent.0,
+     new ∙ ap (value-Value-make-Array {𝓁}) (sym slice_new ∙ lent.1 ∙ ap (λ l. set l index part.new) slice_old))
+
+pub value-impl-Value-at_mut-returns {𝓁} : needs.value-impl-Value-at_mut-returns-goal {𝓁}
+value-impl-Value-at_mut-returns known =
+    let index = known.args.index in
+    let at = λ (v : Value). element v index in
+    elim known.match-self.branch [
+      | inl way ↦
+          subst (λ r. LendsElement known.args.self index r) (sym way.value-is)
+            (lends-element {𝓁} known.args.self index way.in-Array.field-0 way.borrow-items.new way.deref_mut.result
+              way.get_mut.result way.in-Array.is (known.end-self ∙ way.self-is)
+              way.deref_mut.ensures.before way.deref_mut.ensures.after way.get_mut.ensures.value)
+      | inr way ↦
+          let missing : element known.args.self.old index ≡ none = elim way.in_default.is [
+            | inl c ↦ ap at c.is
+            | inr c ↦ elim c [
+                | inl c ↦ ap at c.is
+                | inr c ↦ elim c [
+                    | inl c ↦ ap at c.is
+                    | inr c ↦ elim c [ | inl c ↦ ap at c.is | inr c ↦ ap at c.is ]
+                  ]
+              ]
+          ] in
+          subst (λ r. LendsElement known.args.self index r) (sym way.value-is) (missing, known.end-self ∙ way.self-is)
+    ]

@@ -1,12 +1,12 @@
 //! Printing, byte for byte as `serde_json` does: compact, or pretty with two spaces.
-//! The printer keeps its own stack, so a deep value never uses the call stack.
+//! The printer recurses once per level of nesting, as dropping a value does.
 
 use crate::value::Value;
 
 /// Compact JSON, with no whitespace.
 pub fn to_string(value: &Value) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, false);
+    write_value(&mut out, value, false, 0);
     out
 }
 
@@ -19,81 +19,23 @@ pub fn to_vec(value: &Value) -> Vec<u8> {
 /// arrays and objects print as `[]` and `{}`.
 pub fn to_string_pretty(value: &Value) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, true);
+    write_value(&mut out, value, true, 0);
     out
 }
 
 /// Appends compact JSON to `out`.
 pub fn write_compact(out: &mut String, value: &Value) {
-    write_value(out, value, false);
+    write_value(out, value, false, 0);
 }
 
 /// Appends pretty JSON to `out`.
 pub fn write_pretty(out: &mut String, value: &Value) {
-    write_value(out, value, true);
+    write_value(out, value, true, 0);
 }
 
-/// A container being printed, and how many of its elements have been.
-#[derive(Clone, Copy)]
-enum Frame<'a> {
-    Array(&'a [Value], usize),
-    Object(&'a [String], &'a [Value], usize),
-}
-
-fn write_value(out: &mut String, root: &Value, pretty: bool) {
-    let mut stack: Vec<Frame> = Vec::new();
-    let mut pending: Option<&Value> = Some(root);
-    loop {
-        if let Some(value) = pending {
-            if let Some(frame) = write_start(out, value) {
-                stack.push(frame);
-            }
-            pending = None;
-        }
-        let depth = stack.len();
-        let frame = match stack.pop() {
-            Some(frame) => frame,
-            None => return,
-        };
-        match frame {
-            Frame::Array(items, done) => {
-                if done < items.len() {
-                    if done > 0 {
-                        out.push(',');
-                    }
-                    write_break(out, pretty, depth);
-                    pending = Some(&items[done]);
-                    stack.push(Frame::Array(items, done + 1));
-                } else {
-                    write_break(out, pretty, stack.len());
-                    out.push(']');
-                }
-            }
-            Frame::Object(keys, values, done) => {
-                if done < keys.len() && done < values.len() {
-                    if done > 0 {
-                        out.push(',');
-                    }
-                    write_break(out, pretty, depth);
-                    write_escaped(out, keys[done].as_str());
-                    out.push(':');
-                    if pretty {
-                        out.push(' ');
-                    }
-                    pending = Some(&values[done]);
-                    stack.push(Frame::Object(keys, values, done + 1));
-                } else {
-                    write_break(out, pretty, stack.len());
-                    out.push('}');
-                }
-            }
-        }
-    }
-}
-
-/// Prints a scalar or an empty container whole. For any other container prints its
-/// opening bracket and returns the frame to walk.
-fn write_start<'a>(out: &mut String, value: &'a Value) -> Option<Frame<'a>> {
+/// Appends `value` at nesting level `depth`. Recursion goes as deep as the value nests,
+/// as dropping or cloning it does; the parser bounds that depth.
+fn write_value(out: &mut String, value: &Value, pretty: bool, depth: usize) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => {
@@ -105,24 +47,60 @@ fn write_start<'a>(out: &mut String, value: &'a Value) -> Option<Frame<'a>> {
         }
         Value::Number(number) => number.write(out),
         Value::String(text) => write_escaped(out, text.as_str()),
-        Value::Array(items) => {
-            if items.is_empty() {
-                out.push_str("[]");
-            } else {
-                out.push('[');
-                return Some(Frame::Array(items.as_slice(), 0));
-            }
-        }
-        Value::Object(map) => {
-            if map.is_empty() {
-                out.push_str("{}");
-            } else {
-                out.push('{');
-                return Some(Frame::Object(map.keys(), map.values(), 0));
-            }
-        }
+        Value::Array(items) => write_items(out, value, items.as_slice(), pretty, depth),
+        Value::Object(map) => write_fields(out, value, map.keys(), map.values(), pretty, depth),
     }
-    None
+}
+
+/// An array's elements, in brackets. `whole` is the array, for the recursion's measure.
+fn write_items(out: &mut String, whole: &Value, items: &[Value], pretty: bool, depth: usize)
+    requires { specs.IsArrayOf whole.now items.now }
+{
+    if items.is_empty() {
+        out.push_str("[]");
+        return;
+    }
+    out.push('[');
+    let inner = depth.saturating_add(1);
+    let mut index = 0;
+    while index < items.len() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_break(out, pretty, inner);
+        write_value(out, &items[index], pretty, inner);
+        index += 1;
+    }
+    write_break(out, pretty, depth);
+    out.push(']');
+}
+
+/// An object's fields, in braces. `whole` is the object, for the recursion's measure.
+fn write_fields(out: &mut String, whole: &Value, keys: &[String], values: &[Value], pretty: bool, depth: usize)
+    requires { specs.IsObjectOf whole.now values.now }
+{
+    if keys.is_empty() {
+        out.push_str("{}");
+        return;
+    }
+    out.push('{');
+    let inner = depth.saturating_add(1);
+    let mut index = 0;
+    while index < keys.len() && index < values.len() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_break(out, pretty, inner);
+        write_escaped(out, keys[index].as_str());
+        out.push(':');
+        if pretty {
+            out.push(' ');
+        }
+        write_value(out, &values[index], pretty, inner);
+        index += 1;
+    }
+    write_break(out, pretty, depth);
+    out.push('}');
 }
 
 /// In pretty output, a newline and `depth` levels of indentation.

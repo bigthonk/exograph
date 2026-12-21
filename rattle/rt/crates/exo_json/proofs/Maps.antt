@@ -1,0 +1,227 @@
+-- What a map's accessors give: lemmas about `specs.index_of`, `specs.lookup` and the rest.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Maps ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Sequences.Slice use Gets, GetsOr, HasAt, IsKept, LendsAt
+from Rattle.exo_json_rt.specs use
+    LendsValue, entries_from, index_of, keys_of, map_of, next, pair_of, pairs, seen, seen_pair, shifted, value_at, values_of
+from Rattle.exo_json_rt.types use map-Map as Map, value-Value as Value, value-Value-list-view-back
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_json_rt.contracts use map-Map-make-Map
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, get_elem?, get_elem?-eq-none, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+
+-- Moving on past one more key.
+pub shifted-next : (by : ℕ) (found : Option ℕ) → shifted by (next found) ≡ shifted (by + 1) found
+shifted-next _ none = refl
+shifted-next by (some index) = let same : by + (index + 1) ≡ by + 1 + index = omega in ap some same
+
+-- The key at `index` matches: the lookup stops there.
+pub index-found : (keys : List (List ℕ)) (index : ℕ) (key : List ℕ) {first : List ℕ}
+    → get_elem? keys index ≡ some first → text_eq first key ≡ true
+    → shifted index (index_of key (drop index keys)) ≡ some index
+index-found keys index key {first} found matches =
+    let here : shifted index (index_of key (first ∷ drop (index + 1) keys)) ≡ some index =
+      subst (λ b. shifted index (cond b (some 0) (next (index_of key (drop (index + 1) keys)))) ≡ some index)
+        (sym matches) (let same : index + 0 ≡ index = omega in ap some same) in
+    subst (λ rest. shifted index (index_of key rest) ≡ some index) (sym (drop_next keys index found)) here
+
+-- The key at `index` differs: the lookup goes on past it.
+pub index-passed : (keys : List (List ℕ)) (index : ℕ) (key : List ℕ) {first : List ℕ}
+    → get_elem? keys index ≡ some first → text_eq first key ≡ false
+    → shifted index (index_of key (drop index keys)) ≡ shifted (index + 1) (index_of key (drop (index + 1) keys))
+index-passed keys index key {first} found differs =
+    let later = index_of key (drop (index + 1) keys) in
+    let here : shifted index (index_of key (first ∷ drop (index + 1) keys)) ≡ shifted (index + 1) later =
+      subst (λ b. shifted index (cond b (some 0) (next later)) ≡ shifted (index + 1) later)
+        (sym differs) (shifted-next index later) in
+    subst (λ rest. shifted index (index_of key rest) ≡ shifted (index + 1) later) (sym (drop_next keys index found)) here
+
+pub map-impl-Map-position-returns-then-eq {𝓁} : needs.map-impl-Map-position-returns-then-eq-goal {𝓁}
+map-impl-Map-position-returns-then-eq known =
+    let keys = keys_of known.args.self.now in
+    let slice : known.deref.result.now ≡ keys =
+      let raw : known.deref.result.now ≡ known.fields_of-self.keys = known.deref.ensures.value in
+      raw ∙ sym (ap keys_of known.fields_of-self.is) in
+    let found : get_elem? keys known.loop-index.index ≡ some known.element-value.value =
+      subst (λ l. get_elem? l known.loop-index.index ≡ some known.element-value.value) slice known.element-value.is in
+    let matches : text_eq known.element-value.value known.args.key.now ≡ true =
+      sym (known.eq.ensures.value ∙ ap (λ s. text_eq s known.args.key.now) known.as_str.ensures.value) ∙ known.if-eq.is in
+    sym (known.loop-index.invariant.1 ∙ index-found keys known.loop-index.index known.args.key.now found matches)
+
+pub map-impl-Map-position-loop-index-preserved {𝓁} : needs.map-impl-Map-position-loop-index-preserved-goal {𝓁}
+map-impl-Map-position-loop-index-preserved known =
+    let keys = keys_of known.args.self.now in
+    let index = known.loop-index.index in
+    let key = known.args.key.now in
+    let fields : keys ≡ known.fields_of-self.keys = ap keys_of known.fields_of-self.is in
+    let slice : known.deref.result.now ≡ keys =
+      let raw : known.deref.result.now ≡ known.fields_of-self.keys = known.deref.ensures.value in raw ∙ sym fields in
+    let found : get_elem? keys index ≡ some known.element-value.value =
+      subst (λ l. get_elem? l index ≡ some known.element-value.value) slice known.element-value.is in
+    let differs : text_eq known.element-value.value key ≡ false =
+      sym (known.eq.ensures.value ∙ ap (λ s. text_eq s key) known.as_str.ensures.value) ∙ known.if-eq.is in
+    let longer : index < length keys =
+      let n : known.len.result ≡ length known.fields_of-self.keys = known.len.ensures.value in
+      let m : length keys ≡ length known.fields_of-self.keys = ap length fields in
+      omega only (n, m, known.loop-index-test.is) in
+    let next_is : known.index.result ≡ index + 1 = known.index.is in
+    (subst (λ n. n ≤ length keys) (sym next_is) (omega only longer),
+     subst (λ n. index_of key keys ≡ shifted n (index_of key (drop n keys))) (sym next_is)
+       (known.loop-index.invariant.1 ∙ index-passed keys index key found differs))
+
+-- What `get` on a slice gives, as an option.
+mod _ {A : Type 0} where
+  pub gets-seen : (list : List A) (index : ℕ) (result : Option (RefValue A))
+      → Gets (index < length list) (λ part. HasAt list index part.now) result
+      → seen result ≡ get_elem? list index
+  gets-seen list index none got = sym (get_elem?-eq-none list (omega only got))
+  gets-seen list index (some part) got = sym got.1
+
+-- A map's values, from its fields.
+pub values-fields {𝓁} : (map : Map) (keys : List (List ℕ)) (values : List Value)
+    → map ≡ map-Map-make-Map {𝓁} keys values → values_of map ≡ values
+values-fields map keys values is = ap values_of is ∙ value-Value-list-view-back values
+
+pub map-impl-Map-get-returns {𝓁} : needs.map-impl-Map-get-returns-goal {𝓁}
+map-impl-Map-get-returns known =
+    let key = known.args.key.now in
+    let keys = keys_of known.args.self.now in
+    let vals = values_of known.args.self.now in
+    elim known.match-position.branch [
+      | inl way ↦
+          let i = way.in-Some.field-0 in
+          let back : vals ≡ way.fields_of-self.values =
+            values-fields {𝓁} known.args.self.now way.fields_of-self.keys way.fields_of-self.values way.fields_of-self.is in
+          let slice : way.deref.result.now ≡ vals =
+            let raw : way.deref.result.now ≡ way.fields_of-self.values = way.deref.ensures.value in raw ∙ sym back in
+          let at : index_of key keys ≡ some i = sym known.position.ensures.value ∙ way.in-Some.is in
+          let got = gets-seen way.deref.result.now i way.get.result way.get.ensures.value in
+          ap seen way.value-is ∙ got ∙ ap (λ l. get_elem? l i) slice ∙ ap (value_at vals) (sym at)
+      | inr way ↦
+          let at : index_of key keys ≡ none = sym known.position.ensures.value ∙ way.in-None.is in
+          ap seen way.value-is ∙ ap (value_at vals) (sym at)
+    ]
+
+-- An option of a pair, once both of its parts are known.
+pub pair-some : {k : Option (List ℕ)} {v : Option Value} {key : List ℕ} {value : Value}
+    → k ≡ some key → v ≡ some value → pair_of k v ≡ some (key , value)
+pair-some {k} {v} {key} {value} is_k is_v =
+    subst (λ o. pair_of o v ≡ some (key , value)) (sym is_k)
+      (subst (λ o. pair_of (some key) o ≡ some (key , value)) (sym is_v) refl)
+
+pub map-impl-Map-entry-returns {𝓁} : needs.map-impl-Map-entry-returns-goal {𝓁}
+map-impl-Map-entry-returns known =
+    let i = known.args.index in
+    let keys = keys_of known.args.self.now in
+    let vals = values_of known.args.self.now in
+    let key_slice : known.deref.result.now ≡ keys =
+      let raw : known.deref.result.now ≡ known.fields_of-self.keys = known.deref.ensures.value in
+      raw ∙ sym (ap keys_of known.fields_of-self.is) in
+    let value_slice : known.deref-2.result.now ≡ vals =
+      let raw : known.deref-2.result.now ≡ known.fields_of-self.values = known.deref-2.ensures.value in
+      raw ∙ sym (values-fields {𝓁} known.args.self.now known.fields_of-self.keys known.fields_of-self.values known.fields_of-self.is) in
+    let key_at : seen known.get.result ≡ get_elem? keys i =
+      gets-seen known.deref.result.now i known.get.result known.get.ensures.value ∙ ap (λ l. get_elem? l i) key_slice in
+    let value_at : seen known.get-2.result ≡ get_elem? vals i =
+      gets-seen known.deref-2.result.now i known.get-2.result known.get-2.ensures.value ∙ ap (λ l. get_elem? l i) value_slice in
+    elim known.after-match.branch [
+      | inl way ↦
+          let k : get_elem? keys i ≡ some way.in-Some.field-0.now = sym key_at ∙ ap seen way.in-Some.is in
+          let v : get_elem? vals i ≡ some way.in-Some-2.field-0.now = sym value_at ∙ ap seen way.in-Some-2.is in
+          let text : known.after-match.value ≡ some (way.as_str.result , way.in-Some-2.field-0) = way.value-is in
+          ap seen_pair text ∙ ap (λ s. some (s , way.in-Some-2.field-0.now)) way.as_str.ensures.value
+            ∙ sym (pair-some k v)
+      | inr way ↦
+          ap seen_pair way.value-is ∙ elim way.not-in-Some.branch [
+            | inl none_key ↦
+                let k : get_elem? keys i ≡ none = sym key_at ∙ ap seen none_key.in-None.is in
+                sym (subst (λ o. pair_of o (get_elem? vals i) ≡ none) (sym k) refl)
+            | inr none_value ↦
+                let k : get_elem? keys i ≡ some none_value.in-Some.field-0.now = sym key_at ∙ ap seen none_value.in-Some.is in
+                let v : get_elem? vals i ≡ none = sym value_at ∙ ap seen none_value.in-None-2.is in
+                sym (subst (λ o. pair_of o (get_elem? vals i) ≡ none) (sym k)
+                  (subst (λ o. pair_of (some none_value.in-Some.field-0.now) o ≡ none) (sym v) refl))
+          ]
+    ]
+
+-- What `get_mut` lends, from what the slice lends.
+pub lends-value {𝓁} : (map : MutValue Map) (key : List ℕ) (index : ℕ) (keys : List (List ℕ))
+    (values new_values : List Value) (slice : MutValue (List Value)) (result : Option (MutValue Value))
+    → map.old ≡ map-Map-make-Map {𝓁} keys values
+    → index_of key keys ≡ some index
+    → slice.old ≡ values
+    → slice.new ≡ new_values
+    → map.new ≡ map-Map-make-Map {𝓁} keys new_values
+    → GetsOr (index < length slice.old) (λ part. LendsAt slice index part) (IsKept slice) result
+    → LendsValue map key result
+lends-value map key index keys values new_values slice none old_is at slice_old slice_new new_is got =
+    let short : length values ≤ index = subst (λ l. length l ≤ index) slice_old (omega only got.0) in
+    let missing : get_elem? values index ≡ none = get_elem?-eq-none values short in
+    let keys_is : keys_of map.old ≡ keys = ap keys_of old_is in
+    let values_is : values_of map.old ≡ values = values-fields {𝓁} map.old keys values old_is in
+    let kept : new_values ≡ values = sym slice_new ∙ got.1 ∙ slice_old in
+    (subst (λ ks. value_at (values_of map.old) (index_of key ks) ≡ none) (sym keys_is)
+       (subst (λ vs. value_at vs (index_of key keys) ≡ none) (sym values_is)
+         (subst (λ found. value_at values found ≡ none) (sym at) missing)),
+     new_is ∙ ap (map-Map-make-Map {𝓁} keys) kept ∙ sym old_is)
+lends-value map key index keys values new_values slice (some part) old_is at slice_old slice_new new_is got =
+    let keys_is : keys_of map.old ≡ keys = ap keys_of old_is in
+    let values_is : values_of map.old ≡ values = values-fields {𝓁} map.old keys values old_is in
+    let lent = got.1 in
+    let found : get_elem? values index ≡ some part.old = subst (λ l. get_elem? l index ≡ some part.old) slice_old lent.0 in
+    let written : new_values ≡ set values index part.new =
+      sym slice_new ∙ lent.1 ∙ ap (λ l. set l index part.new) slice_old in
+    (index,
+     subst (λ ks. index_of key ks ≡ some index) (sym keys_is) at,
+     subst (λ vs. get_elem? vs index ≡ some part.old) (sym values_is) found,
+     new_is ∙ ap (map-Map-make-Map {𝓁} keys) written
+       ∙ sym (subst (λ vs. map_of (keys_of map.old) (set vs index part.new) ≡ map-Map-make-Map {𝓁} keys (set values index part.new))
+               (sym values_is) (ap (λ ks. map_of ks (set values index part.new)) keys_is)))
+
+pub map-impl-Map-get_mut-returns {𝓁} : needs.map-impl-Map-get_mut-returns-goal {𝓁}
+map-impl-Map-get_mut-returns known =
+    let key = known.args.key.now in
+    elim known.match-position.branch [
+      | inl way ↦
+          let at : index_of key way.fields_of-self.keys ≡ some way.in-Some.field-0 =
+            subst (λ ks. index_of key ks ≡ some way.in-Some.field-0) (ap keys_of way.fields_of-self.is)
+              (sym known.position.ensures.value ∙ way.in-Some.is) in
+          let lends = lends-value {𝓁} known.args.self key way.in-Some.field-0 way.fields_of-self.keys
+            way.fields_of-self.values way.borrow-deref_mut.new way.deref_mut.result way.get_mut.result
+            way.fields_of-self.is at way.deref_mut.ensures.before way.deref_mut.ensures.after
+            (known.end-self ∙ way.self-is) way.get_mut.ensures.value in
+          subst (λ r. LendsValue known.args.self key r) (sym way.value-is) lends
+      | inr way ↦
+          let at : index_of key (keys_of known.args.self.old) ≡ none = sym known.position.ensures.value ∙ way.in-None.is in
+          subst (λ r. LendsValue known.args.self key r) (sym way.value-is)
+            (subst (λ found. value_at (values_of known.args.self.old) found ≡ none) (sym at) refl,
+             known.end-self ∙ way.self-is)
+    ]
+
+-- One more entry: what `MapIter::next` yields and leaves.
+pub entries-step : (keys : List (List ℕ)) (values : List Value) (index : ℕ) {key : List ℕ} {value : Value}
+    → get_elem? keys index ≡ some key → get_elem? values index ≡ some value
+    → entries_from index keys values ≡ (key, value) ∷ entries_from (index + 1) keys values
+entries-step keys values index {key} {value} at_key at_value =
+    let later = entries_from (index + 1) keys values in
+    let on_values : pairs (key ∷ drop (index + 1) keys) (drop index values) ≡ (key, value) ∷ later =
+      subst (λ vs. pairs (key ∷ drop (index + 1) keys) vs ≡ (key, value) ∷ later)
+        (sym (drop_next values index at_value)) refl in
+    subst (λ ks. pairs ks (drop index values) ≡ (key, value) ∷ later) (sym (drop_next keys index at_key)) on_values
+
+pub map-impl-Iterator-for-MapIter-a-next-returns {𝓁} : needs.map-impl-Iterator-for-MapIter-a-next-returns-goal {𝓁}
+map-impl-Iterator-for-MapIter-a-next-returns known =
+    let fields = known.fields_of-self in
+    grind (auto, value-Value-list-view-back,
+      entries-step fields.keys.now fields.values.now fields.index known.element-keys.is known.element-values.is)

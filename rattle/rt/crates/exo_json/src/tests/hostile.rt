@@ -1,6 +1,7 @@
 use super::{bad, bad_bytes, ok, prints, same};
 use crate::{DEFAULT_MAX_DEPTH, ErrorKind, parse, parse_bytes, parse_bytes_with_depth, to_string, to_string_pretty, Value};
 
+#[partial]
 fn repeat(piece: &str, count: usize) -> String {
     let mut text = String::new();
     let mut done = 0;
@@ -11,12 +12,14 @@ fn repeat(piece: &str, count: usize) -> String {
     text
 }
 
+#[partial]
 fn nested_arrays(depth: usize) -> String {
     let mut text = repeat("[", depth);
     text.push_str(repeat("]", depth).as_str());
     text
 }
 
+#[partial]
 fn nested_objects(depth: usize) -> String {
     let mut text = repeat("{\"k\":", depth);
     text.push('1');
@@ -24,6 +27,7 @@ fn nested_objects(depth: usize) -> String {
     text
 }
 
+#[partial]
 fn depth_error(bytes: &[u8], max_depth: usize) -> crate::Error {
     match parse_bytes_with_depth(bytes, max_depth) {
         Ok(_) => panic!("should be refused"),
@@ -32,6 +36,7 @@ fn depth_error(bytes: &[u8], max_depth: usize) -> crate::Error {
 }
 
 #[test]
+#[partial]
 fn depth_limit_is_serde_jsons() {
     assert!(DEFAULT_MAX_DEPTH == 127);
     assert!(parse(nested_arrays(127).as_str()).is_ok());
@@ -43,6 +48,7 @@ fn depth_limit_is_serde_jsons() {
 }
 
 #[test]
+#[partial]
 fn depth_counts_open_containers_not_siblings() {
     let mut wide = String::from("[");
     let mut index = 0;
@@ -69,6 +75,7 @@ fn depth_counts_open_containers_not_siblings() {
 }
 
 #[test]
+#[partial]
 fn custom_depth_limits() {
     match parse_bytes_with_depth(b"1", 0) {
         Ok(value) => assert!(prints(&value, "1")),
@@ -83,6 +90,7 @@ fn custom_depth_limits() {
 }
 
 #[test]
+#[partial]
 fn a_million_open_brackets_do_not_overflow_the_stack() {
     assert!(bad(repeat("[", 1_000_000).as_str()).kind == ErrorKind::DepthLimit);
     assert!(bad(repeat("{\"a\":", 1_000_000).as_str()).kind == ErrorKind::DepthLimit);
@@ -91,6 +99,7 @@ fn a_million_open_brackets_do_not_overflow_the_stack() {
 
 /// The newlines and spaces pretty printing adds to `depth` nested arrays, the innermost
 /// of which is empty and stays `[]`.
+#[partial]
 fn pretty_overhead(depth: usize) -> usize {
     let mut total: usize = 0;
     let mut level: usize = 1;
@@ -104,6 +113,7 @@ fn pretty_overhead(depth: usize) -> usize {
 }
 
 #[test]
+#[partial]
 fn a_deep_value_parses_and_prints_without_the_call_stack() {
     // Far deeper than the default; only the explicit stacks grow. Kept under the depth
     // at which dropping the value, which does recurse, would be a risk.
@@ -126,6 +136,7 @@ fn a_deep_value_parses_and_prints_without_the_call_stack() {
 }
 
 #[test]
+#[partial]
 fn huge_numbers() {
     let digits = repeat("9", 100_000);
     assert!(bad(digits.as_str()).kind == ErrorKind::NumberOutOfRange);
@@ -152,6 +163,7 @@ fn huge_numbers() {
 }
 
 #[test]
+#[partial]
 fn many_repeated_and_distinct_keys() {
     // Quadratic handling of either would take minutes here.
     let mut text = String::from("{");
@@ -184,6 +196,7 @@ fn many_repeated_and_distinct_keys() {
 }
 
 #[test]
+#[partial]
 fn long_strings_and_many_escapes() {
     let plain = repeat("x", 1_000_000);
     let mut quoted = String::from("\"");
@@ -205,6 +218,7 @@ fn long_strings_and_many_escapes() {
 }
 
 #[test]
+#[partial]
 fn every_single_byte_and_every_byte_pair_is_handled() {
     let mut first: u32 = 0;
     while first < 256 {
@@ -229,10 +243,12 @@ pub(super) struct Random {
 }
 
 impl Random {
+    #[partial]
     pub(super) fn new(seed: u64) -> Random {
         Random { state: seed }
     }
 
+    #[partial]
     pub(super) fn next(&mut self) -> u64 {
         self.state ^= self.state.wrapping_shl(13);
         self.state ^= self.state >> 7;
@@ -240,6 +256,7 @@ impl Random {
         self.state
     }
 
+    #[partial]
     pub(super) fn below(&mut self, bound: usize) -> usize
         ensures { 0 < bound → result < bound }
     {
@@ -251,6 +268,7 @@ impl Random {
 }
 
 /// One to three random edits of `seed`: a byte replaced, inserted or removed, or a cut.
+#[partial]
 pub(super) fn mutate(seed: &str, random: &mut Random) -> Vec<u8> {
     let alphabet: &[u8] = b"[]{},:\"\\ue0123456789.-+tfn \n\x00\xff\xc3\xa9\xf0\x9f";
     let mut bytes: Vec<u8> = Vec::new();
@@ -289,6 +307,7 @@ pub(super) const SEEDS: [&str; 4] = [
 ];
 
 #[test]
+#[partial]
 fn mutated_documents_never_panic_and_survivors_round_trip() {
     let mut random = Random::new(0x2545F4914F6CDD1D);
     let mut survivors: u32 = 0;
@@ -312,6 +331,7 @@ fn mutated_documents_never_panic_and_survivors_round_trip() {
 }
 
 #[test]
+#[partial]
 fn bad_bytes_helper_sees_offsets() {
     assert!(bad_bytes(b"[1,]").offset == 3);
 }

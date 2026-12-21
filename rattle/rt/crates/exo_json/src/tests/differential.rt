@@ -9,11 +9,13 @@ use super::hostile::{Random, SEEDS, mutate};
 /// and what this crate prints parses back to an equal value; or both refuse it with the
 /// same kind of error at the same byte.
 #[unconfined]
+#[partial]
 fn agree(bytes: &[u8]) {
     agree_at(bytes, crate::DEFAULT_MAX_DEPTH);
 }
 
 #[unconfined]
+#[partial]
 fn agree_at(bytes: &[u8], max_depth: usize) {
     let ours = crate::parse_bytes_with_depth(bytes, max_depth);
     let theirs = exo_json::parse_bytes_with_depth(bytes, max_depth);
@@ -37,6 +39,7 @@ fn agree_at(bytes: &[u8], max_depth: usize) {
 
 /// `text`, printed from `value`, parses back to a value equal to it.
 #[unconfined]
+#[partial]
 fn reads_back(value: &crate::Value, text: &str) {
     match crate::parse_bytes_with_depth(text.as_bytes(), usize::MAX) {
         Ok(again) => assert!(again.equals(value)),
@@ -61,6 +64,7 @@ const CORPUS: [&str; 60] = [
 
 #[test]
 #[unconfined]
+#[partial]
 fn the_corpus_agrees() {
     for &text in CORPUS.as_slice() {
         agree(text.as_bytes());
@@ -72,6 +76,7 @@ fn the_corpus_agrees() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn every_cut_of_every_seed_agrees() {
     for &text in SEEDS.as_slice() {
         let bytes = text.as_bytes();
@@ -85,6 +90,7 @@ fn every_cut_of_every_seed_agrees() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn every_byte_pair_agrees() {
     let mut first: u32 = 0;
     while first < 256 {
@@ -105,6 +111,7 @@ fn every_byte_pair_agrees() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn mutated_documents_agree() {
     let mut random = Random::new(0x9E3779B97F4A7C15);
     let mut round = 0;
@@ -117,6 +124,7 @@ fn mutated_documents_agree() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn depth_limits_agree() {
     let mut text = String::new();
     let mut depth = 0;
@@ -133,6 +141,7 @@ fn depth_limits_agree() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn floats_print_the_same() {
     let mut random = Random::new(0x2545F4914F6CDD1D);
     let mut checked = 0;
@@ -156,6 +165,7 @@ fn floats_print_the_same() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn integers_print_the_same() {
     let mut random = Random::new(7);
     let mut round = 0;
@@ -176,6 +186,7 @@ fn integers_print_the_same() {
 /// give the twin's bits, around 2^53 where rounding starts, at the ties and at the top.
 #[test]
 #[unconfined]
+#[partial]
 fn integers_convert_to_the_same_floats() {
     let mut values: Vec<u64> = Vec::new();
     let mut offset: u64 = 0;
@@ -209,6 +220,7 @@ fn integers_convert_to_the_same_floats() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn map_edits_agree() {
     let mut random = Random::new(11);
     let mut ours = crate::Map::new();
@@ -238,6 +250,7 @@ fn map_edits_agree() {
 
 #[test]
 #[unconfined]
+#[partial]
 fn pointers_agree() {
     let text = "{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]]}";
     let ours = match crate::parse(text) {

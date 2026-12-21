@@ -1,11 +1,13 @@
 use super::{ok, prints, same};
 use crate::{Map, Number, ObjectBuilder, Value, parse, to_string, to_string_pretty, to_vec, write_compact, write_escaped, write_pretty};
 
+#[partial]
 fn float(value: f64, expected: &str) {
     assert!(prints(&Value::from(value), expected));
 }
 
 #[test]
+#[partial]
 fn scalars() {
     assert!(prints(&Value::Null, "null"));
     assert!(prints(&Value::Bool(true), "true"));
@@ -15,6 +17,7 @@ fn scalars() {
 }
 
 #[test]
+#[partial]
 fn integers() {
     assert!(prints(&Value::from(0), "0"));
     assert!(prints(&Value::from(-1), "-1"));
@@ -29,6 +32,7 @@ fn integers() {
 }
 
 #[test]
+#[partial]
 fn floats_in_plain_notation() {
     float(0.0, "0.0");
     float(-0.0, "-0.0");
@@ -52,6 +56,7 @@ fn floats_in_plain_notation() {
 }
 
 #[test]
+#[partial]
 fn floats_with_an_exponent() {
     float(1e16, "1e+16");
     float(1.5e16, "1.5e+16");
@@ -74,6 +79,7 @@ fn floats_with_an_exponent() {
 }
 
 #[test]
+#[partial]
 fn floats_half_way_between_two_shortest_forms_take_the_even_one() {
     // Each is exactly ....25 or ....75 with 16 digits to print; Ryu rounds to even.
     float(644379870255761.25, "644379870255761.2");
@@ -89,6 +95,7 @@ fn floats_half_way_between_two_shortest_forms_take_the_even_one() {
 }
 
 #[test]
+#[partial]
 fn floats_read_back_as_the_same_bits() {
     let mut state: u64 = 0x9E3779B97F4A7C15;
     let mut checked = 0;
@@ -114,6 +121,7 @@ fn floats_read_back_as_the_same_bits() {
 }
 
 #[test]
+#[partial]
 fn non_finite_floats_are_null() {
     assert!(same(&Value::from(f64::NAN), &Value::Null));
     assert!(same(&Value::from(f64::INFINITY), &Value::Null));
@@ -128,6 +136,7 @@ fn non_finite_floats_are_null() {
 }
 
 #[test]
+#[partial]
 fn string_escaping() {
     assert!(prints(&Value::from("a\"b\\c/d"), "\"a\\\"b\\\\c/d\""));
     assert!(prints(&Value::from("\u{8}\u{c}\n\r\t"), "\"\\b\\f\\n\\r\\t\""));
@@ -141,6 +150,7 @@ fn string_escaping() {
 }
 
 #[test]
+#[partial]
 fn every_control_character_round_trips() {
     let mut code: u32 = 0;
     while code < 0x80 {
@@ -160,6 +170,7 @@ fn every_control_character_round_trips() {
 }
 
 #[test]
+#[partial]
 fn compact_containers() {
     assert!(prints(&Value::Array(Vec::new()), "[]"));
     assert!(prints(&Value::Object(Map::new()), "{}"));
@@ -171,6 +182,7 @@ fn compact_containers() {
 }
 
 #[test]
+#[partial]
 fn pretty_containers() {
     let value = ok("{\"a\":[1,2.0,\"x\",null,true],\"b\":{\"c\":{},\"d\":[]},\"e\":[[1],[]],\"f\":\"\\n\"}");
     let expected = "{\n  \"a\": [\n    1,\n    2.0,\n    \"x\",\n    null,\n    true\n  ],\n  \"b\": {\n    \"c\": {},\n    \"d\": []\n  },\n  \"e\": [\n    [\n      1\n    ],\n    []\n  ],\n  \"f\": \"\\n\"\n}";
@@ -184,6 +196,7 @@ fn pretty_containers() {
 }
 
 #[test]
+#[partial]
 fn writers_append() {
     let value = ok("[1,{}]");
     let mut out = String::from("data: ");
@@ -194,6 +207,7 @@ fn writers_append() {
 }
 
 #[test]
+#[partial]
 fn output_is_stable() {
     let value = ObjectBuilder::new()
         .field("jsonrpc", "2.0")
@@ -208,6 +222,7 @@ fn output_is_stable() {
 }
 
 #[test]
+#[partial]
 fn round_trips() {
     let texts: [&str; 16] = [
         "null",
