@@ -6,6 +6,7 @@ use exo_notes::codec as twin_codec;
 use exo_notes::resolve as twin_resolve;
 use exo_notes::rows as twin_rows;
 use exo_notes::strings::Strings as TwinStrings;
+use exo_notes::text as twin_text;
 
 use crate::bytes::{fnv1a, fnv1a_more, put_u32, put_u64};
 use crate::codes;
@@ -2266,4 +2267,274 @@ fn resolve_agrees_with_the_twin() {
     resolve_agrees(&ours, &theirs, b"Standup", false);
     same_indices(&ours.titled(b"Standup"), &theirs.titled("Standup"));
     same_indices(&ours.candidates(b"Standup"), &theirs.candidates("Standup"));
+}
+
+#[unconfined]
+fn same_tokens(ours: &[Vec<u8>], theirs: &[String]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    while_tokens(ours, theirs, n);
+}
+
+#[unconfined]
+fn while_tokens(ours: &[Vec<u8>], theirs: &[String], n: usize) {
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        assert!(bytes_eq(&ours[i], theirs[i].as_bytes()));
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn same_phrases(ours: &[Vec<Vec<u8>>], theirs: &[Vec<String>]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        same_tokens(&ours[i], &theirs[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn same_f64(ours: f64, theirs: f64) {
+    assert!(ours.to_bits() == theirs.to_bits() || (ours.is_nan() && theirs.is_nan()));
+}
+
+#[unconfined]
+fn same_scores(ours: &[f64], theirs: &[f64]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        same_f64(ours[i], theirs[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn tokens_agree(text: &[u8]) {
+    let ours = crate::text::tokens(text);
+    let theirs = twin_text::tokens(core::str::from_utf8(text).unwrap());
+    same_tokens(&ours, &theirs);
+}
+
+#[unconfined]
+fn freq_of(a: f64, b: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    out.push(a);
+    out.push(b);
+    out
+}
+
+#[unconfined]
+fn freq_one(a: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    out.push(a);
+    out
+}
+
+#[unconfined]
+fn lines_are(text: &[u8], expected: &[&[u8]]) {
+    let ours = crate::text::split_lines(text);
+    assert!(ours.len() == expected.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < expected.len() {
+        assert!(bytes_eq(&ours[i], expected[i]));
+        i += 1;
+    }
+}
+
+/// Tokens, prefix phrases, lines, bm25 and the score share agree with the twin.
+#[test]
+#[unconfined]
+fn text_agrees_with_the_twin() {
+    let samples: [&[u8]; 12] = [
+        b"",
+        b" -- ",
+        b"Rate-Limit v2, \xc3\x89COLE!",
+        b"rate limits and the rate-limiter: rate limit",
+        "İstanbul".as_bytes(),
+        "ΟΔΟΣ".as_bytes(),
+        "οδοσ".as_bytes(),
+        "a\u{301}".as_bytes(),
+        b"v2",
+        b"___",
+        "école".as_bytes(),
+        b"Rate Limit",
+    ];
+    let mut s = 0usize;
+    while s < 12 {
+        tokens_agree(samples[s]);
+        s += 1;
+    }
+    // A byte that is not UTF-8 has no tokens here. The twin's `str` cannot hold one.
+    assert!(crate::text::tokens(&[0xff]).len() == 0);
+
+    let toks = crate::text::tokens(b"rate limits and the rate-limiter: rate limit");
+    let twin_toks = twin_text::tokens("rate limits and the rate-limiter: rate limit");
+    let phrases: [&[u8]; 7] = [
+        b"rate",
+        b"limit",
+        b"rate-limit",
+        b"rate limiter",
+        b"limit rate",
+        b"",
+        b"a b",
+    ];
+    let mut p = 0usize;
+    while p < 7 {
+        let ours = crate::text::tokens(phrases[p]);
+        let theirs = twin_text::tokens(core::str::from_utf8(phrases[p]).unwrap());
+        assert!(crate::text::phrase_count(&toks, &ours) == twin_text::phrase_count(&twin_toks, &theirs));
+        p += 1;
+    }
+    let one = crate::text::tokens(b"a");
+    let twin_one = twin_text::tokens("a");
+    let ab = crate::text::tokens(b"a b");
+    let twin_ab = twin_text::tokens("a b");
+    assert!(crate::text::phrase_count(&one, &ab) == twin_text::phrase_count(&twin_one, &twin_ab));
+
+    let words: [&[u8]; 6] = [b"rate", b"limit", b"rate", b"--", b"Rate-Limit", b"v2"];
+    let mut word_bytes: Vec<Vec<u8>> = Vec::new();
+    let mut w = 0usize;
+    while w < 6 {
+        word_bytes.push(words[w].to_vec());
+        w += 1;
+    }
+    let twin_words: [&str; 6] = ["rate", "limit", "rate", "--", "Rate-Limit", "v2"];
+    same_phrases(
+        &crate::text::terms(&word_bytes),
+        &twin_text::terms(&twin_words),
+    );
+
+    // `split_lines` is the twin's `exo_vault::text::split_lines`, on bytes.
+    let no_lines: [&[u8]; 0] = [];
+    lines_are(b"", &no_lines);
+    lines_are(b"a", &[b"a"]);
+    lines_are(b"a\n", &[b"a"]);
+    lines_are(b"a\n\n", &[b"a", b""]);
+    lines_are(b"a\r\n", &[b"a"]);
+    lines_are(b"\n", &[b""]);
+    lines_are(b"a\rb", &[b"a\rb"]);
+    lines_are(b"one\r\ntwo\n", &[b"one", b"two"]);
+
+    let title = b"Rate limits";
+    let body = b"---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n";
+    let (ours_title, ours_body) = crate::text::note_tokens(title, body, 3);
+    let (twin_title, twin_body) = twin_text::note_tokens("Rate limits", "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n", 3);
+    same_tokens(&ours_title, &twin_title);
+    same_tokens(&ours_body, &twin_body);
+    let (ours_title_far, ours_body_far) = crate::text::note_tokens(title, body, 99);
+    let (twin_title_far, twin_body_far) = twin_text::note_tokens("Rate limits", "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n", 99);
+    same_tokens(&ours_title_far, &twin_title_far);
+    same_tokens(&ours_body_far, &twin_body_far);
+
+    let query = crate::text::terms(&word_bytes);
+    let twin_query = twin_text::terms(&twin_words);
+    let ours_terms = crate::text::NoteTerms::of(&ours_title, &ours_body, &query);
+    let twin_terms = twin_text::NoteTerms::of(&twin_title, &twin_body, &twin_query);
+    same_scores(&ours_terms.freq, &twin_terms.freq);
+    same_f64(ours_terms.len, twin_terms.len);
+
+    let ours_notes = [
+        crate::text::NoteTerms {
+            freq: freq_of(2.0, 0.0),
+            len: 10.0,
+        },
+        crate::text::NoteTerms {
+            freq: freq_of(1.0, 4.0),
+            len: 30.0,
+        },
+    ];
+    let twin_notes = [
+        twin_text::NoteTerms {
+            freq: vec![2.0, 0.0],
+            len: 10.0,
+        },
+        twin_text::NoteTerms {
+            freq: vec![1.0, 4.0],
+            len: 30.0,
+        },
+    ];
+    same_scores(
+        &crate::text::note_scores(&ours_notes, &[2, 1], 10),
+        &twin_text::note_scores(&twin_notes, &[2, 1], 10),
+    );
+    same_scores(
+        &crate::text::note_scores(&ours_notes[..1], &[10, 10], 10),
+        &twin_text::note_scores(&twin_notes[..1], &[10, 10], 10),
+    );
+    let ours_zero = [crate::text::NoteTerms {
+        freq: freq_one(0.0),
+        len: 5.0,
+    }];
+    let twin_zero = [twin_text::NoteTerms {
+        freq: vec![0.0],
+        len: 5.0,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_zero, &[1], 3),
+        &twin_text::note_scores(&twin_zero, &[1], 3),
+    );
+    // A held count above the total makes the twin's `ln` a NaN, and the idf falls back.
+    same_scores(
+        &crate::text::note_scores(&ours_notes, &[12, 0], 10),
+        &twin_text::note_scores(&twin_notes, &[12, 0], 10),
+    );
+    let empty_notes: [crate::text::NoteTerms; 0] = [];
+    let twin_empty: [twin_text::NoteTerms; 0] = [];
+    same_scores(
+        &crate::text::note_scores(&empty_notes, &[1], 1),
+        &twin_text::note_scores(&twin_empty, &[1], 1),
+    );
+    // A frequency list shorter than the idf list, and one longer.
+    let ours_short = [crate::text::NoteTerms {
+        freq: freq_one(1.0),
+        len: 4.0,
+    }];
+    let twin_short = [twin_text::NoteTerms {
+        freq: vec![1.0],
+        len: 4.0,
+    }];
+    same_scores(
+        &crate::text::note_scores(&ours_short, &[1, 1], 4),
+        &twin_text::note_scores(&twin_short, &[1, 1], 4),
+    );
+
+    same_f64(crate::text::score_share(1.0, 3.0), twin_text::score_share(1.0, 3.0));
+    same_f64(crate::text::score_share(5.0, 3.0), twin_text::score_share(5.0, 3.0));
+    same_f64(crate::text::score_share(2.0, 0.0), twin_text::score_share(2.0, 0.0));
+    same_f64(crate::text::score_share(2.0, -1.0), twin_text::score_share(2.0, -1.0));
+    same_f64(
+        crate::text::score_share(f64::NAN, 3.0),
+        twin_text::score_share(f64::NAN, 3.0),
+    );
+    same_f64(
+        crate::text::score_share(f64::INFINITY, 3.0),
+        twin_text::score_share(f64::INFINITY, 3.0),
+    );
+    same_f64(
+        crate::text::score_share(f64::INFINITY, f64::INFINITY),
+        twin_text::score_share(f64::INFINITY, f64::INFINITY),
+    );
+    same_f64(
+        crate::text::score_share(-1.0, 3.0),
+        twin_text::score_share(-1.0, 3.0),
+    );
+    same_f64(
+        crate::text::score_share(1.0, f64::INFINITY),
+        twin_text::score_share(1.0, f64::INFINITY),
+    );
+
+    // The twin's own checks of these functions.
+    assert!(crate::text::phrase_count(&toks, &crate::text::tokens(b"rate")) == 3);
+    assert!(crate::text::phrase_count(&toks, &crate::text::tokens(b"limit")) == 3);
+    assert!(crate::text::phrase_count(&toks, &crate::text::tokens(b"rate-limit")) == 3);
+    assert!(crate::text::phrase_count(&toks, &crate::text::tokens(b"rate limiter")) == 1);
+    assert!(crate::text::phrase_count(&toks, &crate::text::tokens(b"limit rate")) == 0);
+    assert!(crate::text::score_share(1.0, 3.0) == 0.3333);
+    assert!(crate::text::score_share(5.0, 3.0) == 1.0);
+    assert!(crate::text::score_share(2.0, 0.0) == 1.0);
 }

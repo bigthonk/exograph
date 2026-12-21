@@ -6,10 +6,11 @@ plain Rattle with contracts, AnTT specs and proofs. The twin is
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds `Resolver`. The first slice (PR #37) covered codes, integers, FNV-1a,
-the string table, the header, and drift spans. PR #65 added the row arrays,
-`Index::seal`, and the rest of `codec::encode` and `codec::decode`. PR #71 added the
-remaining index lookups. PR #84 added `Tables`, `Tables::seal` and `Index::tables`.
+This slice adds the text functions: tokens, prefix phrases, lines, bm25 and the score
+share. The first slice (PR #37) covered codes, integers, FNV-1a, the string table, the
+header, and drift spans. PR #65 added the row arrays, `Index::seal`, and the rest of
+`codec::encode` and `codec::decode`. PR #71 added the remaining index lookups. PR #84
+added `Tables`, `Tables::seal` and `Index::tables`. PR #97 added `Resolver`.
 
 ## What is here
 
@@ -22,6 +23,7 @@ remaining index lookups. PR #84 added `Tables`, `Tables::seal` and `Index::table
 | `src/rows.rt` | the nine row types, `Parts`, `Index`, `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders, the index lookups, and `Index::tables` | `rows.rs` |
 | `src/tables.rt` | the loose rows (`TVault` … `TRead`, `Tables`), `Tables::seal`, and `from_index` | `rows.rs` ("The loose form", "From one form to the other") |
 | `src/resolve.rt` | `Resolver`: a wiki-link target to a note of one vault, by path, title, or file name | `resolve.rs` |
+| `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share` | `text.rs`, and `exo_vault::text::split_lines` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -105,10 +107,14 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `resolve`, `candidates`, `titled`, `titled_ignoring_case`, `by_path`, `path` and
   `layer` agree with the twin, including a title whose lowercase is not ASCII, the
   final sigma of `ΟΔΟΣ`, and a path given twice, where both keep the last index.
+- **Text.** Every function in `text.rt` is total. A count becomes an `f64` by the same
+  rounding as Rust's `as f64`. Arithmetic that can make a NaN is done on `MaybeNan`,
+  and a NaN takes the branch the twin takes when a comparison with a NaN is false.
+  The differential test checks the bits of each score and share against the twin.
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 26 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 27 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -178,6 +184,13 @@ differential tests against `//rust/crates/exo_notes`:
   `layer` agree with the twin's `Resolver` on the twin's fixture, on `CAFÉ`, on the
   lowercase of `İ`, on the final sigma of `ΟΔΟΣ`, on a non-breaking space before a
   title, and when the same path is added twice.
+- `tokens`, `phrase_count`, `terms`, `note_tokens`, `NoteTerms::of`, `note_scores` and
+  `score_share` agree with the twin. The cases include the twin's own checks, `İ`,
+  `ΟΔΟΣ` (character lowercase, so the final sigma stays `σ`), a combining accent, a
+  held count above the total, an empty note list, and a frequency list shorter than
+  the idf list. `split_lines` matches the vault rule on empty text, a trailing
+  newline, a blank line, and a `\r` before the newline. A byte that is not UTF-8 has
+  no tokens. Scores and shares are compared by their bits.
 
 ## Open goals
 
@@ -212,8 +225,12 @@ a part not ported yet. No goal is closed by weakening a contract.
    so this message appears only if that build has a bug.
 7. **Not ported yet:** `build`/`World` (and "World after edits = build anew", order
    independence), the gate (exo_access stream), the queries (`names`, `lines`, `read`,
-   `links`, `citing`, `readset`, `out`, `error`, `glob`), text and search, and `load`
-   (IO). Queries need the gate, which this stream does not touch.
+   `links`, `citing`, `readset`, `out`, `error`, `glob`), the word index and search,
+   and `load` (IO). Queries need the gate, which this stream does not touch.
+8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
+   adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
+   in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
+   build lists that long.
 
 ## Split
 
@@ -246,6 +263,12 @@ which is what reads them.
   step is quadratic in the number of strings. Each write or author lookup scans the
   whole list and resolves each row's vault. `build` will call this seal on every
   index. A later slice can replace the scans if a large index needs it.
+- A plain `as f64` is allowed only where the conversion is exact. `usize_to_f64` uses
+  `f64::rounded_from`, the same rounding as Rust's `as`. An `f64` result that can be a
+  NaN is computed on `MaybeNan` and turned back with `to_bits` when it is not a NaN.
+- `tokens` lowercases each character with `char::to_lowercase`, as the twin does, and
+  not the whole string. No lowercase mapping has more than three characters, so the
+  mapping loop runs three times. A text that is not UTF-8 has no tokens.
 - `Resolver` looks a path, a title or a file name up by scanning the notes it holds.
   The twin uses maps. The answers are the same, and the scan is linear in the number
   of notes. A target that is not UTF-8 is left untrimmed: the twin's `str` is always

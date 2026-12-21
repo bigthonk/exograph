@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Text {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from native.List use length
+
+abbrev pub text-copy_bytes : given.text-copy_bytes-given
+text-copy_bytes = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.s.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-push_char : given.text-push_char-given
+text-push_char = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.bytes.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-tokens : given.text-tokens-given
+text-tokens = record {
+  loop-steps = λ now. (now.steps ≤ now.limit) × (now.limit ≡ length now.text.now);
+  loop-steps-measure = λ now. now.limit - now.steps;
+  loop-n = λ now. now.n ≤ 3;
+  loop-n-measure = λ now. 3 - now.n;
+}
+
+abbrev pub text-phrase_count : given.text-phrase_count-given
+text-phrase_count = record {
+  loop-at = λ now. (now.phrase_len ≡ length now.phrase.now) × (now.toks_len ≡ length now.toks.now) × (1 ≤ now.phrase_len) × (now.phrase_len ≤ now.toks_len) × (now.head + 1 ≡ now.phrase_len) × (now.last + now.phrase_len ≡ now.toks_len) × (now.at ≤ now.last + 1) × (now.count ≤ now.at);
+  loop-at-measure = λ now. now.last + 1 - now.at;
+  loop-k = λ now. (now.k ≤ now.head) × (now.head + 1 ≡ now.phrase_len) × (now.phrase_len ≡ length now.phrase.now) × (now.toks_len ≡ length now.toks.now) × (now.at ≤ now.last) × (now.last + now.phrase_len ≡ now.toks_len);
+  loop-k-measure = λ now. now.head - now.k;
+}
+
+abbrev pub text-same_phrase : given.text-same_phrase-given
+text-same_phrase = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.a.now) × (now.n ≡ length now.b.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-terms_has : given.text-terms_has-given
+text-terms_has = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.out.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-terms : given.text-terms-given
+text-terms = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.words.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-split_lines : given.text-split_lines-given
+text-split_lines = record {
+  loop-i = λ now. (now.n ≡ length now.text.now) × (1 ≤ now.n) × (now.end ≤ now.n) × (now.i ≤ now.end + 1) × (now.start ≤ now.i);
+  loop-i-measure = λ now. now.end + 1 - now.i;
+}
+
+abbrev pub text-note_tokens : given.text-note_tokens-given
+text-note_tokens = record {
+  loop-i = λ now. (now.line_count ≡ length now.lines) × (now.from ≤ now.i) × (now.i ≤ now.line_count);
+  loop-i-measure = λ now. now.line_count - now.i;
+  loop-k = λ now. (now.k ≤ now.found_len) × (now.found_len ≡ length now.found);
+  loop-k-measure = λ now. now.found_len - now.k;
+}
+
+abbrev pub text-impl-NoteTerms-of : given.text-impl-NoteTerms-of-given
+text-impl-NoteTerms-of = record {
+  loop-i = λ now. (now.i ≤ now.term_count) × (now.term_count ≡ length now.terms.now);
+  loop-i-measure = λ now. now.term_count - now.i;
+}
+
+abbrev pub text-note_scores : given.text-note_scores-given
+text-note_scores = record {
+  loop-h = λ now. (now.h ≤ now.held_count) × (now.held_count ≡ length now.held.now);
+  loop-h-measure = λ now. now.held_count - now.h;
+  loop-t = λ now. (now.t ≤ now.note_count) × (now.note_count ≡ length now.notes.now);
+  loop-t-measure = λ now. now.note_count - now.t;
+  loop-t-2 = λ now. (now.t ≤ now.note_count) × (now.note_count ≡ length now.notes.now);
+  loop-t-2-measure = λ now. now.note_count - now.t;
+  loop-k = λ now. now.k ≤ now.freq_len;
+  loop-k-measure = λ now. now.freq_len - now.k;
+}
