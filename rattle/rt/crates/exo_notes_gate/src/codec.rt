@@ -1,0 +1,869 @@
+//! The index as bytes, and back: the Rust twin's `codec.rs` layout, byte for byte.
+//!
+//! All integers little-endian, no padding.
+//!
+//! ```text
+//! header (64 bytes)
+//!   0  magic     8 bytes  "EXONOTE1"
+//!   8  version   u32      1
+//!  12  counts    11 x u32 strings, text bytes, vaults, notes, obs, rels, links,
+//!                         authors, writes, reads, oversize
+//!  56  body_sum  u64      FNV-1a 64 of every byte after the header
+//! header_sum     u64      FNV-1a 64 of the 64 bytes before it
+//! string ends    strings x u32: where each string ends in the text
+//! text           the strings concatenated, in ascending byte order, UTF-8
+//! vaults         36 bytes a row    notes    61    obs     46    rels  33
+//! links          33                authors  34    writes  32    reads 25
+//! oversize       8
+//! ```
+//!
+//! `decode_parts` checks, in the twin's order: the length is at least a header, the
+//! magic, the version, the header's checksum, that the length is exactly what the counts
+//! give (before anything is allocated), the body's checksum, the string table's rules,
+//! and that every flag is 0 or 1. The twin then checks the rules of `Index::seal`; this
+//! crate does not (see `NOTES.md`).
+
+use crate::fnv::fnv1a;
+use crate::rows::{
+    AuthorRow, LinkRow, NoteRow, ObsRow, OversizeRow, Parts, ReadRow, RelRow, VaultRow, WriteRow,
+};
+use crate::strings::Strings;
+
+pub const VERSION: u32 = 1;
+/// The bytes before `header_sum`.
+const HEAD: usize = 64;
+/// The header with its checksum.
+pub const HEADER_LEN: usize = 72;
+
+const VAULT_LEN: usize = 36;
+const NOTE_LEN: usize = 61;
+const OBS_LEN: usize = 46;
+const REL_LEN: usize = 33;
+const LINK_LEN: usize = 33;
+const AUTHOR_LEN: usize = 34;
+const WRITE_LEN: usize = 32;
+const READ_LEN: usize = 25;
+const OVERSIZE_LEN: usize = 8;
+
+/// Why bytes are not an index. The twin's `DecodeError` without `BadRows`, which only
+/// its `Index::seal` gives.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum DecodeError {
+    /// Shorter than a header.
+    Short,
+    BadMagic,
+    BadVersion(u32),
+    /// A checksum does not match: the header's, or the body's.
+    BadChecksum,
+    /// The length is not the one the header's counts give.
+    BadLength,
+    /// The text of the string table is not UTF-8, or the table breaks its rules.
+    BadStrings,
+    /// A flag byte that is neither 0 nor 1.
+    BadFlag,
+}
+
+/// "EXONOTE1".
+fn put_magic(out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.magic }
+{
+    out.push(0x45);
+    out.push(0x58);
+    out.push(0x4f);
+    out.push(0x4e);
+    out.push(0x4f);
+    out.push(0x54);
+    out.push(0x45);
+    out.push(0x31);
+}
+
+fn put_u8(out: &mut Vec<u8>, v: u8)
+    ensures { out.new ≡ out.old ++ [ v ] }
+{
+    out.push(v);
+}
+
+fn put_u32(out: &mut Vec<u8>, v: u32)
+    ensures { out.new ≡ out.old ++ specs.le4 v }
+{
+    let b = v.to_le_bytes();
+    out.push(b[0]);
+    out.push(b[1]);
+    out.push(b[2]);
+    out.push(b[3]);
+}
+
+fn put_u64(out: &mut Vec<u8>, v: u64)
+    ensures { out.new ≡ out.old ++ specs.le8 v }
+{
+    let b = v.to_le_bytes();
+    out.push(b[0]);
+    out.push(b[1]);
+    out.push(b[2]);
+    out.push(b[3]);
+    out.push(b[4]);
+    out.push(b[5]);
+    out.push(b[6]);
+    out.push(b[7]);
+}
+
+fn put_flag(out: &mut Vec<u8>, v: bool)
+    ensures { out.new ≡ out.old ++ [ specs.flag_byte v ] }
+{
+    out.push(if v { 1 } else { 0 });
+}
+
+pub(crate) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    for b in bytes {
+        out.push(*b);
+    }
+}
+
+fn put_vault(out: &mut Vec<u8>, r: &VaultRow)
+    ensures { out.new ≡ out.old ++ specs.vault_bytes r.now }
+{
+    put_u32(out, r.name);
+    put_u64(out, r.rejected_authors);
+    put_u64(out, r.ignored_writes);
+    put_u64(out, r.unreadable);
+    put_u64(out, r.skipped);
+}
+
+fn put_note(out: &mut Vec<u8>, r: &NoteRow)
+    ensures { out.new ≡ out.old ++ specs.note_bytes r.now }
+{
+    put_u32(out, r.vault);
+    put_u32(out, r.path);
+    put_u32(out, r.title);
+    put_u32(out, r.type_);
+    put_u8(out, r.layer);
+    put_u32(out, r.author);
+    put_bytes(out, &r.checksum);
+    put_u32(out, r.lines);
+    put_u32(out, r.front);
+}
+
+fn put_obs(out: &mut Vec<u8>, r: &ObsRow)
+    ensures { out.new ≡ out.old ++ specs.obs_bytes r.now }
+{
+    put_u32(out, r.note);
+    put_u32(out, r.line);
+    put_u32(out, r.line_id);
+    put_u32(out, r.category);
+    put_u8(out, r.provenance);
+    put_u32(out, r.author);
+    put_u32(out, r.by_date);
+    put_u32(out, r.obs_date);
+    put_u32(out, r.valid_from);
+    put_u32(out, r.valid_to);
+    put_u32(out, r.write);
+    put_u32(out, r.unsourced);
+    put_flag(out, r.has_evidence);
+}
+
+fn put_rel(out: &mut Vec<u8>, r: &RelRow)
+    ensures { out.new ≡ out.old ++ specs.rel_bytes r.now }
+{
+    put_u32(out, r.note);
+    put_u32(out, r.line);
+    put_u32(out, r.ord);
+    put_u32(out, r.type_);
+    put_u32(out, r.target);
+    put_u32(out, r.to_note);
+    put_u32(out, r.to_line_id);
+    put_u32(out, r.at);
+    put_flag(out, r.line_found);
+}
+
+fn put_link(out: &mut Vec<u8>, r: &LinkRow)
+    ensures { out.new ≡ out.old ++ specs.link_bytes r.now }
+{
+    put_u32(out, r.note);
+    put_u32(out, r.line);
+    put_u32(out, r.ord);
+    put_u32(out, r.repo);
+    put_flag(out, r.repo_known);
+    put_u32(out, r.path);
+    put_u32(out, r.fragment);
+    put_u32(out, r.commit);
+    put_u32(out, r.raw);
+}
+
+fn put_author(out: &mut Vec<u8>, r: &AuthorRow)
+    ensures { out.new ≡ out.old ++ specs.author_bytes r.now }
+{
+    put_u32(out, r.vault);
+    put_u32(out, r.id);
+    put_u8(out, r.shadow);
+    put_u8(out, r.kind);
+    put_u32(out, r.actor);
+    put_u32(out, r.chain);
+    put_u32(out, r.owners);
+    put_u8(out, r.identity_trust);
+    put_u32(out, r.model);
+    put_u8(out, r.model_trust);
+    put_u32(out, r.harness);
+    put_u8(out, r.harness_trust);
+    put_u8(out, r.origin);
+}
+
+fn put_write(out: &mut Vec<u8>, r: &WriteRow)
+    ensures { out.new ≡ out.old ++ specs.write_bytes r.now }
+{
+    put_u32(out, r.vault);
+    put_u32(out, r.id);
+    put_u32(out, r.author_id);
+    put_u32(out, r.session);
+    put_u64(out, r.time);
+    put_u32(out, r.note_path);
+    put_u32(out, r.n_lines);
+}
+
+fn put_read(out: &mut Vec<u8>, r: &ReadRow)
+    ensures { out.new ≡ out.old ++ specs.read_bytes r.now }
+{
+    put_u32(out, r.write);
+    put_u64(out, r.ord);
+    put_u8(out, r.kind);
+    put_u32(out, r.target);
+    put_u32(out, r.pin);
+    put_u32(out, r.note_vault);
+}
+
+fn put_oversize(out: &mut Vec<u8>, r: &OversizeRow)
+    ensures { out.new ≡ out.old ++ specs.oversize_bytes r.now }
+{
+    put_u32(out, r.vault);
+    put_u32(out, r.path);
+}
+
+fn put_ends(out: &mut Vec<u8>, rows: &[u32])
+    ensures { out.new ≡ out.old ++ specs.each specs.le4 rows.now }
+{
+    for x in rows {
+        put_u32(out, *x);
+    }
+}
+
+fn put_vaults(out: &mut Vec<u8>, rows: &[VaultRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.vault_bytes rows.now }
+{
+    for x in rows {
+        put_vault(out, x);
+    }
+}
+
+fn put_notes(out: &mut Vec<u8>, rows: &[NoteRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.note_bytes rows.now }
+{
+    for x in rows {
+        put_note(out, x);
+    }
+}
+
+fn put_obs_rows(out: &mut Vec<u8>, rows: &[ObsRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.obs_bytes rows.now }
+{
+    for x in rows {
+        put_obs(out, x);
+    }
+}
+
+fn put_rels(out: &mut Vec<u8>, rows: &[RelRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.rel_bytes rows.now }
+{
+    for x in rows {
+        put_rel(out, x);
+    }
+}
+
+fn put_links(out: &mut Vec<u8>, rows: &[LinkRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.link_bytes rows.now }
+{
+    for x in rows {
+        put_link(out, x);
+    }
+}
+
+fn put_authors(out: &mut Vec<u8>, rows: &[AuthorRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.author_bytes rows.now }
+{
+    for x in rows {
+        put_author(out, x);
+    }
+}
+
+fn put_writes(out: &mut Vec<u8>, rows: &[WriteRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.write_bytes rows.now }
+{
+    for x in rows {
+        put_write(out, x);
+    }
+}
+
+fn put_reads(out: &mut Vec<u8>, rows: &[ReadRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.read_bytes rows.now }
+{
+    for x in rows {
+        put_read(out, x);
+    }
+}
+
+fn put_oversize_rows(out: &mut Vec<u8>, rows: &[OversizeRow])
+    ensures { out.new ≡ out.old ++ specs.each specs.oversize_bytes rows.now }
+{
+    for x in rows {
+        put_oversize(out, x);
+    }
+}
+
+/// Everything after the header.
+fn body_of(p: &Parts) -> Vec<u8>
+    ensures { result ≡ specs.body p.now }
+{
+    let mut body: Vec<u8> = Vec::new();
+    put_ends(&mut body, p.strings.ends());
+    put_bytes(&mut body, p.strings.text());
+    put_vaults(&mut body, p.vaults.as_slice());
+    put_notes(&mut body, p.notes.as_slice());
+    put_obs_rows(&mut body, p.obs.as_slice());
+    put_rels(&mut body, p.rels.as_slice());
+    put_links(&mut body, p.links.as_slice());
+    put_authors(&mut body, p.authors.as_slice());
+    put_writes(&mut body, p.writes.as_slice());
+    put_reads(&mut body, p.reads.as_slice());
+    put_oversize_rows(&mut body, p.oversize.as_slice());
+    body
+}
+
+/// The file of an index. Every count is written as 32 bits; a table of `2^32` rows or
+/// more does not fit the format (the twin's `Index::seal` refuses one).
+pub fn encode_parts(p: &Parts) -> Vec<u8>
+    ensures { result ≡ specs.file p.now }
+{
+    let body = body_of(p);
+    let mut out: Vec<u8> = Vec::new();
+    put_magic(&mut out);
+    put_u32(&mut out, VERSION);
+    put_u32(&mut out, p.strings.len() as u32);
+    put_u32(&mut out, p.strings.text().len() as u32);
+    put_u32(&mut out, p.vaults.len() as u32);
+    put_u32(&mut out, p.notes.len() as u32);
+    put_u32(&mut out, p.obs.len() as u32);
+    put_u32(&mut out, p.rels.len() as u32);
+    put_u32(&mut out, p.links.len() as u32);
+    put_u32(&mut out, p.authors.len() as u32);
+    put_u32(&mut out, p.writes.len() as u32);
+    put_u32(&mut out, p.reads.len() as u32);
+    put_u32(&mut out, p.oversize.len() as u32);
+    put_u64(&mut out, fnv1a(body.as_slice()));
+    let sum = fnv1a(out.as_slice());
+    put_u64(&mut out, sum);
+    put_bytes(&mut out, body.as_slice());
+    out
+}
+
+/// A cursor over bytes. A read past the end is an error, never a panic.
+#[derive(Drop)]
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    ghost within: { pos ≤ length bytes.now },
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError>
+        ensures ok {
+            (s : _) → result ≡ Ok s
+            → (self.new.bytes ≡ self.old.bytes) × (self.new.pos ≡ self.old.pos + n)
+              × (s.now ≡ take n (drop self.old.pos self.old.bytes.now)) × (length s.now ≡ n)
+        }
+        ensures err {
+            (e : _) → result ≡ Err e
+            → (self.new ≡ self.old) × (length (drop self.old.pos self.old.bytes.now) < n)
+              × (e ≡ types.codec-DecodeError.BadLength)
+        }
+    {
+        if n > self.bytes.len() - self.pos {
+            return Err(DecodeError::BadLength);
+        }
+        let start = self.pos;
+        let end = start + n;
+        self.pos = end;
+        Ok(&self.bytes[start..end])
+    }
+
+    fn u8(&mut self) -> Result<u8, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : ℕ) → result ≡ Ok x → specs.byte (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.byte (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        if self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            Ok(b)
+        } else {
+            Err(DecodeError::BadLength)
+        }
+    }
+
+    fn flag(&mut self) -> Result<bool, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : Bool) → result ≡ Ok x → specs.flag (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.flag (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let b = self.u8()?;
+        if b == 0 {
+            Ok(false)
+        } else if b == 1 {
+            Ok(true)
+        } else {
+            Err(DecodeError::BadFlag)
+        }
+    }
+
+    fn u32(&mut self) -> Result<u32, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : ℕ) → result ≡ Ok x → specs.word 4 (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.word 4 (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn u64(&mut self) -> Result<u64, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : ℕ) → result ≡ Ok x → specs.word 8 (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.word 8 (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let b = self.take(8)?;
+        Ok(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    }
+
+    fn chunk(&mut self, n: usize) -> Result<&'a [u8], DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (s : _) → result ≡ Ok s → specs.chunk n (drop self.old.pos self.old.bytes.now) ≡ Ok (s.now, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.chunk n (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let s = self.take(n)?;
+        Ok(s)
+    }
+
+    fn checksum(&mut self) -> Result<[u8; 32], DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.sum32 (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.sum32 (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let b = self.take(32)?;
+        let mut sum = [0u8; 32];
+        sum.copy_from_slice(b);
+        Ok(sum)
+    }
+
+    fn vault(&mut self) -> Result<VaultRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.vault (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.vault (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let name = self.u32()?;
+        let rejected_authors = self.u64()?;
+        let ignored_writes = self.u64()?;
+        let unreadable = self.u64()?;
+        let skipped = self.u64()?;
+        Ok(VaultRow { name, rejected_authors, ignored_writes, unreadable, skipped })
+    }
+
+    fn note(&mut self) -> Result<NoteRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.note (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.note (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let vault = self.u32()?;
+        let path = self.u32()?;
+        let title = self.u32()?;
+        let type_ = self.u32()?;
+        let layer = self.u8()?;
+        let author = self.u32()?;
+        let checksum = self.checksum()?;
+        let lines = self.u32()?;
+        let front = self.u32()?;
+        Ok(NoteRow { vault, path, title, type_, layer, author, checksum, lines, front })
+    }
+
+    fn obs(&mut self) -> Result<ObsRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.obs (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.obs (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let note = self.u32()?;
+        let line = self.u32()?;
+        let line_id = self.u32()?;
+        let category = self.u32()?;
+        let provenance = self.u8()?;
+        let author = self.u32()?;
+        let by_date = self.u32()?;
+        let obs_date = self.u32()?;
+        let valid_from = self.u32()?;
+        let valid_to = self.u32()?;
+        let write = self.u32()?;
+        let unsourced = self.u32()?;
+        let has_evidence = self.flag()?;
+        Ok(ObsRow { note, line, line_id, category, provenance, author, by_date, obs_date, valid_from, valid_to, write, unsourced, has_evidence })
+    }
+
+    fn rel(&mut self) -> Result<RelRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.rel (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.rel (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let note = self.u32()?;
+        let line = self.u32()?;
+        let ord = self.u32()?;
+        let type_ = self.u32()?;
+        let target = self.u32()?;
+        let to_note = self.u32()?;
+        let to_line_id = self.u32()?;
+        let at = self.u32()?;
+        let line_found = self.flag()?;
+        Ok(RelRow { note, line, ord, type_, target, to_note, to_line_id, at, line_found })
+    }
+
+    fn link(&mut self) -> Result<LinkRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.link (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.link (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let note = self.u32()?;
+        let line = self.u32()?;
+        let ord = self.u32()?;
+        let repo = self.u32()?;
+        let repo_known = self.flag()?;
+        let path = self.u32()?;
+        let fragment = self.u32()?;
+        let commit = self.u32()?;
+        let raw = self.u32()?;
+        Ok(LinkRow { note, line, ord, repo, repo_known, path, fragment, commit, raw })
+    }
+
+    fn author(&mut self) -> Result<AuthorRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.author (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.author (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let vault = self.u32()?;
+        let id = self.u32()?;
+        let shadow = self.u8()?;
+        let kind = self.u8()?;
+        let actor = self.u32()?;
+        let chain = self.u32()?;
+        let owners = self.u32()?;
+        let identity_trust = self.u8()?;
+        let model = self.u32()?;
+        let model_trust = self.u8()?;
+        let harness = self.u32()?;
+        let harness_trust = self.u8()?;
+        let origin = self.u8()?;
+        Ok(AuthorRow { vault, id, shadow, kind, actor, chain, owners, identity_trust, model, model_trust, harness, harness_trust, origin })
+    }
+
+    fn write(&mut self) -> Result<WriteRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.write (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.write (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let vault = self.u32()?;
+        let id = self.u32()?;
+        let author_id = self.u32()?;
+        let session = self.u32()?;
+        let time = self.u64()?;
+        let note_path = self.u32()?;
+        let n_lines = self.u32()?;
+        Ok(WriteRow { vault, id, author_id, session, time, note_path, n_lines })
+    }
+
+    fn read(&mut self) -> Result<ReadRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.read (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.read (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let write = self.u32()?;
+        let ord = self.u64()?;
+        let kind = self.u8()?;
+        let target = self.u32()?;
+        let pin = self.u32()?;
+        let note_vault = self.u32()?;
+        Ok(ReadRow { write, ord, kind, target, pin, note_vault })
+    }
+
+    fn oversize(&mut self) -> Result<OversizeRow, DecodeError>
+        ensures same { self.new.bytes ≡ self.old.bytes }
+        ensures ok { (x : _) → result ≡ Ok x → specs.oversize (drop self.old.pos self.old.bytes.now) ≡ Ok (x, drop self.new.pos self.new.bytes.now) }
+        ensures err { (e : _) → result ≡ Err e → specs.oversize (drop self.old.pos self.old.bytes.now) ≡ Err e }
+    {
+        let vault = self.u32()?;
+        let path = self.u32()?;
+        Ok(OversizeRow { vault, path })
+    }
+}
+
+fn get_ends(r: &mut Reader, count: u32) -> Result<Vec<u32>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.word 4) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.word 4) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.u32()?);
+    }
+    Ok(out)
+}
+
+fn get_vaults(r: &mut Reader, count: u32) -> Result<Vec<VaultRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.vault) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.vault) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.vault()?);
+    }
+    Ok(out)
+}
+
+fn get_notes(r: &mut Reader, count: u32) -> Result<Vec<NoteRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.note) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.note) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.note()?);
+    }
+    Ok(out)
+}
+
+fn get_obs(r: &mut Reader, count: u32) -> Result<Vec<ObsRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.obs) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.obs) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.obs()?);
+    }
+    Ok(out)
+}
+
+fn get_rels(r: &mut Reader, count: u32) -> Result<Vec<RelRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.rel) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.rel) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.rel()?);
+    }
+    Ok(out)
+}
+
+fn get_links(r: &mut Reader, count: u32) -> Result<Vec<LinkRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.link) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.link) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.link()?);
+    }
+    Ok(out)
+}
+
+fn get_authors(r: &mut Reader, count: u32) -> Result<Vec<AuthorRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.author) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.author) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.author()?);
+    }
+    Ok(out)
+}
+
+fn get_writes(r: &mut Reader, count: u32) -> Result<Vec<WriteRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.write) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.write) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.write()?);
+    }
+    Ok(out)
+}
+
+fn get_reads(r: &mut Reader, count: u32) -> Result<Vec<ReadRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.read) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.read) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.read()?);
+    }
+    Ok(out)
+}
+
+fn get_oversize(r: &mut Reader, count: u32) -> Result<Vec<OversizeRow>, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (rows : _) → result ≡ Ok rows → (specs.many (specs.oversize) count (drop r.old.pos r.old.bytes.now) ≡ Ok (rows, drop r.new.pos r.new.bytes.now)) × (length rows ≡ count) }
+    ensures err { (e : _) → result ≡ Err e → specs.many (specs.oversize) count (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(r.oversize()?);
+    }
+    Ok(out)
+}
+
+/// The magic, as the little-endian word the decoder reads.
+const MAGIC_WORD: u64 = 0x3145_544f_4e4f_5845;
+
+/// The counts and checksums of a file's header, after its magic and version.
+#[derive(Clone, Copy, Drop, Debug)]
+struct Header {
+    strings: u32,
+    text_len: u32,
+    vaults: u32,
+    notes: u32,
+    obs: u32,
+    rels: u32,
+    links: u32,
+    authors: u32,
+    writes: u32,
+    reads: u32,
+    oversize: u32,
+    body_sum: u64,
+    header_sum: u64,
+}
+
+fn get_header(r: &mut Reader) -> Result<Header, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (x : _) → result ≡ Ok x → specs.header (drop r.old.pos r.old.bytes.now) ≡ Ok (x, drop r.new.pos r.new.bytes.now) }
+    ensures err { (e : _) → result ≡ Err e → specs.header (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let strings = r.u32()?;
+    let text_len = r.u32()?;
+    let vaults = r.u32()?;
+    let notes = r.u32()?;
+    let obs = r.u32()?;
+    let rels = r.u32()?;
+    let links = r.u32()?;
+    let authors = r.u32()?;
+    let writes = r.u32()?;
+    let reads = r.u32()?;
+    let oversize = r.u32()?;
+    let body_sum = r.u64()?;
+    let header_sum = r.u64()?;
+    Ok(Header {
+        strings, text_len, vaults, notes, obs, rels, links, authors, writes, reads, oversize,
+        body_sum, header_sum,
+    })
+}
+
+/// The string table: where each string ends, then the text.
+fn get_strings(r: &mut Reader, h: &Header) -> Result<Strings, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (x : _) → result ≡ Ok x → specs.table h.now.text_len h.now.strings (drop r.old.pos r.old.bytes.now) ≡ Ok ((x.text, x.ends), drop r.new.pos r.new.bytes.now) }
+    ensures err { (e : _) → result ≡ Err e → specs.table h.now.text_len h.now.strings (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let ends = get_ends(r, h.strings)?;
+    let text_bytes = r.chunk(h.text_len as usize)?;
+    let mut text: Vec<u8> = Vec::new();
+    put_bytes(&mut text, text_bytes);
+    match Strings::from_parts(text, ends) {
+        Some(table) => Ok(table),
+        None => Err(DecodeError::BadStrings),
+    }
+}
+
+/// The rows of every table, after the string table.
+fn get_parts(r: &mut Reader, h: &Header, strings: Strings) -> Result<Parts, DecodeError>
+    ensures same { r.new.bytes ≡ r.old.bytes }
+    ensures ok { (x : _) → result ≡ Ok x → (specs.rows h.now (drop r.old.pos r.old.bytes.now) ≡ Ok (specs.row_lists x, drop r.new.pos r.new.bytes.now)) × (x.strings ≡ strings) }
+    ensures err { (e : _) → result ≡ Err e → specs.rows h.now (drop r.old.pos r.old.bytes.now) ≡ Err e }
+{
+    let vault_rows = get_vaults(r, h.vaults)?;
+    let note_rows = get_notes(r, h.notes)?;
+    let obs_rows = get_obs(r, h.obs)?;
+    let rel_rows = get_rels(r, h.rels)?;
+    let link_rows = get_links(r, h.links)?;
+    let author_rows = get_authors(r, h.authors)?;
+    let write_rows = get_writes(r, h.writes)?;
+    let read_rows = get_reads(r, h.reads)?;
+    let oversize_rows = get_oversize(r, h.oversize)?;
+    Ok(Parts {
+        strings,
+        vaults: vault_rows,
+        notes: note_rows,
+        obs: obs_rows,
+        rels: rel_rows,
+        links: link_rows,
+        authors: author_rows,
+        writes: write_rows,
+        reads: read_rows,
+        oversize: oversize_rows,
+    })
+}
+
+/// Reads an index's parts back. Any bytes give parts or an error.
+pub fn decode_parts(bytes: &[u8]) -> Result<Parts, DecodeError>
+    ensures ok { (p : _) → result ≡ Ok p → specs.decode bytes.now ≡ Ok (specs.shape p) }
+    ensures err { (e : _) → result ≡ Err e → specs.decode bytes.now ≡ Err e }
+{
+    if bytes.len() < HEADER_LEN {
+        return Err(DecodeError::Short);
+    }
+    let mut r = Reader { bytes, pos: 0 };
+    let magic = r.u64()?;
+    if magic != MAGIC_WORD {
+        return Err(DecodeError::BadMagic);
+    }
+    let version = r.u32()?;
+    if version != VERSION {
+        return Err(DecodeError::BadVersion(version));
+    }
+    let h = get_header(&mut r)?;
+    if fnv1a(&bytes[..HEAD]) != h.header_sum {
+        return Err(DecodeError::BadChecksum);
+    }
+    let total = HEADER_LEN + h.strings as usize * 4 + h.text_len as usize
+        + h.vaults as usize * VAULT_LEN + h.notes as usize * NOTE_LEN + h.obs as usize * OBS_LEN
+        + h.rels as usize * REL_LEN + h.links as usize * LINK_LEN
+        + h.authors as usize * AUTHOR_LEN + h.writes as usize * WRITE_LEN
+        + h.reads as usize * READ_LEN + h.oversize as usize * OVERSIZE_LEN;
+    if total != bytes.len() {
+        return Err(DecodeError::BadLength);
+    }
+    if fnv1a(&bytes[HEADER_LEN..]) != h.body_sum {
+        return Err(DecodeError::BadChecksum);
+    }
+    let strings = get_strings(&mut r, &h)?;
+    let parts = get_parts(&mut r, &h, strings)?;
+    if r.pos != bytes.len() {
+        return Err(DecodeError::BadLength);
+    }
+    Ok(parts)
+}
+
+/// Encodes the parts and decodes them again. Its contract is the round trip: decoding
+/// never fails, and gives back the string table and every row that went in.
+pub fn round_trip(p: &Parts) -> Result<Parts, DecodeError>
+    ensures ok { (q : _) → result ≡ Ok q → specs.shape q ≡ specs.shape p.now }
+    ensures err { (e : _) → result ≡ Err e → ⊥ }
+{
+    let bytes = encode_parts(p);
+    decode_parts(bytes.as_slice())
+}

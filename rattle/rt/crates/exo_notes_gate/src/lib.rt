@@ -1,0 +1,23 @@
+#![targets("x86_64-linux")]
+
+//! exo_notes_gate_rt: the index codec and the visibility gate of `exo_notes`, written in
+//! plain Rattle with contracts. The native twin of `rattle/rust/crates/exo_notes` for
+//! three of its modules: `strings` (the one string table), `codec` (the index as bytes,
+//! and back) and `gate` (the only way to the rows). See `NOTES.md`.
+
+pub mod codec;
+pub mod fnv;
+pub mod gate;
+pub mod rows;
+pub mod strings;
+
+pub use codec::{DecodeError, decode_parts, encode_parts, round_trip};
+pub use fnv::fnv1a;
+pub use gate::{Gate, NoteLoc, VNote, VVault, VWrite, decide};
+pub use rows::{
+    AuthorRow, LinkRow, NoteRow, ObsRow, OversizeRow, Parts, ReadRow, RelRow, VaultRow, WriteRow,
+};
+pub use strings::{NONE, Strings};
+
+#[cfg(test)]
+mod tests;

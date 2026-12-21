@@ -1,0 +1,281 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ⊤, drop, eqb, true, ◌++◌, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌, ◌/◌, ◌%◌, ◌∷◌, []
+from Rattle.exo_notes_gate_rt.crate.given use
+    codec-get_ends-given, codec-get_vaults-given, codec-get_notes-given, codec-get_obs-given, codec-get_rels-given, codec-get_links-given, codec-get_authors-given, codec-get_writes-given, codec-get_reads-given, codec-get_oversize-given, codec-put_ends-given, codec-put_vaults-given, codec-put_notes-given, codec-put_obs_rows-given, codec-put_rels-given, codec-put_links-given, codec-put_authors-given, codec-put_writes-given, codec-put_reads-given, codec-put_oversize_rows-given,
+    codec-put_bytes-given, fnv-fnv1a-given, strings-impl-Strings-lower_bound-given,
+    strings-bytes_lt-given, strings-impl-Strings-from_parts-given, strings-bytes_eq-given,
+    gate-admits-given, gate-impl-Gate-new-given, gate-impl-Gate-refused-given, gate-impl-Gate-vaults-given, gate-impl-Gate-vault-given,
+    gate-impl-Gate-notes-given, gate-impl-Gate-note_at-given, gate-impl-Gate-obs-given,
+    gate-impl-Gate-rels-given, gate-impl-Gate-links-given, gate-impl-Gate-reads-given,
+    gate-impl-Gate-incoming-given, gate-impl-Gate-obs_at-given, gate-impl-Gate-authors-given,
+    gate-impl-Gate-write_at-given, gate-impl-Gate-is_oversize-given,
+    gate-impl-Gate-served-given, gate-checksum_text-given
+from std.List use map
+from Rattle.exo_notes_gate_rt.specs use
+    In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text,
+    cuts, lt_bytes,
+    each, fnv, fnv_more, le4, many, prepend, word, author, author_bytes, link, link_bytes, note, note_bytes, obs, obs_bytes, oversize, oversize_bytes, read, read_bytes, rel, rel_bytes, vault, vault_bytes, write, write_bytes
+
+abbrev pub strings-impl-Strings-lower_bound {𝓁} : strings-impl-Strings-lower_bound-given {𝓁, _}
+strings-impl-Strings-lower_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.ends);
+}
+
+abbrev pub strings-bytes_lt {𝓁} : strings-bytes_lt-given {𝓁, _}
+strings-bytes_lt = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+    × (lt_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ lt_bytes now.a.now now.b.now);
+}
+
+abbrev pub strings-impl-Strings-from_parts {𝓁} : strings-impl-Strings-from_parts-given {𝓁, _}
+strings-impl-Strings-from_parts = record {
+  loop-i = λ now. (now.prev ≤ now.start) × (now.start ≤ length now.text) × (now.i ≤ length now.ends)
+    × (cuts now.text (eqb now.i 0) now.prev now.start (drop now.i now.ends) ≡ cuts now.text true 0 0 now.ends);
+}
+
+abbrev pub strings-bytes_eq {𝓁} : strings-bytes_eq-given {𝓁, _}
+strings-bytes_eq = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now)
+    × (eq_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ eq_bytes now.a.now now.b.now);
+}
+
+abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
+gate-admits = record {
+  loop-v = λ now. admits now.v-iterator now.text.now ≡ admits now.list.now now.text.now;
+}
+
+abbrev pub gate-impl-Gate-new {𝓁} : gate-impl-Gate-new-given {𝓁, _}
+gate-impl-Gate-new = record {
+  loop-v = λ now. now.read ++ now.v-iterator ≡ now.args.reach.now.read;
+  loop-row = λ now. (now.read ≡ now.args.reach.now.read)
+    × (now.seen ++ map (λ r. admits now.read (string now.parts r.name)) now.row-iterator ≡ opens now.read now.parts);
+}
+
+abbrev pub gate-impl-Gate-refused {𝓁} : gate-impl-Gate-refused-given {𝓁, _}
+gate-impl-Gate-refused = record {
+  loop-row = λ now. (now.read ≡ [])
+    × (now.seen ++ map (λ r. admits now.read (string now.parts r.name)) now.row-iterator ≡ opens now.read now.parts);
+}
+
+abbrev pub gate-impl-Gate-vaults {𝓁} : gate-impl-Gate-vaults-given {𝓁, _}
+gate-impl-Gate-vaults = record {
+  loop-v = λ now. all (λ x. Visible now.self.now x.v) now.out;
+}
+
+abbrev pub gate-impl-Gate-vault {𝓁} : gate-impl-Gate-vault-given {𝓁, _}
+gate-impl-Gate-vault = record {
+  loop-v = λ now. ⊤;
+}
+
+abbrev pub gate-impl-Gate-notes {𝓁} : gate-impl-Gate-notes-given {𝓁, _}
+gate-impl-Gate-notes = record {
+  loop-i = λ now. all (λ x. NoteOf now.self.now x.id now.vault.v) now.out × Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-note_at {𝓁} : gate-impl-Gate-note_at-given {𝓁, _}
+gate-impl-Gate-note_at = record {
+  loop-i = λ now. Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-obs {𝓁} : gate-impl-Gate-obs-given {𝓁, _}
+gate-impl-Gate-obs = record {
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.obs o × NoteSeen now.self.now now.note.id) now.out
+    × NoteSeen now.self.now now.note.id;
+}
+
+abbrev pub gate-impl-Gate-rels {𝓁} : gate-impl-Gate-rels-given {𝓁, _}
+gate-impl-Gate-rels = record {
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.rels o × NoteSeen now.self.now now.note.id) now.out
+    × NoteSeen now.self.now now.note.id;
+}
+
+abbrev pub gate-impl-Gate-links {𝓁} : gate-impl-Gate-links-given {𝓁, _}
+gate-impl-Gate-links = record {
+  loop-i = λ now. all (λ o. (o.note ≡ now.note.id) × In now.self.now.parts.links o × NoteSeen now.self.now now.note.id) now.out
+    × NoteSeen now.self.now now.note.id;
+}
+
+abbrev pub gate-impl-Gate-reads {𝓁} : gate-impl-Gate-reads-given {𝓁, _}
+gate-impl-Gate-reads = record {
+  loop-i = λ now. all (λ o. (o.write ≡ now.write.w) × In now.self.now.parts.reads o × WriteSeen now.self.now now.write.w) now.out
+    × WriteSeen now.self.now now.write.w;
+}
+
+abbrev pub gate-impl-Gate-incoming {𝓁} : gate-impl-Gate-incoming-given {𝓁, _}
+gate-impl-Gate-incoming = record {
+  loop-i = λ now. all (λ x. (x.1.to_note ≡ now.note.id) × (x.1.note ≡ x.0.id) × In now.self.now.parts.rels x.1
+    × NoteSeen now.self.now x.0.id) now.out;
+}
+
+abbrev pub gate-impl-Gate-obs_at {𝓁} : gate-impl-Gate-obs_at-given {𝓁, _}
+gate-impl-Gate-obs_at = record {
+  loop-i = λ now. NoteSeen now.self.now now.note.id;
+}
+
+abbrev pub gate-impl-Gate-authors {𝓁} : gate-impl-Gate-authors-given {𝓁, _}
+gate-impl-Gate-authors = record {
+  loop-i = λ now. all (λ a. (a.vault ≡ now.vault.v) × In now.self.now.parts.authors a × Visible now.self.now now.vault.v) now.out
+    × Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-write_at {𝓁} : gate-impl-Gate-write_at-given {𝓁, _}
+gate-impl-Gate-write_at = record {
+  loop-i = λ now. Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-is_oversize {𝓁} : gate-impl-Gate-is_oversize-given {𝓁, _}
+gate-impl-Gate-is_oversize = record {
+  loop-row = λ now. Visible now.self.now now.vault.v;
+}
+
+abbrev pub gate-impl-Gate-served {𝓁} : gate-impl-Gate-served-given {𝓁, _}
+gate-impl-Gate-served = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub gate-checksum_text {𝓁} : gate-checksum_text-given {𝓁, _}
+gate-checksum_text = record {
+  loop-b = λ now. now.out ++ each (λ b. [ hex (b / 16), hex (b % 16) ]) now.b-iterator ≡ sum_text now.sum.now;
+}
+
+abbrev pub codec-put_bytes {𝓁} : codec-put_bytes-given {𝓁, _}
+codec-put_bytes = record {
+  loop-b = λ now. now.out.old ++ now.b-iterator ≡ now.args.out.old ++ now.args.bytes.now;
+}
+
+abbrev pub fnv-fnv1a {𝓁} : fnv-fnv1a-given {𝓁, _}
+fnv-fnv1a = record {
+  loop-b = λ now. fnv_more now.hash now.b-iterator ≡ fnv now.bytes.now;
+}
+
+abbrev pub codec-get_ends {𝓁} : codec-get_ends-given {𝓁, _}
+codec-get_ends = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (word 4) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (word 4) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_vaults {𝓁} : codec-get_vaults-given {𝓁, _}
+codec-get_vaults = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (vault) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (vault) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_notes {𝓁} : codec-get_notes-given {𝓁, _}
+codec-get_notes = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (note) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (note) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_obs {𝓁} : codec-get_obs-given {𝓁, _}
+codec-get_obs = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (obs) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (obs) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_rels {𝓁} : codec-get_rels-given {𝓁, _}
+codec-get_rels = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (rel) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (rel) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_links {𝓁} : codec-get_links-given {𝓁, _}
+codec-get_links = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (link) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (link) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_authors {𝓁} : codec-get_authors-given {𝓁, _}
+codec-get_authors = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (author) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (author) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_writes {𝓁} : codec-get_writes-given {𝓁, _}
+codec-get_writes = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (write) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (write) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_reads {𝓁} : codec-get_reads-given {𝓁, _}
+codec-get_reads = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (read) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (read) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-get_oversize {𝓁} : codec-get_oversize-given {𝓁, _}
+codec-get_oversize = record {
+  loop-r = λ now.
+    (now.r.old.bytes ≡ now.args.r.old.bytes) × (length now.out ≡ now.for-counter) × (now.for-counter ≤ now.count)
+    × (many (oversize) now.count (drop now.args.r.old.pos now.args.r.old.bytes.now)
+       ≡ prepend now.out (many (oversize) (now.count - now.for-counter) (drop now.r.old.pos now.r.old.bytes.now)));
+}
+
+abbrev pub codec-put_ends {𝓁} : codec-put_ends-given {𝓁, _}
+codec-put_ends = record {
+  loop-x = λ now. now.out.old ++ each le4 now.x-iterator ≡ now.args.out.old ++ each le4 now.args.rows.now;
+}
+
+abbrev pub codec-put_vaults {𝓁} : codec-put_vaults-given {𝓁, _}
+codec-put_vaults = record {
+  loop-x = λ now. now.out.old ++ each vault_bytes now.x-iterator ≡ now.args.out.old ++ each vault_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_notes {𝓁} : codec-put_notes-given {𝓁, _}
+codec-put_notes = record {
+  loop-x = λ now. now.out.old ++ each note_bytes now.x-iterator ≡ now.args.out.old ++ each note_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_obs_rows {𝓁} : codec-put_obs_rows-given {𝓁, _}
+codec-put_obs_rows = record {
+  loop-x = λ now. now.out.old ++ each obs_bytes now.x-iterator ≡ now.args.out.old ++ each obs_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_rels {𝓁} : codec-put_rels-given {𝓁, _}
+codec-put_rels = record {
+  loop-x = λ now. now.out.old ++ each rel_bytes now.x-iterator ≡ now.args.out.old ++ each rel_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_links {𝓁} : codec-put_links-given {𝓁, _}
+codec-put_links = record {
+  loop-x = λ now. now.out.old ++ each link_bytes now.x-iterator ≡ now.args.out.old ++ each link_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_authors {𝓁} : codec-put_authors-given {𝓁, _}
+codec-put_authors = record {
+  loop-x = λ now. now.out.old ++ each author_bytes now.x-iterator ≡ now.args.out.old ++ each author_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_writes {𝓁} : codec-put_writes-given {𝓁, _}
+codec-put_writes = record {
+  loop-x = λ now. now.out.old ++ each write_bytes now.x-iterator ≡ now.args.out.old ++ each write_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_reads {𝓁} : codec-put_reads-given {𝓁, _}
+codec-put_reads = record {
+  loop-x = λ now. now.out.old ++ each read_bytes now.x-iterator ≡ now.args.out.old ++ each read_bytes now.args.rows.now;
+}
+
+abbrev pub codec-put_oversize_rows {𝓁} : codec-put_oversize_rows-given {𝓁, _}
+codec-put_oversize_rows = record {
+  loop-x = λ now. now.out.old ++ each oversize_bytes now.x-iterator ≡ now.args.out.old ++ each oversize_bytes now.args.rows.now;
+}

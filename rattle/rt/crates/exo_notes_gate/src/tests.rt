@@ -1,0 +1,757 @@
+//! The tests, in the Rust dialect. Differential throughout: the Rust twin
+//! `//rust/crates/exo_notes` builds and encodes an index of the reference's fixture
+//! vault, this crate decodes it and encodes it again, and both gates answer the same
+//! questions for the same reaches.
+#![dialect(Rust)]
+
+mod fixture;
+
+use crate::*;
+use crate::codec::HEADER_LEN;
+use crate::rows::READ_NOTE;
+use std::path::PathBuf;
+
+use exo_notes::gate::Gate as RsGate;
+
+/// The vaults the test root holds, each a copy of (part of) the fixture.
+const VAULTS: [&str; 5] = ["org", "team/platform", "team/ops", "person/alex", "agent/claude-code"];
+
+/// The people and agents of the test organisation, for both crates' builders.
+const PEOPLE: [(&str, &[&str]); 3] = [("alex", &["platform"]), ("bob", &["ops"]), ("carol", &[])];
+const AGENTS: [(&str, &str, &[&str]); 3] = [
+    ("claude-code", "person:alex", &[]),
+    ("research-bot", "person:alex", &["platform"]),
+    ("ops-bot", "team:ops", &["ops"]),
+];
+
+/// Chains whose reaches the gates are asked about; some are refused and reach nothing.
+const CHAINS: [&str; 11] = [
+    "person:alex",
+    "person:bob",
+    "person:carol",
+    "agent:claude-code",
+    "agent:research-bot",
+    "agent:ops-bot",
+    "person:alex > agent:claude-code",
+    "person:alex > agent:research-bot",
+    "person:bob > agent:ops-bot",
+    // Refused: carol may not call ops-bot, and bob may not call alex's agent.
+    "person:carol > agent:ops-bot",
+    "person:bob > agent:claude-code",
+];
+
+#[unconfined]
+fn org_rs() -> exo_access::Org {
+    let mut b = exo_access::OrgBuilder::new();
+    for (name, teams) in PEOPLE {
+        b.person(name, teams).unwrap();
+    }
+    for (name, owner, teams) in AGENTS {
+        b.agent(name, Some(owner), teams, None).unwrap();
+    }
+    b.finish().unwrap()
+}
+
+fn org_rt() -> exo_access_rt::Org {
+    let mut b = exo_access_rt::OrgBuilder::new();
+    for (name, teams) in PEOPLE {
+        b.person(name, teams).unwrap();
+    }
+    for (name, owner, teams) in AGENTS {
+        b.agent(name, Some(owner), teams, None).unwrap();
+    }
+    b.finish().unwrap()
+}
+
+#[unconfined]
+fn config() -> exo_write::Config {
+    let mut config = exo_write::Config::new("alex", org_rs());
+    config.repo_ids = vec![String::from("example.test/acme/payments")];
+    config.legacy.insert(String::from("claude"), exo_write::AuthorKind::Ai);
+    config.legacy.insert(String::from("alex"), exo_write::AuthorKind::Human);
+    config
+}
+
+/// Writes the fixture into each vault of a root at `dir`: the whole fixture into
+/// `person/alex`, and every second or third file into the others, so that the vaults
+/// differ.
+#[unconfined]
+fn write_root(dir: &PathBuf) {
+    for (n, vault) in VAULTS.iter().enumerate() {
+        for (i, (rel, content)) in fixture::FILES.iter().enumerate() {
+            if *vault != "person/alex" && i % (n + 2) != 0 && !rel.starts_with(".exograph/authors") {
+                continue;
+            }
+            let path = dir.join("vaults").join(vault).join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, *content).unwrap();
+        }
+    }
+    // One note over the size limit, which the index lists as oversize. The file is
+    // sparse: its length is past the limit, and it takes no room.
+    let big = std::fs::File::create(dir.join("vaults/team/platform/big.md")).unwrap();
+    big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
+}
+
+/// The index of the test root, built by the twin, and its file.
+#[unconfined]
+fn twin_index() -> (exo_notes::rows::Index, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!("exo_notes_gate_rt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_root(&dir);
+    let config = config();
+    let state = exo_write::store::RootState::new();
+    let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
+    let mut world = exo_notes::build::World::new(&config);
+    exo_notes::load::load_root(&root, &mut world).unwrap();
+    let index = world.index().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let bytes = exo_notes::codec::encode(&index);
+    (index, bytes)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// The twin's error as this crate's, or `None` for `Ok` and `BadRows` (the rules of
+/// `Index::seal`, which this crate does not check).
+#[unconfined]
+fn structural(e: &Result<exo_notes::rows::Index, exo_notes::codec::DecodeError>) -> Option<String> {
+    use exo_notes::codec::DecodeError as E;
+    match e {
+        Ok(_) | Err(E::BadRows(_)) => None,
+        Err(E::Short) => Some(String::from("Short")),
+        Err(E::BadMagic) => Some(String::from("BadMagic")),
+        Err(E::BadVersion(v)) => Some(format!("BadVersion({v})")),
+        Err(E::BadChecksum) => Some(String::from("BadChecksum")),
+        Err(E::BadLength) => Some(String::from("BadLength")),
+        Err(E::BadStrings) => Some(String::from("BadStrings")),
+        Err(E::BadFlag) => Some(String::from("BadFlag")),
+    }
+}
+
+fn name_of(e: &DecodeError) -> String {
+    match e {
+        DecodeError::Short => String::from("Short"),
+        DecodeError::BadMagic => String::from("BadMagic"),
+        DecodeError::BadVersion(v) => format!("BadVersion({v})"),
+        DecodeError::BadChecksum => String::from("BadChecksum"),
+        DecodeError::BadLength => String::from("BadLength"),
+        DecodeError::BadStrings => String::from("BadStrings"),
+        DecodeError::BadFlag => String::from("BadFlag"),
+    }
+}
+
+/// Both decoders on the same bytes: the same structural error, or this crate's parts
+/// encode back to the bytes.
+#[unconfined]
+fn same_decode(bytes: &[u8], what: &str) -> bool {
+    let rs = exo_notes::codec::decode(bytes);
+    let rt = decode_parts(bytes);
+    match (structural(&rs), rt) {
+        (None, Ok(parts)) => {
+            assert_eq!(encode_parts(&parts), bytes, "{what}: decoded parts encode back");
+            rs.is_ok()
+        }
+        (Some(want), Err(e)) => {
+            assert_eq!(name_of(&e), want, "{what}");
+            false
+        }
+        (None, Err(e)) => panic!("{what}: only this crate refuses: {}", name_of(&e)),
+        (Some(want), Ok(_)) => panic!("{what}: only the twin refuses: {want}"),
+    }
+}
+
+/// Recomputes both checksums of a file whose body was changed.
+fn reseal(bytes: &mut Vec<u8>) {
+    let body = fnv1a(&bytes[HEADER_LEN..]);
+    bytes[56..64].copy_from_slice(&body.to_le_bytes());
+    let head = fnv1a(&bytes[..64]);
+    bytes[64..72].copy_from_slice(&head.to_le_bytes());
+}
+
+// ---------------------------------------------------------------------------
+// The codec
+// ---------------------------------------------------------------------------
+
+#[test]
+#[unconfined]
+fn the_twins_file_decodes_to_its_parts_and_encodes_back_byte_for_byte() {
+    let (index, bytes) = twin_index();
+    let parts = decode_parts(&bytes).unwrap();
+    assert_eq!(encode_parts(&parts), bytes);
+    let again = round_trip(&parts).unwrap();
+    assert_eq!(encode_parts(&again), bytes);
+    let p = index.parts();
+    assert_eq!(parts.strings.text(), p.strings.text().as_bytes());
+    assert_eq!(parts.strings.ends(), p.strings.ends());
+    for id in 0..p.strings.len() as u32 + 2 {
+        assert_eq!(parts.strings.get(id), p.strings.get(id).as_bytes());
+        assert_eq!(parts.strings.opt(id), p.strings.opt(id).map(str::as_bytes));
+        assert_eq!(parts.strings.find(p.strings.get(id).as_bytes()), p.strings.find(p.strings.get(id)));
+    }
+    assert_eq!(parts.strings.opt(NONE), p.strings.opt(NONE).map(str::as_bytes));
+    for probe in ["", "a", "org", "person/alex", "zzz", "\u{10ffff}"] {
+        assert_eq!(parts.strings.lower_bound(probe.as_bytes()), p.strings.lower_bound(probe), "{probe}");
+    }
+    assert_eq!(parts.vaults.len(), p.vaults.len());
+    assert_eq!(parts.notes.len(), p.notes.len());
+    assert_eq!(parts.obs.len(), p.obs.len());
+    assert_eq!(parts.rels.len(), p.rels.len());
+    assert_eq!(parts.links.len(), p.links.len());
+    assert_eq!(parts.authors.len(), p.authors.len());
+    assert_eq!(parts.writes.len(), p.writes.len());
+    assert_eq!(parts.reads.len(), p.reads.len());
+    assert_eq!(parts.oversize.len(), p.oversize.len());
+    // Every column of every row.
+    for (a, b) in parts.vaults.iter().zip(&p.vaults) {
+        assert_eq!(
+            (a.name, a.rejected_authors, a.ignored_writes, a.unreadable, a.skipped),
+            (b.name, b.rejected_authors, b.ignored_writes, b.unreadable, b.skipped)
+        );
+    }
+    for (a, b) in parts.notes.iter().zip(&p.notes) {
+        assert_eq!(
+            (a.vault, a.path, a.title, a.type_, a.layer, a.author, a.checksum, a.lines, a.front),
+            (b.vault, b.path, b.title, b.type_, b.layer, b.author, b.checksum, b.lines, b.front)
+        );
+    }
+    for (a, b) in parts.obs.iter().zip(&p.obs) {
+        assert_eq!(obs_text(a), obs_text_rs(b));
+    }
+    for (a, b) in parts.rels.iter().zip(&p.rels) {
+        assert_eq!(
+            (a.note, a.line, a.ord, a.type_, a.target, a.to_note, a.to_line_id, a.at, a.line_found),
+            (b.note, b.line, b.ord, b.type_, b.target, b.to_note, b.to_line_id, b.at, b.line_found)
+        );
+    }
+    for (a, b) in parts.links.iter().zip(&p.links) {
+        assert_eq!(
+            (a.note, a.line, a.ord, a.repo, a.repo_known, a.path, a.fragment, a.commit, a.raw),
+            (b.note, b.line, b.ord, b.repo, b.repo_known, b.path, b.fragment, b.commit, b.raw)
+        );
+    }
+    for (a, b) in parts.authors.iter().zip(&p.authors) {
+        assert_eq!(author_text(a), author_text_rs(b));
+    }
+    for (a, b) in parts.writes.iter().zip(&p.writes) {
+        assert_eq!(
+            (a.vault, a.id, a.author_id, a.session, a.time, a.note_path, a.n_lines),
+            (b.vault, b.id, b.author_id, b.session, b.time as u64, b.note_path, b.n_lines)
+        );
+    }
+    for (a, b) in parts.reads.iter().zip(&p.reads) {
+        assert_eq!(
+            (a.write, a.ord, a.kind, a.target, a.pin, a.note_vault),
+            (b.write, b.ord, b.kind, b.target, b.pin, b.note_vault)
+        );
+    }
+    for (a, b) in parts.oversize.iter().zip(&p.oversize) {
+        assert_eq!((a.vault, a.path), (b.vault, b.path));
+    }
+    // The test root has every kind of row.
+    assert!(p.vaults.len() == VAULTS.len() && !p.obs.is_empty() && !p.rels.is_empty());
+    assert!(!p.links.is_empty() && !p.writes.is_empty() && !p.reads.is_empty() && !p.authors.is_empty());
+    assert_eq!(fnv1a(&bytes[HEADER_LEN..]), u64::from_le_bytes(bytes[56..64].try_into().unwrap()));
+}
+
+#[test]
+#[unconfined]
+fn damaged_files_are_refused_as_the_twin_refuses_them() {
+    let (_, bytes) = twin_index();
+    assert!(same_decode(&bytes, "the file"));
+    // Every truncation, one byte longer, and every header byte changed.
+    for len in 0..bytes.len() {
+        same_decode(&bytes[..len], &format!("first {len} bytes"));
+        if len >= HEADER_LEN {
+            let mut cut = bytes[..len].to_vec();
+            reseal(&mut cut);
+            same_decode(&cut, &format!("first {len} bytes, resealed"));
+        }
+    }
+    // Junk, alone and after the file's magic and version (a fixed pseudo-random
+    // sequence, as the twin's property tests use).
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    for n in [0usize, 1, 12, 71, 72, 73, 200, 1000, bytes.len()] {
+        for round in 0..4 {
+            let mut junk: Vec<u8> = Vec::new();
+            for _ in 0..n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                junk.push((seed >> 56) as u8);
+            }
+            same_decode(&junk, &format!("{n} bytes of junk ({round})"));
+            if n >= 12 {
+                junk[..12].copy_from_slice(&bytes[..12]);
+                same_decode(&junk, &format!("magic, version and {n} bytes of junk ({round})"));
+                if n >= HEADER_LEN {
+                    reseal(&mut junk);
+                    same_decode(&junk, &format!("magic, version and {n} bytes of junk, resealed ({round})"));
+                }
+            }
+        }
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    same_decode(&longer, "one byte more");
+    reseal(&mut longer);
+    same_decode(&longer, "one byte more, resealed");
+    for at in 0..HEADER_LEN {
+        let mut b = bytes.clone();
+        b[at] ^= 0x01;
+        same_decode(&b, &format!("header byte {at}"));
+        // The same with both checksums put right again: the counts and the version
+        // are then what is checked.
+        reseal(&mut b);
+        same_decode(&b, &format!("header byte {at}, resealed"));
+    }
+    // Body bytes changed, with the checksums put right: the string table's rules, the
+    // flags, and the twin's row rules (which this crate leaves to the gate).
+    let mut refused = 0;
+    let mut checked = 0;
+    for at in HEADER_LEN..bytes.len() {
+        if (at - HEADER_LEN) % 7 != 0 && at - HEADER_LEN > 600 {
+            continue;
+        }
+        for flip in [0x01u8, 0x80, 0xff] {
+            let mut b = bytes.clone();
+            b[at] ^= flip;
+            same_decode(&b, &format!("body byte {at}, unsealed"));
+            reseal(&mut b);
+            checked += 1;
+            if !same_decode(&b, &format!("body byte {at} ^ {flip}")) {
+                refused += 1;
+            }
+        }
+    }
+    assert!(checked > 100 && refused > 10, "{checked} {refused}");
+}
+
+#[test]
+fn string_tables_are_checked_as_the_twin_checks_them() {
+    let table = |text: &str, ends: &[u32]| Strings::from_parts(text.as_bytes().to_vec(), ends.to_vec());
+    assert!(table("aé", &[1, 3]).is_some());
+    assert!(table("aé", &[1, 2]).is_none(), "an end inside a character");
+    assert!(table("ab", &[1]).is_none(), "a short table");
+    assert!(table("ab", &[2, 1]).is_none(), "ends that go back");
+    assert!(table("aa", &[1, 2]).is_none(), "a repeat");
+    assert!(table("ba", &[1, 2]).is_none(), "out of order");
+    assert!(table("", &[]).is_some());
+    assert!(table("", &[0]).is_some());
+    assert!(table("", &[0, 0]).is_none());
+    assert!(Strings::from_parts(vec![0xff], vec![1]).is_none(), "not UTF-8");
+    let t = table("aaab", &[1, 2, 4]);
+    assert!(t.is_none(), "a then a");
+    let t = table("abcc", &[1, 2, 4]).unwrap();
+    assert_eq!(t.len(), 3);
+    assert_eq!(t.get(0), b"a");
+    assert_eq!(t.get(2), b"cc");
+    assert_eq!(t.get(3), b"");
+    assert_eq!(t.get(NONE), b"");
+    assert_eq!(t.opt(NONE), None);
+    assert_eq!(t.opt(1), Some(&b"b"[..]));
+    assert_eq!(t.find(b"b"), Some(1));
+    assert_eq!(t.find(b"ab"), None);
+    assert_eq!(t.lower_bound(b"bb"), 2);
+    assert_eq!(t.lower_bound(b"d"), 3);
+    let e = Strings::empty();
+    assert!(e.is_empty() && e.len() == 0 && e.get(0).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// The gate
+// ---------------------------------------------------------------------------
+
+/// The names the gates are asked about: every vault of the index, and some that are
+/// not vaults or not in the index.
+const NAMES: [&str; 14] = [
+    "org", "team/platform", "team/ops", "person/alex", "agent/claude-code", "person/bob",
+    "agent/research-bot", "team/nobody", "orgs", "team/", "Team/platform", "person/alex ",
+    "", "org/x",
+];
+
+/// This crate's gate on a file for a reach, or for a refused chain.
+#[unconfined]
+fn gate_of(bytes: &[u8], reach: &Option<exo_access_rt::Reach>) -> Gate {
+    match reach {
+        Some(r) => Gate::new(decode_parts(bytes).unwrap(), r),
+        None => Gate::refused(decode_parts(bytes).unwrap()),
+    }
+}
+
+/// Both crates' reaches of a chain; `None` for this crate's when both refuse it (the
+/// twin's is then `Reach::default()`).
+#[unconfined]
+fn reaches(chain: &str) -> (exo_access::Reach, Option<exo_access_rt::Reach>) {
+    let rs = exo_access::reach(&org_rs(), &exo_access::Chain::parse(chain).unwrap());
+    let rt = exo_access_rt::reach(&org_rt(), &exo_access_rt::Chain::parse(chain).unwrap());
+    match (rs, rt) {
+        (Ok(a), Ok(b)) => (a, Some(b)),
+        (Err(_), Err(_)) => (exo_access::Reach::default(), None),
+        _ => panic!("{chain}: only one crate refuses it"),
+    }
+}
+
+fn author_text(a: &AuthorRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        a.vault, a.id, a.shadow, a.kind, a.actor, a.chain, a.owners, a.identity_trust, a.model, a.model_trust,
+        a.harness, a.harness_trust, a.origin
+    )
+}
+
+fn author_text_rs(a: &exo_notes::rows::AuthorRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        a.vault, a.id, a.shadow, a.kind, a.actor, a.chain, a.owners, a.identity_trust, a.model,
+        a.model_trust, a.harness, a.harness_trust, a.origin
+    )
+}
+
+fn obs_text(o: &ObsRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        o.note, o.line, o.line_id, o.category, o.provenance, o.author, o.by_date, o.obs_date, o.valid_from,
+        o.valid_to, o.write, o.unsourced, o.has_evidence
+    )
+}
+
+fn obs_text_rs(o: &exo_notes::rows::ObsRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+        o.note, o.line, o.line_id, o.category, o.provenance, o.author, o.by_date, o.obs_date, o.valid_from,
+        o.valid_to, o.write, o.unsourced, o.has_evidence
+    )
+}
+
+fn rel_text(r: &RelRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {}",
+        r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found
+    )
+}
+
+fn rel_text_rs(r: &exo_notes::rows::RelRow) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {} {}",
+        r.note, r.line, r.ord, r.type_, r.target, r.to_note, r.to_line_id, r.at, r.line_found
+    )
+}
+
+#[unconfined]
+fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
+    assert_eq!(text(&a.vault), b.vault(), "{what}");
+    assert_eq!(text(&a.note), b.note(), "{what}");
+    assert_eq!(text(&a.checksum), b.checksum(), "{what}");
+    assert_eq!(a.lines.map(|(x, y)| [x, y]), b.lines(), "{what}");
+    assert_eq!(a.line_id.as_ref().map(|t| text(t)), b.line_id().map(String::from), "{what}");
+}
+
+#[test]
+#[unconfined]
+fn the_decision_is_the_twins() {
+    for chain in CHAINS {
+        let (rs, rt) = reaches(chain);
+        for name in NAMES {
+            // A refused chain reaches nothing; the twin decides for its default reach.
+            let mine = rt.as_ref().is_some_and(|r| decide(r, name.as_bytes()));
+            assert_eq!(mine, exo_notes::gate::decide(&rs, name), "{chain} {name}");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn both_gates_show_the_same_rows() {
+    let (index, bytes) = twin_index();
+    let snapshot = exo_notes::gate::Snapshot::bind(index, &[], &[]);
+    let mut shown = 0;
+    let mut served = 0;
+    let mut oversize = 0;
+    let mut followed = 0;
+    let mut refused_ptr = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        let vaults = gate.vaults();
+        let vaults_rs = rs.vaults();
+        let names: Vec<String> = vaults.iter().map(|v| text(gate.vault_name(*v))).collect();
+        let names_rs: Vec<String> = vaults_rs.iter().map(|v| String::from(v.name())).collect();
+        assert_eq!(names, names_rs, "{chain}");
+        for name in NAMES {
+            let found = gate.vault(name.as_bytes()).map(|v| text(gate.vault_name(v)));
+            let found_rs = rs.vault(name).map(|v| String::from(v.name()));
+            assert_eq!(found, found_rs, "{chain} {name}");
+        }
+        for (v, v_rs) in vaults.iter().zip(&vaults_rs) {
+            let authors: Vec<String> = gate.authors(*v).iter().map(author_text).collect();
+            let authors_rs: Vec<String> = v_rs.authors().iter().map(author_text_rs).collect();
+            assert_eq!(authors, authors_rs, "{chain}");
+            for path in ["big.md", "notes/big.md", "a.md", ""] {
+                if v_rs.is_oversize(path) {
+                    oversize += 1;
+                }
+                assert_eq!(gate.is_oversize(*v, path.as_bytes()), v_rs.is_oversize(path), "{chain} {path}");
+            }
+            let notes = gate.notes(*v);
+            let notes_rs = v_rs.notes();
+            assert_eq!(notes.len(), notes_rs.len(), "{chain}");
+            for (n, n_rs) in notes.iter().zip(&notes_rs) {
+                shown += 1;
+                let what = format!("{chain} {}", n_rs.path());
+                assert_eq!(text(gate.path(*n)), n_rs.path(), "{what}");
+                assert_eq!(text(gate.title(*n)), n_rs.title(), "{what}");
+                for path in [n_rs.path(), "missing.md", "", "big.md"] {
+                    let at = gate.note_at(*v, path.as_bytes()).map(|x| text(gate.path(x)));
+                    let at_rs = v_rs.note_at(path).map(|x| String::from(x.path()));
+                    assert_eq!(at, at_rs, "{what} {path}");
+                }
+                assert_eq!(text(gate.vault_name(gate.vault_of(*n).unwrap())), n_rs.vault_name());
+                same_loc(&gate.loc(*n).unwrap(), &n_rs.loc(), &what);
+                same_loc(
+                    &gate.line_loc(*n, 7, Some(b"abc")).unwrap(),
+                    &n_rs.line_loc(7, Some("abc")),
+                    &what,
+                );
+                same_loc(&gate.line_loc(*n, 0, None).unwrap(), &n_rs.line_loc(0, None), &what);
+                // The pointing note by vault and path (the fixture's paths repeat across
+                // vaults), and every column of the relation.
+                let incoming: Vec<String> = gate
+                    .incoming(*n)
+                    .iter()
+                    .map(|(f, r)| {
+                        let vault = text(gate.vault_name(gate.vault_of(*f).unwrap()));
+                        format!("{vault} {} {}", text(gate.path(*f)), rel_text(r))
+                    })
+                    .collect();
+                let incoming_rs: Vec<String> = n_rs
+                    .incoming()
+                    .iter()
+                    .map(|(f, r)| format!("{} {} {}", f.vault_name(), f.path(), rel_text_rs(r)))
+                    .collect();
+                assert_eq!(incoming, incoming_rs, "{what}");
+                let obs = gate.obs(*n);
+                assert_eq!(obs.len(), n_rs.obs().len(), "{what}");
+                let last = n_rs.obs().iter().map(|o| o.line).max().unwrap_or(0);
+                for line in 0..last + 3 {
+                    let at = gate.obs_at(*n, line).map(|o| obs_text(&o));
+                    let at_rs = n_rs.obs_at(line).map(obs_text_rs);
+                    assert_eq!(at, at_rs, "{what} {line}");
+                }
+                for (o, o_rs) in obs.iter().zip(n_rs.obs()) {
+                    assert_eq!(obs_text(o), obs_text_rs(o_rs), "{what}");
+                    let author = gate.author(*n, o).map(|a| author_text(&a));
+                    let author_rs = n_rs.author(o_rs).map(author_text_rs);
+                    assert_eq!(author, author_rs, "{what}");
+                    // The line's author and write moved to every row of the index (of
+                    // every vault), one past the end, and "none": the gate follows only
+                    // a pointer into the note's own vault, as the twin does.
+                    let mut moved = *o;
+                    let mut moved_rs = *o_rs;
+                    let mut far = Vec::new();
+                    for k in 0..=snapshot.index().authors().len().max(snapshot.index().writes().len()) as u32 {
+                        far.push(k);
+                    }
+                    far.push(NONE);
+                    for k in far {
+                        moved.author = k;
+                        moved_rs.author = k;
+                        moved.write = k;
+                        moved_rs.write = k;
+                        let a = gate.author(*n, &moved).map(|a| author_text(&a));
+                        let a_rs = n_rs.author(&moved_rs).map(author_text_rs);
+                        assert_eq!(a, a_rs, "{what} author {k}");
+                        let w = gate.write(*n, &moved).map(|w| text(gate.write_id(w)));
+                        let w_rs = n_rs.write(&moved_rs).map(|w| String::from(w.id()));
+                        assert_eq!(w, w_rs, "{what} write {k}");
+                        if a_rs.is_some() || w_rs.is_some() {
+                            followed += 1;
+                        } else {
+                            refused_ptr += 1;
+                        }
+                    }
+                    match (gate.write(*n, o), n_rs.write(o_rs)) {
+                        (Some(w), Some(w_rs)) => {
+                            assert_eq!(text(gate.write_id(w)), w_rs.id(), "{what}");
+                            let again = gate.write_at(*v, gate.write_id(w)).map(|x| text(gate.write_id(x)));
+                            let again_rs = v_rs.write(w_rs.id()).map(|x| String::from(x.id()));
+                            assert_eq!(again, again_rs, "{what}");
+                            for id in ["", "no-such-write", "zzzz"] {
+                                let none = gate.write_at(*v, id.as_bytes()).map(|x| text(gate.write_id(x)));
+                                let none_rs = v_rs.write(id).map(|x| String::from(x.id()));
+                                assert_eq!(none, none_rs, "{what} {id}");
+                            }
+                            let reads = gate.reads(w);
+                            assert_eq!(reads.len(), w_rs.reads().len(), "{what}");
+                            for (r, r_rs) in reads.iter().zip(w_rs.reads()) {
+                                assert_eq!(
+                                    (r.write, r.ord, r.kind, r.target, r.pin, r.note_vault),
+                                    (r_rs.write, r_rs.ord, r_rs.kind, r_rs.target, r_rs.pin, r_rs.note_vault),
+                                    "{what}"
+                                );
+                                match (gate.served(r), rs.served(r_rs)) {
+                                    (Some(a), Some(b)) => {
+                                        served += 1;
+                                        same_loc(&a, &b, &what);
+                                    }
+                                    (None, None) => {}
+                                    _ => panic!("{what}: served differs"),
+                                }
+                            }
+                        }
+                        (None, None) => {}
+                        _ => panic!("{what}: write differs"),
+                    }
+                }
+                let rels = gate.rels(*n);
+                assert_eq!(rels.len(), n_rs.rels().len(), "{what}");
+                for (r, r_rs) in rels.iter().zip(n_rs.rels()) {
+                    assert_eq!(rel_text(r), rel_text_rs(r_rs), "{what}");
+                    // The target by vault and path: the fixture's paths repeat across vaults.
+                    let place = |t: VNote| {
+                        format!("{} {}", text(gate.vault_name(gate.vault_of(t).unwrap())), text(gate.path(t)))
+                    };
+                    let to = gate.target(*n, r).map(place);
+                    let to_rs = n_rs.target(r_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
+                    assert_eq!(to, to_rs, "{what}");
+                    // The relation moved to every note of the index, one past the end,
+                    // and "none".
+                    let mut moved = *r;
+                    let mut moved_rs = *r_rs;
+                    let mut far: Vec<u32> = Vec::new();
+                    for k in 0..=snapshot.index().notes().len() as u32 {
+                        far.push(k);
+                    }
+                    far.push(NONE);
+                    for k in far {
+                        moved.to_note = k;
+                        moved_rs.to_note = k;
+                        let t = gate.target(*n, &moved).map(place);
+                        let t_rs = n_rs.target(&moved_rs).map(|t| format!("{} {}", t.vault_name(), t.path()));
+                        assert_eq!(t, t_rs, "{what} target {k}");
+                        if t_rs.is_some() {
+                            followed += 1;
+                        } else {
+                            refused_ptr += 1;
+                        }
+                    }
+                }
+                let links = gate.links(*n);
+                assert_eq!(links.len(), n_rs.links().len(), "{what}");
+                for (l, l_rs) in links.iter().zip(n_rs.links()) {
+                    assert_eq!(
+                        (l.note, l.line, l.ord, l.repo, l.repo_known, l.path, l.fragment, l.commit, l.raw),
+                        (l_rs.note, l_rs.line, l_rs.ord, l_rs.repo, l_rs.repo_known, l_rs.path, l_rs.fragment, l_rs.commit, l_rs.raw),
+                        "{what}"
+                    );
+                }
+            }
+        }
+        // Every read-set row of the index, also of writes the caller cannot see: this
+        // gate serves a row only of a write it shows, where the twin serves any row.
+        let all = decode_parts(&bytes).unwrap();
+        for (r, r_rs) in all.reads.iter().zip(snapshot.index().reads()) {
+            let write_vault = all.vaults[all.writes[r.write as usize].vault as usize].name;
+            let shown = exo_notes::gate::decide(&reach_rs, text(all.strings.get(write_vault)).as_str());
+            match (gate.served(r), rs.served(r_rs)) {
+                (Some(a), Some(b)) => {
+                    assert!(shown, "{chain}");
+                    same_loc(&a, &b, chain)
+                }
+                (None, Some(_)) => assert!(!shown, "{chain}: served differs"),
+                (None, None) => {}
+                (Some(_), None) => panic!("{chain}: served differs"),
+            }
+        }
+    }
+    assert!(shown > 20 && served > 0 && oversize > 0, "{shown} {served} {oversize}");
+    assert!(followed > 0 && refused_ptr > 0, "{followed} {refused_ptr}");
+}
+
+#[test]
+#[unconfined]
+fn a_refused_chain_sees_nothing() {
+    let (_, bytes) = twin_index();
+    let (_, reach) = reaches("person:carol > agent:ops-bot");
+    assert!(reach.is_none());
+    let gate = gate_of(&bytes, &reach);
+    assert!(gate.vaults().is_empty());
+    for name in NAMES {
+        assert!(gate.vault(name.as_bytes()).is_none());
+    }
+    let all = decode_parts(&bytes).unwrap();
+    for r in &all.reads {
+        assert!(gate.served(r).is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn views_of_vaults_a_gate_does_not_show_give_nothing() {
+    // Views made for every place of the index, handed to the gate of each chain: what
+    // comes back is empty unless the twin's decision shows the vault.
+    let (_, bytes) = twin_index();
+    let all = decode_parts(&bytes).unwrap();
+    let name_of = |v: u32| text(all.strings.get(all.vaults[v as usize].name));
+    let mut hidden = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let gate = gate_of(&bytes, &reach_rt);
+        let shows = |v: u32| exo_notes::gate::decide(&reach_rs, name_of(v).as_str());
+        for v in 0..all.vaults.len() as u32 + 2 {
+            let seen = (v as usize) < all.vaults.len() && shows(v);
+            let view = VVault::at(v);
+            assert_eq!(gate.vault_name(view).is_empty(), !seen, "{chain} vault {v}");
+            if !seen {
+                hidden += 1;
+                assert!(gate.notes(view).is_empty(), "{chain} vault {v}");
+                assert!(gate.authors(view).is_empty(), "{chain} vault {v}");
+                assert!(!gate.is_oversize(view, b"big.md"), "{chain} vault {v}");
+                for n in &all.notes {
+                    assert!(gate.note_at(view, all.strings.get(n.path)).is_none(), "{chain} vault {v}");
+                }
+                for w in &all.writes {
+                    assert!(gate.write_at(view, all.strings.get(w.id)).is_none(), "{chain} vault {v}");
+                }
+            }
+        }
+        for id in 0..all.notes.len() as u32 + 2 {
+            let seen = (id as usize) < all.notes.len() && shows(all.notes[id as usize].vault);
+            let view = VNote::at(id);
+            assert_eq!(gate.loc(view).is_some(), seen, "{chain} note {id}");
+            assert_eq!(gate.vault_of(view).is_some(), seen, "{chain} note {id}");
+            if !seen {
+                assert!(gate.path(view).is_empty() && gate.title(view).is_empty(), "{chain} note {id}");
+                assert!(gate.obs(view).is_empty() && gate.rels(view).is_empty(), "{chain} note {id}");
+                assert!(gate.links(view).is_empty() && gate.incoming(view).is_empty(), "{chain} note {id}");
+                assert!(gate.line_loc(view, 1, None).is_none(), "{chain} note {id}");
+                for o in &all.obs {
+                    assert!(gate.obs_at(view, o.line).is_none(), "{chain} note {id}");
+                    assert!(gate.author(view, o).is_none() && gate.write(view, o).is_none(), "{chain} note {id}");
+                }
+                for r in &all.rels {
+                    assert!(gate.target(view, r).is_none(), "{chain} note {id}");
+                }
+            }
+        }
+        for w in 0..all.writes.len() as u32 + 2 {
+            let seen = (w as usize) < all.writes.len() && shows(all.writes[w as usize].vault);
+            let view = VWrite::at(w);
+            assert_eq!(gate.write_id(view).is_empty(), !seen, "{chain} write {w}");
+            if !seen {
+                assert!(gate.reads(view).is_empty(), "{chain} write {w}");
+            }
+        }
+        // A read-set row made up by the caller names strings by id: it gets nothing,
+        // even when it names a vault the caller reads.
+        for target in 0..all.strings.len() as u32 {
+            for note_vault in 0..all.strings.len() as u32 {
+                let forged = ReadRow { write: 0, ord: 9999, kind: READ_NOTE, target, pin: NONE, note_vault };
+                assert!(gate.served(&forged).is_none(), "{chain}");
+            }
+        }
+    }
+    assert!(hidden > 10, "{hidden}");
+}

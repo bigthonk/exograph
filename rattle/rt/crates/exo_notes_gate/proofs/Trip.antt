@@ -1,0 +1,259 @@
+-- The round trip: the decoder gives back the parts whose file it reads. These lemmas
+-- cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], bit_xor, cond, drop, eqb, false, leb, length, take, true, ℕ, ⊤, ◌%◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.exo_notes_gate_rt.specs use
+    Fits, Read, Sizes, all, author, body, byte, decode, file, head, shape, fnv, fnv_more, header, magic, magic_word, row_lists, rows, str_ok, sum32, table, author_bytes, author_fits, chunk, each, flag, flag_byte, le4, le8, link,
+    link_bytes, link_fits, many, note, note_bytes, note_fits, obs, obs_bytes, obs_fits, oversize,
+    oversize_bytes, oversize_fits, read, read_bytes, read_fits, rel, rel_bytes, rel_fits, then,
+    vault, vault_bytes, vault_fits, word, write, write_bytes, write_fits
+from Rattle.exo_notes_gate_rt.types use
+    rows-AuthorRow as AuthorRow, rows-LinkRow as LinkRow, rows-NoteRow as NoteRow,
+    codec-DecodeError as DecodeError, codec-Header as Header, rows-Parts as Parts, rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow, rows-ReadRow as ReadRow,
+    rows-RelRow as RelRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow
+from native.List use length-append
+from native.Nat use pow-suc
+from std.List use append-nil, append_assoc
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use sum32-chunk
+from std.Path use ap, refl, ◌∙◌
+
+-- Copied from std's Addresses proofs, where it is private.
+joined_again : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+joined_again zero n fits = omega only fits
+joined_again (suc count) n fits =
+    let more = pow-suc 256 count in
+    ap (λ k. n % 256 + 256 * k) (joined_again count (n / 256) (omega only (fits, more))) ∙ omega
+
+pub take-app : {A : Type 0} (xs rest : List A) → take (length xs) (xs ++ rest) ≡ xs
+take-app [] _ = grind
+take-app (x ∷ xs) rest = grind (take-app xs rest)
+
+pub drop-app : {A : Type 0} (xs rest : List A) → drop (length xs) (xs ++ rest) ≡ rest
+drop-app [] _ = grind
+drop-app (x ∷ xs) rest = grind (drop-app xs rest)
+
+pub chunk-app : (xs rest : List ℕ) (n : ℕ) → length xs ≡ n → chunk n (xs ++ rest) ≡ Ok (xs, rest)
+chunk-app xs rest n e =
+    let long : leb n (length (xs ++ rest)) ≡ true = grind (e, length-append xs rest) in
+    grind (e, long, take-app xs rest, drop-app xs rest)
+
+pub le4-len : (n : ℕ) → length (le4 n) ≡ 4
+unfolding le4
+le4-len _ = grind
+
+pub le8-len : (n : ℕ) → length (le8 n) ≡ 8
+unfolding le8
+le8-len _ = grind
+
+pub take-at : (xs rest : List ℕ) (n : ℕ) → length xs ≡ n → take n (xs ++ rest) ≡ xs
+take-at xs rest n e = grind only (e, take-app xs rest)
+
+pub drop-at : (xs rest : List ℕ) (n : ℕ) → length xs ≡ n → drop n (xs ++ rest) ≡ rest
+drop-at xs rest n e = grind only (e, drop-app xs rest)
+
+pub leb-at : (xs rest : List ℕ) (n : ℕ) → length xs ≡ n → leb n (length (xs ++ rest)) ≡ true
+leb-at xs rest n e = grind (e, length-append xs rest)
+
+pub sum-app : (xs rest : List ℕ) → length xs ≡ 32 → sum32 (xs ++ rest) ≡ Ok (xs, rest)
+sum-app xs rest e = sum32-chunk (xs ++ rest) ∙ chunk-app xs rest 32 e
+
+pub word4 : (n : ℕ) (rest : List ℕ) → n < 4294967296 → word 4 (le4 n ++ rest) ≡ Ok (n, rest)
+unfolding word le4
+word4 n rest f =
+    let back = joined_again 4 n (omega only f) in
+    grind (back, chunk-app (le4 n) rest 4 (grind))
+
+pub word8 : (n : ℕ) (rest : List ℕ) → n < 18446744073709551616 → word 8 (le8 n ++ rest) ≡ Ok (n, rest)
+unfolding word le8
+word8 n rest f =
+    let back = joined_again 8 n (omega only f) in
+    grind (back, chunk-app (le8 n) rest 8 (grind))
+
+pub flag-rt : (b : Bool) (rest : List ℕ) → flag ([ flag_byte b ] ++ rest) ≡ Ok (b, rest)
+flag-rt true _ = grind
+flag-rt false _ = grind
+
+pub byte-rt : (b : ℕ) (rest : List ℕ) → byte ([ b ] ++ rest) ≡ Ok (b, rest)
+byte-rt _ _ = refl
+
+pub vault-flat : (r : VaultRow) (rest : List ℕ) → vault_fits r → vault (le4 r.name ++ (le8 r.rejected_authors ++ (le8 r.ignored_writes ++ (le8 r.unreadable ++ (le8 r.skipped ++ (rest)))))) ≡ Ok (r, rest)
+vault-flat r rest f = grind (word4 r.name (le8 r.rejected_authors ++ (le8 r.ignored_writes ++ (le8 r.unreadable ++ (le8 r.skipped ++ (rest))))) (f.0), word8 r.rejected_authors (le8 r.ignored_writes ++ (le8 r.unreadable ++ (le8 r.skipped ++ (rest)))) (f.1), word8 r.ignored_writes (le8 r.unreadable ++ (le8 r.skipped ++ (rest))) (f.2), word8 r.unreadable (le8 r.skipped ++ (rest)) (f.3), word8 r.skipped (rest) (f.4))
+
+pub vault-rt : (r : VaultRow) (rest : List ℕ) → vault_fits r → vault (vault_bytes r ++ rest) ≡ Ok (r, rest)
+vault-rt r rest f =
+    let a : vault_bytes r ++ rest ≡ le4 r.name ++ (le8 r.rejected_authors ++ (le8 r.ignored_writes ++ (le8 r.unreadable ++ (le8 r.skipped ++ (rest))))) = grind (append_assoc) in
+    ap vault a ∙ vault-flat r rest f
+
+pub vault-len : (r : VaultRow) → vault_fits r → length (vault_bytes r) ≡ 36
+vault-len r f = grind (length-append, le4-len, le8-len)
+
+pub note-flat : (r : NoteRow) (rest : List ℕ) → note_fits r → note (le4 r.vault ++ (le4 r.path ++ (le4 r.title ++ (le4 r.type_ ++ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest)))))))))) ≡ Ok (r, rest)
+note-flat r rest f = grind (word4 r.vault (le4 r.path ++ (le4 r.title ++ (le4 r.type_ ++ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest))))))))) (f.0), word4 r.path (le4 r.title ++ (le4 r.type_ ++ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest)))))))) (f.1), word4 r.title (le4 r.type_ ++ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest))))))) (f.2), word4 r.type_ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest)))))) (f.3), byte-rt r.layer (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest))))), word4 r.author (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest)))) (f.4), sum-app r.checksum (le4 r.lines ++ (le4 r.front ++ (rest))) (f.5), word4 r.lines (le4 r.front ++ (rest)) (f.6), word4 r.front (rest) (f.7))
+
+pub note-rt : (r : NoteRow) (rest : List ℕ) → note_fits r → note (note_bytes r ++ rest) ≡ Ok (r, rest)
+note-rt r rest f =
+    let a : note_bytes r ++ rest ≡ le4 r.vault ++ (le4 r.path ++ (le4 r.title ++ (le4 r.type_ ++ ([ r.layer ] ++ (le4 r.author ++ (r.checksum ++ (le4 r.lines ++ (le4 r.front ++ (rest))))))))) = grind (append_assoc) in
+    ap note a ∙ note-flat r rest f
+
+pub note-len : (r : NoteRow) → note_fits r → length (note_bytes r) ≡ 61
+note-len r f = grind (length-append, le4-len, le8-len, f.5)
+
+pub obs-flat : (r : ObsRow) (rest : List ℕ) → obs_fits r → obs (le4 r.note ++ (le4 r.line ++ (le4 r.line_id ++ (le4 r.category ++ ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))))))))))))) ≡ Ok (r, rest)
+obs-flat r rest f = grind (word4 r.note (le4 r.line ++ (le4 r.line_id ++ (le4 r.category ++ ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))))))))))) (f.0), word4 r.line (le4 r.line_id ++ (le4 r.category ++ ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))))))))))) (f.1), word4 r.line_id (le4 r.category ++ ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))))))))) (f.2), word4 r.category ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))))))))) (f.3), byte-rt r.provenance (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))))))), word4 r.author (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))))))) (f.4), word4 r.by_date (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))))) (f.5), word4 r.obs_date (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))))) (f.6), word4 r.valid_from (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))) (f.7), word4 r.valid_to (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest)))) (f.8), word4 r.write (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))) (f.9), word4 r.unsourced ([ flag_byte r.has_evidence ] ++ (rest)) (f.10), flag-rt r.has_evidence (rest))
+
+pub obs-rt : (r : ObsRow) (rest : List ℕ) → obs_fits r → obs (obs_bytes r ++ rest) ≡ Ok (r, rest)
+obs-rt r rest f =
+    let a : obs_bytes r ++ rest ≡ le4 r.note ++ (le4 r.line ++ (le4 r.line_id ++ (le4 r.category ++ ([ r.provenance ] ++ (le4 r.author ++ (le4 r.by_date ++ (le4 r.obs_date ++ (le4 r.valid_from ++ (le4 r.valid_to ++ (le4 r.write ++ (le4 r.unsourced ++ ([ flag_byte r.has_evidence ] ++ (rest))))))))))))) = grind (append_assoc) in
+    ap obs a ∙ obs-flat r rest f
+
+pub obs-len : (r : ObsRow) → obs_fits r → length (obs_bytes r) ≡ 46
+obs-len r f = grind (length-append, le4-len, le8-len)
+
+pub rel-flat : (r : RelRow) (rest : List ℕ) → rel_fits r → rel (le4 r.note ++ (le4 r.line ++ (le4 r.ord ++ (le4 r.type_ ++ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest)))))))))) ≡ Ok (r, rest)
+rel-flat r rest f = grind (word4 r.note (le4 r.line ++ (le4 r.ord ++ (le4 r.type_ ++ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest))))))))) (f.0), word4 r.line (le4 r.ord ++ (le4 r.type_ ++ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest)))))))) (f.1), word4 r.ord (le4 r.type_ ++ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest))))))) (f.2), word4 r.type_ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest)))))) (f.3), word4 r.target (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest))))) (f.4), word4 r.to_note (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest)))) (f.5), word4 r.to_line_id (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest))) (f.6), word4 r.at ([ flag_byte r.line_found ] ++ (rest)) (f.7), flag-rt r.line_found (rest))
+
+pub rel-rt : (r : RelRow) (rest : List ℕ) → rel_fits r → rel (rel_bytes r ++ rest) ≡ Ok (r, rest)
+rel-rt r rest f =
+    let a : rel_bytes r ++ rest ≡ le4 r.note ++ (le4 r.line ++ (le4 r.ord ++ (le4 r.type_ ++ (le4 r.target ++ (le4 r.to_note ++ (le4 r.to_line_id ++ (le4 r.at ++ ([ flag_byte r.line_found ] ++ (rest))))))))) = grind (append_assoc) in
+    ap rel a ∙ rel-flat r rest f
+
+pub rel-len : (r : RelRow) → rel_fits r → length (rel_bytes r) ≡ 33
+rel-len r f = grind (length-append, le4-len, le8-len)
+
+pub link-flat : (r : LinkRow) (rest : List ℕ) → link_fits r → link (le4 r.note ++ (le4 r.line ++ (le4 r.ord ++ (le4 r.repo ++ ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest)))))))))) ≡ Ok (r, rest)
+link-flat r rest f = grind (word4 r.note (le4 r.line ++ (le4 r.ord ++ (le4 r.repo ++ ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest))))))))) (f.0), word4 r.line (le4 r.ord ++ (le4 r.repo ++ ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest)))))))) (f.1), word4 r.ord (le4 r.repo ++ ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest))))))) (f.2), word4 r.repo ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest)))))) (f.3), flag-rt r.repo_known (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest))))), word4 r.path (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest)))) (f.4), word4 r.fragment (le4 r.commit ++ (le4 r.raw ++ (rest))) (f.5), word4 r.commit (le4 r.raw ++ (rest)) (f.6), word4 r.raw (rest) (f.7))
+
+pub link-rt : (r : LinkRow) (rest : List ℕ) → link_fits r → link (link_bytes r ++ rest) ≡ Ok (r, rest)
+link-rt r rest f =
+    let a : link_bytes r ++ rest ≡ le4 r.note ++ (le4 r.line ++ (le4 r.ord ++ (le4 r.repo ++ ([ flag_byte r.repo_known ] ++ (le4 r.path ++ (le4 r.fragment ++ (le4 r.commit ++ (le4 r.raw ++ (rest))))))))) = grind (append_assoc) in
+    ap link a ∙ link-flat r rest f
+
+pub link-len : (r : LinkRow) → link_fits r → length (link_bytes r) ≡ 33
+link-len r f = grind (length-append, le4-len, le8-len)
+
+pub author-flat : (r : AuthorRow) (rest : List ℕ) → author_fits r → author (le4 r.vault ++ (le4 r.id ++ ([ r.shadow ] ++ ([ r.kind ] ++ (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))))))))))))) ≡ Ok (r, rest)
+author-flat r rest f = grind (word4 r.vault (le4 r.id ++ ([ r.shadow ] ++ ([ r.kind ] ++ (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))))))))))) (f.0), word4 r.id ([ r.shadow ] ++ ([ r.kind ] ++ (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))))))))))) (f.1), byte-rt r.shadow ([ r.kind ] ++ (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))))))))), byte-rt r.kind (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))))))))), word4 r.actor (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))))))) (f.2), word4 r.chain (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))))))) (f.3), word4 r.owners ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))))) (f.4), byte-rt r.identity_trust (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))))), word4 r.model ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))) (f.5), byte-rt r.model_trust (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest)))), word4 r.harness ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))) (f.6), byte-rt r.harness_trust ([ r.origin ] ++ (rest)), byte-rt r.origin (rest))
+
+pub author-rt : (r : AuthorRow) (rest : List ℕ) → author_fits r → author (author_bytes r ++ rest) ≡ Ok (r, rest)
+author-rt r rest f =
+    let a : author_bytes r ++ rest ≡ le4 r.vault ++ (le4 r.id ++ ([ r.shadow ] ++ ([ r.kind ] ++ (le4 r.actor ++ (le4 r.chain ++ (le4 r.owners ++ ([ r.identity_trust ] ++ (le4 r.model ++ ([ r.model_trust ] ++ (le4 r.harness ++ ([ r.harness_trust ] ++ ([ r.origin ] ++ (rest))))))))))))) = grind (append_assoc) in
+    ap author a ∙ author-flat r rest f
+
+pub author-len : (r : AuthorRow) → author_fits r → length (author_bytes r) ≡ 34
+author-len r f = grind (length-append, le4-len, le8-len)
+
+pub write-flat : (r : WriteRow) (rest : List ℕ) → write_fits r → write (le4 r.vault ++ (le4 r.id ++ (le4 r.author_id ++ (le4 r.session ++ (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest)))))))) ≡ Ok (r, rest)
+write-flat r rest f = grind (word4 r.vault (le4 r.id ++ (le4 r.author_id ++ (le4 r.session ++ (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest))))))) (f.0), word4 r.id (le4 r.author_id ++ (le4 r.session ++ (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest)))))) (f.1), word4 r.author_id (le4 r.session ++ (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest))))) (f.2), word4 r.session (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest)))) (f.3), word8 r.time (le4 r.note_path ++ (le4 r.n_lines ++ (rest))) (f.4), word4 r.note_path (le4 r.n_lines ++ (rest)) (f.5), word4 r.n_lines (rest) (f.6))
+
+pub write-rt : (r : WriteRow) (rest : List ℕ) → write_fits r → write (write_bytes r ++ rest) ≡ Ok (r, rest)
+write-rt r rest f =
+    let a : write_bytes r ++ rest ≡ le4 r.vault ++ (le4 r.id ++ (le4 r.author_id ++ (le4 r.session ++ (le8 r.time ++ (le4 r.note_path ++ (le4 r.n_lines ++ (rest))))))) = grind (append_assoc) in
+    ap write a ∙ write-flat r rest f
+
+pub write-len : (r : WriteRow) → write_fits r → length (write_bytes r) ≡ 32
+write-len r f = grind (length-append, le4-len, le8-len)
+
+pub read-flat : (r : ReadRow) (rest : List ℕ) → read_fits r → read (le4 r.write ++ (le8 r.ord ++ ([ r.kind ] ++ (le4 r.target ++ (le4 r.pin ++ (le4 r.note_vault ++ (rest))))))) ≡ Ok (r, rest)
+read-flat r rest f = grind (word4 r.write (le8 r.ord ++ ([ r.kind ] ++ (le4 r.target ++ (le4 r.pin ++ (le4 r.note_vault ++ (rest)))))) (f.0), word8 r.ord ([ r.kind ] ++ (le4 r.target ++ (le4 r.pin ++ (le4 r.note_vault ++ (rest))))) (f.1), byte-rt r.kind (le4 r.target ++ (le4 r.pin ++ (le4 r.note_vault ++ (rest)))), word4 r.target (le4 r.pin ++ (le4 r.note_vault ++ (rest))) (f.2), word4 r.pin (le4 r.note_vault ++ (rest)) (f.3), word4 r.note_vault (rest) (f.4))
+
+pub read-rt : (r : ReadRow) (rest : List ℕ) → read_fits r → read (read_bytes r ++ rest) ≡ Ok (r, rest)
+read-rt r rest f =
+    let a : read_bytes r ++ rest ≡ le4 r.write ++ (le8 r.ord ++ ([ r.kind ] ++ (le4 r.target ++ (le4 r.pin ++ (le4 r.note_vault ++ (rest)))))) = grind (append_assoc) in
+    ap read a ∙ read-flat r rest f
+
+pub read-len : (r : ReadRow) → read_fits r → length (read_bytes r) ≡ 25
+read-len r f = grind (length-append, le4-len, le8-len)
+
+pub oversize-flat : (r : OversizeRow) (rest : List ℕ) → oversize_fits r → oversize (le4 r.vault ++ (le4 r.path ++ (rest))) ≡ Ok (r, rest)
+oversize-flat r rest f = grind (word4 r.vault (le4 r.path ++ (rest)) (f.0), word4 r.path (rest) (f.1))
+
+pub oversize-rt : (r : OversizeRow) (rest : List ℕ) → oversize_fits r → oversize (oversize_bytes r ++ rest) ≡ Ok (r, rest)
+oversize-rt r rest f =
+    let a : oversize_bytes r ++ rest ≡ le4 r.vault ++ (le4 r.path ++ (rest)) = grind (append_assoc) in
+    ap oversize a ∙ oversize-flat r rest f
+
+pub oversize-len : (r : OversizeRow) → oversize_fits r → length (oversize_bytes r) ≡ 8
+oversize-len r f = grind (length-append, le4-len, le8-len)
+
+-- ---- Lists of rows, the header, the string table
+
+pub many-rt : {A : Type 0} (one : List ℕ → Read A) (enc : A → List ℕ) (fits : A → Type 0)
+    → ((x : A) (rest : List ℕ) → fits x → one (enc x ++ rest) ≡ Ok (x, rest))
+    → (xs : List A) (rest : List ℕ) → all fits xs → many one (length xs) (each enc xs ++ rest) ≡ Ok (xs, rest)
+many-rt _ _ _ _ [] _ _ = refl
+many-rt one enc fits h (x ∷ xs) rest f =
+    let a : each enc (x ∷ xs) ++ rest ≡ enc x ++ (each enc xs ++ rest) = append_assoc (enc x) (each enc xs) rest in
+    grind (a, h x (each enc xs ++ rest) f.0, many-rt one enc fits h xs rest f.1)
+
+pub each-length : {A : Type 0} (enc : A → List ℕ) (fits : A → Type 0) (k : ℕ)
+    → ((x : A) → fits x → length (enc x) ≡ k)
+    → (xs : List A) → all fits xs → length (each enc xs) ≡ length xs * k
+each-length _ _ _ _ [] _ = grind
+each-length enc fits k h (x ∷ xs) f =
+    grind (length-append (enc x) (each enc xs), h x f.0, each-length enc fits k h xs f.1)
+
+pub fnv-more-fits : (h : ℕ) (bs : List ℕ) → h < 18446744073709551616 → fnv_more h bs < 18446744073709551616
+fnv-more-fits _ [] f = f
+fnv-more-fits h (b ∷ bs) _ = fnv-more-fits (bit_xor h b * 1099511628211 % 2 ^ 64) bs (omega)
+
+pub fnv-fits : (bs : List ℕ) → fnv bs < 18446744073709551616
+fnv-fits bs = fnv-more-fits 14695981039346656037 bs (omega)
+
+abbrev header_fits : Header → Type 0
+header_fits h = (h.strings < 4294967296) × (h.text_len < 4294967296) × (h.vaults < 4294967296) × (h.notes < 4294967296) × (h.obs < 4294967296) × (h.rels < 4294967296) × (h.links < 4294967296) × (h.authors < 4294967296) × (h.writes < 4294967296) × (h.reads < 4294967296) × (h.oversize < 4294967296) × (h.body_sum < 18446744073709551616) × (h.header_sum < 18446744073709551616)
+
+pub header-rt : (h : Header) (rest : List ℕ) → header_fits h → header (le4 h.strings ++ (le4 h.text_len ++ (le4 h.vaults ++ (le4 h.notes ++ (le4 h.obs ++ (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))))))))))))) ≡ Ok (h, rest)
+header-rt h rest f = grind (word4 h.strings (le4 h.text_len ++ (le4 h.vaults ++ (le4 h.notes ++ (le4 h.obs ++ (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))))))))))))) (f.0), word4 h.text_len (le4 h.vaults ++ (le4 h.notes ++ (le4 h.obs ++ (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))))))))))) (f.1), word4 h.vaults (le4 h.notes ++ (le4 h.obs ++ (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))))))))))) (f.2), word4 h.notes (le4 h.obs ++ (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))))))))) (f.3), word4 h.obs (le4 h.rels ++ (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))))))))) (f.4), word4 h.rels (le4 h.links ++ (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))))))) (f.5), word4 h.links (le4 h.authors ++ (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))))))) (f.6), word4 h.authors (le4 h.writes ++ (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))))) (f.7), word4 h.writes (le4 h.reads ++ (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))))) (f.8), word4 h.reads (le4 h.oversize ++ (le8 h.body_sum ++ (le8 h.header_sum ++ (rest)))) (f.9), word4 h.oversize (le8 h.body_sum ++ (le8 h.header_sum ++ (rest))) (f.10), word8 h.body_sum (le8 h.header_sum ++ (rest)) (f.11), word8 h.header_sum (rest) (f.12))
+
+pub magic-word : (rest : List ℕ) → word 8 (magic ++ rest) ≡ Ok (magic_word, rest)
+unfolding word
+magic-word rest = grind
+
+pub table-rt : (text ends rest : List ℕ) → all (λ e. e < 4294967296) ends → str_ok text ends ≡ true
+    → table (length text) (length ends) (each le4 ends ++ (text ++ rest)) ≡ Ok ((text, ends), rest)
+table-rt text ends rest f ok =
+    let m = many-rt (word 4) le4 (λ e. e < 4294967296) (λ x r fx. word4 x r fx) ends (text ++ rest) f in
+    grind (m, ok, take-at text rest (length text) refl, drop-at text rest (length text) refl, leb-at text rest (length text) refl)
+
+pub rows-rt : (p : Parts) (h : Header) (rest : List ℕ) → Fits p
+    → h.vaults ≡ length p.vaults → h.notes ≡ length p.notes → h.obs ≡ length p.obs
+    → h.rels ≡ length p.rels → h.links ≡ length p.links → h.authors ≡ length p.authors
+    → h.writes ≡ length p.writes → h.reads ≡ length p.reads → h.oversize ≡ length p.oversize
+    → rows h (each vault_bytes p.vaults ++ (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest)))))))))) ≡ Ok (row_lists p, rest)
+rows-rt p h rest f e0 e1 e2 e3 e4 e5 e6 e7 e8 =
+    grind (e0, e1, e2, e3, e4, e5, e6, e7, e8, many-rt vault vault_bytes vault_fits vault-rt p.vaults (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest))))))))) (f.1), many-rt note note_bytes note_fits note-rt p.notes (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest)))))))) (f.2), many-rt obs obs_bytes obs_fits obs-rt p.obs (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest))))))) (f.3), many-rt rel rel_bytes rel_fits rel-rt p.rels (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest)))))) (f.4), many-rt link link_bytes link_fits link-rt p.links (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest))))) (f.5), many-rt author author_bytes author_fits author-rt p.authors (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest)))) (f.6), many-rt write write_bytes write_fits write-rt p.writes (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ (rest))) (f.7), many-rt read read_bytes read_fits read-rt p.reads (each oversize_bytes p.oversize ++ (rest)) (f.8), many-rt oversize oversize_bytes oversize_fits oversize-rt p.oversize (rest) (f.9))
+
+-- ---- The whole file
+
+pub round-trip : (p : Parts) → Fits p → Sizes p → str_ok p.strings.text p.strings.ends ≡ true
+    → decode (file p) ≡ Ok (shape p)
+round-trip p f z ok =
+    let h : Header = record { strings = length p.strings.ends; text_len = length p.strings.text; vaults = length p.vaults; notes = length p.notes; obs = length p.obs; rels = length p.rels; links = length p.links; authors = length p.authors; writes = length p.writes; reads = length p.reads; oversize = length p.oversize; body_sum = fnv (body p); header_sum = fnv (head p) } in
+    let hf : header_fits h = (omega (z.0), omega (z.1), z.2, z.3, z.4, z.5, z.6, z.7, z.8, z.9, z.10, fnv-fits (body p), fnv-fits (head p)) in
+    let split : file p ≡ magic ++ (le4 1 ++ (le4 (length p.strings.ends) ++ (le4 (length p.strings.text) ++ (le4 (length p.vaults) ++ (le4 (length p.notes) ++ (le4 (length p.obs) ++ (le4 (length p.rels) ++ (le4 (length p.links) ++ (le4 (length p.authors) ++ (le4 (length p.writes) ++ (le4 (length p.reads) ++ (le4 (length p.oversize) ++ (le8 (fnv (body p)) ++ (le8 (fnv (head p)) ++ (body p))))))))))))))) =
+        grind (append_assoc) in
+    let headlen : length (head p) ≡ 64 = grind (length-append, le4-len, le8-len) in
+    let parts : file p ≡ head p ++ (le8 (fnv (head p)) ++ body p) = grind (append_assoc) in
+    let front : file p ≡ (head p ++ le8 (fnv (head p))) ++ body p = refl in
+    let frontlen : length (head p ++ le8 (fnv (head p))) ≡ 72 = grind (length-append, headlen, le8-len) in
+    let took : take 64 (file p) ≡ head p = ap (take 64) parts ∙ (take-at (head p) (le8 (fnv (head p)) ++ body p) 64 headlen) in
+    let dropped : drop 72 (file p) ≡ body p = ap (drop 72) front ∙ (drop-at (head p ++ le8 (fnv (head p))) (body p) 72 frontlen) in
+    let bodylen : length (body p) ≡ length p.strings.ends * 4 + length p.strings.text
+        + length p.vaults * 36 + length p.notes * 61 + length p.obs * 46 + length p.rels * 33
+        + length p.links * 33 + length p.authors * 34 + length p.writes * 32 + length p.reads * 25
+        + length p.oversize * 8 =
+        grind (length-append, each-length le4 (λ e. e < 4294967296) 4 (λ x _. le4-len x) p.strings.ends f.0,
+            each-length vault_bytes vault_fits 36 vault-len p.vaults (f.1), each-length note_bytes note_fits 61 note-len p.notes (f.2), each-length obs_bytes obs_fits 46 obs-len p.obs (f.3), each-length rel_bytes rel_fits 33 rel-len p.rels (f.4), each-length link_bytes link_fits 33 link-len p.links (f.5), each-length author_bytes author_fits 34 author-len p.authors (f.6), each-length write_bytes write_fits 32 write-len p.writes (f.7), each-length read_bytes read_fits 25 read-len p.reads (f.8), each-length oversize_bytes oversize_fits 8 oversize-len p.oversize (f.9)) in
+    let filelen : length (file p) ≡ 72 + length (body p) = grind (front, frontlen, length-append) in
+    let m : word 8 (file p) ≡ Ok (magic_word, le4 1 ++ (le4 (length p.strings.ends) ++ (le4 (length p.strings.text) ++ (le4 (length p.vaults) ++ (le4 (length p.notes) ++ (le4 (length p.obs) ++ (le4 (length p.rels) ++ (le4 (length p.links) ++ (le4 (length p.authors) ++ (le4 (length p.writes) ++ (le4 (length p.reads) ++ (le4 (length p.oversize) ++ (le8 (fnv (body p)) ++ (le8 (fnv (head p)) ++ (body p))))))))))))))) = ap (word 8) split ∙ magic-word _ in
+    let v : word 4 (le4 1 ++ (le4 (length p.strings.ends) ++ (le4 (length p.strings.text) ++ (le4 (length p.vaults) ++ (le4 (length p.notes) ++ (le4 (length p.obs) ++ (le4 (length p.rels) ++ (le4 (length p.links) ++ (le4 (length p.authors) ++ (le4 (length p.writes) ++ (le4 (length p.reads) ++ (le4 (length p.oversize) ++ (le8 (fnv (body p)) ++ (le8 (fnv (head p)) ++ (body p))))))))))))))) ≡ Ok (1, le4 (length p.strings.ends) ++ (le4 (length p.strings.text) ++ (le4 (length p.vaults) ++ (le4 (length p.notes) ++ (le4 (length p.obs) ++ (le4 (length p.rels) ++ (le4 (length p.links) ++ (le4 (length p.authors) ++ (le4 (length p.writes) ++ (le4 (length p.reads) ++ (le4 (length p.oversize) ++ (le8 (fnv (body p)) ++ (le8 (fnv (head p)) ++ (body p)))))))))))))) = word4 1 _ (omega) in
+    let hd : header (le4 (length p.strings.ends) ++ (le4 (length p.strings.text) ++ (le4 (length p.vaults) ++ (le4 (length p.notes) ++ (le4 (length p.obs) ++ (le4 (length p.rels) ++ (le4 (length p.links) ++ (le4 (length p.authors) ++ (le4 (length p.writes) ++ (le4 (length p.reads) ++ (le4 (length p.oversize) ++ (le8 (fnv (body p)) ++ (le8 (fnv (head p)) ++ (body p)))))))))))))) ≡ Ok (h, body p) = header-rt h (body p) hf in
+    let bodysplit : body p ≡ each le4 p.strings.ends ++ (p.strings.text ++ (each vault_bytes p.vaults ++ (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ ([]))))))))))) = grind (append_assoc, append-nil) in
+    let t : table (length p.strings.text) (length p.strings.ends) (body p) ≡ Ok ((p.strings.text, p.strings.ends), each vault_bytes p.vaults ++ (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ ([])))))))))) =
+        ap (table (length p.strings.text) (length p.strings.ends)) bodysplit ∙ (table-rt p.strings.text p.strings.ends (each vault_bytes p.vaults ++ (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ ([])))))))))) f.0 ok) in
+    let r : rows h (each vault_bytes p.vaults ++ (each note_bytes p.notes ++ (each obs_bytes p.obs ++ (each rel_bytes p.rels ++ (each link_bytes p.links ++ (each author_bytes p.authors ++ (each write_bytes p.writes ++ (each read_bytes p.reads ++ (each oversize_bytes p.oversize ++ ([])))))))))) ≡ Ok (row_lists p, []) = rows-rt p h [] f refl refl refl refl refl refl refl refl refl in
+    grind (m, v, hd, took, dropped, filelen, bodylen, t, r)

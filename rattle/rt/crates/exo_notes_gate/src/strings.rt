@@ -1,0 +1,186 @@
+//! The one string table of an index: every distinct text of every row, in byte order.
+//!
+//! A string is named by its place in that order. The table is one text (UTF-8) and
+//! where each string ends in it. The strings are bytes here: the gate compares them
+//! with vault ids byte for byte, and only the codec needs them to be UTF-8.
+
+/// "No string" in a column that may be empty, and "no row" in a column that points at
+/// a row.
+pub const NONE: u32 = 0xffff_ffff;
+
+/// Distinct strings in ascending byte order, stored as one text and where each ends.
+#[derive(Drop, Debug)]
+pub struct Strings {
+    text: Vec<u8>,
+    ends: Vec<u32>,
+    ghost fits: { (length ends < 4294967295) × (length text ≤ 4294967295) },
+    ghost ok: { specs.str_ok text ends ≡ true },
+}
+
+/// Whether `a` sorts strictly before `b`, byte by byte (a prefix sorts first).
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.lt_bytes a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+/// Whether two byte strings are equal.
+pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.eq_bytes a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `at` is between two characters of the UTF-8 text `text`: at either end, or
+/// at a byte that does not continue a character.
+fn is_boundary(text: &[u8], at: usize) -> bool
+    ensures { result ≡ specs.boundary text.now at }
+{
+    if at == 0 {
+        return true;
+    }
+    if at > text.len() {
+        return false;
+    }
+    if at == text.len() {
+        return true;
+    }
+    let b = text[at];
+    !(b >= 0x80 && b < 0xc0)
+}
+
+impl Strings {
+    /// The table with no string.
+    pub fn empty() -> Strings {
+        Strings { text: Vec::new(), ends: Vec::new() }
+    }
+
+    /// The table read back from its two parts. `None` unless the text is UTF-8, `ends`
+    /// never decreases, ends at the end of the text, cuts it between characters, and the
+    /// strings are strictly ascending; and unless both fit the file's 32-bit counts.
+    pub fn from_parts(text: Vec<u8>, ends: Vec<u32>) -> Option<Strings>
+        ensures some { (s : _) → result ≡ Some s → (s.text ≡ text) × (s.ends ≡ ends) }
+        ensures none { result ≡ None → specs.str_ok text ends ≡ false }
+    {
+        if ends.len() >= NONE as usize || text.len() > NONE as usize {
+            return None;
+        }
+        match core::str::from_utf8(text.as_slice()) {
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+        let mut prev = 0usize;
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < ends.len() {
+            let end = ends[i] as usize;
+            if end < start || end > text.len() {
+                return None;
+            }
+            if !is_boundary(text.as_slice(), end) {
+                return None;
+            }
+            if i > 0 && !bytes_lt(&text[prev..start], &text[start..end]) {
+                return None;
+            }
+            prev = start;
+            start = end;
+            i += 1;
+        }
+        if start != text.len() {
+            return None;
+        }
+        Some(Strings { text, ends })
+    }
+
+    pub fn len(&self) -> usize
+        ensures { (result ≡ length self.now.ends) × (result < 4294967295) }
+    {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// The whole text, for the codec.
+    pub fn text(&self) -> &[u8]
+        ensures { (result.now ≡ self.now.text) × (length result.now ≤ 4294967295) }
+    {
+        self.text.as_slice()
+    }
+
+    /// Where each string ends in the text, for the codec.
+    pub fn ends(&self) -> &[u32]
+        ensures { (result.now ≡ self.now.ends) × (length result.now < 4294967295) }
+    {
+        self.ends.as_slice()
+    }
+
+    /// The string with this id; the empty string for an id that names none.
+    pub fn get(&self, id: u32) -> &[u8]
+        ensures { result.now ≡ specs.str_at self.now.text self.now.ends id }
+    {
+        let i = id as usize;
+        if i >= self.ends.len() {
+            return &[];
+        }
+        let end = self.ends[i] as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        if start > end || end > self.text.len() {
+            return &[];
+        }
+        &self.text[start..end]
+    }
+
+    /// The string of a column that may be empty.
+    pub fn opt(&self, id: u32) -> Option<&[u8]>
+        ensures some { (s : _) → result ≡ Some s → s.now ≡ specs.str_at self.now.text self.now.ends id }
+        ensures none { result ≡ None → specs.str_at self.now.text self.now.ends id ≡ [] }
+    {
+        if id == NONE { None } else { Some(self.get(id)) }
+    }
+
+    /// The number of strings below `s`: the id of `s` when it is in the table, and
+    /// where it would be otherwise.
+    pub fn lower_bound(&self, s: &[u8]) -> u32 {
+        let mut lo = 0usize;
+        let mut hi = self.ends.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if bytes_lt(self.get(mid as u32), s) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo as u32
+    }
+
+    /// The id of `s`, when the table holds it.
+    pub fn find(&self, s: &[u8]) -> Option<u32> {
+        let at = self.lower_bound(s);
+        if (at as usize) < self.ends.len() && bytes_eq(self.get(at), s) {
+            Some(at)
+        } else {
+            None
+        }
+    }
+}
