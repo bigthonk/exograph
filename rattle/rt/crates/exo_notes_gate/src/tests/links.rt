@@ -501,6 +501,7 @@ fn evidence_ends_with_other_repo_ids_are_the_twins() {
     ];
     let mut evidence = [0usize; 4];
     for (ids, ids_rs) in sets {
+        let before = evidence;
         let index = exo_notes::codec::decode(&bytes).unwrap();
         let mut refs: Vec<(&str, &str, &[u8])> = Vec::new();
         for (vault, path, b) in &docs {
@@ -548,6 +549,8 @@ fn evidence_ends_with_other_repo_ids_are_the_twins() {
                 }
             }
         }
+        // Each set gives note ends and ends in code.
+        assert!(evidence[0] > before[0] && evidence[1] > before[1], "{ids_rs:?} {evidence:?}");
     }
     assert!(evidence.iter().all(|c| *c > 0), "{evidence:?}");
 }

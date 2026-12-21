@@ -232,17 +232,18 @@ module, no axiom.
      id, or the place `served` gives for a read-set row; any other end is in code;
    - an anchor link ends in its anchor's repository and, in code, at its path
      (`AnchorEnd`, `EndCols`): the columns of the same link row;
-   - an evidence link is of a read-set row of a `WriteSeen` write, and when it ends in
-     code, it ends in the repository and at the path of the anchor that row's target
-     spells (`KindEnd`, `EvidenceEnd`, `Spells`), and its row is a `code` or `commit`
-     read: what `exo_vault_rt`'s
+   - an evidence link is of a read-set row of a `WriteSeen` write, and its end is
+     either the note a `note` read names, as a whole (its vault, path and pin), or an
+     end in code, in the repository and at the path of the anchor that a `code` or
+     `commit` read's target spells (`KindEnd`, `EvidenceEnd`, `NoteReadEnd`,
+     `CodeReadEnd`, `Spells`): what `exo_vault_rt`'s
      `anchor::parse` gives for the target (it is proved equal to its spec
      `parse_anchor`), handed the configured repository ids that are UTF-8, in order
-     (`utf8_from`); the end of a `note` read is the note the row names, as a whole
-     (its vault, path and pin). Planted bugs refused: an evidence end's repository
+     (`utf8_from`). Planted bugs refused: an evidence end's repository
      set to its path; half of the configured ids skipped, when they are listed or
      when they are handed to the parser; a relation link given the kind `evidence`; a
-     `note` read parsed as an anchor, and a `tool` read;
+     `note` read parsed as an anchor, and a `tool` read; a `code` read whose end is
+     the link's own note;
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
      anchor is `AnchorOf`, and its author is the actor and the kind of one author row
      of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
@@ -806,8 +807,8 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,365 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,521 |
-| Specs (`specs/*.antt`) | 536 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,524 |
+| Specs (`specs/*.antt`) | 544 |
 | Proofs (`proofs/*.antt`) | 1,241 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,

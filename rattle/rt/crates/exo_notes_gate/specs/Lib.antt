@@ -464,18 +464,26 @@ Spells g t a =
     (ids : List (RefValue (List ℕ))) × (texts ids ≡ utf8_from [] g.snap.repo_ids)
     × (parse_anchor (λ s. s.now) ids t ≡ Some a)
 
--- An evidence link's end: it is of a read-set row of a write the gate shows. A `note`
--- read's end is the note that row names (its vault, path and pin), as a whole; an end
--- in code is of a `code` or `commit` read (0 or 1), in the repository and at the path
--- of the anchor that row's target spells.
+-- The end of a `note` read (2): the note its row names (its vault, path and pin), as
+-- a whole.
+abbrev pub NoteReadEnd : Gate → ReadRow → LinkEnd → Type 0
+NoteReadEnd g r e =
+    (r.kind ≡ 2) × (n : NoteLoc) × (e ≡ types.Note n)
+    × (n.vault ≡ string (parts g) r.note_vault) × (n.note ≡ string (parts g) r.target)
+    × (n.checksum ≡ string (parts g) r.pin) × (n.lines ≡ None) × (n.line_id ≡ None)
+
+-- The end of a `code` or `commit` read (0 or 1): in code, in the repository and at the
+-- path of the anchor that its row's target spells.
+abbrev pub CodeReadEnd : Gate → ReadRow → LinkEnd → Type 0
+CodeReadEnd g r e =
+    (r.kind < 2) × CodeEnd e × (a : Anchor) × Spells g (string (parts g) r.target) a × EndCols a.repo a.path e
+
+-- An evidence link's end: of a read-set row of a write the gate shows, and either the
+-- end of a `note` read or that of a `code` or `commit` read. (So a note end is the
+-- note a `note` read names: a code read's end is no note.)
 abbrev pub EvidenceEnd : Gate → LinkEnd → Type 0
 EvidenceEnd g e =
-    (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write
-    × ((r.kind ≡ 2)
-        → (n : NoteLoc) × (e ≡ types.Note n)
-          × (n.vault ≡ string (parts g) r.note_vault) × (n.note ≡ string (parts g) r.target)
-          × (n.checksum ≡ string (parts g) r.pin) × (n.lines ≡ None) × (n.line_id ≡ None))
-    × (CodeEnd e → (r.kind < 2) × (a : Anchor) × Spells g (string (parts g) r.target) a × EndCols a.repo a.path e)
+    (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write × (NoteReadEnd g r e ⊎ CodeReadEnd g r e)
 
 -- What a link of kind `k` claims of its end beyond `EndShown`: an evidence link's is
 -- `EvidenceEnd`.
