@@ -22,7 +22,8 @@ from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
-    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within
+    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within,
+    NoteAt, AnchorIn
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -565,12 +566,13 @@ read-read = record {
   loop-k = λ now.
     all (λ s. all (λ x. Shown now.gate.now x) s.by) now.superseded
     × all (λ l. LineOf now.gate.now l) now.list
+    × all (λ l. NoteAt now.gate.now now.note.id l.loc) now.list
     × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs;
   loop-k-measure = λ now. length now.obs - now.k;
   loop-l = λ now.
     all (λ s. all (λ x. Shown now.gate.now x) s.by) now.superseded
-    × ((xs : _) → now.lines ≡ Some xs → all (λ l. LineOf now.gate.now l) xs)
-    × all (λ a. AnchorOf now.gate.now a) now.list
+    × ((xs : _) → now.lines ≡ Some xs → all (λ l. LineOf now.gate.now l) xs × all (λ l. NoteAt now.gate.now now.note.id l.loc) xs)
+    × all (λ a. AnchorIn now.gate.now now.note.id a) now.list
     × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.links;
   loop-l-measure = λ now. length now.links - now.l;
 }

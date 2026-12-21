@@ -243,9 +243,9 @@ fn a_note() -> (&'static str, &'static str, &'static str) {
     panic!("no note")
 }
 
-/// The documents both snapshots bind: every file of the root, then some that must not
-/// bind (other bytes, a vault or a path the index does not hold), then a note's right
-/// bytes after wrong ones.
+/// The documents both snapshots bind: every file of the root (but `misc/unbound.md`
+/// and the oversize note), then some that must not bind (other bytes, a vault or a
+/// path the index does not hold), then a note's right bytes after wrong ones.
 #[unconfined]
 #[partial]
 fn documents() -> Vec<(String, String, Vec<u8>)> {

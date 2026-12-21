@@ -200,13 +200,19 @@ module, no axiom.
      whose place it is (`PlaceAt`: the name of its vault row, its path, its
      `sum_text`, no line id) and whose text it gives (`TextOf`: the snapshot's slot for `id` holds
      bytes `b`, and when `b` is UTF-8 the text is a run of `b`, `Within`);
-   - `anchors`: every anchor is `AnchorOf`;
+   - `anchors`: there is a note `id` whose place it is (`PlaceAt`), and every anchor
+     is the columns of a link row of that note (`AnchorIn`);
    - `superseded`: every place that supersedes a line of the span is `Shown`;
-   - `lines`: every line given at `detailed` is `LineOf`.
+   - `lines`: every line given at `detailed` is `LineOf`, and there is a note `id`
+     whose place it is, and every line's place is in that note (`NoteAt`; `obs_line`'s
+     clause `note` says so of the note it is handed).
 
-   Planted bugs refused: the text read lossily when it is UTF-8; an anchor whose text
-   is its link's path; the place of another note; the note's path given as its text;
-   a place given a line id.
+   The `id` of `anchors` and `lines` is a note with the place's vault name and path,
+   as the `id` of `place` is; that a vault holds one note per path is a rule of
+   `Index::seal` that its invariant does not record (see below), so the clauses do
+   not say the ids are one. Planted bugs refused: the text read lossily when it is
+   UTF-8; an anchor whose text is its link's path; anchors of another note; the place
+   of another note; the note's path given as its text; a place given a line id.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
@@ -311,7 +317,9 @@ No goal is open. What the contracts leave unsaid:
   lines the span names (only that it is a run of the note's bytes), nor, for a note
   that is not UTF-8, anything of it but the slot (it is `lossy` of the bytes, as the
   twin's `from_utf8_lossy`; `lossy` has no contract, and one would need a spec of
-  UTF-8 decoding with replacement); that `truncated` and `next` are the twin's; that the
+  UTF-8 decoding with replacement). So for such a note no clause rules out a text
+  from elsewhere, another vault's included: that it is the note's own rests on
+  reading `text_of` (two lines) and on the differential tests. That `truncated` and `next` are the twin's; that the
   anchors, superseded lines and lines are those of the span, or all of them. The
   differential tests compare all of it.
 - **Not yet ported:** the twin's `links.rs` and `search.rs`, and the `out.rs` types
@@ -402,7 +410,7 @@ No goal is open. What the contracts leave unsaid:
 `src/tests.rt` builds an index with the Rust twin (`exo_write` writes the reference's
 fixture vaults, and one sparse note over the size limit; `exo_notes` loads, seals and
 encodes them), decodes it with `exo_notes_rt`, binds both snapshots to the same
-documents (every file of the root, a tampered copy, a vault and a path the index does
+documents (every file of the root but `misc/unbound.md` and the oversize note, a tampered copy, a vault and a path the index does
 not hold, and a note's right bytes after wrong ones) and checks:
 
 - `decide` agrees with the twin's for 11 chains (two of them refused) and 14 names;
@@ -550,17 +558,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,873 |
+| Code (`src/*.rt` without tests) | 3,877 |
 | Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,492 |
-| Specs (`specs/*.antt`) | 374 |
-| Proofs (`proofs/*.antt`) | 783 |
+| Specs (`specs/*.antt`) | 380 |
+| Proofs (`proofs/*.antt`) | 785 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in fourteen modules; `gate.rt` is
-1,020; `lines.rt` is 885. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,020; `lines.rt` is 886. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,

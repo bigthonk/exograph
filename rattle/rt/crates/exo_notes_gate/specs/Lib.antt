@@ -355,14 +355,20 @@ LineOf g l =
 
 -- ---- Reading a note
 
--- The place of the note `id`: its vault's name, its path and its checksum, with no
--- line id.
-abbrev pub PlaceAt : Gate → ℕ → NoteLoc → Type 0
-PlaceAt g id l =
+-- A place in the note `id`: its vault's name, its path and its checksum.
+abbrev pub NoteAt : Gate → ℕ → NoteLoc → Type 0
+NoteAt g id l =
     (n : NoteRow) × HasAt (parts g).notes id n
     × ((vr : VaultRow) × HasAt (parts g).vaults n.vault vr × (l.vault ≡ string (parts g) vr.name))
     × (l.note ≡ string (parts g) n.path) × (l.checksum ≡ sum_text n.checksum)
-    × (l.line_id ≡ None)
+
+-- The place of the note `id`, with no line id.
+abbrev pub PlaceAt : Gate → ℕ → NoteLoc → Type 0
+PlaceAt g id l = NoteAt g id l × (l.line_id ≡ None)
+
+-- An anchor of the note `id`: the columns of one of its link rows.
+abbrev pub AnchorIn : Gate → ℕ → AnchorAt → Type 0
+AnchorIn g id a = (k : LinkRow) × In (parts g).links k × (k.note ≡ id) × AnchorCols (parts g) k a
 
 -- A text read from the note `id`: the bytes bound for it, or, when they are UTF-8, a
 -- run of them.

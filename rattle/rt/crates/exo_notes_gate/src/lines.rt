@@ -296,6 +296,7 @@ fn line_author(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<AuthorOut>
 pub(crate) fn obs_line(gate: &Gate, note: VNote, obs: &ObsRow) -> Result<ObsLine, Error>
     requires { specs.In (specs.parts gate.now).obs obs.now × (obs.now.note ≡ note.id) }
     ensures { (l : _) → result ≡ Ok l → specs.LineOf gate.now l }
+    ensures note { (l : _) → result ≡ Ok l → specs.NoteAt gate.now note.id l.loc }
 {
     let author = match line_author(gate, note, obs) {
         Some(author) => author,
