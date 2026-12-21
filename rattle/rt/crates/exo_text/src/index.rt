@@ -25,6 +25,11 @@ use crate::run::{self, RunBuilder, RunData};
 use crate::store::{FileSource, MemSource, RunDir, Source, Stack, StoreError, mem_stack};
 use crate::trigram::{MAX_QUERY_DEPTH, TrigramQuery, key_bytes, key_of_str, text_keys};
 
+ghost { use Rattle.exo_text_rt.specs.Index as itwin };
+ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
+ghost { use Rattle.exo_text_rt.specs.Ids as idtwin };
+ghost { from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all };
+
 /// The `kind` of a trigram run: `TR` and the version of the fold. A run written under
 /// another fold is refused, since its keys would not be the keys queries ask for.
 pub const TRIGRAM_KIND: u32 = 0x5452_0000 | FOLD_VERSION;
@@ -115,6 +120,129 @@ impl Batch {
     }
 }
 
+/// What a query is evaluated against: the documents, and the documents posted under a key.
+///
+/// `covers self d keys` says that document `d` is one of the documents and that a lookup
+/// of any of `keys` finds it: the keys are those of `d`'s text, so `d` is complete in the
+/// index. By default nothing is covered, and the contracts below promise nothing.
+pub(crate) trait Postings {
+    ghost covers: { Self → ℕ → List (List ℕ) → Type 0 } = { λ _ _ _. ⊥ };
+
+    /// Every document, ascending.
+    fn every_doc(&self) -> &[u64]
+        ensures covered { (d : ℕ) (keys : List (List ℕ)) → covers self.now d keys → itwin.In d result.now };
+
+    /// The documents posted under `key`, ascending. A covered document stays covered.
+    fn posted(&mut self, key: &[u8]) -> Result<Vec<u64>, IndexError>
+        ensures covered {
+            (d : ℕ) (keys : List (List ℕ)) → covers self.old d keys
+              → covers self.new d keys
+                × ((ids : List ℕ) → result ≡ Ok ids → (idtwin.ascending ids ≡ true) × (itwin.InKeys key.now keys → itwin.In d ids))
+        };
+}
+
+impl<S: Source> Postings for Stack<S> {
+    #[total]
+    fn every_doc(&self) -> &[u64] {
+        self.ids()
+    }
+
+    #[total]
+    fn posted(&mut self, key: &[u8]) -> Result<Vec<u64>, IndexError> {
+        Ok(self.lookup(key)?)
+    }
+}
+
+/// The candidates for `query` among the documents of `index`, as
+/// [`TrigramIndex::candidates`] gives them.
+///
+/// `complete`: a covered document whose folded text, the UTF-8 of the characters `f`, has
+/// what the query demands ([`ptwin.holds`]) is a candidate. The index never drops a true
+/// hit.
+#[total]
+fn candidates_of<P: Postings>(index: &mut P, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError>
+    ensures complete {
+        (d : ℕ) (f : List ℕ) → P-Postings.covers index.old d (itwin.chars_keys f) → AreScalars f
+          → ptwin.holds (encode_all f) query.now
+          → (r : Option (List ℕ)) → result ≡ Ok r → itwin.Has d r
+    }
+{
+    if query.is_all() {
+        return Ok(None);
+    }
+    match eval(index, query, 0)? {
+        None => Ok(Some(index.every_doc().to_vec())),
+        Some(ids) => Ok(Some(ids)),
+    }
+}
+
+/// What `query` evaluates to: `None` when it narrows nothing, else the documents that
+/// meet it as far as the postings tell, ascending. [`crate::found`] combines the parts.
+///
+/// `complete`: a covered document whose text has what the query demands is in the result,
+/// and stays covered; a list that comes back is ascending.
+#[total]
+fn eval<P: Postings>(index: &mut P, query: &TrigramQuery, depth: usize) -> Result<Option<Vec<u64>>, IndexError>
+    ensures complete {
+        (d : ℕ) (f : List ℕ) → P-Postings.covers index.old d (itwin.chars_keys f) → AreScalars f
+          → P-Postings.covers index.new d (itwin.chars_keys f)
+            × ((r : Option (List ℕ)) → result ≡ Ok r
+                → itwin.Sorted r × (ptwin.holds (encode_all f) query.now → itwin.Has d r))
+    }
+{
+    match query {
+        TrigramQuery::All => Ok(None),
+        TrigramQuery::Tri(text) => match key_of_str(text) {
+            Some(key) => Ok(Some(index.posted(&key_bytes(key))?)),
+            None => Ok(None),
+        },
+        TrigramQuery::And(parts) => {
+            if depth >= MAX_QUERY_DEPTH {
+                return Ok(None);
+            }
+            let mut result: Option<Vec<u64>> = None;
+            let mut rest: &[TrigramQuery] = parts;
+            loop {
+                match rest.split_first() {
+                    None => break,
+                    Some((part, next)) => {
+                        let found = eval(index, part, depth + 1)?;
+                        result = and_found(result, found);
+                        if let Some(ids) = &result {
+                            if ids.is_empty() {
+                                // No further list can bring a document back.
+                                break;
+                            }
+                        }
+                        rest = next;
+                    }
+                }
+            }
+            Ok(result)
+        }
+        TrigramQuery::Or(parts) => {
+            if depth >= MAX_QUERY_DEPTH {
+                return Ok(None);
+            }
+            let mut all: Option<Vec<u64>> = Some(Vec::new());
+            let mut rest: &[TrigramQuery] = parts;
+            loop {
+                match rest.split_first() {
+                    None => break,
+                    Some((part, next)) => {
+                        all = or_found(all, eval(index, part, depth + 1)?);
+                        if all.is_none() {
+                            return Ok(None);
+                        }
+                        rest = next;
+                    }
+                }
+            }
+            Ok(all)
+        }
+    }
+}
+
 /// An open trigram index: a stack of runs, oldest first.
 #[derive(Debug, Drop)]
 pub struct TrigramIndex<S: Source> {
@@ -153,57 +281,7 @@ impl<S: Source> TrigramIndex<S> {
     /// counts as satisfied by every document.
     #[total]
     pub fn candidates(&mut self, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError> {
-        if query.is_all() {
-            return Ok(None);
-        }
-        match self.eval(query, 0)? {
-            None => Ok(Some(self.stack.ids().to_vec())),
-            Some(ids) => Ok(Some(ids)),
-        }
-    }
-
-    /// What `query` evaluates to: `None` when it narrows nothing, else exactly the
-    /// documents that meet it, ascending. [`crate::found`] combines the parts, with
-    /// contracts.
-    #[total]
-    fn eval(&mut self, query: &TrigramQuery, depth: usize) -> Result<Option<Vec<u64>>, IndexError> {
-        match query {
-            TrigramQuery::All => Ok(None),
-            TrigramQuery::Tri(text) => match key_of_str(text) {
-                Some(key) => Ok(Some(self.stack.lookup(&key_bytes(key))?)),
-                None => Ok(None),
-            },
-            TrigramQuery::And(parts) => {
-                if depth >= MAX_QUERY_DEPTH {
-                    return Ok(None);
-                }
-                let mut result: Option<Vec<u64>> = None;
-                for part in parts {
-                    let found = self.eval(part, depth + 1)?;
-                    result = and_found(result, found);
-                    if let Some(ids) = &result {
-                        if ids.is_empty() {
-                            // No further list can bring a document back.
-                            break;
-                        }
-                    }
-                }
-                Ok(result)
-            }
-            TrigramQuery::Or(parts) => {
-                if depth >= MAX_QUERY_DEPTH {
-                    return Ok(None);
-                }
-                let mut all: Option<Vec<u64>> = Some(Vec::new());
-                for part in parts {
-                    all = or_found(all, self.eval(part, depth + 1)?);
-                    if all.is_none() {
-                        return Ok(None);
-                    }
-                }
-                Ok(all)
-            }
-        }
+        candidates_of(&mut self.stack, query)
     }
 
     /// The whole index as one run file with no tombstones: the canonical file of the

@@ -762,6 +762,86 @@ fn query_orders_agree() {
     }
 }
 
+/// Any query tree, built with the variants themselves (so also the shapes the
+/// constructors never give: empty and nested lists, `All` inside), for both crates.
+#[unconfined]
+fn raw_query(rng: &mut Rng, depth: usize) -> (crate::trigram::TrigramQuery, twin::trigram::TrigramQuery) {
+    use crate::trigram::TrigramQuery as Q;
+    use twin::trigram::TrigramQuery as T;
+    let choice = if depth == 0 { rng.below(2) } else { rng.below(4) };
+    match choice {
+        0 => (Q::All, T::All),
+        1 => {
+            let text = rng.text(&['a', 'b', '"', '\\', '\n', 'é', ' '], 4);
+            (Q::Tri(text.clone()), T::Tri(text))
+        }
+        _ => {
+            let mut ours = Vec::new();
+            let mut theirs = Vec::new();
+            for _ in 0..rng.below(4) {
+                let (a, b) = raw_query(rng, depth - 1);
+                ours.push(a);
+                theirs.push(b);
+            }
+            if choice == 2 { (Q::And(ours), T::And(theirs)) } else { (Q::Or(ours), T::Or(theirs)) }
+        }
+    }
+}
+
+/// A hasher that keeps every byte written to it.
+struct Written(Vec<u8>);
+
+impl std::hash::Hasher for Written {
+    fn finish(&self) -> u64 {
+        0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+}
+
+/// The bytes `TrigramQuery::hash` is to write for a query, from the twin's tree: the
+/// variant as one byte, a text as its bytes and `0xff` (as `str` hashes), a list of
+/// parts as its length in eight bytes, lowest first, and then each part.
+#[unconfined]
+fn hash_bytes(query: &twin::trigram::TrigramQuery, out: &mut Vec<u8>) {
+    use twin::trigram::TrigramQuery as T;
+    match query {
+        T::All => out.push(0),
+        T::Tri(text) => {
+            out.push(1);
+            out.extend_from_slice(text.as_bytes());
+            out.push(0xff);
+        }
+        T::And(parts) | T::Or(parts) => {
+            out.push(if matches!(query, T::And(_)) { 2 } else { 3 });
+            out.extend_from_slice(&(parts.len() as u64).to_le_bytes());
+            for part in parts {
+                hash_bytes(part, out);
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn query_text_and_hash_agree() {
+    use std::hash::Hash;
+    // `Debug` and `Hash` are written out here and derived in the twin.
+    let mut rng = Rng(47);
+    for _ in 0..3000 {
+        let (ours, theirs) = raw_query(&mut rng, 3);
+        assert_eq!(format!("{:?}", ours), format!("{:?}", theirs));
+        assert_eq!(format!("{:#?}", ours), format!("{:#?}", theirs));
+        assert_eq!(format!("{:#?}", Some(vec![ours.clone()])), format!("{:#?}", Some(vec![theirs.clone()])));
+        let mut written = Written(Vec::new());
+        ours.hash(&mut written);
+        let mut expected = Vec::new();
+        hash_bytes(&theirs, &mut expected);
+        assert_eq!(written.0, expected);
+    }
+}
+
 /// Documents by id for both crates' `Texts`; `None` is a document that is gone.
 struct Docs(Vec<Option<String>>);
 

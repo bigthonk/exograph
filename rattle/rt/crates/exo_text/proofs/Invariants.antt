@@ -15,14 +15,18 @@ from Rattle.exo_text_rt.crate.given use
     plan-impl-Parser-alternation-size-type, plan-impl-Parser-concat-size-type, plan-impl-Parser-group-size-type,
     plan-impl-Parser-alternation-given, plan-impl-Parser-concat-given, plan-impl-Parser-group-given,
     store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
-    store-impl-Stack-S-merged-given, index-impl-TrigramIndex-S-eval-size-type,
+    store-impl-Stack-S-merged-given, index-eval-size-type, index-eval-given,
     trigram-TrigramQuery-impl-Clone-clone-size-type, trigram-TrigramQuery-impl-Drop-drop-size-type,
     trigram-impl-Ord-for-TrigramQuery-cmp-size-type, trigram-cmp_parts-size-type, trigram-cmp_parts-given,
-    plan-needs_at-size-type
+    plan-needs_at-size-type, trigram-impl-Hash-for-TrigramQuery-hash-size-type, trigram-hash_parts-size-type,
+    trigram-hash_parts-given, trigram-debug_query-size-type, trigram-debug_parts-size-type, trigram-debug_parts-given,
+    trigram-debug_break-given
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.core.specs.Traits.Cmp use list_cmp
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
-from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Text.Utf8 use encode_all, AreScalars
+use Rattle.exo_text_rt.specs.Index as itwin
 from std.List use map
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC, trigram-TrigramQuery-list-back
@@ -288,6 +292,42 @@ trigram-impl-Ord-for-TrigramQuery-cmp-size = λ q _. 2 * ptwin.qsize q.now
 abbrev pub trigram-cmp_parts-size {𝓁} : trigram-cmp_parts-size-type {𝓁}
 trigram-cmp_parts-size = λ p _. 2 * ptwin.qsum p.now + 1
 
+-- `Hash` and `Debug` of a query, and their part lists, like `cmp` and `cmp_parts`.
+abbrev pub trigram-impl-Hash-for-TrigramQuery-hash-size {𝓁} : trigram-impl-Hash-for-TrigramQuery-hash-size-type {𝓁}
+trigram-impl-Hash-for-TrigramQuery-hash-size _ _ q _ = 2 * ptwin.qsize q.now
+
+abbrev pub trigram-hash_parts-size {𝓁} : trigram-hash_parts-size-type {𝓁}
+trigram-hash_parts-size _ _ p _ = 2 * ptwin.qsum p.now + 1
+
+abbrev pub trigram-debug_query-size {𝓁} : trigram-debug_query-size-type {𝓁}
+trigram-debug_query-size q _ _ _ = 2 * ptwin.qsize q.now
+
+abbrev pub trigram-debug_parts-size {𝓁} : trigram-debug_parts-size-type {𝓁}
+trigram-debug_parts-size p _ _ _ = 2 * ptwin.qsum p.now + 1
+
+-- What is left of the parts is hashed onto the state so far as the whole list is onto
+-- the state after the length, and has no more nodes.
+abbrev pub trigram-hash_parts {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → trigram-hash_parts-given {𝓁, _} generics
+trigram-hash_parts generics = record {
+  loop-rest = λ now.
+    (ptwin.qhashes (trigram-TrigramQuery-list-back now.rest.now) (generics.H-Hasher.state now.state.old)
+      ≡ ptwin.qhashes (trigram-TrigramQuery-list-back now.args.parts.now) (generics.H-Hasher.state now.state-initial.old))
+    × (ptwin.qsum now.rest.now ≤ ptwin.qsum now.args.parts.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub trigram-debug_parts {𝓁} : trigram-debug_parts-given {𝓁, _}
+trigram-debug_parts = record {
+  loop-rest = λ now. ptwin.qsum now.rest.now ≤ ptwin.qsum now.args.parts.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub trigram-debug_break {𝓁} : trigram-debug_break-given {𝓁, _}
+trigram-debug_break = record {
+  loop-i = λ now. now.i ≤ now.args.level;
+  loop-i-measure = λ now. now.args.level - now.i;
+}
+
 -- What is left of the two lists decides as the whole lists do, and has no more nodes.
 abbrev pub trigram-cmp_parts {𝓁} : trigram-cmp_parts-given {𝓁, _}
 trigram-cmp_parts = record {
@@ -446,8 +486,26 @@ store-impl-Stack-S-new generics = record {
 }
 
 -- The index's evaluation of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
-abbrev pub index-impl-TrigramIndex-S-eval-size {𝓁} : index-impl-TrigramIndex-S-eval-size-type {𝓁}
-index-impl-TrigramIndex-S-eval-size _ _ _ _ _ depth = 80 - depth
+abbrev pub index-eval-size {𝓁} : index-eval-size-type {𝓁}
+index-eval-size _ _ _ _ depth = 80 - depth
+
+-- The parts of an `And` or an `Or` left to evaluate. A covered document stays covered,
+-- what has come back is ascending, and where the text has what the query demands: for an
+-- `And`, every part left holds and the document is in what has come back; for an `Or`,
+-- a part left holds or the document is in what has come back.
+abbrev pub index-eval {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → index-eval-given {𝓁, _} generics
+index-eval generics = record {
+  loop-rest = λ now. (d : ℕ) (f : List ℕ)
+    → generics.P-Postings.covers now.args.index.old d (itwin.chars_keys f) → AreScalars f
+    → generics.P-Postings.covers now.index.old d (itwin.chars_keys f) × itwin.Sorted now.result
+      × (ptwin.holds (encode_all f) now.args.query.now → ptwin.every (encode_all f) now.rest.now × itwin.Has d now.result);
+  loop-rest-measure = λ now. length now.rest;
+  loop-rest-in-Or = λ now. (d : ℕ) (f : List ℕ)
+    → generics.P-Postings.covers now.args.index.old d (itwin.chars_keys f) → AreScalars f
+    → generics.P-Postings.covers now.index.old d (itwin.chars_keys f) × itwin.Sorted now.all
+      × (ptwin.holds (encode_all f) now.args.query.now → ptwin.some_of (encode_all f) now.rest.now ⊎ itwin.Has d now.all);
+  loop-rest-in-Or-measure = λ now. length now.rest;
+}
 
 -- A lookup and a merge read the runs in turn; reading one keeps their number.
 abbrev pub store-impl-Stack-S-lookup {𝓁} : (generics : _) → store-impl-Stack-S-lookup-given {𝓁, _} generics
