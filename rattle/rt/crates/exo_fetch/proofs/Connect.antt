@@ -11,9 +11,14 @@ from native.List use get_elem?, set, take, length-set, length-append, length-tak
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, at_set_other, same_or_not
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_fetch_rt.specs use AllRead, Below, In, Pending, entry_has, name_cmp
-from Rattle.exo_fetch_rt.crate.proofs.Names use name_cmp-eq
+from Rattle.exo_fetch_rt.specs use AllRead, Below, In, Pending, entry_has, name_cmp, in_order
+from Rattle.exo_fetch_rt.crate.proofs.Names use
+    name_cmp-eq, name_cmp-self, name_cmp-bound, name_cmp-trans, name_cmp-antisymm
+from Rattle.exo_fetch_rt.crate.proofs.Seal use same-eq'
+from Rattle.exo_pack_rt.types use Entry as pack-Entry
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.exo_fetch_rt.crate.needs use
+    connect-position-loop-lo-preserved-goal, connect-names_object-returns-goal,
     connect-position-returns-then-c-eq1-goal, connect-queue-returns-goal,
     connect-queue-returns-clause-pending-goal, connect-check-loop-i-preserved-goal,
     connect-check-in_bounds-value-goal, connect-check-loop-link-init-goal
@@ -46,6 +51,69 @@ get-take zero s i lt = absurd (omega (lt))
 get-take (suc m) [] i lt = refl
 get-take (suc m) (y ∷ s) zero lt = refl
 get-take (suc m) (y ∷ s) (suc i) lt = get-take m s i (omega (lt))
+
+pub get-lt-some : {A : Type 0} (s : List A) (i : ℕ) → i < length s → (x : A) × (get_elem? s i ≡ Some x)
+get-lt-some [] i lt = absurd (omega (lt))
+get-lt-some (y ∷ s) zero lt = (y, refl)
+get-lt-some (y ∷ s) (suc i) lt = get-lt-some s i (omega (lt))
+
+lt-or-le : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+lt-or-le zero zero = inr omega
+lt-or-le zero (suc b) = inl omega
+lt-or-le (suc a) zero = inr omega
+lt-or-le (suc a) (suc b) = elim (lt-or-le a b) [ inl l ↦ inl (omega (l)) | inr l ↦ inr (omega (l)) ]
+
+-- ---- The order of the new pack's entries (`specs.in_order`)
+
+-- "Not after" chains.
+pub not-after-trans : (x y z : List ℕ) → name_cmp x y ≢ 2 → name_cmp y z ≢ 2 → name_cmp x z ≢ 2
+not-after-trans x y z h1 h2 =
+  elim (name_cmp-bound x y) [
+    inl a ↦ elim (name_cmp-bound y z) [
+        inl b ↦ λ e. absurd (omega (name_cmp-trans x y z a b, e))
+      | inr r ↦ elim r [
+          inl b ↦ subst (λ w. name_cmp x w ≢ 2) (name_cmp-eq y z b) h1
+        | inr b ↦ absurd (h2 b)
+        ]
+      ]
+  | inr r ↦ elim r [
+      inl a ↦ subst (λ w. name_cmp w z ≢ 2) (sym (name_cmp-eq x y a)) h2
+    | inr a ↦ absurd (h1 a)
+    ]
+  ]
+
+-- Before one way is after the other.
+pub before-flip : (x y : List ℕ) → name_cmp x y ≡ 0 → name_cmp y x ≡ 2
+before-flip x y h =
+  elim (name_cmp-antisymm x y) [
+    inl z ↦ z.1
+  | inr r ↦ elim r [ inl z ↦ absurd (omega (z.0, h)) | inr z ↦ absurd (omega (z.0, h)) ]
+  ]
+
+order-from : (es : List pack-Entry) → in_order es → (d i : ℕ) (a b : pack-Entry)
+  → get_elem? es i ≡ Some a → get_elem? es (i + d) ≡ Some b
+  → name_cmp a.oid.bytes b.oid.bytes ≢ 2
+order-from es o zero i a b ga gb =
+  let ab : a ≡ b = grind (ga, gb) in
+  subst (λ x. name_cmp a.oid.bytes x.oid.bytes ≢ 2) ab
+    (λ e. absurd (omega (name_cmp-self a.oid.bytes, e)))
+order-from es o (suc d) i a b ga gb =
+  let lt : i + suc d < length es = get-some-lt es (i + suc d) b gb in
+  let c = get-lt-some es (i + d) (omega (lt)) in
+  let ih = order-from es o d i a c.0 ga c.1 in
+  let eq : i + suc d ≡ suc (i + d) = omega in
+  let gb2 : get_elem? es (suc (i + d)) ≡ Some b = subst (λ m. get_elem? es m ≡ Some b) eq gb in
+  let step : name_cmp c.0.oid.bytes b.oid.bytes ≢ 2 =
+    λ e. o (i + d) c.0 b (omega (lt)) c.1 gb2 e in
+  not-after-trans a.oid.bytes c.0.oid.bytes b.oid.bytes ih step
+
+-- In a sorted pack, no entry's id comes after a later one's.
+pub order-le : (es : List pack-Entry) → in_order es → (i j : ℕ) (a b : pack-Entry) → i ≤ j
+  → get_elem? es i ≡ Some a → get_elem? es j ≡ Some b
+  → name_cmp a.oid.bytes b.oid.bytes ≢ 2
+order-le es o i j a b le ga gb =
+  let eq : j ≡ i + (j - i) = omega (le) in
+  order-from es o (j - i) i a b ga (subst (λ m. get_elem? es m ≡ Some b) eq gb)
 
 -- ---- The stack
 
@@ -198,3 +266,68 @@ connect-check-loop-link-init generics known =
                     × (length q ≡ length known.args.indexed.now.entries)
                     × (length (set d k true) ≡ length q))
        (sym sn) (pend, inv.1, ld))
+
+-- A step of the binary search keeps an entry whose id is the key between `lo` and `hi`:
+-- the middle entry's id comes before the key (all before it do too, so the key is after
+-- it) or after the key (so it is before it).
+pub connect-position-loop-lo-preserved {𝓁} : connect-position-loop-lo-preserved-goal {𝓁}
+connect-position-loop-lo-preserved known =
+  let inv = known.loop-lo.invariant in
+  let m = known.mid.result in
+  let es = known.args.entries.now in
+  let key = known.args.key.now in
+  let mm = known.element-value.value in
+  let de : known.deref.result.now ≡ es = known.deref.ensures.value in
+  let at : get_elem? es m ≡ Some mm = subst (λ l. get_elem? l m ≡ Some mm) de known.element-value.is in
+  let c : known.compare_names-c.result ≡ name_cmp mm.oid.bytes key =
+    known.compare_names-c.ensures.value ∙ ap (λ x. name_cmp x key) known.as_bytes.ensures.same in
+  let mlt : m < known.loop-lo.hi = omega (known.mid.is, known.loop-lo-test.is) in
+  let mge : known.loop-lo.lo ≤ m = omega (known.mid.is, known.loop-lo-test.is) in
+  elim known.if-c-eq0.branch [
+    inl w ↦
+      let less : name_cmp mm.oid.bytes key ≡ 0 = sym c ∙ w.if-c-eq0.is in
+      let flip : name_cmp key mm.oid.bytes ≡ 2 = before-flip mm.oid.bytes key less in
+      let inside : in_order es → (k : ℕ) (e : pack-Entry) → get_elem? es k ≡ Some e
+          → e.oid.bytes ≡ key → (known.if-c-eq0.lo ≤ k) × (k < known.if-c-eq0.hi) =
+        λ o k e g ek.
+          let r = inv.2 o k e g ek in
+          let after : m < k = elim (lt-or-le m k) [
+              inl l ↦ l
+            | inr le ↦
+                let no : name_cmp e.oid.bytes mm.oid.bytes ≢ 2 = order-le es o k m e mm le g at in
+                absurd (no (subst (λ x. name_cmp x mm.oid.bytes ≡ 2) (sym ek) flip))
+            ] in
+          (omega (w.lo-is, w.lo.is, after), omega (w.hi-is, r.1)) in
+      (omega (w.lo-is, w.lo.is, w.hi-is, mlt), omega (w.hi-is, inv.1), inside)
+  | inr w ↦
+      let after : name_cmp mm.oid.bytes key ≡ 2 =
+        elim (name_cmp-bound mm.oid.bytes key) [
+          inl z ↦ absurd (w.if-c-eq0.is (c ∙ z))
+        | inr r ↦ elim r [ inl z ↦ absurd (known.if-c-eq1.is (c ∙ z)) | inr z ↦ z ]
+        ] in
+      let inside : in_order es → (k : ℕ) (e : pack-Entry) → get_elem? es k ≡ Some e
+          → e.oid.bytes ≡ key → (known.if-c-eq0.lo ≤ k) × (k < known.if-c-eq0.hi) =
+        λ o k e g ek.
+          let r = inv.2 o k e g ek in
+          let before : k < m = elim (lt-or-le k m) [
+              inl l ↦ l
+            | inr le ↦
+                let no : name_cmp mm.oid.bytes e.oid.bytes ≢ 2 = order-le es o m k mm e le at g in
+                absurd (no (subst (λ x. name_cmp mm.oid.bytes x ≡ 2) (sym ek) after))
+            ] in
+          (omega (w.lo-is, r.0), omega (w.hi-is, before)) in
+      (omega (w.lo-is, w.hi-is, mge), omega (w.hi-is, mlt, inv.1), inside)
+  ]
+
+-- The id of the object read back is the SHA-1 of its framing.
+pub connect-names_object-returns {𝓁} : connect-names_object-returns-goal {𝓁}
+connect-names_object-returns known r =
+  let e1 = equal_appends known.extend_from_slice.ensures.value in
+  let e3 = equal_appends known.extend_from_slice-2.ensures.value in
+  let e5 = equal_appends known.extend_from_slice-3.ensures.value in
+  let s : known.sha1-sum.result ≡ known.args.key.now =
+    same-eq' _ _ (sym known.same.ensures.value ∙ r) in
+  grind (s, e1, e3, e5, known.new-framed.ensures.value, known.kind_name.ensures.value,
+    known.push.ensures.value, known.push-2.ensures.value, known.to_string.ensures.value,
+    known.as_bytes.ensures.same, known.len.ensures.value, known.deref.ensures.value,
+    known.sha1-sum.ensures.value)

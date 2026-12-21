@@ -17,7 +17,11 @@ from Rattle.exo_fetch_rt.crate.needs use
     names-compare_names-returns-then-a-b-goal, names-compare_names-returns-then-a-b-2-goal,
     names-compare_names-bytes-preserved-goal, names-compare_names-returns-goal,
     update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
-    repack-merge_count-returns-goal
+    repack-merge_count-returns-goal,
+    update-listing_checked-requires-clause-ids-goal, update-listing_checked-requires-clause-bounded-goal
+from Rattle.exo_smart_rt.specs use all_shaped, all_hex_lower, oid_text, opt_holds
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
+from Rattle.exo_fetch_rt.specs use all_hex, id_ok, ids_ok, listed_of
 from Rattle.exo_fetch_rt.specs use by_name, distinct, fit, id_of, name_cmp, name_of, ordered, rising, same, sum, wanted
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from native.List use drop, drop_of_length-le, length-drop
@@ -136,22 +140,58 @@ pub update-commit_refs-requires-clause-exact {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → update-commit_refs-requires-clause-exact-goal {𝓁}
 update-commit_refs-requires-clause-exact _ known =
   let w = known.in-Ok-choose_native.field-0 in
-  let chosen : Perm (wanted known.args.tracked.now known.deref-3.result.now) w.refs =
+  let chosen : Perm (wanted known.args.tracked.now known.deref-4.result.now) w.refs =
     known.choose_native.ensures.exact w known.in-Ok-choose_native.is in
   let peeled_ok : known.peel_all.result ≡ Ok tt = grind known.in_ok-peel_all.is in
   let kept : map id_of known.borrow-peel_all-2.new ≡ map id_of w.refs =
     known.peel_all.ensures.ids peeled_ok in
-  let same_listed : known.deref-6.result.now ≡ known.deref-3.result.now =
-    grind (known.deref-6.ensures.value, known.deref-3.ensures.value) in
-  let same_refs : known.deref-5.result.now ≡ known.borrow-peel_all-2.new = grind known.deref-5.ensures.value in
-  let mapped : Perm (map id_of (wanted known.args.tracked.now known.deref-3.result.now)) (map id_of w.refs) =
+  let same_listed : known.deref-7.result.now ≡ known.deref-4.result.now =
+    grind (known.deref-7.ensures.value, known.deref-4.ensures.value) in
+  let same_refs : known.deref-6.result.now ≡ known.borrow-peel_all-2.new = grind known.deref-6.ensures.value in
+  let mapped : Perm (map id_of (wanted known.args.tracked.now known.deref-4.result.now)) (map id_of w.refs) =
     Perm.map id_of chosen in
-  let written : map id_of known.deref-5.result.now ≡ map id_of w.refs = ap (map id_of) same_refs ∙ kept in
-  let listed : map id_of (wanted known.args.tracked.now known.deref-6.result.now)
-             ≡ map id_of (wanted known.args.tracked.now known.deref-3.result.now) =
+  let written : map id_of known.deref-6.result.now ≡ map id_of w.refs = ap (map id_of) same_refs ∙ kept in
+  let listed : map id_of (wanted known.args.tracked.now known.deref-7.result.now)
+             ≡ map id_of (wanted known.args.tracked.now known.deref-4.result.now) =
     ap (λ l. map id_of (wanted known.args.tracked.now l)) same_listed in
-  subst (λ l. Perm (map id_of (wanted known.args.tracked.now known.deref-6.result.now)) l) (sym written)
+  subst (λ l. Perm (map id_of (wanted known.args.tracked.now known.deref-7.result.now)) l) (sym written)
     (subst (λ l. Perm l (map id_of w.refs)) (sym listed) mapped)
+
+-- ---- What ls_refs listed
+
+-- `exo_smart_rt`'s lower-case hex digit is the one `specs.is_oid` takes.
+pub hex-lower : (s : List ℕ) → all_hex_lower s ≡ all_hex s
+hex-lower [] = refl
+hex-lower (c ∷ rest) = grind (hex-lower rest)
+
+pub oid-ok : (o : Option (List ℕ)) → opt_holds oid_text o ≡ true → id_ok o ≡ true
+oid-ok None h = refl
+oid-ok (Some s) h = grind (h, hex-lower s)
+
+-- A shaped listing's ids are each absent or an object id, once the peeled ids are dropped.
+pub shaped-ids : (refs : List protocol-RemoteRef) → all_shaped refs ≡ true → ids_ok (listed_of refs) ≡ true
+shaped-ids [] h = refl
+shaped-ids (r ∷ rest) h = grind (h, shaped-ids rest (grind h), oid-ok r.oid (grind h))
+
+pub listed-length : (refs : List protocol-RemoteRef) → length (listed_of refs) ≡ length refs
+listed-length [] = refl
+listed-length (r ∷ rest) = grind (listed-length rest)
+
+pub update-listing_checked-requires-clause-ids {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → update-listing_checked-requires-clause-ids-goal {𝓁}
+update-listing_checked-requires-clause-ids _ known =
+  let refs = known.in-Ok-ls_refs.field-0 in
+  let sh : all_shaped refs ≡ true = known.ls_refs.ensures.shaped refs known.in-Ok-ls_refs.is in
+  grind (shaped-ids refs sh, known.deref-3.ensures.value, known.to_listed-native.ensures.value,
+    known.deref-2.ensures.value)
+
+pub update-listing_checked-requires-clause-bounded {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → update-listing_checked-requires-clause-bounded-goal {𝓁}
+update-listing_checked-requires-clause-bounded _ known =
+  let refs = known.in-Ok-ls_refs.field-0 in
+  let b : length refs ≤ 1000000 = known.ls_refs.ensures.bounded refs known.in-Ok-ls_refs.is in
+  grind (b, listed-length refs, known.deref-3.ensures.value, known.to_listed-native.ensures.value,
+    known.deref-2.ensures.value)
 
 -- One more pack fits: the count, the sum and what is left to fit all move by one.
 pub repack-merge_count-sizes-preserved {𝓁} : repack-merge_count-sizes-preserved-goal {𝓁}
