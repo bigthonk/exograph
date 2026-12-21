@@ -57,16 +57,25 @@ proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed,
+   code and streams.    `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 38 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
    `debug_escaped` equals `std::char::is_escaped`, and `quote_debug` of that character
    equals its `Debug` text.
+4. **`add_server` returns for every input.** `add_server`, `refused_json`,
+   `Launch::json_entry` and every function in `serde_text` are `#[total]`. The scan's
+   loops keep the cursor inside the input and move it forward, or close a container.
+   `proofs/Invariants.antt` holds those invariants. A refused document is reported in
+   the `serde_json` words when the scan finds the fault, and otherwise in
+   `exo_json_rt`'s own words. `differential_add_server_and_serde_words_match_the_twin`
+   compares that scan with `exo_mcp::serde_text::error_text`, and compares `add_server`
+   with the twin, on refused text, empty text, a non-object, a bad `mcpServers`, an
+   existing server, and a document with other keys.
 
 ## Open goals
 
-The stream asked for the three properties above. The twin's NOTES also lists these,
+The stream asked for the four properties above. The twin's NOTES also lists these,
 which this crate does not state as contracts:
 
 - The exit code is 0, 1 or 2, and 2 exactly when `parse_args` or `utf8_args` failed.
@@ -87,16 +96,11 @@ which this crate does not state as contracts:
 - `SessionTools::call` serves at most 256 KiB, and no error names the root.
 - `init` on an existing root writes nothing under it.
 
-4. **`add_server` returns for every input.** `add_server`, `refused_json`,
-   `Launch::json_entry` and every function in `serde_text` are `#[total]`. The scan's
-   loops keep the cursor inside the input and move it forward, or close a container.
-   `proofs/Invariants.antt` holds those invariants. A refused document is reported in
-   the `serde_json` words when the scan finds the fault, and otherwise in
-   `exo_json_rt`'s own words.
-
 `parse_args` and `quote_debug` are proved against the specs named above. The
 differential corpus and the ported tests still compare the command and the error
-text with the twin.
+text with the twin. The serde scan in `serde_text.rt` is a third copy, beside
+`rust/crates/exo_mcp` and the Rust-dialect `exo_mcp_rt`. `json_error_text` still
+calls the dialect copy, because `run.rt` parses call arguments with `exo_json`.
 
 ## Why the command modules are the Rust dialect
 
@@ -167,7 +171,7 @@ answer fit, the 256 KiB cap, and `init` on an existing root.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 4,240 |
-| Tests (`tests.rt` and `differential.rt`) | 1,921 |
+| Tests (`tests.rt` and `differential.rt`) | 1,978 |
 | Specs (`specs/*.antt`) | 1,729 |
 | Proofs (`proofs/*.antt`) | 10,705 |
 
@@ -179,7 +183,7 @@ From `rattle/`, with a private output base, the shared disk cache, and
 
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 28.2 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed, 0 failed. The
-  test itself took 2.9 s.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 38 passed, 0 failed. The
+  test itself took 2.3 s.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

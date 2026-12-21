@@ -328,9 +328,6 @@ impl Reader<'_> {
     }
 }
 
-/// `what at line L column C` as `serde_json` counts: the line is one more than the
-/// line ends among the first `upto` bytes of `text`, the column the bytes after the
-/// last of them.
 #[total]
 fn push_usize(out: &mut String, n: usize) {
     if n >= 10 {
@@ -349,6 +346,9 @@ pub fn parser_words(error: &exo_json_rt::Error) -> String {
     out
 }
 
+/// `what at line L column C` as `serde_json` counts: the line is one more than the
+/// line ends among the first `upto` bytes of `text`, the column the bytes after the
+/// last of them.
 #[total]
 pub fn located(text: &[u8], what: &str, upto: usize) -> String {
     let mut line = 1usize;
