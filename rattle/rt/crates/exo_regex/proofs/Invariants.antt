@@ -27,12 +27,12 @@ from Rattle.exo_regex_rt.crate.given use
     equal-same_repetition-size-type, equal-same_group-size-type, equal-same_asts-size-type
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    SortedRanges, AsciiFullTo, AsciiOk, Copies, CopiesBetween, InRanges, Covers, Covers2, Frag, Frag2, InTurnL, OneOfL, Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen, hir_list_eq, classes_eq, ranges_eq, flags_eq, item_list_eq, ast_list_eq
+    FirstWalk, lead_of, MarksBelow, Marked, Listed, Skips, ClosedAt, SortedRanges, AsciiFullTo, AsciiOk, Copies, CopiesBetween, InRanges, Covers, Covers2, Frag, Frag2, InTurnL, OneOfL, Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen, hir_list_eq, classes_eq, ranges_eq, flags_eq, item_list_eq, ast_list_eq
 from Prim.Native.Nat use suc, zero
 from Rattle.exo_regex_rt.types use class-ClassSet, compile-Inst, compile-Program, vm-Context, vm-Threads
 from native.List use get_elem?
 from native.List use take
-from RattleGenerated.Prelude use List, None, Some, [], true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
+from RattleGenerated.Prelude use List, None, Some, [], true, ℕ, ⊤, ◌⊎◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
 
 abbrev pub ranges-in_ranges {𝓁} : ranges-in_ranges-given {𝓁, _}
 ranges-in_ranges = record {
@@ -86,6 +86,18 @@ Walked insts context stack start pc old now pending =
     → ThreadsReach p text context.at now
       × ((k q : ℕ) → get_elem? pending k ≡ Some q → Reaches p text start q context.at)
 
+-- The closure's progress towards every instruction it must add: each is in the set or
+-- still on the stack. The instruction it starts from, and each that a move reading no
+-- character reaches from one it added; those that were in the set stay.
+abbrev Closing : List compile-Inst → vm-Context → ℕ → vm-Threads → (marks pcs : List ℕ) → ℕ → List ℕ → Type 0
+Closing insts context pc old marks pcs g stack =
+    ((q : ℕ) → Marked old q → get_elem? marks q ≡ Some g)
+  × (pc < length insts → (get_elem? marks pc ≡ Some g) ⊎ ((k : ℕ) × (get_elem? stack k ≡ Some pc)))
+  × (Listed old → (q : ℕ) → get_elem? marks q ≡ Some g → (i : ℕ) × (get_elem? pcs i ≡ Some q))
+  × (ClosedAt insts context old → (q q' : ℕ) (inst : compile-Inst) → get_elem? marks q ≡ Some g
+      → get_elem? insts q ≡ Some inst → Skips context inst q q' → q' < length insts
+      → (get_elem? marks q' ≡ Some g) ⊎ ((k : ℕ) × (get_elem? stack k ≡ Some q')))
+
 -- Each turn pops the stack, and either marks one more instruction (and pushes at most
 -- two) or pushes nothing: the closure ends after at most 2 × instructions + 1 turns.
 abbrev pub vm-add_thread {𝓁} : vm-add_thread-given {𝓁, _}
@@ -104,7 +116,11 @@ vm-add_thread = record {
         ≤ 2 * unmarked now.args.threads.old.generation now.args.threads.old.marks
           + length now.args.stack.old + 1)
     × Walked now.args.insts.now now.args.context.now now.args.stack.old now.start now.args.pc
-        now.args.threads.old now.threads.old now.stack.old;
+        now.args.threads.old now.threads.old now.stack.old
+    × MarksBelow now.threads.old.marks now.args.threads.old.generation
+    × (length now.args.threads.old.marks ≡ length now.args.insts.now → now.args.stack.old ≡ []
+        → Closing now.args.insts.now now.args.context.now now.args.pc now.args.threads.old
+            now.threads.old.marks now.threads.old.pcs now.args.threads.old.generation now.stack.old);
   walk-measure = λ now. 2 * unmarked now.threads.generation now.threads.marks + length now.stack;
 }
 
@@ -174,15 +190,21 @@ compile-impl-Compiler-emit_alt-size self branches = 4 * sizes branches.now + 1
 -- most two) or pushes nothing.
 abbrev pub compile-first_bytes {𝓁} : compile-first_bytes-given {𝓁, _}
 compile-first_bytes = record {
-  walk = λ now. length now.seen ≡ length now.insts.now;
+  walk = λ now. (length now.seen ≡ length now.insts.now)
+    × FirstWalk now.insts.now now.classes.now now.seen now.first now.stack;
   walk-measure = λ now. 2 * unseen now.seen + length now.stack;
-  loop-r = λ now. length now.seen ≡ length now.insts.now;
+  loop-r = λ now. (length now.seen ≡ length now.insts.now) × (length now.first ≡ 256)
+    × ((b : ℕ) → get_elem? now.first-initial b ≡ Some true → get_elem? now.first b ≡ Some true)
+    × ((k lo hi c : ℕ) → k < now.r → get_elem? now.ranges.now k ≡ Some (lo, hi) → lo ≤ c → c ≤ hi
+        → c < 0x11_0000 → get_elem? now.first (lead_of c) ≡ Some true);
   loop-r-measure = λ now. now.r-end - now.r;
 }
 
 abbrev pub compile-mark_range {𝓁} : compile-mark_range-given {𝓁, _}
 compile-mark_range = record {
-  loop-byte = λ now. (length now.first.old ≡ length now.args.first.old) × (now.end ≤ length now.first.old);
+  loop-byte = λ now. (length now.first.old ≡ length now.args.first.old) × (now.end ≤ length now.first.old)
+    × ((b : ℕ) → now.args.lo ≤ b → b < now.byte → get_elem? now.first.old b ≡ Some true)
+    × ((b : ℕ) → get_elem? now.args.first.old b ≡ Some true → get_elem? now.first.old b ≡ Some true);
 }
 
 -- The placeholders appended so far lie between the program's length on entry and now.

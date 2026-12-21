@@ -70,6 +70,10 @@ pub(crate) fn decode_next(bytes: &[u8], at: usize) -> Option<(char, usize)>
         (c w : ℕ) → result ≡ Some (c, w)
         → specs.IsFirst (drop at bytes.now) c (drop (at + w) bytes.now) × (w ≡ length (specs.encode c))
     }
+    ensures end {
+        specs.is_utf8 bytes.now ≡ true → specs.IsBoundary bytes.now at → result ≡ None
+        → length bytes.now ≤ at
+    }
 {
     decode(bytes, at)
 }

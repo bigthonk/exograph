@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
+    Bool, List, None, Option, Some, [], cond, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌∷◌, ◌≡◌, ◌≤◌,
     ◌<◌, ◌⊎◌
 from native.List use drop, get_elem?
 from native.Bool use eqb, leb, ltb
@@ -27,6 +27,11 @@ from Rattle.exo_regex_rt.types use
 abbrev pub unmarked : ℕ → List ℕ → ℕ
 unmarked _ [] = 0
 unmarked g (x ∷ rest) = cond (eqb x g) 0 1 + unmarked g rest
+
+-- No mark is ahead of the generation `g`: a set's type invariant, with which moving to
+-- the next generation leaves no instruction present (`Threads::advance`'s `fresh`).
+abbrev pub MarksBelow : List ℕ → ℕ → Type 0
+MarksBelow marks g = (k m : ℕ) → get_elem? marks k ≡ Some m → m ≤ g
 
 -- A thread list holds no more threads than it has marks set: one thread per instruction
 -- at most, since each thread's instruction is marked when it is added.
@@ -267,6 +272,31 @@ AddsReached insts context stack start pc old new =
     → stack ≡ [] → ThreadsReach p text context.at old → Reaches p text start pc context.at
     → ThreadsReach p text context.at new
 
+-- ---- Every match: the thread sets as sets
+--
+-- What the matcher's completeness rests on. An instruction is in a thread set when its
+-- mark is the set's generation; every instruction in it has a thread; and the set holds
+-- every instruction that a move reading no character reaches from one in it.
+
+abbrev pub Marked : vm-Threads → ℕ → Type 0
+Marked t pc = get_elem? t.marks pc ≡ Some t.generation
+
+abbrev pub Listed : vm-Threads → Type 0
+Listed t = (pc : ℕ) → Marked t pc → (i : ℕ) × (get_elem? t.pcs i ≡ Some pc)
+
+-- A move of the instruction `inst` at `pc` to `pc'` that reads no character, with the
+-- assertions at `context`. Only assertions that take word characters to be ASCII count.
+abbrev pub Skips : vm-Context → compile-Inst → (pc pc' : ℕ) → Type 0
+Skips context (Jump target) pc pc' = pc' ≡ target
+Skips context (Split first second) pc pc' = (pc' ≡ first) ⊎ (pc' ≡ second)
+Skips context (compile-Inst.Look look) pc pc' = (pc' ≡ pc + 1) × (look_unicode look ≡ false)
+    × LookHolds look context.before context.after context.at context.len
+Skips _ _ _ _ = ⊥
+
+abbrev pub ClosedAt : List compile-Inst → vm-Context → vm-Threads → Type 0
+ClosedAt insts context t = (pc pc' : ℕ) (inst : compile-Inst) → Marked t pc
+    → get_elem? insts pc ≡ Some inst → Skips context inst pc pc' → pc' < length insts → Marked t pc'
+
 -- ---- The compiler against the patterns
 --
 -- A fragment of the program, the instructions `a..b`, means a relation `M classes text
@@ -431,12 +461,68 @@ abbrev pub AsciiOk : List class-ClassSet → List Bool → Type 0
 AsciiOk classes ascii = (index c : ℕ) → c < 128 → get_elem? ascii (index * 128 + c) ≡ Some true
     → (set : class-ClassSet) × (get_elem? classes index ≡ Some set) × InRanges set.ranges c
 
+-- The first byte of the UTF-8 form of the character `c`: the first of `encode c`.
+abbrev pub lead_of : ℕ → ℕ
+lead_of c = cond (ltb c 0x80) c (cond (ltb c 0x800) (0xc0 + c / 0x40)
+    (cond (ltb c 0x1_0000) (0xe0 + c / 0x1000) (0xf0 + c / 0x4_0000)))
+
+-- ---- Where a match can start
+--
+-- `compile::first_bytes` walks the instructions that the start reaches without reading
+-- a character (taking every assertion to hold) and marks the first byte of every
+-- character they read. A search may skip a byte it does not mark: no match starts there.
+
+-- Where a move that reads nothing may go from `inst` at `pc`, any assertion taken to hold.
+abbrev pub Leads : compile-Inst → (pc q : ℕ) → Type 0
+Leads (Jump target) pc q = q ≡ target
+Leads (Split first second) pc q = (q ≡ first) ⊎ (q ≡ second)
+Leads (compile-Inst.Look _) pc q = q ≡ pc + 1
+Leads _ _ _ = ⊥
+
+-- The instruction at `pc` is not `Match`, and `first` holds the first byte of every
+-- character it reads.
+abbrev pub FirstGood : List compile-Inst → List class-ClassSet → List Bool → ℕ → Type 0
+FirstGood insts classes first pc = (get_elem? insts pc ≡ Some Match → ⊥)
+  × ((c : ℕ) → get_elem? insts pc ≡ Some (compile-Inst.Char c) → c < 0x11_0000
+      → get_elem? first (lead_of c) ≡ Some true)
+  × ((index c : ℕ) (set : class-ClassSet) → get_elem? insts pc ≡ Some (compile-Inst.Class index)
+      → get_elem? classes index ≡ Some set → InRanges set.ranges c → c < 0x11_0000
+      → get_elem? first (lead_of c) ≡ Some true)
+
+-- The walk's progress: every instruction it has seen is good, and the start, and where
+-- a seen one leads, are seen or still on the stack.
+abbrev pub FirstWalk : List compile-Inst → List class-ClassSet → (seen : List Bool) → (first : List Bool)
+    → List ℕ → Type 0
+FirstWalk insts classes seen first stack = (length first ≡ 256)
+  × ((pc : ℕ) → get_elem? seen pc ≡ Some true → FirstGood insts classes first pc)
+  × (0 < length insts → (get_elem? seen 0 ≡ Some true) ⊎ ((k : ℕ) × (get_elem? stack k ≡ Some 0)))
+  × ((pc q : ℕ) (inst : compile-Inst) → get_elem? seen pc ≡ Some true → get_elem? insts pc ≡ Some inst
+      → Leads inst pc q → q < length insts
+      → (get_elem? seen q ≡ Some true) ⊎ ((k : ℕ) × (get_elem? stack k ≡ Some q)))
+
+-- Every match of a program with this code and these classes starts with a byte that
+-- `first` holds.
+abbrev pub FirstIn : List compile-Inst → List class-ClassSet → List Bool → Type 0
+FirstIn insts classes first = (p : compile-Program) → p.insts ≡ insts → p.classes ≡ classes
+    → AsciiOk p.classes p.ascii → (text : List ℕ) (s e : ℕ) → Accepts p text s e
+    → (b : ℕ) × (get_elem? text s ≡ Some b) × (get_elem? first b ≡ Some true)
+
+-- What the search's skip rests on: when the table of first bytes is not empty, every
+-- match starts with a byte that it holds.
+abbrev pub FirstBytesOk : compile-Program → Type 0
+FirstBytesOk p = 0 < length p.first_bytes → (text : List ℕ) (s e : ℕ) → Accepts p text s e
+    → (b : ℕ) × (get_elem? text s ≡ Some b) × (get_elem? p.first_bytes b ≡ Some true)
+
+-- And its stop: an anchored program matches only at the start of the text.
+abbrev pub AnchoredOk : compile-Program → Type 0
+AnchoredOk p = p.anchored_start ≡ true → (text : List ℕ) (s e : ℕ) → Accepts p text s e → s ≡ 0
+
 -- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, an
--- ASCII table that holds exactly the members of the program's classes, and classes
--- whose ranges are sorted.
+-- ASCII table that holds exactly the members of the program's classes, classes whose
+-- ranges are sorted, and the search's skip and stop sound.
 abbrev pub CompiledFrom : hir-Hir → compile-Program → Type 0
 CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii × AsciiFull p.classes p.ascii
-    × ClassesSorted p.classes
+    × ClassesSorted p.classes × FirstBytesOk p × AnchoredOk p
 
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0

@@ -1,0 +1,198 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Search ⦃this_target : ThisTarget⦄ where
+
+-- The completeness of the matcher: a search that finds nothing, where the program has a
+-- match, is ruled out. First the thread sets: no mark is ahead of the generation.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, ℕ, ◌⊎◌, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_elem?, replicate, set, take
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.types use compile-Inst, vm-Context, vm-Threads
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.exo_regex_rt.specs use ClosedAt, Listed, Marked, MarksBelow, Skips
+from Rattle.core.specs.Traits.Clone use Appends, Equal, or_itself
+from Rattle.exo_regex_rt.crate.needs use
+    vm-impl-Threads-reset-invariant_of-self-goal, vm-impl-Threads-stale-invariant_of-result-goal
+
+-- ---- Marks below the generation
+
+pub below-set : (g : ℕ) (xs : List ℕ) (i : ℕ) → MarksBelow xs g → MarksBelow (set xs i g) g
+below-set g [] i below k m found = below k m found
+below-set g (x ∷ rest) zero below zero m found = grind
+below-set g (x ∷ rest) zero below (suc k) m found = below (suc k) m found
+below-set g (x ∷ rest) (suc i) below zero m found = below zero m found
+below-set g (x ∷ rest) (suc i) below (suc k) m found =
+  below-set g rest i (λ k' m' f. below (suc k') m' f) k m found
+
+pub below-take : (g n : ℕ) (xs : List ℕ) → MarksBelow xs g → MarksBelow (take n xs) g
+below-take g zero xs below k m found = absurd (grind_qf)
+below-take g (suc n) [] below k m found = absurd (grind_qf)
+below-take g (suc n) (x ∷ rest) below zero m found = below zero m found
+below-take g (suc n) (x ∷ rest) below (suc k) m found =
+  below-take g n rest (λ k' m' f. below (suc k') m' f) k m found
+
+pub below-same : (g v n : ℕ) → v ≤ g → MarksBelow (replicate n v) g
+unfolding replicate
+below-same g v zero small k m found = absurd (grind_qf)
+below-same g v (suc n) small zero m found = grind (small, found)
+below-same g v (suc n) small (suc k) m found = below-same g v n small k m found
+
+pub below-nil : (g : ℕ) → MarksBelow [] g
+below-nil g k m found = absurd (grind_qf)
+
+pub below-append : (g : ℕ) (xs ys : List ℕ) → MarksBelow xs g → MarksBelow ys g
+    → MarksBelow (xs ++ ys) g
+below-append g [] ys bx by k m found = by k m found
+below-append g (x ∷ rest) ys bx by zero m found = bx zero m found
+below-append g (x ∷ rest) ys bx by (suc k) m found =
+  below-append g rest ys (λ k' m' f. bx (suc k') m' f) by k m found
+
+-- `Vec::resize` with a value below the generation keeps the marks below it.
+pub below-resized : (g n v : ℕ) (old new : List ℕ) → MarksBelow old g → v ≤ g
+    → Appends (or_itself Equal) (take n old) (replicate (n - length old) v) new → MarksBelow new g
+below-resized g n v old new below small appended =
+  let copies = equal_copies _ appended.0 appended.1 in
+  rw appended.2 (rw copies
+    (below-append g (take n old) (replicate (n - length old) v)
+      (below-take g n old below) (below-same g v (n - length old) small)))
+
+-- `reset` keeps the old marks or resizes them with zeros: none is ahead.
+pub vm-impl-Threads-reset-invariant_of-self {𝓁} : vm-impl-Threads-reset-invariant_of-self-goal {𝓁}
+vm-impl-Threads-reset-invariant_of-self known =
+  let g = known.args.self.old.generation in
+  let old = known.args.self.old.marks in
+  let below : MarksBelow old g = known.ranges.self-invariant.below in
+  record { below = elim known.if-len-size.branch [
+      inl way ↦ rw way.self-marks-is (below-resized g known.args.size 0 old _ below (omega) way.resize.ensures.value)
+    | inr way ↦ rw way.self-marks-is below ] }
+
+-- The marks of a stale set, for the test of the wrap, are below its generation.
+pub vm-impl-Threads-stale-invariant_of-result {𝓁} : vm-impl-Threads-stale-invariant_of-result-goal {𝓁}
+vm-impl-Threads-stale-invariant_of-result known =
+  record { below = below-resized known.args.generation known.args.size known.args.mark _ _
+    (rw known.new-marks.ensures.value (below-nil known.args.generation)) known.requires known.resize.ensures.value }
+
+-- ---- The closure adds every instruction it must
+--
+-- `add_thread`'s walk: each instruction it must add (where it starts, and where a move
+-- that reads no character goes from one it added) is in the set or still on the stack.
+
+abbrev pub OnStack : List ℕ → ℕ → Type 0
+OnStack stack q = (k : ℕ) × (get_elem? stack k ≡ Some q)
+
+-- As in `Invariants.antt`.
+abbrev pub Closing : List compile-Inst → vm-Context → ℕ → vm-Threads → (marks pcs : List ℕ) → ℕ → List ℕ → Type 0
+Closing insts context pc old marks pcs g stack =
+    ((q : ℕ) → Marked old q → get_elem? marks q ≡ Some g)
+  × (pc < length insts → (get_elem? marks pc ≡ Some g) ⊎ OnStack stack pc)
+  × (Listed old → (q : ℕ) → get_elem? marks q ≡ Some g → OnStack pcs q)
+  × (ClosedAt insts context old → (q q' : ℕ) (inst : compile-Inst) → get_elem? marks q ≡ Some g
+      → get_elem? insts q ≡ Some inst → Skips context inst q q' → q' < length insts
+      → (get_elem? marks q' ≡ Some g) ⊎ OnStack stack q')
+
+pub get-take : (xs : List ℕ) (n k : ℕ) → k < n → get_elem? (take n xs) k ≡ get_elem? xs k
+get-take [] zero k lt = absurd (grind_qf)
+get-take [] (suc n) k lt = refl
+get-take (x ∷ xs) zero k lt = absurd (grind_qf)
+get-take (x ∷ xs) (suc n) zero lt = refl
+get-take (x ∷ xs) (suc n) (suc k) lt = get-take xs n k (omega (lt))
+
+pub get-append-left : (xs ys : List ℕ) (k v : ℕ) → get_elem? xs k ≡ Some v → get_elem? (xs ++ ys) k ≡ Some v
+get-append-left [] ys k v found = absurd (grind_qf)
+get-append-left (x ∷ xs) ys zero v found = found
+get-append-left (x ∷ xs) ys (suc k) v found = get-append-left xs ys k v found
+
+pub get-append-end : (xs : List ℕ) (v : ℕ) → get_elem? (xs ++ [ v ]) (length xs) ≡ Some v
+get-append-end [] v = refl
+get-append-end (x ∷ xs) v = get-append-end xs v
+
+pub marked-keep : {A : Type 0} (g : A) (xs : List A) (x q : ℕ) → get_elem? xs q ≡ Some g → get_elem? (set xs x g) q ≡ Some g
+marked-keep g [] x q found = found
+marked-keep g (y ∷ ys) zero zero found = refl
+marked-keep g (y ∷ ys) zero (suc q) found = found
+marked-keep g (y ∷ ys) (suc x) zero found = found
+marked-keep g (y ∷ ys) (suc x) (suc q) found = marked-keep g ys x q found
+
+pub marked-new : {A : Type 0} (g : A) (xs : List A) (x : ℕ) → x < length xs → get_elem? (set xs x g) x ≡ Some g
+marked-new g [] x lt = absurd (grind_qf)
+marked-new g (y ∷ ys) zero lt = refl
+marked-new g (y ∷ ys) (suc x) lt = marked-new g ys x (omega (lt))
+
+pub marked-back : {A : Type 0} (g : A) (xs : List A) (x q : ℕ) → get_elem? (set xs x g) q ≡ Some g
+    → (q ≡ x) ⊎ (get_elem? xs q ≡ Some g)
+marked-back g [] x q found = inr found
+marked-back g (y ∷ ys) zero zero found = inl refl
+marked-back g (y ∷ ys) zero (suc q) found = inr found
+marked-back g (y ∷ ys) (suc x) zero found = inr found
+marked-back g (y ∷ ys) (suc x) (suc q) found = elim (marked-back g ys x q found) [
+    inl same ↦ inl (ap suc same)
+  | inr old ↦ inr old ]
+
+-- Popping `x` off the stack: what was on it is on what is left, or is `x`.
+pub pending-step : (P P' : ℕ → Type 0) (S S' : List ℕ) (x q : ℕ)
+    → get_elem? S (length S - 1) ≡ Some x
+    → (P q → P' q) → (x ≡ q → P' q)
+    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
+    → P q ⊎ OnStack S q → P' q ⊎ OnStack S' q
+pending-step P P' S S' x q last keep hit grows either = elim either [
+    inl here ↦ inl (keep here)
+  | inr on ↦ elim (lt-or-ge on.0 (length S - 1)) [
+        inl lt ↦ inr (grows q (on.0, get-take S (length S - 1) on.0 lt ∙ on.1))
+      | inr ge ↦
+          let inside : on.0 < length S = at_bound S on.0 on.1 in
+          let at_last : on.0 ≡ length S - 1 = omega (ge, inside) in
+          let both : Some x ≡ Some q = sym last ∙ subst (λ k. get_elem? S k ≡ Some q) at_last on.1 in
+          inl (hit (cc both)) ] ]
+
+-- A turn that pops `x` and adds nothing: `x` is in the set already, or outside the program.
+pub closing-pop : (insts : List compile-Inst) (context : vm-Context) (pc : ℕ) (old : vm-Threads)
+    (marks pcs : List ℕ) (g : ℕ) (S : List ℕ) (x : ℕ) → get_elem? S (length S - 1) ≡ Some x
+    → (x < length insts → get_elem? marks x ≡ Some g)
+    → Closing insts context pc old marks pcs g S
+    → Closing insts context pc old marks pcs g (take (length S - 1) S)
+closing-pop insts context pc old marks pcs g S x last fine closing =
+  let M = λ (r : ℕ). get_elem? marks r ≡ Some g in
+  let step = λ (q : ℕ) (inside : q < length insts) (either : M q ⊎ OnStack S q).
+    pending-step M M S (take (length S - 1) S) x q last (λ m. m)
+      (λ same. subst M same (fine (subst (λ r. r < length insts) (sym same) inside)))
+      (λ r on. on) either in
+  ( closing.0
+  , λ inside. step pc inside (closing.1 inside)
+  , closing.2
+  , λ closed q q' inst marked found skips inside.
+      step q' inside (closing.3 closed q q' inst marked found skips inside) )
+
+-- A turn that pops `x`, adds it, and pushes where its moves that read nothing go.
+pub closing-mark : (insts : List compile-Inst) (context : vm-Context) (pc : ℕ) (old : vm-Threads)
+    (marks pcs : List ℕ) (g : ℕ) (S S' : List ℕ) (x : ℕ) (inst : compile-Inst)
+    → get_elem? S (length S - 1) ≡ Some x
+    → x < length marks
+    → get_elem? insts x ≡ Some inst
+    → ((q' : ℕ) → Skips context inst x q' → q' < length insts → OnStack S' q')
+    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
+    → Closing insts context pc old marks pcs g S
+    → Closing insts context pc old (set marks x g) (pcs ++ [ x ]) g S'
+closing-mark insts context pc old marks pcs g S S' x inst last below found pushes grows closing =
+  let M = λ (r : ℕ). get_elem? marks r ≡ Some g in
+  let M' = λ (r : ℕ). get_elem? (set marks x g) r ≡ Some g in
+  let step = λ (q : ℕ) (either : M q ⊎ OnStack S q).
+    pending-step M M' S S' x q last (λ m. marked-keep g marks x q m)
+      (λ same. subst M' same (marked-new g marks x below)) grows either in
+  ( λ q m. marked-keep g marks x q (closing.0 q m)
+  , λ inside. step pc (closing.1 inside)
+  , λ listed q m. elim (marked-back g marks x q m) [
+        inl same ↦
+          (length pcs, subst (λ r. get_elem? (pcs ++ [ x ]) (length pcs) ≡ Some r) (sym same) (get-append-end pcs x))
+      | inr was ↦
+          let at = closing.2 listed q was in
+          (at.0, get-append-left pcs [ x ] at.0 q at.1) ]
+  , λ closed q q' inst' m found' skips inside. elim (marked-back g marks x q m) [
+        inl same ↦
+          let here : get_elem? insts q ≡ Some inst = subst (λ r. get_elem? insts r ≡ Some inst) (sym same) found in
+          let same_inst : inst' ≡ inst = cc (sym found' ∙ here) in
+          let moved : Skips context inst' x q' = subst (λ r. Skips context inst' r q') same skips in
+          inr (pushes q' (subst (λ i. Skips context i x q') same_inst moved) inside)
+      | inr was ↦ step q' (closing.3 closed q q' inst' was found' skips inside) ] )
