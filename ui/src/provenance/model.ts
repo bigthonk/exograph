@@ -140,6 +140,17 @@ export function isSuperseded(line: { superseded_by?: readonly NoteLoc[] | undefi
   return (line.superseded_by?.length ?? 0) > 0;
 }
 
+/**
+ * Whether a line holds on `date` (valid time, spec 8.1): its `valid` range, from
+ * inclusive and to exclusive, contains the day. `date` may be a day or an RFC 3339
+ * time. A line the server gave no range is kept: nothing says it does not hold.
+ */
+export function holdsOn(line: { valid?: { from: string; to?: string } | undefined }, date: string) {
+  const day = date.slice(0, 10);
+  if (!line.valid) return true;
+  return line.valid.from <= day && (line.valid.to === undefined || day < line.valid.to);
+}
+
 /** The first file line of a line's span, if the server gave one. */
 export function lineNumber(loc: Pick<NoteLoc, 'lines'>): number | undefined {
   return loc.lines?.[0];
@@ -182,10 +193,8 @@ const STAMP = new RegExp(
   String.raw`\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))? (${DATE})\)`,
   'g',
 );
-const SOURCE = new RegExp(
-  String.raw`src:\[\[([^[\]]+)\]\](?: @(m\d+)\b| @(${DATE})\b| (p\.\d+)\b)?`,
-  'g',
-);
+// What may follow a citation's link: a minute, a date, or a page.
+const SOURCE_AT = new RegExp(String.raw`^(?: @(m\d+)\b| @(${DATE})\b| (p\.\d+)\b)`);
 const UNSOURCED = /\(unsourced - owner fiat, ([^)]*)\)/g;
 const OBS_DATE = new RegExp(String.raw`\((${DATE})\)$`);
 const ANCHOR_TOKEN = /code:\/\/\S+?@[0-9a-f]{7,64}(?![0-9a-f])/g;
@@ -210,6 +219,18 @@ function observationHead(raw: string): { category: string; start: number } | und
   return { category, start: close + 2 };
 }
 
+/**
+ * The note a wiki link names, as the server reads it: the text before `|`, trimmed,
+ * without a `#^<line id>`. Empty for a link that names nothing.
+ */
+function linkTarget(inner: string): string {
+  const target = (inner.split('|')[0] ?? '').trim();
+  const hash = target.lastIndexOf('#^');
+  return hash >= 0 && /^[0-9a-f]{12}$/.test(target.slice(hash + 2))
+    ? target.slice(0, hash).trim()
+    : target;
+}
+
 /** `text` with the spans of every match of `pattern` blanked, so later tokens skip them. */
 function blank(text: string, pattern: RegExp): string {
   return text.replace(pattern, (m) => '\u0000'.repeat(m.length));
@@ -229,16 +250,30 @@ export function parseLine(raw: string): ParsedLine {
   const head = observationHead(raw);
   const rest = (head ? raw.slice(head.start) : raw.replace(/^\s*-\s+/, '')).trimEnd();
 
-  // Citations first, on the text as written; then anchors and the other wiki links are
-  // blanked, so a `#stated` or `(by:…)` inside one is not read as a token.
+  // Anchors first: nothing inside one is a token. Then each wiki link: `src:` right
+  // before it (not glued to a word) makes it a citation, with an optional locator after
+  // it. Then the other wiki links are blanked, so a `#stated` or `(by:…)` inside one is
+  // not read as a token.
   const remove: Array<[number, number]> = [];
   const sources: ParsedLine['sources'] = [];
-  for (const m of rest.matchAll(SOURCE)) {
-    const at = m[2] ?? m[3] ?? m[4];
-    sources.push({ target: m[1] ?? '', ...(at ? { at } : {}) });
-    remove.push([m.index, m.index + m[0].length]);
+  const noAnchors = blank(rest, ANCHOR_TOKEN);
+  for (const m of noAnchors.matchAll(WIKI_TOKEN)) {
+    const target = linkTarget(m[0].slice(2, -2));
+    if (!target) continue;
+    const before = rest.slice(0, m.index);
+    if (!before.endsWith('src:') || /[\p{L}\p{N}_]$/u.test(before.slice(0, -4))) continue;
+    let end = m.index + m[0].length;
+    const locator = SOURCE_AT.exec(rest.slice(end));
+    const at = locator?.[1] ?? locator?.[2] ?? locator?.[3];
+    if (locator) end += locator[0].length;
+    sources.push({ target, ...(at ? { at } : {}) });
+    remove.push([m.index - 4, end]);
   }
-  const masked = blank(blank(blank(rest, SOURCE), ANCHOR_TOKEN), WIKI_TOKEN);
+  let masked = noAnchors;
+  for (const [start, end] of remove) {
+    masked = masked.slice(0, start) + '\u0000'.repeat(end - start) + masked.slice(end);
+  }
+  masked = blank(masked, WIKI_TOKEN);
 
   const all = (pattern: RegExp) => {
     const found = [...masked.matchAll(pattern)];

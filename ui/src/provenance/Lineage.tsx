@@ -6,6 +6,7 @@
 import { useId, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
+import type { ApiError } from '../api/client';
 import type { Author, CodeLoc, CommitLoc, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
 import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
@@ -186,16 +187,32 @@ function noteName(loc: { note: string }): string {
   return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
 }
 
+/** Always in the page, so the sentence is announced when a cursor expiry restarts the list. */
 function Restarted({ links }: { links: PagedLinks }) {
-  return links.restarted ? (
-    <p className="mt-2 text-sm text-fg-muted">
-      The list changed while it was paged, so it started again from the first page.
+  return (
+    <p role="status" className={links.restarted ? 'mt-2 text-sm text-fg-muted' : 'sr-only'}>
+      {links.restarted
+        ? 'The list changed while it was paged, so it started again from the first page.'
+        : ''}
     </p>
-  ) : null;
+  );
+}
+
+/**
+ * A failed page: alone when nothing is loaded, else beside the loaded list (which stays),
+ * where Try again asks for the failed page once more.
+ */
+function PageError({ links, loaded }: { links: PagedLinks; loaded: boolean }) {
+  if (!links.error || !loaded) return null;
+  return (
+    <div className="mt-2">
+      <ErrorState error={links.error} onRetry={links.more ? links.loadMore : links.reload} />
+    </div>
+  );
 }
 
 function MoreButton({ links, label }: { links: PagedLinks; label: string }) {
-  if (!links.more) return null;
+  if (!links.more || links.error) return null;
   return (
     <Button variant="ghost" className="mt-2" onClick={links.loadMore} disabled={links.loading}>
       {links.loading ? 'Loading…' : label}
@@ -302,7 +319,7 @@ export function EvidenceSection({
               </span>
             )}
           </h4>
-          {evidence.error ? (
+          {evidence.error && evidence.edges.length === 0 ? (
             <ErrorState error={evidence.error} onRetry={evidence.reload} />
           ) : evidence.loading && evidence.edges.length === 0 ? (
             <LoadingState label="Loading what the writer had read" lines={2} />
@@ -356,6 +373,7 @@ export function EvidenceSection({
               })}
             </ul>
           )}
+          <PageError links={evidence} loaded={evidence.edges.length > 0} />
           <Restarted links={evidence} />
           <MoreButton links={evidence} label="Show more of what it had read" />
         </div>
@@ -403,14 +421,58 @@ export function TimeSection({ line, raw }: { line: ObsLine; raw: string | undefi
 
 // ---- 4. Replacement ----
 
-function StepRow({ step, asOf }: { step: ChainStep; asOf: string | undefined }) {
+/** A failed step: the spec 9 error, or for a title more than one note has, the server's candidates. */
+function StepFailure({
+  error,
+  asOf,
+  onRetry,
+}: {
+  error: ApiError;
+  asOf: string | undefined;
+  onRetry: () => void;
+}) {
+  if (error.code !== 'ambiguous') return <ErrorState error={error} onRetry={onRetry} />;
+  const candidates = (error.body?.error.candidates ?? []).filter((c): c is NoteLoc => 'note' in c);
+  return (
+    <div className="flex flex-col gap-2">
+      <ErrorState error={error} />
+      {candidates.length > 0 ? (
+        <ul aria-label="Notes with this title" className="flex flex-col gap-1">
+          {candidates.map((c) => (
+            <li key={`${c.vault}/${c.note}`} className="flex min-w-0 items-baseline gap-2">
+              <RouterLink
+                to={inspectHref({ vault: c.vault, note: c.note, as_of: asOf })}
+                className={`${LINK} min-w-0 break-all font-mono text-mono`}
+              >
+                {c.note}
+              </RouterLink>
+              <span className="truncate text-sm text-fg-muted">{c.vault}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function StepRow({
+  step,
+  asOf,
+  onRetry,
+}: {
+  step: ChainStep;
+  asOf: string | undefined;
+  onRetry: () => void;
+}) {
   const body = step.raw === undefined ? undefined : parseLine(step.raw).body;
   const label = step.current ? (
     <span className="text-sm font-medium text-accent">this line</span>
   ) : step.unresolved ? (
     <span className="text-sm text-warning">does not resolve</span>
   ) : step.failed ? (
-    <span className="text-sm text-danger">could not be read: {step.failed.message}</span>
+    <span className="text-sm text-danger">
+      {step.failed.code === 'ambiguous' ? 'names more than one note' : 'could not be read'}
+    </span>
   ) : null;
   return (
     <li className="relative flex flex-col gap-1 pl-5">
@@ -452,6 +514,7 @@ function StepRow({ step, asOf }: { step: ChainStep; asOf: string | undefined }) 
           <LineText text={body} />
         </span>
       ) : null}
+      {step.failed ? <StepFailure error={step.failed} asOf={asOf} onRetry={onRetry} /> : null}
     </li>
   );
 }
@@ -471,7 +534,7 @@ export function ReplacementSection({
   asOf: string | undefined;
   cache: ReadCache;
 }) {
-  const chain = useReplacementChain(line, raw, asOf, cache);
+  const chain = useReplacementChain(line, raw, cache);
   const replaces = line.pointers.some((p) => p.type === 'supersedes');
   const replaced = (line.superseded_by?.length ?? 0) > 0;
   return (
@@ -491,14 +554,10 @@ export function ReplacementSection({
                 key={`${step.vault ?? ''}/${step.note}#${step.line_id}`}
                 step={step}
                 asOf={asOf}
+                onRetry={chain.retry}
               />
             ))}
           </ol>
-          {chain.steps.some((step) => step.failed) ? (
-            <Button variant="secondary" className="mt-2" onClick={chain.retry}>
-              Try again
-            </Button>
-          ) : null}
           {chain.more ? (
             <Button
               variant="ghost"
@@ -539,7 +598,7 @@ export function CitedBySection({
       title="Cited by"
       count={citedBy.loading && edges.length === 0 ? undefined : edges.length}
     >
-      {citedBy.error ? (
+      {citedBy.error && citedBy.edges.length === 0 ? (
         <ErrorState error={citedBy.error} onRetry={citedBy.reload} />
       ) : citedBy.loading && edges.length === 0 ? (
         <LoadingState label="Loading the lines that cite this one" lines={2} />
@@ -584,6 +643,7 @@ export function CitedBySection({
           })}
         </ul>
       )}
+      <PageError links={citedBy} loaded={citedBy.edges.length > 0} />
       <Restarted links={citedBy} />
       <MoreButton links={citedBy} label="Show more citing lines" />
     </Section>

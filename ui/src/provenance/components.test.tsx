@@ -27,6 +27,12 @@ import {
 } from './testing';
 import { rawLine } from './note';
 
+/** The text of the Origin fact in the Author section. */
+function originOf(author: HTMLElement): string {
+  const term = within(author).getByText('Origin', { selector: 'dt' });
+  return term.nextElementSibling?.textContent ?? '';
+}
+
 function line(i: number) {
   const found = LINES[i];
   if (!found) throw new Error(`no line ${String(i)}`);
@@ -136,7 +142,7 @@ describe('the lineage panel (spec 8.3)', () => {
       ),
     );
     for (const name of ['Author', 'Evidence', 'Time', 'Replacement', 'Cited by']) {
-      expect(screen.getByRole('heading', { name: new RegExp(`^${name}`) })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
     await screen.findByText('No line you can read points at this one.');
   });
@@ -158,6 +164,16 @@ describe('the lineage panel (spec 8.3)', () => {
     expect(within(author).getByText('credential')).toBeInTheDocument();
     expect(within(author).getByText('5e6f7a8b')).toBeInTheDocument();
     expect(within(author).getByText('An author record names who wrote it.')).toBeInTheDocument();
+    expect(originOf(author)).toMatch(/^record/);
+  });
+
+  it('says when no author record names the writer', () => {
+    render(withSession(<LineagePanel line={line(3)} raw={undefined} />, lineageClient()));
+    const author = screen.getByRole('region', { name: 'Author' });
+    expect(originOf(author)).toMatch(/^implicit/);
+    expect(
+      within(author).getByText('No author record: taken from the stamp or the note.'),
+    ).toBeInTheDocument();
   });
 
   it('says a local identity is applied, not proved', () => {
@@ -371,7 +387,7 @@ describe('the lineage panel (spec 8.3)', () => {
     };
     const client = lineageClient({ citedBy: [citing] });
     render(withSession(<LineagePanel line={line(1)} raw={rawLine(NOTE_READ, line(1))} />, client));
-    const cited = screen.getByRole('region', { name: /^Cited by/ });
+    const cited = screen.getByRole('region', { name: 'Cited by' });
     expect(await within(cited).findByText('endorses')).toBeInTheDocument();
     expect(within(cited).getByRole('link', { name: /q4/ })).toHaveAttribute(
       'href',
@@ -476,13 +492,106 @@ describe('the lineage, read the way the server answers', () => {
     });
     render(withSession(<LineagePanel line={line(2)} raw={undefined} />, client));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
-    expect(
-      await within(chain).findByText('could not be read: The server is busy.'),
-    ).toBeInTheDocument();
+    expect(await within(chain).findByText('could not be read')).toBeInTheDocument();
+    const alert = within(chain).getByRole('alert');
+    expect(alert).toHaveTextContent('The server is busy.');
+    expect(alert).toHaveTextContent('internal');
     expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
     fail = false;
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(await within(chain).findByText('The refund window is 30 days')).toBeInTheDocument();
+  });
+
+  it('reads a long note to its end for a pointed-at line, past any count of spans', async () => {
+    const pointing = obsLine({
+      loc: noteLoc(30, 'ffffffffffff', 'org', 'later.md'),
+      pointers: [
+        { type: 'supersedes', target: 'Huge note', line_id: 'aaaaaaaaaaaa', resolved: true },
+      ],
+    });
+    const SPANS = 15;
+    const target = obsLine({ loc: noteLoc(SPANS * 10, 'aaaaaaaaaaaa', 'org', 'huge.md') });
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      const from = (args['lines'] as [number, number] | undefined)?.[0] ?? 1;
+      const last = from + 9 >= SPANS * 10;
+      return {
+        loc: { vault: 'org', note: 'huge.md', checksum: CHECKSUM, lines: [from, from + 9] },
+        text: `${'x\n'.repeat(9)}${last ? '- [fact] At the end #stated' : 'x'}\n`,
+        truncated: !last,
+        ...(last ? {} : { next: [from + 10, from + 19] }),
+        lines: last ? [target] : [],
+      };
+    });
+    render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    expect(await within(chain).findByText('At the end')).toBeInTheDocument();
+    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(SPANS);
+  });
+
+  it('offers the server’s candidates when a pointer names more than one note', async () => {
+    const pointing = obsLine({
+      loc: noteLoc(30, 'ffffffffffff', 'org', 'later.md'),
+      pointers: [
+        { type: 'supersedes', target: 'Pricing', line_id: 'aaaaaaaaaaaa', resolved: true },
+      ],
+    });
+    const client = scriptedClient((tool) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      return new ApiError(409, 'ambiguous', 'Two notes are named Pricing.', {
+        error: {
+          code: 'ambiguous',
+          message: 'Two notes are named Pricing.',
+          candidates: [
+            { vault: 'org', note: 'a/pricing.md', checksum: CHECKSUM },
+            { vault: 'org', note: 'b/pricing.md', checksum: CHECKSUM },
+          ],
+        },
+      });
+    });
+    render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
+    const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+    expect(await within(chain).findByText('names more than one note')).toBeInTheDocument();
+    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    expect(within(chain).getByRole('alert')).toHaveTextContent('ambiguous');
+    const picks = within(chain).getByRole('list', { name: 'Notes with this title' });
+    expect(within(picks).getByRole('link', { name: 'b/pricing.md' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=b%2Fpricing.md',
+    );
+  });
+
+  it('keeps the lines it has when a later page fails, and asks for that page again', async () => {
+    const user = userEvent.setup();
+    const edge = (n: number): Link => ({
+      kind: 'relation',
+      name: 'mentions',
+      from: noteLoc(n, n.toString(16).padStart(12, '0'), 'org', `n${String(n)}.md`),
+      to: line(0).loc,
+      depth: 1,
+    });
+    let fail = true;
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'read') return NOTE_READ;
+      if ((args['kind'] as string[]).includes('evidence')) return { more: false, edges: [] };
+      if (args['cursor']) {
+        if (fail) return new ApiError(503, 'internal', 'The server is busy.');
+        return { more: false, edges: [edge(2)] };
+      }
+      return { more: true, cursor: 'next', edges: [edge(1)] };
+    });
+    render(withSession(<LineagePanel line={line(0)} raw={undefined} />, client));
+    await user.click(await screen.findByRole('button', { name: 'Show more citing lines' }));
+    const cited = screen.getByRole('region', { name: 'Cited by' });
+    const alert = await within(cited).findByRole('alert');
+    expect(alert).toHaveTextContent('The server is busy.');
+    expect(within(cited).getByRole('link', { name: /^n1/ })).toBeInTheDocument();
+    fail = false;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await within(cited).findByRole('link', { name: /^n2/ })).toBeInTheDocument();
+    expect(within(cited).getByRole('link', { name: /^n1/ })).toBeInTheDocument();
+    expect(within(cited).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('starts a list again from its first page when its cursor expires, and says so', async () => {
@@ -509,7 +618,8 @@ describe('the lineage, read the way the server answers', () => {
     });
     render(withSession(<LineagePanel line={line(0)} raw={undefined} />, client));
     await user.click(await screen.findByRole('button', { name: 'Show more citing lines' }));
-    expect(await screen.findByText(/started again from the first page/)).toBeInTheDocument();
+    const restarted = await screen.findByText(/started again from the first page/);
+    expect(restarted).toHaveAttribute('role', 'status');
     expect(screen.getByRole('link', { name: /^n1/ })).toBeInTheDocument();
     const cursors = client.calls
       .filter((c) => c.tool === 'links' && !(c.args['kind'] as string[]).includes('evidence'))
@@ -549,6 +659,36 @@ describe('the code reader (spec 8.2, 13.15)', () => {
       tool: 'read',
       args: { anchor: ANCHOR, verbosity: 'detailed' },
     });
+  });
+
+  it('reads a citing line with no span, and shows a citing read that fails', async () => {
+    const user = userEvent.setup();
+    const noSpan: NoteLoc = { ...noteLoc(9, '7eb7bae91f7a') };
+    delete noSpan.lines;
+    const failing = noteLoc(4, 'bbbbbbbbbbbb', 'org', 'other.md');
+    let fail = true;
+    const client = scriptedClient((_tool, args) => {
+      if (args['anchor']) return { ...SPAN, cited_by: [noSpan, failing] };
+      if (args['vault'] === 'org') {
+        return fail
+          ? new ApiError(503, 'internal', 'The server is busy.')
+          : { ...NOTE_READ, loc: { ...NOTE_READ.loc, vault: 'org', note: 'other.md' }, lines: [] };
+      }
+      return NOTE_READ;
+    });
+    render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    expect(await screen.findByText('inferred')).toBeInTheDocument();
+    expect(client.calls).toContainEqual({
+      tool: 'read',
+      args: { note: NOTE, vault: VAULT, verbosity: 'detailed' },
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The server is busy.');
+    fail = false;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(
+      await screen.findByText('This line is not in what was read of the note.'),
+    ).toBeInTheDocument();
   });
 
   it('shows nothing of the last span while another anchor loads', async () => {

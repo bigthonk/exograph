@@ -12,6 +12,7 @@ import {
   describeAnchor,
   driftLabel,
   hasDrift,
+  holdsOn,
   identityName,
   inspectHref,
   inspectLineHref,
@@ -121,6 +122,29 @@ describe('parseLine', () => {
     expect(parsed.provenance).toBe('hunch');
     expect(parsed.stamp).toBeUndefined();
     expect(parsed.body).toBe('See [[Notes #stated (by:x 2020)]] here');
+
+    const anchor = `code://example.test/r/a.rs#stated(by:x%202020)@${'c'.repeat(40)}`;
+    const inAnchor = parseLine(`- [fact] Uses ${anchor} today`);
+    expect(inAnchor.provenance).toBeUndefined();
+    expect(inAnchor.stamp).toBeUndefined();
+    expect(inAnchor.body).toBe(`Uses ${anchor} today`);
+    const srcInAnchor = parseLine(
+      `- [fact] Uses code://example.test/r/src:[[A]]@${'c'.repeat(40)}`,
+    );
+    expect(srcInAnchor.sources).toEqual([]);
+  });
+
+  it('cites only with src: not glued to a word, and names the target before |, trimmed', () => {
+    const glued = parseLine('- [fact] See mysrc:[[A]] and x_src:[[B]] #stated');
+    expect(glued.sources).toEqual([]);
+    expect(glued.body).toBe('See mysrc:[[A]] and x_src:[[B]]');
+    expect(parseLine('- [fact] X (src:[[ A | shown ]] p.4) #stated').sources).toEqual([
+      { target: 'A', at: 'p.4' },
+    ]);
+    expect(parseLine('- [fact] X src:[[Note#^aaaaaaaaaaaa]] #stated').sources).toEqual([
+      { target: 'Note' },
+    ]);
+    expect(parseLine('- [fact] X src:[[ | x]] #stated').sources).toEqual([]);
   });
 
   it('takes checkboxes and empty categories for no observation', () => {
@@ -227,6 +251,16 @@ describe('the shared rules', () => {
     );
   });
 
+  it('knows whether a line holds on a date, to exclusive', () => {
+    const line = { valid: { from: '2026-11-01', to: '2026-11-28' } };
+    expect(holdsOn(line, '2026-11-01')).toBe(true);
+    expect(holdsOn(line, '2026-11-27T23:00:00Z')).toBe(true);
+    expect(holdsOn(line, '2026-11-28')).toBe(false);
+    expect(holdsOn(line, '2026-10-31')).toBe(false);
+    expect(holdsOn({ valid: { from: '2026-01-01' } }, '2030-01-01')).toBe(true);
+    expect(holdsOn({}, '2030-01-01')).toBe(true);
+  });
+
   it('shortens a checksum', () => {
     expect(shortChecksum(CHECKSUM)).toBe('sha256:ab12cd34…');
   });
@@ -307,6 +341,34 @@ describe('a note from read answers', () => {
     expect(note?.rows).toEqual([
       { kind: 'relation', number: 5, raw: '- owned_by [[Team]]', type: 'owned_by', target: 'Team' },
     ]);
+  });
+
+  it('names the note by its first heading at any level, as the server does', () => {
+    const title = (text: string, path = 'a/b.md') =>
+      noteTitle(textByLine({ ...NOTE_READ, text }), path);
+    expect(title('intro\n## Pricing\n# Later\n')).toBe('Pricing');
+    expect(title('   ### Indented ###\n')).toBe('Indented');
+    expect(title('    # Code block\n#NoSpace\n')).toBe('b');
+    expect(title('```\n# In a fence\n```\n###### Six\n')).toBe('Six');
+    expect(title('####### Seven\n')).toBe('b');
+    expect(title('# C# #\n')).toBe('C#');
+    expect(title('#\n## Real\n')).toBe('Real');
+    expect(title('---\ntitle:   Two   words \n---\n# Heading\n')).toBe('Two words');
+    expect(title('---\ntitle: "Quoted"\n...\n# Heading\n')).toBe('Quoted');
+    expect(title('---\nowner: x\n---\n# Heading\n')).toBe('Heading');
+    expect(title('---\n# not frontmatter, never closed\n')).toBe('not frontmatter, never closed');
+  });
+
+  it('keeps a fence open the way the server does', () => {
+    const rows = (text: string) =>
+      buildNote([{ ...NOTE_READ, text, lines: [] }])?.rows.map((r) => r.number);
+    // An info string does not close a fence; a shorter run or the other character neither.
+    expect(rows('````\n``` foo\n- a [[X]]\n```\n- b [[Y]]\n````\n- c [[Z]]\n')).toEqual([7]);
+    expect(rows('~~~\n```\n- a [[X]]\n~~~\n- b [[Y]]\n')).toEqual([5]);
+    // A backtick run with a backtick after it opens nothing.
+    expect(rows('``` a`b\n- a [[X]]\n')).toEqual([2]);
+    // Frontmatter is not text.
+    expect(rows('---\n- a [[X]]\n---\n- b [[Y]]\n')).toEqual([4]);
   });
 
   it('lists a parsed line whose text did not arrive, without words', () => {

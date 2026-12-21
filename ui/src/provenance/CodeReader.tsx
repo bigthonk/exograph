@@ -25,14 +25,17 @@ function isCodeLoc(loc: ReadResult['loc']): loc is CodeLoc {
 /** How many citing lines the reader loads the provenance of, one read each. */
 const CITED_DETAIL = 12;
 
-/** One citing line: its note, vault, provenance and author, read on its own. */
+/**
+ * One citing line: its note, vault, provenance and author, read on its own (its span
+ * when the server gave one, else the note). A failed read shows the server's error.
+ */
 function CitingLine({ loc }: { loc: NoteLoc }) {
-  const { data } = useToolQuery(
-    'read',
-    loc.lines
-      ? { note: loc.note, vault: loc.vault, lines: loc.lines, verbosity: 'detailed' }
-      : null,
-  );
+  const { data, error, reload } = useToolQuery('read', {
+    note: loc.note,
+    vault: loc.vault,
+    ...(loc.lines ? { lines: loc.lines } : {}),
+    verbosity: 'detailed',
+  });
   const line = data?.lines?.find((l) => l.loc.line_id === loc.line_id);
   const raw = data && line ? rawLine(data, line) : undefined;
   const name = (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
@@ -52,6 +55,13 @@ function CitingLine({ loc }: { loc: NoteLoc }) {
       {raw ? (
         <span className="line-clamp-2">
           <LineText text={parseLine(raw).body} />
+        </span>
+      ) : null}
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : data && !line ? (
+        <span className="text-sm text-fg-muted">
+          This line is not in what was read of the note.
         </span>
       ) : null}
     </li>
