@@ -1,16 +1,102 @@
--- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, and the
--- fields of this crate's own values.
+-- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, these
+-- definitions, and exo_x509_rt's `CertFailsClosed` (its `parse`'s contract).
 
-from RattleGenerated.Prelude use List, ℕ
-from Prim.Native.Nat use ◌<◌
+from RattleGenerated.Prelude use List, ℕ, ℤ, ⊤, ◌≤ℤ◌, ◌⊎◌
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌
 from native.List use get_elem?, length
-from Rattle.exo_x509.types use cert-Certificate
-from std.Bool use false
-from std.Option use some
+from Rattle.exo_x509_rt.types use cert-BasicConstraints, cert-Certificate
+from Rattle.exo_trust_rt.types use Frame
+from std.Bool use false, true
+from std.Option use Option, none, some, map as option_map
 from std.Path use ◌≡◌
+
+pub from Rattle.exo_x509_rt.specs use CertFailsClosed
 
 -- Every certificate kept as an anchor was parsed with no nameConstraints.
 abbrev pub kept_clear : List cert-Certificate → Type 0
 kept_clear anchors =
   (i : ℕ) (cert : cert-Certificate) → i < length anchors → get_elem? anchors i ≡ some cert →
     cert.has_name_constraints ≡ false
+
+-- Every DER in the list fails closed: exo_x509_rt's `parse` returned `Ok` for it, so it is
+-- one strict-DER certificate with no unknown critical extension and no malformed one.
+abbrev pub all_fail_closed : List (List ℕ) → Type 0
+all_fail_closed ders =
+  (i : ℕ) (d : List ℕ) → i < length ders → get_elem? ders i ≡ some d → CertFailsClosed d
+
+-- Some DER in the list fails closed.
+abbrev pub some_fails_closed : List (List ℕ) → Type 0
+some_fails_closed ders =
+  (i : ℕ) × (d : List ℕ) × (get_elem? ders i ≡ some d) × CertFailsClosed d
+
+-- Not a CA by basicConstraints (no basicConstraints, or `cA` false).
+abbrev pub not_ca : Option cert-BasicConstraints → Type 0
+not_ca none = ⊤
+not_ca (some b) = b.ca ≡ false
+
+-- `now` is in the certificate's validity period, both ends included.
+abbrev pub valid_at : cert-Certificate → ℤ → Type 0
+valid_at c now = (c.not_before ≤ℤ now) × (now ≤ℤ c.not_after)
+
+-- The leaf's own checks that `check_leaf` passes, on the parsed fields: valid at `now`,
+-- not a CA, and no nameConstraints. (Its purposes and name are checked by exo_x509_rt
+-- functions that have no functional contract.)
+abbrev pub leaf_passes : cert-Certificate → ℤ → Type 0
+leaf_passes leaf now =
+  valid_at leaf now × not_ca leaf.basic_constraints × (leaf.has_name_constraints ≡ false)
+
+-- A pathLenConstraint, if any, allows `below` intermediates under the CA.
+abbrev pub path_len_allows : Option ℕ → ℕ → Type 0
+path_len_allows none below = ⊤
+path_len_allows (some n) below = below ≤ n
+
+-- What `may_issue` checks of a CA, on its parsed fields: a CA by basicConstraints, within
+-- its pathLenConstraint, valid at `now`, no nameConstraints, and a signature algorithm
+-- that can be verified.
+abbrev pub ca_passes : cert-Certificate → ℕ → ℤ → Type 0
+ca_passes ca below now =
+  (b : cert-BasicConstraints) × (ca.basic_constraints ≡ some b) × (b.ca ≡ true)
+    × path_len_allows b.path_len below × valid_at ca now × (ca.has_name_constraints ≡ false)
+
+-- ---- The path search (`verify_server`). The stack holds frames; each frame's `node` is
+-- an index into the server's parsed certificates, the leaf at index 0.
+
+-- The certificate index of the frame at position `k` of the stack.
+abbrev pub node_at : List Frame → ℕ → Option ℕ
+node_at stack k = option_map (λ f. f.node) (get_elem? stack k)
+
+-- The leaf is first among the parsed certificates, and passed `check_leaf`.
+abbrev pub leaf_ok : List cert-Certificate → ℤ → Type 0
+leaf_ok nodes now =
+  (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf now
+
+-- Position `k` of the stack (k ≥ 1) holds an issuer of the certificate at `k - 1`: its
+-- subject is that certificate's issuer, byte for byte, and it passed `may_issue` with
+-- `k - 1` intermediates below it.
+abbrev pub link : List cert-Certificate → List Frame → ℤ → ℕ → Type 0
+link nodes stack now k =
+  (below above : ℕ) × (child issuer : cert-Certificate)
+    × (node_at stack (k - 1) ≡ some below) × (node_at stack k ≡ some above)
+    × (get_elem? nodes below ≡ some child) × (get_elem? nodes above ≡ some issuer)
+    × (issuer.subject.now ≡ child.issuer.now) × ca_passes issuer (k - 1) now
+
+-- The stack is a path up from the leaf: it starts at the leaf, and each frame above the
+-- first is linked to the one below it.
+abbrev pub path_ok : List cert-Certificate → List Frame → ℤ → Type 0
+path_ok nodes stack now =
+  ((length stack ≡ 0) ⊎ (node_at stack 0 ≡ some 0))
+    × ((k : ℕ) → 0 < k → k < length stack → link nodes stack now k)
+
+-- What holds when `verify_server` returns `Ok`: the leaf passed its checks, the stack is
+-- a path of 1 to 7 certificates up from it (at most 6 intermediates), and the anchor at
+-- `candidate` was kept (no nameConstraints) and is named as the issuer of the top
+-- certificate. Signatures and the host name are checked too, by exo_x509_rt functions
+-- with no functional contract, so this says nothing of them.
+abbrev pub trusted_path :
+    List cert-Certificate → List cert-Certificate → List Frame → ℕ → ℤ → Type 0
+trusted_path nodes anchors stack candidate now =
+  leaf_ok nodes now × path_ok nodes stack now × (0 < length stack) × (length stack ≤ 7)
+    × ((top : ℕ) × (node anchor : cert-Certificate)
+        × (node_at stack (length stack - 1) ≡ some top) × (get_elem? nodes top ≡ some node)
+        × (get_elem? anchors candidate ≡ some anchor)
+        × (anchor.subject.now ≡ node.issuer.now) × (anchor.has_name_constraints ≡ false))

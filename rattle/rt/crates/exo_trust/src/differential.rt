@@ -266,6 +266,47 @@ fn chain_checks_agree_with_the_twin() {
     same_verify(root, &chain, "github.com", GITHUB_NOW);
 }
 
+/// The error texts, `Debug` and `Display`, of every variant. `TrustError`'s `Debug` is
+/// derived here and its `BadCertificate` payload is exo_x509_rt's `X509Error`, so this
+/// checks that both print as the twin's do.
+#[unconfined]
+#[partial]
+#[test]
+fn error_texts_agree_with_the_twin() {
+    use exo_trust::TrustError as Theirs;
+    use exo_x509::X509Error as TheirX509;
+    use exo_x509_rt::X509Error as OurX509;
+    let pairs = [
+        (TrustError::BadChainLength, Theirs::BadChainLength),
+        (TrustError::BadCertificate(OurX509::Malformed), Theirs::BadCertificate(TheirX509::Malformed)),
+        (TrustError::BadCertificate(OurX509::Unsupported), Theirs::BadCertificate(TheirX509::Unsupported)),
+        (
+            TrustError::BadCertificate(OurX509::UnknownCriticalExtension),
+            Theirs::BadCertificate(TheirX509::UnknownCriticalExtension),
+        ),
+        (
+            TrustError::BadCertificate(OurX509::DuplicateExtension),
+            Theirs::BadCertificate(TheirX509::DuplicateExtension),
+        ),
+        (TrustError::BadCertificate(OurX509::BadSignature), Theirs::BadCertificate(TheirX509::BadSignature)),
+        (TrustError::NotYetValid, Theirs::NotYetValid),
+        (TrustError::Expired, Theirs::Expired),
+        (TrustError::NotForServers, Theirs::NotForServers),
+        (TrustError::NameMismatch, Theirs::NameMismatch),
+        (TrustError::UnknownIssuer, Theirs::UnknownIssuer),
+        (TrustError::TooManySteps, Theirs::TooManySteps),
+        (
+            TrustError::NoStore(String::from("a \"quoted\" path\n")),
+            Theirs::NoStore(String::from("a \"quoted\" path\n")),
+        ),
+        (TrustError::EmptyStore(String::from("/etc/x.pem")), Theirs::EmptyStore(String::from("/etc/x.pem"))),
+    ];
+    for (ours, theirs) in pairs {
+        assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
+        assert_eq!(format!("{ours}"), format!("{theirs}"));
+    }
+}
+
 /// A CERTIFICATE block holding the base64 of `hex`, wrapped at 64 characters.
 #[partial]
 fn pem_of(hex: &str) -> String {

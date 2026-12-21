@@ -2,7 +2,7 @@
 //!
 //! In the Rust dialect, as the twin's are. The crate is `#![total]`, so each test is
 //! `#[partial]` (an assertion may panic) and `#[unconfined]` (verification calls the
-//! Rust-dialect `exo_x509`).
+//! `exo_x509_rt::verify_signature`, which calls the Rust-dialect crypto crates).
 
 #![dialect(Rust)]
 
@@ -271,7 +271,7 @@ fn unknown_issuers_loops_and_search_bounds() {
         Err(TrustError::UnknownIssuer)
     );
     assert!(
-        exo_x509::parse(&unhex(ROOT_NAME_CONSTRAINTS))
+        exo_x509_rt::parse(&unhex(ROOT_NAME_CONSTRAINTS))
             .unwrap()
             .has_name_constraints
     );
@@ -309,7 +309,7 @@ fn unknown_issuers_loops_and_search_bounds() {
     );
     assert_eq!(
         verify_server(&s, &[&[0x30, 0x00]], "host.test", NOW),
-        Err(TrustError::BadCertificate(exo_x509::X509Error::Malformed))
+        Err(TrustError::BadCertificate(exo_x509_rt::X509Error::Malformed))
     );
     // A certificate in the middle that does not parse is passed over.
     let ders = [unhex(LEAF), vec![0x30, 0x03, 0x02, 0x01], unhex(CA)];

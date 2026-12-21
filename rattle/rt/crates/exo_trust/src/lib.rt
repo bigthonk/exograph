@@ -19,14 +19,22 @@
 //! certificate once per path, and is bounded: at most 16 certificates from the server,
 //! 6 intermediates in a path and 64 signature checks per verification. Nothing recurses.
 //!
-//! Host parsing, base64 and PEM are total. Parsing a certificate and checking a
-//! signature call `//rust/crates/exo_x509`, whose root is a `.rs` file, so those
-//! functions are unconfined. File and environment access are unconfined too.
+//! Host parsing, base64, PEM, loading a store from PEM, and the leaf's and each CA's own
+//! checks are total: certificates are parsed by the native `exo_x509_rt`, whose `parse`
+//! is total and fails closed. Checking a signature calls `exo_x509_rt::verify_signature`,
+//! which calls the Rust-dialect crypto crates, so `verify_server` is unconfined. File and
+//! environment access are unconfined too.
 
 #![targets("x86_64-linux")]
 #![total]
 
-ghost { from Rattle.exo_trust_rt.specs use kept_clear };
+ghost { from native.List use get_elem? };
+ghost { from std.Option use some };
+ghost {
+    from Rattle.exo_trust_rt.specs use
+        CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_passes, some_fails_closed,
+        trusted_path
+};
 
 mod host;
 mod pem;
@@ -43,7 +51,7 @@ pub use pem::{base64_decode, certificates};
 
 use std::io::Read;
 
-use exo_x509::{
+use exo_x509_rt::{
     Certificate, KEY_USAGE_DIGITAL_SIGNATURE, KEY_USAGE_KEY_CERT_SIGN, X509Error, matches_dns_name,
     matches_ip, parse, verify_signature,
 };
@@ -69,14 +77,7 @@ pub const SYSTEM_STORE_FILES: [&str; 6] = [
 ];
 
 /// Why a chain was not trusted, or a store not loaded.
-// `exo_x509::X509Error` is a Rust-dialect type, so it implements the dialect's
-// `LoosePartialEq` and not Rattle's lawful `PartialEq`. The tests are in that dialect
-// and compare with `==`, so this enum derives the loose traits.
-// `X509Error`'s derived Debug may do IO, and its derived equality may panic, so the
-// derives of this enum are unconfined and partial. `#[partial]` on the type is what
-// REFERENCE.md gives a derive that is not total.
-#[partial]
-#[derive(Drop, Clone, std::lang::rust::LoosePartialEq, std::lang::rust::LooseEq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum TrustError {
     /// The server sent no certificate, or more than `MAX_PRESENTED`.
     BadChainLength,
@@ -100,42 +101,7 @@ pub enum TrustError {
     EmptyStore(String),
 }
 
-// Derived Debug would call `X509Error`'s Debug, which may do IO, so this impl is
-// written out and marked unconfined. The payloads print the same way the derive would.
-impl std::fmt::Debug for TrustError {
-    #[unconfined]
-    #[partial]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TrustError::BadChainLength => f.write_str("BadChainLength"),
-            TrustError::BadCertificate(e) => {
-                f.write_str("BadCertificate(")?;
-                std::fmt::Debug::fmt(e, f)?;
-                f.write_str(")")
-            }
-            TrustError::NotYetValid => f.write_str("NotYetValid"),
-            TrustError::Expired => f.write_str("Expired"),
-            TrustError::NotForServers => f.write_str("NotForServers"),
-            TrustError::NameMismatch => f.write_str("NameMismatch"),
-            TrustError::UnknownIssuer => f.write_str("UnknownIssuer"),
-            TrustError::TooManySteps => f.write_str("TooManySteps"),
-            TrustError::NoStore(why) => {
-                f.write_str("NoStore(")?;
-                std::fmt::Debug::fmt(why, f)?;
-                f.write_str(")")
-            }
-            TrustError::EmptyStore(path) => {
-                f.write_str("EmptyStore(")?;
-                std::fmt::Debug::fmt(path, f)?;
-                f.write_str(")")
-            }
-        }
-    }
-}
-
 impl std::fmt::Display for TrustError {
-    #[unconfined]
-    #[partial]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TrustError::BadChainLength => f.write_str("server sent no certificates or too many"),
@@ -175,20 +141,19 @@ pub struct TrustStore {
 
 impl TrustStore {
     /// The certificates of PEM `text`. Blocks that are not base64 and certificates that do
-    /// not parse are skipped and counted: a store with one odd entry still loads.
-    ///
-    /// Unconfined because it calls `exo_x509::parse`.
-    #[unconfined]
-    #[partial]
-    pub fn from_pem(text: &[u8]) -> TrustStore {
+    /// not parse are skipped and counted: a store with one odd entry still loads. Every
+    /// certificate kept fails closed (`exo_x509_rt::parse` returned `Ok` for it).
+    pub fn from_pem(text: &[u8]) -> TrustStore
+        ensures parsed { all_fail_closed result.anchors }
+    {
         let (ders, mut skipped) = certificates(text);
         let mut anchors = Vec::new();
         let mut i = 0;
         while i < ders.len() {
-            if parse(&ders[i]).is_ok() {
-                anchors.push(ders[i].clone());
-            } else {
-                skipped += 1;
+            let der = &ders[i];
+            match parse(der) {
+                Ok(_) => anchors.push(der.clone()),
+                Err(_) => skipped += 1,
             }
             i += 1;
         }
@@ -285,19 +250,20 @@ fn read_at_most(path: &str, limit: usize) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-#[unconfined]
-#[partial]
-fn valid_at(c: &Certificate<'_>, now: i64) -> bool {
+fn valid_at(c: &Certificate<'_>, now: i64) -> bool
+    ensures within { result ≡ true → specs.valid_at c.now now }
+{
     c.not_before <= now && now <= c.not_after
 }
 
 /// The leaf's own checks. A leaf with nameConstraints is refused: they are not
 /// processed, and accepting the leaf would ignore them.
-#[unconfined]
-#[partial]
 fn check_leaf(leaf: &Certificate<'_>, host: &str, now: i64) -> Result<(), TrustError>
     ensures named {
         leaf.now.has_name_constraints ≡ true → result ≢ Ok tt
+    }
+    ensures passes {
+        result ≡ Ok tt → leaf_passes leaf.now now
     }
 {
     if now < leaf.not_before {
@@ -333,11 +299,12 @@ fn check_leaf(leaf: &Certificate<'_>, host: &str, now: i64) -> Result<(), TrustE
 
 /// Whether `ca` may issue the next certificate down a path, given how many intermediates
 /// are already below it. A CA with nameConstraints may not: they are not processed.
-#[unconfined]
-#[partial]
 fn may_issue(ca: &Certificate<'_>, below: usize, now: i64) -> bool
     ensures named {
         ca.now.has_name_constraints ≡ true → result ≡ false
+    }
+    ensures passes {
+        result ≡ true → ca_passes ca.now below now
     }
 {
     let constraints = match ca.basic_constraints {
@@ -357,18 +324,24 @@ fn may_issue(ca: &Certificate<'_>, below: usize, now: i64) -> bool
 }
 
 /// After `check_leaf` returns `Ok`, the leaf has no nameConstraints.
-#[unconfined]
-#[partial]
 fn leaf_cleared(leaf: &Certificate<'_>)
     requires { leaf.now.has_name_constraints ≡ false }
 {
 }
 
-/// `Ok` is returned only against an anchor the filter kept.
-#[unconfined]
-#[partial]
-fn anchor_may_vouch(anchor: &Certificate<'_>)
-    requires { anchor.now.has_name_constraints ≡ false }
+/// What holds where `verify_server` returns `Ok` (`specs.trusted_path`): the leaf passed
+/// `check_leaf`; the stack is a path of 1 to 7 parsed certificates up from it, each above
+/// the leaf named as the issuer of the one below and passing `may_issue`; and the anchor
+/// at `candidate` was kept by the filter (no nameConstraints) and is named as the issuer
+/// of the top certificate. The call is the proof obligation.
+fn path_found(
+    nodes: &Vec<Certificate<'_>>,
+    anchors: &Vec<Certificate<'_>>,
+    stack: &Vec<Frame>,
+    candidate: usize,
+    now: i64,
+)
+    requires { trusted_path nodes.now anchors.now stack.now candidate now }
 {
 }
 
@@ -398,8 +371,13 @@ fn path_has(stack: &[Frame], index: usize) -> bool {
 ///
 /// Fails closed: an empty chain or one longer than `MAX_PRESENTED` is refused, an empty
 /// store never yields `Ok`, and `Ok` is returned only for a chain whose length is in
-/// range. A store certificate with nameConstraints is left out of the anchors, so it
-/// cannot vouch for a name.
+/// range, whose leaf exo_x509_rt's `parse` accepted (so it is strict DER with no unknown
+/// critical extension), and against a store with such a certificate. A store
+/// certificate with nameConstraints is left out of the anchors, so it cannot vouch for a
+/// name. Where it returns `Ok`, `path_found` proves the path it found (see there).
+///
+/// Unconfined because `exo_x509_rt::verify_signature` calls the Rust-dialect crypto
+/// crates.
 #[unconfined]
 #[partial]
 pub fn verify_server(
@@ -416,6 +394,12 @@ pub fn verify_server(
     }
     ensures empty {
         length store.now.anchors ≡ 0 → result ≢ Ok tt
+    }
+    ensures leaf_parsed {
+        result ≡ Ok tt → (d : _) → get_elem? chain.now 0 ≡ some d → CertFailsClosed d.now
+    }
+    ensures anchor_parsed {
+        result ≡ Ok tt → some_fails_closed store.now.anchors
     }
 {
     if chain.is_empty() || chain.len() > MAX_PRESENTED {
@@ -497,9 +481,9 @@ pub fn verify_server(
             )
             .is_ok()
             {
-                // The only `Ok`: the signature was checked against an anchor the
-                // filter kept, and every kept anchor has no nameConstraints.
-                anchor_may_vouch(&anchors[candidate]);
+                // The only `Ok`: the stack is a path up from the leaf, and the top
+                // certificate's signature was checked against an anchor the filter kept.
+                path_found(&nodes, &anchors, &stack, candidate, now);
                 return Ok(());
             }
             continue;

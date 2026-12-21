@@ -9,7 +9,7 @@ from Rattle.exo_trust_rt.crate.given use
     pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
     path_has-given, impl-TrustStore-from_pem-given, verify_server-given
 from native.List use get_elem?, length
-from Rattle.exo_trust_rt.specs use kept_clear
+from Rattle.exo_trust_rt.specs use all_fail_closed, kept_clear, leaf_ok, path_ok, some_fails_closed
 from std.Bool use false
 from std.Path use ◌≡◌
 
@@ -116,7 +116,9 @@ impl-TrustStore-from_pem = record {
   loop-i = λ now.
       (now.i ≤ length now.ders)
     × (length now.ders ≤ length now.text.now)
-    × (now.skipped ≤ length now.text.now + 1 + now.i);
+    × (now.skipped ≤ length now.text.now + 1 + now.i)
+    × all_fail_closed now.anchors;
+  loop-i-measure = λ now. length now.ders - now.i;
 }
 
 abbrev pub verify_server {𝓁} : verify_server-given {𝓁, _}
@@ -124,14 +126,21 @@ verify_server = record {
   nodes = λ now.
       (1 ≤ length now.nodes)
     × (1 ≤ now.c)
-    × (now.c ≤ length now.chain.now);
+    × (now.c ≤ length now.chain.now)
+    × leaf_ok now.nodes now.now;
   anchors = λ now.
       (now.a ≤ length now.store.now.anchors)
     × (length now.anchors ≤ now.a)
-    × kept_clear now.anchors;
+    × kept_clear now.anchors
+    × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
+    × leaf_ok now.nodes now.now;
   search = λ now.
       (now.checks ≤ 64)
     × (1 ≤ length now.nodes)
     × (length now.anchors ≤ length now.store.now.anchors)
-    × kept_clear now.anchors;
+    × kept_clear now.anchors
+    × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
+    × leaf_ok now.nodes now.now
+    × path_ok now.nodes now.stack now.now
+    × (length now.stack ≤ 7);
 }
