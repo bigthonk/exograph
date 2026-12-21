@@ -117,8 +117,8 @@ Changes from the twin's code, none of them visible from outside:
   every loop of the search (a `saturating_add` per turn), and `add_thread` returns its
   own turns for it. The matches are the same. `reset` now gives a list exactly one mark
   per instruction of the program, where it only ever grew the marks (a scratch that
-  served a larger program kept its longer marks); the marks past the program were never
-  read, so only memory differs.
+  served a larger program kept its longer marks); a mark past the program goes with an
+  instruction index past it, which `insts.get` refuses anyway, so only memory differs.
 - `Match` holds `start ≤ end` as a ghost field, which is what lets `len` subtract.
 - `count_matches` is new: the number of matches of `find_iter`, as a total function.
 - Tests that call the twin (an unconfined crate) or read the clock are `#[unconfined]`.
@@ -139,9 +139,11 @@ Changes from the twin's code, none of them visible from outside:
    regex nor searching with it can hang or abort, whatever the pattern and the text.
 2. **Linear time: the work of a search is a number, and it is bounded.**
    `vm::search_counted` returns, beside the match, the number of turns that every loop
-   of the search took, those of every `add_thread` closure included, and ensures
-   `work ≤ (length text + 1) × (6 × length program.insts + 2)`. There is no
-   backtracking: each byte the search moves over costs at most `6 × instructions + 2`
+   of the search took, those of every `add_thread` closure included (a `saturating_add`
+   per turn, so the count stops at `usize::MAX`, which it can reach only where the bound
+   is past it), and ensures
+   `work ≤ (length text + 1) × (6 × length program.insts + 3)`. There is no
+   backtracking: each byte the search moves over costs at most `6 × instructions + 3`
    turns. The parts:
    - **One thread per instruction.** `specs.Fits t` is
      `length t.pcs + unmarked t.generation t.marks ≤ length t.marks`: a thread is only
@@ -155,22 +157,22 @@ Changes from the twin's code, none of them visible from outside:
      `turns + 2 × unmarked new ≤ 2 × unmarked old + length stack + 1` (and an empty
      stack after): each turn pops the stack, and either finds the instruction present or
      marks it and pushes at most two. Its measure is `2 × unmarked + length stack`.
-   - **A step's turns.** One turn of the outer loop, at most `2 × instructions + 1` for
+   - **A step's turns.** One turn of the outer loop, one of the skip loop where it stops
+     (a skipped byte costs one more, which that byte's room covers), at most `2 × instructions + 1` for
      the new attempt, and for the threads at most one turn each plus their closures,
      which together mark at most every instruction of the next list once: at most
      `4 × instructions`. The loop over the threads carries
-     `work + 2 × unmarked next ≤ at × K + 4 × instructions + 2 + 2 × i` (with
-     `K = 6 × instructions + 2`); the outer loop carries `work ≤ at × K`, and a move by at
-     least one byte leaves room for the next step (`mul-step`). The skip loop costs a
-     turn per byte skipped, which the same room covers.
+     `work + 2 × unmarked next ≤ at × K + 4 × instructions + 3 + 2 × i` (with
+     `K = 6 × instructions + 3`); the outer loop carries `work ≤ at × K`, and a move by at
+     least one byte leaves room for the next step (`mul-step`).
    - `decode_before`: at most three steps back; the binary searches: `hi - lo`.
 
    The number counts loop turns. Each turn does a bounded amount of work (decoding a
    character, an assertion, a class lookup by binary search), which is argued and not
    counted; so is `reset`, which sizes the marks once per search, and a wrap of the
    generation counter, which clears them once every `2^32` steps. A test runs
-   `search_counted` on pathological patterns and finds the work within the bound and
-   over a quarter of it (5,430 of 16,440 turns for `(?:a?){30}a{30}` on 29 bytes).
+   `search_counted` on pathological patterns and finds the work within the bound, and
+   about a third of it for `(?:a?){30}a{30}` on 29 bytes and `(a|aa)*b` on 300.
 3. **Match offsets.** `vm::search` ensures that a result `(s, e)` has
    `start ≤ s ≤ e ≤ length text`; `find_at` and `find_at_with` ensure the same of the
    returned `Match`, and `find` that `start ≤ end ≤ length text`. The proof carries `AllIn start at` over both

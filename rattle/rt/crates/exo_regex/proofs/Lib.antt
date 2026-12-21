@@ -199,7 +199,7 @@ vm-search_counted-threads-preserved-4 known =
 -- Moving on by at least one byte leaves room for this step's work and the next one's.
 pub vm-search_counted-prove-7 {𝓁} : vm-search_counted-prove-7-goal {𝓁}
 vm-search_counted-prove-7 known =
-  let k = 6 * known.len-size.result + 2 in
+  let k = 6 * known.len-size.result + 3 in
   let room = known.prove-5 in
   let ahead = known.prove-6 in
   ( omega (room, mul-step known.if-is_empty.at known.next_at.result k ahead.0)

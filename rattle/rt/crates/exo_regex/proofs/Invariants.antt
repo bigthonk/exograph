@@ -83,11 +83,11 @@ vm-search_counted = record {
       × AllBoundaries now.bytes.now now.scratch.old.next.starts
       × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
       × Fitted now.size now.scratch.old
-      × (now.work ≤ now.at * (6 * now.size + 2))
-      × (now.at * (6 * now.size + 2) + (6 * now.size + 2) ≤ (length now.bytes.now + 1) * (6 * now.size + 2));
+      × (now.work ≤ now.at * (6 * now.size + 3))
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
   step-measure = λ now. length now.bytes - now.at;
   skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now)
-      × (now.work ≤ now.from * (6 * now.size + 2) + 1 + (now.at - now.from));
+      × (now.work ≤ now.from * (6 * now.size + 3) + 1 + (now.at - now.from));
   skip-measure = λ now. length now.bytes - now.at;
   threads = λ now. AllIn now.start now.at now.scratch.old.current.starts
       × AllIn now.start now.next_at now.scratch.old.next.starts
@@ -98,8 +98,8 @@ vm-search_counted = record {
       × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
       × Fitted now.size now.scratch.old
       × (now.work + 2 * unmarked now.scratch.old.next.generation now.scratch.old.next.marks
-          ≤ now.at * (6 * now.size + 2) + 4 * now.size + 2 + 2 * now.i)
-      × (now.at * (6 * now.size + 2) + (6 * now.size + 2) ≤ (length now.bytes.now + 1) * (6 * now.size + 2));
+          ≤ now.at * (6 * now.size + 3) + 4 * now.size + 3 + 2 * now.i)
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
 }
 
 -- The compiler's recursion takes the tree apart: each call is on a smaller part, and
