@@ -239,6 +239,13 @@ impl Regex {
             → (s e : ℕ) → specs.IsBoundary text.now s
             → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
         }
+        ensures leftmost {
+            elim result [
+              Some m ↦ specs.AsciiWords self.now.hir
+                → (s e : ℕ) → s < m.start → specs.IsBoundary text.now s
+                → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+            | None ↦ ⊤ ]
+        }
     {
         self.find_at(text, 0)
     }
@@ -272,6 +279,13 @@ impl Regex {
             result ≡ None → specs.AsciiWords self.now.hir → specs.IsBoundary text.now start
             → (s e : ℕ) → start ≤ s → specs.IsBoundary text.now s
             → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+        }
+        ensures leftmost {
+            elim result [
+              Some m ↦ specs.AsciiWords self.now.hir
+                → (s e : ℕ) → start ≤ s → s < m.start → specs.IsBoundary text.now s
+                → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+            | None ↦ ⊤ ]
         }
     {
         let mut scratch = Scratch::new();
@@ -310,6 +324,13 @@ impl Regex {
             result ≡ None → specs.AsciiWords self.now.hir → specs.IsBoundary text.now start
             → (s e : ℕ) → start ≤ s → specs.IsBoundary text.now s
             → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+        }
+        ensures leftmost {
+            elim result [
+              Some m ↦ specs.AsciiWords self.now.hir
+                → (s e : ℕ) → start ≤ s → s < m.start → specs.IsBoundary text.now s
+                → specs.HirMatches self.now.program.classes text.now self.now.hir s e → ⊥
+            | None ↦ ⊤ ]
         }
     {
         let (start, end) = vm::search(&self.program, scratch, text, start, false)?;

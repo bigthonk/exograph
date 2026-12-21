@@ -13,6 +13,7 @@ pub mod Covers
 pub mod Complete
 pub mod Sorted
 pub mod Search
+pub mod Order
 pub mod First
 pub mod Searched
 
@@ -28,7 +29,9 @@ from native.Bool use eqb-eq-true_iff
 from RattleLanguage.Target use address_space
 from Rattle.exo_regex_rt.crate.proofs.Work use mul-step, resize-length, unmarked-le
 from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
-from Rattle.exo_regex_rt.crate.proofs.Search use OnStack, below-set, closing-mark, closing-pop, get-append-end, get-append-left
+from Rattle.exo_regex_rt.crate.proofs.Order use Earliest, earliest-done, earliest-mark, earliest-pop
+from Rattle.exo_regex_rt.crate.proofs.First use length-zero
+from Rattle.exo_regex_rt.crate.proofs.Search use OnStack, below-set, closing-mark, get-append-end, get-append-left
 from Rattle.exo_regex_rt.crate.proofs.Match use Every, consumes-moves, first-last, reaches-start, threads-reach-empty, threads-reach-moved, every-push, every-take, paired-push, reaches-step, taken-some
 from Rattle.exo_regex_rt.crate.proofs.Utf8 use all_boundaries-nil, all_boundaries-push, boundary-after, boundary-at
 from Rattle.exo_regex_rt.crate.proofs.Classes use list_below-at, list_below-back, list_below-mono, list_below-push, below-mono
@@ -36,14 +39,14 @@ from Rattle.exo_regex_rt.crate.proofs.Compile use
     ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.exo_regex_rt.crate.proofs.Same use ast_list_eq-back, hir_list_eq-back, item_list_eq-back
-from Rattle.exo_regex_rt.specs use ClosedAt, Consumes, Listed, Marked, Skips, AllIn, ContextOk, Decoded, IsBoundary, IsLast, LookHolds, Reaches, ThreadsReach, unmarked
+from Rattle.exo_regex_rt.specs use ClosedFrom, Ascending, Held, Consumes, Listed, Marked, Skips, AllIn, ContextOk, Decoded, IsBoundary, IsLast, LookHolds, Reaches, ThreadsReach, unmarked
 from Rattle.exo_regex_rt.types use compile-Inst
 from Rattle.exo_regex_rt.types use Match as Inst-Match
 from Rattle.exo_regex_rt.crate.needs use
     vm-add_thread-walk-preserved-goal, vm-add_thread-walk-preserved-2-goal, vm-add_thread-walk-preserved-3-goal,
-    vm-add_thread-walk-preserved-4-goal, vm-search_counted-threads-init-goal, vm-search_counted-threads-preserved-4-goal,
+    vm-add_thread-walk-preserved-4-goal, vm-add_thread-returns-clause-earliest-goal, vm-search_counted-threads-init-goal, vm-search_counted-threads-preserved-4-goal,
     vm-search_counted-prove-goal, vm-search_counted-prove-12-goal, vm-search_counted-prove-7-goal,
-    vm-search_counted-prove-8-goal
+    vm-search_counted-prove-8-goal, vm-search_counted-step-preserved-goal
 
 -- Marking an unmarked instruction leaves one fewer unmarked.
 pub unmarked-set : (g : ℕ) (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≢ g
@@ -90,12 +93,12 @@ vm-add_thread-walk-preserved known =
       , λ k q found. walked.1 k q
           (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) )
   , inv.9
-  , λ lengths empty. rw known.pop.ensures.rest
-      (closing-pop known.args.insts.now known.args.context.now known.args.pc known.args.threads.old
-        known.walk.threads-marks known.walk.threads-pcs known.args.threads.old.generation known.walk.stack
-        known.in-Some.field-0 last
+  , inv.10
+  , λ lengths empty listed eq all up closed. rw known.pop.ensures.rest
+      (earliest-pop known.args.insts.now known.args.context.now known.args.pc known.args.start known.args.threads.old
+        known.walk.threads-pcs known.walk.threads-starts known.walk.stack known.in-Some.field-0 last
         (λ inside. absurd ((rw known.in-None-get.is at known.get.ensures.value) (grind (inside, lengths, inv.5, known.deref.ensures.value))))
-        (inv.10 lengths empty)) )
+        (inv.11 lengths empty listed eq all up closed)) )
 
 pub vm-add_thread-walk-preserved-2 {𝓁} : vm-add_thread-walk-preserved-2-goal {𝓁}
 vm-add_thread-walk-preserved-2 known =
@@ -114,13 +117,14 @@ vm-add_thread-walk-preserved-2 known =
       , λ k q found. walked.1 k q
           (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) )
   , inv.9
-  , λ lengths empty. rw known.pop.ensures.rest
-      (closing-pop known.args.insts.now known.args.context.now known.args.pc known.args.threads.old
-        known.walk.threads-marks known.walk.threads-pcs known.args.threads.old.generation known.walk.stack
-        known.in-Some.field-0 last
-        (λ inside. let picked = (rw known.in-Some-get.is at known.get.ensures.value).1 in
-          grind (picked, known.deref.ensures.value, known.if-mark-generation.is))
-        (inv.10 lengths empty)) )
+  , inv.10
+  , λ lengths empty listed eq all up closed. rw known.pop.ensures.rest
+      (earliest-pop known.args.insts.now known.args.context.now known.args.pc known.args.start known.args.threads.old
+        known.walk.threads-pcs known.walk.threads-starts known.walk.stack known.in-Some.field-0 last
+        (λ inside. inv.10 listed known.in-Some.field-0
+          (let picked = (rw known.in-Some-get.is at known.get.ensures.value).1 in
+            grind (picked, known.deref.ensures.value, known.if-mark-generation.is)))
+        (inv.11 lengths empty listed eq all up closed)) )
 
 pub vm-add_thread-walk-preserved-3 {𝓁} : vm-add_thread-walk-preserved-3-goal {𝓁}
 vm-add_thread-walk-preserved-3 known =
@@ -139,12 +143,12 @@ vm-add_thread-walk-preserved-3 known =
       , λ k q found. walked.1 k q
           (taken-some known.walk.stack (length known.walk.stack - 1) k q (rw known.pop.ensures.rest at found)) )
   , inv.9
-  , λ lengths empty. rw known.pop.ensures.rest
-      (closing-pop known.args.insts.now known.args.context.now known.args.pc known.args.threads.old
-        known.walk.threads-marks known.walk.threads-pcs known.args.threads.old.generation known.walk.stack
-        known.in-Some.field-0 last
+  , inv.10
+  , λ lengths empty listed eq all up closed. rw known.pop.ensures.rest
+      (earliest-pop known.args.insts.now known.args.context.now known.args.pc known.args.start known.args.threads.old
+        known.walk.threads-pcs known.walk.threads-starts known.walk.stack known.in-Some.field-0 last
         (λ inside. absurd ((rw known.in-None-get-2.is at known.get-in-Some.ensures.value) inside))
-        (inv.10 lengths empty)) )
+        (inv.11 lengths empty listed eq all up closed)) )
 
 pub vm-add_thread-walk-preserved-4 {𝓁} : vm-add_thread-walk-preserved-4-goal {𝓁}
 vm-add_thread-walk-preserved-4 known =
@@ -193,6 +197,58 @@ vm-add_thread-walk-preserved-4 known =
     | inr (inr (inr (inr (inl way)))) ↦ rw way.stack-is (omega)
     | inr (inr (inr (inr (inr (inl way))))) ↦ rw way.stack-is (omega)
     | inr (inr (inr (inr (inr (inr way))))) ↦ rw way.stack-is (omega) ] in
+  let S0 = known.borrow-pop.new in
+  let inst = known.in-Some-get-2.field-0.now in
+  let read : get_elem? known.args.insts.now pc ≡ Some inst =
+    (rw known.in-Some-get-2.is at known.get-in-Some.ensures.value).1 in
+  let ctx = known.args.context.now in
+  let moves : ((r : ℕ) → OnStack S0 r → OnStack known.match-inst.stack r)
+      × ((q' : ℕ) → Skips ctx inst pc q' → q' < length known.args.insts.now → OnStack known.match-inst.stack q') =
+    elim known.match-inst.branch [
+      inl way ↦
+        let t = way.in-Jump.field-0 in
+        let lift : (r : ℕ) → OnStack (S0 ++ [ t ]) r → OnStack known.match-inst.stack r =
+          λ r on. rw way.stack-is (rw way.push-in-Jump.ensures.value on) in
+        ( λ r on. lift r (on.0, get-append-left S0 [ t ] on.0 r on.1)
+        , λ q' skips inside.
+            let to : q' ≡ t = rw way.in-Jump.is at skips in
+            lift q' (length S0, subst (λ v. get_elem? (S0 ++ [ t ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 t)) )
+    | inr (inl way) ↦
+        let first = way.in-Split.field-0 in
+        let second = way.in-Split.field-1 in
+        let S1 = way.borrow-push-in-Split.new in
+        let lift : (r : ℕ) → OnStack (S1 ++ [ first ]) r → OnStack known.match-inst.stack r =
+          λ r on. rw way.stack-is (rw way.push-in-Split-2.ensures.value on) in
+        let lift1 : (r : ℕ) → OnStack (S0 ++ [ second ]) r → OnStack known.match-inst.stack r =
+          λ r on. lift r (on.0, get-append-left S1 [ first ] on.0 r (rw way.push-in-Split.ensures.value on.1)) in
+        ( λ r on. lift1 r (on.0, get-append-left S0 [ second ] on.0 r on.1)
+        , λ q' skips inside. elim (rw way.in-Split.is at skips) [
+              inl to ↦ lift q' (length S1,
+                subst (λ v. get_elem? (S1 ++ [ first ]) (length S1) ≡ Some v) (sym to) (get-append-end S1 first))
+            | inr to ↦ lift1 q' (length S0,
+                subst (λ v. get_elem? (S0 ++ [ second ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 second)) ] )
+    | inr (inr (inl way)) ↦ elim way.if-look_holds.branch [
+          inl look ↦
+            let lift : (r : ℕ) → OnStack (S0 ++ [ pc + 1 ]) r → OnStack known.match-inst.stack r =
+              λ r on. rw way.stack-is (rw look.stack-is (rw look.push-then-look_holds.ensures.value on)) in
+            ( λ r on. lift r (on.0, get-append-left S0 [ pc + 1 ] on.0 r on.1)
+            , λ q' skips inside.
+                let to : q' ≡ pc + 1 = (rw way.in-Look.is at skips).0 in
+                lift q' (length S0,
+                  subst (λ v. get_elem? (S0 ++ [ pc + 1 ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 (pc + 1))) )
+        | inr look ↦
+            ( λ r on. rw way.stack-is (rw look.stack-is on)
+            , λ q' skips inside.
+                let held = rw way.in-Look.is at skips in
+                absurd (grind only (look.if-look_holds.is, way.look_holds.ensures.complete held.1 held.2)) ) ]
+    | inr (inr (inr (inl way))) ↦
+        (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Char.is at skips))
+    | inr (inr (inr (inr (inl way)))) ↦
+        (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Class.is at skips))
+    | inr (inr (inr (inr (inr (inl way))))) ↦
+        (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Match.is at skips))
+    | inr (inr (inr (inr (inr (inr way))))) ↦
+        (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Fail.is at skips)) ] in
   ( λ lo hi all low high i v found.
       all_in-push lo hi known.args.start known.walk.threads-starts
         (inv.0 lo hi all low high) low high i v (rw pushed at found)
@@ -254,63 +310,23 @@ vm-add_thread-walk-preserved-4 known =
               walked.0.0 walked.0.1 here i q t (rw known.push-in-Some.ensures.value at at_pc) (rw pushed at at_s) )
       , pending )
   , rw marked (below-set g marks pc inv.9)
-  , λ lengths empty.
-      let S0 = known.borrow-pop.new in
-      let inst = known.in-Some-get-2.field-0.now in
-      let read : get_elem? known.args.insts.now pc ≡ Some inst =
-        (rw known.in-Some-get-2.is at known.get-in-Some.ensures.value).1 in
-      let ctx = known.args.context.now in
-      let moves : ((r : ℕ) → OnStack S0 r → OnStack known.match-inst.stack r)
-          × ((q' : ℕ) → Skips ctx inst pc q' → q' < length known.args.insts.now → OnStack known.match-inst.stack q') =
-        elim known.match-inst.branch [
-          inl way ↦
-            let t = way.in-Jump.field-0 in
-            let lift : (r : ℕ) → OnStack (S0 ++ [ t ]) r → OnStack known.match-inst.stack r =
-              λ r on. rw way.stack-is (rw way.push-in-Jump.ensures.value on) in
-            ( λ r on. lift r (on.0, get-append-left S0 [ t ] on.0 r on.1)
-            , λ q' skips inside.
-                let to : q' ≡ t = rw way.in-Jump.is at skips in
-                lift q' (length S0, subst (λ v. get_elem? (S0 ++ [ t ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 t)) )
-        | inr (inl way) ↦
-            let first = way.in-Split.field-0 in
-            let second = way.in-Split.field-1 in
-            let S1 = way.borrow-push-in-Split.new in
-            let lift : (r : ℕ) → OnStack (S1 ++ [ first ]) r → OnStack known.match-inst.stack r =
-              λ r on. rw way.stack-is (rw way.push-in-Split-2.ensures.value on) in
-            let lift1 : (r : ℕ) → OnStack (S0 ++ [ second ]) r → OnStack known.match-inst.stack r =
-              λ r on. lift r (on.0, get-append-left S1 [ first ] on.0 r (rw way.push-in-Split.ensures.value on.1)) in
-            ( λ r on. lift1 r (on.0, get-append-left S0 [ second ] on.0 r on.1)
-            , λ q' skips inside. elim (rw way.in-Split.is at skips) [
-                  inl to ↦ lift q' (length S1,
-                    subst (λ v. get_elem? (S1 ++ [ first ]) (length S1) ≡ Some v) (sym to) (get-append-end S1 first))
-                | inr to ↦ lift1 q' (length S0,
-                    subst (λ v. get_elem? (S0 ++ [ second ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 second)) ] )
-        | inr (inr (inl way)) ↦ elim way.if-look_holds.branch [
-              inl look ↦
-                let lift : (r : ℕ) → OnStack (S0 ++ [ pc + 1 ]) r → OnStack known.match-inst.stack r =
-                  λ r on. rw way.stack-is (rw look.stack-is (rw look.push-then-look_holds.ensures.value on)) in
-                ( λ r on. lift r (on.0, get-append-left S0 [ pc + 1 ] on.0 r on.1)
-                , λ q' skips inside.
-                    let to : q' ≡ pc + 1 = (rw way.in-Look.is at skips).0 in
-                    lift q' (length S0,
-                      subst (λ v. get_elem? (S0 ++ [ pc + 1 ]) (length S0) ≡ Some v) (sym to) (get-append-end S0 (pc + 1))) )
-            | inr look ↦
-                ( λ r on. rw way.stack-is (rw look.stack-is on)
-                , λ q' skips inside.
-                    let held = rw way.in-Look.is at skips in
-                    absurd (grind only (look.if-look_holds.is, way.look_holds.ensures.complete held.1 held.2)) ) ]
-        | inr (inr (inr (inl way))) ↦
-            (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Char.is at skips))
-        | inr (inr (inr (inr (inl way)))) ↦
-            (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Class.is at skips))
-        | inr (inr (inr (inr (inr (inl way))))) ↦
-            (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Match.is at skips))
-        | inr (inr (inr (inr (inr (inr way))))) ↦
-            (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Fail.is at skips)) ] in
-      rw marked (rw known.push-in-Some.ensures.value
-        (closing-mark known.args.insts.now ctx known.args.pc known.args.threads.old marks known.walk.threads-pcs g
-          known.walk.stack known.match-inst.stack pc inst last (at_bound marks pc seen) read moves.1
-          (λ r on. moves.0 r (rw known.pop.ensures.rest on)) (inv.10 lengths empty))) )
+  , rw marked (rw known.push-in-Some.ensures.value (closing-mark known.args.threads.old marks known.walk.threads-pcs g pc inv.10))
+  , λ lengths empty listed eq all up closed.
+      rw known.push-in-Some.ensures.value (rw pushed
+        (earliest-mark known.args.insts.now ctx known.args.pc known.args.start known.args.threads.old
+          known.walk.threads-pcs known.walk.threads-starts known.walk.stack known.match-inst.stack pc inst last read moves.1
+          (λ r on. moves.0 r (rw known.pop.ensures.rest on)) (inv.11 lengths empty listed eq all up closed))) )
+
+-- The stack is empty: the closure is done, start by start.
+pub vm-add_thread-returns-clause-earliest {𝓁} : vm-add_thread-returns-clause-earliest-goal {𝓁}
+vm-add_thread-returns-clause-earliest known lengths empty listed eq all up closed =
+  let inv = known.walk.invariant in
+  let gone : known.walk.stack ≡ [] = length-zero known.walk.stack (known.pop.ensures.some known.in-None.is) in
+  let e = rw gone at (inv.11 lengths empty listed eq all up closed) in
+  earliest-done known.args.insts.now known.args.context.now known.args.pc known.args.start known.args.threads.old
+    known.args.threads.new
+    (subst (λ t. Earliest known.args.insts.now known.args.context.now known.args.pc known.args.start known.args.threads.old
+        t.pcs t.starts []) (sym known.end-threads) e)
 
 -- Into the loop over the threads: the skip only moved forwards, the new attempt starts
 -- here, and the next list is still within the old position. The new attempt cost at most
@@ -379,13 +395,17 @@ vm-search_counted-threads-init known =
   , threads-reach-empty p bytes known.next_at.result known.step.scratch-next inv.14 inv.15
   , inv.17
   -- Into the loop, the set holds every attempt so far, and the next one nothing.
-  , λ none srch.
-      let cov = known.prove-6 none srch in
-      ( cov.0, cov.1, cov.2, cov.3, cov.4, cov.5
+  , λ srch.
+      let cov = known.prove-6 srch in
+      ( cov.0, cov.1, cov.2, cov.3, cov.4, cov.10
       , λ q marked. absurd (cov.9 q marked)
-      , λ q q' inst marked found skips inside. absurd (cov.9 q marked)
+      , λ i q k q' inst at_q at_k found skips inside. absurd (grind (at_q, inv.14))
       , cov.8
-      , λ j q lt found. absurd (omega (lt)) ) )
+      , λ j q k lt found at_k. absurd (omega (lt))
+      , cov.11
+      , λ i j a b lt at_i at_j. absurd (grind (at_i, inv.15))
+      , λ n k j m at_n le at_j. absurd (grind (at_n, inv.15))
+      , λ n v at_n. absurd (grind (at_n, inv.15)) ) )
 
 -- A thread that moves on started between the start of the search and here. Moving it on
 -- cost one turn, and at most one more than twice the marks its closure set.
@@ -460,20 +480,25 @@ vm-search_counted-threads-preserved-4 known =
               (subst (λ (n : ℕ). Reaches p bytes ts (pc + 1) n) (sym atq) there)))
     | inr way ↦ rw way.scratch-next-is inv.12 ]
   , inv.13
-  -- The thread is not at `Match`, and if it reads the character, it moved on.
-  , λ none srch.
-      let mv = inv.14 none srch in
+  -- The thread is not at `Match`, and if it reads the character, it moved on, as a
+  -- thread no younger than those still to move.
+  , λ srch.
+      let mv = inv.14 srch in
       let p = known.args.program.now in
       let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
       let ctx = known.if-width-eq0.next_context in
       let c = known.match-decode_next.value-field-0 in
+      let cur = known.if-is_none.scratch-current in
       let old = known.threads.scratch-next in
       let new = known.if-steps_over.scratch-next in
       let i = known.threads.i in
       let pc = known.in-Some-get-2.field-0.now in
+      let ts = known.in-Some-get-3.field-0.now in
       let inst = known.in-Some-get-4.field-0.now in
-      let at_pc : get_elem? known.if-is_none.scratch-current.pcs i ≡ Some pc =
+      let at_pc : get_elem? cur.pcs i ≡ Some pc =
         grind ((rw known.in-Some-get-2.is at known.get-2.ensures.value).1, known.deref-2.ensures.value) in
+      let at_s : get_elem? cur.starts i ≡ Some ts =
+        grind ((rw known.in-Some-get-3.is at known.get-3.ensures.value).1, known.deref-3.ensures.value) in
       let read : get_elem? p.insts pc ≡ Some inst =
         subst (λ (l : List compile-Inst). get_elem? l pc ≡ Some inst) (sym same)
           (rw known.in-Some-get-4.is at known.get-4.ensures.value).1 in
@@ -486,39 +511,60 @@ vm-search_counted-threads-preserved-4 known =
         | inr (inr (inr (inl w))) ↦ absurd (grind (w.is, is_match))
         | inr (inr (inr (inr (inl w)))) ↦ absurd (grind (w.is, is_match))
         | inr (inr (inr (inr (inr w)))) ↦ absurd (grind (w.is, is_match)) ] in
-      let moved : ((q : ℕ) → Marked old q → Marked new q) × Listed new × ClosedAt p.insts ctx new
-          × (length new.marks ≡ length p.insts)
+      -- The threads of the next set are no younger than this one.
+      let older : AllIn 0 ts old.starts = λ n k found. (omega, mv.12 n k i ts found (omega) at_s) in
+      let moved : ((q k : ℕ) → Held old q k → Held new q k) × Listed new × ClosedFrom p.insts ctx new
+          × (length new.marks ≡ length p.insts) × Ascending new.starts × AllIn 0 ts new.starts
           × ((x : compile-Inst) → get_elem? p.insts pc ≡ Some x → Consumes p x c → pc + 1 < length p.insts
-              → Marked new (pc + 1)) =
+              → Held new (pc + 1) ts) =
         elim known.if-steps_over.branch [
           inl way ↦
-            let added = way.add_thread-turns-then-steps_over.ensures.complete
-              (mv.8 ∙ ap length same) fitted.4 in
+            let lengths = mv.8 ∙ ap length same in
+            let early = way.add_thread-turns-then-steps_over.ensures.earliest lengths fitted.4 mv.6 inv.12.0
+              older mv.11 (subst (λ l. ClosedFrom l ctx old) same mv.7) in
             rw way.scratch-next-is
-              ( added.0, added.2 mv.6
-              , subst (λ l. ClosedAt l ctx way.borrow-add_thread-then-steps_over.new) (sym same)
-                  (added.3 (subst (λ l. ClosedAt l ctx old) same mv.7))
+              ( early.4, way.add_thread-turns-then-steps_over.ensures.listed mv.6
+              , subst (λ l. ClosedFrom l ctx way.borrow-add_thread-then-steps_over.new) (sym same) early.3
               , way.add_thread-turns-then-steps_over.ensures.fits.1 ∙ mv.8
-              , λ x found reads inside. added.1 (subst (λ l. pc + 1 < length l) same inside) )
+              , early.1
+              , way.add_thread-turns-then-steps_over.ensures.starts 0 ts older (omega) (omega)
+              , λ x found reads inside. early.2 (subst (λ l. pc + 1 < length l) same inside) )
         | inr way ↦ rw way.scratch-next-is
-            ( λ q m. m, mv.6, mv.7, mv.8
+            ( λ q k h. h, mv.6, mv.7, mv.8, mv.11, older
             , λ x found reads inside.
                 let same_inst : x ≡ inst = cc (sym found ∙ read) in
                 let every = known.steps_over.ensures.every srch.0 (subst (λ y. Consumes p y c) same_inst reads) in
                 absurd (grind (every, way.if-steps_over.is)) ) ] in
+      let ts_below = (mv.10 i ts at_s).1 in
       ( mv.0, mv.1, mv.2, mv.3, mv.4, mv.5, moved.1, moved.2, moved.3
-      , λ j q lt found. elim (lt-or-ge j i) [
+      , λ j q k lt found at_k. elim (lt-or-ge j i) [
           inl before ↦
-            let o = mv.9 j q before found in
-            (o.0, λ x f reads inside. moved.0 (q + 1) (o.1 x f reads inside))
+            let o = mv.9 j q k before found at_k in
+            (o.0, λ x f reads inside. moved.0 (q + 1) k (o.1 x f reads inside))
         | inr now ↦
             let j_is : j ≡ i = omega (lt, now, index) in
             let q_is : q ≡ pc =
-              cc (sym (subst (λ k. get_elem? known.if-is_none.scratch-current.pcs k ≡ Some q) j_is found) ∙ at_pc) in
-            ( λ m. not_match (subst (λ k. get_elem? p.insts k ≡ Some Inst-Match) q_is m)
-            , λ x f reads inside. subst (λ k. Marked new (k + 1)) (sym q_is)
-                (moved.4 x (subst (λ k. get_elem? p.insts k ≡ Some x) q_is f) reads
-                  (subst (λ k. k + 1 < length p.insts) q_is inside)) ) ] ) )
+              cc (sym (subst (λ n. get_elem? cur.pcs n ≡ Some q) j_is found) ∙ at_pc) in
+            let k_is : k ≡ ts =
+              cc (sym (subst (λ n. get_elem? cur.starts n ≡ Some k) j_is at_k) ∙ at_s) in
+            ( λ m. not_match (subst (λ n. get_elem? p.insts n ≡ Some Inst-Match) q_is m)
+            , λ x f reads inside. subst (λ n. Held new (n + 1) k) (sym q_is)
+                (subst (λ n. Held new (pc + 1) n) (sym k_is)
+                  (moved.6 x (subst (λ n. get_elem? p.insts n ≡ Some x) q_is f) reads
+                    (subst (λ n. n + 1 < length p.insts) q_is inside))) ) ]
+      , mv.10, moved.4
+      , λ n k j m at_n le at_j.
+          let k_le = (moved.5 n k at_n).1 in
+          omega (k_le, mv.5 i j ts m (omega (le, index)) at_s at_j)
+      , λ n k at_n. (omega, omega ((moved.5 n k at_n).1, ts_below)) ) )
+
+-- Round the loop: each part as the default tactic proves it, the set's as `prove-13` has it.
+pub vm-search_counted-step-preserved {𝓁} : vm-search_counted-step-preserved-goal {𝓁}
+vm-search_counted-step-preserved known =
+  ( grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic)
+  , grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic)
+  , grind (default_tactic), grind (default_tactic), grind (default_tactic), grind (default_tactic)
+  , λ srch. known.prove-13 srch )
 
 -- Moving on by at least one byte leaves room for this step's work and the next one's.
 pub vm-search_counted-prove-12 {𝓁} : vm-search_counted-prove-12-goal {𝓁}

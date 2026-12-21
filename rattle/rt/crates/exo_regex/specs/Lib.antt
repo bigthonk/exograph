@@ -275,8 +275,8 @@ AddsReached insts context stack start pc old new =
 -- ---- Every match: the thread sets as sets
 --
 -- What the matcher's completeness rests on. An instruction is in a thread set when its
--- mark is the set's generation; every instruction in it has a thread; and the set holds
--- every instruction that a move reading no character reaches from one in it.
+-- mark is the set's generation, and every instruction in it has a thread. A move that
+-- reads no character is one the closure follows.
 
 abbrev pub Marked : vm-Threads → ℕ → Type 0
 Marked t pc = get_elem? t.marks pc ≡ Some t.generation
@@ -293,9 +293,30 @@ Skips context (compile-Inst.Look look) pc pc' = (pc' ≡ pc + 1) × (look_unicod
     × LookHolds look context.before context.after context.at context.len
 Skips _ _ _ _ = ⊥
 
-abbrev pub ClosedAt : List compile-Inst → vm-Context → vm-Threads → Type 0
-ClosedAt insts context t = (pc pc' : ℕ) (inst : compile-Inst) → Marked t pc
-    → get_elem? insts pc ≡ Some inst → Skips context inst pc pc' → pc' < length insts → Marked t pc'
+-- ---- Leftmost: the thread sets in order of start
+--
+-- What the leftmost start rests on. The threads of a set are in order of where their
+-- attempts started, and the thread at an instruction is the one whose attempt started
+-- first among those that got there.
+
+-- The list holds a thread at `pc` whose attempt started at or before `s`.
+abbrev pub HeldIn : List ℕ → List ℕ → ℕ → ℕ → Type 0
+HeldIn pcs starts pc s =
+    (i k : ℕ) × (get_elem? pcs i ≡ Some pc) × (get_elem? starts i ≡ Some k) × (k ≤ s)
+
+abbrev pub Held : vm-Threads → ℕ → ℕ → Type 0
+Held t pc s = HeldIn t.pcs t.starts pc s
+
+-- The starts never go down along the list.
+abbrev pub Ascending : List ℕ → Type 0
+Ascending xs = (i j a b : ℕ) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → a ≤ b
+
+-- Closed, start by start: where a move that reads no character goes from a thread, the
+-- set holds a thread that started no later.
+abbrev pub ClosedFrom : List compile-Inst → vm-Context → vm-Threads → Type 0
+ClosedFrom insts context t = (i pc k pc' : ℕ) (inst : compile-Inst) → get_elem? t.pcs i ≡ Some pc
+    → get_elem? t.starts i ≡ Some k → get_elem? insts pc ≡ Some inst → Skips context inst pc pc'
+    → pc' < length insts → Held t pc' k
 
 -- ---- The compiler against the patterns
 --
@@ -533,6 +554,10 @@ abbrev mutual
   PartsAscii hir-Hir-list-nil = ⊤
   PartsAscii (hir-Hir-list-cons first rest) = AsciiWords first × PartsAscii rest
 
+-- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
+abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0
+AllIn lo hi xs = (i v : ℕ) → get_elem? xs i ≡ Some v → (lo ≤ v) × (v ≤ hi)
+
 -- ---- Every match: the search
 --
 -- What a search that finds nothing has shown. The program's assertions take word
@@ -547,53 +572,70 @@ abbrev pub Searchable : compile-Program → Type 0
 Searchable p = ClassesSorted p.classes × AsciiLooks p.insts × FirstBytesOk p × AnchoredOk p
 
 -- Every instruction that a run from an attempt at a boundary in `lo..below` is at, at
--- byte `at`, is in the set `t`.
+-- byte `at`, has a thread in the set `t` whose attempt started no later.
 abbrev pub LiveIn : compile-Program → List ℕ → (lo below at : ℕ) → vm-Threads → Type 0
 LiveIn p text lo below at t = (s pc : ℕ) (trace : List (ℕ × ℕ)) → lo ≤ s → s < below
-    → IsBoundary text s → Runs p text 0 s trace pc at → pc < length p.insts → Marked t pc
+    → IsBoundary text s → Runs p text 0 s trace pc at → pc < length p.insts → Held t pc s
 
 -- No match from a boundary in `start..lo`.
 abbrev pub DeadFrom : compile-Program → List ℕ → (start lo : ℕ) → Type 0
 DeadFrom p text start lo = (s e : ℕ) → start ≤ s → s < lo → IsBoundary text s → Accepts p text s e → ⊥
 
--- No match from a boundary at or after `start` ends before `below`.
-abbrev pub NoneBefore : compile-Program → List ℕ → (start below : ℕ) → Type 0
-NoneBefore p text start below = (s e : ℕ) → start ≤ s → IsBoundary text s → e < below
+-- No match from a boundary in `start..below` ends before `at`.
+abbrev pub NoneBefore : compile-Program → List ℕ → (start below at : ℕ) → Type 0
+NoneBefore p text start below at = (s e : ℕ) → start ≤ s → s < below → IsBoundary text s → e < at
     → Accepts p text s e → ⊥
 
 -- No match at all from a boundary at or after `start`.
 abbrev pub NoneFrom : compile-Program → List ℕ → ℕ → Type 0
 NoneFrom p text start = (s e : ℕ) → start ≤ s → IsBoundary text s → Accepts p text s e → ⊥
 
+-- The match found, if any, is from the leftmost boundary at or after `start` that any
+-- match is from.
+abbrev pub Leftmost : compile-Program → List ℕ → ℕ → Option (ℕ × ℕ) → Type 0
+Leftmost p text start found = (s e : ℕ) → found ≡ Some (s, e) → DeadFrom p text start s
+
+-- The attempts that a search may still report start before this: before the start of the
+-- match found so far, or, with none, before `at`.
+abbrev pub bound : Option (ℕ × ℕ) → ℕ → ℕ
+bound None at = at
+bound (Some found) at = found.0
+
 -- The search at byte `at`: the attempts before some `lo` have no match (those the skip
--- passed, and those that died out), and the current set holds every instruction that
--- the attempts from `lo` to `below` are at, and lists it; it is closed at the context,
--- no match ended earlier, and the next set is empty.
+-- passed, and those that died out), and for each instruction that an attempt from `lo`
+-- to `below` is at, the current set holds a thread no younger; no match from before
+-- `below` ended earlier; the set lists what it marks, is closed at the context start by
+-- start, and is in order of start, every start at or before `below`; the next set is
+-- empty.
 abbrev pub Covered :
     compile-Program → List ℕ → (start below at : ℕ) → vm-Context → vm-Threads → vm-Threads → Type 0
 Covered p text start below at context current next =
     (lo : ℕ) × (start ≤ lo) × DeadFrom p text start lo × LiveIn p text lo below at current
-    × NoneBefore p text start at × Listed current × ClosedAt p.insts context current
+    × NoneBefore p text start below at × Listed current × ClosedFrom p.insts context current
     × (length current.marks ≡ length p.insts) × (length next.marks ≡ length p.insts)
-    × ((q : ℕ) → Marked next q → ⊥)
+    × ((q : ℕ) → Marked next q → ⊥) × Ascending current.starts × AllIn 0 below current.starts
 
 -- The threads `0..i` of the current set, moved over the character `c`: none is at a
--- `Match`, and each that reads `c` has moved on into the next set.
+-- `Match`, and each that reads `c` has moved on into the next set, as a thread no younger.
 abbrev pub Stepped : compile-Program → vm-Threads → vm-Threads → Option ℕ → ℕ → Type 0
-Stepped p current next c i = (j pc : ℕ) → j < i → get_elem? current.pcs j ≡ Some pc
+Stepped p current next c i = (j pc k : ℕ) → j < i → get_elem? current.pcs j ≡ Some pc
+    → get_elem? current.starts j ≡ Some k
     → (get_elem? p.insts pc ≡ Some Match → ⊥)
     × ((inst : compile-Inst) → get_elem? p.insts pc ≡ Some inst → Consumes p inst c
-        → pc + 1 < length p.insts → Marked next (pc + 1))
+        → pc + 1 < length p.insts → Held next (pc + 1) k)
 
 -- The loop over the threads at byte `at`, the next set at the context of the byte
--- after the character `c`.
+-- after the character `c`. The next set is in order of start too, and every thread in it
+-- is no younger than those of the current set still to move.
 abbrev pub Moving :
-    compile-Program → List ℕ → (start at : ℕ) → vm-Context → vm-Threads → vm-Threads → Option ℕ → ℕ → Type 0
-Moving p text start at next_context current next c i =
-    (lo : ℕ) × (start ≤ lo) × DeadFrom p text start lo × LiveIn p text lo (at + 1) at current
-    × NoneBefore p text start at × Listed current
-    × Listed next × ClosedAt p.insts next_context next × (length next.marks ≡ length p.insts)
-    × Stepped p current next c i
+    compile-Program → List ℕ → (start below at : ℕ) → vm-Context → vm-Threads → vm-Threads → Option ℕ → ℕ → Type 0
+Moving p text start below at next_context current next c i =
+    (lo : ℕ) × (start ≤ lo) × DeadFrom p text start lo × LiveIn p text lo below at current
+    × NoneBefore p text start below at × Ascending current.starts
+    × Listed next × ClosedFrom p.insts next_context next × (length next.marks ≡ length p.insts)
+    × Stepped p current next c i × AllIn 0 below current.starts × Ascending next.starts
+    × ((n k j m : ℕ) → get_elem? next.starts n ≡ Some k → i ≤ j → get_elem? current.starts j ≡ Some m → k ≤ m)
+    × AllIn 0 below next.starts
 
 -- What `compile` makes of `hir`: the code of the pattern, then the one `Match`, an
 -- ASCII table that holds exactly the members of the program's classes, classes whose
@@ -602,10 +644,6 @@ Moving p text start at next_context current next c i =
 abbrev pub CompiledFrom : hir-Hir → compile-Program → Type 0
 CompiledFrom hir p = ReadsBack p.insts hir × AsciiOk p.classes p.ascii × AsciiFull p.classes p.ascii
     × ClassesSorted p.classes × FirstBytesOk p × AnchoredOk p × (AsciiWords hir → AsciiLooks p.insts)
-
--- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
-abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0
-AllIn lo hi xs = (i v : ℕ) → get_elem? xs i ≡ Some v → (lo ≤ v) × (v ≤ hi)
 
 -- The number of nodes of a lowered pattern: what the compiler's recursion takes apart.
 abbrev mutual

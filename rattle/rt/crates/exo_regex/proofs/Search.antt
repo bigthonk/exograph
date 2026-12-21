@@ -12,7 +12,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
 from Rattle.exo_regex_rt.types use compile-Inst, vm-Context, vm-Threads
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
-from Rattle.exo_regex_rt.specs use ClosedAt, Listed, Marked, MarksBelow, Skips
+from Rattle.exo_regex_rt.specs use Listed, Marked, MarksBelow, Skips
 from Rattle.core.specs.Traits.Clone use Appends, Equal, or_itself
 from Rattle.exo_regex_rt.crate.needs use
     vm-impl-Threads-reset-invariant_of-self-goal, vm-impl-Threads-stale-invariant_of-result-goal
@@ -75,23 +75,17 @@ vm-impl-Threads-stale-invariant_of-result known =
   record { below = below-resized known.args.generation known.args.size known.args.mark _ _
     (rw known.new-marks.ensures.value (below-nil known.args.generation)) known.requires known.resize.ensures.value }
 
--- ---- The closure adds every instruction it must
+-- ---- The closure's stack and list
 --
--- `add_thread`'s walk: each instruction it must add (where it starts, and where a move
--- that reads no character goes from one it added) is in the set or still on the stack.
+-- `add_thread`'s walk: each instruction it marks, it lists; and what it must still add is
+-- on the stack (`Order.antt`).
 
 abbrev pub OnStack : List ℕ → ℕ → Type 0
 OnStack stack q = (k : ℕ) × (get_elem? stack k ≡ Some q)
 
 -- As in `Invariants.antt`.
-abbrev pub Closing : List compile-Inst → vm-Context → ℕ → vm-Threads → (marks pcs : List ℕ) → ℕ → List ℕ → Type 0
-Closing insts context pc old marks pcs g stack =
-    ((q : ℕ) → Marked old q → get_elem? marks q ≡ Some g)
-  × (pc < length insts → (get_elem? marks pc ≡ Some g) ⊎ OnStack stack pc)
-  × (Listed old → (q : ℕ) → get_elem? marks q ≡ Some g → OnStack pcs q)
-  × (ClosedAt insts context old → (q q' : ℕ) (inst : compile-Inst) → get_elem? marks q ≡ Some g
-      → get_elem? insts q ≡ Some inst → Skips context inst q q' → q' < length insts
-      → (get_elem? marks q' ≡ Some g) ⊎ OnStack stack q')
+abbrev pub Closing : vm-Threads → (marks pcs : List ℕ) → ℕ → Type 0
+Closing old marks pcs g = Listed old → (q : ℕ) → get_elem? marks q ≡ Some g → OnStack pcs q
 
 pub get-take : (xs : List ℕ) (n k : ℕ) → k < n → get_elem? (take n xs) k ≡ get_elem? xs k
 get-take [] zero k lt = absurd (grind_qf)
@@ -147,52 +141,12 @@ pending-step P P' S S' x q last keep hit grows either = elim either [
           let both : Some x ≡ Some q = sym last ∙ subst (λ k. get_elem? S k ≡ Some q) at_last on.1 in
           inl (hit (cc both)) ] ]
 
--- A turn that pops `x` and adds nothing: `x` is in the set already, or outside the program.
-pub closing-pop : (insts : List compile-Inst) (context : vm-Context) (pc : ℕ) (old : vm-Threads)
-    (marks pcs : List ℕ) (g : ℕ) (S : List ℕ) (x : ℕ) → get_elem? S (length S - 1) ≡ Some x
-    → (x < length insts → get_elem? marks x ≡ Some g)
-    → Closing insts context pc old marks pcs g S
-    → Closing insts context pc old marks pcs g (take (length S - 1) S)
-closing-pop insts context pc old marks pcs g S x last fine closing =
-  let M = λ (r : ℕ). get_elem? marks r ≡ Some g in
-  let step = λ (q : ℕ) (inside : q < length insts) (either : M q ⊎ OnStack S q).
-    pending-step M M S (take (length S - 1) S) x q last (λ m. m)
-      (λ same. subst M same (fine (subst (λ r. r < length insts) (sym same) inside)))
-      (λ r on. on) either in
-  ( closing.0
-  , λ inside. step pc inside (closing.1 inside)
-  , closing.2
-  , λ closed q q' inst marked found skips inside.
-      step q' inside (closing.3 closed q q' inst marked found skips inside) )
-
--- A turn that pops `x`, adds it, and pushes where its moves that read nothing go.
-pub closing-mark : (insts : List compile-Inst) (context : vm-Context) (pc : ℕ) (old : vm-Threads)
-    (marks pcs : List ℕ) (g : ℕ) (S S' : List ℕ) (x : ℕ) (inst : compile-Inst)
-    → get_elem? S (length S - 1) ≡ Some x
-    → x < length marks
-    → get_elem? insts x ≡ Some inst
-    → ((q' : ℕ) → Skips context inst x q' → q' < length insts → OnStack S' q')
-    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
-    → Closing insts context pc old marks pcs g S
-    → Closing insts context pc old (set marks x g) (pcs ++ [ x ]) g S'
-closing-mark insts context pc old marks pcs g S S' x inst last below found pushes grows closing =
-  let M = λ (r : ℕ). get_elem? marks r ≡ Some g in
-  let M' = λ (r : ℕ). get_elem? (set marks x g) r ≡ Some g in
-  let step = λ (q : ℕ) (either : M q ⊎ OnStack S q).
-    pending-step M M' S S' x q last (λ m. marked-keep g marks x q m)
-      (λ same. subst M' same (marked-new g marks x below)) grows either in
-  ( λ q m. marked-keep g marks x q (closing.0 q m)
-  , λ inside. step pc (closing.1 inside)
-  , λ listed q m. elim (marked-back g marks x q m) [
-        inl same ↦
-          (length pcs, subst (λ r. get_elem? (pcs ++ [ x ]) (length pcs) ≡ Some r) (sym same) (get-append-end pcs x))
-      | inr was ↦
-          let at = closing.2 listed q was in
-          (at.0, get-append-left pcs [ x ] at.0 q at.1) ]
-  , λ closed q q' inst' m found' skips inside. elim (marked-back g marks x q m) [
-        inl same ↦
-          let here : get_elem? insts q ≡ Some inst = subst (λ r. get_elem? insts r ≡ Some inst) (sym same) found in
-          let same_inst : inst' ≡ inst = cc (sym found' ∙ here) in
-          let moved : Skips context inst' x q' = subst (λ r. Skips context inst' r q') same skips in
-          inr (pushes q' (subst (λ i. Skips context i x q') same_inst moved) inside)
-      | inr was ↦ step q' (closing.3 closed q q' inst' was found' skips inside) ] )
+-- A turn that marks `x` and lists it.
+pub closing-mark : (old : vm-Threads) (marks pcs : List ℕ) (g x : ℕ)
+    → Closing old marks pcs g → Closing old (set marks x g) (pcs ++ [ x ]) g
+closing-mark old marks pcs g x closing listed q m = elim (marked-back g marks x q m) [
+    inl same ↦
+      (length pcs, subst (λ r. get_elem? (pcs ++ [ x ]) (length pcs) ≡ Some r) (sym same) (get-append-end pcs x))
+  | inr was ↦
+      let at = closing listed q was in
+      (at.0, get-append-left pcs [ x ] at.0 q at.1) ]
