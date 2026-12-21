@@ -9,7 +9,9 @@ from Rattle.exo_access_rt.crate.given use
     identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
     reach-insert_sorted-given, reach-keep-given, reach-narrow-given,
-    org-insert_text-given, org-impl-OrgBuilder-person-given, org-impl-OrgBuilder-agent-given
+    org-insert_text-given, org-impl-OrgBuilder-person-given, org-impl-OrgBuilder-agent-given,
+    identity-byte_at-given, identity-is_name-given, identity-all_ascii-given, identity-pieces-given,
+    identity-impl-Chain-to_strings-given, identity-impl-Chain-text-given, identity-impl-Chain-parse-given
 from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
@@ -23,6 +25,10 @@ from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_access_rt.specs.Credential use Live, LineLive, find
 from RattleGenerated.Prelude use ◌⊎◌, ⊤
 from Rattle.exo_access_rt.specs.Token use all_digits, hex
+from Rattle.exo_access_rt.specs.Texts use
+    all_ascii, all_rest, arrow, chain_text, find_from, id_text, joined_tail, names_ok, pieces, pieces_go
+from std.List use map
+from RattleGenerated.Prelude use List, ◌+◌
 
 abbrev pub reach-holds {𝓁} : reach-holds-given {𝓁, _}
 reach-holds = record {
@@ -256,4 +262,45 @@ abbrev pub org-impl-OrgBuilder-agent {𝓁} : org-impl-OrgBuilder-agent-given {�
 org-impl-OrgBuilder-agent = record {
   loop-at = λ now. now.at ≤ length now.self.old.agents;
   loop-at-measure = λ now. length now.self.agents - now.at;
+}
+
+-- The texts of identities and chains (specs/Texts.antt).
+
+abbrev pub identity-byte_at {𝓁} : identity-byte_at-given {𝓁, _}
+identity-byte_at = record {
+  loop-rest = λ now.
+      (find_from now.sep 0 now.bytes.now ≡ find_from now.sep now.at now.rest.now) × (now.at + length now.rest.now ≡ length now.bytes.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub identity-is_name {𝓁} : identity-is_name-given {𝓁, _}
+identity-is_name = record {
+  loop-c = λ now. all_rest now.rest.now ≡ all_rest now.c-iterator;
+}
+
+abbrev pub identity-all_ascii {𝓁} : identity-all_ascii-given {𝓁, _}
+identity-all_ascii = record {
+  loop-b = λ now. all_ascii now.bytes.now ≡ all_ascii now.b-iterator;
+}
+
+abbrev pub identity-pieces {𝓁} : identity-pieces-given {𝓁, _}
+identity-pieces = record {
+  loop-b = λ now. pieces_go now.parts now.cur now.gap now.started now.b-iterator ≡ pieces now.text.now;
+}
+
+abbrev pub identity-impl-Chain-to_strings {𝓁} : identity-impl-Chain-to_strings-given {𝓁, _}
+identity-impl-Chain-to_strings = record {
+  loop-identity = λ now. now.out ++ map id_text now.identity-iterator ≡ map id_text now.self.now.ids;
+}
+
+abbrev pub identity-impl-Chain-text {𝓁} : identity-impl-Chain-text-given {𝓁, _}
+identity-impl-Chain-text = record {
+  loop-identity = λ now. now.out ++ joined_tail arrow (map id_text now.identity-iterator) ≡ chain_text now.self.now.ids;
+}
+
+abbrev pub identity-impl-Chain-parse {𝓁} : identity-impl-Chain-parse-given {𝓁, _}
+identity-impl-Chain-parse = record {
+  loop-i = λ now.
+      (length now.identities ≡ now.i)
+      × ((ids : List Identity) → names_ok ids ≡ true → now.parts ≡ map id_text ids → now.identities ≡ take now.i ids);
 }

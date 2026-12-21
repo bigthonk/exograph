@@ -7,6 +7,7 @@
 //! every answer: values, error codes and messages.
 
 use crate::*;
+use crate::identity::same_identity;
 use crate::vault_id::{kind_rank, same_vault, vault_lt};
 
 // ---------------------------------------------------------------------------
@@ -978,6 +979,126 @@ fn texts_parse_as_in_the_rust_twin() {
                 _ => panic!("{text:?} {for_:?}: caller_from_flags differs"),
             }
         }
+    }
+}
+
+/// `Chain::parse`, `Identity::parse` and `VaultId::parse` of one text, compared with the
+/// twin's.
+#[unconfined]
+#[partial]
+fn parses_as_the_twin(text: &str) {
+    match (VaultId::parse(text), exo_access::VaultId::parse(text)) {
+        (Ok(a), Ok(b)) => assert_eq!(a.text(), b.to_string(), "{text:?}"),
+        (Err(e), Err(e_rs)) => same_error(&e, &e_rs, text),
+        _ => panic!("{text:?}: VaultId::parse differs"),
+    }
+    match (Identity::parse(text), exo_access::Identity::parse(text)) {
+        (Ok(a), Ok(b)) => assert_eq!(a.text(), b.to_string(), "{text:?}"),
+        (Err(e), Err(e_rs)) => same_error(&e, &e_rs, text),
+        _ => panic!("{text:?}: Identity::parse differs"),
+    }
+    match (Chain::parse(text), exo_access::Chain::parse(text)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.text(), b.to_string(), "{text:?}");
+            assert_eq!(a.to_strings(), b.to_strings(), "{text:?}");
+            assert_eq!(a.actor().text(), b.actor().to_string(), "{text:?}");
+        }
+        (Err(e), Err(e_rs)) => same_error(&e, &e_rs, text),
+        _ => panic!("{text:?}: Chain::parse differs"),
+    }
+}
+
+/// `Chain::parse` cuts at `>` and trims ASCII whitespace byte by byte, and hands a part
+/// that is not ASCII to `str::trim`: every ASCII whitespace byte, Unicode spaces (which
+/// `trim` takes off), characters that are not spaces, and empty parts, around and inside
+/// the identities, give the twin's chain or error.
+#[test]
+#[unconfined]
+#[partial]
+fn separators_and_spaces_parse_as_in_the_rust_twin() {
+    let spaces = [
+        "", " ", "\t", "\n", "\u{b}", "\u{c}", "\r", "  \t ", "\u{85}", "\u{a0}", "\u{1680}", "\u{2003}",
+        "\u{2028}", "\u{3000}", "\u{200b}", "\u{feff}", "\u{0}", "\u{1c}", "\u{7f}", "é", " \u{3000} ",
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    for a in spaces {
+        for b in spaces {
+            texts.push(format!("{a}person:alice{b}"));
+            texts.push(format!("{a}person:alice{b}>{a}agent:juno{b}"));
+            texts.push(format!("person:alice{a}>{b}agent:juno"));
+            texts.push(format!("person:alice >{a}> agent:juno{b}"));
+            texts.push(format!("person:al{a}ice >{b}agent:juno"));
+            texts.push(format!("{a}>{b}"));
+        }
+        texts.push(format!("person{a}:alice"));
+        texts.push(format!("team{a}/platform"));
+        texts.push(format!("team/{a}platform"));
+        texts.push(format!("agent/juno{a}"));
+        texts.push(format!("org{a}"));
+        texts.push(format!("{a}team/a/b"));
+        texts.push(format!("person:{a}alice > agent:juno"));
+        texts.push(format!("agent:juno > {a}"));
+        texts.push(format!("{a}"));
+    }
+    for text in [">", ">>", " > ", "person:alice>", ">person:alice", "person:alice>>agent:juno", "person:alice > agent:juno >"] {
+        texts.push(String::from(text));
+    }
+    for text in &texts {
+        parses_as_the_twin(text);
+    }
+}
+
+/// The round trips that `Identity::parse`, `Chain::parse`, `VaultId::parse` and
+/// `IdentityTrust::parse` prove (`round_trip`), run: every identity, every vault id and
+/// every chain of one to three of the test organisation's identities (accepted ones;
+/// chains up to nine from `long_chain_texts`) read back from its `text`, with the twin's
+/// `to_strings` and `actor`.
+#[test]
+#[unconfined]
+#[partial]
+fn texts_read_back_as_in_the_rust_twin() {
+    for text in identity_texts() {
+        let identity = Identity::parse(&text).unwrap();
+        let again = Identity::parse(&identity.text()).unwrap();
+        assert!(same_identity(&identity, &again), "{text}");
+        assert_eq!(identity.text(), exo_access::Identity::parse(&text).unwrap().to_string());
+    }
+    let mut chains = chain_texts();
+    chains.extend(long_chain_texts());
+    let mut read = 0;
+    for text in &chains {
+        let chain = match Chain::parse(text) {
+            Ok(chain) => chain,
+            Err(_) => continue,
+        };
+        let twin = exo_access::Chain::parse(text).unwrap();
+        let again = Chain::parse(&chain.text()).unwrap();
+        assert_eq!(again.len(), chain.len(), "{text}");
+        for i in 0..chain.len() {
+            assert!(same_identity(&chain.identities()[i], &again.identities()[i]), "{text}");
+        }
+        assert_eq!(chain.text(), twin.to_string(), "{text}");
+        assert_eq!(chain.to_strings(), twin.to_strings(), "{text}");
+        assert_eq!(chain.to_strings().join(" > "), chain.text(), "{text}");
+        assert_eq!(chain.actor().text(), twin.actor().to_string(), "{text}");
+        read += 1;
+    }
+    assert!(read > 100, "only {read} chains were read");
+    for text in vault_texts() {
+        let vault = VaultId::parse(&text).unwrap();
+        let again = VaultId::parse(&vault.text()).unwrap();
+        assert!(same_vault(&vault, &again), "{text}");
+        assert_eq!(vault.text(), exo_access::VaultId::parse(&text).unwrap().to_string());
+    }
+    for trust in [IdentityTrust::Credential, IdentityTrust::Local] {
+        assert_eq!(IdentityTrust::parse(trust.as_str()).map(|t| t.as_str()), Some(trust.as_str()));
+    }
+    for text in ["credential", "local", "Local", "credential ", "", "trusted", "loca", "locall"] {
+        assert_eq!(
+            IdentityTrust::parse(text).map(|t| t.as_str()),
+            exo_access::IdentityTrust::parse(text).map(|t| t.as_str()),
+            "{text:?}"
+        );
     }
 }
 

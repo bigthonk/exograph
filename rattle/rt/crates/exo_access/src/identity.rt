@@ -3,22 +3,25 @@
 use crate::error::{Error, Result};
 
 ghost { use Rattle.exo_access_rt.specs.Access as access };
+ghost { use Rattle.exo_access_rt.specs.Texts as texts };
+ghost { from native.List use get_elem? };
+ghost { from std.List use map };
 
 /// The `name` rule of contract 4.2: a lowercase letter or digit, then letters, digits or
 /// `-`. (`is_agent_name` in the reference's `src/store/config.rs`.)
 #[total]
-pub fn is_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() {
-        return false;
-    }
-    let first = bytes[0];
+pub fn is_name(name: &str) -> bool
+    ensures { result ≡ texts.name_ok name.now }
+{
+    let (first, rest) = match name.as_bytes().split_first() {
+        Some(parts) => parts,
+        None => return false,
+    };
     if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
         return false;
     }
-    for i in 1..bytes.len() {
-        let c = bytes[i];
-        if !(c.is_ascii_alphanumeric() || c == b'-') {
+    for c in rest {
+        if !(c.is_ascii_alphanumeric() || *c == b'-') {
             return false;
         }
     }
@@ -50,7 +53,9 @@ pub fn identity_rank(kind: IdentityKind) -> u8
 
 impl IdentityKind {
     #[total]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str
+        ensures { result.now ≡ texts.kind_text self.now }
+    {
         match self {
             IdentityKind::Person => "person",
             IdentityKind::Agent => "agent",
@@ -58,7 +63,9 @@ impl IdentityKind {
         }
     }
 
-    pub fn parse(s: &str) -> Option<IdentityKind> {
+    pub fn parse(s: &str) -> Option<IdentityKind>
+        ensures { result ≡ texts.kind_of s.now }
+    {
         if s == "person" {
             Some(IdentityKind::Person)
         } else if s == "agent" {
@@ -87,11 +94,66 @@ pub fn same_identity(a: &Identity, b: &Identity) -> bool
     identity_rank(a.kind) == identity_rank(b.kind) && a.name == b.name
 }
 
+/// The place of the first byte `sep` in `bytes`.
+#[total]
+fn byte_at(bytes: &[u8], sep: u8) -> Option<usize>
+    ensures { result ≡ texts.find_from sep 0 bytes.now }
+    ensures within { (k : ℕ) → result ≡ Some k → k < length bytes.now }
+{
+    let mut rest = bytes;
+    let mut at: usize = 0;
+    loop {
+        let (first, tail) = match rest.split_first() {
+            Some(parts) => parts,
+            None => return None,
+        };
+        if *first == sep {
+            return Some(at);
+        }
+        rest = tail;
+        at += 1;
+    }
+}
+
+/// `text.split_once(sep)` for an ASCII `sep` (`:` in an identity, `/` in a vault id).
+/// UTF-8 uses an ASCII byte for that character only, so the first byte `sep` is the
+/// first `sep`, and the text is cut there; the cut is the standard library's again
+/// (`split_once`) if a slice is refused, which a text in UTF-8 never makes it do. The
+/// clauses say what `Identity::parse` and `VaultId::parse` need: the text of an identity
+/// is cut into its kind and its name, and so is that of a named vault.
+#[total]
+pub(crate) fn split_at_byte(text: &str, sep: u8) -> Option<(&str, &str)>
+    requires { sep < 128 }
+    ensures identity {
+        sep ≡ 58 → (i : types.identity-Identity) → texts.name_ok i.name ≡ true → text.now ≡ texts.id_text i
+        → texts.split_parts result ≡ Some (texts.kind_text i.kind, i.name)
+    }
+    ensures vault {
+        sep ≡ 47 → (k : types.vault_id-VaultKind) (n : List ℕ) → texts.name_ok n ≡ true
+        → text.now ≡ texts.vault_kind_text k ++ (47 ∷ n)
+        → texts.split_parts result ≡ Some (texts.vault_kind_text k, n)
+    }
+{
+    let at = match byte_at(text.as_bytes(), sep) {
+        Some(at) => at,
+        None => return text.split_once(sep as char),
+    };
+    let kind = match text.get(..at) {
+        Some(kind) => kind,
+        None => return text.split_once(sep as char),
+    };
+    match text.get(at + 1..) {
+        Some(name) => Some((kind, name)),
+        None => text.split_once(sep as char),
+    }
+}
+
 impl Identity {
     /// An identity of `kind` named `name`. `invalid_argument` on field `identity` when
     /// the name breaks the name rule.
     pub fn new(kind: IdentityKind, name: &str) -> Result<Identity>
         ensures { (i : types.identity-Identity) → result ≡ Ok i → i ≡ access.mk_id kind name.now }
+        ensures named { texts.name_ok name.now ≡ true → result ≡ Ok (access.mk_id kind name.now) }
     {
         if !is_name(name) {
             return Err(Error::invalid(
@@ -127,9 +189,15 @@ impl Identity {
         Identity::new(IdentityKind::Team, name)
     }
 
-    /// Parses `<kind>:<name>`.
-    pub fn parse(text: &str) -> Result<Identity> {
-        let (kind, name) = match text.split_once(':') {
+    /// Parses `<kind>:<name>`. It reads back what [`Identity::text`] writes: the clause
+    /// `round_trip` says that the text of an identity whose name keeps the name rule
+    /// gives that identity.
+    pub fn parse(text: &str) -> Result<Identity>
+        ensures round_trip {
+            (i : types.identity-Identity) → texts.name_ok i.name ≡ true → text.now ≡ texts.id_text i → result ≡ Ok i
+        }
+    {
+        let (kind, name) = match split_at_byte(text, b':') {
             Some(parts) => parts,
             None => {
                 return Err(Error::invalid(
@@ -193,8 +261,13 @@ impl Identity {
     }
 
     /// `<kind>:<name>`, as the reference's `Display` writes it.
-    pub fn text(&self) -> String {
-        format!("{}:{}", self.kind.as_str(), self.name)
+    pub fn text(&self) -> String
+        ensures { result ≡ texts.id_text self.now }
+    {
+        let mut out = String::from(self.kind.as_str());
+        out.push_str(":");
+        out.push_str(self.name.as_str());
+        out
     }
 }
 
@@ -219,6 +292,7 @@ impl Chain {
     /// `invalid_argument` on field `chain` when the identities do not form a chain.
     pub fn new(identities: Vec<Identity>) -> Result<Chain>
         ensures { (c : types.identity-Chain) → result ≡ Ok c → c.ids ≡ identities }
+        ensures accepts { access.IsChain identities → texts.ok_ids result ≡ Some identities }
     {
         if identities.is_empty() {
             return Err(Error::invalid("chain", String::from("a chain names at least one identity")));
@@ -259,8 +333,35 @@ impl Chain {
         Chain::new(ids)
     }
 
-    /// Parses `a > b > c`; the spaces around `>` are optional.
-    pub fn parse(text: &str) -> Result<Chain> {
+    /// Parses `a > b > c`; the spaces around `>` are optional. It reads back what
+    /// [`Chain::text`] writes: the clause `round_trip` says that the text of a chain whose
+    /// names keep the name rule gives that chain.
+    ///
+    /// The text is cut at each `>` and each part trimmed of the ASCII whitespace at its
+    /// ends, byte by byte ([`pieces`]). When every part left is ASCII this is
+    /// `text.split('>')` with `str::trim` on each part, as the reference does; when one is
+    /// not, `trim` might take a non-ASCII space off its ends, so the text is read again by
+    /// [`Chain::parse_chars`], the reference's way.
+    pub fn parse(text: &str) -> Result<Chain>
+        ensures round_trip {
+            (ids : List types.identity-Identity) → access.IsChain ids → texts.names_ok ids ≡ true
+            → text.now ≡ texts.chain_text ids → texts.ok_ids result ≡ Some ids
+        }
+    {
+        let parts = pieces(text.as_bytes());
+        let mut identities = Vec::new();
+        for i in 0..parts.len() {
+            match read_part(parts[i].as_slice()) {
+                Some(Ok(identity)) => identities.push(identity),
+                Some(Err(e)) => return Err(e),
+                None => return Chain::parse_chars(text),
+            }
+        }
+        Chain::new(identities)
+    }
+
+    /// `parse` as the reference writes it, for a text with a part that is not ASCII.
+    fn parse_chars(text: &str) -> Result<Chain> {
         let mut identities = Vec::new();
         for part in text.split('>') {
             match Identity::parse(part.trim()) {
@@ -307,7 +408,9 @@ impl Chain {
 
     /// The identity making the call: the last one.
     #[total]
-    pub fn actor(&self) -> &Identity {
+    pub fn actor(&self) -> &Identity
+        ensures last { get_elem? self.now.ids (length self.now.ids - 1) ≡ Some result.now }
+    {
         &self.ids[self.ids.len() - 1]
     }
 
@@ -341,7 +444,9 @@ impl Chain {
     }
 
     /// Each identity as text, in order: the `chain` of an author record.
-    pub fn to_strings(&self) -> Vec<String> {
+    pub fn to_strings(&self) -> Vec<String>
+        ensures { result ≡ map texts.id_text self.now.ids }
+    {
         let mut out = Vec::with_capacity(self.ids.len());
         for identity in self.ids.as_slice() {
             out.push(identity.text());
@@ -349,14 +454,19 @@ impl Chain {
         out
     }
 
-    /// `a > b > c`, as the reference's `Display` writes it.
-    pub fn text(&self) -> String {
-        let mut out = String::new();
-        for i in 0..self.ids.len() {
-            if i > 0 {
-                out.push_str(" > ");
-            }
-            out.push_str(self.ids[i].text().as_str());
+    /// `a > b > c`, as the reference's `Display` writes it: [`Chain::to_strings`] joined
+    /// with `" > "`.
+    pub fn text(&self) -> String
+        ensures { result ≡ texts.chain_text self.now.ids }
+    {
+        let (first, rest) = match self.ids.as_slice().split_first() {
+            Some(parts) => parts,
+            None => return String::new(),
+        };
+        let mut out = first.text();
+        for identity in rest {
+            out.push_str(" > ");
+            out.push_str(identity.text().as_str());
         }
         out
     }
@@ -364,6 +474,76 @@ impl Chain {
     /// The same chain again.
     pub fn copy(&self) -> Chain {
         Chain { ids: copy_all(&self.ids) }
+    }
+}
+
+/// The parts of `text` between its `>`s, each without the ASCII whitespace at its ends
+/// (`texts.pieces`).
+#[total]
+fn pieces(text: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ texts.pieces text.now }
+{
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut gap: Vec<u8> = Vec::new();
+    let mut started = false;
+    for b in text {
+        let b = *b;
+        if b == b'>' {
+            parts.push(cur);
+            cur = Vec::new();
+            gap = Vec::new();
+            started = false;
+        } else if is_space(b) {
+            if started {
+                gap.push(b);
+            }
+        } else {
+            cur.append(&mut gap);
+            cur.push(b);
+            started = true;
+        }
+    }
+    parts.push(cur);
+    parts
+}
+
+/// `char::is_whitespace` of an ASCII byte.
+#[total]
+fn is_space(b: u8) -> bool
+    ensures { result ≡ texts.is_space b }
+{
+    (b >= 9 && b <= 13) || b == b' '
+}
+
+/// Whether every byte is ASCII.
+#[total]
+fn all_ascii(bytes: &[u8]) -> bool
+    ensures { result ≡ texts.all_ascii bytes.now }
+{
+    for b in bytes {
+        if *b >= 128 {
+            return false;
+        }
+    }
+    true
+}
+
+/// One part of a chain's text, trimmed: what `Identity::parse` makes of it, or `None`
+/// when it is not ASCII.
+#[total]
+fn read_part(part: &[u8]) -> Option<Result<Identity>>
+    ensures round_trip {
+        (i : types.identity-Identity) → texts.name_ok i.name ≡ true → part.now ≡ texts.id_text i
+        → result ≡ Some (Ok i)
+    }
+{
+    if !all_ascii(part) {
+        return None;
+    }
+    match core::str::from_utf8(part) {
+        Ok(text) => Some(Identity::parse(text)),
+        Err(_) => None,
     }
 }
 
@@ -391,14 +571,20 @@ pub enum IdentityTrust {
 impl IdentityTrust {
     /// Also the JSON form (`"credential"`, `"local"`).
     #[total]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str
+        ensures { result.now ≡ texts.trust_text self.now }
+    {
         match self {
             IdentityTrust::Credential => "credential",
             IdentityTrust::Local => "local",
         }
     }
 
-    pub fn parse(s: &str) -> Option<IdentityTrust> {
+    /// Reads back what [`IdentityTrust::as_str`] writes (`texts.trust_of`).
+    pub fn parse(s: &str) -> Option<IdentityTrust>
+        ensures { result ≡ texts.trust_of s.now }
+        ensures round_trip { (t : types.identity-IdentityTrust) → s.now ≡ texts.trust_text t → result ≡ Some t }
+    {
         if s == "credential" {
             Some(IdentityTrust::Credential)
         } else if s == "local" {

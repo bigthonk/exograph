@@ -1,0 +1,187 @@
+-- The texts of identities, chains and trusts, and the twins of their parsers
+-- (src/identity.rt): what `text`, `to_strings` and `as_str` write, and what `parse`
+-- reads back.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, ltb, not, true,
+    ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from std.List use map
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric, is_ascii_digit, is_ascii_lowercase
+from Rattle.exo_access_rt.types use
+    error-Error as Error, identity-Chain as Chain, identity-Identity as Identity,
+    identity-IdentityKind as IdentityKind, identity-IdentityTrust as IdentityTrust,
+    vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as types
+
+-- ---- The name rule of contract 4.2 (`is_name`)
+
+abbrev pub first_ok : ℕ → Bool
+first_ok c = is_ascii_lowercase c || is_ascii_digit c
+
+abbrev pub rest_ok : ℕ → Bool
+rest_ok c = is_ascii_alphanumeric c || eqb c 45
+
+abbrev pub all_rest : List ℕ → Bool
+all_rest [] = true
+all_rest (c ∷ cs) = rest_ok c && all_rest cs
+
+-- A lowercase letter or digit, then letters, digits or `-`.
+abbrev pub name_ok : List ℕ → Bool
+name_ok [] = false
+name_ok (c ∷ cs) = first_ok c && all_rest cs
+
+-- Every identity of a list has a name that keeps the rule.
+abbrev pub names_ok : List Identity → Bool
+names_ok [] = true
+names_ok (i ∷ rest) = name_ok i.name && names_ok rest
+
+-- ---- Identities
+
+-- "person", "agent", "team"
+abbrev pub kind_text : IdentityKind → List ℕ
+kind_text types.identity-IdentityKind.Person = [ 112, 101, 114, 115, 111, 110 ]
+kind_text types.identity-IdentityKind.Agent = [ 97, 103, 101, 110, 116 ]
+kind_text types.identity-IdentityKind.Team = [ 116, 101, 97, 109 ]
+
+-- `IdentityKind::parse`.
+abbrev pub kind_of : List ℕ → Option IdentityKind
+kind_of s =
+    cond (text_eq s [ 112, 101, 114, 115, 111, 110 ]) (Some types.identity-IdentityKind.Person)
+      (cond (text_eq s [ 97, 103, 101, 110, 116 ]) (Some types.identity-IdentityKind.Agent)
+        (cond (text_eq s [ 116, 101, 97, 109 ]) (Some types.identity-IdentityKind.Team) None))
+
+-- `<kind>:<name>`, as `Identity::text` writes it.
+abbrev pub id_text : Identity → List ℕ
+id_text i = kind_text i.kind ++ (58 ∷ i.name)
+
+-- `Identity::parse` gave `i`.
+abbrev pub ok_id : Result Identity Error → Option Identity
+ok_id (Ok i) = Some i
+ok_id (Err _) = None
+
+-- ---- Chains
+
+-- The texts joined with `sep`: `t1 ++ sep ++ t2 ++ sep ++ … ++ tn`. `joined_tail` is
+-- what follows the first text.
+abbrev pub joined_tail : List ℕ → List (List ℕ) → List ℕ
+joined_tail _ [] = []
+joined_tail sep (t ∷ ts) = sep ++ (t ++ joined_tail sep ts)
+
+abbrev pub joined : List ℕ → List (List ℕ) → List ℕ
+joined _ [] = []
+joined sep (t ∷ ts) = t ++ joined_tail sep ts
+
+-- " > "
+abbrev pub arrow : List ℕ
+arrow = [ 32, 62, 32 ]
+
+-- `a > b > c`, as `Chain::text` writes it: the `" > "` join of `to_strings`.
+abbrev pub chain_text : List Identity → List ℕ
+chain_text ids = joined arrow (map id_text ids)
+
+-- `Chain::parse` (or `Chain::new`) gave a chain of `ids`.
+abbrev pub ok_ids : Result Chain Error → Option (List Identity)
+ok_ids (Ok c) = Some c.ids
+ok_ids (Err _) = None
+
+-- ---- What `Chain::parse` reads: the parts between `>`, each without the whitespace at
+-- its ends.
+
+-- `char::is_whitespace` of an ASCII character: tab, line feed, vertical tab, form feed,
+-- carriage return, space.
+abbrev pub is_space : ℕ → Bool
+is_space c = (leb 9 c && leb c 13) || eqb c 32
+
+-- The parts of a text split at every `>` (62), each trimmed of the ASCII whitespace at
+-- both ends, byte by byte. `parts` are the parts done, `cur` the current part as kept so
+-- far, `gap` the whitespace after it (kept only if more of the part follows), and
+-- `started` whether the current part has begun (whitespace before it is dropped).
+abbrev pub pieces_go : List (List ℕ) → List ℕ → List ℕ → Bool → List ℕ → List (List ℕ)
+pieces_go parts cur _ _ [] = parts ++ [ cur ]
+pieces_go parts cur gap started (b ∷ rest) =
+    cond (eqb b 62) (pieces_go (parts ++ [ cur ]) [] [] false rest)
+      (cond (is_space b)
+        (cond started (pieces_go parts cur (gap ++ [ b ]) true rest) (pieces_go parts cur gap false rest))
+        (pieces_go parts ((cur ++ gap) ++ [ b ]) [] true rest))
+
+abbrev pub pieces : List ℕ → List (List ℕ)
+pieces text = pieces_go [] [] [] false text
+
+-- Every byte is ASCII.
+abbrev pub all_ascii : List ℕ → Bool
+all_ascii [] = true
+all_ascii (c ∷ cs) = ltb c 128 && all_ascii cs
+
+-- Every byte is neither whitespace nor `>`.
+abbrev pub solid : List ℕ → Bool
+solid [] = true
+solid (c ∷ cs) = not (is_space c) && not (eqb c 62) && solid cs
+
+-- ---- What `Identity::parse` reads: the parts around the first `:` (58).
+
+-- The place of the first byte `sep`, counted from `k`.
+abbrev pub find_from : ℕ → ℕ → List ℕ → Option ℕ
+find_from _ _ [] = None
+find_from sep k (b ∷ rest) = cond (eqb b sep) (Some k) (find_from sep (suc k) rest)
+
+-- The two parts `split_at_byte` returned.
+abbrev pub split_parts : Option (RefValue (List ℕ) × RefValue (List ℕ)) → Option (List ℕ × List ℕ)
+split_parts None = None
+split_parts (Some p) = Some (p.0.now, p.1.now)
+
+-- ---- Vault ids: `org`, or `<kind>/<name>` (contract 7.2)
+
+-- "org", "team", "person", "agent"
+abbrev pub vault_kind_text : VaultKind → List ℕ
+vault_kind_text types.vault_id-VaultKind.Org = [ 111, 114, 103 ]
+vault_kind_text types.vault_id-VaultKind.Team = [ 116, 101, 97, 109 ]
+vault_kind_text types.vault_id-VaultKind.Person = [ 112, 101, 114, 115, 111, 110 ]
+vault_kind_text types.vault_id-VaultKind.Agent = [ 97, 103, 101, 110, 116 ]
+
+-- `parse_kind`.
+abbrev pub vault_kind_of : List ℕ → Option VaultKind
+vault_kind_of s =
+    cond (text_eq s [ 111, 114, 103 ]) (Some types.vault_id-VaultKind.Org)
+      (cond (text_eq s [ 116, 101, 97, 109 ]) (Some types.vault_id-VaultKind.Team)
+        (cond (text_eq s [ 112, 101, 114, 115, 111, 110 ]) (Some types.vault_id-VaultKind.Person)
+          (cond (text_eq s [ 97, 103, 101, 110, 116 ]) (Some types.vault_id-VaultKind.Agent) None)))
+
+-- What `VaultId::text` writes for a vault of that kind and name.
+abbrev pub vault_text_of : VaultKind → List ℕ → List ℕ
+vault_text_of types.vault_id-VaultKind.Org _ = [ 111, 114, 103 ]
+vault_text_of types.vault_id-VaultKind.Team n = [ 116, 101, 97, 109 ] ++ (47 ∷ n)
+vault_text_of types.vault_id-VaultKind.Person n = [ 112, 101, 114, 115, 111, 110 ] ++ (47 ∷ n)
+vault_text_of types.vault_id-VaultKind.Agent n = [ 97, 103, 101, 110, 116 ] ++ (47 ∷ n)
+
+abbrev pub vault_text : VaultId → List ℕ
+vault_text v = vault_text_of v.kind v.name
+
+-- A well-formed vault id: the org vault has no name, every other one a name that keeps
+-- the name rule.
+abbrev pub vault_ok : VaultKind → List ℕ → Bool
+vault_ok types.vault_id-VaultKind.Org [] = true
+vault_ok types.vault_id-VaultKind.Org (_ ∷ _) = false
+vault_ok types.vault_id-VaultKind.Team n = name_ok n
+vault_ok types.vault_id-VaultKind.Person n = name_ok n
+vault_ok types.vault_id-VaultKind.Agent n = name_ok n
+
+-- `VaultId::parse` gave `v`.
+abbrev pub ok_vault : Result VaultId Error → Option VaultId
+ok_vault (Ok v) = Some v
+ok_vault (Err _) = None
+
+-- ---- Trust
+
+-- "credential", "local"
+abbrev pub trust_text : IdentityTrust → List ℕ
+trust_text types.identity-IdentityTrust.Credential = [ 99, 114, 101, 100, 101, 110, 116, 105, 97, 108 ]
+trust_text types.identity-IdentityTrust.Local = [ 108, 111, 99, 97, 108 ]
+
+-- `IdentityTrust::parse`.
+abbrev pub trust_of : List ℕ → Option IdentityTrust
+trust_of s =
+    cond (text_eq s [ 99, 114, 101, 100, 101, 110, 116, 105, 97, 108 ]) (Some types.identity-IdentityTrust.Credential)
+      (cond (text_eq s [ 108, 111, 99, 97, 108 ]) (Some types.identity-IdentityTrust.Local) None)
