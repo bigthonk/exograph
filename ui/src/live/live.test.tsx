@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
 import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
@@ -409,6 +409,14 @@ describe('the live trace drawer', () => {
   });
 
   describe('the session chosen in the drawer', () => {
+    // The steps below are of 2026-12-21: "today", so their options show no date.
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-21T12:00:00Z'), toFake: ['Date'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     const ada = (seq: number, t: string) =>
       finishedCall({
         seq,
@@ -719,6 +727,22 @@ describe('the live trace drawer', () => {
       expect(options.slice(1).sort()).toEqual([
         expect.stringMatching(/ · …aaaa$/),
         expect.stringMatching(/ · …bbbb$/),
+      ]);
+    });
+
+    it('dates a session that started on another day', async () => {
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onEvent(
+            finishedCall({ seq: 1, t: '2026-12-20T10:00:00Z', session: 'old', tool: 'search' }),
+          );
+          handlers.onOpen();
+        },
+      };
+      const { chooser } = await openDrawer(source);
+      expect([...chooser.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+        'Follow the latest',
+        'cursor-ada · from 2026-12-20 10:00:00',
       ]);
     });
 
