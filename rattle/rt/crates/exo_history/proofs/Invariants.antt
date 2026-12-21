@@ -20,8 +20,11 @@ from Rattle.exo_history_rt.crate.given use
     owners-owning_rule-given,
     model-impl-Strings-find-given, model-find_change-given, model-impl-Index-symkey-given,
     model-change_bound-given, model-touch_bound-given, model-contrib_bound-given, model-attr_bound-given,
-    codec-fnv1a-given, codec-read_commits-given, gitload-find_in-given
+    codec-fnv1a-given, codec-read_commits-given, gitload-find_in-given,
+    notes-find_signal-given, notes-find_path-given, notes-find_in_sorted-given, notes-sorted_distinct-given,
+    notes-parse_u32-given, notes-note_ranges-given
 from Rattle.exo_history_rt.specs.Codec use fnv, fnv_from
+from Rattle.exo_history_rt.specs.Notes use Inside
 from Rattle.exo_history_rt.specs.Owners use row_count
 from RattleGenerated.Prelude use cond, eqb
 from Rattle.exo_history_rt.specs.Glob use NoStar, Segments
@@ -454,4 +457,42 @@ abbrev pub gitload-find_in {𝓁} : gitload-find_in-given {𝓁, _}
 gitload-find_in = record {
   halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.seen.now);
   halve-measure = λ now. now.hi - now.lo;
+}
+
+-- ---- git-ai notes (src/notes.rt)
+
+abbrev pub notes-find_signal {𝓁} : notes-find_signal-given {𝓁, _}
+notes-find_signal = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.sorted.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub notes-find_path {𝓁} : notes-find_path-given {𝓁, _}
+notes-find_path = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.sorted.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub notes-find_in_sorted {𝓁} : notes-find_in_sorted-given {𝓁, _}
+notes-find_in_sorted = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.sorted.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub notes-sorted_distinct {𝓁} : notes-sorted_distinct-given {𝓁, _}
+notes-sorted_distinct = record {
+  each = λ now. now.i ≤ length now.given.now;
+  each-measure = λ now. length now.given - now.i;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub notes-parse_u32 {𝓁} : notes-parse_u32-given {𝓁, _}
+notes-parse_u32 = record {
+  digits = λ now. now.value ≤ 4294967295;
+}
+
+abbrev pub notes-note_ranges {𝓁} : notes-note_ranges-given {𝓁, _}
+notes-note_ranges = record {
+  rows = λ now. Inside now.paths now.contribs now.out × (length now.out ≤ 100000);
 }

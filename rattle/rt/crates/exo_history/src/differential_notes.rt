@@ -1,0 +1,375 @@
+//! Differential tests of the git-ai notes reader: this crate's `notes` and the twin's
+//! give the same note, range list and commit on the same input. The inputs are the
+//! twin's own fixtures, hand-picked edge cases (line ends, quoting, Unicode space,
+//! duplicate and misfiled records, ties between entries, the range cap) and random
+//! notes built from the pieces the reader splits, trims and looks up.
+
+#![dialect(Rust)]
+
+use crate::tests::Rng;
+
+/// The twin's fixture note, with every record kind and a quoted path.
+const NOTE: &str = r#"src/price.rs
+  s_c9883b05a2487d::t_9f8e7d6c5b4a32 1-10,15-20
+  s_c9883b05a2487d::t_0000000000000a 30
+  h_31dce776f88375 11-14
+"docs/a file.md"
+  abcd1234abcd1234 3,5-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.2.3",
+  "base_commit_sha": "0123456789abcdef0123456789abcdef01234567",
+  "sessions": {
+    "s_c9883b05a2487d": {
+      "agent_id": { "tool": "cursor", "id": "6ef2299e", "model": "claude-sonnet-4-5" },
+      "human_author": "dev@example.test"
+    }
+  },
+  "humans": { "h_31dce776f88375": { "author": "Dev Fixture <dev@example.test>" } },
+  "prompts": {
+    "abcd1234abcd1234": {
+      "agent_id": { "tool": "copilot", "id": "x", "model": "gpt-4" },
+      "human_author": "Dev Fixture <dev@example.test>",
+      "total_additions": 25, "total_deletions": 5, "accepted_lines": 20, "overriden_lines": 0
+    }
+  }
+}
+"#;
+
+/// Metadata holding one session, as the twin's size tests use.
+const META: &str = "---\n{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_1\":{\"agent_id\":{\"tool\":\"x\"}}}}\n";
+
+#[unconfined]
+#[partial]
+fn same_signal(ours: &crate::contrib::Signal, theirs: &exo_history::contrib::Signal) -> bool {
+    ours.kind.code() == theirs.kind.code()
+        && ours.name == theirs.name
+        && ours.email == theirs.email
+        && ours.tool == theirs.tool
+        && ours.model == theirs.model
+        && ours.signal == theirs.signal
+        && ours.tier == theirs.tier
+}
+
+/// Both crates read `bytes` to the same note; returns how many ranges it has.
+#[unconfined]
+#[partial]
+fn same_note(bytes: &[u8]) -> usize {
+    let ours = crate::notes::parse_note(bytes);
+    let theirs = exo_history::notes::parse_note(bytes);
+    let shown = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).into_owned();
+    assert_eq!(ours.contribs.len(), theirs.contribs.len(), "contributors of {shown:?}");
+    for (a, b) in ours.contribs.iter().zip(theirs.contribs.iter()) {
+        assert!(same_signal(a, b), "contributor {a:?} against {b:?} in {shown:?}");
+    }
+    assert_eq!(ours.paths, theirs.paths, "paths of {shown:?}");
+    assert_eq!(ours.ranges.len(), theirs.ranges.len(), "ranges of {shown:?}");
+    for (a, b) in ours.ranges.iter().zip(theirs.ranges.iter()) {
+        assert_eq!(
+            (a.path, a.start_line, a.end_line, a.contrib),
+            (b.path, b.start_line, b.end_line, b.contrib),
+            "range in {shown:?}"
+        );
+        assert_eq!(ours.path_of(a), theirs.path_of(b));
+    }
+    // A range naming no path reads as the empty path in both.
+    let stray = crate::notes::NoteRange { path: u32::MAX, start_line: 1, end_line: 1, contrib: 0 };
+    let twin_stray = exo_history::notes::NoteRange { path: u32::MAX, start_line: 1, end_line: 1, contrib: 0 };
+    assert_eq!(ours.path_of(&stray), theirs.path_of(&twin_stray));
+    ours.ranges.len()
+}
+
+#[unconfined]
+#[partial]
+fn same_ranges(text: &str) {
+    assert_eq!(crate::notes::parse_ranges(text), exo_history::notes::parse_ranges(text), "{text:?}");
+}
+
+#[unconfined]
+#[partial]
+fn same_commit(path: &str) -> bool {
+    let ours = crate::notes::annotated_commit(path).map(|id| id.to_hex());
+    let theirs = exo_history::notes::annotated_commit(path).map(|id| id.to_hex());
+    assert_eq!(ours, theirs, "{path:?}");
+    ours.is_some()
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn the_twins_fixtures_read_the_same() {
+    assert_eq!(same_note(NOTE.as_bytes()), 6);
+    let fixtures: [&[u8]; 9] = [
+        br#"a.rs
+  s_aaaaaaaaaaaaaa::t_1 1-2
+  s_bbbbbbbbbbbbbb::t_2 3-4
+---
+{"schema_version":"authorship/3.0.0","base_commit_sha":"","prompts":{},
+ "sessions":{"s_aaaaaaaaaaaaaa":{"agent_id":{"tool":"claude","id":"1","model":"m"}},
+             "s_bbbbbbbbbbbbbb":{"agent_id":{"tool":"claude","id":"2","model":"m"}}}}
+"#,
+        br#"---
+{"schema_version":"authorship/3.0.0","base_commit_sha":"","prompts":{},
+ "sessions":{"s_aaaaaaaaaaaaaa":{"agent_id":{"tool":"codex","id":"1","model":"gpt-5"}}}}"#,
+        b"---\n{\"schema_version\":\"authorship/3.0.0\",\"base_commit_sha\":\"\",\"prompts\":{}}\n",
+        b"a.rs\n  s_missing::t_1 1\n  h_missing 2\n  feedfacefeedface 3\n---\n{\"schema_version\":\"authorship/3.0.0\"}\n",
+        b"a.rs\n  h_x 5-9\n  k1 5-6\n---\n{\"schema_version\":\"authorship/3.0.0\"}\n",
+        b"  orphan 1-2\n\n\"\"\n  k 1\nb.rs\n  lonely\n  k\t7\n---\n\
+          {\"schema_version\":\"authorship/3.0.0\",\"sessions\":[],\"humans\":{\"h_1\":7},\
+           \"prompts\":{\"k\":{\"agent_id\":\"cursor\"}}}\n",
+        b"model: example/model-1\n",
+        b"",
+        b"\xff\xfe\x00binary",
+    ];
+    for bytes in fixtures {
+        same_note(bytes);
+    }
+    for bytes in [
+        &b"---\n"[..],
+        b"---\nnot json\n",
+        b"---\n[1, 2]\n",
+        b"---\n{\"schema_version\": 3}\n",
+        b"---\n{\"schema_version\": \"something/1\"}\n",
+        b"a.rs\n  k 1\n{\"schema_version\":\"authorship/3.0.0\"}\n",
+    ] {
+        same_note(bytes);
+    }
+    let ours = crate::notes::unread_note();
+    let theirs = exo_history::notes::unread_note();
+    assert_eq!(ours.contribs.len(), 1);
+    assert!(same_signal(&ours.contribs[0], &theirs.contribs[0]));
+    assert!(ours.paths.is_empty() && ours.ranges.is_empty() && theirs.ranges.is_empty());
+    assert_eq!(crate::notes::NOTE_TIER, exo_history::notes::NOTE_TIER);
+    assert_eq!(crate::notes::NOTE_MAX_BYTES, exo_history::notes::NOTE_MAX_BYTES);
+    assert_eq!(crate::notes::NOTE_MAX_RANGES, exo_history::notes::NOTE_MAX_RANGES);
+    assert_eq!(crate::notes::NOTE_MAX_PATH_BYTES, exo_history::notes::NOTE_MAX_PATH_BYTES);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn edge_cases_read_the_same() {
+    let cases: [&str; 27] = [
+        // Windows line ends, and a `\r` that is not before a `\n`.
+        "a.rs\r\n  h_1 1-2\r\n---\r\n{\"schema_version\":\"authorship/3.0.0\"}\r\n",
+        "a.rs\r\n  h_1 1-2\r---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // Quotes: a pair, a lone one, one side only, an empty pair, quotes inside.
+        "\"\n  h_1 1\n\"a\n  h_1 2\nb\"\n  h_1 3\n\"\"\n  h_1 4\n\"c\"d\"\n  h_1 5\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        "  \"x y\"  \n  h_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // Unicode space around words and inside an entry line.
+        "\u{a0}a.rs\u{2003}\n\u{2003}h_1\u{a0}1-3\n\t h_2 \u{3000} 4,5 extra\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        "a.rs\n\u{a0}h_1 9\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // Ties at one first line: the least last line, then the least contributor.
+        "a.rs\n  h_b 5-9\n  h_a 5-9\n  k 5-9\n  s_z 5-7\n  h_c 5-7\n---\n{\"schema_version\":\"authorship/3.0.0\",\
+         \"humans\":{\"h_a\":{\"author\":\"Zed <z@x>\"},\"h_b\":{\"author\":\"Amy <a@x>\"},\"h_c\":{\"author\":\"amy\"}},\
+         \"prompts\":{\"k\":{\"agent_id\":{\"tool\":\"t\"}}}}",
+        // The same path twice, quoted and not, and the same range twice.
+        "a.rs\n  h_1 1-2,1-2,1-3\n\"a.rs\"\n  h_1 1-2,4\nb.rs\n  h_1 1\na.rs\n  h_1 0-1\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // Records misfiled under the wrong map, non-object records and maps, duplicate keys.
+        "a.rs\n  s_1 1\n  h_1 2\n---\n{\"schema_version\":\"authorship/3.0.0\",\
+         \"humans\":{\"s_1\":{\"author\":\"X <x@y>\"}},\"sessions\":{\"h_1\":{\"agent_id\":{\"tool\":\"t\"}}}}",
+        "a.rs\n  s_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_1\":5,\"s_2\":null,\"s_3\":[1]}}",
+        "a.rs\n  s_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_1\":{\"agent_id\":{\"tool\":\"a\"}},\
+         \"s_1\":{\"agent_id\":{\"tool\":\"b\"}}}}",
+        "a.rs\n  h_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"schema_version\":\"other/1\"}",
+        "a.rs\n  h_1 1\n---\n{\"schema_version\":\"other/1\",\"schema_version\":\"authorship/3.0.0\"}",
+        "---\n{\"schema_version\":\"authorship/\",\"sessions\":\"no\",\"humans\":[],\"prompts\":7}",
+        // Text fields: blank, padded, not strings, a person without an address.
+        "a.rs\n  h_1 1\n  h_2 2\n  h_3 3\n  h_4 4\n---\n{\"schema_version\":\"authorship/3.0.0\",\"humans\":{\
+         \"h_1\":{\"author\":\"  \"},\"h_2\":{\"author\":\"  Ann Lee  \"},\"h_3\":{\"author\":7},\
+         \"h_4\":{\"author\":\" <only@addr> \"}}}",
+        "a.rs\n  s_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_1\":{\"agent_id\":{\
+         \"tool\":\" cursor \",\"model\":\"\\t\"}}}}",
+        "a.rs\n  s_1::t::u 1\n  s_1:: 2\n  s_ 3\n  s_::x 4\n---\n{\"schema_version\":\"authorship/3.0.0\",\
+         \"sessions\":{\"s_1\":{\"agent_id\":{\"tool\":\"one\"}},\"s_\":{\"agent_id\":{\"tool\":\"none\"}}}}",
+        // Ranges: signs, spaces, overflow, zero, backwards.
+        "a.rs\n  h_1 +3,+4-+5,++6,+,4294967295,4294967296,0-0, 7 - 9 ,9-7\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // The divider: padded, doubled, first, last, inside the metadata.
+        "a.rs\n  h_1 1\n --- \n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        "---\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        "a.rs\n  h_1 1\n---",
+        "a.rs\n  h_1 1\n---\n{\"schema_version\":\n\"authorship/3.0.0\"\n}\n---\n",
+        "a.rs\n  h_1 1\n---\n\n\n{\"schema_version\":\"authorship/3.0.0\"}\n\n",
+        // Entry lines with one word, with tabs, before any path.
+        "  h_1 1\n\ta.rs\n  h_1 2\na.rs\n  h_1\n\th_1\t3\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        // Non-ASCII paths and keys, sorted by bytes.
+        "\u{e9}.rs\n  h_\u{e9} 1\nz.rs\n  h_z 1\nA.rs\n  h_A 1\n---\n{\"schema_version\":\"authorship/3.0.0\"}",
+        "a.rs\n  k 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"prompts\":{\"k\":{\"agent_id\":{\"tool\":\"\u{e9}\",\"model\":\"m\"}}}}",
+        "a.rs\n  h_1 1\n---\n  {\"schema_version\":\"authorship/3.0.0\"}  ",
+    ];
+    for case in cases {
+        same_note(case.as_bytes());
+    }
+    // Invalid UTF-8 in a path, a key and the metadata: replaced by U+FFFD in both.
+    same_note(b"a\xff.rs\n  h_\xfe 1\n---\n{\"schema_version\":\"authorship/3.0.0\"}");
+    same_note(b"a.rs\n  h_1 1\n---\n{\"schema_version\":\"authorship/3.0.0\",\"humans\":{\"h_1\":{\"author\":\"\xc3\"}}}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn the_size_caps_read_the_same() {
+    // At the byte cap and one past it.
+    let mut at_cap = String::from("a.rs\n  h_1 1\n");
+    at_cap.push_str(META);
+    while at_cap.len() < crate::notes::NOTE_MAX_BYTES as usize {
+        at_cap.push(' ');
+    }
+    assert_eq!(same_note(at_cap.as_bytes()), 1);
+    at_cap.push(' ');
+    assert_eq!(same_note(at_cap.as_bytes()), 0);
+    // Paths at and past the path cap.
+    let path = "p".repeat(crate::notes::NOTE_MAX_PATH_BYTES);
+    let long = "q".repeat(crate::notes::NOTE_MAX_PATH_BYTES + 1);
+    assert_eq!(same_note(format!("{path}\n  s_1 1,1,1\n{long}\n  s_1 2\nb.rs\n  s_1 3\n{META}").as_bytes()), 2);
+    // The range cap: the first NOTE_MAX_RANGES keys to arrive are kept, and a kept key
+    // still takes a better range that arrives after the cap is reached.
+    let cap = crate::notes::NOTE_MAX_RANGES as u32;
+    let pieces: Vec<String> = (1..=cap + 5_000).map(|n| format!("{n}-{}", n + 3)).collect();
+    let note = format!(
+        "b.rs\n  s_1 {}\na.rs\n  s_1 7\n\"b.rs\"\n  s_1 1-1,{}-{}\n  h_x 2-4\n{META}",
+        pieces.join(","),
+        cap,
+        cap,
+    );
+    assert_eq!(same_note(note.as_bytes()), crate::notes::NOTE_MAX_RANGES);
+    let ours = crate::notes::parse_note(note.as_bytes());
+    assert_eq!((ours.ranges[0].start_line, ours.ranges[0].end_line), (1, 1));
+    assert_eq!(ours.paths, ["b.rs"], "a.rs arrived after the cap");
+}
+
+/// Pieces random note bodies are made of.
+const PATHS: [&str; 10] = ["a.rs", "\"a.rs\"", "b/c.rs", "\"d e.md\"", "\u{e9}", "\"", "\"\"", " a.rs ", "Z", "\t"];
+const KEYS: [&str; 12] = [
+    "s_1", "s_1::t_1", "s_2::t_9", "s_3", "h_1", "h_2", "h_9", "k1", "k2", "feedface", "s_", "h_",
+];
+const RANGE_PIECES: [&str; 16] = ["1", "2", "3", "9", "10", "0", "-", ",", "+", " ", "4294967295", "99999999999", "x", "-1", "5-5", ""];
+const METAS: [&str; 6] = [
+    "{\"schema_version\":\"authorship/3.0.0\"}",
+    "{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_1\":{\"agent_id\":{\"tool\":\"cursor\",\"model\":\"m\"}},\
+     \"s_2\":{\"agent_id\":{\"tool\":\"cursor\",\"model\":\"m\"}},\"s_3\":{\"agent_id\":{\"tool\":\"aider\"}}},\
+     \"humans\":{\"h_1\":{\"author\":\"Ann <ann@x>\"},\"h_2\":{\"author\":\"ann@x\"}},\
+     \"prompts\":{\"k1\":{\"agent_id\":{\"tool\":\"copilot\",\"model\":\"gpt-4\"}},\"k2\":{}}}",
+    "{\"schema_version\":\"authorship/3.0.0\",\"humans\":{\"h_1\":{\"author\":\"Bob\"},\"h_9\":{\"author\":\"Ann <ann@x>\"}}}",
+    "{\"schema_version\":\"authorship/2\",\"sessions\":{\"s_1\":{},\"s_3\":{\"agent_id\":7}},\"prompts\":{\"feedface\":{\"agent_id\":{\"model\":\"z\"}}}}",
+    "{\"schema_version\":\"v3\"}",
+    "{\"schema_version\":\"authorship/3.0.0\",\"humans\":{\"h_1\":{\"author\":\"Ann <ann@x>\"}},\"sessions\":{\"s_1\":{\"agent_id\":{\"tool\":\"x\"}}}",
+];
+
+#[partial]
+fn random_ranges(rng: &mut Rng) -> String {
+    let mut out = String::new();
+    if rng.below(2) == 0 {
+        // A well-formed list, so that ranges collide at their first lines.
+        for i in 0..1 + rng.below(4) {
+            if i > 0 {
+                out.push(',');
+            }
+            let first = 1 + rng.below(6);
+            out.push_str(&first.to_string());
+            if rng.below(2) == 0 {
+                out.push('-');
+                out.push_str(&(first + rng.below(4)).to_string());
+            }
+        }
+        return out;
+    }
+    for _ in 0..rng.below(8) {
+        out.push_str(RANGE_PIECES[rng.below(RANGE_PIECES.len())]);
+    }
+    out
+}
+
+#[partial]
+fn random_note(rng: &mut Rng) -> String {
+    let mut out = String::new();
+    for _ in 0..rng.below(12) {
+        match rng.below(6) {
+            0 | 1 => out.push_str(PATHS[rng.below(PATHS.len())]),
+            5 => out.push_str(["", " ", "\t", "\u{a0}"][rng.below(4)]),
+            _ => {
+                out.push_str(["  ", "\t", " ", "\u{2003}"][rng.below(4)]);
+                out.push_str(KEYS[rng.below(KEYS.len())]);
+                out.push_str([" ", "\t", "  "][rng.below(3)]);
+                out.push_str(&random_ranges(rng));
+                if rng.below(5) == 0 {
+                    out.push_str(" trailing words");
+                }
+            }
+        }
+        out.push_str(if rng.below(6) == 0 { "\r\n" } else { "\n" });
+    }
+    if rng.below(12) != 0 {
+        out.push_str("---\n");
+    }
+    out.push_str(METAS[rng.below(METAS.len())]);
+    out
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn random_notes_read_the_same() {
+    let mut rng = Rng(0x6e6f_7465);
+    let mut ranges = 0;
+    for _ in 0..4_000 {
+        let note = random_note(&mut rng);
+        ranges += same_note(note.as_bytes());
+        same_ranges(&random_ranges(&mut rng));
+    }
+    assert!(ranges > 1_000, "the random notes have ranges: {ranges}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn range_lists_read_the_same() {
+    for text in [
+        "1-10,15-20,33", "0,5-3,x,7-,-2, 9 ,4-4", "", "99999999999999999999", "+3,+4-+5,++6,+", ",,,", "1-2-3",
+        "\u{a0}4\u{a0}", "\u{2003}5-6", "4294967295", "4294967296", "1 -2", "01-002", "-", "1-", "٣",
+    ] {
+        same_ranges(text);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn notes_tree_paths_name_the_same_commits() {
+    let hex = "0123456789abcdef0123456789abcdef01234567";
+    let sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut named = 0;
+    for path in [
+        String::from(hex),
+        format!("{}/{}", &hex[..2], &hex[2..]),
+        format!("{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]),
+        format!("/{hex}/"),
+        format!("{}//{}", &hex[..2], &hex[2..]),
+        String::from("README"),
+        hex.to_uppercase(),
+        String::from(&hex[..39]),
+        format!("{hex}0"),
+        String::from(sha256),
+        format!("{}/{}", &sha256[..2], &sha256[2..]),
+        format!("{}g", &hex[..39]),
+        format!("{}\u{e9}", &hex[..38]),
+        String::new(),
+        String::from("/"),
+    ] {
+        if same_commit(&path) {
+            named += 1;
+        }
+    }
+    assert_eq!(named, 7);
+    let mut rng = Rng(0x0041_6e6f);
+    for _ in 0..2_000 {
+        let mut path = String::new();
+        let len = [39, 40, 41, 63, 64, 65][rng.below(6)];
+        for _ in 0..len {
+            let alphabet = if rng.below(8) == 0 { 18 } else { 16 };
+            path.push(b"0123456789abcdefA/"[rng.below(alphabet)] as char);
+        }
+        same_commit(&path);
+    }
+}

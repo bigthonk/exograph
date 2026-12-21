@@ -10,26 +10,28 @@ from native.List use get_elem?, get_elem?-eq-none, length-set
 from std.List use append-nil, append_assoc
 from std.Path use subst, sym
 from Rattle.exo_history_rt.specs.Order use Sorted, compare, mem
+from Rattle.exo_history_rt.specs.Notes use Inside
 from Rattle.exo_history_rt.crate.needs use
     order-place-loop-lo-init-goal, order-place-loop-lo-preserved-goal,
     order-insert_sorted-returns-clause-sorted-goal, order-insert_sorted-returns-clause-members-goal,
     order-stamp_at-returns-goal, order-holds_at-returns-clause-missing-goal,
     order-insert_new-returns-then-holds_at-clause-members-goal, order-insert_new-returns-clause-sorted-goal,
-    order-insert_new-returns-clause-members-goal, codec-decode-returns-2-goal
+    order-insert_new-returns-clause-members-goal, codec-decode-returns-2-goal,
+    notes-push_range-returns-goal
 
 pub mod Facts
 pub mod Signals
 pub mod Text
 
 from Rattle.exo_history_rt.crate.proofs.Signals use each_snoc
-from Rattle.exo_history_rt.crate.proofs.Text use no_star_append, segments-snoc
+from Rattle.exo_history_rt.crate.proofs.Text use inside-snoc, no_star_append, segments-snoc
 from Rattle.exo_history_rt.crate.proofs.Facts use
     absent, compare_equal, compare_total, mem_at, mem_inserted, sorted_insert, unseen_set
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
 from native.Bool use eqb-eq-true_iff
 from RattleGenerated.Prelude use eqb, true, false
 
-pub ruleset default_tactic = (auto, with_lists, append-nil, append_assoc, unseen_set, length-set, each_snoc, segments-snoc, no_star_append)
+pub ruleset default_tactic = (auto, with_lists, append-nil, append_assoc, unseen_set, length-set, each_snoc, segments-snoc, no_star_append, inside-snoc)
 
 pub order-place-loop-lo-init {𝓁} : order-place-loop-lo-init-goal {𝓁}
 order-place-loop-lo-init known =
@@ -171,3 +173,9 @@ pub codec-decode-returns-2 {𝓁} : codec-decode-returns-2-goal {𝓁}
 codec-decode-returns-2 known i e =
     let rows = known.read_commits-commits.ensures.value known.in_ok-commits.field-0 known.in_ok-commits.is in
     grind only (rows, e)
+
+pub notes-push_range-returns {𝓁} : notes-push_range-returns-goal {𝓁}
+notes-push_range-returns known = λ inv.
+    let push = known.push.ensures.value in
+    subst (λ l. Inside known.args.paths known.args.contribs l) (sym push)
+      (inside-snoc known.args.paths known.args.contribs _ known.args.range inv known.requires)

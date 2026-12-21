@@ -30,24 +30,25 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `model.rt`: `PARSER_SET`, `AI_NOTES_REF`, `DEFAULT_MAX_TEXT_BYTES`, `Strings` (`len`, `is_empty`, `get`, `push`, and `find`), `People`, `ChangeStatus`, `ChangeRow`, `SymKey`, `Touch` (`letter`, `code`, `from_code`), `TouchRow`, `ContribRow`, `AttrRow`, `NoteRows`, `Index` (`new`, `head`, `commit_seq`, `parents_of`, `changes_of`, `change_at`, `touches_of`, `trailers_of`, `note_contribs_of`, `attrs_of`, `symkey`, `cmp_symkeys`) | `model.rs` | The index's rows, the string pool and the lookups by commit |
 | `codec.rt`: `FORMAT_VERSION`, `CodecError` (`message`), `encode`, `decode`, `fnv1a` | `codec.rs` (with `exo_text::run::fnv1a`) | The index as bytes, the same bytes as the twin's, and every check of `decode` |
 | `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`) | `postings.rs` | The commits of a path or a symbol as sorted-run postings |
+| `notes.rt`: `NOTE_TIER`, `NOTE_MAX_BYTES`, `NOTE_MAX_RANGES`, `NOTE_MAX_PATH_BYTES`, `NoteRange`, `ParsedNote` (`path_of`), `unread_note`, `parse_ranges`, `parse_note`, `annotated_commit` | `notes.rs` | Git AI authorship notes (`refs/notes/ai`, version 3): contributors and line ranges, with the JSON read by `exo_json_rt` |
 
 `CommitRow` keeps the three fields the walks read.
 
 ## Port status
 
 Ported so far: the commit graph and walks (PR #50), the text parsers (PR #82), the
-model's rows, the codec and the postings (PR #109), and `gitload` on `exo_git_rt` (this
-PR): about 95 of the twin's 146 public functions. Still to come, one PR at a time:
+model's rows, the codec and the postings (PR #109), `gitload` on `exo_git_rt` (PR #128),
+and the git-ai notes (this PR, reading JSON with `exo_json_rt`,
+`//rt/crates/exo_json:exo_json_rt`): about 100 of the twin's 146 public functions. Still
+to come, one PR at a time:
 
-- `notes.rs` (the git-ai notes), and the rest of `ingest.rs` and `delta.rs` that fills
-  the rows ported here (changes, symbol touches, trailer and note rows, `refresh_notes`);
+- the rest of `ingest.rs` and `delta.rs` that fills the rows ported here (changes,
+  symbol touches, trailer and note rows, `refresh_notes`);
 - the queries over the walks: `log`, `commit`, `signals`, `activity`, `churn`,
-  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`;
-- `notes.rs`, whose JSON is read with `exo_json_rt` (`//rt/crates/exo_json:exo_json_rt`,
-  total, with contracts): any rt crate already on main may be a dependency.
+  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`.
 
 `gitload` reads repositories with `exo_git_rt` (`//rt/crates/exo_git:exo_git_rt`), and
-the change rows use its `ChangeStatus` (this PR). Ids stay this crate's `oid::Oid`, a
+the change rows use its `ChangeStatus` (PR #128). Ids stay this crate's `oid::Oid`, a
 33-byte key, and `from_git`/`to_git` (total) convert at the edge: `exo_git_rt::Oid` has
 private fields, no `Ord`, and no clause about its bytes beyond their length, so the
 order proofs here (`oid_cmp` is `text_cmp` on the key) could not be stated over it
@@ -159,6 +160,22 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
   `Touch::from_code` are defined on every code they write.
 - **The row lookups** (`change_bound` and the others) return a position within the rows.
 
+### The git-ai notes
+
+`notes.rt` is total too: `parse_note` reads any bytes (not UTF-8, not JSON, at the size
+cap, with paths and range lists of any length) without a panic, an overflow or an index
+out of bounds. With one hand answer (`proofs/Lib.antt`, `notes-push_range-returns`, by
+the lemma `inside-snoc`) and loop invariants, it also proves:
+
+- **Every range of a parsed note names a path and a contributor of that note**
+  (`specs.Notes.Inside (length paths) (length contribs) ranges`), so `path_of` of a
+  range `parse_note` returns never falls back to the empty path.
+- **A note has at most `NOTE_MAX_RANGES` ranges** (`length ranges ≤ 100000`).
+- **A range read starts at line 1 or later and does not run backwards**: `parse_piece`
+  returns `(first, last)` only with `1 ≤ first ≤ last`.
+- **The halving searches** (`find_signal`, `find_path`) return a position within the
+  sorted list they search.
+
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
@@ -199,8 +216,14 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
   So `Index::commit_seq` and the other binary searches are proved safe on a decoded
   index but not proved to find every row; `by_oid` from `ingest` has its contract, a
   decoded one is checked at run time only.
+- **`parse_note` has no functional spec** beyond the clauses above: which contributors
+  and ranges a note gives, that `contribs` and `paths` are sorted with no repeats, and
+  that of two entries starting at one line the twin's choice is kept are tested against
+  the twin, not proved. `parse_ranges` has no clause (its pieces are `parse_piece`'s,
+  but no clause carries that through the loop), and neither does `annotated_commit`.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
-  `src/tests_text.rt`, `src/differential_text.rt` and `src/differential_codec.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
+  `src/tests_text.rt`, `src/differential_text.rt`, `src/differential_codec.rt` and
+  `src/differential_notes.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -269,12 +292,24 @@ except where a point below names an input on which they differ.
 - **Postings** are returned as `Postings { ids, entries }`, the parts of the twin's
   `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty), so that this
   crate does not depend on `exo_text`; `encoded_len` is not ported.
+- **Notes**: the twin keeps a `HashMap` from (path, first line) to the entry kept, and
+  `HashMap`s naming each path and contributor once. Here the paths and contributors are
+  lists with a second list of their positions in sorted order, searched by halving, and
+  every range piece is collected as (path, first line, arrival, last line,
+  contributor), sorted, and grouped by key once all are read: a key is kept when it is
+  among the first `NOTE_MAX_RANGES` keys to arrive, and holds its least (last line,
+  contributor) of all its pieces, which is what the twin's map ends up holding. Memory
+  is proportional to the pieces read, not to the distinct keys as in the twin (a note
+  is at most `NOTE_MAX_BYTES`, so at most about two million pieces). `str::split(',')`,
+  `split_whitespace` and the quote stripping are written out over bytes and `get`, and
+  `annotated_commit` returns an `exo_git_rt::Oid`. `NoteRange` is `Copy` and has no
+  `Ord` (the ranges are sorted as tuples), and `ParsedNote` has no `Default`.
 - **`RefStats` has no `skipped`**: it counts commits whose changes were not read, and
   the ingest that reads changes is still to come (the rows and their codec are here).
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 68 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 74 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -382,6 +417,26 @@ Planting two bugs in `decode` (a broken string named before an earlier repeat, a
 4 accepted) failed 2 tests, both differential (`resealed_damage_gets_the_twins_answer`
 and `rows_that_contradict_one_another_are_named_as_the_twin_names_them`).
 
+- `src/differential_notes.rt` (6), against the twin's `notes.rs`: the twin's fixtures
+  (every record kind, two sessions of one tool, a session with no lines, a note with no
+  records, keys the metadata lacks, ties at one line, odd shapes, and the nine
+  unrecognised inputs), 29 more edge cases (Windows line ends and a lone `\r`, every
+  quoting of a path, Unicode space around and inside entries, ties broken by last line
+  and then by contributor, one path written twice, records filed under the wrong map,
+  records that are not objects, duplicate JSON keys, blank, padded and non-string text
+  fields, session keys with several `::`, signs, overflow and spaces in ranges, the
+  divider padded, doubled or last, and invalid UTF-8 in a path, a key and the
+  metadata), the byte cap (at it and one past), the path cap, and the range cap (100,000
+  keys kept of 105,000, a better range for a kept key arriving after the cap, a path
+  first named after it), then 4,000 random notes built from paths, keys, range pieces
+  and six metadata objects, comparing contributors, paths, ranges and `path_of`;
+  `parse_ranges` on 4,016 lists; and `annotated_commit` on 15 fixed paths and 2,000
+  random ones (fan-out levels, capitals, SHA-256 lengths), as hex.
+
+Planting three bugs in `parse_note` (ties broken by the greater contributor, one range
+fewer than the cap, a lone `"` read as the empty path) failed 2, 1 and 2 tests, all of
+them in `differential_notes.rt`.
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -397,6 +452,11 @@ and `rows_that_contradict_one_another_are_named_as_the_twin_names_them`).
 - **Signed literals in clauses**: a clause reads an `i64` as `ℤ`, and a numeral there is
   a `ℕ` (`neg_of_nat` is needed for a negative bound), so `when.rt` keeps its arithmetic
   in `u64` where a range has to be stated.
+- **`&&` does not carry its left side's fact to its right side** in the proved build:
+  `if p < used.len() && used[p]` leaves an index goal, so such checks are nested `if`s.
+- **Slicing a `str` (`&s[a..b]`) asks for a proof that both ends are character
+  boundaries**, which no lemma about `find` or a byte scan gives, so `notes.rt` slices
+  with `str::get` (an `Option`) and `split_once`.
 - **No `Hash` for ids**: `exo_git_rt::Oid` has no `Hash` or `Ord`, so `gitload` keeps a
   sorted list of this crate's ids instead of the twin's `HashSet<Oid>`.
 
@@ -406,28 +466,29 @@ and `rows_that_contradict_one_another_are_named_as_the_twin_names_them`).
   positions) and `mem`.
 - `specs/Graph.antt`: `stamps_of`, the stamps of a graph's rows. `specs/Walks.antt`:
   `unseen`.
-- `specs/Codec.antt`: `le32`, `fnv_step`, `fnv_from`, `fnv`.
+- `specs/Codec.antt`: `le32`, `fnv_step`, `fnv_from`, `fnv`. `specs/Notes.antt`: `Inside`.
 - `specs/Contrib.antt`: `kind_code`, `kind_name`, `has`, `combine`, `Each`, `TrailerRow`.
   `specs/Glob.antt`: `Segment`, `Segments`, `NoStar`. `specs/Owners.antt`: `row_count`.
 - `proofs/Signals.antt`: `each_snoc`. `proofs/Text.antt`: `segments-snoc`,
-  `no_star_append`.
+  `no_star_append`, `inside-snoc`.
 - `proofs/Facts.antt`: the orders are total with no ties (`compare_total`,
   `compare_equal`); members of appended, sliced and inserted lists; `sorted_insert`
   and `absent` (the steps of binary insertion); `unseen_set`; `sorted_unique` and
   `determined`.
 - `proofs/Invariants.antt`: the invariant and measure of every loop.
 - `proofs/Lib.antt`: the default tactic, and the answers it leaves: the binary search
-  in `place`, the clauses of `insert_sorted`, `insert_new`, `holds_at` and `stamp_at`, and
-  `decode`'s people clause.
+  in `place`, the clauses of `insert_sorted`, `insert_new`, `holds_at` and `stamp_at`,
+  `decode`'s people clause, and `push_range`'s clause (a range pushed in bounds keeps
+  every range in bounds).
 
 ## Size and build time
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (19 files, tests aside) | 5,226 | 4,163 |
-| Specs | `specs/*.antt` | 166 | 105 |
-| Proofs | `proofs/*.antt` | 876 | 721 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 3,060 | 2,709 |
+| Code | `src/` (20 files, tests aside) | 5,865 | 4,682 |
+| Specs | `specs/*.antt` | 177 | 112 |
+| Proofs | `proofs/*.antt` | 943 | 774 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 3,493 | 3,084 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
@@ -436,10 +497,11 @@ crate, `exo_history_text_rt`, once the queries that read them are ported here an
 dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
 all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
 lines of code, 19 of specs, 66 of proofs and 749 of tests; they read the commit graph's
-rows, so they stay in this crate.
+rows, so they stay in this crate. The notes are 640 lines of code, 10 of specs, 65 of
+proofs and 375 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 100 s and runs the 68 tests in about four seconds. A `.dev` run
+the test harness in about 40 to 100 s and runs the 74 tests in about four seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

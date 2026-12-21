@@ -11,6 +11,8 @@ rattle_library(
         # on disk with its Repo, and the change rows use its ChangeStatus. The task names
         # it as the one rt crate this crate builds on.
         "//rt/crates/exo_git:exo_git_rt",
+        # src/notes.rt reads the JSON of git-ai notes with it.
+        "//rt/crates/exo_json:exo_json_rt",
     ],
     # The differential tests run the twin on the same inputs; the twin reads repositories
     # with the Rust exo_git.

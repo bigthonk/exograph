@@ -1,0 +1,640 @@
+//! Notes under `refs/notes/ai`: the authorship log of the Git AI standard, version 3
+//! (the twin's `notes.rs`).
+//!
+//! A note has an attestation section, a line holding only `---`, and a JSON object:
+//!
+//! ```text
+//! src/price.rs
+//!   s_c9883b05a2487d::t_9f8e7d6c5b4a32 1-10,15-20
+//!   h_31dce776f88375 11-14
+//! "docs/a file.md"
+//!   abcd1234abcd1234 3
+//! ---
+//! { "schema_version": "authorship/3.0.0",
+//!   "sessions": { "s_c9883b05a2487d": { "agent_id": { "tool": "cursor", "model": "..." } } },
+//!   "humans":   { "h_31dce776f88375": { "author": "Dev <dev@example.test>" } },
+//!   "prompts":  { "abcd1234abcd1234": { "agent_id": { "tool": "cursor", "model": "..." } } } }
+//! ```
+//!
+//! A key starting with `s_` names a session (the part before `::`), one starting with
+//! `h_` a known human, and any other key a record under `prompts` (the older form). Line
+//! numbers are those of the file as of the annotated commit. Lines no entry covers are
+//! untracked: nothing is recorded for them. The JSON is read with `exo_json_rt`. A note
+//! that can't be read gives one row that says a note exists and nothing more. Pure:
+//! bytes in, rows out, total on any bytes.
+
+use crate::contrib::{AuthorKind, SIGNAL_GIT_AI_NOTE, Signal, non_empty, parse_person, signal_cmp};
+use exo_json_rt::Value;
+use std::cmp::Ordering;
+ghost { use Rattle.exo_history_rt.specs.Notes as ns };
+
+/// The tier of a contributor read from a recognised note: 2, not 1 (no note written by a
+/// real tool had been parsed when the reference chose it).
+pub const NOTE_TIER: u8 = 2;
+
+/// A note larger than this is not parsed; it is reported as unrecognised.
+pub const NOTE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Distinct line ranges read from one note. Past this many the rest of the note's new
+/// ranges are not read, and the lines they cover are untracked, which claims nothing.
+pub const NOTE_MAX_RANGES: usize = 100_000;
+
+/// A path line longer than this is not a path git would write for a source file; the
+/// entries under it are skipped.
+pub const NOTE_MAX_PATH_BYTES: usize = 4096;
+
+/// A line range attributed to one contributor: an `attr` row before it has a commit.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub struct NoteRange {
+    /// Index into [`ParsedNote::paths`], which is sorted, so this orders as the path.
+    pub path: u32,
+    pub start_line: u32,
+    pub end_line: u32,
+    /// Index into [`ParsedNote::contribs`].
+    pub contrib: u32,
+}
+
+/// What one note says.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct ParsedNote {
+    /// Distinct contributors, sorted by [`signal_cmp`], so the same note always gives the
+    /// same rows.
+    pub contribs: Vec<Signal>,
+    /// The paths that have a range, sorted by bytes, each once.
+    pub paths: Vec<String>,
+    /// Sorted by path and first line; at most one range starts at a given line of a file.
+    pub ranges: Vec<NoteRange>,
+}
+
+impl ParsedNote {
+    /// The path of a range; empty for a range that names no path.
+    pub fn path_of(&self, range: &NoteRange) -> &str {
+        let i = range.path as usize;
+        if i < self.paths.len() { self.paths[i].as_str() } else { "" }
+    }
+}
+
+/// The one row of a note whose format is not recognised.
+fn unrecognised() -> ParsedNote
+    ensures { length result.ranges ≡ 0 }
+{
+    let mut contribs: Vec<Signal> = Vec::new();
+    contribs.push(Signal {
+        kind: AuthorKind::Unknown,
+        name: None,
+        email: None,
+        tool: None,
+        model: None,
+        signal: SIGNAL_GIT_AI_NOTE,
+        tier: 3,
+    });
+    ParsedNote { contribs, paths: Vec::new(), ranges: Vec::new() }
+}
+
+/// The row for a note that exists and was not read (it is over [`NOTE_MAX_BYTES`]).
+pub fn unread_note() -> ParsedNote {
+    unrecognised()
+}
+
+/// The text at `key` of an object, trimmed, unless it is empty.
+fn text_field(value: &Value, key: &str) -> Option<String> {
+    match value.get(key) {
+        Some(field) => match field.as_str() {
+            Some(text) => non_empty(text),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+fn ai_record(record: Option<&Value>) -> Signal {
+    let agent = match record {
+        Some(record) => record.get("agent_id"),
+        None => None,
+    };
+    let (tool, model) = match agent {
+        Some(agent) => (text_field(agent, "tool"), text_field(agent, "model")),
+        None => (None, None),
+    };
+    Signal { kind: AuthorKind::Ai, name: None, email: None, tool, model, signal: SIGNAL_GIT_AI_NOTE, tier: NOTE_TIER }
+}
+
+fn human_record(record: Option<&Value>) -> Signal {
+    let author = match record {
+        Some(record) => text_field(record, "author"),
+        None => None,
+    };
+    let (name, email) = match author {
+        Some(author) => match parse_person(author.as_str()) {
+            Some(parts) => parts,
+            None => (Some(author), None),
+        },
+        None => (None, None),
+    };
+    Signal { kind: AuthorKind::Human, name, email, tool: None, model: None, signal: SIGNAL_GIT_AI_NOTE, tier: NOTE_TIER }
+}
+
+/// A `u32` as Rust's `str::parse` reads one: digits, with an optional `+` before them.
+fn parse_u32(text: &str) -> Option<u32> {
+    let bytes = text.as_bytes();
+    let start = if !bytes.is_empty() && bytes[0] == b'+' { 1 } else { 0 };
+    if start >= bytes.len() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    'digits: for i in start..bytes.len() {
+        let b = bytes[i];
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        value = value * 10 + (b - b'0') as u64;
+        if value > 0xffff_ffff {
+            return None;
+        }
+    }
+    Some(value as u32)
+}
+
+/// One piece of a range list: `n` or `first-last`, 1-based, not backwards.
+fn parse_piece(piece: &str) -> Option<(u32, u32)>
+    ensures { (r : _) → result ≡ Some r → (1 ≤ r.0) × (r.0 ≤ r.1) }
+{
+    let piece = piece.trim();
+    let (first, last) = match piece.split_once('-') {
+        Some((a, b)) => (parse_u32(a.trim())?, parse_u32(b.trim())?),
+        None => {
+            let n = parse_u32(piece)?;
+            (n, n)
+        }
+    };
+    if first >= 1 && first <= last { Some((first, last)) } else { None }
+}
+
+/// The pieces of `text` between commas, as `str::split(',')` gives them.
+fn comma_pieces(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b',' {
+            // A comma is one byte, so both ends are character boundaries.
+            if let Some(piece) = text.get(start..i) {
+                out.push(piece);
+            }
+            start = i + 1;
+        }
+    }
+    if let Some(piece) = text.get(start..) {
+        out.push(piece);
+    }
+    out
+}
+
+/// `1-10,15-20,33`: single lines and inclusive ranges, 1-based. Pieces that are not
+/// numbers, start at 0 or run backwards are skipped.
+pub fn parse_ranges(text: &str) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for piece in comma_pieces(text) {
+        if let Some(range) = parse_piece(piece) {
+            out.push(range);
+        }
+    }
+    out
+}
+
+/// The record filed under `key` in the object at `map` of the metadata.
+fn record_in<'a>(metadata: &'a Value, map: &str, key: &str) -> Option<&'a Value> {
+    match metadata.get(map) {
+        Some(records) => records.get(key),
+        None => None,
+    }
+}
+
+/// The contributor an attestation key names.
+fn signal_for(metadata: &Value, key: &str) -> Signal {
+    if key.starts_with("s_") {
+        let session = match key.find("::") {
+            Some(at) => match key.get(..at) {
+                Some(head) => head,
+                None => key,
+            },
+            None => key,
+        };
+        ai_record(record_in(metadata, "sessions", session))
+    } else if key.starts_with("h_") {
+        human_record(record_in(metadata, "humans", key))
+    } else {
+        ai_record(record_in(metadata, "prompts", key))
+    }
+}
+
+/// Where `signal` is in `sorted` (a list of positions in `signals`, ordered by
+/// [`signal_cmp`] of what they name), or where it goes.
+fn find_signal(signals: &[Signal], sorted: &[u32], signal: &Signal) -> core::result::Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length sorted.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length sorted.now }
+{
+    let mut lo = 0;
+    let mut hi = sorted.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let at = sorted[mid] as usize;
+        if at >= signals.len() {
+            return Err(lo);
+        }
+        match signal_cmp(&signals[at], signal) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// Where `path` is in `sorted` (positions in `paths`, ordered by bytes), or where it goes.
+fn find_path(paths: &[&str], sorted: &[u32], path: &str) -> core::result::Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length sorted.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length sorted.now }
+{
+    let mut lo = 0;
+    let mut hi = sorted.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let at = sorted[mid] as usize;
+        if at >= paths.len() {
+            return Err(lo);
+        }
+        match paths[at].as_bytes().cmp(path.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// Whether the text is all whitespace (or empty): `str::trim().is_empty()`.
+fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// The first two words of a line, split at Unicode whitespace as `split_whitespace` does.
+fn two_words(line: &str) -> Option<(&str, &str)> {
+    let mut words: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    for (at, c) in line.char_indices() {
+        if c.is_whitespace() {
+            if let Some(s) = start {
+                if let Some(word) = line.get(s..at) {
+                    words.push(word);
+                }
+                start = None;
+                if words.len() == 2 {
+                    break;
+                }
+            }
+        } else if start.is_none() {
+            start = Some(at);
+        }
+    }
+    if words.len() < 2 {
+        if let Some(s) = start {
+            if let Some(word) = line.get(s..) {
+                words.push(word);
+            }
+        }
+    }
+    if words.len() >= 2 { Some((words[0], words[1])) } else { None }
+}
+
+/// The name of a path line: trimmed, and without one pair of enclosing quotes.
+fn path_name(line: &str) -> &str {
+    let name = line.trim();
+    if name.len() >= 2 && name.starts_with('"') && name.ends_with('"') {
+        if let Some(inner) = name.get(1..name.len() - 1) {
+            return inner;
+        }
+    }
+    // A lone `"` stays: the twin strips the prefix, and then finds no suffix left.
+    name
+}
+
+/// Reads one note. Never fails: what cannot be read is reported as unrecognised.
+pub fn parse_note(bytes: &[u8]) -> ParsedNote
+    ensures inside { ns.Inside (length result.paths) (length result.contribs) result.ranges }
+    ensures capped { length result.ranges ≤ 100000 }
+{
+    if bytes.len() as u64 > NOTE_MAX_BYTES {
+        return unrecognised();
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let lines = crate::text::lines(&text);
+    let mut divider = lines.len();
+    'find: for i in 0..lines.len() {
+        if lines[i] == "---" {
+            divider = i;
+            break;
+        }
+    }
+    if divider >= lines.len() {
+        return unrecognised();
+    }
+    let mut json = String::new();
+    'join: for i in divider + 1..lines.len() {
+        if i > divider + 1 {
+            json.push('\n');
+        }
+        json.push_str(lines[i]);
+    }
+    let metadata = match exo_json_rt::parse(&json) {
+        Ok(metadata) => metadata,
+        Err(_) => return unrecognised(),
+    };
+    let recognised = match metadata.as_object() {
+        Some(object) => match object.get("schema_version") {
+            Some(version) => match version.as_str() {
+                Some(version) => version.starts_with("authorship/"),
+                None => false,
+            },
+            None => false,
+        },
+        None => false,
+    };
+    if !recognised {
+        return unrecognised();
+    }
+
+    // Every record of the metadata is a contributor, whether or not a line names it: a
+    // session whose lines were all rewritten before the commit still took part.
+    let mut found: Vec<Signal> = Vec::new();
+    let maps = ["sessions", "humans", "prompts"];
+    'maps: for m in 0..maps.len() {
+        let records = match metadata.get(maps[m]) {
+            Some(Value::Object(records)) => records,
+            _ => continue,
+        };
+        let values = records.values();
+        'records: for r in 0..values.len() {
+            // `sessions` and `humans` are looked up by prefix, so a key filed under the
+            // wrong map is read as what its map says it is.
+            if m == 1 {
+                found.push(human_record(Some(&values[r])));
+            } else {
+                found.push(ai_record(Some(&values[r])));
+            }
+        }
+    }
+
+    // Paths and contributors are stored once each and named by position; `*_sorted`
+    // lists the positions in order, for lookups by halving.
+    let mut paths: Vec<&str> = Vec::new();
+    let mut paths_sorted: Vec<u32> = Vec::new();
+    let mut signals: Vec<Signal> = Vec::new();
+    let mut signals_sorted: Vec<u32> = Vec::new();
+    // Every piece read, as (path, first line, arrival, last line, contributor). Which
+    // pieces are kept is decided once all are read: see below.
+    let mut pieces: Vec<(u32, u32, u32, u32, u32)> = Vec::new();
+    let mut path: Option<u32> = None;
+    'lines: for i in 0..divider {
+        let line = lines[i];
+        if is_blank(line) {
+            continue;
+        }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            let at_path = match path {
+                Some(p) => p,
+                None => continue,
+            };
+            let (key, ranges) = match two_words(line) {
+                Some(pair) => pair,
+                None => continue,
+            };
+            let signal = signal_for(&metadata, key);
+            let id = match find_signal(signals.as_slice(), signals_sorted.as_slice(), &signal) {
+                Ok(at) => signals_sorted[at],
+                Err(at) => {
+                    if signals.len() >= 0xffff_ffff {
+                        continue;
+                    }
+                    let id = signals.len() as u32;
+                    signals.push(signal);
+                    signals_sorted.insert(at, id);
+                    id
+                }
+            };
+            for piece in comma_pieces(ranges) {
+                if let Some((first, last)) = parse_piece(piece) {
+                    if pieces.len() < 0xffff_ffff {
+                        let arrival = pieces.len() as u32;
+                        pieces.push((at_path, first, arrival, last, id));
+                    }
+                }
+            }
+        } else {
+            let name = path_name(line);
+            if name.is_empty() || name.len() > NOTE_MAX_PATH_BYTES {
+                path = None;
+            } else {
+                path = match find_path(paths.as_slice(), paths_sorted.as_slice(), name) {
+                    Ok(at) => Some(paths_sorted[at]),
+                    Err(at) => {
+                        if paths.len() >= 0xffff_ffff {
+                            None
+                        } else {
+                            let id = paths.len() as u32;
+                            paths.push(name);
+                            paths_sorted.insert(at, id);
+                            Some(id)
+                        }
+                    }
+                };
+            }
+        }
+    }
+
+    // The twin keeps a map from (path, first line) to (last line, contributor): a key is
+    // admitted when it first arrives while the map holds fewer than NOTE_MAX_RANGES keys,
+    // and an admitted key then keeps the least (last line, contributor) of its pieces.
+    // The same, computed after: group the pieces by key in arrival order, rank the keys
+    // by first arrival, admit the first NOTE_MAX_RANGES, keep each one's least piece.
+    pieces.sort_unstable();
+    // (first arrival, path, first line, last line, contributor) of each key.
+    let mut keys: Vec<(u32, u32, u32, u32, u32)> = Vec::new();
+    'group: for k in 0..pieces.len() {
+        let (p, first, arrival, last, id) = pieces[k];
+        let n = keys.len();
+        if n > 0 && keys[n - 1].1 == p && keys[n - 1].2 == first {
+            let held_last = keys[n - 1].3;
+            let held = keys[n - 1].4;
+            let better = if last != held_last {
+                last < held_last
+            } else {
+                (id as usize) < signals.len()
+                    && (held as usize) < signals.len()
+                    && signal_cmp(&signals[id as usize], &signals[held as usize]) == Ordering::Less
+            };
+            if better {
+                keys[n - 1].3 = last;
+                keys[n - 1].4 = id;
+            }
+        } else {
+            keys.push((arrival, p, first, last, id));
+        }
+    }
+    keys.sort_unstable();
+    keys.truncate(NOTE_MAX_RANGES);
+
+    for signal in signals.as_slice() {
+        found.push(signal.clone());
+    }
+    let contribs = sorted_distinct(found.as_slice());
+    // Only the paths a kept range names are returned, in order.
+    let mut used: Vec<bool> = Vec::new();
+    'clear: for _ in 0..paths.len() {
+        used.push(false);
+    }
+    for key in keys.as_slice() {
+        let p = key.1 as usize;
+        if p < used.len() {
+            used[p] = true;
+        }
+    }
+    let mut kept_paths: Vec<String> = Vec::new();
+    let mut new_id: Vec<u32> = Vec::new();
+    'paths: for k in 0..paths_sorted.len() {
+        let p = paths_sorted[k] as usize;
+        let mut id = 0xffff_ffff;
+        if p < used.len() {
+            if used[p] && p < paths.len() && kept_paths.len() < 0xffff_ffff {
+                id = kept_paths.len() as u32;
+                kept_paths.push(String::from(paths[p]));
+            }
+        }
+        new_id.push(id);
+    }
+    // Where each path's position lands in `paths_sorted`, so a key's path maps to its
+    // place among the kept paths.
+    let mut rank: Vec<u32> = Vec::new();
+    'rank0: for _ in 0..paths.len() {
+        rank.push(0xffff_ffff);
+    }
+    'rank: for k in 0..paths_sorted.len() {
+        let p = paths_sorted[k] as usize;
+        if p < rank.len() && k < new_id.len() {
+            rank[p] = new_id[k];
+        }
+    }
+    let mut ordered: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for key in keys.as_slice() {
+        let (_, p, first, last, id) = *key;
+        let path_at = if (p as usize) < rank.len() { rank[p as usize] } else { 0xffff_ffff };
+        if path_at == 0xffff_ffff || (id as usize) >= signals.len() {
+            continue;
+        }
+        let contrib = match find_in_sorted(contribs.as_slice(), &signals[id as usize]) {
+            Some(at) => {
+                if at >= 0xffff_ffff {
+                    continue;
+                }
+                at as u32
+            }
+            None => continue,
+        };
+        ordered.push((path_at, first, last, contrib));
+    }
+    ordered.sort_unstable();
+    let ranges = note_ranges(ordered.as_slice(), kept_paths.len(), contribs.len());
+    ParsedNote { contribs, paths: kept_paths, ranges }
+}
+
+/// The rows of `ordered` (path, first line, last line, contributor) as ranges, keeping
+/// those that name one of `paths` paths and one of `contribs` contributors (all of them,
+/// as `parse_note` builds them), and at most [`NOTE_MAX_RANGES`].
+fn note_ranges(ordered: &[(u32, u32, u32, u32)], paths: usize, contribs: usize) -> Vec<NoteRange>
+    ensures inside { ns.Inside paths contribs result }
+    ensures capped { length result ≤ 100000 }
+{
+    let mut out: Vec<NoteRange> = Vec::new();
+    'rows: for k in 0..ordered.len() {
+        let r = ordered[k];
+        if (r.0 as usize) < paths {
+            if (r.3 as usize) < contribs {
+                if out.len() < NOTE_MAX_RANGES {
+                    push_range(&mut out, NoteRange { path: r.0, start_line: r.1, end_line: r.2, contrib: r.3 }, paths, contribs);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn push_range(out: &mut Vec<NoteRange>, range: NoteRange, paths: usize, contribs: usize)
+    requires { (range.path < paths) × (range.contrib < contribs) }
+    ensures { ns.Inside paths contribs out.old → ns.Inside paths contribs out.new }
+    ensures { length out.new ≡ length out.old + 1 }
+{
+    out.push(range);
+}
+
+/// The signals sorted by [`signal_cmp`], each once.
+fn sorted_distinct(given: &[Signal]) -> Vec<Signal> {
+    let mut out: Vec<Signal> = Vec::new();
+    let mut i = 0;
+    'each: while i < given.len() {
+        let signal = given[i].clone();
+        i += 1;
+        let mut lo = 0;
+        let mut hi = out.len();
+        let mut there = false;
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match signal_cmp(&out[mid], &signal) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => {
+                    there = true;
+                    break 'halve;
+                }
+            }
+        }
+        if !there {
+            out.insert(lo, signal);
+        }
+    }
+    out
+}
+
+/// The position of `signal` in `sorted` (ordered by [`signal_cmp`]).
+fn find_in_sorted(sorted: &[Signal], signal: &Signal) -> Option<usize> {
+    let mut lo = 0;
+    let mut hi = sorted.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match signal_cmp(&sorted[mid], signal) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Some(mid),
+        }
+    }
+    None
+}
+
+/// The commit a path of the notes tree annotates: its hex digits, with or without the
+/// directory levels git fans notes out into. Lowercase digits only.
+pub fn annotated_commit(path: &str) -> Option<exo_git_rt::Oid> {
+    let mut hex: Vec<u8> = Vec::new();
+    for c in path.chars() {
+        if c != '/' {
+            let mut buf = [0u8; 4];
+            let encoded = c.encode_utf8(&mut buf);
+            hex.extend_from_slice(encoded.as_bytes());
+        }
+    }
+    for b in hex.as_slice() {
+        let b = *b;
+        if !((b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')) {
+            return None;
+        }
+    }
+    exo_git_rt::Oid::from_hex_bytes(hex.as_slice())
+}
