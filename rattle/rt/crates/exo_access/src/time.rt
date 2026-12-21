@@ -15,7 +15,7 @@ ghost { use Rattle.exo_access_rt.specs.Time as time };
 ghost { from native.List use get_elem? };
 
 /// Days since 1970-01-01 of a proleptic Gregorian date. The year is within 2^20 of 0,
-/// and the month and day are at most 1,000 (a `NoteDate`'s are at most 256).
+/// and the month and day are at most 1,000 (`parse_rfc3339`'s are at most 12 and 31).
 #[total]
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64
     requires { time.small_year year }

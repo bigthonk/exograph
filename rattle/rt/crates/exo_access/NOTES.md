@@ -412,8 +412,9 @@ For the credential half (`credential_tests.rt`):
 
 - `format_rfc3339` on 3,024 times (every calendar edge, both ends of `i64`, and a fixed
   pseudo-random sample), `rfc3339_round_trip` on those of the years 0 to 9999 and
-  `parse_rfc3339` giving `None` on the others, and `parse_rfc3339` on what it writes, on the twin's bad
-  times, and on every cut and one-byte change of a time with a fraction and an offset;
+  `parse_rfc3339` giving `None` on the others, and `parse_rfc3339` on what it writes,
+  on the twin's bad times, and on every cut and one-byte change of a time with a
+  fraction and an offset;
 - `is_id`, `token_id` and `token_hash` on the 52 hostile tokens, the bad ids, and 200
   tokens made by `format_token` from pseudo-random bytes (compared with the twin's
   `format_token`) with one byte changed; `token_hash` on 0 to 299 bytes and 100,000;
