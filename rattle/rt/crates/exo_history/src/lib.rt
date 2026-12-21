@@ -11,6 +11,7 @@
 //! rows alone.
 //! See `NOTES.md`.
 
+pub mod blame;
 pub mod codec;
 pub mod contrib;
 pub mod delta;
@@ -26,6 +27,7 @@ pub mod notes;
 pub mod oid;
 pub mod order;
 pub mod owners;
+pub mod pickaxe;
 pub mod postings;
 pub mod query;
 pub mod rows;
@@ -59,3 +61,5 @@ mod differential_notes;
 mod differential_queries;
 #[cfg(test)]
 mod differential_rows;
+#[cfg(test)]
+mod differential_blame;

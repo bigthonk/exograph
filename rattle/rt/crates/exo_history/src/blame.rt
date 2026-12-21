@@ -1,0 +1,175 @@
+//! Blame: for each line of a file at a commit, the commit that last changed it. The
+//! twin's `blame.rs`.
+//!
+//! The index holds none of it. The walk is `exo_diff_rt::blame`; this module gives it a
+//! [`Repository`] to walk ([`History`]), turns its errors into the reference's, and
+//! dresses the commits. Total over any `Repository` whose methods return.
+
+use exo_diff_rt::{BlameError, BlameHunk, BlameLimits, History};
+
+use crate::oid::{Oid, oid_cmp};
+use crate::query::{Commit, HistoryQuery, View, commit};
+use crate::repository::Repository;
+use crate::source::{Error, Result};
+use std::cmp::Ordering;
+
+/// One file's history, as `exo_diff_rt` walks it.
+pub struct FileHistory<'a, R: Repository> {
+    pub repo: &'a mut R,
+    pub path: &'a str,
+}
+
+impl<R: Repository> History for FileHistory<'_, R> {
+    type Commit = Oid;
+    type Blob = Oid;
+    type Error = Error;
+
+    fn commit_time(&mut self, commit: Oid) -> Result<i64> {
+        let info = self.repo.commit(&commit)?;
+        Ok(info.committer.time)
+    }
+
+    fn parents(&mut self, commit: Oid) -> Result<Vec<Oid>> {
+        let info = self.repo.commit(&commit)?;
+        let mut out: Vec<Oid> = Vec::with_capacity(info.parents.len());
+        'parents: for p in 0..info.parents.len() {
+            let parent = info.parents[p];
+            // A parent the repository does not hold (a shallow clone) is where the
+            // file's history starts.
+            if self.repo.has_commit(&parent) {
+                out.push(parent);
+            }
+        }
+        Ok(out)
+    }
+
+    fn blob_at(&mut self, commit: Oid) -> Result<Option<Oid>> {
+        match self.repo.file_at(&commit, self.path)? {
+            Some(file) => Ok(Some(file.oid)),
+            None => Ok(None),
+        }
+    }
+
+    fn content(&mut self, blob: Oid) -> Result<Vec<u8>> {
+        self.repo.blob(&blob)
+    }
+}
+
+/// One run of lines of a blame, with the commit that last changed them.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct BlameSpan {
+    /// `[first, last]`, 1-based, inclusive.
+    pub lines: [u32; 2],
+    pub commit: Commit,
+    /// The blame reached its limit on work before it found where these lines came
+    /// from: they are unchanged since `commit`, which may not be where they were
+    /// written.
+    pub cut: bool,
+}
+
+/// The runs of `path` as of `revision`, in line order (the reference's
+/// `Mirror::blame`), with its errors: `not_found` when the path is not a file there,
+/// `invalid_argument` on `lines` for a span that is not one or starts past the end.
+pub fn blame_hunks<R: Repository>(
+    repo: &mut R,
+    revision: &Oid,
+    path: &str,
+    lines: Option<[u32; 2]>,
+    limits: BlameLimits,
+) -> Result<Vec<BlameHunk<Oid>>> {
+    let mut history = FileHistory { repo, path };
+    let walked = exo_diff_rt::blame(&mut history, *revision, lines, limits);
+    // Taken apart: its fields are references, which may be dropped.
+    let FileHistory { repo: _, path: _ } = history;
+    match walked {
+        Ok(hunks) => Ok(hunks),
+        Err(e) => Err(walk_error(e, revision, path, lines)),
+    }
+}
+
+/// The reference's error for why a blame of `path` at `revision` gave no answer.
+fn walk_error(e: BlameError<Error>, revision: &Oid, path: &str, lines: Option<[u32; 2]>) -> Error {
+    match e {
+        BlameError::NotFound => Error::NotFound(format!("no file {} at commit {}", path, revision.to_hex())),
+        BlameError::BadSpan => {
+            let (first, last) = match lines {
+                Some(span) => (span[0], span[1]),
+                None => (0, 0),
+            };
+            Error::invalid(
+                "lines",
+                format!(
+                    "[{}, {}] is not a span: lines count from 1 and first must not be after last",
+                    first, last
+                ),
+            )
+        }
+        BlameError::PastEnd { total } => {
+            let first = match lines {
+                Some(span) => span[0],
+                None => 0,
+            };
+            Error::invalid("lines", format!("line {} is past the end of {}, which has {} lines", first, path, total))
+        }
+        BlameError::Binary => {
+            Error::Internal(format!("blame {} at {}: a version of the file is binary", path, revision.to_hex()))
+        }
+        BlameError::Internal => Error::Internal(format!("blame {} at {}: the walk failed", path, revision.to_hex())),
+        BlameError::History(e) => e,
+    }
+}
+
+/// Where `oid` is in `known`, sorted by id, or where it would go.
+fn find_commit(known: &[(Oid, Commit)], oid: &Oid) -> core::result::Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length known.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length known.now }
+{
+    let mut lo = 0;
+    let mut hi = known.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match oid_cmp(&known[mid].0, oid) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// For each line of the file `query.path` as of `query.until` (default: the indexed
+/// head), the commit that last changed it, in line order; at most `query.limit` runs.
+/// `query.lines` limits the answer to a span. No rename following.
+pub fn blame<R: Repository>(view: &mut View<'_, R>, query: &HistoryQuery) -> Result<Vec<BlameSpan>> {
+    let path = match query.path.as_deref() {
+        Some(path) => path,
+        None => return Err(Error::invalid("path", String::from("blame needs the path of one file"))),
+    };
+    let revision = match query.until {
+        Some(until) => until,
+        None => match view.index.head() {
+            Some(head) => head,
+            None => return Err(Error::NotIndexed(format!("{} has no indexed commit", view.repo_id))),
+        },
+    };
+    let hunks = blame_hunks(view.repo, &revision, path, query.lines, BlameLimits::DEFAULT)?;
+    // The commits dressed so far, sorted by id: the twin's `HashMap`.
+    let mut known: Vec<(Oid, Commit)> = Vec::new();
+    let mut out: Vec<BlameSpan> = Vec::new();
+    'hunks: for h in 0..hunks.len() {
+        if out.len() >= query.limit {
+            break;
+        }
+        let hunk = hunks[h];
+        let found = match find_commit(known.as_slice(), &hunk.commit) {
+            Ok(at) => known[at].1.clone(),
+            Err(at) => {
+                let found = commit(view, &hunk.commit, query.detailed)?;
+                known.insert(at, (hunk.commit, found.clone()));
+                found
+            }
+        };
+        out.push(BlameSpan { lines: hunk.lines, commit: found, cut: hunk.cut });
+    }
+    Ok(out)
+}

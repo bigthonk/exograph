@@ -6,7 +6,8 @@ history model reads commits and repository files with (dates, globs, attribution
 signals, trailers, `.mailmap`, `CODEOWNERS`), the index's other rows and their bytes
 (the codec), the run postings, the git-ai notes, the ingest that writes an index's rows from a
 repository (`build`, `extend`, `refresh_notes`), and the queries that answer from an
-index (`log`, `commit`, `signals`, `activity`, `churn`, `owners`, `resolve_when`). The
+index (`log`, `commit`, `signals`, `activity`, `churn`, `owners`, `resolve_when`), and
+the two that read file contents again (`blame`, `pickaxe`). The
 port goes on in a series of PRs; see "Port status". It is written in plain
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_history_rt`, so that its differential tests can link the Rust twin beside it.
@@ -36,6 +37,8 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `delta.rt`: `SymbolSpan`, `Extractor`, `NoSymbols`, `Opaque`, `Content`, `Contents` (`new`, `sides`, `text`, `delta`), `MAX_DIFF_BYTES`, `Delta` (`none`), `is_binary`, `line_hunks`, `symbol_touches` | `delta.rs` | One changed path's two contents, line counts and touched symbols, with `exo_diff_rt`'s line diff |
 | `query.rt`: `CHURN_DAYS`, `DETAIL_MAX_FILES`, `DETAIL_MAX_SYMBOLS`, `SymbolLookup`, `View`, `AuthorFilter`, `HistoryQuery`, `FileChange`, `SymbolTouch`, `Contrib`, `Commit`, `Signals`, `ActivityGroup`, `ActivityTally`, `Churn`, `ResolvedAs`, `Resolved`, `WhenBound`, `resolve_when`, `range_of`, `range_of_log`, `walk_source`, `walk_of`, `PathSpec`, `changes_matching`, `author_filter_unsupported`, `person_key`, `Filter` (`build`, `kind_of`, `has_signal`, `accepts_symbol`, `accepts_author`, `accepts_scope`, `accepts`, `accepts_scope_any_parent`, `accepts_any_parent`, `person`), `bound_detail`, `without_detail`, `to_commit`, `commit`, `log`, `signals`, `activity_tallies`, `activity`, `churn`, `owners`, `author_keys` | `query.rs` | The queries: a `When` resolved, the filters of a `history` call, and the answers built from index rows |
 | `rows.rt`: `RefStats`, `build`, `extend`, `refresh_notes` | `ingest.rs` | The whole index from a `Repository` and an `Extractor`: the graph (by `ingest.rt`), then each new commit's people, changes, symbol touches, trailer rows, the sorted symbol keys and the note rows |
+| `blame.rt`: `FileHistory` (an `exo_diff_rt::History`), `BlameSpan`, `blame_hunks`, `blame` | `blame.rs` | Which commit last changed each line of a file, with `exo_diff_rt::blame` |
+| `pickaxe.rt`: `SCAN_MAX_CHANGES`, `SCAN_MAX_BYTES`, `SCAN_MAX_DIFF_LINES`, `LineMatch`, `Needles` (`new`), `split_lines`, `Scan`, `DiffMatch`, `ScanFrom`, `scan_diffs`, `pickaxe` | `pickaxe.rs` | The commits whose diff adds or removes a line that matches, with the lines |
 | `notes.rt`: `NOTE_TIER`, `NOTE_MAX_BYTES`, `NOTE_MAX_RANGES`, `NOTE_MAX_PATH_BYTES`, `NoteRange`, `ParsedNote` (`path_of`), `unread_note`, `parse_ranges`, `parse_note`, `annotated_commit` | `notes.rs` | Git AI authorship notes (`refs/notes/ai`, version 3): contributors and line ranges, with the JSON read by `exo_json_rt` |
 
 `CommitRow` keeps the three fields the walks read.
@@ -48,15 +51,15 @@ the git-ai notes (PR #135, reading JSON with `exo_json_rt`), the `Repository` tr
 with `GitRepository`, `delta.rs` with `NoSymbols`, and the queries of `query.rs` (with
 `exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`) (PR #169), the rest of
 `ingest.rs` (`rows.rt`: `build`, `extend` and `refresh_notes` fill every row of the
-index, with `NoSymbols` or any `Extractor`; PR #215), and in this PR the diffing
-functions, now total since `exo_diff_rt` is. Every public function of the
-twin has a counterpart here but `blame.rs`, `pickaxe.rs`, `source::reachable` (which
+index, with `NoSymbols` or any `Extractor`; PR #215), the diffing functions made total
+once `exo_diff_rt` was (PR #226), and in this PR `blame.rs` and `pickaxe.rs`. Every
+public function of the twin has a counterpart here but `source::reachable` (which
 nothing in the twin calls) and `postings::encoded_len`, and of its public types all but
-`SyntaxExtractor` (see below) and `RepoSource` (here `GitRepository`). The twin's
+`SyntaxExtractor` (see below) and `RepoSource` (here `GitRepository`). Its `testkit`
+(the in-memory `MemRepo`) has none either: the tests here use the twin's. The twin's
 `ingest::build` and `extend` are `rows::build` and `extend` here; `ingest.rt` keeps
-the commit graph's numbering, which they call. Still to come, one PR at a time:
+the commit graph's numbering, which they call. Still to come:
 
-- `blame` and `pickaxe`;
 - symbols: the twin's `SyntaxExtractor` reads eleven languages with the Rust
   `exo_syntax`, and `exo_syntax_rt` now reads all eleven too (PR #186). An extractor
   over it plugs into `Extractor` (same shape as the twin's trait), so that the index's
@@ -74,7 +77,7 @@ queries, the deltas, the ingest (`build`, `extend`, `refresh_notes`), `load_thro
 and `load_new` are written over the `Repository` trait and are total over any
 implementation, with `exo_diff_rt`'s line diff, which is total too (it was not when
 the deltas and the queries were ported, so the diffing functions were `#[partial]`
-until this PR).
+until PR #226). `blame` and `pickaxe` are total over any `Repository` too.
 
 ## What is proved
 
@@ -238,6 +241,22 @@ saturate. With contracts it also proves:
   of the symbol keys, `note_at` of the notes listing) return `Ok` only within their list
   and `Err` at most at its end, so every insertion and index they lead to is in bounds.
 
+### Blame and the pickaxe (`blame.rt`, `pickaxe.rt`)
+
+`blame`, `blame_hunks`, `pickaxe`, `scan_diffs` and the rest of both modules are total
+over any `Repository` (and any `LineMatch`), given that their methods return. The walk
+of a blame is `exo_diff_rt::blame`, total and bounded by its `BlameLimits`; `FileHistory`
+only reads through the `Repository`. A pickaxe's walk is a query's walk (bounded by the
+length of the graph), its loops run over lists, and `diff_work`'s two loops move one
+line each pass (`length old - prefix`, `length old - suffix`, with the invariant that
+`prefix + suffix` stays within both sides, so that every index is in bounds and the
+subtractions do not wrap). The line diff is called within `exo_diff_rt`'s `requires`.
+With a contract it also proves:
+
+- **`find_commit`**, the halving search of the commits a blame has dressed, returns
+  `Ok` only within the list and `Err` at most at its end, so every index and insertion
+  it leads to is in bounds.
+
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
@@ -279,6 +298,12 @@ saturate. With contracts it also proves:
   resolves are tested against the twin, not proved; the proofs cover totality and the
   bounds above. That `add_author` and `tally_at` keep their lists sorted is not a clause
   either (the tests compare the sorted results).
+- **Blame and the pickaxe have no functional spec.** Which commit a blame names for a
+  line is `exo_diff_rt::blame`'s (whose own NOTES say what it proves); that the spans
+  and their commits, the errors, and which commits a pickaxe matches with which lines
+  are the twin's is tested, not proved. That `find_commit`'s list stays sorted by id is
+  not a clause (a miss would dress a commit twice, with the same answer), and neither is
+  that `diff_work` counts the lines between the common start and end.
 - **The parsers' outputs have no functional spec** beyond the clauses above: which
   signals a message gives, what a glob or a `CODEOWNERS` pattern matches, how a
   `.mailmap` resolves, and the dates are tested against the twin, not proved. Not
@@ -300,7 +325,8 @@ saturate. With contracts it also proves:
   but no clause carries that through the loop), and neither does `annotated_commit`.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
   `src/tests_text.rt`, `src/differential_text.rt`, `src/differential_codec.rt`,
-  `src/differential_notes.rt`, `src/differential_queries.rt` and `src/differential_rows.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
+  `src/differential_notes.rt`, `src/differential_queries.rt`, `src/differential_rows.rt` and
+  `src/differential_blame.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -336,7 +362,9 @@ except where a point below names an input on which they differ.
 - **2^32 - 1 commits, not 2^32.** The twin numbers a commit 0xffff_ffff, which is also
   its `NONE`; here numbering stops one short, and a source of more commits is refused.
 - **Ids are 33 bytes.** `Oid` is the 32 bytes padded with zeros and then the kind (0 for
-  SHA-1, 1 for SHA-256), so that byte order is `exo_git::Oid`'s derived `Ord`.
+  SHA-1, 1 for SHA-256), so that byte order is `exo_git::Oid`'s derived `Ord`. It
+  derives `Ord` (that same byte order) and `Drop` as well, since `exo_diff_rt::blame`'s
+  commits and blobs must be `Ord`, and its `BlameHunk<C>` holds them by value.
 - **`Walk` is one struct** with a mode and the fields of all three of the twin's
   `Order` variants, so that `next`'s measure can name them.
 - **Parsers.** `parse_trailers` drops repeated signals with a list kept sorted by
@@ -458,10 +486,26 @@ except where a point below names an input on which they differ.
   same rule: of two paths that name one commit, the later in the listing wins.
   `ingest.rt`'s own `RefStats` (of the graph) has no `skipped`; `rows::RefStats`, the
   twin's, has.
+- **Blame** (`blame.rt`). The twin dresses each commit a blame names once, with a
+  `HashMap`; here the commits are kept in a list sorted by id and found by halving
+  (`find_commit`), which gives the same answers. `blame_hunks` takes its
+  `FileHistory` apart after the walk (it holds a `&mut R`, which Rattle cannot drop
+  in a struct generic over `R`, see Library gaps).
+- **The pickaxe** (`pickaxe.rt`). Its walk takes at most as many commits as the
+  graph holds (as every query's here); no walk yields more (see Not proved), so the
+  bound cuts none. A content pair of 2^32 - 1
+  bytes or more is skipped before the line diff, as `exo_diff_rt` requires: `Contents`
+  already treats such a blob as over the size limit, so this never happens, but it is
+  what lets the call be proved within `requires`. `diff_work` saturates and floors at
+  0 where the twin's sum could overflow (it cannot: both sides are lists in memory),
+  the count of matching lines saturates, `lines_of` is `span_of` (positions, not a
+  slice), and the resume commit is read only when its number is in the graph (it
+  always is). The twin's whole-text check stops at the first expression that matches,
+  as `either_matches` does.
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 87 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 95 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -641,7 +685,11 @@ them in `differential_notes.rt`.
   `GitRepository` over `exo_git_rt` and by the twin's `RepoSource` over the Rust
   `exo_git`, with 300 random queries and per-kind counts of the `resolve_when` answers. Also `subject_of` and `body_of` on 3,007
   messages, `symbol_touches` on 3,000 random span lists and hunks, `line_hunks` for
-  every status over 64 pairs of texts, and `is_binary` at the 8,000-byte boundary. All
+  every status over 64 pairs of texts, and `is_binary` at the 8,000-byte boundary. On
+  disk too, `differential_blame.rt`'s blames (its 8 paths and one none holds, at every
+  commit) and 300 random pickaxes, through `GitRepository`: over 100 blames answered,
+  over 10 of them naming more than one commit, over 10 `blame_hunks` calls with a cut
+  hunk, and over 3 matching scans with over 20 lines. All
   ids in these tests are SHA-1 (neither `MemRepo` nor the disk fixture makes SHA-256
   ones); SHA-256 ids are compared in `differential.rt` and `differential_codec.rt`.
 
@@ -740,6 +788,96 @@ of each commit failed `planted_faults_are_the_twins` and
 the old commits' note rows, and the note rows dropped before a refresh's listing fails,
 each failed `note_refreshes_are_the_twins`.
 
+- `src/differential_blame.rt` (8), against the twin's `blame.rs` and `pickaxe.rs`, over
+  `differential_queries.rt`'s 25 indexes (the twin's 24 and the empty one) and its disk
+  fixture (above).
+  `blames_are_the_twins`: at the commits each case names (at most eight, indexed or
+  not: the story's, or a random history's head and its parents), at the head and at an
+  id no repository holds, for up to six paths and one none holds, `blame` with eight spans (none, one line, past the end, `[0, 1]`,
+  `[3, 2]`, ...), limits 1, 2 and 100, detailed and not, compared span by span with
+  each commit dressed and `cut`, or by error code, field and message; then
+  `blame_hunks` under three small `BlameLimits` (4 diff lines, 2 commits, 60 units of
+  work), hunk by hunk with each `cut`. Over 1,000 blames are answered (over 100 naming
+  more than one commit), over 20 `blame_hunks` calls have a cut hunk, and blames are
+  refused with `not_found`,
+  `invalid_argument` and `internal` (a binary version). `pickaxes_are_the_twins`: 120
+  random queries per index (`differential_queries.rt`'s, with one to three needles of
+  words, an empty one and non-ASCII ones, either case; or, one in four, a test pattern
+  that matches lines starting with `}`, `    `, `fn ` and so on, which skips the
+  whole-text check), each from the start (half of them), after a commit or at a commit
+  (a quarter each; one in eight of those an id nowhere), through `pickaxe` (commits, `truncated`, `resume`) and `scan_diffs` with no
+  stop and with stops 0, 1 and 2 (every matching line as the diff shows it, and its
+  count). Over 2,500 scans, over 40 matching (over 5 anchored, at least 3 after and 5 at
+  a cursor) with over 400 lines, and over 500 refused alike.
+  `scans_stop_at_the_cap_on_changed_paths_as_the_twins_do`: two commits of changed
+  files, every other one matching (the others are counted too, though the whole-text
+  check skips them): 2,600 and 2,600 (the newest matches; the scan examines 5,000
+  paths and stops at the 5,001st, the older commit's 2,401st, and goes on at it),
+  2,500 and 2,500 (exactly the cap: not cut, and a binary file after the 5,000th path
+  is skipped as a row with no lines before the cap is checked) and 2,501 and 2,500
+  (cut at the last text path, before the binary one), with a limit of one not
+  truncated.
+  `lines_and_needles_are_the_twins`: the twin's unit tests of `split_lines` and
+  `diff_work` (with a common start that is also a common end), `Needles`, and
+  `split_lines` and `Needles` against the twin's on 4,000 random texts with `\r`, NUL,
+  combining marks and letters whose lower case is longer (`İ`).
+  `scans_stop_at_the_cap_on_lines_diffed_as_the_twins_do`: eleven files modified at
+  their second and second-to-last lines, so each diffs all but its common first and
+  last lines: at 100,002 lines ten files diff exactly 2,000,000 and the scan stops at
+  the eleventh; with one of them two lines shorter (1,999,996) the newer commit is
+  scanned whole and matches, and the scan stops at the older one. A modified file that
+  does not match (first in path order) is not counted, nor are 21 files of 100,000
+  lines added and then deleted around a commit that matches (only modified files that
+  pass the whole-text check are).
+  `scans_stop_at_the_cap_on_bytes_read_as_the_twins_do`: 129 added files of exactly
+  2 MiB (`DEFAULT_MAX_TEXT_BYTES`, still read), 65 in the newer commit (which matches)
+  and 64 in the older: after 128 the scan has read exactly 256 MiB, counted across the
+  two commits, and stops at the 129th. `blames_cut_under_the_default_limits_as_the_twins_do`:
+  a file of 300,000 lines changed twice, so that its history hands the line diff
+  1,200,000 lines, past `BLAME_MAX_DIFF_LINES`: `blame` (with `BlameLimits::DEFAULT`)
+  gives cut spans, as the twin's does.
+  `scans_and_blames_with_a_blob_lost_since_the_index_are_the_twins`: a blob the index
+  read (so its change rows have line counts) lost from the repository afterwards: the
+  scans skip its rows and go on to the next path, and blames of it fail with
+  `not_found`, as the twin's do, compared line by line for six needles, 60 random
+  pickaxes and the blames of `check_blames`; and a pattern of no expressions matches no
+  commit. Not reached by any test: `blame`'s
+  default `max_commits` (100,000) and `max_work`, `walk_error`'s
+  `BlameError::Internal` message (`exo_diff_rt` gives it only when its own bookkeeping
+  fails), the `0`s it reports for a `BadSpan` or a `PastEnd` with no span (both come
+  only from a span), and in `scan_diffs` the skip of contents of 2^32 - 1 bytes or more
+  and a resume commit out of the graph (see Deliberate differences: neither can
+  happen), nor the other guards the proofs need of what cannot happen (the clamps of
+  `span_of`, `diff_work`'s floor at 0, `split_lines`' `None` arms, an expression
+  number past `satisfied`). Not tested either: that a type change is not counted as
+  lines diffed (only modified files are; the type changes of the tests are far below
+  the cap).
+
+Each of these bugs, planted alone in `blame.rt` or `pickaxe.rt`, was caught: missing
+parents kept as parents (`blames_are_the_twins` and on disk), the limit on spans
+taken as `>` (the same two), the last line without a newline dropped
+(`lines_and_needles_are_the_twins`), the whole-text check made for every pattern
+(`pickaxes_are_the_twins` and on disk), a commit matching when only some of its
+expressions do (the same two), the changed-path cap at 4,999
+(`scans_stop_at_the_cap_on_changed_paths_as_the_twins_do`) and `span_of` one line off
+(`pickaxes_are_the_twins` and that test); so were, after review, the lines diffed not
+counted, the cap on lines diffed taken as `>`, files of every status counted as diffed,
+`diff_work` leaving out the common end only (each by
+`scans_stop_at_the_cap_on_lines_diffed_as_the_twins_do`, the last also by
+`lines_and_needles_are_the_twins`), the cap on bytes read taken as `>`
+(`scans_stop_at_the_cap_on_bytes_read_as_the_twins_do`) and `blame`'s spans never
+`cut` (`blames_cut_under_the_default_limits_as_the_twins_do`); and after a second
+review, paths counted only past the whole-text check and rows with no lines skipped
+only after the cap is checked (each by
+`scans_stop_at_the_cap_on_changed_paths_as_the_twins_do`), lines diffed counted before
+the whole-text check and deleted files counted as diffed (each by
+`scans_stop_at_the_cap_on_lines_diffed_as_the_twins_do`), and the bytes read counted
+afresh for each commit (`scans_stop_at_the_cap_on_bytes_read_as_the_twins_do`); and
+after a third, a side that can no longer be read ending the commit's scan, or read as
+empty (each by `scans_and_blames_with_a_blob_lost_since_the_index_are_the_twins`); and
+after a fourth, a commit with no matching line kept when the pattern has no
+expressions (the same test).
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -767,6 +905,11 @@ each failed `note_refreshes_are_the_twins`.
   checking helper there.
 - **No `Hash` for ids**: `exo_git_rt::Oid` has no `Hash` or `Ord`, so `gitload` keeps a
   sorted list of this crate's ids instead of the twin's `HashSet<Oid>`.
+- **A struct generic over `R` that holds a `&mut R` cannot be dropped**, even with
+  `#[derive(Drop)]` (it would need `R: Drop`, which the `Repository` trait does not
+  ask), so `blame_hunks` takes its `FileHistory` apart with a `let` pattern.
+- **A `#[derive(Drop)]` generic struct asks its parameters to be `Drop`**: holding
+  `exo_diff_rt::BlameHunk<Oid>` by value needs `Oid: Drop`, so `Oid` derives it.
 
 ## Proof layout
 
@@ -793,10 +936,10 @@ each failed `note_refreshes_are_the_twins`.
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (24 files, tests aside) | 8,930 | 7,188 |
+| Code | `src/` (26 files, tests aside) | 9,500 | 7,641 |
 | Specs | `specs/*.antt` | 177 | 112 |
-| Proofs | `proofs/*.antt` | 1,082 | 891 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 5,632 | 4,977 |
+| Proofs | `proofs/*.antt` | 1,100 | 905 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 6,368 | 5,624 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
@@ -810,10 +953,12 @@ proofs and 375 of tests. The `Repository` trait, the deltas and the queries
 (`repository.rt`, `delta.rt`, `query.rt`) are 2,400 lines of code, 92 of proofs (loop
 invariants) and 1,270 of tests; the queries read every part of the crate, so they stay.
 The ingest (`rows.rt`) is 610 lines of code, 48 of proofs (loop invariants) and 869 of
-tests; it writes every row, so it stays too.
+tests; it writes every row, so it stays too. Blame and the pickaxe (`blame.rt`,
+`pickaxe.rt`) are 566 lines of code, 18 of proofs (loop invariants) and 730 of tests;
+they answer from the index and the repository, as the queries do.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 100 s and runs the 87 tests in about six seconds. A `.dev` run
+the test harness in about 40 to 100 s and runs the 95 tests in about 12 seconds. A `.dev` run
 takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
 to 50 s.

@@ -172,26 +172,26 @@ impl<S: TwinSource> Repository for Twin<'_, S> {
     }
 }
 
-const REPO_ID: &str = "acme/shop";
-const REF_NAME: &str = "refs/heads/main";
+pub(crate) const REPO_ID: &str = "acme/shop";
+pub(crate) const REF_NAME: &str = "refs/heads/main";
 
 /// An id no repository here holds.
 #[unconfined]
 #[partial]
-fn nowhere() -> exo_git::Oid {
+pub(crate) fn nowhere() -> exo_git::Oid {
     exo_git::Oid::from_hex("00000000000000000000000000000000000000aa").unwrap()
 }
 
 /// One index on both sides, with the repository it was built from: one copy for each
 /// side, so that each reads its own.
-struct Case {
-    label: String,
-    repo: MemRepo,
-    twin_repo: MemRepo,
-    theirs: exo_history::Index,
-    ours: Index,
+pub(crate) struct Case {
+    pub(crate) label: String,
+    pub(crate) repo: MemRepo,
+    pub(crate) twin_repo: MemRepo,
+    pub(crate) theirs: exo_history::Index,
+    pub(crate) ours: Index,
     /// Every commit of the repository the tests ask about, indexed or not.
-    commits: Vec<exo_git::Oid>,
+    pub(crate) commits: Vec<exo_git::Oid>,
 }
 
 /// A case of `theirs`, an index of `repo`, with `refs/heads/main` at `tip`.
@@ -213,7 +213,7 @@ fn case_of(label: String, mut repo: MemRepo, theirs: exo_history::Index, tip: ex
 /// The twin's index of `repo` at `head`, with `refs/heads/main` at `tip`.
 #[unconfined]
 #[partial]
-fn case(label: String, mut repo: MemRepo, head: exo_git::Oid, tip: exo_git::Oid, max_text: u64, commits: Vec<exo_git::Oid>) -> Case {
+pub(crate) fn case(label: String, mut repo: MemRepo, head: exo_git::Oid, tip: exo_git::Oid, max_text: u64, commits: Vec<exo_git::Oid>) -> Case {
     let theirs = twin_build(&mut repo, &head, max_text);
     case_of(label, repo, theirs, tip, commits)
 }
@@ -254,7 +254,7 @@ fn odd_files() -> (MemRepo, exo_git::Oid, exo_git::Oid) {
 /// text); and `CODEOWNERS` at the root and in `docs/` with a `.mailmap` of exactly 4 MiB.
 #[unconfined]
 #[partial]
-fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     let (repo, head, commits) = story();
     out.push(case(String::from("story"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone()));
@@ -381,7 +381,7 @@ pub(crate) fn same_error(ours: &Error, theirs: &exo_history::Error, what: &str) 
 /// Both `Ok`, compared by `same`, or both `Err` alike. Returns whether they were `Ok`.
 #[unconfined]
 #[partial]
-fn same_result<A, B>(ours: &Result<A>, theirs: &exo_history::Result<B>, what: &str, same: impl Fn(&A, &B, &str)) -> bool {
+pub(crate) fn same_result<A, B>(ours: &Result<A>, theirs: &exo_history::Result<B>, what: &str, same: impl Fn(&A, &B, &str)) -> bool {
     match (ours, theirs) {
         (Ok(a), Ok(b)) => {
             same(a, b, what);
@@ -410,7 +410,7 @@ fn twin_hexes(oids: &[exo_git::Oid]) -> Vec<String> {
 
 #[unconfined]
 #[partial]
-fn same_commit(ours: &Commit, theirs: &exo_history::query::Commit, what: &str) {
+pub(crate) fn same_commit(ours: &Commit, theirs: &exo_history::query::Commit, what: &str) {
     assert_eq!(ours.oid.to_hex(), theirs.oid.to_hex(), "{what}");
     let what = format!("{what}, commit {}", theirs.oid);
     assert_eq!(ours.time, theirs.time, "{what}");
@@ -447,7 +447,7 @@ fn same_commit(ours: &Commit, theirs: &exo_history::query::Commit, what: &str) {
 
 #[unconfined]
 #[partial]
-fn same_commits(ours: &Vec<Commit>, theirs: &Vec<exo_history::query::Commit>, what: &str) {
+pub(crate) fn same_commits(ours: &Vec<Commit>, theirs: &Vec<exo_history::query::Commit>, what: &str) {
     assert_eq!(ours.len(), theirs.len(), "{what}: {:?} against {:?}", hexes(&ours.iter().map(|c| c.oid).collect::<Vec<_>>()), twin_hexes(&theirs.iter().map(|c| c.oid).collect::<Vec<_>>()));
     for (a, b) in ours.iter().zip(theirs.iter()) {
         same_commit(a, b, what);
@@ -462,22 +462,22 @@ fn same_signals(ours: &Signals, theirs: &exo_history::query::Signals, what: &str
 
 /// The same query on both sides.
 #[derive(Clone)]
-struct Ask {
-    path: Option<String>,
-    symbol: Option<String>,
-    since: Option<exo_git::Oid>,
-    until: Option<exo_git::Oid>,
-    first_parent: bool,
-    author: Option<(Option<String>, Option<u8>, Option<String>, Option<String>, Option<String>, Option<String>)>,
-    group_by: Option<String>,
-    limit: usize,
-    detailed: bool,
+pub(crate) struct Ask {
+    pub(crate) path: Option<String>,
+    pub(crate) symbol: Option<String>,
+    pub(crate) since: Option<exo_git::Oid>,
+    pub(crate) until: Option<exo_git::Oid>,
+    pub(crate) first_parent: bool,
+    pub(crate) author: Option<(Option<String>, Option<u8>, Option<String>, Option<String>, Option<String>, Option<String>)>,
+    pub(crate) group_by: Option<String>,
+    pub(crate) limit: usize,
+    pub(crate) detailed: bool,
 }
 
 /// What a failing assertion prints about a query.
 #[unconfined]
 #[partial]
-fn describe(ask: &Ask) -> String {
+pub(crate) fn describe(ask: &Ask) -> String {
     format!(
         "path {:?} symbol {:?} since {:?} until {:?} first_parent {} author {:?} group_by {:?} limit {} detailed {}",
         ask.path,
@@ -494,7 +494,7 @@ fn describe(ask: &Ask) -> String {
 
 #[unconfined]
 #[partial]
-fn ours_query(ask: &Ask) -> HistoryQuery {
+pub(crate) fn ours_query(ask: &Ask) -> HistoryQuery {
     let mut q = HistoryQuery::new();
     q.path = ask.path.clone();
     q.symbol = ask.symbol.clone();
@@ -517,7 +517,7 @@ fn ours_query(ask: &Ask) -> HistoryQuery {
 
 #[unconfined]
 #[partial]
-fn twin_query(ask: &Ask) -> exo_history::HistoryQuery {
+pub(crate) fn twin_query(ask: &Ask) -> exo_history::HistoryQuery {
     exo_history::HistoryQuery {
         path: ask.path.clone(),
         symbol: ask.symbol.clone(),
@@ -555,7 +555,7 @@ const ASK_SYMBOLS: [Option<&str>; 5] = [None, Some("price"), Some("fetch"), Some
 
 #[unconfined]
 #[partial]
-fn random_ask(rng: &mut Rng, commits: &[exo_git::Oid]) -> Ask {
+pub(crate) fn random_ask(rng: &mut Rng, commits: &[exo_git::Oid]) -> Ask {
     let pick = |rng: &mut Rng| -> Option<exo_git::Oid> {
         if commits.is_empty() || rng.below(3) != 0 {
             None
@@ -598,7 +598,7 @@ fn random_ask(rng: &mut Rng, commits: &[exo_git::Oid]) -> Ask {
 /// Runs `f` with both views of a case.
 #[unconfined]
 #[partial]
-fn with_views<T>(
+pub(crate) fn with_views<T>(
     c: &mut Case,
     f: impl FnOnce(&mut View<'_, Twin<'_, MemRepo>>, &mut exo_history::View<'_, MemRepo>) -> T,
 ) -> T {
@@ -1144,6 +1144,12 @@ fn queries_over_git_on_disk_are_the_twins() {
     let mut asked = commits.clone();
     asked.push(nowhere());
     check_commits(&mut ours, &mut theirs, &asked, "disk", &mut seen);
+    // Blame and pickaxe over the same views (`differential_blame.rt`).
+    let mut met = crate::differential_blame::Met::default();
+    crate::differential_blame::check_blames(&mut ours, &mut theirs, &commits, 12, "disk", &mut met);
+    let mut rng = Rng(0x6178_6573);
+    crate::differential_blame::check_pickaxes(&mut ours, &mut theirs, &commits, 300, &mut rng, "disk", &mut met);
+    assert!(met.blames > 100 && met.blamed_commits > 10 && met.cut > 10 && met.matched > 3 && met.matched_lines > 20, "{met:?}");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(seen.whens > 100 && seen.answered > 100 && seen.refused > 10 && seen.pages > 30, "{seen:?}");
     assert!(seen.detailed_unindexed >= 2 && seen.owners == 1 && seen.churned_out == 1 && seen.side_since_pages > 0, "{seen:?}");

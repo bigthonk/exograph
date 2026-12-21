@@ -1,0 +1,391 @@
+//! Pickaxe: the commits whose diff against the first parent adds or removes a line
+//! that matches a pattern. The twin's `pickaxe.rs`.
+//!
+//! The index narrows the candidates (range, path, author, symbol) and says which
+//! changes have lines at all; the lines themselves are read from git and diffed again,
+//! with caps on the work and an honest flag when a cap was hit.
+//!
+//! The pattern is a [`LineMatch`]: this crate has the literal and the words form
+//! ([`Needles`]); the regular-expression form is the search crate's matcher behind the
+//! same trait. Total over any `Repository` and `LineMatch` whose methods return.
+
+use exo_git_rt::ChangeStatus;
+
+use crate::delta::{Contents, MAX_DIFF_BYTES, line_hunks};
+use crate::oid::Oid;
+use crate::query::{Commit, Filter, HistoryQuery, View, changes_matching, range_of, to_commit, walk_of};
+use crate::repository::{Change, Repository};
+use crate::source::Result;
+use crate::walk::Range;
+
+/// Changed paths one scan may read both contents of.
+pub const SCAN_MAX_CHANGES: usize = 5_000;
+/// Bytes of file content one scan may read from the repository.
+pub const SCAN_MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// Lines one scan may hand to the line diff: those of modified paths between the
+/// common start and the common end of the two sides, summed over the paths.
+pub const SCAN_MAX_DIFF_LINES: usize = 2_000_000;
+
+/// A pattern of one or more expressions. A commit matches when every expression
+/// matches some changed line of it; a line is a matching line when any expression
+/// matches it.
+pub trait LineMatch {
+    /// How many expressions: one for a literal or a regular expression, one per word in
+    /// `words` mode.
+    fn parts(&self) -> usize;
+    fn matches(&self, part: usize, text: &str) -> bool;
+    /// True when a content pair may be skipped because no expression matches either
+    /// content as a whole. Sound for expressions without anchors only.
+    fn whole_text_first(&self) -> bool;
+}
+
+/// Literal needles: one for `literal` mode, one per distinct word for `words` mode.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Needles {
+    needles: Vec<String>,
+    ignore_case: bool,
+}
+
+impl Needles {
+    /// With `ignore_case`, texts and needles are compared after `to_lowercase`.
+    pub fn new(needles: &[&str], ignore_case: bool) -> Needles {
+        let mut out: Vec<String> = Vec::with_capacity(needles.len());
+        'needles: for i in 0..needles.len() {
+            if ignore_case {
+                out.push(needles[i].to_lowercase());
+            } else {
+                out.push(String::from(needles[i]));
+            }
+        }
+        Needles { needles: out, ignore_case }
+    }
+}
+
+impl LineMatch for Needles {
+    fn parts(&self) -> usize {
+        self.needles.len()
+    }
+
+    fn matches(&self, part: usize, text: &str) -> bool {
+        if part >= self.needles.len() {
+            return false;
+        }
+        let needle = self.needles[part].as_str();
+        if self.ignore_case {
+            text.to_lowercase().contains(needle)
+        } else {
+            text.contains(needle)
+        }
+    }
+
+    fn whole_text_first(&self) -> bool {
+        true
+    }
+}
+
+/// The lines of a content, without their terminators. `a\nb` and `a\nb\n` are both two
+/// lines; empty content has none.
+pub fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut lines: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            match bytes.get(start..i) {
+                Some(line) => lines.push(line),
+                None => {}
+            }
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() {
+        match bytes.get(start..) {
+            Some(line) => lines.push(line),
+            None => {}
+        }
+    }
+    lines
+}
+
+/// The lines a line diff of a modified text compares: those between the common start
+/// and the common end of the two sides.
+pub(crate) fn diff_work(old: &[&[u8]], new: &[&[u8]]) -> usize {
+    let mut prefix = 0;
+    'prefix: while prefix < old.len() {
+        if prefix >= new.len() {
+            break;
+        }
+        if old[prefix] != new[prefix] {
+            break;
+        }
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    'suffix: while suffix < old.len() - prefix {
+        if suffix >= new.len() - prefix {
+            break;
+        }
+        if old[old.len() - 1 - suffix] != new[new.len() - 1 - suffix] {
+            break;
+        }
+        suffix += 1;
+    }
+    // Both sides hold at least the common lines: nothing is counted twice.
+    let total = old.len().saturating_add(new.len());
+    let common = (prefix + suffix).saturating_mul(2);
+    if total >= common { total - common } else { 0 }
+}
+
+/// What a scan found before it ended.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Scan<T> {
+    /// In contract order.
+    pub items: Vec<T>,
+    /// True when the scan hit a cap before it reached the end of the range.
+    pub truncated: bool,
+    /// The commit a cut scan stopped at.
+    pub resume: Option<Oid>,
+}
+
+/// A commit whose diff matched.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct DiffMatch {
+    /// The commit's number in the index.
+    pub seq: u32,
+    /// Every matching line as a diff shows it: `+` or `-`, then the line.
+    pub lines: Vec<String>,
+    /// How many added or removed lines matched.
+    pub count: u64,
+}
+
+/// Where a scan begins.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum ScanFrom {
+    /// At the first commit of the range.
+    Start,
+    /// After this commit: the last one of the page before.
+    After(Oid),
+    /// At this commit: the one a scan that was cut stopped at.
+    At(Oid),
+}
+
+/// The positions `[from, to)` of a hunk's `count` lines from `start` (1-based) in a list
+/// of `len` lines, cut to the list: the twin's `lines_of`.
+fn span_of(len: usize, start: u32, count: u32) -> (usize, usize) {
+    let first = start as usize;
+    let from = if first > 0 { first - 1 } else { 0 };
+    let from = if from < len { from } else { len };
+    let to = from.saturating_add(count as usize);
+    let to = if to < len { to } else { len };
+    (from, to)
+}
+
+/// What one commit's changed lines gave: whether each expression matched some line, the
+/// matching lines, and how many there were.
+#[derive(Drop)]
+struct Found {
+    satisfied: Vec<bool>,
+    lines: Vec<String>,
+    count: u64,
+}
+
+/// Looks at one added (`+`) or removed (`-`) line.
+fn take_line<M: LineMatch>(pattern: &M, found: &mut Found, sign: &str, line: &[u8]) {
+    let text = String::from_utf8_lossy(line).into_owned();
+    let mut any = false;
+    'parts: for part in 0..pattern.parts() {
+        if pattern.matches(part, text.as_str()) {
+            if part < found.satisfied.len() {
+                found.satisfied[part] = true;
+            }
+            any = true;
+        }
+    }
+    if any {
+        found.count = found.count.saturating_add(1);
+        let mut shown = String::from(sign);
+        shown.push_str(text.as_str());
+        found.lines.push(shown);
+    }
+}
+
+/// Whether some expression matches either content as a whole.
+fn either_matches<M: LineMatch>(pattern: &M, old: &[u8], new: &[u8]) -> bool {
+    let old = String::from_utf8_lossy(old).into_owned();
+    let new = String::from_utf8_lossy(new).into_owned();
+    'parts: for part in 0..pattern.parts() {
+        if pattern.matches(part, old.as_str()) {
+            return true;
+        }
+        if pattern.matches(part, new.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Finds the commits of `range` whose diff against the first parent adds or removes
+/// lines that satisfy `pattern`.
+///
+/// Commits are visited in contract order and the scan stops after `stop_after`
+/// matches, or when it has examined [`SCAN_MAX_CHANGES`] changed paths, read
+/// [`SCAN_MAX_BYTES`] or diffed [`SCAN_MAX_DIFF_LINES`]; then `truncated` is set and
+/// `resume` names the commit the scan was at.
+pub fn scan_diffs<R: Repository, M: LineMatch>(
+    view: &mut View<'_, R>,
+    range: &Range,
+    filter: &Filter,
+    pattern: &M,
+    stop_after: Option<usize>,
+) -> Result<Scan<DiffMatch>> {
+    let mut contents = Contents::new(view.index.max_text_bytes);
+    let mut scan: Scan<DiffMatch> = Scan { items: Vec::new(), truncated: false, resume: None };
+    if let Some(0) = stop_after {
+        return Ok(scan);
+    }
+    let parts = pattern.parts();
+    let mut examined: usize = 0;
+    let mut diffed: usize = 0;
+    let mut walk = walk_of(view, range)?;
+    'walk: for _ in 0..view.index.graph.len() {
+        let seq = match walk.next(&view.index.graph, view.lookup) {
+            Some(seq) => seq,
+            None => break,
+        };
+        if !filter.accepts_author(seq) {
+            continue;
+        }
+        if !filter.accepts_symbol(seq) {
+            continue;
+        }
+        let mut satisfied: Vec<bool> = Vec::with_capacity(parts);
+        'parts: for _ in 0..parts {
+            satisfied.push(false);
+        }
+        let mut found = Found { satisfied, lines: Vec::new(), count: 0 };
+        let rows = changes_matching(view.index, seq, filter.path.as_ref());
+        'rows: for r in 0..rows.len() {
+            let row = *rows[r];
+            // No line counts: binary or oversize. No lines: a mode change, an empty file.
+            let (added, deleted) = match row.lines {
+                Some(lines) => lines,
+                None => (0, 0),
+            };
+            if added.saturating_add(deleted) == 0 {
+                continue;
+            }
+            let capped = if examined >= SCAN_MAX_CHANGES {
+                true
+            } else if contents.bytes_read >= SCAN_MAX_BYTES {
+                true
+            } else {
+                diffed >= SCAN_MAX_DIFF_LINES
+            };
+            if capped {
+                scan.truncated = true;
+                let at = seq as usize;
+                if at < view.index.graph.commits.len() {
+                    scan.resume = Some(view.index.graph.commits[at].oid);
+                }
+                break;
+            }
+            examined = examined.saturating_add(1);
+            let change = Change {
+                path: String::new(),
+                status: row.status,
+                old: row.old,
+                new: row.new,
+                old_mode: None,
+                new_mode: None,
+            };
+            let (old, new) = contents.sides(view.repo, &change)?;
+            let old_text = match contents.text(old) {
+                Some(text) => text,
+                None => continue,
+            };
+            let new_text = match contents.text(new) {
+                Some(text) => text,
+                None => continue,
+            };
+            // `exo_diff_rt` diffs contents under 2^32 - 1 bytes only (see `Contents`).
+            if old_text.len() as u64 >= MAX_DIFF_BYTES {
+                continue;
+            }
+            if new_text.len() as u64 >= MAX_DIFF_BYTES {
+                continue;
+            }
+            if pattern.whole_text_first() {
+                if !either_matches(pattern, old_text, new_text) {
+                    continue;
+                }
+            }
+            let old_lines = split_lines(old_text);
+            let new_lines = split_lines(new_text);
+            if let ChangeStatus::Modified = row.status {
+                diffed = diffed.saturating_add(diff_work(old_lines.as_slice(), new_lines.as_slice()));
+            }
+            let hunks = line_hunks(row.status, old_text, new_text);
+            'hunks: for h in 0..hunks.len() {
+                let hunk = hunks[h];
+                let (from, to) = span_of(old_lines.len(), hunk.old_start, hunk.old_lines);
+                'removed: for k in from..to {
+                    if k < old_lines.len() {
+                        take_line(pattern, &mut found, "-", old_lines[k]);
+                    }
+                }
+                let (from, to) = span_of(new_lines.len(), hunk.new_start, hunk.new_lines);
+                'added: for k in from..to {
+                    if k < new_lines.len() {
+                        take_line(pattern, &mut found, "+", new_lines[k]);
+                    }
+                }
+            }
+        }
+        if scan.truncated {
+            break;
+        }
+        let mut all = true;
+        'satisfied: for s in 0..found.satisfied.len() {
+            if !found.satisfied[s] {
+                all = false;
+            }
+        }
+        if found.count > 0 {
+            if all {
+                scan.items.push(DiffMatch { seq, lines: found.lines, count: found.count });
+                if let Some(limit) = stop_after {
+                    if scan.items.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    walk.finish(view.repo_id)?;
+    Ok(scan)
+}
+
+/// Commits whose diff against the first parent adds or removes a line that matches
+/// `pattern`, newest first, at most `query.limit`, with the cap on the work reported.
+/// A scan that was cut names the commit it stopped at in `resume`; [`ScanFrom::At`]
+/// that commit goes on from there with the caps counted anew.
+pub fn pickaxe<R: Repository, M: LineMatch>(
+    view: &mut View<'_, R>,
+    query: &HistoryQuery,
+    pattern: &M,
+    from: ScanFrom,
+) -> Result<Scan<Commit>> {
+    let filter = Filter::build(view, query.path.as_deref(), query.symbol.as_deref(), query.author.as_ref(), false)?;
+    let mut range = range_of(query);
+    match from {
+        ScanFrom::Start => {}
+        ScanFrom::After(after) => range.after = Some(after),
+        ScanFrom::At(at) => range.at = Some(at),
+    }
+    let found = scan_diffs(view, &range, &filter, pattern, Some(query.limit))?;
+    let mut items: Vec<Commit> = Vec::with_capacity(found.items.len());
+    'items: for i in 0..found.items.len() {
+        items.push(to_commit(view, found.items[i].seq, query.detailed)?);
+    }
+    // Reaching the limit is not a truncation: the caller asked for no more.
+    Ok(Scan { items, truncated: found.truncated, resume: found.resume })
+}
