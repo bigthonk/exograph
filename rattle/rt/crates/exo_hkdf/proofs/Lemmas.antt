@@ -6,7 +6,7 @@ from RattleGenerated.Prelude use
 from std.Bool use true≢false
 from Rattle.exo_hash_rt.specs.Sha256 use sha256, sha256_compress
 from Rattle.exo_hash_rt.specs.Stream use Blocks, absorb, feed, finish, pad_tail, push, words_be
-from Rattle.exo_hash_rt.types use sha256-INIT
+from Rattle.exo_hash_rt.specs.Constants use sha256_init
 from Rattle.exo_hkdf_rt.specs.Hmac use
     hmac_done, hmac_inner_pad, hmac_inner_start, hmac_key, hmac_outer_pad, hmac_sha256,
     hmac_update, xor_bytes
@@ -116,7 +116,7 @@ copy-step src out i v lt64 lt lo found inv =
       ∙ ap (λ t. t ++ replicate (64 - suc i) 0) (sym (take-suc src i 0 lt64))
 
 pub sha256-is-finish : (msg : List ℕ) →
-    sha256 msg ≡ finish sha256_compress (absorb sha256_compress (sha256-INIT, [], 0) msg)
+    sha256 msg ≡ finish sha256_compress (absorb sha256_compress (sha256_init, [], 0) msg)
 sha256-is-finish msg = refl
 
 pub hmac-stream : (key msg : List ℕ) →
@@ -124,8 +124,8 @@ pub hmac-stream : (key msg : List ℕ) →
       ≡ hmac_sha256 key msg
 hmac-stream key msg =
     let inner : hmac_update (hmac_inner_start key) msg
-          ≡ absorb sha256_compress (sha256-INIT, [], 0) (hmac_inner_pad key ++ msg) =
-        absorb-append sha256_compress (sha256-INIT, [], 0) (hmac_inner_pad key) msg in
+          ≡ absorb sha256_compress (sha256_init, [], 0) (hmac_inner_pad key ++ msg) =
+        absorb-append sha256_compress (sha256_init, [], 0) (hmac_inner_pad key) msg in
     ap (λ h. hmac_done h (hmac_outer_pad key)) inner
       ∙ ap (λ d. sha256 (hmac_outer_pad key ++ d)) (sym (sha256-is-finish (hmac_inner_pad key ++ msg)))
 
@@ -158,15 +158,15 @@ length-feed-sha256 h [] eq = eq
 length-feed-sha256 h (x ∷ xs) eq =
     length-feed-sha256 (push sha256_compress h x) xs (length-push-sha256 h x eq)
 
-pub length-init : length sha256-INIT ≡ 8
+pub length-init : length sha256_init ≡ 8
 length-init = refl
 
 pub length-sha256 : (msg : List ℕ) → length (sha256 msg) ≡ 32
 unfolding sha256 finish absorb
 length-sha256 msg =
-    let fed : length (feed sha256_compress (sha256-INIT, []) msg).0 ≡ 8 =
-        length-feed-sha256 (sha256-INIT, []) msg length-init in
-    let fed_blocks = feed sha256_compress (sha256-INIT, []) msg in
+    let fed : length (feed sha256_compress (sha256_init, []) msg).0 ≡ 8 =
+        length-feed-sha256 (sha256_init, []) msg length-init in
+    let fed_blocks = feed sha256_compress (sha256_init, []) msg in
     let pad = pad_tail (length fed_blocks.1) ((0 + length msg) % 2 ^ 64) in
     let padded : length (feed sha256_compress fed_blocks pad).0 ≡ 8 =
         length-feed-sha256 fed_blocks pad fed in
