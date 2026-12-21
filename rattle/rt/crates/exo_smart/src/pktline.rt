@@ -181,8 +181,11 @@ fn head_of_bytes(head: &[u8; 4]) -> Result<Head, HeadError>
 }
 
 impl<R: Read + Drop> PktReader<R> {
+    /// A reader over `inner`, which it reads from where `inner` is.
     #[total]
-    pub fn new(inner: R) -> PktReader<R> {
+    pub fn new(inner: R) -> PktReader<R>
+        ensures stream { result.inner ≡ inner }
+    {
         PktReader { inner, head: [0u8; 4] }
     }
 

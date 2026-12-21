@@ -18,7 +18,10 @@ from Rattle.exo_smart_rt.specs use
     band_of, pack_of, head_of, head_of4, without_nl, ls_refs_of, split_of,
     nibble, pkt_of, pkt_line_of, command_of, bytes_of, prefix_lines, flush, fetch_of,
     want_lines, have_lines, ends_nl, Framed, dots, remove_dots, after_slash, close, finish, has_byte,
-    offset, shift, percent_decoded, prepend, escape, after_decoded, Wrote, nothing, another, concat_all, b64
+    offset, shift, percent_decoded, prepend, escape, after_decoded, Wrote, nothing, another, concat_all, b64,
+    RefLines, ReadsGave, one_line, frame_of, ref_line_of
+from Rattle.exo_smart_rt.types use Data
+from Rattle.std.specs.Lemmas.Streams use joined_steps
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.core.specs.Text.Str use IsBoundary, in_lowercase
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
@@ -567,7 +570,23 @@ protocol-ls_refs_response_within-loop-r-preserved generics known =
   let grown = known.push.ensures.value in
   ( grind (inv.0, grown, known.if-len-max_refs.is, length-append known.loop-r.refs [ known.in_ok-entry.field-0.0 ])
   , subst (λ l. all_shaped l ≡ true) (sym grown)
-      (all_shaped-push known.loop-r.refs known.in_ok-entry.field-0.0 inv.1 e) )
+      (all_shaped-push known.loop-r.refs known.in_ok-entry.field-0.0 inv.1 e)
+  , (let G = generics.R-Read.read_gives in
+     let h = known.borrow-expect.new.head in
+     let d = known.in-Data.field-0 in
+     let p = known.in_ok-expect.field-0 in
+     let read : ReadsGave G known.loop-r.r.inner (frame_of h (Data d)) known.borrow-expect.new.inner =
+       subst (λ q. ReadsGave G known.loop-r.r.inner (frame_of h q) known.borrow-expect.new.inner)
+         known.in-Data.is (known.expect.ensures.read p known.in_ok-expect.is) in
+     let framed : Framed h (Data d) =
+       subst (λ q. Framed h q) known.in-Data.is (known.expect.ensures.framed p known.in_ok-expect.is) in
+     let found = known.in_ok-entry.field-0 in
+     let shown = known.text-line.ensures.shown known.in_ok-line.field-0 known.in_ok-line.is in
+     let exact : ref_line_of (without_nl d) ≡ Some found =
+       grind (known.ref_line-entry.ensures.exact found known.in_ok-entry.is, shown.0, known.deref.ensures.value) in
+     let lines = one_line inv.2.0 h d known.loop-r.refs found inv.2.2 framed exact in
+     (inv.2.0 ++ frame_of h (Data d), joined_steps inv.2.1 read,
+       subst (λ rs. RefLines (inv.2.0 ++ frame_of h (Data d)) rs) (sym grown) lines)) )
 
 -- A request with the method, target and types of a command is `Posted`.
 pub posted-of :

@@ -1,0 +1,25 @@
+-- What an `ls-refs` response lists, as the contracts of src/protocol.rt state it.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, [], ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.exo_smart_rt.types use protocol-RemoteRef, Data, Flush
+from Rattle.exo_smart_rt.specs.Pkt use Framed, frame_of
+from Rattle.exo_smart_rt.specs.Build use without_nl
+from Rattle.exo_smart_rt.specs.Refs use ref_line_of
+
+-- Data lines, each as it was read (its length bytes `head`, then its data), and the refs
+-- they name, in order: each line without its newline is a ref line (`ref_line_of`), and
+-- names that ref.
+pub data RefLines : List ℕ → List protocol-RemoteRef → Type 0 where
+  no_lines : RefLines [] []
+  one_line : (bytes head d : List ℕ) (refs : List protocol-RemoteRef) (found : protocol-RemoteRef × ℕ)
+      → RefLines bytes refs
+      → Framed head (Data d)
+      → ref_line_of (without_nl d) ≡ Some found
+      → RefLines (bytes ++ frame_of head (Data d)) (refs ++ [ found.0 ])
+
+-- A whole `ls-refs` response: ref lines, then a flush, and nothing else.
+abbrev pub ListsRefs : List ℕ → List protocol-RemoteRef → Type 0
+ListsRefs bytes refs =
+    (lines head : List ℕ) × RefLines lines refs × Framed head Flush
+    × (bytes ≡ lines ++ frame_of head Flush)

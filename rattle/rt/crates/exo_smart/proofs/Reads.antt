@@ -10,11 +10,14 @@ from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.std.specs.System.Io.Streams use Delivers, GoesOn, Received, count_in, no_step, one_more
 from Rattle.std.specs.Lemmas.Streams use joined_steps
-from Rattle.exo_smart_rt.specs use ReadsEnded, frame_of
+from Rattle.exo_smart_rt.specs use Framed, ListsRefs, ReadsEnded, ReadsGave, RefLines, frame_of, no_lines
+from Rattle.exo_smart_rt.types use Flush
 from Rattle.exo_smart_rt.crate.needs use
     pktline-impl-PktReader-R-next-first-init-goal, pktline-impl-PktReader-R-next-first-preserved-goal,
     pktline-impl-PktReader-R-next-returns-in_0-clause-ended-goal,
     pktline-impl-PktReader-R-next-returns-clause-read-goal,
+    protocol-ls_refs_response_within-loop-r-init-goal,
+    protocol-ls_refs_response_within-returns-in-Flush-clause-lists-goal,
     pktline-impl-PktReader-R-fill-bytes-init-goal, pktline-impl-PktReader-R-fill-bytes-preserved-goal,
     pktline-impl-PktReader-R-fill-returns-clause-read-goal
 
@@ -169,3 +172,29 @@ pktline-impl-PktReader-R-next-returns-clause-read generics known p ok =
         let tail = w.fill-in-HeadData.ensures.read (grind (w.in_ok-fill-2.is)) in
         grind (joined_steps read2 tail, w.deref_mut.ensures.after, w.line-is, w.self-inner-is, known.end-self)
     ]))
+
+-- ---- ls_refs_response_within
+
+pub protocol-ls_refs_response_within-loop-r-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-ls_refs_response_within-loop-r-init-goal {𝓁}
+protocol-ls_refs_response_within-loop-r-init generics known =
+  let empty = known.new-refs.ensures.value in
+  ( grind (empty), grind (empty)
+  , ([], subst (λ s. Received generics.R-Read.read_gives known.args.body [] s) (sym known.new-r.ensures.stream) no_step,
+      subst (λ rs. RefLines [] rs) (sym empty) no_lines) )
+
+pub protocol-ls_refs_response_within-returns-in-Flush-clause-lists {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-ls_refs_response_within-returns-in-Flush-clause-lists-goal {𝓁}
+protocol-ls_refs_response_within-returns-in-Flush-clause-lists generics known refs ok =
+  let G = generics.R-Read.read_gives in
+  let inv = known.loop-r.invariant in
+  let taken = inv.2.0 in
+  let h = known.borrow-expect.new.head in
+  let after = known.borrow-expect.new.inner in
+  let p = known.in_ok-expect.field-0 in
+  let read : ReadsGave G known.loop-r.r.inner (frame_of h Flush) after =
+    subst (λ q. ReadsGave G known.loop-r.r.inner (frame_of h q) after) known.in-Flush.is
+      (known.expect.ensures.read p known.in_ok-expect.is) in
+  let framed : Framed h Flush =
+    subst (λ q. Framed h q) known.in-Flush.is (known.expect.ensures.framed p known.in_ok-expect.is) in
+  let same : known.loop-r.refs ≡ refs = grind (ok) in
+  subst (λ rs. (bytes : List ℕ) × (after : generics.R.Value) × ReadsGave G known.args.body bytes after × ListsRefs bytes rs) same
+    (taken ++ frame_of h Flush, after, joined_steps inv.2.1 read, (taken, h, inv.2.2, framed, refl))

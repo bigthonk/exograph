@@ -369,11 +369,20 @@ fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
 pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, FetchError>
     ensures bounded { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ 1000000 }
     ensures shaped { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → specs.all_shaped refs ≡ true }
+    ensures lists {
+        (refs : List types.protocol-RemoteRef) → result ≡ Ok refs
+            → (bytes : List ℕ) × (after : _) × specs.ReadsGave R-Read.read_gives body bytes after
+              × specs.ListsRefs bytes refs
+    }
 {
     ls_refs_response_within(body, MAX_REFS, MAX_REFS_BYTES)
 }
 
 /// `ls_refs_response` with other limits, for tests.
+///
+/// `lists` (here and in `ls_refs_response`): the stream's reads gave a whole `ls-refs`
+/// response, its ref lines and then a flush (`specs.ListsRefs`), and the refs are the
+/// ones those lines name, in order, each as `ref_line_of` reads it.
 #[total]
 pub fn ls_refs_response_within<R: Read + Drop>(
     body: R,
@@ -382,6 +391,11 @@ pub fn ls_refs_response_within<R: Read + Drop>(
 ) -> Result<Vec<RemoteRef>, FetchError>
     ensures { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ max_refs }
     ensures shaped { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → specs.all_shaped refs ≡ true }
+    ensures lists {
+        (refs : List types.protocol-RemoteRef) → result ≡ Ok refs
+            → (bytes : List ℕ) × (after : _) × specs.ReadsGave R-Read.read_gives body bytes after
+              × specs.ListsRefs bytes refs
+    }
 {
     let mut r = PktReader::new(body);
     let mut refs: Vec<RemoteRef> = Vec::new();
