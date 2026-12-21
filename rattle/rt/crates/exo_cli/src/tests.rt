@@ -665,6 +665,7 @@ fn an_answer_within_the_cap_is_left_alone() {
         ("f", Value::from(1.5f64)),
     ]);
     let before = answer.clone();
+    assert_eq!(ANSWER_MAX_BYTES, exo_mcp::error::ANSWER_MAX_BYTES);
     assert!(!fit_answer_rt(&mut answer, ANSWER_MAX_BYTES));
     assert_eq!(answer, before);
 }

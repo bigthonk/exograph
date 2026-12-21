@@ -527,10 +527,22 @@ fn differential_fit_answer_matches_the_twin() {
         ("\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"", 10),
         ("{\"a\":[1,2,3,4,5,6,7,8],\"b\":[1,2,3,4,5,6,7,8]}", 24),
         ("{\"tree\":{\"left\":[\"aaaaaaaa\",\"bbbbbbbb\"],\"right\":[\"aaaaaaaa\",\"bbbbbbbb\"]}}", 40),
-        ("{\"text\":\"\\\"quote\\\" and \\\\ slash and xxxxxxxxxxxxxxxxxxxx\"}", 24),
         ("{\"f\":1.5,\"n\":-3,\"u\":2}", 100),
     ];
-    for (text, cap) in docs {
+    // Longer than the 256-byte floor, so shortening runs, and the escapes make the
+    // JSON longer than the string.
+    let mut escaped = String::from("{\"text\":\"");
+    let mut n = 0;
+    while n < 120 {
+        escaped.push_str("\\\"x");
+        n += 1;
+    }
+    escaped.push_str("\"}");
+    let built: &[(&str, usize)] = &[
+        (escaped.as_str(), 280),
+        ("{\"f\":1e300,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", 30),
+    ];
+    for (text, cap) in docs.iter().chain(built.iter()) {
         let mut ours = exo_json_rt::parse(text).unwrap();
         ours.sort_all_keys();
         let mut theirs = exo_json::parse(text).unwrap();
