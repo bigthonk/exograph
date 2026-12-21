@@ -1,0 +1,366 @@
+//! The pack index, version 2 (git's `gitformat-pack`): the signature and version, a
+//! fan-out table of 256 counts, the sorted ids, their CRC-32s, their offsets (31 bits,
+//! or an index into a table of 64-bit offsets), the pack's checksum, and the index's
+//! own SHA-1.
+
+use crate::{Entry, Indexed, Oid, PackError};
+use exo_hash::{Sha1, sha1};
+
+ghost { from native.List use get_elem? };
+
+/// The first four bytes of a version 2 index.
+pub const IDX_SIGNATURE: [u8; 4] = [0xff, 0x74, 0x4f, 0x63];
+
+#[total]
+fn corrupt(why: &str) -> PackError {
+    PackError::Corrupt(why.to_string())
+}
+
+#[total]
+fn be32(data: &[u8], pos: usize) -> Option<u32>
+    ensures read {
+        (v : _) → result ≡ Some v → specs.be32_at data.now pos ≡ Some v
+    }
+{
+    if pos > data.len() || data.len() - pos < 4 {
+        return None;
+    }
+    Some(u32::from_be_bytes([
+        data[pos],
+        data[pos + 1],
+        data[pos + 2],
+        data[pos + 3],
+    ]))
+}
+
+#[total]
+fn be64(data: &[u8], pos: usize) -> Option<u64> {
+    if pos > data.len() || data.len() - pos < 8 {
+        return None;
+    }
+    let hi = match be32(data, pos) {
+        Some(v) => v,
+        None => return None,
+    };
+    let lo = match be32(data, pos + 4) {
+        Some(v) => v,
+        None => return None,
+    };
+    Some(((hi as u64) << 32) | (lo as u64))
+}
+
+/// The index tables of `entries`, without the trailing SHA-1. The tables do not
+/// call SHA-1, so this function is total.
+#[total]
+pub fn write_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
+    requires { length entries.now ≤ 4294967295 }
+    ensures long_enough { specs.idx_tables_len (length entries.now) ≤ length result }
+    ensures checksum {
+        length result ≥ 20
+        → (k : ℕ) → k < 20
+        → get_elem? result (length result - 20 + k) ≡ get_elem? pack_checksum.now k
+    }
+{
+    let cap = match entries.len().checked_mul(28) {
+        Some(n) => match n.checked_add(8 + 1024 + 20) {
+            Some(c) => c,
+            None => 0,
+        },
+        None => 0,
+    };
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(&IDX_SIGNATURE);
+    out.extend_from_slice(&2u32.to_be_bytes());
+    // Count each first byte, then write the running totals. The table does not
+    // depend on the order of the entries, and the two loops are linear.
+    let mut fanout = [0u32; 256];
+    let mut i = 0usize;
+    while i < entries.len() {
+        let b = entries[i].oid.first_byte() as usize;
+        fanout[b] = fanout[b] + 1;
+        i += 1;
+    }
+    let mut total = 0u32;
+    let mut f = 0usize;
+    while f < 256 {
+        total = total + fanout[f];
+        out.extend_from_slice(&total.to_be_bytes());
+        f += 1;
+    }
+    let mut i = 0usize;
+    while i < entries.len() {
+        out.extend_from_slice(entries[i].oid.as_bytes());
+        i += 1;
+    }
+    i = 0;
+    while i < entries.len() {
+        out.extend_from_slice(&entries[i].crc32.to_be_bytes());
+        i += 1;
+    }
+    let mut large: Vec<u64> = Vec::new();
+    i = 0;
+    while i < entries.len() {
+        if entries[i].offset < 0x8000_0000 {
+            out.extend_from_slice(&(entries[i].offset as u32).to_be_bytes());
+        } else {
+            out.extend_from_slice(&(0x8000_0000 | large.len() as u32).to_be_bytes());
+            large.push(entries[i].offset);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < large.len() {
+        out.extend_from_slice(&large[i].to_be_bytes());
+        i += 1;
+    }
+    out.extend_from_slice(pack_checksum);
+    out
+}
+
+/// The index of `entries`, with its SHA-1.
+#[unconfined]
+pub fn write(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
+    requires { length entries.now ≤ 4294967295 }
+    ensures long_enough { specs.idx_min_len (length entries.now) ≤ length result }
+{
+    let mut out = write_tables(entries, pack_checksum);
+    let digest = sha1(&out);
+    out.extend_from_slice(&digest);
+    out
+}
+
+/// Reads the tables of a version 2 index. `data` is the index without its SHA-1.
+/// The fanout must not decrease, and the file must be as long as the fanout and
+/// the 64-bit table say.
+#[total]
+pub fn decode_tables(data: &[u8]) -> Result<Indexed, PackError>
+    ensures short {
+        length data.now < specs.idx_tables_len 0 → (indexed : _) → result ≡ Ok indexed → ⊥
+    }
+{
+    if data.len() < 8 {
+        return Err(corrupt("pack index: shorter than its header"));
+    }
+    if data[0] != 0xff || data[1] != 0x74 || data[2] != 0x4f || data[3] != 0x63 {
+        return Err(PackError::Unsupported(
+            "pack index: not version 2 (no \\377tOc magic)".to_string(),
+        ));
+    }
+    let version = match be32(data, 4) {
+        Some(v) => v,
+        None => return Err(corrupt("pack index: shorter than its header")),
+    };
+    if version != 2 {
+        let mut msg = String::from("pack index: version ");
+        push_u32_msg(&mut msg, version);
+        return Err(PackError::Unsupported(msg));
+    }
+    if data.len() < 8 + 1024 {
+        return Err(corrupt("pack index: shorter than its fanout"));
+    }
+    let mut count: u32 = 0;
+    let mut i = 0usize;
+    while i < 256 {
+        let v = match be32(data, 8 + i * 4) {
+            Some(n) => n,
+            None => return Err(corrupt("pack index: shorter than its fanout")),
+        };
+        if v < count {
+            return Err(corrupt("pack index: the fanout decreases"));
+        }
+        count = v;
+        i += 1;
+    }
+    let n = count as usize;
+    // 8 + 1024 + n*(20+4+4) + 20, with no index SHA-1.
+    let fixed = 8 + 1024 + n * 28 + 20;
+    if data.len() < fixed {
+        return Err(corrupt("pack index: shorter than its fanout says"));
+    }
+    let extra = data.len() - fixed;
+    if extra % 8 != 0 || extra / 8 > n {
+        return Err(corrupt("pack index: bad 64-bit offset table"));
+    }
+    let wide = extra / 8;
+    let ids_at = 8 + 1024;
+    let crc_at = ids_at + n * 20;
+    let off_at = crc_at + n * 4;
+    let large_at = off_at + n * 4;
+    let pack_sum_at = large_at + wide * 8;
+    if pack_sum_at + 20 != data.len() {
+        return Err(corrupt("pack index: length does not match its tables"));
+    }
+    let mut checksum = [0u8; 20];
+    let mut k = 0usize;
+    while k < 20 {
+        checksum[k] = data[pack_sum_at + k];
+        k += 1;
+    }
+    let mut entries: Vec<Entry> = Vec::with_capacity(n);
+    i = 0;
+    while i < n {
+        let mut raw = [0u8; 20];
+        k = 0;
+        while k < 20 {
+            raw[k] = data[ids_at + i * 20 + k];
+            k += 1;
+        }
+        let crc = match be32(data, crc_at + i * 4) {
+            Some(v) => v,
+            None => return Err(corrupt("pack index: crc table cut short")),
+        };
+        let small = match be32(data, off_at + i * 4) {
+            Some(v) => v,
+            None => return Err(corrupt("pack index: offset table cut short")),
+        };
+        let offset = if small & 0x8000_0000 == 0 {
+            small as u64
+        } else {
+            let slot = (small & 0x7fff_ffff) as usize;
+            if slot >= wide {
+                return Err(corrupt("pack index: 64-bit offset past its table"));
+            }
+            match be64(data, large_at + slot * 8) {
+                Some(v) => v,
+                None => return Err(corrupt("pack index: 64-bit offset table cut short")),
+            }
+        };
+        entries.push(Entry {
+            oid: Oid::from_sha1(raw),
+            offset,
+            crc32: crc,
+            kind: crate::Kind::Blob,
+        });
+        i += 1;
+    }
+    Ok(Indexed { entries, checksum })
+}
+
+/// Reads a version 2 index. The header and the table lengths are checked first,
+/// then the checksum, then the tables.
+#[unconfined]
+pub fn decode(data: &[u8]) -> Result<Indexed, PackError>
+    ensures short {
+        length data.now < specs.idx_min_len 0 → (indexed : _) → result ≡ Ok indexed → ⊥
+    }
+{
+    if data.len() < 8 {
+        return Err(corrupt("pack index: shorter than its header"));
+    }
+    if data[0] != 0xff || data[1] != 0x74 || data[2] != 0x4f || data[3] != 0x63 {
+        return Err(PackError::Unsupported(
+            "pack index: not version 2 (no \\377tOc magic)".to_string(),
+        ));
+    }
+    let version = match be32(data, 4) {
+        Some(v) => v,
+        None => return Err(corrupt("pack index: shorter than its header")),
+    };
+    if version != 2 {
+        let mut msg = String::from("pack index: version ");
+        push_u32_msg(&mut msg, version);
+        return Err(PackError::Unsupported(msg));
+    }
+    if data.len() < 8 + 1024 {
+        return Err(corrupt("pack index: shorter than its fanout"));
+    }
+    let mut count: u32 = 0;
+    let mut i = 0usize;
+    while i < 256 {
+        let v = match be32(data, 8 + i * 4) {
+            Some(n) => n,
+            None => return Err(corrupt("pack index: shorter than its fanout")),
+        };
+        if v < count {
+            return Err(corrupt("pack index: the fanout decreases"));
+        }
+        count = v;
+        i += 1;
+    }
+    let n = count as usize;
+    // 8 + 1024 + n*(20+4+4) + 20 + 20
+    let fixed = 8 + 1024 + n * 28 + 40;
+    if data.len() < fixed {
+        return Err(corrupt("pack index: shorter than its fanout says"));
+    }
+    let extra = data.len() - fixed;
+    if extra % 8 != 0 || extra / 8 > n {
+        return Err(corrupt("pack index: bad 64-bit offset table"));
+    }
+    let wide = extra / 8;
+    let ids_at = 8 + 1024;
+    let crc_at = ids_at + n * 20;
+    let off_at = crc_at + n * 4;
+    let large_at = off_at + n * 4;
+    let pack_sum_at = large_at + wide * 8;
+    let idx_sum_at = pack_sum_at + 20;
+    if idx_sum_at + 20 != data.len() {
+        return Err(corrupt("pack index: length does not match its tables"));
+    }
+    let mut sha = Sha1::new();
+    sha.update(&data[..idx_sum_at]);
+    let digest = sha.finalize();
+    let mut k = 0usize;
+    while k < 20 {
+        if digest[k] != data[idx_sum_at + k] {
+            return Err(corrupt("pack index: its checksum does not match its contents"));
+        }
+        k += 1;
+    }
+    decode_tables(&data[..idx_sum_at])
+}
+
+#[total]
+fn push_u32_msg(out: &mut String, n: u32) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut digits = [0u8; 10];
+    let mut len = 0usize;
+    let mut v = n;
+    while v > 0 && len < 10 {
+        digits[len] = b'0' + (v % 10) as u8;
+        v = v / 10;
+        len += 1;
+    }
+    while len > 0 {
+        len -= 1;
+        out.push(digits[len] as char);
+    }
+}
+
+/// True when `decode(write(entries, checksum))` recovers the same ids, offsets, CRCs
+/// and pack checksum. Kinds are not stored in the index, so they are not compared.
+#[unconfined]
+pub fn round_trip(entries: &[Entry], checksum: &[u8; 20]) -> bool {
+    if entries.len() > 4294967295 {
+        return false;
+    }
+    let bytes = write(entries, checksum);
+    match decode(&bytes) {
+        Ok(indexed) => {
+            if indexed.checksum != *checksum {
+                return false;
+            }
+            if indexed.entries.len() != entries.len() {
+                return false;
+            }
+            let mut i = 0usize;
+            while i < entries.len() {
+                if indexed.entries[i].oid.as_bytes() != entries[i].oid.as_bytes() {
+                    return false;
+                }
+                if indexed.entries[i].offset != entries[i].offset {
+                    return false;
+                }
+                if indexed.entries[i].crc32 != entries[i].crc32 {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}

@@ -1,0 +1,262 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Fan
+pub mod Leb
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto, with_powers
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Traits.Clone use Equal
+from Rattle.exo_pack_rt.crate.needs use
+    idx-write_tables-loop-f-preserved-goal,
+    idx-write_tables-loop-i-init-goal,
+    idx-write_tables-loop-i-preserved-goal,
+    idx-write_tables-overflow_add-fanout-goal,
+    idx-write_tables-overflow_add-total-goal,
+    idx-write_tables-returns-clause-checksum-goal,
+    parse-delta_varint-loop-delta-preserved-goal,
+    parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal
+from Rattle.exo_pack_rt.crate.proofs.Fan use
+    length-set-same, nth-le-sum, nth-some, sum-mono, sum-replicate, sum-set-bump,
+    sum-step-add
+from Rattle.exo_pack_rt.crate.proofs.Leb use
+    fuel-suc, high-clear-ltb, high-set-ltb, leb-lift, leb-more, leb-stop, or-piece,
+    or-piece-bound
+from Rattle.exo_pack_rt.specs use delta_leb, nth_or_zero, sum_prefix
+from RattleGenerated.Prelude use
+    List, None, Option, Some, bit_and, false, length, ltb, true, ℕ,
+    ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from Rattle.core.specs.Lemmas.Traits.Clone use length-clones
+from native.List use get_elem?, length-append, length-replicate, replicate, set
+from native.Nat use le_of_suc-le-suc, sub-zero, suc-sub-suc
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_powers)
+
+pub parse-delta_varint-returns-then-b-eq0-clause-leb_ok {𝓁} :
+    parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal {𝓁}
+parse-delta_varint-returns-then-b-eq0-clause-leb_ok known v ok =
+  let inv = known.loop-delta.invariant in
+  let start = known.args.pos.old in
+  let at = known.loop-delta.pos in
+  let k = at - start in
+  let b = known.in-Some.field-0.now in
+  let shift = known.loop-delta.shift in
+  let value = known.loop-delta.value in
+  let bytes = known.args.delta.now in
+  let found : get_elem? bytes at ≡ Some b =
+    grind (known.get.ensures.value, known.in-Some.is) in
+  let clear : bit_and b 128 ≡ 0 = known.if-b-eq0.is in
+  let last : ltb b 128 ≡ true = high-clear-ltb b known.ranges-v.v clear in
+  let fuel : 10 - k ≡ suc (9 - k) = fuel-suc k inv.3 in
+  let step : delta_leb bytes at shift (suc (9 - k))
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1) =
+    leb-stop bytes at b shift (9 - k) found known.if-shift-gt56.is last in
+  let rest : delta_leb bytes at shift (10 - k)
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1) =
+    ap (delta_leb bytes at shift) fuel ∙ step in
+  let joined : delta_leb bytes start 0 10
+      ≡ Some (value + bit_and b 127 * (2 ^ shift), at + 1) =
+    inv.5 ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+        None ↦ None
+      | Some next ↦ Some (value + next.0, next.1)
+      ]) rest in
+  let same : known.value.result ≡ value + bit_and b 127 * (2 ^ shift) =
+    known.value.is ∙ or-piece value b shift inv.4 known.if-shift-gt56.is in
+  let v_is : v ≡ known.value.result = grind_qf (ok) in
+  joined
+    ∙ ap (λ n. Some (n, at + 1)) (sym (v_is ∙ same))
+    ∙ ap (λ p. Some (v, p)) (sym known.end-pos)
+
+pub parse-delta_varint-loop-delta-preserved {𝓁} :
+    parse-delta_varint-loop-delta-preserved-goal {𝓁}
+parse-delta_varint-loop-delta-preserved known =
+  let inv = known.loop-delta.invariant in
+  let start = known.args.pos.old in
+  let at = known.loop-delta.pos in
+  let k = at - start in
+  let b = known.in-Some.field-0.now in
+  let shift = known.loop-delta.shift in
+  let value = known.loop-delta.value in
+  let bytes = known.args.delta.now in
+  let found : get_elem? bytes at ≡ Some b =
+    grind (known.get.ensures.value, known.in-Some.is) in
+  let set : bit_and b 128 ≢ 0 = known.if-b-eq0.is in
+  let more : ltb b 128 ≡ false = high-set-ltb b set in
+  let k_le : k ≤ 8 = omega (inv.2, inv.3, known.if-shift-gt56.is) in
+  let fuel : 10 - k ≡ suc (9 - k) = fuel-suc k inv.3 in
+  let step : delta_leb bytes at shift (suc (9 - k))
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+          as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ] =
+    leb-more bytes at b shift (9 - k) found known.if-shift-gt56.is more in
+  let rest : delta_leb bytes at shift (10 - k)
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+          as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ] =
+    ap (delta_leb bytes at shift) fuel ∙ step in
+  let next_k : (at + 1) - start ≡ k + 1 = omega (inv.1) in
+  let next_fuel : 10 - ((at + 1) - start) ≡ 9 - k = omega (next_k, inv.3) in
+  let same_value : known.value.result ≡ value + bit_and b 127 * (2 ^ shift) =
+    known.value.is ∙ or-piece value b shift inv.4 known.if-shift-gt56.is in
+  let bound : known.value.result < 2 ^ known.shift.result =
+    let raw : known.value.result < 2 ^ (shift + 7) =
+      omega (or-piece-bound value b shift inv.4 known.if-shift-gt56.is, known.value.is) in
+    let moved : known.value.result < 2 ^ known.shift.result =
+      subst (λ s. known.value.result < 2 ^ s) (sym known.shift.is) raw in
+    moved in
+  let shift_next : known.shift.result ≡ 7 * ((at + 1) - start) =
+    omega (known.shift.is, inv.2, next_k) in
+  (
+    omega (known.shift.is, known.if-shift-gt56.is),
+    omega (inv.1),
+    shift_next,
+    omega (k_le),
+    bound,
+    inv.5
+      ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (value + next.0, next.1)
+        ]) rest
+      ∙ leb-lift value (bit_and b 127 * (2 ^ shift))
+          (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+      ∙ ap (λ n. elim (delta_leb bytes (at + 1) (shift + 7) (9 - k))
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (n + next.0, next.1)
+          ]) (sym same_value)
+      ∙ ap (λ fuel_now. elim (delta_leb bytes (at + 1) (shift + 7) fuel_now)
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (known.value.result + next.0, next.1)
+          ]) (sym next_fuel)
+      ∙ ap (λ s. elim (delta_leb bytes (at + 1) s (10 - ((at + 1) - start)))
+            as (λ _. Option (ℕ × ℕ)) [
+            None ↦ None
+          | Some next ↦ Some (known.value.result + next.0, next.1)
+          ]) (sym known.shift.is)
+  )
+
+pub idx-write_tables-loop-i-init {𝓁} : idx-write_tables-loop-i-init-goal {𝓁}
+idx-write_tables-loop-i-init known =
+  let len : length (replicate 256 0) ≡ 256 = length-replicate 256 0 in
+  let sum : sum_prefix (replicate 256 0) 256 ≡ 0 = sum-replicate 256 256 (omega) in
+  (omega, len, sum, known.requires)
+
+pub idx-write_tables-overflow_add-fanout {𝓁} : idx-write_tables-overflow_add-fanout-goal {𝓁}
+idx-write_tables-overflow_add-fanout known =
+  let inv = known.loop-i.invariant in
+  let count : nth_or_zero known.loop-i.fanout known.b.result ≡ known.element-fanout.value =
+    nth-some known.loop-i.fanout known.b.result known.element-fanout.value
+      known.element-fanout.is in
+  let below : known.b.result < 256 = omega only (known.b.is, known.first_byte.range) in
+  let bound : nth_or_zero known.loop-i.fanout known.b.result ≤ sum_prefix known.loop-i.fanout 256 =
+    nth-le-sum known.loop-i.fanout 256 known.b.result below in
+  let small : known.element-fanout.value ≤ known.loop-i.i =
+    omega only (count, bound, inv.2) in
+  omega only (small, known.loop-i-test.is, known.len-2.ensures.value, inv.3)
+
+pub idx-write_tables-loop-i-preserved {𝓁} : idx-write_tables-loop-i-preserved-goal {𝓁}
+idx-write_tables-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let len : length (set known.loop-i.fanout known.b.result (known.element-fanout.value + 1))
+      ≡ length known.loop-i.fanout =
+    length-set-same known.loop-i.fanout known.b.result (known.element-fanout.value + 1) in
+  let bumped : sum_prefix
+      (set known.loop-i.fanout known.b.result (known.element-fanout.value + 1)) 256
+      ≡ sum_prefix known.loop-i.fanout 256 + 1 =
+    sum-set-bump known.loop-i.fanout known.b.result known.element-fanout.value 256
+      (omega only (known.b.is, known.first_byte.range)) known.element-fanout.is in
+  (omega only (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
+    len ∙ inv.1,
+    bumped ∙ grind inv.2 ∙ sym known.i.is,
+    inv.3)
+
+pub idx-write_tables-overflow_add-total {𝓁} : idx-write_tables-overflow_add-total-goal {𝓁}
+idx-write_tables-overflow_add-total known =
+  let inv = known.loop-f.invariant in
+  let count : nth_or_zero known.loop-i.fanout known.loop-f.f ≡ known.element-fanout.value =
+    nth-some known.loop-i.fanout known.loop-f.f known.element-fanout.value
+      known.element-fanout.is in
+  let step : sum_prefix known.loop-i.fanout (known.loop-f.f + 1)
+      ≡ sum_prefix known.loop-i.fanout known.loop-f.f
+        + nth_or_zero known.loop-i.fanout known.loop-f.f =
+    sum-step-add known.loop-i.fanout known.loop-f.f in
+  let grown : known.loop-f.total + known.element-fanout.value
+      ≡ sum_prefix known.loop-i.fanout (known.loop-f.f + 1) =
+    grind (inv.3, count, step) in
+  let within : sum_prefix known.loop-i.fanout (known.loop-f.f + 1)
+      ≤ sum_prefix known.loop-i.fanout 256 =
+    sum-mono known.loop-i.fanout (known.loop-f.f + 1) 256 (omega only known.loop-f-test.is) in
+  omega only (grown, within, inv.2, inv.4)
+
+pub idx-write_tables-loop-f-preserved {𝓁} : idx-write_tables-loop-f-preserved-goal {𝓁}
+idx-write_tables-loop-f-preserved known =
+  let inv = known.loop-f.invariant in
+  let count : nth_or_zero known.loop-i.fanout known.loop-f.f ≡ known.element-fanout.value =
+    nth-some known.loop-i.fanout known.loop-f.f known.element-fanout.value
+      known.element-fanout.is in
+  let step : sum_prefix known.loop-i.fanout (known.loop-f.f + 1)
+      ≡ sum_prefix known.loop-i.fanout known.loop-f.f
+        + nth_or_zero known.loop-i.fanout known.loop-f.f =
+    sum-step-add known.loop-i.fanout known.loop-f.f in
+  let total-next : known.total.result ≡ sum_prefix known.loop-i.fanout (known.loop-f.f + 1) =
+    known.total.is ∙ grind (inv.3, count, step) in
+  let appended = known.extend_from_slice-3.ensures.value in
+  let cloned : length appended.0 ≡ length known.to_be_bytes-2.result =
+    length-clones _ known.to_be_bytes-2.result appended.0 appended.1 in
+  let grown : length known.borrow-extend_from_slice-3.new
+      ≡ length known.loop-f.out + length appended.0 =
+    ap length appended.2 ∙ length-append known.loop-f.out appended.0 in
+  (omega only (known.loop-f-test.is, known.f.is),
+    inv.1,
+    inv.2,
+    total-next ∙ ap (sum_prefix known.loop-i.fanout) (sym known.f.is),
+    inv.4,
+    grown ∙ grind (inv.5, cloned, known.to_be_bytes-2.range-length, known.f.is))
+
+-- Reading past a prefix gives the suffix.
+pub get-append-from : (xs ys : List ℕ) (i : ℕ)
+    → length xs ≤ i
+    → get_elem? (xs ++ ys) i ≡ get_elem? ys (i - length xs)
+get-append-from [] ys i _ = ap (λ n. get_elem? ys n) (sym (sub-zero i))
+get-append-from (x ∷ xs) ys zero beyond = absurd (omega only beyond)
+get-append-from (x ∷ xs) ys (suc i) beyond =
+  get-append-from xs ys i (le_of_suc-le-suc beyond)
+    ∙ ap (λ n. get_elem? ys n) (sym (suc-sub-suc i (length xs)))
+
+pub idx-write_tables-returns-clause-checksum {𝓁} :
+    idx-write_tables-returns-clause-checksum-goal {𝓁}
+idx-write_tables-returns-clause-checksum known long k below =
+  let appended = known.extend_from_slice-7.ensures.value in
+  let clones = appended.0 in
+  let same-bytes : clones ≡ known.args.pack_checksum.now =
+    equal_clones known.args.pack_checksum.now clones appended.1 in
+  let cloned : length clones ≡ length known.args.pack_checksum.now =
+    length-clones _ known.args.pack_checksum.now clones appended.1 in
+  let grown : length known.borrow-extend_from_slice-7.new
+      ≡ length known.loop-i-5.out + length clones =
+    ap length appended.2 ∙ length-append known.loop-i-5.out clones in
+  let twenty : length known.args.pack_checksum.now ≡ 20 =
+    known.ranges.pack_checksum-length in
+  let past : length known.loop-i-5.out
+      ≤ length known.borrow-extend_from_slice-7.new - 20 + k =
+    omega only (grown, cloned, twenty, below) in
+  let at : (length known.borrow-extend_from_slice-7.new - 20 + k)
+      - length known.loop-i-5.out ≡ k =
+    omega only (grown, cloned, twenty, below) in
+  ap (λ bytes. get_elem? bytes (length known.borrow-extend_from_slice-7.new - 20 + k))
+      appended.2
+    ∙ get-append-from known.loop-i-5.out clones
+        (length known.borrow-extend_from_slice-7.new - 20 + k) past
+    ∙ ap (λ n. get_elem? clones n) at
+    ∙ ap (λ bytes. get_elem? bytes k) same-bytes
+

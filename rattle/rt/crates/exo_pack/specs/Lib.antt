@@ -1,0 +1,107 @@
+-- Specs of exo_pack_rt. Contracts name these twins; they cannot call Rattle functions.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use
+    List, None, Option, Some, bit_and, cond, length, ltb
+from native.List use get_elem?
+from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
+
+abbrev pub pack_header_len : ℕ
+pack_header_len = 12
+
+abbrev pub idx_min_len : ℕ → ℕ
+idx_min_len n = 8 + 1024 + n * 28 + 40
+
+-- The same tables, without the index SHA-1.
+abbrev pub idx_tables_len : ℕ → ℕ
+idx_tables_len n = 8 + 1024 + n * 28 + 20
+
+abbrev pub be32_at : List ℕ → ℕ → Option ℕ
+be32_at bytes at =
+  elim (get_elem? bytes at) [
+    None ↦ None
+  | Some b0 ↦
+      elim (get_elem? bytes (at + 1)) [
+        None ↦ None
+      | Some b1 ↦
+          elim (get_elem? bytes (at + 2)) [
+            None ↦ None
+          | Some b2 ↦
+              elim (get_elem? bytes (at + 3)) [
+                None ↦ None
+              | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+              ]
+          ]
+      ]
+  ]
+
+abbrev pub pack_header_ok : List ℕ → Type 0
+pack_header_ok pack =
+  (12 ≤ length pack)
+  × (get_elem? pack 0 ≡ Some 80)
+  × (get_elem? pack 1 ≡ Some 65)
+  × (get_elem? pack 2 ≡ Some 67)
+  × (get_elem? pack 3 ≡ Some 75)
+  × ((be32_at pack 4 ≡ Some 2) ⊎ (be32_at pack 4 ≡ Some 3))
+
+abbrev pub pack_count : List ℕ → Option ℕ
+pack_count pack = be32_at pack 8
+
+-- One delta size, as `delta_varint` reads it: little-endian base 128, at most the
+-- bytes whose shift is at most 56. `fuel` starts at 10. The result is the value and
+-- the position after it.
+abbrev pub delta_leb : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+delta_leb _ _ _ zero = None
+delta_leb bytes at shift (suc fuel) =
+  elim (get_elem? bytes at) [
+    None ↦ None
+  | Some b ↦
+      cond (ltb 56 shift) None
+        (cond (ltb b 128)
+          (Some (bit_and b 127 * (2 ^ shift), at + 1))
+          (elim (delta_leb bytes (at + 1) (shift + 7) fuel) [
+            None ↦ None
+          | Some next ↦
+              Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+          ]))
+  ]
+
+-- The two sizes at the front of a delta, and the bytes they take.
+abbrev pub delta_header : List ℕ → Option (ℕ × ℕ × ℕ)
+delta_header delta =
+  elim (delta_leb delta 0 0 10) [
+    None ↦ None
+  | Some base_at ↦
+      elim (delta_leb delta base_at.1 0 10) [
+        None ↦ None
+      | Some result_at ↦ Some (base_at.0, result_at.0, result_at.1)
+      ]
+  ]
+
+abbrev pub delta_base : List ℕ → Option ℕ
+delta_base delta =
+  elim (delta_header delta) [
+    None ↦ None
+  | Some h ↦ Some h.0
+  ]
+
+abbrev pub delta_result : List ℕ → Option ℕ
+delta_result delta =
+  elim (delta_header delta) [
+    None ↦ None
+  | Some h ↦ Some h.1
+  ]
+
+-- The count in one fan-out bucket, or 0 past the end of the table.
+abbrev pub nth_or_zero : List ℕ → ℕ → ℕ
+nth_or_zero xs at =
+  elim (get_elem? xs at) [
+    None ↦ 0
+  | Some v ↦ v
+  ]
+
+-- The sum of the first `n` buckets.
+abbrev pub sum_prefix : List ℕ → ℕ → ℕ
+sum_prefix _ zero = 0
+sum_prefix xs (suc n) = sum_prefix xs n + nth_or_zero xs n

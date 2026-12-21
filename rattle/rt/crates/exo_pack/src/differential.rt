@@ -1,0 +1,535 @@
+//! Differential tests: this crate and `//rust/crates/exo_pack` agree on the same packs.
+//! The twin's crate root is a `.rs` file, so it is unconfined, and so are these tests.
+//! Types differ (`Oid`, `Kind`, `Limits`, `PackError`), so fields are compared, and
+//! errors are compared by variant: the twin wraps `exo_git` messages, this crate does not.
+
+#![dialect(Rust)]
+
+use crate::*;
+use crate::fixtures::*;
+use crate::vectors::*;
+
+#[unconfined]
+fn twin_limits(limits: &Limits) -> exo_pack::Limits {
+    exo_pack::Limits {
+        max_object_bytes: limits.max_object_bytes,
+        max_delta_depth: limits.max_delta_depth,
+        max_chain_bytes: limits.max_chain_bytes,
+        max_objects: limits.max_objects,
+    }
+}
+
+#[unconfined]
+fn err_kind_ours(e: &PackError) -> u8 {
+    match e {
+        PackError::Corrupt(_) => 1,
+        PackError::TooLarge(_) => 2,
+        PackError::Unsupported(_) => 3,
+    }
+}
+
+#[unconfined]
+fn err_kind_twin(e: &exo_pack::PackError) -> u8 {
+    match e {
+        exo_pack::PackError::Corrupt(_) => 1,
+        exo_pack::PackError::TooLarge(_) => 2,
+        exo_pack::PackError::Unsupported(_) => 3,
+    }
+}
+
+#[unconfined]
+fn same_index(pack: &[u8], limits: &Limits) {
+    let ours = index_pack(pack, limits);
+    let theirs = exo_pack::index_pack(pack, &twin_limits(limits));
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len(), b.entries.len());
+            assert_eq!(a.checksum, b.checksum);
+            assert_eq!(a.idx_bytes(), b.idx_bytes());
+            assert_eq!(a.name(), b.name());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(a.entries[i].oid.as_bytes(), b.entries[i].oid.as_bytes());
+                assert_eq!(a.entries[i].offset, b.entries[i].offset);
+                assert_eq!(a.entries[i].crc32, b.entries[i].crc32);
+                assert_eq!(a.entries[i].kind.name(), b.entries[i].kind.name());
+                i += 1;
+            }
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_twin(&b)),
+        (Ok(_), Err(e)) => panic!("native accepted, twin refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native refused, twin accepted: {e:?}"),
+    }
+}
+
+#[unconfined]
+fn same_merged(pack: &[u8], limits: &Limits) {
+    let ours = index_merged_pack(pack, limits);
+    let theirs = exo_pack::index_merged_pack(pack, &twin_limits(limits));
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len(), b.entries.len());
+            assert_eq!(a.checksum, b.checksum);
+            assert_eq!(a.idx_bytes(), b.idx_bytes());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(a.entries[i].oid.as_bytes(), b.entries[i].oid.as_bytes());
+                assert_eq!(a.entries[i].offset, b.entries[i].offset);
+                assert_eq!(a.entries[i].crc32, b.entries[i].crc32);
+                assert_eq!(a.entries[i].kind.name(), b.entries[i].kind.name());
+                i += 1;
+            }
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_twin(&b)),
+        (Ok(_), Err(e)) => panic!("native merged accepted, twin refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native merged refused, twin accepted: {e:?}"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_indexes_the_git_packs() {
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        same_index(&pack, &Limits::DEFAULT);
+        same_merged(&pack, &Limits::DEFAULT);
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_refuses_the_same_cuts_and_changes() {
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        for cut in 0..pack.len() {
+            same_index(&pack[..cut], &Limits::DEFAULT);
+        }
+        let mut i = 0usize;
+        while i < pack.len() {
+            let mut changed = pack.clone();
+            changed[i] ^= 1;
+            same_index(&changed, &Limits::DEFAULT);
+            i += 7;
+        }
+        // A changed body with its checksum rewritten reaches the entry and delta checks.
+        let body_end = pack.len() - 20;
+        i = 0;
+        while i < body_end {
+            let mut changed = pack.clone();
+            changed[i] ^= 0x40;
+            rehash(&mut changed);
+            same_index(&changed, &Limits::DEFAULT);
+            same_merged(&changed, &Limits::DEFAULT);
+            i += 1;
+        }
+    }
+    for (what, pack) in broken_packs() {
+        same_index(&pack, &Limits::DEFAULT);
+        same_merged(&pack, &Limits::DEFAULT);
+        let _ = what;
+    }
+    for (what, pack) in broken_counts() {
+        same_index(&pack, &Limits::DEFAULT);
+        let _ = what;
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_agrees_on_built_packs() {
+    let a = b"the first version of a file\n".to_vec();
+    let mut b = a.clone();
+    b.extend_from_slice(b"more\n");
+    let ordered = build(&[
+        Item::Ref(blob(&b), delta(b.len(), b.len(), b"and more\n")),
+        Item::Whole(3, a.clone()),
+        Item::Ofs(0, delta(a.len(), a.len(), b"more\n")),
+        Item::Ofs(1, delta(a.len(), 10, b"!")),
+        Item::Whole(3, Vec::new()),
+    ]);
+    same_index(&ordered, &Limits::DEFAULT);
+    same_merged(&ordered, &Limits::DEFAULT);
+
+    let base = b"base\n".to_vec();
+    let missing = blob(b"not in the pack");
+    let thin = build(&[Item::Ref(missing, delta(15, 15, b"!"))]);
+    same_index(&thin, &Limits::DEFAULT);
+    let twice = build(&[Item::Whole(3, base.clone()), Item::Whole(3, base.clone())]);
+    same_index(&twice, &Limits::DEFAULT);
+    same_merged(&twice, &Limits::DEFAULT);
+    let bad_base = build(&[Item::Whole(3, base.clone()), Item::Ofs(0, delta(4, 4, b"!"))]);
+    same_index(&bad_base, &Limits::DEFAULT);
+
+    let chain_base = vec![b'x'; 100];
+    let mut items = vec![Item::Whole(3, chain_base.clone())];
+    for len in chain_base.len()..chain_base.len() + 3 {
+        items.push(Item::Ofs(0, delta(len, len, b"y")));
+    }
+    let chain = build(&items);
+    same_index(&chain, &Limits::DEFAULT);
+    let shallow = Limits {
+        max_delta_depth: 2,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &shallow);
+    let small_chain = Limits {
+        max_chain_bytes: 250,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &small_chain);
+    let small_object = Limits {
+        max_object_bytes: 99,
+        ..Limits::DEFAULT
+    };
+    same_index(&chain, &small_object);
+}
+
+#[test]
+#[unconfined]
+fn twin_concatenate_agrees() {
+    let ofs = unhex(OFS_PACK);
+    let refs = unhex(REF_PACK);
+    let ours = concatenate(&[&ofs, &refs]).unwrap();
+    let theirs = exo_pack::concatenate(&[&ofs, &refs]).unwrap();
+    assert_eq!(ours, theirs);
+    same_index(&ours, &Limits::DEFAULT);
+    same_merged(&ours, &Limits::DEFAULT);
+    let alone_ours = concatenate(&[&ofs]).unwrap();
+    let alone_theirs = exo_pack::concatenate(&[&ofs]).unwrap();
+    assert_eq!(alone_ours, alone_theirs);
+    assert!(concatenate(&[&ofs, &refs[..refs.len() - 1]]).is_err());
+    assert!(exo_pack::concatenate(&[&ofs, &refs[..refs.len() - 1]]).is_err());
+}
+
+#[test]
+#[unconfined]
+fn twin_bounds_agree() {
+    let pack = unhex(OFS_PACK);
+    let few = Limits {
+        max_objects: 3,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &few);
+    let small = Limits {
+        max_object_bytes: 8,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &small);
+    let shallow = Limits {
+        max_delta_depth: 1,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &shallow);
+    let small_chain = Limits {
+        max_chain_bytes: 16,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &small_chain);
+}
+
+#[unconfined]
+fn twin_kind(kind: Kind) -> exo_git::Kind {
+    match kind {
+        Kind::Commit => exo_git::Kind::Commit,
+        Kind::Tree => exo_git::Kind::Tree,
+        Kind::Blob => exo_git::Kind::Blob,
+        Kind::Tag => exo_git::Kind::Tag,
+    }
+}
+
+#[unconfined]
+fn same_idx_bytes(entries: &[Entry], checksum: &[u8; 20])
+    requires { length entries.now ≤ 4294967295 }
+{
+    let mut theirs = Vec::new();
+    let mut i = 0usize;
+    while i < entries.len() {
+        theirs.push(exo_pack::Entry {
+            oid: exo_git::Oid::from_bytes(entries[i].oid.as_bytes()).unwrap(),
+            offset: entries[i].offset,
+            crc32: entries[i].crc32,
+            kind: twin_kind(entries[i].kind),
+        });
+        i += 1;
+    }
+    let ours = Indexed {
+        entries: entries.to_vec(),
+        checksum: *checksum,
+    };
+    let twin = exo_pack::Indexed {
+        entries: theirs,
+        checksum: *checksum,
+    };
+    assert_eq!(ours.idx_bytes(), twin.idx_bytes());
+    let read = exo_git::Index::parse(ours.idx_bytes(), exo_git::HashKind::Sha1).unwrap();
+    assert_eq!(read.count(), entries.len() as u64);
+    i = 0;
+    while i < entries.len() {
+        match read.oid_at(i as u64) {
+            Some(oid) => assert_eq!(oid.as_bytes(), entries[i].oid.as_bytes()),
+            None => panic!("git index has no id at {i}"),
+        }
+        assert_eq!(read.offset_at(i as u64).unwrap(), entries[i].offset);
+        assert_eq!(read.crc_at(i as u64), Some(entries[i].crc32));
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_idx_bytes_agree() {
+    let pack = unhex(OFS_PACK);
+    let indexed = index_pack(&pack, &Limits::DEFAULT).unwrap();
+    same_idx_bytes(&indexed.entries, &indexed.checksum);
+
+    let mut wide = vec![
+        Entry {
+            oid: blob(b"a"),
+            offset: 0x7fff_ffff,
+            crc32: 1,
+            kind: Kind::Blob,
+        },
+        Entry {
+            oid: blob(b"b"),
+            offset: 0x8000_0000,
+            crc32: 2,
+            kind: Kind::Tree,
+        },
+        Entry {
+            oid: blob(b"c"),
+            offset: 0x1_2345_6789,
+            crc32: 3,
+            kind: Kind::Commit,
+        },
+    ];
+    same_idx_bytes(&wide, &[7; 20]);
+    wide.sort_by(|a, b| a.oid.as_bytes().cmp(b.oid.as_bytes()));
+    same_idx_bytes(&wide, &[7; 20]);
+    wide.reverse();
+    same_idx_bytes(&wide, &[9; 20]);
+}
+
+/// `exo_git::Index::parse` checks the header, the fan-out and the table length.
+/// It does not check the index SHA-1, and it reports a slot past the 64-bit table
+/// only when that offset is read. Those two cases are checked on this crate alone.
+#[unconfined]
+fn same_idx_parse(bytes: &[u8]) {
+    let ours = idx_decode(bytes);
+    let theirs = exo_git::Index::parse(bytes.to_vec(), exo_git::HashKind::Sha1);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len() as u64, b.count());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(b.offset_at(i as u64).unwrap(), a.entries[i].offset);
+                assert_eq!(b.crc_at(i as u64), Some(a.entries[i].crc32));
+                i += 1;
+            }
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(_), Err(e)) => panic!("native index accepted, git refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native index refused {e:?}, git accepted"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_idx_parse_agrees_on_hostile_indexes() {
+    let pack = unhex(OFS_PACK);
+    let indexed = index_pack(&pack, &Limits::DEFAULT).unwrap();
+    let good = indexed.idx_bytes();
+    same_idx_parse(&good);
+    for cut in 0..good.len() {
+        // A cut that drops into the checksum is refused here and may still parse in git,
+        // which does not read the checksum. Compare only cuts of the tables.
+        if cut + 20 <= good.len() {
+            same_idx_parse(&good[..cut]);
+        } else {
+            assert!(idx_decode(&good[..cut]).is_err());
+        }
+    }
+    let mut bad_magic = good.clone();
+    bad_magic[0] ^= 1;
+    rehash(&mut bad_magic);
+    same_idx_parse(&bad_magic);
+    let mut version = good.clone();
+    version[7] = 3;
+    rehash(&mut version);
+    same_idx_parse(&version);
+    let mut fanout = good.clone();
+    fanout[8..12].copy_from_slice(&1u32.to_be_bytes());
+    fanout[12..16].copy_from_slice(&0u32.to_be_bytes());
+    rehash(&mut fanout);
+    same_idx_parse(&fanout);
+    let mut longer = good.clone();
+    longer.push(0);
+    rehash(&mut longer);
+    same_idx_parse(&longer);
+}
+
+#[unconfined]
+fn err_kind_git(e: &exo_git::Error) -> u8 {
+    match e {
+        exo_git::Error::TooLarge(_) | exo_git::Error::Limit(_) => 2,
+        exo_git::Error::Unsupported(_) => 3,
+        _ => 1,
+    }
+}
+
+#[unconfined]
+fn same_pack_header(buf: &[u8]) {
+    let ours = parse_pack_header(buf);
+    let theirs = exo_git::parse_pack_header(buf);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b),
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(n), Err(e)) => panic!("native header accepted {n}, git refused: {e:?}"),
+        (Err(e), Ok(n)) => panic!("native header refused {e:?}, git accepted {n}"),
+    }
+}
+
+#[unconfined]
+fn same_entry_kind(ours: &EntryKind, theirs: &exo_git::EntryKind) {
+    match (ours, theirs) {
+        (EntryKind::Base(a), exo_git::EntryKind::Base(b)) => {
+            assert_eq!(a.name(), b.name());
+        }
+        (EntryKind::OfsDelta { distance: a }, exo_git::EntryKind::OfsDelta { distance: b }) => {
+            assert_eq!(a, b);
+        }
+        (EntryKind::RefDelta { base: a }, exo_git::EntryKind::RefDelta { base: b }) => {
+            assert_eq!(a.as_bytes(), b.as_bytes());
+        }
+        _ => panic!("entry kind differs: {ours:?} vs {theirs:?}"),
+    }
+}
+
+#[unconfined]
+fn same_entry_header(buf: &[u8]) {
+    let ours = parse_entry_header(buf);
+    let theirs = exo_git::parse_entry_header(buf, exo_git::HashKind::Sha1);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.size, b.size);
+            assert_eq!(a.header_len, b.header_len);
+            same_entry_kind(&a.kind, &b.kind);
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(h), Err(e)) => panic!("native entry accepted {h:?}, git refused: {e:?}"),
+        (Err(e), Ok(h)) => panic!("native entry refused {e:?}, git accepted {h:?}"),
+    }
+}
+
+#[unconfined]
+fn same_delta_sizes(delta: &[u8]) {
+    let ours = delta_sizes(delta);
+    let theirs = exo_git::delta_sizes(delta);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.base, b.base);
+            assert_eq!(a.result, b.result);
+            assert_eq!(a.header_len, b.header_len);
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(s), Err(e)) => panic!("native delta sizes accepted {s:?}, git refused: {e:?}"),
+        (Err(e), Ok(s)) => panic!("native delta sizes refused {e:?}, git accepted {s:?}"),
+    }
+}
+
+#[unconfined]
+fn same_apply(base: &[u8], delta: &[u8], max_result: u64) {
+    let ours = apply_delta(base, delta, max_result);
+    let theirs = exo_git::apply_delta(base, delta, max_result);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b),
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
+        (Ok(_), Err(e)) => panic!("native delta accepted, git refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native delta refused {e:?}, git accepted"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_parsers_agree() {
+    let mut header = b"PACK".to_vec();
+    header.extend_from_slice(&2u32.to_be_bytes());
+    header.extend_from_slice(&3u32.to_be_bytes());
+    let mut cut = 0usize;
+    while cut <= header.len() {
+        same_pack_header(&header[..cut]);
+        cut += 1;
+    }
+    header[0] ^= 1;
+    same_pack_header(&header);
+    header[0] ^= 1;
+    header[7] = 4;
+    same_pack_header(&header);
+    header[7] = 3;
+    same_pack_header(&header);
+
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        let mut at = 12usize;
+        while at < pack.len() {
+            let mut end = at;
+            while end <= pack.len() && end < at + 64 {
+                same_entry_header(&pack[at..end]);
+                end += 1;
+            }
+            at += 1;
+        }
+    }
+    let mut code = 0u8;
+    while code < 8 {
+        let mut header = entry_header(code, 300);
+        if code == 6 {
+            header.extend_from_slice(&ofs_distance(5));
+        } else if code == 7 {
+            header.extend_from_slice(&[7u8; 20]);
+        }
+        let mut end = 0usize;
+        while end <= header.len() {
+            same_entry_header(&header[..end]);
+            end += 1;
+        }
+        code += 1;
+    }
+    // A size whose continuation is still set at shift 57, and one that stops there.
+    let overrun = [0x80u8 | 3 << 4 | 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    same_entry_header(&overrun);
+    let edge = [0x80u8 | 3 << 4 | 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    same_entry_header(&edge);
+
+    let mut size = delta(4, 4, b"ab");
+    let mut end = 0usize;
+    while end <= size.len() {
+        same_delta_sizes(&size[..end]);
+        end += 1;
+    }
+    let leb_over = [0x80u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x01];
+    same_delta_sizes(&leb_over);
+    let leb_edge = [0x80u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x01];
+    same_delta_sizes(&leb_edge);
+
+    let base = b"base-bytes";
+    // Copy command with every offset and size bit clear: offset 0, size 0x10000.
+    let wide = vec![0u8; 0x10000];
+    let whole = [0x80u8, 0x80, 0x04, 0x80, 0x80, 0x04, 0x80];
+    same_apply(&wide, &whole, 0x10000);
+    same_apply(&wide, &whole, 16);
+    let short_base = vec![0u8; 0x10000 - 1];
+    same_apply(&short_base, &whole, 0x10000);
+    // Copy of the last byte, and a copy one byte past the base.
+    let last = [10u8, 1, 0x91, 9, 1];
+    same_apply(base, &last, 16);
+    let past = [10u8, 1, 0x91, 10, 1];
+    same_apply(base, &past, 16);
+    // Insert that runs past the end of the delta, and the reserved command 0.
+    let short_insert = [10u8, 1, 3, b'x'];
+    same_apply(base, &short_insert, 16);
+    let reserved = [10u8, 1, 0];
+    same_apply(base, &reserved, 16);
+    let ok = delta(base.len(), base.len(), b"!");
+    same_apply(base, &ok, 16);
+    same_apply(base, &ok, 4);
+}

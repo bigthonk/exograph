@@ -1,0 +1,300 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_pack_rt.crate.given use
+    cmp_bytes-given,
+    concatenate-given,
+    entry_at-given,
+    idx-push_u32_msg-given,
+    idx-decode_tables-given,
+    idx-write_tables-given,
+    impl-Indexed-find-given,
+    impl-Indexed-name-given,
+    impl-Oid-from_bytes-given,
+    index-given,
+    parse-apply_delta-given,
+    parse-delta_varint-given,
+    parse-parse_entry_header-given,
+    parse-push_u64-given,
+    push_usize-given,
+    range_of_oid-given,
+    range_of_usize-given,
+    read_entries-given
+from native.List use length
+from Rattle.exo_pack_rt.specs use delta_leb, sum_prefix
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
+
+abbrev pub parse-push_u64 {𝓁} : parse-push_u64-given {𝓁, _}
+parse-push_u64 = record {
+  loop-v = λ now.
+      (length now.digits ≡ 20)
+      × (now.len ≤ 20);
+  loop-v-measure = λ now. now.v;
+  loop-len = λ now.
+      (length now.digits ≡ 20)
+      × (now.len ≤ 20);
+  loop-len-measure = λ now. now.len;
+}
+
+abbrev pub parse-delta_varint {𝓁} : parse-delta_varint-given {𝓁, _}
+parse-delta_varint = record {
+  loop-delta = λ now.
+      let start = now.pos-initial.old in
+      let at = now.pos.old in
+      let k = at - start in
+      (now.shift ≤ 63)
+      × (start ≤ at)
+      × (now.shift ≡ 7 * k)
+      × (k ≤ 9)
+      × (now.value < 2 ^ now.shift)
+      × (delta_leb now.delta.now start 0 10
+          ≡ elim (delta_leb now.delta.now at now.shift (10 - k)) [
+              None ↦ None
+            | Some rest ↦ Some (now.value + rest.0, rest.1)
+            ]);
+  loop-delta-measure = λ now. 64 - now.shift;
+}
+
+abbrev pub parse-parse_entry_header {𝓁} : parse-parse_entry_header-given {𝓁, _}
+parse-parse_entry_header = record {
+  loop-more = λ now.
+      (1 ≤ now.pos)
+      × (now.pos ≤ length now.buf.now)
+      × (now.shift ≤ 64);
+  loop-more-measure = λ now. 65 - now.shift;
+  loop-b = λ now.
+      (1 ≤ now.pos)
+      × (now.pos ≤ length now.buf.now);
+  loop-b-measure = λ now. length now.buf + 1 - now.pos;
+  loop-i = λ now.
+      (now.i ≤ 20)
+      × (length now.raw ≡ 20)
+      × (now.pos + 20 ≤ length now.buf.now);
+  loop-i-measure = λ now. 20 - now.i;
+}
+
+abbrev pub parse-apply_delta {𝓁} : parse-apply_delta-given {𝓁, _}
+parse-apply_delta = record {
+  loop-pos = λ now.
+      (now.pos ≤ length now.delta.now)
+      × (length now.out ≤ now.sizes.result)
+      × (now.sizes.result ≤ now.args.max_result)
+      × (now.sizes.header_len ≤ length now.delta.now);
+  loop-pos-measure = λ now. length now.delta - now.pos;
+  loop-i = λ now.
+      (now.i ≤ 4)
+      × (now.offset < 2 ^ (8 * now.i))
+      × (now.pos-initial ≤ now.pos)
+      × (now.pos ≤ length now.delta.now);
+  loop-i-measure = λ now. 4 - now.i;
+  loop-i-then-cmd-ne0 = λ now.
+      (now.i ≤ 3)
+      × (now.size < 2 ^ (8 * now.i))
+      × (now.pos-initial ≤ now.pos)
+      × (now.pos ≤ length now.delta.now);
+  loop-i-then-cmd-ne0-measure = λ now. 3 - now.i;
+}
+
+abbrev pub impl-Indexed-name {𝓁} : impl-Indexed-name-given {𝓁, _}
+impl-Indexed-name = record {
+  loop-i = λ now.
+      (now.i ≤ 20)
+      × (length now.out ≡ 5 + 2 * now.i);
+  loop-i-measure = λ now. 20 - now.i;
+}
+
+abbrev pub impl-Indexed-find {𝓁} : impl-Indexed-find-given {𝓁, _}
+impl-Indexed-find = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi)
+      × (now.hi ≤ length now.self.now.entries);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub impl-Oid-from_bytes {𝓁} : impl-Oid-from_bytes-given {𝓁, _}
+impl-Oid-from_bytes = record {
+  loop-i = λ now.
+      (now.i ≤ 20)
+      × (length now.bytes ≡ 20)
+      × (length now.raw.now ≡ 20);
+  loop-i-measure = λ now. 20 - now.i;
+}
+
+abbrev pub cmp_bytes {𝓁} : cmp_bytes-given {𝓁, _}
+cmp_bytes = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+      × (now.n ≤ length now.a.now)
+      × (now.n ≤ length now.b.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub entry_at {𝓁} : entry_at-given {𝓁, _}
+entry_at = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi)
+      × (now.hi ≤ length now.raws.now);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub range_of_usize {𝓁} : range_of_usize-given {𝓁, _}
+range_of_usize = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi)
+      × (now.hi ≤ length now.pairs.now);
+  loop-lo-measure = λ now. now.hi - now.lo;
+  loop-end = λ now.
+      (now.start ≤ now.end)
+      × (now.end ≤ length now.pairs.now);
+  loop-end-measure = λ now. length now.pairs - now.end;
+}
+
+abbrev pub range_of_oid {𝓁} : range_of_oid-given {𝓁, _}
+range_of_oid = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi)
+      × (now.hi ≤ length now.pairs.now);
+  loop-lo-measure = λ now. now.hi - now.lo;
+  loop-end = λ now.
+      (now.start ≤ now.end)
+      × (now.end ≤ length now.pairs.now);
+  loop-end-measure = λ now. length now.pairs - now.end;
+}
+
+abbrev pub push_usize {𝓁} : push_usize-given {𝓁, _}
+push_usize = record {
+  loop-v = λ now.
+      (length now.digits ≡ 20)
+      × (now.len ≤ 20);
+  loop-len = λ now.
+      (length now.digits ≡ 20)
+      × (now.len ≤ 20);
+}
+
+abbrev pub idx-push_u32_msg {𝓁} : idx-push_u32_msg-given {𝓁, _}
+idx-push_u32_msg = record {
+  loop-v = λ now.
+      (length now.digits ≡ 10)
+      × (now.len ≤ 10);
+  loop-v-measure = λ now. now.v;
+  loop-len = λ now.
+      (length now.digits ≡ 10)
+      × (now.len ≤ 10);
+  loop-len-measure = λ now. now.len;
+}
+
+abbrev pub read_entries {𝓁} : read_entries-given {𝓁, _}
+read_entries = record {
+  loop-k = λ now.
+      (now.k ≤ 20)
+      × (now.body_end + 20 ≡ length now.pack.now)
+      × (length now.digest ≡ 20);
+  loop-i = λ now.
+      (now.i ≤ now.count)
+      × (12 ≤ now.pos)
+      × (now.pos ≤ now.body_end)
+      × (now.body_end + 20 ≡ length now.pack.now)
+      × (length now.raws ≡ now.i)
+      × (now.count ≤ now.limits.now.max_objects);
+  loop-k-2 = λ now.
+      (now.k ≤ 20)
+      × (now.body_end + 20 ≡ length now.pack.now)
+      × (length now.checksum ≡ 20);
+}
+
+abbrev pub index {𝓁} : index-given {𝓁, _}
+index = record {
+  loop-i = λ now. now.i ≤ length now.raws;
+  loop-root = λ now. now.root ≤ length now.raws;
+  loop-depth = λ now. ⊤;
+  loop-i-2 = λ now.
+      (now.i ≤ length now.raws)
+      × (length now.oids ≡ length now.raws)
+      × (length now.entries ≡ now.i)
+      × (length now.raws ≤ now.limits.now.max_objects);
+  loop-strict = λ now. 1 ≤ now.k;
+}
+
+abbrev pub concatenate {𝓁} : concatenate-given {𝓁, _}
+concatenate = record {
+  loop-p = λ now. now.p ≤ length now.packs.now;
+  loop-k = λ now.
+      (now.k ≤ 20)
+      × (now.body_end + 20 ≡ length now.pack.now);
+  loop-p-2 = λ now. now.p ≤ length now.packs.now;
+}
+
+abbrev pub idx-write_tables {𝓁} : idx-write_tables-given {𝓁, _}
+idx-write_tables = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now)
+      × (length now.fanout ≡ 256)
+      × (sum_prefix now.fanout 256 ≡ now.i)
+      × (length now.entries.now ≤ 4294967295);
+  loop-i-measure = λ now. length now.entries - now.i;
+  loop-f = λ now.
+      (now.f ≤ 256)
+      × (length now.fanout ≡ 256)
+      × (sum_prefix now.fanout 256 ≡ length now.entries.now)
+      × (now.total ≡ sum_prefix now.fanout now.f)
+      × (length now.entries.now ≤ 4294967295)
+      × (length now.out ≡ 8 + 4 * now.f);
+  loop-f-measure = λ now. 256 - now.f;
+  loop-i-2 = λ now.
+      (now.i ≤ length now.entries.now)
+      × (length now.out ≡ 1032 + 20 * now.i);
+  loop-i-2-measure = λ now. length now.entries - now.i;
+  loop-i-3 = λ now.
+      (now.i ≤ length now.entries.now)
+      × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
+  loop-i-3-measure = λ now. length now.entries - now.i;
+  loop-i-4 = λ now.
+      (now.i ≤ length now.entries.now)
+      × (length now.large ≤ now.i)
+      × (length now.entries.now ≤ 4294967295)
+      × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i);
+  loop-i-4-measure = λ now. length now.entries - now.i;
+  loop-i-5 = λ now.
+      (now.i ≤ length now.large)
+      × (length now.out
+          ≡ 1032 + 28 * length now.entries.now + 8 * now.i);
+  loop-i-5-measure = λ now. length now.large - now.i;
+}
+
+abbrev pub idx-decode_tables {𝓁} : idx-decode_tables-given {𝓁, _}
+idx-decode_tables = record {
+  loop-i = λ now.
+      (now.i ≤ 256)
+      × (1032 ≤ length now.data.now)
+      × (now.count < 4294967296);
+  loop-i-measure = λ now. 256 - now.i;
+  loop-k = λ now.
+      (now.k ≤ 20)
+      × (length now.checksum ≡ 20)
+      × (now.pack_sum_at + 20 ≡ length now.data.now);
+  loop-k-measure = λ now. 20 - now.k;
+  loop-i-2 = λ now.
+      (now.i ≤ now.n)
+      × (now.n < 4294967296)
+      × (now.wide ≤ now.n)
+      × (now.ids_at ≡ 1032)
+      × (now.crc_at ≡ now.ids_at + now.n * 20)
+      × (now.off_at ≡ now.crc_at + now.n * 4)
+      × (now.large_at ≡ now.off_at + now.n * 4)
+      × (now.pack_sum_at ≡ now.large_at + now.wide * 8)
+      × (now.pack_sum_at + 20 ≡ length now.data.now)
+      × (length now.entries ≡ now.i)
+      × (length now.checksum ≡ 20);
+  loop-i-2-measure = λ now. now.n - now.i;
+  loop-k-2 = λ now.
+      (now.k ≤ 20)
+      × (length now.raw ≡ 20)
+      × (now.i < now.n)
+      × (now.n < 4294967296)
+      × (now.ids_at ≡ 1032)
+      × (now.crc_at ≡ now.ids_at + now.n * 20)
+      × (now.pack_sum_at + 20 ≡ length now.data.now)
+      × (now.crc_at ≤ now.pack_sum_at);
+  loop-k-2-measure = λ now. 20 - now.k;
+}

@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_pack_rt.crate.given use differential-same_idx_bytes-given
+from native.List use length
+from RattleGenerated.Prelude use ◌≤◌
+
+abbrev pub differential-same_idx_bytes {𝓁} : differential-same_idx_bytes-given {𝓁, _}
+differential-same_idx_bytes = record {
+  loop-i = λ now. now.i ≤ length now.entries.now;
+  loop-i-2 = λ now. now.i ≤ length now.entries.now;
+}

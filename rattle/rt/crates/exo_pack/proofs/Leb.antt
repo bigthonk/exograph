@@ -1,0 +1,160 @@
+-- One step of a delta size, and the arithmetic that the decoder's loop uses.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_pack_rt.specs use delta_leb
+from RattleGenerated.Prelude use
+    List, None, Option, Some, bit_and, bit_or, cond, false, ltb, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.Bits use
+    bit_and-le_right, bit_and_comm, bit_laws, bit_or-eq-add, mul-two-pow-bit_and
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_elem?
+from native.Nat use
+    mod-eq_of_lt, mul-le-mul, mul-le-mul_right, mul_comm, pow-add, pow-le-pow_right
+from std.Path use ap, sym, ◌∙◌
+
+-- `10 - k` is a successor while the decoder still has a byte to read.
+pub fuel-suc : (k : ℕ) → k ≤ 9 → 10 - k ≡ suc (9 - k)
+fuel-suc k le = omega
+
+-- A byte below 256 whose bit 7 is clear is below 128.
+pub high-clear : (b : ℕ) → b < 256 → bit_and b 128 ≡ 0 → b < 128
+high-clear b small clear = grind (bit_laws, small, clear)
+
+-- A set bit 7 means the byte is at least 128.
+pub high-set : (b : ℕ) → bit_and b 128 ≢ 0 → 128 ≤ b
+high-set b set = grind (bit_laws, set)
+
+pub high-clear-ltb : (b : ℕ) → b < 256 → bit_and b 128 ≡ 0 → ltb b 128 ≡ true
+high-clear-ltb b small clear = (ltb-eq-true_iff b 128).1 (high-clear b small clear)
+
+pub high-set-ltb : (b : ℕ) → bit_and b 128 ≢ 0 → ltb b 128 ≡ false
+high-set-ltb b set = (ltb-eq-false_iff b 128).1 (high-set b set)
+
+-- The seven payload bits, shifted by at most 56, fit in a word.
+pub piece-small : (b shift : ℕ) → shift ≤ 56 →
+    (bit_and b 127) * (2 ^ shift) < 2 ^ 64
+piece-small b shift fits =
+  let low : bit_and b 127 ≤ 127 = bit_and-le_right b 127 in
+  let pos : 0 < 2 = omega in
+  let pow : 2 ^ shift ≤ 2 ^ 56 = pow-le-pow_right pos fits in
+  let prod : (bit_and b 127) * (2 ^ shift) ≤ 127 * (2 ^ 56) =
+    mul-le-mul low pow in
+  omega (prod)
+
+-- Adding the next seven bits is the same as setting them.
+pub or-piece : (value b shift : ℕ) →
+    value < 2 ^ shift → shift ≤ 56 →
+    bit_or value (((bit_and b 127) * (2 ^ shift)) % (2 ^ 64))
+      ≡ value + bit_and b 127 * (2 ^ shift)
+or-piece value b shift low fits =
+  let piece = (bit_and b 127) * (2 ^ shift) in
+  let piece_lt : piece < 2 ^ 64 = piece-small b shift fits in
+  let piece_mod : piece % (2 ^ 64) ≡ piece = mod-eq_of_lt piece_lt in
+  let disjoint : bit_and value piece ≡ 0 =
+    bit_and_comm value piece
+      ∙ mul-two-pow-bit_and shift (bit_and b 127) value low in
+  ap (bit_or value) piece_mod ∙ bit_or-eq-add value piece disjoint
+
+-- The new value stays inside the next shift.
+pub or-piece-bound : (value b shift : ℕ) →
+    value < 2 ^ shift → shift ≤ 56 →
+    bit_or value (((bit_and b 127) * (2 ^ shift)) % (2 ^ 64)) < 2 ^ (shift + 7)
+or-piece-bound value b shift low fits =
+  let same = or-piece value b shift low fits in
+  let low7 : bit_and b 127 ≤ 127 = bit_and-le_right b 127 in
+  let pow7 : 2 ^ 7 ≡ 128 = refl in
+  let split : 2 ^ (shift + 7) ≡ 128 * (2 ^ shift) =
+    pow-add 2 shift 7 ∙ ap (λ n. 2 ^ shift * n) pow7 ∙ mul_comm (2 ^ shift) 128 in
+  let piece_le : bit_and b 127 * (2 ^ shift) ≤ 127 * (2 ^ shift) =
+    mul-le-mul_right (2 ^ shift) low7 in
+  let grown : value + bit_and b 127 * (2 ^ shift) < 2 ^ (shift + 7) =
+    omega (low, piece_le, split) in
+  let back : bit_or value (((bit_and b 127) * (2 ^ shift)) % (2 ^ 64))
+      < 2 ^ (shift + 7) = omega (same, grown) in
+  back
+
+-- The body of `delta_leb` once the byte at `at` is known.
+abbrev leb-arm : List ℕ → ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+leb-arm bytes at b shift fuel =
+  cond (ltb 56 shift) None
+    (cond (ltb b 128)
+      (Some (bit_and b 127 * (2 ^ shift), at + 1))
+      (elim (delta_leb bytes (at + 1) (shift + 7) fuel) [
+        None ↦ None
+      | Some next ↦
+          Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+      ]))
+
+-- One finished byte.
+pub leb-stop : (bytes : List ℕ) (at b shift fuel : ℕ) →
+    get_elem? bytes at ≡ Some b →
+    shift ≤ 56 →
+    ltb b 128 ≡ true →
+    delta_leb bytes at shift (suc fuel)
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1)
+leb-stop bytes at b shift fuel found fits last =
+  let opened : delta_leb bytes at shift (suc fuel)
+      ≡ elim (get_elem? bytes at) as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some x ↦ leb-arm bytes at x shift fuel
+        ] = refl in
+  let no_over : ltb 56 shift ≡ false = (ltb-eq-false_iff 56 shift).1 fits in
+  let reduced : leb-arm bytes at b shift fuel
+      ≡ Some (bit_and b 127 * (2 ^ shift), at + 1) =
+    grind (no_over, last) in
+  opened
+    ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some x ↦ leb-arm bytes at x shift fuel
+        ]) found
+    ∙ reduced
+
+-- One continued byte.
+pub leb-more : (bytes : List ℕ) (at b shift fuel : ℕ) →
+    get_elem? bytes at ≡ Some b →
+    shift ≤ 56 →
+    ltb b 128 ≡ false →
+    delta_leb bytes at shift (suc fuel)
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) fuel) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ]
+leb-more bytes at b shift fuel found fits more =
+  let opened : delta_leb bytes at shift (suc fuel)
+      ≡ elim (get_elem? bytes at) as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some x ↦ leb-arm bytes at x shift fuel
+        ] = refl in
+  let no_over : ltb 56 shift ≡ false = (ltb-eq-false_iff 56 shift).1 fits in
+  let reduced : leb-arm bytes at b shift fuel
+      ≡ elim (delta_leb bytes (at + 1) (shift + 7) fuel)
+          as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some next ↦ Some (bit_and b 127 * (2 ^ shift) + next.0, next.1)
+        ] =
+    grind (no_over, more) in
+  opened
+    ∙ ap (λ o. elim o as (λ _. Option (ℕ × ℕ)) [
+          None ↦ None
+        | Some x ↦ leb-arm bytes at x shift fuel
+        ]) found
+    ∙ reduced
+
+-- The remainder of a continued byte, lifted through the value so far.
+pub leb-lift : (value add : ℕ) (rest : Option (ℕ × ℕ)) →
+    elim (elim rest as (λ _. Option (ℕ × ℕ)) [
+        None ↦ None
+      | Some next ↦ Some (add + next.0, next.1)
+      ]) as (λ _. Option (ℕ × ℕ)) [
+      None ↦ None
+    | Some got ↦ Some (value + got.0, got.1)
+    ]
+    ≡ elim rest as (λ _. Option (ℕ × ℕ)) [
+      None ↦ None
+    | Some next ↦ Some (value + add + next.0, next.1)
+    ]
+leb-lift value add None = refl
+leb-lift value add (Some next) =
+  let assoc : value + (add + next.0) ≡ value + add + next.0 = omega in
+  ap (λ n. Some (n, next.1)) assoc
