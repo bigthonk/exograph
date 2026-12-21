@@ -1,0 +1,251 @@
+// Runs search for the faceted view: paging continues until 20 client-filtered hits or
+// 5 pages (design spec section 8.2). cursor_expired restarts from the first page.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { ApiError } from '../api/client';
+import type { Hit, SearchResult, Unindexed } from '../api/generated';
+import { useApi } from '../app/session-context';
+import { filterHits } from './filters';
+import { hasClientFilter, toSearchArgs, type SearchState } from './grammar';
+
+const PAGE = 20;
+const MATCH_TARGET = 20;
+const MAX_PAGES = 5;
+
+export interface FacetedSearch {
+  hits: Hit[];
+  scanned: number;
+  result: SearchResult | undefined;
+  error: ApiError | undefined;
+  loading: boolean;
+  restarted: boolean;
+  reload: () => void;
+  more: () => void;
+}
+
+interface Acc {
+  hits: Hit[];
+  scanned: number;
+  result: SearchResult | undefined;
+  cursor: string | undefined;
+  pages: number;
+}
+
+interface Settled {
+  key: string;
+  acc: Acc;
+  error: ApiError | undefined;
+}
+
+const EMPTY_ACC: Acc = { hits: [], scanned: 0, result: undefined, cursor: undefined, pages: 0 };
+
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const item of items) {
+    const id = key(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    kept.push(item);
+  }
+  return kept;
+}
+
+function mergeUnindexed(
+  prev: Unindexed | undefined,
+  next: Unindexed | undefined,
+): Unindexed | undefined {
+  if (!prev) return next;
+  if (!next) return prev;
+  const repos = [...new Set([...(prev.repos ?? []), ...(next.repos ?? [])])];
+  return {
+    ...(repos.length > 0 ? { repos } : {}),
+    ...(prev.notes || next.notes ? { notes: true as const } : {}),
+  };
+}
+
+/** Keeps banners from every page. A later page must not hide an earlier omission. */
+function mergeResult(prev: SearchResult | undefined, page: SearchResult): SearchResult {
+  if (!prev) return page;
+  const skipped = uniqueBy(
+    [...(prev.skipped ?? []), ...(page.skipped ?? [])],
+    (item) => `${item.scope}\n${item.filter}`,
+  );
+  const partial = uniqueBy([...(prev.partial ?? []), ...(page.partial ?? [])], (item) =>
+    JSON.stringify(item),
+  );
+  const resolved = uniqueBy(
+    [...(prev.resolved ?? []), ...(page.resolved ?? [])],
+    (item) => `${item.repo}\n${item.input}\n${item.commit}`,
+  );
+  const unindexed = mergeUnindexed(prev.unindexed, page.unindexed);
+  return {
+    ...page,
+    ...(skipped.length > 0 ? { skipped } : {}),
+    ...(partial.length > 0 ? { partial } : {}),
+    ...(resolved.length > 0 ? { resolved } : {}),
+    ...(unindexed ? { unindexed } : {}),
+    ...(prev.cut || page.cut ? { cut: true as const } : {}),
+    ...(prev.match === 'partial' || page.match === 'partial' ? { match: 'partial' as const } : {}),
+  };
+}
+
+async function fetchPages(
+  api: ReturnType<typeof useApi>,
+  state: SearchState,
+  from: Acc,
+  signal: AbortSignal,
+): Promise<Acc> {
+  const client = hasClientFilter(state);
+  const matchedBefore = from.hits.length;
+  const pagesBefore = from.pages;
+  let next = from;
+  while (!signal.aborted) {
+    const args = toSearchArgs(state, {
+      limit: PAGE,
+      ...(next.cursor ? { cursor: next.cursor } : {}),
+    });
+    if (!args) break;
+    const answer = await api.call('search', args, { signal });
+    const pageHits = answer.hits ?? [];
+    const kept = filterHits(pageHits, state);
+    next = {
+      hits: [...next.hits, ...kept],
+      scanned: next.scanned + pageHits.length,
+      result: mergeResult(next.result, answer),
+      cursor: answer.more ? answer.cursor : undefined,
+      pages: next.pages + 1,
+    };
+    const enough =
+      !client ||
+      next.hits.length - matchedBefore >= MATCH_TARGET ||
+      next.pages - pagesBefore >= MAX_PAGES;
+    if (!answer.more || enough) break;
+  }
+  return next;
+}
+
+function asApiError(cause: unknown): ApiError {
+  return cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
+}
+
+export function useFacetedSearch(state: SearchState | null): FacetedSearch {
+  const api = useApi();
+  const [generation, setGeneration] = useState(0);
+  const [restarted, setRestarted] = useState(false);
+  const request = state === null ? null : JSON.stringify({ state, generation });
+  const stateKey = state === null ? null : JSON.stringify(state);
+  const [seenState, setSeenState] = useState(stateKey);
+  const [settled, setSettled] = useState<Settled | null>(null);
+  const requestRef = useRef(request);
+  const restartedRef = useRef(false);
+  const moreAbort = useRef<AbortController | null>(null);
+
+  if (stateKey !== seenState) {
+    setSeenState(stateKey);
+    setRestarted(false);
+  }
+
+  useEffect(() => {
+    requestRef.current = request;
+  }, [request]);
+
+  useEffect(() => {
+    restartedRef.current = false;
+  }, [stateKey]);
+
+  useEffect(() => {
+    moreAbort.current?.abort();
+    moreAbort.current = null;
+    if (request === null || state === null) return;
+    const controller = new AbortController();
+    void fetchPages(api, state, EMPTY_ACC, controller.signal).then(
+      (acc) => {
+        if (controller.signal.aborted) return;
+        setSettled({ key: request, acc, error: undefined });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        const apiError = asApiError(cause);
+        if (apiError.code === 'cursor_expired') {
+          if (restartedRef.current) {
+            setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+            return;
+          }
+          restartedRef.current = true;
+          setRestarted(true);
+          setGeneration((g) => g + 1);
+          return;
+        }
+        setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [api, request, state]);
+
+  const reload = useCallback(() => {
+    restartedRef.current = false;
+    setRestarted(false);
+    setGeneration((g) => g + 1);
+  }, []);
+
+  const more = useCallback(() => {
+    if (request === null || state === null) return;
+    const current = settled?.key === request ? settled.acc : null;
+    if (!current?.cursor) return;
+    moreAbort.current?.abort();
+    const controller = new AbortController();
+    moreAbort.current = controller;
+    const started = request;
+    void fetchPages(api, state, current, controller.signal).then(
+      (acc) => {
+        if (controller.signal.aborted || requestRef.current !== started) return;
+        setSettled({ key: started, acc, error: undefined });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted || requestRef.current !== started) return;
+        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        const apiError = asApiError(cause);
+        if (apiError.code === 'cursor_expired') {
+          if (restartedRef.current) {
+            setSettled({ key: started, acc: current, error: apiError });
+            return;
+          }
+          restartedRef.current = true;
+          setRestarted(true);
+          setGeneration((g) => g + 1);
+          return;
+        }
+        setSettled({ key: started, acc: current, error: apiError });
+      },
+    );
+  }, [api, request, settled, state]);
+
+  if (request === null) {
+    return {
+      hits: [],
+      scanned: 0,
+      result: undefined,
+      error: undefined,
+      loading: false,
+      restarted: false,
+      reload,
+      more,
+    };
+  }
+  const current = settled?.key === request ? settled : null;
+  return {
+    hits: current ? current.acc.hits : (settled?.acc.hits ?? []),
+    scanned: current ? current.acc.scanned : (settled?.acc.scanned ?? 0),
+    result: current ? current.acc.result : settled?.acc.result,
+    error: current?.error,
+    loading: current === null,
+    restarted,
+    reload,
+    more,
+  };
+}

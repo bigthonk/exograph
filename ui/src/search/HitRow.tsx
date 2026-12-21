@@ -1,0 +1,122 @@
+import { Link } from 'react-router';
+
+import type { Hit } from '../api/generated';
+import { markParts } from './highlight';
+import { hitPlace, hitTitle, inspectHref } from './loc';
+import { isDefect, isDrifted } from './filters';
+import type { Mode } from './grammar';
+
+export function HitRow({
+  hit,
+  query,
+  mode,
+  asOf,
+  active,
+  id,
+  onOpenCode,
+  onOpenNote,
+}: {
+  hit: Hit;
+  query: string;
+  mode: Mode;
+  asOf: string;
+  active: boolean;
+  id: string;
+  onOpenCode: (hit: Hit) => void;
+  onOpenNote: (hit: Hit) => void;
+}) {
+  const href = inspectHref(hit, asOf);
+  const snippet = (hit.text ?? []).join('\n') || hit.signature || hit.commit?.subject || '';
+  const line = hit.line;
+  const authorKind = line?.author.kind ?? hit.by?.kind;
+  const provenance = line ? (line.provenance ?? 'no provenance tag') : null;
+  const drifted = isDrifted(hit);
+  const defect = isDefect(hit);
+  const superseded = (hit.superseded_by?.length ?? 0) > 0 || (line?.superseded_by?.length ?? 0) > 0;
+  const body = (
+    <>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="rounded-sm bg-surface-2 px-2 py-1 text-xs text-fg-muted uppercase">
+          {hit.scope}
+        </span>
+        <span className="text-md font-medium text-fg">{hitTitle(hit)}</span>
+        <span className="text-sm text-fg-muted">{hitPlace(hit)}</span>
+      </div>
+      {snippet ? (
+        <p className="mt-1 font-mono text-mono text-fg">
+          {markParts(snippet, query, mode).map((part, index) =>
+            part.hit ? (
+              <mark key={index} className="rounded-sm bg-mark-bg text-mark-fg">
+                {part.text}
+              </mark>
+            ) : (
+              <span key={index}>{part.text}</span>
+            ),
+          )}
+        </p>
+      ) : null}
+      <div className="mt-1 flex flex-wrap gap-2 text-sm text-fg-muted">
+        {provenance ? (
+          <span className={provClass(line?.provenance ?? null)}>{provenance}</span>
+        ) : null}
+        {authorKind ? (
+          <span className={authorKind === 'human' ? 'text-author-human' : 'text-author-ai'}>
+            {authorKind === 'ai' ? 'AI' : authorKind}
+            {line?.author.actor ? ` ${line.author.actor.replace(/^(person|agent):/, '')}` : ''}
+          </span>
+        ) : null}
+        {drifted ? <span className="text-warning">drift {driftLabel(hit)}</span> : null}
+        {defect ? <span className="text-warning">defect</span> : null}
+        {superseded ? <span>superseded</span> : null}
+      </div>
+    </>
+  );
+
+  const className = `block min-h-10 rounded-md border px-3 py-2 ${
+    active ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-surface-2'
+  }`;
+
+  if (href) {
+    return (
+      <Link
+        id={id}
+        to={href}
+        className={className}
+        aria-current={active ? 'true' : undefined}
+        onClick={() => {
+          onOpenNote(hit);
+        }}
+      >
+        {body}
+      </Link>
+    );
+  }
+  return (
+    <a
+      id={id}
+      href="#code-reader"
+      className={`${className} w-full text-left`}
+      aria-current={active ? 'true' : undefined}
+      onClick={(event) => {
+        event.preventDefault();
+        onOpenCode(hit);
+      }}
+    >
+      {body}
+    </a>
+  );
+}
+
+function provClass(provenance: 'stated' | 'inferred' | 'hunch' | null): string {
+  if (provenance === 'stated') return 'text-prov-stated';
+  if (provenance === 'inferred') return 'text-prov-inferred';
+  if (provenance === 'hunch') return 'text-prov-hunch';
+  return 'text-fg-muted';
+}
+
+function driftLabel(hit: Hit): string {
+  const kinds = (hit.line?.anchors ?? [])
+    .map((anchor) => anchor.drift)
+    .filter((drift) => drift !== 'none');
+  return kinds[0] ?? 'changed';
+}

@@ -2,6 +2,7 @@ import { lazy } from 'react';
 
 import type { Feature } from '../app/feature';
 import { SearchIcon } from '../components/icons';
+import { parseTypedQuery, searchHref } from './grammar';
 
 export const search: Feature = {
   id: 'search',
@@ -11,6 +12,10 @@ export const search: Feature = {
   chord: 's',
   icon: SearchIcon,
   page: lazy(() => import('./SearchPage')),
+  keys: [
+    { keys: ['↑', '↓'], action: 'Move the hit cursor' },
+    { keys: ['Enter'], action: 'Open the hit in the Inspector' },
+  ],
   commands: [
     {
       id: 'search.open',
@@ -24,17 +29,19 @@ export const search: Feature = {
     },
   ],
   commandsFor: (query) => {
-    const q = query.trim();
-    if (!q) return [];
+    const typed = query.trim();
+    if (!typed) return [];
+    const parsed = parseTypedQuery(typed);
+    const label = parsed.q || typed;
     return [
       {
         id: 'search.query',
-        title: `Search for “${q}”`,
+        title: `Search for “${label}”`,
         group: 'Search',
         subtitle: 'Notes, code and history',
         icon: SearchIcon,
         run: ({ navigate }) => {
-          navigate(`/search?${new URLSearchParams({ q }).toString()}`);
+          navigate(searchHref(parsed));
         },
       },
     ];
