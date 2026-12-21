@@ -523,13 +523,31 @@ fn sample_alternation(rng: &mut Rng, depth: usize) -> (String, String) {
 /// The model of specs/Regex.antt's claim: a text that contains a match of the pattern
 /// (here, one drawn with the pattern, its case changed at random where the upper case is
 /// one character, which the fold undoes) is accepted by the regex-mode plan.
+///
+/// The texts are also run through the regex engine as exo_search configures it (case
+/// insensitive, `^` and `$` at line ends), on the built text and on texts not built from
+/// the reading (the built text with a character dropped or added, and random texts): wherever the
+/// engine finds a match, the plan accepts. That checks the reading against the engine,
+/// which specs/Regex.antt does not claim.
+// Unconfined: the Rust-dialect `exo_regex::Regex`'s `Drop` is not marked confined.
 #[test]
+#[unconfined]
 fn regex_plans_accept_every_text_that_contains_a_match() {
     let mut rng = Rng(7);
     let mut selective = 0;
+    let config = exo_regex::Config { case_insensitive: true, multi_line: true, ..exo_regex::Config::default() };
+    let alphabet: Vec<char> = "abcxyzXYZ_é語-.\t\n ]qk7\u{17F}\u{212A}".chars().collect();
+    let mut compiled = 0;
+    let mut engine_built = 0;
+    let mut engine_other = 0;
+    let mut engine_selective = 0;
     for _ in 0..3000 {
         let (source, sample) = sample_alternation(&mut rng, 0);
-        let mut text = String::from("zz ");
+        let context = rng.below(2) == 0;
+        let mut text = String::new();
+        if context {
+            text.push_str("zz ");
+        }
         for c in sample.chars() {
             let upper: Vec<char> = c.to_uppercase().collect();
             if rng.below(2) == 0 && upper.len() == 1 {
@@ -538,14 +556,53 @@ fn regex_plans_accept_every_text_that_contains_a_match() {
                 text.push(c);
             }
         }
-        text.push_str(" qq");
+        if context {
+            text.push_str(" qq");
+        }
         let query = plan(&pattern(&source, SearchMode::Regex));
         if !query.is_all() {
             selective += 1;
         }
         assert!(query.accepts(&text), "{source:?} in {text:?}");
+        let engine = match exo_regex::Regex::with_config(&source, &config) {
+            Ok(engine) => engine,
+            Err(_) => continue,
+        };
+        compiled += 1;
+        if engine.is_match(&text) {
+            engine_built += 1;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut others: Vec<String> = Vec::new();
+        if !chars.is_empty() {
+            let cut = rng.below(chars.len());
+            others.push(chars.iter().enumerate().filter(|(k, _)| *k != cut).map(|(_, c)| *c).collect());
+        }
+        let mut grown = chars.clone();
+        grown.insert(rng.below(chars.len() + 1), *rng.pick(&alphabet));
+        others.push(grown.into_iter().collect());
+        for _ in 0..3 {
+            let length = rng.below(12);
+            others.push((0..length).map(|_| *rng.pick(&alphabet)).collect());
+        }
+        for other in &others {
+            if engine.is_match(other) {
+                engine_other += 1;
+                if !query.is_all() {
+                    engine_selective += 1;
+                }
+                assert!(query.accepts(other), "engine: {source:?} in {other:?}");
+            }
+        }
     }
     assert!(selective > 1000, "{selective}");
+    // Most patterns compile, the engine matches nearly every built text (all but some
+    // whose assertions the context breaks), and hundreds of the engine's matches in the
+    // other texts are under plans that are not `All`.
+    assert!(compiled > 2000, "{compiled}");
+    assert!(engine_built * 20 > compiled * 19, "{engine_built} of {compiled}");
+    assert!(engine_other > 3000, "{engine_other}");
+    assert!(engine_selective > 300, "{engine_selective}");
     // Characters beyond ASCII that the engine's `(?i)` treats as ASCII letters: the long
     // s and the Kelvin sign fold to `s` and `k`.
     for (source, text) in [

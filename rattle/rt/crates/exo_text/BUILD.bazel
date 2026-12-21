@@ -5,8 +5,12 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "exo_text_rt",
     deps = ["@rattle//library/std"],
-    # src/differential.rt runs the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_text"],
+    # src/differential.rt runs the twin on the same inputs; src/plan_tests.rt runs the
+    # regex engine on the texts its regex plans are checked against.
+    test_deps = [
+        "//rust/crates/exo_regex",
+        "//rust/crates/exo_text",
+    ],
     visibility = ["//visibility:public"],
 )
 

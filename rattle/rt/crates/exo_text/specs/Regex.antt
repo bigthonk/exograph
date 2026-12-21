@@ -8,7 +8,9 @@
 -- matches the empty text, a repetition that needs at least one copy (`+`, `{2,5}`, ...)
 -- matches one or more, any other (`*`, `?`, `{0,3}`, ...) zero or more, and flags change
 -- nothing. Each of these matches at least what the engine's construct matches, so a
--- query implied by the reading is implied by the engine's matches too.
+-- query implied by the reading is implied by the engine's matches too. That is argued
+-- by hand, not proved, and under `(?i)` beyond ASCII it rests on `fold_char` (see NOTES.md,
+-- "Regex mode").
 --
 -- Matching is over folded text: the expression's literal characters are the pattern's
 -- folded as `FoldsChars` pins it (exactly on ASCII), and a match is the UTF-8 of
