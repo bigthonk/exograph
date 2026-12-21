@@ -14,8 +14,8 @@ from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop,
 abbrev pub Occurs : (text needle : List ℕ) → Type 0
 Occurs text needle = (before : List ℕ) × (after : List ℕ) × (text ≡ before ++ (needle ++ after))
 
--- The folded text `text` has what the query demands: every trigram of an `And`, one
--- part of an `Or`. `All` demands nothing.
+-- The folded text `text` has what the query demands: the bytes of a `Tri`, every part of
+-- an `And`, one part of an `Or`. `All` demands nothing.
 abbrev mutual
   pub holds : List ℕ → trigram-TrigramQuery → Type 0
   holds _ All = ⊤
@@ -44,7 +44,7 @@ some_of text (q ∷ qs) = holds text q ⊎ some_of text qs
 abbrev pub members : BTreeMap trigram-TrigramQuery (Unit {0}) → List trigram-TrigramQuery
 members set = keys (entries set)
 
--- Each text lies in the folded text.
+-- Each of the needles lies in the folded text `text`.
 abbrev pub OccursAll : List ℕ → List (List ℕ) → Type 0
 OccursAll _ [] = ⊤
 OccursAll text (w ∷ ws) = Occurs text w × OccursAll text ws

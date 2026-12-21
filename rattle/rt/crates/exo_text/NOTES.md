@@ -169,7 +169,7 @@ and moving the tests out:
   `total_if` facts.
 
 Each of these steps keeps the twin's results: the 66 tests ported from the twin and the
-16 differential tests pass, including `plain_ports_agree`, which aims at what changed
+17 differential tests pass, including `plain_ports_agree`, which aims at what changed
 (scores with counts near `u32::MAX` and line totals near `u64::MAX`, `round4` on every
 edge float, 2,000 `CURRENT` files with any numbers (three in four with a valid checksum,
 the rest with one bit flipped), 2,000 pairs of run file names compared with the twin's
@@ -178,7 +178,8 @@ unclosed groups, nesting past the depth limit and broken `\p{`).
 
 ### The planner never under-selects
 
-A plan never demands a trigram that a matching line lacks: the index may over-select
+A plan never demands a trigram that a matching line lacks (in words mode a line matches
+when it has every word): the index may over-select
 candidates, but it never under-selects, and `verify` makes the final decision. This is
 proved for literal and words mode. Regex mode is conditional: see the open goals.
 
@@ -188,14 +189,15 @@ has what `q` demands. `All` demands nothing, `Tri t` asks that the bytes `t` occ
 `Or` one part. `TrigramQuery` is recursive, so its logic type is a ring
 (`trigram-TrigramQuery`, `-list`, …); `holds`, `holds_all` and `holds_any` are one
 `abbrev mutual` over it, and `every`/`some_of` say the same over the list a `Vec` holds.
-`every_back`/`some_back` (`proofs/Plan.antt`) go between the two through `-list-view-back`.
+`every_back`/`some_back` (`proofs/Plan.antt`) go between the two through `trigram-TrigramQuery-list-back`.
 
-The six steps, each a contract the build checks:
+The six steps: the first is the spec above, and each of the others is a contract the
+build checks.
 
 1. `holds` itself, as above.
 2. `accepts_at` (and `accepts_folded`): `holds folded self → result ≡ true`. The depth
    limit only answers `true`. A `Tri` goes through `str::contains`'s `IsFirstMatch`
-   contract (`contains_true`: a needle that occurs is found); the loops over the parts of
+   contract (`found`: a needle that occurs is found); the loops over the parts of
    an `And` and an `Or` carry `holds_all`/`holds_any` of what is left.
 3. `and`, `or` and `from_set`. `from_set`: when every member of the set holds (`and`) or
    one does (`or`), the result holds, for an empty set (`All`), a single member (returned
@@ -222,29 +224,37 @@ The six steps, each a contract the build checks:
    of its parts (the trigrams picked evenly, then the other parts, in the order `sort_by`
    leaves them, which is a `Permᴰ` of them, while they fit), so each holds and so does
    the `And` of them; `All` always holds.
-6. `plan`, from 2–5. Literal mode: there is a `folded` with `Folds query folded`, and
+6. `plan`, from 3–5 and `query_words`. Literal mode: there is a `folded` with `Folds query folded`, and
    every text in which `folded` occurs satisfies the plan. Words mode: for the characters
    `chars` of the query (`Spells chars query`), there are folds, one per word of
    `words_from [] chars` (`FoldEach`, each word `Folds` to its fold), such that every text
    in which every fold occurs (`OccursAll`) satisfies the plan. The words are exactly
-   `query_words`'s: `query_words` ensures `map now result ≡ words_from [] chars`, where
+   `query_words`'s: `query_words` ensures `Spells chars query → map now result ≡ words_from [] chars`, where
    `words_from` splits at `is_break` (whitespace and control characters, which is
    `is_word_break`'s contract). Its loop over `char_indices` carries `WordsSoFar`: the
    words found so far, and the start of the word being read as a UTF-8 boundary.
 
-Every one of these contracts was checked to be non-vacuous: a false `ensures` planted
-next to each (`accepts_at`, `and`, `or`, `limited`, `literal_folded`, `literal`, both
-clauses of `plan`) fails. The differential test `folded_literals_and_words_agree` checks
+A false `ensures` planted next to `accepts_at`, `and`, `or`, `limited`, `literal_folded`,
+`literal` and both clauses of `plan` fails, so those contracts are not vacuous. The differential test `folded_literals_and_words_agree` checks
 the new pieces against the twin: `literal_folded(fold_str(s))` equals `literal(s)` and
 the twin's, `fold_str` keeps the number of characters and folds ASCII as `fold_char` does,
 and `query_words` equals a reference splitter and the twin's, on strings with non-ASCII,
 whitespace and control characters.
 
-Two limits. `Folds` says nothing about a character beyond ASCII (the library's case
-tables have no contract there; see the library gaps), so the property is stated over the
-fold that `fold_str` computes, whatever it is, which is also what the index stores.
-And `accepts` (on unfolded text) has no contract, because it folds first and the fold has
-no full spec; `accepts_folded` has one.
+Two limits:
+
+- **The fold beyond ASCII.** `Folds` pins a character beyond ASCII only by its place (the
+  library's case tables have no contract there; see the library gaps), so the fold of
+  one has no name in logic. For a query in ASCII, the `folded` in `literal`'s and `plan`'s
+  contracts is the query's fold, and the contracts say exactly that every text containing
+  it is selected. For a query beyond ASCII they say it for some fold that agrees with
+  `fold_ascii` on ASCII and keeps the length. That this is the fold `fold_str` computes,
+  which is what the index stores, is true of the code (`literal` calls `fold_str`), and
+  `literal_folded(f)`'s own contract is about `f` itself, but `literal`'s and `plan`'s
+  contracts cannot say it until `char::to_lowercase` and `char::to_uppercase` have full
+  contracts in the library.
+- **`accepts` on unfolded text** has no contract, because it folds first and the fold has
+  no full spec; `accepts_folded` has one.
 
 ### `fold`, `keys`, `verify`
 
@@ -340,11 +350,11 @@ These are properties the build does not check yet. The tests run each of these p
 | Part | Lines (`wc -l`) |
 |---|---|
 | Code (`src/*.rt` but the tests), all plain Rattle | 3,998 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,745 |
-| Specs (`specs/*.antt`) | 457 |
-| Proofs (`proofs/*.antt`) | 4,489 (of which about 1,400 are the `parse_run` answers and 883 the planner's, in `proofs/Plan.antt`) |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,762 |
+| Specs (`specs/*.antt`) | 458 |
+| Proofs (`proofs/*.antt`) | 4,472 (of which about 1,400 are the `parse_run` answers and 866 the planner's, in `proofs/Plan.antt`) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (the output base had served the `.dev` checks) on
+A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (38 s on a rerun; the output base had served the `.dev` checks) on
 the build machine with a warm disk cache for the dependencies.
 
 ## Checking

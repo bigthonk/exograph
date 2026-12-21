@@ -231,18 +231,6 @@ found text (x ∷ rest) utf (before, after, whole) nothing =
       subst (λ b. b / 64 ≢ 2) (sym same) (lead_of x rest chars.0 chars.2))
     (ap (take (length (x ∷ rest))) dropped ∙ take_left (x ∷ rest) after)
 
--- What `contains` answers when the needle is there.
-pub contains_true : (text needle : List ℕ) (r : Bool)
-    → elim r [
-        | true ↦ (b : List ℕ) × (m : List ℕ) × (a : List ℕ) × IsFirstMatch (StartsWith needle) text 0 b m a
-        | false ↦ NoneStarts (StartsWith needle) text 0 (length text + 1)
-      ]
-    → is_utf8 needle ≡ true
-    → Occurs text needle
-    → r ≡ true
-contains_true _ _ true _ _ _ = refl
-contains_true text needle false nothing utf h = absurd (found text needle utf h nothing)
-
 bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
 bool_cases true = inl refl
 bool_cases false = inr refl
@@ -663,11 +651,6 @@ map_snoc f (y ∷ ys) x = ap (λ l. f y ∷ l) (map_snoc f ys x)
 -- A text has one spelling in characters.
 spells_same : (a b text : List ℕ) → Spells a text → Spells b text → a ≡ b
 spells_same a b _ sa sb = sym (characters_back a sa.0) ∙ ap characters_of (sym sa.1 ∙ sb.1) ∙ characters_back b sb.0
-
-spells_empty : (rest : List ℕ) → Spells rest [] → rest ≡ []
-spells_empty [] _ = refl
-spells_empty (c ∷ cs) s =
-  absurd (grind only ((encode_length c).0, ap length s.1, length-append (encode c) (encode_all cs)))
 
 spells_cons : (c : ℕ) (rest src : List ℕ) → IsScalar c → Spells rest src → Spells (c ∷ rest) (encode c ++ src)
 spells_cons c _ _ scalar s = ((scalar, s.0), ap (λ l. encode c ++ l) s.1)

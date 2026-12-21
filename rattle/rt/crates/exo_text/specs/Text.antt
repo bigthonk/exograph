@@ -11,16 +11,17 @@ from RattleGenerated.Prelude use
 abbrev pub fold_ascii : ℕ → ℕ
 fold_ascii c = cond (eqb c 0) 32 (cond (leb 65 c && leb c 90) (c + 32) c)
 
--- `folded` has as many characters as `text`, and each is the fold of the character of
--- `text` at its place: `fold_ascii` of it for ASCII. Beyond ASCII the case tables have no
--- contract, so neither does the fold of one character.
+-- `folded` has as many characters as `text`, and each ASCII character of `text` folds by
+-- `fold_ascii` to the character at its place. A character beyond ASCII may stand for any
+-- character: the case tables have no contract there, so the fold of one has no name.
 abbrev pub FoldsChars : List ℕ → List ℕ → Type 0
 FoldsChars [] [] = ⊤
 FoldsChars [] (_ ∷ _) = ⊥
 FoldsChars (_ ∷ _) [] = ⊥
 FoldsChars (c ∷ cs) (d ∷ ds) = (c < 128 → d ≡ fold_ascii c) × FoldsChars cs ds
 
--- `folded` is `text` folded character by character, both in UTF-8.
+-- `folded` is `text` folded character by character, both in UTF-8, as far as
+-- `FoldsChars` pins the fold: exactly on ASCII, by length beyond it.
 abbrev pub Folds : (text folded : List ℕ) → Type 0
 Folds text folded = (chars : List ℕ) × (folds : List ℕ)
     × (text ≡ encode_all chars) × (folded ≡ encode_all folds) × FoldsChars chars folds
