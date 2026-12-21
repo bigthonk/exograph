@@ -606,7 +606,12 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str("\")\n}\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n");
         t.all(source.as_bytes());
     }
-    for (piece, counts) in [("a, ", [130usize, 131, 132, 133, 134, 135]), ("é, ", [96, 97, 98, 99, 100, 101])] {
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
         for n in counts {
             let mut source = String::from("package p\n\nfunc f(");
             source.push_str(&repeated(piece, n));
@@ -617,5 +622,105 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 124 && t.rows > t.cases);
+    assert!(t.cases >= 148 && t.rows > t.cases);
+}
+
+/// `n` copies of `piece`, with a line break after every 40th, so that no line is too
+/// long to be read.
+fn lines_of(piece: &str, n: usize) -> String {
+    let mut out = String::new();
+    for round in 0..n {
+        out.push_str(piece);
+        if round % 40 == 39 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `source` with blank lines after it, so that its lines average at most 150 bytes and
+/// the content is read; checks that it is.
+fn readable(source: String) -> String {
+    let mut out = source;
+    let mut lines = out.bytes().filter(|&b| b == b'\n').count();
+    while out.len() > 150 * lines.max(1) {
+        out.push('\n');
+        lines += 1;
+    }
+    assert!(extract("go", out.as_bytes()).is_ok(), "not read:\n{out}");
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_go() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_types_and_long_lists_are_bounded`).
+    let mut deep = String::from("package p\nvar v ");
+    deep.push_str(&lines_of("[]*", 3000));
+    deep.push_str("T\n");
+    t.all(readable(deep).as_bytes());
+    let mut nested = String::from("package p\ntype T ");
+    nested.push_str(&repeated("struct{ F\n", 2000));
+    nested.push_str("int");
+    nested.push_str(&repeated("\n}", 2000));
+    nested.push('\n');
+    t.all(readable(nested).as_bytes());
+    let mut generic = String::from("package p\nfunc f() {\n\tv := a");
+    generic.push_str(&lines_of("[b", 1500));
+    generic.push_str(&lines_of("]", 1500));
+    generic.push_str("\n}\n");
+    t.all(readable(generic).as_bytes());
+    let mut wide = String::from("package p\nfunc f(");
+    for i in 0..5000 {
+        wide.push_str(&format!("a{i} T{i},\n"));
+    }
+    wide.push_str(") {}\n");
+    t.all(readable(wide).as_bytes());
+    let mut calls = String::from("package p\nfunc f() {\n\tx");
+    calls.push_str(&repeated(".m()", 3000));
+    calls.push_str("\n}\n");
+    // A line too long to be written by hand: both refuse it.
+    t.all(calls.as_bytes());
+    // Every kind of type nested from just under to just over the type reader's depth
+    // (`MAX_DEPTH`, 40), in each place a type is read: declarations, fields, interface
+    // methods, signatures, composite literals, conversions, assertions, type switch
+    // cases, `new` and `make`, and the brackets after a name that may be type arguments.
+    let kinds: [(&str, &str); 10] = [
+        ("[]", ""),
+        ("*", ""),
+        ("map[K]", ""),
+        ("chan ", ""),
+        ("<-chan ", ""),
+        ("func() ", ""),
+        ("struct{ F ", " }"),
+        ("interface{ M() ", " }"),
+        ("G[", "]"),
+        ("pkg.G[x.Y, ", "]"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "package p\n\ntype A {ty}\ntype B[X any] struct {{\n\tF {ty}\n}}\n\ntype C interface {{\n\tM(a {ty}) {ty}\n}}\n\n\
+                 var v {ty} = nil\n\nfunc (r *B[X]) f(a, b {ty}) ({ty}, error) {{\n\tx := []{ty}{{}}\n\ty := ({ty})(x)\n\t\
+                 z := x.({ty})\n\tswitch q := z.(type) {{\n\tcase {ty}, int:\n\t}}\n\tw := new({ty})\n\tu := make({ty}, 1)\n\t\
+                 return N[{ty}](x), nil\n}}\n"
+            );
+            t.all(readable(source).as_bytes());
+        }
+        // Brackets after a name that read as type arguments, as an index, or neither.
+        let mut probe = String::from("package p\nfunc f() {\n\tv := a");
+        probe.push_str(&repeated("[b", depth));
+        probe.push_str(&repeated("]", depth));
+        probe.push_str("(x)\n\tw := a");
+        probe.push_str(&repeated("[[]b", depth));
+        probe.push_str(&repeated("]", depth));
+        probe.push_str("{}\n}\n");
+        t.all(readable(probe).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 2 * (5 + 14 * 11) && t.rows > t.cases);
 }

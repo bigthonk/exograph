@@ -546,8 +546,9 @@ go_lex-number = record {
   digits-measure = λ now. length now.src - now.i;
 }
 
--- The Go scanner (`go_scan.rt`). The type readers recurse on `depth`, which every
--- caller has checked against `MAX_DEPTH` (40) before it passes on `depth + 1`.
+-- The Go scanner (`go_scan.rt`). The type readers recurse on `depth`: every call that
+-- passes on `depth + 1` is made only when `depth ≤ MAX_DEPTH` (40), checked on entry
+-- or at the call, so `41 - depth` goes down by one on each.
 
 abbrev pub go_scan-impl-Go-a-ty-size {𝓁} : given.go_scan-impl-Go-a-ty-size-type {𝓁}
 go_scan-impl-Go-a-ty-size _ _ depth = 8 * (41 - depth) + 2

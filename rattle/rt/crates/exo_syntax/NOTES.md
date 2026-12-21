@@ -15,7 +15,7 @@ scanners, `iface.rs` and the manifest readers are not (see "Not ported"): `extra
 `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 21 tests, 11 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 22 tests, 12 of them differential.
 
 ## Public API
 
@@ -320,7 +320,13 @@ comparisons and 4.1 million rows in all. A planted bug (an all-capitals name mad
   nested until their qualified names reach and pass 1,000 bytes; and the same in Go
   (imports and aliases, a struct, its field, a constant, a method on a receiver, calls,
   a route and a client URL, and signatures of functions and interface methods around
-  the cut).
+  the cut with one- to four-byte characters at it).
+- `same_rows_as_the_twin_on_deep_and_wide_go`: the twin's own hostile Go inputs (3,000
+  nested `[]*`, 2,000 nested structs, 1,500 nested brackets after a name, 5,000
+  parameters, and a line of 3,000 calls that both refuse), and every kind of type
+  (slice, pointer, map, channel, function, struct, interface, generic, qualified
+  generic) nested 34 to 47 deep, around the type reader's `MAX_DEPTH` (40), in every
+  place a type is read, with each input checked to be read and not refused.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
   suffix of each fixture (every fifth for the one over 4,000 bytes): 19,950 inputs,
   each read as Python and as Go, 2.4 million rows.
@@ -428,12 +434,12 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 6,455 |
+| Code (`src/*.rt` but tests) | 6,458 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,439 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,544 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 862 |
+| Proofs (`proofs/*.antt`) | 863 |
 
 A proved build and test run of the crate takes about 70 s once the Rattle standard
 library is in the cache, and `exo_syntax_rt.dev` about 10 s.
