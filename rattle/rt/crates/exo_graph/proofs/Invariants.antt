@@ -9,8 +9,8 @@ from Rattle.exo_graph_rt.crate.given use
     world-defs_in_file-given, world-impl-World-a-file-given
 from Rattle.exo_graph_rt.crate.given use
     imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
-from Rattle.exo_graph_rt.specs use AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeyPrefix, KeySorted, KeysBelow, SlotOf, same_opt, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
-from RattleGenerated.Prelude use [], Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.exo_graph_rt.specs use put32, put64, put_each, AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeyPrefix, KeySorted, KeysBelow, SlotOf, same_opt, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
+from RattleGenerated.Prelude use [], Some, drop, length, take, ◌++◌, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from Prim.Native.Nat use suc
 from native.List use get_elem?
 
@@ -301,23 +301,27 @@ codec-fnv1a = record {
 
 abbrev pub codec-put_all {𝓁} : codec-put_all-given {𝓁, _}
 codec-put_all = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.values.now)
+    × (put_each put32 now.out.old (drop now.i now.values.now) ≡ put_each put32 now.out-initial.old now.values.now);
   loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub codec-put_bytes {𝓁} : codec-put_bytes-given {𝓁, _}
 codec-put_bytes = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.values.now) × (now.out.old ≡ now.out-initial.old ++ take now.i now.values.now);
   loop-i-measure = λ now. length now.values - now.i;
 }
 
 abbrev pub codec-encode {𝓁} : codec-encode-given {𝓁, _}
 codec-encode = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.graph.now.files)
+    × (put_each (λ (acc : _) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) now.out (drop now.i now.graph.now.files) ≡ put_each (λ (acc : _) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) now.out-initial now.graph.now.files);
   loop-i-measure = λ now. length now.graph.files - now.i;
-  loop-i-2 = λ now. ⊤;
+  loop-i-2 = λ now. (now.i ≤ length now.graph.now.syms)
+    × (put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) now.out (drop now.i now.graph.now.syms) ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) now.out-initial now.graph.now.syms);
   loop-i-2-measure = λ now. length now.graph.syms - now.i;
-  loop-i-3 = λ now. ⊤;
+  loop-i-3 = λ now. (now.i ≤ length now.graph.now.sites)
+    × (put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) now.out (drop now.i now.graph.now.sites) ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) now.out-initial now.graph.now.sites);
   loop-i-3-measure = λ now. length now.graph.sites - now.i;
 }
 

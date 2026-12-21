@@ -1,0 +1,135 @@
+-- The codec's layout (codec.rt: put_all, put_bytes, encode, and the readers of decode).
+from RattleGenerated.Prelude use ThisTarget
+mod Codec ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.exo_graph_rt.crate.needs use
+    codec-encode-loop-i-2-preserved-goal, codec-encode-loop-i-3-preserved-goal, codec-encode-loop-i-preserved-goal,
+    codec-encode-returns-goal, codec-put_all-loop-i-preserved-goal, codec-put_bytes-loop-i-preserved-goal,
+    codec-put_bytes-returns-goal
+from Rattle.exo_graph_rt.crate.proofs.Order use get_none
+from Rattle.exo_graph_rt.specs use clamp32, fnv, header, layout, le32, put32, put64, put_each, sealed
+from native.List use drop_of_length-le, get_elem?, take_of_length-le
+from std.List use append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Writing in turn
+
+-- The rest of a list from a place that holds `v`.
+pub drop_at : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → get_elem? xs i ≡ Some v → drop i xs ≡ v ∷ drop (suc i) xs
+drop_at {A} [] i v h = let bad : None ≡ Some v = sym (get_none [] i (omega)) ∙ h in absurd (cc bad)
+drop_at {A} (x ∷ xs) zero v h = let e : x ≡ v = cc h in λ k. e k ∷ xs
+drop_at {A} (x ∷ xs) (suc i) v h = drop_at xs i v h
+
+-- One more element written: what is left to write shrinks by it.
+pub put_step : {A : Type 0} (g : List ℕ → A → List ℕ) (xs : List A) (i m : ℕ) (v : A) (old new target : List ℕ)
+    → m ≡ suc i → get_elem? xs i ≡ Some v → new ≡ g old v → put_each g old (drop i xs) ≡ target
+    → put_each g new (drop m xs) ≡ target
+put_step {A} g xs i m v old new target hm hv e inv =
+    ap (λ n. put_each g new (drop n xs)) hm ∙ ap (λ o. put_each g o (drop (suc i) xs)) e
+      ∙ sym (ap (put_each g old) (drop_at xs i v hv)) ∙ inv
+
+-- Everything written: what was written is all of it.
+pub loop_done : {A : Type 0} (g : List ℕ → A → List ℕ) (xs : List A) (i : ℕ) (out init init2 : List ℕ)
+    → length xs ≤ i → put_each g out (drop i xs) ≡ put_each g init xs → init ≡ init2 → out ≡ put_each g init2 xs
+loop_done {A} g xs i out init init2 le inv e =
+    sym (ap (put_each g out) (drop_of_length-le xs le)) ∙ inv ∙ ap (λ o. put_each g o xs) e
+
+pub put32_eq : (a b : List ℕ) (u v : ℕ) (new : List ℕ) → new ≡ a ++ le32 u → a ≡ b → u ≡ v → new ≡ put32 b v
+put32_eq a b u v new e ab uv = e ∙ (λ i. put32 (ab i) (uv i))
+
+pub codec-put_all-loop-i-preserved {𝓁} : codec-put_all-loop-i-preserved-goal {𝓁}
+codec-put_all-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    ( omega (known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , put_step put32 known.args.values.now known.loop-i.i known.i.result known.element-values.value known.loop-i.out
+        known.borrow-put_u32.new _ (omega known.i.is) known.element-values.is known.put_u32.ensures.value inv.1 )
+
+pub codec-put_bytes-loop-i-preserved {𝓁} : codec-put_bytes-loop-i-preserved-goal {𝓁}
+codec-put_bytes-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let xs = known.args.values.now in
+    let i = known.loop-i.i in
+    let v = known.element-values.value in
+    let init = known.args.out.old in
+    let next : take (i + 1) xs ≡ take i xs ++ [ v ] = take_next xs i known.element-values.is in
+    ( omega (known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , known.push.ensures.value ∙ ap (λ o. o ++ [ v ]) inv.1 ∙ append_assoc init (take i xs) [ v ]
+        ∙ ap (λ t. init ++ t) (sym next) ∙ ap (λ m. init ++ take m xs) (sym known.i.is) )
+
+pub codec-put_bytes-returns {𝓁} : codec-put_bytes-returns-goal {𝓁}
+codec-put_bytes-returns known =
+    let inv = known.loop-i.invariant in
+    let xs = known.args.values.now in
+    let le : length xs ≤ known.loop-i.i = omega (known.loop-i-test.is, known.len.ensures.value) in
+    known.end-out ∙ inv.1 ∙ ap (λ t. known.args.out.old ++ t) (take_of_length-le xs le)
+
+pub codec-encode-loop-i-preserved {𝓁} : codec-encode-loop-i-preserved-goal {𝓁}
+codec-encode-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let xs = known.args.graph.now.files in
+    let v = known.element-value.value in
+    let hv : get_elem? xs known.loop-i.i ≡ Some v =
+        subst (λ l. get_elem? l known.loop-i.i ≡ Some v) known.deref-file.ensures.value known.element-value.is in
+    let e : known.borrow-put_u64.new ≡ put64 (put32 (put32 known.loop-i.out v.path) v.lang) v.blob =
+        known.put_u64.ensures.value ∙ ap (λ o. put64 o v.blob) (known.put_u32-9.ensures.value ∙ ap (λ o. put32 o v.lang) known.put_u32-8.ensures.value) in
+    ( omega (known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , put_step _ xs known.loop-i.i known.i.result v known.loop-i.out known.borrow-put_u64.new _ (omega known.i.is) hv e inv.1 )
+
+pub codec-encode-loop-i-2-preserved {𝓁} : codec-encode-loop-i-2-preserved-goal {𝓁}
+codec-encode-loop-i-2-preserved known =
+    let inv = known.loop-i-2.invariant in
+    let xs = known.args.graph.now.syms in
+    let v = known.element-value.value in
+    let hv : get_elem? xs known.loop-i-2.i ≡ Some v =
+        subst (λ l. get_elem? l known.loop-i-2.i ≡ Some v) known.deref-sym.ensures.value known.element-value.is in
+    let e : known.borrow-put_u32-21.new ≡ put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 known.loop-i-2.out v.file) v.parent) v.kind) v.name) v.qname) v.signature) v.start_line) v.end_line) v.start_byte) v.end_byte) v.doc_start) v.doc_end = (known.put_u32-21.ensures.value ∙ ap (λ o. put32 o v.doc_end) (known.put_u32-20.ensures.value ∙ ap (λ o. put32 o v.doc_start) (known.put_u32-19.ensures.value ∙ ap (λ o. put32 o v.end_byte) (known.put_u32-18.ensures.value ∙ ap (λ o. put32 o v.start_byte) (known.put_u32-17.ensures.value ∙ ap (λ o. put32 o v.end_line) (known.put_u32-16.ensures.value ∙ ap (λ o. put32 o v.start_line) (known.put_u32-15.ensures.value ∙ ap (λ o. put32 o v.signature) (known.put_u32-14.ensures.value ∙ ap (λ o. put32 o v.qname) (known.put_u32-13.ensures.value ∙ ap (λ o. put32 o v.name) (known.put_u32-12.ensures.value ∙ ap (λ o. put32 o v.kind) (known.put_u32-11.ensures.value ∙ ap (λ o. put32 o v.parent) (known.put_u32-10.ensures.value)))))))))))) in
+    ( omega (known.loop-i-2-test.is, known.len-3.ensures.value, known.i.is)
+    , put_step _ xs known.loop-i-2.i known.i.result v known.loop-i-2.out known.borrow-put_u32-21.new _ (omega known.i.is) hv e inv.1 )
+
+pub codec-encode-loop-i-3-preserved {𝓁} : codec-encode-loop-i-3-preserved-goal {𝓁}
+codec-encode-loop-i-3-preserved known =
+    let inv = known.loop-i-3.invariant in
+    let xs = known.args.graph.now.sites in
+    let v = known.element-value.value in
+    let hv : get_elem? xs known.loop-i-3.i ≡ Some v =
+        subst (λ l. get_elem? l known.loop-i-3.i ≡ Some v) known.deref-site.ensures.value known.element-value.is in
+    let e : known.borrow-put_u32-29.new ≡ put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 known.loop-i-3.out v.file) v.local_id) v.kind) v.name) v.enclosing) v.line) v.start_byte) v.end_byte = (known.put_u32-29.ensures.value ∙ ap (λ o. put32 o v.end_byte) (known.put_u32-28.ensures.value ∙ ap (λ o. put32 o v.start_byte) (known.put_u32-27.ensures.value ∙ ap (λ o. put32 o v.line) (known.put_u32-26.ensures.value ∙ ap (λ o. put32 o v.enclosing) (known.put_u32-25.ensures.value ∙ ap (λ o. put32 o v.name) (known.put_u32-24.ensures.value ∙ ap (λ o. put32 o v.kind) (known.put_u32-23.ensures.value ∙ ap (λ o. put32 o v.local_id) (known.put_u32-22.ensures.value)))))))) in
+    ( omega (known.loop-i-3-test.is, known.len-4.ensures.value, known.i.is)
+    , put_step _ xs known.loop-i-3.i known.i.result v known.loop-i-3.out known.borrow-put_u32-29.new _ (omega known.i.is) hv e inv.1 )
+
+pub codec-encode-returns {𝓁} : codec-encode-returns-goal {𝓁}
+codec-encode-returns known =
+    let G = known.args.graph.now in
+    let m0 : known.borrow-put_magic.new ≡ [ 69, 88, 79, 71, 82, 65, 80, 72 ] =
+        known.put_magic.ensures.value
+          ∙ ap (λ l. (((((((l ++ [ 69 ]) ++ [ 88 ]) ++ [ 79 ]) ++ [ 71 ]) ++ [ 82 ]) ++ [ 65 ]) ++ [ 80 ]) ++ [ 72 ])
+              known.new-out.ensures.value in
+    let h1 = put32_eq _ _ 1 1 _ known.put_u32.ensures.value m0 refl in
+    let h2 = put32_eq _ _ _ _ _ known.put_u32-2.ensures.value h1 known.string_count.ensures.value in
+    let h3 = put32_eq _ _ _ _ _ known.put_u32-3.ensures.value h2 (known.clamp.ensures.value ∙ ap clamp32 known.len.ensures.value) in
+    let h4 = put32_eq _ _ _ _ _ known.put_u32-4.ensures.value h3 known.file_count.ensures.value in
+    let h5 = put32_eq _ _ _ _ _ known.put_u32-5.ensures.value h4 known.symbol_count.ensures.value in
+    let h6 = put32_eq _ _ _ _ _ known.put_u32-6.ensures.value h5 known.site_count.ensures.value in
+    let h7 = put32_eq _ _ _ _ _ known.put_u32-7.ensures.value h6 known.edge_count.ensures.value in
+    let h8 = known.put_all.ensures.value ∙ (λ i. put_each put32 (h7 i) (known.deref.ensures.value i)) in
+    let h9 = known.put_bytes.ensures.value ∙ (λ i. h8 i ++ known.as_bytes.ensures.same i) in
+    let h10 = loop_done _ G.files known.loop-i.i known.loop-i.out _ _
+        (omega (known.loop-i-test.is, known.len-2.ensures.value)) known.loop-i.invariant.1 h9 in
+    let h11 = known.put_all-2.ensures.value ∙ (λ i. put_each put32 (h10 i) (known.deref-2.ensures.value i)) in
+    let h12 = known.put_all-3.ensures.value ∙ (λ i. put_each put32 (h11 i) (known.deref-3.ensures.value i)) in
+    let h13 = loop_done _ G.syms known.loop-i-2.i known.loop-i-2.out _ _
+        (omega (known.loop-i-2-test.is, known.len-3.ensures.value)) known.loop-i-2.invariant.1 h12 in
+    let h14 = loop_done _ G.sites known.loop-i-3.i known.loop-i-3.out _ _
+        (omega (known.loop-i-3-test.is, known.len-4.ensures.value)) known.loop-i-3.invariant.1 h13 in
+    let h15 = known.put_all-4.ensures.value ∙ (λ i. put_each put32 (h14 i) (known.deref-4.ensures.value i)) in
+    let h16 = known.put_all-5.ensures.value ∙ (λ i. put_each put32 (h15 i) (known.deref-5.ensures.value i)) in
+    let h17 = known.put_bytes-2.ensures.value ∙ (λ i. h16 i ++ known.deref-6.ensures.value i) in
+    let sum : known.fnv1a-checksum.result ≡ fnv known.borrow-put_bytes-2.new =
+        known.fnv1a-checksum.ensures.value ∙ ap fnv known.deref-7.ensures.value in
+    known.put_u64-2.ensures.value ∙ (λ i. put64 (h17 i) ((sum ∙ ap fnv h17) i))

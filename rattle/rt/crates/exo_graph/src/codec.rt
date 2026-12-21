@@ -53,13 +53,17 @@ fn put_u32(out: &mut Vec<u8>, value: u32)
 }
 
 #[total]
-fn put_u64(out: &mut Vec<u8>, value: u64) {
+fn put_u64(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ specs.put64 out.old value }
+{
     put_u32(out, (value % 4294967296) as u32);
     put_u32(out, (value / 4294967296) as u32);
 }
 
 #[total]
-fn put_all(out: &mut Vec<u8>, values: &[u32]) {
+fn put_all(out: &mut Vec<u8>, values: &[u32])
+    ensures { out.new ≡ specs.put_each specs.put32 out.old values.now }
+{
     let mut i = 0;
     while i < values.len() {
         put_u32(out, values[i]);
@@ -68,7 +72,9 @@ fn put_all(out: &mut Vec<u8>, values: &[u32]) {
 }
 
 #[total]
-fn put_bytes(out: &mut Vec<u8>, values: &[u8]) {
+fn put_bytes(out: &mut Vec<u8>, values: &[u8])
+    ensures { out.new ≡ out.old ++ values.now }
+{
     let mut i = 0;
     while i < values.len() {
         out.push(values[i]);
@@ -90,7 +96,9 @@ pub fn fnv1a(bytes: &[u8]) -> u64
 
 /// "EXOGRAPH"
 #[total]
-fn put_magic(out: &mut Vec<u8>) {
+fn put_magic(out: &mut Vec<u8>)
+    ensures { out.new ≡ (((((((out.old ++ [ 69 ]) ++ [ 88 ]) ++ [ 79 ]) ++ [ 71 ]) ++ [ 82 ]) ++ [ 65 ]) ++ [ 80 ]) ++ [ 72 ] }
+{
     out.push(69);
     out.push(88);
     out.push(79);
@@ -103,7 +111,18 @@ fn put_magic(out: &mut Vec<u8>) {
 
 /// The bytes of a graph. Equal graphs give equal bytes.
 #[total]
-pub fn encode(graph: &Graph) -> Vec<u8> {
+pub fn encode(graph: &Graph) -> Vec<u8>
+    ensures {
+        result ≡ specs.sealed (specs.layout
+          (λ (acc : _) (f : _). specs.put64 (specs.put32 (specs.put32 acc f.path) f.lang) f.blob)
+          (λ (acc : _) (y : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end)
+          (λ (acc : _) (t : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte)
+          (specs.clamp32 (length graph.now.str_off - 1)) (specs.clamp32 (length graph.now.str_text)) (specs.clamp32 (length graph.now.files))
+          (specs.clamp32 (length graph.now.syms)) (specs.clamp32 (length graph.now.sites)) (specs.clamp32 (length graph.now.fwd_dst))
+          graph.now.str_off graph.now.str_text graph.now.files graph.now.file_sym graph.now.file_site graph.now.syms graph.now.sites graph.now.fwd_off graph.now.fwd_dst
+          graph.now.fwd_res)
+    }
+{
     let mut out: Vec<u8> = Vec::new();
     put_magic(&mut out);
     put_u32(&mut out, FORMAT_VERSION);
@@ -164,7 +183,9 @@ pub fn encode(graph: &Graph) -> Vec<u8> {
 }
 
 #[total]
-fn clamp(value: usize) -> u32 {
+fn clamp(value: usize) -> u32
+    ensures { result ≡ specs.clamp32 value }
+{
     if value < 4294967295 { value as u32 } else { NONE }
 }
 

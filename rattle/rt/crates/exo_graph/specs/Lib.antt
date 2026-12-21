@@ -27,3 +27,38 @@ fnv_from hash (byte ∷ rest) = fnv_from (fnv_step hash byte) rest
 
 abbrev pub fnv : List ℕ → ℕ
 fnv bytes = fnv_from 14695981039346656037 bytes
+
+-- ---- The codec's layout, as `encode` writes it: each step appends to what came before.
+
+abbrev pub put32 : List ℕ → ℕ → List ℕ
+put32 acc v = acc ++ le32 v
+
+abbrev pub put64 : List ℕ → ℕ → List ℕ
+put64 acc v = put32 (put32 acc (v % 4294967296)) (v / 4294967296)
+
+abbrev pub put_each : {A : Type 0} → (List ℕ → A → List ℕ) → List ℕ → List A → List ℕ
+put_each {A} g acc [] = acc
+put_each {A} g acc (x ∷ xs) = put_each g (g acc x) xs
+
+-- A length as the header stores it: `NONE` when it does not fit below `NONE`.
+abbrev pub clamp32 : ℕ → ℕ
+clamp32 n = cond (ltb n 4294967295) n 4294967295
+
+-- "EXOGRAPH", the version, and the six counts.
+abbrev pub header : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+header c1 c2 c3 c4 c5 c6 =
+    put32 (put32 (put32 (put32 (put32 (put32 (put32 [ 69, 88, 79, 71, 82, 65, 80, 72 ] 1) c1) c2) c3) c4) c5) c6
+
+-- The body: the header, then each array in turn. `pf`, `py` and `pt` write one file, symbol
+-- and site record.
+abbrev pub layout : {F Y T : Type 0} → (List ℕ → F → List ℕ) → (List ℕ → Y → List ℕ) → (List ℕ → T → List ℕ)
+    → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ → List F → List ℕ → List ℕ → List Y → List T → List ℕ → List ℕ
+    → List ℕ → List ℕ
+layout {F} {Y} {T} pf py pt c1 c2 c3 c4 c5 c6 str_off text files file_sym file_site syms sites fwd_off fwd_dst fwd_res =
+    put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf
+      (put_each put32 (header c1 c2 c3 c4 c5 c6) str_off ++ text) files) file_sym) file_site) syms) sites) fwd_off)
+      fwd_dst ++ fwd_res
+
+-- The body and its checksum.
+abbrev pub sealed : List ℕ → List ℕ
+sealed body = put64 body (fnv body)
