@@ -3,6 +3,7 @@
 -- object id as lowercase hex, and for an annotated tag the id it peels to.
 
 from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
     ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, eqb, length, not
@@ -31,6 +32,11 @@ name_cmp [] [] = 1
 name_cmp [] (_ ∷ _) = 0
 name_cmp (_ ∷ _) [] = 2
 name_cmp (a ∷ xs) (b ∷ ys) = cond (ltb a b) 0 (cond (ltb b a) 2 (name_cmp xs ys))
+
+-- The same order, as the `Ordering` that `sort_by` takes. A ref is compared by its name.
+abbrev pub by_name :
+    List ℕ × List ℕ × Option (List ℕ) → List ℕ × List ℕ × Option (List ℕ) → Ordering
+by_name a b = cond (eqb (name_cmp a.0 b.0) 0) Less (cond (eqb (name_cmp a.0 b.0) 2) Greater Equal)
 
 -- "HEAD"
 abbrev pub head_name : List ℕ

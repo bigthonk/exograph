@@ -11,14 +11,12 @@ from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
     choose-choose_listed-returns-then-same-clause-twice-goal,
     choose-choose_listed-returns-clause-unique-goal, choose-choose_listed-returns-clause-ordered-goal,
-    choose-insert_by_name-place-init-goal, choose-insert_by_name-returns-clause-ordered-goal,
-    choose-insert_by_name-returns-clause-perm-goal, choose-sort_by_name-returns-clause-perm-goal,
-    choose-sort_by_name-loop-r-init-goal, choose-sort_by_name-loop-r-preserved-goal,
+    choose-sort_by_name-returns-clause-ordered-goal,
     names-compare_names-returns-then-a-b-goal, names-compare_names-returns-then-a-b-2-goal,
     names-compare_names-bytes-preserved-goal, names-compare_names-returns-goal,
     update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
     repack-merge_count-returns-goal
-from Rattle.exo_fetch_rt.specs use distinct, fit, id_of, name_cmp, name_of, ordered, rising, same, sum, wanted
+from Rattle.exo_fetch_rt.specs use by_name, distinct, fit, id_of, name_cmp, name_of, ordered, rising, same, sum, wanted
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from native.List use drop, drop_of_length-le, length-drop
 from Prim.Native.Nat use ◌^◌
@@ -32,9 +30,11 @@ from native.List use get_elem?, get_elem?-eq-none
 from std.List use append-nil, append_assoc, Pairwise, mem-cons_self
 from RattleGenerated.Prelude use true, Err, ltb
 from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Traits.Calls use EachCall
+from Rattle.core.specs.Traits.Cmp use IsSorted
 from Rattle.exo_fetch_rt.crate.proofs.Names use
-    insert-perm, name_cmp-bound, name_cmp-eq, name_cmp-ne, name_cmp-not-after, name_cmp-self,
-    name_cmp-short, ordered-apart-distinct, ordered-apart-rising, ordered-insert, same-ne
+    by_name-order, name_cmp-bound, name_cmp-eq, name_cmp-ne, name_cmp-not-after, name_cmp-self,
+    name_cmp-short, ordered-apart-distinct, ordered-apart-rising, same-ne, sorted-ordered
 
 -- The sum of the first `i + 1` sizes adds the size at `i`.
 pub sum-take-next : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → sum (take (i + 1) l) ≡ sum (take i l) + x
@@ -200,95 +200,14 @@ choose-choose_listed-returns-clause-unique known w ok =
       inv.3 k x y checked at_k at_next in
   subst (λ l. distinct l) (sym same_refs) (ordered-apart-distinct refs inv.5 apart)
 
--- The scan starts at the end, where no element sits.
-pub choose-insert_by_name-place-init {𝓁} : choose-insert_by_name-place-init-goal {𝓁}
-choose-insert_by_name-place-init known =
-  ( grind (known.len-k.ensures.value)
-  , refl
-  , λ b found.
-      let none : get_elem? known.args.out.old known.len-k.result ≡ None =
-        get_elem?-eq-none known.args.out.old (grind known.len-k.ensures.value) in
-      absurd (grind (found, none))
-  )
-
--- After the scan, the name before the place does not come after the new one, and the
--- name at the place does not come before it.
-pub choose-insert_by_name-returns-clause-ordered {𝓁} : choose-insert_by_name-returns-clause-ordered-goal {𝓁}
-choose-insert_by_name-returns-clause-ordered known =
-  let inv = known.place.invariant in
-  let k = known.place.k in
-  let old = known.args.out.old in
-  let r = known.args.r in
-  let below : (j : ℕ) (a : _) → suc j ≡ k → get_elem? old j ≡ Some a → name_cmp a.0 r.0 ≢ 2 =
-    λ j a ej ga.
-      elim known.not-then-k-gt0.branch [
-        inl w ↦ absurd (omega (w.if-k-gt0.is, ej))
-      | inr w ↦
-          let jk : k - 1 ≡ j = omega (ej) in
-          let ga1 : get_elem? old (k - 1) ≡ Some a = rw jk ga in
-          let ea : w.element-value.value ≡ a = grind (w.element-value.is, ga1, w.deref.ensures.value) in
-          let cmp : name_cmp r.0 a.0 ≢ 0 =
-            λ z. w.if-compare_names-eq0.is
-              (grind (w.compare_names.ensures.value, w.as_bytes.ensures.same,
-                      w.as_bytes-then-k-gt0.ensures.same, ea, z)) in
-          name_cmp-not-after r.0 a.0 cmp
-      ] in
-  let above : (b : _) → get_elem? old k ≡ Some b → name_cmp r.0 b.0 ≢ 2 =
-    λ b gb. grind (inv.2 b gb) in
-  let inserted : ordered (take k old ++ r ∷ drop k old) =
-    ordered-insert old k r known.requires inv.0 below above in
-  subst ordered (sym known.insert.ensures.value) inserted
-
-pub choose-insert_by_name-returns-clause-perm {𝓁} : choose-insert_by_name-returns-clause-perm-goal {𝓁}
-choose-insert_by_name-returns-clause-perm known =
-  let inv = known.place.invariant in
-  subst (λ l. Perm (known.args.r ∷ known.args.out.old) l) (sym known.insert.ensures.value)
-    (insert-perm known.args.out.old known.place.k known.args.r inv.0)
-
--- The walk starts with nothing sorted and every ref still to come.
-pub choose-sort_by_name-loop-r-init {𝓁} : choose-sort_by_name-loop-r-init-goal {𝓁}
-choose-sort_by_name-loop-r-init known =
-  let empty : known.new-out.result ≡ [] = known.new-out.ensures.value in
-  let started : known.into_iter.result ≡ known.args.refs = known.into_iter.ensures.value in
-  let front : [] ++ known.args.refs ≡ known.args.refs = refl in
-  ( subst ordered (sym empty) tt
-  , subst (λ rest. Perm known.args.refs (known.new-out.result ++ rest)) (sym started)
-      (subst (λ out. Perm known.args.refs (out ++ known.args.refs)) (sym empty)
-        (subst (λ l. Perm known.args.refs l) (sym front) (Perm.refl known.args.refs)))
-  )
-
--- Inserting the next ref keeps the sorted prefix a permutation of what has been read.
-pub choose-sort_by_name-loop-r-preserved {𝓁} : choose-sort_by_name-loop-r-preserved-goal {𝓁}
-choose-sort_by_name-loop-r-preserved known =
-  let inv = known.loop-r.invariant in
-  let r = known.in-Some.field-0 in
-  let out = known.loop-r.out in
-  let rest = known.borrow-next.new in
-  let stepped : known.loop-r.r-iterator ≡ r ∷ rest =
-    rw known.in-Some.is at known.next.ensures.value.lower in
-  let held : Perm known.args.refs (out ++ r ∷ rest) =
-    subst (λ it. Perm known.args.refs (out ++ it)) stepped inv.1 in
-  let joined : out ++ r ∷ rest ≡ (out ++ [ r ]) ++ rest =
-    sym (append_assoc out [ r ] rest) in
-  let swung : Perm ((out ++ [ r ]) ++ rest) ((r ∷ out) ++ rest) =
-    Perm.append_right rest (perm_append_singleton r out) in
-  let grown : Perm ((r ∷ out) ++ rest) (known.borrow-insert_by_name.new ++ rest) =
-    Perm.append_right rest known.insert_by_name.ensures.perm in
-  let moved : Perm (out ++ r ∷ rest) (known.borrow-insert_by_name.new ++ rest) =
-    Perm.trans (subst (λ l. Perm (out ++ r ∷ rest) l) joined (Perm.refl (out ++ r ∷ rest)))
-      (Perm.trans swung grown) in
-  ( known.insert_by_name.ensures.ordered
-  , Perm.trans held moved
-  )
-
--- When the walk ends, nothing remains, so the sorted refs are a permutation of the input.
-pub choose-sort_by_name-returns-clause-perm {𝓁} : choose-sort_by_name-returns-clause-perm-goal {𝓁}
-choose-sort_by_name-returns-clause-perm known =
-  let inv = known.loop-r.invariant in
-  let ended = (rw known.in-None.is at known.next.ensures.value).lower in
-  let empty : known.loop-r.out ++ known.loop-r.r-iterator ≡ known.loop-r.out =
-    rw ended.0 (append-nil known.loop-r.out) in
-  subst (λ l. Perm known.args.refs l) empty inv.1
+-- `sort_by` orders the refs by name, and that order is `specs.ordered`.
+pub choose-sort_by_name-returns-clause-ordered {𝓁} : choose-sort_by_name-returns-clause-ordered-goal {𝓁}
+choose-sort_by_name-returns-clause-ordered known =
+  let goes : (cmp : _) → _ =
+    λ cmp. known.sort_by.ensures.sorts cmp in
+  let sorted = (goes by_name (by_name-order, λ it args result after reaches post. grind (post))).0 in
+  let same : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+  sorted-ordered known.borrow-deref_mut.new (subst (IsSorted by_name) same sorted)
 
 -- A byte that is smaller decides the comparison.
 pub names-compare_names-returns-then-a-b {𝓁} : names-compare_names-returns-then-a-b-goal {𝓁}

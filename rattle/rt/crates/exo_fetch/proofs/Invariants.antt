@@ -6,7 +6,7 @@ from Rattle.exo_fetch_rt.crate.given use
     names-is_safe_ref_name-given, names-is_oid-given, names-is_tracked-given,
     names-compare_names-given,
     choose-choose_listed-given, choose-has_name-given, choose-holds-given,
-    choose-insert_by_name-given, choose-sort_by_name-given, choose-prefixes-given,
+    choose-prefixes-given,
     text-packed_refs_text-given,
     layout-head_is_sound-given, layout-space_before-given, layout-is_clone_leftover-given,
     repack-merge_count-given, peel_all-given, haves-given
@@ -81,19 +81,6 @@ choose-has_name = record {
 abbrev pub choose-holds {𝓁} : choose-holds-given {𝓁, _}
 choose-holds = record {
   loop-item = λ now. is_tracked now.items.now now.name.now ≡ is_tracked now.item-iterator now.name.now;
-}
-
-abbrev pub choose-insert_by_name {𝓁} : choose-insert_by_name-given {𝓁, _}
-choose-insert_by_name = record {
-  place = λ now.
-    (now.k ≤ length now.out.old) × (now.out.old ≡ now.args.out.old)
-    × ((b : _) → get_elem? now.out.old now.k ≡ Some b → name_cmp now.r.0 b.0 ≡ 0);
-  place-measure = λ now. now.k;
-}
-
-abbrev pub choose-sort_by_name {𝓁} : choose-sort_by_name-given {𝓁, _}
-choose-sort_by_name = record {
-  loop-r = λ now. ordered now.out × Perm now.args.refs (now.out ++ now.r-iterator);
 }
 
 abbrev pub choose-prefixes {𝓁} : choose-prefixes-given {𝓁, _}

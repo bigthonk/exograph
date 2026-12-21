@@ -57,10 +57,13 @@ order of steps.
   `specs.heads_of listed`, what the listing's HEAD entries say in turn.
 - `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names.
 - `choose_listed`, `ordered`: on `Ok`, the refs rise strictly by name (`specs.rising`).
-  `sort_by_name` inserts each ref by `compare_names`, which equals `specs.name_cmp`
-  (0 when the first name comes first, 1 when they are equal, 2 when the second comes
-  first; a prefix comes first). The insertion keeps `specs.ordered` and is a permutation
-  of the input (`proofs/Names.antt`).
+  `sort_by_name` calls `Vec::sort_by` with `by_name`, which equals `specs.by_name`.
+  `compare_names` equals `specs.name_cmp` (0 when the first name comes first, 1 when
+  they are equal, 2 when the second comes first; a prefix comes first). `sort_by` is a
+  permutation and, because `by_name` is a total order, its result is sorted
+  (`specs.cmp.IsSorted`). A sorted list is `specs.ordered` (`sorted-ordered`). The sort
+  is O(n log n), so a remote that lists up to `exo_smart`'s `MAX_REFS` out of order
+  cannot make the choice quadratic.
 - `choose_listed`, `unique`: on `Ok`, `specs.distinct w.refs`. Ordered neighbours whose
   names differ rise strictly, and a strictly rising list has distinct names
   (`ordered-apart-distinct`).
@@ -154,8 +157,8 @@ the build fail.
   that `choose_listed` can be total. The `.lock` rule is "no part ends in `.lock`", read
   as a scan instead of `split('/')`; the differential tests compare it with
   `exo_git::is_safe_ref_name` on every string of up to four pieces.
-- Refs are sorted by `compare_names`, insertion sort, instead of `sort_unstable` on the
-  tuple. The order is the same byte order, a prefix first. The differential tests compare
+- Refs are sorted by `sort_by` on the name, instead of `sort_by` on the tuple's `Ord`.
+  The order is the same byte order, a prefix first. The differential tests compare
   the chosen refs with the twin.
 - HEAD's text is checked on its bytes (`head_is_sound`), with Unicode's White_Space
   characters trimmed as `str::trim_end` and `trim_start` trim them, instead of through
@@ -168,8 +171,9 @@ the build fail.
   `Oid::from_bytes` and treats any other length as absent.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
 - Sets of object ids are keyed by the id's bytes (`HashSet<Vec<u8>>`).
-- `Error` and `Options` write their `Debug` out by hand: the derived `Debug` of
-  `FetchError`, `PackError`, `exo_git_rt::Error` and `exo_pack_rt::Limits` may do IO.
+- `Error` and `Options` write their `Debug` out by hand, so the text stays the twin's
+  field for field. `FetchError` is a Rust-dialect type, and `exo_git_rt::Error`'s
+  `Display` is partial.
 - `ensure` and `fetch` take `C: Connector + Drop`, where the twin takes `C: Connector`:
   type parameters are linear in Rattle, and the connector is dropped with the remote.
 - `connect::check` returns the `Connected` evidence instead of `()`.
@@ -210,13 +214,17 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 - Rattle's `std::fs` has no contracts on its effects, so the file steps are trusted.
 - `exo_pack_rt::Indexed::find` has no functional contract (see "Open").
 - `exo_smart` is still the Rust-dialect twin, so the protocol calls stay unconfined.
+- `exo_git_rt::compare_names` has the same body and the same numeric contract, but that
+  contract equals `exo_git_rt`'s `specs.name_cmp`, a different definition from this
+  crate's `specs.name_cmp`. `choose_listed` cites this crate's spec, so the comparison
+  and its lemmas stay here. Search: `rg 'fn compare_names' rattle/rt/crates`.
 - Search run for a whitespace trim this crate could cite: `rg 'fn trim'` under `rattle/`
   finds helpers in other crates (`exo_git`'s `trim_end`, `exo_http`'s `trim_ows`) and no
   `str::trim` contract. `head_is_sound` stays without a functional twin.
 
 ## Size
 
-The crate is 1,971 lines of library `.rt` (1,600 without comments or blank lines), 286
-of spec, 765 of proof and 1,779 of tests. The library is above the thousand
+The crate is 1,971 lines of library `.rt` (1,600 without comments or blank lines), 292
+of spec, 744 of proof and 1,779 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

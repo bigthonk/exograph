@@ -15,7 +15,10 @@ use std.Logic.Or
 from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
 from std.Bool use false≢true
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_fetch_rt.specs use distinct, name_cmp, name_of, ordered, rising, same
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Calls use EachCall, Reaches
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsSorted, IsTotalOrder, Less, Ordering
+from Rattle.exo_fetch_rt.specs use by_name, distinct, name_cmp, name_of, ordered, rising, same
 
 abbrev Ref : Type 0
 Ref = List ℕ × List ℕ × Option (List ℕ)
@@ -90,6 +93,26 @@ name_cmp-not-after xs ys not0 eq2 =
 
 pub name_cmp-ne : (xs ys : List ℕ) → xs ≢ ys → name_cmp xs ys ≢ 1
 name_cmp-ne xs ys differ eq = differ (name_cmp-eq xs ys eq)
+
+-- The reverse comparison swaps 0 and 2, and leaves 1.
+pub name_cmp-antisymm : (xs ys : List ℕ)
+  → ((name_cmp xs ys ≡ 0) × (name_cmp ys xs ≡ 2))
+    ⊎ ((name_cmp xs ys ≡ 1) × (name_cmp ys xs ≡ 1))
+    ⊎ ((name_cmp xs ys ≡ 2) × (name_cmp ys xs ≡ 0))
+name_cmp-antisymm [] [] = inr (inl (refl, refl))
+name_cmp-antisymm [] (b ∷ ys) = inl (refl, refl)
+name_cmp-antisymm (a ∷ xs) [] = inr (inr (refl, refl))
+name_cmp-antisymm (a ∷ xs) (b ∷ ys) =
+  elim (name_cmp-antisymm xs ys) [
+    inl z ↦ grind (z)
+  | inr rest ↦ elim rest [ inl z ↦ grind (z) | inr z ↦ grind (z) ]
+  ]
+
+-- Equal names compare the same way with a third name.
+pub name_cmp-congr : (xs ys zs : List ℕ) → name_cmp xs ys ≡ 1 → name_cmp xs zs ≡ name_cmp ys zs
+name_cmp-congr xs ys zs eq =
+  let same : xs ≡ ys = name_cmp-eq xs ys eq in
+  rw same refl
 
 pub same-self : (zs : List ℕ) → same zs zs ≡ true
 same-self [] = refl
@@ -191,6 +214,56 @@ rising-distinct (a ∷ rest) h =
               let cmp : name_cmp a.0 a.0 ≡ 0 = subst (λ n. name_cmp a.0 n ≡ 0) eq_name before in
               absurd (omega (cmp, name_cmp-self a.0)))
     (rising-distinct rest (rising-tail a rest h))
+
+-- `by_name` is `Less` exactly when the first name comes first, and `Greater` exactly
+-- when the second does.
+pub by_name-less : (a b : Ref) → by_name a b ≡ Less → name_cmp a.0 b.0 ≡ 0
+by_name-less a b is = grind (is)
+
+pub by_name-greater : (a b : Ref) → by_name a b ≡ Greater → name_cmp a.0 b.0 ≡ 2
+by_name-greater a b is = grind (is)
+
+pub by_name-of-less : (a b : Ref) → name_cmp a.0 b.0 ≡ 0 → by_name a b ≡ Less
+by_name-of-less a b is = grind (is)
+
+pub by_name-equal : (a b : Ref) → by_name a b ≡ Equal → name_cmp a.0 b.0 ≡ 1
+by_name-equal a b is =
+  elim (name_cmp-bound a.0 b.0) [
+    inl z ↦ absurd (grind (is, z))
+  | inr rest ↦ elim rest [ inl z ↦ z | inr z ↦ absurd (grind (is, z)) ]
+  ]
+
+-- Comparing refs by name is a total order: equal names may belong to different refs.
+pub by_name-order : IsTotalOrder by_name
+by_name-order = record {
+  antisymm = λ x y.
+    elim (name_cmp-antisymm x.0 y.0) [
+      inl z ↦ grind (z)
+    | inr rest ↦ elim rest [ inl z ↦ grind (z) | inr z ↦ grind (z) ]
+    ];
+  trans = λ x y z lt_xy lt_yz.
+    let xy : name_cmp x.0 y.0 ≡ 0 = by_name-less x y lt_xy in
+    let yz : name_cmp y.0 z.0 ≡ 0 = by_name-less y z lt_yz in
+    by_name-of-less x z (name_cmp-trans x.0 y.0 z.0 xy yz);
+  congr = λ x y z eq.
+    let names : name_cmp x.0 y.0 ≡ 1 = by_name-equal x y eq in
+    let same : x.0 ≡ y.0 = name_cmp-eq x.0 y.0 names in
+    grind (same)
+}
+
+-- A list sorted by `by_name` has each name at most the next one's.
+pub sorted-ordered : (l : List Ref) → IsSorted by_name l → ordered l
+sorted-ordered [] sorted = tt
+sorted-ordered (a ∷ []) sorted = tt
+sorted-ordered (a ∷ b ∷ rest) sorted =
+  let here : HasAt (a ∷ b ∷ rest) zero a = refl in
+  let next : HasAt (a ∷ b ∷ rest) (suc zero) b = refl in
+  let not_after : name_cmp a.0 b.0 ≢ 2 =
+    λ eq2. sorted zero (suc zero) a b (omega) here next (grind (eq2)) in
+  ( not_after
+  , sorted-ordered (b ∷ rest) (λ i j x y lt at_i at_j.
+      sorted (suc i) (suc j) x y (omega (lt)) at_i at_j)
+  )
 
 -- Neighbours of an ordered list whose names differ: the names are distinct.
 pub ordered-apart-distinct : (l : List Ref) → ordered l
