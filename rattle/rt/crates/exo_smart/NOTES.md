@@ -104,14 +104,29 @@ the stream readers included.
 - `ls_refs_response_within`'s `shaped`: every ref returned is `ref_shaped`
   (`all_shaped`), and there are at most `max_refs` of them. `ls_refs_response` carries
   both, with `MAX_REFS` (1,000,000) as the bound (`bounded`).
+- **Which refs (`lists`).** `ls_refs_response(_within)`: on `Ok refs`, the stream's reads
+  (`ReadsGave`, from the body as passed in) gave `bytes`, and `specs.ListsRefs bytes
+  refs` (`specs/Listing.antt`): `bytes` are data lines, each as it was read (`Framed`
+  length bytes, then the data), then a flush and nothing else, and `refs` are, in order,
+  one per data line, the ref `ref_line_of` reads from the line without its newline
+  (`RefLines`). `Remote::ls_refs` carries `(bytes : List ℕ) × ListsRefs bytes refs`:
+  whatever its stream, the refs are exactly what some whole response lists. Like
+  `sent`, that response is not tied to the connection (the bytes are existential), so
+  for a caller of `ls_refs` it says only that each ref is what `ref_line_of` reads from
+  some line, which is a little more than `shaped` (no space in a name, for one). For a
+  `&[u8]` body, `slice_gave` makes `bytes` the body's own first bytes. The clause runs
+  one way, as `exact` does: the spec has neither the limits (`max_refs`, `max_bytes`)
+  nor UTF-8 validity, so some responses it accepts are refused (as are read errors);
+  an `ERR` line, a delimiter and an empty data line it refuses as the code does.
 - `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: some states of the connector's
   stream type are related, by its own `write_all_gives` and `flush_gives`, through one
   successful `write_all` of exactly `request_of` with the method `POST`, the target
   `<repo path>/git-upload-pack`, the accepted type `application/x-git-upload-pack-result`,
   the URL's credentials and the body with its type
   `application/x-git-upload-pack-request`, then one successful `flush`.
-- `Remote::ls_refs` carries `bounded`, `shaped` and `sent`, the last with the body
-  `ls_refs_of` the advertised `object-format` and `unborn` and the prefixes.
+- `Remote::ls_refs` carries `bounded`, `shaped`, `lists` (above) and `sent`, the last
+  with the body `ls_refs_of` the advertised `object-format` and `unborn` and the
+  prefixes.
 - What `sent` is worth. Unlike `write_request`'s `sent`, whose states are the caller's
   stream before and after, `Posted`'s states are existential: `post` makes the stream
   with `connect` and `ls_refs` drops it, so no state a caller sees is tied to the
@@ -131,8 +146,8 @@ the stream readers included.
 - `ref_shaped` is looser than the parse, for example: `listable` allows a space, though
   a name or target cut out at spaces holds none; an absent id comes only from a line
   whose id is `unborn`; and the names and targets together are at most
-  `MAX_REFS_BYTES`. `ref_line`'s `exact` states the first two for one line; the
-  response's clauses state none of these.
+  `MAX_REFS_BYTES`. `ref_line`'s `exact` states the first two for one line, and
+  `lists` for every ref returned; the bound on the bytes is not stated.
 - `Body`'s `Read` sets `read_gives` to `reads_at_most` (std's `AtMost`): each `read` of
   a response body gives at most as many bytes as it was lent, whatever its inner
   stream claims (an inner count above the room is an error, as before). This is the
@@ -242,7 +257,10 @@ tab instead of a space, a symref target cut 7 bytes in (`PEELED.len()`), each at
 read from one byte later (`pos + 2`), a target counted one byte long, and `unborm` as
 the unborn id word; and, for `read`, the first byte read into two bytes of the head,
 `fill` reading into the start of its buffer every time, `interrupted` true for every
-kind, and a spec end read that returned 1.
+kind, and a spec end read that returned 1; and, for `lists`, `ls_refs_response_within`
+ending at a response-end marker instead of a flush, and, in the spec, a ref read from
+the line with its newline, the refs in reverse order, or a response ending in an
+empty data line instead of a flush.
 
 ## Open goals
 
@@ -277,13 +295,12 @@ kind, and a spec end read that returned 1.
   state, or a log of what was written, to outlive the call.
 - `capabilities` says only what its clauses say: once set, the `ls-refs` and `fetch`
   flags stay set (`fetch_kept`, `ls_refs_kept`).
-- That the refs `ls_refs_response` returns are the response's ref lines, in order (one
-  `RemoteRef` per line, with the symref target and peeled id the line names). Each
-  line's part is proved (`ref_line`'s `exact`), and so is what `PktReader` read (its
-  `read`, std's `Received`, above); the response's clauses still give only the count
-  bound and each ref's shape, not which refs. What is left is the loop of
-  `ls_refs_response_within` over those two, the next change. The whole parse is
-  covered by the differential tests.
+- That a response `ls_refs_response` refuses is one the spec refuses (`lists` runs one
+  way). This needs the spec to gain the limits and UTF-8 validity first. The whole parse
+  is also covered by the differential tests.
+- That `ListsRefs` pins the refs: one list of refs for given bytes. It holds (data heads
+  announce at least 4, a flush 0, so the frames split the bytes one way, and
+  `ref_line_of` is a function) but is not proved.
 
 ## Differences from the twin
 
@@ -364,9 +381,9 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,910 lines (contracts and comments included), with 807 lines of
-specs and 1,245 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,482 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+The library is about 2,940 lines (contracts and comments included), with 834 lines of
+specs and 1,296 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+tests are 2,493 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
