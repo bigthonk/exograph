@@ -176,16 +176,23 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
     onCancel();
   };
 
+  // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
+  const sending = useRef(false);
   const submit = async () => {
-    if (phase !== 'ready') return;
+    if (phase !== 'ready' || sending.current) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
       return;
     }
-    const result = await composer.submit();
-    if (result) onDone(result);
-    else setFocusSummary((n) => n + 1);
+    sending.current = true;
+    try {
+      const result = await composer.submit();
+      if (result) onDone(result);
+      else setFocusSummary((n) => n + 1);
+    } finally {
+      sending.current = false;
+    }
   };
 
   const keyDown = (event: KeyboardEvent<HTMLFormElement>) => {

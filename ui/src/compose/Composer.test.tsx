@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { AppendResult, NoteAppendArgs, Session } from '../api/generated';
+import type { AppendResult, NoteAppendArgs, ReadResult, Session } from '../api/generated';
 import type { ComposeRequest } from '../provenance';
 import { CHECKSUM, LINES, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { Composer } from './Composer';
@@ -403,6 +404,181 @@ describe('the write session', () => {
   });
 });
 
+/** A transport whose opens wait until `release(n)`; reads and appends answer at once. */
+function slowOpens(
+  read: (args: { note?: string }) => ReadResult | Promise<ReadResult> = () => NOTE_READ,
+) {
+  const transport = fakeTransport({ read: () => NOTE_READ });
+  const waiting: Array<() => void> = [];
+  let n = 0;
+  transport.open = () => {
+    n += 1;
+    const id = `s${String(n)}`;
+    return new Promise<string>((resolve) => {
+      waiting.push(() => {
+        transport.calls.push({ op: 'open', session: id });
+        resolve(id);
+      });
+    });
+  };
+  transport.read = (args, session) => {
+    transport.calls.push({ op: 'read', session, args });
+    return Promise.resolve(read(args));
+  };
+  return {
+    transport,
+    release: async () => {
+      const all = waiting.splice(0);
+      await act(async () => {
+        for (const go of all) go();
+        await Promise.resolve();
+      });
+      return all.length;
+    },
+  };
+}
+
+/** Sessions opened and not ended. */
+function leaked(transport: FakeTransport): string[] {
+  const opened = transport.calls.flatMap((c) => (c.op === 'open' ? [c.session] : []));
+  const closed = new Set(transport.calls.flatMap((c) => (c.op === 'close' ? [c.session] : [])));
+  return opened.filter((id) => !closed.has(id));
+}
+
+describe('write sessions are never leaked', () => {
+  it('under StrictMode, an open that lands after the remount is ended', async () => {
+    const { transport, release } = slowOpens();
+    const view = render(
+      <StrictMode>
+        {signedIn(
+          <Composer request={request('replace', 1)} onDone={vi.fn()} onCancel={vi.fn()} />,
+          { transport },
+        )}
+      </StrictMode>,
+    );
+    expect(await release()).toBe(2);
+    await waitFor(() => {
+      expect(leaked(transport)).toHaveLength(1);
+    });
+    view.unmount();
+    expect(leaked(transport)).toEqual([]);
+  });
+
+  it('a lookup while the session opens waits for it instead of opening another', async () => {
+    const { transport, release } = slowOpens((args) =>
+      args.note === NOTE ? NOTE_READ : Promise.reject(new ApiError(404, 'not_found', 'none')),
+    );
+    const user = userEvent.setup();
+    render(
+      signedIn(<Composer request={request('new')} onDone={vi.fn()} onCancel={vi.fn()} />, {
+        transport,
+      }),
+    );
+    const note = await screen.findByLabelText('Note');
+    await user.clear(note);
+    await user.type(note, 'notes/other.md');
+    await new Promise((r) => setTimeout(r, 450));
+    await release();
+    await waitFor(() => {
+      expect(screen.getByText(/No note at this path yet/)).toBeInTheDocument();
+    });
+    expect(transport.calls.filter((c) => c.op === 'open')).toEqual([{ op: 'open', session: 's1' }]);
+  });
+
+  it('ends the session when the re-read before a late write fails', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    let reads = 0;
+    const transport = fakeTransport({
+      read: () => {
+        reads += 1;
+        return reads === 1 ? NOTE_READ : new ApiError(0, 'network', 'unreachable');
+      },
+    });
+    const { user } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await screen.findByRole('alert');
+    expect(transport.appends()).toEqual([]);
+    expect(leaked(transport)).toEqual([]);
+    now.mockRestore();
+  });
+
+  it('ends the session when note_append never reached the server', async () => {
+    const transport = fakeTransport({
+      read: () => NOTE_READ,
+      append: () => new ApiError(0, 'network', 'The Exograph server could not be reached.'),
+    });
+    const { user } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be reached');
+    expect(leaked(transport)).toEqual([]);
+  });
+
+  it('sends one note_append for a double click', async () => {
+    const { user, onDone, transport } = setup(request('replace', 1));
+    await opened(transport);
+    const append = screen.getByRole('button', { name: 'Append' });
+    await user.dblClick(append);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+    expect(transport.appends()).toHaveLength(1);
+  });
+
+  it('keeps the checksum of the path shown, not of a lookup that answered late', async () => {
+    let answerA: (r: ReadResult) => void = () => undefined;
+    const A = `sha256:${'a'.repeat(64)}`;
+    const B = `sha256:${'b'.repeat(64)}`;
+    const read = (note: string): ReadResult => ({
+      ...NOTE_READ,
+      loc: { vault: VAULT, note, checksum: note.endsWith('a.md') ? A : B },
+    });
+    const transport = fakeTransport();
+    transport.read = (args, session) => {
+      transport.calls.push({ op: 'read', session, args });
+      if (args.note === 'notes/a.md') {
+        return new Promise((resolve) => {
+          answerA = resolve;
+        });
+      }
+      return Promise.resolve(read(args.note ?? NOTE));
+    };
+    const { user, onDone } = setup(request('new'), { transport });
+    await opened(transport);
+    const note = screen.getByLabelText('Note');
+    await user.clear(note);
+    await user.type(note, 'notes/a.md');
+    await waitFor(() => {
+      expect(transport.calls.some((c) => c.op === 'read' && c.args.note === 'notes/a.md')).toBe(
+        true,
+      );
+    });
+    await user.clear(note);
+    await user.type(note, 'notes/b.md');
+    await screen.findByText('Refund window', { selector: 'span' });
+    await act(async () => {
+      answerA(read('notes/a.md'));
+      await Promise.resolve();
+    });
+    await user.type(screen.getByLabelText('Category'), 'fact');
+    await user.type(screen.getByLabelText('Text'), 'Refunds are logged');
+    await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+    await user.type(screen.getByLabelText('Where the owner stated it'), 'standup');
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+    expect(transport.appends()[0]?.args).toMatchObject({
+      note: 'notes/b.md',
+      expected_checksum: B,
+    });
+  });
+});
+
 describe('write errors', () => {
   it('on stale_checksum reloads the note, keeps the draft, and asks to submit again', async () => {
     let checksum = CHECKSUM;
@@ -529,5 +705,26 @@ describe('write errors', () => {
     await waitFor(() => {
       expect(onDone).toHaveBeenCalled();
     });
+  });
+
+  it('says so when the note cannot be read again after stale_checksum', async () => {
+    let reads = 0;
+    const transport = fakeTransport({
+      read: () => {
+        reads += 1;
+        return reads === 1
+          ? NOTE_READ
+          : new ApiError(404, 'not_found', 'no note decisions/refund-window.md');
+      },
+      append: () => new ApiError(409, 'stale_checksum', 'the note changed'),
+    });
+    const { user } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('reading it again failed');
+    expect(alert).not.toHaveTextContent('It has been read again');
+    // s1 ended on the server with its note_append; s2, whose read failed, is ended here.
+    expect(leaked(transport)).toEqual(['s1']);
   });
 });

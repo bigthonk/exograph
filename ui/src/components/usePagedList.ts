@@ -4,7 +4,7 @@
 // listing again from the first page, and say so). Owned by the review and activity
 // views.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
 
@@ -74,13 +74,21 @@ function asApiError(error: unknown): ApiError {
 
 /**
  * Pages through `fetch` for `query`; a null query fetches nothing. `maxLimit` bounds a
- * refresh: it asks for as many items as are shown, up to that.
+ * refresh: it asks for as many items as are shown, up to that, and keeps the rows shown
+ * beyond it (`keyOf` tells rows apart, so a row that moved up is not shown twice).
  */
 export function usePagedList<Q, T>(
   query: Q | null,
   fetch: FetchPage<Q, T>,
-  { maxLimit = 200 }: { maxLimit?: number } = {},
+  {
+    maxLimit = 200,
+    keyOf = (item: T) => JSON.stringify(item),
+  }: { maxLimit?: number; keyOf?: (item: T) => string } = {},
 ): PagedList<T> {
+  const keyOfRef = useRef(keyOf);
+  useEffect(() => {
+    keyOfRef.current = keyOf;
+  });
   const key = query === null ? null : JSON.stringify(query);
   const [ask, setAsk] = useState<Ask>({ key, n: 0, mode: 'first' });
   if (ask.key !== key) setAsk({ key, n: ask.n + 1, mode: 'first' });
@@ -99,6 +107,22 @@ export function usePagedList<Q, T>(
         if (controller.signal.aborted) return;
         setSettled((prev) => {
           const same = prev?.key === askKey;
+          if (ask.mode === 'refresh' && same && ask.limit !== undefined) {
+            const tail = prev.items.slice(ask.limit);
+            if (tail.length > 0) {
+              // Only the head was read again: keep the rest, and the cursor after it.
+              const keyOf = keyOfRef.current;
+              const seen = new Set(result.items.map(keyOf));
+              return {
+                ...prev,
+                n: ask.n,
+                items: [...result.items, ...tail.filter((item) => !seen.has(keyOf(item)))],
+                total: result.total,
+                cut: Boolean(result.cut) || prev.cut,
+                error: undefined,
+              };
+            }
+          }
           return {
             key: askKey,
             n: ask.n,
@@ -151,16 +175,19 @@ export function usePagedList<Q, T>(
   const reload = useCallback(() => {
     setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'first' }));
   }, []);
+  const pending = key !== null && current?.n !== ask.n;
+  // A refresh never cuts short the first page or More: it would abort them.
+  const busy = pending && ask.mode !== 'refresh';
   const refresh = useCallback(() => {
+    if (busy) return;
     setAsk((a) => ({
       key: a.key,
       n: a.n + 1,
       mode: 'refresh',
       limit: Math.min(Math.max(shown, 1), maxLimit),
     }));
-  }, [shown, maxLimit]);
+  }, [busy, shown, maxLimit]);
 
-  const pending = key !== null && current?.n !== ask.n;
   return {
     items: current?.items ?? [],
     total: current?.total,

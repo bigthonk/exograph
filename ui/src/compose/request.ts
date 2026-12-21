@@ -8,9 +8,6 @@ import type { ReadResult } from '../api/generated';
 import type { ComposeKind, ComposeRequest } from '../provenance';
 import { noteTitle, rawLine, textByLine } from '../provenance';
 
-/** The most spans read looking for one line: a long note is read in pieces (spec 8.3). */
-const MAX_SPANS = 20;
-
 export interface LinePlace {
   vault: string;
   note: string;
@@ -26,8 +23,14 @@ export async function loadComposeRequest(
   const options = signal ? { signal } : {};
   let first: ReadResult | undefined;
   let read: ReadResult | undefined;
-  for (let span = 0; span < MAX_SPANS; span += 1) {
+  // A long note is read in pieces (spec 8.3), as far as `next` leads; a span asked for
+  // twice would never end, so it ends the search instead.
+  const asked = new Set<string>();
+  for (;;) {
     const lines = read?.next;
+    const span = JSON.stringify(lines ?? null);
+    if (asked.has(span)) break;
+    asked.add(span);
     read = await api.call(
       'read',
       lines

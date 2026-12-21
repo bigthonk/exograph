@@ -4,10 +4,10 @@ import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Review, ReviewItem, Session } from '../api/generated';
+import type { Lines, ObsLine, Review, ReviewItem, Session } from '../api/generated';
 import { fakeApi, fakeTransport, signedIn, WRITER, type FakeTransport } from '../compose/testing';
 import { forgetVaultSources } from '../compose/useVaultSources';
-import { NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
+import { LINES, NOTE, NOTE_READ, NOTE_TEXT, noteLoc, obsLine, VAULT } from '../provenance/testing';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -51,7 +51,10 @@ function review(items: ReviewItem[], extra: Partial<Review> = {}): Review {
 }
 
 /** Answers the inbox from `queue()` and its per-kind counts, and reads the fixture note. */
-function inboxApi(queue: (query: Record<string, unknown>) => Review | Error = () => review(ALL)) {
+function inboxApi(
+  queue: (query: Record<string, unknown>) => Review | Error = () => review(ALL),
+  read: (lines: Lines | undefined) => unknown = () => NOTE_READ,
+) {
   return fakeApi((route, args) => {
     const query = args as Record<string, unknown>;
     if (route === 'review') {
@@ -63,7 +66,7 @@ function inboxApi(queue: (query: Record<string, unknown>) => Review | Error = ()
       }
       return queue(query);
     }
-    if (route === 'read') return NOTE_READ;
+    if (route === 'read') return read(query['lines'] as Lines | undefined);
     if (route === 'graph') return { vaults: [], reefs: [], edges: [], ticks: [], more: false };
     return new Error(`unexpected ${route}`);
   });
@@ -300,10 +303,76 @@ describe('the review inbox', () => {
     expect(within(drift).getByText(/Superseded \(indexing…\)/)).toBeInTheDocument();
   });
 
+  it('clears the mark once the index shows the new line superseding the original, even if the item stays', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const original = LINES.find((l) => l.loc.line_id === DRIFT.line_id);
+    if (!original) throw new Error('fixture');
+    const written = obsLine({ loc: noteLoc(12, 'feedfacecafe'), category: 'supersedes' });
+    let stage: 'none' | 'line' | 'both' = 'none';
+    const lineReads: Lines[] = [];
+    const api = inboxApi(undefined, (lines) => {
+      if (!lines) return NOTE_READ;
+      lineReads.push(lines);
+      const at: ObsLine[] =
+        lines[0] === 12
+          ? stage === 'none'
+            ? []
+            : [written]
+          : [
+              stage === 'both'
+                ? { ...original, superseded_by: [noteLoc(12, 'feedfacecafe')] }
+                : original,
+            ];
+      return { ...NOTE_READ, truncated: false, lines: at };
+    });
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(
+      within(items()[1] ?? document.body).getByRole('button', { name: 'Supersede' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Supersede line 7eb7bae91f7a' });
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const tick = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(INDEX_POLL_MS);
+        await Promise.resolve();
+      });
+    };
+    await tick();
+    await waitFor(() => {
+      expect(lineReads).toContainEqual([12, 12]);
+    });
+    // The new line is there, but the original does not name it yet: still pending.
+    stage = 'line';
+    await tick();
+    await waitFor(() => {
+      expect(lineReads).toContainEqual([9, 9]);
+    });
+    expect(within(items()[1] ?? document.body).getByText(/indexing…/)).toBeInTheDocument();
+    stage = 'both';
+    await tick();
+    await waitFor(() => {
+      expect(screen.queryByText(/indexing/)).not.toBeInTheDocument();
+    });
+    const drift = items()[1];
+    if (!drift) throw new Error('drift');
+    expect(within(drift).getByRole('button', { name: 'Supersede' })).toBeInTheDocument();
+  });
+
   it('moves with j and k, and Enter opens the item in the Inspector', async () => {
     const { user } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
     const titles = items().map((a) => within(a).getAllByRole('link')[0]);
+    await user.keyboard('j');
+    expect(titles[0]).toHaveFocus();
     await user.keyboard('j');
     expect(titles[1]).toHaveFocus();
     await user.keyboard('j');

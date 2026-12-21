@@ -135,6 +135,10 @@ export function useComposer(request: ComposeRequest): Composer {
   const [writeProblem, setWriteProblem] = useState<ServerProblem>();
   const [attempt, setAttempt] = useState(0);
   const session = useRef<Session | null>(null);
+  // A session being opened, so two callers never open two; and a count that goes up
+  // whenever the sessions in hand are given up, so an open that lands late is closed.
+  const opening = useRef<Promise<string> | null>(null);
+  const epoch = useRef(0);
   const draftRef = useRef(draft);
   const finished = useRef(false);
   const lookup = useRef<AbortController | null>(null);
@@ -147,15 +151,53 @@ export function useComposer(request: ComposeRequest): Composer {
     });
   }, []);
 
+  /** Gives up the session in hand, and any being opened; `close` ends it on the server. */
+  const dropSession = useCallback(
+    (close: boolean) => {
+      const open = session.current;
+      session.current = null;
+      opening.current = null;
+      epoch.current += 1;
+      if (open && close) void transport.close(open.id);
+    },
+    [transport],
+  );
+
+  /** The write session: the one in hand, the one being opened, or a new one. */
+  const ensureSession = useCallback((): Promise<string> => {
+    if (session.current) return Promise.resolve(session.current.id);
+    if (opening.current) return opening.current;
+    const mine = epoch.current;
+    const opened = transport.open().then((id) => {
+      if (epoch.current !== mine || finished.current) {
+        // Given up while it opened: the person left, or StrictMode remounted.
+        void transport.close(id);
+        throw new DOMException('closed', 'AbortError');
+      }
+      session.current = { id, used: Date.now() };
+      return id;
+    });
+    const settled = opened.finally(() => {
+      if (opening.current === settled) opening.current = null;
+    });
+    opening.current = settled;
+    return settled;
+  }, [transport]);
+
   /**
    * Reads the target note in `id`: its checksum for `expected_checksum`, and, for a new
    * observation, whether it exists. Resolves to the checksum, `null` when the note does
-   * not exist yet, or undefined when there was nothing to read or the read failed.
+   * not exist yet, or undefined when there was nothing to read or the answer is stale
+   * (another lookup replaced it, or the vault or path changed meanwhile).
    */
   const readNote = useCallback(
     async (id: string, signal?: AbortSignal): Promise<string | null | undefined> => {
       const d = draftRef.current;
       const path = d.note.trim();
+      const stale = () =>
+        signal?.aborted === true ||
+        draftRef.current.vault !== d.vault ||
+        draftRef.current.note.trim() !== path;
       if (path === '' || d.vault === '') {
         setNote({ state: 'idle' });
         if (d.kind === 'new') setDraft((x) => ({ ...x, noteMode: 'unknown' }));
@@ -169,18 +211,20 @@ export function useComposer(request: ComposeRequest): Composer {
           signal,
         );
         if (session.current?.id === id) session.current.used = Date.now();
+        if (stale()) return undefined;
         const found = loc(read);
-        if (!found)
+        if (!found) {
           throw new ApiError(
             0,
             'internal',
             'The server answered with something other than a note.',
           );
+        }
         setNote({ state: 'existing', title: noteTitle(textByLine(read), path) });
         setDraft((x) => ({ ...x, noteMode: 'existing', checksum: found.checksum }));
         return found.checksum;
       } catch (error) {
-        if (signal?.aborted) return undefined;
+        if (stale()) return undefined;
         if (error instanceof ApiError && error.code === 'not_found' && d.kind === 'new') {
           setNote({ state: 'create' });
           setDraft((x) => ({ ...x, noteMode: 'create', checksum: '' }));
@@ -195,23 +239,12 @@ export function useComposer(request: ComposeRequest): Composer {
     [transport, setDraft],
   );
 
-  const openSession = useCallback(async (): Promise<string> => {
-    const id = await transport.open();
-    if (finished.current) {
-      // The person left while it opened.
-      void transport.close(id);
-      throw new DOMException('closed', 'AbortError');
-    }
-    session.current = { id, used: Date.now() };
-    return id;
-  }, [transport]);
-
   // Opening the composer opens its write session, which first reads the target note.
   useEffect(() => {
     let live = true;
     // StrictMode runs effects twice: the unmount cleanup below has run once by now.
     finished.current = false;
-    openSession()
+    ensureSession()
       .then((id) => readNote(id))
       .then(
         () => {
@@ -226,53 +259,47 @@ export function useComposer(request: ComposeRequest): Composer {
     return () => {
       live = false;
     };
-  }, [attempt, openSession, readNote]);
+  }, [attempt, ensureSession, readNote]);
 
   // A composer that goes away without writing ends its session.
   useEffect(
     () => () => {
       finished.current = true;
       lookup.current?.abort();
-      const open = session.current;
-      session.current = null;
-      if (open) void transport.close(open.id);
+      dropSession(true);
     },
-    [transport],
+    [dropSession],
   );
 
   const retry = useCallback(() => {
-    const open = session.current;
-    session.current = null;
-    if (open) void transport.close(open.id);
+    dropSession(true);
     setPhase('opening');
     setOpenProblem(undefined);
     setAttempt((n) => n + 1);
-  }, [transport]);
+  }, [dropSession]);
 
   const checkNote = useCallback(() => {
     lookup.current?.abort();
     const controller = new AbortController();
     lookup.current = controller;
-    const run = async () => {
-      const id = session.current?.id ?? (await openSession());
-      await readNote(id, controller.signal);
-    };
-    run().catch(() => undefined);
-  }, [openSession, readNote]);
+    ensureSession()
+      .then((id) => readNote(id, controller.signal))
+      .catch(() => undefined);
+  }, [ensureSession, readNote]);
 
   const submit = useCallback(async (): Promise<AppendResult | undefined> => {
     const before = draftRef.current;
     setPhase('appending');
     setWriteProblem(undefined);
+    let sent = false;
     try {
       // A session the server may have ended is opened again, and the note read again in
       // it; a note that changed meanwhile is handled as stale_checksum.
-      let id = session.current?.id;
       const idle = session.current ? Date.now() - session.current.used : Infinity;
+      let id = session.current?.id;
       if (id === undefined || idle > SESSION_REFRESH_MS) {
-        if (id !== undefined) void transport.close(id);
-        session.current = null;
-        id = await openSession();
+        dropSession(true);
+        id = await ensureSession();
         const checksum = await readNote(id);
         if (before.noteMode === 'existing' && checksum !== before.checksum) {
           setWriteProblem(
@@ -286,39 +313,50 @@ export function useComposer(request: ComposeRequest): Composer {
         }
       }
       const args = appendArgs(draftRef.current);
+      sent = true;
       const result = await transport.append(args, id);
       // The server ends the session once note_append returns.
-      session.current = null;
+      dropSession(false);
       finished.current = true;
       setPhase('done');
       return result;
     } catch (error) {
-      // Whatever the answer, the server has ended this session.
-      session.current = null;
-      if (error instanceof DOMException && error.name === 'AbortError') return undefined;
-      const problem = describeWriteError(error, before.vault);
-      setWriteProblem(problem);
+      // A note_append the server answered ended its session; anything else (a failed
+      // re-read, an unreachable server) leaves one open, so end it.
+      const answered = sent && error instanceof ApiError && error.code !== 'network';
+      dropSession(!answered);
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setPhase('ready');
+        return undefined;
+      }
+      let problem = describeWriteError(error, before.vault);
       if (error instanceof ApiError && error.code === 'stale_checksum') {
         // Reload the note and keep the draft (spec 8.4).
         try {
-          const id = await openSession();
+          const id = await ensureSession();
           await readNote(id);
-        } catch {
-          // The summary already says what happened; the next Append tries again.
+        } catch (reload) {
+          dropSession(true);
+          problem = {
+            ...problem,
+            summary:
+              'The note changed since it was read, and reading it again failed. Your draft is kept: append again to try once more.',
+            message: reload instanceof Error ? reload.message : String(reload),
+            code: reload instanceof ApiError ? reload.code : 'internal',
+          };
         }
       }
+      setWriteProblem(problem);
       setPhase('ready');
       return undefined;
     }
-  }, [openSession, readNote, transport]);
+  }, [dropSession, ensureSession, readNote, transport]);
 
   const cancel = useCallback(() => {
     finished.current = true;
     lookup.current?.abort();
-    const open = session.current;
-    session.current = null;
-    if (open) void transport.close(open.id);
-  }, [transport]);
+    dropSession(true);
+  }, [dropSession]);
 
   return {
     draft,

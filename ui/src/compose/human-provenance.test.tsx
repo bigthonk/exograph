@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import type { NoteAppendArgs, ReviewItem } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
-import { NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
+import { CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { ThemeProvider } from '../theme/theme';
 import { appendResult, fakeApi } from './testing';
 
@@ -86,7 +86,7 @@ describe('every write from the UI', () => {
     expect(write?.session).toBe('w1');
     const args = write?.args as NoteAppendArgs;
     expect(args).not.toHaveProperty('model');
-    expect(args.expected_checksum).toBe(NOTE_READ.loc.checksum);
+    expect(args.expected_checksum).toBe(CHECKSUM);
     expect(args.observations).toEqual([
       expect.objectContaining({ category: 'supersedes', provenance: 'stated' }),
     ]);

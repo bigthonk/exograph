@@ -320,14 +320,19 @@ export default function ActivityPage() {
         }
         return next;
       },
-      { replace: true },
+      // Each filter is a step Back undoes; typing on in the agent box refines one step.
+      { replace: name === 'agent' && value !== '' && params.has('agent') },
     );
   };
 
   const writes = list.items;
   const move = (step: number) => {
     if (writes.length === 0) return;
-    const next = Math.min(Math.max(active + step, 0), writes.length - 1);
+    // From outside the list the first press lands on the remembered row; it does not skip it.
+    const focused = document.activeElement;
+    const at = links.current.findIndex((l) => l?.closest('li')?.contains(focused) ?? false);
+    const from = at >= 0 ? at + step : Math.min(active, writes.length - 1);
+    const next = Math.min(Math.max(from, 0), writes.length - 1);
     setActive(next);
     links.current[next]?.focus();
   };

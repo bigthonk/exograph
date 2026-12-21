@@ -150,6 +150,22 @@ describe('checking a draft', () => {
     expect(fields({ ...base, note: 'sources/pricing.md' })).toEqual(['note']);
     expect(fields({ ...base, note: '.hidden/x.md' })).toEqual(['note']);
     expect(fields({ ...base, note: 'notes/-x.md' })).toEqual(['note']);
+    for (const note of [
+      'notes/refunds',
+      'notes//refunds.md',
+      'notes/./refunds.md',
+      '/notes/a.md',
+      'Sources/a.md',
+      'notes\\a.md',
+      'notes/a\u00a0b.md',
+    ]) {
+      expect([note, fields({ ...base, note })]).toEqual([note, ['note']]);
+    }
+    expect(fields({ ...base, note: 'notes/.draft.md' })).toEqual([]);
+    // Joiners are text; separators and invisible spaces are not.
+    expect(fields({ ...base, text: 'نامه\u200cها' })).toEqual([]);
+    expect(fields({ ...base, text: 'a\u2028b' })).toEqual(['text']);
+    expect(fields({ ...base, text: 'a\u2060b' })).toEqual(['text']);
     expect(fields({ ...base, category: 'Decision' })).toEqual(['category']);
     expect(fields({ ...base, category: 'x' })).toEqual(['category']);
     expect(fields({ ...base, date: '2026-13-01' })).toEqual(['date']);

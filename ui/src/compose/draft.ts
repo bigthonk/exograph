@@ -175,8 +175,23 @@ export function textLength(text: string): number {
 const DATE = /^\d{4}(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?)?$/;
 const CATEGORY = /^[a-z][a-z0-9_-]*$/;
 const AT = /^(?:m\d+|\d{4}-\d{2}-\d{2}|p\.\d+)$/;
-// eslint-disable-next-line no-control-regex -- the server refuses control characters in a line
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+/**
+ * What the server refuses in a line (`unsafe_in_a_line`): control characters, line and
+ * paragraph separators, text-direction marks and invisible spaces. Joiners (U+200C,
+ * U+200D) are allowed: Persian, Indic scripts and emoji need them.
+ */
+const UNSAFE =
+  // eslint-disable-next-line no-control-regex -- the server refuses control characters in a line
+  /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]/;
+/** What the server refuses in a note path (`unsafe_in_a_path`): the above, and every look-alike space. */
+const UNSAFE_PATH =
+  // eslint-disable-next-line no-misleading-character-class -- each combining mark is refused on its own
+  /[\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u202f\u205f-\u206f\u3000\u3164\ufe00-\ufe0f\uffa0\u{e0000}-\u{e0fff}\\]/u;
+
+/** A directory name as it looks: case folded, marks dropped (the server's skeleton, roughly). */
+function skeleton(segment: string): string {
+  return segment.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+}
 
 /** The first day a date names, for comparing `YYYY`, `YYYY-MM` and `YYYY-MM-DD`. */
 function firstDay(date: string): string {
@@ -209,15 +224,28 @@ export function missingEvidence(draft: Draft): string | undefined {
     : 'Add a source, a code:// anchor in the text, or an unsourced marker.';
 }
 
-/** A note path the server would refuse to write (contract: `refused`). */
+/** A note path the server would refuse (`check_note_path`). */
 function notePathProblem(path: string): string | undefined {
-  const trimmed = path.trim();
-  if (trimmed === '') return 'Give the note’s path in the vault, such as notes/refunds.md.';
-  const parts = trimmed.split('/').filter((p) => p !== '' && p !== '.');
-  if (parts[0] === 'sources') return 'Notes under sources/ are sources; write to a derived note.';
-  if (parts.some((p) => p === '..')) return 'The path must stay inside the vault.';
-  if (parts.some((p) => p.startsWith('.'))) return 'No part of the path may start with a dot.';
+  const note = path.trim();
+  if (note === '') return 'Give the note’s path in the vault, such as notes/refunds.md.';
+  if (UNSAFE.test(note) || UNSAFE_PATH.test(note)) {
+    return 'The path holds a backslash, a control character or an invisible character.';
+  }
+  if (note.startsWith('/')) return 'The path is relative to the vault: leave out the leading “/”.';
+  const parts = note.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) {
+    return 'The path must stay inside the vault, with no “..”, “.” or empty part.';
+  }
   if (parts.some((p) => p.startsWith('-'))) return 'No part of the path may start with “-”.';
+  const file = parts[parts.length - 1] ?? '';
+  const dirs = parts.slice(0, -1);
+  if (!file.endsWith('.md') || file === '.md') return 'A note is a file whose name ends in .md.';
+  if (dirs.some((d) => skeleton(d).startsWith('.'))) {
+    return 'No folder of the path may start with a dot.';
+  }
+  if (dirs[0] !== undefined && skeleton(dirs[0]) === 'sources') {
+    return 'Notes under sources/ are sources; write to a derived note.';
+  }
   return undefined;
 }
 

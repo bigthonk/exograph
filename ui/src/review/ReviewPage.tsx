@@ -40,6 +40,7 @@ import {
   reviewPages,
   useReviewCounts,
 } from './data';
+import { isIndexed, type IndexCheck } from './indexed';
 
 /** How long a written item waits for the index before it offers Retry (spec 8.4). */
 export const INDEX_WAIT_MS = 15_000;
@@ -50,6 +51,8 @@ interface Pending {
   label: string;
   at: number;
   stalled: boolean;
+  /** What the index must show before the mark clears. */
+  check: IndexCheck;
 }
 
 const DRIFTS: readonly string[] = ['changed', 'gone', 'unresolved', 'none'];
@@ -226,7 +229,7 @@ export default function ReviewPage() {
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
   const query = useMemo(() => (kind ? { kind } : {}), [kind]);
-  const queue = usePagedList(query, fetchPage);
+  const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
   const { counts, refresh: refreshCounts } = useReviewCounts(api);
 
   const [compose, setCompose] = useState<{ key: string; request: ComposeRequest } | null>(null);
@@ -243,14 +246,31 @@ export default function ReviewPage() {
     return p !== undefined && !p.stalled;
   });
 
-  // While a write waits for the index, read the queue again once a second (spec 8.4).
+  // While a write waits for the index, read the queue and the written lines again once a
+  // second (spec 8.4); a write the index shows loses its pending mark.
   const refreshQueue = useRef(queue.refresh);
+  const pendingNow = useRef(pending);
   useEffect(() => {
     refreshQueue.current = queue.refresh;
+    pendingNow.current = pending;
   });
   useEffect(() => {
     if (!waiting) return;
+    const controller = new AbortController();
+    const checking = new Set<string>();
     const timer = window.setInterval(() => {
+      for (const [key, p] of Object.entries(pendingNow.current)) {
+        if (p.stalled || checking.has(key)) continue;
+        checking.add(key);
+        void isIndexed(api, p.check, controller.signal).then((indexed) => {
+          checking.delete(key);
+          if (!indexed || controller.signal.aborted) return;
+          setPending((prev) => {
+            if (prev[key]?.check !== p.check) return prev;
+            return Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key));
+          });
+        });
+      }
       const now = Date.now();
       setPending((prev) => {
         let changed = false;
@@ -267,12 +287,17 @@ export default function ReviewPage() {
     }, INDEX_POLL_MS);
     return () => {
       window.clearInterval(timer);
+      controller.abort();
     };
-  }, [waiting, refreshCounts]);
+  }, [waiting, api, refreshCounts]);
 
   const move = (step: number) => {
     if (items.length === 0) return;
-    const next = Math.min(Math.max(active + step, 0), items.length - 1);
+    // From outside the list the first press lands on the remembered row; it does not skip it.
+    const focused = document.activeElement;
+    const at = links.current.findIndex((l) => l?.closest('li')?.contains(focused) ?? false);
+    const from = at >= 0 ? at + step : Math.min(active, items.length - 1);
+    const next = Math.min(Math.max(from, 0), items.length - 1);
     setActive(next);
     links.current[next]?.focus();
   };
@@ -411,6 +436,10 @@ export default function ReviewPage() {
                 label: request.kind === 'endorse' ? 'Endorsed' : 'Superseded',
                 at: Date.now(),
                 stalled: false,
+                check: {
+                  written: result,
+                  replaces: request.kind === 'endorse' ? undefined : request.line,
+                },
               },
             }));
             const n = result.written.length || 1;

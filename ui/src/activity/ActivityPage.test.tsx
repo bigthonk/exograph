@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
-import { Route, Routes, useLocation } from 'react-router';
+import { Route, Routes, useLocation, useNavigate } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
@@ -69,6 +69,20 @@ function Where() {
   return <p data-testid="where">{location.pathname + location.search + location.hash}</p>;
 }
 
+function Back() {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigate(-1);
+      }}
+    >
+      Back
+    </button>
+  );
+}
+
 function renderActivity(fetch: Fetch = () => ({ items: WRITES, more: false }), path = '/activity') {
   const asks: Array<{ filters: ActivityFilters; page: { cursor?: string; limit?: number } }> = [];
   const source = (filters: ActivityFilters, page: { cursor?: string; limit?: number }) => {
@@ -88,6 +102,7 @@ function renderActivity(fetch: Fetch = () => ({ items: WRITES, more: false }), p
             <Route path="/inspect" element={<h1>Inspector</h1>} />
           </Routes>
           <Where />
+          <Back />
         </>,
         { path, session: { ...WRITER, vaults: { read: [VAULT, 'org'], write: [VAULT] } } },
       ),
@@ -178,6 +193,32 @@ describe('agent activity', () => {
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/activity$/);
   });
 
+  it('makes each filter a step Back undoes, and typing in the agent box one step', async () => {
+    const { user, asks } = renderActivity();
+    await screen.findByRole('list', { name: 'Agent writes' });
+    await user.selectOptions(screen.getByLabelText('Vault'), 'org');
+    await user.selectOptions(screen.getByLabelText('Provenance'), 'hunch');
+    const agent = screen.getByLabelText('Agent');
+    await user.type(agent, 'claude');
+    await waitFor(() => {
+      expect(screen.getByTestId('where')).toHaveTextContent('agent=claude');
+    });
+    await user.type(agent, '-code');
+    await waitFor(() => {
+      expect(screen.getByTestId('where')).toHaveTextContent('agent=claude-code');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/activity\?vault=org&prov=hunch$/);
+    await waitFor(() => {
+      expect(asks.at(-1)?.filters).toEqual({ vault: 'org', provenance: 'hunch' });
+    });
+    expect(screen.getByLabelText('Agent')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/activity\?vault=org$/);
+    expect(screen.getByLabelText('Provenance')).toHaveValue('');
+  });
+
   it('ignores filters in the URL the route would refuse, and vaults outside reach', () => {
     const params = new URLSearchParams(
       'vault=secret&prov=extracted&since=yesterday&until=2026-12-31&agent=%20x%20',
@@ -189,6 +230,8 @@ describe('agent activity', () => {
     const { user } = renderActivity();
     await screen.findByRole('list', { name: 'Agent writes' });
     const firstLinks = rows().map((r) => within(r).getAllByRole('link', { name: /^Open line/ })[0]);
+    await user.keyboard('j');
+    expect(firstLinks[0]).toHaveFocus();
     await user.keyboard('j');
     expect(firstLinks[1]).toHaveFocus();
     await user.keyboard('k');
