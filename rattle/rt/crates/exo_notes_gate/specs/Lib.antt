@@ -440,11 +440,14 @@ AuthorKey g k =
 
 -- A hit a search answers with: its place is shown and is a note's; its author is of a
 -- vault the gate shows; its text is of the note at its place; its line in full is
--- `LineOf`; and the lines that supersede it are shown.
+-- `LineOf`; and the lines that supersede it are shown. The place and the text are of
+-- one note `id`.
 abbrev pub HitOf : Gate → Hit → Type 0
 HitOf g h =
-    Shown g h.loc × ((id : ℕ) × NoteAt g id h.loc) × ByOf g h.by
-    × ((ts : List (List ℕ)) → h.text ≡ Some ts → (id : ℕ) × NoteAt g id h.loc × NoteSeen g id × all (λ t. TextOf g id t) ts)
+    Shown g h.loc
+    × ((id : ℕ) × NoteAt g id h.loc
+        × ((ts : List (List ℕ)) → h.text ≡ Some ts → NoteSeen g id × all (λ t. TextOf g id t) ts))
+    × ByOf g h.by
     × ((l : ObsLine) → h.line ≡ Some l → LineOf g l)
     × all (λ s. Shown g s) h.superseded_by
 

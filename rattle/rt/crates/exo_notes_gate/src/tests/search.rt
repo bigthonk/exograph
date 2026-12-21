@@ -40,7 +40,7 @@ fn hit_text_rs(h: &exo_notes::out::Hit) -> String {
 }
 
 /// The patterns asked: (mode, query, case-sensitive); mode 0 words, 1 literal, 2 regex.
-const PATTERNS: [(u8, &str, bool); 22] = [
+const PATTERNS: [(u8, &str, bool); 23] = [
     (0, "refund", false),
     (0, "refund window", false),
     (0, "Refund WINDOW days", false),
@@ -51,6 +51,7 @@ const PATTERNS: [(u8, &str, bool); 22] = [
     (0, "café caf", false),
     (0, "Twin title", false),
     (0, "retries capped settlement", false),
+    (0, "four refund window", false),
     (0, "zzzz nothing", false),
     (0, "refund refund REFUND", false),
     (0, "  \t ", false),

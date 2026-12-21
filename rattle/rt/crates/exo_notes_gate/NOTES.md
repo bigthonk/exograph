@@ -249,7 +249,7 @@ module, no axiom.
    - its place is `Shown` and is a note's (`NoteAt`);
    - its author is the actor of an author row of a `Visible` vault (`ByOf`);
    - its text, at `detailed`, is a run of the bytes bound for the `NoteSeen` note at
-     its place, when they are UTF-8 (`TextOf`);
+     its place (the same note `id` as the `NoteAt`), when they are UTF-8 (`TextOf`);
    - its line in full is `LineOf`, and the lines that supersede it are `Shown`.
 
    Every key `search_groups` and `search_groups_with` give is a `SearchKey`: an
@@ -542,7 +542,8 @@ No goal is open. What the contracts leave unsaid:
 - The scan reads a note's observation rows with `gate.obs` (a scan of the table, see
   above) and each hit's superseding lines with `superseded_by` (the note's incoming
   relations, once per hit), where the twin reads spans and builds the superseders
-  once per note: a search takes time in the notes times the rows, not in the rows.
+  once per note: a search takes time in the notes times the rows to scan, and in the
+  hits times the rows to build a page, not in the rows.
 - A hit whose note's place the gate does not give is left out of a page, and a line
   number or a count past `u32::MAX` is cut to it; neither can happen. The hits are
   sorted with `std`'s stable `sort_by`, as the twin's are.
@@ -712,8 +713,8 @@ paths and the last key ordered backwards; evidence links not ordered by their en
 JSON; a control character left unescaped; a pointer at a line resolved to the whole
 note; a walk reporting a link again.
 
-In `tests/search.rt`, for every chain, with and without a word index, 22 patterns
-(words in one and several words, in either case and case-sensitive, a repeated word,
+In `tests/search.rt`, for every chain, with and without a word index, 23 patterns
+(words in one and several words, in either case and case-sensitive, a repeated word, three words of which the notes with a carriage return or bytes not UTF-8 hold one,
 blank and empty queries, words past ASCII; literals, a tag, a category, a character
 past ASCII, a replacement character, and a regex) in 7 scopes (no vault, three
 vaults one of which is not in the index, path globs), with the line filters of
@@ -729,11 +730,13 @@ with the same error. A second test compares `Literal` with the twin's on needles
 both cases, and `partial_floor` from 0 to 6. A third hands `search_with` and
 `search_groups_with` a matcher of its own (a text ending with a string) for both crates, with and without a
 word index, with `regex`, `literal` and `words` patterns (so that the caller's
-matchers meet the ranking by terms and the partial rescoring). 544 searches have hits: 10,814 hits (218 on titles, 388 on source lines,
-10,208 on observation lines), 10,388 texts, 10,000 lines in full and 10,208 authors;
-11,362 partial hits, 462 errors, 6,388 groups, 292 scans stopped at their budget and
-668 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
-equal score ordered backwards, a partial floor rounded down.
+matchers meet the ranking by terms and the partial rescoring). 546 searches have hits: 11,500 hits (242 on titles, 568 on source lines,
+10,690 on observation lines), 11,176 texts, 10,608 lines in full and 10,690 authors;
+12,162 partial hits, 462 errors, 6,366 groups, 412 scans stopped at their budget and
+908 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
+equal score ordered backwards, a partial floor rounded down, the raw-text pre-check
+run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
+of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
 There are 25 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
@@ -758,8 +761,8 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,325 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,398 |
-| Specs (`specs/*.antt`) | 463 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,403 |
+| Specs (`specs/*.antt`) | 466 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
