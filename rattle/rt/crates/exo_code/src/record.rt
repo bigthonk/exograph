@@ -543,6 +543,7 @@ pub fn count_lines(bytes: &[u8]) -> u64
 }
 
 #[unconfined]
+#[partial]
 fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
     let (doc_start, doc_end) = match sym.doc {
         Some((start, end)) => (Some(start), Some(end)),
@@ -565,6 +566,7 @@ fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
 }
 
 #[unconfined]
+#[partial]
 fn ref_fact(reference: exo_syntax::Ref) -> RefFact {
     RefFact {
         local_id: reference.local_id,
@@ -581,6 +583,7 @@ fn ref_fact(reference: exo_syntax::Ref) -> RefFact {
 const MAX_IFACE_BYTES: usize = 4 * 1024 * 1024;
 
 #[unconfined]
+#[partial]
 fn api_fact(api: exo_syntax::Api) -> ApiFact {
     ApiFact {
         local_id: api.local_id,
@@ -598,6 +601,7 @@ fn api_fact(api: exo_syntax::Api) -> ApiFact {
 }
 
 #[unconfined]
+#[partial]
 fn dep_fact(dep: exo_syntax::Dep) -> DepFact {
     DepFact {
         local_id: dep.local_id,
@@ -616,6 +620,7 @@ fn dep_fact(dep: exo_syntax::Dep) -> DepFact {
 /// path. A language or a manifest format that `exo_syntax` does not read is recorded as
 /// such, without rows.
 #[unconfined]
+#[partial]
 pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
     ensures size { result.meta.size ≡ length bytes.now }
 {

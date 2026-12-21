@@ -425,6 +425,19 @@ fn differential_package_key_matches_the_twin() {
         ("nuget", "Acme.Core"),
         ("npm", "@Acme/Web"),
         ("go", "Example"),
+        ("pypi", "Ünï_Code"),
+        ("pypi", ""),
+        ("pypi", "---"),
+        ("pypi", "a..b__c"),
+        ("pypi", "-Lead.Trail_"),
+        ("cargo", "Pricing_Core"),
+        ("cargo", "_"),
+        ("nuget", "ÄBC.Core"),
+        ("nuget", ""),
+        ("npm", "Left_Pad"),
+        ("PyPI", "A_B"),
+        ("", "A_B"),
+        ("maven", "Org.Acme:Core_X"),
     ];
     for (eco, name) in cases {
         assert_eq!(package_key(eco, name), exo_code::package_key(eco, name));
@@ -581,9 +594,25 @@ fn indexed_agree(native: &index::Indexed, twin: &exo_code::Indexed) {
     let twin_graph = exo_code::build(&twin.inputs);
     match (native_graph, twin_graph) {
         (Ok(n), Ok(t)) => assert_eq!(exo_graph_rt::codec::encode(&n), exo_graph::encode(&t)),
-        (Err(_), Err(_)) => {}
+        (Err(n), Err(t)) => assert_eq!(native_input_error(&n), twin_input_error(&t)),
         _ => panic!("build disagreed"),
     }
+}
+
+#[unconfined]
+fn native_input_error(error: &nf::InputError) -> String {
+    match error {
+        nf::InputError::DuplicatePath(path) => format!("DuplicatePath({path:?})"),
+        nf::InputError::DuplicateBlob(blob) => format!("DuplicateBlob({blob})"),
+        nf::InputError::DuplicateLocalId(blob) => format!("DuplicateLocalId({blob})"),
+        nf::InputError::TooLarge => String::from("TooLarge"),
+        nf::InputError::Reserved(blob) => format!("Reserved({blob})"),
+    }
+}
+
+#[unconfined]
+fn twin_input_error(error: &exo_graph::InputError) -> String {
+    format!("{error:?}")
 }
 
 #[unconfined]
@@ -893,15 +922,44 @@ fn differential_xedges_match_the_twin() {
         assert!(twin.iter().any(|e| e.kind == kind), "{kind}");
     }
     edges_agree(&native, &twin);
-    // What each repository contributes, through the edges a repository gets alone with
-    // a mirror of itself under another name.
-    for (n, t) in [(&n0, &t0), (&n1, &t1), (&n2, &t2)] {
-        let mut nm = n.clone();
-        nm.name = String::from("mirror");
-        let mut tm = t.clone();
-        tm.name = String::from("mirror");
-        edges_agree(&derive_xedges(&[n.clone(), nm]), &exo_code::derive_xedges(&[t.clone(), tm]));
+    // Every order of the three repositories, and every pair of them: the rows, and the
+    // order the twin gives them in, do not depend on the order of the list.
+    let both = [(&n0, &t0), (&n1, &t1), (&n2, &t2)];
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let n: Vec<RepoFacts> = order.iter().map(|&i| both[i].0.clone()).collect();
+        let t: Vec<exo_code::RepoFacts> = order.iter().map(|&i| both[i].1.clone()).collect();
+        edges_agree(&derive_xedges(&n), &exo_code::derive_xedges(&t));
     }
+    let mut reached = 0;
+    for (a, b) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
+        let twin = exo_code::derive_xedges(&[both[a].1.clone(), both[b].1.clone()]);
+        if !twin.is_empty() {
+            reached += 1;
+        }
+        edges_agree(&derive_xedges(&[both[a].0.clone(), both[b].0.clone()]), &twin);
+    }
+    // `web` uses what `core` provides, in either order.
+    assert!(reached >= 2);
+}
+
+/// The twin's rows for the repositories of `tests.rt`'s edge cases, printed the way
+/// `tests::xedges` prints the native rows: every edge unit test also checks the twin.
+#[unconfined]
+pub(crate) fn twin_xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
+    let mut facts = Vec::new();
+    for (name, files) in repos {
+        let mut source = TwinSource::default();
+        let mut listed = Vec::new();
+        for (path, text) in files.iter() {
+            listed.push(exo_code::Listed { path: path.to_string(), oid: source.add(text.as_bytes()) });
+        }
+        let indexed = exo_code::update(exo_code::Inputs::default(), &listed, &mut source, &mut exo_code::NoCache, &exo_code::Options::DEFAULT);
+        facts.push(exo_code::RepoFacts::from_inputs(name, &indexed.inputs));
+    }
+    exo_code::derive_xedges(&facts)
+        .iter()
+        .map(|y| edge_text(&y.src, &y.dst, y.kind, &y.name, &y.src_path, y.src_line, &y.dst_path, y.dst_line, y.resolver, y.tier))
+        .collect()
 }
 
 #[unconfined]

@@ -23,7 +23,7 @@ The differential tests link `//rust/crates/exo_code`, `//rust/crates/exo_git` an
 
 Every module except these three is plain Rattle:
 
-- `xlink.rt` (573 lines) is in `#![dialect(Rust)]`. It holds the cross-repository join
+- `xlink.rt` (579 lines) is in `#![dialect(Rust)]`. It holds the cross-repository join
   `derive`, which calls `exo_syntax`'s route helpers (`grpc_method`,
   `normalized_route`, `route_is_specific`, `routes_match`).
 - `tests.rt` is in the dialect.
@@ -36,10 +36,10 @@ Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for iss
 
 | | before (PR 46) | now |
 |---|---|---|
-| lines in the dialect | 1797 of 3695 | 573 of 4376 (`xlink.rt`) |
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) |
 | `#[total]` fns | 73 | 146 |
 | `#[unconfined]` fns | 41 | 22 |
-| fns without a totality clause | 54 | 11 |
+| fns with neither `#[total]` nor `#[partial]` | 54 | 0 |
 
 The 22 unconfined fns fall into these groups:
 
@@ -51,8 +51,8 @@ The 22 unconfined fns fall into these groups:
 - Everything that calls `exo_syntax`: `analyze`, the four `*_fact` converters,
   `extract`, `update` and `xlink::derive`.
 
-The 11 fns without a clause are `analyze`, the four converters, and the six `xlink`
-dialect fns.
+Every fn that is not `#[total]` says `#[partial]`: it may fail to end or may panic. In
+practice that happens only inside `exo_syntax`, or on IO.
 
 ## Proved
 
@@ -170,7 +170,9 @@ twin's code.
 
 `bazel test //rt/crates/exo_code:exo_code_rt_test` runs 41 tests.
 
-The 32 ported unit tests cover:
+30 tests are ported from the twin's `tests.rs`. Two more are native only: one is
+`resealed_damage_reaches_the_payload_reader`, and the other is described below. These
+32 tests cover:
 
 - Detection, classification and extraction.
 - The codec, including resealed hostile payloads.
@@ -178,25 +180,32 @@ The 32 ported unit tests cover:
 - Collisions and file trouble.
 - The cache directory.
 - Listings.
-- The cross-repository edges.
+- The cross-repository edges. The `xedges` helper also runs the twin on each edge
+  case and requires the same printed rows. The case for the route cap, for own-provider
+  suppression, for `.PROTO` and for the order of repositories is therefore also a
+  differential test.
 
 `same_tells_records_and_inputs_apart` checks that the hand-written equality notices a
-change in any single field.
+change in any single field of a record. It also checks a change to the files, ids,
+metas or facts of an inputs value, including its interface rows, and to its run.
 
 The 9 differential tests run the native code and the twin on the same inputs and
 compare the results:
 
 - `detect_and_classify`: per path and per content.
 - `analyze_and_codec`: records field by field, encoded bytes, and hostile payloads.
-- `package_key`: every ecosystem, with odd names.
+- `package_key`: `pypi`, `cargo`, `nuget`, `npm`, `go`, `maven`, the case-sensitive
+  `PyPI`, and an empty ecosystem. It runs on names that are empty, all separators,
+  non-ASCII or mixed case.
 - `pipeline`: 25 files including a duplicate path, in several list orders, at limits
   of 16, 64 and 4096 bytes. It compares files, ids, metas, facts, run stats, errors,
-  summaries and the encoded graph bytes.
+  summaries and the encoded graph bytes, or the graph build errors.
 - `incremental_runs`: the cache contents, byte for byte.
 - `trouble_and_collisions`: unreadable files and colliding short ids.
 - `listing`: a tree with submodules, non-UTF-8 paths and malformed entries.
 - `manifests`: `manifest_name` against `exo_syntax::manifest_kind`.
-- `xedges`: all three edge kinds, and mirrored repositories.
+- `xedges`: three repositories in all six orders, and every ordered pair of them.
+  Between them they reach all three edge kinds.
 
 ## Build
 

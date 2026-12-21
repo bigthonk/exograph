@@ -45,6 +45,7 @@ struct Row {
 }
 
 /// Keeps the first value found for a key.
+#[partial]
 fn put(rows: &mut Vec<Row>, key: Key, value: Value) {
     let mut i = 0;
     while i < rows.len() {
@@ -56,6 +57,7 @@ fn put(rows: &mut Vec<Row>, key: Key, value: Value) {
     rows.push(Row { key, value });
 }
 
+#[partial]
 fn sort_rows(rows: &mut Vec<Row>) {
     let mut i = 1;
     while i < rows.len() {
@@ -76,6 +78,7 @@ fn sort_rows(rows: &mut Vec<Row>) {
 /// A provided route: (repository index, name, path, line).
 type Provider = (usize, String, String, u32);
 
+#[partial]
 fn sort_providers(matches: &mut Vec<Provider>) {
     let mut i = 1;
     while i < matches.len() {
@@ -93,6 +96,7 @@ fn sort_providers(matches: &mut Vec<Provider>) {
     }
 }
 
+#[partial]
 fn contains_usize(items: &[usize], want: usize) -> bool {
     let mut i = 0;
     while i < items.len() {
@@ -104,6 +108,7 @@ fn contains_usize(items: &[usize], want: usize) -> bool {
     false
 }
 
+#[partial]
 fn sort_repos<'a>(repos: &'a [RepoFacts]) -> Vec<&'a RepoFacts> {
     let mut sorted: Vec<&RepoFacts> = Vec::with_capacity(repos.len());
     let mut i = 0;
@@ -131,6 +136,7 @@ fn sort_repos<'a>(repos: &'a [RepoFacts]) -> Vec<&'a RepoFacts> {
 /// The edges between `repos`, in the order the reference's `links` reads them: by
 /// source and destination repository, kind, name, source path and line.
 #[unconfined]
+#[partial]
 pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
     // Repository-id order, whatever order the caller found them in: it decides which
     // providers a capped route keeps.

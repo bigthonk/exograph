@@ -1379,6 +1379,9 @@ fn the_pipeline_runs_over_the_cache_directory() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// The edges of `repos` (a name and its files each), printed one per line. The twin is
+/// asked too and must print the same lines, so each edge test is also a differential
+/// test.
 #[unconfined]
 fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
     let mut facts = Vec::new();
@@ -1408,6 +1411,7 @@ fn xedges(repos: &[(&str, &[(&str, &str)])]) -> Vec<String> {
         ));
         e += 1;
     }
+    assert!(out == crate::differential::twin_xedges(repos));
     out
 }
 
@@ -1708,6 +1712,36 @@ fn same_tells_records_and_inputs_apart() {
         let mut changed = full.inputs.copy();
         input_changes[c](&mut changed);
         assert!(!full.inputs.same(&changed), "input change {c}");
+        c += 1;
+    }
+    // `mini` has no interface rows: the `apis` lists are checked on a tree that has.
+    let listed = tree(&mut source, &[("api.proto", PROTO), ("srv.py", ROUTES_PY)]);
+    let with_apis = scratch(&mut source, &listed, &SMALL);
+    assert!(with_apis.inputs.same(&with_apis.inputs.copy()));
+    let api_changes: Vec<fn(&mut Inputs)> = vec![
+        |i| {
+            let at = i.facts.iter().position(|f| !f.apis.is_empty()).unwrap();
+            i.facts[at].apis[0].name.push('x');
+        },
+        |i| {
+            let at = i.facts.iter().position(|f| !f.apis.is_empty()).unwrap();
+            i.facts[at].apis.pop();
+        },
+        |i| {
+            i.metas.pop();
+        },
+        |i| {
+            i.facts.pop();
+        },
+        |i| {
+            i.oids.pop();
+        },
+    ];
+    let mut c = 0;
+    while c < api_changes.len() {
+        let mut changed = with_apis.inputs.copy();
+        api_changes[c](&mut changed);
+        assert!(!with_apis.inputs.same(&changed), "api change {c}");
         c += 1;
     }
     let mut run = full.run.clone();
