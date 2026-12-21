@@ -13,7 +13,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use
 from native.List use drop_of_length-le, elements, lengths, get_elem?, get_elem?-eq-get_or, get_or
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.exo_syntax_rt.specs use eq_ignore_case, same_bytes, all_match, segments
+from Rattle.exo_syntax_rt.specs use eq_ignore_case, same_bytes, all_match, segments, opt_add, opt_suc
 from Rattle.exo_syntax_rt.crate.needs use
     text-eq_ignore_case-returns-then-len-len-goal, text-count_le-loop-lo-preserved-goal,
     route-same_bytes-returns-then-len-len-goal, route-routes_match-returns-then-len-len-goal
@@ -50,7 +50,20 @@ elem-get_or l i v e =
     let at : get_elem? l i ≡ Some (get_or l i 0) = get_elem?-eq-get_or l 0 lt in
     grind (at, e)
 
-pub ruleset default_tactic = (with_elements, elements, lengths, drop_next, drop_of_length-le, append-nil, append_assoc)
+pub opt_add-zero : (o : Option ℕ) → opt_add 0 o ≡ o
+opt_add-zero None = refl
+opt_add-zero (Some j) = grind
+
+pub opt_add-suc : (i : ℕ) (o : Option ℕ) → opt_add i (opt_suc o) ≡ opt_add (i + 1) o
+opt_add-suc _ None = refl
+opt_add-suc i (Some j) = grind
+
+pub opt_add-some_zero : (i : ℕ) → opt_add i (Some 0) ≡ Some i
+opt_add-some_zero i = grind
+
+pub ruleset default_tactic =
+    (with_elements, elements, lengths, drop_next, drop_of_length-le, append-nil, append_assoc,
+     opt_add-zero, opt_add-suc, opt_add-some_zero)
 
 -- Answers.
 

@@ -12,7 +12,7 @@
 //! | `lib.rt` | the limits and the two content checks |
 //! | `text.rt` | bytes, white space, case, names, binary search |
 //! | `signature.rt` | [`signature_text`] |
-//! | `route.rt` | routes, HTTP methods, gRPC names, HTTP clients |
+//! | `route.rt` | routes, HTTP methods, gRPC names |
 //! | `model.rt` | [`SymKind`], [`RefKind`] |
 //! | `manifest.rt` | [`manifest_kind`] |
 
@@ -69,7 +69,7 @@ pub fn nests_too_deep(src: &[u8]) -> bool
 
 #[total]
 fn next_depth(depth: u32, byte: u8) -> u32
-    requires { depth ≤ 5000 }
+    requires { depth ≤ types.MAX_NESTING }
     ensures { result ≡ specs.next_depth depth byte }
 {
     if byte == b'(' || byte == b'[' || byte == b'{' {
@@ -83,7 +83,7 @@ fn next_depth(depth: u32, byte: u8) -> u32
 
 #[total]
 fn next_angles(angles: u32, byte: u8) -> u32
-    requires { angles ≤ 5000 }
+    requires { angles ≤ types.MAX_NESTING }
     ensures { result ≡ specs.next_angles angles byte }
 {
     if byte == b'{' || byte == b'}' || byte == b';' {

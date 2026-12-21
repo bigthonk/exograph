@@ -7,28 +7,29 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_or
+from Rattle.exo_syntax_rt.types use MAX_NESTING, MAX_LINE_BYTES
 from Rattle.exo_syntax_rt.crate.given use
     nests_too_deep-given, has_very_long_lines-given, text-eq_ignore_case-given, text-count_le-given,
     text-trim-given, route-find_byte-given, route-has_blank_or_control-given, route-normalize_route-given,
     route-normalize_segment-given, route-last_index_of-given, route-is_grpc_method-given,
-    route-segments-given, route-same_bytes-given, route-route_is_specific-given, route-routes_match-given,
+    route-split-given, route-is_ident-given, route-same_bytes-given, route-route_is_specific-given, route-routes_match-given,
     signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_start-given
 from Rattle.exo_syntax_rt.specs use
     nests, long_scan, long_lines, eq_ignore_case, split_from, segments, same_bytes, any_specific, all_match,
-    base_start
+    base_start, find2, last_from, opt_add, all_ident_bytes, all_idents
 
 abbrev pub nests_too_deep {𝓁} : nests_too_deep-given {𝓁, _}
 nests_too_deep = record {
   loop-byte = λ now.
     (nests now.depth now.angles now.byte-iterator ≡ nests 0 0 now.src.now)
-    × (now.depth ≤ 5000) × (now.angles ≤ 5000);
+    × (now.depth ≤ MAX_NESTING) × (now.angles ≤ MAX_NESTING);
 }
 
 abbrev pub has_very_long_lines {𝓁} : has_very_long_lines-given {𝓁, _}
 has_very_long_lines = record {
   loop-byte = λ now.
     (long_scan (length now.src.now) now.lines now.current now.byte-iterator ≡ long_lines now.src.now)
-    × (now.current ≤ 4096)
+    × (now.current ≤ MAX_LINE_BYTES)
     × (now.lines + now.current + length now.byte-iterator ≤ length now.src.now);
 }
 
@@ -59,7 +60,9 @@ text-trim = record {
 
 abbrev pub route-find_byte {𝓁} : route-find_byte-given {𝓁, _}
 route-find_byte = record {
-  loop-i = λ now. now.i ≤ length now.text.now;
+  loop-i = λ now.
+    (find2 now.a now.b now.text.now ≡ opt_add now.i (find2 now.a now.b (drop now.i now.text.now)))
+    × (now.i ≤ length now.text.now);
   loop-i-measure = λ now. length now.text - now.i;
 }
 
@@ -91,19 +94,27 @@ route-normalize_segment = record {
 
 abbrev pub route-last_index_of {𝓁} : route-last_index_of-given {𝓁, _}
 route-last_index_of = record {
-  loop-i = λ now. now.i ≤ length now.text.now;
-  loop-i-measure = λ now. now.i;
+  loop-x = λ now.
+    (last_from now.byte now.k now.found now.x-iterator ≡ last_from now.byte 0 None now.text.now)
+    × (now.k + length now.x-iterator ≡ length now.text.now)
+    × ((i : ℕ) → now.found ≡ Some i → i < now.k);
 }
 
 abbrev pub route-is_grpc_method {𝓁} : route-is_grpc_method-given {𝓁, _}
 route-is_grpc_method = record {
-  loop-i = λ now. now.i ≤ length now.package.now + 1;
-  loop-i-measure = λ now. length now.package + 1 - now.i;
+  loop-i = λ now.
+    (all_idents (drop now.i now.parts) ≡ all_idents (split_from 46 [] now.pkg.now)) × (now.i ≤ length now.parts);
+  loop-i-measure = λ now. length now.parts - now.i;
 }
 
-abbrev pub route-segments {𝓁} : route-segments-given {𝓁, _}
-route-segments = record {
-  loop-c = λ now. now.out ++ split_from now.current now.c-iterator ≡ segments now.route.now;
+abbrev pub route-split {𝓁} : route-split-given {𝓁, _}
+route-split = record {
+  loop-c = λ now. now.out ++ split_from now.separator now.current now.c-iterator ≡ split_from now.separator [] now.bytes.now;
+}
+
+abbrev pub route-is_ident {𝓁} : route-is_ident-given {𝓁, _}
+route-is_ident = record {
+  loop-byte = λ now. all_ident_bytes now.byte-iterator ≡ all_ident_bytes now.text.now;
 }
 
 abbrev pub route-same_bytes {𝓁} : route-same_bytes-given {𝓁, _}

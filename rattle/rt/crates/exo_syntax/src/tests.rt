@@ -257,6 +257,61 @@ fn kinds_as_text() {
 
 // Differential tests against the twin.
 
+/// Whole characters and words that the text functions treat specially.
+const PIECES: [&str; 32] = [
+    "/", "/", "{", "}", ":", "*", "<", ">", "$", "%", "s", "d", " ", "\t", "\n", "a", "Z", "_",
+    ".", "?", "#", "é", "\u{a0}", "\u{85}", "\u{2028}", "\u{3000}", "😀", "http://", "HTTPS://",
+    "{}", "Svc", "pkg",
+];
+
+/// A text of up to `max` pieces of [`PIECES`].
+fn text_input(state: &mut u64, max: u64) -> String {
+    let count = next(state) % (if max < 1000 { max + 1 } else { 1000 });
+    let mut out = String::new();
+    let mut k = 0;
+    while k < count {
+        out.push_str(PIECES[(next(state) % 32) as usize]);
+        k += 1;
+    }
+    out
+}
+
+/// Words that manifest names are made of.
+const PATH_PIECES: [&str; 18] = [
+    "/", "/", "requirements", ".txt", "-", "_", "Cargo.toml", "x", ".csproj", ".gemspec", "go.mod",
+    "pom.xml", "Gemfile", "setup.cfg", "package.json", "pyproject.toml", "dev", "REQUIREMENTS",
+];
+
+#[test]
+#[unconfined]
+fn same_manifest_kinds_as_the_twin() {
+    let paths: [&str; 34] = [
+        "Cargo.toml", "crates/a/Cargo.toml", "package.json", "pyproject.toml", "setup.cfg",
+        "go.mod", "a/pom.xml", "Gemfile", "src/App.csproj", "a.gemspec", "requirements.txt",
+        "requirements-dev.txt", "dev-requirements.txt", "requirements/base.txt", "notes.txt",
+        "Cargo.lock", "cargo.toml", "xCargo.toml", "", "test-requirements.txt", "package-lock.json",
+        "/", "/Cargo.toml", "Cargo.toml/", ".csproj", ".gemspec", "a/requirements/b/c.txt",
+        "requirements", "requirements/", "x_requirements.txt", "REQUIREMENTS.txt", "requirementsx.txt",
+        "a//requirements//x.txt", "requirements.txt.bak",
+    ];
+    for path in paths {
+        assert!(manifest_kind(path) == exo_syntax::manifest_kind(path));
+    }
+    let mut state: u64 = 11;
+    let mut k = 0;
+    while k < 4000 {
+        let mut path = String::new();
+        let n = next(&mut state) % 5;
+        let mut j = 0;
+        while j < n {
+            path.push_str(PATH_PIECES[(next(&mut state) % 18) as usize]);
+            j += 1;
+        }
+        assert!(manifest_kind(path.as_str()) == exo_syntax::manifest_kind(path.as_str()));
+        k += 1;
+    }
+}
+
 /// Bytes that the functions above treat specially, and some that they don't.
 const ALPHABET: [u8; 48] = [
     b'/', b'/', b'/', b'{', b'}', b':', b'*', b'<', b'>', b'$', b'%', b's', b'd', b'v',
@@ -316,6 +371,35 @@ fn same_limits_as_the_twin() {
             assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
         }
     }
+    // One line at the limit and one byte over, with and without a line end, with `\r`
+    // counted, and a trailing line end at the mean's boundary.
+    for n in [4095usize, 4096, 4097] {
+        for end in [b"".as_slice(), b"\n", b"\r\n", b"\n\n"] {
+            let mut bytes = Vec::new();
+            repeat(&mut bytes, b"x", n);
+            repeat(&mut bytes, end, 1);
+            assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
+            let mut after = bytes_of(b"fn f() {}\r\n");
+            repeat(&mut after, &bytes, 1);
+            assert!(has_very_long_lines(&after) == exo_syntax::has_very_long_lines(&after));
+        }
+    }
+    for lines in [20usize, 21] {
+        for per in [199usize, 200, 201] {
+            for trailing in [false, true] {
+                let mut bytes = Vec::new();
+                let mut k = 0;
+                while k < lines {
+                    repeat(&mut bytes, b"x", per);
+                    if k + 1 < lines || trailing {
+                        repeat(&mut bytes, b"\n", 1);
+                    }
+                    k += 1;
+                }
+                assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
+            }
+        }
+    }
     for len in [4095usize, 4096, 4097] {
         for per in [199usize, 200, 201] {
             let mut bytes = Vec::new();
@@ -361,6 +445,15 @@ fn same_texts_as_the_twin() {
         }
         k += 1;
     }
+    // Texts of whole characters, so that every pair is compared.
+    let mut state: u64 = 5;
+    let mut k = 0;
+    while k < 4000 {
+        let one = text_input(&mut state, 12);
+        let two = text_input(&mut state, 12);
+        same_as_the_twin(one.as_str(), two.as_str());
+        k += 1;
+    }
     // Routes built from segments, so that pairs often match.
     let segments: [&str; 6] = ["/a", "/{}", "/b", "/", "/:x", "/{}/"];
     let mut state: u64 = 3;
@@ -383,9 +476,9 @@ fn same_texts_as_the_twin() {
 #[test]
 #[unconfined]
 fn same_long_signatures_as_the_twin() {
-    let words: [&str; 5] = ["word ", "é", "\u{2028}", "ab\n\n", "…"];
+    let words: [&str; 7] = ["word ", "é", "\u{2028}", "ab\n\n", "…", "😀", "x😀 "];
     for word in words {
-        for n in [99usize, 100, 133, 134, 200, 401, 402] {
+        for n in [99usize, 100, 101, 133, 134, 200, 399, 400, 401, 402] {
             let mut text = String::new();
             let mut k = 0;
             while k < n {

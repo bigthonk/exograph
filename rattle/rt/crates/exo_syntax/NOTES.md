@@ -10,7 +10,7 @@ Status (2026-12-21): the crate's pure core is ported and proved; the language sc
 and the manifest readers are not (see "Not ported"). `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 14 tests, 5 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 15 tests, 5 of them differential.
 
 ## Public API
 
@@ -44,8 +44,8 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/manifest.rt` | `manifest_kind` | `manifest.rs` |
 | `src/tests.rt` | the twin's cases, and differential tests | `tests/*.rs` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
-| `proofs/Invariants.antt` | 21 loop invariants, with their measures, for 18 functions | |
-| `proofs/Lib.antt` | the default tactic, 4 lemmas, 4 answers | |
+| `proofs/Invariants.antt` | 22 loop invariants, with their measures, for 19 functions | |
+| `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
 
 ## What is proved
 
@@ -55,13 +55,14 @@ On top of that, these contracts state exactly what a function returns, as an AnT
 twin of the twin's algorithm:
 
 - `nests_too_deep`: `result ≡ specs.nests 0 0 src` (`specs/Limits.antt`), the bracket
-  and angle counts with ℕ's `-` for `saturating_sub`. Both counts stay at most
+  and angle counts with ℕ's `-` for `saturating_sub`. The specs name the crate's
+  constants (`types.MAX_NESTING` and the others), so a changed limit changes the spec. Both counts stay at most
   `MAX_NESTING` before each step, which the loop invariant carries, so `+ 1` needs no
   saturation; the twin's `saturating_add` never saturates either.
 - `has_very_long_lines`: `result ≡ specs.long_lines src`: the scan of line lengths,
   the last line without `\n`, and the mean test written as the twin writes it.
 - `routes_match` and `route_is_specific`: in terms of `specs.segments`, which is
-  `str::split('/')` as a recursive definition (`specs/Route.antt`):
+  `str::split('/')` as a recursive definition (`specs/Route.antt`, `split_from`):
   `result ≡ all_match (segments a) (segments b)` and
   `result ≡ any_specific (segments route)`. The code splits as the twin does and
   compares the lists.
@@ -70,8 +71,15 @@ twin of the twin's algorithm:
   (`specs/Manifest.antt`).
 - `SymKind::as_str`, `SymKind::is_container`, `RefKind::as_str`: one clause per
   variant (`specs/SymKinds.antt`, `specs/RefKinds.antt`).
+- `grpc_method` and `is_grpc_method`: `result ≡ specs.is_grpc_method literal`, the
+  twin's steps as a chain of definitions: a leading `/`, the first `/` after it
+  (`find2`), the last `.` of the service (`last_from`), every part of
+  `split_from '.' package` an identifier (`is_ident`), and a capital first letter on
+  the service and the method.
 - `http_method`: the first of the eight methods that `eq_ignore_case` matches, in the
   twin's order.
+- `find_byte` (`find2`, the first index of either byte) and `last_index_of`
+  (`last_from`, the last index), and `split` (`split_from`).
 - `eq_ignore_case`, `ws_len` (Unicode `White_Space` by its UTF-8 bytes), `char_len`,
   `lower`, `is_name_byte`, `is_name_start`, `at`, `sub`: exact twins in
   `specs/Text.antt`.
@@ -84,7 +92,9 @@ twin of the twin's algorithm:
 
 Each exact contract was checked against a planted bug: changing `"pom"` in
 `manifest_kind`, a byte in `next_angles`, one disjunct of `segments_match`, a kind's
-text and a kind's `is_container` each made the build refuse that function.
+text, a kind's `is_container`, one byte of `find_byte` and the method's capital in
+`is_grpc_method` each made the build refuse that function. A planted bug in
+`normalize_segment`, which has no exact contract, failed `same_texts_as_the_twin`.
 
 ## Open goals and properties not stated
 
@@ -95,8 +105,6 @@ claimed:
   of the twin's doc comment (no query or fragment, every parameter written `{}`, no
   empty segment, no trailing slash) is not stated. Stating it needs a shape predicate
   carried through `normalize_segment`'s two loops.
-- `grpc_method`, `is_grpc_method`: totality only; no AnTT twin of the grammar
-  `/pkg.Service/Method`.
 - `signature_text`: the length bound only. That the text has no white space but single
   spaces and no line end holds only for UTF-8 input, and the proof needs UTF-8 lemmas
   that relate a lead byte to its continuation bytes; not attempted.
@@ -110,9 +118,13 @@ claimed:
 None in behaviour; the differential tests check it. In the code:
 
 - `nests_too_deep` uses `+ 1` and an explicit `if depth > 0` instead of
-  `saturating_add`/`saturating_sub` (see above).
+  `saturating_add`/`saturating_sub` (see above). `normalize_segment` writes the
+  twin's `saturating_add` on its `u32` depth as `if depth < u32::MAX`.
+- `last_index_of` walks forward and keeps the last match; the twin walks back. The
+  package's dotted parts are split first and then checked, where the twin checks each
+  as it finds it; both stop at the first part that is no identifier.
 - `route_is_specific` and `routes_match` build `Vec<Vec<u8>>` segments instead of
-  `Vec<&[u8]>`, so the loop invariant of `segments` is one list equation.
+  `Vec<&[u8]>`, so the loop invariant of `split` is one list equation.
 - `signature_text` checks that the separating space and the next character fit
   before pushing the space; the twin pushes the space, checks, and drops trailing
   spaces when cut. Both give the same bytes, since a space is only ever followed by a
@@ -131,7 +143,7 @@ OpenAPI), the manifest readers (`manifest.rs` with its TOML reader, `npm.rs`,
 `gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), the rows of `model.rs` (`Sym`, `Ref`,
 `Dep`, `Api`, `Extracted`, `Error`), and so `extract`, `extract_capped`, `manifest` and
 `iface`. Also the route helpers that only scanners call (`is_client_call`,
-`is_router_name`) and the text helpers they use (`string_literal`,
+`is_router_name`) and the text helpers that only those call (`string_literal`,
 `replace_interpolations`, `push_compact`, `string_of`, `push_bytes`).
 
 The twin's own NOTES.md ("Where to split") gives the order: `exo_syntax_core`
@@ -153,15 +165,25 @@ its functions are unconfined and the tests that call them are `#[unconfined]`.
 
 - `same_limits_as_the_twin`: 3,000 pseudo-random byte strings of up to 64 bytes over 48
   bytes that the functions treat specially (brackets, `/`, `{`, `}`, `%`, white space,
-  bytes of two- and three-byte white space, a lone `0x80`), plus contents of up to
+  bytes of two- and three-byte white space, `0x7F`), plus contents of up to
   9,000 bytes made to sit at the nesting and line limits, and contents of 4,095 to
   4,097 bytes with lines of 199 to 201 bytes, for the mean.
+- `same_limits_as_the_twin` also compares one line of 4,095 to 4,097 bytes with no
+  line end, `\n`, `\r\n` and `\n\n` after it (alone and after a `\r\n` line), and 20
+  or 21 lines of 199 to 201 bytes with and without a trailing line end.
 - `same_texts_as_the_twin`: every pair of 40 hand-picked texts (1,600 pairs), 4,000
-  random pairs (those that are UTF-8), and 2,000 routes built from segments so that
-  pairs often match; each pair through `normalized_route`, `route_is_specific`,
-  `routes_match`, `grpc_method`, `signature_text` and `manifest_kind`.
-- `same_long_signatures_as_the_twin`: texts of 99 to 402 repetitions of five pieces
-  (ASCII, two-byte, three-byte white space, line ends, `…`), around the 400-byte cut.
+  random byte pairs (those that are UTF-8), 4,000 pairs of texts made of whole
+  characters and words (`/`, `{}`, `%`, `?`, `#`, two-, three- and four-byte
+  characters, `http://`, ...), so that every pair is compared, and 2,000 routes built
+  from segments so that pairs often match; each pair through `normalized_route`,
+  `route_is_specific`, `routes_match`, `grpc_method`, `signature_text` and
+  `manifest_kind`.
+- `same_manifest_kinds_as_the_twin`: 34 paths (each rule, upper case, empty parts,
+  trailing `/`, a `requirements` directory higher up) and 4,000 paths joined from
+  manifest words, `/`, `-`, `_` and `.txt`.
+- `same_long_signatures_as_the_twin`: texts of 99 to 402 repetitions of seven pieces
+  (ASCII, two-byte, three-byte white space, line ends, `…`, a four-byte character,
+  and one between ASCII), around the 400-byte cut.
 - `same_kinds_as_the_twin`: every `SymKind` and `RefKind`, and every limit constant.
 
 The root Rust (`src/syntax`) is tree-sitter based and has no counterpart of these
@@ -177,9 +199,11 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 `library/{core,alloc,std}/src` with links followed). Notes for the other streams:
 
 - A variant named `Type` (in both `SymKind` and `RefKind`) is a reserved word in
-  AnTT: a spec writes it `«Type»`, in the import and in each clause.
+  AnTT: a spec writes it `«Type»`, in the import and in each clause. So is
+  `package`, which is why `is_grpc_method`'s local is `pkg`.
 - The default tactic `(with_elements, elements, lengths, drop_next,
-  drop_of_length-le, append-nil, append_assoc)` proved every loop over `for &x in xs`
+  drop_of_length-le, append-nil, append_assoc)`, with three one-line lemmas on
+  `opt_add` for `find_byte`, proved every loop over `for &x in xs`
   from an invariant on `x-iterator`, and every index loop whose invariant is stated on
   `drop i xs`. Hand answers were only needed where a quantified fact has to be
   instantiated (`Sorted` in `count_le`) or a lemma needs induction (a length mismatch
@@ -193,10 +217,10 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 987 |
-| Tests (`src/tests.rt`) | 438 |
-| Specs (`specs/*.antt`) | 285 |
-| Proofs (`proofs/*.antt`) | 266 |
+| Code (`src/*.rt` but tests) | 1,022 |
+| Tests (`src/tests.rt`) | 531 |
+| Specs (`specs/*.antt`) | 353 |
+| Proofs (`proofs/*.antt`) | 290 |
 
 A proved build of the crate takes about 10 s once the Rattle standard library is
 in the cache, and `exo_syntax_rt.dev` about 5 s.
