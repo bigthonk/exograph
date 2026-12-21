@@ -83,15 +83,14 @@ it.
    `Chain::new` proves it from its checks, with loop invariants for both of its loops;
    every other constructor goes through `new`. The names come from the identities
    themselves: `Identity` has the ghost field `named : texts.name_ok name ≡ true`
-   (`name_ok` is the twin of `is_name`), which `Identity::new` and `parse` get from their
-   check and `Identity::unchecked` asks of its caller (`requires`). Its one caller,
-   `owner_of` in `reach.rt` (a suspended agent's first team), gets it from
-   `AgentEntry`'s ghost field `named : texts.all_names teams ≡ true`, which
-   `OrgBuilder::agent` gets from `team_list` (clause `named`: every team name it
-   returns was checked). The elements of
-   a `Vec` do not bring their invariants into a goal, but the element of a `for` loop
-   does, so `Chain::new` collects them with `all_named`, a loop with an empty body whose
-   invariant is `names_ok` of what is left.
+   (`name_ok` is the twin of `is_name`), which `Identity::new` and `parse` get from
+   their check, `copy` keeps from `self`, and `Identity::unchecked` asks of its caller
+   (`requires`). Its one caller, `owner_of` in `reach.rt` (a suspended agent's first
+   team), gets it from `AgentEntry`'s ghost field `named : texts.all_names teams ≡
+   true`, which `OrgBuilder::agent` gets from `team_list` (clause `named`: every team
+   name it returns was checked). The elements of a `Vec` do not bring their invariants
+   into a goal, but the element of a `for` loop does, so `Chain::new` collects them with
+   `all_named`, a loop with an empty body whose invariant is `names_ok` of what is left.
 5. **The rest of the decision's surface.** `default_write_vault` returns exactly the
    chain's private vault (`access.own_vault first`: `agent/A` for an agent, `person/P`
    for a person), which the first identity alone writes (`base_write`, for every org).
@@ -154,8 +153,9 @@ it.
    - `Chain::parse`, clause `round_trip`: for every list `ids` with `access.IsChain ids`
      (what every `Chain` keeps, names included), a text equal to `chain_text ids` gives
      a chain of exactly `ids` (`texts.ok_ids result ≡ Some ids`). So `to_strings` of
-     what it gives is `map id_text ids` and its `actor` is the last of `ids`. `Chain::new`'s clause `accepts` (a list with `IsChain` is
-     accepted) is the last step.
+     what it gives is `map id_text ids` and its `actor` is the last of `ids`.
+     `Chain::new`'s clause `accepts` (a list with `IsChain` is accepted) is the last
+     step.
    - `IdentityTrust::parse` is `texts.trust_of` and, clause `round_trip`,
      `parse(as_str t) ≡ Some t` for both trusts. `IdentityKind::parse` and `parse_kind`
      are `texts.kind_of` and `texts.vault_kind_of`.
@@ -198,10 +198,10 @@ giving a team, `VaultId::parse` giving the org vault) were refused.
   (sorted, no repeats), and the early return needs one fact instead of two.
 - The default tactic is `with_lists` with `has-append`, `has_inserted`, `append-nil`,
   `append_assoc` and `all_names_snoc` (`proofs/Texts.antt`, by induction: a list of
-  names that keep the rule, with one more, for `team_list`'s loop). Nine goals are answered by hand in `proofs/Lib.antt`: the five
-  clauses of `reach_never_grows`, the two of `reach_after`, `Chain::new`'s invariant at
-  its end (whose last part, the names, is `all_named`'s contract), and
-  `insert_sorted`'s early return.
+  names that keep the rule, with one more, for `team_list`'s loop). Nine goals are
+  answered by hand in `proofs/Lib.antt`: the five clauses of `reach_never_grows`, the
+  two of `reach_after`, `Chain::new`'s invariant at its end (whose last part, the names,
+  is `all_named`'s contract), and `insert_sorted`'s early return.
 - The parsers of point 10 are written so that the default tactic proves most of them:
   each byte-level step is a loop whose state is the arguments of a recursive twin
   (`pieces_go`, `find_from`, `all_ascii`, `all_rest`), with the invariant "the twin of

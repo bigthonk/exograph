@@ -279,9 +279,9 @@ impl Identity {
 ///
 /// Built only through [`Chain::new`], so a `Chain` always holds one to [`MAX_LEN`]
 /// identities, the first a person or an agent, every later one an agent, none twice,
-/// and each name keeping the name rule: the ghost field `shape` says so, and every `Chain` that proved code makes
-/// keeps it. Whether the agents may act for the first identity depends on the
-/// organisation and is checked by [`crate::reach`].
+/// and each name keeping the name rule: the ghost field `shape` says so, and every
+/// `Chain` that proved code makes keeps it. Whether the agents may act for the first
+/// identity depends on the organisation and is checked by [`crate::reach`].
 #[derive(Drop, Debug)]
 pub struct Chain {
     ids: Vec<Identity>,
