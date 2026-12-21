@@ -199,8 +199,8 @@ Every function of `c_lex.rt` and `c_scan.rt` is `#[total]` as well:
 
 - The lexer's main loop goes to `forward(i, next)`. Every other loop (comments with
   their continued lines, preprocessor lines, raw strings, quoted literals, numbers)
-  measures the bytes left. `lex_cpp`, C++'s lexer with raw strings, is here as well, to
-  be used by the C++ scanner.
+  measures the bytes left. `lex_cpp`, C++'s lexer with raw strings, is here as well;
+  the C++ scanner reads its tokens.
 - The scanner's main loop takes one token a turn. `leave_scopes` and `close` pop their
   lists. The look ahead's loops count their steps to the twin's bounds (256 specifiers
   or pointers, 64 suffixes or parameters, 64 names and calls after a function's
@@ -469,7 +469,7 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 12,300 of the twin's 32,600 library lines: the scanners of five languages
+About 14,600 of the twin's 32,600 library lines: the scanners of five languages
 (`rust_*`, `js_*`, `ts_scan`, `rb_*`),
 `iface.rs` (`.proto` and OpenAPI), the manifest readers (`manifest.rs` with its TOML
 reader, `npm.rs`, `gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), `Dep`, so `manifest`
@@ -481,7 +481,7 @@ The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
-proved build reproves the whole crate after any edit: about 200 s for the 19,900
+proved build reproves the whole crate after any edit: about 205 s for the 19,920
 lines of code here, with the standard library cached).
 
 ## Differential tests
@@ -568,10 +568,12 @@ sixth (a C++ enumerator made a field) failed seven.
   read and not refused.
 - `same_rows_as_the_twin_on_deep_and_wide_cpp`: the twin's own hostile C++ inputs (79
   openers, from `(` and `a<a<` to `template <class T, class U = a<`, `[&](int a) {
-  return `, `requires (T a) {`, `R"(` and `noexcept(`, repeated 3,000 times: 76 of
-  them are read (the test asks for at least 40), and the other three are refused by
-  both, as over the bracket limit; the twin's class of 3,000 fields and methods, its
-  400 nested template arguments, 4,000 comparisons and 1,500 nested lambdas), and seven
+  return `, `requires (T a) {`, `R"(` and `noexcept(`, repeated 3,000 times with a
+  line break after every tenth: 76 of them are read (the test asks for at least 76),
+  and the other three are refused by both, as over the bracket limit; the twin's class
+  of 3,000 fields and methods; its 400 nested template arguments, 4,000 comparisons and
+  1,500 nested lambdas, as it writes them on one line, which both refuse as too long,
+  and again with line breaks), and seven
   kinds of declarator (pointers, references to arrays, pointers to functions and to
   members, plain parentheses, `const` pointers to variadic functions, `noexcept`
   functions) nested 34 to 47 deep, around the look ahead's `MAX_DEPTH` (40), in every
@@ -726,7 +728,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the fourth (`cs_lex`, `cs_scan`, and `run_until` in `brace`) | 3,802 |
 | of which the fifth (`c_lex`, `c_scan`, and `extract`'s dispatch) | 2,763 |
 | of which the sixth (`cpp_scan`, and `extract`'s dispatch) | 4,681 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 4,827 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 4,846 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 2,260 |
 

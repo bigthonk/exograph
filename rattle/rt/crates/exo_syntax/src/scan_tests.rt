@@ -525,6 +525,9 @@ fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
         t.all(cpp_nested.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Each fixture alone and under seven pairs of caps, each case alone and in twelve
+    // wrappers, each read as the six ported languages.
+    assert!(t.cases >= 6 * (FIXTURES.len() as u64 * 8 + CASES.len() as u64 * 13));
     assert!(t.rows > 10000);
 }
 
@@ -1040,7 +1043,8 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         t.all(source.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 148 + 4 * (4 + 24 + 6) && t.rows > t.cases);
+    // 210 inputs, each read as the six ported languages.
+    assert!(t.cases >= 6 * 210 && t.rows > t.cases);
 }
 
 /// `n` copies of `piece`, with a line break after every 40th, so that no line is too
@@ -1135,7 +1139,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_go() {
         t.all(readable("go", probe).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 2 * (5 + 14 * 11) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (5 + 14 * 11) && t.rows > t.cases);
 }
 
 /// `source` with blank lines after it, so that its lines average at most 150 bytes.
@@ -1208,7 +1212,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 3 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (30 + 14 * 6) && t.rows > t.cases);
 }
 
 #[test]
@@ -1279,7 +1283,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 4 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1358,7 +1362,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_c() {
         t.all(readable("c", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 5 * (52 + 14 * 7) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (52 + 14 * 7) && t.rows > t.cases);
 }
 
 #[test]
@@ -1395,7 +1399,7 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
         t.all(deep.as_bytes());
     }
     eprintln!("{read} of {} deep inputs read", opens.len());
-    assert!(read >= 40);
+    assert!(read >= 76);
     // The twin's wide input: a class of 3,000 fields and methods.
     let mut wide = String::from("namespace wide {\nclass W {\npublic:\n");
     for i in 0..3000 {
@@ -1403,7 +1407,22 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
     }
     wide.push_str("};\n}\n");
     t.all(readable("cpp", wide).as_bytes());
-    // Its nested template arguments, comparisons and lambdas.
+    // Its nested template arguments, comparisons and lambdas: as it writes them, on
+    // one line, which both refuse as too long; and with line breaks.
+    let mut nested = String::from("x<");
+    nested.push_str(&repeated("a<b, c<d>, ", 400));
+    nested.push_str(&repeated(">", 400));
+    nested.push_str("> y;\nint after;\n");
+    t.all(nested.as_bytes());
+    let mut compare = String::from("void f() { x = ");
+    for i in 0..4000 {
+        compare.push_str(&format!("a{i} < b{i} && c{i} > d{i} || "));
+    }
+    compare.push_str("1; }\n");
+    t.all(compare.as_bytes());
+    let mut lambdas = String::from("void f() { ");
+    lambdas.push_str(&repeated("g([&](T a) { return h(", 1500));
+    t.all(lambdas.as_bytes());
     let mut nested = String::from("x<");
     for round in 0..400 {
         nested.push_str("a<b, c<d>, ");
@@ -1463,5 +1482,5 @@ fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
         t.all(readable("cpp", nested).as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 6 * (opens.len() as u64 + 4 + 14 * 9) && t.rows > t.cases);
+    assert!(t.cases >= 6 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
 }

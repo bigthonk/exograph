@@ -6,7 +6,7 @@
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
 //! (`manifest.rt`); and the scanning: [`extract`], what every language shares
-//! (`out.rt`) and, so far, the Python, Go, Java, C# and C scanners, with what the
+//! (`out.rt`) and, so far, the Python, Go, Java, C#, C and C++ scanners, with what the
 //! languages with brackets share (`brace.rt`). The other scanners, `iface` and the manifest readers
 //! are not ported yet (`NOTES.md`).
 //!
