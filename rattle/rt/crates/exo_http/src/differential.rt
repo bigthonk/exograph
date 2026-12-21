@@ -340,9 +340,23 @@ fn pure_pieces_agree_with_the_twin() {
         (Ok(a), Ok(b)) => assert!(a == b),
         _ => assert!(false),
     }
-    match (parse_chunk_size(b"5;a=b"), exo_http::parse::parse_chunk_size(b"5;a=b")) {
-        (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
-        _ => assert!(false),
+    let sizes: [&[u8]; 9] = [
+        b"5;a=b",
+        b"",
+        b"g",
+        b"ffffffffffffffff",
+        b"10000000000000000",
+        b"00000000000000005",
+        b"5 ;x",
+        b"0",
+        b" 5",
+    ];
+    for size in sizes {
+        match (parse_chunk_size(size), exo_http::parse::parse_chunk_size(size)) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
+            _ => assert!(false),
+        }
     }
 }
 

@@ -101,6 +101,11 @@ the ways its header lists, and looser in these, which the differential tests pin
   accepted. RFC 9110 section 4.2.1 says a recipient must reject an empty host.
 - A response to an HTTP/1.0 request is written as HTTP/1.0. RFC 9110 section 2.5 says a
   server should send the highest version it supports.
+- `encode_head` writes `transfer-encoding: chunked` for HTTP/1.0 too, which RFC 9112
+  section 6.1 forbids, and does not add `connection: close` to a close-delimited body
+  asked to keep the connection alive, which RFC 9112 section 6.3 rules out. The server
+  never asks for either: it chunks only HTTP/1.1 responses and keeps a connection alive
+  only for a framed body. The public `encode_head` keeps the twin's behaviour.
 
 ## Differences from the twin
 
@@ -119,7 +124,6 @@ the ways its header lists, and looser in these, which the differential tests pin
   from it; it gets the bound on `len + 2`.
 - The constant `LAST_CHUNK` is not tied to a spec. It is the five bytes `0\r\n\r\n`,
   and the server tests check the chunked bodies that end with it.
-
 - `parse_request`, `Parser::poll_head`, and `Parser::poll_body` are not yet equal to an
   AnTT function of the whole input. The line, header, chunk, and framing twins are proved,
   and the cursor bound is proved. That a whole request, including `used` when bytes remain
@@ -127,6 +131,10 @@ the ways its header lists, and looser in these, which the differential tests pin
 - `encode_event`, `http_date`, and the `policy` functions are total, and the differential
   tests compare them with the twin. They do not yet have functional contracts against an
   AnTT twin.
+- The twins are not yet checked apart from the code. Round-trip lemmas between the
+  parse and serialize twins, such as `decimal (decimal_digits n) ≡ Some n` and
+  `chunk_size (hex_digits n) ≡ Ok n`, would catch a mistake that the code, the AnTT
+  twin and the Rust twin share.
 - `Headers::get`, `get_str`, `lists`, `Head` accessors, and the small `Response`
   constructors are total. Their results are checked by the unit tests and the differential
   tests, not by functional contracts.

@@ -12,8 +12,16 @@
 --   followed by two hex digits.
 -- - Absolute-form needs only a non-empty authority. `http://:80/` and `http://@/` have
 --   an empty host, which RFC 9110 section 4.2.1 says a recipient must reject.
--- A response to an HTTP/1.0 request is written as HTTP/1.0, as the Rust crate does.
--- RFC 9110 section 2.5 says a server should send the highest version it supports.
+-- The serializer twin is looser in three more places, as the Rust crate is. `server`
+-- never asks for the last two:
+-- - A response to an HTTP/1.0 request is written as HTTP/1.0. RFC 9110 section 2.5 says
+--   a server should send the highest version it supports.
+-- - `delimit_wire` writes `transfer-encoding: chunked` for either version. RFC 9112
+--   section 6.1 says a server must not send Transfer-Encoding to an HTTP/1.0 client.
+--   `server` chunks only HTTP/1.1 responses.
+-- - `connection_wire` does not add `connection: close` to a close-delimited body that
+--   is asked to keep the connection alive. RFC 9112 section 6.3 ends such a body with
+--   the connection. `server` keeps a connection alive only for a framed body.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Char use
@@ -480,5 +488,3 @@ encode_full status headers body head_only version keep_alive date =
     Err error ↦ Err error
   | Ok head ↦ Ok (cond (head_only || bodiless status) head (head ++ body))
   ]
-
--- A successful parse of a request-line or field-line is the twin of the implementation.

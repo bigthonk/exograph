@@ -4,8 +4,8 @@ pub mod Parse
 pub mod Rfc9112
 pub from Parse use *
 pub from Rfc9112 use *
--- `scan_line` and `has_byte` call other specs, so an `abbrev` mark would not unfold
--- them outside this module. The scan proofs name them on an `unfolding` line.
+-- These specs call other specs, or are named by the proofs as a whole, so an `abbrev`
+-- mark would not unfold them outside this module. The scan proofs name them on an `unfolding` line.
 unfoldable pub from Rfc9112 use
     scan_line, has_byte, request_line, field_line, chunk_size, http_version,
     decimal_digits, decimal_digits_fuel, hex_digits, hex_digits_fuel, encode_chunk,
