@@ -14,10 +14,12 @@ which parts are plain Rattle with contracts, what is proved, and what is not.
 The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). Its root,
 `src/lib.rt`, is plain Rattle, so the crate is confined: no function in it does IO, and
 confined callers (such as `exo_mcp_rt`) can call it. The matcher, the compiler, the
-lowering, the class sets and everything they call are plain Rattle with contracts; the
-parser, the error type and the tables are the twin's code, carried over in `.rt` files
-that say `#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no
-contracts).
+lowering of a syntax tree and the class sets are plain Rattle with contracts, and so is
+everything they call; the constant tables they read are not. The parser, the error type
+and the tables are the twin's code, carried over in `.rt` files that say
+`#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no contracts), and
+so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` and
+`lower_with` call the parser and are plain but not `#[total]`.
 
 | File | Dialect | What |
 |---|---|---|
@@ -32,7 +34,7 @@ contracts).
 | `src/unicode.rt` | plain, `#[total]` | property names and values, the Perl classes, from the tables |
 | `src/ast.rt` | plain, `#[total]` helpers | the syntax tree's types |
 | `src/raise.rt` | plain, `#[total]` | `Error::new`, `with_aux`, `limit`, so that total code can build an error |
-| `src/show.rt` | Rust | `Debug` and `PartialEq` for `Hir`, `Look` and `Lowered`, written out as the derives would |
+| `src/show.rt` | Rust | `Debug` for `Hir` and `Look`, `PartialEq` for `Hir` and `Lowered`, written out as the derives would |
 | `src/{parse,error,tables}.rt` | Rust | the twin's files (without the three constructors) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
 | `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering) |
@@ -67,17 +69,20 @@ Changes from the twin's code, none of them visible from outside:
   points instead of calling `char::is_ascii_alphanumeric`.
 - `next_boundary` (`lib.rs`) moved to `utf8.rt`, and takes the bytes.
 - `hir.rt`, `class.rt`, `unicode.rt` and `ast.rt` became plain Rattle, with
-  `#[total]` on every function, and the types that total code drops derive `Drop`.
-  Loops over slices and tables index them (`for i in 0..xs.len()`); `Vec::with_capacity`
+  `#[total]` on every function except `hir::lower` and `lower_with` (which call the
+  parser), and the types that total code drops derive `Drop`. Loops over tables, over
+  `ClassSet` ranges and over syntax nodes index them (`for i in 0..xs.len()`);
+  `for item in items` stays where it raised no goal (`Flags::apply`, `ast.rt`); `Vec::with_capacity`
   and `vec![..]` became `Vec::new` and `push`; additions that could pass `u32::MAX` in
   `fold_run` and `case_fold_partners` are checked (they never do: code points end at
   `0x10FFFF`). Derived `==` on `Flag` and `LiteralKind` became `flag_number` and
   `is_hex_byte` (a `match`), the comparison of two `ClassSet`s became `same_set` (the
   ranges, one by one), and `Hir::Empty` is matched rather than compared.
 - `Hir` and `Look` are `#[total]` types, so that total code can drop, clone and compare
-  them. A type with a derived `Debug` can't be one, and a derived `==` on `Hir` leaves
-  goals about `Box` and `Vec`, so `show.rt` writes `Debug` and `PartialEq` out for them
-  (and for `Lowered`), field by field as the derives do; the differential tests compare
+  them. A type with a derived `Debug` can't be one, so `show.rt` writes `Debug` out for
+  both; a derived `==` on `Hir` leaves goals about `Box` and `Vec`, so it writes
+  `PartialEq` out for `Hir` and for `Lowered`, which holds one (`Look` still derives
+  `PartialEq`, `Lowered` still derives `Debug`). Each is field by field as the derive is; the differential tests compare
   the `Debug` text with the twin's.
 - `Error::new`, `with_aux` and `limit` moved from `error.rt` to `raise.rt`, plain and
   `#[total]`, so that the lowering and `with_config` can build errors; `ErrorInner` is
@@ -144,10 +149,13 @@ Changes from the twin's code, none of them visible from outside:
    within the limit, the same holds of the new one. `compile` starts from the empty
    program, for which both hold. `emit_repeat`'s truncation of an empty body is covered by the same relation.
 6. **Lowering terminates, never panics, and refers only to classes it made.** Every
-   function of `hir.rt`, `class.rt` and `unicode.rt` is `#[total]`. The recursion over
-   the syntax tree (`lower`, `repetition`, `group`, `concat`, `alternation`) has the size
-   `2 × ast_size + 1`, and over bracketed classes (`bracketed`, `class_set`,
-   `class_item`) `2 × bracketed_size + 1`. The methods that make nodes each ensure that
+   function of `class.rt` and `unicode.rt` and every method of `hir::Lowering` is
+   `#[total]` (`lower_with`, which calls the parser first, is not). The recursion over
+   the syntax tree has the sizes `2 × ast_size + 1` (`Lowering::lower`),
+   `2 × repetition_size + 2`, `2 × group_size + 2` and `2 × ast_sizes + 2` (the methods
+   that pass a node's children on to `lower`); over bracketed classes,
+   `2 × bracketed_size + 1` (`bracketed`), `2 × node_size` (`class_set`) and
+   `2 × item_size` (`class_item`). Each call is so to a smaller size. The methods that make nodes each ensure that
    the list of classes only grows and that every `Hir::Class(i)` of an `Ok` result has
    `i` below its length (`specs.ClassesBelow`); `lower_with` ensures the same of the
    `Lowered` it returns, so every class index of a lowered pattern is in range. The
@@ -260,7 +268,8 @@ a series of pull requests, each after the previous one merges:
    `Compiled`; `find_iter` ends.
 2. (this one) `hir.rt`, `class.rt`, `unicode.rt`, `ast.rt`: lowering total over the
    syntax tree, with every class index in range.
-3. `parse.rt` and `ast.rt`: the parser total (its loops are already explicit stacks).
+3. `parse.rt`: the parser total (its loops are already explicit stacks), and with it
+   `lower_with`.
 4. Matching: a spec of `Hir` matching, and the matcher's result, work bound and character
    boundaries against it.
 
