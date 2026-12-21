@@ -10,7 +10,8 @@ export interface AtlasFiltersProps {
   filters: Filters;
   vaults: readonly string[];
   focusedVault: string | null;
-  folders: readonly string[];
+  /** The focused vault's top folders, with their counts when the server sent them. */
+  folders: ReadonlyArray<{ path: string; notes: number | null }>;
   categories: readonly string[];
   onChange: (filters: Filters) => void;
 }
@@ -103,8 +104,9 @@ export function AtlasFilters(props: AtlasFiltersProps) {
           >
             <option value={ALL_FOLDERS}>All folders</option>
             {props.folders.map((f) => (
-              <option key={f} value={f}>
-                {f || 'Top level'}
+              <option key={f.path} value={f.path}>
+                {f.path || 'Top level'}
+                {f.notes !== null ? ` (${f.notes.toLocaleString()})` : ''}
               </option>
             ))}
           </select>

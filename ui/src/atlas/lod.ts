@@ -33,6 +33,8 @@ export interface FrameState {
   neighbourhood: ReadonlySet<string> | null;
   filters: Filters;
   asOf: string | null;
+  /** The selection's supersedes and evidence edges, from `links`, drawn from zoom 0.35. */
+  extraEdges?: readonly SceneEdge[];
 }
 
 export interface Label {
@@ -208,6 +210,11 @@ export function planFrame(
         }
       }
     }
+  }
+  // From `links`: current, whatever the date (`links` has no as_of), and only between
+  // notes the filters show.
+  for (const e of state.extraEdges ?? []) {
+    if (visible(e.from) && (e.toNote ? visible(e.toNote) : true)) edges.add(e);
   }
   if (lod >= 2 && state.focusedVault) {
     for (const e of scene.edges) {

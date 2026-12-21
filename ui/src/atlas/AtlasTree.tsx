@@ -16,6 +16,8 @@ export interface AtlasTreeProps {
   describe: (row: TreeRow) => string | null;
   onFocusRow: (row: TreeRow, fromKeyboard: boolean) => void;
   onToggle: (row: TreeRow, open: boolean) => void;
+  /** Loads a folder whose notes are not loaded (a row with `unloaded`). */
+  onLoadFolder?: (row: TreeRow) => void;
   onOpen: (row: TreeRow) => void;
   onPan: (dx: number, dy: number) => void;
   /** Moving DOM focus to `focusId` is asked for by a counter, so re-renders do not steal focus. */
@@ -124,11 +126,13 @@ export function AtlasTree(props: AtlasTreeProps) {
       case 'Enter':
         event.preventDefault();
         if (current.kind === 'note') props.onOpen(current);
+        else if (current.unloaded) props.onLoadFolder?.(current);
         else if (current.expandable) props.onToggle(current, !current.expanded);
         break;
       case ' ':
         event.preventDefault();
         if (current.kind === 'note') props.onFocusRow(current, true);
+        else if (current.unloaded) props.onLoadFolder?.(current);
         else if (current.expandable) props.onToggle(current, !current.expanded);
         break;
     }
@@ -167,7 +171,8 @@ export function AtlasTree(props: AtlasTreeProps) {
           onClick={(event) => {
             event.currentTarget.parentElement?.focus();
             props.onFocusRow(row, false);
-            if (row.expandable) props.onToggle(row, !row.expanded);
+            if (row.unloaded) props.onLoadFolder?.(row);
+            else if (row.expandable) props.onToggle(row, !row.expanded);
           }}
           onDoubleClick={() => {
             if (row.kind === 'note') props.onOpen(row);
@@ -213,15 +218,22 @@ export function AtlasTree(props: AtlasTreeProps) {
           ) : null}
           <span
             className={`min-w-0 flex-1 truncate ${
-              row.kind === 'folder'
-                ? 'text-sm text-fg-muted'
-                : row.kind === 'vault'
-                  ? 'font-semibold'
-                  : ''
+              row.unloaded
+                ? 'text-sm text-fg-subtle italic'
+                : row.kind === 'folder'
+                  ? 'text-sm text-fg-muted'
+                  : row.kind === 'vault'
+                    ? 'font-semibold'
+                    : ''
             }`}
           >
             {row.text}
           </span>
+          {row.unloaded || row.partOf !== undefined ? (
+            <span aria-hidden="true" className="shrink-0 text-xs text-fg-subtle">
+              {row.unloaded ? 'not loaded' : 'partial'}
+            </span>
+          ) : null}
           <Glyphs row={row} />
           <span className="shrink-0 text-xs text-fg-subtle tabular-nums">
             {row.busy ? 'loading…' : row.count.toLocaleString()}

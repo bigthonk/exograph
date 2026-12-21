@@ -1,0 +1,283 @@
+// The selection's supersedes and evidence edges (design spec 8.1, 8.3): read from
+// `links` answers, planned only between notes the filters show, and painted as the
+// spec's table says: evidence 1px dotted, supersedes 1.5px solid with an arrow at the
+// replacement.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { Link, NoteLoc } from '../api/generated';
+import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
+import { noteKey, type PlacedNote } from './layout';
+import { evidenceOf, supersedesAt } from './links';
+import { planFrame, type FrameState } from './lod';
+import { NO_FILTERS, buildScene, buildWorld, type LoadedVault, type Scene } from './model';
+import { drawFrame, type Palette } from './render';
+import { RecordingPath, recordingContext, withPath2D } from './test-helpers';
+
+const VAULTS = ['org', 'team/platform'];
+const viewport = { width: 1280, height: 800 };
+const CHECKSUM = `sha256:${'0'.repeat(64)}`;
+
+function sceneOf(): { scene: Scene; fixture: FixtureWorld } {
+  const fixture = makeFixtureWorld(VAULTS, 200);
+  const loaded: LoadedVault[] = fixture.vaults.map((v) => {
+    const answer = answerFromWorld(fixture, { vault: v.id }, { pageSize: 100_000 });
+    return {
+      id: v.id,
+      folders: answer.vaults[0]?.folders ?? [],
+      sources: answer.vaults[0]?.sources ?? [],
+      edges: [],
+    };
+  });
+  const world = buildWorld(
+    fixture.vaults.map((v) => ({ id: v.id, notes: v.notes.length })),
+    [...fixture.reefs, 'acme/api'],
+  );
+  return { scene: buildScene(world, loaded), fixture };
+}
+
+function notesOf(scene: Scene, vault: string): PlacedNote[] {
+  return [...scene.notes.values()].filter((n) => n.note.vault === vault);
+}
+
+const loc = (note: PlacedNote | { vault: string; path: string }, lineId?: string): NoteLoc => {
+  const at = 'note' in note ? note.note : note;
+  return {
+    vault: at.vault,
+    note: at.path,
+    checksum: CHECKSUM,
+    ...(lineId ? { line_id: lineId, lines: [3, 3] as [number, number] } : {}),
+  };
+};
+
+const supersedes = (from: NoteLoc, to: NoteLoc): Link => ({
+  kind: 'relation',
+  name: 'supersedes',
+  from,
+  to,
+  depth: 1,
+});
+
+const state = (patch: Partial<FrameState> = {}): FrameState => ({
+  selected: null,
+  hovered: null,
+  focusedVault: null,
+  neighbourhood: null,
+  filters: NO_FILTERS,
+  asOf: null,
+  ...patch,
+});
+
+describe('supersedes edges from links', () => {
+  it('run from the replacing note to the replaced one, both ways round the selection', () => {
+    const { scene } = sceneOf();
+    const [a, b, c] = notesOf(scene, 'org');
+    const [d] = notesOf(scene, 'team/platform');
+    if (!a || !b || !c || !d) throw new Error('fixture too small');
+    const links: Link[] = [
+      // a's line replaces a line of b; c's line replaces a line of a; d's line replaces a's.
+      supersedes(loc(a, 'aaaaaaaaaaaa'), loc(b, 'bbbbbbbbbbbb')),
+      supersedes(loc(c, 'cccccccccccc'), loc(a, 'aaaaaaaaaaa2')),
+      supersedes(loc(d, 'dddddddddddd'), loc(a, 'aaaaaaaaaaa3')),
+      // The same pair twice is one edge.
+      supersedes(loc(a, 'aaaaaaaaaaa4'), loc(b, 'bbbbbbbbbbb2')),
+      // Other relations, and a line replacing one of its own note, are not drawn.
+      { kind: 'relation', name: 'depends_on', from: loc(a), to: loc(c), depth: 1 },
+      supersedes(loc(a, 'aaaaaaaaaaa5'), loc(a, 'aaaaaaaaaaa6')),
+    ];
+    const { edges, items } = supersedesAt(scene, a.key, links);
+    expect(edges.map((e) => [e.kind, e.from.key, e.toNote?.key])).toEqual([
+      ['supersedes', a.key, b.key],
+      ['supersedes', c.key, a.key],
+      ['supersedes', d.key, a.key],
+    ]);
+    expect(items.map((i) => [i.direction, noteKey(i.vault, i.note), i.lineId])).toEqual([
+      ['replaces', b.key, 'bbbbbbbbbbbb'],
+      ['replaces', b.key, 'bbbbbbbbbbb2'],
+      ['replaced_by', c.key, 'cccccccccccc'],
+      ['replaced_by', d.key, 'dddddddddddd'],
+    ]);
+    expect(items.every((i) => i.target !== undefined)).toBe(true);
+  });
+
+  it('never leads into a vault the overview did not list, and lists a step not drawn', () => {
+    const { scene } = sceneOf();
+    const [a] = notesOf(scene, 'org');
+    if (!a) throw new Error('fixture too small');
+    const { edges, items } = supersedesAt(scene, a.key, [
+      supersedes(loc({ vault: 'team/secret', path: 'plans.md' }, 'eeeeeeeeeeee'), loc(a, 'a1')),
+      supersedes(loc(a, 'a2'), loc({ vault: 'org', path: 'not-loaded.md' }, 'ffffffffffff')),
+    ]);
+    expect(edges).toEqual([]);
+    expect(items).toEqual([
+      {
+        direction: 'replaces',
+        vault: 'org',
+        note: 'not-loaded.md',
+        lineId: 'ffffffffffff',
+        target: undefined,
+      },
+    ]);
+  });
+});
+
+describe('evidence edges from links', () => {
+  it('run from the line’s note to each note and repository its author had read', () => {
+    const { scene, fixture } = sceneOf();
+    const [a, b] = notesOf(scene, 'org');
+    const [d] = notesOf(scene, 'team/platform');
+    const source = fixture.vaults[0]?.sources[0];
+    if (!a || !b || !d || !source) throw new Error('fixture too small');
+    const from = loc(a, 'aaaaaaaaaaaa');
+    const evidence = (to: Link['to']): Link => ({ kind: 'evidence', from, to, depth: 1 });
+    const { edges, items, notes } = evidenceOf(scene, a.key, [
+      evidence(loc(b)),
+      evidence(loc(d)),
+      evidence(loc(b)),
+      evidence(loc({ vault: 'org', path: source.path })),
+      evidence({ repo: 'acme/api', path: 'src/lib.rs', commit: 'a'.repeat(40), lines: [1, 9] }),
+      evidence({ repo: 'acme/api', commit: 'b'.repeat(40) }),
+      // Never counted or named: a vault the overview did not list.
+      evidence(loc({ vault: 'team/secret', path: 'plans.md' })),
+    ]);
+    expect(notes).toBe(3);
+    expect(
+      items.map((i) => (i.kind === 'note' ? `${i.vault}/${i.note}` : `${i.kind}:${i.repo}`)),
+    ).toEqual([
+      `org/${b.note.path}`,
+      `team/platform/${d.note.path}`,
+      `org/${source.path}`,
+      'code:acme/api',
+      'commit:acme/api',
+    ]);
+    expect(JSON.stringify(items)).not.toContain('secret');
+    // One edge per end: the notes, the source's shelf cell, and the repository's reef.
+    expect(
+      edges.map(
+        (e) =>
+          e.toNote?.key ?? (e.toShelf ? `shelf:${e.toShelf.path}` : `reef:${e.toReef?.repo ?? ''}`),
+      ),
+    ).toEqual([b.key, d.key, `shelf:${source.path}`, 'reef:acme/api']);
+    expect(edges.every((e) => e.kind === 'evidence' && e.from.key === a.key)).toBe(true);
+  });
+
+  it('keeps only the selected note’s own lines', () => {
+    const { scene } = sceneOf();
+    const [a, b] = notesOf(scene, 'org');
+    if (!a || !b) throw new Error('fixture too small');
+    const { edges, notes } = evidenceOf(scene, a.key, [
+      { kind: 'evidence', from: loc(b, 'bbbbbbbbbbbb'), to: loc(a), depth: 1 },
+    ]);
+    expect(edges).toEqual([]);
+    expect(notes).toBe(0);
+  });
+});
+
+describe('the selection’s extra edges', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function extraOf(scene: Scene) {
+    const [a, b] = notesOf(scene, 'org');
+    if (!a || !b) throw new Error('fixture too small');
+    const replaced = supersedesAt(scene, a.key, [
+      supersedes(loc(a, 'aaaaaaaaaaaa'), loc(b, 'bbbbbbbbbbbb')),
+    ]).edges;
+    const read = evidenceOf(scene, a.key, [
+      { kind: 'evidence', from: loc(a, 'aaaaaaaaaaaa'), to: loc(b), depth: 1 },
+    ]).edges;
+    return { a, b, extra: [...replaced, ...read] };
+  }
+
+  it('are planned from zoom 0.35 between notes the filters show, never in the fit view', () => {
+    const { scene } = sceneOf();
+    const { a, b, extra } = extraOf(scene);
+    const camera = { x: a.x, y: a.y, zoom: 0.5 };
+    const plan = planFrame(scene, camera, viewport, state({ selected: a.key, extraEdges: extra }));
+    expect(plan.edges.filter((e) => e.kind === 'supersedes' || e.kind === 'evidence')).toHaveLength(
+      2,
+    );
+    const hidden = planFrame(
+      scene,
+      camera,
+      viewport,
+      state({
+        selected: a.key,
+        extraEdges: extra,
+        filters: { ...NO_FILTERS, folder: b.folder === a.folder ? '\u0000' : a.folder },
+        focusedVault: 'org',
+      }),
+    );
+    expect(hidden.edges.some((e) => e.kind === 'supersedes' || e.kind === 'evidence')).toBe(false);
+    const fit = planFrame(scene, { ...camera, zoom: 0.2 }, viewport, state({ extraEdges: extra }));
+    expect(fit.edges).toEqual([]);
+  });
+
+  it('are painted dotted for evidence and with an arrow at the replacement for supersedes', () => {
+    const { scene } = sceneOf();
+    const { a, b, extra } = extraOf(scene);
+    withPath2D();
+    const recorded = recordingContext();
+    const camera = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, zoom: 0.8 };
+    const s = state({ selected: a.key, extraEdges: extra });
+    drawFrame(recorded.ctx, {
+      plan: planFrame(scene, camera, viewport, s),
+      camera,
+      viewport,
+      dpr: 1,
+      palette: PALETTE,
+      selected: a.key,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses: [],
+      counts: new Map(),
+      reefs: scene.world.reefs,
+      shelves: new Map(),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    // Evidence: round dots, 3px apart on screen.
+    const dashes = recorded.calls
+      .filter((c) => c.name === 'setLineDash')
+      .map((c) => (c.args[0] as number[]).map((n) => Math.round(n * camera.zoom * 100) / 100));
+    expect(dashes).toContainEqual([0.01, 3]);
+    // Supersedes: one filled arrowhead whose tip touches the replacing note's disc.
+    const heads = recorded.calls
+      .filter((c) => c.name === 'fill' && c.args[0] instanceof RecordingPath)
+      .map((c) => c.args[0] as RecordingPath)
+      .filter((p) => p.count('close') === 1 && p.count('lineTo') === 2 && p.count('arc') === 0);
+    expect(heads).toHaveLength(1);
+    const tip = heads[0]?.ops[0]?.args ?? [];
+    const distance = Math.hypot((tip[0] ?? 0) - a.x, (tip[1] ?? 0) - a.y);
+    expect(distance).toBeCloseTo(a.r + 1.5 / camera.zoom, 5);
+  });
+});
+
+const PALETTE: Palette = {
+  sea: '#d7e3e8',
+  land: '#f7f1e4',
+  coast: '#3d5c68',
+  vault: { org: '#3d5163', team: '#0f5f56', person: '#6b3d8f', agent: '#1e4f86' },
+  fg: '#12141a',
+  fgMuted: '#3f4754',
+  fgSubtle: '#545c6a',
+  surface: '#ffffff',
+  line: '#d5dae3',
+  accent: '#4338ca',
+  focus: '#4338ca',
+  edge: {
+    relation: '#3d5163',
+    citation: '#6b5428',
+    anchor: '#0c6a45',
+    evidence: '#5b21b6',
+    supersedes: '#8a4f00',
+  },
+  prov: { stated: '#0c6a45', inferred: '#8a4f00', hunch: '#86198f' },
+  firing: '#0b6e7a',
+  driftChanged: '#8a4f00',
+  danger: '#b4233a',
+  font: 'system-ui',
+};

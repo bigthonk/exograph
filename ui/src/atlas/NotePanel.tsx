@@ -35,6 +35,8 @@ export interface NotePanelProps {
   onNewObservation: () => void;
   onSelect: (key: string) => void;
   onClose: () => void;
+  /** The note's lines and links (NoteLines.tsx), after its relations. */
+  children?: ReactNode;
 }
 
 const DRIFT_INK = {
@@ -233,6 +235,7 @@ export function NotePanel(props: NotePanelProps) {
             </ul>
           </section>
         ) : null}
+        {props.children}
         {props.lineMarks && props.lineMarks.length > 0 ? (
           <section
             aria-labelledby="atlas-legend"

@@ -5,7 +5,7 @@
 import type { Camera, Viewport } from './camera';
 import type { Island, PlacedNote, VaultKind } from './layout';
 import type { FramePlan, Label } from './lod';
-import type { SceneEdge } from './model';
+import type { SceneEdge, SceneEdgeKind } from './model';
 
 export interface Palette {
   sea: string;
@@ -168,6 +168,36 @@ function arc(path: Path2D, from: { x: number; y: number }, to: { x: number; y: n
   const dy = to.y - from.y;
   path.moveTo(from.x, from.y);
   path.quadraticCurveTo(mx - dy * 0.12, my + dx * 0.12, to.x, to.y);
+}
+
+/**
+ * An arrowhead on `arc(from, to)` at its `from` end, pointing at `from` and touching
+ * the disc of radius `r` there.
+ */
+function arrowAtStart(
+  path: Path2D,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  r: number,
+  zoom: number,
+) {
+  // The arc leaves `from` towards its control point (see `arc`).
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const cx = (from.x + to.x) / 2 - dy * 0.12;
+  const cy = (from.y + to.y) / 2 + dx * 0.12;
+  const length = Math.hypot(cx - from.x, cy - from.y);
+  if (length === 0) return;
+  const ux = (cx - from.x) / length;
+  const uy = (cy - from.y) / length;
+  const tipX = from.x + ux * (r + 1.5 / zoom);
+  const tipY = from.y + uy * (r + 1.5 / zoom);
+  const back = 8 / zoom;
+  const wing = 4 / zoom;
+  path.moveTo(tipX, tipY);
+  path.lineTo(tipX + ux * back - uy * wing, tipY + uy * back + ux * wing);
+  path.lineTo(tipX + ux * back + uy * wing, tipY + uy * back - ux * wing);
+  path.closePath();
 }
 
 function drawLabel(
@@ -359,8 +389,13 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const emphasised = new Set<string>();
     if (input.selected) emphasised.add(input.selected);
     if (input.hovered) emphasised.add(input.hovered);
-    const batches = { relation: new Path2D(), citation: new Path2D(), anchor: new Path2D() };
-    const strong = { relation: new Path2D(), citation: new Path2D(), anchor: new Path2D() };
+    const kinds = ['relation', 'citation', 'anchor', 'evidence', 'supersedes'] as const;
+    const paths = () =>
+      Object.fromEntries(kinds.map((k) => [k, new Path2D()])) as Record<SceneEdgeKind, Path2D>;
+    const batches = paths();
+    const strong = paths();
+    // Arrowheads of supersedes edges, at the replacement (spec 8.1).
+    const heads = new Path2D();
     for (const edge of plan.edges) {
       const to = edgeEnd(edge);
       if (!to) continue;
@@ -368,8 +403,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         emphasised.has(edge.from.key) ||
         (edge.toNote !== undefined && emphasised.has(edge.toNote.key));
       arc((isStrong ? strong : batches)[edge.kind], edge.from, to);
+      if (edge.kind === 'supersedes') arrowAtStart(heads, edge.from, to, edge.from.r, zoom);
     }
-    const style = (kind: SceneEdge['kind'], alpha: number) => {
+    const style = (kind: SceneEdgeKind, alpha: number) => {
       ctx.globalAlpha = alpha;
       if (kind === 'relation') {
         ctx.strokeStyle = p.edge.relation;
@@ -381,6 +417,17 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         ctx.lineWidth = 1.25 / zoom;
         ctx.setLineDash([5 / zoom, 4 / zoom]);
         ctx.lineCap = 'butt';
+      } else if (kind === 'evidence') {
+        // 1px dotted: round caps on very short dashes.
+        ctx.strokeStyle = p.edge.evidence;
+        ctx.lineWidth = 1 / zoom;
+        ctx.setLineDash([0.01 / zoom, 3 / zoom]);
+        ctx.lineCap = 'round';
+      } else if (kind === 'supersedes') {
+        ctx.strokeStyle = p.edge.supersedes;
+        ctx.lineWidth = 1.5 / zoom;
+        ctx.setLineDash([]);
+        ctx.lineCap = 'round';
       } else {
         ctx.strokeStyle = p.edge.anchor;
         ctx.lineWidth = 1.5 / zoom;
@@ -388,7 +435,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         ctx.lineCap = 'square';
       }
     };
-    for (const kind of ['relation', 'citation', 'anchor'] as const) {
+    for (const kind of kinds) {
       // The focused vault's edges sit quietly behind; the selection's stand out.
       style(kind, plan.lod >= 2 ? 0.22 : 0.45);
       ctx.stroke(batches[kind]);
@@ -396,6 +443,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.lineWidth *= 1.4;
       ctx.stroke(strong[kind]);
     }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = p.edge.supersedes;
+    ctx.fill(heads);
     ctx.setLineDash([]);
     ctx.lineCap = 'round';
     ctx.globalAlpha = 1;
