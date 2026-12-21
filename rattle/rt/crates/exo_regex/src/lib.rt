@@ -189,6 +189,11 @@ impl Regex {
               Some m ↦ specs.IsBoundary text.now m.start × specs.IsBoundary text.now m.end
             | None ↦ ⊤ ]
         }
+        ensures accepts {
+            elim result [
+              Some m ↦ specs.Accepts self.now.program text.now m.start m.end
+            | None ↦ ⊤ ]
+        }
     {
         self.find_at(text, 0)
     }
@@ -206,6 +211,11 @@ impl Regex {
         ensures boundaries {
             elim result [
               Some m ↦ specs.IsBoundary text.now m.start × specs.IsBoundary text.now m.end
+            | None ↦ ⊤ ]
+        }
+        ensures accepts {
+            elim result [
+              Some m ↦ specs.Accepts self.now.program text.now m.start m.end
             | None ↦ ⊤ ]
         }
     {
@@ -229,6 +239,11 @@ impl Regex {
         ensures boundaries {
             elim result [
               Some m ↦ specs.IsBoundary text.now m.start × specs.IsBoundary text.now m.end
+            | None ↦ ⊤ ]
+        }
+        ensures accepts {
+            elim result [
+              Some m ↦ specs.Accepts self.now.program text.now m.start m.end
             | None ↦ ⊤ ]
         }
     {
