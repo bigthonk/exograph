@@ -1,0 +1,10 @@
+-- The caller decision of src/run_plan.rt: which identity `--as` named.
+
+from Rattle.core.types use option-Option
+from Rattle.exo_cli_rt.types use As, run_plan-CallerFlags
+from RattleGenerated.Prelude use List, None, Some, ℕ
+
+-- The `--as` identity of the flags, or `None` when they are not `As`.
+abbrev pub as_of : run_plan-CallerFlags → option-Option (List ℕ)
+as_of (As a _) = Some a
+as_of _ = None
