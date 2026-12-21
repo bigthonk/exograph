@@ -1,0 +1,192 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Names ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.crate.declarations use str-RefStr-Value
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode, encode_all
+from Rattle.exo_cli_rt.specs.Parse use
+    allowed, claude_code, claude_desktop, client_at, codex, contains_name, cursor, dash_char, dash_chars,
+    dash_to_space, known_client, misses_allowed, misses_client, misses_name, same, texts_of
+from RattleGenerated.Prelude use Bool, List, [], false, true, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length
+from std.List use append_assoc
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub same_true : (a b : List ℕ) → a ≡ b → same a b ≡ true
+same_true a b eq = (text_eq-eq a b).1 eq
+
+pub same_eq : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same_eq a b hit = (text_eq-eq a b).0 hit
+
+pub found_name :
+    (names : List (List ℕ)) (i : ℕ) (name want : List ℕ)
+    → get_elem? names i ≡ some name
+    → same name want ≡ true
+    → contains_name names want ≡ true
+found_name [] _ _ _ found _ = absurd (grind only found)
+found_name (head ∷ rest) zero name want found hit =
+    let named : head ≡ name = grind only found in
+    let matched : same head want ≡ true = rw named hit in
+    grind only matched
+found_name (head ∷ rest) (suc i) name want found hit =
+    let later : contains_name rest want ≡ true = found_name rest i name want found hit in
+    grind only later
+
+pub missed_step :
+    (names : List (List ℕ)) (i : ℕ) (name want : List ℕ)
+    → get_elem? names i ≡ some name
+    → misses_name names want i ≡ true
+    → same name want ≡ false
+    → misses_name names want (suc i) ≡ true
+missed_step [] _ _ _ found _ _ = absurd (grind only found)
+missed_step (head ∷ _) zero name want found _ missed =
+    let named : head ≡ name = grind only found in
+    let head_miss : same head want ≡ false = rw named missed in
+    grind only head_miss
+missed_step (_ ∷ rest) (suc i) name want found earlier missed =
+    let kept : misses_name rest want (suc i) ≡ true =
+      missed_step rest i name want found (grind only earlier) missed in
+    grind only (earlier, kept)
+
+pub missed_all :
+    (names : List (List ℕ)) (want : List ℕ) (i : ℕ)
+    → length names ≤ i
+    → misses_name names want i ≡ true
+    → contains_name names want ≡ false
+missed_all [] _ _ _ _ = refl
+missed_all (_ ∷ _) _ zero past _ = absurd (grind only past)
+missed_all (head ∷ rest) want (suc i) past missed =
+    let head_miss : same head want ≡ false = grind only missed in
+    let rest_miss : misses_name rest want i ≡ true = grind only missed in
+    let rest_past : length rest ≤ i = grind only past in
+    let later : contains_name rest want ≡ false = missed_all rest want i rest_past rest_miss in
+    grind only (head_miss, later)
+
+pub dash_chars_snoc : (done : List ℕ) (c : ℕ) → dash_chars (done ++ [ c ]) ≡ dash_chars done ++ [ dash_char c ]
+dash_chars_snoc [] _ = refl
+dash_chars_snoc (x ∷ xs) c = ap (λ rest. dash_char x ∷ rest) (dash_chars_snoc xs c)
+
+pub encode_all_snoc : (chars : List ℕ) (c : ℕ) → encode_all (chars ++ [ c ]) ≡ encode_all chars ++ encode c
+encode_all_snoc [] _ = grind
+encode_all_snoc (x ∷ xs) c =
+    ap (λ rest. encode x ++ rest) (encode_all_snoc xs c)
+      ∙ sym (append_assoc (encode x) (encode_all xs) (encode c))
+
+pub dash_space : encode 32 ≡ [ 32 ]
+dash_space = encode_ascii (grind)
+
+pub dash_push_space :
+    (done : List ℕ)
+    → encode_all (dash_chars done) ++ encode 32 ≡ encode_all (dash_chars (done ++ [ 45 ]))
+dash_push_space done =
+    let replaced : dash_char 45 ≡ 32 = refl in
+    let grown : dash_chars (done ++ [ 45 ]) ≡ dash_chars done ++ [ 32 ] =
+      dash_chars_snoc done 45 ∙ ap (λ ch. dash_chars done ++ [ ch ]) replaced in
+    ap (λ bytes. encode_all (dash_chars done) ++ bytes) dash_space
+      ∙ sym (encode_all_snoc (dash_chars done) 32)
+      ∙ ap encode_all (sym grown)
+
+pub dash_push_kept :
+    (done : List ℕ) (c : ℕ)
+    → dash_char c ≡ c
+    → encode_all (dash_chars done) ++ encode c ≡ encode_all (dash_chars (done ++ [ c ]))
+dash_push_kept done c kept =
+    let grown : dash_chars (done ++ [ c ]) ≡ dash_chars done ++ [ c ] =
+      dash_chars_snoc done c ∙ ap (λ ch. dash_chars done ++ [ ch ]) kept in
+    sym (encode_all_snoc (dash_chars done) c)
+      ∙ ap encode_all (sym grown)
+
+pub dash_done :
+    (text : List ℕ) (done : List ℕ) (out : List ℕ)
+    → characters_of text ≡ done
+    → out ≡ encode_all (dash_chars done)
+    → out ≡ dash_to_space text
+dash_done text done out all written =
+    written ∙ ap (λ chars. encode_all (dash_chars chars)) (sym all)
+
+pub misses_client_step :
+    (name : List ℕ) (i : ℕ)
+    → misses_client name i ≡ true
+    → same (client_at i) name ≡ false
+    → misses_client name (suc i) ≡ true
+misses_client_step name i earlier missed = grind only (earlier, missed)
+
+pub unknown_of_misses : (name : List ℕ) → misses_client name 4 ≡ true → known_client name ≡ false
+unknown_of_misses name missed = grind only missed
+
+pub same_sym : (a b : List ℕ) → same a b ≡ true → same b a ≡ true
+same_sym a b hit = same_true b a (sym (same_eq a b hit))
+
+pub texts_length : (names : List str-RefStr-Value) → length (texts_of names) ≡ length names
+texts_length [] = refl
+texts_length (_ ∷ rest) = ap suc (texts_length rest)
+
+pub texts_at :
+    (names : List str-RefStr-Value) (i : ℕ) (name : str-RefStr-Value)
+    → get_elem? names i ≡ some name
+    → get_elem? (texts_of names) i ≡ some name.now
+texts_at [] _ _ found = absurd (grind only found)
+texts_at (_ ∷ _) zero _ found = grind only found
+texts_at (_ ∷ rest) (suc i) name found = texts_at rest i name found
+
+pub allowed_hit :
+    (command : List ℕ) (names : List (List ℕ)) (i : ℕ) (name : List ℕ)
+    → get_elem? names i ≡ some name
+    → same command name ≡ true
+    → allowed command names ≡ true
+allowed_hit _ [] _ _ found _ = absurd (grind only found)
+allowed_hit command (head ∷ rest) zero name found hit =
+    let named : head ≡ name = grind only found in
+    grind only (hit, named)
+allowed_hit command (_ ∷ rest) (suc i) name found hit =
+    let later : allowed command rest ≡ true = allowed_hit command rest i name found hit in
+    grind only later
+
+pub misses_allowed_step :
+    (command : List ℕ) (names : List (List ℕ)) (i : ℕ) (name : List ℕ)
+    → get_elem? names i ≡ some name
+    → misses_allowed command names i ≡ true
+    → same command name ≡ false
+    → misses_allowed command names (suc i) ≡ true
+misses_allowed_step _ [] _ _ found _ _ = absurd (grind only found)
+misses_allowed_step command (head ∷ _) zero name found _ missed =
+    let named : head ≡ name = grind only found in
+    let head_miss : same command head ≡ false = rw named missed in
+    grind only head_miss
+misses_allowed_step command (_ ∷ rest) (suc i) name found earlier missed =
+    let kept : misses_allowed command rest (suc i) ≡ true =
+      misses_allowed_step command rest i name found (grind only earlier) missed in
+    grind only (earlier, kept)
+
+pub allowed_miss :
+    (command : List ℕ) (names : List (List ℕ)) (i : ℕ)
+    → length names ≤ i
+    → misses_allowed command names i ≡ true
+    → allowed command names ≡ false
+allowed_miss _ [] _ _ _ = refl
+allowed_miss _ (_ ∷ _) zero past _ = absurd (grind only past)
+allowed_miss command (head ∷ rest) (suc i) past missed =
+    let head_miss : same command head ≡ false = grind only missed in
+    let rest_miss : misses_allowed command rest i ≡ true = grind only missed in
+    let rest_past : length rest ≤ i = grind only past in
+    let later : allowed command rest ≡ false = allowed_miss command rest i rest_past rest_miss in
+    grind only (head_miss, later)
+
+pub drop_none : (args : List (List ℕ)) (at : ℕ) → length args ≤ at → drop at args ≡ []
+drop_none args at past = drop_of_length-le args {i = at} past
+
+pub drop_some :
+    (args : List (List ℕ)) (at : ℕ) (next : List ℕ)
+    → at < length args
+    → get_elem? args at ≡ some next
+    → drop at args ≡ next ∷ drop (at + 1) args
+drop_some args at next inside found =
+    let shown : next ≡ get_or args at [] = grind (found, get_elem?-eq-get_or args [] {n = at} inside) in
+    let step : suc at ≡ at + 1 = grind in
+    drop-eq-get_or-cons args at [] inside
+      ∙ ap (λ item. item ∷ drop (suc at) args) (sym shown)
+      ∙ ap (λ n. next ∷ drop n args) step

@@ -8,6 +8,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::clients::Client;
+use crate::escaped::debug_escaped;
+
+ghost { from native.List use drop };
 
 /// The environment variable a command without `--root` reads, the same name
 /// `exo_config::init::ROOT_ENV` holds. Named here so the parser stays total.
@@ -78,7 +81,14 @@ pub struct Who {
 impl Who {
     /// True when no flag named a caller.
     #[total]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures {
+            result
+                ≡ elim self.now.agent [ | Some _ ↦ false | None ↦ true ]
+                    && elim self.now.as_ [ | Some _ ↦ false | None ↦ true ]
+                    && eqb (length self.now.for_) 0
+        }
+    {
         self.agent.is_none() && self.as_.is_none() && self.for_.is_empty()
     }
 }
@@ -133,7 +143,9 @@ pub enum Command {
 
 /// A copy of `text`.
 #[total]
-fn copy_str(text: &str) -> String {
+fn copy_str(text: &str) -> String
+    ensures { result ≡ text.now }
+{
     let mut out = String::new();
     out.push_str(text);
     out
@@ -141,7 +153,9 @@ fn copy_str(text: &str) -> String {
 
 /// `head`, then `tail`.
 #[total]
-fn cat(head: &str, tail: &str) -> String {
+fn cat(head: &str, tail: &str) -> String
+    ensures { result ≡ head.now ++ tail.now }
+{
     let mut out = String::new();
     out.push_str(head);
     out.push_str(tail);
@@ -150,7 +164,9 @@ fn cat(head: &str, tail: &str) -> String {
 
 /// `head`, `mid`, then `tail`.
 #[total]
-fn cat3(head: &str, mid: &str, tail: &str) -> String {
+fn cat3(head: &str, mid: &str, tail: &str) -> String
+    ensures { result ≡ head.now ++ mid.now ++ tail.now }
+{
     let mut out = String::new();
     out.push_str(head);
     out.push_str(mid);
@@ -162,13 +178,17 @@ fn cat3(head: &str, mid: &str, tail: &str) -> String {
 /// A character is escaped when it is a quote, a backslash, a control, or a
 /// non-ASCII character that `char::is_escaped` names.
 #[total]
-pub fn quote_debug(text: &str) -> String {
+pub fn quote_debug(text: &str) -> String
+    ensures { result ≡ specs.quote_debug text.now }
+{
     let mut out = String::new();
     out.push('"');
     let mut chars = text.chars();
     loop {
         match chars.next() {
-            Some(ch) => push_debug_char(&mut out, ch),
+            Some(ch) => {
+                push_debug_char(&mut out, ch);
+            }
             None => break,
         }
     }
@@ -178,19 +198,25 @@ pub fn quote_debug(text: &str) -> String {
 
 /// One character of a `Debug` string.
 #[total]
-fn push_debug_char(out: &mut String, ch: char) {
+fn push_debug_char(out: &mut String, ch: char)
+    ensures { out.new ≡ out.old ++ specs.quote_char ch }
+{
     if ch == '\0' {
-        out.push_str("\\0");
+        out.push('\\');
+        out.push('0');
     } else if ch == '\t' {
-        out.push_str("\\t");
+        out.push('\\');
+        out.push('t');
     } else if ch == '\n' {
-        out.push_str("\\n");
+        out.push('\\');
+        out.push('n');
     } else if ch == '\r' {
-        out.push_str("\\r");
+        out.push('\\');
+        out.push('r');
     } else if ch == '"' || ch == '\\' {
         out.push('\\');
         out.push(ch);
-    } else if ch.is_ascii_control() || (!ch.is_ascii() && std::char::is_escaped(ch)) {
+    } else if debug_escaped(ch) {
         push_unicode_escape(out, ch);
     } else {
         out.push(ch);
@@ -199,8 +225,12 @@ fn push_debug_char(out: &mut String, ch: char) {
 
 /// `\u{` , the lowercase hex of `ch`, and `}`.
 #[total]
-fn push_unicode_escape(out: &mut String, ch: char) {
-    out.push_str("\\u{");
+fn push_unicode_escape(out: &mut String, ch: char)
+    ensures { out.new ≡ out.old ++ specs.unicode_escape ch }
+{
+    out.push('\\');
+    out.push('u');
+    out.push('{');
     let code = ch as u32;
     let mut shift: u32 = 20;
     let mut started = false;
@@ -218,7 +248,10 @@ fn push_unicode_escape(out: &mut String, ch: char) {
 
 /// One lowercase hex digit.
 #[total]
-fn push_hex_digit(out: &mut String, digit: u8) {
+fn push_hex_digit(out: &mut String, digit: u8)
+    requires { digit < 16 }
+    ensures { out.new ≡ out.old ++ [ specs.digit_char digit ] }
+{
     let ch = match digit {
         0 => '0',
         1 => '1',
@@ -256,13 +289,17 @@ pub fn looks_like_option(arg: &str) -> bool
 
 /// The message for an unknown option. The same flag always gives the same text.
 #[total]
-pub fn unknown_option_message(arg: &str) -> String {
+pub fn unknown_option_message(arg: &str) -> String
+    ensures { result ≡ specs.unknown_option arg.now }
+{
     cat("unknown option ", &quote_debug(arg))
 }
 
 /// The message for an argument that is not an option and is not accepted here.
 #[total]
-pub fn unexpected_argument_message(arg: &str) -> String {
+pub fn unexpected_argument_message(arg: &str) -> String
+    ensures { result ≡ specs.unexpected_argument arg.now }
+{
     cat("unexpected argument ", &quote_debug(arg))
 }
 
@@ -275,6 +312,10 @@ fn value_of(name: &str, inline: &Option<String>, args: &[String], at: &mut usize
         (at.old ≤ at.new)
             × (at.new ≤ at.old + 1)
             × ((at.old ≤ length args.now) → (at.new ≤ length args.now))
+            × elim (specs.value_of name.now inline.now (drop at.old args.now)) [
+                | Err message ↦ (result ≡ Err message) × (at.new ≡ at.old)
+                | Ok got ↦ (result ≡ Ok got.0) × (drop at.new args.now ≡ got.1)
+              ]
     }
 {
     match inline {
@@ -291,7 +332,15 @@ fn value_of(name: &str, inline: &Option<String>, args: &[String], at: &mut usize
 
 /// `Ok` when `command` is one of `commands`; else the flag does not apply.
 #[total]
-fn allowed(flag: &str, command: &str, commands: &[&str]) -> Result<(), String> {
+fn allowed(flag: &str, command: &str, commands: &[&str]) -> Result<(), String>
+    ensures {
+        elim result [
+          | Ok _ ↦ specs.allowed command.now (specs.texts_of commands.now) ≡ true
+          | Err message ↦ (specs.allowed command.now (specs.texts_of commands.now) ≡ false)
+              × (message ≡ specs.does_not_apply flag.now command.now)
+        ]
+    }
+{
     let mut i = 0;
     while i < commands.len() {
         if commands[i] == command {
@@ -304,7 +353,14 @@ fn allowed(flag: &str, command: &str, commands: &[&str]) -> Result<(), String> {
 
 /// A flag that is only a switch was written `--flag=value`.
 #[total]
-fn no_value(flag: &str, inline: &Option<String>) -> Result<(), String> {
+fn no_value(flag: &str, inline: &Option<String>) -> Result<(), String>
+    ensures {
+        elim inline.now [
+          | Some _ ↦ result ≡ Err (specs.takes_no_value flag.now)
+          | None ↦ elim result [ | Ok _ ↦ true ≡ true | Err _ ↦ false ≡ true ]
+        ]
+    }
+{
     match inline {
         Some(_) => Err(cat(flag, " takes no value")),
         None => Ok(()),
@@ -312,7 +368,9 @@ fn no_value(flag: &str, inline: &Option<String>) -> Result<(), String> {
 }
 
 #[total]
-fn client_names() -> String {
+fn client_names() -> String
+    ensures { result ≡ specs.client_names }
+{
     let mut names = String::new();
     let mut i = 0;
     while i < 4 {
@@ -326,7 +384,9 @@ fn client_names() -> String {
 }
 
 #[total]
-fn contains_name(names: &[String], want: &str) -> bool {
+fn contains_name(names: &[String], want: &str) -> bool
+    ensures { result ≡ specs.contains_name names.now want.now }
+{
     let mut i = 0;
     while i < names.len() {
         if names[i] == want {
@@ -368,17 +428,22 @@ pub fn kept_as_positional(command: &str, arg: &str, have_positional: bool) -> bo
 
 /// `credential-issue` shown as `credential issue`.
 #[total]
-fn dash_to_space(text: &str) -> String {
+fn dash_to_space(text: &str) -> String
+    ensures { result ≡ specs.dash_to_space text.now }
+{
     let mut out = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'-' {
-            out.push(' ');
-        } else {
-            out.push(bytes[i] as char);
+    let mut chars = text.chars();
+    loop {
+        match chars.next() {
+            Some(ch) => {
+                if ch == '-' {
+                    out.push(' ');
+                } else {
+                    out.push(ch);
+                }
+            }
+            None => break,
         }
-        i += 1;
     }
     out
 }
@@ -389,7 +454,9 @@ fn dash_to_space(text: &str) -> String {
 /// Total: every argument list returns. An unknown flag is refused with
 /// `unknown_option_message`, so the same flag is always refused the same way.
 #[total]
-pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Command, String> {
+pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Command, String>
+    ensures { specs.Parses args.now default_root result }
+{
     let first = match args.first() {
         Some(first) => first.as_str(),
         None => return Err("no command given".to_string()),

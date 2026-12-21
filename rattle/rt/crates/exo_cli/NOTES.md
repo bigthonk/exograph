@@ -8,7 +8,8 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
 
 | Module | Holds | Proof |
 |---|---|---|
-| `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, and the message helpers | plain Rattle; every function `#[total]` |
+| `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
+| `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
 | `clients.rt` | `Client`, `shell_quote`, and the client registration that talks to the file system | `Client::{name,label,parse}` and `shell_quote` are `#[total]`; the rest is `#[unconfined]` |
 | `fit.rt`, `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | answer fitting, `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's 30 tests | Rust dialect, each test `#[unconfined]` |
@@ -39,9 +40,11 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
    so `--verbose=1` is quoted as `"--verbose=1"`. The same argument always produces the
    same text. The proof of `kept_as_positional` is in `proofs/Lib.antt`.
    `call --root /r -x` is kept as the tool name, as in the twin; `serve --root /r -x`
-   is refused. `parse_args` itself has no `ensures` that names this result. That
-   obligation is open: the refusal is the code path above, and the differential corpus
-   checks the text against the twin.
+   is refused. `parse_args` ensures `specs.Parses args.now default_root result`, and
+   `Parses` is `result ≡ specs.parse_args args default_root`. The reference parser in
+   `specs/Parse.antt` refuses an unknown flag with `unknown_option`, so the proved
+   equality is the unknown-flag rule. `quote_debug` ensures
+   `result ≡ specs.quote_debug text.now`.
 3. **The differential corpus matches the Rust twin.** `differential_parser_matches_the_rust_twin`
    parses 71 argument lists, each with and without the default root `/home/a/exograph`,
    and requires the same `Ok` command or the same error text as `exo_cli::parse_args`.
@@ -52,9 +55,12 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
+   `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
+   `debug_escaped` equals `std::char::is_escaped`, and `quote_debug` of that character
+   equals its `Debug` text.
 
 ## Open goals
 
@@ -71,15 +77,9 @@ which this crate does not state as contracts:
 - `SessionTools::call` serves at most 256 KiB, and no error names the root.
 - `init` on an existing root writes nothing under it.
 
-`parse_args` itself has no `ensures` that names the returned command or the unknown
-option message. The helpers `looks_like_option` and `kept_as_positional` are proved
-against their specs. The command and the error text are compared with the twin on
-the corpus, and the ported tests `commands_parse_as_the_reference_parses_them`,
-`usage_errors_have_the_reference_text` and `no_argument_list_makes_the_parser_panic`
-cover the twin's cases.
-
-`quote_debug` has no `ensures` against `specs.debug.text`. The pin test and the
-differential corpus check the escapes.
+`parse_args` and `quote_debug` are proved against the specs named above. The
+differential corpus and the ported tests still compare the command and the error
+text with the twin.
 
 ## Why the command modules are the Rust dialect
 
@@ -138,10 +138,10 @@ tests check it.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,448 |
-| Tests (`tests.rt` and `differential.rt`) | 1,903 |
-| Specs (`specs/*.antt`) | 37 |
-| Proofs (`proofs/*.antt`) | 89 |
+| Code (`src/*.rt` without tests) | 3,722 |
+| Tests (`tests.rt` and `differential.rt`) | 1,921 |
+| Specs (`specs/*.antt`) | 1,729 |
+| Proofs (`proofs/*.antt`) | 10,618 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
 (`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
@@ -149,10 +149,9 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 16.1 s after
-  the rebase onto main, with Rattle's library already in the disk cache. The first
-  proved build of this crate took 56.8 s.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed, 0 failed. The
-  test itself took 0.7 s. After the rebase the test result was cached.
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.3 s, with
+  Rattle's library already in the disk cache.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 37 passed, 0 failed. The
+  test itself took 4.3 s.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

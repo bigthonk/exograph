@@ -8,18 +8,20 @@
 //! metadata. [`opens`] is the bit that [`crate::phase::next`] reads. Both are
 //! `#[total]`, and so is every reading of the JSON here: the values are `exo_json_rt`'s.
 //!
-//! The contracts tie the classes to the method: `ping` never opens a session,
-//! `Initialize` is only for a request named `initialize`, `Discover` only for one named
-//! `server/discover`, and the version an `Inline` class carries is one of
-//! [`SUPPORTED_VERSIONS`]. That this version is the one in the request's `_meta`, and
-//! that the params passed rmcp's checks, is not in a contract: a clause cannot read an
-//! `exo_json_rt` map's contents (NOTES.md, "Open goals").
+//! Every reading has a contract that names its spec twin in `specs/Lib.antt`, over
+//! `exo_json_rt`'s model of a map (`lookup`), except [`missing_meta`], whose list of
+//! keys only the tests check. So [`classify`]'s contract says exactly which
+//! class a request is in (`specs.request_tag`) and when it opens a session
+//! (`specs.request_opens`), and that the version an `Inline` or `Unsupported` class
+//! carries is the string under `io.modelcontextprotocol/protocolVersion` in the
+//! request's `_meta` (for `Inline`, one the server speaks).
 
 use exo_json_rt::{Map, Value};
 
-use crate::jsonrpc::{lookup, Request};
+use crate::jsonrpc::Request;
 
-ghost { from Rattle.exo_mcp_rt.types use Ping, Initialize, Discover, Inline };
+ghost { from Rattle.exo_mcp_rt.types use Ping, Initialize, Discover, Unsupported, Inline };
+ghost { from Rattle.exo_json_rt.specs use seen, is_some };
 
 /// The protocol versions the server speaks, oldest first.
 pub const SUPPORTED_VERSIONS: [&str; 5] =
@@ -79,29 +81,34 @@ pub enum Opening {
 /// way, in this order.
 #[total]
 pub fn classify(request: &Request) -> Opening
+    ensures class { specs.class_tag result ≡ specs.request_tag request.now }
+    ensures opens_bit { specs.class_opens result ≡ specs.request_opens request.now }
     ensures ping { request.now.method ≡ specs.ping → result ≡ Ping }
     ensures initialize { result ≡ Initialize → request.now.method ≡ specs.initialize }
     ensures discover { result ≡ Discover → request.now.method ≡ specs.discover }
     ensures inline {
         (version : List ℕ) → result ≡ Inline version
-            → specs.Supported version × ¬ (request.now.method ≡ specs.ping)
+            → specs.meta_version request.now.meta ≡ Some version × specs.is_supported version ≡ true
+    }
+    ensures unsupported {
+        (version : List ℕ) → result ≡ Unsupported version
+            → specs.meta_version request.now.meta ≡ Some version
     }
 {
     if request.method.as_str() == "ping" {
         return Opening::Ping;
     }
-    if request.method.as_str() == "initialize" && initialize_params(request).is_some() {
+    if initialize_params(request).is_some() {
         return Opening::Initialize;
     }
-    let missing = missing_meta(&request.meta);
     let version = match meta_version(&request.meta) {
         Some(version) => version,
-        None => return Opening::MissingMeta(missing),
+        None => return Opening::MissingMeta(missing_meta(&request.meta)),
     };
-    if !missing.is_empty() {
-        return Opening::MissingMeta(missing);
+    if !meta_capabilities(&request.meta) {
+        return Opening::MissingMeta(missing_meta(&request.meta));
     }
-    if request.method.as_str() == "server/discover" && is_discover(request) {
+    if is_discover(request) {
         return Opening::Discover;
     }
     if !supported(version) {
@@ -114,9 +121,7 @@ pub fn classify(request: &Request) -> Opening
 /// reads.
 #[total]
 pub fn opens(opening: &Opening) -> bool
-    ensures exactly {
-        (result ≡ true) ↔ (opening.now ≡ Initialize ⊎ ((version : List ℕ) × opening.now ≡ Inline version))
-    }
+    ensures { result ≡ specs.class_opens opening.now }
 {
     match opening {
         Opening::Initialize => true,
@@ -131,7 +136,7 @@ pub fn opens(opening: &Opening) -> bool
 /// Whether the server speaks `version`: one of [`SUPPORTED_VERSIONS`].
 #[total]
 pub fn supported(version: &str) -> bool
-    ensures exactly { (result ≡ true) ↔ specs.Supported version.now }
+    ensures { result ≡ specs.is_supported version.now }
 {
     version == "2024-11-05"
         || version == "2025-03-26"
@@ -154,30 +159,48 @@ pub struct InitializeParams {
 /// The params of an `initialize` request that rmcp reads as one. A request that fails
 /// here is, to rmcp, a request of an unknown method called `initialize`.
 #[total]
-pub fn initialize_params(request: &Request) -> Option<InitializeParams> {
-    if request.method.as_str() != "initialize" {
+pub fn initialize_params(request: &Request) -> Option<InitializeParams>
+    ensures { is_some result ≡ specs.init_ok request.now }
+{
+    if !(request.method.as_str() == "initialize") {
         return None;
     }
     let params = match &request.params {
         Some(params) => params,
         None => return None,
     };
-    for key in ["protocolVersion", "capabilities", "clientInfo"] {
-        if is_repeated(request, key) {
-            return None;
-        }
-    }
-    let version = String::from(text(lookup(params, "protocolVersion"))?);
-    if !capabilities_ok(lookup(params, "capabilities")?) {
+    if is_repeated(request, "protocolVersion")
+        || is_repeated(request, "capabilities")
+        || is_repeated(request, "clientInfo")
+    {
         return None;
     }
-    let client = client_info(lookup(params, "clientInfo")?)?;
-    Some(InitializeParams { version, client })
+    let version = match text(params.get("protocolVersion")) {
+        Some(version) => String::from(version),
+        None => return None,
+    };
+    let capabilities = match params.get("capabilities") {
+        Some(capabilities) => capabilities_ok(capabilities),
+        None => false,
+    };
+    if !capabilities {
+        return None;
+    }
+    let client = match params.get("clientInfo") {
+        Some(client) => client_info(client),
+        None => None,
+    };
+    match client {
+        Some(client) => Some(InitializeParams { version, client }),
+        None => None,
+    }
 }
 
 /// The `protocolVersion` of a request that rmcp reads as `initialize`.
 #[total]
-pub fn initialize_version(request: &Request) -> Option<String> {
+pub fn initialize_version(request: &Request) -> Option<String>
+    ensures { is_some result ≡ specs.init_ok request.now }
+{
     match initialize_params(request) {
         Some(params) => Some(params.version),
         None => None,
@@ -187,8 +210,10 @@ pub fn initialize_version(request: &Request) -> Option<String> {
 /// `server/discover` as rmcp reads it: params that are an object with nothing in it
 /// but `_meta`.
 #[total]
-pub fn is_discover(request: &Request) -> bool {
-    if request.method.as_str() != "server/discover" {
+pub fn is_discover(request: &Request) -> bool
+    ensures { result ≡ specs.discover_ok request.now }
+{
+    if !(request.method.as_str() == "server/discover") {
         return false;
     }
     match &request.params {
@@ -199,7 +224,9 @@ pub fn is_discover(request: &Request) -> bool {
 
 /// Whether `key` is written twice in the request's params.
 #[total]
-pub fn is_repeated(request: &Request, key: &str) -> bool {
+pub fn is_repeated(request: &Request, key: &str) -> bool
+    ensures { result ≡ specs.has_text request.now.repeated key.now }
+{
     for name in request.repeated.as_slice() {
         if name.as_str() == key {
             return true;
@@ -210,8 +237,21 @@ pub fn is_repeated(request: &Request, key: &str) -> bool {
 
 /// `_meta`'s protocol version, when it is a string.
 #[total]
-pub fn meta_version(meta: &Map) -> Option<&str> {
-    text(lookup(meta, META_PROTOCOL_VERSION))
+pub fn meta_version(meta: &Map) -> Option<&str>
+    ensures { seen result ≡ specs.meta_version meta.now }
+{
+    text(meta.get(META_PROTOCOL_VERSION))
+}
+
+/// Whether `_meta` has the client's capabilities, in rmcp's shape.
+#[total]
+pub fn meta_capabilities(meta: &Map) -> bool
+    ensures { result ≡ specs.meta_capabilities meta.now }
+{
+    match meta.get(META_CLIENT_CAPABILITIES) {
+        Some(value) => capabilities_ok(value),
+        None => false,
+    }
 }
 
 /// The keys protocol 2026-07-28 requires in a request's `_meta` that are absent or
@@ -222,11 +262,7 @@ pub fn missing_meta(meta: &Map) -> Vec<&'static str> {
     if meta_version(meta).is_none() {
         missing.push(META_PROTOCOL_VERSION);
     }
-    let capabilities = match lookup(meta, META_CLIENT_CAPABILITIES) {
-        Some(value) => capabilities_ok(value),
-        None => false,
-    };
-    if !capabilities {
+    if !meta_capabilities(meta) {
         missing.push(META_CLIENT_CAPABILITIES);
     }
     missing
@@ -234,13 +270,20 @@ pub fn missing_meta(meta: &Map) -> Vec<&'static str> {
 
 /// What `_meta` says the client is, when it says so in rmcp's shape.
 #[total]
-pub fn meta_client(meta: &Map) -> Option<ClientInfo> {
-    client_info(lookup(meta, META_CLIENT_INFO)?)
+pub fn meta_client(meta: &Map) -> Option<ClientInfo>
+    ensures { is_some result ≡ specs.meta_client_ok meta.now }
+{
+    match meta.get(META_CLIENT_INFO) {
+        Some(value) => client_info(value),
+        None => None,
+    }
 }
 
 /// The text of a string value.
 #[total]
-fn text(value: Option<&Value>) -> Option<&str> {
+fn text(value: Option<&Value>) -> Option<&str>
+    ensures { seen result ≡ specs.text_value (seen value) }
+{
     match value {
         Some(Value::String(found)) => Some(found.as_str()),
         _ => None,
@@ -249,7 +292,9 @@ fn text(value: Option<&Value>) -> Option<&str> {
 
 /// Absent or `null`: what rmcp's optional fields accept besides their shape.
 #[total]
-fn absent(value: Option<&Value>) -> bool {
+fn absent(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.absent (seen value) }
+{
     match value {
         None => true,
         Some(Value::Null) => true,
@@ -258,7 +303,9 @@ fn absent(value: Option<&Value>) -> bool {
 }
 
 #[total]
-fn opt_bool(value: Option<&Value>) -> bool {
+fn opt_bool(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.opt_bool (seen value) }
+{
     match value {
         Some(Value::Bool(_)) => true,
         other => absent(other),
@@ -266,7 +313,9 @@ fn opt_bool(value: Option<&Value>) -> bool {
 }
 
 #[total]
-fn opt_string(value: Option<&Value>) -> bool {
+fn opt_string(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.opt_string (seen value) }
+{
     match value {
         Some(Value::String(_)) => true,
         other => absent(other),
@@ -274,7 +323,9 @@ fn opt_string(value: Option<&Value>) -> bool {
 }
 
 #[total]
-fn opt_object(value: Option<&Value>) -> bool {
+fn opt_object(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.opt_object (seen value) }
+{
     match value {
         Some(Value::Object(_)) => true,
         other => absent(other),
@@ -282,12 +333,24 @@ fn opt_object(value: Option<&Value>) -> bool {
 }
 
 #[total]
-fn is_string_list(value: &Value) -> bool {
-    let items = match value {
-        Value::Array(items) => items,
-        _ => return false,
+fn is_text(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.is_text (seen value) }
+{
+    match value {
+        Some(Value::String(_)) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_string_list(value: &Value) -> bool
+    ensures { result ≡ specs.string_list value.now }
+{
+    let items = match value.as_array() {
+        Some(items) => items,
+        None => return false,
     };
-    for item in items.as_slice() {
+    for item in items {
         if !item.is_string() {
             return false;
         }
@@ -296,12 +359,15 @@ fn is_string_list(value: &Value) -> bool {
 }
 
 #[total]
-fn is_object_of_objects(value: &Value) -> bool {
-    let map = match value {
-        Value::Object(map) => map,
-        _ => return false,
+fn is_object_of_objects(value: &Value) -> bool
+    ensures { result ≡ specs.object_of_objects value.now }
+{
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return false,
     };
-    for inner in map.values() {
+    let values = map.values();
+    for inner in values {
         if !inner.is_object() {
             return false;
         }
@@ -310,7 +376,9 @@ fn is_object_of_objects(value: &Value) -> bool {
 }
 
 #[total]
-fn opt_object_of_objects(value: Option<&Value>) -> bool {
+fn opt_object_of_objects(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.opt_object_of_objects (seen value) }
+{
     match value {
         None => true,
         Some(Value::Null) => true,
@@ -319,93 +387,110 @@ fn opt_object_of_objects(value: Option<&Value>) -> bool {
 }
 
 #[total]
-fn roots_ok(value: Option<&Value>) -> bool {
+fn roots_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.roots_ok (seen value) }
+{
     match value {
-        None => true,
-        Some(Value::Null) => true,
-        Some(Value::Object(map)) => opt_bool(lookup(map, "listChanged")),
-        Some(_) => false,
+        Some(Value::Object(map)) => opt_bool(map.get("listChanged")),
+        other => absent(other),
     }
 }
 
 #[total]
-fn sampling_ok(value: Option<&Value>) -> bool {
+fn sampling_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.sampling_ok (seen value) }
+{
     match value {
-        None => true,
-        Some(Value::Null) => true,
-        Some(Value::Object(map)) => opt_object(lookup(map, "tools")) && opt_object(lookup(map, "context")),
-        Some(_) => false,
+        Some(Value::Object(map)) => opt_object(map.get("tools")) && opt_object(map.get("context")),
+        other => absent(other),
     }
 }
 
 #[total]
-fn form_ok(value: Option<&Value>) -> bool {
+fn form_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.form_ok (seen value) }
+{
     match value {
-        None => true,
-        Some(Value::Null) => true,
-        Some(Value::Object(map)) => opt_bool(lookup(map, "schemaValidation")),
-        Some(_) => false,
+        Some(Value::Object(map)) => opt_bool(map.get("schemaValidation")),
+        other => absent(other),
     }
 }
 
 #[total]
-fn elicitation_ok(value: Option<&Value>) -> bool {
+fn elicitation_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.elicitation_ok (seen value) }
+{
     match value {
-        None => true,
-        Some(Value::Null) => true,
-        Some(Value::Object(map)) => form_ok(lookup(map, "form")) && opt_object(lookup(map, "url")),
-        Some(_) => false,
+        Some(Value::Object(map)) => form_ok(map.get("form")) && opt_object(map.get("url")),
+        other => absent(other),
     }
 }
 
 /// rmcp's `ClientCapabilities`: an object whose known members have their shapes;
 /// anything else in it is kept and not looked at.
 #[total]
-pub fn capabilities_ok(value: &Value) -> bool {
-    let map = match value {
-        Value::Object(map) => map,
-        _ => return false,
+pub fn capabilities_ok(value: &Value) -> bool
+    ensures { result ≡ specs.capabilities_ok value.now }
+{
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return false,
     };
-    opt_object_of_objects(lookup(map, "experimental"))
-        && opt_object_of_objects(lookup(map, "extensions"))
-        && roots_ok(lookup(map, "roots"))
-        && sampling_ok(lookup(map, "sampling"))
-        && elicitation_ok(lookup(map, "elicitation"))
+    opt_object_of_objects(map.get("experimental"))
+        && opt_object_of_objects(map.get("extensions"))
+        && roots_ok(map.get("roots"))
+        && sampling_ok(map.get("sampling"))
+        && elicitation_ok(map.get("elicitation"))
 }
 
 #[total]
-fn icon_ok(value: &Value) -> bool {
-    let map = match value {
-        Value::Object(map) => map,
-        _ => return false,
-    };
-    let src = match lookup(map, "src") {
-        Some(Value::String(_)) => true,
-        _ => false,
-    };
-    let theme = match lookup(map, "theme") {
-        None => true,
-        Some(Value::Null) => true,
+fn theme_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.theme_ok (seen value) }
+{
+    match value {
         Some(Value::String(theme)) => theme.as_str() == "light" || theme.as_str() == "dark",
-        Some(_) => false,
-    };
-    let sizes = match lookup(map, "sizes") {
+        other => absent(other),
+    }
+}
+
+#[total]
+fn sizes_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.sizes_ok (seen value) }
+{
+    match value {
         None => true,
         Some(Value::Null) => true,
         Some(sizes) => is_string_list(sizes),
-    };
-    src && theme && opt_string(lookup(map, "mimeType")) && sizes
+    }
 }
 
 #[total]
-fn icons_ok(value: Option<&Value>) -> bool {
-    let items = match value {
-        None => return true,
-        Some(Value::Null) => return true,
-        Some(Value::Array(items)) => items,
-        Some(_) => return false,
+fn icon_ok(value: &Value) -> bool
+    ensures { result ≡ specs.icon_ok value.now }
+{
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return false,
     };
-    for item in items.as_slice() {
+    is_text(map.get("src"))
+        && theme_ok(map.get("theme"))
+        && opt_string(map.get("mimeType"))
+        && sizes_ok(map.get("sizes"))
+}
+
+#[total]
+fn icons_ok(value: Option<&Value>) -> bool
+    ensures { result ≡ specs.icons_ok (seen value) }
+{
+    let found = match value {
+        Some(found) => found,
+        None => return true,
+    };
+    let items = match found.as_array() {
+        Some(items) => items,
+        None => return absent(value),
+    };
+    for item in items {
         if !icon_ok(item) {
             return false;
         }
@@ -416,17 +501,25 @@ fn icons_ok(value: Option<&Value>) -> bool {
 /// rmcp's `Implementation`: `name` and `version` are strings; `title`, `description`,
 /// `websiteUrl` and `icons` have their shapes when given.
 #[total]
-pub fn client_info(value: &Value) -> Option<ClientInfo> {
-    let map = match value {
-        Value::Object(map) => map,
-        _ => return None,
+pub fn client_info(value: &Value) -> Option<ClientInfo>
+    ensures { is_some result ≡ specs.client_ok value.now }
+{
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => return None,
     };
-    let name = text(lookup(map, "name"))?;
-    let version = text(lookup(map, "version"))?;
-    let rest = opt_string(lookup(map, "title"))
-        && opt_string(lookup(map, "description"))
-        && opt_string(lookup(map, "websiteUrl"))
-        && icons_ok(lookup(map, "icons"));
+    let name = match text(map.get("name")) {
+        Some(name) => name,
+        None => return None,
+    };
+    let version = match text(map.get("version")) {
+        Some(version) => version,
+        None => return None,
+    };
+    let rest = opt_string(map.get("title"))
+        && opt_string(map.get("description"))
+        && opt_string(map.get("websiteUrl"))
+        && icons_ok(map.get("icons"));
     if !rest {
         return None;
     }

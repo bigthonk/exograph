@@ -10,7 +10,7 @@ from Rattle.exo_regex_rt.types use
     hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches, ast-Ast, ast-Ast-list,
     ast-Ast-list-nil, ast-Ast-list-cons, ast-Repetition, ast-Group, Alternation, ast-Repetition::make,
     ast-Group::make, ast-ClassBracketed, make, ast-ClassSetNode, ast-ClassSetItem,
-    ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons
+    ast-ClassSetItem-list, ast-ClassSetItem-list-nil, ast-ClassSetItem-list-cons, parse-Parser
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -124,30 +124,8 @@ mod _ {ℓ} where
   abbrev pub matches_remaining : Remaining (Lifted {ℓ} MatchesStep)
   matches_remaining = record { at_most = matches_left; shrinks = λ before x after step _. step.lower }
 
-abbrev mutual
-  pub ast_size : ast-Ast → ℕ
-  ast_size (ast-Ast.Repetition r) = repetition_size r + 1
-  ast_size (ast-Ast.Group g) = group_size g + 1
-  ast_size (Alternation items) = asts_size items + 1
-  ast_size (ast-Ast.Concat items) = asts_size items + 1
-  ast_size _ = 1
-
-  pub repetition_size : ast-Repetition → ℕ
-  repetition_size (ast-Repetition::make _ _ sub) = ast_size sub
-
-  pub group_size : ast-Group → ℕ
-  group_size (ast-Group::make _ sub) = ast_size sub
-
-  pub asts_size : ast-Ast-list → ℕ
-  asts_size ast-Ast-list-nil = 0
-  asts_size (ast-Ast-list-cons first rest) = ast_size first + asts_size rest
-
--- The same sum over a slice of nodes.
-abbrev pub ast_sizes : List ast-Ast → ℕ
-ast_sizes [] = 0
-ast_sizes (first ∷ rest) = ast_size first + ast_sizes rest
-
--- The nodes of a bracketed class: what the lowering of classes takes apart.
+-- The nodes of a bracketed class: what the lowering of classes takes apart, and what
+-- dropping one does.
 abbrev mutual
   pub bracketed_size : ast-ClassBracketed → ℕ
   bracketed_size (make _ _ set) = node_size set + 1
@@ -165,6 +143,46 @@ abbrev mutual
   items_size ast-ClassSetItem-list-nil = 0
   items_size (ast-ClassSetItem-list-cons first rest) = item_size first + items_size rest
 
+-- The nodes of a syntax tree, classes included: what the lowering takes apart, and
+-- what dropping one does.
+abbrev mutual
+  pub ast_size : ast-Ast → ℕ
+  ast_size (ast-Ast.Repetition r) = repetition_size r + 1
+  ast_size (ast-Ast.Group g) = group_size g + 1
+  ast_size (Alternation items) = asts_size items + 1
+  ast_size (ast-Ast.Concat items) = asts_size items + 1
+  ast_size (ast-Ast.ClassBracketed class) = bracketed_size class + 1
+  ast_size _ = 1
+
+  pub repetition_size : ast-Repetition → ℕ
+  repetition_size (ast-Repetition::make _ _ sub) = ast_size sub + 1
+
+  pub group_size : ast-Group → ℕ
+  group_size (ast-Group::make _ sub) = ast_size sub + 1
+
+  pub asts_size : ast-Ast-list → ℕ
+  asts_size ast-Ast-list-nil = 0
+  asts_size (ast-Ast-list-cons first rest) = ast_size first + asts_size rest
+
+-- The same sum over a slice of nodes.
+abbrev pub ast_sizes : List ast-Ast → ℕ
+ast_sizes [] = 0
+ast_sizes (first ∷ rest) = ast_size first + ast_sizes rest
+
 abbrev pub item_sizes : List ast-ClassSetItem → ℕ
 item_sizes [] = 0
 item_sizes (first ∷ rest) = item_size first + item_sizes rest
+
+-- What every method of the parser does to it: the pattern stays, and the position
+-- never moves back. (That it stays within the pattern is `Parser`'s invariant.)
+abbrev pub Moved : parse-Parser → parse-Parser → Type 0
+Moved old new = (new.chars ≡ old.chars) × (old.pos ≤ new.pos)
+
+-- What the methods that read an item do: when there is a character to read, they move
+-- past it. Every turn of the parser's loops takes one, which is their measure.
+abbrev pub Advances : parse-Parser → parse-Parser → Type 0
+Advances old new = old.pos < length old.chars → old.pos < new.pos
+
+-- What the parser has left to read.
+abbrev pub left : parse-Parser → ℕ
+left p = length p.chars - p.pos

@@ -281,6 +281,24 @@ fn quote_debug_writes_the_twin_escapes() {
     assert!(crate::args::quote_debug("é") == "\"é\"");
 }
 
+/// Every Unicode scalar: `debug_escaped` matches `std::char::is_escaped`, and
+/// `quote_debug` of that one character matches `Debug`.
+#[test]
+#[partial]
+#[unconfined]
+fn debug_escaped_matches_is_escaped_for_every_scalar() {
+    let mut code = 0u32;
+    while code <= 0x10FFFF {
+        if let Some(ch) = char::from_u32(code) {
+            assert!(crate::escaped::debug_escaped(ch) == std::char::is_escaped(ch));
+            let mut text = String::new();
+            text.push(ch);
+            assert!(crate::args::quote_debug(&text) == format!("{:?}", text));
+        }
+        code += 1;
+    }
+}
+
 /// The same unknown flag, refused twice, gives the same message.
 #[test]
 #[partial]

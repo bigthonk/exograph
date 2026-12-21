@@ -2,7 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_regex_rt.crate.given use
+    parse-impl-Parser-bump_space-given, parse-impl-Parser-parse_pattern-given, parse-impl-Parser-parse_decimal-given, parse-impl-Parser-parse_capture_name-given, parse-impl-Parser-parse_flags-given, parse-impl-Parser-maybe_parse_special_word_boundary-given, parse-impl-Parser-parse_hex_digits-given, parse-impl-Parser-parse_hex_brace-given, parse-impl-Parser-parse_unicode_class-given, parse-impl-Parser-parse_class_open-given, parse-impl-Parser-parse_class-given, parse-impl-Parser-bump_if-given, parse-impl-Parser-peek_space-given, parse-impl-Parser-maybe_parse_ascii_class-given, parse-parse_with-given,
     hir-Hir-impl-Drop-drop-size-type, hir-Hir-impl-Clone-clone-size-type,
+    ast-Ast-impl-Drop-drop-size-type, ast-Ast-impl-Clone-clone-size-type, ast-Repetition-impl-Drop-drop-size-type, ast-Repetition-impl-Clone-clone-size-type, ast-Group-impl-Drop-drop-size-type, ast-Group-impl-Clone-clone-size-type, ast-ClassBracketed-impl-Drop-drop-size-type, ast-ClassBracketed-impl-Clone-clone-size-type, ast-ClassSetNode-impl-Drop-drop-size-type, ast-ClassSetNode-impl-Clone-clone-size-type, ast-ClassSetItem-impl-Drop-drop-size-type, ast-ClassSetItem-impl-Clone-clone-size-type,
     hir-impl-Lowering-lower-size-type, hir-impl-Lowering-repetition-size-type,
     hir-impl-Lowering-group-size-type, hir-impl-Lowering-concat-size-type,
     hir-impl-Lowering-alternation-size-type, hir-impl-Lowering-bracketed-size-type,
@@ -19,7 +21,7 @@ from Rattle.exo_regex_rt.crate.given use
     utf8-next_boundary-given, vm-add_thread-given, vm-search-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AllIn, ListBelow, Step, Within, hir_size, sizes, unmarked, unseen
+    AllIn, ListBelow, Moved, Step, Within, left, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from native.List use take
 from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -207,3 +209,143 @@ hir-Hir-impl-Drop-drop-size hir = hir_size hir
 
 abbrev pub hir-Hir-impl-Clone-clone-size {𝓁} : hir-Hir-impl-Clone-clone-size-type {𝓁}
 hir-Hir-impl-Clone-clone-size self = hir_size self.now
+
+-- The syntax tree's node types drop and clone by their sizes.
+abbrev pub ast-Ast-impl-Drop-drop-size {𝓁} : ast-Ast-impl-Drop-drop-size-type {𝓁}
+ast-Ast-impl-Drop-drop-size x = ast_size x
+
+abbrev pub ast-Ast-impl-Clone-clone-size {𝓁} : ast-Ast-impl-Clone-clone-size-type {𝓁}
+ast-Ast-impl-Clone-clone-size self = ast_size self.now
+
+abbrev pub ast-Repetition-impl-Drop-drop-size {𝓁} : ast-Repetition-impl-Drop-drop-size-type {𝓁}
+ast-Repetition-impl-Drop-drop-size x = repetition_size x
+
+abbrev pub ast-Repetition-impl-Clone-clone-size {𝓁} : ast-Repetition-impl-Clone-clone-size-type {𝓁}
+ast-Repetition-impl-Clone-clone-size self = repetition_size self.now
+
+abbrev pub ast-Group-impl-Drop-drop-size {𝓁} : ast-Group-impl-Drop-drop-size-type {𝓁}
+ast-Group-impl-Drop-drop-size x = group_size x
+
+abbrev pub ast-Group-impl-Clone-clone-size {𝓁} : ast-Group-impl-Clone-clone-size-type {𝓁}
+ast-Group-impl-Clone-clone-size self = group_size self.now
+
+abbrev pub ast-ClassBracketed-impl-Drop-drop-size {𝓁} : ast-ClassBracketed-impl-Drop-drop-size-type {𝓁}
+ast-ClassBracketed-impl-Drop-drop-size x = bracketed_size x
+
+abbrev pub ast-ClassBracketed-impl-Clone-clone-size {𝓁} : ast-ClassBracketed-impl-Clone-clone-size-type {𝓁}
+ast-ClassBracketed-impl-Clone-clone-size self = bracketed_size self.now
+
+abbrev pub ast-ClassSetNode-impl-Drop-drop-size {𝓁} : ast-ClassSetNode-impl-Drop-drop-size-type {𝓁}
+ast-ClassSetNode-impl-Drop-drop-size x = node_size x
+
+abbrev pub ast-ClassSetNode-impl-Clone-clone-size {𝓁} : ast-ClassSetNode-impl-Clone-clone-size-type {𝓁}
+ast-ClassSetNode-impl-Clone-clone-size self = node_size self.now
+
+abbrev pub ast-ClassSetItem-impl-Drop-drop-size {𝓁} : ast-ClassSetItem-impl-Drop-drop-size-type {𝓁}
+ast-ClassSetItem-impl-Drop-drop-size x = item_size x
+
+abbrev pub ast-ClassSetItem-impl-Clone-clone-size {𝓁} : ast-ClassSetItem-impl-Clone-clone-size-type {𝓁}
+ast-ClassSetItem-impl-Clone-clone-size self = item_size self.now
+
+
+-- The parser: every loop keeps `Moved` from the call's start, and every turn reads at
+-- least one character, so what is left to read is the measure.
+abbrev pub parse-impl-Parser-bump_space {𝓁} : parse-impl-Parser-bump_space-given {𝓁, _}
+parse-impl-Parser-bump_space = record {
+  skip = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  skip-measure = λ now. left now.self;
+  comment = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars)
+    × (now.self-initial.old.pos ≤ now.self.old.pos);
+  comment-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_pattern {𝓁} : parse-impl-Parser-parse_pattern-given {𝓁, _}
+parse-impl-Parser-parse_pattern = record {
+  items = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  items-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_decimal {𝓁} : parse-impl-Parser-parse_decimal-given {𝓁, _}
+parse-impl-Parser-parse_decimal = record {
+  spaces = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  spaces-measure = λ now. left now.self;
+  digits = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  digits-measure = λ now. left now.self;
+  trailing = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  trailing-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_capture_name {𝓁} : parse-impl-Parser-parse_capture_name-given {𝓁, _}
+parse-impl-Parser-parse_capture_name = record {
+  name = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  name-measure = λ now. left now.self;
+  known = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+}
+
+abbrev pub parse-impl-Parser-parse_flags {𝓁} : parse-impl-Parser-parse_flags-given {𝓁, _}
+parse-impl-Parser-parse_flags = record {
+  flags = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars)
+    × (length now.positions ≡ length now.items);
+  flags-measure = λ now. left now.self;
+  seen = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars)
+    × (length now.positions ≡ length now.items);
+}
+
+abbrev pub parse-impl-Parser-maybe_parse_special_word_boundary {𝓁} : parse-impl-Parser-maybe_parse_special_word_boundary-given {𝓁, _}
+parse-impl-Parser-maybe_parse_special_word_boundary = record {
+  word = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  word-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_hex_digits {𝓁} : parse-impl-Parser-parse_hex_digits-given {𝓁, _}
+parse-impl-Parser-parse_hex_digits = record {
+  digit = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+}
+
+abbrev pub parse-impl-Parser-parse_hex_brace {𝓁} : parse-impl-Parser-parse_hex_brace-given {𝓁, _}
+parse-impl-Parser-parse_hex_brace = record {
+  digit = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  digit-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_unicode_class {𝓁} : parse-impl-Parser-parse_unicode_class-given {𝓁, _}
+parse-impl-Parser-parse_unicode_class = record {
+  name = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  name-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_class_open {𝓁} : parse-impl-Parser-parse_class_open-given {𝓁, _}
+parse-impl-Parser-parse_class_open = record {
+  hyphens = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars)
+    × (now.args.self.old.pos < now.self.old.pos);
+  hyphens-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-parse_class {𝓁} : parse-impl-Parser-parse_class-given {𝓁, _}
+parse-impl-Parser-parse_class = record {
+  members = λ now. Moved now.args.self.old now.self.old × (now.self.old.pos ≤ length now.self.old.chars);
+  members-measure = λ now. left now.self;
+}
+
+abbrev pub parse-impl-Parser-bump_if {𝓁} : parse-impl-Parser-bump_if-given {𝓁, _}
+parse-impl-Parser-bump_if = record {
+  prefix = λ now. (now.self.old ≡ now.args.self.old) × (now.args.self.old.pos + now.count ≤ length now.args.self.old.chars);
+}
+
+abbrev pub parse-impl-Parser-peek_space {𝓁} : parse-impl-Parser-peek_space-given {𝓁, _}
+parse-impl-Parser-peek_space = record {
+  look = λ now. now.index ≤ length now.self.now.chars;
+  look-measure = λ now. length now.self.chars - now.index;
+}
+
+abbrev pub parse-impl-Parser-maybe_parse_ascii_class {𝓁} : parse-impl-Parser-maybe_parse_ascii_class-given {𝓁, _}
+parse-impl-Parser-maybe_parse_ascii_class = record {
+  name = λ now. (now.self.old ≡ now.args.self.old) × (now.index ≤ length now.self.old.chars)
+    × (now.args.self.old.pos < now.index);
+  name-measure = λ now. length now.self.chars - now.index;
+}
+
+abbrev pub parse-parse_with {𝓁} : parse-parse_with-given {𝓁, _}
+parse-parse_with = record {
+  decode = λ _. ⊤;
+}

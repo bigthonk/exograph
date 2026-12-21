@@ -1,12 +1,56 @@
-//! The tests of `//rust/crates/exo_der` (`src/tests.rs`), ported to `src/der.rt`, each
-//! input also checked against exo_der itself; and a sweep of dates through `time`, since
-//! `days_from_civil` is written differently here (NOTES.md). Expected times are from
-//! Python's `calendar.timegm`, as in exo_der.
+//! The tests of `//rust/crates/exo_der` (`src/tests.rs`), run on exo_der_rt, the reader
+//! this crate parses with, most inputs also checked against exo_der itself; and a sweep of
+//! dates through `time`. They were written for this crate's former reader and are kept
+//! for what exo_der_rt's own tests do not cover: every long length byte with every first
+//! length byte, the absolute times of years 0000 and 0001, and the date grid. Expected
+//! times are from Python's `calendar.timegm`, as in exo_der. Every DER failure is
+//! `X509Error::Malformed` here, as in `parse`.
 
 #![dialect(Rust)]
 
 use crate::X509Error;
-use crate::der::{self, Reader, tag};
+use crate::tag;
+use exo_der_rt::Reader;
+
+/// exo_der_rt's helpers, with their errors as `parse` reports them.
+mod der {
+    use crate::X509Error;
+
+    #[partial]
+    pub fn unsigned_integer(v: &[u8]) -> Result<&[u8], X509Error> {
+        exo_der_rt::unsigned_integer(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn small_unsigned(v: &[u8]) -> Result<u64, X509Error> {
+        exo_der_rt::small_unsigned(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn boolean(v: &[u8]) -> Result<bool, X509Error> {
+        exo_der_rt::boolean(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn bit_string_bytes(v: &[u8]) -> Result<&[u8], X509Error> {
+        exo_der_rt::bit_string_bytes(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn bit_string_flags(v: &[u8]) -> Result<&[u8], X509Error> {
+        exo_der_rt::bit_string_flags(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn oid(v: &[u8]) -> Result<&[u8], X509Error> {
+        exo_der_rt::oid(v).map_err(X509Error::from)
+    }
+
+    #[partial]
+    pub fn time(t: u8, v: &[u8]) -> Result<i64, X509Error> {
+        exo_der_rt::time(t, v).map_err(X509Error::from)
+    }
+}
 
 const BAD: X509Error = X509Error::Malformed;
 
@@ -25,7 +69,7 @@ fn read_all(bytes: &[u8]) -> Result<Vec<(u8, Vec<u8>, usize)>, X509Error> {
                 assert_eq!((a.tag, a.value, a.raw), (b.tag, b.value, b.raw));
                 out.push((a.tag, a.value.to_vec(), a.raw.len()));
             }
-            (Err(e), Err(_)) => return Err(e),
+            (Err(e), Err(_)) => return Err(X509Error::from(e)),
             (a, b) => panic!("read {bytes:02x?}: {:?} against {:?}", a.is_ok(), b.is_ok()),
         }
     }
@@ -81,8 +125,9 @@ fn lengths_that_are_not_der_are_refused() {
     for (name, bytes) in cases {
         assert_eq!(read_all(&bytes).map(|_| ()), Err(BAD), "{name}");
     }
-    assert_eq!(Reader::new(&[]).read().map(|_| ()).err(), Some(BAD), "empty");
-    // Every length byte after 0x80 with one to four bytes, each value 0 to 255.
+    assert_eq!(Reader::new(&[]).read().map(|_| ()).err().map(X509Error::from), Some(BAD), "empty");
+    // Length bytes 0x80 (indefinite) to 0x86 (six length bytes), each with every first
+    // length byte; the two readers must agree on all of them.
     for first in 0x80u8..=0x86 {
         for b in 0..=255u8 {
             let mut bytes = vec![0x04, first, b, 0x01, 0x00, 0x00, 0x00];

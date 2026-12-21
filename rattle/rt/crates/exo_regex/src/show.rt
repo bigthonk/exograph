@@ -1,13 +1,15 @@
 #![dialect(Rust)]
-//! `Debug` for [`Hir`] and [`Look`], and `PartialEq` for [`Hir`] and [`Lowered`], written
-//! out as the derives would write them. `Hir` and `Look` are marked `#[total]` so that
-//! total code (the lowering) can drop, clone and compare them; a mark doesn't cover a
-//! derived `Debug`, and a derived `==` on `Hir` would recur through `Box` and `Vec` with
-//! no proof that it ends. Here, in the dialect, these are the loose traits, as they are
-//! in the twin.
+//! `Debug` for [`Hir`], [`Look`] and the syntax tree's node types, and `PartialEq` for
+//! [`Hir`], [`Lowered`] and the node types, written out as the derives would write them.
+//! `Hir`, `Look` and the node types are marked `#[total]` so that total code (the
+//! lowering, the parser) can drop and clone them; a mark doesn't cover a derived `Debug`,
+//! and a derived `==` on a recursive type would recur through `Box` and `Vec` with no
+//! proof that it ends. Here, in the dialect, these are the loose traits, as they are in
+//! the twin.
 
 use std::fmt;
 
+use crate::ast::{Ast, ClassBracketed, ClassSetItem, ClassSetNode, Group, Repetition};
 use crate::hir::{Hir, Look, Lowered};
 
 impl fmt::Debug for Hir {
@@ -110,3 +112,189 @@ impl PartialEq for Lowered {
 }
 
 impl Eq for Lowered {}
+
+impl fmt::Debug for Ast {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ast::Empty => f.write_str("Empty"),
+            Ast::Flags(items) => f.debug_tuple("Flags").field(items).finish(),
+            Ast::Literal(literal) => f.debug_tuple("Literal").field(literal).finish(),
+            Ast::Dot(span) => f.debug_tuple("Dot").field(span).finish(),
+            Ast::Assertion(kind) => f.debug_tuple("Assertion").field(kind).finish(),
+            Ast::ClassPerl(class) => f.debug_tuple("ClassPerl").field(class).finish(),
+            Ast::ClassUnicode(class) => f.debug_tuple("ClassUnicode").field(class).finish(),
+            Ast::ClassBracketed(class) => f.debug_tuple("ClassBracketed").field(class).finish(),
+            Ast::Repetition(repetition) => f.debug_tuple("Repetition").field(repetition).finish(),
+            Ast::Group(group) => f.debug_tuple("Group").field(group).finish(),
+            Ast::Alternation(items) => f.debug_tuple("Alternation").field(items).finish(),
+            Ast::Concat(items) => f.debug_tuple("Concat").field(items).finish(),
+        }
+    }
+}
+
+impl PartialEq for Ast {
+    fn eq(&self, other: &Ast) -> bool {
+        match (self, other) {
+            (Ast::Empty, Ast::Empty) => true,
+            (Ast::Flags(a), Ast::Flags(b)) => a == b,
+            (Ast::Literal(a), Ast::Literal(b)) => a == b,
+            (Ast::Dot(a), Ast::Dot(b)) => a == b,
+            (Ast::Assertion(a), Ast::Assertion(b)) => a == b,
+            (Ast::ClassPerl(a), Ast::ClassPerl(b)) => a == b,
+            (Ast::ClassUnicode(a), Ast::ClassUnicode(b)) => a == b,
+            (Ast::ClassBracketed(a), Ast::ClassBracketed(b)) => a == b,
+            (Ast::Repetition(a), Ast::Repetition(b)) => a == b,
+            (Ast::Group(a), Ast::Group(b)) => a == b,
+            (Ast::Alternation(a), Ast::Alternation(b)) => a == b,
+            (Ast::Concat(a), Ast::Concat(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Ast {}
+
+impl fmt::Debug for Repetition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Repetition")
+            .field("kind", &self.kind)
+            .field("greedy", &self.greedy)
+            .field("ast", &self.ast)
+            .finish()
+    }
+}
+
+impl PartialEq for Repetition {
+    fn eq(&self, other: &Repetition) -> bool {
+        self.kind == other.kind && self.greedy == other.greedy && self.ast == other.ast
+    }
+}
+
+impl Eq for Repetition {}
+
+impl fmt::Debug for Group {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Group")
+            .field("kind", &self.kind)
+            .field("ast", &self.ast)
+            .finish()
+    }
+}
+
+impl PartialEq for Group {
+    fn eq(&self, other: &Group) -> bool {
+        self.kind == other.kind && self.ast == other.ast
+    }
+}
+
+impl Eq for Group {}
+
+impl fmt::Debug for ClassBracketed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClassBracketed")
+            .field("span", &self.span)
+            .field("negated", &self.negated)
+            .field("set", &self.set)
+            .finish()
+    }
+}
+
+impl PartialEq for ClassBracketed {
+    fn eq(&self, other: &ClassBracketed) -> bool {
+        self.span == other.span && self.negated == other.negated && self.set == other.set
+    }
+}
+
+impl Eq for ClassBracketed {}
+
+impl fmt::Debug for ClassSetNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ClassSetNode::Item(item) => f.debug_tuple("Item").field(item).finish(),
+            ClassSetNode::BinaryOp { kind, lhs, rhs } => f
+                .debug_struct("BinaryOp")
+                .field("kind", kind)
+                .field("lhs", lhs)
+                .field("rhs", rhs)
+                .finish(),
+        }
+    }
+}
+
+impl PartialEq for ClassSetNode {
+    fn eq(&self, other: &ClassSetNode) -> bool {
+        match (self, other) {
+            (ClassSetNode::Item(a), ClassSetNode::Item(b)) => a == b,
+            (
+                ClassSetNode::BinaryOp {
+                    kind: a_kind,
+                    lhs: a_lhs,
+                    rhs: a_rhs,
+                },
+                ClassSetNode::BinaryOp {
+                    kind: b_kind,
+                    lhs: b_lhs,
+                    rhs: b_rhs,
+                },
+            ) => a_kind == b_kind && a_lhs == b_lhs && a_rhs == b_rhs,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ClassSetNode {}
+
+impl fmt::Debug for ClassSetItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ClassSetItem::Empty => f.write_str("Empty"),
+            ClassSetItem::Literal(literal) => f.debug_tuple("Literal").field(literal).finish(),
+            ClassSetItem::Range(low, high) => f.debug_tuple("Range").field(low).field(high).finish(),
+            ClassSetItem::Ascii {
+                span,
+                kind,
+                negated,
+            } => f
+                .debug_struct("Ascii")
+                .field("span", span)
+                .field("kind", kind)
+                .field("negated", negated)
+                .finish(),
+            ClassSetItem::Unicode(class) => f.debug_tuple("Unicode").field(class).finish(),
+            ClassSetItem::Perl(class) => f.debug_tuple("Perl").field(class).finish(),
+            ClassSetItem::Bracketed(class) => f.debug_tuple("Bracketed").field(class).finish(),
+            ClassSetItem::Union(items) => f.debug_tuple("Union").field(items).finish(),
+        }
+    }
+}
+
+impl PartialEq for ClassSetItem {
+    fn eq(&self, other: &ClassSetItem) -> bool {
+        match (self, other) {
+            (ClassSetItem::Empty, ClassSetItem::Empty) => true,
+            (ClassSetItem::Literal(a), ClassSetItem::Literal(b)) => a == b,
+            (ClassSetItem::Range(a_low, a_high), ClassSetItem::Range(b_low, b_high)) => {
+                a_low == b_low && a_high == b_high
+            }
+            (
+                ClassSetItem::Ascii {
+                    span: a_span,
+                    kind: a_kind,
+                    negated: a_negated,
+                },
+                ClassSetItem::Ascii {
+                    span: b_span,
+                    kind: b_kind,
+                    negated: b_negated,
+                },
+            ) => a_span == b_span && a_kind == b_kind && a_negated == b_negated,
+            (ClassSetItem::Unicode(a), ClassSetItem::Unicode(b)) => a == b,
+            (ClassSetItem::Perl(a), ClassSetItem::Perl(b)) => a == b,
+            (ClassSetItem::Bracketed(a), ClassSetItem::Bracketed(b)) => a == b,
+            (ClassSetItem::Union(a), ClassSetItem::Union(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ClassSetItem {}

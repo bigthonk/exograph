@@ -90,6 +90,37 @@ fn has_word(words: &str, word: &str) -> bool {
     false
 }
 
+/// One capability line of the advertisement: `ls-refs` (and whether it offers `unborn`),
+/// `fetch`, and `object-format`, which must be `sha1`. Others are read past. Total.
+#[total]
+fn capability(line: &str, caps: &mut Capabilities, ls_refs: &mut bool, fetch: &mut bool) -> Result<(), FetchError>
+    ensures fetch_kept { fetch.old ≡ true → fetch.new ≡ true }
+    ensures ls_refs_kept { ls_refs.old ≡ true → ls_refs.new ≡ true }
+{
+    let (key, value) = match line.split_once('=') {
+        Some((k, v)) => (k, Some(v)),
+        None => (line, None),
+    };
+    if key == "ls-refs" {
+        *ls_refs = true;
+        caps.unborn = match value {
+            Some(v) => has_word(v, "unborn"),
+            None => false,
+        };
+    } else if key == "fetch" {
+        *fetch = true;
+    } else if key == "object-format" {
+        caps.object_format = true;
+        if value != Some("sha1") {
+            return Err(FetchError::Unsupported(
+                "the repository names its objects with SHA-256, and this build reads SHA-1 repositories only"
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Reads the advertisement of `GET info/refs?service=git-upload-pack`: the optional
 /// `# service=` line and flush (smart HTTP), then `version 2` and the capabilities.
 pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError> {
@@ -131,27 +162,7 @@ pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError>
             return Err(too_large("the advertisement has too many lines"));
         }
         lines += 1;
-        let (key, value) = match line.split_once('=') {
-            Some((k, v)) => (k, Some(v)),
-            None => (line, None),
-        };
-        if key == "ls-refs" {
-            ls_refs = true;
-            caps.unborn = match value {
-                Some(v) => has_word(v, "unborn"),
-                None => false,
-            };
-        } else if key == "fetch" {
-            fetch = true;
-        } else if key == "object-format" {
-            caps.object_format = true;
-            if value != Some("sha1") {
-                return Err(FetchError::Unsupported(
-                    "the repository names its objects with SHA-256, and this build reads SHA-1 repositories only"
-                        .to_string(),
-                ));
-            }
-        }
+        capability(line, &mut caps, &mut ls_refs, &mut fetch)?;
     }
     if !ls_refs || !fetch {
         return Err(FetchError::Unsupported(
@@ -163,12 +174,15 @@ pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError>
 
 /// The start of a command request: `command=`, the agent, the object format if the
 /// server lists one, and the delimiter.
-fn command(name: &str, caps: &Capabilities) -> Vec<u8> {
-    let mut out = pkt_line(&format!("command={name}"));
-    out.extend_from_slice(&pkt_line(&format!(
-        "agent={}",
-        crate::http::USER_AGENT.replace(' ', "-")
-    )));
+#[total]
+fn command(name: &str, caps: &Capabilities) -> Vec<u8>
+    ensures { result ≡ specs.command_of name.now caps.now.object_format }
+{
+    let mut line = String::new();
+    line.push_str("command=");
+    line.push_str(name);
+    let mut out = pkt_line(&line);
+    out.extend_from_slice(&pkt_line("agent=git/2.0-(exograph)"));
     if caps.object_format {
         out.extend_from_slice(&pkt_line("object-format=sha1"));
     }
@@ -178,7 +192,10 @@ fn command(name: &str, caps: &Capabilities) -> Vec<u8> {
 
 /// The `ls-refs` request for refs under `prefixes` (and `HEAD`), with symrefs and peeled
 /// tags.
-pub fn ls_refs_request(prefixes: &[&str], caps: &Capabilities) -> Vec<u8> {
+#[total]
+pub fn ls_refs_request(prefixes: &[&str], caps: &Capabilities) -> Vec<u8>
+    ensures { result ≡ specs.ls_refs_of caps.now.object_format caps.now.unborn (specs.bytes_of prefixes.now) }
+{
     let mut out = command("ls-refs", caps);
     out.extend_from_slice(&pkt_line("symrefs"));
     out.extend_from_slice(&pkt_line("peel"));
@@ -190,7 +207,10 @@ pub fn ls_refs_request(prefixes: &[&str], caps: &Capabilities) -> Vec<u8> {
         out.extend_from_slice(&pkt_line("ref-prefix HEAD"));
     }
     for p in prefixes {
-        out.extend_from_slice(&pkt_line(&format!("ref-prefix {p}")));
+        let mut line = String::new();
+        line.push_str("ref-prefix ");
+        line.push_str(p);
+        out.extend_from_slice(&pkt_line(&line));
     }
     out.extend_from_slice(FLUSH);
     out
@@ -215,6 +235,51 @@ pub fn is_prefix(prefix: &str) -> bool
         }
     }
     true
+}
+
+/// One `ls-refs` line: the ref, and the bytes of its name and symref targets, which
+/// count against `max_bytes`. Total.
+#[total]
+fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
+    ensures named {
+        (r : _) → result ≡ Ok r → (0 < length r.0.name) × (length r.0.name ≤ 4096)
+    }
+{
+    let mut words = line.split(' ');
+    let id = words.next().unwrap_or("");
+    let name = words.next().unwrap_or("");
+    let oid = if id == "unborn" {
+        None
+    } else if is_oid(id) {
+        Some(id.to_string())
+    } else {
+        return Err(protocol("an ls-refs line without an object id"));
+    };
+    if !is_listable_name(name) {
+        return Err(protocol("an ls-refs line with a bad ref name"));
+    }
+    let mut bytes: usize = name.len();
+    let mut entry = RemoteRef {
+        name: name.to_string(),
+        oid,
+        symref_target: None,
+        peeled: None,
+    };
+    for attr in words {
+        if let Some(t) = attr.strip_prefix("symref-target:") {
+            if !is_listable_name(t) {
+                return Err(protocol("an ls-refs line with a bad symref target"));
+            }
+            bytes = bytes.saturating_add(t.len());
+            entry.symref_target = Some(t.to_string());
+        } else if let Some(p) = attr.strip_prefix("peeled:") {
+            if !is_oid(p) {
+                return Err(protocol("a peeled id is not an object id"));
+            }
+            entry.peeled = Some(p.to_string());
+        }
+    }
+    Ok((entry, bytes))
 }
 
 /// Reads an `ls-refs` response: one line per ref, then a flush.
@@ -243,41 +308,9 @@ pub fn ls_refs_response_within<R: Read + Drop>(
             return Err(too_large("the server lists too many refs"));
         }
         let line = text(&data)?;
-        let mut words = line.split(' ');
-        let id = words.next().unwrap_or("");
-        let name = words.next().unwrap_or("");
-        let oid = if id == "unborn" {
-            None
-        } else if is_oid(id) {
-            Some(id.to_string())
-        } else {
-            return Err(protocol("an ls-refs line without an object id"));
-        };
-        if !is_listable_name(name) {
-            return Err(protocol("an ls-refs line with a bad ref name"));
-        }
+        let (entry, counted) = ref_line(line)?;
         // The twin adds without a check; the sum is checked against `max_bytes` below.
-        bytes = bytes.saturating_add(name.len());
-        let mut entry = RemoteRef {
-            name: name.to_string(),
-            oid,
-            symref_target: None,
-            peeled: None,
-        };
-        for attr in words {
-            if let Some(t) = attr.strip_prefix("symref-target:") {
-                if !is_listable_name(t) {
-                    return Err(protocol("an ls-refs line with a bad symref target"));
-                }
-                bytes = bytes.saturating_add(t.len());
-                entry.symref_target = Some(t.to_string());
-            } else if let Some(p) = attr.strip_prefix("peeled:") {
-                if !is_oid(p) {
-                    return Err(protocol("a peeled id is not an object id"));
-                }
-                entry.peeled = Some(p.to_string());
-            }
-        }
+        bytes = bytes.saturating_add(counted);
         if bytes > max_bytes {
             return Err(too_large("the server lists too many bytes of ref names"));
         }
@@ -287,15 +320,24 @@ pub fn ls_refs_response_within<R: Read + Drop>(
 
 /// The `fetch` request: the objects `wants` reach and `haves` do not, as one pack with
 /// offset deltas and no progress, negotiation done in one round.
-pub fn fetch_request(wants: &[String], haves: &[String], caps: &Capabilities) -> Vec<u8> {
+#[total]
+pub fn fetch_request(wants: &[String], haves: &[String], caps: &Capabilities) -> Vec<u8>
+    ensures { result ≡ specs.fetch_of caps.now.object_format wants.now haves.now }
+{
     let mut out = command("fetch", caps);
     out.extend_from_slice(&pkt_line("ofs-delta"));
     out.extend_from_slice(&pkt_line("no-progress"));
     for w in wants {
-        out.extend_from_slice(&pkt_line(&format!("want {w}")));
+        let mut line = String::new();
+        line.push_str("want ");
+        line.push_str(w);
+        out.extend_from_slice(&pkt_line(&line));
     }
     for h in haves {
-        out.extend_from_slice(&pkt_line(&format!("have {h}")));
+        let mut line = String::new();
+        line.push_str("have ");
+        line.push_str(h);
+        out.extend_from_slice(&pkt_line(&line));
     }
     out.extend_from_slice(&pkt_line("done"));
     out.extend_from_slice(FLUSH);
@@ -303,6 +345,7 @@ pub fn fetch_request(wants: &[String], haves: &[String], caps: &Capabilities) ->
 }
 
 /// The error for a packfile line that `Demux::step` refused.
+#[total]
 fn step_error(e: StepError, line: &[u8], limit: u64) -> FetchError {
     match e {
         StepError::Unbanded => protocol("a packfile line without a band"),
@@ -331,7 +374,13 @@ pub fn fetch_response<R: Read + Drop, W: Write>(
     sink: &mut W,
     limit: u64,
 ) -> Result<u64, FetchError>
-    ensures { (n : ℕ) → result ≡ Ok n → n ≤ limit }
+    ensures within { (n : ℕ) → result ≡ Ok n → n ≤ limit }
+    ensures sink {
+        (n : ℕ) → result ≡ Ok n
+            → (chunks : List (List ℕ))
+              × specs.Wrote W-Write.write_all_gives sink.old chunks sink.new
+              × (length (specs.concat_all chunks) ≡ n)
+    }
 {
     let mut r = PktReader::new(body);
     let mut other_lines: usize = 0;

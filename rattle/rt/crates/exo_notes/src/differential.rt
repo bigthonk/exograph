@@ -7,8 +7,10 @@ use exo_notes::resolve as twin_resolve;
 use exo_notes::rows as twin_rows;
 use exo_notes::strings::Strings as TwinStrings;
 use exo_notes::text as twin_text;
+use exo_text::run as twin_run;
 
-use crate::bytes::{fnv1a, fnv1a_more, put_u32, put_u64};
+use crate::bytes::{fnv1a, fnv1a_more, get_u64, put_u32, put_u64};
+use crate::run;
 use crate::codes;
 use crate::drift;
 use crate::header::{decode_header, decode_prefix, encode_header, encode_strings, DecodeError, Header, HEADER_LEN};
@@ -2659,4 +2661,662 @@ fn text_agrees_with_the_twin() {
     assert!(crate::text::score_share(1.0, 3.0) == 0.3333);
     assert!(crate::text::score_share(5.0, 3.0) == 1.0);
     assert!(crate::text::score_share(2.0, 0.0) == 1.0);
+}
+
+#[unconfined]
+fn same_ids(ours: &[u64], theirs: &[u64]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        assert!(ours[i] == theirs[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn word_answers_agree(ours: &crate::text::WordIndex, theirs: &twin_text::WordIndex) {
+    assert!(ours.key() == theirs.key());
+    same_ids(&ours.ids(), theirs.ids());
+    assert!(bytes_eq(&ours.encode(), &theirs.encode()));
+    let tokens: [&[u8]; 10] = [
+        b"rate",
+        b"limit",
+        b"limiter",
+        b"title",
+        b"zzz",
+        "école".as_bytes(),
+        "é".as_bytes(),
+        b"",
+        b"pricing",
+        b"ecole",
+    ];
+    let twin_tokens: [&str; 10] = [
+        "rate", "limit", "limiter", "title", "zzz", "école", "é", "", "pricing", "ecole",
+    ];
+    let mut t = 0usize;
+    while t < 10 {
+        same_ids(&ours.holding(tokens[t]), &theirs.holding(twin_tokens[t]));
+        same_ids(
+            &ours.holding_prefix(tokens[t]),
+            &theirs.holding_prefix(twin_tokens[t]),
+        );
+        t += 1;
+    }
+    let phrase = crate::text::tokens(b"rate limiter");
+    let twin_phrase = twin_text::tokens("rate limiter");
+    same_ids(&ours.candidates(&phrase), &theirs.candidates(&twin_phrase));
+    let miss = crate::text::tokens(b"zzz");
+    let twin_miss = twin_text::tokens("zzz");
+    same_ids(&ours.candidates(&miss), &theirs.candidates(&twin_miss));
+    let empty: [Vec<u8>; 0] = [];
+    let twin_empty: [String; 0] = [];
+    same_ids(&ours.candidates(&empty), &theirs.candidates(&twin_empty));
+}
+
+#[unconfined]
+fn word_decode_agrees(bytes: &[u8]) {
+    let ours = crate::text::WordIndex::decode(bytes);
+    let theirs = twin_text::WordIndex::decode(bytes);
+    match (&ours, &theirs) {
+        (None, None) => {}
+        (Some(a), Some(b)) => word_answers_agree(a, b),
+        _ => assert!(false),
+    }
+}
+
+/// The word index, its key, and its answers agree with the twin, including damaged bytes.
+#[test]
+#[unconfined]
+fn word_index_agrees_with_the_twin() {
+    let empty_sums: [[u8; 32]; 0] = [];
+    assert!(crate::text::documents_key(&empty_sums) == twin_text::documents_key(&empty_sums));
+    let mut one = [0u8; 32];
+    one[0] = 1;
+    one[31] = 255;
+    let mut two = [0u8; 32];
+    two[3] = 7;
+    let sums = [one, two];
+    assert!(crate::text::documents_key(&sums) == twin_text::documents_key(&sums));
+    assert!(crate::text::documents_key(&sums) == twin_text::documents_key(&[one, two]));
+
+    let none: [crate::text::WordDoc; 0] = [];
+    let twin_none: [(u64, &str, &str, usize); 0] = [];
+    let empty = crate::text::WordIndex::build(7, &none);
+    let twin_empty_index = twin_text::WordIndex::build(7, &twin_none);
+    word_answers_agree(&empty, &twin_empty_index);
+    word_decode_agrees(&empty.encode());
+
+    let docs = [
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Rate limits".to_vec(),
+            text: b"---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n".to_vec(),
+            front: 3,
+        },
+        crate::text::WordDoc {
+            id: 1,
+            title: b"Pricing".to_vec(),
+            text: b"Rate cards and limits\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 2,
+            title: "École".as_bytes().to_vec(),
+            text: b"nothing here\n".to_vec(),
+            front: 0,
+        },
+    ];
+    let twin_docs: [(u64, &str, &str, usize); 3] = [
+        (0, "Rate limits", "---\ntitle: Rate limits\n---\nThe limiter allows bursts.\n", 3),
+        (1, "Pricing", "Rate cards and limits\n", 0),
+        (2, "École", "nothing here\n", 0),
+    ];
+    let index = crate::text::WordIndex::build(7, &docs);
+    let twin_index = twin_text::WordIndex::build(7, &twin_docs);
+    word_answers_agree(&index, &twin_index);
+    assert!(index.ids().len() == 3);
+    same_ids(&index.holding(b"rate"), &[0, 1]);
+    same_ids(&index.holding(b"title"), &[]);
+    same_ids(&index.holding_prefix(b"limit"), &[0, 1]);
+
+    let bytes = index.encode();
+    assert!(bytes_eq(&bytes, &twin_index.encode()));
+    word_decode_agrees(&bytes);
+    let again = crate::text::WordIndex::decode(&bytes);
+    match again {
+        Some(back) => {
+            assert!(back.key() == 7);
+            assert!(bytes_eq(&back.encode(), &bytes));
+        }
+        None => assert!(false),
+    }
+
+    let n = bytes.len();
+    let mut cut = 0usize;
+    while cut < n {
+        word_decode_agrees(&bytes[..cut]);
+        if 8 <= cut && cut <= bytes.len() {
+            parse_agrees(&bytes[8..cut]);
+        }
+        cut += 1;
+    }
+    let mut at = 0usize;
+    while at < n && at < bytes.len() {
+        let mut flipped = bytes.clone();
+        flipped[at] = flipped[at] ^ 1;
+        word_decode_agrees(&flipped);
+        assert!(8 <= flipped.len());
+        parse_agrees(&flipped[8..]);
+        flipped[at] = bytes[at] ^ 128;
+        word_decode_agrees(&flipped);
+        assert!(8 <= flipped.len());
+        parse_agrees(&flipped[8..]);
+        at += 1;
+    }
+    word_decode_agrees(&[1, 2, 3]);
+    word_decode_agrees(&[]);
+
+    // Damage that keeps the checksums reaches the structural checks.
+    let n = bytes.len();
+    assert!(8 <= n);
+    let run_len = n - 8;
+    let mut at = 0usize;
+    while at < run_len && 8 + at < bytes.len() {
+        let mut damaged = bytes.clone();
+        assert!(8 + at < damaged.len());
+        damaged[8 + at] = damaged[8 + at] ^ 1;
+        resum_word_index(&mut damaged);
+        word_decode_agrees(&damaged);
+        assert!(8 <= damaged.len());
+        parse_agrees(&damaged[8..]);
+        assert!(8 + at < damaged.len() && 8 + at < bytes.len());
+        damaged[8 + at] = bytes[8 + at] ^ 128;
+        resum_word_index(&mut damaged);
+        word_decode_agrees(&damaged);
+        assert!(8 <= damaged.len());
+        parse_agrees(&damaged[8..]);
+        at += 1;
+    }
+
+    // A sound run of another kind, and a sound run that removes a document.
+    let other = run_bytes(1, &[], &[0], b"rate", &[0]);
+    let mut other_file: Vec<u8> = Vec::new();
+    put_u64(&mut other_file, 7);
+    append_all(&mut other_file, &other);
+    word_decode_agrees(&other_file);
+    parse_agrees(&other);
+    assert!(crate::text::WordIndex::decode(&other_file).is_none());
+
+    let removed = run_bytes(crate::text::WORD_KIND, &[1], &[0], b"rate", &[0]);
+    let mut removed_file: Vec<u8> = Vec::new();
+    put_u64(&mut removed_file, 7);
+    append_all(&mut removed_file, &removed);
+    word_decode_agrees(&removed_file);
+    parse_agrees(&removed);
+    assert!(crate::text::WordIndex::decode(&removed_file).is_none());
+
+    // The same document twice: the second `put` drops the first posting.
+    let twice = [
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Rate limits".to_vec(),
+            text: b"The limiter allows bursts.\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Pricing".to_vec(),
+            text: b"Rate cards\n".to_vec(),
+            front: 0,
+        },
+    ];
+    let twin_twice: [(u64, &str, &str, usize); 2] = [
+        (0, "Rate limits", "The limiter allows bursts.\n", 0),
+        (0, "Pricing", "Rate cards\n", 0),
+    ];
+    let rebuilt = crate::text::WordIndex::build(3, &twice);
+    let twin_rebuilt = twin_text::WordIndex::build(3, &twin_twice);
+    word_answers_agree(&rebuilt, &twin_rebuilt);
+    same_ids(&rebuilt.ids(), &[0]);
+    same_ids(&rebuilt.holding(b"limiter"), &[]);
+    same_ids(&rebuilt.holding(b"pricing"), &[0]);
+
+    // Ids that arrive out of order, so the builder inserts in the middle.
+    let ordered = [
+        crate::text::WordDoc {
+            id: 2,
+            title: b"Later".to_vec(),
+            text: b"Rate cards\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 0,
+            title: b"Rate limits".to_vec(),
+            text: b"The limiter allows bursts.\n".to_vec(),
+            front: 0,
+        },
+        crate::text::WordDoc {
+            id: 1,
+            title: b"Pricing".to_vec(),
+            text: b"limits\n".to_vec(),
+            front: 0,
+        },
+    ];
+    let twin_ordered: [(u64, &str, &str, usize); 3] = [
+        (2, "Later", "Rate cards\n", 0),
+        (0, "Rate limits", "The limiter allows bursts.\n", 0),
+        (1, "Pricing", "limits\n", 0),
+    ];
+    let shuffled = crate::text::WordIndex::build(5, &ordered);
+    let twin_shuffled = twin_text::WordIndex::build(5, &twin_ordered);
+    word_answers_agree(&shuffled, &twin_shuffled);
+    same_ids(&shuffled.ids(), &[0, 1, 2]);
+    same_ids(&shuffled.holding(b"rate"), &[0, 2]);
+}
+
+#[unconfined]
+fn append_all(out: &mut Vec<u8>, bytes: &[u8]) {
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i < n && i < bytes.len() {
+        out.push(bytes[i]);
+        i += 1;
+    }
+}
+
+/// Recomputes a run's checksums after damage, so the damage reaches the structural checks.
+#[unconfined]
+fn resum_word_index(file: &mut Vec<u8>) {
+    if file.len() < 8 + run::HEADER_LEN {
+        return;
+    }
+    let mut raw: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < run::HEADER_LEN && 8 + i < file.len() {
+        raw.push(file[8 + i]);
+        i += 1;
+    }
+    assert!(raw.len() == run::HEADER_LEN);
+    let removed_len = match get_u64(&raw, 40) {
+        Some(v) => v as usize,
+        None => return,
+    };
+    let ids_len = match get_u64(&raw, 24) {
+        Some(v) => v as usize,
+        None => return,
+    };
+    let key_count = match get_u64(&raw, 48) {
+        Some(v) => v,
+        None => return,
+    };
+    let keys_len = match get_u64(&raw, 56) {
+        Some(v) => v as usize,
+        None => return,
+    };
+    let postings_len = match get_u64(&raw, 64) {
+        Some(v) => v as usize,
+        None => return,
+    };
+    let table_len = (key_count as usize).saturating_mul(run::ENTRY_LEN);
+    let mut at = 8 + run::HEADER_LEN;
+    let removed = take_part(file, &mut at, removed_len);
+    let ids = take_part(file, &mut at, ids_len);
+    let table = take_part(file, &mut at, table_len);
+    let keys = take_part(file, &mut at, keys_len);
+    let postings = take_part(file, &mut at, postings_len);
+    put_sum(&mut raw, 72, fnv1a(&ids));
+    put_sum(&mut raw, 80, fnv1a(&removed));
+    put_sum(&mut raw, 88, fnv1a_more(fnv1a(&table), &keys));
+    put_sum(&mut raw, 96, fnv1a(&postings));
+    assert!(104 <= raw.len());
+    let head = fnv1a(&raw[..104]);
+    put_sum(&mut raw, 104, head);
+    let mut k = 0usize;
+    while k < run::HEADER_LEN && k < raw.len() && 8 + k < file.len() {
+        file[8 + k] = raw[k];
+        k += 1;
+    }
+}
+
+#[unconfined]
+fn take_part(file: &[u8], at: &mut usize, len: usize) -> Vec<u8> {
+    let start = if *at < file.len() { *at } else { file.len() };
+    let mut end = at.saturating_add(len);
+    if end > file.len() {
+        end = file.len();
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = start;
+    while i < end && i < file.len() {
+        out.push(file[i]);
+        i += 1;
+    }
+    *at = end;
+    out
+}
+
+#[unconfined]
+fn put_sum(raw: &mut Vec<u8>, at: usize, value: u64) {
+    let n = raw.len();
+    assert!(8 <= n && at <= n - 8);
+    let bytes = value.to_le_bytes();
+    raw[at] = bytes[0];
+    raw[at + 1] = bytes[1];
+    raw[at + 2] = bytes[2];
+    raw[at + 3] = bytes[3];
+    raw[at + 4] = bytes[4];
+    raw[at + 5] = bytes[5];
+    raw[at + 6] = bytes[6];
+    raw[at + 7] = bytes[7];
+}
+
+#[unconfined]
+fn run_bytes(kind: u32, removed: &[u64], ids: &[u64], key: &[u8], posted: &[u64]) -> Vec<u8> {
+    let data = run::RunData {
+        kind,
+        removed: copy_u64s(removed),
+        ids: copy_u64s(ids),
+        entries: {
+            let mut entries: Vec<run::Entry> = Vec::new();
+            entries.push(run::Entry {
+                key: key.to_vec(),
+                ids: copy_u64s(posted),
+            });
+            entries
+        },
+    };
+    match run::encode_run(&data) {
+        Ok(bytes) => bytes,
+        Err(_) => Vec::new(),
+    }
+}
+
+#[unconfined]
+fn copy_u64s(ids: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let n = ids.len();
+    let mut i = 0usize;
+    while i < n && i < ids.len() {
+        out.push(ids[i]);
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn native_run_error(e: run::RunError) -> u64 {
+    match e {
+        run::RunError::Truncated => 1,
+        run::RunError::BadMagic => 2,
+        run::RunError::BadVersion => 3,
+        run::RunError::BadHeaderSum => 4,
+        run::RunError::BadLength => 5,
+        run::RunError::BadSum => 6,
+        run::RunError::BadVarint => 7,
+        run::RunError::BadIds => 8,
+        run::RunError::BadTable => 9,
+        run::RunError::BadMembership => 10,
+        run::RunError::NotSorted => 11,
+        run::RunError::TooLarge => 12,
+    }
+}
+
+#[unconfined]
+fn twin_run_error(e: &twin_run::RunError) -> u64 {
+    match e {
+        twin_run::RunError::Truncated => 1,
+        twin_run::RunError::BadMagic => 2,
+        twin_run::RunError::BadVersion => 3,
+        twin_run::RunError::BadHeaderSum => 4,
+        twin_run::RunError::BadLength => 5,
+        twin_run::RunError::BadSum(_) => 6,
+        twin_run::RunError::BadVarint => 7,
+        twin_run::RunError::BadIds(_) => 8,
+        twin_run::RunError::BadTable => 9,
+        twin_run::RunError::BadMembership => 10,
+        twin_run::RunError::NotSorted => 11,
+        twin_run::RunError::TooLarge => 12,
+        twin_run::RunError::KindMismatch => 13,
+    }
+}
+
+#[unconfined]
+fn varint_agrees(value: u64) {
+    let mut ours: Vec<u8> = Vec::new();
+    ours.push(0xAA);
+    run::put_varint(&mut ours, value);
+    let mut theirs: Vec<u8> = Vec::new();
+    theirs.push(0xAA);
+    twin_run::put_varint(&mut theirs, value);
+    assert!(bytes_eq(&ours, &theirs));
+    match (run::get_varint(&ours, 1), twin_run::get_varint(&theirs, 1)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.0 == b.0);
+            assert!(a.1 == b.1);
+            assert!(a.0 == value);
+        }
+        _ => assert!(false),
+    }
+    let cut = &ours[..ours.len() - 1];
+    match (run::get_varint(cut, 1), twin_run::get_varint(cut, 1)) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn varint_refusal_agrees(bytes: &[u8], pos: usize) {
+    match (run::get_varint(bytes, pos), twin_run::get_varint(bytes, pos)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.0 == b.0);
+            assert!(a.1 == b.1);
+        }
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn ids_agree(ids: &[u64]) {
+    let mut ours: Vec<u8> = Vec::new();
+    run::put_ids(&mut ours, ids);
+    let mut theirs: Vec<u8> = Vec::new();
+    twin_run::put_ids(&mut theirs, ids);
+    assert!(bytes_eq(&ours, &theirs));
+    match (
+        run::get_ids(&ours),
+        twin_run::get_ids(&theirs, twin_run::Section::Ids),
+    ) {
+        (Ok(a), Ok(b)) => same_ids(&a, &b),
+        _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn parse_agrees(bytes: &[u8]) {
+    match (run::parse_run(bytes), twin_run::parse_run(bytes)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.kind == b.kind);
+            same_ids(&a.removed, &b.removed);
+            same_ids(&a.ids, &b.ids);
+            assert!(a.entries.len() == b.entries.len());
+            let n = a.entries.len();
+            let mut i = 0usize;
+            while i < n && i < a.entries.len() && i < b.entries.len() {
+                assert!(bytes_eq(&a.entries[i].key, &b.entries[i].0));
+                same_ids(&a.entries[i].ids, &b.entries[i].1);
+                i += 1;
+            }
+            match (run::encode_run(&a), twin_run::encode_run(&b)) {
+                (Ok(x), Ok(y)) => assert!(bytes_eq(&x, &y)),
+                _ => assert!(false),
+            }
+        }
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+}
+
+/// The run codec agrees with `exo_text::run` on varints, id lists, refusals and the builder.
+#[test]
+#[unconfined]
+fn run_codec_agrees_with_the_twin() {
+    let values: [u64; 12] = [
+        0,
+        1,
+        127,
+        128,
+        300,
+        16383,
+        16384,
+        4294967295,
+        72057594037927936,
+        9223372036854775807,
+        9223372036854775808,
+        18446744073709551615,
+    ];
+    let mut v = 0usize;
+    while v < 12 {
+        varint_agrees(values[v]);
+        v += 1;
+    }
+    varint_refusal_agrees(&[0x80, 0x00], 0);
+    varint_refusal_agrees(&[0xFF, 0x80, 0x00], 0);
+    varint_refusal_agrees(&[], 0);
+    varint_refusal_agrees(&[1], 18446744073709551615);
+    let mut eleven: Vec<u8> = Vec::new();
+    let mut e = 0usize;
+    while e < 10 {
+        eleven.push(0xFF);
+        e += 1;
+    }
+    eleven.push(0x01);
+    varint_refusal_agrees(&eleven, 0);
+    let mut too_big: Vec<u8> = Vec::new();
+    let mut t = 0usize;
+    while t < 9 {
+        too_big.push(0xFF);
+        t += 1;
+    }
+    too_big.push(0x02);
+    varint_refusal_agrees(&too_big, 0);
+    let mut max: Vec<u8> = Vec::new();
+    let mut m = 0usize;
+    while m < 9 {
+        max.push(0xFF);
+        m += 1;
+    }
+    max.push(0x01);
+    varint_refusal_agrees(&max, 0);
+
+    ids_agree(&[]);
+    ids_agree(&[0]);
+    ids_agree(&[18446744073709551615]);
+    ids_agree(&[0, 1, 2, 3]);
+    ids_agree(&[5, 1000, 1001, 1099511627776, 18446744073709551614, 18446744073709551615]);
+    ids_agree(&[127, 128, 255, 256]);
+    let mut over: Vec<u8> = Vec::new();
+    run::put_varint(&mut over, 18446744073709551615);
+    run::put_varint(&mut over, 0);
+    match (
+        run::get_ids(&over),
+        twin_run::get_ids(&over, twin_run::Section::Ids),
+    ) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+
+    let good = run_bytes(0, &[], &[1, 2], b"a", &[1]);
+    parse_agrees(&good);
+    let unsorted = run::RunData {
+        kind: 0,
+        removed: Vec::new(),
+        ids: {
+            let mut ids: Vec<u64> = Vec::new();
+            ids.push(2);
+            ids.push(1);
+            ids
+        },
+        entries: {
+            let mut entries: Vec<run::Entry> = Vec::new();
+            entries.push(run::Entry {
+                key: b"a".to_vec(),
+                ids: {
+                    let mut ids: Vec<u64> = Vec::new();
+                    ids.push(1);
+                    ids
+                },
+            });
+            entries
+        },
+    };
+    let twin_unsorted = twin_run::RunData {
+        kind: 0,
+        removed: Vec::new(),
+        ids: vec![2, 1],
+        entries: vec![(b"a".to_vec(), vec![1])],
+    };
+    match (run::encode_run(&unsorted), twin_run::encode_run(&twin_unsorted)) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+    let outside = run::RunData {
+        kind: 0,
+        removed: Vec::new(),
+        ids: {
+            let mut ids: Vec<u64> = Vec::new();
+            ids.push(1);
+            ids.push(2);
+            ids
+        },
+        entries: {
+            let mut entries: Vec<run::Entry> = Vec::new();
+            entries.push(run::Entry {
+                key: b"a".to_vec(),
+                ids: {
+                    let mut ids: Vec<u64> = Vec::new();
+                    ids.push(3);
+                    ids
+                },
+            });
+            entries
+        },
+    };
+    let twin_outside = twin_run::RunData {
+        kind: 0,
+        removed: Vec::new(),
+        ids: vec![1, 2],
+        entries: vec![(b"a".to_vec(), vec![3])],
+    };
+    match (run::encode_run(&outside), twin_run::encode_run(&twin_outside)) {
+        (Err(a), Err(b)) => assert!(native_run_error(a) == twin_run_error(&b)),
+        _ => assert!(false),
+    }
+
+    let mut ours = run::RunBuilder::new(4);
+    ours.post(b"x", 1);
+    ours.post(b"y", 1);
+    ours.post(b"x", 2);
+    ours.put(1);
+    ours.post(b"z", 1);
+    let mut theirs = twin_run::RunBuilder::new(4);
+    theirs.post(b"x", 1);
+    theirs.post(b"y", 1);
+    theirs.post(b"x", 2);
+    theirs.put(1);
+    theirs.post(b"z", 1);
+    let ours_data = ours.data();
+    let theirs_data = theirs.data();
+    assert!(ours_data.kind == theirs_data.kind);
+    same_ids(&ours_data.ids, &theirs_data.ids);
+    same_ids(&ours_data.removed, &theirs_data.removed);
+    assert!(ours_data.entries.len() == theirs_data.entries.len());
+    match (run::encode_run(&ours_data), twin_run::encode_run(&theirs_data)) {
+        (Ok(a), Ok(b)) => {
+            assert!(bytes_eq(&a, &b));
+            parse_agrees(&a);
+        }
+        _ => assert!(false),
+    }
 }

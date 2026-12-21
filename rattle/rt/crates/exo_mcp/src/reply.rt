@@ -65,8 +65,8 @@ pub fn map_to_twin(map: &exo_json_rt::Map) -> Map {
 
 fn map_within(map: &exo_json_rt::Map, depth: usize) -> Map {
     let mut out = Map::new();
-    for (key, value) in map.keys().iter().zip(map.values().iter()) {
-        out.insert(key.clone(), to_twin_within(value, depth));
+    for (key, value) in map.iter() {
+        out.insert(key, to_twin_within(value, depth));
     }
     out
 }

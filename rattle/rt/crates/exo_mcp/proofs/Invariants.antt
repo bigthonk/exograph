@@ -6,9 +6,14 @@ from Rattle.exo_mcp_rt.crate.given use
     frame-skip_string-given,
     frame-skip_value-given,
     frame-take_line-given,
-    jsonrpc-object_keys-given
+    jsonrpc-object_keys-given,
+    jsonrpc-split_params-given,
+    opening-is_repeated-given,
+    opening-is_string_list-given,
+    opening-is_object_of_objects-given,
+    opening-icons_ok-given
 from native.List use length
-from Rattle.exo_mcp_rt.specs use no_nl
+from Rattle.exo_mcp_rt.specs use no_nl, has_text, all_strings, all_objects, all_icons
 from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌, ⊤
 
 abbrev pub frame-skip_space {𝓁} : frame-skip_space-given {𝓁, _}
@@ -42,4 +47,36 @@ abbrev pub jsonrpc-object_keys {𝓁} : jsonrpc-object_keys-given {𝓁, _}
 jsonrpc-object_keys = record {
   loop-i = λ _. ⊤;
   loop-i-measure = λ now. length now.text - now.i;
+}
+
+-- The entries of a map: the iterator's model is the list of entries still to come.
+abbrev pub jsonrpc-split_params {𝓁} : jsonrpc-split_params-given {𝓁, _}
+jsonrpc-split_params = record {
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-key-2 = λ _. ⊤;
+  loop-key-2-measure = λ now. length now.key-iterator;
+  loop-name = λ _. ⊤;
+  loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- Each scan: the answer for the whole list is the answer for what is left of it.
+abbrev pub opening-is_repeated {𝓁} : opening-is_repeated-given {𝓁, _}
+opening-is_repeated = record {
+  loop-name = λ now. has_text now.request.now.repeated now.key.now ≡ has_text now.name-iterator now.key.now;
+}
+
+abbrev pub opening-is_string_list {𝓁} : opening-is_string_list-given {𝓁, _}
+opening-is_string_list = record {
+  loop-item = λ now. all_strings now.items.now ≡ all_strings now.item-iterator;
+}
+
+abbrev pub opening-is_object_of_objects {𝓁} : opening-is_object_of_objects-given {𝓁, _}
+opening-is_object_of_objects = record {
+  loop-inner = λ now. all_objects now.values.now ≡ all_objects now.inner-iterator;
+}
+
+abbrev pub opening-icons_ok {𝓁} : opening-icons_ok-given {𝓁, _}
+opening-icons_ok = record {
+  loop-item = λ now. all_icons now.items.now ≡ all_icons now.item-iterator;
 }

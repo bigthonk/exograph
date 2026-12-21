@@ -4,10 +4,10 @@
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, ltb, true,
-    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌
 from native.List use get_or, length
 from Rattle.exo_smart_rt.types use
-    pktline-Head, pktline-HeadError, pktline-Split, Short, Line, HeadFlush, HeadDelim, HeadEnd, HeadData, NotHex, LengthThree, TooLong,
+    pktline-Head, pktline-HeadError, pktline-Split, pktline-Pkt, Data, Flush, Delim, ResponseEnd, Short, Line, HeadFlush, HeadDelim, HeadEnd, HeadData, NotHex, LengthThree, TooLong,
     sideband-Band, sideband-BandError, PackData, Progress, Fatal, NoBand, UnknownBand
 
 -- One hex digit, either case.
@@ -58,7 +58,7 @@ split_from _ (Ok HeadFlush) = Ok (Line HeadFlush 4)
 split_from _ (Ok HeadDelim) = Ok (Line HeadDelim 4)
 split_from _ (Ok HeadEnd) = Ok (Line HeadEnd 4)
 
-abbrev pub split_of : List ℕ → Result pktline-Split pktline-HeadError
+unfoldable pub split_of : List ℕ → Result pktline-Split pktline-HeadError
 split_of b = cond (ltb (length b) 4) (Ok Short) (split_from (length b) (head_of b))
 
 -- The band of a packfile line: its first byte.
@@ -72,3 +72,32 @@ abbrev pub pack_of : List (List ℕ) → List ℕ
 pack_of [] = []
 pack_of ([] ∷ more) = pack_of more
 pack_of ((b ∷ rest) ∷ more) = cond (eqb b 1) rest [] ++ pack_of more
+
+-- A pkt-line read from a stream: its four length bytes, then its data.
+abbrev pub frame_of : List ℕ → pktline-Pkt → List ℕ
+frame_of h (Data d) = h ++ d
+frame_of h Flush = h
+frame_of h Delim = h
+frame_of h ResponseEnd = h
+
+-- The head that announces a line read.
+abbrev pub head_for : pktline-Pkt → pktline-Head
+head_for (Data d) = HeadData (length d)
+head_for Flush = HeadFlush
+head_for Delim = HeadDelim
+head_for ResponseEnd = HeadEnd
+
+-- The bytes a line read takes in the stream.
+abbrev pub used_of : pktline-Pkt → ℕ
+used_of (Data d) = length d + 4
+used_of Flush = 4
+used_of Delim = 4
+used_of ResponseEnd = 4
+
+-- A line read, with the length bytes `h` it was read with: four of them, and `split_of`
+-- reads its bytes back as exactly this line.
+abbrev pub Framed : List ℕ → pktline-Pkt → Type 0
+Framed h p =
+  (length h ≡ 4)
+  × (split_of (frame_of h p) ≡ Ok (Line (head_for p) (used_of p)))
+  × (length (frame_of h p) ≡ used_of p)

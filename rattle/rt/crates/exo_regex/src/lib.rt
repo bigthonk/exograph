@@ -130,11 +130,13 @@ impl<'h> Match<'h> {
 impl Regex {
     /// Compiles `pattern` with the default flags: case-sensitive, `^` and `$` at the
     /// ends of the text only, Unicode classes.
+    #[total]
     pub fn new(pattern: &str) -> Result<Regex, Error> {
         Regex::with_config(pattern, &Config::default())
     }
 
     /// Compiles `pattern` with the given flags and limits.
+    #[total]
     pub fn with_config(pattern: &str, config: &Config) -> Result<Regex, Error> {
         let Lowered { hir, classes } = lower_with(pattern, config)?;
         let program = match compile::compile(&hir, classes, config.program_limit) {
@@ -148,12 +150,14 @@ impl Regex {
     }
 
     /// The pattern as it was given.
+    #[total]
     pub fn as_str(&self) -> &str {
         self.pattern.as_str()
     }
 
     /// The number of instructions of the compiled program. A search does at most this
     /// much work per character of the text.
+    #[total]
     pub fn program_len(&self) -> usize {
         self.program.insts.len()
     }
@@ -303,6 +307,7 @@ pub struct RegexBuilder {
 }
 
 impl RegexBuilder {
+    #[total]
     pub fn new(pattern: &str) -> RegexBuilder {
         RegexBuilder {
             pattern: pattern.to_string(),
@@ -311,65 +316,76 @@ impl RegexBuilder {
     }
 
     /// The `i` flag.
+    #[total]
     pub fn case_insensitive(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.case_insensitive = yes;
         self
     }
 
     /// The `m` flag.
+    #[total]
     pub fn multi_line(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.multi_line = yes;
         self
     }
 
     /// The `s` flag.
+    #[total]
     pub fn dot_matches_new_line(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.dot_matches_new_line = yes;
         self
     }
 
     /// The `U` flag.
+    #[total]
     pub fn swap_greed(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.swap_greed = yes;
         self
     }
 
     /// The `x` flag.
+    #[total]
     pub fn ignore_whitespace(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.ignore_whitespace = yes;
         self
     }
 
     /// The `u` flag, on by default.
+    #[total]
     pub fn unicode(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.unicode = yes;
         self
     }
 
     /// The `R` flag.
+    #[total]
     pub fn crlf(&mut self, yes: bool) -> &mut RegexBuilder {
         self.config.crlf = yes;
         self
     }
 
     /// [`Config::nest_limit`].
+    #[total]
     pub fn nest_limit(&mut self, limit: u32) -> &mut RegexBuilder {
         self.config.nest_limit = limit;
         self
     }
 
     /// [`Config::program_limit`].
+    #[total]
     pub fn program_limit(&mut self, limit: usize) -> &mut RegexBuilder {
         self.config.program_limit = limit;
         self
     }
 
     /// [`Config::pattern_limit`].
+    #[total]
     pub fn pattern_limit(&mut self, limit: usize) -> &mut RegexBuilder {
         self.config.pattern_limit = limit;
         self
     }
 
+    #[total]
     pub fn build(&self) -> Result<Regex, Error> {
         Regex::with_config(&self.pattern, &self.config)
     }

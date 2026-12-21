@@ -1,17 +1,19 @@
 //! Differential tests: the native crate against its Rust-dialect twin,
-//! `//rust/crates/exo_x509`, and its DER reader against `//rust/crates/exo_der`, on the
-//! same inputs. Both crates derive `Debug` for the same names, so a whole result is
+//! `//rust/crates/exo_x509`, and the DER reader it uses (exo_der_rt) against
+//! `//rust/crates/exo_der`, on the same inputs. Both crates derive `Debug` for the same names, so a whole result is
 //! compared through its `Debug` text: every field of a certificate, or the error.
 //!
-//! Inputs: the 21 certificates of `vectors.rt`, every prefix of each, three changes of
-//! every byte, and a few thousand changes of several bytes from a fixed pseudo-random
-//! sequence; host names and IP addresses against wildcard and plain patterns.
+//! Inputs: the 21 certificates of `vectors.rt`; every prefix and three changes of every
+//! byte of six of them; a few thousand changes of several bytes from a fixed
+//! pseudo-random sequence; host names and IP addresses against wildcard and plain
+//! patterns, and every short name over a few bytes against every other.
 
 #![dialect(Rust)]
 
 use super::unhex;
 use super::vectors::*;
-use crate::der::{self, Reader};
+use exo_der_rt as der;
+use exo_der_rt::Reader;
 use crate::{GeneralName, matches_dns_name, matches_ip, parse, verify_signature};
 
 const ALL: [&str; 21] = [
@@ -255,8 +257,14 @@ fn signatures_verify_as_the_twin_verifies_them() {
 #[partial]
 #[unconfined]
 fn host_names_and_addresses_match_as_the_twin_matches_them() {
-    let patterns: [&[u8]; 16] = [
+    let patterns: [&[u8]; 22] = [
         b"example.test",
+        b"*.Example.TEST",
+        b"*.a.b",
+        b"**.test",
+        b"*x.test",
+        b"a b.test",
+        b"a/b.test",
         b"*.wild.example.test",
         b"*.com",
         b"f*.part.test",
@@ -342,5 +350,53 @@ fn errors_print_as_the_twin_s_do() {
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
         let boxed: Box<dyn std::error::Error> = Box::new(ours);
         assert_eq!(boxed.to_string(), theirs.to_string());
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn context_tags_are_exo_der_s() {
+    assert_eq!(crate::tag::CONTEXT_0, exo_der::tag::context_constructed(0));
+    assert_eq!(crate::tag::CONTEXT_1, exo_der::tag::context_constructed(1));
+    assert_eq!(crate::tag::CONTEXT_2, exo_der::tag::context_constructed(2));
+    assert_eq!(crate::tag::CONTEXT_3, exo_der::tag::context_constructed(3));
+    assert_eq!(crate::tag::PRIMITIVE_1, exo_der::tag::context_primitive(1));
+    assert_eq!(crate::tag::PRIMITIVE_2, exo_der::tag::context_primitive(2));
+    assert_eq!(crate::tag::PRIMITIVE_7, exo_der::tag::context_primitive(7));
+}
+
+/// Every name of at most four bytes over `a`, `B`, `_`, `*`, `.` and `/`, as a pattern and
+/// as a host, against every other. Labels, empty labels, trailing dots, case, wildcards
+/// and a byte that no label may hold all meet in these, and the answers must be the
+/// twin's.
+#[test]
+#[partial]
+#[unconfined]
+fn every_short_name_matches_as_the_twin_matches_it() {
+    let alphabet = [b'a', b'B', b'_', b'*', b'.', b'/'];
+    let mut names: Vec<String> = vec![String::new()];
+    let mut start = 0;
+    for _ in 0..4 {
+        let end = names.len();
+        for i in start..end {
+            for c in alphabet {
+                let mut n = names[i].clone();
+                n.push(c as char);
+                names.push(n);
+            }
+        }
+        start = end;
+    }
+    for p in &names {
+        let ours = [GeneralName::Dns(p.as_bytes())];
+        let theirs = [exo_x509::GeneralName::Dns(p.as_bytes())];
+        for h in &names {
+            assert_eq!(
+                matches_dns_name(&ours, h),
+                exo_x509::matches_dns_name(&theirs, h),
+                "{h:?} against {p:?}"
+            );
+        }
     }
 }

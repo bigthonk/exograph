@@ -6,12 +6,11 @@ rattle_library(
     name = "exo_x509_rt",
     deps = [
         "@rattle//library/std",
-        # Only verify_signature calls these; parsing has its own DER reader (src/der.rt),
-        # since confined code can't call a crate whose root is a .rs file.
-        "//rust/crates/exo_ecdsa",
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_rsa",
-        "//rust/crates/exo_sha512",
+        # parse reads DER with exo_der_rt, and its contracts are stated over its spec;
+        # verify_signature's contract is stated over exo_rsa_rt's and exo_ecdsa_rt's.
+        "//rt/crates/exo_der:exo_der_rt",
+        "//rt/crates/exo_ecdsa:exo_ecdsa_rt",
+        "//rt/crates/exo_rsa:exo_rsa_rt",
     ],
     # The differential tests (src/tests/differential.rt) run the twin and exo_der on the
     # same inputs.

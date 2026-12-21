@@ -3,13 +3,39 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, true, ℕ,
-    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, take, true, ℕ,
+    ◌++◌, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.exo_smart_rt.specs use band_of, pack_of, head_of, head_of4
-from Rattle.exo_smart_rt.crate.needs use pktline-split_pkt-returns-in_err-h-goal, pktline-split_pkt-returns-goal
-from native.List use get_elem?
-from Rattle.exo_smart_rt.types use PackData, Progress
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes, text_eq-eq
+from Rattle.core.specs.Text.Str.Pattern use EndsWith, drop_last
+from Rattle.exo_smart_rt.crate.contracts use ADVERTISEMENT-value
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.exo_smart_rt.crate.contracts use pktline-DELIM-value, pktline-FLUSH-value
+from Rattle.exo_smart_rt.specs use
+    band_of, pack_of, head_of, head_of4, without_nl, ls_refs_of, split_of,
+    nibble, pkt_of, pkt_line_of, command_of, bytes_of, prefix_lines, flush, fetch_of,
+    want_lines, have_lines, ends_nl, Framed, percent_decoded, prepend, escape, after_decoded, Wrote, nothing, another, concat_all, b64
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.std.specs.System.Io.Streams use Writing
+from Rattle.std.specs.System.Io.Memory use AppendsAll
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_smart_rt.crate.needs use
+    pktline-split_pkt-returns-in_err-h-goal, pktline-split_pkt-returns-goal,
+    pktline-split_pkt-returns-then-len-lt4-goal,
+    pktline-hex_byte-returns-goal,
+    pktline-pkt-returns-clause-bytes_are-goal,
+    pktline-pkt_line-returns-goal,
+    pktline-text-returns-clause-shown-goal,
+    protocol-fetch_response-pack-init-goal, protocol-fetch_response-pack-preserved-goal,
+    protocol-ls_refs_request-loop-p-init-goal,
+    http-request_bytes-returns-goal,
+    redirect_base-returns-goal, url-percent_decode-returns-then-i-len-clause-refused-goal, carry_credentials-returns-clause-same_host-goal
+from Rattle.std.contracts use string-String-read-Hidden
+from native.List use get_elem?, length-append, length-drop, take-append-drop
+from Rattle.exo_smart_rt.types use PackData, Progress, HeadFlush, HeadDelim, HeadEnd, HeadData, Line, pktline-Pkt, Data, Flush, Delim, ResponseEnd, Write, Skip
 from std.List use append-nil, append_assoc
 
 -- A band-1 line adds its payload to the pack.
@@ -37,6 +63,7 @@ head_of_elements (x0 ∷ x1 ∷ x2 ∷ []) _ _ _ _ _ _ _ e3 = grind e3
 head_of_elements (x0 ∷ x1 ∷ x2 ∷ x3 ∷ rest) _ _ _ _ e0 e1 e2 e3 = grind (e0, e1, e2, e3)
 
 pub pktline-split_pkt-returns-in_err-h {𝓁} : pktline-split_pkt-returns-in_err-h-goal {𝓁}
+unfolding split_of
 pktline-split_pkt-returns-in_err-h known =
   let same : head_of known.args.bytes.now ≡ head_of4 known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value =
     head_of_elements known.args.bytes.now known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value
@@ -44,6 +71,7 @@ pktline-split_pkt-returns-in_err-h known =
   grind (same, known.decode_head-h.ensures.value, known.in_err-h.is, known.if-len-lt4.is, known.len.ensures.value)
 
 pub pktline-split_pkt-returns {𝓁} : pktline-split_pkt-returns-goal {𝓁}
+unfolding split_of
 pktline-split_pkt-returns known =
   let same : head_of known.args.bytes.now ≡ head_of4 known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value =
     head_of_elements known.args.bytes.now known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value
@@ -67,4 +95,276 @@ pktline-split_pkt-returns known =
       ]
   ]
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip)
+pub pktline-split_pkt-returns-then-len-lt4 {𝓁} : pktline-split_pkt-returns-then-len-lt4-goal {𝓁}
+unfolding split_of
+pktline-split_pkt-returns-then-len-lt4 known = grind (known.if-len-lt4.is, known.len.ensures.value)
+
+-- The bytes a reader keeps for a line are the line that `split_of` reads.
+pub frame_data :
+    (h d : List ℕ)
+    → length h ≡ 4
+    → head_of h ≡ Ok (HeadData (length d))
+    → split_of (h ++ d) ≡ Ok (Line (HeadData (length d)) (length d + 4))
+unfolding split_of
+frame_data [] _ len _ = grind len
+frame_data (_ ∷ []) _ len _ = grind len
+frame_data (_ ∷ _ ∷ []) _ len _ = grind len
+frame_data (_ ∷ _ ∷ _ ∷ []) _ len _ = grind len
+frame_data (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ hd = grind hd
+frame_data (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ len _ = grind len
+
+pub frame_flush : (h : List ℕ) → length h ≡ 4 → head_of h ≡ Ok HeadFlush → split_of h ≡ Ok (Line HeadFlush 4)
+unfolding split_of
+frame_flush h len hd = grind (len, hd)
+
+pub frame_delim : (h : List ℕ) → length h ≡ 4 → head_of h ≡ Ok HeadDelim → split_of h ≡ Ok (Line HeadDelim 4)
+unfolding split_of
+frame_delim h len hd = grind (len, hd)
+
+pub frame_end : (h : List ℕ) → length h ≡ 4 → head_of h ≡ Ok HeadEnd → split_of h ≡ Ok (Line HeadEnd 4)
+unfolding split_of
+frame_end h len hd = grind (len, hd)
+
+pub pktline-hex_byte-returns {𝓁} : pktline-hex_byte-returns-goal {𝓁}
+unfolding nibble
+pktline-hex_byte-returns known = grind
+
+pub pktline-pkt-returns-clause-bytes_are {𝓁} : pktline-pkt-returns-clause-bytes_are-goal {𝓁}
+unfolding pkt_of
+pktline-pkt-returns-clause-bytes_are known =
+  let grown = equal_appends known.extend_from_slice.ensures.value in
+  let same = equal_clones known.args.bytes.now known.extend_from_slice.ensures.value.0 known.extend_from_slice.ensures.value.1 in
+  grind (grown, same, known.hex_byte.ensures.value, known.hex_byte-2.ensures.value, known.hex_byte-3.ensures.value, known.hex_byte-4.ensures.value, known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value, known.push-4.ensures.value, known.with_capacity-out.ensures.value, known.n.is, known.len.ensures.value)
+
+pub pktline-pkt_line-returns {𝓁} : pktline-pkt_line-returns-goal {𝓁}
+unfolding pkt_line_of
+pktline-pkt_line-returns known =
+  let copied = equal_clones known.as_bytes.result.now known.to_vec-data.result known.to_vec-data.ensures.value in
+  grind (copied, known.as_bytes.ensures.same, known.push.ensures.value, known.deref.ensures.value, known.pkt.ensures.bytes_are)
+
+-- A reader's line, with the head it keeps, is framed.
+pub framed_flush : (h : List ℕ) (p : pktline-Pkt) → length h ≡ 4 → head_of h ≡ Ok HeadFlush → p ≡ Flush → Framed h p
+framed_flush h p len hd e = subst (λ q. Framed h q) (sym e) (len, frame_flush h len hd, len)
+
+pub framed_delim : (h : List ℕ) (p : pktline-Pkt) → length h ≡ 4 → head_of h ≡ Ok HeadDelim → p ≡ Delim → Framed h p
+framed_delim h p len hd e = subst (λ q. Framed h q) (sym e) (len, frame_delim h len hd, len)
+
+pub framed_end : (h : List ℕ) (p : pktline-Pkt) → length h ≡ 4 → head_of h ≡ Ok HeadEnd → p ≡ ResponseEnd → Framed h p
+framed_end h p len hd e = subst (λ q. Framed h q) (sym e) (len, frame_end h len hd, len)
+
+pub framed_data :
+    (h d : List ℕ) (n : ℕ) (p : pktline-Pkt)
+    → length h ≡ 4 → head_of h ≡ Ok (HeadData n) → length d ≡ n → p ≡ Data d → Framed h p
+framed_data h d n p len hd dn e =
+  let hd2 : head_of h ≡ Ok (HeadData (length d)) = subst (λ m. head_of h ≡ Ok (HeadData m)) (sym dn) hd in
+  let total : length (h ++ d) ≡ length d + 4 = grind len in
+  subst (λ q. Framed h q) (sym e) (len, frame_data h d len hd2, total)
+
+-- The last byte, read by index, says whether a line ends in a newline.
+pub ends_nl_last : (xs : List ℕ) (v : ℕ) → 0 < length xs → get_elem? xs (length xs - 1) ≡ Some v → ends_nl xs ≡ eqb v 10
+ends_nl_last [] _ pos _ = grind pos
+ends_nl_last (b ∷ []) v _ e = grind e
+ends_nl_last (b ∷ c ∷ rest) v _ e =
+  let e2 : get_elem? (c ∷ rest) (length (c ∷ rest) - 1) ≡ Some v = grind e in
+  ends_nl_last (c ∷ rest) v (grind refl) e2
+
+pub pktline-text-returns-clause-shown {𝓁} : pktline-text-returns-clause-shown-goal {𝓁}
+unfolding without_nl
+pktline-text-returns-clause-shown known line same =
+  let utf : known.in-Ok.field-0.now ≡ known.after-if-n-gt0.line.now = grind (known.from_utf8.ensures.value, known.in-Ok.is) in
+  let eq : line ≡ known.in-Ok.field-0 = grind same in
+  let shown : known.after-if-n-gt0.line.now ≡ without_nl known.args.data.now =
+    elim known.after-if-n-gt0.branch [
+      | inl way ↦
+        let last = ends_nl_last known.args.data.now way.element-data.value (grind (way.if-n-gt0.is, known.len-n.ensures.value)) (grind (way.element-data.is, known.len-n.ensures.value)) in
+        grind (last, way.if-data-eq10.is, way.index-line.ensures.value, way.line-is, known.len-n.ensures.value)
+      | inr way ↦ elim way.not-then-n-gt0.branch [
+        | inl w ↦ grind (w.if-n-gt0.is, way.line-is, known.len-n.ensures.value)
+        | inr w ↦
+          let last = ends_nl_last known.args.data.now w.element-data.value (grind (w.if-n-gt0.is, known.len-n.ensures.value)) (grind (w.element-data.is, known.len-n.ensures.value)) in
+          grind (last, w.if-data-eq10.is, way.line-is, known.len-n.ensures.value)
+      ]
+    ] in
+  let noerr : ¬ (take 4 known.in-Ok.field-0.now ≡ [ 69, 82, 82, 32 ]) = grind (known.strip_prefix.ensures.value, known.in-None.is) in
+  (grind (eq, utf, shown), grind (eq, noerr))
+
+-- One more chunk written, and its `write_all` succeeded.
+pub wrote_more :
+    {W : Type 0} {g : Writing W (Unit {0})} {before middle after : W} {chunks : List (List ℕ)} {chunk : List ℕ} {r : Result (Unit {0}) ℕ}
+    → Wrote g before chunks middle → g middle chunk r after → r ≡ Ok tt → Wrote g before (chunks ++ [ chunk ]) after
+wrote_more {W} {g} {before} {middle} {after} {chunks} {chunk} w gives e =
+  another chunks middle chunk after w (subst (λ x. g middle chunk x after) e gives)
+
+pub wrote_at : {W : Type 0} {g : Writing W (Unit {0})} {before s t : W} {chunks : List (List ℕ)} → Wrote g before chunks s → s ≡ t → Wrote g before chunks t
+wrote_at {W} {g} {before} {s} {t} {chunks} w e = subst (λ x. Wrote g before chunks x) e w
+
+pub concat_all_snoc : (cs : List (List ℕ)) (c : List ℕ) → concat_all (cs ++ [ c ]) ≡ concat_all cs ++ c
+concat_all_snoc [] c = grind (append-nil c)
+concat_all_snoc (d ∷ rest) c = grind (concat_all_snoc rest c, append_assoc d (concat_all rest) c)
+
+-- What `sink` gives a caller whose stream is a `Vec<u8>` (its `write_all` is
+-- `AppendsAll`): the sink ends as it began with the chunks after it, so the count
+-- returned is the number of bytes appended. For a generic stream `Wrote` only says as
+-- much as that stream's own `write_all_gives`.
+pub wrote_appends : {before after : List ℕ} {chunks : List (List ℕ)}
+    → Wrote AppendsAll before chunks after → after ≡ before ++ concat_all chunks
+wrote_appends {before} nothing = sym (append-nil before)
+wrote_appends {before} (another chunks middle chunk after w g) =
+  grind (wrote_appends w, g.1, concat_all_snoc chunks chunk, append_assoc before (concat_all chunks) chunk)
+
+pub protocol-fetch_response-pack-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-fetch_response-pack-init-goal {𝓁}
+protocol-fetch_response-pack-init generics known = (grind, refl, ([], nothing, refl))
+
+pub protocol-fetch_response-pack-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-fetch_response-pack-preserved-goal {𝓁}
+protocol-fetch_response-pack-preserved generics known =
+  let inv = known.pack.invariant in
+  let so_far = inv.2 in
+  let kept : known.borrow-step.new.limit ≡ known.args.limit = known.step.ensures.limit_kept ∙ inv.1 in
+  elim known.match-step-in-Ok.branch [
+    | inl way ↦
+      let isw : known.step.result ≡ Ok Write = grind (known.in-Ok.is, way.in-Write.is) in
+      let wr = known.step.ensures.written isw in
+      let bytes : way.index.result.now ≡ drop 1 known.in-Data-expect-3.field-0 =
+        grind (way.index.ensures.value, way.deref-in-Write.ensures.value) in
+      let line : known.deref-2.result.now ≡ known.in-Data-expect-3.field-0 = grind known.deref-2.ensures.value in
+      let wrote = wrote_at (wrote_more so_far.1 way.write_all.ensures.value way.in-Ok-write_all.is) (sym way.sink-is) in
+      let l1 : length (concat_all (so_far.0 ++ [ way.index.result.now ])) ≡ length (concat_all so_far.0) + length way.index.result.now =
+        ap length (concat_all_snoc so_far.0 way.index.result.now) ∙ length-append (concat_all so_far.0) way.index.result.now in
+      let l2 : length way.index.result.now ≡ length known.in-Data-expect-3.field-0 - 1 =
+        ap length bytes ∙ length-drop 1 known.in-Data-expect-3.field-0 in
+      let l3 : length known.deref-2.result.now ≡ length known.in-Data-expect-3.field-0 = ap length line in
+      let len : length (concat_all (so_far.0 ++ [ way.index.result.now ])) ≡ known.borrow-step.new.written =
+        omega only (l1, l2, l3, so_far.2, wr.1) in
+      (grind (wr.2, inv.1), kept, (so_far.0 ++ [ way.index.result.now ], wrote, len))
+    | inr way ↦
+      let iss : known.step.result ≡ Ok Skip = grind (known.in-Ok.is, way.in-Skip.is) in
+      let sk = known.step.ensures.skipped iss in
+      (grind (sk.1, inv.0), kept, (so_far.0, wrote_at so_far.1 (sym way.sink-is), grind (so_far.2, sk.1)))
+  ]
+
+pub protocol-ls_refs_request-loop-p-init {𝓁} : protocol-ls_refs_request-loop-p-init-goal {𝓁}
+protocol-ls_refs_request-loop-p-init known =
+  let a1 = equal_appends known.extend_from_slice.ensures.value in
+  let a2 = equal_appends known.extend_from_slice-2.ensures.value in
+  elim known.if-unborn.branch [
+    | inl u ↦
+      let a3 = equal_appends u.extend_from_slice-then-unborn.ensures.value in
+      elim known.if-not-is_empty.branch [
+        | inl e ↦
+          let a4 = equal_appends e.extend_from_slice-then-not-is_empty.ensures.value in
+          grind (a1, a2, known.command-out.ensures.value, known.pkt_line.ensures.value, known.pkt_line-2.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.into_iter.ensures.value, known.is_empty.ensures.value, a3, u.if-unborn.is, u.out-is, u.pkt_line-then-unborn.ensures.value, u.deref-then-unborn.ensures.value, a4, e.if-not-is_empty.is, e.out-is, e.pkt_line-then-not-is_empty.ensures.value, e.deref-then-not-is_empty.ensures.value)
+        | inr e ↦ grind (a1, a2, known.command-out.ensures.value, known.pkt_line.ensures.value, known.pkt_line-2.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.into_iter.ensures.value, known.is_empty.ensures.value, a3, u.if-unborn.is, u.out-is, u.pkt_line-then-unborn.ensures.value, u.deref-then-unborn.ensures.value, e.if-not-is_empty.is, e.out-is)
+      ]
+    | inr u ↦
+      elim known.if-not-is_empty.branch [
+        | inl e ↦
+          let a4 = equal_appends e.extend_from_slice-then-not-is_empty.ensures.value in
+          grind (a1, a2, known.command-out.ensures.value, known.pkt_line.ensures.value, known.pkt_line-2.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.into_iter.ensures.value, known.is_empty.ensures.value, u.if-unborn.is, u.out-is, a4, e.if-not-is_empty.is, e.out-is, e.pkt_line-then-not-is_empty.ensures.value, e.deref-then-not-is_empty.ensures.value)
+        | inr e ↦ grind (a1, a2, known.command-out.ensures.value, known.pkt_line.ensures.value, known.pkt_line-2.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.into_iter.ensures.value, known.is_empty.ensures.value, u.if-unborn.is, u.out-is, e.if-not-is_empty.is, e.out-is)
+      ]
+  ]
+
+-- The base64 alphabet is ASCII, so each character is one byte.
+pub b64_ascii : (i : ℕ) → encode (b64 i) ≡ [ b64 i ]
+b64_ascii i = grind refl
+
+-- The list from an index on, when there is an element there.
+pub drop_at : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_at [] i x e = grind e
+drop_at (y ∷ rest) zero x e = grind e
+drop_at (y ∷ rest) (suc i) x e = grind (drop_at rest i x (grind e))
+
+pub drop_past : (xs : List ℕ) (i : ℕ) → length xs ≤ i → drop i xs ≡ []
+drop_past [] i _ = grind refl
+drop_past (y ∷ rest) zero le = grind le
+drop_past (y ∷ rest) (suc i) le = grind (drop_past rest i (grind le))
+
+pub http-request_bytes-returns {𝓁} : http-request_bytes-returns-goal {𝓁}
+http-request_bytes-returns known =
+  elim known.after-match-body.branch [
+    | inl way ↦ grind (known.new-head.ensures.value, known.push_str.ensures.value, known.push_str-2.ensures.value, known.push_str-3.ensures.value, known.push_str-4.ensures.value, known.push_str-5.ensures.value, known.push_str-6.ensures.value, known.push_str-7.ensures.value, known.push_str-8.ensures.value, known.push_str-9.ensures.value, known.host_header.ensures.value, known.deref.ensures.value, known.push_auth.ensures.value, known.push_body_type.ensures.value, known.into_bytes-all.ensures.value, equal_appends way.extend_from_slice.ensures.value, way.in-Some.is, way.all-is)
+    | inr way ↦ grind (known.new-head.ensures.value, known.push_str.ensures.value, known.push_str-2.ensures.value, known.push_str-3.ensures.value, known.push_str-4.ensures.value, known.push_str-5.ensures.value, known.push_str-6.ensures.value, known.push_str-7.ensures.value, known.push_str-8.ensures.value, known.push_str-9.ensures.value, known.host_header.ensures.value, known.deref.ensures.value, known.push_auth.ensures.value, known.push_body_type.ensures.value, known.into_bytes-all.ensures.value, way.in-None.is, way.all-is)
+  ]
+
+-- ASCII lower case keeps the length, and lowering twice is lowering once.
+pub lower_length : (xs : List ℕ) → length (in_lowercase xs) ≡ length xs
+lower_length [] = refl
+lower_length (x ∷ rest) = grind (lower_length rest)
+
+pub lower_once : (c : ℕ) → to_ascii_lowercase (to_ascii_lowercase c) ≡ to_ascii_lowercase c
+lower_once c = grind refl
+
+pub lower_twice : (xs : List ℕ) → in_lowercase (in_lowercase xs) ≡ in_lowercase xs
+lower_twice [] = refl
+lower_twice (x ∷ rest) = grind (lower_once x, lower_twice rest)
+
+-- What is left after a suffix is cut, and the suffix, are the whole text.
+pub cut_suffix :
+    (text needle rest : List ℕ)
+    → (len : ℕ) × EndsWith needle text (Some len) × (rest ≡ drop_last len text)
+    → rest ++ needle ≡ text
+cut_suffix text needle rest h =
+  let ends : (h.0 ≡ length needle) × (drop (length text - h.0) text ≡ needle) = h.1 in
+  let kept : rest ≡ take (length text - h.0) text = h.2 in
+  grind (take-append-drop (length text - h.0) text, ends.1, kept)
+
+pub redirect_base-returns {𝓁} : redirect_base-returns-goal {𝓁}
+redirect_base-returns known base same =
+  elim known.match-strip_suffix.branch [
+    | inl way ↦
+      let cut = cut_suffix known.args.resolved.now (ADVERTISEMENT-value {𝓁}).now way.in-Some.field-0.now
+        (grind (known.strip_suffix.ensures.value, way.in-Some.is)) in
+      grind (cut, same, way.value-is)
+    | inr way ↦ grind (same, way.value-is)
+  ]
+
+pub carry_credentials-returns-clause-same_host {𝓁} : carry_credentials-returns-clause-same_host-goal {𝓁}
+carry_credentials-returns-clause-same_host known u same differ =
+  elim known.if-not-eq.branch [
+    | inl way ↦ grind (same, way.to-user-is, way.to-password-is)
+    | inr way ↦
+      let eqh : known.args.to.host ≡ known.args.from.now.host =
+        (text_eq-eq known.args.to.host known.args.from.now.host).0 (sym known.eq.ensures.value ∙ way.if-not-eq.is) in
+      let uh : u.host ≡ known.args.to.host = grind same in
+      grind (differ, uh, eqh)
+  ]
+
+-- Steps of percent-decoding, as `percent_decode`'s loop takes them.
+pub decoded_plain : (b : ℕ) (rest : List ℕ) → eqb b 37 ≡ false → percent_decoded (b ∷ rest) ≡ prepend b (percent_decoded rest)
+decoded_plain b [] e = grind e
+decoded_plain b (c ∷ []) e = grind e
+decoded_plain b (h ∷ l ∷ rest) e = grind e
+
+pub decoded_cut : (rest : List ℕ) → length rest ≤ 1 → percent_decoded (37 ∷ rest) ≡ None
+decoded_cut [] _ = refl
+decoded_cut (c ∷ []) _ = refl
+decoded_cut (h ∷ l ∷ rest) le = grind le
+
+pub after_nil : (r : Option (List ℕ)) → after_decoded [] r ≡ r
+after_nil None = refl
+after_nil (Some rest) = refl
+
+pub after_plain : (out : List ℕ) (x : ℕ) (r : Option (List ℕ)) → after_decoded (out ++ [ x ]) r ≡ after_decoded out (prepend x r)
+after_plain out x None = refl
+after_plain out x (Some rest) = grind (append_assoc out [ x ] rest)
+
+pub after_escape :
+    (out : List ℕ) (h l : ℕ) (r : Option (List ℕ))
+    → after_decoded (out ++ [ h * 16 + l ]) r ≡ after_decoded out (escape (Some h) (Some l) r)
+after_escape out h l None = refl
+after_escape out h l (Some rest) = grind (append_assoc out [ h * 16 + l ] rest)
+
+pub url-percent_decode-returns-then-i-len-clause-refused {𝓁} : url-percent_decode-returns-then-i-len-clause-refused-goal {𝓁}
+url-percent_decode-returns-then-i-len-clause-refused known e _ =
+  let b = known.as_bytes-b.result.now in
+  let i = known.bytes.i in
+  let at : drop i b ≡ known.element-b.value ∷ drop (i + 1) b = drop_at b i known.element-b.value known.element-b.is in
+  let short : length (drop (i + 1) b) ≤ 1 =
+    let l = length-drop (i + 1) b in
+    omega only (l, known.if-i-len.is, known.len-then-b-eq37.ensures.value) in
+  let cut : percent_decoded (drop i b) ≡ None =
+    grind (at, known.if-b-eq37.is, decoded_cut (drop (i + 1) b) short) in
+  let whole : percent_decoded b ≡ None = grind (cut, known.bytes.invariant.1) in
+  inl (grind (whole, known.as_bytes-b.ensures.same))
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip, equal_appends, equal_clones, head_of_elements, frame_data, frame_flush, frame_delim, frame_end, b64_ascii, drop_at, drop_past, lower_length, lower_twice, decoded_plain, after_nil, after_plain, after_escape)
