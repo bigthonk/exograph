@@ -184,9 +184,10 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `Rows("a table has too many rows")`, the message `Index::seal` gives for a table
   of `NONE` rows or more. `shift_note` (a vault's first note added to its rows'
   note numbers) gives the same error past `u32`. These stand in for the twin's
-  failure, not its exact one. With `NONE` notes or more the twin's `i as u32`
-  wraps: its `World::tables` returns rows with wrapped numbers, and `index` then
-  refuses them, first in the string table ("the strings do not fit one table").
+  failure, not its exact one. With exactly `NONE` notes the twin's `seal`
+  refuses the table. With more, its `i as u32` wraps: its `World::tables` returns
+  rows with wrapped numbers, and `index` then refuses them, first in the string
+  table ("the strings do not fit one table").
   Where its `o.note += first` overflows, the twin panics. This crate's `tables`
   already returns the `Rows` error. All of this needs some 4 billion notes in
   memory.
@@ -199,7 +200,8 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   replaces. Only the bound is proved. That the lines are the twin's rests on that
   argument and on `held_lines_are_the_twins`, which compares 15 byte strings
   (invalid UTF-8, CR, empty and repeated lines, Unicode spaces) with the twin's
-  reading, once with every line wanted and once with every other line. `shadow_no` is `Ok (i + 1)` below 255. Shadow numbers stay in a `u8` by a
+  reading, once with every line wanted and once with every other line.
+  `shadow_no` is `Ok (i + 1)` below 255. Shadow numbers stay in a `u8` by a
   check, not a proof: `Authors::place` refuses a 256th different shadow of an id
   with `TooManyShadows`, as the twin does, so the `TooManyShadows` that
   `shadow_no` gives past 254 is not reached. `Authors` has no invariant that
@@ -214,7 +216,8 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   and unreadable counts of the edge go through `add_count`, which is `Ok (n + by)`
   when that fits a `u64` and `BuildError::Overflow` (in `LoadError::Build`) where
   the twin's `+=` panics. The unlistable kinds are three flags counted by
-  `count_true`, at most 3, and the rejected records are a length. `vaults_on_disk`, `list_kind`, `read_vault`, `load_root` and
+  `count_true`, at most 3, and the rejected records are a length.
+  `vaults_on_disk`, `list_kind`, `read_vault`, `load_root` and
   `unlistable` are `#[unconfined]`: they list directories, read metadata and read
   files. `vaults_on_disk` states that at most 3 kinds are unlistable (one flag per
   kind through `count_true`), and `load_root` states the same of its report.
@@ -446,10 +449,10 @@ a part not ported yet. No goal is closed by weakening a contract.
     - the `Resolver`'s choice of `to_note` and `line_found`;
     - the text of a link's fragment.
     Nor does any clause say when `vault_pass` returns `Ok`: each clause is about
-    the rows of an `Ok`. The pass keeps these in `BTreeMap`s and `BTreeSet`s; a contract for them needs
-    the maps' specs carried through the loops. The differential tests check every
-    row against the twin. `link_vault`'s listing of a `VaultState`'s maps into the
-    note list is not stated either.
+    the rows of an `Ok`. The pass keeps these in `BTreeMap`s and `BTreeSet`s; a
+    contract for them needs the maps' specs carried through the loops. The
+    differential tests check every row against the twin. `link_vault`'s listing of
+    a `VaultState`'s maps into the note list is not stated either.
 11. **What the file-system edge reads.** `vaults_on_disk` and `load_root` state a
     bound on their reports. They do not state what they read: Rattle's `std::fs`
     contracts do not tie a directory listing or a read to the files on disk. Nor do
