@@ -107,7 +107,13 @@ or an axiom.
 - **`Index::find` and `find_prefix`.** The contracts do not yet say that `find(id) =
   Some(i)` implies `oid_at(i) = id`, that a sorted table makes `find` succeed exactly for
   the ids in it, or that `find_prefix` adds only matching ids and never more than `max`.
-  The differential tests compare both with the twin.
+  The differential tests compare both with the twin, including absent ids, the other
+  hash kind, a prefix longer than a SHA-1 id, and the `max` cutoff. A prefix longer
+  than a SHA-256 id cannot be built: `Prefix::from_hex` stops at 64 digits.
+- **`sorted_offsets` returns the index's own offsets.** The contract proves the result
+  has `count` offsets, each in `[12, data_end)`, strictly ascending. It does not yet say
+  that those values are `offset_at(0..count)` sorted. The differential tests compare the
+  list with the twin.
 - **`by_name` keeps the last entry of each name and drops nothing else.** The contract says
   the result is sorted and unique, not that it is a permutation of the sound input entries
   with the last of each name kept. The differential tests compare it with the twin's
@@ -159,11 +165,12 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   `sorted_offsets` rejects a previous offset that is not strictly below the next one;
   after `sort_unstable` that is the twin's check for two objects at one offset.
   `find_prefix` uses a local scan in place of `Vec::contains`.
-- **OFS_DELTA distance overflow.** The twin does `distance += 1` with overflow checks
-  on, so an entry whose distance reaches `u64::MAX` and then continues panics. This
-  crate uses `checked_add` and returns `Corrupt("pack entry: base distance does not fit
-  64 bits")`. The differential tests cannot run that input, because the twin panics.
-  A unit test checks the refusal. The twin's `pack.rs` is the place to fix the panic.
+- **OFS_DELTA distance overflow.** The twin does `distance += 1`. In this workspace
+  overflow checks are on, so an entry whose distance reaches `u64::MAX` and then
+  continues panics there. Without those checks the twin would wrap. This crate uses
+  `checked_add` and returns `Corrupt("pack entry: base distance does not fit 64 bits")`.
+  The differential tests cannot run that input against the twin as this workspace builds
+  it. A unit test checks the refusal. The twin's `pack.rs` is the place to fix the add.
 - **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
   derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
   `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
@@ -211,8 +218,9 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     pack and mutated, hand-built entry headers of each type, deltas with copy and insert
     instructions mutated against a matching base, 2,000 mutated indexes, a hand-built
     index whose offsets live in the 64-bit table, for SHA-1 and for SHA-256, a SHA-256
-    ref-delta header, `Limits::DEFAULT` against the twin, and the twin's hand-written
-    header and delta cases;
+    ref-delta header, `Limits::DEFAULT` against the twin, the twin's hand-written
+    header and delta cases, and `find`/`find_prefix` on absent ids, the other hash
+    kind, a prefix longer than a SHA-1 id, and the `max` cutoff;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -277,7 +285,7 @@ from the loop invariants alone.
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 2,084 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,133 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,194 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 717 |
 

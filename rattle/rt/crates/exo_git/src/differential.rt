@@ -782,6 +782,15 @@ fn packs_and_indexes_match_the_twin() {
         &[0x95, 0x0a, 0xff],
         &[0x65, 0x7f],
         &[0x75, 1, 2, 3],
+        &[],
+        &[0x05],
+        &[0x55],
+        &[0xb5],
+        &[0xb5, 0x80, 0x80],
+        &[0xb5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+        &[0x65],
+        &[0x65, 0x00],
+        &[0x65, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
     ] {
         check_pack_header(bytes);
         check_entry_header(bytes, HashKind::Sha1);
@@ -799,6 +808,16 @@ fn packs_and_indexes_match_the_twin() {
     let mut huge = vec![43];
     huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f]);
     check_delta(base, &huge, 1 << 30);
+    for bad in [
+        &[][..],
+        &[43],
+        &[0x80 | 43],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0],
+        &[43, 3, 5, b'a', b'b'],
+        &[43, 3, 0x91, 0],
+    ] {
+        check_delta(base, bad, 1 << 20);
+    }
 }
 
 #[partial]
@@ -995,17 +1014,59 @@ fn check_index(bytes: &[u8], hash: HashKind) {
                     (x, y) => panic!("sorted_offsets {end}: {x:?} vs {y:?}"),
                 }
             }
-            for hex in ["f045", "f046", "0000", "ffff", "4329d"] {
-                let p = Prefix::from_hex(hex).unwrap();
-                let q = exo_git::Prefix::from_hex(hex).unwrap();
+            let absent = if hash == HashKind::Sha1 {
+                Oid::from_bytes(&[0x5a; 20]).unwrap()
+            } else {
+                Oid::from_bytes(&[0x5a; 32]).unwrap()
+            };
+            let twin_absent = exo_git::Oid::from_bytes(absent.as_bytes()).unwrap();
+            assert_eq!(a.find(&absent), b.find(&twin_absent), "find absent");
+            let other = if hash == HashKind::Sha1 {
+                Oid::from_bytes(&[0x11; 32]).unwrap()
+            } else {
+                Oid::from_bytes(&[0x11; 20]).unwrap()
+            };
+            let twin_other = exo_git::Oid::from_bytes(other.as_bytes()).unwrap();
+            assert_eq!(a.find(&other), b.find(&twin_other), "find other hash");
+            let mut prefixes = vec!["f045", "f046", "0000", "ffff", "4329d", "11", "1101"];
+            if hash == HashKind::Sha256 {
+                prefixes.push("1111");
+            }
+            for hex in prefixes {
+                if let (Some(p), Some(q)) = (Prefix::from_hex(hex), exo_git::Prefix::from_hex(hex)) {
+                    let mut left = Vec::new();
+                    let mut right = Vec::new();
+                    a.find_prefix(&p, &mut left, 8);
+                    b.find_prefix(&q, &mut right, 8);
+                    assert_eq!(left.len(), right.len(), "find_prefix {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix {hex}");
+                    }
+                    let mut left = Vec::new();
+                    let mut right = Vec::new();
+                    a.find_prefix(&p, &mut left, 1);
+                    b.find_prefix(&q, &mut right, 1);
+                    assert_eq!(left.len(), right.len(), "find_prefix max {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix max {hex}");
+                    }
+                    left.push(absent);
+                    right.push(twin_absent);
+                    a.find_prefix(&p, &mut left, 2);
+                    b.find_prefix(&q, &mut right, 2);
+                    assert_eq!(left.len(), right.len(), "find_prefix kept {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix kept {hex}");
+                    }
+                }
+            }
+            let long = "a".repeat(hash.hex_len() + 1);
+            if let (Some(p), Some(q)) = (Prefix::from_hex(&long), exo_git::Prefix::from_hex(&long)) {
                 let mut left = Vec::new();
                 let mut right = Vec::new();
                 a.find_prefix(&p, &mut left, 8);
                 b.find_prefix(&q, &mut right, 8);
-                assert_eq!(left.len(), right.len(), "find_prefix {hex}");
-                for (x, y) in left.iter().zip(right.iter()) {
-                    assert!(same_oid(x, y), "find_prefix {hex}");
-                }
+                assert_eq!(left.len(), right.len(), "find_prefix too long");
             }
         }
         (Err(a), Err(b)) => assert!(same_error(&a, &b), "index parse: {a:?} vs {b:?}"),
