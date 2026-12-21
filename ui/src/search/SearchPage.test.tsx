@@ -321,7 +321,9 @@ describe('the Search view', () => {
         );
       }
       return Promise.resolve(
-        result([{ ...NOTE, loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' } }]) as never,
+        result([{ ...NOTE, loc: { ...NOTE.loc, line_id: 'bbbbbbbbbbbb' } }], {
+          skipped: [{ scope: 'code', filter: 'prov' }],
+        }) as never,
       );
     };
     renderApp(client, '/search?q=refund&prov=stated');
@@ -329,7 +331,7 @@ describe('the Search view', () => {
     await waitFor(() => {
       expect(client.calls.filter((call) => call.tool === 'search').length).toBeGreaterThan(1);
     });
-    expect(screen.getByText('Skipped code: prov')).toBeInTheDocument();
+    expect(screen.getAllByText('Skipped code: prov')).toHaveLength(1);
   });
 
   it('fetches another filtered batch when More is pressed', async () => {
@@ -362,6 +364,20 @@ describe('the Search view', () => {
         before + 1,
       );
     });
+  });
+
+  it('keeps typed text when a chip is clicked before the debounce', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ search: result([NOTE]) });
+    const router = renderApp(client, '/search');
+    const field = await screen.findByPlaceholderText('Search notes, code and history');
+    await user.type(field, 'refund');
+    await user.click(screen.getByRole('button', { name: 'drift' }));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('q=refund');
+      expect(router.state.location.search).toContain('drift=1');
+    });
+    expect(field).toHaveValue('refund is:drifted');
   });
 
   it('writes the category facet into the URL', async () => {

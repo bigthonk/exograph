@@ -79,7 +79,7 @@ function useRecent() {
   return useSyncExternalStore(subscribeRecent, recentNotes, recentNotes);
 }
 
-function noteCommand(hit: Hit, asOf: string): Command | null {
+function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
   if (!isNoteLoc(hit.loc)) return null;
   const href = inspectHref(hit, asOf);
   if (!href) return null;
@@ -92,7 +92,7 @@ function noteCommand(hit: Hit, asOf: string): Command | null {
   const snippet = hit.text?.[0];
   const bits = [hitPlace(hit), kind === 'ai' ? 'AI' : kind, provenance, snippet].filter(Boolean);
   return {
-    id: `note:${vault}:${note}:${lineId ?? title}`,
+    id: `note:${vault}:${note}:${lineId ?? `${title}:${String(index)}`}`,
     title,
     group: 'Notes',
     subtitle: bits.join(' · '),
@@ -136,7 +136,7 @@ function PaletteDialog({
     }
     const ranked = rankScored(commands, query);
     const hits = live.hits
-      .map((hit) => noteCommand(hit, ''))
+      .map((hit, index) => noteCommand(hit, '', index))
       .filter((command): command is Command => command !== null);
     const errorRow: Command[] = live.error
       ? [

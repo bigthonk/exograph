@@ -100,5 +100,6 @@ describe('search URL grammar', () => {
       'refund window prov:stated by:abcd1234 vault:eng path:notes/** cat:decision is:ai is:drifted';
     const state = parseTypedQuery(typed);
     expect(parseTypedQuery(formatTypedQuery(state))).toEqual(state);
+    expect(parseTypedQuery('refund as_of:2026-11-30').as_of).toBe('2026-11-30');
   });
 });

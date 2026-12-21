@@ -187,7 +187,11 @@ export default function SearchPage() {
         </div>
       </form>
 
-      <FacetBar state={state} vaults={session.vaults.read} onChange={write} />
+      <FacetBar
+        state={parseTypedQuery(draft, draftBase(state))}
+        vaults={session.vaults.read}
+        onChange={write}
+      />
 
       {search.restarted ? (
         <p role="status" className="mt-4 text-md text-fg-muted">
@@ -301,7 +305,7 @@ function draftBase(state: SearchState): SearchState {
     scope: state.scope,
     since: state.since,
     until: state.until,
-    as_of: state.as_of,
+    as_of: /\s/.test(state.as_of) ? state.as_of : '',
     author,
     path: /\s/.test(state.path) ? state.path : '',
     vault: state.vault.filter((vault) => /\s/.test(vault)),

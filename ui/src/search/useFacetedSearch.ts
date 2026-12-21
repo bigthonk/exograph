@@ -40,6 +40,18 @@ interface Settled {
 
 const EMPTY_ACC: Acc = { hits: [], scanned: 0, result: undefined, cursor: undefined, pages: 0 };
 
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const item of items) {
+    const id = key(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    kept.push(item);
+  }
+  return kept;
+}
+
 function mergeUnindexed(
   prev: Unindexed | undefined,
   next: Unindexed | undefined,
@@ -56,9 +68,17 @@ function mergeUnindexed(
 /** Keeps banners from every page. A later page must not hide an earlier omission. */
 function mergeResult(prev: SearchResult | undefined, page: SearchResult): SearchResult {
   if (!prev) return page;
-  const skipped = [...(prev.skipped ?? []), ...(page.skipped ?? [])];
-  const partial = [...(prev.partial ?? []), ...(page.partial ?? [])];
-  const resolved = [...(prev.resolved ?? []), ...(page.resolved ?? [])];
+  const skipped = uniqueBy(
+    [...(prev.skipped ?? []), ...(page.skipped ?? [])],
+    (item) => `${item.scope}\n${item.filter}`,
+  );
+  const partial = uniqueBy([...(prev.partial ?? []), ...(page.partial ?? [])], (item) =>
+    JSON.stringify(item),
+  );
+  const resolved = uniqueBy(
+    [...(prev.resolved ?? []), ...(page.resolved ?? [])],
+    (item) => `${item.repo}\n${item.input}\n${item.commit}`,
+  );
   const unindexed = mergeUnindexed(prev.unindexed, page.unindexed);
   return {
     ...page,
@@ -118,17 +138,22 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   const stateKey = state === null ? null : JSON.stringify(state);
   const [seenState, setSeenState] = useState(stateKey);
   const [settled, setSettled] = useState<Settled | null>(null);
+  const requestRef = useRef(request);
+  const restartedRef = useRef(false);
+  const moreAbort = useRef<AbortController | null>(null);
 
   if (stateKey !== seenState) {
     setSeenState(stateKey);
     setRestarted(false);
   }
-  const requestRef = useRef(request);
-  const moreAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     requestRef.current = request;
   }, [request]);
+
+  useEffect(() => {
+    restartedRef.current = false;
+  }, [stateKey]);
 
   useEffect(() => {
     moreAbort.current?.abort();
@@ -145,6 +170,11 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
+          if (restartedRef.current) {
+            setSettled({ key: request, acc: EMPTY_ACC, error: apiError });
+            return;
+          }
+          restartedRef.current = true;
           setRestarted(true);
           setGeneration((g) => g + 1);
           return;
@@ -158,6 +188,7 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
   }, [api, request, state]);
 
   const reload = useCallback(() => {
+    restartedRef.current = false;
     setRestarted(false);
     setGeneration((g) => g + 1);
   }, []);
@@ -180,6 +211,11 @@ export function useFacetedSearch(state: SearchState | null): FacetedSearch {
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         const apiError = asApiError(cause);
         if (apiError.code === 'cursor_expired') {
+          if (restartedRef.current) {
+            setSettled({ key: started, acc: current, error: apiError });
+            return;
+          }
+          restartedRef.current = true;
           setRestarted(true);
           setGeneration((g) => g + 1);
           return;

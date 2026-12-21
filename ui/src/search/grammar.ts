@@ -238,6 +238,12 @@ function takeToken(token: string, state: SearchState): boolean {
     state.anchored = true;
     return true;
   }
+  if (lower.startsWith('as_of:')) {
+    const when = token.slice(6);
+    if (!when) return false;
+    state.as_of = when;
+    return true;
+  }
   if (lower === 'is:drifted') {
     state.drift = true;
     return true;
@@ -301,6 +307,7 @@ export function formatTypedQuery(state: SearchState): string {
   if (state.anchored) tokens.push('is:anchored');
   if (state.drift) tokens.push('is:drifted');
   if (state.defect) tokens.push('is:defect');
+  if (state.as_of && tokenSafe(state.as_of)) tokens.push(`as_of:${state.as_of}`);
   return [state.q, ...tokens].filter(Boolean).join(' ');
 }
 
