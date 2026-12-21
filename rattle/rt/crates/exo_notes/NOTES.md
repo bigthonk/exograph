@@ -1,18 +1,21 @@
 # exo_notes_rt
 
-The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream), written in
-plain Rattle with contracts, AnTT specs and proofs. The twin is
+The native Rattle rewrite of `exo_notes` (issue #10, the exo_notes stream). The
+plain modules are written in Rattle with contracts, AnTT specs and proofs.
+`build.rt` is a Rust-dialect port, because it calls crates whose roots are `.rs`
+files. The twin is
 `../../../rust/crates/exo_notes/` and stays the reference. The `exo_notes_rt_test`
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds the word index: the run codec it stores, `documents_key`, and
-`WordIndex`. The first slice (PR #37) covered codes, integers, FNV-1a, the string
-table, the header, and drift spans. PR #65 added the row arrays, `Index::seal`, and
-the rest of `codec::encode` and `codec::decode`. PR #71 added the remaining index
-lookups. PR #84 added `Tables`, `Tables::seal` and `Index::tables`. PR #97 added
-`Resolver`. PR #105 added the text functions: tokens, prefix phrases, lines, bm25
-and the score share.
+This slice adds `build` and `World`: the index as a function of the vault notes,
+the write logs and the author records. The first slice (PR #37) covered codes,
+integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the
+row arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
+PR #71 added the remaining index lookups. PR #84 added `Tables`, `Tables::seal`
+and `Index::tables`. PR #97 added `Resolver`. PR #105 added the text functions:
+tokens, prefix phrases, lines, bm25 and the score share. PR #113 added the word
+index and the run codec it stores.
 
 ## What is here
 
@@ -27,6 +30,7 @@ and the score share.
 | `src/resolve.rt` | `Resolver`: a wiki-link target to a note of one vault, by path, title, or file name | `resolve.rs` |
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
+| `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -34,11 +38,17 @@ and the score share.
 
 Text is bytes here (`&[u8]`, `Vec<u8>`), not `str`/`String`: the byte order of UTF-8
 text is `str`'s order, and the contracts speak of byte lists. The enums mirror the
-twin's dependency enums with the same variants and codes, so that this crate depends
-only on Rattle's `std`. The twin crates (`exo_access`, `exo_notes`, `exo_text`,
-`exo_write`) are `test_deps` only. No access check is ported yet, so nothing here
-calls `exo_access`. The visibility gate belongs to the exo_access stream. This crate
-does not touch `exo_notes_gate`.
+twin's dependency enums with the same variants and codes. The plain modules depend
+on Rattle's `std`. `build.rt` is in the Rust dialect and calls `exo_access`,
+`exo_hash`, `exo_vault` and `exo_write`, whose crate roots are `.rs` files, so its
+functions are `#[partial]` and `#[unconfined]`. The rows it builds are sealed by
+`Tables::seal`, which is plain Rattle and total. `VaultLog`, `VaultInput`,
+`NoteDoc`, `VaultState`, `VaultRows` and `World` do not implement `Debug`: native
+`Tables` is not `Debug`, and a derived `Debug` that calls a rust `Debug` impl is
+rejected unless the function is unconfined. The twin crates `exo_notes` and
+`exo_text` stay `test_deps`. No access check is ported: `build` asks
+`VaultId::parse` only whether a vault id is canonical. The visibility gate belongs
+to the exo_access stream. This crate does not touch `exo_notes_gate`.
 
 `Index::seal` is the only way to make an `Index`. It refuses a table that breaks a
 row rule, with the twin's message, and on success stores the parts together with the
@@ -127,10 +137,18 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   with the twin on those damaged run bytes, including the error kind. The twin's
   `BadSum` and `BadIds` also name a section; this crate's errors do not, and the
   test compares the kind only.
+- **Build.** `build`, `load` and every `World` function end when the twin crates
+  they call end. They are not `#[total]`, because those crates are unconfined.
+  There is no contract that `build` equals the twin. The differential test checks
+  that `build` and a `World` edited note by note encode to the twin's bytes, and
+  that the tables, documents, titles and note bytes match. A seal error from
+  `Tables::seal` is bytes; `World::index` turns those bytes into the `Rows`
+  message with `from_utf8_lossy`, as the twin's `String` error does when the
+  bytes are UTF-8.
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 29 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 30 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -226,6 +244,15 @@ differential tests against `//rust/crates/exo_notes`:
   refusals, id lists including `u64::MAX`, an id that overflows, `encode_run`
   refusals for unsorted ids and a posting outside `ids`, and a builder that puts
   a document twice.
+- `build` and `World` agree with the twin on an empty input, two vaults, and a
+  rich input with writes, read lines, a negative write time and a note over the
+  size limit. The encoded indexes and the tables match. Vaults and notes given
+  in the other order build the same index. After an edit, a removed note, a
+  shortened log, an oversize path and a removed vault, the world's index is the
+  twin's build of the edited vaults, and the world's documents, titles and note
+  bytes match the twin world's. `Person/alex`, `team/`, `nope`, an empty path, a
+  path with a NUL, a vault given twice and a note given twice are refused with
+  the twin's message.
 
 ## Open goals
 
@@ -258,11 +285,11 @@ a part not ported yet. No goal is closed by weakening a contract.
    only in the error text: both seals still agree on whether they succeed or refuse.
    The production caller, `World::index`, builds rows from vaults it listed itself,
    so this message appears only if that build has a bug.
-7. **Not ported yet:** `build`/`World` (and "World after edits = build anew", order
-   independence), the gate (exo_access stream), the queries (`names`, `lines`, `read`,
-   `links`, `citing`, `readset`, `out`, `error`, `glob`), search, and `load` (IO).
-   Queries need the gate, which this stream does not touch. Search reads the word
-   index and the gate.
+7. **Not ported yet:** the gate (exo_access stream), the queries (`names`, `lines`,
+   `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), search, and
+   `load` (IO). Queries need the gate, which this stream does not touch. Search
+   reads the word index and the gate. `build` and `World` are ported and tested
+   against the twin; they have no contract that the index equals the twin's.
 8. **A note whose title and body together are longer than a `usize`.** `NoteTerms::of`
    adds the two lengths in `usize` when the sum fits. When it does not, the twin panics
    in a debug build, and this crate adds the two rounded lengths as `f64`s. No test can
@@ -301,8 +328,11 @@ which is what reads them.
   with the twin's.
 - `Tables::seal` collects strings with a linear scan and an insertion sort, so that
   step is quadratic in the number of strings. Each write or author lookup scans the
-  whole list and resolves each row's vault. `build` will call this seal on every
+  whole list and resolves each row's vault. `build` calls this seal on every
   index. A later slice can replace the scans if a large index needs it.
+- `World::tables` recovers a write id with `from_utf8`, and uses the empty string
+  if the bytes are not UTF-8. Write ids come from the twin's log entries, which
+  are `String`, so the bytes are UTF-8 and the lookup matches the twin.
 - A plain `as f64` is allowed only where the conversion is exact. `usize_to_f64` uses
   `f64::rounded_from`, the same rounding as Rust's `as`. An `f64` result that can be a
   NaN is computed on `MaybeNan` and turned back with `to_bits` when it is not a NaN.

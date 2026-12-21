@@ -9,6 +9,7 @@ use exo_notes::strings::Strings as TwinStrings;
 use exo_notes::text as twin_text;
 use exo_text::run as twin_run;
 
+use crate::build;
 use crate::bytes::{fnv1a, fnv1a_more, get_u64, put_u32, put_u64};
 use crate::run;
 use crate::codes;
@@ -3318,5 +3319,367 @@ fn run_codec_agrees_with_the_twin() {
             parse_agrees(&a);
         }
         _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn native_log(log: &exo_notes::build::VaultLog) -> build::VaultLog {
+    build::VaultLog {
+        entries: log.entries.clone(),
+        reads: log.reads.clone(),
+        records: log.records.clone(),
+        rejected_authors: log.rejected_authors,
+        damaged: log.damaged,
+        unreadable: log.unreadable,
+        skipped: log.skipped,
+    }
+}
+
+#[unconfined]
+fn native_inputs(inputs: &[exo_notes::build::VaultInput]) -> Vec<build::VaultInput> {
+    let mut out: Vec<build::VaultInput> = Vec::new();
+    let n = inputs.len();
+    let mut i = 0usize;
+    while i < n && i < inputs.len() {
+        out.push(build::VaultInput {
+            vault: inputs[i].vault.clone(),
+            notes: inputs[i].notes.clone(),
+            log: native_log(&inputs[i].log),
+        });
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn build_agrees(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    let ours = native_inputs(inputs);
+    match (build::build(config, &ours), exo_notes::build::build(config, inputs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(bytes_eq(&crate::codec::encode(&a), &twin_codec::encode(&b)));
+            same_tables(&a.tables(), &b.tables());
+        }
+        (Err(a), Err(b)) => assert!(bytes_eq(a.message().as_bytes(), b.message().as_bytes())),
+        _ => assert!(false),
+    }
+}
+
+/// `build` and `World` give the twin's index, including writes, an edit, and refusals.
+#[test]
+#[unconfined]
+fn build_agrees_with_the_twin() {
+    let mut org = exo_access::OrgBuilder::new();
+    org.person("alex", &[]).unwrap();
+    let config = exo_write::Config::new("alex", org.finish().unwrap());
+
+    let empty: Vec<exo_notes::build::VaultInput> = Vec::new();
+    build_agrees(&config, &empty);
+
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push((
+        "decisions/retry.md".to_string(),
+        b"# Retry policy\n\n- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]\n- [idea] see [[Topic]] code://payments/src/retry.rs@0123456\n".to_vec(),
+    ));
+    notes.push(("sources/memo.md".to_string(), b"# Memo\n\nA source, caf\xc3\xa9.\n".to_vec()));
+    notes.push(("topic.md".to_string(), b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n".to_vec()));
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "person/alex".to_string(),
+        notes,
+        log: exo_notes::build::VaultLog::default(),
+    });
+    let mut org_notes: Vec<(String, Vec<u8>)> = Vec::new();
+    org_notes.push(("handbook.md".to_string(), b"# Handbook\n\n- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n".to_vec()));
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "org".to_string(),
+        notes: org_notes,
+        log: exo_notes::build::VaultLog::default(),
+    });
+    build_agrees(&config, &inputs);
+
+    // The rich fixture: writes, read lines, a negative time, and an oversize note.
+    let author = exo_write::authors::implicit_author(&config, "alex");
+    let mut org_served = exo_write::ReadSet::default();
+    org_served.notes.push(exo_write::NoteRead {
+        vault: String::new(),
+        path: "handbook.md".to_string(),
+        checksum: "sha256:00".to_string(),
+    });
+    let mut org_log = exo_notes::build::VaultLog::default();
+    org_log.records.insert(author.id.clone(), author.clone());
+    org_log.entries.push(logged_write(
+        "5e5500000001.1",
+        "5e5500000001",
+        1,
+        -1,
+        &author.id,
+        "handbook.md",
+        "- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)",
+        org_served,
+    ));
+    let mut alex_served = exo_write::ReadSet::default();
+    alex_served.code.push("code://payments/src/retry.rs@0123456".to_string());
+    alex_served.notes.push(exo_write::NoteRead {
+        vault: "org".to_string(),
+        path: "handbook.md".to_string(),
+        checksum: "sha256:11".to_string(),
+    });
+    let mut alex_log = exo_notes::build::VaultLog::default();
+    alex_log.records.insert(author.id.clone(), author.clone());
+    let mut retry_write = logged_write(
+        "5e5500010000.1",
+        "5e5500010000",
+        1,
+        1796000001,
+        &author.id,
+        "decisions/retry.md",
+        "- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]",
+        alex_served,
+    );
+    retry_write.lines.push("- [idea] see [[Topic]] code://payments/src/retry.rs@0123456".to_string());
+    alex_log.entries.push(retry_write);
+    let mut topic_served = exo_write::ReadSet::default();
+    topic_served.code.push("code://payments/src/retry.rs@0123456".to_string());
+    alex_log.entries.push(logged_write(
+        "5e5500010000.2",
+        "5e5500010000",
+        2,
+        1796000002,
+        &author.id,
+        "topic.md",
+        "- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)",
+        topic_served,
+    ));
+    let mut read_notes: Vec<(u64, String, String)> = Vec::new();
+    read_notes.push((0, "decisions/retry.md".to_string(), "sha256:22".to_string()));
+    alex_log.reads.push(exo_write::logline::ReadEntry {
+        write: "5e5500000001.1".to_string(),
+        vault: "org".to_string(),
+        notes: read_notes,
+    });
+    let mut big: Vec<u8> = Vec::new();
+    let mut n = 0usize;
+    while n < 8388609 {
+        big.push(b'x');
+        n += 1;
+    }
+    let mut rich_notes: Vec<(String, Vec<u8>)> = Vec::new();
+    rich_notes.push((
+        "decisions/retry.md".to_string(),
+        b"# Retry policy\n\n- [fact] retries back off #stated (by:alex 2026-12-01) src:[[Memo]]\n- [idea] see [[Topic]] code://payments/src/retry.rs@0123456\n- [idea] again [[Topic]]\n- [idea] also code://payments/src/retry.rs@abcdef0\n- [idea] and code://ledger/src/a.rs@abcdef0\n".to_vec(),
+    ));
+    rich_notes.push(("sources/memo.md".to_string(), b"# Memo\n\nA source, caf\xc3\xa9.\n".to_vec()));
+    rich_notes.push((
+        "topic.md".to_string(),
+        b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n".to_vec(),
+    ));
+    rich_notes.push(("big.md".to_string(), big));
+    let mut rich: Vec<exo_notes::build::VaultInput> = Vec::new();
+    rich.push(exo_notes::build::VaultInput {
+        vault: "person/alex".to_string(),
+        notes: rich_notes,
+        log: alex_log,
+    });
+    rich.push(exo_notes::build::VaultInput {
+        vault: "org".to_string(),
+        notes: {
+            let mut org_notes: Vec<(String, Vec<u8>)> = Vec::new();
+            org_notes.push((
+                "handbook.md".to_string(),
+                b"# Handbook\n\n- [fact] shared #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n".to_vec(),
+            ));
+            org_notes
+        },
+        log: org_log,
+    });
+    build_agrees(&config, &rich);
+
+    // An edit, then the index again, matches building the edited vaults anew.
+    let mut ours = build::World::new(&config);
+    match build::load(&mut ours, &native_inputs(&rich)) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match ours.set_note("org", "handbook.md", b"# Handbook\n\n- [fact] changed #stated (by:alex 2026-12-04) (unsourced - owner fiat, test)\n".to_vec()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    let mut edited = rich.clone();
+    edited[1].notes[0].1 = b"# Handbook\n\n- [fact] changed #stated (by:alex 2026-12-04) (unsourced - owner fiat, test)\n".to_vec();
+    match (ours.index(), exo_notes::build::build(&config, &edited)) {
+        (Ok(a), Ok(b)) => {
+            assert!(bytes_eq(&crate::codec::encode(&a), &twin_codec::encode(&b)));
+            same_tables(&a.tables(), &b.tables());
+        }
+        _ => assert!(false),
+    }
+    let mut twin_world = exo_notes::build::World::new(&config);
+    match exo_notes::build::load(&mut twin_world, &edited) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    same_world(&mut ours, &mut twin_world);
+
+    // Vaults and notes given in the other order build the same index.
+    let mut reversed = rich.clone();
+    reversed.reverse();
+    reversed[0].notes.reverse();
+    reversed[1].notes.reverse();
+    build_agrees(&config, &reversed);
+
+    // A removed note, a log with its last write dropped, an oversize path, and a
+    // vault that goes: each index is the index of building the edited vaults anew.
+    assert!(ours.remove_note("person/alex", "topic.md"));
+    assert!(twin_world.remove_note("person/alex", "topic.md"));
+    edited[0].notes.retain(|note| note.0 != "topic.md");
+    same_built(&mut ours, &config, &edited);
+    same_world(&mut ours, &mut twin_world);
+
+    let mut shorter = edited[0].log.clone();
+    shorter.entries.pop();
+    match ours.set_log("person/alex", native_log(&shorter)) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match twin_world.set_log("person/alex", shorter.clone()) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    edited[0].log = shorter;
+    same_built(&mut ours, &config, &edited);
+
+    match ours.set_oversize("org", "listed.md") {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match twin_world.set_oversize("org", "listed.md") {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    edited[1].notes.push(("listed.md".to_string(), vec![b'x'; 8388609]));
+    same_built(&mut ours, &config, &edited);
+    same_world(&mut ours, &mut twin_world);
+
+    ours.remove_vault("org");
+    twin_world.remove_vault("org");
+    edited.remove(1);
+    same_built(&mut ours, &config, &edited);
+    assert!(!ours.has_vault("org"));
+    assert!(ours.has_vault("person/alex"));
+    let names = ours.vault_names();
+    assert!(names.len() == 1);
+    assert!(names[0] == "person/alex");
+
+    let mut bad = build::World::new(&config);
+    refuse_vault(&mut bad, &config, "Person/alex");
+    refuse_vault(&mut bad, &config, "team/");
+    refuse_vault(&mut bad, &config, "nope");
+    match bad.set_note("org", "", Vec::new()) {
+        Err(e) => assert!(bytes_eq(e.message().as_bytes(), b"\"\" is not a note path")),
+        Ok(()) => assert!(false),
+    }
+    match bad.set_note("org", "a\0b.md", Vec::new()) {
+        Err(e) => {
+            let twin = match exo_notes::build::World::new(&config).set_note("org", "a\0b.md", Vec::new()) {
+                Err(e) => e,
+                Ok(()) => {
+                    assert!(false);
+                    return;
+                }
+            };
+            assert!(bytes_eq(e.message().as_bytes(), twin.message().as_bytes()));
+        }
+        Ok(()) => assert!(false),
+    }
+    let twice = vec![
+        exo_notes::build::VaultInput {
+            vault: "org".to_string(),
+            notes: Vec::new(),
+            log: exo_notes::build::VaultLog::default(),
+        },
+        exo_notes::build::VaultInput {
+            vault: "org".to_string(),
+            notes: Vec::new(),
+            log: exo_notes::build::VaultLog::default(),
+        },
+    ];
+    build_agrees(&config, &twice);
+    let note = ("a.md".to_string(), b"# A\n".to_vec());
+    let twice_note = vec![exo_notes::build::VaultInput {
+        vault: "org".to_string(),
+        notes: vec![note.clone(), note],
+        log: exo_notes::build::VaultLog::default(),
+    }];
+    build_agrees(&config, &twice_note);
+}
+
+/// The world's index, tables, documents and titles match the twin world's.
+#[unconfined]
+fn same_world(ours: &mut build::World<'_>, theirs: &mut exo_notes::build::World<'_>) {
+    match (ours.index(), theirs.index()) {
+        (Ok(a), Ok(b)) => {
+            assert!(bytes_eq(&crate::codec::encode(&a), &twin_codec::encode(&b)));
+        }
+        _ => assert!(false),
+    }
+    match (ours.tables(), theirs.tables()) {
+        (Ok(a), Ok(b)) => same_tables(&a, &b),
+        _ => assert!(false),
+    }
+    let ours_docs = ours.documents();
+    let theirs_docs = theirs.documents();
+    assert!(ours_docs.len() == theirs_docs.len());
+    let n = ours_docs.len();
+    let mut i = 0usize;
+    while i < n && i < ours_docs.len() && i < theirs_docs.len() {
+        assert!(ours_docs[i].0.as_bytes() == theirs_docs[i].0.as_bytes());
+        assert!(ours_docs[i].1.as_bytes() == theirs_docs[i].1.as_bytes());
+        assert!(bytes_eq(ours_docs[i].2, theirs_docs[i].2));
+        i += 1;
+    }
+    let ours_titles = ours.titles();
+    let theirs_titles = theirs.titles();
+    assert!(ours_titles.len() == theirs_titles.len());
+    let n = ours_titles.len();
+    i = 0;
+    while i < n && i < ours_titles.len() && i < theirs_titles.len() {
+        assert!(ours_titles[i].0.as_bytes() == theirs_titles[i].0.as_bytes());
+        assert!(ours_titles[i].1 == theirs_titles[i].1);
+        i += 1;
+    }
+    match (ours.note_bytes("org", "handbook.md"), theirs.note_bytes("org", "handbook.md")) {
+        (Some(a), Some(b)) => assert!(bytes_eq(a, b)),
+        (None, None) => {}
+        _ => assert!(false),
+    }
+}
+
+/// The world's index is the twin's build of the same vaults.
+#[unconfined]
+fn same_built(world: &mut build::World<'_>, config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    match (world.index(), exo_notes::build::build(config, inputs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(bytes_eq(&crate::codec::encode(&a), &twin_codec::encode(&b)));
+            same_tables(&a.tables(), &b.tables());
+        }
+        _ => assert!(false),
+    }
+}
+
+/// A vault id the twin refuses is refused with the same message.
+#[unconfined]
+fn refuse_vault(world: &mut build::World<'_>, config: &exo_write::Config, vault: &str) {
+    match world.add_vault(vault) {
+        Err(e) => {
+            let twin = match exo_notes::build::World::new(config).add_vault(vault) {
+                Err(e) => e,
+                Ok(()) => {
+                    assert!(false);
+                    return;
+                }
+            };
+            assert!(bytes_eq(e.message().as_bytes(), twin.message().as_bytes()));
+        }
+        Ok(()) => assert!(false),
     }
 }
