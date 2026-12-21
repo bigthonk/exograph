@@ -17,6 +17,7 @@ use Rattle.exo_vault_rt.types as vt
 use Rattle.exo_vault_rt.specs as vs
 from Rattle.exo_write_rt.types use logline-Entry as Entry
 use Rattle.exo_notes_rt.specs.Writes as wr
+use Rattle.exo_notes_rt.specs.Authors as au
 
 -- `crate::codes::Layer`'s code of an `exo_vault_rt` layer.
 abbrev pub layer_code : vt.model-Layer → ℕ
@@ -216,37 +217,19 @@ valid_to o closed = or_else (effective_end o.effective) (lookup (text_cmp o.line
 
 -- ---- Obs rows
 
--- An `obs` row with the author `Authors::place` gave the line left out.
-abbrev pub obs_shape : TObs ℕ → TObs ℕ
-obs_shape o = record {
-    note = o.note;
-    line = o.line;
-    line_id = o.line_id;
-    category = o.category;
-    provenance = o.provenance;
-    author_id = [];
-    author_shadow = 0;
-    by_date = o.by_date;
-    obs_date = o.obs_date;
-    valid_from = o.valid_from;
-    valid_to = o.valid_to;
-    write_id = o.write_id;
-    unsourced = o.unsourced;
-    has_evidence = o.has_evidence
-}
-
--- The `obs` row of observation `o` of note number `note`, with the author left out as
--- `obs_shape` leaves it out; `slots` says which entry of the log put each line of the
+-- The `obs` row of observation `o` of note number `note`: `who` is the id and number of
+-- its author (`Authors::place`), `slots` says which entry of the log put each line of the
 -- note there, and `closed` where validity closes.
-abbrev pub obs_row : ℕ → vt.model-Observation → List (Option ℕ) → List Entry → BTreeMap (List ℕ) (List ℕ) → TObs ℕ
-obs_row note o slots entries closed = record {
+abbrev pub obs_row :
+    ℕ → vt.model-Observation → (List ℕ × ℕ) → List (Option ℕ) → List Entry → BTreeMap (List ℕ) (List ℕ) → TObs ℕ
+obs_row note o who slots entries closed = record {
     note = note;
     line = o.line;
     line_id = o.line_id;
     category = o.category;
     provenance = opt_provenance o.provenance;
-    author_id = [];
-    author_shadow = 0;
+    author_id = who.0;
+    author_shadow = who.1;
     by_date = stamp_date o.stamp;
     obs_date = date_of o.obs_date;
     valid_from = valid_from o;
@@ -256,20 +239,25 @@ obs_row note o slots entries closed = record {
     has_evidence = o.has_evidence
 }
 
+-- The `obs` rows of a note's observations from number `k`; `ids` gives the id and number
+-- of the author of each.
 abbrev pub note_obs :
-    ℕ → List vt.model-Observation → List (Option ℕ) → List Entry → BTreeMap (List ℕ) (List ℕ) → List (TObs ℕ)
-note_obs note [] slots entries closed = []
-note_obs note (o ∷ rest) slots entries closed =
-    obs_row note o slots entries closed ∷ note_obs note rest slots entries closed
+    ℕ → ℕ → List (List ℕ × ℕ) → List vt.model-Observation → List (Option ℕ) → List Entry
+    → BTreeMap (List ℕ) (List ℕ) → List (TObs ℕ)
+note_obs note k ids [] slots entries closed = []
+note_obs note k ids (o ∷ rest) slots entries closed =
+    obs_row note o (au.author_in ids k) slots entries closed ∷ note_obs note (k + 1) ids rest slots entries closed
 
--- The `obs` rows (author left out) of the notes, numbered from `i`, note by note;
--- `written` says of each line of each note which entry put it there, and `closes` where
--- validity closes.
-abbrev pub obs_rows : ℕ → List NoteRef → List (List (Option ℕ)) → List Entry → Closes → List (TObs ℕ)
-obs_rows i [] written entries closes = []
-obs_rows i (n ∷ ns) written entries closes =
-    note_obs i n.doc.now.parsed.observations (get_or written i []) entries (get_or closes i [])
-        ++ obs_rows (i + 1) ns written entries closes
+-- The `obs` rows of the notes, numbered from `i`, note by note; `written` says of each
+-- line of each note which entry put it there, `closes` where validity closes, and
+-- `authors` the id and number of each line's author.
+abbrev pub obs_rows :
+    ℕ → List NoteRef → List (List (Option ℕ)) → List Entry → Closes → List (List (List ℕ × ℕ))
+    → List (TObs ℕ)
+obs_rows i [] written entries closes authors = []
+obs_rows i (n ∷ ns) written entries closes authors =
+    note_obs i 0 (get_or authors i []) n.doc.now.parsed.observations (get_or written i []) entries (get_or closes i [])
+        ++ obs_rows (i + 1) ns written entries closes authors
 
 -- The `rel` row of pointer `p` of note number `note`, which goes where `target` says:
 -- the note its target names, and whether that note holds the line it names.

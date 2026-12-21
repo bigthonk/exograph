@@ -45,7 +45,7 @@ bump_is n m r below above ok =
           absurd (grind (err, ok))
     ]
 
-nil_of_length : {A : Type 0} (xs : List A) → length xs ≤ 0 → xs ≡ []
+pub nil_of_length : {A : Type 0} (xs : List A) → length xs ≤ 0 → xs ≡ []
 nil_of_length [] _ = refl
 nil_of_length (_ ∷ _) long = absurd (omega (long))
 
