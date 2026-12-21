@@ -334,6 +334,7 @@ export function TriageDialog({
               className="min-h-28 rounded-md border border-line-control bg-surface px-3 py-2 text-md font-normal text-fg"
               value={text}
               aria-invalid={text.length > MAX_TEXT || undefined}
+              readOnly={saving}
               onChange={(event) => {
                 setText(event.target.value);
               }}
