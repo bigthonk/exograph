@@ -472,7 +472,8 @@ What is in git:
 - `rattle/TOOLCHAIN.md`: how to bootstrap the compiler and build and test these crates,
   and what is still unknown.
 - `rattle/CONVENTIONS.md`: the rules the crates are written to.
-- 36 crates under `rattle/crates/`, each with a `BUILD.bazel` that declares a
+- 36 crates under `rattle/rust/crates/`, with their cargo workspace in
+  `rattle/rust/Cargo.toml`. Each has a `BUILD.bazel` that declares a
   `rattle_library` or, for the two programs, a `rattle_binary`, and a `rattle_test`
   that runs the crate's `#[test]` functions. Some set `const_eval = True`, and four
   leave their test modules unproved with `unproved_tests`.
@@ -481,8 +482,8 @@ What is in git:
 
 What has been checked: on a native x86-64 Linux machine, with the compiler bootstrapped
 from source, the unproved builds of `TOOLCHAIN.md` pass, `/tmp/exograph --version`
-prints `exograph 0.1.0`, every crate builds proved, and `bazel test //crates/...` passes
-all 36 test targets.
+prints `exograph 0.1.0`, every crate builds proved, and `bazel test //rust/crates/...`
+passes all 36 test targets.
 
 ## Development
 

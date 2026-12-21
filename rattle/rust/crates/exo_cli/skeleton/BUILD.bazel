@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The skeleton program: src/main.rs over the library with no tools (`NoTools`). The
+# complete `exograph` program is //rust/crates/exograph. It has no #[test] functions, so no
+# rattle_test. Cargo builds the same file as exo_cli's `exograph-skeleton` binary.
+rattle_binary(
+    name = "exograph_skeleton",
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_cli",
+    ],
+    visibility = ["//visibility:public"],
+)

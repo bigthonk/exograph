@@ -10,6 +10,8 @@ and is the behavioural reference.
   proof assistant in `antt/`, skills in `skills/`).
 - Read once: `rattle/docs/GUIDE.md`, `rattle/tests/dialect/README.md`, `skills/rattle/SKILL.md`.
 - The Rust reference: `../src`, `../tests`, `../docs/contract/`, `../docs/CONTRACT.md`.
+- The crates: `rust/crates/NAME`, Bazel label `//rust/crates/NAME`. This folder is the
+  Bazel module; the cargo workspace is `rust/Cargo.toml`.
 
 ## How a crate is written
 
@@ -18,8 +20,8 @@ builder exists, every crate is written so that two toolchains accept it:
 
 1. **Rattle's Rust dialect.** Sources are `.rs` files, which Rattle reads as the Rust
    dialect (overflow and bad indices panic, types drop as in Rust). No contracts yet.
-2. **cargo, as the local check.** `cd rattle && cargo test -p CRATE` must pass on this
-   machine. This is the only compiler feedback available today, so use it constantly.
+2. **cargo, as the local check.** `cd rattle/rust && cargo test -p CRATE` must pass on
+   this machine. This is the only compiler feedback available today, so use it constantly.
 
 Contracts and proofs come later: a file is renamed to `.rt`, gets `#![dialect(Rust)]`,
 and its `specs/` and `proofs/` folders are filled in.
@@ -59,7 +61,7 @@ and its `specs/` and `proofs/` folders are filled in.
   build compiles and proves them). Port the Rust reference's unit tests for the code you
   port, and add cases for hostile input. A test that only cargo can run (it starts a
   process, uses `env!("CARGO_...")`, or reads files outside the crate) goes in a cargo
-  integration test, `crates/X/tests/NAME.rs`: Rattle's rules read only `src/**`. If it
+  integration test, `rust/crates/X/tests/NAME.rs`: Rattle's rules read only `src/**`. If it
   needs private items, gate its module with `#[cfg(all(test, panic = "unwind"))]` (Rattle
   fixes `panic = "abort"`), with a comment saying why.
 - **BUILD.bazel** has the crate's `rattle_library` (or `rattle_binary`) and a
@@ -74,8 +76,8 @@ and its `specs/` and `proofs/` folders are filled in.
 
 ## Working alongside other agents
 
-- Touch only your own crate's folder. Do not edit `rattle/Cargo.toml`, other crates, or
-  anything outside `rattle/`.
+- Touch only your own crate's folder. Do not edit `rattle/rust/Cargo.toml`, other
+  crates, or anything outside `rattle/`.
 - Do not commit, push, or change branches.
 - Never stop processes by name or pattern: no `pkill`, `killall`, or `kill` fed from
   `pgrep`. A pattern such as `cat` matches every path under `/Applications/`, and on

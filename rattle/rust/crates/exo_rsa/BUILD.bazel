@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_rsa",
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_bignum",
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_sha512",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_rsa_test",
+    size = "medium",
+    crate = ":exo_rsa",
+)
