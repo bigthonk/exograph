@@ -6,12 +6,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
+import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { AtlasIcon } from '../components/icons';
 import { Page } from '../components/Page';
-import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { ServerError } from '../components/RetryLater';
+import { EmptyState, LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { holdsOn, rawLine, replacedCount } from '../provenance';
@@ -613,6 +615,13 @@ export default function AtlasPage() {
     snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
   const listing = [...snapshot.vaults.values()].some((v) => v.status === 'loading');
   const vaultErrors = [...snapshot.vaults.entries()].filter(([, v]) => v.status === 'error');
+  // A refusal that asks for time is shown before any other failure, the longest wait
+  // first: Try again on it is never offered while the store would still hold back.
+  const waitOf = (error: ApiError | null) =>
+    error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
+  const vaultError = vaultErrors
+    .map(([, v]) => v.error)
+    .reduce<ApiError | null>((shown, e) => (waitOf(e) > waitOf(shown) ? e : (shown ?? e)), null);
   const notices = [...snapshot.vaults.entries()].filter(
     ([, v]) => v.notice !== null || v.partial || v.cut,
   );
@@ -799,7 +808,7 @@ export default function AtlasPage() {
         <AsOfBanner asOf={asOf} resolved={resolved} />
         {snapshot.error ? (
           <div className="border-b border-line p-3">
-            <ErrorState
+            <ServerError
               error={snapshot.error}
               onRetry={() => {
                 store.retry();
@@ -809,8 +818,8 @@ export default function AtlasPage() {
         ) : null}
         {vaultErrors.length > 0 ? (
           <div className="border-b border-line p-3">
-            <ErrorState
-              error={vaultErrors[0]?.[1].error ?? new Error('A vault could not be loaded.')}
+            <ServerError
+              error={vaultError ?? new Error('A vault could not be loaded.')}
               onRetry={() => {
                 store.retry();
               }}

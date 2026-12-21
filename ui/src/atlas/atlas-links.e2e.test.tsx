@@ -6,6 +6,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { Link, LinksArgs, NoteLoc, ReadResult, ToolName } from '../api/generated';
 import { CHECKSUM, COMMIT, LINES, NOTE_TEXT } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
@@ -236,6 +237,47 @@ describe('a selected note beside the atlas', () => {
     await waitFor(() => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(SECOND_LINE);
     });
+  });
+});
+
+describe('a call refused for a while', () => {
+  it('keeps Try again for the lines idle until the server’s wait has passed', async () => {
+    const user = userEvent.setup();
+    let refuse = true;
+    const base = withTools(graphClient({ world }));
+    const client = {
+      ...base,
+      call: ((tool: ToolName, args: unknown) => {
+        if (tool === 'read' && refuse) {
+          base.toolCalls.push([tool, args]);
+          return Promise.reject(
+            new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 1),
+          );
+        }
+        return base.call(tool as never, args as never);
+      }) as GraphClient['call'],
+    };
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const failed = await screen.findByText(/The lines could not be loaded/);
+    const again = within(failed).getByRole('button', { name: 'Try again' });
+    expect(again).toHaveAttribute('aria-disabled', 'true');
+    expect(again).toHaveAccessibleDescription(
+      'The server asked to wait 1 second before trying again.',
+    );
+    refuse = false;
+    const reads = () => base.toolCalls.filter(([tool]) => tool === 'read').length;
+    const asked = reads();
+    await user.click(again);
+    expect(reads()).toBe(asked);
+    await waitFor(
+      () => {
+        expect(again).not.toHaveAttribute('aria-disabled');
+      },
+      { timeout: 3000 },
+    );
+    expect(screen.getByText('You can try again now.')).toHaveAttribute('role', 'status');
+    await user.click(again);
+    expect(await screen.findByRole('listbox', { name: `Lines of ${first.title}` })).toBeVisible();
   });
 });
 

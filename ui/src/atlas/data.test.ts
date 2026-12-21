@@ -2,7 +2,7 @@
 // at most 4 requests in flight and 2,000 notes in memory, refused dates and expired
 // cursors, and never a vault outside the session's reach.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { AtlasStore, MAX_IN_FLIGHT, MEMORY_CAP, sourceFor, type GraphSource } from './data';
@@ -360,6 +360,192 @@ describe('the atlas data', () => {
     store.retry();
     await settle(store);
     expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+  });
+});
+
+describe('when the server asks for time', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('holds back every request not yet sent until Retry-After passes, and retries nothing itself', async () => {
+    vi.useFakeTimers();
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const world = makeFixtureWorld(ids, 60);
+    let refusedAt: number | undefined;
+    const sentAt: number[] = [];
+    const source = recordingSource((q) => {
+      if (q.vault === 'a' && refusedAt === undefined) {
+        refusedAt = Date.now();
+        throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 3);
+      }
+      sentAt.push(Date.now());
+      return answerFromWorld(world, q, { pageSize: 5 });
+    });
+    const store = new AtlasStore(source, ids);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    // 'a' is asked for first and refused; 'e' and 'f' are by then queued for a slot,
+    // and the others' next pages are asked for later: all of them wait.
+    for (const id of ids) store.ensureVault(id, ids);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(refusedAt).toBeDefined();
+    const from = refusedAt ?? 0;
+    const early = sentAt.filter((t) => t > from && t < from + 3_000);
+    expect(early).toEqual([]);
+    expect(sentAt.some((t) => t >= from + 3_000)).toBe(true);
+    const vaults = store.getSnapshot().vaults;
+    for (const id of ids.slice(1)) expect(vaults.get(id)?.status).toBe('ready');
+    // The refused vault waits for the person's Try again.
+    expect(vaults.get('a')?.status).toBe('error');
+    expect(vaults.get('a')?.error?.retryAfter).toBe(3);
+    expect(source.queries.filter((q) => q.vault === 'a')).toHaveLength(1);
+    store.retry();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.getSnapshot().vaults.get('a')?.status).toBe('ready');
+  });
+
+  it('never offers Try again before the store would send it: a longer wait applies to every refusal shown', async () => {
+    vi.useFakeTimers();
+    const world = makeFixtureWorld(['a', 'b'], 20);
+    const waits: Record<string, number> = { a: 3, b: 60 };
+    const source = recordingSource((q) => {
+      const wait = q.vault === undefined ? undefined : waits[q.vault];
+      if (wait !== undefined) {
+        throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, wait);
+      }
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['a', 'b']);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    store.ensureVault('a', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(store.getSnapshot().vaults.get('a')?.error?.retryAfter).toBe(3);
+    store.ensureVault('b', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(3_100);
+    const vaults = store.getSnapshot().vaults;
+    expect(vaults.get('b')?.error?.retryAfter).toBe(60);
+    expect(vaults.get('a')?.error?.retryAfter).toBeGreaterThanOrEqual(59);
+    expect(vaults.get('a')?.error?.message).toBe('Too many requests.');
+    store.dispose();
+  });
+
+  it('lengthens a wait already counting when a later refusal of the same length ends after it', async () => {
+    vi.useFakeTimers();
+    const world = makeFixtureWorld(['a', 'b'], 20);
+    const source = recordingSource((q) => {
+      if (q.vault !== undefined) {
+        throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 10);
+      }
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['a', 'b']);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    store.ensureVault('a', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(5);
+    const first = store.getSnapshot().vaults.get('a')?.error;
+    expect(first?.retryAfter).toBe(10);
+    // Two seconds into a's wait, b is refused for ten seconds more: a now waits 10 from here.
+    await vi.advanceTimersByTimeAsync(2_000);
+    store.ensureVault('b', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(10_005);
+    const vaults = store.getSnapshot().vaults;
+    expect(vaults.get('b')?.error?.retryAfter).toBe(10);
+    expect(vaults.get('a')?.error).not.toBe(first);
+    expect(vaults.get('a')?.error?.retryAfter).toBe(10);
+    store.dispose();
+  });
+
+  it('drops, unsent, the requests of a date left while waiting', async () => {
+    vi.useFakeTimers();
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const world = makeFixtureWorld(ids, 60);
+    let refusedAt: number | undefined;
+    const sent: Array<{ at: number; query: GraphQuery }> = [];
+    const source = recordingSource((q) => {
+      if (q.vault === 'a' && refusedAt === undefined) {
+        refusedAt = Date.now();
+        throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 3);
+      }
+      sent.push({ at: Date.now(), query: q });
+      return answerFromWorld(world, q, { pageSize: 5 });
+    });
+    const store = new AtlasStore(source, ids);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    for (const id of ids) store.ensureVault(id, ids);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(refusedAt).toBeDefined();
+    void store.load(world.ticks[0] ?? null);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const after = sent.filter(({ at }) => at >= (refusedAt ?? 0) + 3_000);
+    // Once the wait is over, only the new date is asked for, the overview first.
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every(({ query }) => query.as_of !== undefined)).toBe(true);
+    expect(after[0]?.query.vault).toBeUndefined();
+    store.dispose();
+  });
+
+  it('asks for a refused vault again only on Try again, not when the view comes back to it', async () => {
+    vi.useFakeTimers();
+    const world = makeFixtureWorld(['a'], 20);
+    let refuse = true;
+    const source = recordingSource((q) => {
+      if (q.vault === 'a' && refuse) {
+        throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 2);
+      }
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['a']);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    store.ensureVault('a');
+    await vi.advanceTimersByTimeAsync(5);
+    const refused = store.getSnapshot().vaults.get('a');
+    expect(refused?.status).toBe('error');
+    refuse = false;
+    store.ensureVault('a');
+    await vi.advanceTimersByTimeAsync(3_000);
+    store.ensureVault('a');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(source.queries.filter((q) => q.vault === 'a')).toHaveLength(1);
+    expect(store.getSnapshot().vaults.get('a')).toBe(refused);
+    store.retry();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.getSnapshot().vaults.get('a')?.status).toBe('ready');
+  });
+
+  it('stops waiting when the store is stopped', async () => {
+    vi.useFakeTimers();
+    const world = makeFixtureWorld(['a', 'b'], 20);
+    let refused = false;
+    const source = recordingSource((q) => {
+      if (q.vault === 'a' && !refused) {
+        refused = true;
+        throw new ApiError(503, 'internal', 'Busy.', undefined, undefined, 60);
+      }
+      return answerFromWorld(world, q);
+    });
+    const store = new AtlasStore(source, ['a', 'b']);
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(5);
+    await loading;
+    store.ensureVault('a', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(5);
+    store.ensureVault('b', ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(5);
+    const asked = source.queries.length;
+    store.dispose();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(source.queries.length).toBe(asked);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

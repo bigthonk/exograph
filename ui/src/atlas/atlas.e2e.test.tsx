@@ -124,6 +124,74 @@ describe('the atlas', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('waits calmly when the server asks for time, offering Try again once it has passed', async () => {
+    let refuse = true;
+    const busy = graphClient({
+      world,
+      answer: (q) => {
+        if (refuse) {
+          throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 1);
+        }
+        return answerFromWorld(world, q);
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(busy, '/atlas');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The server asked to slow down');
+    expect(alert).toHaveTextContent('Too many requests.');
+    const again = within(alert).getByRole('button', { name: 'Try again' });
+    expect(again).toHaveAttribute('aria-disabled', 'true');
+    expect(again).toHaveAccessibleDescription(
+      'The server asked to wait 1 second before trying again.',
+    );
+    refuse = false;
+    const asked = busy.graphCalls.length;
+    await user.click(again);
+    expect(busy.graphCalls).toHaveLength(asked);
+    await waitFor(
+      () => {
+        expect(again).not.toHaveAttribute('aria-disabled');
+      },
+      { timeout: 3000 },
+    );
+    // The early click asked for nothing, not even once the wait was over.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(busy.graphCalls).toHaveLength(asked);
+    expect(screen.getByRole('alert')).toHaveTextContent('The server asked to slow down');
+    await user.click(again);
+    expect(await within(tree()).findByRole('treeitem', { name: /^eng, / })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a vault refused for a while before another that failed', async () => {
+    const client = graphClient({
+      world,
+      answer: (q) => {
+        if (q.vault === 'eng') throw new ApiError(500, 'internal', 'The index broke.');
+        if (q.vault === 'shared') {
+          throw new ApiError(429, 'refused', 'Too many requests.', undefined, undefined, 30);
+        }
+        return answerFromWorld(world, q);
+      },
+    });
+    const user = userEvent.setup();
+    await openAtlas('/atlas', client);
+    for (const name of [/^eng, /, /^shared, /]) {
+      within(tree()).getByRole('treeitem', { name }).focus();
+      await user.keyboard('{ArrowRight}');
+    }
+    await waitFor(() => {
+      expect(new Set(client.graphCalls.map((q) => q.vault))).toEqual(
+        new Set([undefined, 'eng', 'shared']),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('The server asked to slow down');
+    });
+    expect(screen.getByRole('alert')).not.toHaveTextContent('The index broke.');
+  });
+
   it('says when there is nothing to read yet, offering New note to a writer', async () => {
     const empty = graphClient({
       answer: () => ({
