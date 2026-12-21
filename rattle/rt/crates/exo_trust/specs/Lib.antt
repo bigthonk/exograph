@@ -1,9 +1,8 @@
 -- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, these
 -- definitions, and exo_x509_rt's specs: `CertFailsClosed` and `CertIs` (its `parse`'s
 -- contract), `Verified` (its `verify_signature`'s: RFC 8017 for RSA keys, FIPS 186-5 for
--- EC keys) and `any_dns`
--- (RFC 6125, section 6.4) and `any_ip` (its name matching's). Host.antt reads a URL host's
--- text (`host_of`, `parse_host`'s contract).
+-- EC keys) and `any_dns` (RFC 6125, section 6.4) and `any_ip` (its name matching's).
+-- Host.antt reads a URL host's text (`host_of`, `parse_host`'s contract).
 
 from RattleGenerated.Prelude use List, ℕ, ℤ, ⊤, ◌≤ℤ◌, ◌⊎◌
 from Prim.Native.Nat use bit_and, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌

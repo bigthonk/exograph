@@ -336,9 +336,9 @@ fn verify_ec(
 /// algorithm is not an RSA one. Under an EC key, `Ok` means an ECDSA algorithm, key bytes
 /// that are a point on the curve (exo_ecdsa_rt's `key_of`) and a strict-DER signature that
 /// FIPS 186-5 accepts (`verifies`) on the algorithm's digest of the message (no hypothesis:
-/// exo_ecdsa_rt proves its curves' p prime); `BadSignature` means it
-/// is not strict DER or `verifies` rejects it; `Unsupported` means an RSA algorithm or
-/// bytes that are not a point.
+/// exo_ecdsa_rt proves its curves' p prime); `BadSignature` means it is not strict DER or
+/// `verifies` rejects it; `Unsupported` means an RSA algorithm or bytes that are not a
+/// point.
 pub fn verify_signature(
     algorithm: SignatureAlgorithm,
     key: &PublicKeyInfo,
