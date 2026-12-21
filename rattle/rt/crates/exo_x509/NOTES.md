@@ -125,7 +125,7 @@ nameConstraints from `is_known`.
 - **The name loops** walk slices with `split_first` instead of indexing, and the first
   pair of labels is taken before the loop over the rest. The answers are the same
   booleans (the differential tests compare them on every name of up to four bytes over
-  `a`, `B`, `*`, `.` and `-`, and more).
+  `a`, `B`, `_`, `*`, `.` and `/`, and more).
 - **Checks that never fire.** They keep the proof local, and each is commented: the
   explicit `inner_alg.tag != SEQUENCE` in `tbs_fields`, which equal raw encodings
   already imply; `entries.is_empty()` before the loop in `extensions`, which the twin
@@ -180,11 +180,12 @@ nameConstraints from `is_known`.
 - **`src/tests.rt`**: the twin's 12 tests, ported. They run in the Rust dialect, each
   `#[partial]` and none `#[unconfined]`, now that `verify_signature` is native. Vectors
   are in `src/tests/vectors.rt`, the twin's `src/tests/vectors.rs` copied unchanged.
-- **`src/tests/der_reference.rt`**: exo_der's tests, run on exo_der_rt (8 tests), each
-  input also checked against exo_der: every long length byte 0x80 to 0x86 with every
-  first length byte, every one- and two-byte value through every helper, the absolute
-  times of years 0000 and 0001, and every day 0 to 32 of months 0 to 13 of every
-  UTCTime year and 16 GeneralizedTime years. exo_der_rt's own tests cover less of this.
+- **`src/tests/der_reference.rt`**: exo_der's tests, run on exo_der_rt (8 tests), most
+  inputs also checked against exo_der: every length byte 0x80 to 0x86 with every first
+  length byte, every one- and two-byte value through every helper, the absolute times
+  of years 0000 and 0001, and every day 0 to 32 of months 0 to 13 of every UTCTime year
+  and 16 GeneralizedTime years. exo_der_rt's own tests do not have the length-byte
+  sweep, the absolute times of years 0000 and 0001, or the GeneralizedTime grid.
 - **`src/tests/differential.rt`**: 9 tests against `//rust/crates/exo_x509` and
   `//rust/crates/exo_der`. Whole results are compared through their `Debug` text.
   - `parse` on all 21 vectors, every prefix and three changes of every byte of six of

@@ -1,5 +1,5 @@
 //! The tests of `//rust/crates/exo_der` (`src/tests.rs`), run on exo_der_rt, the reader
-//! this crate parses with, each input also checked against exo_der itself; and a sweep of
+//! this crate parses with, most inputs also checked against exo_der itself; and a sweep of
 //! dates through `time`. They were written for this crate's former reader and are kept
 //! for what exo_der_rt's own tests do not cover: every long length byte with every first
 //! length byte, the absolute times of years 0000 and 0001, and the date grid. Expected
@@ -126,7 +126,8 @@ fn lengths_that_are_not_der_are_refused() {
         assert_eq!(read_all(&bytes).map(|_| ()), Err(BAD), "{name}");
     }
     assert_eq!(Reader::new(&[]).read().map(|_| ()).err().map(X509Error::from), Some(BAD), "empty");
-    // Every length byte after 0x80 with one to four bytes, each value 0 to 255.
+    // Length bytes 0x80 (indefinite) to 0x86 (six length bytes), each with every first
+    // length byte; the two readers must agree on all of them.
     for first in 0x80u8..=0x86 {
         for b in 0..=255u8 {
             let mut bytes = vec![0x04, first, b, 0x01, 0x00, 0x00, 0x00];
