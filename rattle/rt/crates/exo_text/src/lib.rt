@@ -8,7 +8,7 @@
 //! | Module | Holds | Written in |
 //! |---|---|---|
 //! | [`ids`] | FNV-1a, varints, id lists, set operations on ascending lists | plain Rattle, contracts |
-//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]` |
+//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]`, round trips |
 //! | [`fold`] | The case fold the index and the queries share | plain Rattle, contracts on ASCII |
 //! | [`keys`] | Trigram keys | plain Rattle, contracts |
 //! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
