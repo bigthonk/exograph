@@ -24,8 +24,9 @@ line_of text p = min (lf_count (take p text) + 1) 4294967295
 -- A `(line, bit)` pair that a pass adds for the term whose bit is `bit`: it carries
 -- that bit, and its line is the line of `text` that holds some position `p` of which
 -- `At p` holds. `whole_pass` passes "a boundary where the regex's compiled program
--- accepts a match starting" (`StartsMatch`), `needle_pass` only `p ≤ length text`
--- (`Needle::find` has bounds, not a spec of what it finds).
+-- accepts a match starting" (`StartsMatch`), `line_pass` and `required_pass` "`p`
+-- starts a line the term accepts" (`LineHolds (TermHolds …)`), and `needle_pass` only
+-- `p ≤ length text` (`Needle::find` has bounds, not a spec of what it finds).
 abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
 FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
 
