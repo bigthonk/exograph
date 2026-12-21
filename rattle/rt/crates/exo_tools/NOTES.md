@@ -532,11 +532,12 @@ When the twin's answer holds a cursor, the call is made again with it, up to fou
 pages. The corpus is 17 queries (words, a words query only partly matched, words of
 one commit's message beside words of two, literal, case-sensitive literal, regex, a
 bad regex) in 6 scope lists, and 4 queries in all scopes and in the default scopes
-with each of 44 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
+with each of 45 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
 `since`, `until` and `as_of` (dates, times, refs, short and long ids, a bad date),
 `ref`, `repo` (a repository, one without a mirror, a glob, an unknown one), `vault`
-(one vault, none, two of three, all three) and every `group_by`; each call also with
-`verbosity` `detailed` and with `limit` 2. Besides the shared root's vault, the
+(one vault, none, two of three, all three), every `group_by`, and `group_by` `path`
+within a `path` filter; each call also with `verbosity` `detailed` and with `limit`
+2. Besides the shared root's vault, the
 caller reads notes in `org` and `agent/claude-code`, written before the twin's
 `sync` on the synced root, so a `vault` filter of two runs a ranking per vault and
 merges them.
@@ -620,8 +621,8 @@ place.
   every other character depends on Rattle's Unicode tables. It is not proved here,
   and it is tested only where a verdict depends on it.
 
-  The native crate does not depend on another stream's rt crate (`exo_regex_rt`), and
-  `exo_regex` is Rust-dialect.
+  `handle` compiles no regex: the executor does (`search` natively through
+  `exo_regex_rt`, the other tools in the twin), after the checks it makes first.
 - **`to_text` difference from the twin.** If a body is still over the cap after its
   message and field are cut, `to_text` returns a fixed `internal` error. Only a code
   of about 256 KiB could cause that, and every code is a constant. The twin would

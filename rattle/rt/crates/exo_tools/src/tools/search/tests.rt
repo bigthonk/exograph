@@ -148,6 +148,7 @@ fn bases(f: &Fixture) -> Vec<String> {
         String::from(r#""group_by":"lang""#),
         String::from(r#""group_by":"kind""#),
         String::from(r#""group_by":"author""#),
+        String::from(r#""path":"src/*","group_by":"path""#),
     ];
     for query in [
         "\"query\":\"add\"",
