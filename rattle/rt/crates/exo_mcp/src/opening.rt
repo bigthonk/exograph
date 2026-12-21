@@ -1,0 +1,431 @@
+#![dialect(Rattle)]
+
+//! Whether a request opens a session, read from the request in plain Rattle.
+//!
+//! [`classify`] is what the twin's `session::start` decides before it answers: `ping`,
+//! an `initialize` rmcp can read, metadata that is missing, `server/discover`, a version
+//! the server does not speak, or a request that opens the session with its own
+//! metadata. [`opens`] is the bit that [`crate::phase::next`] reads. Both are
+//! `#[total]`, and so is every reading of the JSON here: the values are `exo_json_rt`'s.
+//!
+//! The contracts tie the classes to the method and to the version: only a request
+//! named `initialize`, or one that is not `ping` and names a version from
+//! [`SUPPORTED_VERSIONS`], opens a session, and `ping` never does.
+
+use exo_json_rt::{Map, Value};
+
+use crate::jsonrpc::{lookup, Request};
+
+ghost { from Rattle.exo_mcp_rt.types use Ping, Initialize, Discover, Inline };
+
+/// The protocol versions the server speaks, oldest first.
+pub const SUPPORTED_VERSIONS: [&str; 5] =
+    ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+/// The first version without an `initialize` handshake: every request carries the
+/// version, the client's capabilities and its name in `_meta`.
+pub const NO_INITIALIZE: &str = "2026-07-28";
+/// What `initialize` answers to a version it cannot echo.
+pub const LATEST_WITH_INITIALIZE: &str = "2025-11-25";
+
+pub const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+pub const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+pub const META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
+pub const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// What a client says it is (`clientInfo`).
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct ClientInfo {
+    pub name: String,
+    pub version: String,
+}
+
+impl ClientInfo {
+    /// The harness string of an author record: the name and version, trimmed, such as
+    /// `claude-code 2.1.332` (contract 5.1). `None` for a client that names nothing.
+    pub fn harness(&self) -> Option<String> {
+        let name = self.name.trim();
+        let version = self.version.trim();
+        let mut text = String::from(name);
+        if !version.is_empty() {
+            text.push(' ');
+            text.push_str(version);
+        }
+        if text.is_empty() { None } else { Some(text) }
+    }
+}
+
+/// What a request is to a session that is not open yet.
+#[derive(Clone, Drop)]
+pub enum Opening {
+    /// `ping`: answered, and the session stays as it was.
+    Ping,
+    /// An `initialize` that rmcp reads as one: it opens the session.
+    Initialize,
+    /// The per-request metadata is missing or malformed: these keys.
+    MissingMeta(Vec<&'static str>),
+    /// `server/discover`: answered, and the session stays as it was.
+    Discover,
+    /// The metadata names a version the server does not speak.
+    Unsupported(String),
+    /// A request that carries the metadata of this version, which the server speaks:
+    /// it opens the session without `initialize`.
+    Inline(String),
+}
+
+/// What a request is before the session opens. The twin's `start` decides the same
+/// way, in this order.
+#[total]
+pub fn classify(request: &Request) -> Opening
+    ensures ping { request.now.method ≡ specs.ping → result ≡ Ping }
+    ensures initialize { result ≡ Initialize → request.now.method ≡ specs.initialize }
+    ensures discover { result ≡ Discover → request.now.method ≡ specs.discover }
+    ensures inline {
+        (version : List ℕ) → result ≡ Inline version
+            → specs.Supported version × ¬ (request.now.method ≡ specs.ping)
+    }
+{
+    if request.method.as_str() == "ping" {
+        return Opening::Ping;
+    }
+    if request.method.as_str() == "initialize" && initialize_params(request).is_some() {
+        return Opening::Initialize;
+    }
+    let missing = missing_meta(&request.meta);
+    let version = match meta_version(&request.meta) {
+        Some(version) => version,
+        None => return Opening::MissingMeta(missing),
+    };
+    if !missing.is_empty() {
+        return Opening::MissingMeta(missing);
+    }
+    if request.method.as_str() == "server/discover" && is_discover(request) {
+        return Opening::Discover;
+    }
+    if !supported(version) {
+        return Opening::Unsupported(String::from(version));
+    }
+    Opening::Inline(String::from(version))
+}
+
+/// Whether this class of request opens the session: the bit [`crate::phase::next`]
+/// reads.
+#[total]
+pub fn opens(opening: &Opening) -> bool
+    ensures exactly {
+        (result ≡ true) ↔ (opening.now ≡ Initialize ⊎ ((version : List ℕ) × opening.now ≡ Inline version))
+    }
+{
+    match opening {
+        Opening::Initialize => true,
+        Opening::Inline(_) => true,
+        Opening::Ping => false,
+        Opening::MissingMeta(_) => false,
+        Opening::Discover => false,
+        Opening::Unsupported(_) => false,
+    }
+}
+
+/// Whether the server speaks `version`: one of [`SUPPORTED_VERSIONS`].
+#[total]
+pub fn supported(version: &str) -> bool
+    ensures { result ≡ true → specs.Supported version.now }
+{
+    version == "2024-11-05"
+        || version == "2025-03-26"
+        || version == "2025-06-18"
+        || version == "2025-11-25"
+        || version == "2026-07-28"
+}
+
+// ---------------------------------------------------------------------------
+// Typed readings of a request, as rmcp's structs accept them
+// ---------------------------------------------------------------------------
+
+/// An `initialize` request's params, as rmcp reads them.
+#[derive(Clone, Drop)]
+pub struct InitializeParams {
+    pub version: String,
+    pub client: ClientInfo,
+}
+
+/// The params of an `initialize` request that rmcp reads as one. A request that fails
+/// here is, to rmcp, a request of an unknown method called `initialize`.
+#[total]
+pub fn initialize_params(request: &Request) -> Option<InitializeParams> {
+    if request.method.as_str() != "initialize" {
+        return None;
+    }
+    let params = match &request.params {
+        Some(params) => params,
+        None => return None,
+    };
+    for key in ["protocolVersion", "capabilities", "clientInfo"] {
+        if is_repeated(request, key) {
+            return None;
+        }
+    }
+    let version = String::from(text(lookup(params, "protocolVersion"))?);
+    if !capabilities_ok(lookup(params, "capabilities")?) {
+        return None;
+    }
+    let client = client_info(lookup(params, "clientInfo")?)?;
+    Some(InitializeParams { version, client })
+}
+
+/// The `protocolVersion` of a request that rmcp reads as `initialize`.
+#[total]
+pub fn initialize_version(request: &Request) -> Option<String> {
+    match initialize_params(request) {
+        Some(params) => Some(params.version),
+        None => None,
+    }
+}
+
+/// `server/discover` as rmcp reads it: params that are an object with nothing in it
+/// but `_meta`.
+#[total]
+pub fn is_discover(request: &Request) -> bool {
+    if request.method.as_str() != "server/discover" {
+        return false;
+    }
+    match &request.params {
+        Some(params) => params.is_empty(),
+        None => false,
+    }
+}
+
+/// Whether `key` is written twice in the request's params.
+#[total]
+pub fn is_repeated(request: &Request, key: &str) -> bool {
+    for name in request.repeated.as_slice() {
+        if name.as_str() == key {
+            return true;
+        }
+    }
+    false
+}
+
+/// `_meta`'s protocol version, when it is a string.
+#[total]
+pub fn meta_version(meta: &Map) -> Option<&str> {
+    text(lookup(meta, META_PROTOCOL_VERSION))
+}
+
+/// The keys protocol 2026-07-28 requires in a request's `_meta` that are absent or
+/// malformed: the protocol version and the client's capabilities.
+#[total]
+pub fn missing_meta(meta: &Map) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if meta_version(meta).is_none() {
+        missing.push(META_PROTOCOL_VERSION);
+    }
+    let capabilities = match lookup(meta, META_CLIENT_CAPABILITIES) {
+        Some(value) => capabilities_ok(value),
+        None => false,
+    };
+    if !capabilities {
+        missing.push(META_CLIENT_CAPABILITIES);
+    }
+    missing
+}
+
+/// What `_meta` says the client is, when it says so in rmcp's shape.
+#[total]
+pub fn meta_client(meta: &Map) -> Option<ClientInfo> {
+    client_info(lookup(meta, META_CLIENT_INFO)?)
+}
+
+/// The text of a string value.
+#[total]
+fn text(value: Option<&Value>) -> Option<&str> {
+    match value {
+        Some(Value::String(found)) => Some(found.as_str()),
+        _ => None,
+    }
+}
+
+/// Absent or `null`: what rmcp's optional fields accept besides their shape.
+#[total]
+fn absent(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(_) => false,
+    }
+}
+
+#[total]
+fn opt_bool(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(_)) => true,
+        other => absent(other),
+    }
+}
+
+#[total]
+fn opt_string(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::String(_)) => true,
+        other => absent(other),
+    }
+}
+
+#[total]
+fn opt_object(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Object(_)) => true,
+        other => absent(other),
+    }
+}
+
+#[total]
+fn is_string_list(value: &Value) -> bool {
+    let items = match value {
+        Value::Array(items) => items,
+        _ => return false,
+    };
+    for item in items.as_slice() {
+        if !item.is_string() {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn is_object_of_objects(value: &Value) -> bool {
+    let map = match value {
+        Value::Object(map) => map,
+        _ => return false,
+    };
+    for inner in map.values() {
+        if !inner.is_object() {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn opt_object_of_objects(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(value) => is_object_of_objects(value),
+    }
+}
+
+#[total]
+fn roots_ok(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::Object(map)) => opt_bool(lookup(map, "listChanged")),
+        Some(_) => false,
+    }
+}
+
+#[total]
+fn sampling_ok(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::Object(map)) => opt_object(lookup(map, "tools")) && opt_object(lookup(map, "context")),
+        Some(_) => false,
+    }
+}
+
+#[total]
+fn form_ok(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::Object(map)) => opt_bool(lookup(map, "schemaValidation")),
+        Some(_) => false,
+    }
+}
+
+#[total]
+fn elicitation_ok(value: Option<&Value>) -> bool {
+    match value {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::Object(map)) => form_ok(lookup(map, "form")) && opt_object(lookup(map, "url")),
+        Some(_) => false,
+    }
+}
+
+/// rmcp's `ClientCapabilities`: an object whose known members have their shapes;
+/// anything else in it is kept and not looked at.
+#[total]
+pub fn capabilities_ok(value: &Value) -> bool {
+    let map = match value {
+        Value::Object(map) => map,
+        _ => return false,
+    };
+    opt_object_of_objects(lookup(map, "experimental"))
+        && opt_object_of_objects(lookup(map, "extensions"))
+        && roots_ok(lookup(map, "roots"))
+        && sampling_ok(lookup(map, "sampling"))
+        && elicitation_ok(lookup(map, "elicitation"))
+}
+
+#[total]
+fn icon_ok(value: &Value) -> bool {
+    let map = match value {
+        Value::Object(map) => map,
+        _ => return false,
+    };
+    let src = match lookup(map, "src") {
+        Some(Value::String(_)) => true,
+        _ => false,
+    };
+    let theme = match lookup(map, "theme") {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::String(theme)) => theme.as_str() == "light" || theme.as_str() == "dark",
+        Some(_) => false,
+    };
+    let sizes = match lookup(map, "sizes") {
+        None => true,
+        Some(Value::Null) => true,
+        Some(sizes) => is_string_list(sizes),
+    };
+    src && theme && opt_string(lookup(map, "mimeType")) && sizes
+}
+
+#[total]
+fn icons_ok(value: Option<&Value>) -> bool {
+    let items = match value {
+        None => return true,
+        Some(Value::Null) => return true,
+        Some(Value::Array(items)) => items,
+        Some(_) => return false,
+    };
+    for item in items.as_slice() {
+        if !icon_ok(item) {
+            return false;
+        }
+    }
+    true
+}
+
+/// rmcp's `Implementation`: `name` and `version` are strings; `title`, `description`,
+/// `websiteUrl` and `icons` have their shapes when given.
+#[total]
+pub fn client_info(value: &Value) -> Option<ClientInfo> {
+    let map = match value {
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    let name = text(lookup(map, "name"))?;
+    let version = text(lookup(map, "version"))?;
+    let rest = opt_string(lookup(map, "title"))
+        && opt_string(lookup(map, "description"))
+        && opt_string(lookup(map, "websiteUrl"))
+        && icons_ok(lookup(map, "icons"));
+    if !rest {
+        return None;
+    }
+    Some(ClientInfo { name: String::from(name), version: String::from(version) })
+}

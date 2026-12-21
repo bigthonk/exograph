@@ -74,6 +74,31 @@ fn corpus() -> Vec<&'static [u8]> {
         br#"{"jsonrpc":"2.0","id":"a}b","method":"ping"}"#,
         br#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#,
         br#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"no"}}"#,
+        br#"{"jsonrpc":"2.0","id":1e2,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":-0.0,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":5e-324,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":9007199254740991.0,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":9007199254740992.0,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":-4503599627370497.0,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":18446744073709551615,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":null,"a":1}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"k":[1,2]},"a":1,"a":2,"b":3,"b":4,"a":5}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{},"_meta":{}}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":[]}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"\u0070ing","params":{"\u00e9":1,"\u00E9":2}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":["ping"]}"#,
+        br#"{"jsonrpc":"2.0","id":1,"error":{"code":-2147483648,"message":"m"}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"error":{"code":2147483647,"message":"m"}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"error":{"code":-2147483649,"message":"m"}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"error":{"code":1.0,"message":"m"}}"#,
+        br#"{"jsonrpc":"2.0","id":"x","method":"notifications/unheard","params":{}}"#,
+        br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":[]}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping"}   "#,
+        br#"  {"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\"}"},"params":{}}"#,
+        b"{\"a\":1} {\"b\":2}",
+        b"\xef\xbb\xbf{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"p\xffing\"}",
     ]
 }
 
@@ -318,6 +343,23 @@ fn conversations() -> Vec<Vec<u8>> {
         )
         .into_bytes(),
     );
+    // Tool arguments cross from `exo_json_rt` to the twin's values (`reply::map_to_twin`):
+    // numbers of each kind, nesting, escapes and key order reach the stub as the twin's.
+    for arguments in [
+        r#"{"query":"a b","limit":1}"#,
+        r#"{"query":"x","limit":1.0}"#,
+        r#"{"limit":3,"query":"\u00e9\"}"}"#,
+        r#"{"x":-0.0,"y":[1,1.5,1e300,18446744073709551615,-9223372036854775808,-1],"z":{"k":"v","a":null,"b":true}}"#,
+    ] {
+        all.push(
+            format!(
+                "{INIT}\n{}\n{}\n",
+                format!(r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"search","arguments":{arguments}}}}}"#),
+                format!(r#"{{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{{"name":"status","arguments":{arguments}}}}}"#)
+            )
+            .into_bytes(),
+        );
+    }
     let mut crlf = Vec::new();
     crlf.extend_from_slice(INIT.as_bytes());
     crlf.extend_from_slice(b"\r\n\r\n");
@@ -334,6 +376,116 @@ fn stdio_matches_the_rust_twin() {
         let ours = run_ours(&input);
         let theirs = run_twin(&input);
         assert_eq!(ours, theirs, "{}", String::from_utf8_lossy(&input));
+    }
+}
+
+/// Every cut of every corpus line, and every byte of it replaced by one of a few JSON
+/// delimiters: the same kind and detail as the twin. This drives `decode` through its
+/// refusals (unclosed strings, bad keys, trailing text) far from the hand-picked lines.
+#[test]
+#[unconfined]
+fn cut_and_mutated_lines_match_the_rust_twin() {
+    let swaps: &[u8] = b"\"{}[],:\\0 a";
+    for bytes in corpus() {
+        for end in 0..=bytes.len() {
+            let cut = &bytes[..end];
+            assert_eq!(decode_detail(cut), twin_decode_detail(cut), "{}", String::from_utf8_lossy(cut));
+        }
+        for at in 0..bytes.len() {
+            for &swap in swaps {
+                let mut changed = bytes.to_vec();
+                changed[at] = swap;
+                assert_eq!(
+                    decode_detail(&changed),
+                    twin_decode_detail(&changed),
+                    "{}",
+                    String::from_utf8_lossy(&changed)
+                );
+            }
+        }
+    }
+}
+
+/// Request ids, against the twin's `RequestId::from_value`. The float cases go through
+/// the bit reading of `exact_integer` here and through `f64` arithmetic in the twin.
+#[test]
+#[unconfined]
+fn ids_match_the_rust_twin() {
+    let texts = [
+        "0", "1", "-1", "-0", "-0.0", "0.0", "1.0", "1e2", "1E2", "-2.0", "0.5", "-0.5", "1.5", "2.5e15",
+        "4503599627370495.5", "4503599627370496.0", "4503599627370497.0", "-4503599627370497.0",
+        "9007199254740991.0", "-9007199254740991.0", "9007199254740992.0", "-9007199254740992.0",
+        "9007199254740993", "9223372036854775807", "-9223372036854775808", "9223372036854775808",
+        "18446744073709551615", "1e30", "-1e30", "1.7976931348623157e308", "5e-324", "2.2250738585072014e-308",
+        "1e-320", "123456789.0", "3.0000000000000004", "0.1e1", "10e-1", "1e0", r#""""#, r#""1""#,
+        r#""\u00e9""#, "null", "true", "false", "[1]", "{}",
+    ];
+    for text in texts {
+        let ours = match crate::jsonrpc::RequestId::from_value(&super::jr(text)) {
+            Some(id) => format!("{id:?}"),
+            None => "-".to_string(),
+        };
+        let theirs = match exo_mcp::jsonrpc::RequestId::from_value(&super::j(text)) {
+            Some(id) => format!("{id:?}"),
+            None => "-".to_string(),
+        };
+        assert_eq!(ours, theirs, "{text}");
+    }
+}
+
+const META_2026: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+
+/// The first request of a session, of every class `opening::classify` names.
+fn openers() -> Vec<String> {
+    let mut all = vec![
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string(),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{{META_2026}}}}}"#),
+        INIT.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"n","version":"1"}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"roots":{"listChanged":1}},"clientInfo":{"name":"n","version":"1"}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"a":{}},"elicitation":{"form":{"schemaValidation":true}}},"clientInfo":{"name":"n","version":"1","icons":[{"src":"s","theme":"dark","sizes":["1x1"]}]}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"n","version":"1","icons":[{"src":"s","theme":"blue"}]}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"n","version":"1"}}}"#.to_string(),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"n","version":"1"}},{META_2026}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18",{META_2026}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{META_2026}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{"x":1,{META_2026}}}}}"#),
+        r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"sampling":[]}}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":7,"io.modelcontextprotocol/clientCapabilities":{}}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2031-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string(),
+        r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string(),
+    ];
+    for version in crate::opening::SUPPORTED_VERSIONS {
+        all.push(format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"status","arguments":{{}},"_meta":{{"io.modelcontextprotocol/protocolVersion":"{version}","io.modelcontextprotocol/clientCapabilities":{{}},"io.modelcontextprotocol/clientInfo":{{"name":"c","version":"2"}}}}}}}}"#
+        ));
+    }
+    all
+}
+
+/// Each opener, then what later requests see: the twin's `start` decides the same as
+/// `classify` and `opens`, so the answers and the end of the session match.
+#[test]
+#[unconfined]
+fn opening_matches_the_rust_twin() {
+    let later = [
+        r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{}}}"#,
+    ];
+    for first in openers() {
+        let mut input = format!("{first}\n");
+        for line in later {
+            input.push_str(line);
+            input.push('\n');
+        }
+        let ours = run_ours(input.as_bytes());
+        let theirs = run_twin(input.as_bytes());
+        assert_eq!(ours, theirs, "{input}");
     }
 }
 

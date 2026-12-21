@@ -1,15 +1,22 @@
-#![dialect(Rust)]
+#![dialect(Rattle)]
 
-//! JSON-RPC 2.0 messages as the MCP server reads and writes them, converted by hand to
-//! and from `exo_json` values. The accepted shapes are those of rmcp 3.12.0's
+//! JSON-RPC 2.0 messages as the MCP server reads them, converted by hand from
+//! `exo_json_rt` values. The accepted shapes are those of rmcp 3.12.0's
 //! `JsonRpcMessage<ClientRequest, ClientResult, ClientNotification>`, which the Rust
 //! reference parses with (see NOTES.md, "JSON-RPC").
+//!
+//! Plain Rattle. [`decode`] and everything it calls are `#[total]`: reading any bytes
+//! ends, never panics and does no IO. The JSON itself is parsed by `exo_json_rt`, whose
+//! parser is proved total too. What the server writes ([`Outgoing`], [`RpcError`]) is in
+//! `reply`, in the Rust dialect, because it holds the twin's values.
 //!
 //! Nothing here does IO or knows a transport. A transport decides what a failed
 //! [`decode`] means: stdio drops text that is not JSON and answers `-32600` to JSON that
 //! is not a message, HTTP answers `400` to both.
 
-use exo_json::{Map, ObjectBuilder, Value};
+use exo_json_rt::{ErrorKind, Map, Value};
+
+pub use crate::reply::{Outgoing, RpcError};
 
 /// `Parse error`: the text is not JSON.
 pub const PARSE_ERROR: i32 = -32700;
@@ -23,11 +30,8 @@ pub const HEADER_MISMATCH: i32 = -32020;
 /// rmcp's code for a protocol version the server does not speak.
 pub const UNSUPPORTED_PROTOCOL_VERSION: i32 = -32022;
 
-/// 2^53: a float at or past it does not say which integer was meant.
-const EXACT_FLOAT: f64 = 9_007_199_254_740_992.0;
-
 /// A request's id: an integer that fits 64 signed bits, or a string.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum RequestId {
     Number(i64),
     String(String),
@@ -36,6 +40,7 @@ pub enum RequestId {
 impl RequestId {
     /// The id a JSON value stands for. An integer literal within `i64`, a float with no
     /// fraction below 2^53 in size (`1.0`, `1e2`), or a string; nothing else.
+    #[total]
     pub fn from_value(value: &Value) -> Option<RequestId> {
         match value {
             Value::String(text) => Some(RequestId::String(text.clone())),
@@ -46,27 +51,55 @@ impl RequestId {
                 if number.is_u64() {
                     return None;
                 }
-                let f = number.as_f64();
-                if f.fract() == 0.0 && f.abs() < EXACT_FLOAT {
-                    Some(RequestId::Number(f as i64))
-                } else {
-                    None
+                match exact_integer(number.as_f64().to_bits()) {
+                    Some(n) => Some(RequestId::Number(n)),
+                    None => None,
                 }
             }
             _ => None,
         }
     }
+}
 
-    pub fn to_value(&self) -> Value {
-        match self {
-            RequestId::Number(n) => Value::from(*n),
-            RequestId::String(text) => Value::from(text.as_str()),
+/// The integer a float stands for, from its bits, when the float has no fraction and is
+/// below 2^53 in size: the twin's `f.fract() == 0.0 && f.abs() < 2^53`, then `f as i64`.
+/// Done on the bits, so that no float operator or cast has to be proved.
+#[total]
+fn exact_integer(bits: u64) -> Option<i64> {
+    let negative = (bits >> 63) == 1;
+    let exponent = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0xf_ffff_ffff_ffff;
+    if exponent == 0 {
+        // Zero is an integer; a subnormal is a nonzero value below one.
+        return if fraction == 0 { Some(0) } else { None };
+    }
+    // The value is 1.fraction * 2^(exponent - 1023). Below one, or at least 2^53
+    // (NaN and the infinities included), it is refused.
+    if exponent < 1023 {
+        return None;
+    }
+    let power = exponent - 1023;
+    if power > 52 {
+        return None;
+    }
+    let mantissa = fraction | 0x10_0000_0000_0000;
+    let shift = 52 - power;
+    if shift > 0 {
+        let low = mantissa & ((1u64 << shift) - 1);
+        if low != 0 {
+            return None;
         }
     }
+    let magnitude = mantissa >> shift;
+    if magnitude > 9_007_199_254_740_991 {
+        return None;
+    }
+    let value = magnitude as i64;
+    if negative { Some(0 - value) } else { Some(value) }
 }
 
 /// A request from the client.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub struct Request {
     pub id: RequestId,
     pub method: String,
@@ -80,7 +113,7 @@ pub struct Request {
 }
 
 /// A notification from the client.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub struct Notification {
     pub method: String,
     pub params: Option<Map>,
@@ -88,7 +121,7 @@ pub struct Notification {
 }
 
 /// One message a client may send.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Drop)]
 pub enum Incoming {
     Request(Request),
     Notification(Notification),
@@ -100,10 +133,10 @@ pub enum Incoming {
 }
 
 /// Why bytes are not a message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum DecodeError {
     /// Not JSON at all.
-    Syntax(exo_json::Error),
+    Syntax(exo_json_rt::Error),
     /// JSON that is not a JSON-RPC 2.0 message. `ignorable` is rmcp's rule for
     /// notifications it does not know: true when the value has a string `method` and
     /// either no `id` and a method outside MCP, or a `notifications/` method outside
@@ -119,14 +152,18 @@ pub enum DecodeError {
     ShapeThenMore,
 }
 
-/// Reads one message from JSON text.
+/// Reads one message from JSON text. Total: it ends and does not panic on any bytes.
+#[total]
 pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
-    let value = match exo_json::parse_bytes(bytes) {
+    let value = match exo_json_rt::parse_bytes(bytes) {
         Ok(value) => value,
         Err(error) => {
-            if error.kind == exo_json::ErrorKind::TrailingData {
-                let first = bytes.get(..error.offset).unwrap_or(&[]);
-                if let Ok(value) = exo_json::parse_bytes(first) {
+            if is_trailing(error.kind) {
+                let first: &[u8] = match bytes.get(..error.offset) {
+                    Some(first) => first,
+                    None => &[],
+                };
+                if let Ok(value) = exo_json_rt::parse_bytes(first) {
                     if from_value(&value, first).is_none() {
                         return Err(DecodeError::ShapeThenMore);
                     }
@@ -138,7 +175,7 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
     match from_value(&value, bytes) {
         Some(message) => Ok(message),
         None => {
-            let id = match value.get("id") {
+            let id = match field(&value, "id") {
                 Some(id) => RequestId::from_value(id),
                 None => None,
             };
@@ -147,164 +184,258 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
     }
 }
 
+#[total]
+fn is_trailing(kind: ErrorKind) -> bool {
+    match kind {
+        ErrorKind::TrailingData => true,
+        _ => false,
+    }
+}
+
+/// The value of `key` in an object, by a scan of its keys. `None` for a value that is
+/// not an object. (`exo_json_rt`'s `Map::get` is not marked total.)
+#[total]
+pub fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => lookup(map, key),
+        _ => None,
+    }
+}
+
+/// The value of `key` in `map`: the first key that equals it.
+#[total]
+pub fn lookup<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
+    let keys = map.keys();
+    let values = map.values();
+    let mut index = 0usize;
+    for name in keys {
+        if name.as_str() == key {
+            return values.get(index);
+        }
+        index = index.saturating_add(1);
+    }
+    None
+}
+
+/// Whether `value` is a string equal to `text`.
+#[total]
+fn is_text(value: Option<&Value>, text: &str) -> bool {
+    match value {
+        Some(Value::String(found)) => found.as_str() == text,
+        _ => false,
+    }
+}
+
+/// The text of a string value.
+#[total]
+fn text_of(value: Option<&Value>) -> Option<&str> {
+    match value {
+        Some(Value::String(found)) => Some(found.as_str()),
+        _ => None,
+    }
+}
+
 /// The message a parsed value is, with the text it was parsed from (for repeated keys,
 /// which a parsed object no longer shows). `None` when it is not a message.
+#[total]
 pub fn from_value(value: &Value, text: &[u8]) -> Option<Incoming> {
-    let object = value.as_object()?;
-    let method = object.contains_key("method");
-    let id = object.contains_key("id");
-    let result = object.contains_key("result");
-    let error = object.contains_key("error");
-    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+    let object = match value {
+        Value::Object(object) => object,
+        _ => return None,
+    };
+    let method = lookup(object, "method").is_some();
+    let id = lookup(object, "id").is_some();
+    let result = lookup(object, "result").is_some();
+    let error = lookup(object, "error").is_some();
+    if !is_text(lookup(object, "jsonrpc"), "2.0") {
         return None;
     }
-    let keys = object_keys(text, 0).unwrap_or_default();
+    let keys = match object_keys(text, 0) {
+        Some(keys) => keys,
+        None => Vec::new(),
+    };
     match (method, id, result, error) {
         (true, true, false, false) => {
             if repeats(&keys, &["jsonrpc", "id", "method", "params"]) {
                 return None;
             }
-            let id = RequestId::from_value(object.get("id")?)?;
-            let method = object.get("method")?.as_str()?.to_string();
-            let (params, meta, repeated) = split_params(object.get("params"), &keys, text)?;
+            let id = RequestId::from_value(lookup(object, "id")?)?;
+            let method = String::from(text_of(lookup(object, "method"))?);
+            let (params, meta, repeated) = split_params(lookup(object, "params"), &keys, text)?;
             Some(Incoming::Request(Request { id, method, params, meta, repeated }))
         }
         (true, false, false, false) => {
             if repeats(&keys, &["jsonrpc", "method", "params"]) {
                 return None;
             }
-            let method = object.get("method")?.as_str()?.to_string();
-            let (params, meta, _) = split_params(object.get("params"), &keys, text)?;
+            let method = String::from(text_of(lookup(object, "method"))?);
+            let (params, meta, _) = split_params(lookup(object, "params"), &keys, text)?;
             Some(Incoming::Notification(Notification { method, params, meta }))
         }
         (false, _, true, false) => {
             if repeats(&keys, &["jsonrpc", "id", "result"]) {
                 return None;
             }
-            let id = RequestId::from_value(object.get("id")?)?;
+            let id = RequestId::from_value(lookup(object, "id")?)?;
             Some(Incoming::Response { id })
         }
         (false, _, false, true) => {
             if repeats(&keys, &["jsonrpc", "id", "error"]) {
                 return None;
             }
-            let id = match object.get("id") {
-                None | Some(Value::Null) => None,
+            let id = match lookup(object, "id") {
+                None => None,
+                Some(Value::Null) => None,
                 Some(value) => Some(RequestId::from_value(value)?),
             };
-            let error = object.get("error")?.as_object()?;
-            let code = error.get("code")?.as_i64()?;
-            if code < i64::from(i32::MIN) || code > i64::from(i32::MAX) {
+            let error = match lookup(object, "error") {
+                Some(Value::Object(error)) => error,
+                _ => return None,
+            };
+            let code = lookup(error, "code")?.as_i64()?;
+            if code < -2147483648 || code > 2147483647 {
                 return None;
             }
-            error.get("message")?.as_str()?;
+            text_of(lookup(error, "message"))?;
             Some(Incoming::Error { id })
         }
         _ => None,
     }
 }
 
+/// Whether `names` holds `name`.
+#[total]
+fn has_name(names: &[String], name: &str) -> bool {
+    for other in names {
+        if other.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
+
 /// `params` as rmcp reads it: absent or `null`, or an object whose `_meta` is absent,
 /// `null` or an object. Gives the object without `_meta`, the `_meta`, and the keys of
 /// `params` that were written twice.
+#[total]
 fn split_params(
     params: Option<&Value>,
     keys: &[Key],
     text: &[u8],
 ) -> Option<(Option<Map>, Map, Vec<String>)> {
     let object = match params {
-        None | Some(Value::Null) => return Some((None, Map::new(), Vec::new())),
+        None => return Some((None, Map::new(), Vec::new())),
+        Some(Value::Null) => return Some((None, Map::new(), Vec::new())),
         Some(Value::Object(object)) => object,
         Some(_) => return None,
     };
     let mut inner: Vec<Key> = Vec::new();
     for key in keys {
-        if key.name == "params" {
-            inner = object_keys(text, key.value_at).unwrap_or_default();
+        if key.name.as_str() == "params" {
+            inner = match object_keys(text, key.value_at) {
+                Some(found) => found,
+                None => Vec::new(),
+            };
         }
     }
     let mut repeated: Vec<String> = Vec::new();
-    for (i, key) in inner.iter().enumerate() {
-        let mut earlier = false;
-        for other in inner.iter().take(i) {
-            if other.name == key.name {
-                earlier = true;
-            }
-        }
-        if earlier && !repeated.contains(&key.name) {
+    let mut seen: Vec<String> = Vec::new();
+    for key in inner.as_slice() {
+        let earlier = has_name(seen.as_slice(), key.name.as_str());
+        if earlier && !has_name(repeated.as_slice(), key.name.as_str()) {
             repeated.push(key.name.clone());
         }
+        seen.push(key.name.clone());
     }
-    if repeated.iter().any(|name| name == "_meta") {
+    if has_name(repeated.as_slice(), "_meta") {
         return None;
     }
-    let mut rest = Map::new();
+    let names = object.keys();
+    let values = object.values();
+    let mut rest: Vec<(String, Value)> = Vec::new();
     let mut meta = Map::new();
-    for (name, value) in object.entries() {
-        if name == "_meta" {
-            match value {
-                Value::Null => {}
-                Value::Object(found) => meta = found.clone(),
-                _ => return None,
+    let mut index = 0usize;
+    for name in names {
+        if let Some(value) = values.get(index) {
+            if name.as_str() == "_meta" {
+                match value {
+                    Value::Null => {}
+                    Value::Object(found) => meta = found.clone(),
+                    _ => return None,
+                }
+            } else {
+                rest.push((name.clone(), value.clone()));
             }
-        } else {
-            rest.insert(name.clone(), value.clone());
         }
+        index = index.saturating_add(1);
     }
-    Some((Some(rest), meta, repeated))
+    // The keys of a parsed map are distinct, so this keeps their order.
+    Some((Some(Map::from_entries(rest)), meta, repeated))
 }
 
 /// rmcp's `should_ignore_notification` on a value that failed to read as a message.
+#[total]
 fn ignorable(value: &Value) -> bool {
-    let Some(method) = value.get("method").and_then(Value::as_str) else {
-        return false;
+    let method = match text_of(field(value, "method")) {
+        Some(method) => method,
+        None => return false,
     };
-    let is_notification = value.get("id").is_none();
+    let is_notification = field(value, "id").is_none();
     if is_notification && !is_standard_method(method) {
         return true;
     }
-    method.starts_with("notifications/") && !is_standard_notification(method)
+    method.as_bytes().starts_with(b"notifications/") && !is_standard_notification(method)
 }
 
 /// The methods of MCP 2026-07-28, as rmcp lists them.
+#[total]
 pub fn is_standard_method(method: &str) -> bool {
-    matches!(
-        method,
-        "initialize"
-            | "ping"
-            | "server/discover"
-            | "prompts/get"
-            | "prompts/list"
-            | "resources/list"
-            | "resources/read"
-            | "resources/subscribe"
-            | "resources/unsubscribe"
-            | "resources/templates/list"
-            | "subscriptions/listen"
-            | "tools/call"
-            | "tools/list"
-            | "completion/complete"
-            | "elicitation/create"
-            | "logging/setLevel"
-            | "roots/list"
-            | "sampling/createMessage"
-    ) || is_standard_notification(method)
+    for known in [
+        "initialize",
+        "ping",
+        "server/discover",
+        "prompts/get",
+        "prompts/list",
+        "resources/list",
+        "resources/read",
+        "resources/subscribe",
+        "resources/unsubscribe",
+        "resources/templates/list",
+        "subscriptions/listen",
+        "tools/call",
+        "tools/list",
+        "completion/complete",
+        "elicitation/create",
+        "logging/setLevel",
+        "roots/list",
+        "sampling/createMessage",
+    ] {
+        if method == known {
+            return true;
+        }
+    }
+    is_standard_notification(method)
 }
 
+#[total]
 pub fn is_standard_notification(method: &str) -> bool {
-    matches!(
-        method,
-        "notifications/cancelled"
-            | "notifications/initialized"
-            | "notifications/message"
-            | "notifications/progress"
-            | "notifications/prompts/list_changed"
-            | "notifications/resources/list_changed"
-            | "notifications/resources/updated"
-            | "notifications/roots/list_changed"
-            | "notifications/subscriptions/acknowledged"
-            | "notifications/tools/list_changed"
-    )
+    for known in [
+        "notifications/cancelled",
+        "notifications/initialized",
+        "notifications/message",
+        "notifications/progress",
+        "notifications/prompts/list_changed",
+        "notifications/resources/list_changed",
+        "notifications/resources/updated",
+        "notifications/roots/list_changed",
+        "notifications/subscriptions/acknowledged",
+        "notifications/tools/list_changed",
+    ] {
+        if method == known {
+            return true;
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -312,17 +443,18 @@ pub fn is_standard_notification(method: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// A key of an object in the text, and where its value starts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop)]
 struct Key {
     name: String,
     value_at: usize,
 }
 
+#[total]
 fn repeats(keys: &[Key], names: &[&str]) -> bool {
     for name in names {
         let mut seen = 0usize;
         for key in keys {
-            if key.name == *name {
+            if key.name.as_str() == *name {
                 seen = seen.saturating_add(1);
             }
         }
@@ -333,7 +465,11 @@ fn repeats(keys: &[Key], names: &[&str]) -> bool {
     false
 }
 
-pub(crate) fn skip_space(text: &[u8], at: usize) -> usize {
+/// The twin's `skip_space`: past the end it returns `at`.
+#[total]
+pub(crate) fn skip_space(text: &[u8], at: usize) -> usize
+    ensures { at ≤ result }
+{
     if at > text.len() {
         // The twin returns `at` here: the scan stops when `text.get(at)` is `None`.
         return at;
@@ -342,7 +478,10 @@ pub(crate) fn skip_space(text: &[u8], at: usize) -> usize {
 }
 
 /// The index just past the string that opens at `at` (a `"`).
-pub(crate) fn skip_string(text: &[u8], at: usize) -> Option<usize> {
+#[total]
+pub(crate) fn skip_string(text: &[u8], at: usize) -> Option<usize>
+    ensures { (end : ℕ) → result ≡ Some end → at < end }
+{
     if at > text.len() {
         return None;
     }
@@ -351,7 +490,10 @@ pub(crate) fn skip_string(text: &[u8], at: usize) -> Option<usize> {
 
 /// The index just past the JSON value that starts at `at`. The text is known to be
 /// JSON, so brackets are only counted, never matched by kind.
-pub(crate) fn skip_value(text: &[u8], at: usize) -> Option<usize> {
+#[total]
+pub(crate) fn skip_value(text: &[u8], at: usize) -> Option<usize>
+    ensures { (end : ℕ) → result ≡ Some end → at ≤ end }
+{
     if at > text.len() {
         return None;
     }
@@ -361,127 +503,67 @@ pub(crate) fn skip_value(text: &[u8], at: usize) -> Option<usize> {
         // consumes nothing. The proved scanner returns `None` there, because its
         // contract says a success moves forward. Callers of this wrapper see the twin.
         None => match text.get(at) {
-            Some(b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') => Some(at),
-            _ => None,
+            Some(byte) => {
+                let stop = *byte == b','
+                    || *byte == b'}'
+                    || *byte == b']'
+                    || *byte == b' '
+                    || *byte == b'\t'
+                    || *byte == b'\n'
+                    || *byte == b'\r';
+                if stop { Some(at) } else { None }
+            }
+            None => None,
         },
+    }
+}
+
+/// Whether `text[at]` is `byte`.
+#[total]
+fn byte_is(text: &[u8], at: usize, byte: u8) -> bool {
+    match text.get(at) {
+        Some(found) => *found == byte,
+        None => false,
     }
 }
 
 /// The keys of the object that starts at or after `at` (white space and a byte order
 /// mark may come first), in the order written, repeats included. `None` when the text
 /// there is not an object.
+#[total]
 fn object_keys(text: &[u8], at: usize) -> Option<Vec<Key>> {
     let mut i = skip_space(text, at);
-    if text.get(i) != Some(&b'{') {
+    if !byte_is(text, i, b'{') {
         return None;
     }
     i = skip_space(text, i.checked_add(1)?);
     let mut keys = Vec::new();
-    if text.get(i) == Some(&b'}') {
+    if byte_is(text, i, b'}') {
         return Some(keys);
     }
-    loop {
+    // Each pass moves `i` past a key string, so it grows; it stays within the text
+    // because `byte_is` found a byte there.
+    while i < text.len() {
         let end = skip_string(text, i)?;
-        let name = match exo_json::parse_bytes(text.get(i..end)?) {
+        let name = match exo_json_rt::parse_bytes(text.get(i..end)?) {
             Ok(Value::String(name)) => name,
             _ => return None,
         };
-        i = skip_space(text, end);
-        if text.get(i) != Some(&b':') {
+        let mut j = skip_space(text, end);
+        if !byte_is(text, j, b':') {
             return None;
         }
-        i = skip_space(text, i.checked_add(1)?);
-        keys.push(Key { name, value_at: i });
-        i = skip_space(text, skip_value(text, i)?);
-        match text.get(i) {
-            Some(b',') => i = skip_space(text, i.checked_add(1)?),
-            Some(b'}') => return Some(keys),
-            _ => return None,
+        j = skip_space(text, j.checked_add(1)?);
+        keys.push(Key { name, value_at: j });
+        j = skip_space(text, skip_value(text, j)?);
+        if byte_is(text, j, b',') {
+            j = skip_space(text, j.checked_add(1)?);
+        } else if byte_is(text, j, b'}') {
+            return Some(keys);
+        } else {
+            return None;
         }
+        i = j;
     }
-}
-
-// ---------------------------------------------------------------------------
-// What the server writes
-// ---------------------------------------------------------------------------
-
-/// A JSON-RPC error object.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RpcError {
-    pub code: i32,
-    pub message: String,
-    pub data: Option<Value>,
-}
-
-impl RpcError {
-    pub fn new(code: i32, message: &str) -> RpcError {
-        RpcError { code, message: message.to_string(), data: None }
-    }
-
-    /// `-32601`, with the method as the message, as rmcp words it.
-    pub fn method_not_found(method: &str) -> RpcError {
-        RpcError::new(METHOD_NOT_FOUND, method)
-    }
-
-    pub fn to_value(&self) -> Value {
-        ObjectBuilder::new()
-            .field("code", self.code)
-            .field("message", self.message.as_str())
-            .field_opt("data", self.data.clone())
-            .build()
-    }
-}
-
-/// One message the server sends. It sends responses only: it makes no request and, with
-/// only the `tools` capability and no `listChanged`, no notification.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Outgoing {
-    Result { id: RequestId, result: Value },
-    /// `id` is left out of the text when the request's id could not be read.
-    Error { id: Option<RequestId>, error: RpcError },
-}
-
-impl Outgoing {
-    pub fn error(id: Option<RequestId>, code: i32, message: &str) -> Outgoing {
-        Outgoing::Error { id, error: RpcError::new(code, message) }
-    }
-
-    /// The id this answers, when it has one.
-    pub fn id(&self) -> Option<&RequestId> {
-        match self {
-            Outgoing::Result { id, .. } => Some(id),
-            Outgoing::Error { id, .. } => id.as_ref(),
-        }
-    }
-
-    pub fn is_error(&self) -> bool {
-        matches!(self, Outgoing::Error { .. })
-    }
-
-    /// `jsonrpc`, `id`, then `result` or `error`: the order rmcp's structs print in.
-    pub fn to_value(&self) -> Value {
-        match self {
-            Outgoing::Result { id, result } => ObjectBuilder::new()
-                .field("jsonrpc", "2.0")
-                .field("id", id.to_value())
-                .field("result", result.clone())
-                .build(),
-            Outgoing::Error { id, error } => {
-                let id = match id {
-                    Some(id) => Some(id.to_value()),
-                    None => None,
-                };
-                ObjectBuilder::new()
-                    .field("jsonrpc", "2.0")
-                    .field_opt("id", id)
-                    .field("error", error.to_value())
-                    .build()
-            }
-        }
-    }
-
-    /// The message as one line of compact JSON, without a line end.
-    pub fn to_json(&self) -> String {
-        exo_json::to_string(&self.to_value())
-    }
+    None
 }

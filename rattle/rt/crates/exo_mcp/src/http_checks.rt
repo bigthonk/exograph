@@ -5,7 +5,6 @@
 //! a head and a message in, a verdict out.
 
 use exo_http::{Head, One};
-use exo_json::Value;
 
 use crate::jsonrpc::{
     HEADER_MISMATCH, INVALID_PARAMS, INVALID_REQUEST, Incoming, METHOD_NOT_FOUND, Outgoing, Request,
@@ -369,17 +368,17 @@ fn decode_header_value(value: &str) -> Option<String> {
 }
 
 /// The body value `Mcp-Name` must repeat, for the methods that have one.
-fn expected_name<'a>(method: &str, params: Option<&'a exo_json::Map>) -> Option<&'a str> {
+fn expected_name<'a>(method: &str, params: Option<&'a exo_json_rt::Map>) -> Option<&'a str> {
     let key = match method {
         "tools/call" | "prompts/get" => "name",
         "resources/read" | "resources/subscribe" | "resources/unsubscribe" => "uri",
         "tasks/get" | "tasks/update" | "tasks/cancel" => "taskId",
         _ => return None,
     };
-    params?.get(key).and_then(Value::as_str)
+    params?.get(key).and_then(exo_json_rt::Value::as_str)
 }
 
-fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json::Map>) -> Result<(), String> {
+fn standard_headers_reason(head: &Head, method: &str, params: Option<&exo_json_rt::Map>) -> Result<(), String> {
     match header_text(head, METHOD_HEADER, "Mcp-Method")? {
         None => return Err("missing required Mcp-Method header".to_string()),
         Some(value) => {
