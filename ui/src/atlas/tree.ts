@@ -16,7 +16,11 @@ export interface TreeRow {
   posinset: number;
   /** What it is called on screen. */
   text: string;
-  /** Its accessible name (spec 11). */
+  /**
+   * Its accessible name (spec 11). It starts with what the row shows, in the order it
+   * shows it ("org, 3 notes" for "org 3"; "decisions, partial, 1,932 notes"), so
+   * the name contains the visible label (WCAG 2.5.3 Label in Name).
+   */
   name: string;
   vault: string;
   /** The folder of a folder or note row; "" for the vault's top. */
@@ -88,6 +92,9 @@ export function treeRows(input: TreeInput): TreeRow[] {
     const id = vaultRowId(vault.id);
     const expanded = input.expanded.has(id);
     const state = input.states.get(vault.id);
+    // While its first notes load, the row shows "loading…" where the count goes.
+    const busy =
+      expanded && (state === undefined || state.status === 'loading') && (state?.loaded ?? 0) === 0;
     rows.push({
       id,
       kind: 'vault',
@@ -95,18 +102,17 @@ export function treeRows(input: TreeInput): TreeRow[] {
       setsize: vaults.length,
       posinset: v + 1,
       text: vault.id,
-      name: `${vault.id}, ${plural(vault.notes, 'note', 'notes')}`,
+      name: `${vault.id}, ${busy ? 'loading…, ' : ''}${plural(vault.notes, 'note', 'notes')}`,
       vault: vault.id,
       count: vault.notes,
       expandable: vault.notes > 0,
       expanded: expanded && vault.notes > 0,
-      busy:
-        expanded &&
-        (state === undefined || state.status === 'loading') &&
-        (state?.loaded ?? 0) === 0,
+      busy,
       parent: null,
     });
-    if (!expanded || !state) return;
+    // Rows are listed under a vault only when its row says it is open: the tree is one
+    // flat list, so nothing else would hide them.
+    if (!expanded || vault.notes === 0 || !state) return;
     const folders = state.folders
       .map((f) => ({ path: f.path, notes: f.notes.filter(input.visible) }))
       .filter((f) => f.notes.length > 0);
@@ -142,7 +148,7 @@ export function treeRows(input: TreeInput): TreeRow[] {
           setsize: siblings,
           posinset: f + 1,
           text: path,
-          name: `${path}, ${plural(index.notes, 'note', 'notes')}, not loaded`,
+          name: `${path}, not loaded, ${plural(index.notes, 'note', 'notes')}`,
           vault: vault.id,
           folder: path,
           count: index.notes,
@@ -166,9 +172,7 @@ export function treeRows(input: TreeInput): TreeRow[] {
         setsize: siblings,
         posinset: f + 1,
         text: folder.path,
-        name: `${folder.path}, ${plural(folder.notes.length, 'note', 'notes')}${
-          cut ? `, partly loaded` : ''
-        }`,
+        name: `${folder.path}, ${cut ? 'partial, ' : ''}${plural(folder.notes.length, 'note', 'notes')}`,
         vault: vault.id,
         folder: folder.path,
         count: folder.notes.length,

@@ -63,7 +63,7 @@ that changes them, from a local run.
 |---|---|---|
 | A keyboard path for every action | **covered** for what is on `main` | e2e `search-inspect.e2e.ts` (palette to Inspector, Search hits, Inspector `j`); e2e `keyboard.e2e.ts` (skip link first and to the content; `g` chords to all six views with focus on each `h1` (Search on its field); `Cmd+K` from the Search view's field while typing in it, Escape giving the field back its focus and text, Tab trapped, Escape restores focus, a command runs; `?` and the Character key shortcuts switch (off: `g a` and `?` do nothing while `Cmd+K` works, stored as off; on again: `g a` goes to the Atlas)); e2e `atlas.e2e.ts` (each toolbar button by Enter, checked by its effect: the four pans move the view, Zoom in and out change the zoom, Fit returns to the fit view (within 3% of its pixels); tree by arrows, `]`, scrubber Home and End); e2e `review-compose.e2e.ts` (`j`, `k`, `Enter`; the Correct composer and New observation by keyboard). |
 | Visible focus | **covered** | e2e `keyboard.e2e.ts`: every Tab stop of the frame and of each view, until Tab comes back round, draws the 2px focus outline. |
-| Contrast, WCAG 2.2 AA, light and dark | **covered** | unit `ui/src/theme/tokens.test.ts` (every ratio of section 3.6); e2e `motion-a11y.e2e.ts`: axe-core (WCAG 2.0, 2.1, 2.2 A and AA) on all six views, the palette, the keyboard map, the trace drawer, a composer and sign-in, in both themes. One routed finding, below. |
+| Contrast, WCAG 2.2 AA, light and dark | **covered** | unit `ui/src/theme/tokens.test.ts` (every ratio of section 3.6); e2e `motion-a11y.e2e.ts`: axe-core (WCAG 2.0, 2.1, 2.2 A and AA) on all six views, the palette, the keyboard map, the trace drawer, a composer and sign-in, in both themes, with nothing excused (`KNOWN` in `ui/e2e/support/test.ts` is empty). Unit `ui/src/atlas/tree-a11y.test.tsx`: axe-core on the atlas tree, closed, open, past the note cap and loading, with Label in Name (WCAG 2.5.3) checked on every row. |
 | Reduced motion | **covered** | e2e `motion-a11y.e2e.ts`: with the system setting every motion token is 0 and no element on any view, nor the palette, has a running transition or animation; the Motion switch reduces motion when the system does not, and is remembered. |
 | Empty, loading and error states | **covered** (unit) | Unit tests per view: `ReviewPage.test.tsx`, `ActivityPage.test.tsx`, `live.test.tsx`, `app.test.tsx` (sign-in, starting, unreachable), `SearchPage.test.tsx`, `inspector.test.tsx`, atlas tests. In a real browser: Activity's empty state for filters that match nothing, the sign-in page, and a refused token. |
 | Performance budgets (section 12) | **partial** | e2e: shell interactive 441 ms (budget 1.5 s), 1,200-note fit view drawn (the vault in the page and a frame on the canvas) 472 ms (3 s), JavaScript as sent: shell 131.2 KiB (180), atlas chunk 28.1 KiB (120), pan and zoom: draw p95 1.8 ms (16.7), JavaScript 1.6 ms per input event, live event 17–43 ms (500). **Not yet measured in the browser:** palette open (50 ms), search paint (200 ms), scrubber step (300 ms). |
@@ -74,7 +74,6 @@ that changes them, from a local run.
 | Owner | Missing | Waiting tests |
 |---|---|---|
 | live | The atlas Live firing toggle and firing paint (spec 8.6), click-to-focus from the drawer | e2e `the atlas fires live …` |
-| atlas | axe `label-content-name-mismatch` (WCAG 2.5.3): a vault row of the tree shows "org 3" and is named "org, 3 notes" | e2e axe journeys (listed in `ui/e2e/support/test.ts` `KNOWN`) |
 | packaging: CI and release workflows (the repository owner) | Blocked on the workflow patch, which needs the `workflow` scope: the `ui/` CI job with these journeys, and release archives built with `--features ui` (A1, A6) | — |
 
 ## 5. Last local run
@@ -84,6 +83,12 @@ triage and `GET /api/activity` merged), 2026-12-21, Linux, Playwright 1.66 headl
 Chromium (`chromium-headless-shell`), a debug build of the binary with `--features ui`:
 
 - `npm run e2e`: 38 passed, 1 marked `fixme` (the atlas Live firing journey, owner
-  **live**, section 4), 0 failed, in 102 s with 2 workers. The axe journeys report the
-  one routed atlas finding of section 4.
+  **live**, section 4), 0 failed, in 102 s with 2 workers. The axe journeys reported
+  one routed atlas finding then (Label in Name on the tree's vault rows).
 - `cargo test --test ui_acceptance`: 3 passed.
+
+Again on `main` at `481fb3a0` with the atlas tree fix, and with nothing excused in
+`KNOWN`: both axe journeys pass, light and dark. Of the rest, 35 pass, the Live firing
+journey is still `fixme`, and one fails as it does on `481fb3a0` without the fix:
+`permissions.e2e.ts` "in the page and in every /api/* answer …", whose
+`[data-trace-drawer]` locator now matches two elements (owner **live**).
