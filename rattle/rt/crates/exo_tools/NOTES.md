@@ -346,6 +346,13 @@ always held failed `a_config_that_changed_while_opening_is_not_used`. In `twin.r
 `caller_from_rt` that dropped the credential, and a `map_from_rt` that reversed the
 keys, each failed `the_twin_conversions_keep_every_field`.
 
+Planted in the native dispatch: a read set that also took the restated `to` of an
+anchor edge failed `the_read_set_takes_what_the_twin_takes`; a `finish` that did not
+sort failed `the_answer_is_sorted_and_cut_as_the_twin_does`; a `tools::run` that did
+not record the answer failed `the_source_answers_through_the_native_seam_as_the_twin`
+(the session read sets differed); and a `Call::detailed` that read `concise` failed
+`the_call_reads_its_arguments_as_the_twin_does`.
+
 A one-character change to one rules message failed both corpus tests, so the corpus
 reaches the rules.
 
