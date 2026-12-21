@@ -131,3 +131,26 @@ pub struct ObsLine {
     pub write_id: Option<Vec<u8>>,
     pub superseded_by: Vec<NoteLoc>,
 }
+
+/// A line of a span that later lines replace.
+#[derive(Drop)]
+pub struct Superseded {
+    pub line: u32,
+    pub by: Vec<NoteLoc>,
+}
+
+/// A span of a note.
+#[derive(Drop)]
+pub struct ReadResult {
+    pub loc: NoteLoc,
+    /// The text of the span, byte for byte as the file has it (bytes that are not UTF-8
+    /// replaced, as the reference replaces them).
+    pub text: Vec<u8>,
+    pub truncated: bool,
+    pub next: Option<(u32, u32)>,
+    /// For a derived note: every anchor in the span.
+    pub anchors: Option<Vec<AnchorAt>>,
+    pub superseded: Vec<Superseded>,
+    /// At `detailed`, for a derived note: every observation line in the span.
+    pub lines: Option<Vec<ObsLine>>,
+}

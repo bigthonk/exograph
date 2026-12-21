@@ -14,7 +14,8 @@ from Rattle.exo_notes_rt.types use
     rows-ReadRow as ReadRow, rows-VaultRow as VaultRow, rows-WriteRow as WriteRow, rows-RelRow as RelRow,
     text-WordDoc as WordDoc
 from Rattle.exo_notes_gate_rt.types use gate-NoteLoc as NoteLoc, readset-AnchorAt as AnchorAt, readset-ReadSet as ReadSet
-from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine
+from Rattle.exo_notes_gate_rt.types use out-AuthorOut as AuthorOut, out-ObsLine as ObsLine, out-ReadResult as ReadResult
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
@@ -351,3 +352,21 @@ LineOf g l =
                    × (q.line_id ≡ string (parts g) k.to_line_id)) l.pointers)
     × ((w : List ℕ) → l.write_id ≡ Some w
        → (i : ℕ) × (r : WriteRow) × HasAt (parts g).writes i r × Visible g r.vault × (w ≡ string (parts g) r.id))
+
+-- ---- Reading a note
+
+-- The place of the note `id`: its vault's name, its path and its checksum.
+abbrev pub PlaceAt : Gate → ℕ → NoteLoc → Type 0
+PlaceAt g id l =
+    (n : NoteRow) × HasAt (parts g).notes id n
+    × ((vr : VaultRow) × HasAt (parts g).vaults n.vault vr × (l.vault ≡ string (parts g) vr.name))
+    × (l.note ≡ string (parts g) n.path) × (l.checksum ≡ sum_text n.checksum)
+
+-- A text read from the note `id`: the bytes bound for it, or, when they are UTF-8, a
+-- run of them.
+abbrev pub TextOf : Gate → ℕ → List ℕ → Type 0
+TextOf g id t = (b : List ℕ) × HasAt g.snap.texts id (Some b) × (IsUtf8 b → Within b t)
+
+-- The bytes are UTF-8.
+abbrev pub Utf8 : List ℕ → Type 0
+Utf8 b = IsUtf8 b

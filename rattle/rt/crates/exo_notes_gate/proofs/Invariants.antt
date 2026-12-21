@@ -17,7 +17,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
     lines-line_passes-given, lines-obs_line-given, lines-superseded_by-given, out-name_of-given, lines-author_out-given,
     lines-has_place-given, lines-split_once-given, lines-is_review-given, lines-observations-given, lines-sorted-given,
     lines-author_matches-given, lines-split_on-given, lines-supersession_chain-given, lines-walk-given, lines-step-given,
-    lines-has_pair-given
+    lines-has_pair-given, read-line_starts-given, read-read-given
 from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
@@ -548,4 +548,29 @@ lines-supersession_chain = record {
     all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs
     × ((o : _) → now.start ≡ Some o → (o.note ≡ now.note.id) × In (parts now.gate.now).obs o);
   loop-i-measure = λ now. length now.obs - now.i;
+}
+
+abbrev pub read-line_starts {𝓁} : read-line_starts-given {𝓁, _}
+read-line_starts = record {
+  loop-i = λ now. all (λ o. o ≤ length now.text.now) now.offsets;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub read-read {𝓁} : read-read-given {𝓁, _}
+read-read = record {
+  loop-i = λ now.
+    all (λ s. all (λ x. Shown now.gate.now x) s.by) now.superseded
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs;
+  loop-i-measure = λ now. length now.obs - now.i;
+  loop-k = λ now.
+    all (λ s. all (λ x. Shown now.gate.now x) s.by) now.superseded
+    × all (λ l. LineOf now.gate.now l) now.list
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs;
+  loop-k-measure = λ now. length now.obs - now.k;
+  loop-l = λ now.
+    all (λ s. all (λ x. Shown now.gate.now x) s.by) now.superseded
+    × ((xs : _) → now.lines ≡ Some xs → all (λ l. LineOf now.gate.now l) xs)
+    × all (λ a. AnchorOf now.gate.now a) now.list
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.links;
+  loop-l-measure = λ now. length now.links - now.l;
 }
