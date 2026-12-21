@@ -11,8 +11,8 @@
 //! total; `hits` reads contents through `BlobSource::read`, which may do IO, so it is
 //! `#[unconfined]`. `search` is `#[partial]` only because it compiles the pattern
 //! (`Matcher::with_options`, which prints a refused pattern with `exo_regex_rt`'s
-//! `Error` `Display`) and calls `collect` (`exo_text_rt`'s `plan` and
-//! `TrigramIndex::candidates`). The decisions are the total functions of plain Rattle: `query::validate_args` reads the arguments,
+//! `Error` `Display`) and calls `collect` (`exo_text_rt`'s `plan`,
+//! `TrigramIndex::candidates` and `IndexError`'s `Debug`). The decisions are the total functions of plain Rattle: `query::validate_args` reads the arguments,
 //! `order::sort_keys` puts the hits in order (proved sorted by a key that tells every
 //! two hits apart, so the order is determined), and `order::page` cuts the page.
 
@@ -58,7 +58,8 @@ pub struct Hit {
 }
 
 /// A `search` call over the code of one indexed commit.
-// `#[partial]` for the derives only: `exo_text_rt`'s `Pattern` derives are not total.
+// `#[partial]` for the derived `PartialEq` only: `exo_text_rt`'s `GroupBy` and `Pattern`
+// ones are not total.
 #[partial]
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Request {
@@ -90,7 +91,7 @@ impl Request {
 }
 
 /// The answer: `hits`, or `groups` when the call has `group_by`.
-// `#[partial]` for the derives only: `exo_text_rt`'s `Group` derives are not total.
+// `#[partial]` for the derived `PartialEq` only: `exo_text_rt`'s `Group` one is not total.
 #[partial]
 #[derive(Clone, Debug, PartialEq, Drop)]
 pub struct SearchResult {

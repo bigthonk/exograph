@@ -24,8 +24,8 @@ crate that is not marked total. Each such function names its callee in its modul
 | `collect` (`collect.rt`) | `exo_text_rt`'s `plan::plan`, `TrigramIndex::candidates` and `IndexError`'s derived `Debug` |
 | `Matcher::new`, `with_options`, `regex_error_text` (`matcher.rt`) | `exo_regex_rt`'s `Error` `Display` (Rust-dialect `error.rt`) |
 | `search` (`hits.rt`) | `Matcher::with_options` and `collect` |
-| the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derives on `Pattern`, `CodeSearch` and `Group` |
-| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`; `RepoSource`, `RepoError` and `RepoSearch` are `#[partial]` types since dropping a `Repo` or an `exo_git_rt::Error` may do IO |
+| the derives of `CodeQuery`, `Found`, `Request`, `SearchResult` | `exo_text_rt`'s derived `PartialEq` on `Pattern`, `CodeSearch`, `GroupBy` and `Group`, and `Pattern`'s `Default` |
+| `repo.rt`, the IO edge (but `RepoSource::new`, `cached_bytes`, `clear_cache`, which are total) | `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob`, `blob_size`; `exo_git_rt`'s `Error` `Display`; `exo_code_rt::index_commit` (the Rust `exo_syntax`); `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`; `RepoSource` and `RepoSearch` are `#[partial]` types since dropping a `Repo` may do IO |
 | hand-written `Debug` impls | `std::fmt` |
 
 Functions that read contents through `BlobSource::read`, which may do IO, are
@@ -331,8 +331,9 @@ All give the same results on the same inputs; the differential tests check it.
   `Bool` (`key_leb … ≡ true`), which is a proposition.
 - A crate whose root is plain Rattle does not print a panic message, so a failed
   `assert!` in a dialect test exits 132 with empty stderr.
-- `RepoSource` and `RepoError` hold values whose drop may do IO, so each is
-  `#[partial] #[derive(Drop)]`.
+- `RepoSource` and `RepoSearch` hold a `Repo`, whose drop may do IO, so each is
+  `#[partial] #[derive(Drop)]`. `RepoError` needs no mark: `exo_git_rt::Error` and
+  `IndexError` drop without IO.
 - A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
   contracts give over the field `program`. `find_at_with` gained `accepts`
   (`specs.Accepts`) on main during this work; `is_match_with` still has no contract.

@@ -5,9 +5,10 @@
 //! trigram index, so it is `#[unconfined]`. It is `#[partial]` because what it calls is:
 //! `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob` and `blob_size`,
 //! `exo_code_rt::index_commit` (which parses with the Rust `exo_syntax`), and
-//! `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. `RepoSource`, `RepoError` and
-//! `RepoSearch` are `#[partial]` types, since dropping a `Repo` or an `exo_git_rt::Error`
-//! may do IO; `RepoSource::new`, `cached_bytes` and `clear_cache` are total. The batch
+//! `exo_git_rt`'s `Error` `Display` (its message in `size`, `read` and `RepoError`'s
+//! `Display`), and `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. `RepoSource`
+//! and `RepoSearch` are `#[partial]` types, since dropping a `Repo` may do IO;
+//! `RepoSource::new`, `cached_bytes` and `clear_cache` are total. The batch
 //! it commits is the one `index::text_batch` makes.
 
 use std::collections::BTreeMap;
@@ -94,7 +95,6 @@ impl BlobSource for RepoSource {
 }
 
 /// Why a repository could not be opened, indexed or its index written.
-#[partial]
 #[derive(Drop)]
 pub enum RepoError {
     Git(exo_git_rt::Error),
