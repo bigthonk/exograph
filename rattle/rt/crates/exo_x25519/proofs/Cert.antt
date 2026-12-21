@@ -1,0 +1,55 @@
+-- Checking a Pratt certificate by computation: a square-and-multiply power that the
+-- kernel evaluates, proved equal to a ^ e % m, and one certificate node.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff
+from native.Nat use div-le_self, pow-add, pow-suc, pow-zero
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmod, cmul, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.Pratt use Cert, Every, Prime, Witness, lehmer, prod
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- a ^ e % m over the low f bits of e, by squaring.
+abbrev pub pw : ℕ → ℕ → ℕ → ℕ → ℕ
+pw zero a e m = 1 % m
+pw (suc f) a e m = let h = pw f a (e / 2) m in h * h * a ^ (e % 2) % m
+
+pub pw-pow : (f a e m : ℕ) → e < 2 ^ f → pw f a e m ≡ a ^ e % m
+pw-pow zero a e m l =
+  let l1 : e < 1 = subst (λ t. e < t) (pow-zero 2) l in
+  let z : e ≡ 0 = omega in
+  ap (λ t. t % m) (sym (pow-zero a)) ∙ ap (λ t. a ^ t % m) (sym z)
+pw-pow (suc f) a e m l =
+  let l2 : e < 2 ^ f * 2 = subst (λ t. e < t) (pow-suc 2 f) l in
+  let lh : e / 2 < 2 ^ f = omega in
+  let ih : pw f a (e / 2) m ≡ a ^ (e / 2) % m = pw-pow f a (e / 2) m lh in
+  let h = a ^ (e / 2) in
+  let r = a ^ (e % 2) in
+  let c : C m (h % m * (h % m) * r) (h * h * r) = cmul-r (cmul (cmod m h) (cmod m h)) r in
+  let ex : e / 2 + e / 2 + e % 2 ≡ e = omega in
+  let pe : h * h * r ≡ a ^ e =
+    ap (λ t. t * r) (sym (pow-add a (e / 2) (e / 2))) ∙ sym (pow-add a (e / 2 + e / 2) (e % 2))
+      ∙ ap (λ t. a ^ t) ex in
+  ap (λ t. t * t * r % m) ih ∙ c ∙ cof pe
+
+-- What the kernel checks for each prime q of n - 1.
+abbrev pub Check : ℕ → ℕ → ℕ → Type 0
+Check n g q = Prime q × (eqb (pw 256 g ((n - 1) / q) n) (1 % n) ≡ false)
+
+checks : (n g : ℕ) → n - 1 < 2 ^ 256 → (qs : List ℕ) → Every (Check n g) qs → Every (Witness n g) qs
+checks n g l [] z = z
+checks n g l (q ∷ qs) ((pq, b), rest) =
+  let lq : (n - 1) / q < 2 ^ 256 = let d = div-le_self (n - 1) q in omega in
+  let w : ¬ C n (g ^ ((n - 1) / q)) 1 = λ c.
+    (eqb-eq-false_iff (pw 256 g ((n - 1) / q) n) (1 % n)).0 b (pw-pow 256 g ((n - 1) / q) n lq ∙ c) in
+  ((pq, w), checks n g l qs rest)
+
+-- One node of a Pratt certificate.
+pub node : (n g : ℕ) (qs : List ℕ) → 1 < n → n - 1 < 2 ^ 256 → prod qs ≡ n - 1 →
+    pw 256 g (n - 1) n ≡ 1 % n → Every (Check n g) qs → Cert n g
+node n g qs l b hp hw hq =
+  lehmer n g qs l hp (sym (pw-pow 256 g (n - 1) n b) ∙ hw) (checks n g b qs hq)
+
+pub z0 : 0 ≤ 0
+z0 = omega

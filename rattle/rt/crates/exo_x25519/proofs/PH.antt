@@ -1,0 +1,80 @@
+-- Pigeonhole: a map from [0, n) into [0, n) that is one-to-one is onto.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Into : ℕ → (ℕ → ℕ) → Type 0
+Into n f = (i : ℕ) → i < n → f i < n
+
+abbrev pub Inj : ℕ → (ℕ → ℕ) → Type 0
+Inj n f = (i j : ℕ) → i < n → j < n → f i ≡ f j → i ≡ j
+
+abbrev pub Onto : ℕ → (ℕ → ℕ) → Type 0
+Onto n f = (y : ℕ) → y < n → (i : ℕ) × (i < n) × (f i ≡ y)
+
+pub dec : (a b : ℕ) → (a ≡ b) ⊎ ¬ (a ≡ b)
+dec a b = omega
+
+-- f on [0, n), with the value n replaced by f n.
+abbrev cut : (ℕ → ℕ) → ℕ → ℕ → ℕ
+cut f n i = cond (eqb (f i) n) (f n) (f i)
+
+cut-hit : (f : ℕ → ℕ) (n i : ℕ) → f i ≡ n → cut f n i ≡ f n
+cut-hit f n i e =
+  subst (λ t. cond t (f n) (f i) ≡ f n) (sym ((eqb-eq-true_iff (f i) n).1 e)) refl
+
+cut-miss : (f : ℕ → ℕ) (n i : ℕ) → ¬ (f i ≡ n) → cut f n i ≡ f i
+cut-miss f n i e =
+  subst (λ t. cond t (f n) (f i) ≡ f i) (sym ((eqb-eq-false_iff (f i) n).1 e)) refl
+
+-- If some i < n hits n, then f n is below n.
+top-lt : (n : ℕ) (f : ℕ → ℕ) → Into (suc n) f → Inj (suc n) f → (i : ℕ) → i < n → f i ≡ n → f n < n
+top-lt n f hi hj i li e =
+  let x : f n < suc n = hi n omega in
+  let ne : ¬ (f n ≡ n) = λ e2. let s : i ≡ n = hj i n omega omega (e ∙ sym e2) in omega in
+  omega
+
+cut-into : (n : ℕ) (f : ℕ → ℕ) → Into (suc n) f → Inj (suc n) f → Into n (cut f n)
+cut-into n f hi hj i li = elim (dec (f i) n) [
+  | inl e ↦ subst (λ t. t < n) (sym (cut-hit f n i e)) (top-lt n f hi hj i li e)
+  | inr e ↦
+      let x : f i < suc n = hi i omega in
+      subst (λ t. t < n) (sym (cut-miss f n i e)) omega ]
+
+cut-inj : (n : ℕ) (f : ℕ → ℕ) → Inj (suc n) f → Inj n (cut f n)
+cut-inj n f hj i j li lj e = elim (dec (f i) n) [
+  | inl ei ↦ elim (dec (f j) n) [
+      | inl ej ↦ hj i j omega omega (ei ∙ sym ej)
+      | inr ej ↦
+          let s : n ≡ j = hj n j omega omega (sym (cut-hit f n i ei) ∙ e ∙ cut-miss f n j ej) in
+          omega ]
+  | inr ei ↦ elim (dec (f j) n) [
+      | inl ej ↦
+          let s : i ≡ n = hj i n omega omega (sym (cut-miss f n i ei) ∙ e ∙ cut-hit f n j ej) in
+          omega
+      | inr ej ↦ hj i j omega omega (sym (cut-miss f n i ei) ∙ e ∙ cut-miss f n j ej) ] ]
+
+pub onto : (n : ℕ) (f : ℕ → ℕ) → Into n f → Inj n f → Onto n f
+onto zero f hi hj y l = let x : ⊥ = omega in absurd x
+onto (suc n) f hi hj y l =
+  let back : Onto n (cut f n) = onto n (cut f n) (cut-into n f hi hj) (cut-inj n f hj) in
+  -- a preimage under cut is one under f, or under f it hits n and f n is the value
+  let lift : (i : ℕ) → i < n → cut f n i ≡ y → (k : ℕ) × (k < suc n) × (f k ≡ y) = λ i li e.
+    elim (dec (f i) n) [
+      | inl ei ↦ (n, omega, sym (cut-hit f n i ei) ∙ e)
+      | inr ei ↦ (i, omega, sym (cut-miss f n i ei) ∙ e) ] in
+  elim (dec y n) [
+    | inr ne ↦ let (i, li, e) = back y omega in lift i li e
+    | inl ey ↦ elim (dec (f n) n) [
+        | inl top ↦ (n, omega, top ∙ sym ey)
+        | inr low ↦
+            let x : f n < suc n = hi n omega in
+            let (i, li, e) = back (f n) omega in
+            elim (dec (f i) n) [
+              | inl ei ↦ (i, omega, ei ∙ sym ey)
+              | inr ei ↦
+                  let s : i ≡ n = hj i n omega omega (sym (cut-miss f n i ei) ∙ e) in
+                  let z : ⊥ = omega in absurd z ] ] ]

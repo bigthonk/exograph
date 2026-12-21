@@ -1,0 +1,238 @@
+-- Lehmer's theorem, for Pratt certificates. If g ^ (n - 1) ≡ 1 (mod n), n - 1 is the
+-- product of a list of primes, and g ^ ((n - 1) / q) ≢ 1 for each prime q in the list,
+-- then the powers of g reach every nonzero residue modulo n. So n is prime, and
+-- x ^ (n - 1) ≡ 1 for every x that n does not divide.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.Gcd use Coprime, dvd_of_Coprime
+from native.Nat use
+    div-add-mod, div-mul_cancel, dvd-add_iff_right, dvd-mul_right, dvd-mul_right_of_dvd,
+    dvd_of_mod-eq-zero, eq-one_of_dvd-one, le_of_dvd, mod-eq_of_lt, mod-lt,
+    mod-eq-zero_of_dvd, mul-div_cancel', mul-div_cancel_left, pow-add,
+    pos_of_dvd_of_pos, pow-suc, pow-zero, zero-mod
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul, cmul-l, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.PH use Inj, Into, dec, onto
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- Prime: from 2 on, with no factor from 2 on below it.
+abbrev pub Prime : ℕ → Type 0
+Prime n = (2 ≤ n) × ((m : ℕ) → 2 ≤ m → m < n → ¬ (m ∣ n))
+
+abbrev pub prod : List ℕ → ℕ
+prod [] = 1
+prod (q ∷ qs) = q * prod qs
+
+abbrev pub Every : (ℕ → Type 0) → List ℕ → Type 0
+Every P [] = (0 ≤ 0)
+Every P (q ∷ qs) = P q × Every P qs
+
+-- Powers.
+pub pow-mul : (a m k : ℕ) → a ^ (m * k) ≡ (a ^ m) ^ k
+pow-mul a m zero =
+  let e : m * zero ≡ zero = omega in ap (λ t. a ^ t) e ∙ pow-zero a ∙ sym (pow-zero (a ^ m))
+pow-mul a m (suc k) =
+  let e : m * suc k ≡ m * k + m = omega in
+  ap (λ t. a ^ t) e ∙ pow-add a (m * k) m ∙ ap (λ t. t * a ^ m) (pow-mul a m k)
+    ∙ sym (pow-suc (a ^ m) k)
+
+pub one-pow : (k : ℕ) → 1 ^ k ≡ 1
+one-pow zero = pow-zero 1
+one-pow (suc k) = let e : 1 ^ k * 1 ≡ 1 ^ k = omega in pow-suc 1 k ∙ e ∙ one-pow k
+
+pub cpow : {n a b : ℕ} → C n a b → (k : ℕ) → C n (a ^ k) (b ^ k)
+cpow {n} {a} {b} h zero = cof (pow-zero a ∙ sym (pow-zero b))
+cpow {n} {a} {b} h (suc k) = cof (pow-suc a k) ∙ cmul (cpow h k) h ∙ cof (sym (pow-suc b k))
+
+-- x ≡ 1 makes every power of x ≡ 1.
+pub cpow-one : {n x : ℕ} → C n x 1 → (k : ℕ) → C n (x ^ k) 1
+cpow-one {n} {x} h k = cpow h k ∙ cof (one-pow k)
+
+-- The divisors of a prime.
+pub prime-dvd : (q k : ℕ) → Prime q → k ∣ q → (k ≡ 1) ⊎ (k ≡ q)
+prime-dvd q k (two, none) d =
+  let le : k ≤ q = le_of_dvd omega d in
+  elim (dec k 0) [
+    | inl z ↦
+        let d0 : 0 ∣ q = subst (λ t. t ∣ q) z d in
+        let q0 : q ≡ 0 = sym (mul-div_cancel' 0 d0) ∙ (let e : 0 * (q / 0) ≡ 0 = omega in e) in
+        let x : ⊥ = omega in absurd x
+    | inr nz ↦ elim (dec k 1) [
+        | inl one ↦ inl one
+        | inr n1 ↦ elim (dec k q) [
+            | inl eq ↦ inr eq
+            | inr nq ↦ absurd (none k omega omega d) ] ] ]
+
+-- A prime that does not divide m is coprime to it.
+pub prime-coprime : (q m : ℕ) → Prime q → ¬ (q ∣ m) → Coprime q m
+prime-coprime q m pq nd k a b = elim (prime-dvd q k pq a) [
+  | inl one ↦ one
+  | inr eq ↦ absurd (nd (subst (λ t. t ∣ m) eq b)) ]
+
+-- A number above 1 that divides a product of primes has one of them as a factor.
+pub factor-of : (P : ℕ → Type 0) (qs : List ℕ) → Every (λ q. Prime q × P q) qs →
+    (m : ℕ) → 1 < m → m ∣ prod qs → (q : ℕ) × (q ∣ m) × P q
+factor-of P [] _ m l d = let one : m ≡ 1 = eq-one_of_dvd-one d in let x : ⊥ = omega in absurd x
+factor-of P (q ∷ qs) ((pq, hq), rest) m l d = elim (dec (m % q) 0) [
+  | inl z ↦ (q, dvd_of_mod-eq-zero q z, hq)
+  | inr nz ↦
+      let nd : ¬ (q ∣ m) = λ e. nz (mod-eq-zero_of_dvd q e) in
+      factor-of P qs rest m l (dvd_of_Coprime q m (prod qs) (prime-coprime q m pq nd) d) ]
+
+-- N % d is an exponent that gives 1 when N and d are.
+pub rem-one : (n g N d : ℕ) → C n (g ^ N) 1 → C n (g ^ d) 1 → C n (g ^ (N % d)) 1
+rem-one n g N d hN hd =
+  let r = N % d in
+  let e : g ^ N ≡ (g ^ d) ^ (N / d) * g ^ r =
+    ap (λ t. g ^ t) (sym (div-add-mod N d)) ∙ pow-add g (d * (N / d)) r
+      ∙ ap (λ t. t * g ^ r) (pow-mul g d (N / d)) in
+  let c : C n ((g ^ d) ^ (N / d) * g ^ r) (1 * g ^ r) = cmul-r (cpow-one hd (N / d)) (g ^ r) in
+  let e1 : 1 * g ^ r ≡ g ^ r = omega in
+  sym (cof e1) ∙ sym c ∙ sym (cof e) ∙ hN
+
+-- From an exponent d that gives 1, one from 1 to d that also divides N.
+pub least : (n g N : ℕ) → C n (g ^ N) 1 → (fuel d : ℕ) → d ≤ fuel → 0 < d → C n (g ^ d) 1 →
+    (e : ℕ) × (0 < e) × (e ≤ d) × (e ∣ N) × C n (g ^ e) 1
+least n g N hN zero d le pos hd = let x : ⊥ = omega in absurd x
+least n g N hN (suc f) d le pos hd = elim (dec (N % d) 0) [
+  | inl z ↦ (d, pos, omega, dvd_of_mod-eq-zero d z, hd)
+  | inr nz ↦
+      let lt : N % d < d = mod-lt N pos in
+      let (e, pe, le2, de, he) = least n g N hN f (N % d) omega omega (rem-one n g N d hN hd) in
+      (e, pe, omega, de, he) ]
+
+big-co : (m e N : ℕ) → m * e ≡ N → e < N → 1 < m
+big-co m e N h l = elim (dec m 0) [
+  | inl z ↦ let h0 : 0 * e ≡ N = subst (λ t. t * e ≡ N) z h in let x : ⊥ = omega in absurd x
+  | inr nz ↦ elim (dec m 1) [
+      | inl o ↦ let h1 : 1 * e ≡ N = subst (λ t. t * e ≡ N) o h in let x : ⊥ = omega in absurd x
+      | inr n1 ↦ omega ] ]
+
+-- What a certificate gives for each prime q of n - 1.
+abbrev pub Witness : ℕ → ℕ → ℕ → Type 0
+Witness n g q = Prime q × ¬ C n (g ^ ((n - 1) / q)) 1
+
+-- No exponent from 1 to below n - 1 gives 1: the order of g is n - 1.
+pub order : (n g : ℕ) (qs : List ℕ) → prod qs ≡ n - 1 → C n (g ^ (n - 1)) 1 →
+    Every (Witness n g) qs → (d : ℕ) → 0 < d → d < n - 1 → ¬ C n (g ^ d) 1
+order n g qs hp hN hq d pos lt hd =
+  let N = n - 1 in
+  let (e, pe, le, de, he) = least n g N hN d d omega pos hd in
+  let m = N / e in
+  let me : m * e ≡ N = div-mul_cancel e de in
+  let big : 1 < m = big-co m e N me omega in
+  let dm : m ∣ prod qs = subst (λ t. m ∣ t) (me ∙ sym hp) (dvd-mul_right m e) in
+  let (q, qm, nq) = factor-of (λ q. ¬ C n (g ^ ((n - 1) / q)) 1) qs hq m big dm in
+  let k = m / q in
+  let mk : q * k ≡ m = mul-div_cancel' q qm in
+  let qpos : 0 < q = pos_of_dvd_of_pos qm omega in
+  let assoc : q * k * e ≡ q * (k * e) = omega in
+  let ne : N ≡ q * (k * e) = sym me ∙ ap (λ t. t * e) (sym mk) ∙ assoc in
+  let dv : N / q ≡ k * e = ap (λ t. t / q) ne ∙ mul-div_cancel_left (k * e) qpos in
+  let sw : k * e ≡ e * k = omega in
+  let one : C n (g ^ (N / q)) 1 =
+    cof (ap (λ t. g ^ t) (dv ∙ sw) ∙ pow-mul g e k) ∙ cpow-one he k in
+  nq one
+
+-- g ^ i ≡ g ^ j with i ≤ j gives g ^ (j - i) ≡ 1.
+pub shift : (n g N i j : ℕ) → C n (g ^ N) 1 → i ≤ j → i ≤ N → C n (g ^ i) (g ^ j) →
+    C n (g ^ (j - i)) 1
+shift n g N i j hN le1 le2 h =
+  let a = j - i in
+  let c1 : C n (g ^ a * g ^ N) (g ^ a * 1) = cmul-l (g ^ a) hN in
+  let e1 : g ^ a * 1 ≡ g ^ a = omega in
+  let e2 : a + N ≡ j + (N - i) = omega in
+  let e3 : i + (N - i) ≡ N = omega in
+  let chain : g ^ a * g ^ N ≡ g ^ j * g ^ (N - i) =
+    sym (pow-add g a N) ∙ ap (λ t. g ^ t) e2 ∙ pow-add g j (N - i) in
+  let c2 : C n (g ^ j * g ^ (N - i)) (g ^ i * g ^ (N - i)) = cmul-r (sym h) (g ^ (N - i)) in
+  let back : g ^ i * g ^ (N - i) ≡ g ^ N = sym (pow-add g i (N - i)) ∙ ap (λ t. g ^ t) e3 in
+  sym (cof e1) ∙ sym c1 ∙ cof chain ∙ c2 ∙ cof back ∙ hN
+
+-- No power of g is ≡ 0.
+pub nonzero : (n g N i : ℕ) → 1 < n → C n (g ^ N) 1 → i ≤ N → ¬ (g ^ i % n ≡ 0)
+nonzero n g N i l hN le z =
+  let c0 : C n (g ^ i) 0 = z ∙ sym (zero-mod n) in
+  let e3 : i + (N - i) ≡ N = omega in
+  let back : g ^ i * g ^ (N - i) ≡ g ^ N = sym (pow-add g i (N - i)) ∙ ap (λ t. g ^ t) e3 in
+  let c : C n (g ^ N) (0 * g ^ (N - i)) = cof (sym back) ∙ cmul-r c0 (g ^ (N - i)) in
+  let e0 : 0 * g ^ (N - i) ≡ 0 = omega in
+  let w : 1 % n ≡ 0 % n = sym hN ∙ c ∙ cof e0 in
+  let w2 : 1 ≡ 0 = sym (mod-eq_of_lt l) ∙ w ∙ zero-mod n in
+  omega
+
+-- The powers of g reach every residue that is not 0.
+abbrev pub Gen : ℕ → ℕ → Type 0
+Gen n g = (x : ℕ) → ¬ (x % n ≡ 0) → (i : ℕ) × (i < n - 1) × C n (g ^ i) x
+
+pub generator : (n g : ℕ) (qs : List ℕ) → 1 < n → prod qs ≡ n - 1 → C n (g ^ (n - 1)) 1 →
+    Every (Witness n g) qs → Gen n g
+generator n g qs l hp hN hq x nx =
+  let N = n - 1 in
+  let f : ℕ → ℕ = λ i. g ^ i % n - 1 in
+  let into : Into N f = λ i li.
+    let a : g ^ i % n < n = mod-lt (g ^ i) {m = n} omega in
+    let b = nonzero n g N i l hN omega in
+    omega in
+  let back : (i j : ℕ) → i < N → j < N → f i ≡ f j → C n (g ^ i) (g ^ j) = λ i j li lj e.
+    let a = nonzero n g N i l hN omega in
+    let b = nonzero n g N j l hN omega in
+    omega in
+  let inj : Inj N f = λ i j li lj e.
+    let c = back i j li lj e in
+    let cs : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+    elim cs [
+      | inl ij ↦ ij
+      | inr r ↦ elim r [
+          | inl ij ↦ absurd (order n g qs hp hN hq (j - i) omega omega (shift n g N i j hN omega omega c))
+          | inr ji ↦
+              absurd (order n g qs hp hN hq (i - j) omega omega (shift n g N j i hN omega omega (sym c))) ] ] in
+  let xl : x % n < n = mod-lt x {m = n} omega in
+  let (i, li, e) = onto N f into inj (x % n - 1) omega in
+  let a = nonzero n g N i l hN omega in
+  let c : C n (g ^ i) x = omega in
+  (i, li, c)
+
+-- Fermat's little theorem for n, from a generator.
+pub fermat : (n g : ℕ) → C n (g ^ (n - 1)) 1 → Gen n g → (x : ℕ) → ¬ (x % n ≡ 0) →
+    C n (x ^ (n - 1)) 1
+fermat n g hN gen x nx =
+  let (i, li, c) = gen x nx in
+  let N = n - 1 in
+  let sw : i * N ≡ N * i = omega in
+  let e : (g ^ i) ^ N ≡ (g ^ N) ^ i = sym (pow-mul g i N) ∙ ap (λ t. g ^ t) sw ∙ pow-mul g N i in
+  sym (cpow c N) ∙ cof e ∙ cpow-one hN i
+
+-- A generator leaves n no factor: n is prime.
+pub gen-prime : (n g : ℕ) → 1 < n → C n (g ^ (n - 1)) 1 → Gen n g → Prime n
+gen-prime n g l hN gen = (omega, λ m two lt d.
+  let nz : ¬ (m % n ≡ 0) = λ z. let w : m ≡ 0 = sym (mod-eq_of_lt lt) ∙ z in omega in
+  let (i, li, c) = gen m nz in
+  let N = n - 1 in
+  let y = g ^ (N - i) in
+  let e3 : i + (N - i) ≡ N = omega in
+  let back : g ^ i * y ≡ g ^ N = sym (pow-add g i (N - i)) ∙ ap (λ t. g ^ t) e3 in
+  let c1 : C n (m * y) 1 = sym (cmul-r c y) ∙ cof back ∙ hN in
+  let one : m * y % n ≡ 1 = c1 ∙ mod-eq_of_lt l in
+  let split : n * (m * y / n) + 1 ≡ m * y =
+    subst (λ t. n * (m * y / n) + t ≡ m * y) one (div-add-mod (m * y) n) in
+  let dm : m ∣ n * (m * y / n) = dvd-mul_right_of_dvd m d (m * y / n) in
+  let d1 : m ∣ 1 = (dvd-add_iff_right m dm).1 (subst (λ t. m ∣ t) (sym split) (dvd-mul_right m y)) in
+  let o : m ≡ 1 = eq-one_of_dvd-one d1 in
+  omega)
+
+-- x ^ (n - 1) ≡ 1 for every x that n does not divide.
+abbrev pub Fermat : ℕ → Type 0
+Fermat n = (x : ℕ) → ¬ (x % n ≡ 0) → C n (x ^ (n - 1)) 1
+
+-- What a checked certificate gives: n is prime, g generates, and Fermat holds.
+abbrev pub Cert : ℕ → ℕ → Type 0
+Cert n g = Prime n × Gen n g × Fermat n
+
+-- Lehmer's theorem.
+pub lehmer : (n g : ℕ) (qs : List ℕ) → 1 < n → prod qs ≡ n - 1 → C n (g ^ (n - 1)) 1 →
+    Every (Witness n g) qs → Cert n g
+lehmer n g qs l hp hN hq =
+  let gen = generator n g qs l hp hN hq in
+  (gen-prime n g l hN gen, gen, fermat n g hN gen)

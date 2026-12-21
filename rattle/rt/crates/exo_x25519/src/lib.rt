@@ -49,9 +49,10 @@ fn clamp(scalar: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
 /// code, not a proved timing claim. The contract states that the result is the
 /// canonical encoding of the Montgomery ladder on the clamped scalar and the decoded
 /// u-coordinate, modulo p, and that this is the u-coordinate of scalar multiplication
-/// on Curve25519 or its twist (`specs.is_mul_result`, proved in proofs/Scalar.antt from
-/// Fermat's little theorem for p and associativity of the group law, which the library
-/// does not prove and the clause states as hypotheses).
+/// on Curve25519 or its twist, to one of which u always lifts (`specs.is_mul_result`,
+/// proved in proofs/Scalar.antt, with Fermat's little theorem for p from a Pratt
+/// certificate; associativity of the group law, which the library does not prove, is
+/// the clause's one hypothesis).
 pub fn x25519(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LEN]
     ensures { specs.decode_le result ≡ specs.x25519_value scalar.now u.now }
     ensures { specs.canonical_bytes result }

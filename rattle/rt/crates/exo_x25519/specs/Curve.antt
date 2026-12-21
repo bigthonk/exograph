@@ -7,9 +7,9 @@
 -- Scalar multiplication is the textbook double-and-add on the bits of the clamped
 -- scalar, from bit 254 down to bit 0. In a group (that is, with `Assoc`) that is P added
 -- to itself k times; the proofs use only the double-and-add form. The contracts state
--- the result under two hypotheses. `Inverts`: a^(p-2) is the inverse of every nonzero
--- residue, Fermat's little theorem for the prime p. `Assoc`: the chord-tangent law is
--- associative. The library proves neither (NOTES.md).
+-- the result under one hypothesis, `Assoc`: the chord-tangent law is associative, which
+-- the library does not prove (NOTES.md). `Inverts` (a^(p-2) inverts every nonzero
+-- residue) is proved from a Pratt certificate for p (proofs/Fermat.antt).
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -45,9 +45,14 @@ abbrev pub on_curve : ℕ → ℕ → ℕ → Type 0
 on_curve b u v =
     (u < p) × (v < p) × (mulm b (mulm v v) ≡ mulm u (addm (mulm u u) (addm (mulm curve_a u) 1)))
 
--- a^(p-2) inverts every nonzero residue. Fermat, for the prime p.
+-- a^(p-2) inverts every nonzero residue. Fermat, for the prime p: proved as `inverts`
+-- in proofs/Fermat.antt.
 abbrev pub Inverts : Type 0
 Inverts = (a : ℕ) → ¬ (a % p ≡ 0) → mulm a (finv a) ≡ 1
+
+-- u lifts to the curve or to the twist: some v makes (u, v) a point of one of them.
+abbrev pub Lifts : ℕ → Type 0
+Lifts u = ((v : ℕ) × on_curve curve_b u v) ⊎ ((v : ℕ) × on_curve twist_b u v)
 
 pub data Point : Type 0 where
   infinity : Point
@@ -149,23 +154,21 @@ abbrev pub scalar_u : ℕ → ℕ → ℕ → List ℕ → ℕ
 scalar_u b u v k = u_of (scalar_mul b (affine u v) k)
 
 -- The chord-tangent law is associative on the points of the curve. That is the
--- classical theorem that makes these points a group. The library proves neither it nor
--- the primality of p, so the theorem below takes both as hypotheses (NOTES.md).
+-- classical theorem that makes these points a group. The library does not prove it, so
+-- the theorem below takes it as a hypothesis (NOTES.md).
 -- Closure, commutativity, the identity and inverses are proved in proofs/Group.antt.
 abbrev pub Assoc : ℕ → Type 0
 Assoc b =
     (q r s : Point) → OnC b q → OnC b r → OnC b s → add b (add b q r) s ≡ add b q (add b r s)
 
--- `r` is the u-coordinate of scalar multiplication by the clamped scalar, under
--- `Inverts` and `Assoc`: on the curve when u lifts to it, and on the twist when u lifts
--- to the twist. A u-coordinate of an order-2 point lifts to both. Every u lifts to one of
--- the two (2 is not a square modulo p), but that is not proved here (NOTES.md); the base
--- point 9 lifts to the curve
--- (`base-on-curve` in proofs/Scalar.antt).
+-- `r` is the u-coordinate of scalar multiplication by the clamped scalar, under `Assoc`:
+-- on the curve when u lifts to it, and on the twist when u lifts to the twist. u always
+-- lifts to one of the two (`Lifts`, proved as `lifts` in proofs/Fermat.antt), so the
+-- statement is never empty. A u-coordinate of an order-2 point lifts to both.
 abbrev pub is_mul_result : List ℕ → List ℕ → ℕ → Type 0
 is_mul_result scalar u r =
-    Inverts →
-      (Assoc curve_b → (v : ℕ) → on_curve curve_b (u_coordinate u) v →
+    Lifts (u_coordinate u)
+      × (Assoc curve_b → (v : ℕ) → on_curve curve_b (u_coordinate u) v →
         r ≡ scalar_u curve_b (u_coordinate u) v (clamp scalar))
       × (Assoc twist_b → (v : ℕ) → on_curve twist_b (u_coordinate u) v →
         r ≡ scalar_u twist_b (u_coordinate u) v (clamp scalar))
