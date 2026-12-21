@@ -1,0 +1,396 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from RattleGenerated.Prelude use length, ⊤, ◌<◌, ◌≤◌, ◌≡◌
+from Rattle.exo_config_rt.crate.given use
+    datetime-impl-Lexer-s-next-given,
+    document-impl-Builder-a-document-given,
+    document-impl-Builder-a-on_array-given,
+    document-impl-Builder-a-on_inline_table-given,
+    document-impl-Builder-a-on_key-given,
+    document-impl-Builder-a-on_table-given,
+    error-impl-TomlError-render-given,
+    error-nth_line-given,
+    error-push_spaces-given,
+    error-translate_position-given,
+    events-impl-Parser-a-document-given,
+    events-impl-Parser-a-ignore_to_newline-given,
+    events-impl-Parser-a-key-given,
+    events-impl-Parser-a-key_after_dot-given,
+    events-impl-Parser-a-last_before_whitespace-given,
+    events-impl-Parser-a-on_array_open-given,
+    events-impl-Parser-a-on_inline_table_open-given,
+    events-impl-Parser-a-on_scalar-given,
+    events-impl-Parser-a-opt_dot_keys-given,
+    events-impl-Parser-a-previous_span-given,
+    events-impl-Parser-a-ws_comment_newline-given,
+    init-name_from_login-given,
+    init-toml_string-given,
+    lexer-basic_string_end-given,
+    lexer-lex-given,
+    lexer-literal_string_end-given,
+    lexer-ml_string_end-given,
+    plain-walk-given,
+    raw-read_agents-given,
+    raw-read_legacy-given,
+    raw-read_people-given,
+    scalar-impl-Raw-a-datetime_or_number-given,
+    scalar-impl-Raw-a-ensure_dec_uint-given,
+    scalar-impl-Raw-a-ensure_radixed-given,
+    scalar-impl-Raw-a-has_space_from-given,
+    scalar-impl-Raw-a-number-given,
+    strings-decode_basic_string-given,
+    strings-decode_literal_string-given,
+    strings-decode_ml_basic_string-given,
+    strings-decode_ml_literal_string-given,
+    strings-decode_unquoted_key-given,
+    strings-escaped_newline-given,
+    strings-hex_escape-given,
+    value-impl-Clone-for-Table-clone-given
+use Rattle.exo_config_rt.crate.given as given
+from Rattle.exo_config_rt.specs use
+    size_array, size_entry, size_item, size_table, size_value
+from Rattle.exo_config_rt.contracts use value-Item-Value as Item
+from Rattle.exo_config_rt.types use events-Parser
+use Rattle.exo_config_rt.types as types
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌+◌
+from RattleOwnership.References use MutValue, RefValue
+from std.List use IsSuffix
+
+abbrev pub size_pending : List (RefValue Item) → ℕ
+size_pending std.List.[] = 0
+size_pending (item ∷ rest) = size_item item.now + size_pending rest
+
+-- Tokens the parser has not read. A nested array or inline table starts after its
+-- opening token, so the rest is shorter.
+abbrev pub rest_tokens : MutValue events-Parser → ℕ
+rest_tokens self = length self.old.tokens.now - self.old.at
+
+abbrev pub document-impl-Builder-a-on_array-size {𝓁} : given.document-impl-Builder-a-on_array-size-type {𝓁}
+document-impl-Builder-a-on_array-size _ _ depth = 4294967296 - depth
+
+abbrev pub document-impl-Builder-a-on_inline_table-size {𝓁} : given.document-impl-Builder-a-on_inline_table-size-type {𝓁}
+document-impl-Builder-a-on_inline_table-size _ _ depth = 4294967296 - depth
+
+abbrev pub events-impl-Parser-a-on_array_open-size {𝓁} : given.events-impl-Parser-a-on_array_open-size-type {𝓁}
+events-impl-Parser-a-on_array_open-size self _ = rest_tokens self
+
+abbrev pub events-impl-Parser-a-on_inline_table_open-size {𝓁} : given.events-impl-Parser-a-on_inline_table_open-size-type {𝓁}
+events-impl-Parser-a-on_inline_table_open-size self _ = rest_tokens self
+
+abbrev pub value-impl-Drop-for-Value-drop-size {𝓁} : given.value-impl-Drop-for-Value-drop-size-type {𝓁}
+value-impl-Drop-for-Value-drop-size self = size_value self
+
+abbrev pub value-impl-Drop-for-Item-drop-size {𝓁} : given.value-impl-Drop-for-Item-drop-size-type {𝓁}
+value-impl-Drop-for-Item-drop-size self = size_item self
+
+abbrev pub value-impl-Drop-for-Array-drop-size {𝓁} : given.value-impl-Drop-for-Array-drop-size-type {𝓁}
+value-impl-Drop-for-Array-drop-size self = size_array self
+
+abbrev pub value-impl-Drop-for-Entry-drop-size {𝓁} : given.value-impl-Drop-for-Entry-drop-size-type {𝓁}
+value-impl-Drop-for-Entry-drop-size self = size_entry self
+
+abbrev pub value-impl-Drop-for-Table-drop-size {𝓁} : given.value-impl-Drop-for-Table-drop-size-type {𝓁}
+value-impl-Drop-for-Table-drop-size self = size_table self
+
+abbrev pub value-impl-Clone-for-Value-clone-size {𝓁} : given.value-impl-Clone-for-Value-clone-size-type {𝓁}
+value-impl-Clone-for-Value-clone-size self = size_value self.now
+
+abbrev pub value-impl-Clone-for-Item-clone-size {𝓁} : given.value-impl-Clone-for-Item-clone-size-type {𝓁}
+value-impl-Clone-for-Item-clone-size self = size_item self.now
+
+abbrev pub value-impl-Clone-for-Array-clone-size {𝓁} : given.value-impl-Clone-for-Array-clone-size-type {𝓁}
+value-impl-Clone-for-Array-clone-size self = size_array self.now
+
+abbrev pub value-impl-Clone-for-Entry-clone-size {𝓁} : given.value-impl-Clone-for-Entry-clone-size-type {𝓁}
+value-impl-Clone-for-Entry-clone-size self = size_entry self.now
+
+abbrev pub value-impl-Clone-for-Table-clone-size {𝓁} : given.value-impl-Clone-for-Table-clone-size-type {𝓁}
+value-impl-Clone-for-Table-clone-size self = size_table self.now
+
+abbrev pub lexer-literal_string_end {𝓁} : lexer-literal_string_end-given {𝓁, _}
+lexer-literal_string_end = record {
+  loop-at = λ now. now.at-initial ≤ now.at;
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub lexer-basic_string_end {𝓁} : lexer-basic_string_end-given {𝓁, _}
+lexer-basic_string_end = record {
+  loop-at = λ now. now.at-initial ≤ now.at;
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub lexer-ml_string_end {𝓁} : lexer-ml_string_end-given {𝓁, _}
+lexer-ml_string_end = record {
+  loop-at = λ now. now.at-initial ≤ now.at;
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub lexer-lex {𝓁} : lexer-lex-given {𝓁, _}
+lexer-lex = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.bytes - now.at;
+  loop-end = λ now. now.at < now.end;
+  loop-end-measure = λ now. length now.bytes - now.end;
+  loop-end-in-Comment = λ now. now.at < now.end;
+  loop-end-in-Comment-measure = λ now. length now.bytes - now.end;
+  loop-end-in-Atom = λ now. now.at < now.end;
+  loop-end-in-Atom-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub datetime-impl-Lexer-s-next {𝓁} : datetime-impl-Lexer-s-next-given {𝓁, _}
+datetime-impl-Lexer-s-next = record {
+  loop-end = λ now. now.end ≤ length now.self.old.stream.now;
+  loop-end-measure = λ now. length now.self.stream.now - now.end;
+}
+
+abbrev pub error-push_spaces {𝓁} : error-push_spaces-given {𝓁, _}
+error-push_spaces = record {
+  loop-i = λ now. now.i ≤ now.count;
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub error-impl-TomlError-render {𝓁} : error-impl-TomlError-render-given {𝓁, _}
+error-impl-TomlError-render = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub error-translate_position {𝓁} : error-translate_position-given {𝓁, _}
+error-translate_position = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.index - now.i;
+}
+
+abbrev pub error-nth_line {𝓁} : error-nth_line-given {𝓁, _}
+error-nth_line = record {
+  loop-part = λ now. now.seen ≤ now.line;
+}
+
+abbrev pub init-name_from_login {𝓁} : init-name_from_login-given {𝓁, _}
+init-name_from_login = record {
+  loop-c = λ now. ⊤;
+  loop-name = λ now. ⊤;
+  loop-name-measure = λ now. length now.name;
+}
+
+abbrev pub init-toml_string {𝓁} : init-toml_string-given {𝓁, _}
+init-toml_string = record {
+  loop-b = λ now. ⊤;
+  loop-b-2 = λ now. ⊤;
+  loop-c = λ now. now.quotes ≤ 3;
+}
+
+abbrev pub strings-decode_literal_string {𝓁} : strings-decode_literal_string-given {𝓁, _}
+strings-decode_literal_string = record {
+  loop-i = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-decode_ml_literal_string {𝓁} : strings-decode_ml_literal_string-given {𝓁, _}
+strings-decode_ml_literal_string = record {
+  loop-i = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-decode_basic_string {𝓁} : strings-decode_basic_string-given {𝓁, _}
+strings-decode_basic_string = record {
+  loop-i = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-measure = λ now. now.end - now.i;
+  loop-i-2 = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end) × (now.run ≤ now.i);
+  loop-i-2-measure = λ now. now.end - now.i;
+  loop-i-else-bytes-eq92 = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-else-bytes-eq92-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-decode_ml_basic_string {𝓁} : strings-decode_ml_basic_string-given {𝓁, _}
+strings-decode_ml_basic_string = record {
+  loop-i = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-measure = λ now. now.end - now.i;
+  loop-i-2 = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end) × (now.run ≤ now.i);
+  loop-i-2-measure = λ now. now.end - now.i;
+  loop-i-else-b-eq13 = λ now. (now.end ≤ length now.bytes.now) × (now.i ≤ now.end);
+  loop-i-else-b-eq13-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-hex_escape {𝓁} : strings-hex_escape-given {𝓁, _}
+strings-hex_escape = record {
+  loop-i = λ now. (now.args.at ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-escaped_newline {𝓁} : strings-escaped_newline-given {𝓁, _}
+strings-escaped_newline = record {
+  loop-i = λ now. (now.args.at ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-i-measure = λ now. now.end - now.i;
+  loop-i-2 = λ now. (now.args.at ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-i-2-measure = λ now. now.end - now.i;
+  loop-i-3 = λ now. (now.before ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-i-3-measure = λ now. now.end - now.i;
+}
+
+abbrev pub strings-decode_unquoted_key {𝓁} : strings-decode_unquoted_key-given {𝓁, _}
+strings-decode_unquoted_key = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-i-then-not-is_unquoted_char = λ now. ⊤;
+  loop-i-then-not-is_unquoted_char-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub scalar-impl-Raw-a-has_space_from {𝓁} : scalar-impl-Raw-a-has_space_from-given {𝓁, _}
+scalar-impl-Raw-a-has_space_from = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub scalar-impl-Raw-a-datetime_or_number {𝓁} : scalar-impl-Raw-a-datetime_or_number-given {𝓁, _}
+scalar-impl-Raw-a-datetime_or_number = record {
+  loop-digit_end = λ now. ⊤;
+  loop-digit_end-measure = λ now. length now.bytes - now.digit_end;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub scalar-impl-Raw-a-ensure_dec_uint {𝓁} : scalar-impl-Raw-a-ensure_dec_uint-given {𝓁, _}
+scalar-impl-Raw-a-ensure_dec_uint = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub scalar-impl-Raw-a-ensure_radixed {𝓁} : scalar-impl-Raw-a-ensure_radixed-given {𝓁, _}
+scalar-impl-Raw-a-ensure_radixed = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub scalar-impl-Raw-a-number {𝓁} : scalar-impl-Raw-a-number-given {𝓁, _}
+scalar-impl-Raw-a-number = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-i-then-bytes-ne95 = λ now. now.run < now.i;
+  loop-i-then-bytes-ne95-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub events-impl-Parser-a-previous_span {𝓁} : events-impl-Parser-a-previous_span-given {𝓁, _}
+events-impl-Parser-a-previous_span = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub events-impl-Parser-a-last_before_whitespace {𝓁} : events-impl-Parser-a-last_before_whitespace-given {𝓁, _}
+events-impl-Parser-a-last_before_whitespace = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub events-impl-Parser-a-document {𝓁} : events-impl-Parser-a-document-given {𝓁, _}
+events-impl-Parser-a-document = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-key {𝓁} : events-impl-Parser-a-key-given {𝓁, _}
+events-impl-Parser-a-key = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-key_after_dot {𝓁} : events-impl-Parser-a-key_after_dot-given {𝓁, _}
+events-impl-Parser-a-key_after_dot = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-opt_dot_keys {𝓁} : events-impl-Parser-a-opt_dot_keys-given {𝓁, _}
+events-impl-Parser-a-opt_dot_keys = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-on_scalar {𝓁} : events-impl-Parser-a-on_scalar-given {𝓁, _}
+events-impl-Parser-a-on_scalar = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-on_array_open {𝓁} : events-impl-Parser-a-on_array_open-given {𝓁, _}
+events-impl-Parser-a-on_array_open = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-on_inline_table_open {𝓁} : events-impl-Parser-a-on_inline_table_open-given {𝓁, _}
+events-impl-Parser-a-on_inline_table_open = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-ws_comment_newline {𝓁} : events-impl-Parser-a-ws_comment_newline-given {𝓁, _}
+events-impl-Parser-a-ws_comment_newline = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub events-impl-Parser-a-ignore_to_newline {𝓁} : events-impl-Parser-a-ignore_to_newline-given {𝓁, _}
+events-impl-Parser-a-ignore_to_newline = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now);
+  loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
+}
+
+abbrev pub document-impl-Builder-a-on_key {𝓁} : document-impl-Builder-a-on_key-given {𝓁, _}
+document-impl-Builder-a-on_key = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self-measure = λ now. length now.self.events.now - now.self.at;
+}
+
+abbrev pub document-impl-Builder-a-on_table {𝓁} : document-impl-Builder-a-on_table-given {𝓁, _}
+document-impl-Builder-a-on_table = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self-measure = λ now. length now.self.events.now - now.self.at;
+}
+
+abbrev pub document-impl-Builder-a-on_array {𝓁} : document-impl-Builder-a-on_array-given {𝓁, _}
+document-impl-Builder-a-on_array = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self-measure = λ now. length now.self.events.now - now.self.at;
+}
+
+abbrev pub document-impl-Builder-a-on_inline_table {𝓁} : document-impl-Builder-a-on_inline_table-given {𝓁, _}
+document-impl-Builder-a-on_inline_table = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self-measure = λ now. length now.self.events.now - now.self.at;
+}
+
+abbrev pub document-impl-Builder-a-document {𝓁} : document-impl-Builder-a-document-given {𝓁, _}
+document-impl-Builder-a-document = record {
+  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self-measure = λ now. length now.self.events.now - now.self.at;
+}
+
+abbrev pub plain-walk {𝓁} : plain-walk-given {𝓁, _}
+plain-walk = record {
+  loop-pending = λ now. ⊤;
+  loop-entry = λ now. ⊤;
+  loop-child = λ now. ⊤;
+}
+
+abbrev pub raw-read_people {𝓁} : raw-read_people-given {𝓁, _}
+raw-read_people = record {
+  loop-key = λ now. ⊤;
+}
+
+abbrev pub raw-read_agents {𝓁} : raw-read_agents-given {𝓁, _}
+raw-read_agents = record {
+  loop-key = λ now. ⊤;
+}
+
+abbrev pub raw-read_legacy {𝓁} : raw-read_legacy-given {𝓁, _}
+raw-read_legacy = record {
+  loop-key = λ now. ⊤;
+}
+
+-- The entries still to clone are a suffix of the table's entries.
+abbrev pub value-impl-Clone-for-Table-clone {𝓁} : value-impl-Clone-for-Table-clone-given {𝓁, _}
+value-impl-Clone-for-Table-clone = record {
+  loop-key = λ now. IsSuffix now.key-iterator.left now.fields_of-self.entries;
+}

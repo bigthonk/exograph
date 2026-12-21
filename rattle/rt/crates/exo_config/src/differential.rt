@@ -1,0 +1,343 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_config`, give
+//! the same answers on the same inputs. The twin's crate root is a `.rs` file, so it
+//! is unconfined, and so are these tests.
+
+#![dialect(Rust)]
+
+use crate::cases::cases;
+use crate::config::*;
+use crate::init::*;
+use crate::value::{Value, float_value};
+use crate::{document, parse_toml, plain};
+
+/// Undoes the harness's escaping: `\\`, `\n`, `\r`, `\t` and `\u{hex}`.
+#[partial]
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('u') => {
+                let mut hex = String::new();
+                while let Some(h) = chars.next() {
+                    if h == '}' {
+                        break;
+                    }
+                    if h != '{' {
+                        hex.push(h);
+                    }
+                }
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+                if let Some(ch) = char::from_u32(code) {
+                    out.push(ch);
+                }
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+#[partial]
+fn dump_native(value: &Value, out: &mut String) {
+    match value {
+        Value::String(s) => out.push_str(&format!("s{s:?}")),
+        Value::Integer(i) => match i.to_i64() {
+            Some(v) => out.push_str(&format!("i{v}")),
+            None => out.push_str("i?"),
+        },
+        Value::Float(f) => match float_value(f) {
+            Some(v) => out.push_str(&format!("f{:016x}", v.to_bits())),
+            None => out.push_str("f?"),
+        },
+        Value::Boolean(b) => out.push_str(&format!("b{b}")),
+        Value::Datetime(d) => out.push_str(&format!("d{d}")),
+        Value::Array(a) => {
+            out.push('[');
+            for item in &a.items {
+                dump_native(&item.value, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        Value::Table(t) => {
+            out.push('{');
+            for (key, entry) in &t.entries {
+                out.push_str(&format!("{key:?}="));
+                dump_native(&entry.item.value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn dump_twin(value: &exo_config::Value, out: &mut String) {
+    match value {
+        exo_config::Value::String(s) => out.push_str(&format!("s{s:?}")),
+        exo_config::Value::Integer(i) => match i.to_i64() {
+            Some(v) => out.push_str(&format!("i{v}")),
+            None => out.push_str("i?"),
+        },
+        exo_config::Value::Float(f) => match crate::value::float_value(f) {
+            Some(v) => out.push_str(&format!("f{:016x}", v.to_bits())),
+            None => out.push_str("f?"),
+        },
+        exo_config::Value::Boolean(b) => out.push_str(&format!("b{b}")),
+        exo_config::Value::Datetime(d) => out.push_str(&format!("d{d}")),
+        exo_config::Value::Array(a) => {
+            out.push('[');
+            for item in &a.items {
+                dump_twin(&item.value, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        exo_config::Value::Table(t) => {
+            out.push('{');
+            for (key, entry) in &t.entries {
+                out.push_str(&format!("{key:?}="));
+                dump_twin(&entry.item.value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+    }
+}
+
+#[partial]
+fn toml_native(doc: &str) -> String {
+    let table = match document::parse(doc) {
+        Ok(table) => table,
+        Err(e) => return format!("err {}", e.render(doc)),
+    };
+    if let Err(e) = plain::check_plain(&table) {
+        return format!("err {}", e.render(doc));
+    }
+    let mut out = String::new();
+    dump_native(&Value::Table(table), &mut out);
+    format!("ok {out}")
+}
+
+#[partial]
+#[unconfined]
+fn toml_twin(doc: &str) -> String {
+    let table = match exo_config::document::parse(doc) {
+        Ok(table) => table,
+        Err(e) => return format!("err {}", e.render(doc)),
+    };
+    if let Err(e) = exo_config::plain::check_plain(&table) {
+        return format!("err {}", e.render(doc));
+    }
+    let mut out = String::new();
+    dump_twin(&exo_config::Value::Table(table), &mut out);
+    format!("ok {out}")
+}
+
+#[partial]
+#[unconfined]
+fn config_native(doc: &str) -> String {
+    match Config::parse(doc) {
+        Ok(c) => format!(
+            "ok principal={:?} max={} poll={} commit={} repos={} people={} agents={} legacy={}",
+            c.principal,
+            c.max_text_bytes,
+            c.poll_seconds,
+            c.commit_seconds,
+            c.repos.len(),
+            c.people.len(),
+            c.agents.len(),
+            c.legacy.len()
+        ),
+        Err(e) => format!("err {e}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn config_twin(doc: &str) -> String {
+    match exo_config::Config::parse(doc) {
+        Ok(c) => format!(
+            "ok principal={:?} max={} poll={} commit={} repos={} people={} agents={} legacy={}",
+            c.principal,
+            c.max_text_bytes,
+            c.poll_seconds,
+            c.commit_seconds,
+            c.repos.len(),
+            c.people.len(),
+            c.agents.len(),
+            c.legacy.len()
+        ),
+        Err(e) => format!("err {e}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_doc(doc: &str) {
+    assert!(toml_native(doc) == toml_twin(doc), "TOML layer");
+    assert!(config_native(doc) == config_twin(doc), "typed layer");
+    assert!(parse_toml(doc).is_ok() == exo_config::parse_toml(doc).is_ok());
+}
+
+/// The twin's recorded corpus: both layers, same accept/refuse and same dump.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_reference_corpus()
+    panics_only_if { ⊤ }
+{
+    let mut doc = String::new();
+    let mut n = 0;
+    let corpus = cases();
+    for line in corpus.lines() {
+        if let Some(rest) = line.strip_prefix("D ") {
+            doc = unescape(rest);
+        } else if line == "D" {
+            doc = String::new();
+        } else if line.starts_with("T ") || line.starts_with("C ") {
+            same_doc(&doc);
+            n += 1;
+        }
+    }
+    assert!(n > 500);
+}
+
+/// Defaults of a minimal schema-2 file, and the same defaults on the twin.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_defaults()
+    panics_only_if { ⊤ }
+{
+    let doc = "schema = 2\norganisation = \"alex\"\n";
+    same_doc(doc);
+    match Config::parse(doc) {
+        Ok(c) => {
+            assert!(c.max_text_bytes == DEFAULT_MAX_TEXT_BYTES);
+            assert!(c.poll_seconds == DEFAULT_POLL_SECONDS);
+            assert!(c.commit_seconds == DEFAULT_COMMIT_SECONDS);
+        }
+        Err(_) => assert!(false),
+    }
+    match exo_config::Config::parse(doc) {
+        Ok(c) => {
+            assert!(c.max_text_bytes == exo_config::DEFAULT_MAX_TEXT_BYTES);
+            assert!(c.poll_seconds == exo_config::DEFAULT_POLL_SECONDS);
+            assert!(c.commit_seconds == exo_config::DEFAULT_COMMIT_SECONDS);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+/// Hostile mutations of a few seeds: both crates accept or refuse together.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_hostile_mutations()
+    panics_only_if { ⊤ }
+{
+    let seeds = [
+        "schema = 2\norganisation = \"larkspur\"\n",
+        "a = [1, {b = \"x\"}, 1979-05-27, 0x1F, -1.5e3]\n",
+        "schema = 1\nprincipal = \"alex\"\n",
+    ];
+    let pieces = ["", "\"", "'", "[", "]", "{", "}", "=", ".", ",", "\n", "#", "\\", "é"];
+    for seed in seeds {
+        for (at, _) in seed.char_indices() {
+            for piece in pieces {
+                let mut doc = String::from(&seed[..at]);
+                doc.push_str(piece);
+                doc.push_str(&seed[at..]);
+                same_doc(&doc);
+            }
+        }
+    }
+}
+
+/// Nesting at and past the limit of 80.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_nesting_limit()
+    panics_only_if { ⊤ }
+{
+    for n in [0, 1, 79, 80, 81, 82, 200] {
+        let mut doc = String::from("a = ");
+        let mut i = 0;
+        while i < n {
+            doc.push('[');
+            i += 1;
+        }
+        doc.push('1');
+        i = 0;
+        while i < n {
+            doc.push(']');
+            i += 1;
+        }
+        doc.push('\n');
+        same_doc(&doc);
+    }
+}
+
+/// The writer quotes strings the same way, and the quoted text parses back.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_toml_string()
+    panics_only_if { ⊤ }
+{
+    let samples = [
+        "",
+        "acme corp",
+        "it's",
+        "say \"hi\"",
+        "a\\b",
+        "a\nb",
+        "tab\there",
+        "é",
+    ];
+    for text in samples {
+        assert!(toml_string(text) == exo_config::toml_string(text));
+        let doc = format!("a = {}\n", toml_string(text));
+        same_doc(&doc);
+    }
+}
+
+/// Repository ids from URLs.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_repo_ids()
+    panics_only_if { ⊤ }
+{
+    let urls = [
+        "git@github.com:acme/payments.git",
+        "https://github.com/acme/payments.git",
+        "file:///srv/git/payments.git",
+        "/srv/git/payments.git",
+        "../fixtures/payments",
+        "",
+        "https://github.com",
+    ];
+    for url in urls {
+        match (repo_id_from_url(url), exo_config::repo_id_from_url(url)) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(a.to_string() == b.to_string()),
+            _ => assert!(false),
+        }
+        assert!(is_local_path(url) == exo_config::is_local_path(url));
+        assert!(is_agent_name(url) == exo_config::is_agent_name(url));
+    }
+}
