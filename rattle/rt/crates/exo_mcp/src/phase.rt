@@ -47,6 +47,7 @@ pub fn answers(phase: Phase, request: bool) -> bool
 /// request that carried the metadata of a version the server speaks).
 #[total]
 pub fn next(phase: Phase, request: bool, opens: bool) -> Phase
+    ensures spec { result ≡ specs.next_phase phase request opens }
     ensures failed_stays {
         phase ≡ Failed → result ≡ Failed
     }

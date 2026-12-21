@@ -175,7 +175,7 @@ pub fn decode(bytes: &[u8]) -> Result<Incoming, DecodeError> {
     match from_value(&value, bytes) {
         Some(message) => Ok(message),
         None => {
-            let id = match field(&value, "id") {
+            let id = match value.get("id") {
                 Some(id) => RequestId::from_value(id),
                 None => None,
             };
@@ -190,31 +190,6 @@ fn is_trailing(kind: ErrorKind) -> bool {
         ErrorKind::TrailingData => true,
         _ => false,
     }
-}
-
-/// The value of `key` in an object, by a scan of its keys. `None` for a value that is
-/// not an object. (`exo_json_rt`'s `Map::get` is not marked total.)
-#[total]
-pub fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    match value {
-        Value::Object(map) => lookup(map, key),
-        _ => None,
-    }
-}
-
-/// The value of `key` in `map`: the first key that equals it.
-#[total]
-pub fn lookup<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
-    let keys = map.keys();
-    let values = map.values();
-    let mut index = 0usize;
-    for name in keys {
-        if name.as_str() == key {
-            return values.get(index);
-        }
-        index = index.saturating_add(1);
-    }
-    None
 }
 
 /// Whether `value` is a string equal to `text`.
@@ -243,11 +218,11 @@ pub fn from_value(value: &Value, text: &[u8]) -> Option<Incoming> {
         Value::Object(object) => object,
         _ => return None,
     };
-    let method = lookup(object, "method").is_some();
-    let id = lookup(object, "id").is_some();
-    let result = lookup(object, "result").is_some();
-    let error = lookup(object, "error").is_some();
-    if !is_text(lookup(object, "jsonrpc"), "2.0") {
+    let method = object.contains_key("method");
+    let id = object.contains_key("id");
+    let result = object.contains_key("result");
+    let error = object.contains_key("error");
+    if !is_text(object.get("jsonrpc"), "2.0") {
         return None;
     }
     let keys = match object_keys(text, 0) {
@@ -259,44 +234,44 @@ pub fn from_value(value: &Value, text: &[u8]) -> Option<Incoming> {
             if repeats(&keys, &["jsonrpc", "id", "method", "params"]) {
                 return None;
             }
-            let id = RequestId::from_value(lookup(object, "id")?)?;
-            let method = String::from(text_of(lookup(object, "method"))?);
-            let (params, meta, repeated) = split_params(lookup(object, "params"), &keys, text)?;
+            let id = RequestId::from_value(object.get("id")?)?;
+            let method = String::from(text_of(object.get("method"))?);
+            let (params, meta, repeated) = split_params(object.get("params"), &keys, text)?;
             Some(Incoming::Request(Request { id, method, params, meta, repeated }))
         }
         (true, false, false, false) => {
             if repeats(&keys, &["jsonrpc", "method", "params"]) {
                 return None;
             }
-            let method = String::from(text_of(lookup(object, "method"))?);
-            let (params, meta, _) = split_params(lookup(object, "params"), &keys, text)?;
+            let method = String::from(text_of(object.get("method"))?);
+            let (params, meta, _) = split_params(object.get("params"), &keys, text)?;
             Some(Incoming::Notification(Notification { method, params, meta }))
         }
         (false, _, true, false) => {
             if repeats(&keys, &["jsonrpc", "id", "result"]) {
                 return None;
             }
-            let id = RequestId::from_value(lookup(object, "id")?)?;
+            let id = RequestId::from_value(object.get("id")?)?;
             Some(Incoming::Response { id })
         }
         (false, _, false, true) => {
             if repeats(&keys, &["jsonrpc", "id", "error"]) {
                 return None;
             }
-            let id = match lookup(object, "id") {
+            let id = match object.get("id") {
                 None => None,
                 Some(Value::Null) => None,
                 Some(value) => Some(RequestId::from_value(value)?),
             };
-            let error = match lookup(object, "error") {
+            let error = match object.get("error") {
                 Some(Value::Object(error)) => error,
                 _ => return None,
             };
-            let code = lookup(error, "code")?.as_i64()?;
+            let code = error.get("code")?.as_i64()?;
             if code < -2147483648 || code > 2147483647 {
                 return None;
             }
-            text_of(lookup(error, "message"))?;
+            text_of(error.get("message"))?;
             Some(Incoming::Error { id })
         }
         _ => None,
@@ -350,24 +325,18 @@ fn split_params(
     if has_name(repeated.as_slice(), "_meta") {
         return None;
     }
-    let names = object.keys();
-    let values = object.values();
     let mut rest: Vec<(String, Value)> = Vec::new();
     let mut meta = Map::new();
-    let mut index = 0usize;
-    for name in names {
-        if let Some(value) = values.get(index) {
-            if name.as_str() == "_meta" {
-                match value {
-                    Value::Null => {}
-                    Value::Object(found) => meta = found.clone(),
-                    _ => return None,
-                }
-            } else {
-                rest.push((name.clone(), value.clone()));
+    for (name, value) in object.iter() {
+        if name == "_meta" {
+            match value {
+                Value::Null => {}
+                Value::Object(found) => meta = found.clone(),
+                _ => return None,
             }
+        } else {
+            rest.push((String::from(name), value.clone()));
         }
-        index = index.saturating_add(1);
     }
     // The keys of a parsed map are distinct, so this keeps their order.
     Some((Some(Map::from_entries(rest)), meta, repeated))
@@ -376,11 +345,11 @@ fn split_params(
 /// rmcp's `should_ignore_notification` on a value that failed to read as a message.
 #[total]
 fn ignorable(value: &Value) -> bool {
-    let method = match text_of(field(value, "method")) {
+    let method = match text_of(value.get("method")) {
         Some(method) => method,
         None => return false,
     };
-    let is_notification = field(value, "id").is_none();
+    let is_notification = value.get("id").is_none();
     if is_notification && !is_standard_method(method) {
         return true;
     }
