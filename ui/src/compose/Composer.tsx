@@ -386,7 +386,10 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
                   >
                     {noteStatus(note, draft)}
                   </p>
-                  {note.state === 'failed' && draft.noteMode === 'failed' && !openProblem ? (
+                  {note.state === 'failed' &&
+                  draft.noteMode === 'failed' &&
+                  phase === 'ready' &&
+                  !openProblem ? (
                     <button
                       type="button"
                       onClick={() => {

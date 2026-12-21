@@ -444,6 +444,8 @@ describe('the write session', () => {
     expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
     fail = false;
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    // While the session opens again, the Note field offers no second way to read.
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
