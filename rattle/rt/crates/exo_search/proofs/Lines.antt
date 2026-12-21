@@ -10,7 +10,10 @@ from native.List use
 from native.Bool use eqb-eq-false_iff
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_search_rt.specs use AllPositive, FoundAt, FoundFrom, lf_count
+from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, FoundAt, FoundFrom, LineStart, NoLf, Within, lf_count
+from std.List use Permᴰ
+use std.List.Permᴰ
+from Rattle.core.specs.Lemmas.Lists use moves_to
 
 pub cond-le-one : (c : Bool) → cond c 1 0 ≤ 1
 cond-le-one true = omega
@@ -115,3 +118,71 @@ lf-other v ne = rw ((eqb-eq-false_iff v 10).1 ne) refl
 
 pub lf-feed : (v : ℕ) → v ≡ 10 → ◌≡◌ {A = ℕ} (cond (eqb v 10) 1 0) 1
 lf-feed v e = subst (λ w. ◌≡◌ {A = ℕ} (cond (eqb w 10) 1 0) 1) (sym e) refl
+
+-- The element at `k`, as `get_or` gives it.
+pub get-or-at : (xs : List ℕ) (k v : ℕ) → k < length xs → get_elem? xs k ≡ Some v → get_or xs k 0 ≡ v
+get-or-at xs k v lt hv =
+    let both : Some (get_or xs k 0) ≡ Some v = sym (get_elem?-eq-get_or xs 0 lt) ∙ hv in
+    let e : get_or xs k 0 ≡ v = cc both in
+    e
+
+-- No line feed before `b` means none before `c ≤ b`.
+pub nolf-less : (xs : List ℕ) (a b c : ℕ) → c ≤ b → NoLf xs a b → NoLf xs a c
+nolf-less xs a b c le none k lo hi = none k lo (omega (le, hi))
+
+lf-nolf-d : (xs : List ℕ) (a d : ℕ) → a + d ≤ length xs → NoLf xs a (a + d)
+    → lf_count (take (a + d) xs) ≡ lf_count (take a xs)
+lf-nolf-d xs a zero le none =
+    let e : a + 0 ≡ a = omega in
+    ap (λ j. lf_count (take j xs)) e
+lf-nolf-d xs a (suc d) le none =
+    let k = a + d in
+    let le-k : a + d ≤ a + suc d = omega in
+    let r = lf-nolf-d xs a d (omega (le)) (nolf-less xs a (a + suc d) (a + d) le-k none) in
+    let lt : k < length xs = omega (le) in
+    let step = lf-take-step xs k lt in
+    let lo : a ≤ k = omega in
+    let hi : k < a + suc d = omega in
+    let other = lf-other (get_or xs k 0) (none k lo hi) in
+    let sk : a + suc d ≡ suc k = omega in
+    let e : lf_count (take (a + suc d) xs) ≡ lf_count (take (suc k) xs) = ap (λ j. lf_count (take j xs)) sk in
+    omega (e, step, other, r)
+
+-- With none line feed from `a` to `b`, the line feeds before `b` are those before `a`.
+pub lf-nolf : (xs : List ℕ) (a b : ℕ) → a ≤ b → b ≤ length xs → NoLf xs a b
+    → lf_count (take b xs) ≡ lf_count (take a xs)
+lf-nolf xs a b le len none =
+    let e : a + (b - a) ≡ b = omega (le) in
+    let fits : a + (b - a) ≤ length xs = omega (le, len) in
+    let r = lf-nolf-d xs a (b - a) fits (subst (λ j. NoLf xs a j) (sym e) none) in
+    ap (λ j. lf_count (take j xs)) (sym e) ∙ r
+
+-- A push keeps every element within `old` when the one pushed is in it.
+pub within-push : (xs ys old : List ℕ) (x j : ℕ) → ys ≡ xs ++ [ x ] → Within xs old
+    → get_elem? old j ≡ Some x → Within ys old
+within-push xs ys old x j push all at i v hv =
+    elim (pushed xs ys x i v push hv) [
+    | inl h ↦ all i v h
+    | inr last ↦ (j, subst (λ w. get_elem? old j ≡ Some w) (sym last.0) at)
+    ]
+
+-- A push of a line start keeps every element a line start.
+pub starts-push : (t xs ys : List ℕ) (x : ℕ) → ys ≡ xs ++ [ x ] → AllLineStarts t xs → LineStart t x
+    → AllLineStarts t ys
+starts-push t xs ys x push all one i v hv =
+    elim (pushed xs ys x i v push hv) [
+    | inl h ↦ all i v h
+    | inr last ↦ subst (λ w. LineStart t w) (sym last.0) one
+    ]
+
+-- A permutation (a sort) keeps every element a line start.
+pub starts-moves : (t xs ys : List ℕ) → Permᴰ xs ys → AllLineStarts t xs → AllLineStarts t ys
+starts-moves t xs ys moves all i v hv =
+    let (j, at) = moves_to (Permᴰ.symm moves) i v hv in
+    all j v at
+
+-- Elements taken from line starts are line starts.
+pub starts-within : (t xs ys : List ℕ) → Within ys xs → AllLineStarts t xs → AllLineStarts t ys
+starts-within t xs ys w all i v hv =
+    let (j, at) = w i v hv in
+    all j v at

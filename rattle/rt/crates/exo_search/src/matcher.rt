@@ -447,6 +447,31 @@ impl Matcher {
         }
     }
 
+    /// Whether `term` matches the line of `text` from `start` to `end`, for the passes
+    /// that report lines: the needle when the expression is a literal, otherwise
+    /// `exo_regex_rt`'s `find_at_with` from the line's start, whose `accepts` contract
+    /// says the compiled program accepts the match it returns. False when the bounds are
+    /// not a range of the text (they always are: both are next to an ASCII byte or an
+    /// end of the text).
+    fn line_at_matches(term: &Term, scratch: &mut Scratch, text: &str, start: usize, end: usize) -> bool
+        ensures holds {
+            result ≡ true
+            → specs.TermHolds term.now.needle term.now.regex.program (specs.between text.now start end)
+        }
+    {
+        let line = match text.get(start..end) {
+            Some(line) => line,
+            None => return false,
+        };
+        match &term.needle {
+            Some(needle) => needle.is_match(line),
+            None => match term.regex.find_at_with(scratch, line, 0) {
+                Some(_) => true,
+                None => false,
+            },
+        }
+    }
+
     /// How many expressions match `s`, taken as one line. Used for the path boost.
     /// A term with no needle matches exactly when `exo_regex_rt` says the line matches.
     /// The count is at most the number of expressions.
@@ -541,24 +566,32 @@ impl Matcher {
     }
 
     /// The definition, applied directly: the expression on every line.
+    ///
+    /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
+    /// for a line start `p` whose line (to its end as `next_line` cuts it) the term
+    /// accepts: for a regular expression, the compiled program accepts a match in it
+    /// (`specs.TermHolds`).
     fn line_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
-        ensures { length found.old ≤ length found.new }
+        ensures grows { length found.old ≤ length found.new }
+        ensures keeps { take (length found.old) found.new ≡ found.old }
+        ensures lines {
+            specs.FoundFrom
+              (λ p. specs.LineHolds (specs.TermHolds term.now.needle term.now.regex.program) text.now p)
+              text.now bit (length found.old) found.new
+        }
     {
         let bytes = text.as_bytes();
-        let mut start = 0;
+        let mut start: usize = 0;
+        // Before a line, the text before `start` holds `number` line feeds; then the
+        // line's number.
         let mut number: usize = 0;
         'lines: while start < bytes.len() {
             let (end, next) = match next_line(bytes, start) {
                 Some(pair) => pair,
                 None => break 'lines,
             };
-            number = number.saturating_add(1);
-            // Both ends are next to an ASCII byte or an end of the text.
-            let line = match text.get(start..end) {
-                Some(line) => line,
-                None => "",
-            };
-            if Matcher::term_matches(term, scratch, line) {
+            number += 1;
+            if Matcher::line_at_matches(term, scratch, text, start, end) {
                 found.push((saturating_u32(number), bit));
             }
             start = next;
@@ -568,8 +601,18 @@ impl Matcher {
     /// The same lines as [`Matcher::line_pass`], giving the VM only the lines that
     /// hold one of the literals every match holds. No such literal holds a line end,
     /// so each is found inside one line.
+    ///
+    /// `lines`: what `line_pass` proves. Every line tried starts a line (`line_start`),
+    /// through the sort and the removal of repeats, and its number is counted from the
+    /// line feeds before it.
     fn required_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
-        ensures { length found.old ≤ length found.new }
+        ensures grows { length found.old ≤ length found.new }
+        ensures keeps { take (length found.old) found.new ≡ found.old }
+        ensures lines {
+            specs.FoundFrom
+              (λ p. specs.LineHolds (specs.TermHolds term.now.needle term.now.regex.program) text.now p)
+              text.now bit (length found.old) found.new
+        }
     {
         let bytes = text.as_bytes();
         // Where the lines to try start.
@@ -605,7 +648,10 @@ impl Matcher {
             starts.sort_unstable();
             dedup_starts(&mut starts);
         }
-        let mut counted = 0;
+        // The text before `counted` holds `number` line feeds. The starts ascend, so the
+        // count only moves forward; it is counted again from the start of the text
+        // otherwise, which keeps it right whatever the order.
+        let mut counted: usize = 0;
         let mut number: usize = 0;
         let mut s = 0;
         'starts: while s < starts.len() {
@@ -614,22 +660,18 @@ impl Matcher {
                 None => break 'starts,
             };
             s += 1;
-            let span = match bytes.get(counted..start) {
-                Some(span) => span,
-                None => &[],
-            };
-            number = number.saturating_add(count_line_feeds(span));
+            if counted <= start {
+                number += count_line_feeds(&bytes[counted..start]);
+            } else {
+                number = count_line_feeds(&bytes[..start]);
+            }
             counted = start;
             let end = match next_line(bytes, start) {
                 Some((end, _)) => end,
                 None => continue,
             };
-            let line = match text.get(start..end) {
-                Some(line) => line,
-                None => "",
-            };
-            if term.regex.is_match_with(scratch, line) {
-                found.push((saturating_u32(number.saturating_add(1)), bit));
+            if Matcher::line_at_matches(term, scratch, text, start, end) {
+                found.push((saturating_u32(number + 1), bit));
             }
         }
     }
@@ -677,7 +719,10 @@ impl Matcher {
 }
 
 /// Drops later copies of a start, keeping the first of each run. `starts` is sorted.
-fn dedup_starts(starts: &mut Vec<usize>) {
+/// Every start kept was one of `starts`.
+fn dedup_starts(starts: &mut Vec<usize>)
+    ensures within { specs.Within starts.new starts.old }
+{
     let mut kept: Vec<usize> = Vec::new();
     let mut i = 0;
     'each: while i < starts.len() {
