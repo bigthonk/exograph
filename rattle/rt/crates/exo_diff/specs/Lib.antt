@@ -390,6 +390,10 @@ toks_below tokens n = (k : ℕ) → k < length tokens → get_or tokens k 0 < n
 abbrev pub all_zero : List ℕ → Type 0
 all_zero xs = (k : ℕ) → get_or xs k 0 ≡ 0
 
+-- `x` lies in `-n ..= n`.
+abbrev pub within_z : ℤ → ℕ → Type 0
+within_z x n = ((pos 0 -ℤ pos n) ≤ℤ x) × (x ≤ℤ pos n)
+
 -- Equal tokens stand for equal lines.
 abbrev pub tokens_sound : List (List ℕ) → List ℕ → Type 0
 tokens_sound lines tokens = sound_upto lines tokens (length tokens)

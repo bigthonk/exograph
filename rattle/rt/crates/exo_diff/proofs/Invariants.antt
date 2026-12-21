@@ -17,7 +17,7 @@ from Rattle.exo_diff_rt.crate.given use
     myers-prune-given, hunks-diff_lines_limited-given, histogram-impl-Occurrences-clear-given
 from Rattle.exo_diff_rt.specs use
     below_upto, numbered, fresh_after, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
-    all_none, raw_bounded, occ_fit, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
+    all_none, raw_bounded, occ_fit, within_z, firsts_in, nexts_in, stretch_ok, chain, frontier, in_box, gaps_marked, toks_at, kept, seg, win, hunks_walk, line_hunk, same_below, same_from, trimmed, mapped, indices_in, increasing, unmarked_at,
     falses, no_nl, post_strong, post_weak, run_false, run_true, scanned, sound_upto, split_lines, starts_at
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -186,6 +186,7 @@ post-impl-Post-run = record {
       (now.budget.old.left ≤ now.size_left)
       × ((0 < now.down_steps) → (now.budget.old.left < now.size_left))
       × ((now.down_steps ≡ 0) → (now.self.old.hunk ≡ now.self-initial.old.hunk))
+      × (now.earliest_end ≤ now.self.old.hunk.a_end)
       × post_strong now.self.old.added.old now.self.old.removed.now now.self.old.hunk.a_start
         now.self.old.hunk.a_end now.self.old.hunk.b_start now.self.old.hunk.b_end
       × (now.self.old.removed ≡ now.self-initial.old.removed)
@@ -405,7 +406,7 @@ abbrev pub post-split_score {𝓁} : post-split_score-given {𝓁, _}
 post-split_score = record {
   loop-i = λ now. ⊤;
   loop-i-measure = λ now. (now.at + 1) - now.i;
-  loop-at = λ now. ⊤;
+  loop-at = λ now. (now.args.at < length now.tokens.now) × (now.i ≤ length now.tokens.now);
   loop-at-measure = λ now. length now.tokens - now.i;
 }
 
@@ -463,7 +464,9 @@ hunks-hunks_of = record {
 
 abbrev pub post-best_slider_end {𝓁} : post-best_slider_end-given {𝓁, _}
 post-best_slider_end = record {
-  loop-slider_end = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-slider_end = λ now. (now.budget.old.left ≤ now.budget-initial.old.left)
+      × (now.group < now.slider_end) × (now.end ≤ length now.tokens.now)
+      × within_z now.best_score.penalty 4000;
   loop-slider_end-measure = λ now. (now.end + 1) - now.slider_end;
 }
 

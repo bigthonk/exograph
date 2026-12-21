@@ -5,7 +5,7 @@
 //! where possible, aligned with a change on the other side where there is one, and
 //! otherwise placed by git's indent heuristic.
 
-use crate::budget::{Budget, Stop, elem, put};
+use crate::budget::{Budget, Stop};
 
 /// The most lines the indent heuristic slides a run up from its lowest place.
 const MAX_SLIDING: usize = 100;
@@ -33,6 +33,7 @@ const INDENT_WEIGHT: i32 = 60;
 pub(crate) struct Indents<'a> {
     lines: &'a [&'a [u8]],
     cache: Vec<u8>,
+    ghost sized: { length cache ≡ length lines.now },
 }
 
 impl<'a> Indents<'a> {
@@ -48,20 +49,10 @@ impl<'a> Indents<'a> {
         if token >= self.lines.len() {
             return BLANK;
         }
-        let cached = match elem(&self.cache, token) {
-            Ok(value) => value,
-            Err(_) => return BLANK,
-        };
-        if cached == UNKNOWN {
-            let line = match self.lines.get(token) {
-                Some(line) => *line,
-                None => return BLANK,
-            };
-            if put(&mut self.cache, token, indent_of_line(line)).is_err() {
-                return BLANK;
-            }
+        if self.cache[token] == UNKNOWN {
+            self.cache[token] = indent_of_line(self.lines[token]);
         }
-        elem(&self.cache, token).unwrap_or(BLANK)
+        self.cache[token]
     }
 }
 
@@ -70,11 +61,7 @@ impl<'a> Indents<'a> {
 pub(crate) fn indent_of_line(line: &[u8]) -> u8 {
     let mut indent: u8 = 0;
     for i in 0..line.len() {
-        let byte = match line.get(i) {
-            Some(byte) => *byte,
-            None => return indent,
-        };
-        match byte {
+        match line[i] {
             b' ' => indent = indent.saturating_add(1).min(MAX_INDENT),
             b'\t' => indent = indent.saturating_add(8 - indent % 8).min(MAX_INDENT),
             b'\r' | b'\n' | 0x0c => {}
@@ -94,7 +81,9 @@ pub(crate) struct Score {
 }
 
 /// git's `measure_split` and `score_add_split` for a split before `tokens[at]`.
-pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) -> Score {
+pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) -> Score
+    ensures fits { specs.within_z result.indent 255 × specs.within_z result.penalty 2000 }
+{
     let mut leading_blanks = at.min(tokens.len());
     let mut prev_indent = BLANK;
     let mut i = 0usize;
@@ -104,10 +93,10 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
             prev_indent = 0;
             break;
         }
-        let at_line = at.saturating_sub(1).saturating_sub(i);
-        let token = match elem(tokens, at_line) {
-            Ok(token) => token,
-            Err(_) => break,
+        // Past the end of `tokens` only when `at` is: the twin would panic there.
+        let token = match tokens.get(at - 1 - i) {
+            Some(token) => *token,
+            None => break,
         };
         let level = indents.of(token);
         if level != BLANK {
@@ -121,19 +110,15 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
     let mut trailing_blanks = 0usize;
     let mut next_indent = BLANK;
     if !at_eof {
-        trailing_blanks = tokens.len().saturating_sub(at).saturating_sub(1);
+        trailing_blanks = tokens.len() - at - 1;
         let mut i = 0usize;
-        while at.saturating_add(1).saturating_add(i) < tokens.len() {
+        while at + 1 + i < tokens.len() {
             if i == MAX_BLANKS {
                 trailing_blanks = i;
                 next_indent = 0;
                 break;
             }
-            let token = match elem(tokens, at.saturating_add(1).saturating_add(i)) {
-                Ok(token) => token,
-                Err(_) => break,
-            };
-            let level = indents.of(token);
+            let level = indents.of(tokens[at + 1 + i]);
             if level != BLANK {
                 trailing_blanks = i;
                 next_indent = level;
@@ -145,10 +130,7 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
     let indent = if at_eof {
         BLANK
     } else {
-        match elem(tokens, at) {
-            Ok(token) => indents.of(token),
-            Err(_) => BLANK,
-        }
+        indents.of(tokens[at])
     };
     // The reference keeps both counts in a `u8`; they are at most MAX_BLANKS.
     let leading_blanks = leading_blanks.min(MAX_BLANKS) as i32;
@@ -156,44 +138,41 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
 
     let mut penalty = 0i32;
     if prev_indent == BLANK && leading_blanks == 0 {
-        penalty = penalty.saturating_add(START_OF_FILE_PENALTY);
+        penalty += START_OF_FILE_PENALTY;
     }
     if at_eof {
-        penalty = penalty.saturating_add(END_OF_FILE_PENALTY);
+        penalty += END_OF_FILE_PENALTY;
     }
     let trailing_blank_lines = if indent == BLANK {
-        trailing_blanks.saturating_add(1)
+        trailing_blanks + 1
     } else {
         0
     };
-    let total_blank_lines = trailing_blank_lines.saturating_add(leading_blanks);
-    penalty = penalty.saturating_add(
-        TOTAL_BLANK_LINE_WEIGHT.saturating_mul(total_blank_lines).saturating_add(
-            trailing_blank_lines.saturating_mul(TRAILING_BLANK_LINES_WEIGHT),
-        ),
-    );
+    let total_blank_lines = trailing_blank_lines + leading_blanks;
+    penalty += TOTAL_BLANK_LINE_WEIGHT * total_blank_lines
+        + trailing_blank_lines * TRAILING_BLANK_LINES_WEIGHT;
     let indent = if indent == BLANK { next_indent } else { indent };
     if indent != BLANK && prev_indent != BLANK {
         let blanks = total_blank_lines != 0;
         if indent > prev_indent {
-            penalty = penalty.saturating_add(if blanks {
+            penalty += if blanks {
                 RELATIVE_INDENT_WITH_BLANK_PENALTY
             } else {
                 RELATIVE_INDENT_PENALTY
-            });
+            };
         } else if indent < prev_indent {
             if next_indent <= indent {
-                penalty = penalty.saturating_add(if blanks {
+                penalty += if blanks {
                     RELATIVE_DEDENT_WITH_BLANK_PENALTY
                 } else {
                     RELATIVE_DEDENT_PENALTY
-                });
+                };
             } else {
-                penalty = penalty.saturating_add(if blanks {
+                penalty += if blanks {
                     RELATIVE_OUTDENT_WITH_BLANK_PENALTY
                 } else {
                     RELATIVE_OUTDENT_PENALTY
-                });
+                };
             }
         }
     }
@@ -208,16 +187,20 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
 }
 
 /// The score of a run of changed lines occupying `start..end`: both of its edges.
-fn range_score(tokens: &[u32], start: usize, end: usize, indents: &mut Indents<'_>) -> Score {
+fn range_score(tokens: &[u32], start: usize, end: usize, indents: &mut Indents<'_>) -> Score
+    ensures fits { specs.within_z result.indent 510 × specs.within_z result.penalty 4000 }
+{
     let top = split_score(tokens, start, indents);
     let bottom = split_score(tokens, end, indents);
     Score {
-        indent: top.indent.saturating_add(bottom.indent),
-        penalty: top.penalty.saturating_add(bottom.penalty),
+        indent: top.indent + bottom.indent,
+        penalty: top.penalty + bottom.penalty,
     }
 }
 
-fn is_improvement(score: Score, prev: Score) -> bool {
+fn is_improvement(score: Score, prev: Score) -> bool
+    requires { specs.within_z score.penalty 4000 × specs.within_z prev.penalty 4000 }
+{
     let indent_score = if prev.indent < score.indent {
         INDENT_WEIGHT
     } else if prev.indent > score.indent {
@@ -225,8 +208,7 @@ fn is_improvement(score: Score, prev: Score) -> bool {
     } else {
         0
     };
-    let total = (indent_score as i64) + (score.penalty as i64) - (prev.penalty as i64);
-    total <= 0
+    indent_score + score.penalty - prev.penalty <= 0
 }
 
 /// Where a run now at `start..end`, which may end as high as `earliest_end`, should end.
@@ -238,6 +220,7 @@ fn best_slider_end(
     indents: &mut Indents<'_>,
     budget: &mut Budget,
 ) -> Result<usize, Stop>
+    requires { (start ≤ end) × (earliest_end ≤ end) × (end ≤ length tokens.now) }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {
@@ -246,23 +229,22 @@ fn best_slider_end(
     if top_end < floor {
         top_end = floor;
     }
-    if end > top_end.saturating_add(MAX_SLIDING) {
-        top_end = end.saturating_sub(MAX_SLIDING);
+    if end > top_end + MAX_SLIDING {
+        top_end = end - MAX_SLIDING;
     }
-    let group = end.checked_sub(start).ok_or(Stop::Internal)?;
+    let group = end - start;
     let first = top_end.checked_sub(group).ok_or(Stop::Internal)?;
     let mut best_score = range_score(tokens, first, top_end, indents);
     let mut best_end = top_end;
-    let mut slider_end = top_end.checked_add(1).ok_or(Stop::Internal)?;
+    let mut slider_end = top_end + 1;
     while slider_end <= end {
         budget.spend(2 * (MAX_BLANKS as u64) + 2)?;
-        let from = slider_end.checked_sub(group).ok_or(Stop::Internal)?;
-        let score = range_score(tokens, from, slider_end, indents);
+        let score = range_score(tokens, slider_end - group, slider_end, indents);
         if is_improvement(score, best_score) {
             best_score = score;
             best_end = slider_end;
         }
-        slider_end = slider_end.checked_add(1).ok_or(Stop::Internal)?;
+        slider_end += 1;
     }
     Ok(best_end)
 }
@@ -302,8 +284,8 @@ fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop>
         return Err(Stop::Internal);
     }
     for i in pos..changes.len() {
-        if elem(changes, i)? {
-            return Ok(Some(i.saturating_sub(pos)));
+        if changes[i] {
+            return Ok(Some(i - pos));
         }
     }
     Ok(None)
@@ -319,8 +301,8 @@ fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop>
         return Err(Stop::Internal);
     }
     let mut end = pos;
-    while end < changes.len() && elem(changes, end)? {
-        end = end.checked_add(1).ok_or(Stop::Internal)?;
+    while end < changes.len() && changes[end] {
+        end += 1;
     }
     prove! { (pos ≤ end) × (end ≤ length changes.now) };
     Ok(end)
@@ -338,7 +320,7 @@ fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop>
         return Err(Stop::Internal);
     }
     let mut start = pos;
-    while start > 0 && elem(changes, start.saturating_sub(1))? {
+    while start > 0 && changes[start - 1] {
         start -= 1;
     }
     Ok(start)
@@ -373,25 +355,16 @@ impl Post<'_> {
         loop {
             let unchanged = match find_next_change(self.removed, self.hunk.b_end)? {
                 Some(n) => n,
-                None => self
-                    .removed
-                    .len()
-                    .checked_sub(self.hunk.b_end)
-                    .ok_or(Stop::Internal)?,
+                None => self.removed.len() - self.hunk.b_end,
             };
-            if off_before.checked_add(unchanged).ok_or(Stop::Internal)? > off {
-                let gap = off.checked_sub(off_before).ok_or(Stop::Internal)?;
-                self.hunk.b_start = self.hunk.b_end.checked_add(gap).ok_or(Stop::Internal)?;
+            if off_before + unchanged > off {
+                self.hunk.b_start = self.hunk.b_end + (off - off_before);
                 self.hunk.b_end = self.hunk.b_start;
                 break;
             }
-            let from = self
-                .hunk
-                .b_end
-                .checked_add(unchanged)
-                .ok_or(Stop::Internal)?;
+            let from = self.hunk.b_end + unchanged;
             let end = find_hunk_end(self.removed, from)?;
-            let next_off = off_before.checked_add(unchanged).ok_or(Stop::Internal)?;
+            let next_off = off_before + unchanged;
             // One cursor moves, unless the offset is reached: as many unchanged lines
             // follow the two cursors, so the removed side cannot run out of them first.
             prove! { (next_off ≡ off) ⊎ ((0 < unchanged) ⊎ (from < end)) };
@@ -402,7 +375,7 @@ impl Post<'_> {
                 break;
             }
         }
-        self.hunk.a_start = self.hunk.a_end.checked_add(off).ok_or(Stop::Internal)?;
+        self.hunk.a_start = self.hunk.a_end + off;
         self.hunk.a_end = find_hunk_end(self.added, self.hunk.a_start)?;
         Ok(true)
     }
@@ -430,19 +403,20 @@ impl Post<'_> {
                 × (specs.kept self.new.added.old self.old.tokens.now 0 ≡ specs.kept self.old.added.old self.old.tokens.now 0)
         }
         ensures still { result ≡ Ok false → self.new.hunk ≡ self.old.hunk }
+        ensures grows { (b : Bool) → result ≡ Ok b → self.old.hunk.a_end ≤ self.new.hunk.a_end }
     {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
         if end >= self.tokens.len() || start >= end {
             return Ok(false);
         }
-        if elem(self.tokens, start)? != elem(self.tokens, end)? {
+        if self.tokens[start] != self.tokens[end] {
             return Ok(false);
         }
-        put(self.added, start, false)?;
-        put(self.added, end, true)?;
-        self.hunk.a_start = start.checked_add(1).ok_or(Stop::Internal)?;
+        self.added[start] = false;
+        self.added[end] = true;
+        self.hunk.a_start = start + 1;
         self.hunk.a_end = find_hunk_end(self.added, end)?;
-        self.hunk.b_start = self.hunk.b_end.checked_add(1).ok_or(Stop::Internal)?;
+        self.hunk.b_start = self.hunk.b_end + 1;
         self.hunk.b_end = find_hunk_end(self.removed, self.hunk.b_start)?;
         Ok(true)
     }
@@ -474,15 +448,13 @@ impl Post<'_> {
         if start == 0 || end > self.tokens.len() || start >= end {
             return Ok(false);
         }
-        let before_start = start.checked_sub(1).ok_or(Stop::Internal)?;
-        let before_end = end.checked_sub(1).ok_or(Stop::Internal)?;
-        if elem(self.tokens, before_start)? != elem(self.tokens, before_end)? {
+        if self.tokens[start - 1] != self.tokens[end - 1] {
             return Ok(false);
         }
-        put(self.added, before_start, true)?;
-        put(self.added, before_end, false)?;
-        self.hunk.a_end = before_end;
-        self.hunk.a_start = find_hunk_start(self.added, before_start)?;
+        self.added[start - 1] = true;
+        self.added[end - 1] = false;
+        self.hunk.a_end = end - 1;
+        self.hunk.a_start = find_hunk_start(self.added, start - 1)?;
         let b = self.hunk.b_start.checked_sub(1).ok_or(Stop::Internal)?;
         self.hunk.b_end = b;
         self.hunk.b_start = find_hunk_start(self.removed, b)?;
@@ -521,11 +493,7 @@ impl Post<'_> {
                 }
                 earliest_end = self.hunk.a_end;
                 is_modification = self.hunk.b_start != self.hunk.b_end;
-                let size_unexpanded = self
-                    .hunk
-                    .a_end
-                    .checked_sub(self.hunk.a_start)
-                    .ok_or(Stop::Internal)?;
+                let size_unexpanded = self.hunk.a_end - self.hunk.a_start;
                 let mut down_steps = 0u64;
                 while self.slide_down()? {
                     budget.spend(1)?;
@@ -533,11 +501,7 @@ impl Post<'_> {
                     is_modification |= self.hunk.b_start != self.hunk.b_end;
                 }
                 // Joined with a run below: it may now slide further up.
-                let size_now = self
-                    .hunk
-                    .a_end
-                    .checked_sub(self.hunk.a_start)
-                    .ok_or(Stop::Internal)?;
+                let size_now = self.hunk.a_end - self.hunk.a_start;
                 if size_unexpanded == size_now {
                     break;
                 }
