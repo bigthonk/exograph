@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
-    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-in_order-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-in_order-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-files_ok-given, csr-syms_ok-given, csr-sites_ok-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-read_syms-given, codec-read_sites-given, codec-read_files-given, csr-strings_ascend-given, csr-paths_ascend-given, csr-sym_blocks-given, csr-site_blocks-given, csr-targets_ok-given, csr-tiers_ok-given
 from Rattle.exo_graph_rt.crate.given use
     text-rfind_byte-given, text-find_seq-given, text-split_all-given, text-split_colons-given, text-trim_start_byte-given,
     text-trim_end_byte-given, text-trim-given, text-name_parts-given, text-first_char-given, text-lower_bound-given,
@@ -12,6 +12,7 @@ from Rattle.exo_graph_rt.crate.given use
 from Rattle.exo_graph_rt.specs use put32, put64, put_each, AllBelow, Ascending, IdOrNone, Has, InRow, Joins, KeyPrefix, KeySorted, KeysBelow, SlotOf, same_opt, Nondecreasing, Splits, TextBefore, ValuesBelow, dir_back, dir_of_file, dir_spec, field_of, fnv, fnv_from, key_of, value_of
 from RattleGenerated.Prelude use [], Some, drop, length, take, ◌++◌, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from Prim.Native.Nat use suc
+from Rattle.core.specs.Text.Str use IsRange, between
 from native.List use get_elem?
 
 abbrev pub facts-order_by_id {𝓁} : facts-order_by_id-given {𝓁, _}
@@ -338,13 +339,6 @@ codec-encode = record {
   loop-i-3-measure = λ now. length now.graph.sites - now.i;
 }
 
-abbrev pub codec-read_u32s {𝓁} : codec-read_u32s-given {𝓁, _}
-codec-read_u32s = record {
-  loop-k = λ now. (length now.values ≡ now.k)
-    × (take now.at.old now.bytes.now ≡ put_each put32 (take now.at-initial.old now.bytes.now) now.values)
-    × (now.k ≤ now.count);
-  loop-k-measure = λ now. now.count - now.k;
-}
 
 abbrev pub codec-ascends_to {𝓁} : codec-ascends_to-given {𝓁, _}
 codec-ascends_to = record {
@@ -355,44 +349,10 @@ codec-ascends_to = record {
   loop-k-measure = λ now. length now.offsets - now.k;
 }
 
-abbrev pub codec-decode {𝓁} : codec-decode-given {𝓁, _}
-codec-decode = record {
-  loop-k = λ now. (length now.files ≡ now.k) × (now.k ≤ now.n_files)
-    × (take now.at now.bytes.now ≡ put_each (λ (acc : _) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) (take now.at-initial now.bytes.now) now.files);
-  loop-k-measure = λ now. now.n_files - now.k;
-  loop-k-2 = λ now. (now.k ≤ length now.fwd_res.now) × (now.tiers ≡ take now.k now.fwd_res.now);
-  loop-k-2-measure = λ now. length now.fwd_res - now.k;
-}
 
-abbrev pub codec-strings_ascend {𝓁} : codec-strings_ascend-given {𝓁, _}
-codec-strings_ascend = record {
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. now.count - now.k;
-}
 
-abbrev pub codec-read_syms {𝓁} : codec-read_syms-given {𝓁, _}
-codec-read_syms = record {
-  loop-file = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take now.args.at.old now.bytes.now) now.syms;
-  loop-file-measure = λ now. now.n_files - now.file;
-  loop-node = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take now.args.at.old now.bytes.now) now.syms;
-  loop-node-measure = λ now. now.end - now.node;
-}
 
-abbrev pub codec-read_sites {𝓁} : codec-read_sites-given {𝓁, _}
-codec-read_sites = record {
-  loop-file = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take now.args.at.old now.bytes.now) now.sites;
-  loop-file-measure = λ now. now.n_files - now.file;
-  loop-here = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take now.args.at.old now.bytes.now) now.sites;
-  loop-here-measure = λ now. now.end - now.here;
-}
 
-abbrev pub codec-targets_ok {𝓁} : codec-targets_ok-given {𝓁, _}
-codec-targets_ok = record {
-  loop-site = λ now. ⊤;
-  loop-site-measure = λ now. now.n_sites - now.site;
-  loop-at = λ now. ⊤;
-  loop-at-measure = λ now. length now.fwd_dst - now.at;
-}
 
 abbrev pub csr-values_of {𝓁} : csr-values_of-given {𝓁, _}
 csr-values_of = record {
@@ -652,4 +612,129 @@ abbrev pub queries-normal_name {𝓁} : queries-normal_name-given {𝓁, _}
 queries-normal_name = record {
   loop-i = λ now. ⊤;
   loop-i-measure = λ now. length now.trimmed - now.i;
+}
+
+abbrev pub codec-read_u32s {𝓁} : codec-read_u32s-given {𝓁, _}
+codec-read_u32s = record {
+  loop-k = λ now. (length now.values ≡ now.k)
+    × (take now.at.old now.bytes.now ≡ put_each put32 (take now.at-initial.old now.bytes.now) now.values)
+    × (now.k ≤ now.count) × (now.at.old ≡ now.at-initial.old + 4 * now.k);
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub codec-decode {𝓁} : codec-decode-given {𝓁, _}
+codec-decode = record {
+  loop-k = λ now. (now.k ≤ length now.fwd_res.now) × (now.tiers ≡ take now.k now.fwd_res.now);
+  loop-k-measure = λ now. length now.fwd_res - now.k;
+}
+
+abbrev pub codec-read_files {𝓁} : codec-read_files-given {𝓁, _}
+codec-read_files = record {
+  loop-k = λ now. (length now.files ≡ now.k) × (now.k ≤ now.count) × (now.at.old ≡ now.at-initial.old + 16 * now.k)
+    × (take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) (take now.at-initial.old now.bytes.now) now.files);
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub codec-read_syms {𝓁} : codec-read_syms-given {𝓁, _}
+codec-read_syms = record {
+  loop-node = λ now. (length now.syms ≡ now.node) × (now.node ≤ now.count) × (now.at.old ≡ now.at-initial.old + 48 * now.node)
+    × (take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take now.at-initial.old now.bytes.now) now.syms);
+  loop-node-measure = λ now. now.count - now.node;
+}
+
+abbrev pub codec-read_sites {𝓁} : codec-read_sites-given {𝓁, _}
+codec-read_sites = record {
+  loop-here = λ now. (length now.sites ≡ now.here) × (now.here ≤ now.count) × (now.at.old ≡ now.at-initial.old + 32 * now.here)
+    × (take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take now.at-initial.old now.bytes.now) now.sites);
+  loop-here-measure = λ now. now.count - now.here;
+}
+
+-- Strings before `k` are ranges on character boundaries, each after the one before it, and
+-- `before` is string `k - 1`.
+abbrev pub csr-strings_ascend {𝓁} : csr-strings_ascend-given {𝓁, _}
+csr-strings_ascend = record {
+  loop-k = λ now. (now.k ≤ length now.str_off.now)
+    × ((j a b : ℕ) → j < now.k → get_elem? now.str_off.now j ≡ Some a → get_elem? now.str_off.now (j + 1) ≡ Some b
+        → IsRange now.text.now a b)
+    × ((j a b c : ℕ) → j + 1 < now.k → get_elem? now.str_off.now j ≡ Some a → get_elem? now.str_off.now (j + 1) ≡ Some b
+        → get_elem? now.str_off.now (j + 2) ≡ Some c → TextBefore (between now.text.now a b) (between now.text.now b c))
+    × ((a b : ℕ) → 0 < now.k → get_elem? now.str_off.now (now.k - 1) ≡ Some a → get_elem? now.str_off.now now.k ≡ Some b
+        → now.before.now ≡ between now.text.now a b);
+  loop-k-measure = λ now. length now.str_off - now.k;
+}
+
+abbrev pub csr-paths_ascend {𝓁} : csr-paths_ascend-given {𝓁, _}
+csr-paths_ascend = record {
+  loop-k = λ now. (1 ≤ now.k)
+    × ((j a b : ℕ) → j + 1 < now.k → field_of (get_elem? now.files.now j) (λ r. r.path) ≡ Some a
+        → field_of (get_elem? now.files.now (j + 1)) (λ r. r.path) ≡ Some b → a < b);
+  loop-k-measure = λ now. length now.files - now.k;
+}
+
+-- The blocks of files before `f` are checked, and in the inner loop that of `f` up to `s`.
+abbrev pub csr-sym_blocks {𝓁} : csr-sym_blocks-given {𝓁, _}
+csr-sym_blocks = record {
+  loop-f = λ now. (now.f ≤ length now.file_sym.now) ×
+      ((g a b t : ℕ) (y : _) → g < now.f → get_elem? now.file_sym.now g ≡ Some a → get_elem? now.file_sym.now (g + 1) ≡ Some b
+    → a ≤ t → t < b → get_elem? now.syms.now t ≡ Some y
+    → (y.file ≡ g) × ((y.parent ≡ 4294967295) ⊎ ((a ≤ y.parent) × (y.parent < b))));
+  loop-f-measure = λ now. length now.file_sym - now.f;
+  loop-s = λ now. (now.f + 1 < length now.file_sym.now)
+    × (get_elem? now.file_sym.now now.f ≡ Some now.start) × (get_elem? now.file_sym.now (now.f + 1) ≡ Some now.end)
+    × (now.start ≤ now.s)
+    × ((g a b t : ℕ) (y : _) → g < now.f → get_elem? now.file_sym.now g ≡ Some a → get_elem? now.file_sym.now (g + 1) ≡ Some b
+        → a ≤ t → t < b → get_elem? now.syms.now t ≡ Some y
+        → (y.file ≡ g) × ((y.parent ≡ 4294967295) ⊎ ((a ≤ y.parent) × (y.parent < b))))
+    × ((t : ℕ) (y : _) → now.start ≤ t → t < now.s → get_elem? now.syms.now t ≡ Some y
+        → (y.file ≡ now.f) × ((y.parent ≡ 4294967295) ⊎ ((now.start ≤ y.parent) × (y.parent < now.end))));
+  loop-s-measure = λ now. now.end - now.s;
+}
+
+abbrev pub csr-site_blocks {𝓁} : csr-site_blocks-given {𝓁, _}
+csr-site_blocks = record {
+  loop-f = λ now. (now.f ≤ length now.file_site.now) ×
+      ((g a b c d t : ℕ) (x : _) → g < now.f → get_elem? now.file_sym.now g ≡ Some a → get_elem? now.file_sym.now (g + 1) ≡ Some b
+    → get_elem? now.file_site.now g ≡ Some c → get_elem? now.file_site.now (g + 1) ≡ Some d → c ≤ t → t < d
+    → get_elem? now.sites.now t ≡ Some x
+    → (x.file ≡ g) × ((x.enclosing ≡ 4294967295) ⊎ ((a ≤ x.enclosing) × (x.enclosing < b)))
+      × ((u : _) → c < t → get_elem? now.sites.now (t - 1) ≡ Some u → u.local_id < x.local_id));
+  loop-f-measure = λ now. length now.file_site - now.f;
+  loop-s = λ now. (now.f + 1 < length now.file_site.now) × (now.f + 1 < length now.file_sym.now)
+    × (get_elem? now.file_sym.now now.f ≡ Some now.sym_start) × (get_elem? now.file_sym.now (now.f + 1) ≡ Some now.sym_end)
+    × (get_elem? now.file_site.now now.f ≡ Some now.start) × (get_elem? now.file_site.now (now.f + 1) ≡ Some now.end)
+    × (now.start ≤ now.s)
+    × ((g a b c d t : ℕ) (x : _) → g < now.f → get_elem? now.file_sym.now g ≡ Some a → get_elem? now.file_sym.now (g + 1) ≡ Some b
+        → get_elem? now.file_site.now g ≡ Some c → get_elem? now.file_site.now (g + 1) ≡ Some d → c ≤ t → t < d
+        → get_elem? now.sites.now t ≡ Some x
+        → (x.file ≡ g) × ((x.enclosing ≡ 4294967295) ⊎ ((a ≤ x.enclosing) × (x.enclosing < b)))
+          × ((u : _) → c < t → get_elem? now.sites.now (t - 1) ≡ Some u → u.local_id < x.local_id))
+    × ((t : ℕ) (x : _) → now.start ≤ t → t < now.s → get_elem? now.sites.now t ≡ Some x
+        → (x.file ≡ now.f) × ((x.enclosing ≡ 4294967295) ⊎ ((now.sym_start ≤ x.enclosing) × (x.enclosing < now.sym_end)))
+          × ((u : _) → now.start < t → get_elem? now.sites.now (t - 1) ≡ Some u → u.local_id < x.local_id));
+  loop-s-measure = λ now. now.end - now.s;
+}
+
+-- The rows of sites before `site` ascend strictly, and in the inner loop that of `site` up
+-- to `at`.
+abbrev pub csr-targets_ok {𝓁} : csr-targets_ok-given {𝓁, _}
+csr-targets_ok = record {
+  loop-site = λ now.
+      (k a b j1 j2 x y : ℕ) → k < now.site → get_elem? now.fwd_off.now k ≡ Some a → get_elem? now.fwd_off.now (k + 1) ≡ Some b
+    → a ≤ j1 → j1 < j2 → j2 < b → get_elem? now.fwd_dst.now j1 ≡ Some x → get_elem? now.fwd_dst.now j2 ≡ Some y → x < y;
+  loop-site-measure = λ now. now.n_sites - now.site;
+  loop-at = λ now. (now.site + 1 < length now.fwd_off.now) × (now.site < now.n_sites)
+    × (get_elem? now.fwd_off.now now.site ≡ Some now.start) × (get_elem? now.fwd_off.now (now.site + 1) ≡ Some now.end)
+    × (now.start ≤ now.at)
+    × ((k a b j1 j2 x y : ℕ) → k < now.site → get_elem? now.fwd_off.now k ≡ Some a → get_elem? now.fwd_off.now (k + 1) ≡ Some b
+        → a ≤ j1 → j1 < j2 → j2 < b → get_elem? now.fwd_dst.now j1 ≡ Some x → get_elem? now.fwd_dst.now j2 ≡ Some y → x < y)
+    × ((j1 j2 x y : ℕ) → now.start ≤ j1 → j1 < j2 → j2 < now.at → get_elem? now.fwd_dst.now j1 ≡ Some x
+        → get_elem? now.fwd_dst.now j2 ≡ Some y → x < y);
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub csr-tiers_ok {𝓁} : csr-tiers_ok-given {𝓁, _}
+csr-tiers_ok = record {
+  loop-k = λ now. (now.k ≤ length now.res.now)
+    × ((j t : ℕ) → j < now.k → get_elem? now.res.now j ≡ Some t → (2 ≤ t) × (t ≤ 4));
+  loop-k-measure = λ now. length now.res - now.k;
 }

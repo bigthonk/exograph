@@ -25,13 +25,13 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/linker.rt` | The twin's `linker.rs`: `link`, `link_normal`, `FUZZY_CAP` and the tiers. |
 | `src/csr.rt` | `Primary` (the arrays that define a graph), `Graph`, `Graph::build`, `assemble`, `finish`, the derived rows and the accessors. |
 | `src/queries.rt` | The twin's `queries.rs`: `definitions`, `counterparts`, `walk`, `references`, `callers`, `callees`, `ref_count`, `outline`, `symbols_in_span`, `enclosing_symbol`, `neighbours`, the map tool's readers, `normal_name`, `in_dir`, and the accessors `string_opt`, `file_by_path`, `symbol_local_id`, `site_edges`, `resolver` and `dir_name`. |
-| `src/codec.rt` | `encode`, `decode`, `DecodeError`, `FORMAT_VERSION`. |
+| `src/codec.rt` | `encode`, `decode`, `DecodeError`, `FORMAT_VERSION`, and `round_trip`, which states `decode(encode(g)) = Ok(g)`. |
 | `src/tests.rt` | Differential tests of the graph and the codec, in the Rust dialect, all `#[unconfined]`. |
 | `src/linker_tests.rt` | Differential tests of the linker in every language family, and the text helpers against `str`. |
 | `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, FNV-1a as `fnv`, and the codec's layout: `put32`, `put64`, `put_each`, `clamp32`, `header`, `layout` and `sealed`. |
-| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`; what `normalise` gives, `OrderOf`, `Picked`, `SortedRel`, `Distinct`, `KeySorted`, `KeyPrefix`, `SlotOf`, `same_opt`, and the input relations `SameElems` and `SameUpTo`. |
+| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`; what `decode` checks, `StringsAscend`, `PathsAscend`, `SymBlocks`, `SiteBlocks`, `TiersOk`, and all of it with the ranges and `Ascends` as `Valid`; what `normalise` gives, `OrderOf`, `Picked`, `SortedRel`, `Distinct`, `KeySorted`, `KeyPrefix`, `SlotOf`, `same_opt`, and the input relations `SameElems` and `SameUpTo`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
 | `proofs/Offsets.antt` | Lemmas on `Ascends`: every entry is at most the total, and entries never descend. |
 | `proofs/Rows.antt` | `values_of` and `split_rows`: rows cut from sorted packed pairs. |
@@ -46,9 +46,11 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Free.antt` | `derived_free`: two graphs with the same ten arrays, whose forward rows ascend strictly, are equal. |
 | `proofs/Normal.antt` | `order_by_id`, `in_order`, `normal_blob`, `slot_of` and `normalise`: the accepted lists, sorted and matched to the input. The uniqueness lemmas (`strict_unique`, `sorted_rel_unique`, `keysorted_unique`, `prefix_unique`, `slot_unique`) and `order_free`. |
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
+| `proofs/Checks.antt` | The other checks `primary()` and `decode` share: `strings_ascend`, `paths_ascend`, `sym_blocks`, `site_blocks`, `targets_ok` and `tiers_ok` return true exactly when their spec holds (for `targets_ok`, given the premises its callers have). |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
 | `proofs/Words.antt` | The codec round trip for one word. |
 | `proofs/Codec.antt` | `encode` writes `sealed (layout …)` of its graph, and the bytes `decode` accepts are `sealed (layout …)` of the graph it returns. The list lemmas `put_step`, `put_each_snoc`, `put_more`, `of_gets_from`, `take_snoc`, `take4` and `split_take`. |
+| `proofs/Complete.antt` | `decode` accepts the bytes of every `Valid` graph and gives back its ten arrays: the prefix and writer lemmas (`Pre`, `stage`, `each_inj`, `put32_inj`), `chain` (every prefix of `sealed (layout …)`), and one answer per early return of `decode`. The answers were written from a step list by a throwaway script, so each repeats the reads before its return. |
 
 ## Proved
 
@@ -67,8 +69,8 @@ length (see Differences).
     `fwd_dst` is below `length syms`, and there is one tier in `fwd_res` per edge.
   - `tables`: `str_off` ascends to the length of `str_text`. `file_sym` and `file_site` ascend to
     the symbol and site counts, and each holds one entry more than there are files.
-  - `counts` (on `Primary` only): files, sites and symbols each number below `2^32 - 1`, and
-    edges at most `2^32 - 1`. These are the twin's limits.
+  - `counts`: files, sites and symbols each number below `2^32 - 1`, and edges at most
+    `2^32 - 1`. These are the twin's limits.
   - `ids`: every id in a record is in range. A file's `path` is a string and its `lang` a
     string or `NONE`. A symbol's `file` is a file, its `parent` a symbol or `NONE`, its `kind`,
     `name` and `qname` strings and its `signature` a string or `NONE` (`specs.IdOrNone`). A
@@ -77,6 +79,13 @@ length (see Differences).
     with `id_ok` and `id_or_none_ok`, a record's `file` by equality with the file being read,
     and `parent` and `enclosing` as `NONE` or one of that file's own symbols. The invariant
     states only the weaker, global ranges.
+  - `checked`: what else `decode` checks. There are fewer than `2^32` string offsets and text
+    bytes. Each string is cut on character boundaries and comes strictly after the one before
+    it in byte order (`specs.StringsAscend`). Paths ascend strictly (`PathsAscend`). Each
+    file's block of symbols names that file, and a symbol's parent is `NONE` or in the same
+    block (`SymBlocks`). Likewise for sites and their enclosing symbols, and the sites of a
+    file ascend strictly by `local_id` (`SiteBlocks`). Each forward row ascends strictly
+    (`RowsAscend`), and every tier is 2, 3 or 4 (`TiersOk`).
 
   `Graph` also carries these:
   - `reverse`: `Ascends rev_off (length rev_src)`, `length rev_off = length syms + 1`, and
@@ -124,11 +133,24 @@ length (see Differences).
   (`proofs/Derived.antt`).
 
   Every `Primary` comes from `primary()`, and both `assemble` and `decode` call it. `primary()`
-  checks the invariant at run time, including every id (`files_ok`, `syms_ok`, `sites_ok`), and
-  returns `None` if it fails. The checks the callers already
-  make imply those checks, so `None` never happens: `assemble` would map it to
-  `InputError::TooLarge` and `decode` to `DecodeError::Edges`. The differential tests confirm that
-  every input reaches the twin's result. `finish` proves the `Graph` fields from the `Primary`
+  checks the invariant at run time, including every id (`files_ok`, `syms_ok`, `sites_ok`) and
+  `checked` (the same check functions `decode` calls: `strings_ascend`, `paths_ascend`,
+  `sym_blocks`, `site_blocks`, `targets_ok`, `tiers_ok`), and returns `None` if it fails.
+  `assemble` maps `None` to `InputError::TooLarge`, and `decode` maps it to
+  `DecodeError::Edges`. In `decode`, `None` never happens, because `decode` first makes each
+  of these checks itself with the same functions. This is proved for the bytes of every
+  `Valid` graph (decode's `complete` clause) and argued for other bytes. In `Graph::build`,
+  `None` never happens either, which is argued:
+  - `normalise` rejects duplicate paths and sorts them;
+  - `all_strings` sorts the strings and drops repeats;
+  - `assemble` builds each file's blocks in file order, with `local_id`s ascending;
+  - the linker sorts its edges and keeps one per pair, so each site's targets ascend
+    strictly, and its tiers are 2 to 4.
+
+  `build_with_edges` takes its edges from the caller. If they break that last point (within
+  one site, targets that repeat or descend, or a tier outside 2 to 4), it returns `TooLarge`.
+  Before `checked`, it built a graph that `decode` refuses. The differential tests confirm
+  that every input reaches the twin's result. `finish` proves the `Graph` fields from the `Primary`
   fields and the contract of `reverse_rows`.
 - **Forward and reverse rows are transposes.** `reverse_rows` packs every edge as
   `target * 2^32 + site` (`edge_pairs`), sorts the packed words (`sorted`: `Nondecreasing` and
@@ -166,7 +188,7 @@ length (see Differences).
 
   The read side rests on clauses of the form "the bytes up to the new `at` are the bytes up to
   the old `at` with this appended": `read_u32` (`took`), `read_u64`, `read_u32s`, `read_bytes`,
-  `read_syms` and `read_sites`. `is_magic` gives the eight magic bytes, `primary` and `finish`
+  `read_files`, `read_syms` and `read_sites`. `is_magic` gives the eight magic bytes, `primary` and `finish`
   keep the ten arrays, and the counts are tied to the lengths through the checks `decode`
   makes (the length of each array it reads, and the last entry of `file_sym` and `file_site`,
   which `Primary`'s invariant ties to the number of symbols and sites).
@@ -222,7 +244,7 @@ length (see Differences).
 - **The derived rows are fixed by the ten arrays** (`derived_free` in `csr.rt`,
   `proofs/Free.antt`). Two graphs with the same ten arrays, whose forward rows ascend strictly,
   are equal: all 21 fields. The forward condition is the one `decode` checks at run time
-  (`targets_ok`); `targets_ok` has no contract yet, so that link is not proved.
+  (`targets_ok`), and it is in `Graph`'s `checked`. `round_trip` uses this (below).
   - `csr_unique` (`proofs/Unique.antt`): two sets of rows with the same number of rows, each
     `Ascends` to its values and each row ascending strictly, that hold the same `InRow` pairs
     are equal, offsets and values. It is applied to the reverse rows (both transpose the same
@@ -248,6 +270,45 @@ length (see Differences).
 
   Planted bugs fail the proved build: `RowsAscend` of the forward rows weakened to `Ascends` in
   `derived_free`'s requires, and `dir_file`'s minimality weakened to `f ≤ g + 1` in `pinned`.
+- **`decode(encode(g)) = Ok(g)` for every graph** (`round_trip` in `codec.rt`,
+  `proofs/Complete.antt`). `round_trip(g)` returns `decode(encode(g))` and ensures
+  `result ≡ Ok g.now`. Every graph `build` (or `decode`) makes is a `Graph`, so this covers
+  them all. It rests on three steps:
+  - `decodable(g)` (`csr.rt`): a `Graph`'s ten arrays are `specs.Valid`, which is exactly what
+    `decode` checks: the count ranges, `Ascends` of the three offset tables, `StringsAscend`,
+    UTF-8 text, the id ranges, `PathsAscend`, `SymBlocks`, `SiteBlocks`, `RowsAscend` and
+    `TiersOk`. It follows from the invariant (`tables`, `forward`, `counts`, `ids`, `checked`) and
+    from the text being a `String`. The default tactic proves it.
+  - `decode`'s `complete` clause: for any `g` with `Valid` arrays, `decode` of
+    `sealed (layout …)` of them returns `Ok(h)` with the same ten arrays. In
+    `proofs/Complete.antt`, each early return of `decode` is shown not to happen on those bytes.
+    `chain` lists every prefix of the bytes (`Pre`: `take (length p) xs ≡ p`). `stage` then
+    follows each read. The bytes up to the old `at` were the prefix before this array. The read
+    wrote what it returned after them, and the bytes there are the graph's array written after
+    the same prefix. The writers are injective at a fixed width (`each_inj`, from
+    `put32_inj`), so what was read is the graph's array. Each check's own `complete` clause,
+    fed `Valid`, then gives `true`. Each read has a `complete` clause (it returns `Ok` when the
+    bytes are long enough), which `fits` feeds. `expected_len` and `is_magic` gained exact
+    clauses, and the checksum is unique by `put64_inj`. The last return needs `primary()`'s
+    `complete` clause: `Valid` arrays give `Some`.
+  - `derived_free`: `h` and `g` share the ten arrays and `g`'s forward rows ascend strictly,
+    so `h ≡ g`.
+
+  For this, `decode` reads each part before it checks it, and both `decode` and `primary()`
+  call the same check functions (`strings_ascend`, `paths_ascend`, `sym_blocks`,
+  `site_blocks`, `targets_ok`, `tiers_ok`, `files_ok`, `syms_ok`, `sites_ok`). Each has a
+  soundness clause and a `complete` clause, answered in `proofs/Checks.antt` and
+  `proofs/Ids.antt` where the default tactic leaves goals. `targets_ok`'s clauses carry the
+  premises its callers have: its soundness needs at most one offset more than there are sites,
+  and its completeness needs the targets to be symbols. The errors are
+  unchanged. Every read is in bounds once the length check has passed, so reading first moves
+  no error earlier. The differential tests (every truncation, byte flip and resealed change)
+  confirm that `decode` still returns the twin's error. `compare` runs `round_trip` on every
+  graph it builds.
+
+  Planted bugs fail the proved build: an extra `return Err(Edges)` in `decode` when there are
+  exactly 7 edges (the `complete` goal at that return is left unproved), and `round_trip`
+  without the call to `decodable`.
 - `fnv1a` computes `specs.fnv`, the FNV-1a hash of the bytes.
 - `edge_pairs` gives exactly one packed word per forward edge, so `length rev_src = length fwd_dst`.
 - `ascends_to(offsets, total) = true` implies `Ascends offsets total`. `all_below` likewise
@@ -255,26 +316,6 @@ length (see Differences).
 
 ## Open goals
 
-- **`decode(encode(g)) = Ok(g)`.** The other direction is proved (Proved, the bytes of a whole
-  graph); this one is not, for two reasons:
-  - `decode` checks more than `Graph`'s invariant states, and each check would need a clause
-    on the graphs `Graph::build` makes: the strings are in strictly ascending order and cut on
-    character boundaries (`strings_ascend`), paths ascend strictly, each file's symbols and sites
-    name that file, a parent or enclosing symbol lies in the same file's block, sites ascend by
-    `local_id` within a file, each site's targets ascend strictly (`targets_ok`), tiers are 2 to
-    4, and the string, file, symbol and site counts are below `NONE`. None of these is in
-    `Graph`'s invariant or `build`'s contract. `Primary`'s `counts` bounds the files, symbols and
-    sites but not the strings, and `Graph` does not keep it.
-  - `decode` returns `finish` of the arrays, so `Ok(g)` needs `g`'s derived rows to be the ones
-    `finish` computes. This part is closed: `derived_free` proves that the ten arrays fix the
-    derived rows when the forward rows ascend strictly.
-
-  These tests check the whole-graph round trip against the twin:
-  - `a_graph_survives_encoding_and_decoding`
-  - `the_layout_of_the_bytes_is_fixed`
-  - `bytes_cut_short_or_changed_anywhere_agree_with_the_twin`
-  - `counts_that_do_not_fit_the_length_agree_with_the_twin`
-  - `a_damaged_body_with_a_good_checksum_agrees_with_the_twin`
 - **Order independence beyond accepted inputs.** `order_free` covers two inputs that are both
   accepted. Two points are open:
   - Which error comes back can depend on the order, as it does in the twin. Of two entries with
@@ -283,7 +324,11 @@ length (see Differences).
     `DuplicatePath`. Of two facts with the same blob, the one sorted first goes through
     `normal_blob` before the duplicate is seen: if only it has a reserved `doc_start` or a
     repeated `local_id`, one order gives `Reserved` or `DuplicateLocalId` and the other
-    `DuplicateBlob`. Only `Ok` results are order free.
+    `DuplicateBlob`. Only `Ok` results are order free. Making the error independent of the
+    order is not cheap here. The native code returns the twin's error on every input, and the
+    differential tests check that error. To change it, the twin (`rattle/rust/crates/exo_graph`,
+    outside this crate) would have to check for duplicates before it counts or normalises.
+    Proving it would also need `Err` contracts on `normalise`.
   - That one ordering is accepted exactly when another is. Under `SameElems` this is false: a
     symbol listed twice is `DuplicateLocalId`, listed once it is accepted. Under a permutation it
     holds, but stating it needs contracts for the `Err` cases, which `normalise` does not have.
@@ -303,8 +348,11 @@ length (see Differences).
   `tier_label` gives the twin's `label()` text. The tests compare each with `Resolver::tier()`.
 - **`Graph::build(snapshot, facts)`** links and builds, as the twin's does. `build_with_edges`
   also takes edges found elsewhere, which the tests use to check that the twin's edges give the
-  same graph. The edges must be in the linker's `(src_file, src_ref)` order: one pass attaches
-  them to the sites, so an edge out of that order is dropped.
+  same graph. The edges must be as `link` returns them. One pass attaches them to the sites
+  in `(src_file, src_ref)` order, so an edge out of that order is dropped, and so is an edge
+  whose `dst_sym` is not a symbol of `dst_file`. Within a site, the
+  targets must ascend strictly, and every tier must be 2 to 4. Otherwise `build_with_edges`
+  returns `InputError::TooLarge` rather than a graph `decode` would refuse.
 - **Bounded loops.** Where the twin climbs a path with an open `loop` (`rust_src_root`,
   Python's roots) or reads a `ByLine` until it is empty (`definitions`, `counterparts`,
   `edges_at`), the native loop also stops after one more round than the path has bytes or the
@@ -333,9 +381,10 @@ length (see Differences).
   (Library gaps).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
-- **Size.** The crate is about 5,900 lines of code outside the tests and fixtures, and about
-  4,700 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
-  largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
+- **Size.** The crate is about 6,150 lines of code outside the tests and fixtures, and about
+  7,700 lines of specs and proofs. Of those, about 1,550 are the generated answers in
+  `proofs/Complete.antt`, after its 315 lines of lemmas. `csr.rt` (1,480 lines) and
+  `queries.rt` (1,060) are the largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
   `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
   only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
   `edge_pairs`, `split_rows`, `values_of` and the other `*_rows` functions) would move to
@@ -372,8 +421,9 @@ from every node at once.
 | `links_in_every_language_do_not_depend_on_input_order` | 48 multi-language trees, each shuffled 4 times. |
 | `the_same_input_in_any_order_builds_the_same_bytes` | Shuffled facts and tree entries. |
 | `input_that_a_key_forbids_is_the_twins_error` | Duplicate paths, blobs and local ids. |
-| `a_graph_survives_encoding_and_decoding` | Round trip, and the twin decodes the native bytes. |
+| `a_graph_survives_encoding_and_decoding` | Round trip, and the twin decodes the native bytes. With every other `compare` test, `round_trip` on each graph built. |
 | `the_layout_of_the_bytes_is_fixed` | Header fields and offsets. |
+| `handed_edges_that_break_the_linkers_order_are_refused` | `build_with_edges` with a repeated target or a tier of 5 returns `TooLarge`. The linker's own edges build a graph that `round_trip` gives back. |
 | `bytes_cut_short_or_changed_anywhere_agree_with_the_twin` | Every truncation and many byte flips. |
 | `counts_that_do_not_fit_the_length_agree_with_the_twin` | Header counts against the body length. |
 | `a_damaged_body_with_a_good_checksum_agrees_with_the_twin` | Changes resealed with a valid checksum. |

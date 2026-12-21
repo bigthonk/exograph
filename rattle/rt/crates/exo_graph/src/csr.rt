@@ -20,6 +20,7 @@ ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
 
 use crate::codec::ascends_to;
+use core::cmp::Ordering;
 use crate::linker::link_normal;
 use crate::facts::{normalise, BlobFacts, BlobId, Edge, InputError, Normal, NormalBlob, Snapshot, LIMIT};
 
@@ -98,6 +99,16 @@ pub struct Primary {
             (r.file < length files) × specs.IdOrNone r.enclosing (length syms) × (r.kind < length str_off - 1)
           × (r.name < length str_off - 1))
     },
+    // What `decode` checks beyond the above: the strings in byte order on character
+    // boundaries, path ids that ascend, each file's blocks naming it, `local_id`s that
+    // ascend within a file, forward rows that ascend strictly, and tiers 2 to 4. `primary`
+    // checks these too, so every graph `encode` writes is one `decode` accepts.
+    ghost checked: {
+        (length str_off < 4294967296) × (length str_text < 4294967296) × specs.StringsAscend str_off str_text
+      × specs.PathsAscend files (λ r. r.path) × specs.SymBlocks file_sym syms (λ r. r.file) (λ r. r.parent)
+      × specs.SiteBlocks file_sym file_site sites (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing)
+      × specs.RowsAscend fwd_off fwd_dst × specs.TiersOk fwd_res
+    },
 }
 
 /// The code graph of one snapshot.
@@ -167,6 +178,21 @@ pub struct Graph {
         (length file_dir ≡ length files) × (length dir_file ≤ length files) × specs.AllBelow dir_file (length files)
       × specs.AllBelow file_dir (length dir_file)
       × specs.DirsNamed str_off str_text files (λ r. r.path) file_dir dir_file
+    },
+    // What `decode` checks beyond the above: the strings in byte order on character
+    // boundaries, path ids that ascend, each file's blocks naming it, `local_id`s that
+    // ascend within a file, forward rows that ascend strictly, and tiers 2 to 4. `primary`
+    // checks these too, so every graph `encode` writes is one `decode` accepts.
+    ghost checked: {
+        (length str_off < 4294967296) × (length str_text < 4294967296) × specs.StringsAscend str_off str_text
+      × specs.PathsAscend files (λ r. r.path) × specs.SymBlocks file_sym syms (λ r. r.file) (λ r. r.parent)
+      × specs.SiteBlocks file_sym file_site sites (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing)
+      × specs.RowsAscend fwd_off fwd_dst × specs.TiersOk fwd_res
+    },
+    // Every count fits in the header's `u32`s, below `NONE` where an id may be `NONE`.
+    ghost counts: {
+        (length sites < 4294967295) × (length syms < 4294967295) × (length fwd_dst < 4294967296)
+      × (length files < 4294967295)
     },
     // The order inside the derived rows and the file that stands for each directory. With
     // the fields above, these fix every derived row from the ten arrays when the forward
@@ -301,8 +327,11 @@ impl Graph {
     }
 
     /// Builds the graph of a snapshot from its facts and edges found elsewhere. `edges` must
-    /// be in the linker's order, by `(src_file, src_ref)`, as `link` returns them: one pass
-    /// attaches them to the sites, so an edge out of that order is dropped.
+    /// be as `link` returns them. They are in order by `(src_file, src_ref)`: one pass attaches
+    /// them to the sites, so an edge out of that order is dropped, and so is an edge whose
+    /// `dst_sym` is not a symbol of `dst_file`. Within a site, the targets
+    /// ascend strictly and every tier is 2 to 4. Otherwise the result is
+    /// `Err(InputError::TooLarge)`, not a graph that `decode` would refuse.
     #[total]
     pub fn build_with_edges(snapshot: &Snapshot, facts: &[BlobFacts], edges: &[Edge]) -> Result<Graph, InputError> {
         let normal = match normalise(snapshot, facts) {
@@ -520,8 +549,10 @@ pub fn assemble(normal: &Normal<'_>, edges: &[Edge]) -> Result<Primary, InputErr
     }
 }
 
-/// The arrays as a `Primary`, when they meet its invariant. Every caller has checked
-/// more than this already, so it is never `None`; it is the step that proves it.
+/// The arrays as a `Primary`, when they meet its invariant. `decode` and `Graph::build` have
+/// checked more than this already, so for them it is never `None`; it is the step that
+/// proves it. `build_with_edges` gets `None` from edges whose targets repeat or descend
+/// within a site, or whose tier is outside 2 to 4.
 #[total]
 pub fn primary(
     str_off: Vec<u32>,
@@ -538,6 +569,12 @@ pub fn primary(
     ensures {
         (q : _) → result ≡ Some q
           → (q.str_off ≡ str_off) × (q.str_text ≡ str_text) × (q.files ≡ files) × (q.file_sym ≡ file_sym) × (q.file_site ≡ file_site) × (q.syms ≡ syms) × (q.sites ≡ sites) × (q.fwd_off ≡ fwd_off) × (q.fwd_dst ≡ fwd_dst) × (q.fwd_res ≡ fwd_res)
+    }
+    ensures complete {
+        specs.Valid str_off str_text files file_sym file_site syms sites fwd_off fwd_dst fwd_res
+          (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname)
+          (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)
+      → (q : _) × (result ≡ Some q)
     }
 {
     if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967296 || files.len() >= 4294967295 {
@@ -562,13 +599,24 @@ pub fn primary(
     if !files_ok(&files, n_str) || !syms_ok(&syms, files.len(), n_str) || !sites_ok(&sites, files.len(), syms.len(), n_str) {
         return None;
     }
+    if str_off.len() >= 4294967296
+        || !strings_ascend(&str_off, str_text.as_str())
+        || !paths_ascend(&files)
+        || !sym_blocks(&file_sym, &syms)
+        || !site_blocks(&file_sym, &file_site, &sites)
+        || !targets_ok(&fwd_off, &fwd_dst, sites.len(), syms.len())
+        || !tiers_ok(&fwd_res)
+    {
+        return None;
+    }
     Some(Primary { str_off, str_text, files, file_sym, file_site, syms, sites, fwd_off, fwd_dst, fwd_res })
 }
 
 /// True when each file's path is a string and its language a string or `NONE`.
 #[total]
-fn files_ok(files: &[FileRec], n_str: usize) -> bool
+pub(crate) fn files_ok(files: &[FileRec], n_str: usize) -> bool
     ensures { result ≡ true → specs.Each files.now (λ r. (r.path < n_str) × specs.IdOrNone r.lang n_str) }
+    ensures complete { specs.Each files.now (λ r. (r.path < n_str) × specs.IdOrNone r.lang n_str) → result ≡ true }
 {
     let mut k: usize = 0;
     while k < files.len() {
@@ -587,11 +635,17 @@ fn files_ok(files: &[FileRec], n_str: usize) -> bool
 /// True when each symbol's file is a file, its parent a symbol or `NONE`, and its string ids
 /// strings (the signature may be `NONE`).
 #[total]
-fn syms_ok(syms: &[SymRec], file_count: usize, n_str: usize) -> bool
+pub(crate) fn syms_ok(syms: &[SymRec], file_count: usize, n_str: usize) -> bool
     ensures {
         result ≡ true → specs.Each syms.now (λ r.
             (r.file < file_count) × specs.IdOrNone r.parent (length syms.now) × (r.kind < n_str) × (r.name < n_str)
           × (r.qname < n_str) × specs.IdOrNone r.signature n_str)
+    }
+    ensures complete {
+        specs.Each syms.now (λ r.
+            (r.file < file_count) × specs.IdOrNone r.parent (length syms.now) × (r.kind < n_str) × (r.name < n_str)
+          × (r.qname < n_str) × specs.IdOrNone r.signature n_str)
+      → result ≡ true
     }
 {
     let mut k: usize = 0;
@@ -614,10 +668,15 @@ fn syms_ok(syms: &[SymRec], file_count: usize, n_str: usize) -> bool
 /// True when each site's file is a file, its enclosing symbol a symbol or `NONE`, and its
 /// string ids strings.
 #[total]
-fn sites_ok(sites: &[SiteRec], file_count: usize, sym_count: usize, n_str: usize) -> bool
+pub(crate) fn sites_ok(sites: &[SiteRec], file_count: usize, sym_count: usize, n_str: usize) -> bool
     ensures {
         result ≡ true → specs.Each sites.now (λ r.
             (r.file < file_count) × specs.IdOrNone r.enclosing sym_count × (r.kind < n_str) × (r.name < n_str))
+    }
+    ensures complete {
+        specs.Each sites.now (λ r.
+            (r.file < file_count) × specs.IdOrNone r.enclosing sym_count × (r.kind < n_str) × (r.name < n_str))
+      → result ≡ true
     }
 {
     let mut k: usize = 0;
@@ -638,10 +697,151 @@ fn sites_ok(sites: &[SiteRec], file_count: usize, sym_count: usize, n_str: usize
 #[total]
 fn all_below(values: &[u32], count: usize) -> bool
     ensures { result ≡ true → specs.AllBelow values.now count }
+    ensures complete { specs.AllBelow values.now count → result ≡ true }
 {
     let mut k = 0;
     while k < values.len() {
         if values[k] as usize >= count {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// True when each string `k` is a range of `text` on character boundaries and comes after
+/// string `k - 1` in byte order.
+#[total]
+pub(crate) fn strings_ascend(str_off: &[u32], text: &str) -> bool
+    ensures sound { result ≡ true → specs.StringsAscend str_off.now text.now }
+    ensures complete { specs.StringsAscend str_off.now text.now → result ≡ true }
+{
+    let mut before: &str = "";
+    let mut k = 0;
+    while k + 1 < str_off.len() {
+        let s = match text.get(str_off[k] as usize..str_off[k + 1] as usize) {
+            Some(s) => s,
+            None => return false,
+        };
+        if k > 0 {
+            match before.cmp(s) {
+                Ordering::Less => {}
+                _ => return false,
+            }
+        }
+        before = s;
+        k += 1;
+    }
+    true
+}
+
+/// True when the files' path ids ascend strictly.
+#[total]
+pub(crate) fn paths_ascend(files: &[FileRec]) -> bool
+    ensures sound { result ≡ true → specs.PathsAscend files.now (λ r. r.path) }
+    ensures complete { specs.PathsAscend files.now (λ r. r.path) → result ≡ true }
+{
+    let mut k = 1;
+    while k < files.len() {
+        if files[k - 1].path >= files[k].path {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// True when each file's block of symbols names that file, with each parent `NONE` or in
+/// the block.
+#[total]
+pub(crate) fn sym_blocks(file_sym: &[u32], syms: &[SymRec]) -> bool
+    ensures sound { result ≡ true → specs.SymBlocks file_sym.now syms.now (λ r. r.file) (λ r. r.parent) }
+    ensures complete { specs.SymBlocks file_sym.now syms.now (λ r. r.file) (λ r. r.parent) → result ≡ true }
+{
+    let mut f = 0;
+    while f + 1 < file_sym.len() {
+        let start = file_sym[f];
+        let end = file_sym[f + 1];
+        let mut s = start as usize;
+        while s < end as usize && s < syms.len() {
+            let y = syms[s];
+            if y.file as usize != f || !(y.parent == NONE || (y.parent >= start && y.parent < end)) {
+                return false;
+            }
+            s += 1;
+        }
+        f += 1;
+    }
+    true
+}
+
+/// True when each file's block of sites names that file, with each enclosing symbol `NONE`
+/// or in the file's block of symbols, and `local_id`s that ascend strictly.
+#[total]
+pub(crate) fn site_blocks(file_sym: &[u32], file_site: &[u32], sites: &[SiteRec]) -> bool
+    ensures sound {
+        result ≡ true
+      → specs.SiteBlocks file_sym.now file_site.now sites.now (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing)
+    }
+    ensures complete {
+        specs.SiteBlocks file_sym.now file_site.now sites.now (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing)
+      → result ≡ true
+    }
+{
+    let mut f = 0;
+    while f + 1 < file_site.len() && f + 1 < file_sym.len() {
+        let sym_start = file_sym[f];
+        let sym_end = file_sym[f + 1];
+        let start = file_site[f] as usize;
+        let end = file_site[f + 1] as usize;
+        let mut s = start;
+        while s < end && s < sites.len() {
+            let t = sites[s];
+            if t.file as usize != f
+                || !(t.enclosing == NONE || (t.enclosing >= sym_start && t.enclosing < sym_end))
+                || (s > start && sites[s - 1].local_id >= t.local_id)
+            {
+                return false;
+            }
+            s += 1;
+        }
+        f += 1;
+    }
+    true
+}
+
+/// True when every target of a site below `n_sites` is a symbol below `n_syms` and the
+/// targets of each such site ascend strictly.
+#[total]
+pub(crate) fn targets_ok(fwd_off: &[u32], fwd_dst: &[u32], n_sites: usize, n_syms: usize) -> bool
+    ensures sound { result ≡ true → length fwd_off.now ≤ n_sites + 1 → specs.RowsAscend fwd_off.now fwd_dst.now }
+    ensures complete { specs.RowsAscend fwd_off.now fwd_dst.now → specs.AllBelow fwd_dst.now n_syms → result ≡ true }
+{
+    let mut site = 0;
+    while site < n_sites && site + 1 < fwd_off.len() {
+        let start = fwd_off[site] as usize;
+        let end = fwd_off[site + 1] as usize;
+        let mut at = start;
+        while at < end && at < fwd_dst.len() {
+            if fwd_dst[at] as usize >= n_syms || (at > start && fwd_dst[at - 1] >= fwd_dst[at]) {
+                return false;
+            }
+            at += 1;
+        }
+        site += 1;
+    }
+    true
+}
+
+/// True when every tier is 2, 3 or 4.
+#[total]
+pub(crate) fn tiers_ok(res: &[u8]) -> bool
+    ensures sound { result ≡ true → specs.TiersOk res.now }
+    ensures complete { specs.TiersOk res.now → result ≡ true }
+{
+    let mut k = 0;
+    while k < res.len() {
+        if res[k] < 2 || res[k] > 4 {
             return false;
         }
         k += 1;
@@ -696,9 +896,9 @@ pub fn finish(p: Primary) -> Graph
 /// arrays are equal when the forward rows ascend strictly, which `decode` checks
 /// (`targets_ok`). Each derived table is pinned by `Graph`'s invariant: the rows by what they
 /// hold and their strict order, `by_name` by `(name, node)`, and `dir_file[d]` as the smallest
-/// file of directory `d`. A proof only: nothing calls it.
+/// file of directory `d`. A proof only: `codec::round_trip` calls it.
 #[total]
-fn derived_free(g: &Graph, h: &Graph)
+pub(crate) fn derived_free(g: &Graph, h: &Graph)
     requires { g.now.str_off ≡ h.now.str_off }
     requires { g.now.str_text ≡ h.now.str_text }
     requires { g.now.files ≡ h.now.files }
@@ -712,6 +912,21 @@ fn derived_free(g: &Graph, h: &Graph)
     requires { specs.RowsAscend g.now.fwd_off g.now.fwd_dst }
     ensures { g.now ≡ h.now }
 {
+}
+
+/// Every graph passes `decode`'s checks: its ten arrays are `specs.Valid`, from its invariant
+/// and its text being UTF-8. A proof only: `codec::round_trip` calls it.
+#[total]
+pub(crate) fn decodable(g: &Graph)
+    ensures {
+        specs.Valid g.now.str_off g.now.str_text g.now.files g.now.file_sym g.now.file_site g.now.syms g.now.sites
+          g.now.fwd_off g.now.fwd_dst g.now.fwd_res
+          (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname)
+          (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)
+    }
+{
+    let text = g.str_text.as_str();
+    let _bytes = text.as_bytes();
 }
 
 /// A count below `2 ^ 32`: the graph's counts all are.
