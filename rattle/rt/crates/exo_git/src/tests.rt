@@ -142,6 +142,58 @@ fn loose_headers() {
     );
 }
 
+/// The headers git writes, for each kind and sizes around each digit count, read back
+/// (specs/Objects.antt `header_of-reads` with the `complete` clause), and their contents
+/// split off after them.
+#[test]
+#[partial]
+#[unconfined]
+fn loose_headers_read_back() {
+    let mut sizes: Vec<u64> = vec![0, u64::MAX, u64::MAX - 1];
+    let mut p: u64 = 1;
+    while p <= u64::MAX / 10 {
+        sizes.push(p - 1);
+        sizes.push(p);
+        sizes.push(p + 1);
+        p *= 10;
+    }
+    for kind in [Kind::Commit, Kind::Tree, Kind::Blob, Kind::Tag] {
+        for &n in &sizes {
+            let header = format!("{} {}\0", kind.name(), n);
+            let mut data = header.clone().into_bytes();
+            data.extend_from_slice(b"after");
+            assert_eq!(parse_loose_header(&data), Ok((kind, n, header.len())), "{header:?}");
+        }
+        let body = b"some content";
+        let mut whole = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+        whole.extend_from_slice(body);
+        assert_eq!(parse_loose(&whole), Ok((kind, &body[..])));
+    }
+}
+
+/// Ids read back from the lowercase hex of their bytes, for each byte value in each place.
+#[test]
+#[partial]
+#[unconfined]
+fn hex_reads_back() {
+    for width in [20usize, 32] {
+        for b in 0..=255u8 {
+            let mut raw = vec![0x5au8; width];
+            raw[(b as usize) % width] = b;
+            let hex: String = raw.iter().map(|x| format!("{x:02x}")).collect();
+            let id = Oid::from_bytes(&raw).unwrap();
+            assert_eq!(Oid::from_hex_bytes(hex.as_bytes()), Some(id), "{hex}");
+            assert_eq!(id.as_bytes(), &raw[..]);
+            assert_eq!(id.to_hex(), hex);
+        }
+    }
+    // One digit out, or a byte that is no lowercase digit, reads as nothing.
+    let hex = "00".repeat(20);
+    for bad in [format!("{hex}0"), format!("{}G0", &hex[..38]), format!("{}0/", &hex[..38]), format!("{}:0", &hex[..38])] {
+        assert!(Oid::from_hex_bytes(bad.as_bytes()).is_none(), "{bad}");
+    }
+}
+
 #[test]
 #[partial]
 #[unconfined]

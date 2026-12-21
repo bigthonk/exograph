@@ -1,0 +1,147 @@
+-- Lemmas on the byte specs of specs/Objects.antt that cite no goal: hex, decimal sizes,
+-- bytes up to a byte, and the hash an id length picks.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.List use append-nil, append_assoc
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
+from Rattle.exo_git_rt.specs use
+    AreBytes, Lacks, hex_digit, hex_of, hex_value, id_len, is_hex, size_from, unhex_onto
+from Rattle.exo_git_rt.types use id-HashKind as HashKind, id-Kind as Kind, Sha1, Sha256, Commit, Tree, Blob, Tag
+from Rattle.exo_git_rt.specs use kind_name
+from native.Bool use eqb-eq-false_iff
+from native.List use take-append, take_of_length-le
+
+-- ---- Ids
+
+pub is-sha1 : (h : HashKind) → id_len h ≡ 20 → h ≡ Sha1
+is-sha1 Sha1 _ = refl
+is-sha1 Sha256 e = absurd (omega only e)
+
+pub is-sha256 : (h : HashKind) → id_len h ≡ 32 → h ≡ Sha256
+is-sha256 Sha1 e = absurd (omega only e)
+is-sha256 Sha256 _ = refl
+
+-- ---- Bytes up to a byte
+
+pub lacks-snoc : (w : ℕ) (xs : List ℕ) (x : ℕ) → Lacks w xs → eqb x w ≡ false → Lacks w (xs ++ (x ∷ []))
+lacks-snoc w [] x _ e = (e, tt)
+lacks-snoc w (y ∷ ys) x h e = (h.0, lacks-snoc w ys x h.1 e)
+
+pub lacks-append : (w : ℕ) (a b : List ℕ) → Lacks w a → Lacks w b → Lacks w (a ++ b)
+lacks-append w [] b _ hb = hb
+lacks-append w (x ∷ a) b ha hb = (ha.0, lacks-append w a b ha.1 hb)
+
+-- A list with `w` in it does not lack it.
+pub cut-none : (w : ℕ) (a b : List ℕ) → Lacks w (a ++ (w ∷ b)) → ⊥
+cut-none w [] b h = (eqb-eq-false_iff w w).0 h.0 refl
+cut-none w (x ∷ a) b h = cut-none w a b h.1
+
+-- The bytes before the first `w`, and after it, are one way only.
+pub cut-at : (w : ℕ) (a b a2 b2 : List ℕ)
+  → a ++ (w ∷ b) ≡ a2 ++ (w ∷ b2) → Lacks w a → Lacks w a2 → (a ≡ a2) × (b ≡ b2)
+cut-at w [] b [] b2 e _ _ = (refl, cc only e)
+cut-at w [] b (y ∷ a2) b2 e _ h2 =
+  let yw : y ≡ w = cc only e in
+  absurd ((eqb-eq-false_iff y w).0 h2.0 yw)
+cut-at w (x ∷ a) b [] b2 e h _ =
+  let xw : x ≡ w = cc only e in
+  absurd ((eqb-eq-false_iff x w).0 h.0 xw)
+cut-at w (x ∷ a) b (y ∷ a2) b2 e h h2 =
+  let tails : a ++ (w ∷ b) ≡ a2 ++ (w ∷ b2) = cc only e in
+  let later = cut-at w a b a2 b2 tails h.1 h2.1 in
+  (cc only (e, later.0), later.1)
+
+-- Digits hold no byte below `0`, so neither a NUL nor a space.
+pub digits-lack : (w : ℕ) (ds : List ℕ) → w < 48 → AreDigits ds → Lacks w ds
+digits-lack w [] _ _ = tt
+digits-lack w (d ∷ ds) small h =
+  let low : 48 ≤ d = h.0.0 in
+  ((eqb-eq-false_iff d w).1 (λ e. omega only (e, low, small)), digits-lack w ds small h.1)
+
+-- A kind's name holds neither a NUL nor a space.
+pub kind-lacks : (k : Kind) → Lacks 0 (kind_name k) × Lacks 32 (kind_name k)
+kind-lacks Commit = ((refl, (refl, (refl, (refl, (refl, (refl, tt)))))), (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))
+kind-lacks Tree = ((refl, (refl, (refl, (refl, tt)))), (refl, (refl, (refl, (refl, tt)))))
+kind-lacks Blob = ((refl, (refl, (refl, (refl, tt)))), (refl, (refl, (refl, (refl, tt)))))
+kind-lacks Tag = ((refl, (refl, (refl, tt))), (refl, (refl, (refl, tt))))
+
+-- The first `limit` bytes of a header and what follows it, when it fits in them: the name,
+-- the space and the digits, then the NUL.
+pub header-take : (k : Kind) (digits rest : List ℕ) (limit : ℕ)
+  → length (kind_name k ++ (32 ∷ (digits ++ (0 ∷ [])))) ≤ limit
+  → take limit ((kind_name k ++ (32 ∷ (digits ++ (0 ∷ [])))) ++ rest)
+    ≡ (kind_name k ++ (32 ∷ digits))
+      ++ (0 ∷ take (limit - length (kind_name k ++ (32 ∷ (digits ++ (0 ∷ []))))) rest)
+header-take k digits rest limit fits =
+  let h = kind_name k ++ (32 ∷ (digits ++ (0 ∷ []))) in
+  let t = take (limit - length h) rest in
+  take-append limit h rest
+    ∙ ap (λ s. s ++ t) (take_of_length-le h fits)
+    ∙ append_assoc (kind_name k) (32 ∷ (digits ++ (0 ∷ []))) t
+    ∙ ap (λ x. kind_name k ++ (32 ∷ x)) (append_assoc digits (0 ∷ []) t)
+    ∙ sym (append_assoc (kind_name k) (32 ∷ digits) (0 ∷ t))
+
+-- ---- Decimal sizes
+
+pub size-exact : (a : ℕ) (ds : List ℕ) (v : ℕ)
+  → size_from a ds ≡ Some v → AreDigits ds × (value_after a ds ≡ v)
+size-exact a [] v e = (tt, cc only e)
+size-exact a (b ∷ rest) v e =
+  let ok : (leb 48 b && leb b 57 && ltb (a * 10 + (b - 48)) (2 ^ 64)) ≡ true = grind only e in
+  let later = size-exact (a * 10 + (b - 48)) rest v (grind only (e, ok)) in
+  ((grind only ok, later.0), later.1)
+
+pub size-complete : (a : ℕ) (ds : List ℕ)
+  → AreDigits ds → value_after a ds < 2 ^ 64 → size_from a ds ≡ Some (value_after a ds)
+size-complete a [] _ _ = refl
+size-complete a (b ∷ rest) h small =
+  let grows : a * 10 + (b - 48) ≤ value_after (a * 10 + (b - 48)) rest =
+    value_grows (a * 10 + (b - 48)) rest in
+  let ok : (leb 48 b && leb b 57 && ltb (a * 10 + (b - 48)) (2 ^ 64)) ≡ true =
+    grind only (h.0, grows, small) in
+  ap (λ c. cond c (size_from (a * 10 + (b - 48)) rest) None) ok
+    ∙ size-complete (a * 10 + (b - 48)) rest h.1 small
+
+-- ---- Hex
+
+pub hex-digit-ok : (n : ℕ) → n < 16 → (is_hex (hex_digit n) ≡ true) × (hex_value (hex_digit n) ≡ n)
+hex-digit-ok n below = grind only below
+
+pub digit-of-hex : (c : ℕ) → is_hex c ≡ true → (hex_value c < 16) × (hex_digit (hex_value c) ≡ c)
+digit-of-hex c is = grind only is
+
+pub unhex-exact : (acc text r : List ℕ)
+  → unhex_onto acc text ≡ Some r → (raw : List ℕ) × (r ≡ acc ++ raw) × (text ≡ hex_of raw)
+unhex-exact acc [] r e = ([], sym (cc only e) ∙ sym (append-nil acc), refl)
+unhex-exact acc (a ∷ []) r e = absurd (cc only e)
+unhex-exact acc (a ∷ b ∷ more) r e =
+  let ok : (is_hex a && is_hex b) ≡ true = grind only e in
+  let ha = digit-of-hex a (grind only ok) in
+  let hb = digit-of-hex b (grind only ok) in
+  let byte = hex_value a * 16 + hex_value b in
+  let later = unhex-exact (acc ++ (byte ∷ [])) more r (grind only (e, ok)) in
+  let hi : byte / 16 ≡ hex_value a = omega only (ha.0, hb.0) in
+  let lo : byte % 16 ≡ hex_value b = omega only (ha.0, hb.0) in
+  let ea : a ≡ hex_digit (byte / 16) = sym ha.1 ∙ ap hex_digit (sym hi) in
+  let eb : b ≡ hex_digit (byte % 16) = sym hb.1 ∙ ap hex_digit (sym lo) in
+  ( byte ∷ later.0
+  , later.1 ∙ append_assoc acc (byte ∷ []) later.0
+  , cc only (ea, eb, later.2) )
+
+pub unhex-complete : (acc raw : List ℕ) → AreBytes raw → unhex_onto acc (hex_of raw) ≡ Some (acc ++ raw)
+unhex-complete acc [] _ = ap Some (sym (append-nil acc))
+unhex-complete acc (b ∷ rest) h =
+  let hi = hex-digit-ok (b / 16) (omega only h.0) in
+  let lo = hex-digit-ok (b % 16) (omega only h.0) in
+  let ok : (is_hex (hex_digit (b / 16)) && is_hex (hex_digit (b % 16))) ≡ true = grind only (hi.0, lo.0) in
+  let byte : hex_value (hex_digit (b / 16)) * 16 + hex_value (hex_digit (b % 16)) ≡ b =
+    omega only (hi.1, lo.1) in
+  ap (λ c. cond c (unhex_onto (acc ++ ((hex_value (hex_digit (b / 16)) * 16 + hex_value (hex_digit (b % 16))) ∷ [])) (hex_of rest)) None) ok
+    ∙ ap (λ x. unhex_onto (acc ++ (x ∷ [])) (hex_of rest)) byte
+    ∙ unhex-complete (acc ++ (b ∷ [])) rest h.1
+    ∙ ap Some (append_assoc acc (b ∷ []) rest)
