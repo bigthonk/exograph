@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, true, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_smart_rt.specs use band_of, pack_of
+from Rattle.exo_smart_rt.types use PackData, Progress
+from std.List use append-nil, append_assoc
+
+-- A band-1 line adds its payload to the pack.
+pub pack_of_write : (l : List ℕ) (rest : List (List ℕ)) → band_of l ≡ Ok PackData → pack_of (l ∷ rest) ≡ drop 1 l ++ pack_of rest
+pack_of_write [] rest bad = grind bad
+pack_of_write (b ∷ t) rest good = grind good
+
+-- Progress, and a band-1 line with nothing after its band byte, add nothing.
+pub pack_of_skip :
+    (l : List ℕ) (rest : List (List ℕ))
+    → (band_of l ≡ Ok Progress) ⊎ ((band_of l ≡ Ok PackData) × (length l ≡ 1))
+    → pack_of (l ∷ rest) ≡ pack_of rest
+pack_of_skip [] rest bad = elim bad [ inl p ↦ grind p | inr p ↦ grind p.0 ]
+pack_of_skip (b ∷ t) rest good = elim good [ inl p ↦ grind p | inr p ↦ grind (p.0, p.1) ]
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip)

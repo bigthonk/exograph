@@ -1,0 +1,394 @@
+//! git protocol version 2 (gitprotocol-v2) over smart HTTP: the capability
+//! advertisement, `ls-refs` and `fetch`.
+
+use crate::FetchError;
+use crate::pktline::{DELIM, FLUSH, MAX_DATA, Pkt, PktReader, pkt_line, text};
+use crate::sideband::{Demux, MAX_OTHER_LINES, Step, StepError};
+use std::io::{Read, Write};
+
+/// Most refs one `ls-refs` may list.
+pub const MAX_REFS: usize = 1_000_000;
+/// Most bytes of a ref name.
+const MAX_REF_NAME: usize = 4096;
+/// Most bytes of ref names and targets one `ls-refs` may list.
+pub const MAX_REFS_BYTES: usize = 64 << 20;
+/// Most capability lines in an advertisement.
+const MAX_CAPABILITIES: usize = 1000;
+
+/// Whether `name` may be a ref name or a symref target as listed: 1 to 4096 bytes, no
+/// control characters. Part 6 checks names against git's rules before writing them.
+#[total]
+fn is_listable_name(name: &str) -> bool
+    ensures { result ≡ true → (0 < length name.now) × (length name.now ≤ 4096) }
+{
+    if name.is_empty() || name.len() > MAX_REF_NAME {
+        return false;
+    }
+    for c in name.bytes() {
+        if c < b' ' || c == 0x7f {
+            return false;
+        }
+    }
+    true
+}
+
+/// What the server advertised.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Capabilities {
+    /// `ls-refs=unborn`: the server can name an unborn HEAD's branch.
+    pub unborn: bool,
+    /// The server listed `object-format`, so requests name it too.
+    pub object_format: bool,
+}
+
+/// A ref the server listed.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct RemoteRef {
+    pub name: String,
+    /// 40 lower-case hex digits, or None for an unborn HEAD.
+    pub oid: Option<String>,
+    /// The ref this one is a symbolic ref to (`HEAD` to a branch).
+    pub symref_target: Option<String>,
+    /// For an annotated tag, the object it peels to.
+    pub peeled: Option<String>,
+}
+
+#[total]
+fn protocol(why: &str) -> FetchError {
+    FetchError::Protocol(why.to_string())
+}
+
+#[total]
+fn too_large(why: &str) -> FetchError {
+    FetchError::TooLarge(why.to_string())
+}
+
+/// A SHA-1 object id in lower-case hex.
+#[total]
+pub fn is_oid(s: &str) -> bool
+    ensures { result ≡ true → length s.now ≡ 40 }
+{
+    if s.len() != 40 {
+        return false;
+    }
+    for c in s.bytes() {
+        if !(c.is_ascii_digit() || (c >= b'a' && c <= b'f')) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `words`, split at spaces, holds `word`.
+#[total]
+fn has_word(words: &str, word: &str) -> bool {
+    for w in words.split(' ') {
+        if w == word {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reads the advertisement of `GET info/refs?service=git-upload-pack`: the optional
+/// `# service=` line and flush (smart HTTP), then `version 2` and the capabilities.
+pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError> {
+    let mut r = PktReader::new(body);
+    let mut first = r.expect()?;
+    let mut service = false;
+    if let Pkt::Data(d) = &first {
+        if text(d)? == "# service=git-upload-pack" {
+            service = true;
+        }
+    }
+    if service {
+        if r.expect()? != Pkt::Flush {
+            return Err(protocol("no flush after the service line"));
+        }
+        first = r.expect()?;
+    }
+    let version_2 = match &first {
+        Pkt::Data(d) => text(d)? == "version 2",
+        _ => return Err(protocol("an empty advertisement")),
+    };
+    if !version_2 {
+        return Err(FetchError::Unsupported(
+            "the server does not speak git protocol version 2".to_string(),
+        ));
+    }
+    let mut caps = Capabilities::default();
+    let mut ls_refs = false;
+    let mut fetch = false;
+    let mut lines: usize = 0;
+    loop {
+        let d = match r.expect()? {
+            Pkt::Flush => break,
+            Pkt::Data(d) => d,
+            _ => return Err(protocol("a delimiter in the advertisement")),
+        };
+        let line = text(&d)?;
+        if lines >= MAX_CAPABILITIES {
+            return Err(too_large("the advertisement has too many lines"));
+        }
+        lines += 1;
+        let (key, value) = match line.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (line, None),
+        };
+        if key == "ls-refs" {
+            ls_refs = true;
+            caps.unborn = match value {
+                Some(v) => has_word(v, "unborn"),
+                None => false,
+            };
+        } else if key == "fetch" {
+            fetch = true;
+        } else if key == "object-format" {
+            caps.object_format = true;
+            if value != Some("sha1") {
+                return Err(FetchError::Unsupported(
+                    "the repository names its objects with SHA-256, and this build reads SHA-1 repositories only"
+                        .to_string(),
+                ));
+            }
+        }
+    }
+    if !ls_refs || !fetch {
+        return Err(FetchError::Unsupported(
+            "the server does not offer ls-refs and fetch".to_string(),
+        ));
+    }
+    Ok(caps)
+}
+
+/// The start of a command request: `command=`, the agent, the object format if the
+/// server lists one, and the delimiter.
+fn command(name: &str, caps: &Capabilities) -> Vec<u8> {
+    let mut out = pkt_line(&format!("command={name}"));
+    out.extend_from_slice(&pkt_line(&format!(
+        "agent={}",
+        crate::http::USER_AGENT.replace(' ', "-")
+    )));
+    if caps.object_format {
+        out.extend_from_slice(&pkt_line("object-format=sha1"));
+    }
+    out.extend_from_slice(DELIM);
+    out
+}
+
+/// The `ls-refs` request for refs under `prefixes` (and `HEAD`), with symrefs and peeled
+/// tags.
+pub fn ls_refs_request(prefixes: &[&str], caps: &Capabilities) -> Vec<u8> {
+    let mut out = command("ls-refs", caps);
+    out.extend_from_slice(&pkt_line("symrefs"));
+    out.extend_from_slice(&pkt_line("peel"));
+    if caps.unborn {
+        out.extend_from_slice(&pkt_line("unborn"));
+    }
+    // With prefixes, the server lists only what they match, so HEAD is asked for too.
+    if !prefixes.is_empty() {
+        out.extend_from_slice(&pkt_line("ref-prefix HEAD"));
+    }
+    for p in prefixes {
+        out.extend_from_slice(&pkt_line(&format!("ref-prefix {p}")));
+    }
+    out.extend_from_slice(FLUSH);
+    out
+}
+
+/// Most bytes in a ref prefix: the length, `ref-prefix ` (11 bytes), the prefix and a
+/// newline fill at most one pkt-line.
+pub const MAX_PREFIX: usize = MAX_DATA - 11 - 1;
+
+/// Whether `prefix` can be sent: not empty, at most `MAX_PREFIX` bytes, no space or
+/// control character.
+#[total]
+pub fn is_prefix(prefix: &str) -> bool
+    ensures { result ≡ true → (0 < length prefix.now) × (length prefix.now ≤ 65504) }
+{
+    if prefix.is_empty() || prefix.len() > MAX_PREFIX {
+        return false;
+    }
+    for c in prefix.bytes() {
+        if c <= b' ' || c == 0x7f {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reads an `ls-refs` response: one line per ref, then a flush.
+pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, FetchError> {
+    ls_refs_response_within(body, MAX_REFS, MAX_REFS_BYTES)
+}
+
+/// `ls_refs_response` with other limits, for tests.
+pub fn ls_refs_response_within<R: Read + Drop>(
+    body: R,
+    max_refs: usize,
+    max_bytes: usize,
+) -> Result<Vec<RemoteRef>, FetchError>
+    ensures { (refs : List types.protocol-RemoteRef) → result ≡ Ok refs → length refs ≤ max_refs }
+{
+    let mut r = PktReader::new(body);
+    let mut refs: Vec<RemoteRef> = Vec::new();
+    let mut bytes: usize = 0;
+    loop {
+        let data = match r.expect()? {
+            Pkt::Flush => return Ok(refs),
+            Pkt::Data(d) => d,
+            _ => return Err(protocol("a delimiter in ls-refs")),
+        };
+        if refs.len() >= max_refs {
+            return Err(too_large("the server lists too many refs"));
+        }
+        let line = text(&data)?;
+        let mut words = line.split(' ');
+        let id = words.next().unwrap_or("");
+        let name = words.next().unwrap_or("");
+        let oid = if id == "unborn" {
+            None
+        } else if is_oid(id) {
+            Some(id.to_string())
+        } else {
+            return Err(protocol("an ls-refs line without an object id"));
+        };
+        if !is_listable_name(name) {
+            return Err(protocol("an ls-refs line with a bad ref name"));
+        }
+        // The twin adds without a check; the sum is checked against `max_bytes` below.
+        bytes = bytes.saturating_add(name.len());
+        let mut entry = RemoteRef {
+            name: name.to_string(),
+            oid,
+            symref_target: None,
+            peeled: None,
+        };
+        for attr in words {
+            if let Some(t) = attr.strip_prefix("symref-target:") {
+                if !is_listable_name(t) {
+                    return Err(protocol("an ls-refs line with a bad symref target"));
+                }
+                bytes = bytes.saturating_add(t.len());
+                entry.symref_target = Some(t.to_string());
+            } else if let Some(p) = attr.strip_prefix("peeled:") {
+                if !is_oid(p) {
+                    return Err(protocol("a peeled id is not an object id"));
+                }
+                entry.peeled = Some(p.to_string());
+            }
+        }
+        if bytes > max_bytes {
+            return Err(too_large("the server lists too many bytes of ref names"));
+        }
+        refs.push(entry);
+    }
+}
+
+/// The `fetch` request: the objects `wants` reach and `haves` do not, as one pack with
+/// offset deltas and no progress, negotiation done in one round.
+pub fn fetch_request(wants: &[String], haves: &[String], caps: &Capabilities) -> Vec<u8> {
+    let mut out = command("fetch", caps);
+    out.extend_from_slice(&pkt_line("ofs-delta"));
+    out.extend_from_slice(&pkt_line("no-progress"));
+    for w in wants {
+        out.extend_from_slice(&pkt_line(&format!("want {w}")));
+    }
+    for h in haves {
+        out.extend_from_slice(&pkt_line(&format!("have {h}")));
+    }
+    out.extend_from_slice(&pkt_line("done"));
+    out.extend_from_slice(FLUSH);
+    out
+}
+
+/// The error for a packfile line that `Demux::step` refused.
+fn step_error(e: StepError, line: &[u8], limit: u64) -> FetchError {
+    match e {
+        StepError::Unbanded => protocol("a packfile line without a band"),
+        StepError::TooManyLines => {
+            too_large("the fetch response has too many lines without pack data")
+        }
+        StepError::OverLimit => {
+            FetchError::TooLarge(format!("the pack is larger than {limit} bytes"))
+        }
+        StepError::ServerError => {
+            let message = match line.split_first() {
+                Some((_, rest)) => String::from_utf8_lossy(rest).trim_end().to_string(),
+                None => String::new(),
+            };
+            FetchError::Remote(message)
+        }
+        StepError::Unknown => protocol("an unknown band in the packfile section"),
+    }
+}
+
+/// Reads a `fetch` response and writes the pack it carries to `sink`, at most `limit`
+/// bytes. Sections before the packfile are read past; band 2 (progress) is dropped;
+/// band 3 is the server's error. Returns the pack's length.
+pub fn fetch_response<R: Read + Drop, W: Write>(
+    body: R,
+    sink: &mut W,
+    limit: u64,
+) -> Result<u64, FetchError>
+    ensures { (n : ℕ) → result ≡ Ok n → n ≤ limit }
+{
+    let mut r = PktReader::new(body);
+    let mut other_lines: usize = 0;
+    // Sections up to `packfile`, each ended by a delimiter.
+    'sections: loop {
+        other_lines += 1;
+        let header = match r.expect()? {
+            Pkt::Data(d) => d,
+            _ => return Err(protocol("a fetch response without a packfile")),
+        };
+        let name = text(&header)?;
+        if name == "packfile" {
+            break;
+        }
+        if !(name == "acknowledgments"
+            || name == "shallow-info"
+            || name == "wanted-refs"
+            || name == "packfile-uris")
+        {
+            return Err(protocol("an unknown section in the fetch response"));
+        }
+        'section: loop {
+            if other_lines >= MAX_OTHER_LINES {
+                return Err(too_large(
+                    "the fetch response has too many lines before its pack",
+                ));
+            }
+            other_lines += 1;
+            match r.expect()? {
+                Pkt::Delim => break,
+                Pkt::Data(d) => {
+                    text(&d)?;
+                }
+                Pkt::Flush => return Err(protocol("a fetch response without a packfile")),
+                Pkt::ResponseEnd => return Err(protocol("a fetch response without a packfile")),
+            }
+        }
+    }
+    let mut demux = Demux {
+        written: 0,
+        other_lines,
+        limit,
+    };
+    'pack: loop {
+        let data = match r.expect()? {
+            Pkt::Flush => return Ok(demux.written),
+            Pkt::Data(d) => d,
+            _ => return Err(protocol("a delimiter in the packfile section")),
+        };
+        match demux.step(&data) {
+            Ok(Step::Write) => {
+                if let Err(e) = sink.write_all(&data[1..]) {
+                    return Err(FetchError::Io(e));
+                }
+            }
+            Ok(Step::Skip) => {}
+            Err(e) => return Err(step_error(e, &data, limit)),
+        }
+    }
+}

@@ -1,0 +1,161 @@
+//! The packfile section of a `fetch` response (gitprotocol-v2, "packfile"): every
+//! pkt-line starts with a band byte. Band 1 is pack data, band 2 progress (dropped) and
+//! band 3 the server's error. Any other band, or a line without one, is refused.
+//!
+//! `band_of` and `Demux::step` are total. `demux` runs the same steps over lines held in
+//! memory and is proved to give exactly the band-1 payloads, in order, within the limit.
+//! `protocol::fetch_response` runs `Demux::step` over the stream.
+
+/// Most pkt-lines in a fetch response that carry no pack data (section lines,
+/// progress, empty band-1 lines).
+pub const MAX_OTHER_LINES: usize = 1_000_000;
+
+/// The band of a packfile line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Band {
+    /// Band 1: pack data.
+    PackData,
+    /// Band 2: progress, dropped.
+    Progress,
+    /// Band 3: the server's error message.
+    Fatal,
+}
+
+/// A line that has no band the client knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum BandError {
+    /// An empty line.
+    NoBand,
+    /// A band byte other than 1, 2 and 3.
+    UnknownBand,
+}
+
+/// The band of one packfile line.
+#[total]
+pub fn band_of(line: &[u8]) -> Result<Band, BandError>
+    ensures { result ≡ specs.band_of line.now }
+{
+    if line.is_empty() {
+        return Err(BandError::NoBand);
+    }
+    match line[0] {
+        1 => Ok(Band::PackData),
+        2 => Ok(Band::Progress),
+        3 => Ok(Band::Fatal),
+        _ => Err(BandError::UnknownBand),
+    }
+}
+
+/// What to do with one packfile line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Step {
+    /// Write the line without its band byte to the pack.
+    Write,
+    /// Drop the line.
+    Skip,
+}
+
+/// Why the packfile section stops with an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum StepError {
+    /// A line without a band byte.
+    Unbanded,
+    /// More than `MAX_OTHER_LINES` lines without pack data.
+    TooManyLines,
+    /// More pack bytes than the limit.
+    OverLimit,
+    /// Band 3: the payload is the server's message.
+    ServerError,
+    /// A band other than 1, 2 and 3.
+    Unknown,
+}
+
+/// The packfile section so far: pack bytes written, lines without pack data seen (the
+/// sections before `packfile` count too), and the limit on pack bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Demux {
+    pub written: u64,
+    pub other_lines: usize,
+    pub limit: u64,
+}
+
+impl Demux {
+    /// Reads one packfile line. The checks come in the twin's order: a line that carries
+    /// no pack data counts against `MAX_OTHER_LINES` before its band is looked at.
+    #[total]
+    pub fn step(&mut self, line: &[u8]) -> Result<Step, StepError>
+        ensures limit_kept { self.new.limit ≡ self.old.limit }
+        ensures written {
+            result ≡ Ok types.Write
+                → (specs.band_of line.now ≡ Ok types.PackData)
+                  × (self.new.written ≡ self.old.written + (length line.now - 1))
+                  × (self.new.written ≤ self.old.limit)
+        }
+        ensures skipped {
+            result ≡ Ok types.Skip
+                → (specs.band_of line.now ≡ Ok types.Progress
+                    ⊎ (specs.band_of line.now ≡ Ok types.PackData × length line.now ≡ 1))
+                  × (self.new.written ≡ self.old.written)
+        }
+        ensures fatal { result ≡ Err types.ServerError → specs.band_of line.now ≡ Ok types.Fatal }
+        ensures unbanded { result ≡ Err types.Unbanded → length line.now ≡ 0 }
+        ensures counted {
+            self.old.other_lines ≤ 1000000
+                → (s : types.sideband-Step) → result ≡ Ok s → self.new.other_lines ≤ 1000000
+        }
+        ensures payload { result ≡ Ok types.Write → 2 ≤ length line.now }
+    {
+        if line.is_empty() {
+            return Err(StepError::Unbanded);
+        }
+        let band = line[0];
+        if band != 1 || line.len() == 1 {
+            if self.other_lines >= MAX_OTHER_LINES {
+                return Err(StepError::TooManyLines);
+            }
+            self.other_lines += 1;
+        }
+        match band {
+            1 => {
+                let more = (line.len() - 1) as u64;
+                // The twin saturates; past u64::MAX bytes it is over any limit but
+                // u64::MAX's, which no pack reaches.
+                let written = match self.written.checked_add(more) {
+                    Some(w) => w,
+                    None => return Err(StepError::OverLimit),
+                };
+                if written > self.limit {
+                    return Err(StepError::OverLimit);
+                }
+                self.written = written;
+                if line.len() == 1 {
+                    Ok(Step::Skip)
+                } else {
+                    Ok(Step::Write)
+                }
+            }
+            2 => Ok(Step::Skip),
+            3 => Err(StepError::ServerError),
+            _ => Err(StepError::Unknown),
+        }
+    }
+}
+
+/// The pack that `lines` carry: the packfile section's steps over lines held in memory,
+/// the band-1 payloads joined in order. The same as `fetch_response` writes to its sink.
+#[total]
+pub fn demux(lines: &[Vec<u8>], limit: u64) -> Result<Vec<u8>, StepError>
+    ensures pack { (out : List ℕ) → result ≡ Ok out → out ≡ specs.pack_of lines.now }
+    ensures within { (out : List ℕ) → result ≡ Ok out → length out ≤ limit }
+{
+    let mut state = Demux { written: 0, other_lines: 0, limit };
+    let mut out: Vec<u8> = Vec::new();
+    for line in lines {
+        match state.step(line) {
+            Ok(Step::Write) => out.extend_from_slice(&line[1..]),
+            Ok(Step::Skip) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
