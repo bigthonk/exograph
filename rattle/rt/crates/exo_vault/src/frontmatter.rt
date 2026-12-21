@@ -1,0 +1,838 @@
+//! The frontmatter of a note: the subset of YAML that existing tools emit (contract 4.1).
+//!
+//! Written here, with no YAML dependency. It reads top-level `key: value` pairs whose
+//! value is a plain, single-quoted or double-quoted scalar (also when wrapped onto
+//! following lines), a block scalar (`|`, `>`), or a list in either form (`[a, b]` or
+//! one `- item` per line). Anything else, such as a nested mapping, is skipped without
+//! disturbing the keys after it. It never fails: a line it cannot read is ignored.
+
+use std::collections::BTreeMap;
+
+use crate::text::{char_at, indent_of, next_char};
+
+/// One top-level value.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Value {
+    /// A scalar, unquoted and unfolded. A plain `null`, `~` or empty value is `Null`.
+    Scalar(String),
+    List(Vec<String>),
+    Null,
+    /// A nested mapping or another form this reader does not interpret.
+    Other,
+}
+
+/// The frontmatter block at the top of a note.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Frontmatter {
+    /// Top-level keys. When a key is repeated the last one counts.
+    pub values: BTreeMap<String, Value>,
+    /// Number of lines the block takes, both `---` lines included; 0 when the note has
+    /// no frontmatter.
+    pub lines: usize,
+}
+
+impl Frontmatter {
+    /// No frontmatter: no keys, and no lines.
+    #[total]
+    pub fn empty() -> Frontmatter
+        ensures { result.lines ≡ 0 }
+    {
+        Frontmatter {
+            values: BTreeMap::new(),
+            lines: 0,
+        }
+    }
+
+    /// A scalar as one line of text: whitespace runs collapsed, ends trimmed. `None`
+    /// when the key is absent, null, empty or not a scalar.
+    #[total]
+    pub fn text(&self, key: &str) -> Option<String> {
+        match self.values.get(key) {
+            Some(Value::Scalar(s)) => {
+                let mut one_line = String::new();
+                let mut gap = false;
+                for c in s.chars() {
+                    if c.is_whitespace() {
+                        gap = true;
+                    } else {
+                        if gap && !one_line.is_empty() {
+                            one_line.push(' ');
+                        }
+                        gap = false;
+                        one_line.push(c);
+                    }
+                }
+                if one_line.is_empty() {
+                    None
+                } else {
+                    Some(one_line)
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+#[total]
+fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+#[total]
+fn starts_with_space_or_tab(s: &str) -> bool {
+    s.starts_with(' ') || s.starts_with('\t')
+}
+
+#[total]
+fn closes_the_block(line: &str) -> bool {
+    let t = line.trim_end();
+    t == "---" || t == "..."
+}
+
+/// Whether the first line of a note opens a frontmatter block: `---`, after any byte
+/// order marks and before any trailing whitespace.
+#[total]
+fn opens_the_block(first: &str) -> bool {
+    first.trim_start_matches('\u{feff}').trim_end() == "---"
+}
+
+/// Reads the frontmatter from the lines of a note (already split, without line ends).
+/// A note has frontmatter when its first line is `---` and a later line is `---` (or
+/// `...`); otherwise the result is empty with `lines == 0`.
+#[total]
+pub fn parse(lines: &[&str]) -> Frontmatter
+    ensures { result.lines ≤ length lines.now }
+{
+    let first = match lines.first() {
+        Some(first) => *first,
+        None => return Frontmatter::empty(),
+    };
+    if !opens_the_block(first) {
+        return Frontmatter::empty();
+    }
+    let mut end = 0;
+    for i in 1..lines.len() {
+        if closes_the_block(lines[i]) {
+            end = i;
+            break;
+        }
+    }
+    if end == 0 {
+        return Frontmatter::empty();
+    }
+    let content = &lines[1..end];
+    let mut values = BTreeMap::new();
+    let mut i = 0;
+    while i < content.len() {
+        let line = content[i];
+        let (key, rest) = match split_key(line) {
+            Some(found) => found,
+            None => {
+                i += 1;
+                continue;
+            }
+        };
+        // The lines that belong to this key: blank or indented ones, and for a block
+        // list also `- item` lines at the key's own indentation.
+        let list_at_margin = rest.is_empty();
+        let j = continuation_end(content, i + 1, list_at_margin);
+        let continuation = &content[i + 1..j];
+        let _ = values.insert(key, read_value(rest, continuation));
+        i = j;
+    }
+    Frontmatter {
+        values,
+        lines: end + 1,
+    }
+}
+
+/// The end of the lines from `from` that continue a key: blank or indented ones, and
+/// with `list_at_margin` also `- item` lines.
+#[total]
+fn continuation_end(content: &[&str], from: usize, list_at_margin: bool) -> usize
+    requires { from ≤ length content.now }
+    ensures { (from ≤ result) × (result ≤ length content.now) }
+{
+    let mut j = from;
+    while j < content.len() {
+        let next = content[j];
+        let item = list_at_margin && (next.starts_with("- ") || next.trim_end() == "-");
+        if is_blank(next) || starts_with_space_or_tab(next) || item {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    j
+}
+
+/// The offset of the quote that closes a quoted key whose opening quote `quote` is the
+/// line's first byte, or the line's length when there is none.
+#[total]
+fn closing_quote(bytes: &[u8], quote: u8) -> usize
+    ensures { result ≤ length bytes.now }
+{
+    let mut close = 1;
+    while close < bytes.len() && bytes[close] != quote {
+        close += 1;
+    }
+    if close > bytes.len() {
+        bytes.len()
+    } else {
+        close
+    }
+}
+
+/// The first `:` of `bytes` that ends the line or is followed by a space or a tab.
+#[total]
+fn key_colon(bytes: &[u8]) -> Option<usize> {
+    for pos in 0..bytes.len() {
+        if bytes[pos] == b':' {
+            let ends = pos + 1 == bytes.len();
+            if ends || bytes[pos + 1] == b' ' || bytes[pos + 1] == b'\t' {
+                return Some(pos);
+            }
+        }
+    }
+    None
+}
+
+/// Splits `key: rest` at the top level. `None` for a blank line, a comment, an indented
+/// line or a line with no key.
+#[total]
+fn split_key(line: &str) -> Option<(String, &str)> {
+    if is_blank(line) {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let first = *bytes.first()?;
+    if first == b' ' || first == b'\t' || first == b'#' || first == b'-' {
+        return None;
+    }
+    let (raw_key, rest) = if first == b'"' || first == b'\'' {
+        // A quoted key: up to the matching quote, then a colon.
+        let close = closing_quote(bytes, first);
+        if close >= bytes.len() {
+            return None;
+        }
+        let after = line.get(close + 1..)?.trim_start();
+        let rest = after.strip_prefix(':')?;
+        (line.get(1..close)?, rest)
+    } else {
+        let pos = key_colon(bytes)?;
+        (line.get(..pos)?, line.get(pos + 1..)?)
+    };
+    let key = raw_key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    Some((String::from(key), rest.trim()))
+}
+
+#[total]
+fn read_value(rest: &str, continuation: &[&str]) -> Value {
+    let first_byte = match rest.as_bytes().first() {
+        Some(b) => *b,
+        None => return read_continued(continuation),
+    };
+    if first_byte == b'#' {
+        return read_continued(continuation);
+    }
+    if first_byte == b'[' {
+        return flow_list(rest, continuation);
+    }
+    if first_byte == b'{' {
+        return Value::Other;
+    }
+    if first_byte == b'|' || first_byte == b'>' {
+        if is_block_header(rest) {
+            return block_scalar(rest, continuation);
+        }
+        return plain_scalar(rest, continuation);
+    }
+    if first_byte == b'"' {
+        return Value::Scalar(double_quoted(&join_folded(rest, continuation)).0);
+    }
+    if first_byte == b'\'' {
+        return Value::Scalar(single_quoted(&join_folded(rest, continuation)).0);
+    }
+    if first_byte == b'&' || first_byte == b'*' || first_byte == b'!' {
+        return Value::Other;
+    }
+    plain_scalar(rest, continuation)
+}
+
+/// The value of a key with nothing after its colon: what the lines under it hold.
+#[total]
+fn read_continued(continuation: &[&str]) -> Value {
+    for &line in continuation {
+        if is_blank(line) {
+            continue;
+        }
+        if is_list_item(line) {
+            return Value::List(block_list(continuation));
+        }
+        if split_nested_key(line) {
+            return Value::Other;
+        }
+        return plain_scalar("", continuation);
+    }
+    Value::Null
+}
+
+#[total]
+fn is_list_item(line: &str) -> bool {
+    let t = line.trim();
+    t == "-" || t.starts_with("- ")
+}
+
+/// True when an indented line looks like `key: value`, the start of a nested mapping.
+#[total]
+fn split_nested_key(line: &str) -> bool {
+    let t = line.trim();
+    if t.starts_with('"') || t.starts_with('\'') {
+        return false;
+    }
+    t.ends_with(':') || t.contains(": ")
+}
+
+#[total]
+fn is_block_header(rest: &str) -> bool {
+    let header = match rest.find('#') {
+        Some(pos) => match rest.get(..pos) {
+            Some(header) => header,
+            None => "",
+        },
+        None => rest,
+    };
+    let header = header.trim();
+    let mut first = true;
+    for c in header.chars() {
+        if first {
+            if c != '|' && c != '>' {
+                return false;
+            }
+            first = false;
+        } else if !(c == '+' || c == '-' || c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    !first
+}
+
+/// Cuts a ` #comment` from a plain scalar line.
+#[total]
+fn strip_comment(s: &str) -> &str {
+    if s.starts_with('#') {
+        return "";
+    }
+    let pos = match s.find(" #") {
+        Some(pos) => Some(pos),
+        None => s.find("\t#"),
+    };
+    match pos {
+        Some(pos) => match s.get(..pos) {
+            Some(kept) => kept,
+            None => s,
+        },
+        None => s,
+    }
+}
+
+#[total]
+fn is_null_word(s: &str) -> bool {
+    s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL"
+}
+
+#[total]
+fn plain_scalar(rest: &str, continuation: &[&str]) -> Value {
+    let mut out = String::from(strip_comment(rest).trim());
+    let mut pending_break = false;
+    for &line in continuation {
+        let t = strip_comment(line.trim()).trim();
+        if t.is_empty() {
+            pending_break = !out.is_empty();
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(if pending_break { '\n' } else { ' ' });
+        }
+        pending_break = false;
+        out.push_str(t);
+    }
+    if is_null_word(&out) {
+        Value::Null
+    } else {
+        Value::Scalar(out)
+    }
+}
+
+/// The number of backslashes `s` ends with.
+#[total]
+fn trailing_backslashes(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut count = 0;
+    while count < bytes.len() && bytes[bytes.len() - 1 - count] == b'\\' {
+        count += 1;
+    }
+    count
+}
+
+/// `s` without the spaces and tabs it ends with.
+#[total]
+fn without_trailing_blanks(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && (bytes[end - 1] == b' ' || bytes[end - 1] == b'\t') {
+        end -= 1;
+    }
+    match s.get(..end) {
+        Some(kept) => kept,
+        None => s,
+    }
+}
+
+/// Joins a quoted scalar that was wrapped onto following lines: a line break becomes one
+/// space, an empty line becomes a line feed, and a backslash at the end of a line joins
+/// with nothing.
+#[total]
+fn join_folded(rest: &str, continuation: &[&str]) -> String {
+    let mut out = String::from(rest);
+    let mut after_blank = false;
+    for &line in continuation {
+        let t = line.trim();
+        if t.is_empty() {
+            out.push('\n');
+            after_blank = true;
+            continue;
+        }
+        if trailing_backslashes(&out) % 2 == 1 {
+            let _ = out.pop();
+        } else if !after_blank {
+            let kept = String::from(without_trailing_blanks(&out));
+            out = kept;
+            out.push(' ');
+        }
+        after_blank = false;
+        out.push_str(t);
+    }
+    out
+}
+
+/// The length in bytes of the first character of `s`, which the quoted readers skip:
+/// their callers pass text that starts with the opening quote.
+#[total]
+fn first_char_len(s: &str) -> usize
+    ensures { result ≤ length s.now }
+{
+    match next_char(s, 0) {
+        Some((_, next)) => next,
+        None => 0,
+    }
+}
+
+/// The character a one-letter escape of a double-quoted scalar stands for.
+#[total]
+fn simple_escape(e: char) -> char {
+    match e {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '0' => '\0',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        'e' => '\u{1b}',
+        'f' => '\u{c}',
+        'v' => '\u{b}',
+        'N' => '\u{85}',
+        '_' => '\u{a0}',
+        'L' => '\u{2028}',
+        'P' => '\u{2029}',
+        other => other,
+    }
+}
+
+/// Reads a `\x`, `\u` or `\U` escape whose letter `e` was just read and whose digits
+/// start at `pos`. Appends what it stands for, or the escape as written when it is not
+/// one. Returns the offset after the digits it took.
+#[total]
+fn numeric_escape(s: &str, pos: usize, e: char, out: &mut String) -> usize
+    requires { pos ≤ length s.now }
+    ensures { (pos ≤ result) × (result ≤ length s.now) }
+{
+    let want = if e == 'x' {
+        2
+    } else if e == 'u' {
+        4
+    } else {
+        8
+    };
+    let mut hex = String::new();
+    let mut taken = 0usize;
+    let mut code = 0u32;
+    let mut at = pos;
+    while taken < want {
+        let (h, after) = match next_char(s, at) {
+            Some(found) => found,
+            None => break,
+        };
+        let digit = match h.to_digit(16) {
+            Some(digit) => digit,
+            None => break,
+        };
+        // At most 8 digits, so the value fits 32 bits.
+        code = (code << 4) | digit;
+        hex.push(h);
+        taken += 1;
+        // A hex digit is one byte, so this is `at + 1`.
+        at = after;
+    }
+    let decoded = if taken == want { char::from_u32(code) } else { None };
+    match decoded {
+        Some(ch) => out.push(ch),
+        None => {
+            out.push('\\');
+            out.push(e);
+            out.push_str(&hex);
+        }
+    }
+    at
+}
+
+/// Reads a double-quoted scalar from the start of `s`. Returns the value and the number
+/// of bytes it took, closing quote included. An unclosed scalar runs to the end.
+#[total]
+fn double_quoted(s: &str) -> (String, usize)
+    ensures { result.1 ≤ length s.now }
+    ensures { 1 ≤ length s.now → 1 ≤ result.1 }
+{
+    let mut out = String::new();
+    let mut pos = first_char_len(s);
+    loop {
+        let (c, after) = match next_char(s, pos) {
+            Some(found) => found,
+            None => break,
+        };
+        let here = pos;
+        pos = after;
+        if c == '"' {
+            return (out, here + 1);
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let (e, after_e) = match next_char(s, pos) {
+            Some(found) => found,
+            None => break,
+        };
+        pos = after_e;
+        if e == 'x' || e == 'u' || e == 'U' {
+            pos = numeric_escape(s, pos, e, &mut out);
+        } else {
+            out.push(simple_escape(e));
+        }
+    }
+    (out, s.len())
+}
+
+/// Reads a single-quoted scalar from the start of `s`: `''` is a quote.
+#[total]
+fn single_quoted(s: &str) -> (String, usize)
+    ensures { result.1 ≤ length s.now }
+    ensures { 1 ≤ length s.now → 1 ≤ result.1 }
+{
+    let mut out = String::new();
+    let mut pos = first_char_len(s);
+    loop {
+        let (c, after) = match next_char(s, pos) {
+            Some(found) => found,
+            None => break,
+        };
+        let here = pos;
+        pos = after;
+        if c != '\'' {
+            out.push(c);
+            continue;
+        }
+        // `''` stands for one quote.
+        match next_char(s, pos) {
+            Some(('\'', after_quote)) => {
+                pos = after_quote;
+                out.push('\'');
+            }
+            _ => return (out, here + 1),
+        }
+    }
+    (out, s.len())
+}
+
+/// The least indentation of the lines that are not blank, or 0.
+#[total]
+fn least_indent(continuation: &[&str]) -> usize {
+    let mut indent: Option<usize> = None;
+    for &line in continuation {
+        if is_blank(line) {
+            continue;
+        }
+        let this = indent_of(line);
+        indent = match indent {
+            Some(least) => {
+                if least <= this {
+                    Some(least)
+                } else {
+                    Some(this)
+                }
+            }
+            None => Some(this),
+        };
+    }
+    match indent {
+        Some(least) => least,
+        None => 0,
+    }
+}
+
+#[total]
+fn block_scalar(rest: &str, continuation: &[&str]) -> Value {
+    let folded = rest.starts_with('>');
+    let indent = least_indent(continuation);
+    let mut out = String::new();
+    let mut pending_break = false;
+    for &line in continuation {
+        if is_blank(line) {
+            if folded {
+                pending_break = !out.is_empty();
+            } else {
+                out.push('\n');
+            }
+            continue;
+        }
+        let text = match line.get(indent..) {
+            Some(text) => text,
+            None => line.trim_start(),
+        };
+        let text = text.trim_end();
+        if folded {
+            if !out.is_empty() {
+                out.push(if pending_break { '\n' } else { ' ' });
+            }
+            pending_break = false;
+            out.push_str(text);
+        } else {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(text);
+        }
+    }
+    let out = String::from(out.trim_end());
+    if out.is_empty() {
+        Value::Null
+    } else {
+        Value::Scalar(out)
+    }
+}
+
+/// One item of a list, in either form: quoted or plain.
+#[total]
+fn item_scalar(s: &str) -> String {
+    let s = s.trim();
+    match s.as_bytes().first() {
+        Some(&b) => {
+            if b == b'"' {
+                double_quoted(s).0
+            } else if b == b'\'' {
+                single_quoted(s).0
+            } else {
+                String::from(strip_comment(s).trim())
+            }
+        }
+        None => String::from(strip_comment(s).trim()),
+    }
+}
+
+#[total]
+fn block_list(continuation: &[&str]) -> Vec<String> {
+    let mut items = Vec::new();
+    for &line in continuation {
+        let t = line.trim();
+        if t == "-" {
+            items.push(String::new());
+        } else {
+            match t.strip_prefix("- ") {
+                Some(item) => items.push(item_scalar(item)),
+                None => {}
+            }
+        }
+        // A deeper line continues the item before it; this reader keeps the first line.
+    }
+    items
+}
+
+/// The first offset at or after `pos` that is not a space or a tab.
+#[total]
+fn skip_blanks(bytes: &[u8], pos: usize) -> usize
+    requires { pos ≤ length bytes.now }
+    ensures { (pos ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut at = pos;
+    while at < bytes.len() && (bytes[at] == b' ' || bytes[at] == b'\t') {
+        at += 1;
+    }
+    at
+}
+
+/// The first offset at or after `pos` that holds `,` or `]`, or the end.
+#[total]
+fn separator_from(bytes: &[u8], pos: usize) -> usize
+    requires { pos ≤ length bytes.now }
+    ensures { (pos ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut at = pos;
+    while at < bytes.len() && bytes[at] != b',' && bytes[at] != b']' {
+        at += 1;
+    }
+    at
+}
+
+#[total]
+fn flow_list(rest: &str, continuation: &[&str]) -> Value {
+    let mut text = String::from(rest);
+    for &line in continuation {
+        text.push(' ');
+        text.push_str(line.trim());
+    }
+    // `rest` starts with `[`, one byte.
+    let body = match text.get(1..) {
+        Some(body) => body,
+        None => "",
+    };
+    let mut items = Vec::new();
+    let mut pos = 0;
+    let bytes = body.as_bytes();
+    loop {
+        pos = skip_blanks(bytes, pos);
+        if pos >= bytes.len() || bytes[pos] == b']' {
+            break;
+        }
+        // `pos` is after an ASCII byte or at the start, so it is a character boundary.
+        let item_start = pos;
+        let tail = match body.get(pos..) {
+            Some(tail) => tail,
+            None => "",
+        };
+        let first = bytes[pos];
+        let item = if first == b'"' {
+            let (value, used) = double_quoted(tail);
+            pos += used;
+            value
+        } else if first == b'\'' {
+            let (value, used) = single_quoted(tail);
+            pos += used;
+            value
+        } else {
+            let end = separator_from(bytes, pos);
+            let value = match body.get(pos..end) {
+                Some(value) => String::from(value.trim()),
+                None => String::new(),
+            };
+            pos = end;
+            value
+        };
+        items.push(item);
+        // Skip to the separator.
+        pos = separator_from(bytes, pos);
+        if pos < bytes.len() && bytes[pos] == b',' {
+            pos += 1;
+        }
+        // Every item reads at least one byte: a quote, a `,`, or a plain byte. So this
+        // never changes `pos`; it shows the loop moves on.
+        if pos <= item_start {
+            pos = item_start + 1;
+        }
+    }
+    Value::List(items)
+}
+
+/// Whether a plain scalar may not start with `c`.
+#[total]
+fn not_plain_first(c: char) -> bool {
+    match c {
+        '"' | '\'' | '[' | ']' | '{' | '}' | '#' | '&' | '*' | '!' | '|' | '>' | '%' | '@' | '`'
+        | '-' | '?' | ':' | ',' | '~' => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn has_control(value: &str) -> bool {
+    for c in value.chars() {
+        if c.is_control() {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn reads_as_another_type(value: &str) -> bool {
+    for word in ["null", "true", "false", "yes", "no", "on", "off"] {
+        if value.eq_ignore_ascii_case(word) {
+            return true;
+        }
+    }
+    value.parse::<f64>().is_ok()
+}
+
+/// The lowercase hex digits of `code`, at least four of them.
+#[total]
+fn push_code(out: &mut String, code: u32) {
+    let text = format!("{:04x}", code);
+    out.push_str(&text);
+}
+
+/// Writes a scalar the way this reader, and any YAML reader, reads it back as the same
+/// string: plain when that is safe, double-quoted otherwise.
+#[total]
+pub fn write_scalar(value: &str) -> String {
+    let first_ok = match char_at(value, 0) {
+        Some(c) => !not_plain_first(c),
+        None => false,
+    };
+    let plain_safe = first_ok
+        && value == value.trim()
+        && !value.contains(": ")
+        && !value.contains(" #")
+        && !value.ends_with(':')
+        && !has_control(value)
+        && !reads_as_another_type(value);
+    if plain_safe {
+        return String::from(value);
+    }
+    let mut out = String::with_capacity(value.len().saturating_add(2));
+    out.push('"');
+    for c in value.chars() {
+        if c == '"' {
+            out.push_str("\\\"");
+        } else if c == '\\' {
+            out.push_str("\\\\");
+        } else if c == '\n' {
+            out.push_str("\\n");
+        } else if c == '\t' {
+            out.push_str("\\t");
+        } else if c == '\r' {
+            out.push_str("\\r");
+        } else if c.is_control() {
+            out.push_str("\\u");
+            push_code(&mut out, c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests;

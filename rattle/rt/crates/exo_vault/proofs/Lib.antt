@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Hex
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_vault_rt.crate.proofs.Hex use
+    encode-digit-of, prepend-step, unhex-bad-first, unhex-bad-second, unhex-odd
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (
+    auto, encode-digit-of, append-nil, append_assoc, drop_next, drop_of_length-le, prepend-step,
+    unhex-bad-first, unhex-bad-second, unhex-odd)

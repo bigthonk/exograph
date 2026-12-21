@@ -1,0 +1,30 @@
+-- The ranges that the calendar functions of src/date.rt work in, and what a parsed date
+-- holds.
+
+from RattleGenerated.Prelude use List, None, Option, Some, ℕ, ℤ, pos, ⊤, ◌-ℤ◌, ◌<◌, ◌≤◌, ◌≤ℤ◌
+
+-- Within 2^20 of year 0, either way.
+abbrev pub small_year : ℤ → Type 0
+small_year y = (pos 0 -ℤ pos 1048576 ≤ℤ y) × (y ≤ℤ pos 1048576)
+
+-- Within 2^47 days of 1970-01-01, either way: any `i64` Unix time divided by 86,400 is.
+abbrev pub small_days : ℤ → Type 0
+small_days d = (pos 0 -ℤ pos 140737488355328 ≤ℤ d) × (d ≤ℤ pos 140737488355328)
+
+-- Within 2^29 days of 1970-01-01, either way: the days of any year in `small_year`.
+abbrev pub small_count : ℤ → Type 0
+small_count d = (pos 0 -ℤ pos 536870912 ≤ℤ d) × (d ≤ℤ pos 536870912)
+
+abbrev pub valid_month : Option ℕ → Type 0
+valid_month None = ⊤
+valid_month (Some m) = (1 ≤ m) × (m ≤ 12)
+
+abbrev pub valid_day : Option ℕ → Option ℕ → Type 0
+valid_day _ None = ⊤
+valid_day None (Some _) = ⊥
+valid_day (Some _) (Some d) = (1 ≤ d) × (d ≤ 31)
+
+-- What `NoteDate::parse` gives: a year of four digits, a month of 1 to 12, a day of 1 to
+-- 31, and no day without a month.
+abbrev pub valid_date : ℕ → Option ℕ → Option ℕ → Type 0
+valid_date year month day = (year < 10000) × valid_month month × valid_day month day

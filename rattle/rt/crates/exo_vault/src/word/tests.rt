@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `word.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[test]
+
+#[unconfined]
+fn the_table_is_sorted_and_its_ranges_are_apart() {
+    let mut before = 0x7f;
+    for (first, last) in WORD_RANGES {
+        assert!(before < first && first <= last, "{first:#x}..{last:#x}");
+        before = last;
+    }
+    assert!(before <= 0x10ffff);
+}
+
+#[test]
+
+#[unconfined]
+fn word_characters() {
+    for c in ['a', 'Z', '0', '9', '_', 'é', 'ü', '日', 'ß', '٣', '\u{301}', '\u{200d}', '\u{203f}'] {
+        assert!(is_word_char(c), "{c:?}");
+    }
+    // `is_alphanumeric` is true of the first two and false of the marks above.
+    for c in ['²', '½', ' ', '-', '.', ')', '@', '\u{a0}', '\u{3000}', '–', '\u{7f}', '\u{10ffff}'] {
+        assert!(!is_word_char(c), "{c:?}");
+    }
+}

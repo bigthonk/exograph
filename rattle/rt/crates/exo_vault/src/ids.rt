@@ -1,0 +1,159 @@
+//! Git object ids (the reference's `util::Oid`), and the lowercase hex they are written
+//! in.
+//!
+//! The Rust-dialect twin takes `hex_encode` and `hex_decode` from `exo_hash`. Those
+//! carry no contract (a `.rs` crate cannot), so calling them would make every caller
+//! unconfined and leave the round trip unprovable; the twelve lines of hex are written
+//! here instead, with their specs in `specs/Hex.antt`.
+
+use std::fmt;
+
+/// The lowercase digit of a nibble.
+#[total]
+fn digit(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ specs.digit n }
+{
+    if n < 10 { n + 48 } else { n + 87 }
+}
+
+/// Lowercase hex of `bytes`: two digits a byte, high nibble first.
+#[total]
+pub fn hex_encode(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex bytes.now }
+{
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        out.push(digit(b / 16) as char);
+        out.push(digit(b % 16) as char);
+    }
+    out
+}
+
+/// The value of one lowercase hex digit. `None` for anything but `0-9a-f`.
+#[total]
+pub fn hex_val(c: u8) -> Option<u8>
+    ensures { result ≡ specs.val c }
+    ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+{
+    if c >= 48 && c <= 57 {
+        Some(c - 48)
+    } else if c >= 97 && c <= 102 {
+        Some(c - 87)
+    } else {
+        None
+    }
+}
+
+/// Bytes of a lowercase hex string. `None` when the length is odd or a character is not
+/// one of `0-9a-f`.
+#[total]
+pub fn hex_decode(hex: &str) -> Option<Vec<u8>>
+    ensures { result ≡ specs.unhex hex.now }
+{
+    let h = hex.as_bytes();
+    if h.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(h.len() / 2);
+    let mut i = 0;
+    while i < h.len() / 2 {
+        let high = match hex_val(h[2 * i]) {
+            Some(v) => v,
+            None => return None,
+        };
+        let low = match hex_val(h[2 * i + 1]) {
+            Some(v) => v,
+            None => return None,
+        };
+        out.push(high * 16 + low);
+        i += 1;
+    }
+    Some(out)
+}
+
+/// True when `s` is not empty and holds only `0-9a-f`.
+#[total]
+pub fn is_lower_hex(s: &str) -> bool
+    ensures { result ≡ specs.is_lower_hex s.now }
+{
+    let h = s.as_bytes();
+    if h.len() == 0 {
+        return false;
+    }
+    for &c in h {
+        if hex_val(c).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+/// A git object id: 20 bytes (SHA-1) or 32 bytes (SHA-256).
+///
+/// Contract section 0: full lowercase hex in tool calls and vault text.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Oid {
+    len: u8,
+    bytes: [u8; 32],
+}
+
+impl Oid {
+    /// From raw bytes. `None` unless there are exactly 20 or 32 of them.
+    #[total]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Oid> {
+        let n = bytes.len();
+        if n != 20 && n != 32 {
+            return None;
+        }
+        let mut buf = [0u8; 32];
+        for i in 0..n {
+            buf[i] = bytes[i];
+        }
+        Some(Oid { len: n as u8, bytes: buf })
+    }
+
+    /// From full lowercase hex: 40 or 64 digits. `None` for anything else, including
+    /// abbreviations.
+    #[total]
+    pub fn from_hex(hex: &str) -> Option<Oid> {
+        if hex.len() != 40 && hex.len() != 64 {
+            return None;
+        }
+        let bytes = hex_decode(hex)?;
+        Oid::from_bytes(&bytes)
+    }
+
+    /// The raw bytes, 20 or 32 of them.
+    #[total]
+    pub fn as_bytes(&self) -> &[u8] {
+        if self.len == 20 {
+            &self.bytes[..20]
+        } else {
+            &self.bytes
+        }
+    }
+
+    /// Full lowercase hex.
+    #[total]
+    pub fn to_hex(&self) -> String {
+        hex_encode(self.as_bytes())
+    }
+}
+
+impl fmt::Display for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl fmt::Debug for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Oid(")?;
+        f.write_str(&self.to_hex())?;
+        f.write_str(")")
+    }
+}
+
+#[cfg(test)]
+mod tests;

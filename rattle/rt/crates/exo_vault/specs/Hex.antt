@@ -1,0 +1,51 @@
+-- Lowercase hex, the twins of the hex functions of src/ids.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌+◌, ◌-◌, ◌++◌,
+    ◌/◌, ◌∷◌
+
+-- The lowercase digit of a nibble: `0-9` are 48 to 57, `a-f` are 97 to 102.
+abbrev pub digit : ℕ → ℕ
+digit n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- Two digits a byte, high nibble first.
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (b ∷ rest) = digit (b / 16) ∷ digit (b % 16) ∷ hex rest
+
+-- The value of a lowercase digit.
+abbrev pub val : ℕ → Option ℕ
+val c = cond (leb 48 c && leb c 57) (Some (c - 48)) (cond (leb 97 c && leb c 102) (Some (c - 87)) None)
+
+-- `Some (b ∷ rest)` if both digits and the rest are there.
+abbrev pub cons_byte : Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+cons_byte None _ _ = None
+cons_byte (Some _) None _ = None
+cons_byte (Some _) (Some _) None = None
+cons_byte (Some high) (Some low) (Some rest) = Some ((high * 16 + low) ∷ rest)
+
+-- The bytes of a lowercase hex text, or `None` for an odd length or a character that is
+-- not one of `0-9a-f`.
+abbrev pub unhex : List ℕ → Option (List ℕ)
+unhex [] = Some []
+unhex (_ ∷ []) = None
+unhex (high ∷ low ∷ rest) = cons_byte (val high) (val low) (unhex rest)
+
+-- Whether a character is a lowercase digit, that is whether `val` gives a value.
+abbrev pub is_digit : ℕ → Bool
+is_digit c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (c ∷ rest) = is_digit c && all_digits rest
+
+-- Not empty, and every character is a lowercase digit.
+abbrev pub is_lower_hex : List ℕ → Bool
+is_lower_hex [] = false
+is_lower_hex (c ∷ rest) = all_digits (c ∷ rest)
+
+-- `Some (out ++ rest)` for `Some rest`: what a decoder that has written `out` gives.
+abbrev pub prepend : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend out (Some rest) = Some (out ++ rest)

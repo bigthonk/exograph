@@ -1,0 +1,778 @@
+//! `code://` anchors (contract 4.3): writing the canonical form, and reading one back.
+//!
+//! ```text
+//! code://<repository id>/<path>[#<fragment>]@<commit>      a file, a symbol or a line span
+//! code://<repository id>@<commit>                          a whole commit
+//! ```
+//!
+//! This is the one implementation of the rule. The vault reads anchors out of note
+//! lines and out of the write log with [`parse`]; the server writes them into the
+//! read-set of every write (contract 5.2) with [`format_loc`] and [`format_commit`], and
+//! reads the `anchor` argument of `read` with [`parse`].
+//!
+//! Percent-encoding, as the contract states it: whitespace and `%` are encoded
+//! everywhere, and `#` inside the repository id and the path. Nothing else is. A
+//! character is encoded as the bytes of its UTF-8 form, each as `%` and two uppercase
+//! hex digits.
+
+use crate::ids::Oid;
+use crate::model::{Anchor, CodeLoc, Fragment};
+use crate::scan::is_lower_hex_byte;
+use crate::text::{find_bytes, find_whitespace};
+
+/// The scheme every anchor starts with.
+pub const SCHEME: &str = "code://";
+
+/// The fewest hex digits a commit may have when an anchor is read.
+const MIN_COMMIT_DIGITS: usize = 7;
+/// The most: a full SHA-256 id.
+const MAX_COMMIT_DIGITS: usize = 64;
+
+/// The uppercase hex digit of a nibble.
+#[total]
+fn upper_digit(n: u8) -> char
+    requires { n < 16 }
+{
+    if n < 10 { (n + 48) as char } else { (n + 55) as char }
+}
+
+#[total]
+fn encode_into(text: &str, encode_hash: bool, out: &mut String) {
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch == '%' || (encode_hash && ch == '#') {
+            let mut buffer = [0u8; 4];
+            let encoded = ch.encode_utf8(&mut buffer);
+            for &byte in encoded.as_bytes() {
+                out.push('%');
+                out.push(upper_digit(byte / 16));
+                out.push(upper_digit(byte % 16));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+/// The value of a hex digit in either case.
+#[total]
+fn hex_digit(b: u8) -> Option<u8>
+    ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+{
+    if b >= b'0' && b <= b'9' {
+        Some(b - b'0')
+    } else if b >= b'a' && b <= b'f' {
+        Some(b - b'a' + 10)
+    } else if b >= b'A' && b <= b'F' {
+        Some(b - b'A' + 10)
+    } else {
+        None
+    }
+}
+
+/// The byte that the escape at `i` of `bytes` stands for, when `bytes[i]` is a `%`
+/// followed by two hex digits and at least one more byte. (An escape that ends the text
+/// stands for itself; an anchor's text never ends with one, since the commit follows.)
+#[total]
+fn escape_at(bytes: &[u8], i: usize) -> Option<u8>
+    requires { i < length bytes.now }
+    ensures { (b : ℕ) → result ≡ Some b → i + 3 ≤ length bytes.now }
+{
+    if bytes[i] != b'%' || i + 2 >= bytes.len() {
+        return None;
+    }
+    let high = hex_digit(bytes[i + 1])?;
+    let low = hex_digit(bytes[i + 2])?;
+    Some(high * 16 + low)
+}
+
+/// Reverses [`encode_into`]. A `%` that is not followed by two hex digits stands for
+/// itself. `None` when the decoded bytes are not UTF-8.
+#[total]
+fn decode(text: &str) -> Option<String> {
+    match String::from_utf8(decode_bytes(text)) {
+        Ok(decoded) => Some(decoded),
+        Err(_) => None,
+    }
+}
+
+/// The bytes [`decode`] reads `text` as.
+#[total]
+fn decode_bytes(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match escape_at(bytes, i) {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// [`decode_bytes`], and for every `#` of `text` (a `#` always stands for itself) its
+/// offset in `text` plus `base`, and its offset in the decoded bytes.
+#[total]
+fn decode_with_hashes(text: &str, base: usize) -> (Vec<u8>, Vec<(usize, usize)>)
+    requires { base + length text.now ≤ 18446744073709551615 }
+{
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut hashes = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match escape_at(bytes, i) {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                if bytes[i] == b'#' {
+                    hashes.push((base + i, out.len()));
+                }
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    (out, hashes)
+}
+
+#[total]
+fn all_digits(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    for &b in s.as_bytes() {
+        if !(b >= b'0' && b <= b'9') {
+            return false;
+        }
+    }
+    true
+}
+
+/// The number that a run of ASCII digits spells. `None` when `digits` is empty, holds
+/// anything else, or spells more than a `u32` holds.
+#[total]
+fn number(digits: &str) -> Option<u32> {
+    if !all_digits(digits) {
+        return None;
+    }
+    let mut value = 0u32;
+    for &b in digits.as_bytes() {
+        if !(b >= b'0' && b <= b'9') {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+    }
+    Some(value)
+}
+
+/// `Some((first, last))` when `fragment` has the form of a line span: `L10` or `L10-L42`.
+#[total]
+fn line_span(fragment: &str) -> Option<(u32, u32)> {
+    let rest = fragment.strip_prefix('L')?;
+    match rest.split_once("-L") {
+        Some((first, last)) => Some((number(first)?, number(last)?)),
+        None => {
+            let line = number(rest)?;
+            Some((line, line))
+        }
+    }
+}
+
+/// True when `fragment` starts like a line span, whether or not its numbers are usable.
+#[total]
+fn looks_like_line_span(fragment: &str) -> bool {
+    match fragment.strip_prefix('L') {
+        None => false,
+        Some(rest) => match rest.split_once("-L") {
+            Some((first, last)) => all_digits(first) && all_digits(last),
+            None => all_digits(rest),
+        },
+    }
+}
+
+#[total]
+fn write_lines(first: u32, last: u32, out: &mut String) {
+    out.push('L');
+    out.push_str(&first.to_string());
+    if first != last {
+        out.push_str("-L");
+        out.push_str(&last.to_string());
+    }
+}
+
+#[total]
+fn write_fragment(fragment: &Fragment, out: &mut String) {
+    out.push('#');
+    match fragment {
+        Fragment::Lines(first, last) => write_lines(*first, *last, out),
+        Fragment::Symbol(name) => {
+            let mut encoded = String::new();
+            encode_into(name, false, &mut encoded);
+            // A symbol whose name reads as a line span ("L10") would come back as one.
+            // Its first letter is encoded, which a reader undoes after it has decided
+            // that the fragment is not a line span.
+            if looks_like_line_span(&encoded) {
+                out.push_str("%4C");
+                match encoded.get(1..) {
+                    Some(tail) => out.push_str(tail),
+                    None => {}
+                }
+            } else {
+                out.push_str(&encoded);
+            }
+        }
+    }
+}
+
+impl Fragment {
+    /// The fragment as `link.fragment` stores it: `L10-L42`, `L10`, or the qualified
+    /// name, not encoded.
+    #[total]
+    pub fn as_text(&self) -> String {
+        match self {
+            Fragment::Lines(first, last) => {
+                let mut out = String::new();
+                write_lines(*first, *last, &mut out);
+                out
+            }
+            Fragment::Symbol(name) => name.clone(),
+        }
+    }
+
+    /// Reads the stored form back: a usable line span is a line span, anything else is
+    /// a symbol name. (A symbol that is itself named like a line span, such as `L10`,
+    /// therefore reads back as that span: the column has no way to tell them apart.)
+    #[total]
+    pub fn from_text(text: &str) -> Fragment {
+        match line_span(text) {
+            Some((first, last)) => {
+                if first >= 1 && first <= last {
+                    return Fragment::Lines(first, last);
+                }
+            }
+            None => {}
+        }
+        Fragment::Symbol(String::from(text))
+    }
+}
+
+/// The canonical anchor from its parts, with the commit as text (it may be an
+/// abbreviation someone wrote). An empty `path` gives a whole-commit anchor, which has
+/// no fragment.
+#[total]
+pub fn format_parts(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &str) -> String {
+    let mut out = String::from(SCHEME);
+    encode_into(repo, true, &mut out);
+    if !path.is_empty() {
+        out.push('/');
+        encode_into(path, true, &mut out);
+        match fragment {
+            Some(fragment) => write_fragment(fragment, &mut out),
+            None => {}
+        }
+    }
+    out.push('@');
+    out.push_str(commit);
+    out
+}
+
+/// The canonical anchor of a file, a symbol or a line span at a commit.
+#[total]
+pub fn format_code(repo: &str, path: &str, fragment: Option<&Fragment>, commit: &Oid) -> String {
+    format_parts(repo, path, fragment, &commit.to_hex())
+}
+
+/// The canonical anchor of a whole commit: `code://<repository id>@<commit>`.
+#[total]
+pub fn format_commit(repo: &str, commit: &Oid) -> String {
+    format_parts(repo, "", None, &commit.to_hex())
+}
+
+/// The canonical anchor of a location a tool served, at the granularity it was served
+/// (contract 5.2): the symbol when the location names one, else the line span when it
+/// has one, else the file.
+#[total]
+pub fn format_loc(loc: &CodeLoc) -> String {
+    let mut fragment = None;
+    match loc.lines {
+        Some([first, last]) => fragment = Some(Fragment::Lines(first, last)),
+        None => {}
+    }
+    match &loc.symbol {
+        Some(symbol) => {
+            if !symbol.is_empty() {
+                fragment = Some(Fragment::Symbol(symbol.clone()));
+            }
+        }
+        None => {}
+    }
+    format_code(&loc.repo, &loc.path, fragment.as_ref(), &loc.commit)
+}
+
+/// The canonical text of a parsed anchor, with the commit as it was written.
+#[total]
+pub fn format_anchor(anchor: &Anchor) -> String {
+    format_parts(
+        &anchor.repo,
+        &anchor.path,
+        anchor.fragment.as_ref(),
+        &anchor.commit,
+    )
+}
+
+/// The last `@` of `token` that is followed by at least seven lowercase hex digits:
+/// its position and the length of the run of digits.
+#[total]
+fn commit_marker(token: &str) -> Option<(usize, usize)>
+    ensures { (m : _) → result ≡ Some m → (7 ≤ m.1) × (m.0 + 1 + m.1 ≤ length token.now) }
+{
+    let bytes = token.as_bytes();
+    let mut at = bytes.len();
+    // The run of digits that starts at `at`, the offset last looked at. An `@` is not
+    // a digit, so the run after an `@` is the one counted since.
+    let mut digits = 0;
+    while at > 0 {
+        at -= 1;
+        if bytes[at] == b'@' {
+            if digits >= MIN_COMMIT_DIGITS {
+                return Some((at, digits));
+            }
+            digits = 0;
+        } else if is_lower_hex_byte(bytes[at]) {
+            digits += 1;
+        } else {
+            digits = 0;
+        }
+    }
+    None
+}
+
+/// Reads one anchor from the start of `text` (contract 4.3). `repo_ids` are the
+/// configured repository ids.
+///
+/// The anchor's token ends at the first whitespace. Inside it the commit is the run of
+/// hex digits after the last `@` that is followed by at least seven of them, and the
+/// anchor ends with that run, so a `)` or `.` after it is not part of the anchor. The
+/// fragment starts at the first `#`. The repository id is the longest configured id that
+/// the rest starts with, whole segments only; when none does, the first three segments
+/// are taken and [`Anchor::repo_known`] is false.
+///
+/// `None` when `text` does not start with a well-formed anchor: no `code://`, no commit,
+/// a commit longer than 64 digits, an empty segment in the repository id or the path
+/// (`a//b`, or a `/` with no path after it), a fragment without a path, an empty
+/// fragment, a line span whose first line is 0 or after its last, or bytes that are not
+/// UTF-8 once decoded. A fragment that has the form of a line span is one: a symbol
+/// whose name has that form is written with its first letter encoded (`%4C10`).
+#[total]
+pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
+    ensures { (a : _) → result ≡ Some a → (7 ≤ length a.commit) × (length a.commit ≤ 64) }
+    ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
+{
+    let rest = text.strip_prefix(SCHEME)?;
+    let token_end = match find_whitespace(rest) {
+        Some(end) => end,
+        None => rest.len(),
+    };
+    let token = rest.get(..token_end)?;
+    let (at, digits) = commit_marker(token)?;
+    if digits > MAX_COMMIT_DIGITS {
+        return None;
+    }
+    let body = token.get(..at)?;
+    let (location, fragment) = match body.split_once('#') {
+        Some((location, fragment)) => (location, Some(fragment)),
+        None => (body, None),
+    };
+    let (repo, repo_known, path) = place_of(location, repo_ids)?;
+    let fragment = match fragment {
+        None => None,
+        Some(raw) => {
+            if path.is_empty() {
+                return None;
+            }
+            Some(fragment_of(raw)?)
+        }
+    };
+    let mut raw = String::from(SCHEME);
+    raw.push_str(token.get(..at + 1 + digits)?);
+    let commit = String::from(token.get(at + 1..at + 1 + digits)?);
+    Some(Anchor {
+        raw,
+        repo,
+        repo_known,
+        path,
+        fragment,
+        commit,
+    })
+}
+
+/// True when a `/`-separated text has an empty segment: it is empty, starts or ends
+/// with `/`, or holds `//`.
+#[total]
+fn has_empty_segment(location: &str) -> bool {
+    let mut segment_start = true;
+    for &b in location.as_bytes() {
+        if b == b'/' {
+            if segment_start {
+                return true;
+            }
+            segment_start = true;
+        } else {
+            segment_start = false;
+        }
+    }
+    segment_start
+}
+
+#[total]
+fn without_leading_slashes(s: &str) -> &str {
+    s.trim_start_matches('/')
+}
+
+/// The end of the third `/`-separated segment of `bytes`, or its length when it has
+/// fewer.
+#[total]
+fn third_segment_end(bytes: &[u8]) -> usize
+    ensures { result ≤ length bytes.now }
+{
+    let mut slashes = 0usize;
+    for i in 0..bytes.len() {
+        if bytes[i] == b'/' {
+            slashes += 1;
+            if slashes == 3 {
+                return i;
+            }
+        }
+    }
+    bytes.len()
+}
+
+/// The repository id, whether it is a configured one, and the path of an anchor, read
+/// from the raw text between `code://` and the fragment or the commit. `None` when they
+/// are not well-formed.
+#[total]
+fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)> {
+    let location = decode(location)?;
+    if has_empty_segment(&location) {
+        return None;
+    }
+
+    // The longest configured id that the location starts with, whole segments only,
+    // and what follows it.
+    let mut known: Option<(&str, &str)> = None;
+    for &id in repo_ids {
+        if id.is_empty() {
+            continue;
+        }
+        match location.strip_prefix(id) {
+            Some(after) => {
+                if after.is_empty() || after.starts_with('/') {
+                    let longer = match known {
+                        Some((best, _)) => id.len() >= best.len(),
+                        None => true,
+                    };
+                    if longer {
+                        known = Some((id, after));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    match known {
+        Some((id, after)) => Some((String::from(id), true, String::from(without_leading_slashes(after)))),
+        None => {
+            // The end of the third segment, or of the text when it has fewer.
+            let end = third_segment_end(location.as_bytes());
+            let repo = location.get(..end)?;
+            if repo.is_empty() {
+                return None;
+            }
+            let path = String::from(without_leading_slashes(location.get(end..)?));
+            Some((String::from(repo), false, path))
+        }
+    }
+}
+
+/// The fragment of an anchor whose path is not empty, read from the raw text between
+/// the `#` and the commit. `None` when it is not well-formed.
+#[total]
+fn fragment_of(raw: &str) -> Option<Fragment> {
+    if raw.is_empty() {
+        return None;
+    }
+    if looks_like_line_span(raw) {
+        let (first, last) = line_span(raw)?;
+        if first == 0 || first > last {
+            return None;
+        }
+        return Some(Fragment::Lines(first, last));
+    }
+    Some(Fragment::Symbol(decode(raw)?))
+}
+
+/// Reads the anchors of one line, at the `code://` positions its caller asks about, in
+/// increasing order. [`LineAnchors::at`] answers what [`parse`] answers for the text from
+/// that position, but what the answers have in common is found once: where the token
+/// ends, its commit, the next `#` and `//`, and what the fragments ending at the commit
+/// decode to. Calling [`parse`] at every `code://` reads the rest of the token each
+/// time, so a token of n of them costs n times its length; this costs about its length.
+#[derive(Drop)]
+pub struct LineAnchors<'a> {
+    line: &'a str,
+    repo_ids: &'a [&'a str],
+    /// The end of the token last read (its first whitespace, or the end of the line),
+    /// and its commit marker as [`commit_marker`] finds it, at offsets in the line.
+    token_end: usize,
+    marker: Option<(usize, usize)>,
+    /// The first `#` and the first `//` at or after where they were last looked for,
+    /// within the token; the token's end when it has none.
+    hash: usize,
+    slashes: usize,
+    /// What fragments ending at the token's commit read as, once one is asked for.
+    fragments: Option<Fragments>,
+}
+
+/// The fragments of one token: those that end at its commit and start after a `#` at or
+/// after the first one asked about.
+#[derive(Drop)]
+struct Fragments {
+    /// Where the run of `0`-`9`, `L` and `-` that ends at the commit starts. Only a
+    /// fragment inside it can have the form of a line span.
+    plain_from: usize,
+    /// Each `#` of the fragments, in order: its offset in the line and in the decoded
+    /// bytes. A `#` always stands for itself, so the decoded bytes of a fragment that
+    /// starts after it are those after its own.
+    hashes: Vec<(usize, usize)>,
+    /// For each offset in the decoded bytes, and their end, whether the bytes from there
+    /// to the end are UTF-8.
+    utf8_from: Vec<bool>,
+}
+
+/// The length that the first byte of a UTF-8 character announces; 0 for a byte that
+/// starts none.
+#[total]
+fn announced_len(first: u8) -> usize
+    ensures { result ≤ 4 }
+{
+    if first <= 0x7f {
+        1
+    } else if first >= 0xc2 && first <= 0xdf {
+        2
+    } else if first >= 0xe0 && first <= 0xef {
+        3
+    } else if first >= 0xf0 && first <= 0xf4 {
+        4
+    } else {
+        0
+    }
+}
+
+/// Where the run of `0`-`9`, `L` and `-` that ends `raw` starts, plus `from`.
+#[total]
+fn plain_start(raw: &[u8], from: usize) -> usize
+    requires { from + length raw.now ≤ 18446744073709551615 }
+{
+    let mut i = raw.len();
+    while i > 0 {
+        let b = raw[i - 1];
+        if !((b >= b'0' && b <= b'9') || b == b'L' || b == b'-') {
+            return from + i;
+        }
+        i -= 1;
+    }
+    from
+}
+
+/// For each offset in `decoded`, and its end, whether the bytes from there to the end
+/// are UTF-8.
+#[total]
+fn utf8_suffixes(decoded: &[u8]) -> Vec<bool>
+    ensures { length result ≡ length decoded.now + 1 }
+{
+    let n = decoded.len();
+    let mut utf8_from = vec![false; n + 1];
+    utf8_from[n] = true;
+    let mut j = n;
+    while j > 0 {
+        j -= 1;
+        let len = announced_len(decoded[j]);
+        let ok = len > 0
+            && j + len <= n
+            && std::str::from_utf8(&decoded[j..j + len]).is_ok()
+            && utf8_from[j + len];
+        utf8_from[j] = ok;
+    }
+    utf8_from
+}
+
+impl Fragments {
+    /// Reads the fragments of `line[from..at]`, where `line[from - 1]` is a `#` and
+    /// `at` is the token's commit marker.
+    #[total]
+    fn read(line: &str, from: usize, at: usize) -> Option<Fragments>
+        requires { 1 ≤ from }
+    {
+        let raw = line.get(from..at)?.as_bytes();
+        let plain_from = plain_start(raw, from);
+        let (decoded, hashes) = decode_with_hashes(line.get(from - 1..at)?, from - 1);
+        let utf8_from = utf8_suffixes(&decoded);
+        Some(Fragments {
+            plain_from,
+            hashes,
+            utf8_from,
+        })
+    }
+
+    /// Whether the fragment that starts after the `#` at `hash` decodes to UTF-8, when
+    /// that `#` is one of these fragments'.
+    #[total]
+    fn is_utf8_after(&self, hash: usize) -> Option<bool> {
+        let mut low = 0usize;
+        let mut high = self.hashes.len();
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let (offset, decoded_offset) = self.hashes[middle];
+            if offset < hash {
+                low = middle + 1;
+            } else if offset > hash {
+                high = middle;
+            } else {
+                return match self.utf8_from.get(decoded_offset.saturating_add(1)) {
+                    Some(&ok) => Some(ok),
+                    None => None,
+                };
+            }
+        }
+        None
+    }
+}
+
+impl<'a> LineAnchors<'a> {
+    #[total]
+    pub fn new(line: &'a str, repo_ids: &'a [&'a str]) -> Self {
+        LineAnchors {
+            line,
+            repo_ids,
+            token_end: 0,
+            marker: None,
+            hash: 0,
+            slashes: 0,
+            fragments: None,
+        }
+    }
+
+    /// The anchor that starts at `pos`, where the line holds `code://`: what
+    /// [`parse`]`(&line[pos..])` answers. Each call must ask about a later position than
+    /// the call before. `None` also when `pos` is not an offset of the line.
+    #[total]
+    pub fn at(&mut self, pos: usize) -> Option<Anchor> {
+        let line = self.line;
+        if !line.get(pos..)?.starts_with(SCHEME) {
+            return None;
+        }
+        let start = pos.checked_add(SCHEME.len())?;
+        if start > self.token_end {
+            // A new token: the last one ended before this one starts.
+            let rest = line.get(start..)?;
+            let token_len = match find_whitespace(rest) {
+                Some(end) => end,
+                None => rest.len(),
+            };
+            self.token_end = start.checked_add(token_len)?;
+            self.marker = match commit_marker(line.get(start..self.token_end)?) {
+                Some((at, digits)) => Some((start.checked_add(at)?, digits)),
+                None => None,
+            };
+            self.fragments = None;
+        }
+        // The last marker of the token from an earlier start is the last of this one
+        // when it comes after this start, and this one has none when it does not.
+        let (at, digits) = self.marker?;
+        if at < start {
+            return None;
+        }
+        if digits > MAX_COMMIT_DIGITS {
+            return None;
+        }
+        let token_bytes = line.as_bytes().get(..self.token_end)?;
+        if self.hash < start {
+            self.hash = match find_bytes(token_bytes, b"#", start) {
+                Some(found) => found,
+                None => self.token_end,
+            };
+        }
+        if self.slashes < start {
+            self.slashes = match find_bytes(token_bytes, b"//", start) {
+                Some(found) => found,
+                None => self.token_end,
+            };
+        }
+        let location_end = if self.hash < at { self.hash } else { at };
+        // A `//` stands for itself when decoded, so it makes an empty segment. This also
+        // keeps the location read below shorter than the gap to the next `code://`.
+        if self.slashes.saturating_add(2) <= location_end {
+            return None;
+        }
+        let (repo, repo_known, path) = place_of(line.get(start..location_end)?, self.repo_ids)?;
+        let fragment = if self.hash < at {
+            if path.is_empty() {
+                return None;
+            }
+            let from = self.hash + 1;
+            Some(self.fragment(from, at)?)
+        } else {
+            None
+        };
+        let end = at.checked_add(1)?.checked_add(digits)?;
+        let mut raw = String::from(SCHEME);
+        raw.push_str(line.get(start..end)?);
+        let commit = String::from(line.get(at + 1..end)?);
+        Some(Anchor {
+            raw,
+            repo,
+            repo_known,
+            path,
+            fragment,
+            commit,
+        })
+    }
+
+    /// [`fragment_of`] the text from `from`, just after a `#`, to the commit at `at`.
+    #[total]
+    fn fragment(&mut self, from: usize, at: usize) -> Option<Fragment>
+        requires { 1 ≤ from }
+    {
+        let raw = self.line.get(from..at)?;
+        if raw.is_empty() {
+            return None;
+        }
+        if self.fragments.is_none() {
+            self.fragments = Some(Fragments::read(self.line, from, at)?);
+        }
+        let fragments = self.fragments.as_ref()?;
+        if from >= fragments.plain_from {
+            // It may be a line span: read it as `parse` does, which costs no more than
+            // the run, and only one fragment of a token can start inside it.
+            return fragment_of(raw);
+        }
+        // Not a line span, so a symbol when its decoded bytes are UTF-8.
+        match fragments.is_utf8_after(from - 1) {
+            Some(true) => Some(Fragment::Symbol(decode(raw)?)),
+            Some(false) => None,
+            None => fragment_of(raw),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

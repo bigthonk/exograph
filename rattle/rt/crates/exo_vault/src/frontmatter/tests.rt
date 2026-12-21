@@ -1,0 +1,415 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `frontmatter.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[unconfined]
+fn fm(text: &str) -> Frontmatter {
+    let lines: Vec<&str> = text.lines().collect();
+    parse(&lines)
+}
+
+#[unconfined]
+fn scalar(text: &str, key: &str) -> Option<String> {
+    fm(text).text(key)
+}
+
+#[test]
+
+#[unconfined]
+fn the_contract_example() {
+    let f = fm(
+        "---\ntitle: Pricing\ntype: project\nderived: true\nauthor: claude-code\ncreated: 2026-11-30\n---\n# Pricing\n",
+    );
+    assert_eq!(f.lines, 7);
+    assert_eq!(f.text("title").as_deref(), Some("Pricing"));
+    assert_eq!(f.text("type").as_deref(), Some("project"));
+    assert_eq!(f.text("author").as_deref(), Some("claude-code"));
+    assert_eq!(f.text("created").as_deref(), Some("2026-11-30"));
+    assert_eq!(f.text("derived").as_deref(), Some("true"));
+    assert_eq!(f.text("missing"), None);
+}
+
+#[test]
+
+#[unconfined]
+fn no_frontmatter() {
+    assert_eq!(fm("# Title\n\ntext\n"), Frontmatter::empty());
+    assert_eq!(fm(""), Frontmatter::empty());
+    assert_eq!(
+        fm("---\ntitle: never closed\n"),
+        Frontmatter::empty(),
+        "an unclosed block is body text"
+    );
+    assert_eq!(fm("--- \ntitle: A\n---\n").lines, 3);
+    assert_eq!(
+        fm("\u{feff}---\ntitle: A\n...\n").text("title").as_deref(),
+        Some("A")
+    );
+    assert_eq!(fm("---\n---\n").lines, 2);
+    assert_eq!(fm(" ---\ntitle: A\n---\n").lines, 0);
+}
+
+#[test]
+
+#[unconfined]
+fn plain_scalars() {
+    assert_eq!(
+        scalar("---\ntitle: Pricing review 2026-11-28\n---", "title").as_deref(),
+        Some("Pricing review 2026-11-28")
+    );
+    assert_eq!(
+        scalar("---\ntitle:   spaced out   \n---", "title").as_deref(),
+        Some("spaced out")
+    );
+    assert_eq!(
+        scalar("---\ntitle: a # comment\n---", "title").as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        scalar("---\ntitle: C#: the language\n---", "title").as_deref(),
+        Some("C#: the language")
+    );
+    assert_eq!(
+        scalar("---\ntitle: http://example.test/a\n---", "title").as_deref(),
+        Some("http://example.test/a")
+    );
+    assert_eq!(scalar("---\ntitle:\n---", "title"), None);
+    assert_eq!(scalar("---\ntitle: ~\n---", "title"), None);
+    assert_eq!(scalar("---\ntitle: null\n---", "title"), None);
+    assert_eq!(scalar("---\ntitle: # nothing\n---", "title"), None);
+    assert_eq!(
+        scalar("---\ntitle: 2026\n---", "title").as_deref(),
+        Some("2026")
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn wrapped_plain_scalars() {
+    let text = "---\ntitle: A long title that the\n  writer wrapped onto\n  three lines\ntype: note\n---";
+    assert_eq!(
+        scalar(text, "title").as_deref(),
+        Some("A long title that the writer wrapped onto three lines")
+    );
+    assert_eq!(scalar(text, "type").as_deref(), Some("note"));
+    assert_eq!(
+        scalar(
+            "---\ntitle:\n  Starts on the next line\ntype: x\n---",
+            "title"
+        )
+        .as_deref(),
+        Some("Starts on the next line")
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn single_quoted_scalars() {
+    assert_eq!(
+        scalar("---\ntitle: 'It''s quoted: yes'\n---", "title").as_deref(),
+        Some("It's quoted: yes")
+    );
+    assert_eq!(
+        scalar(
+            "---\ntitle: 'wrapped onto\n  a second line'\nauthor: alex\n---",
+            "title"
+        )
+        .as_deref(),
+        Some("wrapped onto a second line")
+    );
+    assert_eq!(scalar("---\ntitle: ''\n---", "title"), None);
+    assert_eq!(
+        scalar("---\ntitle: 'null'\n---", "title").as_deref(),
+        Some("null"),
+        "a quoted null is a string"
+    );
+    assert_eq!(
+        scalar("---\ntitle: 'never closed\n---", "title").as_deref(),
+        Some("never closed")
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn double_quoted_scalars() {
+    assert_eq!(
+        scalar(
+            r#"---
+title: "Say \"hi\" \\ there: now"
+---"#,
+            "title"
+        )
+        .as_deref(),
+        Some(r#"Say "hi" \ there: now"#)
+    );
+    assert_eq!(
+        scalar(
+            "---\ntitle: \"wrapped onto\n  a second line\"\ntype: t\n---",
+            "title"
+        )
+        .as_deref(),
+        Some("wrapped onto a second line")
+    );
+    assert_eq!(
+        scalar("---\ntitle: \"joined\\\n  up\"\n---", "title").as_deref(),
+        Some("joinedup")
+    );
+    assert_eq!(
+        scalar(
+            r#"---
+title: "caf\u00e9 \x41 \U0001F600 tab\there"
+---"#,
+            "title"
+        )
+        .as_deref(),
+        Some("caf\u{e9} A \u{1F600} tab here")
+    );
+    assert_eq!(
+        scalar("---\ntitle: \"# not a comment\"\n---", "title").as_deref(),
+        Some("# not a comment")
+    );
+    assert_eq!(
+        scalar("---\ntitle: \"bad \\xZZ escape\"\n---", "title").as_deref(),
+        Some("bad \\xZZ escape")
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn block_scalars() {
+    assert_eq!(
+        scalar(
+            "---\ntitle: >-\n  folded over\n  two lines\ntype: t\n---",
+            "title"
+        )
+        .as_deref(),
+        Some("folded over two lines")
+    );
+    let f = fm("---\nsummary: |\n  line one\n  line two\ntitle: T\n---");
+    assert_eq!(
+        f.values.get("summary"),
+        Some(&Value::Scalar("line one\nline two".into()))
+    );
+    assert_eq!(f.text("summary").as_deref(), Some("line one line two"));
+    assert_eq!(f.text("title").as_deref(), Some("T"));
+}
+
+#[test]
+
+#[unconfined]
+fn both_list_forms() {
+    let f = fm(
+        "---\ntags: [pricing, \"two words\", 'it''s', last]\naliases:\n  - One\n  - \"Two: second\"\npeople:\n- alex\n- sam\ntitle: After the lists\nempty: []\n---",
+    );
+    assert_eq!(
+        f.values.get("tags"),
+        Some(&Value::List(vec![
+            "pricing".into(),
+            "two words".into(),
+            "it's".into(),
+            "last".into()
+        ]))
+    );
+    assert_eq!(
+        f.values.get("aliases"),
+        Some(&Value::List(vec!["One".into(), "Two: second".into()]))
+    );
+    assert_eq!(
+        f.values.get("people"),
+        Some(&Value::List(vec!["alex".into(), "sam".into()]))
+    );
+    assert_eq!(f.values.get("empty"), Some(&Value::List(vec![])));
+    assert_eq!(f.text("title").as_deref(), Some("After the lists"));
+    assert_eq!(f.text("tags"), None, "a list is not a scalar");
+    // A flow list wrapped onto a second line.
+    let f = fm("---\ntags: [a,\n  b]\ntitle: T\n---");
+    assert_eq!(
+        f.values.get("tags"),
+        Some(&Value::List(vec!["a".into(), "b".into()]))
+    );
+    assert_eq!(f.text("title").as_deref(), Some("T"));
+}
+
+#[test]
+
+#[unconfined]
+fn what_it_does_not_interpret_is_skipped() {
+    let f = fm(
+        "---\nmeta:\n  nested: value\n  deeper:\n    title: not this one\ninline: {a: 1}\n# a comment\n\ntitle: Real\nref: *anchor\n\"quoted key\": v\nno colon here\n: no key\n---",
+    );
+    assert_eq!(f.values.get("meta"), Some(&Value::Other));
+    assert_eq!(f.values.get("inline"), Some(&Value::Other));
+    assert_eq!(f.values.get("ref"), Some(&Value::Other));
+    assert_eq!(f.text("title").as_deref(), Some("Real"));
+    assert_eq!(f.text("quoted key").as_deref(), Some("v"));
+    assert_eq!(f.values.len(), 5);
+}
+
+#[test]
+
+#[unconfined]
+fn repeated_keys_and_odd_input() {
+    assert_eq!(
+        scalar("---\ntitle: one\ntitle: two\n---", "title").as_deref(),
+        Some("two")
+    );
+    // Windows line ends are stripped by the caller; a stray one is whitespace here.
+    assert_eq!(
+        scalar("---\ntitle: A\t\n---", "title").as_deref(),
+        Some("A")
+    );
+    let odd = "---\n\u{0}\u{1}: \u{2}\n[[[[\n- - -\n'''\n\"\\\n---";
+    let _ = fm(odd);
+    let _ = fm("---\ntags: [\"unclosed, 'x\n---");
+    let _ = fm("---\ntitle: \"\\u12\n---");
+    let _ = fm("---\nk: |\n---");
+}
+
+#[test]
+
+#[unconfined]
+fn scalars_are_written_so_that_they_read_back() {
+    for value in [
+        "Pricing",
+        "claude-code 2.1.332",
+        "anthropic/claude-fable-5-2",
+        "With: a colon",
+        "trailing colon:",
+        "a # hash",
+        "\"quoted\"",
+        "'single'",
+        "[brackets]",
+        "- dash",
+        "null",
+        "true",
+        "42",
+        "3.5",
+        " padded ",
+        "back\\slash",
+        "tab\there",
+        "@effective",
+        "C#: the language",
+        "100%",
+        "é and 日本語",
+    ] {
+        let text = format!("---\ntitle: {}\n---", write_scalar(value));
+        let f = fm(&text);
+        assert_eq!(
+            f.values.get("title"),
+            Some(&Value::Scalar(value.to_string())),
+            "{value:?} written as {text:?}"
+        );
+    }
+    assert_eq!(write_scalar("Pricing"), "Pricing");
+    assert_eq!(write_scalar("claude-code 2.1.332"), "claude-code 2.1.332");
+    assert_eq!(write_scalar("null"), "\"null\"");
+    assert_eq!(write_scalar(""), "\"\"");
+}
+
+// ---- cases the reference does not have ----
+
+#[test]
+
+#[unconfined]
+fn hostile_frontmatter_is_read_without_a_panic() {
+    let cases = [
+        "---\n\"\n---",
+        "---\n'\n---",
+        "---\n\"k\n---",
+        "---\n\"k\" x: v\n---",
+        "---\n\"é\"   : v\n---",
+        "---\nk: \"\\",
+        "---\nk: \"\\\n---",
+        "---\nk: \"\\x\n---",
+        "---\nk: \"\\xé9\"\n---",
+        "---\nk: \"\\UFFFFFFFF\"\n---",
+        "---\nk: \"\\ud800\"\n---",
+        "---\nk: '\n\n\n---",
+        "---\nk: [\n---",
+        "---\nk: [,,,]\n---",
+        "---\nk: [é, \"日本\" x, 'a' b]\n---",
+        "---\nk: [\"a\\\n---",
+        "---\nk: |\n \u{3000}é\n  é\n---",
+        "---\nk: >\n\n\n---",
+        "---\nk: |+9- # c\n  x\n---",
+        "---\nk: |x\n---",
+        "---\nk:\n  - \"\n  -\n  - '\n---",
+        "---\né: ü\n日本: [語]\n---",
+        "---\n:\n: \n::\n: :\n---",
+        "---\nk:\tv\n---",
+        "---\nk: v\\\n  w\n---",
+        "---\nk: \"v\\\\\n  w\"\n---",
+    ];
+    for text in cases {
+        let _ = fm(text);
+    }
+    let f = fm("---\n\"é\"   : v\n---");
+    assert_eq!(f.text("é").as_deref(), Some("v"));
+    let f = fm("---\nk: \"\\UFFFFFFFF \\ud800 \\x4\"\n---");
+    assert_eq!(
+        f.values.get("k"),
+        Some(&Value::Scalar("\\UFFFFFFFF \\ud800 \\x4".into()))
+    );
+    let f = fm("---\nk: [,,,]\n---");
+    assert_eq!(
+        f.values.get("k"),
+        Some(&Value::List(vec!["".into(), "".into(), "".into()]))
+    );
+    let f = fm("---\nk: [é, \"日本\" x, 'a' b]\n---");
+    assert_eq!(
+        f.values.get("k"),
+        Some(&Value::List(vec!["é".into(), "日本".into(), "a".into()]))
+    );
+    // A block scalar whose first line is indented with a wide space: the cut at the
+    // least indentation would fall inside that character, so the line is trimmed.
+    let f = fm("---\nk: |\n \u{3000}é\n  é\n---");
+    assert_eq!(f.values.get("k"), Some(&Value::Scalar("é\né".into())));
+    let f = fm("---\nk: \"v\\\\\n  w\"\n---");
+    assert_eq!(f.values.get("k"), Some(&Value::Scalar("v\\ w".into())));
+    assert_eq!(fm("---\nk: |x\n---").values.get("k"), Some(&Value::Scalar("|x".into())));
+}
+
+#[test]
+
+#[unconfined]
+fn a_frontmatter_of_many_lines() {
+    let mut text = String::from("---\n");
+    for i in 0..5_000 {
+        text.push_str(&format!("k{i}: v{i}\n  more\n- x\n"));
+    }
+    text.push_str("---\n");
+    let f = fm(&text);
+    assert_eq!(f.values.len(), 5_000);
+    assert_eq!(f.lines, 15_002);
+    assert_eq!(f.text("k4999").as_deref(), Some("v4999 more"));
+    let nested = format!("---\nk: {}\n---", "[".repeat(50_000));
+    assert_eq!(fm(&nested).values.len(), 1);
+}
+
+#[test]
+
+#[unconfined]
+fn scalars_that_must_be_quoted() {
+    for value in ["", " ", "\u{1}", "a\nb", "1e5", "inf", "NaN", "-1", "~", "No", "OFF", "é: x", ",", "\u{85}"] {
+        let written = write_scalar(value);
+        assert!(written.starts_with('"') && written.ends_with('"'), "{value:?}");
+    }
+    assert_eq!(write_scalar("\u{1}\u{85}"), "\"\\u0001\\u0085\"");
+    assert_eq!(write_scalar("\"a\\"), "\"\\\"a\\\\\"");
+    assert_eq!(write_scalar("a\"b\\c"), "a\"b\\c", "plain: no quote at the start");
+    for value in ["a\nb", "\u{1}x", "tab\tin", "\r", "q\"q", "é: x", "\u{85}"] {
+        let text = format!("---\ntitle: {}\n---", write_scalar(value));
+        assert_eq!(
+            fm(&text).values.get("title"),
+            Some(&Value::Scalar(value.to_string())),
+            "{value:?}"
+        );
+    }
+}

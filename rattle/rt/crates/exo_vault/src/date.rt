@@ -1,0 +1,276 @@
+//! Dates on note lines: `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (the reference's
+//! `util::NoteDate`, with the calendar arithmetic it needs).
+//!
+//! The calendar functions take bounded arguments (`requires`), so that their `i64`
+//! arithmetic is proved not to overflow; every caller in the crate stays far inside
+//! those bounds. `end_unix` counts the day after a date as one more day, where the
+//! reference converts it to a date and back; the two agree since `civil_from_days`
+//! and `days_from_civil` are inverse (the differential tests check it).
+
+use std::fmt;
+
+/// Days since 1970-01-01 of a proleptic Gregorian date. The year is within 2^20 of 0,
+/// and the month and day are at most 1,000 (a `NoteDate`'s are at most 256).
+#[total]
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64
+    requires { specs.small_year year }
+    requires { (month ≤ 1000) × (day ≤ 1000) }
+    ensures { specs.small_count result }
+{
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month as i64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The proleptic Gregorian date of a day count since 1970-01-01, which is within 2^47
+/// days of it (any Unix time divided by 86,400 is). The month is 1 to 12 and the day
+/// 1 to 31.
+#[total]
+pub fn civil_from_days(days: i64) -> (i64, u32, u32)
+    requires { specs.small_days days }
+    ensures { (1 ≤ result.1) × (result.1 ≤ 12) × (1 ≤ result.2) × (result.2 ≤ 31) }
+{
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[total]
+fn is_leap(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+#[total]
+fn days_in_month(year: i64, month: u32) -> u32
+    ensures { result ≤ 31 }
+{
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// The value of the ASCII digit at `at`, or `None` when there is no byte there or it is
+/// not a digit.
+#[total]
+fn digit_at(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v < 10 }
+{
+    match bytes.get(at) {
+        Some(&b) => {
+            if b >= b'0' && b <= b'9' {
+                Some((b - b'0') as u32)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// The number that the two ASCII digits at `at` spell.
+#[total]
+fn two_digits(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v < 100 }
+{
+    let high = digit_at(bytes, at)?;
+    let low = digit_at(bytes, at.checked_add(1)?)?;
+    Some(high * 10 + low)
+}
+
+/// A date as it appears on a note line: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+///
+/// A shorter form names the whole period: `2026-06` is all of June 2026.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NoteDate {
+    pub year: u16,
+    pub month: Option<u8>,
+    pub day: Option<u8>,
+}
+
+impl NoteDate {
+    /// Parses exactly one of the three forms. `None` for anything else, including an
+    /// impossible date such as `2026-02-30`. A date it returns has a year below 10,000,
+    /// a month of 1 to 12 and a day of 1 to 31, and no day without a month.
+    #[total]
+    pub fn parse(s: &str) -> Option<NoteDate>
+        ensures { (d : _) → result ≡ Some d → specs.valid_date d.year d.month d.day }
+    {
+        let b = s.as_bytes();
+        if b.len() != 4 && b.len() != 7 && b.len() != 10 {
+            return None;
+        }
+        let year = two_digits(b, 0)? * 100 + two_digits(b, 2)?;
+        let mut date = NoteDate {
+            year: year as u16,
+            month: None,
+            day: None,
+        };
+        if b.len() >= 7 {
+            if b[4] != b'-' {
+                return None;
+            }
+            let month = two_digits(b, 5)?;
+            if month < 1 || month > 12 {
+                return None;
+            }
+            date.month = Some(month as u8);
+            if b.len() == 10 {
+                if b[7] != b'-' {
+                    return None;
+                }
+                let day = two_digits(b, 8)?;
+                if day < 1 || day > days_in_month(year as i64, month) {
+                    return None;
+                }
+                date.day = Some(day as u8);
+            }
+        }
+        Some(date)
+    }
+
+    /// The first day of the period, as `(year, month, day)`.
+    #[total]
+    fn first(&self) -> (i64, u32, u32)
+        ensures { (result.0 ≤ℤ pos 65535) × (pos 0 ≤ℤ result.0) × (result.1 ≤ 255) × (result.2 ≤ 255) }
+    {
+        let month = match self.month {
+            Some(m) => m,
+            None => 1,
+        };
+        let day = match self.day {
+            Some(d) => d,
+            None => 1,
+        };
+        (self.year as i64, month as u32, day as u32)
+    }
+
+    /// The first day after the period, as `(year, month, day)`.
+    #[total]
+    fn after(&self) -> (i64, u32, u32) {
+        let (y, m, d) = self.first();
+        match self.month {
+            None => (y + 1, 1, 1),
+            Some(_) => match self.day {
+                None => {
+                    if m == 12 {
+                        (y + 1, 1, 1)
+                    } else {
+                        (y, m + 1, 1)
+                    }
+                }
+                Some(_) => civil_from_days(days_from_civil(y, m, d) + 1),
+            },
+        }
+    }
+
+    /// Unix time of the first second of the period, in UTC.
+    #[total]
+    pub fn start_unix(&self) -> i64 {
+        let (y, m, d) = self.first();
+        days_from_civil(y, m, d) * 86_400
+    }
+
+    /// Unix time of the first second after the period, in UTC (an exclusive end).
+    #[total]
+    pub fn end_unix(&self) -> i64 {
+        let (y, m, d) = self.first();
+        let days = match self.month {
+            None => days_from_civil(y + 1, 1, 1),
+            Some(_) => match self.day {
+                None => {
+                    if m == 12 {
+                        days_from_civil(y + 1, 1, 1)
+                    } else {
+                        days_from_civil(y, m + 1, 1)
+                    }
+                }
+                Some(_) => days_from_civil(y, m, d) + 1,
+            },
+        };
+        days * 86_400
+    }
+
+    /// The first day of the period as `YYYY-MM-DD`: the `obs.valid_from` form.
+    #[total]
+    pub fn first_day(&self) -> String {
+        let (y, m, d) = self.first();
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    /// The first day after the period as `YYYY-MM-DD`: an exclusive end.
+    #[total]
+    pub fn day_after(&self) -> String {
+        let (y, m, d) = self.after();
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    /// The `YYYY-MM-DD` date that contains `unix`, in UTC. A year outside 0 to 9999 is
+    /// clamped to that range.
+    #[total]
+    pub fn from_unix(unix: i64) -> NoteDate {
+        NoteDate::from_days(unix.div_euclid(86_400))
+    }
+
+    /// The date of a day count since 1970-01-01. `days` is a Unix time divided by
+    /// 86 400, so it is small enough that the arithmetic cannot overflow.
+    #[total]
+    fn from_days(days: i64) -> NoteDate
+        requires { specs.small_days days }
+    {
+        let (y, m, d) = civil_from_days(days);
+        let year = if y < 0 {
+            0
+        } else if y > 9999 {
+            9999
+        } else {
+            y
+        };
+        NoteDate {
+            year: year as u16,
+            month: Some(m as u8),
+            day: Some(d as u8),
+        }
+    }
+
+    /// The date as it is written: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, each part padded
+    /// with zeros. What `Display` writes, as a `String`.
+    #[total]
+    pub fn text(&self) -> String {
+        match self.month {
+            None => format!("{:04}", self.year),
+            Some(m) => match self.day {
+                None => format!("{:04}-{m:02}", self.year),
+                Some(d) => format!("{:04}-{m:02}-{d:02}", self.year),
+            },
+        }
+    }
+}
+
+impl fmt::Display for NoteDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+#[cfg(test)]
+mod tests;

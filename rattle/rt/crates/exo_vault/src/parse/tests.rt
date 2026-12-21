@@ -1,0 +1,958 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `parse.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+use crate::model::{Fragment, Stamp};
+
+const REPOS: [&str; 2] = ["github.com/acme/payments", "github.com/acme/payments/tools"];
+const COMMIT: &str = "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c";
+
+const EXAMPLE_1: &str = "- [decision] Price lookups go through code://github.com/acme/payments/src/price.rs#PricingClient.price@4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c #inferred (by:claude-code@015ee0e9 2026-11-30) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)";
+const EXAMPLE_2: &str = "- [status] @effective[2026-06-10,2026-07-27) Quotes were served from the legacy cache #stated (by:claude-code@015ee0e9 2026-11-30) src:[[Pricing review 2026-11-28]] @m9 (2026-07-27)";
+const EXAMPLE_3: &str = "- depends_on [[Claims Intake]]";
+const EXAMPLE_4: &str = "- [endorsed] Checked against the handler [[Pricing#^7eb7bae91f7a]] #stated (by:alex@2911fed2 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)";
+
+#[unconfined]
+fn date(s: &str) -> NoteDate {
+    NoteDate::parse(s).unwrap()
+}
+
+#[unconfined]
+fn obs(line: &str) -> Observation {
+    parse_line(1, line, &REPOS)
+        .observation
+        .unwrap_or_else(|| panic!("not an observation: {line}"))
+}
+
+// ---- the contract's own example lines ----
+
+#[test]
+
+#[unconfined]
+fn contract_example_decision_line() {
+    let p = parse_line(12, EXAMPLE_1, &REPOS);
+    let o = p.observation.unwrap();
+    assert_eq!(o.line, 12);
+    assert_eq!(o.line_id, "7eb7bae91f7a");
+    assert_eq!(o.category, "decision");
+    assert_eq!(o.provenance, Some(Provenance::Inferred));
+    assert_eq!(
+        o.stamp,
+        Some(Stamp {
+            name: "claude-code".into(),
+            author_id: Some("015ee0e9".into()),
+            date: date("2026-11-30")
+        })
+    );
+    assert_eq!(o.obs_date, Some(date("2026-11-28")));
+    assert_eq!(o.effective, None);
+    assert_eq!(o.unsourced, None);
+    assert!(o.has_evidence);
+    assert_eq!(
+        p.pointers,
+        [Pointer {
+            line: 12,
+            ord: 0,
+            type_: "src".into(),
+            target: "Pricing review 2026-11-28".into(),
+            to_line_id: None,
+            at: Some("m4".into())
+        }]
+    );
+    assert_eq!(
+        p.anchors,
+        [Anchor {
+            raw: format!(
+                "code://github.com/acme/payments/src/price.rs#PricingClient.price@{COMMIT}"
+            ),
+            repo: "github.com/acme/payments".into(),
+            repo_known: true,
+            path: "src/price.rs".into(),
+            fragment: Some(Fragment::Symbol("PricingClient.price".into())),
+            commit: COMMIT.into()
+        }]
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn contract_example_status_line() {
+    let p = parse_line(1, EXAMPLE_2, &REPOS);
+    let o = p.observation.unwrap();
+    assert_eq!(o.category, "status");
+    assert_eq!(o.provenance, Some(Provenance::Stated));
+    assert_eq!(
+        o.effective,
+        Some((date("2026-06-10"), Some(date("2026-07-27"))))
+    );
+    assert_eq!(o.obs_date, Some(date("2026-07-27")));
+    assert_eq!(p.pointers.len(), 1);
+    assert_eq!(p.pointers[0].at.as_deref(), Some("m9"));
+    assert!(p.anchors.is_empty());
+    assert!(o.has_evidence);
+}
+
+#[test]
+
+#[unconfined]
+fn contract_example_relation_line() {
+    let p = parse_line(3, EXAMPLE_3, &REPOS);
+    assert!(p.observation.is_none());
+    assert_eq!(
+        p.pointers,
+        [Pointer {
+            line: 3,
+            ord: 0,
+            type_: "depends_on".into(),
+            target: "Claims Intake".into(),
+            to_line_id: None,
+            at: None
+        }]
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn contract_example_endorsement_line() {
+    let p = parse_line(1, EXAMPLE_4, &REPOS);
+    let o = p.observation.unwrap();
+    assert_eq!(o.category, "endorsed");
+    assert_eq!(o.provenance, Some(Provenance::Stated));
+    assert_eq!(o.stamp.as_ref().unwrap().name, "alex");
+    assert_eq!(
+        o.stamp.as_ref().unwrap().author_id.as_deref(),
+        Some("2911fed2")
+    );
+    assert_eq!(o.unsourced.as_deref(), Some("review 2026-12-02"));
+    assert_eq!(o.obs_date, Some(date("2026-12-02")));
+    assert!(o.has_evidence);
+    assert_eq!(
+        p.pointers,
+        [Pointer {
+            line: 1,
+            ord: 0,
+            type_: "endorses".into(),
+            target: "Pricing".into(),
+            to_line_id: Some("7eb7bae91f7a".into()),
+            at: None
+        }]
+    );
+}
+
+// ---- observations and checkboxes ----
+
+#[test]
+
+#[unconfined]
+fn checkboxes_and_other_list_items_are_not_observations() {
+    for line in [
+        "- [ ] ask who owns the queue",
+        "- [x] done",
+        "- [X] done",
+        "- [-] dropped",
+        "- [link](https://example.test) to a page",
+        "- [link][ref] by reference",
+        "- [fact]",
+        "- [fact] ",
+        "- [fact]no space",
+        "- [] empty category",
+        "- [  ] wide checkbox",
+        "- plain item",
+        "* [fact] a star bullet",
+        "[fact] no bullet",
+        "-[fact] no space after the dash",
+        "- [unclosed text",
+        "",
+        "   ",
+    ] {
+        assert!(
+            parse_line(1, line, &REPOS).observation.is_none(),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn categories_are_kept_as_written() {
+    assert_eq!(
+        obs("- [open question] why? #hunch").category,
+        "open question"
+    );
+    assert_eq!(obs("- [tech-debt] old cache").category, "tech-debt");
+    assert_eq!(obs("  - [fact] indented").category, "fact");
+    assert_eq!(obs("\t- [fact] tabbed").category, "fact");
+    assert_eq!(obs("- [xx] two letters").category, "xx");
+    assert_eq!(obs("- [déjà] accents").category, "déjà");
+}
+
+#[test]
+
+#[unconfined]
+fn a_bare_observation_is_a_defect_twice_over() {
+    let o = obs("- [fact] Nothing else on this line");
+    assert_eq!(o.provenance, None);
+    assert_eq!(o.stamp, None);
+    assert_eq!(o.obs_date, None);
+    assert_eq!(o.effective, None);
+    assert_eq!(o.unsourced, None);
+    assert!(!o.has_evidence);
+    assert_eq!(o.line_id, line_id("- [fact] Nothing else on this line"));
+}
+
+#[test]
+
+#[unconfined]
+fn line_ids_ignore_indentation_and_trailing_space() {
+    let a = obs("- [fact] Same text #stated");
+    let b = obs("    - [fact] Same text #stated   ");
+    assert_eq!(a.line_id, b.line_id);
+    assert_ne!(a.line_id, obs("- [fact] Same text #hunch").line_id);
+}
+
+// ---- provenance ----
+
+#[test]
+
+#[unconfined]
+fn provenance_tags() {
+    assert_eq!(obs("- [a] t #stated").provenance, Some(Provenance::Stated));
+    assert_eq!(
+        obs("- [a] t #inferred.").provenance,
+        Some(Provenance::Inferred)
+    );
+    assert_eq!(obs("- [a] #hunch t").provenance, Some(Provenance::Hunch));
+    assert_eq!(
+        obs("- [a] t (#stated)").provenance,
+        None,
+        "glued to a bracket"
+    );
+    assert_eq!(obs("- [a] t #statedly").provenance, None);
+    assert_eq!(obs("- [a] t #stated-ish").provenance, None);
+    assert_eq!(obs("- [a] t x#stated").provenance, None);
+    assert_eq!(obs("- [a] t #Stated").provenance, None);
+    assert_eq!(obs("- [a] t #extracted").provenance, None);
+    assert_eq!(obs("- [a] t #tag #other").provenance, None);
+}
+
+#[test]
+
+#[unconfined]
+fn the_last_provenance_tag_counts() {
+    assert_eq!(
+        obs("- [a] t #stated then #hunch").provenance,
+        Some(Provenance::Hunch)
+    );
+    assert_eq!(
+        obs("- [a] #hunch #inferred #stated").provenance,
+        Some(Provenance::Stated)
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn a_tag_inside_an_anchor_or_a_link_is_not_provenance() {
+    let line = format!(
+        "- [a] see code://github.com/acme/payments/README.md#stated@{COMMIT} and [[Notes #hunch]]"
+    );
+    let p = parse_line(1, &line, &REPOS);
+    assert_eq!(p.observation.unwrap().provenance, None);
+    assert_eq!(
+        p.anchors[0].fragment,
+        Some(Fragment::Symbol("stated".into()))
+    );
+    assert_eq!(p.pointers[0].target, "Notes #hunch");
+}
+
+// ---- stamps ----
+
+#[test]
+
+#[unconfined]
+fn stamps_with_and_without_an_author_id() {
+    let with = obs("- [a] t (by:claude-code@015ee0e9 2026-11-30)")
+        .stamp
+        .unwrap();
+    assert_eq!(with.name, "claude-code");
+    assert_eq!(with.author_id.as_deref(), Some("015ee0e9"));
+    assert_eq!(with.date, date("2026-11-30"));
+    let legacy = obs("- [a] t (by:claude 2026-10)").stamp.unwrap();
+    assert_eq!(legacy.name, "claude");
+    assert_eq!(legacy.author_id, None);
+    assert_eq!(legacy.date, date("2026-10"));
+    let year = obs("- [a] t (by:7of9 2026)").stamp.unwrap();
+    assert_eq!((year.name.as_str(), year.date), ("7of9", date("2026")));
+    assert_eq!(
+        obs("- [a] t (by:gptX-4 2026-01-02)").stamp.unwrap().name,
+        "gptX-4"
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn malformed_stamps_are_text() {
+    for line in [
+        "- [a] t (by:Claude 2026-11-30)",
+        "- [a] t (by:claude@015EE0E9 2026-11-30)",
+        "- [a] t (by:claude@015ee0 2026-11-30)",
+        "- [a] t (by:claude@015ee0e9a 2026-11-30)",
+        "- [a] t (by:claude 2026-13-01)",
+        "- [a] t (by:claude 2026-02-30)",
+        "- [a] t (by:claude  2026-11-30)",
+        "- [a] t (by:claude 2026-11-30 )",
+        "- [a] t (by:claude)",
+        "- [a] t (by: claude 2026-11-30)",
+        "- [a] t by:claude 2026-11-30",
+        "- [a] t (by:-x 2026-11-30)",
+        "- [a] t (by:a_b 2026-11-30)",
+    ] {
+        assert_eq!(obs(line).stamp, None, "{line}");
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn the_last_stamp_counts() {
+    let s = obs("- [a] t (by:claude 2026-10-01) later (by:alex@2911fed2 2026-12-02)")
+        .stamp
+        .unwrap();
+    assert_eq!(s.name, "alex");
+    // A malformed later stamp does not hide an earlier good one.
+    let s = obs("- [a] t (by:claude 2026-10-01) (by:alex 2026-99-99)")
+        .stamp
+        .unwrap();
+    assert_eq!(s.name, "claude");
+}
+
+// ---- sources ----
+
+#[test]
+
+#[unconfined]
+fn source_citations() {
+    let p = parse_line(
+        4,
+        "- [a] t src:[[Review A]] @m12 src:[[sources/b.md]] @2026-11-28 src:[[Book]] p.41 src:[[Plain]] src:[[Month]] @2026-11",
+        &REPOS,
+    );
+    let got: Vec<(&str, &str, Option<&str>)> = p
+        .pointers
+        .iter()
+        .map(|p| (p.type_.as_str(), p.target.as_str(), p.at.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("src", "Review A", Some("m12")),
+            ("src", "sources/b.md", Some("2026-11-28")),
+            ("src", "Book", Some("p.41")),
+            ("src", "Plain", None),
+            ("src", "Month", Some("2026-11")),
+        ]
+    );
+    assert_eq!(
+        p.pointers.iter().map(|p| p.ord).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+    assert!(p.observation.unwrap().has_evidence);
+}
+
+#[test]
+
+#[unconfined]
+fn what_follows_a_citation_must_fit_the_grammar() {
+    let at = |line: &str| parse_line(1, line, &REPOS).pointers[0].at.clone();
+    assert_eq!(at("- [a] src:[[S]] @m4x"), None);
+    assert_eq!(at("- [a] src:[[S]] @m"), None);
+    assert_eq!(at("- [a] src:[[S]] @2026-13-40"), None);
+    assert_eq!(at("- [a] src:[[S]]  @m4"), None, "two spaces");
+    assert_eq!(at("- [a] src:[[S]] p41"), None);
+    assert_eq!(at("- [a] src:[[S]] p.x"), None);
+    assert_eq!(at("- [a] src:[[S]] @m4."), Some("m4".into()));
+    assert_eq!(at("- [a] src:[[S]] @m4)"), Some("m4".into()));
+    assert_eq!(at("- [a] src:[[S]] @effective:2026"), None);
+}
+
+#[test]
+
+#[unconfined]
+fn the_date_after_a_citation_is_not_the_observation_date() {
+    let o = obs("- [a] t #stated src:[[S]] @2026-11-28");
+    assert_eq!(o.obs_date, None);
+    let o = obs("- [a] t #stated src:[[S]] @2026-11-28 (2026-11-29)");
+    assert_eq!(o.obs_date, Some(date("2026-11-29")));
+}
+
+#[test]
+
+#[unconfined]
+fn a_source_needs_its_prefix_to_stand_alone() {
+    let p = parse_line(1, "- [a] nosrc:[[X]] and (src:[[Y]])", &REPOS);
+    assert_eq!(p.pointers[0].type_, "mentions");
+    assert_eq!(p.pointers[1].type_, "src");
+    assert!(p.observation.unwrap().has_evidence);
+}
+
+// ---- the unsourced marker ----
+
+#[test]
+
+#[unconfined]
+fn unsourced_markers() {
+    let o = obs(
+        "- [rule] No deploys on Friday #stated (unsourced - owner fiat, standup 2026-11-02)",
+    );
+    assert_eq!(o.unsourced.as_deref(), Some("standup 2026-11-02"));
+    assert!(o.has_evidence);
+    assert_eq!(o.obs_date, None, "the marker is not a date");
+    let last =
+        obs("- [rule] t (unsourced - owner fiat, first) (unsourced - owner fiat, second)");
+    assert_eq!(last.unsourced.as_deref(), Some("second"));
+    for line in [
+        "- [rule] t (unsourced - owner fiat, )",
+        "- [rule] t (unsourced - owner fiat)",
+        "- [rule] t (unsourced owner fiat, x)",
+        "- [rule] t unsourced - owner fiat, x",
+        "- [rule] t (Unsourced - owner fiat, x)",
+    ] {
+        let o = obs(line);
+        assert_eq!(o.unsourced, None, "{line}");
+        assert!(!o.has_evidence, "{line}");
+    }
+}
+
+// ---- @effective ----
+
+#[test]
+
+#[unconfined]
+fn effective_both_forms() {
+    assert_eq!(
+        obs("- [status] @effective:2026-06-10 Live #stated").effective,
+        Some((date("2026-06-10"), None))
+    );
+    assert_eq!(
+        obs("- [status] @effective:2026-06 Live").effective,
+        Some((date("2026-06"), None))
+    );
+    assert_eq!(
+        obs("- [status] @effective[2026-06-10,2026-07-27) Was live").effective,
+        Some((date("2026-06-10"), Some(date("2026-07-27"))))
+    );
+    assert_eq!(
+        obs("- [status] @effective[2026-06-10,) Still live").effective,
+        Some((date("2026-06-10"), None))
+    );
+    assert_eq!(
+        obs("- [status] @effective[2026, 2027) All year").effective,
+        Some((date("2026"), Some(date("2027"))))
+    );
+    // Anywhere on the line, and the last one counts.
+    assert_eq!(
+        obs("- [status] Live @effective:2026-01-01 no, @effective:2026-02-01").effective,
+        Some((date("2026-02-01"), None))
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn malformed_effective_is_text() {
+    for line in [
+        "- [s] @effective Live",
+        "- [s] @effective: 2026-06-10 Live",
+        "- [s] @effective:June Live",
+        "- [s] @effective:2026-13 Live",
+        "- [s] @effective[2026-06-10] Live",
+        "- [s] @effective[2026-06-10,2026-07-27] Live",
+        "- [s] @effective[,2026-07-27) Live",
+        "- [s] @effective[2026-06-31,) Live",
+        "- [s] @effective(2026-06-10,2026-07-27) Live",
+        "- [s] effective:2026-06-10 Live",
+    ] {
+        assert_eq!(obs(line).effective, None, "{line}");
+    }
+}
+
+// ---- observation date ----
+
+#[test]
+
+#[unconfined]
+fn the_observation_date_is_the_last_thing_on_the_line() {
+    assert_eq!(obs("- [a] t (2026)").obs_date, Some(date("2026")));
+    assert_eq!(obs("- [a] t (2026-11)").obs_date, Some(date("2026-11")));
+    assert_eq!(
+        obs("- [a] t (2026-11-28)  ").obs_date,
+        Some(date("2026-11-28"))
+    );
+    assert_eq!(obs("- [a] t (2026-11-28).").obs_date, None);
+    assert_eq!(obs("- [a] (2026-11-28) t").obs_date, None);
+    assert_eq!(obs("- [a] t (2026-11-31)").obs_date, None);
+    assert_eq!(obs("- [a] t (28 Nov 2026)").obs_date, None);
+    assert_eq!(obs("- [a] t 2026-11-28").obs_date, None);
+    assert_eq!(
+        obs("- [a] t (by:claude 2026-10-01)").obs_date,
+        None,
+        "a stamp is not a date"
+    );
+}
+
+// ---- tokens in any order ----
+
+#[test]
+
+#[unconfined]
+fn tokens_are_read_in_any_order() {
+    let shuffled = format!(
+        "- [decision] (by:claude 2026-10-01) src:[[Review]] @m2 #inferred Lookups use code://github.com/acme/payments/src/price.rs#L10-L42@{COMMIT} @effective:2026-06 (unsourced - owner fiat, chat) (2026-09-30)"
+    );
+    let p = parse_line(1, &shuffled, &REPOS);
+    let o = p.observation.unwrap();
+    assert_eq!(o.provenance, Some(Provenance::Inferred));
+    assert_eq!(o.stamp.unwrap().name, "claude");
+    assert_eq!(o.effective, Some((date("2026-06"), None)));
+    assert_eq!(o.unsourced.as_deref(), Some("chat"));
+    assert_eq!(o.obs_date, Some(date("2026-09-30")));
+    assert_eq!(p.pointers[0].at.as_deref(), Some("m2"));
+    assert_eq!(p.anchors[0].fragment, Some(Fragment::Lines(10, 42)));
+}
+
+// ---- pointers and wiki-links ----
+
+#[test]
+
+#[unconfined]
+fn both_names_of_a_replacing_line_supersede() {
+    for category in ["supersedes", "superseded"] {
+        let line = format!("- [{category}] pins 2.13.0 [[Kestrel#^1b7c08d81911]] #stated");
+        let p = parse_line(1, &line, &REPOS);
+        assert_eq!(p.pointers[0].type_, "supersedes", "{category}");
+        assert_eq!(canonical_category(category), "supersedes");
+    }
+    assert_eq!(canonical_category("fact"), "fact");
+}
+
+#[test]
+
+#[unconfined]
+fn review_pointers_take_the_category() {
+    for (category, type_) in REVIEW_CATEGORIES {
+        let line =
+            format!("- [{category}] see [[Pricing#^7eb7bae91f7a]] and [[Other]] #stated");
+        let p = parse_line(1, &line, &REPOS);
+        assert_eq!(p.pointers[0].type_, type_);
+        assert_eq!(p.pointers[0].to_line_id.as_deref(), Some("7eb7bae91f7a"));
+        assert_eq!(p.pointers[1].type_, "mentions");
+        assert_eq!(p.pointers[1].to_line_id, None);
+    }
+    // In any other line a line pointer is a mention that keeps its line id.
+    let p = parse_line(1, "- [fact] see [[Pricing#^7eb7bae91f7a]]", &REPOS);
+    assert_eq!(p.pointers[0].type_, "mentions");
+    assert_eq!(p.pointers[0].target, "Pricing");
+    assert_eq!(p.pointers[0].to_line_id.as_deref(), Some("7eb7bae91f7a"));
+    let p = parse_line(1, "Prose that points at [[Pricing#^7eb7bae91f7a]].", &REPOS);
+    assert_eq!(p.pointers[0].type_, "mentions");
+}
+
+#[test]
+
+#[unconfined]
+fn only_twelve_hex_digits_are_a_line_id() {
+    for target in [
+        "Pricing#^7eb7bae91f7",
+        "Pricing#^7eb7bae91f7a0",
+        "Pricing#^7EB7BAE91F7A",
+        "Pricing#^block-name",
+        "Pricing#Heading",
+    ] {
+        let p = parse_line(1, &format!("- [endorsed] ok [[{target}]]"), &REPOS);
+        assert_eq!(p.pointers[0].to_line_id, None, "{target}");
+        assert_eq!(p.pointers[0].target, target);
+        assert_eq!(p.pointers[0].type_, "mentions");
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn wiki_links_anywhere_are_mentions() {
+    let p = parse_line(
+        9,
+        "Talked to [[Sam Field]] and [[people/alex.md|Alex]] about [[  ]] it.",
+        &REPOS,
+    );
+    assert!(p.observation.is_none());
+    let got: Vec<(&str, &str, u32)> = p
+        .pointers
+        .iter()
+        .map(|p| (p.type_.as_str(), p.target.as_str(), p.ord))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("mentions", "Sam Field", 0),
+            ("mentions", "people/alex.md", 1)
+        ]
+    );
+    assert!(
+        parse_line(1, "an [[unclosed link", &REPOS)
+            .pointers
+            .is_empty()
+    );
+    assert!(parse_line(1, "[[]]", &REPOS).pointers.is_empty());
+    assert!(
+        parse_line(1, "[single] brackets", &REPOS)
+            .pointers
+            .is_empty()
+    );
+    let p = parse_line(1, "- [ ] ask [[Sam Field]]", &REPOS);
+    assert_eq!(p.pointers[0].type_, "mentions");
+}
+
+#[test]
+
+#[unconfined]
+fn relation_lines() {
+    let rel = |line: &str| {
+        parse_line(1, line, &REPOS)
+            .pointers
+            .into_iter()
+            .map(|p| (p.type_, p.target))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rel("- part_of [[Payments Platform]]"),
+        [("part_of".to_string(), "Payments Platform".to_string())]
+    );
+    assert_eq!(
+        rel("  - relates_to2 [[projects/pricing.md]]  "),
+        [("relates_to2".to_string(), "projects/pricing.md".to_string())]
+    );
+    // Text after the link is allowed; further links are mentions.
+    assert_eq!(
+        rel("- supersedes [[Old Plan]] (see also [[Older Plan]])"),
+        [
+            ("supersedes".to_string(), "Old Plan".to_string()),
+            ("mentions".to_string(), "Older Plan".to_string())
+        ]
+    );
+    for line in [
+        "- Depends_on [[X]]",
+        "- 2nd [[X]]",
+        "- depends-on [[X]]",
+        "- depends on [[X]]",
+        "- depends_on: [[X]]",
+        "- depends_on  [[X]]",
+        "- [[X]]",
+        "depends_on [[X]]",
+    ] {
+        let got = rel(line);
+        assert!(got.iter().all(|(t, _)| t == "mentions"), "{line}: {got:?}");
+    }
+}
+
+// ---- anchors in lines (the anchor rule itself is tested in `super::anchor`) ----
+
+#[test]
+
+#[unconfined]
+fn anchors_in_a_line() {
+    let line = format!(
+        "- [fact] Compare (code://github.com/acme/payments/a.rs@{COMMIT}) with `code://github.com/acme/payments/b.rs#f@{COMMIT}`, not barcode://x@{COMMIT} nor code://broken"
+    );
+    let p = parse_line(5, &line, &REPOS);
+    assert_eq!(p.anchors.len(), 2);
+    assert_eq!(p.anchors[0].path, "a.rs");
+    assert_eq!(p.anchors[1].path, "b.rs");
+    assert!(p.observation.unwrap().has_evidence);
+    // Anchors count in prose too.
+    let prose = format!("See code://github.com/acme/payments@{COMMIT}.");
+    assert_eq!(parse_line(1, &prose, &REPOS).anchors.len(), 1);
+}
+
+// ---- whole notes ----
+
+#[test]
+
+#[unconfined]
+fn a_derived_note() {
+    let text = format!(
+        "---\ntitle: Pricing\ntype: project\nauthor: claude\n---\n# Heading\n\nProse with [[Sam Field]].\n\n## Observations\n\n{EXAMPLE_1}\n{EXAMPLE_2}\n- [ ] a task\n\n```md\n{EXAMPLE_4}\n- other [[Fenced]]\n```\n\n## Relations\n\n{EXAMPLE_3}\n"
+    );
+    let note = crate::parse_note("projects/pricing.md", text.as_bytes(), &REPOS);
+    assert_eq!(note.title, "Pricing");
+    assert_eq!(note.type_.as_deref(), Some("project"));
+    assert_eq!(note.author.as_deref(), Some("claude"));
+    assert_eq!(note.layer, Layer::Derived);
+    assert_eq!(note.checksum, sha256(text.as_bytes()));
+    assert_eq!(note.lines, 23);
+    assert_eq!(
+        note.observations.iter().map(|o| o.line).collect::<Vec<_>>(),
+        [12, 13]
+    );
+    let pointers: Vec<(u32, u32, &str)> = note
+        .pointers
+        .iter()
+        .map(|p| (p.line, p.ord, p.type_.as_str()))
+        .collect();
+    assert_eq!(
+        pointers,
+        [
+            (8, 0, "mentions"),
+            (12, 0, "src"),
+            (13, 0, "src"),
+            (23, 0, "depends_on")
+        ]
+    );
+    assert_eq!(note.anchors.len(), 1);
+    assert_eq!((note.anchors[0].0, note.anchors[0].1), (12, 0));
+}
+
+#[test]
+
+#[unconfined]
+fn a_source_note_is_text_only() {
+    let text = format!("# Review\n\n{EXAMPLE_1}\n{EXAMPLE_3}\n");
+    let note = crate::parse_note("sources/reviews/r.md", text.as_bytes(), &REPOS);
+    assert_eq!(note.layer, Layer::Source);
+    assert_eq!(note.title, "Review");
+    assert_eq!(note.lines, 4);
+    assert!(note.observations.is_empty());
+    assert!(note.pointers.is_empty());
+    assert!(note.anchors.is_empty());
+}
+
+#[test]
+
+#[unconfined]
+fn titles() {
+    let title = |path: &str, text: &str| crate::parse_note(path, text.as_bytes(), &[]).title;
+    assert_eq!(
+        title("a/b.md", "---\ntitle: From front\n---\n# Heading\n"),
+        "From front"
+    );
+    assert_eq!(
+        title(
+            "a/b.md",
+            "---\ntype: x\n---\n\n## Second level ##\n# First\n"
+        ),
+        "Second level"
+    );
+    assert_eq!(title("a/b.md", "```\n# in a fence\n```\ntext\n"), "b");
+    assert_eq!(title("a/file name.md", "no heading\n"), "file name");
+    assert_eq!(title("top.md", ""), "top");
+    assert_eq!(
+        title("a/b.md", "#hashtag is not a heading\n#\n# Real\n"),
+        "Real"
+    );
+    assert_eq!(
+        title("a/b.md", "---\ntitle: ''\n---\n# Fallback\n"),
+        "Fallback"
+    );
+    assert_eq!(title("a/c#.md", "# C# notes\n"), "C# notes");
+}
+
+#[test]
+
+#[unconfined]
+fn fenced_blocks() {
+    let count = |text: &str| {
+        crate::parse_note("n.md", text.as_bytes(), &[])
+            .observations
+            .len()
+    };
+    let o = "- [fact] line #stated\n";
+    assert_eq!(count(&format!("```\n{o}```\n{o}")), 1);
+    assert_eq!(count(&format!("~~~\n{o}~~~\n{o}")), 1);
+    assert_eq!(
+        count(&format!("````\n{o}```\n{o}````\n{o}")),
+        1,
+        "a longer fence"
+    );
+    assert_eq!(
+        count(&format!("```\n{o}~~~\n{o}```\n{o}")),
+        1,
+        "another character"
+    );
+    assert_eq!(count(&format!("```rust\n{o}```\n{o}")), 1);
+    assert_eq!(count(&format!("```\n{o}``` not a close\n{o}```\n{o}")), 1);
+    assert_eq!(count(&format!("  ```\n{o}  ```\n{o}")), 1, "indented fence");
+    assert_eq!(
+        count(&format!("```\n{o}{o}")),
+        0,
+        "an unclosed fence runs to the end"
+    );
+    assert_eq!(
+        count(&format!("``\n{o}")),
+        1,
+        "two backticks are not a fence"
+    );
+    assert_eq!(count(&format!("`code` and ```inline``` \n{o}")), 1);
+}
+
+#[test]
+
+#[unconfined]
+fn frontmatter_lines_are_not_parsed() {
+    let text = "---\ntitle: T\nnote: \"- [fact] in frontmatter #stated\"\n- [fact] also frontmatter\n---\n- [fact] body\n";
+    let note = crate::parse_note("n.md", text.as_bytes(), &[]);
+    assert_eq!(note.observations.len(), 1);
+    assert_eq!(note.observations[0].line, 6);
+}
+
+#[test]
+
+#[unconfined]
+fn odd_input_never_panics() {
+    let cases: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![b'\n'; 5],
+        vec![
+            0xff, 0xfe, 0x00, b'\n', b'-', b' ', b'[', 0xc3, b']', b' ', b'x',
+        ],
+        b"- [a] \xf0\x9f code://\xff@abcdef0 [[\xff]] (by:\xff 2026)\n".to_vec(),
+        b"\r\n\r\n- [fact] crlf #stated (2026-01-01)\r\n".to_vec(),
+        "- [fact] ".repeat(10_000).into_bytes(),
+        format!("- [fact] {}", "[[".repeat(5_000)).into_bytes(),
+        format!("- [fact] {}", "code://".repeat(1_000)).into_bytes(),
+        format!("- [fact] {}", "@effective[".repeat(2_000)).into_bytes(),
+        format!("- [fact] {}", "(by:a 2026) ".repeat(2_000)).into_bytes(),
+        "---\n".repeat(1_000).into_bytes(),
+        "```\n".repeat(1_001).into_bytes(),
+        "- [é] ünïcödé [[日本語#^7eb7bae91f7a]] code://例.test/a/b/ç.rs#関数@abcdef0 #stated"
+            .as_bytes()
+            .to_vec(),
+    ];
+    for bytes in cases {
+        let note = crate::parse_note("odd/note.md", &bytes, &REPOS);
+        assert_eq!(note.lines as u64, count_lines(&bytes));
+    }
+    let crlf = crate::parse_note(
+        "n.md",
+        b"- [fact] crlf #stated (2026-01-01)\r\n- next_to [[B]]\r\n",
+        &[],
+    );
+    assert_eq!(crlf.observations[0].obs_date, Some(date("2026-01-01")));
+    assert_eq!(
+        crlf.observations[0].line_id,
+        line_id("- [fact] crlf #stated (2026-01-01)")
+    );
+    assert_eq!(crlf.pointers[0].type_, "next_to");
+}
+
+#[test]
+
+#[unconfined]
+fn split_lines_matches_the_line_count() {
+    for text in ["", "a", "a\n", "a\nb", "a\n\n", "\n", "\r\n", "a\r\nb\r\n"] {
+        assert_eq!(
+            split_lines(text).len() as u64,
+            count_lines(text.as_bytes()),
+            "{text:?}"
+        );
+    }
+    assert_eq!(split_lines("a\r\nb\r\n"), ["a", "b"]);
+    assert_eq!(split_lines("a\n\n"), ["a", ""]);
+}
+
+// ---- rendering ----
+
+#[test]
+
+#[unconfined]
+fn rendering_reproduces_the_contract_examples() {
+    let anchor_text = format!(
+        "Price lookups go through code://github.com/acme/payments/src/price.rs#PricingClient.price@{COMMIT}"
+    );
+    let first = render_observation(&RenderObservation {
+        category: "decision",
+        effective: None,
+        text: &anchor_text,
+        provenance: Provenance::Inferred,
+        agent: "claude-code",
+        author_id: "015ee0e9",
+        today: date("2026-11-30"),
+        sources: vec![("Pricing review 2026-11-28", Some("m4"))],
+        unsourced: None,
+        date: date("2026-11-28"),
+    });
+    assert_eq!(first, EXAMPLE_1);
+    assert_eq!(line_id(&first), "7eb7bae91f7a");
+
+    let second = render_observation(&RenderObservation {
+        category: "status",
+        effective: Some((date("2026-06-10"), Some(date("2026-07-27")))),
+        text: "Quotes were served from the legacy cache",
+        provenance: Provenance::Stated,
+        agent: "claude-code",
+        author_id: "015ee0e9",
+        today: date("2026-11-30"),
+        sources: vec![("Pricing review 2026-11-28", Some("m9"))],
+        unsourced: None,
+        date: date("2026-07-27"),
+    });
+    assert_eq!(second, EXAMPLE_2);
+
+    let fourth = render_observation(&RenderObservation {
+        category: "endorsed",
+        effective: None,
+        text: "Checked against the handler [[Pricing#^7eb7bae91f7a]]",
+        provenance: Provenance::Stated,
+        agent: "alex",
+        author_id: "2911fed2",
+        today: date("2026-12-02"),
+        sources: vec![],
+        unsourced: Some("review 2026-12-02"),
+        date: date("2026-12-02"),
+    });
+    assert_eq!(fourth, EXAMPLE_4);
+    assert_eq!(render_relation("depends_on", "Claims Intake"), EXAMPLE_3);
+}
+
+#[test]
+
+#[unconfined]
+fn rendering_the_other_forms() {
+    let line = render_observation(&RenderObservation {
+        category: "status",
+        effective: Some((date("2026-06"), None)),
+        text: "Live",
+        provenance: Provenance::Hunch,
+        agent: "a",
+        author_id: "00000000",
+        today: date("2026-12-01"),
+        sources: vec![
+            ("Book", Some("p.41")),
+            ("Chat", Some("2026-11-28")),
+            ("Plain", None),
+        ],
+        unsourced: None,
+        date: date("2026"),
+    });
+    assert_eq!(
+        line,
+        "- [status] @effective:2026-06 Live #hunch (by:a@00000000 2026-12-01) src:[[Book]] p.41 src:[[Chat]] @2026-11-28 src:[[Plain]] (2026)"
+    );
+    // And it reads back as what was rendered.
+    let p = parse_line(1, &line, &[]);
+    let o = p.observation.unwrap();
+    assert_eq!(o.effective, Some((date("2026-06"), None)));
+    assert_eq!(o.provenance, Some(Provenance::Hunch));
+    assert_eq!(o.obs_date, Some(date("2026")));
+    assert_eq!(
+        p.pointers
+            .iter()
+            .map(|p| p.at.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("p.41"), Some("2026-11-28"), None]
+    );
+}

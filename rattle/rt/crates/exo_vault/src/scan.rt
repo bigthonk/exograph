@@ -1,0 +1,542 @@
+//! The tokens of a note line, matched by hand.
+//!
+//! The reference reads them with seven patterns of the `regex` crate. Each function
+//! here matches exactly what one of those patterns matches, with the same choice where
+//! a pattern could match in more than one way; the pattern is quoted above it. `DATE`
+//! stands for `[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?`.
+//!
+//! All offsets are bytes. The characters these tokens are made of are ASCII, so a byte
+//! comparison is a character comparison, and every offset a function returns is at a
+//! character boundary of the text it was given. An offset past the text reads as no
+//! byte (`byte_at`), so a scanner never indexes out of bounds and never needs to check
+//! first; offsets are added with `saturating_add`, which equals `+` on every offset a
+//! text can have.
+
+use crate::date::NoteDate;
+use crate::model::Stamp;
+use crate::text::{char_at, find_bytes, has_at};
+use crate::word::is_word_char;
+
+/// The byte at `at + k`, if there is one.
+#[total]
+fn byte_at(bytes: &[u8], at: usize, k: usize) -> Option<u8>
+    ensures { (b : ℕ) → result ≡ Some b → at + k < length bytes.now }
+{
+    match bytes.get(at.saturating_add(k)) {
+        Some(&b) => Some(b),
+        None => None,
+    }
+}
+
+#[total]
+fn is_digit_at(bytes: &[u8], at: usize, k: usize) -> bool
+    ensures { result ≡ true → at + k < length bytes.now }
+{
+    match byte_at(bytes, at, k) {
+        Some(b) => b >= b'0' && b <= b'9',
+        None => false,
+    }
+}
+
+#[total]
+fn two_digits_at(bytes: &[u8], at: usize, k: usize) -> bool
+    ensures { result ≡ true → at + k + 1 < length bytes.now }
+{
+    is_digit_at(bytes, at, k) && is_digit_at(bytes, at, k + 1)
+}
+
+#[total]
+pub(crate) fn is_lower_hex_byte(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
+}
+
+#[total]
+fn is_ascii_lowercase(b: u8) -> bool {
+    b >= b'a' && b <= b'z'
+}
+
+#[total]
+fn is_ascii_alphanumeric(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
+}
+
+/// The length of the longest `DATE` at `at`: 10, 7 or 4, or 0 when there is none. The
+/// shorter forms that also match there are the smaller of these numbers.
+#[total]
+fn date_len(bytes: &[u8], at: usize) -> usize
+    ensures { (result ≡ 0) ⊎ (result ≡ 4) ⊎ (result ≡ 7) ⊎ (result ≡ 10) }
+    ensures { 1 ≤ result → at + result ≤ length bytes.now }
+{
+    if !(two_digits_at(bytes, at, 0) && two_digits_at(bytes, at, 2)) {
+        return 0;
+    }
+    if !(byte_at(bytes, at, 4) == Some(b'-') && two_digits_at(bytes, at, 5)) {
+        return 4;
+    }
+    if !(byte_at(bytes, at, 7) == Some(b'-') && two_digits_at(bytes, at, 8)) {
+        return 7;
+    }
+    10
+}
+
+/// The end of the run of ASCII digits that starts at `at`.
+#[total]
+fn digits_end(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut end = at;
+    while is_digit_at(bytes, end, 0) {
+        end += 1;
+    }
+    end
+}
+
+/// `\b` at `at`, where the character before `at` is a word character: true at the end
+/// of the text and before a character that is not in `\w`.
+#[total]
+fn word_ends_at(text: &str, at: usize) -> bool {
+    match char_at(text, at) {
+        Some(c) => !is_word_char(c),
+        None => true,
+    }
+}
+
+/// `(DATE)\b` at `at`: the length of the date. The pattern prefers the longest form and
+/// gives a part back when no boundary follows: `2026-06-10x` reads as `2026-06`, since
+/// a boundary lies between `6` and `-`.
+#[total]
+fn date_then_boundary(text: &str, at: usize) -> Option<usize>
+    ensures { (n : ℕ) → result ≡ Some n → (4 ≤ n) × (at + n ≤ length text.now) }
+{
+    let longest = date_len(text.as_bytes(), at);
+    if longest >= 10 && word_ends_at(text, at + 10) {
+        return Some(10);
+    }
+    if longest >= 7 && word_ends_at(text, at + 7) {
+        return Some(7);
+    }
+    if longest >= 4 && word_ends_at(text, at + 4) {
+        return Some(4);
+    }
+    None
+}
+
+/// The text of `text[from..to]`, or the empty text when the range is not one of the
+/// text's (which the callers' offsets rule out).
+#[total]
+fn part(text: &str, from: usize, to: usize) -> &str {
+    match text.get(from..to) {
+        Some(part) => part,
+        None => "",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stamps
+// ---------------------------------------------------------------------------
+
+/// The end of the run of ASCII letters, digits and `-` at `at`.
+#[total]
+fn name_end_from(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut end = at;
+    loop {
+        match byte_at(bytes, end, 0) {
+            Some(b) => {
+                if is_ascii_alphanumeric(b) || b == b'-' {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    end
+}
+
+/// One match of the stamp pattern at `start`, where the text holds `(by:`: its end, and
+/// the stamp when its date is a real one.
+#[total]
+fn stamp_at(text: &str, start: usize) -> Option<(usize, Option<Stamp>)>
+    requires { start + 4 ≤ length text.now }
+    ensures { (m : _) → result ≡ Some m → (start < m.0) × (m.0 ≤ length text.now) }
+{
+    let bytes = text.as_bytes();
+    let name_start = start + 4;
+    let first = byte_at(bytes, name_start, 0)?;
+    if !(is_ascii_lowercase(first) || (first >= b'0' && first <= b'9')) {
+        return None;
+    }
+    let name_end = name_end_from(bytes, name_start + 1);
+    // `@` cannot be the space the pattern wants next, so an `@` must start an id.
+    let mut at = name_end;
+    let mut id: Option<(usize, usize)> = None;
+    if byte_at(bytes, at, 0) == Some(b'@') {
+        for offset in 1..9 {
+            if !is_lower_hex_byte(byte_at(bytes, at, offset)?) {
+                return None;
+            }
+        }
+        id = Some((at + 1, at + 9));
+        at += 9;
+    }
+    if byte_at(bytes, at, 0) != Some(b' ') {
+        return None;
+    }
+    let date_start = at + 1;
+    let len = date_len(bytes, date_start);
+    if len == 0 || byte_at(bytes, date_start, len) != Some(b')') {
+        return None;
+    }
+    let end = date_start + len + 1;
+    let stamp = match NoteDate::parse(part(text, date_start, date_start + len)) {
+        Some(date) => Some(Stamp {
+            name: String::from(part(text, name_start, name_end)),
+            author_id: match id {
+                Some((from, to)) => Some(String::from(part(text, from, to))),
+                None => None,
+            },
+            date,
+        }),
+        None => None,
+    };
+    Some((end, stamp))
+}
+
+/// `\(by:([a-z0-9][A-Za-z0-9-]*)(?:@([0-9a-f]{8}))? (DATE)\)`: the last match in `text`
+/// whose date is a real one.
+#[total]
+pub(crate) fn last_stamp(text: &str) -> Option<Stamp> {
+    let bytes = text.as_bytes();
+    let mut found = None;
+    let mut pos = 0;
+    loop {
+        let start = match find_bytes(bytes, b"(by:", pos) {
+            Some(start) => start,
+            None => break,
+        };
+        match stamp_at(text, start) {
+            Some((end, stamp)) => {
+                if stamp.is_some() {
+                    found = stamp;
+                }
+                pos = end;
+            }
+            None => pos = start + 1,
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// The unsourced marker
+// ---------------------------------------------------------------------------
+
+const UNSOURCED: &[u8] = b"(unsourced - owner fiat, ";
+
+/// `\(unsourced - owner fiat, ([^)]*)\)`: the place of the last match in `text` whose
+/// place is not blank, trimmed. Matches do not overlap: one that starts inside the
+/// place of another is part of that place.
+#[total]
+pub(crate) fn last_unsourced(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut found = None;
+    let mut pos = 0;
+    loop {
+        let start = match find_bytes(bytes, UNSOURCED, pos) {
+            Some(start) => start,
+            None => break,
+        };
+        let place_start = start + UNSOURCED.len();
+        // Without a `)` after this marker there is none after a later one either.
+        let close = match find_bytes(bytes, b")", place_start) {
+            Some(close) => close,
+            None => break,
+        };
+        let place = part(text, place_start, close).trim();
+        if !place.is_empty() {
+            found = Some(String::from(place));
+        }
+        pos = close + 1;
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// @effective
+// ---------------------------------------------------------------------------
+
+const EFFECTIVE: &[u8] = b"@effective";
+
+/// A period of validity: its start, and its exclusive end when it has one.
+pub(crate) type Effective = (NoteDate, Option<NoteDate>);
+
+/// The first offset at or after `at` that is not a space or a tab.
+#[total]
+fn blanks_end(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut to = at;
+    loop {
+        match byte_at(bytes, to, 0) {
+            Some(b) => {
+                if b == b' ' || b == b'\t' {
+                    to += 1;
+                } else {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    to
+}
+
+/// One match of the pattern at `start`, where the text holds `@effective`: its end,
+/// and the period when its dates are real ones.
+#[total]
+fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)>
+    requires { start + 10 ≤ length text.now }
+    ensures { (m : _) → result ≡ Some m → (start < m.0) × (m.0 ≤ length text.now) }
+{
+    let bytes = text.as_bytes();
+    let after = start + EFFECTIVE.len();
+    let marker = byte_at(bytes, after, 0)?;
+    if marker == b':' {
+        let from = after + 1;
+        let len = date_then_boundary(text, from)?;
+        let period = match NoteDate::parse(part(text, from, from + len)) {
+            Some(date) => Some((date, None)),
+            None => None,
+        };
+        return Some((from + len, period));
+    }
+    if marker != b'[' {
+        return None;
+    }
+    let from = after + 1;
+    let from_len = date_len(bytes, from);
+    if from_len == 0 || byte_at(bytes, from, from_len) != Some(b',') {
+        return None;
+    }
+    let to = blanks_end(bytes, from + from_len + 1);
+    let to_len = date_len(bytes, to);
+    if byte_at(bytes, to, to_len) != Some(b')') {
+        return None;
+    }
+    let end = to + to_len + 1;
+    let period = match NoteDate::parse(part(text, from, from + from_len)) {
+        None => None,
+        Some(first) => {
+            if to_len == 0 {
+                Some((first, None))
+            } else {
+                match NoteDate::parse(part(text, to, to + to_len)) {
+                    Some(last) => Some((first, Some(last))),
+                    None => None,
+                }
+            }
+        }
+    };
+    Some((end, period))
+}
+
+/// `@effective(?::(DATE)\b|\[(DATE),[ \t]*(DATE)?\))`: the last match in `text` whose
+/// dates are real ones.
+#[total]
+pub(crate) fn last_effective(text: &str) -> Option<Effective> {
+    let bytes = text.as_bytes();
+    let mut found = None;
+    let mut pos = 0;
+    loop {
+        let start = match find_bytes(bytes, EFFECTIVE, pos) {
+            Some(start) => start,
+            None => break,
+        };
+        match effective_at(text, start) {
+            Some((end, period)) => {
+                if period.is_some() {
+                    found = period;
+                }
+                pos = end;
+            }
+            None => pos = start + 1,
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// The observation date
+// ---------------------------------------------------------------------------
+
+/// `\((DATE)\)$`: the date in brackets that `text` ends with, when it is a real one.
+/// The caller has trimmed the end of `text`.
+#[total]
+pub(crate) fn closing_date(text: &str) -> Option<NoteDate> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    if n == 0 || bytes[n - 1] != b')' {
+        return None;
+    }
+    let close = n - 1;
+    // The three forms have different lengths, and at most one of them has its `(` in
+    // the right place.
+    if close > 10 && bytes[close - 11] == b'(' && date_len(bytes, close - 10) == 10 {
+        return NoteDate::parse(part(text, close - 10, close));
+    }
+    if close > 7 && bytes[close - 8] == b'(' && date_len(bytes, close - 7) == 7 {
+        return NoteDate::parse(part(text, close - 7, close));
+    }
+    if close > 4 && bytes[close - 5] == b'(' && date_len(bytes, close - 4) == 4 {
+        return NoteDate::parse(part(text, close - 4, close));
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Wiki-links
+// ---------------------------------------------------------------------------
+
+/// The first offset at or after `at` that holds `[` or `]`, or the end.
+#[total]
+fn bracket_from(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut end = at;
+    loop {
+        match byte_at(bytes, end, 0) {
+            Some(b) => {
+                if b == b'[' || b == b']' {
+                    break;
+                }
+                end += 1;
+            }
+            None => break,
+        }
+    }
+    end
+}
+
+/// `\[\[([^\[\]]+)\]\]` at `start`: the end of the match. The text inside is
+/// `text[start + 2..end - 2]`.
+#[total]
+pub(crate) fn wiki_at(bytes: &[u8], start: usize) -> Option<usize>
+    ensures { (end : ℕ) → result ≡ Some end → (start + 5 ≤ end) × (end ≤ length bytes.now) }
+{
+    if !has_at(bytes, start, b"[[") {
+        return None;
+    }
+    let end = bracket_from(bytes, start + 2);
+    if end == start + 2 || !has_at(bytes, end, b"]]") {
+        return None;
+    }
+    Some(end + 2)
+}
+
+/// The first match of the wiki-link pattern that starts at or after `from`: its start
+/// and its end. Calling this again with `from` set to the end it returned gives the
+/// matches of the pattern in the order, and with the gaps, that the reference's
+/// `captures_iter` gives them.
+#[total]
+pub(crate) fn next_wiki(bytes: &[u8], from: usize) -> Option<(usize, usize)>
+    ensures { (m : _) → result ≡ Some m → (from ≤ m.0) × (m.0 + 5 ≤ m.1) × (m.1 ≤ length bytes.now) }
+{
+    let mut pos = from;
+    loop {
+        let start = match find_bytes(bytes, b"[[", pos) {
+            Some(start) => start,
+            None => return None,
+        };
+        match wiki_at(bytes, start) {
+            Some(end) => return Some((start, end)),
+            None => pos = start + 1,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What follows a citation
+// ---------------------------------------------------------------------------
+
+/// `^(?: @(m[0-9]+)\b| @(DATE)\b| (p\.[0-9]+)\b)` on `text[from..]`: where the match
+/// ends, and where the captured position starts (after the space and the `@`). `None`
+/// when nothing matches, and also when a date matches that is not a real one.
+#[total]
+pub(crate) fn citation_at(text: &str, from: usize) -> Option<(usize, usize)>
+    ensures { (m : _) → result ≡ Some m → (from < m.0) × (m.0 < m.1) × (m.1 ≤ length text.now) }
+{
+    let bytes = text.as_bytes();
+    if has_at(bytes, from, b" @m") {
+        let start = from + 2;
+        let end = digits_end(bytes, start + 1);
+        if end > start + 1 && word_ends_at(text, end) {
+            return Some((start, end));
+        }
+        return None;
+    }
+    if has_at(bytes, from, b" @") {
+        let start = from + 2;
+        let len = date_then_boundary(text, start)?;
+        let _ = NoteDate::parse(part(text, start, start + len))?;
+        return Some((start, start + len));
+    }
+    if has_at(bytes, from, b" p.") {
+        let start = from + 1;
+        let end = digits_end(bytes, start + 2);
+        if end > start + 2 && word_ends_at(text, end) {
+            return Some((start, end));
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Relation lines
+// ---------------------------------------------------------------------------
+
+/// The end of the run of ASCII letters, digits and `_` at `at`.
+#[total]
+fn word_end_from(bytes: &[u8], at: usize) -> usize
+    requires { at ≤ length bytes.now }
+    ensures { (at ≤ result) × (result ≤ length bytes.now) }
+{
+    let mut end = at;
+    loop {
+        match byte_at(bytes, end, 0) {
+            Some(b) => {
+                if is_ascii_alphanumeric(b) || b == b'_' {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    end
+}
+
+/// `^([a-z][A-Za-z0-9_]*) \[\[[^\[\]]+\]\]` on `body`: the relation type.
+#[total]
+pub(crate) fn relation_type(body: &str) -> Option<&str> {
+    let bytes = body.as_bytes();
+    if bytes.len() == 0 || !is_ascii_lowercase(bytes[0]) {
+        return None;
+    }
+    let end = word_end_from(bytes, 1);
+    if byte_at(bytes, end, 0) != Some(b' ') {
+        return None;
+    }
+    let _ = wiki_at(bytes, end + 1)?;
+    body.get(..end)
+}
+
+#[cfg(test)]
+mod tests;

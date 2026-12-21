@@ -1,0 +1,16 @@
+-- Counting lines, the twin of `text::count_lines`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌+◌, ◌∷◌
+
+-- The lines of `bytes` when `started` says whether a line has started and no line feed
+-- (byte 10) has ended it yet: each line feed ends one, and an open line at the end
+-- counts too.
+abbrev pub lines_after : Bool → List ℕ → ℕ
+lines_after started [] = cond started 1 0
+lines_after started (b ∷ rest) = cond (eqb b 10) (1 + lines_after false rest) (lines_after true rest)
+
+-- The number of lines of a file's bytes: one for each line feed, and one more for a last
+-- line that none ends. Empty content has none.
+abbrev pub count_lines : List ℕ → ℕ
+count_lines bytes = lines_after false bytes

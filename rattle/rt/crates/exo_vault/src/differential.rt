@@ -1,0 +1,413 @@
+#![dialect(Rust)]
+
+//! Differential tests: this crate against its Rust-dialect twin, `//rust/crates/exo_vault`
+//! (named `exo_vault` here), on the same inputs. The two crates have the same type and
+//! field names, so their results are compared by their `Debug` text, which says
+//! everything a result holds.
+//!
+//! The inputs: the reference's fixture vault, line by line and whole; the contract's
+//! example lines; lines built at random from the tokens of the format (and from pieces
+//! that sit on its edges: Unicode word boundaries, broken escapes, impossible dates);
+//! byte-level mutations of the fixture, including bytes that are not UTF-8; anchors
+//! from a grid of hostile bodies and tails; frontmatter blocks; every date of several
+//! centuries; and a range of Unix times and day counts.
+
+use crate::fixture_tests::NOTES;
+use crate::testkit::Lcg;
+
+const REPOS: [&str; 3] = [
+    "example.test/acme/payments",
+    "github.com/acme/payments",
+    "github.com/acme/payments/tools",
+];
+
+#[unconfined]
+fn debug<T: std::fmt::Debug>(value: &T) -> String {
+    format!("{value:?}")
+}
+
+/// Every repository-id set the tests use: none, the fixture's, and odd ones.
+#[unconfined]
+fn repo_sets() -> Vec<Vec<&'static str>> {
+    vec![
+        vec![],
+        REPOS.to_vec(),
+        vec!["a", "a/b", "a/b/c", ""],
+        vec!["é/ü", "%20/b", "example.test"],
+    ]
+}
+
+#[unconfined]
+fn same_note(path: &str, bytes: &[u8], repos: &[&str]) {
+    let ours = crate::parse_note(path, bytes, repos);
+    let theirs = exo_vault::parse_note(path, bytes, repos);
+    assert_eq!(debug(&ours), debug(&theirs), "{path}: {:?}", String::from_utf8_lossy(bytes));
+}
+
+#[unconfined]
+fn same_line(line: &str, repos: &[&str]) {
+    let ours = crate::parse_line(3, line, repos);
+    let theirs = exo_vault::parse_line(3, line, repos);
+    assert_eq!(debug(&ours), debug(&theirs), "{line:?}");
+    let a = crate::anchor::parse(line, repos);
+    let b = exo_vault::anchor::parse(line, repos);
+    assert_eq!(debug(&a), debug(&b), "{line:?}");
+    assert_eq!(
+        debug(&crate::parse::heading_of(line)),
+        debug(&exo_vault::parse::heading_of(line)),
+        "{line:?}"
+    );
+}
+
+/// The tokens of the format, and pieces on its edges.
+const PIECES: [&str; 64] = [
+    "- [fact] ",
+    "- [decision] ",
+    "- [endorsed] ",
+    "- [superseded] ",
+    "- [ ] ",
+    "  - [é] ",
+    "- depends_on ",
+    "- part_of ",
+    "#stated",
+    "#inferred",
+    "#hunch",
+    " #stated-ish",
+    "x#hunch",
+    "(by:claude-code@015ee0e9 2026-11-30)",
+    "(by:alex 2026-10)",
+    "(by:a 2026-02-30)",
+    "(by:(by:a 2026)",
+    "src:[[Review]]",
+    "src:[[Book]] p.41",
+    " @m4",
+    " @m4²",
+    " @m4\u{301}",
+    " @2026-11-28x",
+    " @2026-13-40",
+    "nosrc:[[X]]",
+    "[[Pricing#^7eb7bae91f7a]]",
+    "[[Pricing#^7EB7BAE91F7A]]",
+    "[[a|b]]",
+    "[[  ]]",
+    "[[",
+    "]]",
+    "[[a[[b]]c]]",
+    "@effective:2026-06-10",
+    "@effective:2026-06-10x",
+    "@effective[2026,\t 2027)",
+    "@effective[2026,2027-13)",
+    "@effective[",
+    "(unsourced - owner fiat, chat)",
+    "(unsourced - owner fiat, ",
+    "(unsourced - owner fiat, )",
+    ")",
+    "(2026-11-28)",
+    "(2026)",
+    "(2026-02-29)",
+    "code://example.test/acme/payments/src/a.rs#L10-L42@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d",
+    "code://github.com/acme/payments/tools/x.py#f@4f2a9c0d",
+    "code://a/b/c/d#%4C7@4f2a9c0d",
+    "code://a/b#",
+    "code://a#",
+    "code://",
+    "@1234567",
+    "%FF@1234567",
+    "code://h/o/r/100%zz.txt@4f2a9c0d",
+    "code://a%2Fb%2Fc%2Fd@4f2a9c0d",
+    "xcode://a/b/c/d@4f2a9c0d",
+    "é",
+    "日本",
+    " ",
+    "\t",
+    "\u{a0}",
+    "text",
+    "2026-11-28",
+    "#",
+    "\r",
+];
+
+#[test]
+#[unconfined]
+fn the_fixture_reads_the_same() {
+    for repos in repo_sets() {
+        for (path, text) in NOTES {
+            same_note(path, text.as_bytes(), &repos);
+            for line in text.lines() {
+                same_line(line, &repos);
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn generated_lines_read_the_same() {
+    let mut rng = Lcg(0x5eed_0f_ea7);
+    for repos in repo_sets() {
+        for _ in 0..1_500 {
+            let mut line = String::new();
+            let count = 1 + rng.below(8);
+            for _ in 0..count {
+                line.push_str(PIECES[rng.below(PIECES.len())]);
+                if rng.below(3) == 0 {
+                    line.push(' ');
+                }
+            }
+            same_line(&line, &repos);
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn generated_notes_read_the_same() {
+    let mut rng = Lcg(42);
+    let heads = ["", "---\ntitle: T\n---\n", "```\n", "# Heading\n", "\u{feff}---\ntype: x\n...\n"];
+    for _ in 0..300 {
+        let mut text = String::from(heads[rng.below(heads.len())]);
+        for _ in 0..rng.below(12) {
+            for _ in 0..1 + rng.below(5) {
+                text.push_str(PIECES[rng.below(PIECES.len())]);
+            }
+            text.push_str(if rng.below(4) == 0 { "\r\n" } else { "\n" });
+        }
+        let path = ["n.md", "sources/a.md", "a/b c.md", "sources"][rng.below(4)];
+        same_note(path, text.as_bytes(), &REPOS);
+    }
+}
+
+#[test]
+#[unconfined]
+fn mutated_fixture_bytes_read_the_same() {
+    let mut rng = Lcg(7);
+    let odd: [u8; 10] = [0xff, 0xc3, 0x80, 0xe2, 0x00, b'\n', b'[', b']', b'#', b'@'];
+    for (path, text) in NOTES {
+        for _ in 0..40 {
+            let mut bytes = text.as_bytes().to_vec();
+            for _ in 0..1 + rng.below(6) {
+                if bytes.is_empty() {
+                    break;
+                }
+                let at = rng.below(bytes.len());
+                match rng.below(3) {
+                    0 => bytes[at] = odd[rng.below(odd.len())],
+                    1 => {
+                        bytes.remove(at);
+                    }
+                    _ => bytes.insert(at, odd[rng.below(odd.len())]),
+                }
+            }
+            same_note(path, &bytes, &REPOS);
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn anchors_read_and_write_the_same() {
+    let bodies = [
+        "", "/", "//", "a", "a/", "/a", "a//b", "a/b/c/", "a/b/c//d", "%2F", "%2f/%2F/x",
+        "a/b/c/%2F", "a/b/c/..", "../../x", "a/b/c/d#", "a/b/c/d##", "a/b/c/d#%", "a/b/c/d#%4C",
+        "a/b/c/d#%4C1", "a/b/c/d#L", "a/b/c/d#L-L", "a/b/c/d#L1-L", "a/b/c/d#L1-L2-L3",
+        "a/b/c/d#L4294967295", "a/b/c/d#L4294967296", "a/b/c/d#L00000000000000000001",
+        "a/b/c/d#L1#L2", "a/b/c/d#%FF", "a/b/c/d#%F0%9F%98", "a/b/c/d#%F0%9F%98%80",
+        "a/b/c/d#%ED%A0%80", "a/b/c/d#%C0%80", "a/b/c/%00", "a/b/%20/c", "%20/b/c", "a/b/c/d@",
+        "@@@", "#@", "é/ü/日/本#語", "\u{feff}/b/c", "a/b/c/d%", "a/b/c/%%%%",
+        "github.com/acme/payments/tools/a", "example.test/acme/payments#L3",
+    ];
+    let tails = ["", ")", "@1234567", "x", "@", "#f", " more", "code://a/b/c/d@4f2a9c0d"];
+    for repos in repo_sets() {
+        for body in bodies {
+            for tail in tails {
+                let text = format!("code://{body}@4f2a9c0d{tail}");
+                let ours = crate::anchor::parse(&text, &repos);
+                let theirs = exo_vault::anchor::parse(&text, &repos);
+                assert_eq!(debug(&ours), debug(&theirs), "{text:?}");
+                let line = format!("x {text} {text}");
+                let mut a = crate::anchor::LineAnchors::new(&line, &repos);
+                let mut b = exo_vault::anchor::LineAnchors::new(&line, &repos);
+                for pos in 0..line.len() + 2 {
+                    assert_eq!(debug(&a.at(pos)), debug(&b.at(pos)), "{line:?} at {pos}");
+                }
+                if let (Some(x), Some(y)) = (ours, theirs) {
+                    assert_eq!(crate::anchor::format_anchor(&x), exo_vault::anchor::format_anchor(&y));
+                }
+            }
+        }
+    }
+    let names = ["main", "a b", "L10", "L10-L42", "Lx", "100%", "%4C10", "weird#name", "é\u{a0}x", ""];
+    for name in names {
+        let ours = crate::Fragment::Symbol(name.to_string());
+        let theirs = exo_vault::Fragment::Symbol(name.to_string());
+        assert_eq!(
+            crate::anchor::format_parts("h/o/r", "p q#", Some(&ours), "abc1234"),
+            exo_vault::anchor::format_parts("h/o/r", "p q#", Some(&theirs), "abc1234")
+        );
+        assert_eq!(ours.as_text(), theirs.as_text());
+        assert_eq!(debug(&crate::Fragment::from_text(name)), debug(&exo_vault::Fragment::from_text(name)));
+    }
+    for (first, last) in [(0, 0), (1, 1), (7, 9), (9, 7), (u32::MAX, u32::MAX)] {
+        let ours = crate::Fragment::Lines(first, last);
+        let theirs = exo_vault::Fragment::Lines(first, last);
+        assert_eq!(ours.as_text(), theirs.as_text());
+        assert_eq!(
+            crate::anchor::format_parts("r", "a", Some(&ours), "c"),
+            exo_vault::anchor::format_parts("r", "a", Some(&theirs), "c")
+        );
+    }
+}
+
+#[test]
+#[unconfined]
+fn frontmatter_reads_and_writes_the_same() {
+    let mut rng = Lcg(99);
+    let pieces = [
+        "title: A", "title: 'It''s'", "title: \"a\\x41\\u00e9\\U0001F600\\q\"", "title: \"wrapped",
+        "  onto two\"", "tags: [a, \"b c\", 'd'", "  , e]", "k: |", "k: >-", "  line one", "  - item",
+        "- item", "-", "", "   ", "meta:", "  nested: v", "\"quoted key\": v", ": no key", "# comment",
+        "k: v # c", "k: ~", "k: null", "k: &a", "k: {a: 1}", "\u{0}\u{1}: \u{2}", "k: \"\\", "é: ü",
+        "k:\tv", "k: v\\", "  w", "k: \"v\\\\", "...",
+    ];
+    for _ in 0..1_000 {
+        let mut lines: Vec<&str> = vec!["---"];
+        for _ in 0..rng.below(8) {
+            lines.push(pieces[rng.below(pieces.len())]);
+        }
+        if rng.below(5) != 0 {
+            lines.push("---");
+        }
+        assert_eq!(
+            debug(&crate::frontmatter::parse(&lines)),
+            debug(&exo_vault::frontmatter::parse(&lines)),
+            "{lines:?}"
+        );
+    }
+    let values = [
+        "Pricing", "", " ", "\u{1}", "a\nb", "1e5", "inf", "NaN", "-1", "~", "No", "OFF", "é: x", ",",
+        "\u{85}", "null", "true", "42", "3.5", " padded ", "back\\slash", "tab\there", "@effective",
+        "C#: the language", "100%", "é and 日本語", "\"a\\", "a\"b\\c", "trailing colon:", "a # hash",
+        ".5", "+1", "1_000", "0x10", "infinity", "-inf", "1e", "e5", "1.", "+.5e-3",
+    ];
+    for value in values {
+        assert_eq!(
+            crate::frontmatter::write_scalar(value),
+            exo_vault::frontmatter::write_scalar(value),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+#[unconfined]
+fn dates_read_and_count_the_same() {
+    for year in [0, 1, 99, 1600, 1899, 1900, 1970, 2000, 2024, 2025, 2026, 2100, 2400, 9999] {
+        for month in 0..=13 {
+            for day in 0..=32 {
+                for text in [
+                    format!("{year:04}"),
+                    format!("{year:04}-{month:02}"),
+                    format!("{year:04}-{month:02}-{day:02}"),
+                ] {
+                    let ours = crate::NoteDate::parse(&text);
+                    let theirs = exo_vault::NoteDate::parse(&text);
+                    assert_eq!(debug(&ours), debug(&theirs), "{text}");
+                    if let (Some(a), Some(b)) = (ours, theirs) {
+                        assert_eq!(a.to_string(), b.to_string());
+                        assert_eq!(a.first_day(), b.first_day());
+                        assert_eq!(a.day_after(), b.day_after(), "{text}");
+                        assert_eq!(a.start_unix(), b.start_unix());
+                        assert_eq!(a.end_unix(), b.end_unix(), "{text}");
+                    }
+                }
+            }
+        }
+    }
+    // Dates no parse gives, which only the fields can make.
+    for (year, month, day) in [(65535, Some(255), Some(255)), (0, Some(0), Some(0)), (9999, None, Some(3)), (7, Some(13), None)] {
+        let a = crate::NoteDate { year, month, day };
+        let b = exo_vault::NoteDate { year, month, day };
+        assert_eq!(a.to_string(), b.to_string());
+        assert_eq!(a.first_day(), b.first_day());
+        assert_eq!(a.day_after(), b.day_after(), "{a:?}");
+        assert_eq!(a.start_unix(), b.start_unix());
+        assert_eq!(a.end_unix(), b.end_unix(), "{a:?}");
+    }
+    for days in (-1_000_000..3_000_000).step_by(997) {
+        // The contracts' ranges, which every value here is well inside.
+        assert!(days > -(1 << 40) && days < (1 << 40));
+        assert_eq!(crate::date::civil_from_days(days), exo_vault::date::civil_from_days(days));
+        let (y, m, d) = crate::date::civil_from_days(days);
+        assert!(y > -1_000_000 && y < 1_000_000);
+        assert_eq!(crate::date::days_from_civil(y, m, d), exo_vault::date::days_from_civil(y, m, d));
+    }
+    for unix in [i64::MIN, i64::MIN + 1, -86_401, -86_400, -1, 0, 1, 86_399, 86_400, 1_796_076_845, i64::MAX] {
+        assert_eq!(debug(&crate::NoteDate::from_unix(unix)), debug(&exo_vault::NoteDate::from_unix(unix)));
+    }
+}
+
+#[test]
+#[unconfined]
+fn ids_lines_and_rendering_agree() {
+    for hex in [
+        "", "4f2a9c0", "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c", "4F2A9C0D1E5B7A8C9D0E1F2A3B4C5D6E7F8A9B0C",
+        "abababababababababababababababababababababababababababababababab", "gggggggggggggggggggggggggggggggggggggggg",
+    ] {
+        let a = crate::Oid::from_hex(hex);
+        let b = exo_vault::Oid::from_hex(hex);
+        assert_eq!(debug(&a), debug(&b), "{hex}");
+        if let (Some(a), Some(b)) = (a, b) {
+            assert_eq!(a.to_hex(), b.to_hex());
+            assert_eq!(a.as_bytes(), b.as_bytes());
+            assert_eq!(
+                crate::anchor::format_commit("r/e/p", &a),
+                exo_vault::anchor::format_commit("r/e/p", &b)
+            );
+        }
+    }
+    for text in ["", "a", "a\n", "a\nb", "a\n\n", "\n", "\r\n", "a\r\nb\r\n", "\r", "é\n日本\r\n", "a\r\r\n\rb"] {
+        assert_eq!(crate::text::count_lines(text.as_bytes()), exo_vault::text::count_lines(text.as_bytes()));
+        assert_eq!(crate::text::split_lines(text), exo_vault::text::split_lines(text));
+    }
+    for path in ["a/b.md", "b.md", "a/", "", "sources", "sources/x", "a/c#.md", ".md"] {
+        assert_eq!(crate::parse::file_stem(path), exo_vault::parse::file_stem(path));
+        assert_eq!(debug(&crate::Layer::of_path(path)), debug(&exo_vault::Layer::of_path(path)));
+    }
+    let today = "2026-12-01";
+    for (effective, sources, unsourced) in [
+        (None, vec![], None),
+        (Some(("2026-06", None)), vec![("Book", Some("p.41")), ("Chat", Some("2026-11-28")), ("Plain", None)], None),
+        (Some(("2026-06-10", Some("2026-07-27"))), vec![], Some("review")),
+    ] {
+        let ours = crate::RenderObservation {
+            category: "status",
+            effective: effective.map(|(a, b): (&str, Option<&str>)| {
+                (crate::NoteDate::parse(a).unwrap(), b.map(|b| crate::NoteDate::parse(b).unwrap()))
+            }),
+            text: "Live",
+            provenance: crate::Provenance::Hunch,
+            agent: "a",
+            author_id: "00000000",
+            today: crate::NoteDate::parse(today).unwrap(),
+            sources: sources.clone(),
+            unsourced,
+            date: crate::NoteDate::parse("2026").unwrap(),
+        };
+        let theirs = exo_vault::RenderObservation {
+            category: "status",
+            effective: effective.map(|(a, b): (&str, Option<&str>)| {
+                (exo_vault::NoteDate::parse(a).unwrap(), b.map(|b| exo_vault::NoteDate::parse(b).unwrap()))
+            }),
+            text: "Live",
+            provenance: exo_vault::Provenance::Hunch,
+            agent: "a",
+            author_id: "00000000",
+            today: exo_vault::NoteDate::parse(today).unwrap(),
+            sources,
+            unsourced,
+            date: exo_vault::NoteDate::parse("2026").unwrap(),
+        };
+        assert_eq!(crate::render_observation(&ours), exo_vault::render_observation(&theirs));
+    }
+    assert_eq!(crate::render_relation("depends_on", "X Y"), exo_vault::render_relation("depends_on", "X Y"));
+}

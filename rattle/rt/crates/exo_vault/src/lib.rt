@@ -1,0 +1,82 @@
+//! exo_vault_rt: the note format of an Exograph vault, as pure functions of text, in
+//! plain Rattle with contracts.
+//!
+//! The native twin of `//rust/crates/exo_vault` (issue #10). The modules, names and
+//! behaviour are that crate's; what differs is that every function here is proved
+//! `#[total]` (no panic, no overflow, no index out of bounds, and it ends) unless it
+//! says otherwise, and the contracts in `specs/` state what the functions compute.
+//! `NOTES.md` lists what is proved and what is open.
+//!
+//! | Module | Holds |
+//! |---|---|
+//! | `model` | the parsed forms: `ParsedNote`, `Observation`, `Pointer`, `Anchor`, ... |
+//! | `date` | `NoteDate`: `YYYY`, `YYYY-MM`, `YYYY-MM-DD` |
+//! | `ids` | git object ids, and the lowercase hex they are written in |
+//! | `text` | line counting and splitting, small scanning helpers |
+//! | `word` | the `\w` class of the reference's regex engine |
+//! | `scan` | the tokens of a line, matched by hand |
+//! | `frontmatter` | the YAML subset of a note's frontmatter |
+//! | `anchor` | `code://` anchors: the reader and the writer |
+//! | `parse` | lines, notes, and the canonical form of written lines |
+//!
+//! Nothing here reads a file, a clock or a database. SHA-256 and line ids come from
+//! the Rust-dialect `exo_hash`, whose functions carry no contract; the few functions
+//! that call it (`parse_line`, `parse_note`, `parse::parse_text`) are therefore
+//! `#[unconfined]`, and each is a thin wrapper around a `#[total]` reader that does
+//! everything else (`parse::read_line`, `parse::read_text`).
+
+#![targets("x86_64-linux")]
+
+pub mod anchor;
+pub mod date;
+pub mod frontmatter;
+pub mod ids;
+pub mod model;
+pub mod parse;
+pub(crate) mod scan;
+pub mod text;
+pub(crate) mod word;
+
+// The twin's crate-level tests, ported, and the differential tests against the twin.
+// All are in the Rust dialect, so that an `assert!` may panic.
+#[cfg(test)]
+mod differential;
+#[cfg(test)]
+mod fixture_tests;
+#[cfg(test)]
+mod line_cost_tests;
+#[cfg(test)]
+mod property_tests;
+#[cfg(test)]
+mod testkit;
+
+pub use date::NoteDate;
+pub use ids::Oid;
+pub use model::{Anchor, CodeLoc, Fragment, Layer, Observation, ParsedNote, Pointer, Provenance, Stamp};
+pub use parse::{ParsedLine, RenderObservation, parse_line, render_observation, render_relation};
+
+/// The version of the note reader this crate ports: the reference's
+/// `vault::PARSER_SET`.
+pub const PARSER_SET: &str = "vault/4";
+
+/// Parses one `code://` anchor from the start of `text` (contract 4.3). `repo_ids` are
+/// the configured repository ids. `None` when `text` does not start with a well-formed
+/// anchor. `anchor::parse` states what a parsed anchor promises.
+#[total]
+pub fn parse_anchor(text: &str, repo_ids: &[&str]) -> Option<Anchor> {
+    anchor::parse(text, repo_ids)
+}
+
+/// Parses a note (contract 4.1 to 4.4). `path` is relative to the vault and decides the
+/// layer and the fallback title; `repo_ids` are the configured repository ids, needed
+/// to split anchors.
+///
+/// Pure: no file system, no database, no clock. Never fails: bytes that are not UTF-8
+/// are read lossily, and a line that fits no rule is plain text. Unconfined only since
+/// it calls `exo_hash` for the checksum and the line ids; the rest is
+/// `parse::read_text`, which is total.
+#[unconfined]
+pub fn parse_note(path: &str, bytes: &[u8], repo_ids: &[&str]) -> ParsedNote {
+    let text = String::from_utf8_lossy(bytes);
+    parse::parse_text(path, text.as_ref(), bytes, repo_ids).0
+}
