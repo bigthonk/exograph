@@ -86,18 +86,22 @@ the stream readers included.
 - What `sent` is worth. Unlike `write_request`'s `sent`, whose states are the caller's
   stream before and after, `Posted`'s states are existential: `post` makes the stream
   with `connect` and `ls_refs` drops it, so no state a caller sees is tied to the
-  write. For a stream type whose `write_all_gives` holds of every state and byte list
-  (the default `⊤`, or `AppendsAll`), `Posted` holds for any body, so a caller cannot
-  derive from it which bytes went to the server. It is still a check on this code: the
-  proof holds for every `write_all_gives`, including ones that fix the bytes, so code
-  that sent another request (without the prefixes, to another path) fails it (planted
-  bugs below). Tying it to the connection needs the stream's state after the write to
-  be observable, or a ghost record of the requests sent, which ghost state here cannot
-  accumulate (see Open goals).
+  write. So for any stream type on which any bytes can be written from some state
+  (the default `⊤`, `AppendsAll`, a stream that logs what is written: every realistic
+  stream), `Posted` holds for any body, and a caller cannot derive from it which bytes
+  went to the server. It is a check on this code only: the proof holds for every
+  `write_all_gives`, so code that sent another request instead of this one (without
+  the prefixes, to another path) fails it (planted bugs below). It does not rule out
+  other writes on the same stream before or after the request. Tying it to the
+  connection needs a record of what was written in state the caller holds after the
+  call (a log inside the stream's own state would still sit under the existential),
+  which ghost state here cannot accumulate (see Open goals).
 - `specs.all_shaped-at` (`specs/Refs.antt`) turns `all_shaped refs` into `ref_shaped`
   of each ref at an index, for callers.
-- `ref_shaped` is looser than the parse in one way: `listable` allows a space, though a
-  name or target cut out by `split(' ')` holds none. The clause does not state that.
+- `ref_shaped` is looser than the parse, for example: `listable` allows a space, though
+  a name or target cut out by `split(' ')` holds none; an absent id comes only from a
+  line whose id is `unborn`; and the names and targets together are at most
+  `MAX_REFS_BYTES`. The clauses state none of these.
 - `Body`'s `Read` sets `read_gives` to `reads_at_most` (std's `AtMost`): each `read` of
   a response body gives at most as many bytes as it was lent, whatever its inner
   stream claims (an inner count above the room is an error, as before). This is the
@@ -307,7 +311,7 @@ loopback servers), plus:
 ## Size
 
 The library is about 2,810 lines (contracts and comments included), with 670 lines of
-specs and 865 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+specs and 857 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
 tests are 2,317 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.

@@ -582,13 +582,6 @@ posted-of w f host path creds body s0 written s1 method target accept typed hw h
     grind (em, et, ea) in
   (s0, written, s1, typed, subst (λ b. w s0 b (Ok tt) written) eq hw, hf, e0, e1)
 
--- The same request, with a body equal to another.
-pub posted-body :
-    {S : Type 0} (w : Writing S (Unit {0})) (f : Giving S (Unit {0}))
-    (host path : List ℕ) (creds : Option (List ℕ)) (b1 b2 : List ℕ)
-    → Posted w f host path creds b1 → b1 ≡ b2 → Posted w f host path creds b2
-posted-body w f host path creds b1 b2 p e = subst (λ b. Posted w f host path creds b) e p
-
 -- The stream `post` opened got the request `write_request` wrote.
 pub impl-Remote-C-post-returns-clause-sent {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → impl-Remote-C-post-returns-clause-sent-goal {𝓁}
 impl-Remote-C-post-returns-clause-sent generics known r e =
