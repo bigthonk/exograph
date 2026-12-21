@@ -23,6 +23,13 @@ pub mod Bytes
 pub mod ScalarLoop
 pub mod Accept
 pub mod Verify
+pub mod Primes
+pub mod Fermat
+pub mod Pocklington
+pub mod Certs
+pub mod Curves
+pub mod Multiples
+pub mod Verdict
 
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
     point-build-returns-then-bits-size-clause-some, point-on_curve-returns,
@@ -32,6 +39,13 @@ pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
     verify_raw-returns-in-Err-clause-sec1, verify_raw-returns-in-Err-2-clause-sec1,
     verify_raw-returns-then-is_zero-clause-sec1, verify_raw-returns-then-is_zero-2-clause-sec1,
     verify_raw-returns-clause-sec1, verify-returns-clause-sec1
+pub from Rattle.exo_ecdsa_rt.crate.proofs.Verdict use
+    verify_raw-returns-in-Err-clause-verdict, verify_raw-returns-in-Err-2-clause-verdict,
+    verify_raw-returns-then-is_zero-clause-verdict, verify_raw-returns-then-is_zero-2-clause-verdict,
+    verify_raw-returns-clause-verdict, verify-returns-clause-verdict, verify-returns-clause-repeated,
+    verify_raw-returns-in-Err-clause-repeated, verify_raw-returns-in-Err-2-clause-repeated,
+    verify_raw-returns-then-is_zero-clause-repeated, verify_raw-returns-then-is_zero-2-clause-repeated,
+    verify_raw-returns-clause-repeated
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Elems use point-sub-returns
 pub from Rattle.exo_ecdsa_rt.crate.proofs.ScalarLoop use
     point-scalar_mul-loop-i-init, point-scalar_mul-loop-bit-init, point-scalar_mul-loop-bit-preserved,

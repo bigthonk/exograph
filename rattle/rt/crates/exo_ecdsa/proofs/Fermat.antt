@@ -1,0 +1,188 @@
+-- Fermat's little theorem, by the binomial theorem: (x + 1)^p ≡ x^p + 1 modulo a prime p.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.Nat use
+    div-add-mod, dvd-mul_right, le_of_dvd, mod-eq-zero_of_dvd, 
+    mod-lt, mod-mod, mod-mul-mod, pow-suc, pow-zero
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cadd, cmod, cmul, cof
+from Rattle.exo_ecdsa_rt.specs.Primality use Prime
+from Rattle.exo_ecdsa_rt.crate.proofs.Primes use euclid
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Binomial coefficients, by Pascal's rule
+
+abbrev pub choose : ℕ → ℕ → ℕ
+choose n zero = 1
+choose zero (suc k) = 0
+choose (suc n) (suc k) = choose n k + choose n (suc k)
+
+pub choose-big : (n k : ℕ) → n < k → choose n k ≡ 0
+choose-big zero zero h = absurd (omega (h))
+choose-big zero (suc k) h = refl
+choose-big (suc n) zero h = absurd (omega (h))
+choose-big (suc n) (suc k) h =
+  let a = choose-big n k (omega (h)) in
+  let b = choose-big n (suc k) (omega (h)) in
+  let g : choose n k + choose n (suc k) ≡ 0 = omega (a, b) in
+  g
+
+pub choose-self : (n : ℕ) → choose n n ≡ 1
+choose-self zero = refl
+choose-self (suc n) =
+  let a = choose-self n in
+  let b = choose-big n (suc n) (omega only) in
+  let g : choose n n + choose n (suc n) ≡ 1 = omega (a, b) in
+  g
+
+pub choose-one : (n : ℕ) → choose n 1 ≡ n
+choose-one zero = refl
+choose-one (suc n) =
+  let a = choose-one n in
+  let g : 1 + choose n 1 ≡ suc n = omega (a) in
+  g
+
+-- k C(n, k) = n C(n - 1, k - 1), with n and k shifted by one.
+pub absorb : (n k : ℕ) → choose (suc n) (suc k) * suc k ≡ suc n * choose n k
+absorb zero zero = refl
+absorb zero (suc j) =
+  let a : choose 1 (suc (suc j)) ≡ 0 = choose-big 1 (suc (suc j)) (omega only) in
+  let b : choose 0 (suc j) ≡ 0 = refl in
+  omega (a, b)
+absorb (suc m) zero =
+  let a : choose (suc (suc m)) 1 ≡ suc (suc m) = choose-one (suc (suc m)) in
+  omega (a)
+absorb (suc m) (suc j) =
+  let A = choose (suc m) (suc j) in
+  let eA : A ≡ choose m j + choose m (suc j) = refl in
+  let eL : choose (suc (suc m)) (suc (suc j)) ≡ A + choose (suc m) (suc (suc j)) = refl in
+  let i1 = absorb m j in
+  let i2 = absorb m (suc j) in
+  let mA : m * A ≡ m * (choose m j + choose m (suc j)) = ap (λ w. m * w) eA in
+  let lA : choose (suc (suc m)) (suc (suc j)) * suc (suc j)
+      ≡ (A + choose (suc m) (suc (suc j))) * suc (suc j) = ap (λ w. w * suc (suc j)) eL in
+  omega (i1, i2, mA, lA, eA)
+
+-- p divides C(p, k) for 0 < k < p.
+pub prime-choose : {p : ℕ} → Prime p → (k : ℕ) → 0 < k → k < p → p ∣ choose p k
+prime-choose {p} h k pos lt =
+  let ep : p ≡ suc (p - 1) = omega (h.0) in
+  let ek : k ≡ suc (k - 1) = omega (pos) in
+  let ab : choose (suc (p - 1)) (suc (k - 1)) * suc (k - 1) ≡ suc (p - 1) * choose (p - 1) (k - 1) =
+    absorb (p - 1) (k - 1) in
+  let ab' : choose p k * k ≡ p * choose (p - 1) (k - 1) =
+    subst (λ q. choose q k * k ≡ q * choose (p - 1) (k - 1)) (sym ep)
+      (subst (λ j. choose (suc (p - 1)) j * j ≡ suc (p - 1) * choose (p - 1) (k - 1)) (sym ek) ab) in
+  let d : p ∣ k * choose p k =
+    subst (p ∣◌) {x = p * choose (p - 1) (k - 1)} {y = k * choose p k} (omega (ab'))
+      (dvd-mul_right p (choose (p - 1) (k - 1))) in
+  let nk : ¬ (p ∣ k) = λ pk. omega (le_of_dvd {m = p} {n = k} pos pk, lt) in
+  euclid h k (choose p k) d nk
+
+-- ---- The binomial theorem
+
+-- The first m terms of (x + 1)^n: the sum of C(n, i) x^i for i < m.
+abbrev pub terms : ℕ → ℕ → ℕ → ℕ
+terms n x zero = 0
+terms n x (suc m) = terms n x m + choose n m * x ^ m
+
+pub pascal-terms : (n x m : ℕ) → terms (suc n) x (suc m) ≡ terms n x (suc m) + x * terms n x m
+pascal-terms n x zero =
+  let z = pow-zero x in
+  let g : 0 + 1 * x ^ 0 ≡ 0 + 1 * x ^ 0 + x * 0 = omega (z) in
+  g
+pascal-terms n x (suc j) =
+  let ih = pascal-terms n x j in
+  let e1 = pow-suc x j in
+  let c1 : choose n j * x ^ suc j ≡ choose n j * (x ^ j * x) = ap (λ w. choose n j * w) e1 in
+  let g : terms (suc n) x (suc j) + (choose n j + choose n (suc j)) * x ^ suc j
+      ≡ terms n x (suc j) + choose n (suc j) * x ^ suc j + x * (terms n x j + choose n j * x ^ j) =
+    omega (ih, c1) in
+  g
+
+pub binomial : (n x : ℕ) → (x + 1) ^ n ≡ terms n x (suc n)
+binomial zero x =
+  let z = pow-zero (x + 1) in
+  let z2 = pow-zero x in
+  let g : (x + 1) ^ 0 ≡ 0 + 1 * x ^ 0 = omega (z, z2) in
+  g
+binomial (suc n) x =
+  let ih = binomial n x in
+  let e1 = pow-suc (x + 1) n in
+  let ps = pascal-terms n x (suc n) in
+  let big = choose-big n (suc n) (omega only) in
+  let t2 : terms n x (suc (suc n)) ≡ terms n x (suc n) + choose n (suc n) * x ^ suc n = refl in
+  let z : choose n (suc n) * x ^ suc n ≡ 0 * x ^ suc n = ap (λ w. w * x ^ suc n) big in
+  let m : (x + 1) ^ n * (x + 1) ≡ terms n x (suc n) * (x + 1) = ap (λ w. w * (x + 1)) ih in
+  omega (e1, ps, t2, z, m)
+
+-- ---- (x + 1)^p ≡ x^p + 1 modulo p
+
+terms-mod : {p : ℕ} → Prime p → (x m : ℕ) → 1 ≤ m → m ≤ p → C p (terms p x m) 1
+terms-mod {p} h x zero l u = absurd (omega (l))
+terms-mod {p} h x (suc zero) l u =
+  let z = pow-zero x in
+  let e : terms p x 1 ≡ 1 = omega (z) in
+  cof e
+terms-mod {p} h x (suc (suc j)) l u =
+  let ih = terms-mod h x (suc j) omega (omega (u)) in
+  let d : choose p (suc j) % p ≡ 0 = mod-eq-zero_of_dvd p (prime-choose h (suc j) omega (omega (u))) in
+  let t : C p (choose p (suc j) * x ^ suc j) 0 =
+    sym (mod-mul-mod (choose p (suc j)) (x ^ suc j) p) ∙ ap (λ w. w * x ^ suc j % p) d
+      ∙ ap (λ w. w % p) {x = 0 * x ^ suc j} {y = 0} (omega only) in
+  cadd ih t
+
+pub freshman : {p : ℕ} → Prime p → (x : ℕ) → C p ((x + 1) ^ p) (x ^ p + 1)
+freshman {p} h x =
+  let b = binomial p x in
+  let t : terms p x (suc p) ≡ terms p x p + choose p p * x ^ p = refl in
+  let s = choose-self p in
+  let s' : choose p p * x ^ p ≡ 1 * x ^ p = ap (λ w. w * x ^ p) s in
+  let e : (x + 1) ^ p ≡ terms p x p + x ^ p = omega (b, t, s') in
+  let m : C p (terms p x p + x ^ p) (1 + x ^ p) = cadd (terms-mod h x p (omega (h.0)) omega) refl in
+  cof e ∙ m ∙ cof {p = p} {a = 1 + x ^ p} {b = x ^ p + 1} (omega only)
+
+-- a^p ≡ a modulo p.
+pub fermat-pow : {p : ℕ} → Prime p → (a : ℕ) → C p (a ^ p) a
+fermat-pow {p} h zero =
+  let ep : p ≡ suc (p - 1) = omega (h.0) in
+  let z : 0 ^ suc (p - 1) ≡ 0 ^ (p - 1) * 0 = pow-suc 0 (p - 1) in
+  let z' : 0 ^ p ≡ 0 = ap (λ q. 0 ^ q) ep ∙ z ∙ omega only in
+  cof z'
+fermat-pow {p} h (suc a) =
+  let f : C p ((a + 1) ^ p) (a ^ p + 1) = freshman h a in
+  let i : C p (a ^ p + 1) (a + 1) = cadd (fermat-pow h a) refl in
+  let e : suc a ≡ a + 1 = omega only in
+  ap (λ w. w ^ p % p) e ∙ f ∙ i ∙ ap (λ w. w % p) (sym e)
+
+-- Fermat's little theorem: a^(p-1) ≡ 1 modulo p, for a that p does not divide.
+pub fermat : {p : ℕ} → Prime p → (a : ℕ) → ¬ (a % p ≡ 0) → a ^ (p - 1) % p ≡ 1
+fermat {p} h a nz =
+  let pos : 0 < p = omega (h.0) in
+  let ep : p ≡ suc (p - 1) = omega (h.0) in
+  let t = a ^ (p - 1) % p in
+  let u = a % p in
+  let fp : C p (a ^ (p - 1) * a) a =
+    ap (λ w. w % p) (sym (pow-suc a (p - 1))) ∙ ap (λ q. a ^ q % p) (sym ep) ∙ fermat-pow h a in
+  let tu : t * u % p ≡ u =
+    cmul (cmod p (a ^ (p - 1))) (cmod p a) ∙ fp in
+  let tlt : t < p = mod-lt (a ^ (p - 1)) pos in
+  let ult : u < p = mod-lt a pos in
+  go t refl tu tlt ult
+  where
+    go : (s : ℕ) → s ≡ a ^ (p - 1) % p → s * (a % p) % p ≡ a % p → s < p → a % p < p → s ≡ 1
+    go zero se e sl ul =
+      let z : 0 * (a % p) ≡ 0 = omega only in
+      absurd (nz (sym e ∙ ap (λ w. w % p) z ∙ omega only))
+    go (suc s) se e sl ul =
+      let dm = div-add-mod (suc s * (a % p)) p in
+      let w : s * (a % p) ≡ p * (suc s * (a % p) / p) = omega (dm, e) in
+      let d : p ∣ (a % p) * s =
+        subst (p ∣◌) {x = p * (suc s * (a % p) / p)} {y = (a % p) * s} (omega (w))
+          (dvd-mul_right p (suc s * (a % p) / p)) in
+      let nu : ¬ (p ∣ a % p) = λ pu. nz (sym (mod-mod a p) ∙ mod-eq-zero_of_dvd p pu) in
+      let ps : p ∣ s = euclid h (a % p) s d nu in
+      let cases : (s ≡ 0) ⊎ (0 < s) = omega only in
+      elim cases [
+        inl z ↦ omega (z)
+      | inr q ↦ absurd (omega (le_of_dvd {m = p} {n = s} q ps, sl)) ]

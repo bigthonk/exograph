@@ -1,0 +1,23 @@
+-- k P as k additions of P, and verification stated with it. The spec's `mul` (Ecdsa.antt)
+-- is double-and-add; that it is k additions of P rests on associativity of the group law,
+-- which proofs/Multiples.antt takes on the multiples of P only (NOTES.md).
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, accepts, add, base, infinity, u1, u2
+from std.Bool use Bool
+from std.List use List
+from std.Path use ◌≡◌
+
+-- P + P + ... + P, k times (infinity when k is 0).
+abbrev pub rep : Which → ℕ → Point → Point
+rep c zero p = infinity
+rep c (suc k) p = add c (rep c k p) p
+
+-- Adding P to a sum of multiples of P is associative: iP + (jP + P) = (iP + jP) + P. A
+-- special case of associativity of the group law, which is not proved.
+abbrev pub AssocOn : Which → Point → Type 0
+AssocOn c p = (i j : ℕ) → add c (rep c i p) (add c (rep c j p) p) ≡ add c (add c (rep c i p) (rep c j p)) p
+
+-- `verifies` with u1 G and u2 Q as repeated additions.
+abbrev pub verifies_rep : Which → Point → List ℕ → ℕ → ℕ → Bool
+verifies_rep c q digest r s = accepts c r s (add c (rep c (u1 c digest s) (base c)) (rep c (u2 c r s) q))

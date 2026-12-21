@@ -10,22 +10,60 @@ contracts, AnTT specs and proofs (issue #10). Bazel target `//rt/crates/exo_ecds
 The headline: **`verify_raw` refuses a signature exactly when the spec's `verifies`
 (FIPS 186-5, 6.4.2, in affine coordinates, `specs/Ecdsa.antt`) is false of the key's
 point, and `from_sec1` accepts exactly the keys of SEC 1's `key_of` and holds the point
-that `key_of` gives**, under one hypothesis, `specs.Inverts c`: that a^(p-2) is an inverse
-of every nonzero a modulo the curve's p (Fermat, which holds because p is prime; see the
-open goals). Together: `from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns
-`Ok` exactly when `specs.verifies_raw c key digest r s` is true. The contracts:
+that `key_of` gives**, with no hypothesis: the curves' p and n are proved prime by
+Pocklington certificates that the prover checks, and Fermat's little theorem is proved,
+so `specs.Inverts c` (a^(p-2) inverts every nonzero a modulo p), which the group-law
+proofs take, holds of both curves (`proofs/Curves.antt`, `inverts`). Together:
+`from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns `Ok` exactly when
+`specs.verifies_raw c key digest r s` is true. And where adding G (or the key's point) to a
+sum of its multiples is associative, the spec's double-and-add `mul` is repeated
+addition, so the verdict is FIPS 186-5's with u1 G and u2 Q as sums (`repeated`). The
+contracts:
 
 ```
 PublicKey::from_sec1   ensures ok  { result ≡ Ok k → k's curve is `curve` × KeyAt c k.ctx.p k.q bytes }
                        ensures err { result ≡ Err e → e ≡ BadKey × key_of c bytes ≡ None }
-verify_raw             ensures sec1 { Rep c (key's Jacobian point) P → Inverts c
-                                      → (result ≡ Err BadSignature ↔ verifies c P digest (be r) (be s) ≡ false) }
-verify                 ensures sec1 { der_signature sig ≡ Some (r, s) → the same, for r and s }
+verify_raw             ensures verdict { Rep c (key's Jacobian point) P
+                                         → (result ≡ Err BadSignature ↔ verifies c P digest (be r) (be s) ≡ false) }
+                       ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
+                       ensures repeated { the same under AssocOn c (base c) and AssocOn c P, for verifies_rep }
+verify                 ensures verdict { der_signature sig ≡ Some (r, s) → the same, for r and s }
+                       ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
+                       ensures repeated { der_signature sig ≡ Some (r, s) → Rep c (key's point) P
+                                          → AssocOn c (base c) → AssocOn c P
+                                          → (result ≡ Err BadSignature ↔ verifies_rep c P digest (be r) (be s) ≡ false) }
 ```
+
+`sec1` is the contract before this change, which exo_x509_rt applies; `verdict` is
+`sec1` with `inverts` (`proofs/Verdict.antt`). `verifies_rep` (`specs/Multiples.antt`) is
+`verifies` with `rep c k P = P + ... + P` (k times) for `mul`, and `AssocOn c P` is
+associativity of adding P to a sum of multiples of P: iP + (jP + P) = (iP + jP) + P for
+all i and j (a special case of associativity).
 
 (`KeyAt c p x y z bytes`: `key_of c bytes ≡ some P` and the Jacobian (x, y, z) represents P,
 `specs/Verify.antt`.) What that rests on, each proved:
 
+- **p and n are prime** (`proofs/Primes.antt`, `Fermat.antt`, `Pocklington.antt`,
+  `Certs.antt`, `Curves.antt`; `specs/Primality.antt` says what a prime is: at least 2,
+  and no number from 2 to below it divides it). Fermat's little theorem
+  (a^(p-1) ≡ 1 modulo a prime p that does not divide a) is proved by the binomial
+  theorem: p divides C(p, k) for 0 < k < p, so (x + 1)^p ≡ x^p + 1, so a^p ≡ a.
+  Pocklington's criterion is proved: n is prime if n - 1 has a factor F = q1^k1 ... qj^kj
+  with primes q1 < ... < qj and n < (F + 1)^2, and some a has a^(n-1) ≡ 1 and
+  gcd(a^((n-1)/qi) - 1, n) = 1 for each i (modulo n). Then every prime r dividing n has
+  qi^ki dividing r - 1 (by Fermat for r, a gcd of exponents, and the divisors of a prime
+  power), so F divides r - 1, and n's least prime factor is too large to be below its
+  root. `certifies n a fs` is that check as a `Bool` (with the spec's `pow_mod` and
+  `gcd`), and `pocklington` its soundness: `certifies n a fs ≡ true` and the primes of
+  `fs` proved prime give `Prime n`. `Certs.antt` (generated, see below) proves 110 primes
+  so, each by `refl`, from 2 up to the four moduli; the whole file checks in about a
+  second. `Curves.antt` concludes `prime-p`, `prime-n`, `inverts` (the `Inverts`
+  hypothesis for both curves) and `inverts-n` (likewise modulo n: the spec's u1 and u2
+  divide by s).
+- **Double-and-add is repeated addition, given `AssocOn`**
+  (`proofs/Multiples.antt`). Under `AssocOn c P`, iP + jP = (i + j)P (`hom`), so each
+  ladder step keeps a + k p, and `mul c k P ≡ rep c k P` for every k below 2^400
+  (`mul-rep`); so `verifies ≡ verifies_rep` under `AssocOn` for G and Q (`verifies-rep`).
 - **Totality of the library.** The crate is `#![total]`: every library function is
   proved not to panic, overflow, divide by zero, shift too far, index or slice out of
   bounds, or run forever, on every input. (The test modules, `tests.rt`,
@@ -76,7 +114,10 @@ verify                 ensures sec1 { der_signature sig ≡ Some (r, s) → the 
   of 200 ladder steps, each part its own declaration, and joins them with the lemmas of
   `proofs/Ladder.antt` (`run-add`, `run-part`, `verifies-by`).
 
-The proofs are not vacuous: with a planted bug (on_curve computing 2x + y for 3x, or
+The proofs are not vacuous: a certificate with a wrong witness (a = 4 for P-256's p,
+whose (p - 1) / 2 power is 1) is refused by the build, as is a certificate for 91; a false
+`verdict` clause (`≡ true` for `≡ false`) is refused at every return point of
+`verify_raw`. Earlier, with a planted bug (on_curve computing 2x + y for 3x, or
 verify_raw multiplying G by u2 and Q by u1) the build refuses the proof at the step where
 the arithmetic no longer matches; so did a wrong `double` (g8 = g4 + g2) and false
 probe clauses during development. The pure-mathematics modules (`Cong`, `Field`, `Dbl`,
@@ -106,20 +147,20 @@ generic over the limb count, and u1 G and u2 Q are two ladders in place of one S
 
 ## Open goals: what is not proved, and why
 
-- **p is prime (`specs.Inverts`).** Every statement about points is proved under
-  `Inverts c`: a × a^(p-2) ≡ 1 modulo p for a ≢ 0, Fermat's little theorem for the
-  curve's p. Proving it needs a primality certificate for both p (Pratt or Pocklington,
-  a large computation) and Fermat's little theorem in AnTT; neither is in Rattle's
-  library. Nothing about n is assumed: the inverse modulo n is the spec's by definition.
-- **The spec's `mul` is k-fold repeated addition.** The code is proved to compute the
-  spec's `mul` (double-and-add, the textbook definition of k P that FIPS 186-5 uses), and
-  the spec's ladder keeps a + k p as the comment says only if the group law is
-  associative. Associativity of the curve's addition is not proved (a large polynomial
-  identity with many cases), so "mul c k P = P + ... + P" stays open; the KAT theorems
-  check `mul` against OpenSSL on 10 points.
-- **The spec's curves are groups of prime order.** `specs/Ecdsa.antt` takes p, n, b and G
-  from SEC 2; that n is prime and n G = O in general is not proved (n G = O is checked by
-  computation on both curves).
+- **Associativity of the group law.** That the spec's `mul` (double-and-add, the
+  textbook definition of k P that FIPS 186-5 uses, and what the code is proved to
+  compute) is P + ... + P rests on associativity; it is proved here under exactly
+  `AssocOn c G` and `AssocOn c Q`: iP + (jP + P) = (iP + jP) + P for all i, j, for P
+  the base point G and the key's point Q, and nothing more (`mul-rep`, `verifies-rep`,
+  the `repeated` clause). Associativity itself is not proved: in affine coordinates it is
+  a polynomial identity of high degree over the field, with many cases (a point at
+  infinity, equal or opposite points, a sum that meets a third point), beyond `omega`
+  on monomials in steps; it would want a ring solver for crates (see the library gaps)
+  or a proof through the Picard group. `verdict` does not depend on it; it is about the
+  meaning of `mul`. The KAT theorems check `mul` against OpenSSL on 10 points.
+- **The curves are groups of order n.** n G = O is checked by computation on both curves
+  (`Kat.antt`); that the group of points has exactly n elements (cofactor 1, SEC 2's
+  point count) is not proved, and is not needed by any contract.
 
 ## Differences from the twin
 
@@ -150,11 +191,12 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
   is not among the libraries a crate's proofs can import, so the polynomial identities
   of the Jacobian formulas are done by `omega` (which multiplies products out into at
   most 64 monomials) in steps, with congruences modulo p by hand (`proofs/Cong.antt`).
-- **No primality or Fermat's little theorem** (see the open goals), and no elliptic-curve
-  lemmas (`grep -RnliE 'montgomery|elliptic|jacobian|fermat|pratt'` over Rattle's
-  `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither applies, a
-  non-primality example in the solver's examples and Fermat's interior-extremum lemma
-  for real functions).
+- **No Fermat's little theorem, primality certificates or elliptic-curve lemmas** in a
+  library that crates can import (`grep -RnliE 'montgomery|elliptic|jacobian|fermat|pratt'`
+  over Rattle's `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither
+  applies). AnTT's `solver` library has trial-division primality (`NormNum/Prime.antt`),
+  which reaches about 10^15 and is not importable; this crate proves Fermat and
+  Pocklington itself (about 570 lines) and would move them to a shared library.
 - **Another crate's proofs are not importable**, only its specs: the byte lemmas of
   exo_bignum_rt (`proofs/Bytes.antt`) are copied, with attribution.
 - AnTT's step limit (50,000,000 a declaration, fixed in a crate) is below one P-384
@@ -164,7 +206,9 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 The library is about 650 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
 thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 950 lines.
-Specs are about 430 lines, proofs about 2,800 (of which `Kat.antt`, generated, is 920).
+Specs are about 470 lines, proofs about 4,000 (of which `Kat.antt` and `Certs.antt`,
+generated, are 920 and 450; primality and Fermat are about 570, the reduction of `mul`
+to repeated addition 85, the hypothesis-free clauses 60).
 
 ## Files
 
@@ -179,12 +223,138 @@ Specs are about 430 lines, proofs about 2,800 (of which `Kat.antt`, generated, i
 | `specs/Ecdsa.antt` | ECDSA on P-256 and P-384 as mathematics |
 | `specs/Jacobian.antt` | `jdbl`, `jadd` and `Rep`: Jacobian coordinates against affine points |
 | `specs/Verify.antt` | `ParamsAre`, `CtxOf`, `KeyAt`: what the contracts say about constants and keys |
+| `specs/Primality.antt` | `Prime` |
+| `specs/Multiples.antt` | `rep` (k P as k additions), `AssocOn`, `verifies_rep` |
 | `proofs/Cong.antt`, `Field.antt` | Congruences modulo p, and facts about the curves' p |
 | `proofs/Dbl.antt`, `Add.antt`, `Group.antt` | The Jacobian formulas compute the group law |
 | `proofs/Scalar.antt`, `Bits.antt`, `ScalarLoop.antt`, `Invariants*` | `scalar_mul` computes `mul` |
 | `proofs/Accept.antt`, `Bytes.antt`, `Elems.antt`, `Verify.antt` | Powers, keys, the check of x, `verify_raw` |
 | `proofs/Ladder.antt` | Lemmas that join a multiplication computed in parts |
 | `proofs/Kat.antt` | The spec on the known-answer vectors, by computation |
+| `proofs/Primes.antt`, `Fermat.antt` | Euclid's lemma, a least prime factor; binomial theorem, Fermat's little theorem |
+| `proofs/Pocklington.antt`, `Certs.antt` | Pocklington's criterion and its checker; the certificates (generated) |
+| `proofs/Curves.antt` | p and n are prime; `inverts` (the `Inverts` hypothesis, discharged) |
+| `proofs/Multiples.antt` | `mul` is repeated addition under `AssocOn`; so is `verifies` |
+| `proofs/Verdict.antt` | The `verdict` and `repeated` clauses of `verify` and `verify_raw` |
+
+## Regenerating `proofs/Certs.antt`
+
+`proofs/Certs.antt` is written by the Python script below (`python3 -I gen_certs.py
+$(cat known.txt) > body`, then the body replaces everything after the file's imports).
+For each prime N from the four moduli down, it factors N - 1 (trial division, Pollard rho
+and the known factors on its command line), takes the smallest factors until
+(F + 1)^2 > N, certifies each of those primes first, and finds the least witness a. The
+prover checks every certificate, so a wrong factor or witness fails the build. Pollard
+rho does not split the large cofactors of P-384's n - 1 and of the 332-bit factor of
+P-384's p - 1 (and so on, below them); their factors were taken from factordb.com
+(status "fully factored"), and the script checks every product and primality itself
+before printing. The known factors:
+
+```
+1124679999981664229965379347
+3055465788140352002733946906144561090641249606160407884365391979704929268480326390471
+312289 1357291859799823621 529709925838459440593
+12397338596863679689524759770405177749801411
+1436833069313 1059392654943455286185473617842338478315215895509773412096307
+55942463741690639 17942392077136950785977011829
+```
+
+```python
+# Pocklington certificates for the curve primes, as AnTT declarations (proofs/Certs.antt).
+# Run: python3 -I gen_certs.py $(cat known.txt) > body
+import math, random, sys, time
+random.seed(1)
+def is_probable_prime(n):
+    if n < 2: return False
+    for p in [2,3,5,7,11,13,17,19,23,29,31,37]:
+        if n % p == 0: return n == p
+    d, s = n-1, 0
+    while d % 2 == 0: d//=2; s+=1
+    for a in [2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53]:
+        if a % n == 0: continue
+        x = pow(a,d,n)
+        if x in (1,n-1): continue
+        for _ in range(s-1):
+            x = x*x % n
+            if x == n-1: break
+        else: return False
+    return True
+def rho(n, limit=20):
+    if n % 2 == 0: return 2
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        y, c, m = random.randrange(1,n), random.randrange(1,n), 128
+        g = r = q = 1
+        while g == 1:
+            x = y
+            for _ in range(r): y = (y*y+c) % n
+            k = 0
+            while k < r and g == 1:
+                ys = y
+                for _ in range(min(m, r-k)):
+                    y = (y*y+c) % n; q = q*abs(x-y) % n
+                g = math.gcd(q, n); k += m
+            r *= 2
+            if time.time() - t0 > limit: return None
+        if g == n:
+            g = 1
+            while g == 1:
+                ys = (ys*ys+c) % n; g = math.gcd(abs(x-ys), n)
+        if g != n: return g
+# Known prime factors (factordb.com) that rho does not find in time; checked here.
+KNOWN = [int(x, 0) for x in sys.argv[1:]]
+assert all(is_probable_prime(p) for p in KNOWN)
+def factor(n):
+    fs = {}
+    for p in KNOWN:
+        while n % p == 0: fs[p] = fs.get(p,0)+1; n //= p
+    for p in range(2, 10000):
+        while n % p == 0: fs[p]=fs.get(p,0)+1; n//=p
+    todo = [n] if n > 1 else []
+    while todo:
+        m = todo.pop()
+        if is_probable_prime(m): fs[m]=fs.get(m,0)+1; continue
+        if (F_known(fs))**2 > N_cur[0]: continue
+        g = rho(m)
+        if g is None: print("unfactored", m.bit_length(), "bits of", N_cur[0], file=sys.stderr); continue
+        todo += [g, m//g]
+    return fs
+def F_known(fs):
+    F = 1
+    for q, k in fs.items(): F *= q**k
+    return F
+N_cur = [0]
+done = {}
+out = []
+def cert(N):
+    if N in done: return
+    assert is_probable_prime(N), N
+    if N == 2:
+        a, chosen = 1, []
+    else:
+        N_cur[0] = N; fs = factor(N-1)
+        chosen, F = [], 1
+        for q in sorted(fs):
+            if (F+1)**2 > N: break
+            chosen.append((q, fs[q])); F *= q**fs[q]
+        assert (F+1)**2 > N
+        for q, _ in chosen: cert(q)
+        a = 2
+        while not (pow(a, N-1, N) == 1 and all(math.gcd((pow(a, (N-1)//q, N) + N - 1) % N, N) == 1 for q, _ in chosen)):
+            a += 1
+    done[N] = (a, chosen)
+    fl = ", ".join(f"factor {q} {k}" for q, k in chosen)
+    ps = "tt"
+    for q, _ in reversed(chosen): ps = f"(prime-{q}, {ps})"
+    out.append(f"pub prime-{N} : Prime {N}\nunfolding gcd\nprime-{N} = pocklington {N} {a} [ {fl} ] {ps} refl\n" if chosen else
+               f"pub prime-{N} : Prime {N}\nunfolding gcd\nprime-{N} = pocklington {N} {a} [] tt refl\n")
+TOP = [0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff,
+       0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551,
+       0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff,
+       0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973]
+for N in TOP: cert(N)
+print("\n".join(out))
+```
 
 ## Regenerating `proofs/Kat.antt`
 
