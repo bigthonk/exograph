@@ -335,7 +335,8 @@ fn repeats(keys: &[Key], names: &[&str]) -> bool {
 
 pub(crate) fn skip_space(text: &[u8], at: usize) -> usize {
     if at > text.len() {
-        return text.len();
+        // The twin returns `at` here: the scan stops when `text.get(at)` is `None`.
+        return at;
     }
     crate::frame::skip_space(text, at)
 }
@@ -354,7 +355,16 @@ pub(crate) fn skip_value(text: &[u8], at: usize) -> Option<usize> {
     if at > text.len() {
         return None;
     }
-    crate::frame::skip_value(text, at)
+    match crate::frame::skip_value(text, at) {
+        Some(end) => Some(end),
+        // The twin's scalar scan returns `at` when `at` is already a delimiter, and
+        // consumes nothing. The proved scanner returns `None` there, because its
+        // contract says a success moves forward. Callers of this wrapper see the twin.
+        None => match text.get(at) {
+            Some(b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') => Some(at),
+            _ => None,
+        },
+    }
 }
 
 /// The keys of the object that starts at or after `at` (white space and a byte order

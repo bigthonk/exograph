@@ -11,6 +11,17 @@ ghost { from Rattle.exo_mcp_rt.types use Kept, Over };
 /// The UTF-8 byte order mark a stdio line may start with.
 pub const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
+/// The stdio line limit, the same number as [`specs.max_line`].
+pub const MAX_LINE: usize = 16777216;
+
+/// [`MAX_LINE`], tied to the spec the contracts can name.
+#[total]
+pub fn line_limit() -> usize
+    ensures { result ≡ specs.max_line }
+{
+    MAX_LINE
+}
+
 /// The content of one stdio line: `[start, end)` after dropping a trailing `\n`, then
 /// one trailing `\r`, then a leading byte order mark. The range is inside `line`.
 #[total]

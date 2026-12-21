@@ -16,7 +16,7 @@ use crate::session::{self, ServerInfo, Session, Tools};
 
 /// The longest line read, its line end included: 16 MiB, as in rmcp. A longer line is
 /// dropped whole and the next one is read.
-pub const MAX_LINE: usize = 16 * 1024 * 1024;
+pub const MAX_LINE: usize = crate::frame::MAX_LINE;
 
 const CHUNK: usize = 64 * 1024;
 
@@ -130,35 +130,50 @@ impl<R: Read> LineReader<R> {
         }
     }
 
-    /// The next line.
+    /// The next line. The bound on a kept line is [`crate::frame::take_line`].
     pub fn next(&mut self) -> Line {
         let mut line: Vec<u8> = Vec::new();
         let mut too_long = false;
         loop {
-            let rest = self.pending.get(self.at..).unwrap_or(&[]);
-            if rest.is_empty() {
+            if self.at >= self.pending.len() {
                 match self.fill() {
                     Ok(true) => continue,
                     Ok(false) => return Line::End,
                     Err(e) => return Line::Failed(e),
                 }
             }
-            let newline = rest.iter().position(|b| *b == b'\n');
-            let take = match newline {
-                Some(index) => index.saturating_add(1),
-                None => rest.len(),
-            };
-            if !too_long {
-                if !crate::phase::fits(line.len(), take, self.max) {
-                    too_long = true;
-                    line = Vec::new();
-                } else {
-                    line.extend_from_slice(rest.get(..take).unwrap_or(&[]));
-                }
+            if self.at > self.pending.len() {
+                self.at = self.pending.len();
             }
-            self.at = self.at.saturating_add(take);
-            if newline.is_some() {
-                return if too_long { Line::TooLong } else { Line::Whole(line) };
+            let budget = if too_long { 0 } else { self.max.saturating_sub(line.len()) };
+            match crate::frame::take_line(&self.pending, self.at, budget) {
+                crate::frame::Taken::Kept { start, end } => {
+                    if too_long {
+                        self.at = end;
+                        return Line::TooLong;
+                    }
+                    if let Some(bytes) = self.pending.get(start..end) {
+                        line.extend_from_slice(bytes);
+                    }
+                    self.at = end;
+                    return Line::Whole(line);
+                }
+                crate::frame::Taken::Over { end } => {
+                    self.at = end;
+                    return Line::TooLong;
+                }
+                crate::frame::Taken::Open => {
+                    let rest = self.pending.len().saturating_sub(self.at);
+                    if !too_long {
+                        if !crate::phase::fits(line.len(), rest, self.max) {
+                            too_long = true;
+                            line = Vec::new();
+                        } else if let Some(bytes) = self.pending.get(self.at..) {
+                            line.extend_from_slice(bytes);
+                        }
+                    }
+                    self.at = self.pending.len();
+                }
             }
         }
     }

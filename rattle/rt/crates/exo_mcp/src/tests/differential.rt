@@ -67,7 +67,88 @@ fn corpus() -> Vec<&'static [u8]> {
         br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
         b"\n\t {\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"ping\"}",
         br#"{"jsonrpc":"2.0","id":1,"\u0069d":2,"method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"q":"a}b]c\"d"}}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":{"b":[1,{"c":2}]}}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"n":1}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","name":"other"}}"#,
+        br#"{"jsonrpc":"2.0","id":"a}b","method":"ping"}"#,
+        br#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#,
+        br#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"no"}}"#,
     ]
+}
+
+fn id_text(id: &crate::jsonrpc::RequestId) -> String {
+    match id {
+        crate::jsonrpc::RequestId::Number(n) => n.to_string(),
+        crate::jsonrpc::RequestId::String(text) => text.clone(),
+    }
+}
+
+fn twin_id_text(id: &exo_mcp::jsonrpc::RequestId) -> String {
+    match id {
+        exo_mcp::jsonrpc::RequestId::Number(n) => n.to_string(),
+        exo_mcp::jsonrpc::RequestId::String(text) => text.clone(),
+    }
+}
+
+fn decode_detail(bytes: &[u8]) -> String {
+    match decode(bytes) {
+        Ok(Incoming::Request(request)) => format!(
+            "request {} {} {:?}",
+            id_text(&request.id),
+            request.method,
+            request.repeated
+        ),
+        Ok(Incoming::Notification(note)) => format!("notification {}", note.method),
+        Ok(Incoming::Response { id }) => format!("response {}", id_text(&id)),
+        Ok(Incoming::Error { id }) => format!(
+            "error {}",
+            match id {
+                Some(id) => id_text(&id),
+                None => "-".to_string(),
+            }
+        ),
+        Err(DecodeError::Syntax(error)) => format!("syntax {:?} {}", error.kind, error.offset),
+        Err(DecodeError::Shape { ignorable, id }) => format!(
+            "shape {ignorable} {}",
+            match id {
+                Some(id) => id_text(&id),
+                None => "-".to_string(),
+            }
+        ),
+        Err(DecodeError::ShapeThenMore) => "shape-then-more".to_string(),
+    }
+}
+
+fn twin_decode_detail(bytes: &[u8]) -> String {
+    match exo_mcp::jsonrpc::decode(bytes) {
+        Ok(exo_mcp::jsonrpc::Incoming::Request(request)) => format!(
+            "request {} {} {:?}",
+            twin_id_text(&request.id),
+            request.method,
+            request.repeated
+        ),
+        Ok(exo_mcp::jsonrpc::Incoming::Notification(note)) => format!("notification {}", note.method),
+        Ok(exo_mcp::jsonrpc::Incoming::Response { id }) => format!("response {}", twin_id_text(&id)),
+        Ok(exo_mcp::jsonrpc::Incoming::Error { id }) => format!(
+            "error {}",
+            match id {
+                Some(id) => twin_id_text(&id),
+                None => "-".to_string(),
+            }
+        ),
+        Err(exo_mcp::jsonrpc::DecodeError::Syntax(error)) => {
+            format!("syntax {:?} {}", error.kind, error.offset)
+        }
+        Err(exo_mcp::jsonrpc::DecodeError::Shape { ignorable, id }) => format!(
+            "shape {ignorable} {}",
+            match id {
+                Some(id) => twin_id_text(&id),
+                None => "-".to_string(),
+            }
+        ),
+        Err(exo_mcp::jsonrpc::DecodeError::ShapeThenMore) => "shape-then-more".to_string(),
+    }
 }
 
 #[test]
@@ -75,17 +156,7 @@ fn corpus() -> Vec<&'static [u8]> {
 fn decode_matches_the_rust_twin() {
     for bytes in corpus() {
         assert_eq!(kind_ours(bytes), kind_twin(bytes), "{}", String::from_utf8_lossy(bytes));
-        match (decode(bytes), exo_mcp::jsonrpc::decode(bytes)) {
-            (Ok(Incoming::Request(ours)), Ok(exo_mcp::jsonrpc::Incoming::Request(theirs))) => {
-                assert_eq!(ours.method, theirs.method);
-                assert_eq!(ours.id.to_value_text(), theirs_id(&theirs.id));
-                assert_eq!(ours.repeated, theirs.repeated);
-            }
-            (Ok(Incoming::Notification(ours)), Ok(exo_mcp::jsonrpc::Incoming::Notification(theirs))) => {
-                assert_eq!(ours.method, theirs.method);
-            }
-            _ => {}
-        }
+        assert_eq!(decode_detail(bytes), twin_decode_detail(bytes), "{}", String::from_utf8_lossy(bytes));
     }
 }
 
@@ -247,6 +318,12 @@ fn conversations() -> Vec<Vec<u8>> {
         )
         .into_bytes(),
     );
+    let mut crlf = Vec::new();
+    crlf.extend_from_slice(INIT.as_bytes());
+    crlf.extend_from_slice(b"\r\n\r\n");
+    crlf.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    crlf.extend_from_slice(b"\r\n");
+    all.push(crlf);
     all
 }
 
@@ -293,6 +370,77 @@ fn framing_stays_inside_the_line() {
         crate::frame::take_line(&with_nl, 0, 16),
         crate::frame::Taken::Over { end: 21 }
     );
+}
+
+fn run_ours_max(input: &[u8], max: usize) -> (String, String, bool) {
+    let mut out = Vec::new();
+    let mut log = Vec::new();
+    let mut tools = stub();
+    let end = crate::stdio::serve_with(input, &mut out, &mut log, server(), None, &mut tools, max);
+    let closed = matches!(end, End::Closed);
+    (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
+}
+
+fn run_twin_max(input: &[u8], max: usize) -> (String, String, bool) {
+    let mut out = Vec::new();
+    let mut log = Vec::new();
+    let mut tools = twin_stub();
+    let end = exo_mcp::stdio::serve_with(
+        input,
+        &mut out,
+        &mut log,
+        exo_mcp::ServerInfo::new("exograph", "0.1.0"),
+        None,
+        &mut tools,
+        max,
+    );
+    let closed = matches!(end, exo_mcp::stdio::End::Closed);
+    (String::from_utf8(out).unwrap(), String::from_utf8(log).unwrap(), closed)
+}
+
+#[test]
+#[unconfined]
+fn overlong_lines_match_the_rust_twin() {
+    let mut input = Vec::new();
+    input.extend_from_slice(INIT.as_bytes());
+    input.push(b'\n');
+    input.extend(std::iter::repeat(b'a').take(20));
+    input.push(b'\n');
+    input.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    input.push(b'\n');
+    assert_eq!(run_ours_max(&input, 16), run_twin_max(&input, 16));
+    let exact = vec![b'x'; 16];
+    let mut exact_nl = exact.clone();
+    exact_nl.push(b'\n');
+    assert_eq!(run_ours_max(&exact_nl, 16), run_twin_max(&exact_nl, 16));
+}
+
+#[test]
+#[unconfined]
+fn http_helpers_match_the_rust_twin() {
+    let bodies: &[&[u8]] = &[
+        br#"{"agent":"helper"}"#,
+        br#"{"agent":"helper","x":1}"#,
+        br#"{"agent":1}"#,
+        br#"["helper"]"#,
+        b"[]",
+        b"{",
+        br#"{"agent":"a}b"}"#,
+        b" { \"agent\" : \"helper\" } ",
+    ];
+    for body in bodies {
+        assert_eq!(
+            crate::http::exchange_agent(body),
+            exo_mcp::http::exchange_agent(body),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+    for text in ["", "1", "1:", "2:9", "nope", "0:0"] {
+        assert_eq!(crate::http::parse_event_id(text), exo_mcp::http::parse_event_id(text), "{text}");
+    }
+    assert_eq!(crate::stdio::MAX_LINE, crate::frame::line_limit());
+    assert_eq!(crate::stdio::MAX_LINE, exo_mcp::stdio::MAX_LINE);
 }
 
 #[test]

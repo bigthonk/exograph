@@ -227,41 +227,46 @@ pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Calle
         // `answers` is true only for a request of a session that has not failed.
         return Step { state, out: Vec::new(), fatal: None };
     };
-    let out = match state.phase {
+    let (answer, opens) = match state.phase {
         Phase::Start => start(&mut state, &incoming, caller, tools),
-        Phase::Open => dispatch(&mut state, &incoming, caller, tools, false),
+        Phase::Open => (dispatch(&mut state, &incoming, caller, tools, false), false),
         Phase::Failed => {
             return Step { state, out: Vec::new(), fatal: None };
         }
     };
-    let opens = was == crate::phase::Phase::Start && state.phase == Phase::Open;
+    // `start` and `dispatch` do not write the phase. The only phase write is `next`.
     state.phase = from_code(crate::phase::next(was, true, opens));
-    Step { state, out: vec![out], fatal: None }
+    let out = if crate::phase::answers(was, true) { vec![answer] } else { Vec::new() };
+    Step { state, out, fatal: None }
 }
 
-/// A request before the session is open.
-fn start<T: Tools>(state: &mut Session, request: &Request, caller: Option<&Caller>, tools: &mut T) -> Outgoing {
+/// A request before the session is open. The `bool` is whether this request opens
+/// the session. The phase itself is written by [`handle`], through [`crate::phase::next`].
+fn start<T: Tools>(state: &mut Session, request: &Request, caller: Option<&Caller>, tools: &mut T) -> (Outgoing, bool) {
     if request.method == "ping" {
-        return Outgoing::Result { id: request.id.clone(), result: Value::Object(Map::new()) };
+        return (Outgoing::Result { id: request.id.clone(), result: Value::Object(Map::new()) }, false);
     }
     if initialize_params(request).is_some() {
-        state.phase = Phase::Open;
-        return dispatch(state, request, caller, tools, true);
+        return (dispatch(state, request, caller, tools, true), true);
     }
     let missing = missing_meta(&request.meta);
     let requested = match (meta_version(&request.meta), missing.is_empty()) {
         (Some(version), true) => version,
-        _ => return Outgoing::Error { id: Some(request.id.clone()), error: missing_meta_error(&missing) },
+        _ => {
+            return (
+                Outgoing::Error { id: Some(request.id.clone()), error: missing_meta_error(&missing) },
+                false,
+            );
+        }
     };
     if is_discover(request) {
-        return dispatch(state, request, caller, tools, false);
+        return (dispatch(state, request, caller, tools, false), false);
     }
     if !SUPPORTED_VERSIONS.contains(&requested) {
-        return Outgoing::Error { id: Some(request.id.clone()), error: unsupported_version(requested) };
+        return (Outgoing::Error { id: Some(request.id.clone()), error: unsupported_version(requested) }, false);
     }
-    state.phase = Phase::Open;
     state.inline = true;
-    dispatch(state, request, caller, tools, false)
+    (dispatch(state, request, caller, tools, false), true)
 }
 
 /// A request of an open session (and `initialize` or `server/discover` before it).

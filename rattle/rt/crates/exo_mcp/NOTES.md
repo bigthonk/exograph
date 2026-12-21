@@ -13,15 +13,18 @@ another stream's `*_rt` crate is not used.
 
 | Module | Dialect | Holds |
 |---|---|---|
-| `frame.rt` | plain Rattle | `content_range`, `skip_space`, `skip_string`, `skip_value`, `take_line` |
+| `frame.rt` | plain Rattle | `content_range`, `skip_space`, `skip_string`, `skip_value`, `take_line`, `line_limit` |
 | `phase.rt` | plain Rattle | `Phase`, `answers`, `next`, `fits` |
 | the other `src/*.rt` | Rust dialect | the twin's modules, same API |
 | `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt` |
 
-`jsonrpc` calls the proved scanners. `stdio::content` calls `frame::content_range`.
-`stdio::LineReader` keeps a line only while `phase::fits` is true. `session::handle`
-answers a message only when `phase::answers` is true, and writes the next phase with
-`phase::next`.
+`jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
+edges the proved scanners refuse: `skip_space` past the end returns `at`, and
+`skip_value` on a delimiter returns `at`. `stdio::content` calls `frame::content_range`.
+`stdio::LineReader::next` asks `frame::take_line` for each buffer, and uses
+`phase::fits` only while a line has no newline yet. `session::handle` builds its
+output from `phase::answers` and writes the phase only with `phase::next`. `start`
+returns whether the request opened the session and does not write the phase.
 
 ## What is proved
 
@@ -34,59 +37,76 @@ closed with `proved = False` or by weakening a contract.
   `take_line` keeps a line only when it starts at `at`, ends inside the buffer, and
   is at most `max` bytes. A line longer than `max` is `Over`, and its end is still
   inside the buffer. Loop measures are in `proofs/Invariants.antt`.
-- **A kept stdio line is within the limit.** `phase::fits(len, add, max)` is true
+- **The line limit is the spec.** `frame::line_limit` returns `specs.max_line`
+  (16777216). `stdio::MAX_LINE` is `frame::MAX_LINE`, the same number.
+- **A kept segment is within the budget.** `phase::fits(len, add, max)` is true
   exactly when `len + add ≤ max`, and then both `len` and `add` are at most `max`.
-  The reader drops the line when `fits` is false, so a `Line::Whole` it returns is
-  at most `max` bytes. The reader itself is dialect code: it does IO.
-- **Every request of a live session gets exactly one response.**
+  `take_line` keeps a segment only when it is at most the budget it was given.
+- **A request is answered exactly once, unless the session has failed.**
   `phase::answers(phase, request)` is true exactly when `request` is true and the
-  phase is not `Failed`. `handle` pushes one outgoing message when `answers` is
-  true, and none when it is false. A failed session answers nothing, including a
-  later request. A notification, a response or an error response is not answered.
+  phase is not `Failed`. A failed session answers nothing. A notification, a
+  response or an error response is not answered.
 - **Session phases move only along the named edges.** `phase::next` is `#[total]`.
   `Failed` stays `Failed`. `Open` stays `Open`. `Start` with a message that is not a
   request becomes `Failed`. `Start` with a request becomes `Open` or stays `Start`,
   according to `opens`. The result is `Start` only if the phase was `Start`, and
-  `Open` only from `Start` or `Open`. `handle` writes the phase `next` returns.
+  `Open` only from `Start` or `Open`.
 
 ## Open goals
 
-- **`decode`, `handle`, `on_line` and `serve` are not `#[total]`.** They call
-  `exo_json`, and `handle` calls `Tools` and the schema. Those dialect crates have
-  `.rs` roots, so their functions are unconfined, and a confined function cannot
-  call them. The crate root is `#![dialect(Rust)]` for the same reason. JSON parsing
-  itself is proved total in `exo_json_rt`; this stream depends on the dialect twin
-  `//rust/crates/exo_json`, as the task requires, and does not re-prove that parser.
+- **`decode`, `handle`, `on_line`, `LineReader::next` and `serve` are not
+  `#[total]`.** They call `exo_json`, and `handle` calls `Tools` and the schema.
+  Those dialect crates have `.rs` roots, so their functions are unconfined, and a
+  confined function cannot call them. The crate root is `#![dialect(Rust)]` for the
+  same reason. JSON parsing itself is proved total in `exo_json_rt`; this stream
+  depends on the dialect twin `//rust/crates/exo_json`, as the task requires, and
+  does not re-prove that parser.
+- **`handle` has no contract of its own.** It is dialect code. The proved facts are
+  the contracts of `answers` and `next`. That `handle` calls them, pushes the
+  answer only when `answers` is true, and writes only the phase `next` returns, is
+  checked by the session tests and the differential walk, not by a proof of
+  `handle`.
 - **The `opens` bit is not proved.** `start` decides whether a request opens the
   session (`initialize`, or metadata of a version the server speaks). That decision
-  reads JSON values from `exo_json`. `handle` reads the phase `start` left and
-  passes it to `next`. The twin's session tests and the differential corpus check
-  the bit. A contract on `start` would need a confined JSON value.
+  reads JSON values from `exo_json`. `handle` passes the bit `start` returns to
+  `next`. The twin's session tests and the differential corpus check the bit. A
+  contract on `start` would need a confined JSON value.
+- **`LineReader::next` has no contract.** It is dialect code and it does IO. Each
+  call to `take_line` is proved, and a `Kept` segment is at most the budget passed
+  in. That the budgets add up to `max` across fills is the reader's loop, checked
+  by the over-long-line differential test.
 - **The response body is not proved.** Method dispatch, schema checks, rules and
-  the tool result are the dialect port of the twin. The proof covers how many
-  responses leave `handle`, and which phase it writes. The bytes of the response
-  are checked against the twin.
+  the tool result are the dialect port of the twin. The bytes of the response are
+  checked against the twin.
 - **HTTP session limits and the lockout are tested, not proved.** `http`,
   `http_checks`, `limits` and `serde_text` are the twin's dialect modules. Their
   tests, including the loopback cases, run in `exo_mcp_rt_test`.
 
 ## Differential tests
 
-`differential_matches_the_rust_twin` is three checks, all against
-`//rust/crates/exo_mcp`:
+All of these compare with `//rust/crates/exo_mcp`:
 
-- `decode` on a corpus of requests, notifications, responses, repeats, trailing
-  text and non-messages: the same kind, and for a request the same method, id and
-  repeated keys.
-- `stdio::serve` on conversations that open a session, call a tool, send bad lines,
-  omit the final newline, start with a byte order mark, fail the handshake, and
-  open on the 2026 metadata protocol. Output, log and the closed/fatal end match.
-- Framing bounds on short lines, and the session walk: one response per request,
-  no response to a notification, a failed handshake stays failed and answers a
-  later ping with nothing.
+- `decode_matches_the_rust_twin`: the same kind, and the same detail. A request
+  compares id, method and repeated keys. A response or an error compares the id.
+  A shape error compares `ignorable` and the id. A syntax error compares the kind
+  and the offset. The corpus includes nested `params`, a string with `}`, `]` and
+  a quote, a scalar last in an object, and a repeated key inside `params`.
+- `stdio_matches_the_rust_twin`: conversations that open a session, call a tool,
+  send bad lines, omit the final newline, start with a byte order mark, use
+  `\r\n`, fail the handshake, and open on the 2026 metadata protocol. Output, log
+  and the closed end match.
+- `overlong_lines_match_the_rust_twin`: `serve_with` at `max = 16`, including a
+  line of exactly 16 bytes and a longer one. Output and the drop log match.
+- `http_helpers_match_the_rust_twin`: `exchange_agent` and `parse_event_id`, and
+  `MAX_LINE` against the twin.
+- `framing_stays_inside_the_line` checks the proved bounds on short lines. It does
+  not call the twin: the twin's `content` is private.
+- `a_request_gets_one_response_and_the_phase_stays_valid`: one response per
+  request, no response to a notification, an open session stays open, and a failed
+  handshake stays failed and answers a later ping with nothing.
 
 The twin's own unit tests are ported as well, including the reference tables and
-the HTTP cases.
+the HTTP cases against the reference binary.
 
 ## Library gaps
 
@@ -100,5 +120,5 @@ the HTTP cases.
 
 ## Lines
 
-Library sources 5412, tests 3815, specs 7, proofs 52. The test root is
+Library sources 5453, tests 3963, specs 7, proofs 52. The test root is
 `src/tests.rt`.
