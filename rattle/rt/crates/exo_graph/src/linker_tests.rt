@@ -442,6 +442,8 @@ fn twin_linker_inputs() -> Vec<Vec<Hand>> {
         hand("com/acme/Top.java", "java", &[("class", "Top"), ("method", "Top.make")], &[]),
         hand("app.rb", "ruby", &[("function", "main")], &[("import", "util", None), ("import", "x/y.rb", None), ("call", "helper2", Some(0)), ("call", "deep", Some(0))]),
         hand("util.rb", "ruby", &[("function", "helper2")], &[]),
+        // Ends with `util.rb` too, so only the root lookup picks `util.rb` alone.
+        hand("other/util.rb", "ruby", &[("function", "helper2")], &[]),
         hand("vendor/x/y.rb", "ruby", &[("function", "deep")], &[]),
         hand("work/src/lib.rs", "rust", &[("function", "main")], &[("import", "crate::util::helper", None), ("call", "helper", Some(0)), ("call", "crate::util::helper", Some(0))]),
         hand("work/src/util.rs", "rust", &[("function", "helper")], &[]),
