@@ -6,10 +6,9 @@ resolves offset and ref deltas, names every object, and writes a version 2 index
 The Bazel target and crate name are `exo_pack_rt`.
 
 The crate depends on `//rt/crates/exo_hash:exo_hash_rt` for SHA-1 and on
-`//rust/crates/exo_inflate` for CRC-32 and zlib. Differential tests link
-`//rust/crates/exo_pack` through `test_deps`, and they still link
-`//rust/crates/exo_hash` for the twin's SHA-1. Inflate stays on the Rust crate
-because this stream does not port it.
+`//rt/crates/exo_inflate:exo_inflate_rt` for CRC-32 and zlib. Differential tests
+link `//rust/crates/exo_pack` through `test_deps`. The test builders hash and
+compress with those same rt crates.
 
 ## Done
 
@@ -56,9 +55,14 @@ with `proved = False`.
   the result length is the size the delta declares, and the base length is the base
   size the delta declares: `specs.delta_result delta.now ≡ Some (length out)` and
   `specs.delta_base delta.now ≡ Some (length base.now)`.
-- `index_pack` and `index_merged_pack` return at most `limits.max_objects` entries.
-  `read_entries` returns at most that many raw entries, and only for a pack of at
-  least 32 bytes.
+- `index_pack`, `index_merged_pack`, `concatenate`, `read_entries`, `inflate_at`
+  and `hash_object` are `#[total]`. `index_pack` and `index_merged_pack` return
+  at most `limits.max_objects` entries. `read_entries` returns at most that many
+  raw entries, and only for a pack of at least 32 bytes. A successful `inflate_at`
+  reads a slice that starts at or after the offset it was given and ends at or
+  before the end it was given. The delta walk is bounded by a fuel counter of
+  `entries * entries + entries + 1` steps, which covers a merged pack whose
+  duplicate ids make one child range as long as the entry count.
 - `Indexed::name` returns 45 bytes. `Oid::as_bytes` returns 20 bytes, and the bytes
   are the id. `Oid::from_sha1` stores the 20 bytes it is given.
 - `idx::write` returns at least `specs.idx_min_len` of the entry count. `idx::decode`
@@ -94,10 +98,6 @@ with `proved = False`.
   checksum is still open: it needs the SHA-1 append and the digest comparison, and
   the comparison loop in `round_trip`, stated against `specs.sha1`. The unit tests
   call `idx_round_trip` on the git packs and on a table with 64-bit offsets.
-- `index_pack` and `concatenate` stay unconfined because they call CRC-32 or zlib
-  inflate from `//rust/crates/exo_inflate`. Their contracts state the bounds that do
-  not depend on those callees. The twin's unit tests and the differential tests check
-  the bytes.
 - Functional agreement with git's pack and index formats, beyond the bounds above.
   The two git packs, the hostile cases, and the differential tests check the bytes.
 
@@ -136,10 +136,10 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1634 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 1196 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Library sources: 1641 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 1225 lines (`tests`, `differential`, `fixtures`, `vectors`).
 - Specs: 369 lines (`Lib`, `Idx`).
-- Proofs: 5473 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
+- Proofs: 5486 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
   `Write`, `Read`, `Round`, `Recover`, `Lib`).
 - The library is past the thousand-line guide. A later split can put the pack and
   delta parsers in one crate and the index encoder and decoder in another, and

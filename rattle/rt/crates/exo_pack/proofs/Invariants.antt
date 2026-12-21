@@ -171,9 +171,11 @@ push_usize = record {
   loop-v = λ now.
       (length now.digits ≡ 20)
       × (now.len ≤ 20);
+  loop-v-measure = λ now. now.v;
   loop-len = λ now.
       (length now.digits ≡ 20)
       × (now.len ≤ 20);
+  loop-len-measure = λ now. now.len;
 }
 
 abbrev pub idx-push_u32_msg {𝓁} : idx-push_u32_msg-given {𝓁, _}
@@ -194,6 +196,7 @@ read_entries = record {
       (now.k ≤ 20)
       × (now.body_end + 20 ≡ length now.pack.now)
       × (length now.digest ≡ 20);
+  loop-k-measure = λ now. 20 - now.k;
   loop-i = λ now.
       (now.i ≤ now.count)
       × (12 ≤ now.pos)
@@ -201,32 +204,42 @@ read_entries = record {
       × (now.body_end + 20 ≡ length now.pack.now)
       × (length now.raws ≡ now.i)
       × (now.count ≤ now.limits.now.max_objects);
+  loop-i-measure = λ now. now.count - now.i;
   loop-k-2 = λ now.
       (now.k ≤ 20)
       × (now.body_end + 20 ≡ length now.pack.now)
       × (length now.checksum ≡ 20);
+  loop-k-2-measure = λ now. 20 - now.k;
 }
 
 abbrev pub index {𝓁} : index-given {𝓁, _}
 index = record {
   loop-i = λ now. now.i ≤ length now.raws;
+  loop-i-measure = λ now. length now.raws - now.i;
   loop-root = λ now. now.root ≤ length now.raws;
-  loop-depth = λ now. ⊤;
+  loop-root-measure = λ now. length now.raws - now.root;
+  loop-fuel = λ now. ⊤;
+  loop-fuel-measure = λ now. now.fuel;
   loop-i-2 = λ now.
       (now.i ≤ length now.raws)
       × (length now.oids ≡ length now.raws)
       × (length now.entries ≡ now.i)
       × (length now.raws ≤ now.limits.now.max_objects);
+  loop-i-2-measure = λ now. length now.raws - now.i;
   loop-strict = λ now. 1 ≤ now.k;
+  loop-strict-measure = λ now. length now.entries - now.k;
 }
 
 abbrev pub concatenate {𝓁} : concatenate-given {𝓁, _}
 concatenate = record {
   loop-p = λ now. now.p ≤ length now.packs.now;
+  loop-p-measure = λ now. length now.packs - now.p;
   loop-k = λ now.
       (now.k ≤ 20)
       × (now.body_end + 20 ≡ length now.pack.now);
+  loop-k-measure = λ now. 20 - now.k;
   loop-p-2 = λ now. now.p ≤ length now.packs.now;
+  loop-p-2-measure = λ now. length now.packs - now.p;
 }
 
 abbrev pub idx-write_tables {𝓁} : idx-write_tables-given {𝓁, _}
