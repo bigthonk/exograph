@@ -33,6 +33,11 @@ abbrev pub name_ok : List ℕ → Bool
 name_ok [] = false
 name_ok (c ∷ cs) = first_ok c && all_rest cs
 
+-- Every text of a list keeps the name rule (the teams of an agent).
+abbrev pub all_names : List (List ℕ) → Bool
+all_names [] = true
+all_names (n ∷ ns) = name_ok n && all_names ns
+
 -- Every identity of a list has a name that keeps the rule.
 abbrev pub names_ok : List Identity → Bool
 names_ok [] = true

@@ -79,11 +79,13 @@ impl IdentityKind {
 }
 
 /// `person:<name>`, `agent:<name>` or `team:<name>`. The name follows the name rule of
-/// contract 4.2 ([`is_name`]).
+/// contract 4.2 ([`is_name`]); the ghost field `named` says so, and every constructor
+/// proves it.
 #[derive(Drop, Debug)]
 pub struct Identity {
     kind: IdentityKind,
     name: String,
+    ghost named: { texts.name_ok name ≡ true },
 }
 
 /// Whether two identities are the same.
@@ -170,6 +172,7 @@ impl Identity {
     /// An identity whose name the caller has checked already (a name out of an `Org`).
     #[total]
     pub(crate) fn unchecked(kind: IdentityKind, name: &str) -> Identity
+        requires { texts.name_ok name.now ≡ true }
         ensures { (result.kind ≡ kind) × (result.name ≡ name.now) }
     {
         Identity { kind, name: String::from(name) }
@@ -275,10 +278,10 @@ impl Identity {
 /// acted, last of all the one making the call.
 ///
 /// Built only through [`Chain::new`], so a `Chain` always holds one to [`MAX_LEN`]
-/// identities, the first a person or an agent, every later one an agent, and none
-/// twice: the ghost field `shape` says so, and every `Chain` that proved code makes
-/// keeps it. Whether the agents may act for the first identity depends on the
-/// organisation and is checked by [`crate::reach`].
+/// identities, the first a person or an agent, every later one an agent, none twice,
+/// and each name keeping the name rule: the ghost field `shape` says so, and every
+/// `Chain` that proved code makes keeps it. Whether the agents may act for the first
+/// identity depends on the organisation and is checked by [`crate::reach`].
 #[derive(Drop, Debug)]
 pub struct Chain {
     ids: Vec<Identity>,
@@ -323,6 +326,7 @@ impl Chain {
                 }
             }
         }
+        all_named(identities.as_slice());
         Ok(Chain { ids: identities })
     }
 
@@ -334,8 +338,8 @@ impl Chain {
     }
 
     /// Parses `a > b > c`; the spaces around `>` are optional. It reads back what
-    /// [`Chain::text`] writes: the clause `round_trip` says that the text of a chain whose
-    /// names keep the name rule gives that chain.
+    /// [`Chain::text`] writes: the clause `round_trip` says that the text of a chain gives
+    /// that chain.
     ///
     /// The text is cut at each `>` and each part trimmed of the ASCII whitespace at its
     /// ends, byte by byte ([`pieces`]). When every part left is ASCII this is
@@ -344,7 +348,7 @@ impl Chain {
     /// [`Chain::parse_chars`], the reference's way.
     pub fn parse(text: &str) -> Result<Chain>
         ensures round_trip {
-            (ids : List types.identity-Identity) → access.IsChain ids → texts.names_ok ids ≡ true
+            (ids : List types.identity-Identity) → access.IsChain ids
             → text.now ≡ texts.chain_text ids → texts.ok_ids result ≡ Some ids
         }
     {
@@ -544,6 +548,18 @@ fn read_part(part: &[u8]) -> Option<Result<Identity>>
     match core::str::from_utf8(part) {
         Ok(text) => Some(Identity::parse(text)),
         Err(_) => None,
+    }
+}
+
+/// Does nothing; its contract says that every identity of `ids` has a name that keeps
+/// the name rule. A goal about a list does not see its elements' invariants, but a loop
+/// over the list sees each element's (`named`), so the loop's invariant collects them.
+#[total]
+fn all_named(ids: &[Identity])
+    ensures { texts.names_ok ids.now ≡ true }
+{
+    for identity in ids {
+        let _ = identity;
     }
 }
 
