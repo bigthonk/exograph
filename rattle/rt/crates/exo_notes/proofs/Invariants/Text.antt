@@ -81,3 +81,57 @@ text-note_scores = record {
   loop-k = λ now. now.k ≤ now.freq_len;
   loop-k-measure = λ now. now.freq_len - now.k;
 }
+
+abbrev pub text-documents_key : given.text-documents_key-given
+text-documents_key = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.checksums.now);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. now.k ≤ 32;
+  loop-k-measure = λ now. 32 - now.k;
+}
+
+abbrev pub text-copy_ids : given.text-copy_ids-given
+text-copy_ids = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.ids.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-starts_with : given.text-starts_with-given
+text-starts_with = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.prefix.now) × (now.n ≤ length now.key.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-impl-WordIndex-build : given.text-impl-WordIndex-build-given
+text-impl-WordIndex-build = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.docs.now);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-t = λ now. (now.t ≤ now.tn) × (now.tn ≡ length now.title);
+  loop-t-measure = λ now. now.tn - now.t;
+  loop-b = λ now. (now.b ≤ now.bn) × (now.bn ≡ length now.body);
+  loop-b-measure = λ now. now.bn - now.b;
+}
+
+abbrev pub text-impl-WordIndex-encode : given.text-impl-WordIndex-encode-given
+text-impl-WordIndex-encode = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.bytes);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub text-impl-WordIndex-lower_bound : given.text-impl-WordIndex-lower_bound-given
+text-impl-WordIndex-lower_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.run.entries);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub text-impl-WordIndex-holding_prefix : given.text-impl-WordIndex-holding_prefix-given
+text-impl-WordIndex-holding_prefix = record {
+  loop-at = λ now. (now.at ≤ now.n) × (now.n ≡ length now.self.now.run.entries);
+  loop-at-measure = λ now. now.n - now.at;
+}
+
+abbrev pub text-impl-WordIndex-candidates : given.text-impl-WordIndex-candidates-given
+text-impl-WordIndex-candidates = record {
+  loop-k = λ now. (now.k < now.n) × (now.n ≡ length now.phrase.now) × (1 ≤ now.n);
+  loop-k-measure = λ now. now.n - now.k;
+}

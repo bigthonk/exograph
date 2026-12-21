@@ -6,6 +6,7 @@ pub mod Drift
 pub mod Header
 pub mod Resolve
 pub mod Rows
+pub mod Run
 pub mod Strings
 pub mod Tables
 pub mod Text
@@ -15,6 +16,7 @@ pub from Drift use *
 pub from Header use *
 pub from Resolve use *
 pub from Rows use *
+pub from Run use *
 pub from Strings use *
 pub from Tables use *
 pub from Text use *
