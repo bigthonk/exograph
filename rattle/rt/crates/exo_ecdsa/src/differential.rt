@@ -94,8 +94,8 @@ fn check_parse(der: &[u8]) {
     assert_eq!(a, b);
 }
 
-/// Every vector, and every one-byte change of its signature and digest, and digests of
-/// every length up to 72 bytes.
+/// Every vector; each signature byte with bit 0 or bit 7 flipped, each digest byte with
+/// bit 6 flipped; the digest at every length up to its own plus 8 bytes; another key.
 #[test]
 #[partial]
 #[unconfined]
@@ -159,7 +159,8 @@ fn twin_agrees_on_changed_keys() {
         };
         let mut accepted = 0;
         for pos in 0..good.len() {
-            for flip in [0x01u8, 0x04, 0x80] {
+            for bit in 0..8 {
+                let flip = 1u8 << bit;
                 let mut t = good.clone();
                 t[pos] ^= flip;
                 if let Some((native, rust)) = keys(curve_of(curve), &t) {

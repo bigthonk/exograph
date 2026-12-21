@@ -41,9 +41,10 @@ contracts, AnTT specs and proofs (issue #10). Bazel target `//rt/crates/exo_ecds
   r and s out of range; bad keys; eight DER malformations; k G against OpenSSL; the
   special cases of addition), plus the constants and the field arithmetic by hand.
 - `src/differential.rt`: the same inputs give the same answers as the Rust twin
-  (`//rust/crates/exo_ecdsa`): `verify` on every one-byte change of every vector's
-  signature and digest and on digests of every length up to the hash's plus 8,
-  `from_sec1` on every one-byte change and length of each key, `verify_raw` on r and s
+  (`//rust/crates/exo_ecdsa`): `verify` on every vector with each signature byte's
+  bit 0 or bit 7 flipped, each digest byte's bit 6 flipped, and the digest at every
+  length up to its own plus 8 bytes; `from_sec1` on every one-bit change and every
+  length of each key, `verify_raw` on r and s
   at the edges of [1, n - 1], with leading zeros, too long and random, and
   `parse_signature` on 3,500 random and mutated encodings. The field arithmetic gives
   the same numbers as `//rust/crates/exo_bignum` modulo both curves' p and n: products,
@@ -104,7 +105,10 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 - Every std API used exists and is total: `u64::carrying_add`, `borrowing_sub`,
   `carrying_mul_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`, `wrapping_add`,
   `to_be_bytes`, slice `split_at`, and `Display`/`Error` for the error type
-  (`grep -RnE 'fn (carrying_mul_add|borrowing_sub|to_be_bytes)\b' library/core/src`).
+  (`grep -RnE 'fn (carrying_add|borrowing_sub|carrying_mul_add|wrapping_mul|wrapping_neg|wrapping_sub|wrapping_add|to_be_bytes|split_at)\b'`
+  and `grep -RnE 'trait (Display|Error)\b'` over `library/{core,alloc,std}/src` and
+  `library/third_party`: `library/core/src/num/unsigned/{carrying,arithmetic}.rt`,
+  `library/core/src/slice.rt`, `library/std/src/{fmt,error}.rt`).
 - AnTT's step limit (50,000,000 a declaration, fixed in a crate) is below one P-384
   multiplication of the spec, hence the parts in `proofs/Kat.antt`.
 
@@ -254,7 +258,7 @@ def der(sig):
 o.append('''-- Known answers: the spec of specs/Ecdsa.antt, computed on the vectors of src/vectors.rt
 -- (OpenSSL's signatures and multiples of G, the Rust twin's record), gives OpenSSL's
 -- answers. Each fact is proved by computation (`refl`); a P-384 multiplication by a
--- full-size scalar is too long for one declaration, so it is computed in parts of 64
+-- full-size scalar is too long for one declaration, so it is computed in parts of 200
 -- ladder steps, joined by proofs/Ladder.antt. The code gives the same answers on the same
 -- vectors at run time (src/tests.rt, src/differential.rt). Written from src/vectors.rt
 -- by the script that NOTES.md describes.
