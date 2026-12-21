@@ -15,7 +15,8 @@ from Rattle.exo_diff_rt.crate.given use
     post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
     histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given
 from Rattle.exo_diff_rt.specs use
-    search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count, no_nl, scanned, split_lines
+    below_upto, firsts_sound, identity, search_ok, check_hunks_go, line_start, lines_eq, lines_now, nl_count,
+    no_nl, scanned, sound_upto, split_lines
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -217,8 +218,10 @@ abbrev pub lines-intern_hashed {𝓁} : lines-intern_hashed-given {𝓁, _}
 lines-intern_hashed = record {
   loop-capacity = λ now. 0 < now.capacity;
   loop-capacity-measure = λ now. (length now.all * 2 + 1) - now.capacity;
-  loop-i = λ now. (length now.tokens ≡ now.i) × (now.i ≤ length now.all.now);
-  loop-probes_left = λ now. length now.tokens ≡ now.i;
+  loop-i = λ now. (length now.tokens ≡ now.i) × (now.i ≤ length now.all.now)
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
+  loop-probes_left = λ now. (length now.tokens ≡ now.i)
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
   loop-probes_left-measure = λ now. now.probes_left;
 }
 
@@ -364,7 +367,9 @@ lines-intern = record {
 
 abbrev pub lines-intern_sorted {𝓁} : lines-intern_sorted-given {𝓁, _}
 lines-intern_sorted = record {
-  loop-i = λ now. ⊤;
-  loop-n = λ now. ⊤;
-  loop-i-2 = λ now. length now.tokens ≡ length now.all.now;
+  loop-i = λ now. (length now.first ≡ now.i) × identity now.first;
+  loop-n = λ now. (length now.first ≡ length now.all.now) × firsts_sound (lines_now now.all.now) now.first;
+  loop-i-2 = λ now. (length now.tokens ≡ length now.all.now)
+    × firsts_sound (lines_now now.all.now) now.first
+    × sound_upto (lines_now now.all.now) now.tokens now.i × below_upto now.tokens now.i now.next_token;
 }

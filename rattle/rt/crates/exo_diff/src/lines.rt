@@ -47,6 +47,13 @@ pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
             length input.before + length input.after
                 ≡ length (specs.split_lines old.now) + length (specs.split_lines new.now)
     }
+    ensures sides {
+        (input : _) → result ≡ Some input → length input.before ≡ length (specs.split_lines old.now)
+    }
+    ensures sound {
+        (input : _) → result ≡ Some input →
+            specs.tokens_sound (specs.split_lines old.now ++ specs.split_lines new.now) (input.before ++ input.after)
+    }
 {
     let old_lines = split_lines(old);
     let new_lines = split_lines(new);
@@ -98,12 +105,27 @@ fn hash_line(line: &[u8]) -> u64 {
     h ^ (h >> 29)
 }
 
+/// Whether lines `i` and `j` of `all` are the same bytes. `None` when either is outside `all`.
+fn same_line(all: &[&[u8]], i: usize, j: usize) -> Option<bool>
+    ensures same {
+        result ≡ Some true → specs.line_at (specs.lines_now all.now) i ≡ specs.line_at (specs.lines_now all.now) j
+    }
+{
+    match (all.get(i), all.get(j)) {
+        (Some(left), Some(right)) => Some(left == right),
+        _ => None,
+    }
+}
+
 /// Tokens by an open-addressing table with linear probing. The table never grows: it is
 /// sized for every line being distinct. `None` when more than `max_probes` slots were
 /// tried in all, which at [`PROBES_PER_LINE`] a line only lines built to collide can
 /// cause; the caller then sorts instead, so the time stays bounded.
 pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>>
     ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
+    ensures sound {
+        (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
+    }
 {
     let mut capacity = 16usize;
     while capacity < all.len().saturating_mul(2) {
@@ -156,9 +178,9 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
                 Ok(seen) => seen == hash,
                 Err(_) => return None,
             };
-            let same_line = match (all.get(first), all.get(i)) {
-                (Some(left), Some(right)) => left == right,
-                _ => return None,
+            let same_line = match same_line(all, first, i) {
+                Some(same) => same,
+                None => return None,
             };
             if same_hash && same_line {
                 match elem(&tokens, first) {
@@ -176,14 +198,20 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
 /// The same tokens by sorting the lines: no hashing, `O(n log n)` comparisons.
 pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
     ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
+    ensures sound {
+        (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
+    }
 {
     let mut order: Vec<u32> = Vec::with_capacity(all.len());
+    // `first[i]`: the first line equal to line `i`. Each line starts as its own.
+    let mut first: Vec<u32> = Vec::with_capacity(all.len());
     for i in 0..all.len() {
         let at = match u32::try_from(i) {
             Ok(at) => at,
             Err(_) => return None,
         };
         order.push(at);
+        first.push(at);
     }
     order.sort_unstable_by(|x, y| {
         let (i, j) = (*x as usize, *y as usize);
@@ -192,8 +220,6 @@ pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
             _ => i.cmp(&j),
         }
     });
-    // `first[i]`: the first line equal to line `i`.
-    let mut first: Vec<u32> = vec![0; all.len()];
     let mut leader = 0u32;
     for n in 0..order.len() {
         let at = match elem(&order, n) {
@@ -204,9 +230,9 @@ pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
         let changed = if n == 0 {
             true
         } else {
-            match (all.get(i), all.get(leader as usize)) {
-                (Some(left), Some(right)) => left != right,
-                _ => return None,
+            match same_line(all, i, leader as usize) {
+                Some(same) => !same,
+                None => return None,
             }
         };
         if changed {
@@ -223,7 +249,8 @@ pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
             Ok(lead) => lead as usize,
             Err(_) => return None,
         };
-        if lead == i {
+        // The sort puts the first of equal lines first, so `lead ≤ i`.
+        if lead >= i {
             if put(&mut tokens, i, next_token).is_err() {
                 return None;
             }

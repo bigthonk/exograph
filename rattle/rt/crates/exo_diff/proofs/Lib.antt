@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Hunks
+pub mod Intern
 
 from RattleLanguage.Target use address_space
 

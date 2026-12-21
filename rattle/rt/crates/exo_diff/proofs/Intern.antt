@@ -1,0 +1,448 @@
+-- `intern` is sound: equal tokens stand for equal lines.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Intern ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleOwnership.References use RefValue
+from Rattle.exo_diff_rt.crate.needs use
+    lines-same_line-returns-clause-same-goal, lines-intern_sorted-loop-i-preserved-goal,
+    lines-intern_sorted-loop-n-preserved-goal, lines-intern_sorted-loop-i-2-preserved-goal,
+    lines-intern_hashed-loop-i-preserved-goal, lines-intern-returns-clause-sides-goal,
+    lines-intern-returns-clause-sound-goal
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.Nat use mod-eq_of_lt
+from RattleGenerated.Prelude use Ok, Err, Result, ◌%◌
+from Rattle.exo_diff_rt.specs use split_lines, below_upto, firsts_sound, identity, line_at, lines_now, sound_upto, tokens_sound
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.crate.proofs use get_or_some, length_lines_now, line_at_now
+from Rattle.core.specs.Traits.Clone use Equal, all_equal, same
+from std.Option use some-injective
+from native.List use take-append-drop
+
+pub lines-same_line-returns-clause-same {𝓁} : lines-same_line-returns-clause-same-goal {𝓁}
+lines-same_line-returns-clause-same known is_same =
+    let all = known.args.all.now in
+    let i = known.args.i in
+    let j = known.args.j in
+    elim known.after-match.branch [
+    | inl way ↦
+        let left = way.in-Some.field-0 in
+        let right = way.in-Some-2.field-0 in
+        let got_i : Gets (i < length all) (λ it. HasAt all i it.now) (Some left) =
+          subst (λ answer. Gets (i < length all) (λ it. HasAt all i it.now) answer)
+            way.in-Some.is known.get.ensures.value in
+        let got_j : Gets (j < length all) (λ it. HasAt all j it.now) (Some right) =
+          subst (λ answer. Gets (j < length all) (λ it. HasAt all j it.now) answer)
+            way.in-Some-2.is known.get-2.ensures.value in
+        let some_eq : Some way.eq.result ≡ Some true = sym way.value-is ∙ is_same in
+        let bit : way.eq.result ≡ true = cc some_eq in
+        let bytes : left.now.now ≡ right.now.now =
+          (same_bytes left.now.now right.now.now).0 (sym way.eq.ensures.value ∙ bit) in
+        line_at_now all i left.now got_i.1 ∙ bytes ∙ sym (line_at_now all j right.now got_j.1)
+    | inr way ↦
+        let bad : None ≡ Some true = sym way.value-is ∙ is_same in
+        let never : ⊥ = cc bad in
+        absurd never
+    ]
+
+-- ---- Sound tokens, one more at a time
+
+-- A new token list that keeps the first `n` entries.
+abbrev Keeps : List ℕ → List ℕ → ℕ → Type 0
+Keeps t u n = (k : ℕ) → k < n → get_or u k 0 ≡ get_or t k 0
+
+pub keeps_push : (t : List ℕ) (x : ℕ) → Keeps t (t ++ [ x ]) (length t)
+keeps_push t x k lt = get_or-append t [ x ] 0 k lt
+
+pub ends_push : (t : List ℕ) (x : ℕ) → get_or (t ++ [ x ]) (length t) 0 ≡ x
+ends_push t x =
+    let le : length t ≤ length t = omega in
+    let zero_is : length t - length t ≡ 0 = omega in
+    get_or-append_right t [ x ] 0 (length t) le ∙ ap (λ k. get_or [ x ] k 0) zero_is
+
+pub keeps_set : (t : List ℕ) (i x : ℕ) → Keeps t (set t i x) i
+keeps_set t i x k lt =
+    let ne : i ≢ k = λ same. omega in
+    get_or-set-ne t i k x 0 ne
+
+-- A fresh token, above every earlier one, keeps the tokens sound.
+pub sound_fresh :
+    (L : List (List ℕ)) (t u : List ℕ) (n next : ℕ) →
+    Keeps t u n → get_or u n 0 ≡ next → sound_upto L t n → below_upto t n next →
+    sound_upto L u (n + 1)
+sound_fresh L t u n next keeps at_n sound below k1 k2 l1 l2 same =
+    let c1 : (k1 < n) ⊎ (k1 ≡ n) = omega in
+    let c2 : (k2 < n) ⊎ (k2 ≡ n) = omega in
+    elim c1 [
+    | inl b1 ↦ elim c2 [
+        | inl b2 ↦ sound k1 k2 b1 b2 (sym (keeps k1 b1) ∙ same ∙ keeps k2 b2)
+        | inr e2 ↦
+            let is_next : get_or t k1 0 ≡ next =
+              sym (keeps k1 b1) ∙ same ∙ ap (λ k. get_or u k 0) e2 ∙ at_n in
+            let low : get_or t k1 0 < next = below k1 b1 in
+            let never : ⊥ = omega in
+            absurd never
+        ]
+    | inr e1 ↦ elim c2 [
+        | inl b2 ↦
+            let is_next : get_or t k2 0 ≡ next =
+              sym (keeps k2 b2) ∙ sym same ∙ ap (λ k. get_or u k 0) e1 ∙ at_n in
+            let low : get_or t k2 0 < next = below k2 b2 in
+            let never : ⊥ = omega in
+            absurd never
+        | inr e2 ↦ ap (line_at L) (e1 ∙ sym e2)
+        ]
+    ]
+
+pub below_fresh :
+    (t u : List ℕ) (n next : ℕ) →
+    Keeps t u n → get_or u n 0 ≡ next → below_upto t n next → below_upto u (n + 1) (next + 1)
+below_fresh t u n next keeps at_n below k lt =
+    let c : (k < n) ⊎ (k ≡ n) = omega in
+    elim c [
+    | inl b ↦ let low : get_or t k 0 < next = below k b in
+        let kept : get_or u k 0 ≡ get_or t k 0 = keeps k b in
+        omega
+    | inr e ↦ let is : get_or u k 0 ≡ next = ap (λ j. get_or u j 0) e ∙ at_n in omega
+    ]
+
+-- A copy of the token of an earlier equal line keeps the tokens sound.
+pub sound_copy :
+    (L : List (List ℕ)) (t u : List ℕ) (n f : ℕ) →
+    Keeps t u n → get_or u n 0 ≡ get_or t f 0 → f < n → line_at L f ≡ line_at L n →
+    sound_upto L t n → sound_upto L u (n + 1)
+sound_copy L t u n f keeps at_n early equal sound k1 k2 l1 l2 same =
+    let c1 : (k1 < n) ⊎ (k1 ≡ n) = omega in
+    let c2 : (k2 < n) ⊎ (k2 ≡ n) = omega in
+    elim c1 [
+    | inl b1 ↦ elim c2 [
+        | inl b2 ↦ sound k1 k2 b1 b2 (sym (keeps k1 b1) ∙ same ∙ keeps k2 b2)
+        | inr e2 ↦
+            let to_f : get_or t k1 0 ≡ get_or t f 0 =
+              sym (keeps k1 b1) ∙ same ∙ ap (λ k. get_or u k 0) e2 ∙ at_n in
+            sound k1 f b1 early to_f ∙ equal ∙ ap (line_at L) (sym e2)
+        ]
+    | inr e1 ↦ elim c2 [
+        | inl b2 ↦
+            let to_f : get_or t k2 0 ≡ get_or t f 0 =
+              sym (keeps k2 b2) ∙ sym same ∙ ap (λ k. get_or u k 0) e1 ∙ at_n in
+            ap (line_at L) e1 ∙ sym equal ∙ sym (sound k2 f b2 early to_f)
+        | inr e2 ↦ ap (line_at L) (e1 ∙ sym e2)
+        ]
+    ]
+
+pub below_copy :
+    (t u : List ℕ) (n f next : ℕ) →
+    Keeps t u n → get_or u n 0 ≡ get_or t f 0 → f < n → below_upto t n next → below_upto u (n + 1) next
+below_copy t u n f next keeps at_n early below k lt =
+    let c : (k < n) ⊎ (k ≡ n) = omega in
+    elim c [
+    | inl b ↦ let low : get_or t k 0 < next = below k b in
+        let kept : get_or u k 0 ≡ get_or t k 0 = keeps k b in
+        omega
+    | inr e ↦
+        let is : get_or u k 0 ≡ get_or t f 0 = ap (λ j. get_or u j 0) e ∙ at_n in
+        let low : get_or t f 0 < next = below f early in
+        omega
+    ]
+
+-- ---- Helpers for the goals
+
+-- A `put` whose `is_err` was false wrote.
+pub put_ok : {E : Type 0} (r : Result ⊤ E) → elim r [ Ok _ ↦ false | Err _ ↦ true ] ≡ false → r ≡ Ok tt
+put_ok (Ok _) _ = refl
+put_ok (Err e) bad = let never : ⊥ = cc bad in absurd never
+
+-- The element `elem` returned, and its index in bounds.
+pub got_at : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → (get_or xs i 0 ≡ x) × (i < length xs)
+got_at xs i x at = (get_or_some xs i x at, at_bound xs i at)
+
+-- ---- intern_sorted
+
+-- `first` starts as the identity: line `j` is its own first.
+pub lines-intern_sorted-loop-i-preserved {𝓁} : lines-intern_sorted-loop-i-preserved-goal {𝓁}
+lines-intern_sorted-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let first = known.loop-i.first in
+    let i = known.loop-i.i in
+    let at = known.in-Ok.field-0 in
+    let at_is : at ≡ i = grind (known.try_from.ensures.value, known.in-Ok.is) in
+    let below_end : i < known.len-3.result = known.loop-i-test.is in
+    let end_room : known.len-3.result < address_space known.target = known.len-3.range in
+    let room : i + 1 < address_space known.target = omega in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let pushed : known.borrow-push-2.new ≡ first ++ [ at ] = known.push-2.ensures.value in
+    let len0 : length first ≡ i = inv.0 in
+    let grown : length (first ++ [ at ]) ≡ length first + 1 = length-append first [ at ] in
+    let len : length (first ++ [ at ]) ≡ (i + 1) % address_space known.target = omega in
+    let ident : identity (first ++ [ at ]) = λ j lt.
+        let c : (j < i) ⊎ (j ≡ i) = omega in
+        elim c [
+        | inl b ↦
+            let b' : j < length first = omega in
+            keeps_push first at j b' ∙ inv.1 j b'
+        | inr e ↦
+            ap (λ k. get_or (first ++ [ at ]) k 0) (e ∙ sym len0) ∙ ends_push first at ∙ at_is ∙ sym e
+        ] in
+    subst (λ f. (length f ≡ (i + 1) % address_space known.target) × identity f) (sym pushed) (len, ident)
+
+-- Each line's entry in `first` names an equal line: itself, or the leader it equals.
+pub lines-intern_sorted-loop-n-preserved {𝓁} : lines-intern_sorted-loop-n-preserved-goal {𝓁}
+lines-intern_sorted-loop-n-preserved known =
+    let L = lines_now known.args.all.now in
+    let inv = known.loop-n.invariant in
+    let first = known.loop-n.first in
+    let i = known.i.result in
+    let leader = known.if-changed.leader in
+    let ok : known.put.result ≡ Ok tt =
+      put_ok known.put.result (sym known.is_err.ensures.value ∙ known.if-is_err.is) in
+    let before : known.deref_mut-2.result.old ≡ first = known.deref_mut-2.ensures.before in
+    let after : known.deref_mut-2.result.new ≡ known.borrow-deref_mut-2.new = known.deref_mut-2.ensures.after in
+    let written : known.deref_mut-2.result.new ≡ set known.deref_mut-2.result.old i leader =
+      known.put.ensures.written ok in
+    let first' : known.borrow-deref_mut-2.new ≡ set first i leader =
+      sym after ∙ written ∙ ap (λ f. set f i leader) before in
+    let leader_line : line_at L leader ≡ line_at L i =
+      elim known.if-changed.branch [
+      | inl way ↦ ap (line_at L) (way.leader-is ∙ sym known.i.is)
+      | inr way ↦
+          elim known.if-n-eq0.branch [
+          | inl start ↦
+              let bad : true ≡ false = sym start.changed-is ∙ way.if-changed.is in
+              let never : ⊥ = cc bad in
+              absurd never
+          | inr later ↦
+              let same : later.in-Some.field-0 ≡ true =
+                grind (later.changed.is, later.changed-is, way.if-changed.is) in
+              let some_true : later.same_line.result ≡ Some true = later.in-Some.is ∙ ap Some same in
+              ap (line_at L) way.leader-is ∙ sym (later.same_line.ensures.same some_true)
+          ]
+      ] in
+    let kept_len : length (set first i leader) ≡ length first = length-set first i leader in
+    let len : length (set first i leader) ≡ length known.args.all.now = kept_len ∙ inv.0 in
+    let sound : firsts_sound L (set first i leader) = λ j lt.
+        let lt' : j < length first = omega in
+        let c : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+        elim c [
+        | inl e ↦
+            let fits : i < length first = omega in
+            ap (line_at L) (ap (λ k. get_or (set first i leader) k 0) (sym e) ∙ get_or-set_same first i leader 0 fits)
+              ∙ leader_line ∙ ap (line_at L) e
+        | inr other ↦
+            let ne : i ≢ j = λ e. elim other [ | inl a ↦ omega | inr b ↦ omega ] in
+            ap (line_at L) (get_or-set-ne first i j leader 0 ne) ∙ inv.1 j lt'
+        ] in
+    subst (λ f. (length f ≡ length known.args.all.now) × firsts_sound L f) (sym first') (len, sound)
+
+-- A line whose first is itself gets a fresh token; any other copies its first's token.
+pub lines-intern_sorted-loop-i-2-preserved {𝓁} : lines-intern_sorted-loop-i-2-preserved-goal {𝓁}
+lines-intern_sorted-loop-i-2-preserved known =
+    let L = lines_now known.args.all.now in
+    let inv = known.loop-i-2.invariant in
+    let tokens = known.loop-i-2.tokens in
+    let i = known.loop-i-2.i in
+    let next = known.loop-i-2.next_token in
+    let first = known.loop-n.first in
+    let Goal : List ℕ → ℕ → ℕ → Type 0 = λ u nt n.
+        (length u ≡ length known.args.all.now) × firsts_sound L first × sound_upto L u n × below_upto u n nt in
+    let below_end : i < known.len-5.result = known.loop-i-2-test.is in
+    let len5 : known.len-5.result ≡ length known.args.all.now = known.len-5.ensures.value in
+    let end_room : known.len-5.result < address_space known.target = known.len-5.range in
+    let room : i + 1 < address_space known.target = omega in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let tlen : length tokens ≡ length known.args.all.now = inv.0 in
+    let fits : i < length tokens = omega in
+    let first_at : get_elem? first i ≡ Some known.in-Ok-elem-2.field-0 =
+      subst (λ xs. get_elem? xs i ≡ Some known.in-Ok-elem-2.field-0) known.deref-2.ensures.value
+        (known.elem-2.ensures.got known.in-Ok-elem-2.field-0 known.in-Ok-elem-2.is) in
+    let gl = got_at first i known.in-Ok-elem-2.field-0 first_at in
+    let lead = known.lead.result in
+    let lead_line : line_at L lead ≡ line_at L i =
+      ap (line_at L) (known.lead.is ∙ sym gl.0) ∙ inv.1 i gl.1 in
+    let stepped_goal : Goal known.if-lead-i.tokens known.if-lead-i.next_token (i + 1) =
+      elim known.if-lead-i.branch [
+      | inl way ↦
+          let ok : way.put-then-lead-i.result ≡ Ok tt =
+            put_ok way.put-then-lead-i.result
+              (sym way.is_err-then-lead-i.ensures.value ∙ way.if-is_err-then-lead-i.is) in
+          let before : way.deref_mut-then-lead-i.result.old ≡ tokens = way.deref_mut-then-lead-i.ensures.before in
+          let after : way.deref_mut-then-lead-i.result.new ≡ way.borrow-deref_mut-then-lead-i.new =
+            way.deref_mut-then-lead-i.ensures.after in
+          let written : way.deref_mut-then-lead-i.result.new ≡ set way.deref_mut-then-lead-i.result.old i next =
+            way.put-then-lead-i.ensures.written ok in
+          let u_is : known.if-lead-i.tokens ≡ set tokens i next =
+            way.tokens-is ∙ sym after ∙ written ∙ ap (λ t. set t i next) before in
+          let added : way.in-Some-checked_add.field-0 ≡ next + 1 =
+            grind (way.checked_add.ensures.value, way.in-Some-checked_add.is) in
+          let nt_is : known.if-lead-i.next_token ≡ next + 1 = way.next_token-is ∙ added in
+          let at_i : get_or (set tokens i next) i 0 ≡ next = get_or-set_same tokens i next 0 fits in
+          let s : sound_upto L (set tokens i next) (i + 1) =
+            sound_fresh L tokens (set tokens i next) i next (keeps_set tokens i next) at_i inv.2 inv.3 in
+          let b : below_upto (set tokens i next) (i + 1) (next + 1) =
+            below_fresh tokens (set tokens i next) i next (keeps_set tokens i next) at_i inv.3 in
+          let l : length (set tokens i next) ≡ length known.args.all.now = length-set tokens i next ∙ tlen in
+          subst (λ u. Goal u known.if-lead-i.next_token (i + 1)) (sym u_is)
+            (subst (λ nt. Goal (set tokens i next) nt (i + 1)) (sym nt_is) (l, inv.1, s, b))
+      | inr way ↦
+          let early : lead < i = way.if-lead-i.is in
+          let token = way.in-Ok-elem-3.field-0 in
+          let token_at : get_elem? tokens lead ≡ Some token =
+            subst (λ xs. get_elem? xs lead ≡ Some token) way.deref-else-lead-i.ensures.value
+              (way.elem-else-lead-i.ensures.got token way.in-Ok-elem-3.is) in
+          let gt = got_at tokens lead token token_at in
+          let ok : way.put-else-lead-i.result ≡ Ok tt =
+            put_ok way.put-else-lead-i.result
+              (sym way.is_err-else-lead-i.ensures.value ∙ way.if-is_err-else-lead-i.is) in
+          let before : way.deref_mut-else-lead-i.result.old ≡ tokens = way.deref_mut-else-lead-i.ensures.before in
+          let after : way.deref_mut-else-lead-i.result.new ≡ way.borrow-deref_mut-else-lead-i.new =
+            way.deref_mut-else-lead-i.ensures.after in
+          let written : way.deref_mut-else-lead-i.result.new ≡ set way.deref_mut-else-lead-i.result.old i token =
+            way.put-else-lead-i.ensures.written ok in
+          let u_is : known.if-lead-i.tokens ≡ set tokens i token =
+            way.tokens-is ∙ sym after ∙ written ∙ ap (λ t. set t i token) before in
+          let at_i : get_or (set tokens i token) i 0 ≡ get_or tokens lead 0 =
+            get_or-set_same tokens i token 0 fits ∙ sym gt.0 in
+          let s : sound_upto L (set tokens i token) (i + 1) =
+            sound_copy L tokens (set tokens i token) i lead (keeps_set tokens i token) at_i early lead_line inv.2 in
+          let b : below_upto (set tokens i token) (i + 1) next =
+            below_copy tokens (set tokens i token) i lead next (keeps_set tokens i token) at_i early inv.3 in
+          let l : length (set tokens i token) ≡ length known.args.all.now = length-set tokens i token ∙ tlen in
+          subst (λ u. Goal u known.if-lead-i.next_token (i + 1)) (sym u_is)
+            (subst (λ nt. Goal (set tokens i token) nt (i + 1)) (sym way.next_token-is) (l, inv.1, s, b))
+      ] in
+    subst (λ n. Goal known.if-lead-i.tokens known.if-lead-i.next_token n) (sym stepped) stepped_goal
+
+-- ---- intern_hashed
+
+-- A line that finds an empty slot gets a fresh token; one that finds an equal line
+-- copies that line's token.
+pub lines-intern_hashed-loop-i-preserved {𝓁} : lines-intern_hashed-loop-i-preserved-goal {𝓁}
+lines-intern_hashed-loop-i-preserved known =
+    let L = lines_now known.args.all.now in
+    let inv = known.loop-i.invariant in
+    let tokens = known.loop-i.tokens in
+    let i = known.loop-i.i in
+    let next = known.loop-i.next_token in
+    let Goal : List ℕ → ℕ → ℕ → Type 0 = λ u nt n.
+        (length u ≡ n) × (n ≤ length known.args.all.now) × sound_upto L u n × below_upto u n nt in
+    let below_end : i < known.len-4.result = known.loop-i-test.is in
+    let len4 : known.len-4.result ≡ length known.args.all.now = known.len-4.ensures.value in
+    let end_room : known.len-4.result < address_space known.target = known.len-4.range in
+    let room : i + 1 < address_space known.target = omega in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let tlen : length tokens ≡ i = inv.0 in
+    let in_all : i + 1 ≤ length known.args.all.now = omega in
+    let stepped_goal : Goal known.after-loop-probes_left.tokens known.after-loop-probes_left.next_token (i + 1) =
+      elim known.after-loop-probes_left.branch [
+      | inl way ↦
+          let u_is : known.after-loop-probes_left.tokens ≡ tokens ++ [ next ] =
+            way.tokens-is ∙ way.push-then-held-eq0.ensures.value in
+          let added : way.in-Some-checked_add-2.field-0 ≡ next + 1 =
+            grind (way.checked_add-then-held-eq0.ensures.value, way.in-Some-checked_add-2.is) in
+          let nt_is : known.after-loop-probes_left.next_token ≡ next + 1 = way.next_token-is ∙ added in
+          let kept : Keeps tokens (tokens ++ [ next ]) i =
+            subst (λ n. Keeps tokens (tokens ++ [ next ]) n) tlen (keeps_push tokens next) in
+          let at_i : get_or (tokens ++ [ next ]) i 0 ≡ next =
+            ap (λ k. get_or (tokens ++ [ next ]) k 0) (sym tlen) ∙ ends_push tokens next in
+          let s : sound_upto L (tokens ++ [ next ]) (i + 1) =
+            sound_fresh L tokens (tokens ++ [ next ]) i next kept at_i inv.2 inv.3 in
+          let b : below_upto (tokens ++ [ next ]) (i + 1) (next + 1) =
+            below_fresh tokens (tokens ++ [ next ]) i next kept at_i inv.3 in
+          let grown : length (tokens ++ [ next ]) ≡ length tokens + 1 = length-append tokens [ next ] in
+          let l : length (tokens ++ [ next ]) ≡ i + 1 = omega in
+          subst (λ u. Goal u known.after-loop-probes_left.next_token (i + 1)) (sym u_is)
+            (subst (λ nt. Goal (tokens ++ [ next ]) nt (i + 1)) (sym nt_is) (l, in_all, s, b))
+      | inr way ↦
+          let f = way.first.result in
+          let x = way.in-Ok-elem-2.field-0 in
+          let x_at : get_elem? tokens f ≡ Some x =
+            subst (λ xs. get_elem? xs f ≡ Some x) way.deref-then-same_line.ensures.value
+              (way.elem-then-same_line.ensures.got x way.in-Ok-elem-2.is) in
+          let gx = got_at tokens f x x_at in
+          let early : f < i = omega in
+          let some_true : way.same_line.result ≡ Some true =
+            way.in-Some-same_line.is ∙ ap Some way.if-same_line.is in
+          let equal : line_at L f ≡ line_at L i = way.same_line.ensures.same some_true in
+          let u_is : known.after-loop-probes_left.tokens ≡ tokens ++ [ x ] =
+            way.tokens-is ∙ way.push-in-Ok.ensures.value in
+          let kept : Keeps tokens (tokens ++ [ x ]) i =
+            subst (λ n. Keeps tokens (tokens ++ [ x ]) n) tlen (keeps_push tokens x) in
+          let at_i : get_or (tokens ++ [ x ]) i 0 ≡ get_or tokens f 0 =
+            ap (λ k. get_or (tokens ++ [ x ]) k 0) (sym tlen) ∙ ends_push tokens x ∙ sym gx.0 in
+          let s : sound_upto L (tokens ++ [ x ]) (i + 1) =
+            sound_copy L tokens (tokens ++ [ x ]) i f kept at_i early equal inv.2 in
+          let b : below_upto (tokens ++ [ x ]) (i + 1) next =
+            below_copy tokens (tokens ++ [ x ]) i f next kept at_i early inv.3 in
+          let grown : length (tokens ++ [ x ]) ≡ length tokens + 1 = length-append tokens [ x ] in
+          let l : length (tokens ++ [ x ]) ≡ i + 1 = omega in
+          subst (λ u. Goal u known.after-loop-probes_left.next_token (i + 1)) (sym u_is)
+            (subst (λ nt. Goal (tokens ++ [ x ]) nt (i + 1)) (sym way.next_token-is) (l, in_all, s, b))
+      ] in
+    subst (λ n. Goal known.after-loop-probes_left.tokens known.after-loop-probes_left.next_token n)
+      (sym stepped) stepped_goal
+
+-- ---- intern
+
+pub lines_now_append :
+    (xs ys : List (RefValue (List ℕ))) → lines_now (xs ++ ys) ≡ lines_now xs ++ lines_now ys
+unfolding lines_now
+lines_now_append [] ys = refl
+lines_now_append (x ∷ xs) ys = ap (x.now ∷◌) (lines_now_append xs ys)
+
+-- `before` holds one token per old line.
+pub lines-intern-returns-clause-sides {𝓁} : lines-intern-returns-clause-sides-goal {𝓁}
+lines-intern-returns-clause-sides known input is =
+    let old_n : length known.split_lines-old_lines.result ≡ length (split_lines known.args.old.now) =
+      sym (length_lines_now known.split_lines-old_lines.result)
+        ∙ ap length known.split_lines-old_lines.ensures.value in
+    let built = some-injective _ input is in
+    subst (λ r. length r.before ≡ length (split_lines known.args.old.now)) built
+      (known.split_off-after.ensures.keeps ∙ known.len-split.ensures.value ∙ old_n)
+
+-- `before ++ after` are the tokens of all the lines, old then new, which both interners
+-- number soundly.
+pub lines-intern-returns-clause-sound {𝓁} : lines-intern-returns-clause-sound-goal {𝓁}
+lines-intern-returns-clause-sound known input is =
+    let old = known.args.old.now in
+    let new = known.args.new.now in
+    let all = known.borrow-extend_from_slice.new in
+    let T = known.match-intern_hashed.tokens in
+    let app = known.extend_from_slice.ensures.value in
+    let clones_eq : app.0 ≡ known.deref.result.now =
+      all_equal {R = Equal} same known.deref.result.now app.0 app.1 in
+    let all_is : all ≡ known.split_lines-old_lines.result ++ known.split_lines-new_lines.result =
+      app.2 ∙ ap (known.split_lines-old_lines.result ++◌) (clones_eq ∙ known.deref.ensures.value) in
+    let lines_all : lines_now all ≡ split_lines old ++ split_lines new =
+      ap lines_now all_is
+        ∙ lines_now_append known.split_lines-old_lines.result known.split_lines-new_lines.result
+        ∙ ap (◌++ lines_now known.split_lines-new_lines.result) known.split_lines-old_lines.ensures.value
+        ∙ ap (split_lines old ++◌) known.split_lines-new_lines.ensures.value in
+    let sound_T : tokens_sound (lines_now all) T =
+      elim known.match-intern_hashed.branch [
+      | inl way ↦
+          subst (λ t. tokens_sound (lines_now all) t) (sym way.tokens-is)
+            (subst (λ xs. tokens_sound (lines_now xs) way.in-Some.field-0) known.deref-2.ensures.value
+              (known.intern_hashed.ensures.sound way.in-Some.field-0 way.in-Some.is))
+      | inr way ↦
+          subst (λ t. tokens_sound (lines_now all) t) (sym way.tokens-is)
+            (subst (λ xs. tokens_sound (lines_now xs) way.in-Some-intern_sorted.field-0)
+              way.deref-in-None.ensures.value
+              (way.intern_sorted.ensures.sound way.in-Some-intern_sorted.field-0 way.in-Some-intern_sorted.is))
+      ] in
+    let s = known.len-split.result in
+    let parts : known.borrow-split_off.new ++ known.split_off-after.result ≡ T =
+      ap (◌++ known.split_off-after.result) known.split_off-after.ensures.front
+        ∙ ap (take s T ++◌) known.split_off-after.ensures.rest
+        ∙ take-append-drop s T in
+    let built = some-injective _ input is in
+    subst (λ r. tokens_sound (split_lines old ++ split_lines new) (r.before ++ r.after)) built
+      (subst (λ t. tokens_sound (split_lines old ++ split_lines new) t) (sym parts)
+        (subst (λ L. tokens_sound L T) lines_all sound_T))

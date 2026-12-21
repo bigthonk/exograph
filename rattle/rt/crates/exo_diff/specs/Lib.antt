@@ -194,6 +194,45 @@ search_ok dmin kmin kmax dmax =
 abbrev pub at_elem : {A : Type 0} → List A → ℕ → A → Type 0
 at_elem xs i x = get_elem? xs i ≡ Some x
 
+-- Among the first `n` tokens, equal tokens stand for equal lines.
+abbrev pub sound_upto : List (List ℕ) → List ℕ → ℕ → Type 0
+sound_upto lines tokens n =
+    (k1 k2 : ℕ) → k1 < n → k2 < n → get_or tokens k1 0 ≡ get_or tokens k2 0 →
+      line_at lines k1 ≡ line_at lines k2
+
+-- The first `n` tokens are below `next`.
+abbrev pub below_upto : List ℕ → ℕ → ℕ → Type 0
+below_upto tokens n next = (k : ℕ) → k < n → get_or tokens k 0 < next
+
+-- Equal tokens stand for equal lines.
+abbrev pub tokens_sound : List (List ℕ) → List ℕ → Type 0
+tokens_sound lines tokens = sound_upto lines tokens (length tokens)
+
+-- Each entry of `first` names a line equal to the line at the entry's own index.
+abbrev pub firsts_sound : List (List ℕ) → List ℕ → Type 0
+firsts_sound lines first = (j : ℕ) → j < length first → line_at lines (get_or first j 0) ≡ line_at lines j
+
+-- Entry `j` of `xs` is `j`, for every entry.
+abbrev pub identity : List ℕ → Type 0
+identity xs = (j : ℕ) → j < length xs → get_or xs j 0 ≡ j
+
+-- `lines_b` and `lines_a` agree on their first `p` lines and on their last `s` lines, and
+-- those ends do not overlap on either side: `common_ends` over lines.
+abbrev pub common_line_ends : List (List ℕ) → List (List ℕ) → ℕ → ℕ → Type 0
+common_line_ends b a p s =
+    (p + s ≤ length b) × (p + s ≤ length a)
+    × (take p b ≡ take p a) × (drop (length b - s) b ≡ drop (length a - s) a)
+
+-- Some common ends of the lines leave at most `m` lines between them, both sides together:
+-- `fits_after_ends` over lines.
+abbrev pub lines_fit_after_ends : List (List ℕ) → List (List ℕ) → ℕ → Type 0
+lines_fit_after_ends b a m =
+    (p s : ℕ) × common_line_ends b a p s × ((((length b - p) - s) + ((length a - p) - s)) ≤ m)
+
+-- `xs` with entry `i` replaced by `x`. Clauses cannot name `set` directly.
+abbrev pub set_at : {A : Type 0} → List A → ℕ → A → List A
+set_at xs i x = set xs i x
+
 -- `b` and `a` agree on their first `p` entries and on their last `s` entries, and those
 -- ends do not overlap on either side.
 abbrev pub common_ends : List ℕ → List ℕ → ℕ → ℕ → Type 0

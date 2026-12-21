@@ -66,13 +66,14 @@ pub(crate) fn elem<T: Copy>(xs: &[T], i: usize) -> Result<T, Stop>
 /// Writes `value` at `i`, or `Stop::Internal` when `i` is outside `xs`.
 pub(crate) fn put<T: Drop>(xs: &mut [T], i: usize, value: T) -> Result<(), Stop>
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    ensures written { result ≡ Ok tt → xs.new ≡ specs.set_at xs.old i value }
+    ensures fits { i < length xs.old → result ≡ Ok tt }
 {
-    match xs.get_mut(i) {
-        Some(slot) => {
-            *slot = value;
-            Ok(())
-        }
-        None => Err(Stop::Internal),
+    if i < xs.len() {
+        xs[i] = value;
+        Ok(())
+    } else {
+        Err(Stop::Internal)
     }
 }
 
