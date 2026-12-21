@@ -134,8 +134,8 @@ ca_passes ca below now =
 abbrev pub node_at : List Frame → ℕ → Option ℕ
 node_at stack k = option_map (λ f. f.node) (get_elem? stack k)
 
--- The leaf is first among the parsed certificates, and passed all of `check_leaf`'s
--- checks, the host name included.
+-- The leaf is first among the parsed certificates and meets `leaf_passes`: `check_leaf`'s
+-- checks, with the host name as loosely as `names_host` states it.
 abbrev pub leaf_ok : List cert-Certificate → List ℕ → ℤ → Type 0
 leaf_ok nodes host now =
   (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf host now
@@ -179,8 +179,8 @@ abbrev pub distinct : List Frame → Type 0
 distinct stack =
   (i j a b : ℕ) → i < j → node_at stack i ≡ some a → node_at stack j ≡ some b → a ≡ b → ⊥
 
--- What holds when `verify_server` returns `Ok`: the leaf passed all of its checks, the
--- host name included; the stack is a path of 1 to 7 distinct certificates up from it (at
+-- What holds when `verify_server` returns `Ok`: the leaf meets `leaf_passes` (its checks,
+-- with the host name as `names_host` states it); the stack is a path of 1 to 7 distinct certificates up from it (at
 -- most 6 intermediates), each signed by the key of the one above it; and the anchor at
 -- `candidate` was kept (no nameConstraints), is named as the issuer of the top
 -- certificate, and its key signed the top certificate.

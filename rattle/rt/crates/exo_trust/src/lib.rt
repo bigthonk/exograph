@@ -21,9 +21,10 @@
 //!
 //! Host parsing, base64, PEM, loading a store from PEM, and the whole chain check are
 //! total: certificates are parsed by the native `exo_x509_rt`, whose `parse` is total and
-//! ties each field to the bytes (`CertIs`, all but the validity times), and signatures
-//! are checked by its total `verify_signature` (RFC 8017, FIPS 186-5). Only file access
-//! (`from_file`, `system`) is unconfined.
+//! ties the fields to the bytes (`CertIs`: all but the validity times, and an algorithm
+//! it does not support, which it reports as `None`), and signatures are checked by its
+//! total `verify_signature` (RFC 8017, FIPS 186-5). Only file access (`from_file`,
+//! `system`) is unconfined.
 
 #![targets("x86_64-linux")]
 #![total]

@@ -94,8 +94,8 @@ extends several of these, as described in the next list):
   `verify_server`'s `ensures trusted` instead, and adds the signatures and the host name.
   These hold of the parsed certificates at that point. The items marked (2) are new in the
   second follow-up:
-  - the leaf is the first of them and passed `check_leaf`'s checks, including (2) the
-    host name (`leaf_ok`);
+  - the leaf is the first of them and meets `leaf_passes`: `check_leaf`'s checks,
+    including (2) the host name as loosely as `names_host` states it (`leaf_ok`);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
     the leaf (`path_ok`), and no certificate is on it twice (`distinct`, from `path_has`'s
     new contract `absent`);
@@ -148,7 +148,8 @@ extends several of these, as described in the next list):
   - or the host is shaped as an address (`ip_shaped`) and some iPAddress equals a 4- or
     16-byte address, byte for byte. `ip_shaped` holds when the host is in brackets, or
     has a colon, or is one or more digits and dots. So the empty host, or a host with a
-    letter in it and no colon such as `example.com`, is named only through a dNSName.
+    letter in it, no colon and no brackets, such as `example.com`, is named only through
+    a dNSName.
 
   `parse_host` gains two clauses:
   - `dns`: `Some(Dns d)` has `d` equal to the host's bytes;
