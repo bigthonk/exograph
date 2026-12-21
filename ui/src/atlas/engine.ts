@@ -1,0 +1,586 @@
+// The atlas engine: the camera, the frame loop, pointer, wheel and pinch, and live
+// pulses, outside React, so moving the camera re-renders nothing. AtlasCanvas creates
+// one per canvas and hands it the page's latest inputs.
+
+import {
+  fitBounds,
+  interpolate,
+  isOnScreen,
+  panBy,
+  screenToWorld,
+  zoomAt,
+  ZOOM_STEP,
+  type Camera,
+  type Viewport,
+} from './camera';
+import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
+import { noteKey, type VaultKind } from './layout';
+import { lodFor, planFrame, type Lod } from './lod';
+import { boundsOf, hitIsland, hitNote, passes, type Filters, type Scene } from './model';
+import { drawFrame, readPalette, type LineMark, type LivePulse, type Palette } from './render';
+
+export interface ViewInfo {
+  zoom: number;
+  lod: Lod;
+  visibleVaults: readonly string[];
+}
+
+export interface EngineInputs {
+  scene: Scene;
+  selected: string | null;
+  focusedVault: string | null;
+  neighbourhood: ReadonlySet<string> | null;
+  filters: Filters;
+  asOf: string | null;
+  treeFocus: { kind: 'vault'; id: string } | { kind: 'note'; key: string } | null;
+  lineMarks: readonly LineMark[] | null;
+  counts: ReadonlyMap<string, number>;
+  onSelectNote: (key: string | null) => void;
+  onFocusVault: (id: string) => void;
+  onOpenNote: (key: string) => void;
+  onView: (view: ViewInfo) => void;
+}
+
+/** A crisp frame is reused, moved and scaled, for at most this long while moving (spec 8.1). */
+const REUSE_MS = 200;
+/** After this long at rest, a crisp frame is always drawn. */
+const REST_MS = 130;
+/** A crisp frame slower than this is worth reusing while the camera moves. */
+const SLOW_FRAME_MS = 8;
+const PULSES_PER_SECOND = 3;
+const STILL_PULSE_MS = 2000;
+
+function readDuration(name: string): number {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (!value) return 0;
+  const ms = value.endsWith('ms') ? Number.parseFloat(value) : Number.parseFloat(value) * 1000;
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Frame times kept for the performance script (`?perf` on the atlas URL). */
+export interface PerfStats {
+  /** Every frame's cost in ms, reused or crisp. */
+  frames: number[];
+  /** Crisp frames' cost in ms. */
+  crisp: number[];
+}
+
+declare global {
+  interface Window {
+    __exographAtlasPerf?: PerfStats;
+  }
+}
+
+export class AtlasEngine {
+  private inputs: EngineInputs;
+  private camera: Camera = { x: 0, y: 0, zoom: 0.3 };
+  private viewport: Viewport = { width: 0, height: 0 };
+  private fitted = false;
+  private hovered: string | null = null;
+  private frame = 0;
+  private palette: Palette | null = null;
+  private flight: { from: Camera; to: Camera; start: number; duration: number } | null = null;
+  private lastMove = 0;
+  private snapshot: { canvas: HTMLCanvasElement; camera: Camera; at: number } | null = null;
+  private restTimer = 0;
+  private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
+  private readonly pulseLog = new Map<string, number[]>();
+  private lastView = { lod: -1, zoom: 0, vaults: '' };
+  private readonly cleanups: Array<() => void> = [];
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly box: HTMLElement,
+    inputs: EngineInputs,
+  ) {
+    this.inputs = inputs;
+    if (new URLSearchParams(window.location.search).has('perf')) {
+      window.__exographAtlasPerf = { frames: [], crisp: [] };
+    }
+    this.resize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        this.resize();
+      });
+      observer.observe(box);
+      this.cleanups.push(() => {
+        observer.disconnect();
+      });
+    }
+    // The theme: re-read the tokens when <html> changes theme or motion.
+    const themes = new MutationObserver(() => {
+      this.palette = null;
+      this.snapshot = null;
+      this.schedule();
+    });
+    themes.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-motion'],
+    });
+    this.cleanups.push(() => {
+      themes.disconnect();
+    });
+    this.cleanups.push(
+      subscribeAtlas((signal) => {
+        if (signal.type === 'pulse') this.fire(signal.pulse);
+        else if (signal.type === 'fit') this.fit();
+        else this.focusPlaces(signal.places);
+      }),
+    );
+    this.listen();
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.restTimer);
+    this.frame = 0;
+    for (const cleanup of this.cleanups) cleanup();
+    this.cleanups.length = 0;
+  }
+
+  /** The page's latest inputs; the next frame draws them. */
+  update(inputs: EngineInputs) {
+    this.inputs = inputs;
+    if (!this.fitted && this.viewport.width > 0 && inputs.scene.world.islands.length > 0) {
+      this.fitted = true;
+      this.camera = fitBounds(inputs.scene.world.bounds, this.viewport);
+    }
+    this.snapshot = null;
+    this.schedule();
+  }
+
+  get zoom(): number {
+    return this.camera.zoom;
+  }
+
+  // ---- camera ----
+
+  private schedule() {
+    if (this.frame === 0) {
+      this.frame = requestAnimationFrame((now) => {
+        this.tick(now);
+      });
+    }
+  }
+
+  private setCamera(next: Camera, animate = false) {
+    const duration = animate ? readDuration('--duration-slow') : 0;
+    const now = performance.now();
+    if (duration > 0) {
+      this.flight = { from: { ...this.camera }, to: next, start: now, duration };
+    } else {
+      this.flight = null;
+      this.camera = next;
+    }
+    this.lastMove = now;
+    this.schedule();
+  }
+
+  fit() {
+    this.setCamera(fitBounds(this.inputs.scene.world.bounds, this.viewport), true);
+  }
+
+  zoomBy(factor: number) {
+    this.setCamera(zoomAt(this.camera, this.viewport, factor), true);
+  }
+
+  pan(dx: number, dy: number) {
+    this.setCamera(panBy(this.camera, dx, dy), true);
+  }
+
+  /** Brings a note into view, zooming in enough to draw discs if needed. */
+  revealNote(key: string) {
+    const note = this.inputs.scene.notes.get(key);
+    if (!note) return;
+    if (this.camera.zoom < 0.5) this.setCamera({ x: note.x, y: note.y, zoom: 0.8 }, true);
+    else if (!isOnScreen(this.camera, this.viewport, note.x, note.y, 48)) {
+      this.setCamera({ x: note.x, y: note.y, zoom: this.camera.zoom }, true);
+    } else this.schedule();
+  }
+
+  /** Brings an island into view. */
+  revealVault(id: string) {
+    const island = this.inputs.scene.world.byId.get(id);
+    if (!island) return;
+    if (!isOnScreen(this.camera, this.viewport, island.cx, island.cy, 32)) {
+      this.setCamera({ x: island.cx, y: island.cy, zoom: this.camera.zoom }, true);
+    } else this.schedule();
+  }
+
+  /** Frames a set of notes: neighbourhood focus. */
+  frameNotes(keys: Iterable<string>) {
+    const notes = [...keys].flatMap((k) => {
+      const n = this.inputs.scene.notes.get(k);
+      return n ? [n] : [];
+    });
+    const bounds = boundsOf(notes);
+    if (bounds) this.setCamera(fitBounds(bounds, this.viewport, 48, 2), true);
+  }
+
+  /** Frames one island. */
+  frameVault(id: string) {
+    const island = this.inputs.scene.world.byId.get(id);
+    if (!island) return;
+    const r = island.r;
+    this.setCamera(
+      fitBounds(
+        { minX: island.cx - r, minY: island.cy - r, maxX: island.cx + r, maxY: island.cy + r },
+        this.viewport,
+      ),
+      true,
+    );
+  }
+
+  private resize() {
+    const rect = this.box.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    this.viewport = { width: rect.width, height: rect.height };
+    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    this.canvas.style.width = `${rect.width}px`;
+    this.canvas.style.height = `${rect.height}px`;
+    if (!this.fitted && rect.width > 0 && this.inputs.scene.world.islands.length > 0) {
+      this.fitted = true;
+      this.camera = fitBounds(this.inputs.scene.world.bounds, this.viewport);
+    }
+    this.snapshot = null;
+    this.schedule();
+  }
+
+  // ---- frames ----
+
+  private focusedVaultNow(): string | null {
+    return (
+      this.inputs.focusedVault ??
+      hitIsland(this.inputs.scene.world, this.camera.x, this.camera.y)?.id ??
+      null
+    );
+  }
+
+  private tick(now: number) {
+    this.frame = 0;
+    const canvas = this.canvas;
+    // An unsized canvas has nothing to draw, so the context waits for a real size.
+    if (this.viewport.width === 0 || this.viewport.height === 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let again = false;
+    const fl = this.flight;
+    if (fl) {
+      const t = Math.min(1, (now - fl.start) / fl.duration);
+      this.camera = interpolate(fl.from, fl.to, t);
+      this.lastMove = now;
+      if (t >= 1) this.flight = null;
+      else again = true;
+    }
+    this.pulses = this.pulses.filter((p) => now - p.start < p.duration);
+    const active: LivePulse[] = this.pulses.map((p) => ({
+      ...p.pulse,
+      progress: Math.min(1, (now - p.start) / p.duration),
+    }));
+    if (active.length) again = true;
+
+    const p = this.inputs;
+    const pal = (this.palette ??= readPalette());
+    const dpr = window.devicePixelRatio || 1;
+    const moving = now - this.lastMove < REST_MS;
+    const snap = this.snapshot;
+    const started = performance.now();
+    const ratio = snap ? this.camera.zoom / snap.camera.zoom : 1;
+    const vw = this.viewport.width;
+    const vh = this.viewport.height;
+    if (
+      moving &&
+      snap &&
+      now - snap.at < REUSE_MS &&
+      ratio > 0.5 &&
+      ratio < 2 &&
+      active.length === 0
+    ) {
+      // Reuse the last crisp frame, moved and scaled to the camera (spec 8.1).
+      const dx = (snap.camera.x - this.camera.x) * this.camera.zoom;
+      const dy = (snap.camera.y - this.camera.y) * this.camera.zoom;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = pal.sea;
+      ctx.fillRect(0, 0, vw, vh);
+      ctx.drawImage(
+        snap.canvas,
+        vw / 2 - (vw / 2) * ratio + dx,
+        vh / 2 - (vh / 2) * ratio + dy,
+        vw * ratio,
+        vh * ratio,
+      );
+    } else {
+      const plan = planFrame(p.scene, this.camera, this.viewport, {
+        selected: p.selected,
+        hovered: this.hovered,
+        focusedVault: this.focusedVaultNow(),
+        neighbourhood: p.neighbourhood,
+        filters: p.filters,
+        asOf: p.asOf,
+      });
+      const kinds = new Map<string, VaultKind>(p.scene.world.islands.map((i) => [i.id, i.kind]));
+      const shelves = new Map([...p.scene.vaults].map(([id, v]) => [id, v.shelf]));
+      drawFrame(ctx, {
+        plan,
+        camera: this.camera,
+        viewport: this.viewport,
+        dpr,
+        palette: pal,
+        selected: p.selected,
+        hovered: this.hovered,
+        treeFocus: p.treeFocus,
+        neighbourhood: p.neighbourhood,
+        asOf: p.asOf,
+        lineMarks: p.lineMarks,
+        pulses: active,
+        counts: p.counts,
+        reefs: p.scene.world.reefs,
+        shelves,
+        kinds,
+      });
+      const cost = performance.now() - started;
+      // A slow crisp frame is kept, to move and scale while the camera moves.
+      if (cost > SLOW_FRAME_MS) {
+        let copy = snap?.canvas;
+        if (!copy || copy.width !== canvas.width || copy.height !== canvas.height) {
+          copy = document.createElement('canvas');
+          copy.width = canvas.width;
+          copy.height = canvas.height;
+        }
+        copy.getContext('2d')?.drawImage(canvas, 0, 0);
+        this.snapshot = { canvas: copy, camera: { ...this.camera }, at: now };
+      } else {
+        this.snapshot = null;
+      }
+      const stats = window.__exographAtlasPerf;
+      if (stats) {
+        stats.crisp.push(cost);
+        if (stats.crisp.length > 4000) stats.crisp.shift();
+      }
+      // Tell the page what is in view when it changes: it loads the vaults zoomed into
+      // and shows the zoom in whole percent, so React hears of nothing finer.
+      const vaults = plan.visibleVaults.join('\n');
+      const lod = lodFor(this.camera.zoom);
+      const last = this.lastView;
+      if (
+        last.lod !== lod ||
+        last.vaults !== vaults ||
+        Math.round(last.zoom * 100) !== Math.round(this.camera.zoom * 100)
+      ) {
+        this.lastView = { lod, vaults, zoom: this.camera.zoom };
+        p.onView({ zoom: this.camera.zoom, lod, visibleVaults: plan.visibleVaults });
+      }
+    }
+    const stats = window.__exographAtlasPerf;
+    if (stats) {
+      stats.frames.push(performance.now() - started);
+      if (stats.frames.length > 4000) stats.frames.shift();
+    }
+    if (again) this.schedule();
+    // Once the camera rests, a crisp frame (spec 8.1: after 130ms of rest).
+    if (moving && !again) {
+      clearTimeout(this.restTimer);
+      this.restTimer = window.setTimeout(() => {
+        this.schedule();
+      }, REST_MS);
+    }
+  }
+
+  // ---- live firing (M4) ----
+
+  private placeAt(place: FiringPlace) {
+    const scene = this.inputs.scene;
+    if (place.repo !== undefined) {
+      const reef = scene.world.reefByRepo.get(place.repo);
+      return reef ? { x: reef.x, y: reef.y, r: reef.r, region: `repo:${reef.repo}` } : null;
+    }
+    if (place.vault !== undefined && place.note !== undefined) {
+      const note = scene.notes.get(noteKey(place.vault, place.note));
+      if (note && passes(this.inputs.filters, note, this.inputs.focusedVault)) {
+        return { x: note.x, y: note.y, r: note.r, region: `vault:${place.vault}` };
+      }
+    }
+    if (place.vault !== undefined) {
+      const island = scene.world.byId.get(place.vault);
+      // A vault the overview did not list is never painted.
+      if (island) return { x: island.cx, y: island.cy, r: 24, region: `vault:${island.id}` };
+    }
+    return null;
+  }
+
+  private fire(pulse: AtlasPulse) {
+    const now = performance.now();
+    const still = readDuration('--duration-fast') === 0;
+    const duration = still ? STILL_PULSE_MS : Math.max(240, readDuration('--duration-live') || 480);
+    const from = pulse.from ? this.placeAt(pulse.from) : null;
+    for (const place of pulse.places) {
+      const at = this.placeAt(place);
+      if (!at) continue;
+      // At most 3 pulses a second in any one region (spec 8.6).
+      const log = (this.pulseLog.get(at.region) ?? []).filter((t) => now - t < 1000);
+      if (log.length >= PULSES_PER_SECOND) continue;
+      log.push(now);
+      this.pulseLog.set(at.region, log);
+      const live: LivePulse = { kind: pulse.kind, x: at.x, y: at.y, r: at.r, progress: 0, still };
+      if (from && (pulse.kind === 'traverse' || pulse.kind === 'write') && !still) {
+        live.fromX = from.x;
+        live.fromY = from.y;
+      }
+      this.pulses.push({ pulse: live, start: now, duration });
+    }
+    this.schedule();
+  }
+
+  /** Pulses being painted, for tests. */
+  get livePulses(): readonly LivePulse[] {
+    return this.pulses.map((p) => p.pulse);
+  }
+
+  private focusPlaces(places: readonly FiringPlace[]) {
+    const notes = places.flatMap((place) =>
+      place.vault !== undefined && place.note !== undefined
+        ? [noteKey(place.vault, place.note)]
+        : [],
+    );
+    const first = notes.find((k) => this.inputs.scene.notes.has(k));
+    if (first) {
+      this.inputs.onSelectNote(first);
+      this.frameNotes(notes);
+      return;
+    }
+    const vault = places.find((p) => p.vault !== undefined)?.vault;
+    if (vault !== undefined) this.frameVault(vault);
+  }
+
+  // ---- pointer ----
+
+  private listen() {
+    const canvas = this.canvas;
+    const pointers = new Map<number, { x: number; y: number }>();
+    let down: { x: number; y: number; moved: boolean } | null = null;
+    let pinch: { distance: number; zoom: number } | null = null;
+
+    const local = (event: { clientX: number; clientY: number }) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+    const noteAt = (x: number, y: number) => {
+      if (lodFor(this.camera.zoom) === 0) return null;
+      const world = screenToWorld(this.camera, this.viewport, x, y);
+      const p = this.inputs;
+      // A disc's hit area is at least 24 by 24 CSS pixels (spec 8.1).
+      return hitNote(p.scene, world.x, world.y, 12 / this.camera.zoom, (n) =>
+        passes(p.filters, n, p.focusedVault),
+      );
+    };
+
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      canvas.setPointerCapture(event.pointerId);
+      const at = local(event);
+      pointers.set(event.pointerId, at);
+      this.flight = null;
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        if (a && b)
+          pinch = {
+            distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+            zoom: this.camera.zoom,
+          };
+        down = null;
+      } else {
+        down = { ...at, moved: false };
+      }
+    };
+    const onMove = (event: PointerEvent) => {
+      const at = local(event);
+      const before = pointers.get(event.pointerId);
+      if (!before) {
+        const key = noteAt(at.x, at.y)?.key ?? null;
+        canvas.style.cursor = key ? 'pointer' : 'grab';
+        if (key !== this.hovered) {
+          this.hovered = key;
+          this.schedule();
+        }
+        return;
+      }
+      pointers.set(event.pointerId, at);
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        if (!a || !b) return;
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        const factor = (pinch.zoom * (distance / pinch.distance)) / this.camera.zoom;
+        this.setCamera(
+          zoomAt(this.camera, this.viewport, factor, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }),
+        );
+        return;
+      }
+      if (!down) return;
+      if (!down.moved && Math.hypot(at.x - down.x, at.y - down.y) < 4) return;
+      down.moved = true;
+      canvas.style.cursor = 'grabbing';
+      this.setCamera(panBy(this.camera, at.x - before.x, at.y - before.y));
+    };
+    const onUp = (event: PointerEvent) => {
+      const at = local(event);
+      pointers.delete(event.pointerId);
+      if (pointers.size < 2) pinch = null;
+      const press = down;
+      down = null;
+      if (!press || press.moved) {
+        canvas.style.cursor = 'grab';
+        return;
+      }
+      const p = this.inputs;
+      const note = noteAt(at.x, at.y);
+      if (note) {
+        p.onSelectNote(note.key);
+        return;
+      }
+      const world = screenToWorld(this.camera, this.viewport, at.x, at.y);
+      const island = hitIsland(p.scene.world, world.x, world.y);
+      if (island) p.onFocusVault(island.id);
+      else p.onSelectNote(null);
+    };
+    const onCancel = (event: PointerEvent) => {
+      pointers.delete(event.pointerId);
+      pinch = null;
+      down = null;
+    };
+    const onLeave = () => {
+      if (this.hovered !== null) {
+        this.hovered = null;
+        this.schedule();
+      }
+    };
+    const onDouble = (event: MouseEvent) => {
+      const at = local(event);
+      const note = noteAt(at.x, at.y);
+      if (note) this.inputs.onOpenNote(note.key);
+      else this.setCamera(zoomAt(this.camera, this.viewport, ZOOM_STEP * ZOOM_STEP, at), true);
+    };
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const at = local(event);
+      const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1;
+      // A trackpad pinch arrives as a wheel with Ctrl held, in finer steps.
+      const factor = Math.exp(-event.deltaY * scale * (event.ctrlKey ? 0.01 : 0.0016));
+      this.setCamera(zoomAt(this.camera, this.viewport, factor, at));
+    };
+    const listeners: Array<[string, EventListener, AddEventListenerOptions?]> = [
+      ['pointerdown', onDown as EventListener],
+      ['pointermove', onMove as EventListener],
+      ['pointerup', onUp as EventListener],
+      ['pointercancel', onCancel as EventListener],
+      ['pointerleave', onLeave],
+      ['dblclick', onDouble as EventListener],
+      ['wheel', onWheel as EventListener, { passive: false }],
+    ];
+    for (const [type, listener, options] of listeners)
+      canvas.addEventListener(type, listener, options);
+    this.cleanups.push(() => {
+      for (const [type, listener] of listeners) canvas.removeEventListener(type, listener);
+    });
+  }
+}

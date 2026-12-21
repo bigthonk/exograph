@@ -1,0 +1,505 @@
+// Where the atlas gets its graph (design spec 8.1 "Loading the graph", section 12): the
+// overview of readable vaults first, then a vault's notes when it is focused or zoomed,
+// following `cursor` until `more` is false, at most 4 requests in flight and at most
+// 2,000 notes in memory. The store is plain TypeScript, so it is tested without React.
+
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+
+import { ApiError, type ApiClient } from '../api/client';
+import type { Graph, GraphEdge, GraphFolder, GraphQuery } from './types';
+
+/** Anything that answers GET /api/graph: the client, or invented data in the tests. */
+export interface GraphSource {
+  graph(query: GraphQuery, options?: { signal?: AbortSignal }): Promise<Graph>;
+}
+
+/** GET /api/graph through the typed client. */
+export function sourceFor(api: Pick<ApiClient, 'get'>): GraphSource {
+  return { graph: (query, options) => api.get('graph', query, options) };
+}
+
+/** Most notes held in memory (spec 12). */
+export const MEMORY_CAP = 2000;
+/** Most graph requests in flight (spec 8.1). */
+export const MAX_IN_FLIGHT = 4;
+
+export interface Overview {
+  vaults: ReadonlyArray<{ id: string; notes: number }>;
+  reefs: readonly string[];
+  ticks: readonly string[];
+  resolved: { input: string; date: string } | null;
+  /** The server cut the overview at its size limit (spec 16). */
+  cut: boolean;
+}
+
+export interface VaultState {
+  status: 'loading' | 'ready' | 'error';
+  folders: readonly GraphFolder[];
+  sources: ReadonlyArray<{ path: string; title: string }>;
+  edges: readonly GraphEdge[];
+  /** Notes received so far. */
+  loaded: number;
+  /** The notes in the vault, or in the folder asked for. */
+  total: number;
+  /** The folder the notes were limited to, for a vault too big to hold whole. */
+  folder: string | null;
+  /** Loading stopped at the memory cap: the rest are not drawn. */
+  partial: boolean;
+  /** The server cut an answer at its size limit (spec 16): some notes are missing. */
+  cut: boolean;
+  error: ApiError | null;
+  /** Something the person should know, such as a listing that restarted. */
+  notice: string | null;
+}
+
+export interface AtlasSnapshot {
+  status: 'loading' | 'ready' | 'error';
+  overview: Overview | null;
+  /** Why the latest overview failed; the last good map stays. */
+  error: ApiError | null;
+  /** The `as_of` of the map shown: the last one the server accepted. */
+  asOf: string | null;
+  /** An `as_of` on its way. */
+  pendingAsOf: string | null | undefined;
+  /** Why the server refused the `as_of` asked for. */
+  asOfError: ApiError | null;
+  vaults: ReadonlyMap<string, VaultState>;
+  /** Notes in memory. */
+  held: number;
+  /** Notes in readable vaults not in memory, when the cap kept them out. */
+  notDrawn: number;
+}
+
+function toApiError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  return new ApiError(0, 'internal', error instanceof Error ? error.message : String(error));
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+/** Runs at most `limit` tasks at once, in the order they were asked for. */
+class Gate {
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
+  peak = 0;
+  constructor(private readonly limit: number) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.running >= this.limit) {
+      // A finishing task hands its slot straight to the next in line, so no newcomer
+      // can take it between the hand-over and the wake-up.
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    } else {
+      this.running += 1;
+    }
+    this.peak = Math.max(this.peak, this.running);
+    try {
+      return await task();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running -= 1;
+    }
+  }
+}
+
+function emptyVault(total: number, folder: string | null): VaultState {
+  return {
+    status: 'loading',
+    folders: [],
+    sources: [],
+    edges: [],
+    loaded: 0,
+    total,
+    folder,
+    partial: false,
+    cut: false,
+    error: null,
+    notice: null,
+  };
+}
+
+/** The first `room` notes of a page's folders, in order, and how many were left out. */
+function keepUpTo(
+  page: readonly GraphFolder[],
+  room: number,
+): { folders: GraphFolder[]; count: number; dropped: number } {
+  const folders: GraphFolder[] = [];
+  let count = 0;
+  let dropped = 0;
+  for (const folder of page) {
+    const take = Math.max(0, Math.min(folder.notes.length, room - count));
+    dropped += folder.notes.length - take;
+    if (take > 0) {
+      folders.push(
+        take === folder.notes.length ? folder : { ...folder, notes: folder.notes.slice(0, take) },
+      );
+      count += take;
+    }
+  }
+  return { folders, count, dropped };
+}
+
+function mergeFolders(into: Map<string, GraphFolder>, page: readonly GraphFolder[]) {
+  for (const folder of page) {
+    const had = into.get(folder.path);
+    into.set(
+      folder.path,
+      had ? { path: folder.path, notes: [...had.notes, ...folder.notes] } : folder,
+    );
+  }
+}
+
+export class AtlasStore {
+  private snapshot: AtlasSnapshot;
+  private readonly listeners = new Set<() => void>();
+  private readonly gate = new Gate(MAX_IN_FLIGHT);
+  private controller = new AbortController();
+  /** Partial vaults being listed again now that there is room. */
+  private readonly refilling = new Set<string>();
+  /** Each vault's latest listing: pages of an older one are dropped. */
+  private readonly listings = new Map<string, number>();
+  private readonly readable: ReadonlySet<string>;
+  /** Bumped by each as_of change: answers for an older one are dropped. */
+  private generation = 0;
+  /** Vaults by last use, most recent last, for making room. */
+  private readonly recent: string[] = [];
+  /** Vaults dropped to stay under the cap. */
+  private readonly evicted = new Set<string>();
+
+  constructor(
+    private readonly source: GraphSource,
+    readable: readonly string[],
+  ) {
+    this.readable = new Set(readable);
+    this.snapshot = {
+      status: 'loading',
+      overview: null,
+      error: null,
+      asOf: null,
+      pendingAsOf: undefined,
+      asOfError: null,
+      vaults: new Map(),
+      held: 0,
+      notDrawn: 0,
+    };
+  }
+
+  /** The most requests that were in flight at once. */
+  get peakInFlight(): number {
+    return this.gate.peak;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): AtlasSnapshot => this.snapshot;
+
+  /**
+   * Stops every request in flight. The store can load again afterwards: React's
+   * Strict Mode unmounts and mounts the same store once in development.
+   */
+  dispose() {
+    this.controller.abort();
+  }
+
+  private signal(): AbortSignal {
+    if (this.controller.signal.aborted) this.controller = new AbortController();
+    return this.controller.signal;
+  }
+
+  private set(patch: Partial<AtlasSnapshot>) {
+    const next = { ...this.snapshot, ...patch };
+    const vaults = next.vaults;
+    let held = 0;
+    for (const v of vaults.values()) held += v.loaded;
+    const total = next.overview?.vaults.reduce((sum, v) => sum + v.notes, 0) ?? 0;
+    const capped = [...vaults.values()].some((v) => v.partial) || this.evicted.size > 0;
+    next.held = held;
+    next.notDrawn = capped ? Math.max(0, total - held) : 0;
+    this.snapshot = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  private async fetch(query: GraphQuery): Promise<Graph> {
+    const signal = this.signal();
+    return this.gate.run(() => this.source.graph(query, { signal }));
+  }
+
+  /**
+   * Loads the overview: every readable vault with its count, the reefs and the ticks.
+   * `keepError` keeps the message of a date just refused.
+   */
+  async load(asOf: string | null = this.snapshot.asOf, keepError = false): Promise<boolean> {
+    const generation = ++this.generation;
+    this.set({
+      pendingAsOf: asOf,
+      ...(this.snapshot.overview ? {} : { status: 'loading' as const }),
+    });
+    try {
+      const graph = await this.fetch(asOf === null ? {} : { as_of: asOf });
+      if (generation !== this.generation) return false;
+      const overview: Overview = {
+        // Only vaults the session reads, even if an answer named another (spec 8.1).
+        vaults: graph.vaults
+          .filter((v) => this.readable.has(v.id))
+          .map((v) => ({ id: v.id, notes: v.notes })),
+        reefs: graph.reefs.map((r) => r.repo),
+        ticks: graph.ticks,
+        resolved: graph.resolved ?? null,
+        cut: graph.cut === true,
+      };
+      const reload = [...this.snapshot.vaults.entries()];
+      this.set({
+        status: 'ready',
+        overview,
+        error: null,
+        asOf,
+        pendingAsOf: undefined,
+        asOfError: keepError ? this.snapshot.asOfError : null,
+      });
+      // The vaults already drawn are drawn again at the new date; the old notes stay
+      // on screen until their answer arrives.
+      for (const [id, state] of reload) {
+        if (overview.vaults.some((v) => v.id === id)) void this.fetchVault(id, state.folder, true);
+      }
+      return true;
+    } catch (error) {
+      if (isAbort(error) || generation !== this.generation) return false;
+      const failure = toApiError(error);
+      if (failure.code === 'invalid_argument' && asOf !== null && failure.field !== 'vault') {
+        // The last good date stays; the server's message says why (spec 8.1). With no
+        // map yet, the last good date is Now.
+        this.set({ pendingAsOf: undefined, asOfError: failure });
+        if (!this.snapshot.overview) return this.load(null, true).then(() => false);
+      } else {
+        this.set({
+          status: this.snapshot.overview ? 'ready' : 'error',
+          error: failure,
+          pendingAsOf: undefined,
+        });
+      }
+      return false;
+    }
+  }
+
+  /** Changes the date the map shows; null is Now. */
+  setAsOf(asOf: string | null): Promise<boolean> {
+    return this.load(asOf);
+  }
+
+  /** Clears a refused date's message. */
+  clearAsOfError() {
+    if (this.snapshot.asOfError) this.set({ asOfError: null });
+  }
+
+  /**
+   * Makes sure a vault's notes are loaded (it was focused, expanded or zoomed into).
+   * `keep` are vaults on screen, which are not evicted to make room.
+   */
+  ensureVault(id: string, keep: readonly string[] = []) {
+    const overview = this.snapshot.overview;
+    const listed = overview?.vaults.find((v) => v.id === id);
+    if (!listed) return;
+    this.touch(id);
+    const existing = this.snapshot.vaults.get(id);
+    if (existing && existing.status !== 'error') {
+      // A vault that stopped at the cap gets the rest once it is focused and room can be
+      // made (spec 12); one that cannot fit whole keeps what it has.
+      if (!existing.partial || existing.folder !== null || this.refilling.has(id)) return;
+      this.makeRoom(listed.notes - existing.loaded, new Set([id, ...keep]));
+      if (this.snapshot.held >= MEMORY_CAP) return;
+      this.refilling.add(id);
+      void this.fetchVault(id, null, true).finally(() => this.refilling.delete(id));
+      return;
+    }
+    this.makeRoom(listed.notes, new Set([id, ...keep]));
+    void this.fetchVault(id, null, false);
+  }
+
+  /** Loads only one top folder of a vault: for a vault too big to hold whole (spec 12). */
+  loadFolder(id: string, folder: string | null, keep: readonly string[] = []) {
+    const listed = this.snapshot.overview?.vaults.find((v) => v.id === id);
+    if (!listed) return;
+    this.touch(id);
+    // The folder's size is not known before it is listed: make what room can be made
+    // from vaults not on screen, as for the whole vault.
+    this.makeRoom(
+      listed.notes - (this.snapshot.vaults.get(id)?.loaded ?? 0),
+      new Set([id, ...keep]),
+    );
+    void this.fetchVault(id, folder, false);
+  }
+
+  /** Tries again whatever failed: the overview, or a vault. */
+  retry() {
+    if (this.snapshot.status === 'error' || this.snapshot.error) {
+      void this.load(this.snapshot.asOf);
+      return;
+    }
+    for (const [id, state] of this.snapshot.vaults) {
+      if (state.status === 'error') void this.fetchVault(id, state.folder, false);
+    }
+  }
+
+  private touch(id: string) {
+    const at = this.recent.indexOf(id);
+    if (at >= 0) this.recent.splice(at, 1);
+    this.recent.push(id);
+    this.evicted.delete(id);
+  }
+
+  /** Drops the least recently used vaults until `needed` more notes fit under the cap. */
+  private makeRoom(needed: number, keep: ReadonlySet<string>) {
+    let held = this.snapshot.held;
+    if (held + needed <= MEMORY_CAP) return;
+    const vaults = new Map(this.snapshot.vaults);
+    for (const id of [...this.recent]) {
+      if (held + needed <= MEMORY_CAP) break;
+      if (keep.has(id)) continue;
+      const state = vaults.get(id);
+      if (!state) continue;
+      held -= state.loaded;
+      vaults.delete(id);
+      // Its listing, if still running, stops here: its pages are dropped.
+      this.listings.set(id, (this.listings.get(id) ?? 0) + 1);
+      this.evicted.add(id);
+      this.recent.splice(this.recent.indexOf(id), 1);
+    }
+    this.set({ vaults });
+  }
+
+  private putVault(id: string, state: VaultState) {
+    const vaults = new Map(this.snapshot.vaults);
+    vaults.set(id, state);
+    this.set({ vaults });
+  }
+
+  private async fetchVault(id: string, folder: string | null, refresh: boolean) {
+    const generation = this.generation;
+    const listing = (this.listings.get(id) ?? 0) + 1;
+    this.listings.set(id, listing);
+    const stale = () => generation !== this.generation || this.listings.get(id) !== listing;
+    const asOf = this.snapshot.asOf;
+    const previous = this.snapshot.vaults.get(id);
+    const total = this.snapshot.overview?.vaults.find((v) => v.id === id)?.notes ?? 0;
+    // A refresh keeps the old notes on screen until the new ones arrive.
+    if (!refresh || !previous) this.putVault(id, emptyVault(total, folder));
+    const folders = new Map<string, GraphFolder>();
+    let sources: VaultState['sources'] = [];
+    const edges: GraphEdge[] = [];
+    let loaded = 0;
+    let cursor: string | undefined;
+    let notice: string | null = null;
+    let restarted = false;
+    let cut = false;
+    let vaultTotal = total;
+    // Others' notes count against the cap too.
+    const othersHeld = () => {
+      let n = 0;
+      for (const [other, s] of this.snapshot.vaults) if (other !== id) n += s.loaded;
+      return n;
+    };
+    try {
+      for (;;) {
+        const query: GraphQuery = { vault: id };
+        if (asOf !== null) query.as_of = asOf;
+        if (folder !== null) query.folder = folder;
+        if (cursor !== undefined) query.cursor = cursor;
+        let page: Graph;
+        try {
+          page = await this.fetch(query);
+        } catch (error) {
+          const failure = toApiError(error);
+          if (failure.code === 'cursor_expired' && !restarted) {
+            // The listing changed under us: start again from the first page, and say so.
+            restarted = true;
+            notice =
+              'The vault changed while it loaded, so its notes were listed again from the start.';
+            folders.clear();
+            edges.length = 0;
+            loaded = 0;
+            cut = false;
+            cursor = undefined;
+            continue;
+          }
+          throw error;
+        }
+        if (stale()) return;
+        const vault = page.vaults.find((v) => v.id === id);
+        if (page.cut) cut = true;
+        // Never more than the cap in memory: a page that would cross it is kept only
+        // up to the cap, and the rest of the vault is not drawn (spec 12).
+        const room = Math.max(0, MEMORY_CAP - othersHeld() - loaded);
+        let over = false;
+        if (vault) {
+          vaultTotal = vault.notes;
+          const kept = keepUpTo(vault.folders ?? [], room);
+          over = kept.dropped > 0;
+          mergeFolders(folders, kept.folders);
+          // Sources come on a listing's first page; later pages carry an empty list.
+          if (cursor === undefined && vault.sources) sources = vault.sources;
+          loaded += kept.count;
+        }
+        edges.push(...page.edges);
+        const partial = over || (page.more && loaded + othersHeld() >= MEMORY_CAP);
+        // A page that says there is more but gives no cursor ends the listing.
+        const done = !page.more || partial || page.cursor === undefined;
+        if (done || !refresh) {
+          this.putVault(id, {
+            status: done ? 'ready' : 'loading',
+            folders: [...folders.values()].sort((a, b) =>
+              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+            ),
+            sources,
+            edges: [...edges],
+            loaded,
+            total: vaultTotal,
+            folder,
+            partial,
+            cut,
+            error: null,
+            notice,
+          });
+        }
+        if (done) return;
+        cursor = page.cursor;
+      }
+    } catch (error) {
+      if (isAbort(error) || stale()) return;
+      const failure = toApiError(error);
+      const current = this.snapshot.vaults.get(id);
+      this.putVault(id, {
+        ...(current ?? emptyVault(total, folder)),
+        status: 'error',
+        error: failure,
+      });
+    }
+  }
+}
+
+/** One store for the atlas page's lifetime; it loads the overview at the given date. */
+export function useAtlasStore(
+  source: GraphSource,
+  readable: readonly string[],
+  initialAsOf: string | null,
+): { store: AtlasStore; snapshot: AtlasSnapshot } {
+  const key = readable.join('\n');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the store is rebuilt only when the source or the readable vaults change
+  const store = useMemo(() => new AtlasStore(source, readable), [source, key]);
+  useEffect(() => {
+    void store.load(initialAsOf);
+    return () => {
+      store.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the first date only; later ones go through setAsOf
+  }, [store]);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return { store, snapshot };
+}

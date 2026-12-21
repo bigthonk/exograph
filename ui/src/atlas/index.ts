@@ -3,6 +3,10 @@ import { lazy } from 'react';
 import type { Feature } from '../app/feature';
 import { AtlasIcon } from '../components/icons';
 
+// The live firing overlay (M4) paints on the atlas through this hook (design spec 8.6).
+export { useAtlasFiring } from './firing';
+export type { AtlasFiring, AtlasPulse, FiringPlace, PulseKind } from './firing';
+
 export const atlas: Feature = {
   id: 'atlas',
   title: 'Atlas',
@@ -22,5 +26,18 @@ export const atlas: Feature = {
         navigate('/atlas');
       },
     },
+  ],
+  keys: [
+    { keys: ['↑', '↓', 'Home', 'End'], action: 'Atlas: move in the vault tree' },
+    { keys: ['→', '←'], action: 'Atlas: open or close a vault or folder' },
+    { keys: ['Shift', '←↑→↓'], action: 'Atlas: pan the map' },
+    { keys: ['+', '−'], action: 'Atlas: zoom in or out' },
+    { keys: ['0'], action: 'Atlas: fit every readable vault' },
+    { keys: ['f'], action: "Atlas: focus the selected note's neighbourhood" },
+    { keys: ['[', ']'], action: 'Atlas: previous or next note in the folder' },
+    { keys: ['Enter'], action: 'Atlas: open the selected note in the Inspector' },
+    { keys: ['Esc'], action: 'Atlas: clear the selection, then leave the neighbourhood' },
+    { keys: ['←', '→'], action: 'Scrubber: step one tick' },
+    { keys: ['Home', 'End'], action: 'Scrubber: oldest tick, or now' },
   ],
 };

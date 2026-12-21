@@ -1,0 +1,424 @@
+// Level of detail at 1,000 notes (design spec 8.1 and 17), what the scene keeps and
+// drops, filters, the neighbourhood, and what a frame paints.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { fitBounds, type Camera } from './camera';
+import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
+import { noteKey, type Island } from './layout';
+import { lodFor, planFrame, type FrameState } from './lod';
+import {
+  NO_FILTERS,
+  buildScene,
+  buildWorld,
+  edgeValidOn,
+  hitNote,
+  neighbourhood,
+  passes,
+  relationsOf,
+  type LoadedVault,
+  type Scene,
+} from './model';
+import { drawFrame, type Palette } from './render';
+import { RecordingPath, recordingContext, withPath2D } from './test-helpers';
+
+const VAULTS = ['org', 'team/platform', 'team/payments', 'person/ada', 'agent/cursor-ada'];
+const viewport = { width: 1280, height: 800 };
+
+/** Every vault's notes, as GET /api/graph?vault= answers them. */
+function loadedFrom(world: FixtureWorld): LoadedVault[] {
+  return world.vaults.map((v) => {
+    const answer = answerFromWorld(world, { vault: v.id }, { pageSize: 100_000 });
+    const vault = answer.vaults[0];
+    return {
+      id: v.id,
+      folders: vault?.folders ?? [],
+      sources: vault?.sources ?? [],
+      edges: answer.edges,
+    };
+  });
+}
+
+function sceneOf(notes = 1000): { scene: Scene; fixture: FixtureWorld } {
+  const fixture = makeFixtureWorld(VAULTS, notes);
+  const world = buildWorld(
+    fixture.vaults.map((v) => ({ id: v.id, notes: v.notes.length })),
+    fixture.reefs,
+  );
+  return { scene: buildScene(world, loadedFrom(fixture)), fixture };
+}
+
+const state = (patch: Partial<FrameState> = {}): FrameState => ({
+  selected: null,
+  hovered: null,
+  focusedVault: null,
+  neighbourhood: null,
+  filters: NO_FILTERS,
+  asOf: null,
+  ...patch,
+});
+
+function at(scene: Scene, zoom: number, key?: string): Camera {
+  const note = key ? scene.notes.get(key) : undefined;
+  if (note) return { x: note.x, y: note.y, zoom };
+  const fit = fitBounds(scene.world.bounds, viewport);
+  return { ...fit, zoom };
+}
+
+describe('level of detail', () => {
+  it('switches at 0.35, 0.70 and above 1.20', () => {
+    expect([0.15, 0.34, 0.35, 0.69, 0.7, 1.19, 1.2, 1.21, 4].map(lodFor)).toEqual([
+      0, 0, 1, 1, 2, 2, 2, 3, 3,
+    ]);
+  });
+
+  it('draws only islands, names and counts in the fit view of 1,000 notes', () => {
+    const { scene } = sceneOf(1000);
+    expect(scene.notes.size).toBeGreaterThanOrEqual(1000);
+    const fit = fitBounds(scene.world.bounds, viewport);
+    expect(fit.zoom).toBeLessThan(0.35);
+    const plan = planFrame(scene, fit, viewport, state());
+    expect(plan.lod).toBe(0);
+    expect(plan.islands).toHaveLength(VAULTS.length);
+    expect(plan.discs).toEqual([]);
+    expect(plan.edges).toEqual([]);
+    expect(plan.titles).toEqual([]);
+    // Every island has clear sea beside it here, so every one is named.
+    expect(plan.islands.every((i) => i.label !== null)).toBe(true);
+  });
+
+  it('draws folders and discs from 0.35, with edges only for the selection and its neighbourhood', () => {
+    const { scene } = sceneOf(1000);
+    const key = [...scene.edgesByNote.keys()].find(
+      (k) => (scene.edgesByNote.get(k) ?? []).filter((e) => e.kind === 'relation').length > 1,
+    );
+    if (!key) throw new Error('no note with relations');
+    const camera = at(scene, 0.5, key);
+    const none = planFrame(scene, camera, viewport, state());
+    expect(none.lod).toBe(1);
+    expect(none.discs.length).toBeGreaterThan(20);
+    expect(none.folders.length).toBeGreaterThan(0);
+    expect(none.edges).toEqual([]);
+    const selected = planFrame(scene, camera, viewport, state({ selected: key }));
+    expect(selected.edges.length).toBeGreaterThan(0);
+    const hood = neighbourhood(scene, key);
+    expect(selected.edges.some((e) => e.from.key === key || e.toNote?.key === key)).toBe(true);
+    expect(
+      selected.edges.every(
+        (e) =>
+          e.from.key === key ||
+          e.toNote?.key === key ||
+          (hood.has(e.from.key) && (e.toNote === undefined || hood.has(e.toNote.key))),
+      ),
+    ).toBe(true);
+    // Titles: the selection's, and those of folders with fewer than 8 notes.
+    for (const { note } of selected.titles) {
+      const folder = scene.vaults.get(note.note.vault)?.folders.find((f) => f.path === note.folder);
+      expect(note.key === key || (folder?.notes.length ?? 99) < 8).toBe(true);
+    }
+    expect(selected.titles.some((t) => t.note.key === key)).toBe(true);
+  });
+
+  it('adds titles with room and the focused vault’s relation and anchor edges from 0.70', () => {
+    const { scene } = sceneOf(1000);
+    const vault = 'team/payments';
+    const island = scene.world.byId.get(vault) as Island;
+    const camera = { x: island.cx, y: island.cy, zoom: 0.9 };
+    const plan = planFrame(scene, camera, viewport, state({ focusedVault: vault }));
+    expect(plan.lod).toBe(2);
+    expect(plan.titles.length).toBeGreaterThan(8);
+    expect(plan.edges.length).toBeGreaterThan(0);
+    expect(plan.edges.every((e) => e.from.note.vault === vault && e.kind !== 'citation')).toBe(
+      true,
+    );
+    // Titles never overlap each other.
+    for (const a of plan.titles) {
+      for (const b of plan.titles) {
+        if (a === b) continue;
+        const apart =
+          Math.abs(a.label.x - b.label.x) * 2 >= a.label.width + b.label.width ||
+          Math.abs(a.label.y - b.label.y) * 2 >= a.label.height + b.label.height;
+        expect(apart).toBe(true);
+      }
+    }
+  });
+
+  it('adds glyphs on every visible note and line marks for the selection above 1.20', () => {
+    const { scene } = sceneOf(1000);
+    const key = [...scene.notes.values()].find((n) => n.note.cites && n.note.anchored)?.key;
+    if (!key) throw new Error('no note with both glyphs');
+    const plan = planFrame(scene, at(scene, 1.5, key), viewport, state({ selected: key }));
+    expect(plan.lod).toBe(3);
+    expect(plan.lineMarks?.key).toBe(key);
+    const marked = plan.discs.filter((n) => n.note.cites || n.note.anchored);
+    expect(plan.glyphs).toEqual(marked);
+  });
+
+  it('plans a frame of 1,000 notes well inside a 16.7ms frame', () => {
+    const { scene } = sceneOf(1200);
+    const island = scene.world.byId.get('team/payments') as Island;
+    const camera = { x: island.cx, y: island.cy, zoom: 0.9 };
+    const s = state({ focusedVault: 'team/payments' });
+    planFrame(scene, camera, viewport, s);
+    const start = performance.now();
+    for (let i = 0; i < 20; i++) planFrame(scene, { ...camera, x: camera.x + i * 7 }, viewport, s);
+    const each = (performance.now() - start) / 20;
+    // jsdom is slower than a browser; the browser measurement is in the PR.
+    expect(each).toBeLessThan(16.7);
+  });
+
+  it('hides the later of two overlapping vault names unless its vault is focused', () => {
+    const world = buildWorld(
+      [
+        { id: 'team/a-very-long-vault-name', notes: 1 },
+        { id: 'team/b-another-long-vault-name', notes: 1 },
+      ],
+      [],
+    );
+    const scene = buildScene(world, []);
+    const camera = { ...fitBounds(world.bounds, viewport), zoom: 0.15 };
+    const plan = planFrame(scene, camera, viewport, state());
+    expect(plan.islands.map((i) => i.label !== null)).toEqual([true, false]);
+    const focused = planFrame(
+      scene,
+      camera,
+      viewport,
+      state({ focusedVault: 'team/b-another-long-vault-name' }),
+    );
+    expect(focused.islands[1]?.label).not.toBeNull();
+  });
+});
+
+describe('the scene', () => {
+  it('drops an edge whose other end is in a vault outside reach', () => {
+    const fixture = makeFixtureWorld(['eng'], 30);
+    const world = buildWorld([{ id: 'eng', notes: 30 }], []);
+    const from = fixture.vaults[0]?.notes.find((n) => n.lines > 0);
+    if (!from) throw new Error('no note');
+    const loaded = loadedFrom(fixture).map((v) => ({
+      ...v,
+      edges: [
+        {
+          kind: 'relation' as const,
+          name: 'depends_on',
+          from: { vault: 'eng', note: from.path },
+          to: { vault: 'secret', note: 'plans.md' },
+        },
+        {
+          kind: 'anchor' as const,
+          from: { vault: 'eng', note: from.path },
+          to: { repo: 'nowhere' },
+        },
+      ],
+    }));
+    const scene = buildScene(world, loaded);
+    expect(scene.edges).toEqual([]);
+    expect([...scene.notes.keys()].some((k) => k.startsWith('secret'))).toBe(false);
+  });
+
+  it('never places a vault the overview did not list', () => {
+    const fixture = makeFixtureWorld(['eng', 'secret'], 40);
+    const world = buildWorld([{ id: 'eng', notes: 20 }], []);
+    const scene = buildScene(world, loadedFrom(fixture));
+    expect(scene.vaults.has('secret')).toBe(false);
+    expect([...scene.notes.values()].every((n) => n.note.vault === 'eng')).toBe(true);
+  });
+
+  it('gives every disc a hit area of at least 24 by 24 pixels', () => {
+    const world = buildWorld([{ id: 'eng', notes: 1 }], []);
+    const note = {
+      vault: 'eng',
+      path: 'one.md',
+      title: 'One',
+      lines: 1,
+      valid_lines: 1,
+      cites: false,
+      anchored: false,
+      prov: { stated: 1, inferred: 0, hunch: 0, none: 0 },
+      kinds: { human: 1, ai: 0 },
+      categories: [],
+      drifted: 0,
+      superseded: 0,
+    };
+    const scene = buildScene(world, [
+      { id: 'eng', folders: [{ path: '', notes: [note] }], sources: [], edges: [] },
+    ]);
+    const small = scene.notes.get(noteKey('eng', 'one.md'));
+    if (!small) throw new Error('not placed');
+    expect(small.r).toBe(8);
+    const zoom = 0.5;
+    // 11 screen pixels off centre: outside the drawn disc (4px), inside the 12px target.
+    expect(hitNote(scene, small.x + 11 / zoom, small.y, 12 / zoom)?.key).toBe(small.key);
+    expect(hitNote(scene, small.x, small.y - 11 / zoom, 12 / zoom)?.key).toBe(small.key);
+    expect(hitNote(scene, small.x + 13 / zoom, small.y, 12 / zoom)).toBeNull();
+  });
+
+  it('shows a relation on a past date only when both notes have a line valid then', () => {
+    const { scene } = sceneOf(200);
+    const edge = scene.edges.find((e) => e.kind === 'relation' && e.toNote);
+    if (!edge?.toNote) throw new Error('no relation');
+    expect(edgeValidOn(edge, null)).toBe(true);
+    const gone = {
+      ...edge,
+      toNote: { ...edge.toNote, note: { ...edge.toNote.note, valid_lines: 0 } },
+    };
+    expect(edgeValidOn(gone, '2025-01-01')).toBe(false);
+    expect(edgeValidOn(gone, null)).toBe(true);
+  });
+
+  it('filters hide notes by vault, provenance, author kind, category, drift and supersession', () => {
+    const { scene } = sceneOf(300);
+    const notes = [...scene.notes.values()];
+    const count = (f: Partial<typeof NO_FILTERS>) =>
+      notes.filter((n) => passes({ ...NO_FILTERS, ...f }, n, null)).length;
+    expect(count({})).toBe(notes.length);
+    expect(count({ hiddenVaults: new Set(['org']) })).toBe(
+      notes.filter((n) => n.note.vault !== 'org').length,
+    );
+    expect(count({ prov: new Set(['hunch'] as const) })).toBe(
+      notes.filter((n) => n.note.prov.hunch > 0).length,
+    );
+    expect(count({ kinds: new Set(['human'] as const) })).toBe(
+      notes.filter((n) => n.note.kinds.human > 0).length,
+    );
+    expect(count({ categories: new Set(['risk']) })).toBe(
+      notes.filter((n) => n.note.categories.includes('risk')).length,
+    );
+    expect(count({ drifted: true })).toBe(notes.filter((n) => n.note.drifted > 0).length);
+    expect(count({ superseded: true })).toBe(notes.filter((n) => n.note.superseded > 0).length);
+    // Filters never move a note.
+    const before = notes.map((n) => [n.x, n.y]);
+    count({ drifted: true });
+    expect(notes.map((n) => [n.x, n.y])).toEqual(before);
+  });
+
+  it('finds the neighbourhood: the note, its folder, and notes one edge away', () => {
+    const { scene } = sceneOf(300);
+    const edge = scene.edges.find(
+      (e) => e.kind === 'relation' && e.toNote && e.toNote.folder !== e.from.folder,
+    );
+    if (!edge?.toNote) throw new Error('no cross-folder relation');
+    const set = neighbourhood(scene, edge.from.key);
+    expect(set.has(edge.from.key)).toBe(true);
+    expect(set.has(edge.toNote.key)).toBe(true);
+    const folder = scene.vaults
+      .get(edge.from.note.vault)
+      ?.folders.find((f) => f.path === edge.from.folder);
+    for (const n of folder?.notes ?? []) expect(set.has(n.key)).toBe(true);
+    expect(relationsOf(scene, edge.from.key).map((r) => r.text)).toContain(
+      `${edge.name ?? ''} ${edge.toNote.note.title}`,
+    );
+  });
+});
+
+const PALETTE: Palette = {
+  sea: '#d7e3e8',
+  land: '#f7f1e4',
+  coast: '#3d5c68',
+  vault: { org: '#3d5163', team: '#0f5f56', person: '#6b3d8f', agent: '#1e4f86' },
+  fg: '#12141a',
+  fgMuted: '#3f4754',
+  fgSubtle: '#545c6a',
+  surface: '#ffffff',
+  line: '#d5dae3',
+  accent: '#4338ca',
+  focus: '#4338ca',
+  edge: {
+    relation: '#3d5163',
+    citation: '#6b5428',
+    anchor: '#0c6a45',
+    evidence: '#5b21b6',
+    supersedes: '#8a4f00',
+  },
+  prov: { stated: '#0c6a45', inferred: '#8a4f00', hunch: '#86198f' },
+  firing: '#0b6e7a',
+  driftChanged: '#8a4f00',
+  danger: '#b4233a',
+  font: 'system-ui',
+};
+
+describe('a painted frame', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function paint(scene: Scene, camera: Camera, s: FrameState) {
+    withPath2D();
+    const recorded = recordingContext();
+    drawFrame(recorded.ctx, {
+      plan: planFrame(scene, camera, viewport, s),
+      camera,
+      viewport,
+      dpr: 1,
+      palette: PALETTE,
+      selected: s.selected,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: s.neighbourhood,
+      asOf: s.asOf,
+      lineMarks: null,
+      pulses: [],
+      counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
+      reefs: scene.world.reefs,
+      shelves: new Map([...scene.vaults].map(([id, v]) => [id, v.shelf])),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    return recorded;
+  }
+
+  it('names each island and its note count in the fit view, and draws no discs', () => {
+    const { scene } = sceneOf(1000);
+    const recorded = paint(scene, fitBounds(scene.world.bounds, viewport), state());
+    for (const id of VAULTS) expect(recorded.texts()).toContain(id);
+    expect(recorded.texts().some((t) => /^\d[\d,]* notes$/.test(t))).toBe(true);
+    expect(recorded.arcs()).toBe(0);
+  });
+
+  it('draws one disc per visible note when zoomed in', () => {
+    const { scene } = sceneOf(1000);
+    const island = scene.world.byId.get('org') as Island;
+    const camera = { x: island.cx, y: island.cy, zoom: 0.5 };
+    const s = state();
+    const plan = planFrame(scene, camera, viewport, s);
+    const recorded = paint(scene, camera, s);
+    // Each disc is one arc, filled and stroked once each (solid) or (hollow).
+    expect(recorded.arcs()).toBeGreaterThanOrEqual(plan.discs.length * 2);
+    expect(plan.discs.length).toBeGreaterThan(0);
+  });
+
+  it('dims everything outside the neighbourhood', () => {
+    const { scene } = sceneOf(300);
+    const key = noteKey(
+      'org',
+      [...scene.notes.values()].find((n) => n.note.vault === 'org')?.note.path ?? '',
+    );
+    const set = neighbourhood(scene, key);
+    const recorded = paint(
+      scene,
+      at(scene, 0.6, key),
+      state({ selected: key, neighbourhood: set }),
+    );
+    // Each disc's alpha, from the arc at its centre in the paths filled.
+    const alphaAt = new Map<string, number>();
+    for (const call of recorded.calls) {
+      if (call.name !== 'fill' || !(call.args[0] instanceof RecordingPath)) continue;
+      for (const op of call.args[0].ops) {
+        if (op.op === 'arc') alphaAt.set(`${String(op.args[0])},${String(op.args[1])}`, call.alpha);
+      }
+    }
+    const plan = planFrame(
+      scene,
+      at(scene, 0.6, key),
+      viewport,
+      state({ selected: key, neighbourhood: set }),
+    );
+    const inside = plan.discs.filter((n) => set.has(n.key));
+    const outside = plan.discs.filter((n) => !set.has(n.key));
+    expect(inside.length).toBeGreaterThan(0);
+    expect(outside.length).toBeGreaterThan(0);
+    const alpha = (n: { x: number; y: number }) => alphaAt.get(`${String(n.x)},${String(n.y)}`);
+    expect(inside.every((n) => alpha(n) === 1)).toBe(true);
+    expect(outside.every((n) => (alpha(n) ?? 1) < 0.5)).toBe(true);
+    expect(recorded.ctx.globalAlpha).toBe(1);
+  });
+});

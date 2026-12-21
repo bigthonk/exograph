@@ -1,0 +1,312 @@
+// Level of detail (design spec 8.1): what a frame draws at a zoom, culled to the view.
+// planFrame is pure; the renderer only paints its plan, and the tests check the plan at
+// 1,000 notes.
+
+import { visibleBounds, worldToScreen, type Camera, type Viewport } from './camera';
+import type { FolderRegion, Island, PlacedNote } from './layout';
+import {
+  edgeValidOn,
+  neighbourhood,
+  passes,
+  type Filters,
+  type Scene,
+  type SceneEdge,
+} from './model';
+
+/** 0: islands only. 1: folders and discs. 2: titles and vault edges. 3: line marks and glyphs. */
+export type Lod = 0 | 1 | 2 | 3;
+
+export function lodFor(zoom: number): Lod {
+  if (zoom < 0.35) return 0;
+  if (zoom < 0.7) return 1;
+  // Line marks come in only above 1.20 (spec 8.1).
+  if (zoom <= 1.2) return 2;
+  return 3;
+}
+
+export interface FrameState {
+  selected: string | null;
+  hovered: string | null;
+  /** The vault of the selection, of the tree's focus, or the one under the view's centre. */
+  focusedVault: string | null;
+  /** Neighbourhood focus: everything else is dimmed. */
+  neighbourhood: ReadonlySet<string> | null;
+  filters: Filters;
+  asOf: string | null;
+}
+
+export interface Label {
+  text: string;
+  /** Screen position of the label's centre. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface IslandPlan {
+  island: Island;
+  /** Null when the name gives way to an earlier vault's (spec 8.1). */
+  label: Label | null;
+  /** Hidden by the vault filter: drawn faint, no discs. */
+  muted: boolean;
+}
+
+export interface FramePlan {
+  lod: Lod;
+  islands: IslandPlan[];
+  folders: Array<{ region: FolderRegion; label: Label | null }>;
+  discs: PlacedNote[];
+  edges: SceneEdge[];
+  titles: Array<{ note: PlacedNote; label: Label }>;
+  /** Notes that carry citation and code glyphs. */
+  glyphs: PlacedNote[];
+  /** The note whose line marks are drawn, above zoom 1.2. */
+  lineMarks: PlacedNote | null;
+  /** Islands in view, for loading their notes at zoom 0.35 and above. */
+  visibleVaults: string[];
+}
+
+/** Rough text widths, so the plan does not need a canvas to measure. */
+const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
+const MAX_TITLES = 320;
+
+function overlaps(a: Label, b: Label): boolean {
+  return (
+    Math.abs(a.x - b.x) * 2 < a.width + b.width + 8 &&
+    Math.abs(a.y - b.y) * 2 < a.height + b.height + 2
+  );
+}
+
+function free(label: Label, taken: readonly Label[]): boolean {
+  for (const other of taken) if (overlaps(label, other)) return false;
+  return true;
+}
+
+export function planFrame(
+  scene: Scene,
+  camera: Camera,
+  viewport: Viewport,
+  state: FrameState,
+): FramePlan {
+  const lod = lodFor(camera.zoom);
+  const view = visibleBounds(camera, viewport);
+  const pad = 40 / camera.zoom;
+  const inView = (x: number, y: number, r: number) =>
+    x + r >= view.minX - pad &&
+    x - r <= view.maxX + pad &&
+    y + r >= view.minY - pad &&
+    y - r <= view.maxY + pad;
+
+  // Islands and their names, in vault-id order: a later name that would overlap an
+  // earlier one is hidden, unless its vault is focused or hovered.
+  const taken: Label[] = [];
+  const islands: IslandPlan[] = [];
+  const visibleVaults: string[] = [];
+  const hoveredVault = state.hovered ? (scene.notes.get(state.hovered)?.note.vault ?? null) : null;
+  for (const island of scene.world.islands) {
+    if (!inView(island.cx, island.cy, island.r)) continue;
+    visibleVaults.push(island.id);
+    const muted = state.filters.hiddenVaults.has(island.id);
+    const atTop = lod > 0;
+    const anchor = worldToScreen(
+      camera,
+      viewport,
+      island.cx,
+      atTop ? island.cy - island.r * 0.9 : island.cy,
+    );
+    const label: Label = {
+      text: island.id,
+      x: anchor.x,
+      y: atTop ? anchor.y + 14 : anchor.y - 10,
+      width: island.id.length * CHAR.vault + 8,
+      height: 20,
+    };
+    const priority = island.id === state.focusedVault || island.id === hoveredVault;
+    const shown = priority || free(label, taken);
+    if (shown) taken.push(label);
+    islands.push({ island, label: shown ? label : null, muted });
+  }
+
+  const visible = (n: PlacedNote) => passes(state.filters, n, state.focusedVault);
+  const plan: FramePlan = {
+    lod,
+    islands,
+    folders: [],
+    discs: [],
+    edges: [],
+    titles: [],
+    glyphs: [],
+    lineMarks: null,
+    visibleVaults,
+  };
+  if (lod === 0) return plan;
+
+  // Folder regions; their names give way to vault names (spec 8.1).
+  for (const id of visibleVaults) {
+    const layout = scene.vaults.get(id);
+    if (!layout || state.filters.hiddenVaults.has(id)) continue;
+    for (const region of layout.folders) {
+      if (!inView(region.cx, region.cy, region.r)) continue;
+      let label: Label | null = null;
+      if (region.path) {
+        const at = worldToScreen(camera, viewport, region.labelX, region.labelY);
+        const candidate: Label = {
+          text: region.path.toUpperCase(),
+          x: at.x,
+          y: at.y,
+          width: region.path.length * CHAR.folder + 8,
+          height: 16,
+        };
+        if (free(candidate, taken)) {
+          taken.push(candidate);
+          label = candidate;
+        }
+      }
+      plan.folders.push({ region, label });
+      for (const note of region.notes) {
+        if (inView(note.x, note.y, note.r) && visible(note)) plan.discs.push(note);
+      }
+    }
+  }
+
+  const shown = new Set(plan.discs.map((n) => n.key));
+  const selected = state.selected ? (scene.notes.get(state.selected) ?? null) : null;
+  const hovered = state.hovered ? (scene.notes.get(state.hovered) ?? null) : null;
+
+  // Edges: the selection's and the hovered note's always; from 0.35 those within the
+  // selection's neighbourhood (or the focused one, with f); the focused vault's
+  // relations and anchors from 0.7.
+  const edges = new Set<SceneEdge>();
+  const endsShown = (e: SceneEdge) =>
+    visible(e.from) && (e.toNote ? visible(e.toNote) : true) && edgeValidOn(e, state.asOf);
+  const onScreen = (e: SceneEdge) => {
+    const to = e.toNote ?? e.toReef ?? (e.toShelf ? { x: e.toShelf.x, y: e.toShelf.y } : null);
+    if (!to) return false;
+    const minX = Math.min(e.from.x, to.x);
+    const maxX = Math.max(e.from.x, to.x);
+    const minY = Math.min(e.from.y, to.y);
+    const maxY = Math.max(e.from.y, to.y);
+    return maxX >= view.minX && minX <= view.maxX && maxY >= view.minY && minY <= view.maxY;
+  };
+  for (const note of [selected, hovered]) {
+    if (!note) continue;
+    for (const e of scene.edgesByNote.get(note.key) ?? []) if (endsShown(e)) edges.add(e);
+  }
+  const hood =
+    state.neighbourhood ?? (lod >= 1 && selected ? neighbourhood(scene, selected.key) : null);
+  if (hood) {
+    for (const key of hood) {
+      for (const e of scene.edgesByNote.get(key) ?? []) {
+        if (
+          e.kind !== 'citation' &&
+          hood.has(e.from.key) &&
+          (!e.toNote || hood.has(e.toNote.key)) &&
+          endsShown(e)
+        ) {
+          edges.add(e);
+        }
+      }
+    }
+  }
+  if (lod >= 2 && state.focusedVault) {
+    for (const e of scene.edges) {
+      if (
+        e.from.note.vault === state.focusedVault &&
+        (e.kind === 'relation' || e.kind === 'anchor') &&
+        endsShown(e) &&
+        onScreen(e)
+      ) {
+        edges.add(e);
+      }
+    }
+  }
+  plan.edges = [...edges];
+
+  // Titles: the selection always; at 0.35 small folders; from 0.7 every disc with room,
+  // which means clear of other names and of other discs.
+  const titleTaken = [...taken];
+  const DISC_CELL = 48;
+  const discGrid = new Map<string, Array<{ key: string; x: number; y: number; r: number }>>();
+  for (const note of plan.discs) {
+    const at = worldToScreen(camera, viewport, note.x, note.y);
+    // A name may cross a disc's edge (it has a halo), never its core.
+    const r = note.r * camera.zoom * 0.55;
+    const cell = `${Math.floor(at.x / DISC_CELL)},${Math.floor(at.y / DISC_CELL)}`;
+    const list = discGrid.get(cell);
+    const disc = { key: note.key, x: at.x, y: at.y, r };
+    if (list) list.push(disc);
+    else discGrid.set(cell, [disc]);
+  }
+  const clearOfDiscs = (label: Label, own: string) => {
+    const minX = label.x - label.width / 2;
+    const maxX = label.x + label.width / 2;
+    const minY = label.y - label.height / 2;
+    const maxY = label.y + label.height / 2;
+    const reach = 22 * camera.zoom;
+    for (
+      let gx = Math.floor((minX - reach) / DISC_CELL);
+      gx <= Math.floor((maxX + reach) / DISC_CELL);
+      gx++
+    ) {
+      for (
+        let gy = Math.floor((minY - reach) / DISC_CELL);
+        gy <= Math.floor((maxY + reach) / DISC_CELL);
+        gy++
+      ) {
+        for (const d of discGrid.get(`${gx},${gy}`) ?? []) {
+          if (d.key === own) continue;
+          const cx = Math.max(minX, Math.min(d.x, maxX));
+          const cy = Math.max(minY, Math.min(d.y, maxY));
+          if (Math.hypot(d.x - cx, d.y - cy) < d.r) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const addTitle = (note: PlacedNote, force: boolean) => {
+    const at = worldToScreen(camera, viewport, note.x, note.y + note.r);
+    const label: Label = {
+      text: note.note.title,
+      x: at.x,
+      y: at.y + 10,
+      width: Math.min(220, note.note.title.length * CHAR.title) + 6,
+      height: 16,
+    };
+    if (force || (free(label, titleTaken) && clearOfDiscs(label, note.key))) {
+      titleTaken.push(label);
+      plan.titles.push({ note, label });
+    }
+  };
+  if (selected && shown.has(selected.key)) addTitle(selected, true);
+  if (hovered && hovered !== selected && shown.has(hovered.key)) addTitle(hovered, true);
+  if (lod === 1) {
+    for (const { region } of plan.folders) {
+      if (region.notes.length < 8) {
+        for (const note of region.notes)
+          if (shown.has(note.key) && note !== selected) addTitle(note, false);
+      }
+    }
+  } else {
+    const byWeight = [...plan.discs]
+      .filter((n) => n !== selected && n !== hovered)
+      .sort((a, b) => b.note.lines - a.note.lines || (a.key < b.key ? -1 : 1));
+    for (const note of byWeight) {
+      if (plan.titles.length >= MAX_TITLES) break;
+      addTitle(note, false);
+    }
+  }
+
+  // Glyphs on the selection from 0.35, on every visible note above 1.2.
+  if (lod === 3) {
+    plan.glyphs = plan.discs.filter((n) => n.note.cites || n.note.anchored);
+    plan.lineMarks = selected && shown.has(selected.key) ? selected : null;
+  } else if (
+    selected &&
+    shown.has(selected.key) &&
+    (selected.note.cites || selected.note.anchored)
+  ) {
+    plan.glyphs = [selected];
+  }
+  return plan;
+}
