@@ -2,14 +2,23 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, bit_or, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌, ◌/◌
-from RattleGenerated.Prelude use length, pos, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌, ◌≡◌
+from RattleGenerated.Prelude use List, length, pos, [], ◌∷◌, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_front
 from Rattle.exo_trust_rt.crate.needs use
-    pem-base64_decode-cast-acc-goal, impl-TrustStore-from_pem-overflow_add-skipped-goal
+    pem-base64_decode-cast-acc-goal, impl-TrustStore-from_pem-overflow_add-skipped-goal,
+    verify_server-anchors-preserved-goal
+from Rattle.exo_trust_rt.specs use kept_clear
+from Rattle.exo_x509.types use cert-Certificate
 from RattleIntegers.Integer use positive_part
 from native.Bits use bit_or-lt-two-pow, two-pow-pos
+from native.List use get_elem?, length-append
 from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, pow-add
-from std.Path use refl, sym, ◌∙◌
+from std.Bool use false
+from std.List use ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
 
@@ -48,3 +57,58 @@ impl-TrustStore-from_pem-overflow_add-skipped known =
   let index_in : known.loop-i.i < known.len.result = known.loop-i-test.is in
   let len_is : known.len.result ≡ length known.certificates-ders.result.0 = known.len.ensures.value in
   grind (bounded, ders_short, index_in, len_is, known.ranges.text-length, known.wide_words.address_space)
+
+-- Pushing a certificate with no nameConstraints keeps every kept anchor clear.
+kept_clear_push :
+    (anchors : List cert-Certificate) (cert : cert-Certificate) →
+    kept_clear anchors → cert.has_name_constraints ≡ false →
+    kept_clear (anchors ++ [ cert ])
+unfolding kept_clear
+kept_clear_push anchors cert clear plain i found below got =
+  let longer : length (anchors ++ [ cert ]) ≡ length anchors + 1 = length-append anchors [ cert ] in
+  let within : i ≤ length anchors = grind (below, longer) in
+  let split : (i < length anchors) ⊎ (i ≡ length anchors) = grind within in
+  elim split [
+    | inl before ↦
+      let same : get_elem? (anchors ++ [ cert ]) i ≡ get_elem? anchors i = at_front anchors [ cert ] i before in
+      clear i found before (sym same ∙ got)
+    | inr last ↦
+      let at : get_elem? (anchors ++ [ cert ]) (length anchors) ≡ some cert = at_end anchors cert in
+      let here : get_elem? (anchors ++ [ cert ]) i ≡ some cert = ap (get_elem? (anchors ++ [ cert ])) last ∙ at in
+      let same : found ≡ cert = grind (got, here) in
+      ap (λ it. it.has_name_constraints) same ∙ plain
+  ]
+
+pub verify_server-anchors-preserved {𝓁} : verify_server-anchors-preserved-goal {𝓁}
+unfolding kept_clear
+verify_server-anchors-preserved known =
+  let held : kept_clear known.anchors.anchors = known.anchors.invariant.2 in
+  let index : known.a.result ≤ length known.args.store.now.anchors = grind (known.a.is, known.anchors-test.is, known.len-3.ensures.value) in
+  elim known.after-match-parse-2.branch [
+    | inl parsed ↦
+      elim parsed.if-not-has_name_constraints.branch [
+        | inl kept ↦
+          let grown : kept.borrow-push-then-not-has_name_constraints.new ≡ known.anchors.anchors ++ [ parsed.in-Ok-parse-2.field-0 ] =
+            kept.push-then-not-has_name_constraints.ensures.value in
+          let now : known.after-match-parse-2.anchors ≡ known.anchors.anchors ++ [ parsed.in-Ok-parse-2.field-0 ] =
+            parsed.anchors-is ∙ kept.anchors-is ∙ grown in
+          let clear : kept_clear known.after-match-parse-2.anchors =
+            subst kept_clear (sym now) (kept_clear_push known.anchors.anchors parsed.in-Ok-parse-2.field-0 held kept.if-not-has_name_constraints.is) in
+          let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
+            grind (now, length-append known.anchors.anchors [ parsed.in-Ok-parse-2.field-0 ], known.anchors.invariant.1, known.a.is) in
+          (index, shorter, clear)
+        | inr constrained ↦
+          let same : known.after-match-parse-2.anchors ≡ known.anchors.anchors =
+            parsed.anchors-is ∙ constrained.anchors-is in
+          let clear : kept_clear known.after-match-parse-2.anchors = subst kept_clear (sym same) held in
+          let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
+            grind (same, known.anchors.invariant.1, known.a.is) in
+          (index, shorter, clear)
+      ]
+    | inr unparsed ↦
+      let same : known.after-match-parse-2.anchors ≡ known.anchors.anchors = unparsed.anchors-is in
+      let clear : kept_clear known.after-match-parse-2.anchors = subst kept_clear (sym same) held in
+      let shorter : length known.after-match-parse-2.anchors ≤ known.a.result =
+        grind (same, known.anchors.invariant.1, known.a.is) in
+      (index, shorter, clear)
+  ]

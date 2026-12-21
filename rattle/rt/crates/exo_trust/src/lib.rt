@@ -26,6 +26,8 @@
 #![targets("x86_64-linux")]
 #![total]
 
+ghost { from Rattle.exo_trust_rt.specs use kept_clear };
+
 mod host;
 mod pem;
 
@@ -354,6 +356,22 @@ fn may_issue(ca: &Certificate<'_>, below: usize, now: i64) -> bool
         && ca.signature_algorithm.is_some()
 }
 
+/// After `check_leaf` returns `Ok`, the leaf has no nameConstraints.
+#[unconfined]
+#[partial]
+fn leaf_cleared(leaf: &Certificate<'_>)
+    requires { leaf.now.has_name_constraints ≡ false }
+{
+}
+
+/// `Ok` is returned only against an anchor the filter kept.
+#[unconfined]
+#[partial]
+fn anchor_may_vouch(anchor: &Certificate<'_>)
+    requires { anchor.now.has_name_constraints ≡ false }
+{
+}
+
 /// One step of the search: a certificate of the path, and the next candidate issuer to
 /// try for it (anchors first, then the server's other certificates).
 #[derive(Drop, Clone, Copy)]
@@ -408,6 +426,9 @@ pub fn verify_server(
         Err(e) => return Err(TrustError::BadCertificate(e)),
     };
     check_leaf(&leaf, host, now)?;
+    // `check_leaf` returns `Ok` only for a leaf without nameConstraints. The call
+    // below is the proof obligation that carries that fact to the rest of the check.
+    leaf_cleared(&leaf);
 
     // The server's other certificates; one that does not parse is left out (it cannot
     // be part of a path), as is one that repeats the leaf.
@@ -476,6 +497,9 @@ pub fn verify_server(
             )
             .is_ok()
             {
+                // The only `Ok`: the signature was checked against an anchor the
+                // filter kept, and every kept anchor has no nameConstraints.
+                anchor_may_vouch(&anchors[candidate]);
                 return Ok(());
             }
             continue;

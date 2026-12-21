@@ -28,6 +28,11 @@ Chain checks that do not need a functional contract from `exo_x509`:
 - `may_issue`: a CA with nameConstraints returns false.
 - `verify_server`: an empty chain, or one longer than 16, is `BadChainLength`.
   `Ok` only when the chain length is from 1 to 16. An empty store never yields `Ok`.
+- After `check_leaf` returns `Ok`, `leaf_cleared` requires that the leaf has no
+  nameConstraints. The anchor loop keeps a parsed certificate only when
+  `has_name_constraints` is false, and the loop invariant says every kept anchor
+  has that field false. `Ok` is returned only after `anchor_may_vouch`, which
+  requires the same of the anchor whose signature was checked.
 
 ## Open
 
@@ -37,10 +42,9 @@ from those callees:
 
 - that a successful signature check means the issuer signed the certificate;
 - that `Ok` means the leaf names the host and a path reaches a trusted anchor;
-- that a store whose certificates all have nameConstraints never yields `Ok`.
-  The anchor loop drops a parsed certificate whose `has_name_constraints` is true,
-  and the unit and differential tests cover a root with nameConstraints. No
-  contract states that filter.
+- that a store whose certificate bytes all carry nameConstraints never yields `Ok`.
+  The store holds DER, and `parse` has no contract that relates those bytes to
+  `has_name_constraints`. The filter on the parsed field is proved above.
 
 `from_pem`, `from_file`, `system`, `read_at_most`, `valid_at`, `check_leaf`,
 `may_issue` and `verify_server` are `#[unconfined]` and `#[partial]`. Confined code
@@ -58,5 +62,6 @@ value above 255. Both reject the same inputs; the differential tests check that.
 `bazel test //rt/crates/exo_trust:exo_trust_rt_test`: 16 passed. Fourteen are the
 twin's unit tests and its four file-loading cases. Two are differential tests
 against `//rust/crates/exo_trust` on the same hosts, base64, PEM and chains,
-including depth, the 64-check bound, chain length, and a leaf, an intermediate
-and a root with nameConstraints.
+including depth, the 64-check bound, chain length, a leaf that does not parse,
+a constrained root beside a usable root, and a leaf, an intermediate and a root
+with nameConstraints.

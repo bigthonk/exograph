@@ -8,7 +8,9 @@ from Rattle.exo_trust_rt.crate.given use
     host-ipv4-given, host-ipv6-given, host-parse_host-given,
     pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
     path_has-given, impl-TrustStore-from_pem-given, verify_server-given
-from native.List use length
+from native.List use get_elem?, length
+from Rattle.exo_trust_rt.specs use kept_clear
+from std.Bool use false
 from std.Path use ◌≡◌
 
 abbrev pub host-parse_host {𝓁} : host-parse_host-given {𝓁, _}
@@ -125,9 +127,11 @@ verify_server = record {
     × (now.c ≤ length now.chain.now);
   anchors = λ now.
       (now.a ≤ length now.store.now.anchors)
-    × (length now.anchors ≤ now.a);
+    × (length now.anchors ≤ now.a)
+    × kept_clear now.anchors;
   search = λ now.
       (now.checks ≤ 64)
     × (1 ≤ length now.nodes)
-    × (length now.anchors ≤ length now.store.now.anchors);
+    × (length now.anchors ≤ length now.store.now.anchors)
+    × kept_clear now.anchors;
 }

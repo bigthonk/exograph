@@ -30,14 +30,20 @@ fn unhex(s: &str) -> Vec<u8> {
 #[unconfined]
 #[partial]
 fn same_verify(pem: &str, chain_hex: &[&str], host: &str, now: i64) {
+    let ders: Vec<Vec<u8>> = chain_hex.iter().map(|c| unhex(c)).collect();
+    let refs: Vec<&[u8]> = ders.iter().map(|d| d.as_slice()).collect();
+    same_verify_ders(pem, &refs, host, now);
+}
+
+#[unconfined]
+#[partial]
+fn same_verify_ders(pem: &str, refs: &[&[u8]], host: &str, now: i64) {
     let ours_store = TrustStore::from_pem(pem.as_bytes());
     let theirs_store = exo_trust::TrustStore::from_pem(pem.as_bytes());
     assert_eq!(ours_store.len(), theirs_store.len(), "store len");
     assert_eq!(ours_store.skipped(), theirs_store.skipped(), "store skipped");
     assert_eq!(ours_store.is_empty(), theirs_store.is_empty(), "store empty");
 
-    let ders: Vec<Vec<u8>> = chain_hex.iter().map(|c| unhex(c)).collect();
-    let refs: Vec<&[u8]> = ders.iter().map(|d| d.as_slice()).collect();
     let ours = format!("{:?}", verify_server(&ours_store, &refs, host, now));
     let theirs = format!(
         "{:?}",
@@ -226,6 +232,26 @@ fn chain_checks_agree_with_the_twin() {
         "host.test",
         NOW,
     );
+    // A constrained root beside a usable one: the usable root still anchors, and the
+    // constrained root still anchors nothing.
+    let constrained_then_root = format!("{nc_pem}{root}");
+    let root_then_constrained = format!("{root}{nc_pem}");
+    same_verify(&constrained_then_root, &[LEAF, CA], "host.test", NOW);
+    same_verify(&root_then_constrained, &[LEAF, CA], "host.test", NOW);
+    same_verify(
+        &constrained_then_root,
+        &[LEAF_UNDER_ROOT_NAME_CONSTRAINTS],
+        "host.test",
+        NOW,
+    );
+    same_verify(
+        &root_then_constrained,
+        &[LEAF_UNDER_ROOT_NAME_CONSTRAINTS],
+        "host.test",
+        NOW,
+    );
+    // A leaf that does not parse: both sides print BadCertificate and the same error.
+    same_verify_ders(root, &[&[0x30, 0x00]], "host.test", NOW);
 
     // github.com's chain, both roots, another host, and after the leaf expires.
     let usertrust = pem_of(USERTRUST_ECC);
