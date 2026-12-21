@@ -14,6 +14,10 @@ from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, FoundAt, FoundFr
 from std.List use Permᴰ
 use std.List.Permᴰ
 from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
+from Rattle.exo_search_rt.specs use AtFor, LineHolds, Reported, Rising, TermAt, TermHolds, line_of
+from Rattle.exo_search_rt.types use matcher-Term
+from Rattle.exo_regex_rt.types use compile-Program
 
 pub cond-le-one : (c : Bool) → cond c 1 0 ≤ 1
 cond-le-one true = omega
@@ -186,3 +190,91 @@ pub starts-within : (t xs ys : List ℕ) → Within ys xs → AllLineStarts t xs
 starts-within t xs ys w all i v hv =
     let (j, at) = w i v hv in
     all j v at
+
+-- What `line_pass` and `required_pass` prove of a line gives `AtFor`.
+pub holds-at : {A : Type 0} (n : Option A) (program : compile-Program) (text : List ℕ) (p : ℕ)
+    → LineHolds (TermHolds n program) text p → AtFor n program text p
+holds-at None program text p h = inr h
+holds-at (Some _) program text p h = h.0.0
+
+-- A pass of term `i` keeps the pairs that were there and adds pairs of which `Pred`
+-- holds; when `Pred p` gives `TermAt term text p`, every pair is still reported.
+pub reported-pass : (terms : List matcher-Term) (text : List ℕ) (i : ℕ) (term : matcher-Term)
+    (Pred : ℕ → Type 0) (bit : ℕ) (old new : List (ℕ × ℕ))
+    → get_elem? terms i ≡ Some term → ((p : ℕ) → Pred p → TermAt term text p)
+    → take (length old) new ≡ old → Reported (λ pr. pr.0) terms text old
+    → FoundFrom Pred text bit (length old) new → Reported (λ pr. pr.0) terms text new
+reported-pass terms text i term Pred bit old new at conv keep before after k x hx =
+    let cases : (k < length old) ⊎ (length old ≤ k) = omega in
+    elim cases [
+    | inl lt ↦
+        let ho : get_elem? old k ≡ Some x =
+          sym (ap (λ l. get_elem? l k) keep) ∙ at_take new (length old) k lt ∙ hx in
+        before k x ho
+    | inr ge ↦
+        let fa = after k x ge hx in
+        (i, term, at, (fa.1.0, conv fa.1.0 fa.1.1, fa.1.2))
+    ]
+
+-- A permutation (the sort) keeps every element reported.
+pub reported-moves : {T : Type 0} (key : T → ℕ) (terms : List matcher-Term) (text : List ℕ) (xs ys : List T)
+    → Permᴰ xs ys → Reported key terms text xs → Reported key terms text ys
+reported-moves key terms text xs ys moves rep k x hx =
+    let (j, at) = moves_to (Permᴰ.symm moves) k x hx in
+    rep j x at
+
+-- A push of a reported element keeps every element reported.
+pub reported-push : {T : Type 0} (key : T → ℕ) (terms : List matcher-Term) (text : List ℕ) (xs ys : List T) (x : T)
+    → ys ≡ xs ++ [ x ] → Reported key terms text xs
+    → (i : ℕ) × (term : matcher-Term) × (get_elem? terms i ≡ Some term)
+      × ((p : ℕ) × TermAt term text p × (key x ≡ line_of text p))
+    → Reported key terms text ys
+reported-push key terms text xs ys x push rep one k v hv =
+    elim (pushed xs ys x k v push hv) [
+    | inl h ↦ rep k v h
+    | inr last ↦
+        subst (λ w. (i : ℕ) × (term : matcher-Term) × (get_elem? terms i ≡ Some term)
+            × ((p : ℕ) × TermAt term text p × (key w ≡ line_of text p))) (sym last.0) one
+    ]
+
+-- A push of an element above every element keeps the keys rising.
+pub rising-push : {T : Type 0} (key : T → ℕ) (xs ys : List T) (x : T) → ys ≡ xs ++ [ x ] → Rising key xs
+    → ((k : ℕ) (a : T) → get_elem? xs k ≡ Some a → key a < key x) → Rising key ys
+rising-push key xs ys x push r below i j a b lt ha hb =
+    elim (pushed xs ys x j b push hb) [
+    | inl hj ↦
+        elim (pushed xs ys x i a push ha) [
+        | inl hi ↦ r i j a b lt hi hj
+        | inr li ↦ absurd (omega (li.1, lt, at_bound xs j hj))
+        ]
+    | inr lj ↦
+        elim (pushed xs ys x i a push ha) [
+        | inl hi ↦ subst (λ w. key a < key w) (sym lj.0) (below i a hi)
+        | inr li ↦ absurd (omega (li.1, lj.1, lt))
+        ]
+    ]
+
+-- Below the last key of a rising list means below every key of it.
+pub below-last : {T : Type 0} (key : T → ℕ) (xs : List T) (m : T) (n : ℕ) → Rising key xs
+    → get_elem? xs (length xs - 1) ≡ Some m → key m < n
+    → (k : ℕ) (a : T) → get_elem? xs k ≡ Some a → key a < n
+below-last key xs m n r hm lt k a ha =
+    let kb = at_bound xs k ha in
+    let cases : (k < length xs - 1) ⊎ (k ≡ length xs - 1) = omega (kb) in
+    elim cases [
+    | inl less ↦ omega (r k (length xs - 1) a m less ha hm, lt)
+    | inr same ↦
+        let at-last : get_elem? xs (length xs - 1) ≡ Some a = subst (λ q. get_elem? xs q ≡ Some a) same ha in
+        let both : Some a ≡ Some m = sym at-last ∙ hm in
+        let e : a ≡ m = cc both in
+        subst (λ w. key w < n) (sym e) lt
+    ]
+
+-- The last element of a list grown by a push is the one pushed.
+pub last-of-push : {A : Type 0} (xs ys : List A) (x : A) → ys ≡ xs ++ [ x ]
+    → get_elem? ys (length ys - 1) ≡ Some x
+last-of-push xs ys x push =
+    let len : length ys ≡ length xs + 1 = rw push (length-append xs [ x ]) in
+    let k : length ys - 1 ≡ length xs = omega (len) in
+    let back : get_elem? (xs ++ [ x ]) (length xs) ≡ get_elem? [ x ] 0 = at_back xs [ x ] (length xs) 0 (omega) in
+    subst (λ q. get_elem? ys q ≡ Some x) (sym k) (subst (λ l. get_elem? l (length xs) ≡ Some x) (sym push) back)

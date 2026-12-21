@@ -5,7 +5,9 @@
 //! `is_match_with` and `find_at_with` are total. A match `find_at_with` reports starts
 //! and ends on character boundaries inside the text, and the compiled program accepts
 //! the text from its start to its end (`specs.Accepts`): `whole_pass` reports the
-//! lines of such match starts, and says so in its contract. Compiling stays
+//! lines of such match starts, `line_pass` and `required_pass` lines in which the
+//! program accepts a match, and `match_text` merges them into rising lines that some
+//! pass reported; each says so in its contract. Compiling stays
 //! `#[partial]` only because a refused pattern is printed with the engine's
 //! `Display`, whose contract allows a panic. The query is read by
 //! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
@@ -438,8 +440,9 @@ impl Matcher {
     }
 
     /// Whether `term` matches `line`: the needle when the expression is a literal,
-    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. The
-    /// owed tests hold `terms_matching` against `is_match` on the same line.
+    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. Only
+    /// `terms_matching` uses it, whose contract is a bound. The owed tests hold
+    /// `terms_matching` against `is_match` on the same line.
     fn term_matches(term: &Term, scratch: &mut Scratch, line: &str) -> bool {
         match &term.needle {
             Some(needle) => needle.is_match(line),
@@ -498,14 +501,20 @@ impl Matcher {
     /// The matching lines of `text`, or `None` when the text does not match.
     /// On `Some`, there is one `term_lines` count per expression, and each is at least
     /// 1: every expression matched at least one line. A regex term is decided by
-    /// `exo_regex_rt`: `is_match_with` on a line, or `find_at_with` over the whole text
-    /// (`whole_pass`, whose lines are proved to hold match starts the program accepts).
-    /// The contract says nothing of `lines`: what the passes prove of
-    /// their pairs is not carried through the sort and merge.
+    /// `exo_regex_rt`: `find_at_with` on a line, or over the whole text (`whole_pass`).
+    ///
+    /// `lines`: the merged lines strictly ascend, and each is a line some expression's
+    /// pass reported (`specs.TermAt`): for a regular expression, the line of a match
+    /// start its compiled program accepts, or a line in which it accepts a match.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
             (matched : _) → result ≡ Some matched
             → (length matched.term_lines ≡ length self.now.terms) × specs.AllPositive matched.term_lines
+        }
+        ensures lines {
+            (matched : _) → result ≡ Some matched
+            → specs.Rising (λ m. m.line) matched.lines
+              × specs.Reported (λ m. m.line) self.now.terms text.now matched.lines
         }
     {
         let mut scratch = Scratch::new();
@@ -536,31 +545,31 @@ impl Matcher {
             term_lines.push(saturating_u32(lines));
             i += 1;
         }
-        if self.terms.len() > 1 {
-            found.sort_unstable();
-        }
+        // By line, then bit. With one expression the pass already gave its lines in
+        // order; sorting them again changes nothing.
+        found.sort_unstable();
+        // One `LineMatch` per line: the bits of the pairs of that line, together.
         let mut lines: Vec<LineMatch> = Vec::new();
         let mut f = 0;
         'found: while f < found.len() {
-            let (line, bit) = match found.get(f) {
+            let (line, first) = match found.get(f) {
                 Some(pair) => *pair,
                 None => break 'found,
             };
             f += 1;
-            let same = match lines.last_mut() {
-                Some(last) => {
-                    if last.line == line {
-                        last.terms |= bit;
-                        true
-                    } else {
-                        false
-                    }
+            let mut terms = first;
+            'same: while f < found.len() {
+                let (next, bit) = match found.get(f) {
+                    Some(pair) => *pair,
+                    None => break 'same,
+                };
+                if next != line {
+                    break 'same;
                 }
-                None => false,
-            };
-            if !same {
-                lines.push(LineMatch { line, terms: bit });
+                terms |= bit;
+                f += 1;
             }
+            lines.push(LineMatch { line, terms });
         }
         Some(TextMatch { lines, term_lines })
     }

@@ -6,6 +6,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from Rattle.exo_regex_rt.types use compile-Program
+from Rattle.exo_search_rt.types use matcher-Term
 pub from Rattle.core.specs.Text.Str use IsBoundary
 pub from Rattle.exo_regex_rt.specs use Accepts
 pub from Rattle.core.specs.Text.Str use between
@@ -93,3 +94,32 @@ AllLineStarts text xs = (i x : ℕ) → get_elem? xs i ≡ Some x → LineStart 
 -- Every element of `xs` is one of `ys`.
 abbrev pub Within : List ℕ → List ℕ → Type 0
 Within xs ys = (i x : ℕ) → get_elem? xs i ≡ Some x → (j : ℕ) × (get_elem? ys j ≡ Some x)
+
+-- What a pass proves of the position `p` behind a line it reports for a term with this
+-- needle and program: for a regular expression, a match of the program starts at `p`
+-- (`whole_pass`), or `p` starts a line in which the program accepts a match
+-- (`line_pass`, `required_pass`); for a literal, only that `p` is in the text.
+abbrev pub AtFor : {A : Type 0} → Option A → compile-Program → List ℕ → ℕ → Type 0
+AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
+AtFor (Some _) program text p = p ≤ length text
+
+abbrev pub TermAt : matcher-Term → List ℕ → ℕ → Type 0
+TermAt term text p = AtFor term.needle term.regex.program text p
+
+-- Every element of `xs` has a line (`key`) that a term of `terms` reported: the line of
+-- a position `p` of `text` of which `TermAt term text p` holds.
+abbrev pub Reported : {T : Type 0} → (T → ℕ) → List matcher-Term → List ℕ → List T → Type 0
+Reported {T = T} key terms text xs =
+    (k : ℕ) (x : T) → get_elem? xs k ≡ Some x
+    → (i : ℕ) × (term : matcher-Term) × (get_elem? terms i ≡ Some term)
+      × ((p : ℕ) × TermAt term text p × (key x ≡ line_of text p))
+
+-- The lines (`key`) of `xs` strictly ascend.
+abbrev pub Rising : {T : Type 0} → (T → ℕ) → List T → Type 0
+Rising {T = T} key xs =
+    (i j : ℕ) (a b : T) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → key a < key b
+
+-- The lines (`key`) of `xs` ascend, not necessarily strictly.
+abbrev pub Climbing : {T : Type 0} → (T → ℕ) → List T → Type 0
+Climbing {T = T} key xs =
+    (i j : ℕ) (a b : T) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → key a ≤ key b

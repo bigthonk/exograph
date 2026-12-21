@@ -139,9 +139,37 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
   adds exactly the one line feed it steps over (`proofs/Lines.antt`). A planted
   off-by-one in either count fails the build.
+- **`line_pass` and `required_pass` report only lines the term accepts.** Both keep
+  what `found` held and prove `lines` with `specs.LineHolds`: every pair they add
+  carries the term's bit and the number `specs.line_of text p` of a line start `p`
+  (`specs.LineStart`: `p` is 0 or just after a line feed), and the line from `p` to
+  its end `end` as `next_line` cuts it (`specs.LineEnd`: no line feed between them, and
+  `end` is the end of the text, a line feed, or a carriage return before one) is one
+  the term accepts (`specs.TermHolds`). For a regular expression that means its
+  compiled program accepts a match inside the line (`specs.LineAccepts`, from
+  `find_at_with`'s `accepts`); for a literal there is no spec of the needle, so only the
+  line start and end are proved. Each line is tested by `line_at_matches`, which runs
+  `find_at_with` from the line's start where the twin runs `is_match`: both run the
+  same search from the same place and differ only in where they stop, and
+  `is_match_with` has no contract to carry. `next_line` is proved to cut lines that
+  way (`line`: `LineEnd`, and `specs.LineNext`: a next start inside the text is just
+  after a line feed, with exactly one line feed more before it), and `line_start` to
+  return a line start. `required_pass` carries "every start is a line start"
+  (`specs.AllLineStarts`) through the push, the sort (`Permᴰ`) and `dedup_starts`
+  (proved to keep only starts it was given, `specs.Within`), and counts the line feeds
+  before each start (`specs.lf_count`).
+- **The merged lines of `match_text` rise and were reported.** On `Some`,
+  `matched.lines` strictly ascend by line (`specs.Rising`), and every line is the line
+  `specs.line_of text p` of a position `p` that some expression's pass reported
+  (`specs.Reported`, `specs.TermAt`): for a regular expression, a match of its
+  compiled program starts at `p` (`whole_pass`) or `p` starts a line in which the
+  program accepts a match (`line_pass`, `required_pass`); for a literal, `p` is in
+  the text. The pairs are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on
+  the line) and through the merge, which pushes one `LineMatch` per run of equal
+  lines. Which bits a merged line's `terms` holds is not stated.
 - **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
-  `Needle::len`/`is_empty`, `line_pass` and `required_pass` only add to `found`,
-  `settle` and `falses` keep the row lengths that `PathGlob::matches` indexes with.
+  `Needle::len`/`is_empty`, `settle` and `falses` keep the row lengths that
+  `PathGlob::matches` indexes with.
 
 ## Not proved (open goals)
 
@@ -151,23 +179,20 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **The compiled program against the expression.** `exo_regex_rt` does not prove that
   the compiled program accepts exactly what the expression means (its NOTES list it
   as open), so this crate's soundness is against the program, and inherits that gap.
-- **Completeness of the passes, and the per-line passes.** `whole_pass` is proved
-  sound against `exo_regex_rt` (every reported line holds a match start the program
-  accepts), not complete: `find_at_with` is not proved to return the leftmost match,
-  so nothing shows that every line holding a match is reported. `line_pass` and
-  `required_pass` decide each line with `is_match_with`, which has no contract, and
-  prove only that `found` grows; their line numbers are not tied to `specs.line_of`
-  (that would need a spec of `next_line`'s line ends). `needle_pass`'s lines hold
-  positions in the text, not proved to be occurrences of the literal.
-  `match_text` sorts and merges the pairs into `TextMatch::lines`; that every merged
-  line is one the passes reported is not carried through the sort and merge, and
-  that a pass adds its lines in ascending order is tested, not proved. That a regex
-  term matches the lines `exo_regex_rt` matches is checked by the owed tests: every
-  generated expression that compiles, on every line, against the twin's independent
-  Rust `exo_regex` engine (and both engines refuse the same expressions). The fast
-  path is checked against the engine through `terms_matching` on every line in the
-  noise test, and for single-literal expressions in the planner test. The differential tests also check it,
-  comparing `match_text` with the twin's on the Rust engine.
+- **Completeness of the passes.** The passes are proved sound against `exo_regex_rt`
+  (every reported line holds a match start the program accepts, or a line it
+  accepts a match in), not complete: `find_at_with` is not proved to return the
+  leftmost match, or a match whenever there is one, so nothing shows that every line
+  holding a match is reported. `needle_pass`'s lines hold positions in the text, and
+  a literal's `line_pass` lines are line starts, not proved to hold the literal. That
+  a regex term matches the lines `exo_regex_rt` matches is checked by the owed tests:
+  every generated expression that compiles, on every line, against the twin's
+  independent Rust `exo_regex` engine (and both engines refuse the same expressions).
+  The fast path is checked against the engine through `terms_matching` on every line
+  in the noise test, and for single-literal expressions in the planner test. The
+  differential tests also check it, comparing `match_text` with the twin's on the Rust
+  engine. `terms_matching` (the path and name boost) still decides a regex term with
+  `is_match_with` and proves only its bound.
 - **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
   pattern with `exo_regex_rt::Error`'s `Display`. That impl is in `exo_regex_rt`'s
   Rust-dialect `error.rt` and is not marked total, so it may panic as far as a proof
@@ -201,6 +226,10 @@ All give the same results on the same inputs; the differential tests check it.
   hits with a comparison closure on (share, repository, path, line, index); the
   (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare
   the orders on 400 searches made to tie.
+- `required_pass` counts the line feeds before a start from the last start counted,
+  and from the start of the text should a start come before it; the starts ascend
+  (sorted with several literals, found in order with one), so the second never runs.
+  `match_text` sorts the pairs with one expression too, where they already ascend.
 - `collect` orders files with `path_order` (a sort of indices by path) instead of the
   twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
   by bytes, then index).
@@ -307,8 +336,19 @@ All give the same results on the same inputs; the differential tests check it.
   `heads-equal`, `sorted-unique`.
 - `proofs/Glob.antt`: the flag row means the recursive glob, and a finished reading
   equals `glob_go`.
+- `specs/Lines.antt`: `lf_count`, `line_of`, `FoundAt`, `FoundFrom`, `AllPositive`,
+  `StartsMatch`, the lines as `next_line` cuts them (`NoLf`, `LineStart`, `LineEnd`,
+  `LineNext`), what a line test proves (`LineAccepts`, `TermHolds`, `LineHolds`),
+  `AllLineStarts`, `Within`, and the merge (`AtFor`, `TermAt`, `Reported`, `Rising`,
+  `Climbing`).
+- `proofs/Lines.antt`: line-feed counts (`lf-take-split`, `lf-take-at`, `lf-nolf`, …),
+  pushes (`pushed`, `found-push`, `keeps-push`, `starts-push`, `within-push`,
+  `reported-push`, `rising-push`, `last-of-push`), permutations (`starts-moves`,
+  `reported-moves`), and the per-pass step `reported-pass`.
 - `proofs/Lib.antt`: lemmas `segments-snoc` and `char_count-le`, the default tactic,
-  the answers for `PathGlob::matches`, `weakest`, and `sort_keys`' `determined` clause.
+  the answers for `PathGlob::matches`, `weakest`, `sort_keys`' `determined` clause,
+  the passes' loops, `next_line`'s `line` clause, `dedup_starts`, and `match_text`'s
+  loops.
 
 ## Library gaps and surprises
 
@@ -335,8 +375,9 @@ All give the same results on the same inputs; the differential tests check it.
   `#[partial] #[derive(Drop)]`. `RepoError` needs no mark: `exo_git_rt::Error` and
   `IndexError` drop without IO.
 - A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
-  contracts give over the field `program`. `find_at_with` gained `accepts`
-  (`specs.Accepts`) on main during this work; `is_match_with` still has no contract.
+  contracts give over the field `program`. `find_at_with` has `accepts`
+  (`specs.Accepts`); `is_match_with` has no contract, so the passes that report lines
+  call `find_at_with`.
 - `Error`'s `Display` (Rust-dialect, not marked total) may panic as far as a proof sees, so
   `format!("{error}")` is not total. `Term` cannot derive `Debug` for the same
   reason: `Regex::fmt` may panic or loop.
