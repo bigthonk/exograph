@@ -349,6 +349,11 @@ and the buffer only grows to its bound, and `fill` reads at most
   that it equals the bytes written. `wire::client_hello` has no contract; the
   differential tests compare it with the twin's byte for byte.
 
+- The empty client Certificate has an empty certificate_request_context, which echoes
+  the CertificateRequest's (section 4.4.2) only because `wire::certificate_request`
+  refuses a non-empty context (section 4.3.2). `wire::certificate_request` has no
+  clause saying so, so `client_finished` does not tie the two contexts together.
+
 Closed in part 5 (this PR): the ServerHello extras (HelloRetryRequest random, distinct
 extensions, supported_versions) are in `server_hello_key`, and the message headers are
 in `framed`.
