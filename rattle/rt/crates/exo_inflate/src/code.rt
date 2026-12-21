@@ -13,7 +13,7 @@ use crate::bits::Bits;
 ghost { from Rattle.exo_inflate_rt.specs.Bits use lsb, msb };
 ghost { from Rattle.exo_inflate_rt.specs.Claims use unread };
 ghost { from Rattle.exo_inflate_rt.specs.Codes use Decodes, Kraft, Short, Starts };
-ghost { from Rattle.exo_inflate_rt.specs.Huffman use count, next_code, symbol, used, word };
+ghost { from Rattle.exo_inflate_rt.specs.Huffman use count, is_complete, is_empty, is_lone, next_code, symbol, used, word };
 ghost { from native.List use get_or };
 
 /// No word is longer.
@@ -100,6 +100,42 @@ fn is_prefix_code(lengths: &[u8]) -> bool
     match shape(lengths) {
         Shape::Over => false,
         _ => true,
+    }
+}
+
+/// Whether the lengths make a complete code: every string of bits starts with a word.
+#[total]
+pub fn is_complete_code(lengths: &[u8]) -> bool
+    requires { length lengths.now ≤ 288 × Short lengths.now }
+    ensures { result ≡ is_complete lengths.now }
+{
+    match shape(lengths) {
+        Shape::Complete => true,
+        _ => false,
+    }
+}
+
+/// Whether the lengths make one word of one bit.
+#[total]
+pub fn is_lone_code(lengths: &[u8]) -> bool
+    requires { length lengths.now ≤ 288 × Short lengths.now }
+    ensures { result ≡ is_lone lengths.now }
+{
+    match shape(lengths) {
+        Shape::Lone => true,
+        _ => false,
+    }
+}
+
+/// Whether the lengths make no word.
+#[total]
+pub fn is_empty_code(lengths: &[u8]) -> bool
+    requires { length lengths.now ≤ 288 × Short lengths.now }
+    ensures { result ≡ is_empty lengths.now }
+{
+    match shape(lengths) {
+        Shape::Empty => true,
+        _ => false,
     }
 }
 

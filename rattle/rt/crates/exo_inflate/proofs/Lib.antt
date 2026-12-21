@@ -6,7 +6,12 @@ mod Words
 mod Kraft
 mod Symbols
 mod Building
+mod Parsing
+mod Takes
+mod Lengths
+mod Grows
 pub mod Codes
+pub mod Inflate
 mod Reader
 pub mod Reading
 

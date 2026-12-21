@@ -20,15 +20,21 @@ from Rattle.exo_inflate_rt.crate.given use
     deflate-is_match-given,
     deflate-length_symbol-given,
     deflate-stored-given,
-    inflate-dynamic-given,
+    inflate-copy_back-given,
+    inflate-header-given,
     inflate-inflate-given,
     inflate-runs-given,
+    inflate-stored-given,
     inflate-symbols-given
 from Rattle.exo_inflate_rt.specs use adler_step, adler_sums, crc_byte, not32, unread
-from Rattle.exo_inflate_rt.specs.Bits use lsb, msb
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, msb, number
+from Rattle.exo_inflate_rt.specs.Deflate use blocks, copy_back, header, length_code, next_block, next_run, next_symbol, runs, stored, symbols
+from Rattle.exo_inflate_rt.specs.Parser use and_then, pure, times
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use Looping
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, triples
 from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
 from std.List use List, ◌++◌
-from native.List use get_or, length, take
+from native.List use get_or, length, replicate, take
 from std.List use foldl
 from RattleGenerated.Prelude use
     ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
@@ -141,49 +147,6 @@ code-reversed = record {
       × (lsb now.for-counter now.to ≡ msb now.for-counter now.args.word);
 }
 
-abbrev pub inflate-inflate {𝓁} : inflate-inflate-given {𝓁, _}
-inflate-inflate = record {
-  loop-fuel = λ now.
-      (now.end ≤ length now.out.old)
-      × (now.bits.next ≤ length now.input.now)
-      × (now.bits.count ≤ 64);
-  loop-fuel-measure = λ now. now.fuel;
-}
-
-abbrev pub inflate-symbols {𝓁} : inflate-symbols-given {𝓁, _}
-inflate-symbols = record {
-  loop-fuel = λ now.
-      (now.end-initial ≤ now.end)
-      × (now.end ≤ length now.out.old)
-      × (now.bits.old.next ≤ length now.input.now)
-      × (now.bits.old.count ≤ 64);
-  loop-fuel-measure = λ now. now.fuel;
-}
-
-abbrev pub inflate-runs {𝓁} : inflate-runs-given {𝓁, _}
-inflate-runs = record {
-  loop-at = λ now.
-      (now.at ≤ length now.lengths.old)
-      × (now.bits.old.next ≤ length now.input.now)
-      × (now.bits.old.count ≤ 64);
-  loop-at-measure = λ now. length now.lengths - now.at + 1;
-  loop-at-2 = λ now.
-      (now.at ≡ now.at-initial + now.for-counter)
-      × (now.at ≤ length now.lengths.old)
-      × (1 ≤ now.run)
-      × (now.for-counter ≤ now.run);
-}
-
-abbrev pub inflate-dynamic {𝓁} : inflate-dynamic-given {𝓁, _}
-inflate-dynamic = record {
-  loop-place = λ now.
-      (now.place ≤ now.place-end)
-      × (now.place-end ≤ 19)
-      × (length now.length_lengths ≡ 19)
-      × (now.bits.old.next ≤ length now.input.now)
-      × (now.bits.old.count ≤ 64);
-}
-
 abbrev pub decompress_prefix_to_vec {𝓁} : decompress_prefix_to_vec-given {𝓁, _}
 decompress_prefix_to_vec = record {
   loop-input = λ now.
@@ -252,4 +215,88 @@ deflate-is_match = record {
       (now.i ≤ now.args.len)
       × (now.args.at + now.args.len ≤ length now.data.now)
       × (now.args.distance ≤ now.args.at);
+}
+
+-- ---- src/inflate.rt: each loop follows its parser, `Looping` with turns to spare, and
+-- the bits that it has not read get fewer each turn.
+
+abbrev pub inflate-inflate {𝓁} : inflate-inflate-given {𝓁, _}
+inflate-inflate = record {
+  loop-last = λ now.
+      Looping next_block (take now.end now.out.old)
+        (unread now.bits.word now.bits.count now.bits.next now.input.now) (blocks (bits now.input.now))
+      × (now.end ≤ length now.out.old)
+      × (now.bits.next ≤ length now.input.now)
+      × (length now.out.old ≡ length now.args.out.old);
+  loop-last-measure = λ now. now.bits.count + 8 * (length now.input - now.bits.next);
+}
+
+abbrev pub inflate-symbols {𝓁} : inflate-symbols-given {𝓁, _}
+inflate-symbols = record {
+  loop-symbol = λ now.
+      Looping
+        (next_symbol (take now.literals.now.size now.literals.now.lengths)
+          (take now.distances.now.size now.distances.now.lengths))
+        (take now.end now.out.old)
+        (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now)
+        (symbols (take now.literals.now.size now.literals.now.lengths)
+          (take now.distances.now.size now.distances.now.lengths)
+          (take now.args.end now.args.out.old)
+          (unread now.args.bits.old.word now.args.bits.old.count now.args.bits.old.next now.input.now))
+      × (now.args.end ≤ now.end)
+      × (now.end ≤ length now.out.old)
+      × (now.bits.old.next ≤ length now.input.now)
+      × (length now.out.old ≡ length now.args.out.old);
+  loop-symbol-measure = λ now. now.bits.count + 8 * (length now.input - now.bits.next);
+}
+
+abbrev pub inflate-copy_back {𝓁} : inflate-copy_back-given {𝓁, _}
+inflate-copy_back = record {
+  loop-i = λ now.
+      (copy_back (now.args.len - now.i) now.distance (take (now.end + now.i) now.out.old)
+        ≡ copy_back now.args.len now.distance (take now.end now.args.out.old))
+      × (length now.out.old ≡ length now.args.out.old);
+}
+
+abbrev pub inflate-stored {𝓁} : inflate-stored-given {𝓁, _}
+inflate-stored = record {
+  loop-i = λ now.
+      (stored (take now.end now.args.out.old)
+          (unread now.args.bits.old.word now.args.bits.old.count now.args.bits.old.next now.input.now)
+        ≡ and_then (times (now.len - now.i) (number 8)
+            (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now))
+            (λ bytes. pure (take (now.end + now.i) now.out.old ++ bytes)))
+      × (now.i ≤ now.len)
+      × (now.end + now.len ≤ length now.out.old)
+      × (length now.out.old ≡ length now.args.out.old)
+      × (now.bits.old.next ≤ length now.input.now);
+}
+
+abbrev pub inflate-runs {𝓁} : inflate-runs-given {𝓁, _}
+inflate-runs = record {
+  loop-total = λ now.
+      Looping (next_run (take now.code.now.size now.code.now.lengths) now.total)
+        (take now.at now.lengths.old)
+        (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now)
+        (runs (take now.code.now.size now.code.now.lengths) now.total
+          (unread now.args.bits.old.word now.args.bits.old.count now.args.bits.old.next now.input.now))
+      × (now.at < now.total)
+      × (now.bits.old.next ≤ length now.input.now);
+  loop-total-measure = λ now. now.bits.count + 8 * (length now.input - now.bits.next);
+  loop-at = λ now.
+      (now.at ≡ now.at-initial + now.for-counter)
+      × (now.at-initial + now.count ≤ now.total)
+      × (take now.at now.lengths.old
+          ≡ take now.at-initial now.lengths-initial.old ++ replicate now.for-counter now.value);
+}
+
+abbrev pub inflate-header {𝓁} : inflate-header-given {𝓁, _}
+inflate-header = record {
+  loop-i = λ now.
+      (read : List ℕ) × (length read ≡ now.i)
+      × (now.length_lengths ≡ length_code read)
+      × Short now.length_lengths
+      × (header (unread now.args.bits.old.word now.args.bits.old.count now.args.bits.old.next now.input.now)
+          ≡ triples now.hlit now.hdist read (now.i-end - now.i)
+              (unread now.bits.old.word now.bits.old.count now.bits.old.next now.input.now));
 }

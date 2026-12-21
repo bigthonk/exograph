@@ -127,6 +127,22 @@ impl Bits {
         len <= self.count && (self.word & ((1u64 << len) - 1)) == word as u64
     }
 
+    /// How many bits are loaded.
+    #[total]
+    pub fn loaded(&self) -> u32
+        ensures { result ≡ self.now.count }
+    {
+        self.count
+    }
+
+    /// How many whole bytes the bits not yet taken make.
+    #[total]
+    pub fn bytes_left(&self, input: &[u8]) -> usize
+        ensures { result ≡ length (unread self.now.word self.now.count self.now.next input.now) / 8 }
+    {
+        (self.count / 8) as usize + input.len().saturating_sub(self.next)
+    }
+
     /// How many bytes of the input have had a bit taken. The bits that fill the last such
     /// byte are dropped.
     #[total]

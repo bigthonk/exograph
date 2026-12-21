@@ -4,12 +4,12 @@ from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, symbol,
 from Rattle.exo_inflate_rt.specs.Bits use lsb, msb
 from Prim.Native.Nat use bit_and, bit_or
 from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
-from native.Nat use div-div-eq-div-mul, pow-suc
+from native.Nat use div-div-eq-div-mul, min-le_left, pow-suc
 from Rattle.exo_inflate_rt.crate.proofs.Kraft use Kraft, Short, count-append, count-same, count-other, lt_or_ge, word-is
 from Rattle.exo_inflate_rt.crate.proofs.Symbols use symbol-is, symbol-none
 from Rattle.exo_inflate_rt.crate.proofs.Words use length-msb
 from Rattle.exo_inflate_rt.specs.Codes use Starts
-from native.List use drop, drop_left, get_or-take, length-take_of_le, get_elem?, get_or, get_or-eq_default, get_or-replicate, length, length-replicate, replicate, take, take-suc, take_of_length-le
+from native.List use drop, drop_left, ext_get_or, get_or-set-ne, get_or-set_same, length-set, length-take, set, get_or-take, length-take_of_le, get_elem?, get_or, get_or-eq_default, get_or-replicate, length, length-replicate, replicate, take, take-suc, take_of_length-le
 from native.Nat use div-le_self
 from native.Numerals use add-one
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -143,3 +143,18 @@ miss lengths size stream room none_of =
     symbol-none (take size lengths) stream λ u inside pos rest is.
       let short : u < size = rw (length-take_of_le size lengths room) at inside in
       none_of u short (omega (pos, get_or-take size lengths u 0 short)) rest is
+
+-- ---- writing at the end of a prefix
+
+pub take-set-before : (o : List ℕ) (p v : ℕ) → take p (set o p v) ≡ take p o
+take-set-before o p v =
+    ext_get_or 0 (take p (set o p v)) (take p o) (rw (length-take p (set o p v), length-take p o, length-set o p v) refl)
+      (λ i below.
+         let short : i < p = omega (below, length-take p (set o p v), min-le_left p (length (set o p v))) in
+         get_or-take p (set o p v) i 0 short ∙ get_or-set-ne o p i v 0 (λ e. omega (e, short))
+         ∙ sym (get_or-take p o i 0 short))
+
+pub take-set-last : (o : List ℕ) (p v : ℕ) → p < length o → take (p + 1) (set o p v) ≡ take p o ++ [ v ]
+take-set-last o p v inside =
+    rw (add-one p, take-suc (set o p v) p 0 (rw (length-set o p v) inside), take-set-before o p v,
+        get_or-set_same o p v 0 inside) refl

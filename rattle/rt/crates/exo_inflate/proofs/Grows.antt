@@ -1,0 +1,68 @@
+-- A loop whose turns only lengthen the output gives an answer at least as long as its
+-- output so far. A decoder may then answer `TooSmall` as soon as its buffer is full.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave, yes, no, Looping
+from Rattle.exo_inflate_rt.specs.Parser use Parser, Turn, again, and_then, at_most, done, fail, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌, ◌≤?◌
+from Rattle.exo_inflate_rt.specs.Deflate use copy_back, match_distance, match_length, next_symbol
+from Rattle.exo_inflate_rt.specs.Huffman use symbol
+from native.List use get_or, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub state : {S : Type 0} → Turn S → S
+state (again s) = s
+state (done s) = s
+
+abbrev pub Lengthens : (step : List ℕ → Parser (Turn (List ℕ))) → Type 0
+Lengthens step = (s input : List ℕ) (found : Turn (List ℕ) × List ℕ)
+    → step s input ≡ some found → length s ≤ length (state found.0)
+
+mod _ (step : List ℕ → Parser (Turn (List ℕ))) (each : Lengthens step) where
+  unfolding at_most and_then
+
+  pub at_most-grows : (turns : ℕ) (t : Turn (List ℕ)) (input : List ℕ) (all : List ℕ × List ℕ)
+      → at_most step turns t input ≡ some all → length (state t) ≤ length all.0
+  at_most-grows _ (done s) input all is = let e : (s, input) ≡ all = cc is in rw (← e) omega
+  at_most-grows zero (again s) input all is = absurd cc
+  at_most-grows (suc turns) (again s) input all is =
+      let (found, rest, one, two) = then_gave (step s input) (at_most step turns) all is in
+      let first = each s input (found, rest) one in
+      let later = at_most-grows turns found rest all two in
+      omega (first, later)
+
+  pub looping-grows : {s input : List ℕ} {answer : Option (List ℕ × List ℕ)}
+      → Looping step s input answer → (all : List ℕ × List ℕ) → answer ≡ some all → length s ≤ length all.0
+  looping-grows {s} {input} it all is = at_most-grows (suc it.turns) (again s) input all (it.gives ∙ is)
+
+-- ---- copies
+
+pub length-copy_back : (n d : ℕ) (out : List ℕ) → length (copy_back n d out) ≡ length out + n
+unfolding copy_back
+length-copy_back zero d out = omega
+length-copy_back (suc n) d out =
+    rw (length-copy_back n d (out ++ [ get_or out (length out - d) 0 ]), length-append out [ get_or out (length out - d) 0 ]) omega
+
+-- ---- a turn of the symbols' loop
+
+pub grows-next_symbol : (literals distances : List ℕ) → Lengthens (next_symbol literals distances)
+unfolding next_symbol
+grows-next_symbol literals distances out input found is =
+    let (s, r1, _, k1) = then_gave (symbol literals input) _ found is in
+    by s r1 (s <? 256) refl (s == 256) refl k1
+  where
+    by : (s : ℕ) (r1 : List ℕ) (c : Bool) → (s <? 256) ≡ c → (d : Bool) → (s == 256) ≡ d
+        → (if s <? 256 then pure (again (out ++ [ s ])) else if s == 256 then pure (done out) else (λ input. and_then (match_length s input) λ len rest. and_then ((symbol distances >>= match_distance) rest) λ distance rest2. and_then (require (distance ≤? length out) rest2) λ _ rest3. pure (again (copy_back len distance out)) rest3)) r1 ≡ some found
+        → length out ≤ length (state found.0)
+    by s r1 true e _ _ k = let f : (again (out ++ [ s ]), r1) ≡ found = cc (rw (yes e) at k) in
+      rw (← f, length-append out [ s ]) omega
+    by s r1 false e true e2 k = let f : (done out, r1) ≡ found = cc (rw (no e, yes e2) at k) in rw (← f) omega
+    by s r1 false e false e2 k =
+      let k2 = rw (no e, no e2) at k in
+      let (len, r2, _, k3) = then_gave _ _ found k2 in
+      let (distance, r3, _, k4) = then_gave _ _ found k3 in
+      let (_, r4, _, k5) = then_gave _ _ found k4 in
+      let f : (again (copy_back len distance out), r4) ≡ found = cc k5 in
+      rw (← f, length-copy_back len distance out) omega

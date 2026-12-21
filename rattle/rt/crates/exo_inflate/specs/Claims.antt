@@ -52,6 +52,18 @@ DecodesUnder input limit (Ok r) = (decode input ≡ some r) × length r ≤ limi
 DecodesUnder input limit (Err Error.Invalid) = decode input ≡ none
 DecodesUnder input limit (Err Error.TooSmall) = (all : List ℕ) → decode input ≡ some all → limit < length all
 
+-- ---- A block's decoder
+
+-- What a block's decoder answers, against `answer`, its parser's answer from the output so
+-- far: `Ok n` when the output, now `take n out`, and the bits `left` are what the parser
+-- gives; `Invalid` when the parser fails; `TooSmall` when the output that it would give
+-- does not fit in `room` bytes.
+abbrev pub Gives : Option (List ℕ × List ℕ) → ℕ → List ℕ → List ℕ → Result ℕ Error → Type 0
+Gives answer room out left (Ok n) = answer ≡ some (take n out, left)
+Gives answer room out left (Err Error.Invalid) = answer ≡ none
+Gives answer room out left (Err Error.TooSmall) =
+    (all : List ℕ × List ℕ) → answer ≡ some all → room < length all.0
+
 -- ---- The decoder's state
 
 -- The bits that a reader at (word, count, next) has not taken from `input`: the `count`
