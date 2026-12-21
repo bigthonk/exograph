@@ -236,8 +236,9 @@ length (see Differences).
   (Library gaps).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
-- **Size.** The crate is about 4,800 lines of code. `csr.rt` and `queries.rt` are each near a
-  thousand. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
+- **Size.** The crate is about 5,700 lines of code outside the tests and fixtures, and about
+  3,000 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
+  largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
   `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
   only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
   `edge_pairs`, `split_rows`, `values_of` and the other `*_rows` functions) would move to
