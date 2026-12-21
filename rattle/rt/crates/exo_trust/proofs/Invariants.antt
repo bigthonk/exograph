@@ -10,7 +10,7 @@ from Rattle.exo_trust_rt.crate.given use
     path_has-given, impl-TrustStore-from_pem-given, verify_server-given, allows_server_auth-given
 from native.List use get_elem?, length
 from Rattle.exo_trust_rt.specs use
-    all_fail_closed, distinct, from_chain, from_store, kept_clear, leaf_ok, nexts_le, not_on,
+    all_fail_closed, distinct, dotted_upto, from_chain, from_store, kept_clear, leaf_ok, nexts_le, not_on,
     path_ok, pot, some_fails_closed
 from std.Bool use false
 from std.Path use ◌≡◌
@@ -26,13 +26,15 @@ host-ipv4 = record {
   parts = λ now.
       (now.part ≤ 4)
     × (length now.out ≡ 4)
-    × (now.i ≤ length now.s.now);
+    × (now.i ≤ length now.s.now)
+    × dotted_upto now.s.now now.i;
   parts-measure = λ now. 4 - now.part;
   digits = λ now.
       (now.start ≤ now.i)
     × (now.i ≤ length now.s.now)
     × (now.v ≤ 255)
-    × ((now.i - now.start) ≤ 3);
+    × ((now.i - now.start) ≤ 3)
+    × dotted_upto now.s.now now.i;
   digits-measure = λ now. length now.s - now.i;
 }
 

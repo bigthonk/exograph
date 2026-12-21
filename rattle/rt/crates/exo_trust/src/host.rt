@@ -28,7 +28,9 @@ fn is_alnum(c: u8) -> bool {
 /// Dotted-decimal IPv4: four parts of 0 to 255, without leading zeros (which some
 /// parsers read as octal).
 #[total]
-fn ipv4(s: &[u8]) -> Option<[u8; 4]> {
+fn ipv4(s: &[u8]) -> Option<[u8; 4]>
+    ensures dotted { (a : _) → result ≡ Some a → specs.dotted_upto s.now (length s.now) }
+{
     let mut out = [0u8; 4];
     let mut part = 0;
     let mut i = 0;
@@ -189,6 +191,9 @@ pub fn parse_host(host: &str) -> Option<Host>
     }
     ensures dns {
         (d : _) → result ≡ Some (types.Dns d) → d ≡ host.now
+    }
+    ensures ip_shape {
+        (a : List ℕ) → result ≡ Some (types.Ip a) → specs.ip_shaped host.now
     }
 {
     let b = host.as_bytes();

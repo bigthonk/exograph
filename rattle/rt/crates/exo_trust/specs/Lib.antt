@@ -1,7 +1,8 @@
 -- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, these
 -- definitions, and exo_x509_rt's specs: `CertFailsClosed` and `CertIs` (its `parse`'s
--- contract), `Verified` (its `verify_signature`'s: RFC 8017 for RSA, FIPS 186-5 for ECDSA)
--- and `any_dns` and `any_ip` (its name matching's: RFC 6125, section 6.4).
+-- contract), `Verified` (its `verify_signature`'s: RFC 8017 for RSA keys; for EC keys,
+-- FIPS 186-5 under exo_ecdsa_rt's hypothesis that the curve's p is prime) and `any_dns`
+-- (RFC 6125, section 6.4) and `any_ip` (its name matching's).
 
 from RattleGenerated.Prelude use List, ℕ, ℤ, ⊤, ◌≤ℤ◌, ◌⊎◌
 from Prim.Native.Nat use bit_and, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
@@ -65,17 +66,34 @@ eku_allows_server bytes (some purposes) =
   (i : ℕ) × (p : _) × (get_elem? purposes i ≡ some p)
     × ((bytes p ≡ server_auth) ⊎ (bytes p ≡ any_purpose))
 
--- The leaf names the host (RFC 6125, section 6.4): it has a subjectAltName, and either
--- one of its dNSNames covers the host's bytes (exo_x509_rt's `any_dns`: the reference
--- identifier is the whole host, a wildcard only as a whole left-most label, ASCII case
--- ignored), or one of its iPAddresses is an address of 4 or 16 bytes. Which address the
--- host's text spells is not stated (`parse_host` has no functional contract for IPv4 and
--- IPv6 text), only that some listed address was matched byte for byte.
+-- A byte of dotted-decimal text: a digit or '.'.
+abbrev pub dotted_byte : ℕ → Type 0
+dotted_byte x = ((48 ≤ x) × (x ≤ 57)) ⊎ (x ≡ 46)
+
+-- The first `n` bytes of `s` are digits or dots.
+abbrev pub dotted_upto : List ℕ → ℕ → Type 0
+dotted_upto s n = (k x : ℕ) → k < n → get_elem? s k ≡ some x → dotted_byte x
+
+-- Text that `parse_host` may read as an address: in brackets ('[' first, ']' last), or with
+-- a colon, or only digits and dots. A DNS name with a letter in it is none of these.
+abbrev pub ip_shaped : List ℕ → Type 0
+ip_shaped host =
+  ((2 ≤ length host) × (get_elem? host 0 ≡ some 91) × (get_elem? host (length host - 1) ≡ some 93))
+    ⊎ ((k : ℕ) × (get_elem? host k ≡ some 58))
+    ⊎ dotted_upto host (length host)
+
+-- The leaf names the host: it has a subjectAltName, and either one of its dNSNames covers
+-- the host's bytes (exo_x509_rt's `any_dns`, which follows RFC 6125, section 6.4: the
+-- reference identifier is the whole host, a wildcard only as a whole left-most label,
+-- ASCII case ignored), or the host is shaped as an address (`ip_shaped`) and one of the
+-- leaf's iPAddresses is an address of 4 or 16 bytes (RFC 5280's iPAddress, compared byte for
+-- byte by exo_x509_rt's `any_ip`). Which address the host's text spells is not stated:
+-- `parse_host` has no functional contract for IPv4 and IPv6 text.
 abbrev pub names_host : Option (List cert-GeneralName) → List ℕ → Type 0
 names_host none host = ⊥
 names_host (some names) host =
   (any_dns names host ≡ true)
-    ⊎ ((a : List ℕ) × ((length a ≡ 4) ⊎ (length a ≡ 16)) × (any_ip names a ≡ true))
+    ⊎ (ip_shaped host × (a : List ℕ) × ((length a ≡ 4) ⊎ (length a ≡ 16)) × (any_ip names a ≡ true))
 
 -- The leaf's own checks that `check_leaf` passes, on the parsed fields: valid at `now`,
 -- not a CA, allowed for server authentication (extKeyUsage) and digital signatures
@@ -123,7 +141,8 @@ leaf_ok nodes host now =
 -- exo_x509_rt's `verify_signature` accepted the signature over the TBSCertificate's bytes
 -- (`Verified`: for an RSA key, RFC 8017's RSASSA-PKCS1-v1_5 or RSASSA-PSS verification
 -- answers "valid signature" with the algorithm's hash; for an EC key, the key is a point
--- on its curve and FIPS 186-5's ECDSA verification accepts the DER signature).
+-- on its curve, the signature is strict DER, and FIPS 186-5's ECDSA verification accepts
+-- it if the curve's p is prime, exo_ecdsa_rt's `Inverts`).
 abbrev pub signed_by : cert-Certificate → cert-PublicKeyInfo → Type 0
 signed_by child key =
   (a : sig-SignatureAlgorithm) × (child.signature_algorithm ≡ some a)

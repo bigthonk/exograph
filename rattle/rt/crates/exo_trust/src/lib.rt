@@ -408,13 +408,21 @@ fn path_has(stack: &[Frame], index: usize) -> bool
 /// certificate with nameConstraints is left out of the anchors, so it cannot vouch for a
 /// name.
 ///
-/// `Ok` means `specs.chain_trusted` of the bytes (`trusted`): the server's blobs encode
-/// certificates (exo_x509_rt's `CertIs`), the leaf the first blob, and the store's blobs
-/// encode anchors, such that the leaf passes every check and names `host` (RFC 6125), and
-/// a path of 1 to 7 distinct certificates runs up from it, each above the leaf named as
-/// the issuer of the one below, passing every CA check, and whose key verified that one's
-/// signature (RFC 8017 or FIPS 186-5), to a kept anchor named as the top one's issuer whose
-/// key verified the top one's signature.
+/// `Ok` means `specs.chain_trusted` (`trusted`). The server's blobs encode certificates
+/// (exo_x509_rt's `CertIs`), the leaf is the first blob's, and the store's blobs encode
+/// anchors, such that:
+/// - the leaf passes `check_leaf`'s checks, and names `host`: a dNSName covers it by
+///   RFC 6125's rules (`any_dns`), or `host` is shaped as an address and the leaf lists a
+///   4- or 16-byte iPAddress (`names_host`);
+/// - a path of 1 to 7 distinct certificates runs up from it, each above the leaf named as
+///   the issuer of the one below, passing `may_issue`'s checks, and with a key that
+///   verified that one's signature (exo_x509_rt's `Verified`: RFC 8017, or FIPS 186-5 for
+///   a curve whose p is prime);
+/// - the top one is named as issued by a kept anchor, and that anchor's key verified the
+///   top one's signature.
+///
+/// Every field these read is tied to the DER by `CertIs`, except notBefore and notAfter,
+/// so the validity checks are about the times `parse` returned.
 ///
 /// Total: it ends (the search's measure is `specs.pot`), never panics and does no IO.
 pub fn verify_server(

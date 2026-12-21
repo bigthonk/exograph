@@ -9,8 +9,10 @@ are what this crate's are built on:
 
 - `parse` is total. A certificate it returns fails closed (`specs.CertFailsClosed`:
   strict DER, with no unknown critical extension and no malformed extension entry). It is
-  what the input bytes encode (`specs.CertIs`): every field but notBefore and notAfter is
-  tied to the bytes, and `c.der` is the input.
+  what the input bytes encode (`specs.CertIs`), and `c.der` is the input. Every field is
+  tied to the bytes except notBefore, notAfter and a `signature_algorithm` of `None`.
+  `None` means the algorithm is not one exo_x509_rt verifies, and `trusted_path` requires
+  `Some` on every certificate it uses.
 - `verify_signature` is total. Its `Ok` means `specs.Verified`: RFC 8017 verification
   (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key, or FIPS 186-5 ECDSA verification for
   an EC key, over the given message.
@@ -89,18 +91,20 @@ extends several of these, as described in the next list):
   first follow-up, the only `return Ok(())` came right after a checkpoint call
   `path_found(..)`, whose `requires` was `trusted_path`. The second follow-up states it in
   `verify_server`'s `ensures trusted` instead, and adds the signatures and the host name.
-  These hold of the parsed certificates at that point:
-  - the leaf is the first of them and passed `check_leaf`'s checks other than the host
-    name (`leaf_ok`);
+  These hold of the parsed certificates at that point. The items marked (2) are new in the
+  second follow-up:
+  - the leaf is the first of them and passed `check_leaf`'s checks, including (2) the
+    host name (`leaf_ok`);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
     the leaf (`path_ok`), and no certificate is on it twice (`distinct`, from `path_has`'s
     new contract `absent`);
   - each certificate above the leaf is named as the issuer of the one below it (subject
     bytes equal to issuer bytes), and passed all of `may_issue`'s checks with the right
-    number of intermediates below it; the one below it has a signature algorithm that can
-    be verified (`link`);
-  - the top certificate has a signature algorithm that can be verified too, so every
-    certificate on the path has one, the leaf included;
+    number of intermediates below it; (2) its key verified the signature of the one below
+    (`signed_by`, in `link`);
+  - (2) the anchor's key verified the top certificate's signature (`signed_by`), so every
+    certificate on the path has a signature algorithm that can be verified, the leaf
+    included;
   - the anchor tried is one the filter kept, so it has no nameConstraints, and its
     subject is the top certificate's issuer.
 
@@ -131,17 +135,24 @@ extends several of these, as described in the next list):
   step). Each certificate on the path has a signature algorithm. With it,
   `verify_signature` accepted the certificate's signature over its own TBSCertificate
   bytes, under the key of the certificate above it. For the top certificate, the key is
-  the anchor's. `Verified` is RFC 8017 for RSA keys and FIPS 186-5 for EC keys (the key
-  is a point on its curve).
+  the anchor's. `Verified` is RFC 8017 for RSA keys. For EC keys, the key is a point on its
+  curve, the signature is strict DER, and FIPS 186-5 accepts it, given exo_ecdsa_rt's
+  hypothesis `Inverts` (the curve's p is prime).
 - **The leaf names the host** (`names_host`, now part of `leaf_passes` and so of
   `check_leaf`'s `passes` and of `trusted_path`). The leaf has a subjectAltName, and one
   of two things holds:
   - some dNSName covers the host's bytes by exo_x509_rt's `any_dns` (RFC 6125, section
     6.4: the whole host, a wildcard only as the whole left-most label, ASCII case
     ignored);
-  - or some iPAddress equals a 4- or 16-byte address, byte for byte.
+  - or the host is shaped as an address (`ip_shaped`) and some iPAddress equals a 4- or
+    16-byte address, byte for byte. `ip_shaped` holds when the host is in brackets, or
+    has a colon, or is only digits and dots. So a host with a letter in it and no colon,
+    such as `example.com`, is named only through a dNSName.
 
-  `parse_host` gains the clause `dns`: `Some(Dns d)` has `d` equal to the host's bytes.
+  `parse_host` gains two clauses:
+  - `dns`: `Some(Dns d)` has `d` equal to the host's bytes;
+  - `ip_shape`: `Some(Ip a)` only for an `ip_shaped` host. `ipv4` gains `dotted`: `Some`
+    only when every byte is a digit or a dot.
   The code now writes `String::from(host)` where it wrote `host.to_string()`. Both make
   the same string, but only the first has a contract that gives it.
 - **The vouching anchor's DER has no nameConstraints extension.** It was parsed with
@@ -187,6 +198,8 @@ New in the second follow-up. Each of these was refused by the proved build:
 
 - `check_leaf` accepting any dNSName host, or any IP host (`passes`);
 - `parse_host` returning another name (`dns`);
+- `parse_host`'s bracket test changed to `(`, or its colon test to `z` (`ip_shape`);
+- `ipv4` accepting `x` as the separator (`dotted`);
 - an intermediate's signature checked with the child's key rather than the issuer's;
 - the anchor step checking the signature over the whole DER rather than the TBS bytes;
 - `next += 0` in place of `next += 1`, which breaks the measure.
@@ -204,8 +217,10 @@ fail).
 
 Still not proved, and why:
 
-- **Which address an IP host's text spells.** `names_host`'s IP case says only that some
-  listed iPAddress equals some 4- or 16-byte address. `parse_host` has no functional
+- **Which address an IP host's text spells.** `names_host`'s IP case says only that the
+  host is `ip_shaped` and that some listed iPAddress equals some 4- or 16-byte address.
+  So for `1.2.3.4`, a leaf listing only `5.6.7.8` meets the clause, though the code
+  refuses it (the tests check that). `parse_host` has no functional
   contract for IPv4 or IPv6 text. Writing one means a spec of RFC 4291 text (`::`, an
   IPv4 tail, leading zeros) plus proofs over `ipv4` and `ipv6`'s six loops. The
   differential tests check these parsers against the twin, on every form in
@@ -224,10 +239,10 @@ Still not proved, and why:
   completeness is not stated, so a refusal is checked by the tests only.
 
 Still `#[unconfined] #[partial]`: `from_file`, `system` and `read_at_most`. They call
-`File::open`, `File::read`, `Path::is_file` and `std::env::var`, which are unconfined in
-Rattle's std unless the caller has `io` clauses under a claim (std's README). No rt crate
-uses those yet. Moving these three would change their public signatures, and
-`verify_server` and `from_pem` do not reach them.
+`File::open`, `File::read` and `Path::is_file`, which are unconfined in Rattle's std
+unless the caller has `io` clauses under a claim (std's README). `std::env::var` is
+confined. No rt crate uses `io` clauses yet. Moving these three would change their
+public signatures, and `verify_server` and `from_pem` do not reach them.
 
 IPv4 parsing returns `None` before the multiply when the value is already above 25 or
 the part already has three digits. The twin multiplies first and then rejects a value
@@ -253,7 +268,7 @@ above 255. Both reject the same inputs, and the differential tests check that.
 `bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 20 tests:
 
 - the twin's 10 unit tests and its 4 file-loading cases;
-- 5 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
+- 6 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
   on the same inputs:
   - hosts, base64 and PEM;
   - chains, including:
