@@ -140,9 +140,37 @@ export function queryString(query: object | undefined): string {
   return text ? `?${text}` : '';
 }
 
-const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
-const RFC850_DATE = /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/;
-const ASCTIME_DATE = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
+// The three forms of an HTTP-date (RFC 9110 5.6.7), each in GMT, with named groups.
+const IMF_DATE =
+  /^[A-Z][a-z]{2}, (?<day>\d{2}) (?<month>[A-Z][a-z]{2}) (?<year>\d{4}) (?<time>\d{2}:\d{2}:\d{2}) GMT$/;
+const RFC850_DATE =
+  /^[A-Z][a-z]+, (?<day>\d{2})-(?<month>[A-Z][a-z]{2})-(?<year>\d{2}) (?<time>\d{2}:\d{2}:\d{2}) GMT$/;
+const ASCTIME_DATE =
+  /^[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) (?<day>[ \d]\d) (?<time>\d{2}:\d{2}:\d{2}) (?<year>\d{4})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** An HTTP-date as milliseconds since the epoch; undefined when it is not one. */
+function httpDate(value: string, now: number): number | undefined {
+  const match = IMF_DATE.exec(value) ?? RFC850_DATE.exec(value) ?? ASCTIME_DATE.exec(value);
+  const groups = match?.groups;
+  if (!groups) return undefined;
+  const month = MONTHS.indexOf(groups['month'] ?? '');
+  const day = Number(groups['day']);
+  const [hour = NaN, minute = NaN, second = NaN] = (groups['time'] ?? '').split(':').map(Number);
+  let year = Number(groups['year']);
+  if ((groups['year'] ?? '').length === 2) {
+    // RFC 9110: a two-digit year more than 50 years ahead is the latest past one.
+    const thisYear = new Date(now).getUTCFullYear();
+    year += thisYear - (thisYear % 100);
+    if (year > thisYear + 50) year -= 100;
+  }
+  if (month < 0 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) {
+    return undefined;
+  }
+  const at = Date.UTC(year, month, day, hour, minute, second);
+  // A day the month does not have (31 Feb) rolls over: not a date.
+  return new Date(at).getUTCDate() === day ? at : undefined;
+}
 
 /**
  * A `Retry-After` header as whole seconds from `now`: delta-seconds as given, an
@@ -159,14 +187,8 @@ export function parseRetryAfter(
     const seconds = Number(value);
     return Number.isSafeInteger(seconds) ? seconds : undefined;
   }
-  // The three forms of an HTTP-date (RFC 9110 5.6.7); asctime's is in GMT too.
-  let date: string;
-  if (IMF_DATE.test(value) || RFC850_DATE.test(value)) date = value;
-  else if (ASCTIME_DATE.test(value)) date = `${value} GMT`;
-  else return undefined;
-  const at = Date.parse(date);
-  if (Number.isNaN(at)) return undefined;
-  return Math.max(0, Math.ceil((at - now) / 1000));
+  const at = httpDate(value, now);
+  return at === undefined ? undefined : Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 function isErrorBody(value: unknown): value is ErrorBody {

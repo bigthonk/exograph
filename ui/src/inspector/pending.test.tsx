@@ -93,7 +93,7 @@ async function tick(seconds: number) {
   }
 }
 
-function setup(indexAfter: number, readMs = 0, limitedAt?: number) {
+function setup(indexAfter: number, readMs = 0, limitedAt?: number, waitSeconds = 5) {
   let reads = 0;
   const at: number[] = [];
   const client = scriptedClient((tool, args) => {
@@ -103,7 +103,7 @@ function setup(indexAfter: number, readMs = 0, limitedAt?: number) {
     reads += 1;
     at.push(Date.now());
     if (reads === limitedAt) {
-      return new ApiError(429, 'refused', 'Slow down.', undefined, undefined, 5);
+      return new ApiError(429, 'refused', 'Slow down.', undefined, undefined, waitSeconds);
     }
     // The first read, then `indexAfter` re-reads that do not have the line yet.
     const answer = reads > 1 + indexAfter ? INDEXED : NOTE_READ;
@@ -281,6 +281,30 @@ describe('after an append', () => {
     await tick(1);
     expect(reads()).toBe(3);
     expect((at[2] ?? 0) - (at[1] ?? 0)).toBeGreaterThanOrEqual(5000);
+  });
+
+  it('keeps Retry after 15 seconds waiting out a longer Retry-After', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { reads } = setup(100, 0, 2, 60);
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+    await screen.findByText('The server asked to slow down');
+    expect(reads()).toBe(2);
+    await tick(16);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveAccessibleDescription('The server asked to wait before trying again.');
+    await user.click(retry);
+    expect(reads()).toBe(2);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    // 60 seconds after the refusal, Retry reads again.
+    await tick(44);
+    expect(reads()).toBe(2);
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    await user.click(retry);
+    await tick(1);
+    expect(reads()).toBeGreaterThan(2);
   });
 
   it('keeps the pending mark after 15 seconds and offers Retry', async () => {

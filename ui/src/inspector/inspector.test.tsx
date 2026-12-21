@@ -581,9 +581,9 @@ describe('the inspector', () => {
       expect(alert.closest('.border-danger')).toBeNull();
       const retry = screen.getByRole('button', { name: 'Try again' });
       expect(retry).toHaveAttribute('aria-disabled', 'true');
-      expect(retry).toHaveAccessibleDescription(
-        'The server asked to wait; you can try again in 3 seconds.',
-      );
+      const why = 'The server asked to wait 3 seconds before trying again.';
+      expect(retry).toHaveAccessibleDescription(why);
+      expect(alert).toHaveTextContent('You can try again in 3 seconds.');
       expect(
         screen.getAllByRole('status').filter((r) => r.textContent === 'You can try again now.'),
       ).toHaveLength(0);
@@ -594,9 +594,9 @@ describe('the inspector', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1000);
       });
-      expect(retry).toHaveAccessibleDescription(
-        'The server asked to wait; you can try again in 2 seconds.',
-      );
+      // The count moves on screen; the description does not, so it is not read each second.
+      expect(alert).toHaveTextContent('You can try again in 2 seconds.');
+      expect(retry).toHaveAccessibleDescription(why);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
@@ -605,7 +605,8 @@ describe('the inspector', () => {
       expect(
         screen.getAllByRole('status').filter((r) => r.textContent === 'You can try again now.'),
       ).toHaveLength(1);
-      expect(retry).toHaveAccessibleDescription('You can try again now.');
+      expect(retry).not.toHaveAttribute('aria-describedby');
+      expect(alert).toHaveTextContent('You can try again now.');
       expect(reads).toBe(1);
       await user.click(retry);
       expect(await listbox()).toBeInTheDocument();
@@ -633,7 +634,8 @@ describe('the inspector', () => {
     expect(alert).toHaveTextContent('Too many API sessions are open.');
     const retry = screen.getByRole('button', { name: 'Try again' });
     expect(retry).not.toHaveAttribute('aria-disabled');
-    expect(retry).toHaveAccessibleDescription('Try again in a moment.');
+    expect(retry).not.toHaveAttribute('aria-describedby');
+    expect(alert).toHaveTextContent('Try again in a moment.');
     // No wait given, so no bar.
     expect(document.querySelector('[style*="width"]')).toBeNull();
     await user.click(retry);

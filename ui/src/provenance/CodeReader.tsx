@@ -10,7 +10,8 @@ import { Link as RouterLink } from 'react-router';
 import type { CodeLoc, Lines, NoteLoc, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
-import { ErrorState, LoadingState } from '../components/states';
+import { ServerError } from '../components/RetryLater';
+import { LoadingState } from '../components/states';
 import { AuthorChip, ProvenanceChip } from './chips';
 import { CodeGlyph } from './glyphs';
 import { describeAnchor, inspectHref, shortOid } from './model';
@@ -68,7 +69,7 @@ function CitingLine({ loc, asOf }: { loc: NoteLoc; asOf: string | undefined }) {
         </span>
       ) : null}
       {failed?.error ? (
-        <ErrorState error={failed.error} onRetry={failed.reload} />
+        <ServerError error={failed.error} onRetry={failed.reload} />
       ) : settled && !line ? (
         <span className="text-sm text-fg-muted">
           This line is not in what was read of the note.
@@ -177,7 +178,7 @@ function Reader({
       </header>
 
       {query.error ? (
-        <ErrorState error={query.error} onRetry={query.reload} />
+        <ServerError error={query.error} onRetry={query.reload} />
       ) : !read ? (
         <LoadingState label="Reading the span" lines={6} />
       ) : (

@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { Link, NoteLoc, ReadResult } from '../api/generated';
@@ -606,6 +606,36 @@ describe('the lineage, read the way the server answers', () => {
       'href',
       '/inspect?vault=org&note=b%2Fpricing.md',
     );
+  });
+
+  it('shows a 429 on a lineage read calmly, with Try again after Retry-After', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      let fail = true;
+      const client = scriptedClient((tool) => {
+        if (tool === 'links') return { more: false, edges: [] };
+        if (fail) return new ApiError(429, 'refused', 'Slow down.', undefined, undefined, 2);
+        return NOTE_READ;
+      });
+      render(withSession(<LineagePanel line={line(2)} raw={undefined} />, client));
+      const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
+      const alert = await within(chain).findByRole('alert');
+      expect(alert).toHaveTextContent('The server asked to slow down');
+      expect(alert.closest('.border-danger')).toBeNull();
+      const retry = within(alert).getByRole('button', { name: 'Try again' });
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      fail = false;
+      await user.click(retry);
+      expect(within(chain).queryByText('The refund window is 30 days')).not.toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      await user.click(retry);
+      expect(await within(chain).findByText('The refund window is 30 days')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the lines it has when a later page fails, and asks for that page again', async () => {

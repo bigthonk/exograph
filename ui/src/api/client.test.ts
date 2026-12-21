@@ -299,7 +299,32 @@ describe('Retry-After', () => {
     expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:30 GMT', NOW)).toBe(30);
     expect(parseRetryAfter('Monday, 21-Dec-26 10:01:00 GMT', NOW)).toBe(60);
     expect(parseRetryAfter('Mon Dec 21 10:00:05 2026', NOW)).toBe(5);
+    expect(parseRetryAfter('Tue Dec  1 10:00:05 2026', Date.parse('2026-12-01T10:00:00Z'))).toBe(5);
     expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:00 GMT', NOW - 500)).toBe(1);
+  });
+
+  it('reads every HTTP-date as GMT, whatever the local zone', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      // A local reading of a zoneless asctime date would be 8 hours off here.
+      expect(new Date(NOW).getHours()).toBe(2);
+      expect(parseRetryAfter('Mon Dec 21 10:00:05 2026', NOW)).toBe(5);
+      expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:05 GMT', NOW)).toBe(5);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reads a two-digit year as RFC 9110 says: not more than 50 years ahead', () => {
+    // 76 is 2076, 50 years ahead; 77 would be 51 ahead, so it is 1977 and long past.
+    expect(parseRetryAfter('Monday, 21-Dec-76 10:00:00 GMT', NOW)).toBe(
+      (Date.UTC(2076, 11, 21, 10) - NOW) / 1000,
+    );
+    expect(parseRetryAfter('Tuesday, 21-Dec-77 10:00:00 GMT', NOW)).toBe(0);
+  });
+
+  it('refuses a day the month does not have', () => {
+    expect(parseRetryAfter('Wed, 31 Feb 2027 10:00:00 GMT', NOW)).toBeUndefined();
   });
 
   it('takes a date already past as no wait', () => {
@@ -307,7 +332,19 @@ describe('Retry-After', () => {
   });
 
   it('ignores what is not delta-seconds or an HTTP-date', () => {
-    for (const header of [null, undefined, '', '-5', '1.5', '2026-12-21', 'soon', '9'.repeat(20)]) {
+    for (const header of [
+      null,
+      undefined,
+      '',
+      '-5',
+      '1.5',
+      '2026-12-21',
+      'soon',
+      '9'.repeat(20),
+      'Mon, 21 Dec 2026 10:00:05 UTC',
+      'Mon, 21 Foo 2026 10:00:05 GMT',
+      'Mon, 21 Dec 2026 25:00:05 GMT',
+    ]) {
       expect(parseRetryAfter(header, NOW)).toBeUndefined();
     }
   });
