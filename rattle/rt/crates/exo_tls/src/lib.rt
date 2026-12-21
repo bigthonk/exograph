@@ -39,7 +39,8 @@ use record::{
 use state::{Check, Event, State, step};
 use std::io::{Read, Write};
 
-pub use exo_trust;
+/// The chain and host checks, `exo_trust_rt`, under the twin's name for them.
+pub use exo_trust_rt as exo_trust;
 
 /// Most bytes of one handshake message accepted (a long certificate chain fits).
 const MAX_HANDSHAKE_MESSAGE: usize = 131072;
@@ -48,6 +49,9 @@ const MAX_HANDSHAKE_MESSAGE: usize = 131072;
 const MAX_CCS: usize = 8;
 
 /// Why a connection failed.
+// `exo_trust_rt::TrustError`'s derived Drop is partial (it holds the dialect crate's
+// `X509Error`), so this one is too: REFERENCE.md's `#[partial]` on the type.
+#[partial]
 #[derive(Drop)]
 pub enum TlsError {
     /// Reading or writing the underlying stream failed.
@@ -592,7 +596,7 @@ fn handshake<S: Read + Write + Drop>(
     }
 {
     let sni = server_name(host)?;
-    let key_share = exo_x25519::public_key(&entropy.key);
+    let key_share = exo_x25519_rt::public_key(&entropy.key);
     let hello = {
         let name: Option<&[u8]> = match &sni {
             Some(n) => Some(n.as_slice()),
@@ -631,7 +635,7 @@ fn handshake<S: Read + Write + Drop>(
     }
     let server_key = lift(wire::server_hello(&server_hello[4..], &entropy.session_id))?;
     h.at_boundary()?;
-    let shared = match exo_x25519::shared_secret(&entropy.key, &server_key) {
+    let shared = match exo_x25519_rt::shared_secret(&entropy.key, &server_key) {
         Ok(s) => s,
         Err(_) => return Err(TlsError::Protocol("server's X25519 key is of small order")),
     };

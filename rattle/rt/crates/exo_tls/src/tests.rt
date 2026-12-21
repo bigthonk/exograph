@@ -17,7 +17,7 @@ pub const NOW: i64 = 1893456000;
 
 #[unconfined]
 pub fn unhex(s: &str) -> Vec<u8> {
-    match exo_hash::hex_decode(s) {
+    match exo_hash_rt::hex_decode(s) {
         Some(v) => v,
         None => panic!("bad hex in a test"),
     }
@@ -121,7 +121,7 @@ fn byte_or_zero(v: &[u8], i: usize) -> u32
 }
 
 #[unconfined]
-fn base64(data: &[u8]) -> Vec<u8> {
+pub fn base64(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let groups = data.len() / 3 + 1;
     for g in 0..groups {
@@ -456,7 +456,7 @@ fn other_client_randomness_cannot_read_the_server() {
 fn rfc_8448_key_schedule() {
     // RFC 8448, section 3. Its suite is AES-128-GCM, but the SHA-256 schedule, the
     // transcript, HKDF-Expand-Label and the Finished MAC are the same for ChaCha20.
-    let shared = match exo_x25519::shared_secret(
+    let shared = match exo_x25519_rt::shared_secret(
         &unhex32(rfc8448::CLIENT_PRIVATE),
         &unhex32(rfc8448::SERVER_PUBLIC),
     ) {
@@ -691,7 +691,7 @@ fn server_hellos_are_read_strictly() {
     assert!(sh(&ones, &id, 0x1303, &good) == Ok(key));
     assert!(sh(&ones, &id, 0x1303, &cat(&share, &versions)) == Ok(key));
     // HelloRetryRequest, TLS 1.2 (no supported_versions) and a wrong version.
-    let retry = exo_hash::sha256(b"HelloRetryRequest");
+    let retry = exo_hash_rt::sha256(b"HelloRetryRequest");
     assert!(is_unsupported(&sh(&retry, &id, 0x1303, &good)));
     assert!(is_unsupported(&sh(&ones, &id, 0x1303, &share)));
     assert!(is_unsupported(&sh(&ones, &id, 0x1303, &cat(&ext(43, &[3, 3]), &share))));
@@ -779,7 +779,7 @@ fn encrypted_extensions_hold_only_what_was_offered() {
 #[unconfined]
 fn the_client_hello_offers_one_suite_one_group_and_tls_1_3() {
     let e = entropy();
-    let share = exo_x25519::public_key(&e.key);
+    let share = exo_x25519_rt::public_key(&e.key);
     let alpn = ["http/1.1"];
     let with = hs::client_hello(&hs::Hello {
         random: &e.random,

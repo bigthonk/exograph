@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::tests::vectors::*;
-use crate::tests::{Mock, NOW, entropy, flipped, records, store, unhex};
+use crate::tests::{Mock, NOW, base64, entropy, flipped, records, store, unhex};
 
 /// What a connection did. On success: the bytes the client wrote, the response, the
 /// protocol the server chose, and what a read after `close` gives. On failure: the error
@@ -14,6 +14,16 @@ use crate::tests::{Mock, NOW, entropy, flipped, records, store, unhex};
 enum Outcome {
     Done(Vec<u8>, Vec<u8>, Option<Vec<u8>>, String),
     Failed(String, Vec<u8>, String),
+}
+
+/// The twin's store of the test root, through the twin's own `exo_trust`.
+#[unconfined]
+fn twin_store() -> exo_tls::exo_trust::TrustStore {
+    let mut pem = Vec::new();
+    pem.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
+    pem.extend_from_slice(&base64(&unhex(ROOT)));
+    pem.extend_from_slice(b"\n-----END CERTIFICATE-----\n");
+    exo_tls::exo_trust::TrustStore::from_pem(&pem)
 }
 
 /// The twin's randomness, the same as `e`.
@@ -151,7 +161,7 @@ fn ours(c: Case<'_>, e: &Entropy) -> Outcome {
 /// The twin on the same recording.
 #[unconfined]
 fn theirs(c: Case<'_>, e: &Entropy) -> Outcome {
-    let store = if c.empty_store { exo_trust::TrustStore::from_pem(b"") } else { store() };
+    let store = if c.empty_store { exo_tls::exo_trust::TrustStore::from_pem(b"") } else { twin_store() };
     let alpn = ["http/1.1"];
     let config = exo_tls::Config { store: &store, alpn: &alpn };
     let mut written = Vec::new();

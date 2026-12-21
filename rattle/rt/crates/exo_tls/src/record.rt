@@ -187,9 +187,13 @@ pub struct Keys {
 
 impl Keys {
     /// The record key and IV of a traffic secret (section 7.3).
-    #[unconfined]
+    #[total]
     pub fn new(traffic_secret: &[u8]) -> Keys
         ensures { result.sequence ≡ 0 }
+        ensures derived {
+            (result.key ≡ specs.write_key traffic_secret.now)
+              × (result.iv ≡ specs.write_iv traffic_secret.now)
+        }
     {
         let mut key = [0u8; KEY_LEN];
         let mut iv = [0u8; NONCE_LEN];

@@ -2,11 +2,21 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_tls_rt.crate.given use
-    impl-TlsStream-S-fill-given, keys-ct_eq-given, record-inner_plaintext-given,
+    impl-TlsStream-S-fill-given, keys-ct_eq-given, keys-xor_pad-given, record-inner_plaintext-given,
     record-read_record-given, wire-certificate-given, wire-same-given
 from native.List use get_elem?, length
 from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.exo_tls_rt.specs.Keys use xor_pad
+from native.List use take
+
+abbrev pub keys-xor_pad {𝓁} : keys-xor_pad-given {𝓁, _}
+keys-xor_pad = record {
+  loop-i = λ now.
+      (now.i ≤ length now.block.now)
+      × (now.out ≡ xor_pad (take now.i now.block.now) now.pad);
+  loop-i-measure = λ now. length now.block - now.i;
+}
 
 abbrev pub wire-same {𝓁} : wire-same-given {𝓁, _}
 wire-same = record {
