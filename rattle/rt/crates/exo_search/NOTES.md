@@ -146,9 +146,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   line is one the passes reported is not carried through the sort and merge, and
   that a pass adds its lines in ascending order is tested, not proved. That a regex
   term matches the lines `exo_regex_rt` matches is checked by the owed tests: every
-  generated expression on every line against the twin's independent Rust `exo_regex`
-  engine, and `terms_matching` against the engine on every line in the noise test (and
-  for single-literal expressions in the planner test). The differential tests also check it,
+  generated expression that compiles, on every line, against the twin's independent
+  Rust `exo_regex` engine (and both engines refuse the same expressions). The fast
+  path is checked against the engine through `terms_matching` on every line in the
+  noise test, and for single-literal expressions in the planner test. The differential tests also check it,
   comparing `match_text` with the twin's on the Rust engine.
 - **Compiling stays partial.** `Matcher::new` and `with_options` print a refused
   pattern with `exo_regex_rt::Error`'s `Display`. That impl is in `exo_regex_rt`'s
