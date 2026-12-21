@@ -6,19 +6,24 @@ rattle_library(
     name = "exo_tls_rt",
     deps = [
         "@rattle//library/std",
-        # The crypto and the chain checks are the Rust-dialect crates. Confined code
-        # cannot call a crate whose root is a .rs file, so their callers are
-        # #[unconfined]; the parsers and the state machine call none of them.
+        # Native crates with contracts: SHA-256 (the transcript, HMAC and HKDF of
+        # src/keys.rt), X25519, and the chain and host checks.
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_trust:exo_trust_rt",
+        "//rt/crates/exo_x25519:exo_x25519_rt",
+        # No native crate yet (exo_chacha), or the types that exo_trust_rt's API uses
+        # (exo_x509's certificate and error, exo_ecdsa's curve). Confined code cannot
+        # call a crate whose root is a .rs file, so their callers are #[unconfined].
         "//rust/crates/exo_chacha",
         "//rust/crates/exo_ecdsa",
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_hkdf",
-        "//rust/crates/exo_trust",
-        "//rust/crates/exo_x25519",
         "//rust/crates/exo_x509",
     ],
-    # The differential tests in src/differential.rt run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_tls"],
+    # The differential tests in src/differential.rt run the twin on the same inputs, and
+    # check src/keys.rt's HMAC and HKDF against exo_hkdf.
+    test_deps = [
+        "//rust/crates/exo_hkdf",
+        "//rust/crates/exo_tls",
+    ],
     visibility = ["//visibility:public"],
 )
 

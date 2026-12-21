@@ -1,0 +1,97 @@
+-- src/keys.rt: HMAC's key block and pads, and HKDF-Expand of at most one block.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Keys ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], ◌∷◌, bit_xor, cond, false, inl, inr, leb, true, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌++◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.exo_tls_rt.crate.needs use
+    keys-hkdf_expand-returns-goal, keys-key_block-returns-goal, keys-xor_pad-loop-i-preserved-goal,
+    keys-xor_pad-returns-goal
+from Rattle.exo_hash_rt.specs.Sha256 use sha256
+from Rattle.exo_tls_rt.specs.Keys use expand_blocks, hkdf_expand, hmac, hmac_key, xor_pad
+from native.Bool use leb-eq-false_iff, leb-eq-true_iff
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, replicate, take, take-length, take-replicate, take-suc
+from std.List use append-nil, map, map-append
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- HKDF-Expand of at most 32 bytes is the front of T(1) = HMAC(PRK, info || 0x01).
+pub expand_one : (prk info : List ℕ) (n : ℕ) → n ≤ 32
+    → hkdf_expand prk info n ≡ take n (hmac prk (info ++ [ 1 ]))
+unfolding expand_blocks
+expand_one prk info zero _ = refl
+expand_one prk info (suc m) h =
+    let one : (suc m + 31) / 32 ≡ 1 = omega h in
+    ap (λ c. take (suc m) (expand_blocks prk info [] 1 c)) one
+    ∙ ap (λ t. take (suc m) t) (append-nil (hmac prk (info ++ [ 1 ])))
+
+pub keys-xor_pad-loop-i-preserved {𝓁} : keys-xor_pad-loop-i-preserved-goal {𝓁}
+keys-xor_pad-loop-i-preserved known =
+    let b : List ℕ = known.args.block.now in
+    let i : ℕ = known.loop-i.i in
+    let p : ℕ = known.args.pad in
+    let lt : i < length b = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let got : get_elem? b i ≡ Some (get_or b i 0) = get_elem?-eq-get_or b 0 lt in
+    let same : get_or b i 0 ≡ known.element-block.value = grind (got, known.element-block.is) in
+    let next : known.i.result ≡ suc i = omega (known.i.is) in
+    let front : take known.i.result b ≡ take i b ++ [ known.element-block.value ] =
+        ap (λ k. take k b) next ∙ take-suc b i 0 lt ∙ ap (λ x. take i b ++ [ x ]) same in
+    ( omega (known.i.is, lt)
+    , known.push.ensures.value
+      ∙ ap (λ o. o ++ [ bit_xor known.element-block.value p ]) known.loop-i.invariant.1
+      ∙ sym (map-append (λ x. bit_xor x p) (take i b) [ known.element-block.value ])
+      ∙ ap (λ l. map (λ x. bit_xor x p) l) (sym front)
+    )
+
+pub keys-xor_pad-returns {𝓁} : keys-xor_pad-returns-goal {𝓁}
+keys-xor_pad-returns known =
+    let b : List ℕ = known.args.block.now in
+    let whole : known.loop-i.i ≡ length b =
+        omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+    known.loop-i.invariant.1
+    ∙ ap (λ k. xor_pad (take k b) known.args.pad) whole
+    ∙ ap (λ l. xor_pad l known.args.pad) (take-length b)
+
+pub keys-key_block-returns {𝓁} : keys-key_block-returns-goal {𝓁}
+keys-key_block-returns known =
+    let k : List ℕ = known.args.key.now in
+    let block : List ℕ = known.if-len-gt64.block in
+    let fits : length block ≤ 64 = elim known.if-len-gt64.branch
+      [ inl way ↦
+          grind (way.block-is, equal_appends way.extend_from_slice.ensures.value,
+                 known.new-block.ensures.value, way.sha256.range-length)
+      | inr way ↦
+          grind (way.block-is, equal_appends way.extend_from_slice-else-len-gt64.ensures.value,
+                 known.new-block.ensures.value, way.if-len-gt64.is, known.len.ensures.value)
+      ] in
+    let zeros : take (64 - length block) (replicate 64 0) ≡ replicate (64 - length block) 0 =
+        take-replicate (64 - length block) 64 0 ∙ ap (λ n. replicate n 0) (omega fits) in
+    let whole : known.borrow-extend_from_slice-2.new ≡ block ++ replicate (64 - length block) 0 =
+        equal_appends known.extend_from_slice-2.ensures.value
+        ∙ ap (λ t. block ++ t) (grind (known.index.ensures.value, known.len-2.ensures.value) ∙ zeros) in
+    let key : block ≡ hmac_key k = elim known.if-len-gt64.branch
+      [ inl way ↦
+          let long : leb (length k) 64 ≡ false =
+              (leb-eq-false_iff (length k) 64).1 (omega (way.if-len-gt64.is, known.len.ensures.value)) in
+          way.block-is ∙ equal_appends way.extend_from_slice.ensures.value
+          ∙ grind (known.new-block.ensures.value, way.sha256.ensures.value)
+          ∙ ap (λ c. cond c k (sha256 k)) (sym long)
+      | inr way ↦
+          let short : leb (length k) 64 ≡ true =
+              (leb-eq-true_iff (length k) 64).1 (omega (way.if-len-gt64.is, known.len.ensures.value)) in
+          way.block-is ∙ equal_appends way.extend_from_slice-else-len-gt64.ensures.value
+          ∙ grind (known.new-block.ensures.value)
+          ∙ ap (λ c. cond c k (sha256 k)) (sym short)
+      ] in
+    whole ∙ ap (λ x. x ++ replicate (64 - length x) 0) key
+
+pub keys-hkdf_expand-returns {𝓁} : keys-hkdf_expand-returns-goal {𝓁}
+keys-hkdf_expand-returns known =
+    let n : ℕ = length known.args.out.old in
+    let message : known.deref.result.now ≡ known.args.info.now ++ [ 1 ] =
+        grind (known.deref.ensures.value, known.push.ensures.value,
+               equal_appends known.extend_from_slice.ensures.value, known.new-message.ensures.value) in
+    known.end-out ∙ known.copy_from_slice.ensures.value
+    ∙ grind (known.index.ensures.value, known.len-n.ensures.value, known.hmac-t.ensures.value, message)
+    ∙ sym (expand_one known.args.prk.now known.args.info.now n known.requires)

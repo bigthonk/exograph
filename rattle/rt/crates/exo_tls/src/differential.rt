@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::tests::vectors::*;
-use crate::tests::{Mock, NOW, entropy, flipped, records, store, unhex};
+use crate::tests::{Mock, NOW, base64, entropy, flipped, records, store, unhex};
 
 /// What a connection did. On success: the bytes the client wrote, the response, the
 /// protocol the server chose, and what a read after `close` gives. On failure: the error
@@ -14,6 +14,16 @@ use crate::tests::{Mock, NOW, entropy, flipped, records, store, unhex};
 enum Outcome {
     Done(Vec<u8>, Vec<u8>, Option<Vec<u8>>, String),
     Failed(String, Vec<u8>, String),
+}
+
+/// The twin's store of the test root, through the twin's own `exo_trust`.
+#[unconfined]
+fn twin_store() -> exo_tls::exo_trust::TrustStore {
+    let mut pem = Vec::new();
+    pem.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
+    pem.extend_from_slice(&base64(&unhex(ROOT)));
+    pem.extend_from_slice(b"\n-----END CERTIFICATE-----\n");
+    exo_tls::exo_trust::TrustStore::from_pem(&pem)
 }
 
 /// The twin's randomness, the same as `e`.
@@ -151,7 +161,7 @@ fn ours(c: Case<'_>, e: &Entropy) -> Outcome {
 /// The twin on the same recording.
 #[unconfined]
 fn theirs(c: Case<'_>, e: &Entropy) -> Outcome {
-    let store = if c.empty_store { exo_trust::TrustStore::from_pem(b"") } else { store() };
+    let store = if c.empty_store { exo_tls::exo_trust::TrustStore::from_pem(b"") } else { twin_store() };
     let alpn = ["http/1.1"];
     let config = exo_tls::Config { store: &store, alpn: &alpn };
     let mut written = Vec::new();
@@ -456,4 +466,110 @@ fn differential_after_the_handshake() {
     for i in hello.len()..input.len() {
         assert!(!agree_after(&flipped(&input, i), get, usize::MAX));
     }
+}
+
+/// `n` bytes from `seed`, for keys and messages.
+#[unconfined]
+fn pattern(n: usize, seed: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut b = seed;
+    while out.len() < n {
+        out.push(b);
+        b = b.wrapping_mul(5).wrapping_add(seed | 1);
+    }
+    out
+}
+
+/// keys.rt's HMAC and HKDF, which carry the RFC contracts, against
+/// `//rust/crates/exo_hkdf`: keys shorter than, as long as and longer than a block,
+/// texts and infos around the block and padding edges, and every output length up to 32.
+#[test]
+#[unconfined]
+fn differential_hmac_and_hkdf() {
+    let lengths = [0usize, 1, 13, 31, 32, 33, 55, 56, 63, 64, 65, 100, 128, 129, 200];
+    let mut a = 0;
+    while a < lengths.len() {
+        let key = pattern(lengths[a], 3);
+        let mut b = 0;
+        while b < lengths.len() {
+            let text = pattern(lengths[b], 101);
+            assert!(keys::hmac(&key, &text) == exo_hkdf::hmac_sha256(&key, &text));
+            assert!(keys::hkdf_extract(&key, &text) == exo_hkdf::hkdf_extract(&key, &text));
+            b += 1;
+        }
+        a += 1;
+    }
+    // An empty salt and 32 zero bytes are the same HMAC key (RFC 5869, section 2.2): the
+    // twin's Early Secret uses the first, keys.rt the second.
+    let zeros = [0u8; 32];
+    assert!(keys::hkdf_extract(&zeros, &zeros) == exo_hkdf::hkdf_extract(&[], &zeros));
+    assert!(keys::hkdf_extract(&[], &zeros) == keys::hkdf_extract(&zeros, &zeros));
+
+    let prk = pattern(32, 7);
+    let mut c = 0;
+    while c < lengths.len() {
+        let info = pattern(lengths[c], 11);
+        let mut n = 0;
+        while n <= 32 {
+            let mut ours = [0u8; 32];
+            let mut theirs = [0u8; 32];
+            keys::hkdf_expand(&prk, &info, &mut ours[..n]);
+            assert!(exo_hkdf::hkdf_expand(&prk, &info, &mut theirs[..n]).is_ok());
+            assert!(ours == theirs);
+            n += 1;
+        }
+        c += 1;
+    }
+
+    // HKDF-Expand-Label and Derive-Secret over every label of the schedule. The HkdfLabel
+    // bytes are written out here from RFC 8446 section 7.1 (uint16 length, then
+    // "tls13 " + label and the context, each after its length byte), not taken from
+    // keys.rt, and the twin's HKDF runs over them.
+    let secret = pattern(32, 9);
+    let hash = keys::hmac(&secret, b"a transcript hash");
+    let empty_hash = exo_hash_rt::sha256(b"");
+    check_label(&secret, 32, b"derived", &empty_hash, &[0, 32, 13], b"tls13 derived", &[32], &empty_hash);
+    check_label(&secret, 32, b"c hs traffic", &hash, &[0, 32, 18], b"tls13 c hs traffic", &[32], &hash);
+    check_label(&secret, 32, b"s hs traffic", &hash, &[0, 32, 18], b"tls13 s hs traffic", &[32], &hash);
+    check_label(&secret, 32, b"c ap traffic", &hash, &[0, 32, 18], b"tls13 c ap traffic", &[32], &hash);
+    check_label(&secret, 32, b"s ap traffic", &hash, &[0, 32, 18], b"tls13 s ap traffic", &[32], &hash);
+    check_label(&secret, 32, b"finished", &[], &[0, 32, 14], b"tls13 finished", &[0], &[]);
+    check_label(&secret, 32, b"traffic upd", &[], &[0, 32, 17], b"tls13 traffic upd", &[0], &[]);
+    check_label(&secret, 32, b"key", &[], &[0, 32, 9], b"tls13 key", &[0], &[]);
+    check_label(&secret, 12, b"iv", &[], &[0, 12, 8], b"tls13 iv", &[0], &[]);
+    let mut want = Vec::new();
+    want.extend_from_slice(&[0, 32, 18]);
+    want.extend_from_slice(b"tls13 c hs traffic");
+    want.push(32);
+    want.extend_from_slice(&hash);
+    let mut derived = [0u8; 32];
+    assert!(exo_hkdf::hkdf_expand(&secret, &want, &mut derived).is_ok());
+    assert!(keys::derive_secret(&secret, b"c hs traffic", &hash) == derived);
+}
+
+/// `keys::hkdf_label(len, label, context)` is `head ++ tls13_label ++ middle ++ tail`, the
+/// bytes RFC 8446 gives, and `keys::expand_label` is the twin's HKDF-Expand over them.
+#[unconfined]
+fn check_label(
+    secret: &[u8],
+    len: usize,
+    label: &[u8],
+    context: &[u8],
+    head: &[u8],
+    tls13_label: &[u8],
+    middle: &[u8],
+    tail: &[u8],
+) {
+    assert!(len <= 32 && label.len() <= 249 && context.len() <= 255);
+    let mut want = Vec::new();
+    want.extend_from_slice(head);
+    want.extend_from_slice(tls13_label);
+    want.extend_from_slice(middle);
+    want.extend_from_slice(tail);
+    assert!(keys::hkdf_label(len, label, context) == want);
+    let mut ours = [0u8; 32];
+    let mut theirs = [0u8; 32];
+    keys::expand_label(secret, label, context, &mut ours[..len]);
+    assert!(exo_hkdf::hkdf_expand(secret, &want, &mut theirs[..len]).is_ok());
+    assert!(ours == theirs);
 }

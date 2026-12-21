@@ -14,6 +14,9 @@ from RattleGenerated.Prelude use List, Some, bit_xor, eqb, inl, inr, ℕ, ◌<�
 from std.Path use sym, ◌∙◌
 
 pub mod Trace
+pub mod Keys
+pub mod Alpn
+pub mod Handshake
 
 pub ruleset default_tactic = (auto)
 

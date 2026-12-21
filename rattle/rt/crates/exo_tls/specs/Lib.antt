@@ -1,9 +1,14 @@
--- The definitions that the contracts of src/ use.
+-- The definitions that the contracts of src/ use. specs/Keys.antt has the cryptography:
+-- HMAC, HKDF and the key schedule.
 
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ⊤, ◌*◌, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌
 from native.List use get_or
 from Rattle.exo_tls_rt.types use state-State, state-Event, state-Check
+from RattleOwnership.References use RefValue
+
+pub mod Keys
+pub from Keys use *
 
 -- Record content types (RFC 8446, section 5.1).
 abbrev pub alert : ℕ
@@ -87,3 +92,8 @@ HasFatal (e ∷ es) = Fatal e ⊎ HasFatal es
 abbrev pub Passed : state-Check → List state-Event → Type 0
 Passed c [] = ⊥
 Passed c (e ∷ es) = (e ≡ state-Event.Verdict c true) ⊎ Passed c es
+
+-- `name` is one of the protocols offered (the client's ALPN list, as `&[&str]`).
+abbrev pub Offered : List (RefValue (List ℕ)) → List ℕ → Type 0
+Offered [] _ = ⊥
+Offered (p ∷ ps) name = (p.now ≡ name) ⊎ Offered ps name

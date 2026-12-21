@@ -1,0 +1,57 @@
+-- The ALPN protocol that the server chooses is one that the client offered.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Alpn ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, true, ℕ, ◌≡◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.exo_tls_rt.crate.needs use
+    wire-encrypted_extensions-loop-entry-init-goal, wire-encrypted_extensions-loop-entry-preserved-goal,
+    wire-encrypted_extensions-returns-clause-offered-goal, wire-offered-returns-then-same-goal
+from Rattle.exo_tls_rt.specs use Offered
+from native.List use get_elem?
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- A protocol at some place of the list is offered.
+pub offered_at : (ps : List (RefValue (List ℕ))) (i : ℕ) (q : RefValue (List ℕ)) (name : List ℕ)
+    → get_elem? ps i ≡ Some q → q.now ≡ name → Offered ps name
+offered_at [] i q name h _ = absurd (none-ne-some q h)
+offered_at (p ∷ ps) zero q name h e = inl (ap (λ r. r.now) (some-injective p q h) ∙ e)
+offered_at (p ∷ ps) (suc i) q name h e = inr (offered_at ps i q name h e)
+
+pub wire-offered-returns-then-same {𝓁} : wire-offered-returns-then-same-goal {𝓁}
+wire-offered-returns-then-same known _ =
+    offered_at known.args.offered.now known.loop-i.i known.element-offered.value known.args.name.now
+        known.element-offered.is
+        (sym known.as_bytes.ensures.same ∙ known.same.ensures.value known.if-same.is)
+
+pub wire-encrypted_extensions-loop-entry-init {𝓁} : wire-encrypted_extensions-loop-entry-init-goal {𝓁}
+wire-encrypted_extensions-loop-entry-init known p h = absurd (none-ne-some p h)
+
+pub wire-encrypted_extensions-loop-entry-preserved {𝓁} : wire-encrypted_extensions-loop-entry-preserved-goal {𝓁}
+wire-encrypted_extensions-loop-entry-preserved known p h =
+    elim known.after-if-kind-eq0.branch
+      [ inl way ↦ known.loop-entry.invariant p (sym way.chosen-is ∙ h)
+      | inr way ↦ elim way.if-kind-eq10.branch
+          [ inl w ↦ known.loop-entry.invariant p (sym w.chosen-is ∙ sym way.chosen-is ∙ h)
+          | inr w ↦
+              let chosen : w.to_vec.result ≡ p =
+                  some-injective _ _ (sym w.chosen-is ∙ sym way.chosen-is ∙ h) in
+              let copy : w.to_vec.result ≡ w.in_ok-name.field-0.now =
+                  equal_clones w.in_ok-name.field-0.now w.to_vec.result w.to_vec.ensures.value in
+              subst (λ q. Offered known.args.alpn.now q) (sym copy ∙ chosen)
+                  (w.offered.ensures.value w.if-not-offered.is)
+          ]
+      ]
+
+pub wire-encrypted_extensions-returns-clause-offered {𝓁} : wire-encrypted_extensions-returns-clause-offered-goal {𝓁}
+wire-encrypted_extensions-returns-clause-offered known p h =
+    known.loop-entry.invariant p (ap (unok known.loop-entry.chosen) h)
