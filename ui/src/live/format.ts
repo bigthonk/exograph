@@ -10,15 +10,28 @@ export function agentName(event: LiveEvent): string {
   return raw.replace(/^(agent|person):/, '');
 }
 
-/** Human or AI from the chain prefix; a second AI slot keeps neighbouring agents apart. */
-export function agentTone(event: LiveEvent): 'ai' | 'human' | 'accent' {
-  const chain = event.chain;
-  const last = chain && chain.length > 0 ? chain[chain.length - 1] : undefined;
-  if (last?.startsWith('person:')) return 'human';
-  const name = agentName(event);
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) hash = (hash + name.charCodeAt(i) * (i + 1)) % 2;
-  return hash === 0 ? 'ai' : 'accent';
+export type AgentTone = 'ai' | 'human' | 'accent';
+
+/**
+ * Each actor's colour in the drawer (spec 8.6: steps named by agent as well as colour):
+ * a person's is the human tone; agents take the two AI tones in turn, in the order
+ * they first appear in `events`, so two agents seen together are told apart.
+ */
+export function agentTones(events: readonly LiveEvent[]): ReadonlyMap<string, AgentTone> {
+  const tones = new Map<string, AgentTone>();
+  let agents = 0;
+  for (const event of events) {
+    const name = agentName(event);
+    if (tones.has(name)) continue;
+    const chain = event.chain;
+    const last = chain && chain.length > 0 ? chain[chain.length - 1] : undefined;
+    if (last?.startsWith('person:')) tones.set(name, 'human');
+    else {
+      tones.set(name, agents % 2 === 0 ? 'ai' : 'accent');
+      agents += 1;
+    }
+  }
+  return tones;
 }
 
 function shortId(id: string): string {

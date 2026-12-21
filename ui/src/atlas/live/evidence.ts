@@ -8,16 +8,19 @@ import { ApiError, type ApiClient } from '../../api/client';
 import type { Link, LinkEnd, NoteLoc } from '../../api/generated';
 import type { LiveEvent } from '../../live/types';
 import type { AtlasPulse, FiringPlace } from '../firing';
+import { isOwnCall } from '../../live/own';
 
 /** At most this many of a write's new lines are traced, one `links` call each. */
 export const EVIDENCE_LINES = 3;
 /** Each line's evidence is asked for at most this many edges. */
 const EVIDENCE_LIMIT = 50;
 /**
- * A write is indexed a moment after it lands, and `links` cannot find the new line until
- * then: it is asked again after each of these waits (about 8s in all), then given up.
+ * A write is indexed a moment after it lands (0.8 to 4.5s seen), and `links` cannot find
+ * the new line until then: it is asked again after each of these waits, about 15s in
+ * all, as long as the Inspector waits for the index after a write (spec 8.4), then given
+ * up.
  */
-export const INDEX_WAITS_MS = [250, 500, 1000, 2000, 4000] as const;
+export const INDEX_WAITS_MS = [250, 500, 1000, 2000, 4000, 7000] as const;
 /**
  * What `links` answers before a new line is indexed: `not_indexed` while its note is not
  * in the index at all (a new note), `not_found` while the note is but the line is not
@@ -126,17 +129,18 @@ function turn(signal: AbortSignal): Promise<(() => void) | null> {
 
 /**
  * Whether a live event is one of the inspector's own line-evidence lookups: a `links`
- * call of the viewer's (`via: "ui"`) on one observation line, as the atlas makes for a
+ * call of the viewer's own (`via: "ui"` with the viewer's chain, `viewer`) on one
+ * observation line, as the atlas makes for a
  * write's trails (and the page for a selected line's evidence). Known by its shape, not
  * by memory, so lookups loaded from history after a reload are known too. The trace
  * may list them under "Show my own calls", but they neither take the drawer's session
  * nor paint, live or replayed.
  */
-export function isEvidenceLookup(event: LiveEvent): boolean {
+export function isEvidenceLookup(event: LiveEvent, viewer?: readonly string[]): boolean {
   const subject = event.subject;
   return (
     event.tool === 'links' &&
-    event.via === 'ui' &&
+    isOwnCall(event, viewer) &&
     subject?.line_id !== undefined &&
     subject.vault !== undefined &&
     subject.note !== undefined

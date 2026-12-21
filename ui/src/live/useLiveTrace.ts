@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isEvidenceLookup } from '../atlas/live/evidence';
 import { publishLiveEvent } from './bus';
 import { agentName, spokenSummary } from './format';
+import { isOwnCall } from './own';
 import { resolveLiveSource } from './source';
 import type { LiveEvent, LiveSource, StreamStatus } from './types';
 
@@ -12,6 +13,9 @@ const ANNOUNCE_MS = 2000;
 const REPLAY_MS = 400;
 const REPLAY_WRITE_MS = 800;
 const MAX_EVENTS = 1000;
+
+/** The viewer's chain, which tells their own calls from anyone else's; unknown is undefined. */
+type Viewer = readonly string[] | undefined;
 
 /** A session the drawer can show: its agent and when its first step kept was. */
 export interface TraceSession {
@@ -48,9 +52,14 @@ export interface LiveTrace {
   retry: () => void;
 }
 
-function visibleOf(events: readonly LiveEvent[], showOwn: boolean, session: string | null) {
+function visibleOf(
+  events: readonly LiveEvent[],
+  showOwn: boolean,
+  session: string | null,
+  viewer: Viewer,
+) {
   return events.filter((event) => {
-    if (!showOwn && event.via === 'ui') return false;
+    if (!showOwn && isOwnCall(event, viewer)) return false;
     if (session && event.session !== session) return false;
     return true;
   });
@@ -111,23 +120,30 @@ function prune(sorted: LiveEvent[], keep: string | null): LiveEvent[] {
 }
 
 /** Whether `events` still hold a step of `session` the drawer can list. */
-function holds(events: readonly LiveEvent[], session: string | null, showOwn: boolean): boolean {
-  return events.some((event) => event.session === session && (showOwn || event.via !== 'ui'));
+function holds(
+  events: readonly LiveEvent[],
+  session: string | null,
+  showOwn: boolean,
+  viewer: Viewer,
+): boolean {
+  return events.some(
+    (event) => event.session === session && (showOwn || !isOwnCall(event, viewer)),
+  );
 }
 
 /**
  * Whether `event` can be the latest session the drawer follows: a call the list shows,
  * and not one of the atlas's evidence lookups, which are listed but never lead.
  */
-function leads(event: LiveEvent, showOwn: boolean): boolean {
-  return (showOwn || event.via !== 'ui') && !isEvidenceLookup(event);
+function leads(event: LiveEvent, showOwn: boolean, viewer: Viewer): boolean {
+  return (showOwn || !isOwnCall(event, viewer)) && !isEvidenceLookup(event, viewer);
 }
 
 function replayDelay(event: LiveEvent): number {
   return event.tool === 'note_append' || event.write ? REPLAY_WRITE_MS : REPLAY_MS;
 }
 
-export function useLiveTrace(injected?: LiveSource): LiveTrace {
+export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]): LiveTrace {
   const [status, setStatus] = useState<StreamStatus>('connecting');
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [replayed, setReplayed] = useState<LiveEvent[] | null>(null);
@@ -143,6 +159,11 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const [gap, setGap] = useState(false);
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
+  // Read by the stream's handler and the callbacks; the render reads `viewer` itself.
+  const viewerRef = useRef(viewer);
+  useEffect(() => {
+    viewerRef.current = viewer;
+  }, [viewer]);
   const showOwnRef = useRef(showOwn);
   const sessionLocked = useRef(false);
   const [sessionChosen, setSessionChosen] = useState(false);
@@ -164,7 +185,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     setSessionChosen(false);
     // Paused, the list stays where it is; resuming moves it to the latest (spec 8.6).
     if (pausedRef.current) return;
-    const latestEvent = [...list].reverse().find((event) => leads(event, own));
+    const latestEvent = [...list].reverse().find((event) => leads(event, own, viewerRef.current));
     setSession(latestEvent ? latestEvent.session : null);
   }, []);
   const opened = useRef(false);
@@ -211,15 +232,17 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           eventsRef.current = next;
           if (remember(known.current, event, next)) setRegistry([...known.current.values()]);
           setEvents(next);
-          const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
+          const hiddenOwn = isOwnCall(event, viewerRef.current) && !showOwnRef.current;
           // The atlas's own evidence lookups are listed with the viewer's calls, but they
           // neither take the drawer's session, nor paint, count or speak.
-          const lookup = isEvidenceLookup(event);
+          const lookup = isEvidenceLookup(event, viewerRef.current);
           if (!hiddenOwn && !lookup) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
               // The latest session is the newest call's, not the last to arrive: history
               // loads after live calls at times.
-              const latestEvent = [...next].reverse().find((e) => leads(e, showOwnRef.current));
+              const latestEvent = [...next]
+                .reverse()
+                .find((e) => leads(e, showOwnRef.current, viewerRef.current));
               setSession(latestEvent ? latestEvent.session : event.session);
             }
             // Once the person chose a session in the drawer, only its calls are steps of
@@ -277,10 +300,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(
-    () => visibleOf(sourceEvents, showOwn, session),
-    [sourceEvents, showOwn, session],
+    () => visibleOf(sourceEvents, showOwn, session, viewer),
+    [sourceEvents, showOwn, session, viewer],
   );
-  const latestVisible = visibleOf(events, showOwn, session);
+  const latestVisible = visibleOf(events, showOwn, session, viewer);
   const latest = latestVisible.length > 0 ? latestVisible[latestVisible.length - 1] : undefined;
 
   const setPaused = useCallback(
@@ -288,7 +311,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       setPausedState(next);
       if (!next) {
         setHeld(0);
-        const latestEvent = [...events].reverse().find((event) => leads(event, showOwn));
+        const latestEvent = [...events]
+          .reverse()
+          .find((event) => leads(event, showOwn, viewerRef.current));
         if (latestEvent && !sessionLocked.current) setSession(latestEvent.session);
       }
     },
@@ -316,7 +341,11 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     (on: boolean) => {
       setShowOwn(on);
       // A chosen session of the viewer's own calls only leaves the list once they hide.
-      if (!on && sessionLocked.current && !holds(eventsRef.current, chosenSession.current, false)) {
+      if (
+        !on &&
+        sessionLocked.current &&
+        !holds(eventsRef.current, chosenSession.current, false, viewerRef.current)
+      ) {
         follow(eventsRef.current, false);
         setAnnouncement('Following the latest session: the chosen one has only your own calls.');
       }
@@ -324,8 +353,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     [follow],
   );
   const sessions = useMemo(
-    () => sessionsOf(registry, visibleOf(events, showOwn, null)),
-    [registry, events, showOwn],
+    () => sessionsOf(registry, visibleOf(events, showOwn, null, viewer)),
+    [registry, events, showOwn, viewer],
   );
 
   const stopReplay = useCallback(() => {
@@ -340,7 +369,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
 
   const replay = useCallback(() => {
     stopReplay();
-    const steps = visibleOf(events, showOwn, session);
+    const steps = visibleOf(events, showOwn, session, viewerRef.current);
     if (steps.length === 0) return;
     replayingRef.current = true;
     setReplaying(true);
@@ -358,7 +387,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       setReplayed((prev) => [...(prev ?? []), step]);
       // Replay redraws the recorded step on the atlas too, without calling the tool.
       // The atlas's own evidence lookups replay in the list, but paint nothing.
-      if (!isEvidenceLookup(step)) {
+      if (!isEvidenceLookup(step, viewerRef.current)) {
         publishLiveEvent(step, { replayed: true });
       }
       i += 1;

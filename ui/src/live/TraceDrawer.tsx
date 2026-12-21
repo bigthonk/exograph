@@ -2,12 +2,19 @@
 // 320px role=log list when open. Newest at the bottom. Pause stops following; replay
 // redraws recorded events 400ms apart (800ms after a write).
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { EmptyState, LoadingState } from '../components/states';
-import { agentName, agentTone, eventSummary, eventTime, handleLine } from './format';
+import {
+  agentName,
+  agentTones,
+  eventSummary,
+  eventTime,
+  handleLine,
+  type AgentTone,
+} from './format';
 import type { LiveEvent } from './types';
 import type { LiveTrace, TraceSession } from './useLiveTrace';
 
@@ -56,7 +63,7 @@ function LostState({ message, onRetry }: { message: string; onRetry: () => void 
   );
 }
 
-const TONE: Record<ReturnType<typeof agentTone>, string> = {
+const TONE: Record<AgentTone, string> = {
   ai: 'bg-author-ai',
   human: 'bg-author-human',
   accent: 'bg-accent',
@@ -64,15 +71,16 @@ const TONE: Record<ReturnType<typeof agentTone>, string> = {
 
 function StepRow({
   event,
+  tone,
   selected,
   onSelect,
 }: {
   event: LiveEvent;
+  tone: AgentTone;
   selected: boolean;
   onSelect: (event: LiveEvent) => void;
 }) {
   const name = agentName(event);
-  const tone = agentTone(event);
   return (
     <li>
       <button
@@ -189,6 +197,8 @@ export function TraceDrawer({
     : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
+  // Every kept call, oldest first: an agent keeps its colour whichever session is shown.
+  const tones = useMemo(() => agentTones(trace.events), [trace.events]);
 
   return (
     <div
@@ -320,6 +330,7 @@ export function TraceDrawer({
                       <StepRow
                         key={key}
                         event={event}
+                        tone={tones.get(agentName(event)) ?? 'ai'}
                         selected={selected === key}
                         onSelect={(next) => {
                           setSelected(`${next.session}-${String(next.seq)}`);

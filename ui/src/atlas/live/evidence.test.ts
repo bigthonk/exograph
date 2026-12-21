@@ -345,6 +345,10 @@ describe('evidence trails', () => {
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
       expect(isEvidenceLookup(lookup)).toBe(true);
+      // With the viewer known, the call must carry their chain: an agent's links call
+      // through the API, on a line, is the agent's, not the inspector's.
+      expect(isEvidenceLookup({ ...lookup, chain: ['person:alice'] }, ['person:alice'])).toBe(true);
+      expect(isEvidenceLookup(lookup, ['person:alice'])).toBe(false);
       // An agent's links call on a line, the viewer's on a whole note, or a read: not.
       const agentCall = finishedCall({
         seq: 21,
