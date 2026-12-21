@@ -63,6 +63,29 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 
   `trimmed` gives `take len out`.
 
+### What the encoder writes: stored blocks
+
+- `specs/Encoder.antt` states what the encoder writes and the claim it must meet.
+  `Deflates content stream` says that `inflate (stream ++ rest) ≡ some (content, rest)`
+  for every `rest`, the claim of Rattle's verified zlib. `stored_stream data` is the
+  stored blocks (RFC 1951 3.2.4) of the data: 65535 bytes a block, the last one final
+  and holding the rest, and one empty final block for empty data. Each block is the
+  header byte (BFINAL, BTYPE 00, zeros up to the byte), LEN and NLEN with the low byte
+  first, then the bytes.
+- `proofs/Stores.antt`, `stored-deflates`: `Bytes data → Deflates data (stored_stream
+  data)`. Each block is one turn of the spec's block loop (`stored-step`), and the turns
+  add the blocks' bytes in order (`stored-loop`).
+- `stored` has `ensures writes { 2 ≤ result → take result out.new ≡ specs.stored_stream
+  data.now }`. Its loop invariant says that what it has written, followed by the blocks
+  of the data it has not reached, is `stored_stream data` (`proofs/StoredCode.antt`).
+  The header bytes are written with one `copy_from_slice` of a 5-byte array, and the
+  bytes with another, so both writes are lent slices (`two-lends`).
+- `deflate` has `ensures stores` and `ensures stored_decodes`: at level 0 a nonzero
+  result is `take result out.new ≡ specs.stored_stream data.now`, and
+  `specs.Deflates data.now (take result out.new)`.
+- A non-final block marked final in the code, and a wrong NLEN in the spec, each made
+  the build fail.
+
 ### Prefix independence
 
 - `proofs/Prefix.antt`, `inflate-prefix`:
@@ -140,9 +163,13 @@ from a literal reading of the RFCs:
 - The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
   their bounds. `deflate` and `compress` are proved to return a nonzero length exactly
   when given the room (when the spec bound fits in a `usize`), and `compress_to_vec` a
-  vector of at least 8 bytes. Nothing is proved about the bytes they write. A round
-  trip, `inflate (deflate data) ≡ data`, is not proved. The differential tests and the
-  round-trip unit tests check it at levels 0 to 9.
+  vector of at least 8 bytes. At level 0, `deflate` is proved to write
+  `specs.stored_stream`, which decodes to the data (see above). At any level above 0
+  it may write one block with the fixed codes instead, and nothing is proved yet about
+  what it writes at those levels (the fixed block or the stored fallback); `compress`
+  and `compress_to_vec` have no round-trip clause yet. By reading the code, the encoder
+  never writes dynamic blocks. The round-trip unit tests check the round trip at
+  levels 0 to 10, and the differential tests at levels 0, 1, 3, 6 and 9.
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
   spec here is adapted from that example's spec, but this crate does not depend on the
   example (see Library gaps).

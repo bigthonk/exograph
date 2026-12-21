@@ -9,7 +9,9 @@ pub mod Codes
 pub mod Tables
 pub mod Deflate
 pub mod Zlib
+pub mod Encoder
 pub mod Claims
 pub from Bounds use *
 pub from Checksum use *
 pub from Claims use *
+pub from Encoder use *

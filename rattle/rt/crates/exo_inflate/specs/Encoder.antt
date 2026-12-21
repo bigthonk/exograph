@@ -1,0 +1,36 @@
+-- What the encoders write (RFC 1951), and the claim that a stream decodes to its input.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.exo_inflate_rt.specs.Deflate use inflate
+from Rattle.exo_inflate_rt.specs.Parser use if◌then◌else◌, ◌≤?◌
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- `stream` is a deflate stream for `content`, whatever bytes follow it. This is the claim
+-- of Rattle's verified zlib (examples/zlib/common/specs/Claims.antt).
+abbrev pub Deflates : (content stream : List ℕ) → Type 0
+Deflates content stream = (rest : List ℕ) → inflate (stream ++ rest) ≡ some (content, rest)
+
+-- ---- stored blocks (3.2.4)
+
+-- One stored block of `chunk`, at most 65535 bytes: the header byte (BFINAL is `final`,
+-- BTYPE is 00, and the rest of the byte is zero), LEN and NLEN with the low byte first,
+-- then the bytes.
+abbrev pub stored_block : ℕ → List ℕ → List ℕ
+stored_block final chunk =
+    final ∷ length chunk % 256 ∷ length chunk / 256
+      ∷ (65535 - length chunk) % 256 ∷ (65535 - length chunk) / 256 ∷ chunk
+
+-- The input in blocks of 65535 bytes, the last one final and holding the rest. `fuel` is
+-- at least the length of the input.
+unfoldable pub stored_from : ℕ → List ℕ → List ℕ
+stored_from zero input = stored_block 1 input
+stored_from (suc fuel) input =
+    if length input ≤? 65535 then stored_block 1 input
+    else stored_block 0 (take 65535 input) ++ stored_from fuel (drop 65535 input)
+
+-- What `stored` writes: empty input is one empty final block.
+abbrev pub stored_stream : List ℕ → List ℕ
+stored_stream input = stored_from (length input) input
