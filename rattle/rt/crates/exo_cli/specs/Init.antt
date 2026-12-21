@@ -1,0 +1,44 @@
+-- The decisions of `exograph init` (src/init_plan.rt): the person an existing root is
+-- used as, and when a client makes `init` fail.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.types use option-Option, result-Result
+from Rattle.exo_cli_rt.types use
+    AlreadyThere, Failed, NotFound, NotListed, Registered, Unclear, clients-Outcome, init_plan-ClientRow,
+    init_plan-NoPerson
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Some, [], cond, false, not, true, ◌&&◌, ◌||◌, ◌∷◌
+from Rattle.exo_cli_rt.specs.Parse use Text, contains_name
+
+-- Without `--name`: the person named after the login name, when the root lists it.
+abbrev pub by_login : List Text → option-Option Text → result-Result Text init_plan-NoPerson
+by_login people (Some login) = cond (contains_name people login) (Ok login) (Err Unclear)
+by_login _ None = Err Unclear
+
+-- Without `--name`: the root's only person, else `by_login`.
+abbrev pub without_name : List Text → option-Option Text → result-Result Text init_plan-NoPerson
+without_name (only ∷ []) _ = Ok only
+without_name people login = by_login people login
+
+-- `--name` when the root lists it; without `--name`, `without_name`.
+abbrev pub choose_person :
+    List Text → option-Option Text → option-Option Text → result-Result Text init_plan-NoPerson
+choose_person people (Some name) _ = cond (contains_name people name) (Ok name) (Err NotListed)
+choose_person people None login = without_name people login
+
+-- A client makes `init` fail when registering failed, or when it was named with
+-- `--client` and is not on this machine.
+abbrev pub outcome_fails : Bool → clients-Outcome → Bool
+outcome_fails _ (Registered _) = false
+outcome_fails _ (AlreadyThere _) = false
+outcome_fails named NotFound = named
+outcome_fails _ (Failed _) = true
+
+abbrev pub rows_fail : Bool → List init_plan-ClientRow → Bool
+rows_fail _ [] = false
+rows_fail named (row ∷ rest) = outcome_fails named row.outcome || rows_fail named rest
+
+-- None of the first `i` rows fails.
+abbrev pub rows_pass_before : Bool → List init_plan-ClientRow → ℕ → Bool
+rows_pass_before _ [] _ = true
+rows_pass_before _ (_ ∷ _) zero = true
+rows_pass_before named (row ∷ rest) (suc i) = not (outcome_fails named row.outcome) && rows_pass_before named rest i

@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Init ⦃this_target : ThisTarget⦄ where
+
+-- `rows_fail` against the search loop in src/init_plan.rt: a row that fails makes the
+-- list fail, a row that passes keeps `rows_pass_before` true one place further, and a
+-- list whose every row passes does not fail.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.exo_cli_rt.specs.Init use outcome_fails, rows_fail, rows_pass_before
+from Rattle.exo_cli_rt.types use init_plan-ClientRow
+from RattleGenerated.Prelude use Bool, List, [], false, true, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use refl
+
+pub found_fail :
+    (named : Bool) (rows : List init_plan-ClientRow) (i : ℕ) (row : init_plan-ClientRow)
+    → get_elem? rows i ≡ some row
+    → outcome_fails named row.outcome ≡ true
+    → rows_fail named rows ≡ true
+found_fail _ [] _ _ found _ = absurd (grind only found)
+found_fail named (head ∷ rest) zero row found hit =
+    let same : head ≡ row = grind only found in
+    let head_fails : outcome_fails named head.outcome ≡ true = rw same hit in
+    grind only head_fails
+found_fail named (head ∷ rest) (suc i) row found hit =
+    let later : rows_fail named rest ≡ true = found_fail named rest i row found hit in
+    grind only later
+
+pub pass_step :
+    (named : Bool) (rows : List init_plan-ClientRow) (i : ℕ) (row : init_plan-ClientRow)
+    → get_elem? rows i ≡ some row
+    → rows_pass_before named rows i ≡ true
+    → outcome_fails named row.outcome ≡ false
+    → rows_pass_before named rows (suc i) ≡ true
+pass_step _ [] _ _ found _ _ = absurd (grind only found)
+pass_step named (head ∷ _) zero row found _ passed =
+    let same : head ≡ row = grind only found in
+    let head_passes : outcome_fails named head.outcome ≡ false = rw same passed in
+    grind only head_passes
+pass_step named (_ ∷ rest) (suc i) row found earlier passed =
+    let kept : rows_pass_before named rest (suc i) ≡ true =
+      pass_step named rest i row found (grind only earlier) passed in
+    grind only (earlier, kept)
+
+pub pass_all :
+    (named : Bool) (rows : List init_plan-ClientRow) (i : ℕ)
+    → length rows ≤ i
+    → rows_pass_before named rows i ≡ true
+    → rows_fail named rows ≡ false
+pass_all _ [] _ _ _ = refl
+pass_all _ (_ ∷ _) zero past _ = absurd (grind only past)
+pass_all named (head ∷ rest) (suc i) past passed =
+    let head_passes : outcome_fails named head.outcome ≡ false = grind only passed in
+    let rest_passes : rows_pass_before named rest i ≡ true = grind only passed in
+    let rest_past : length rest ≤ i = grind only past in
+    let later : rows_fail named rest ≡ false = pass_all named rest i rest_past rest_passes in
+    grind only (head_passes, later)

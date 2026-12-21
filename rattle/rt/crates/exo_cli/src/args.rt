@@ -368,7 +368,7 @@ fn no_value(flag: &str, inline: &Option<String>) -> Result<(), String>
 }
 
 #[total]
-fn client_names() -> String
+pub(crate) fn client_names() -> String
     ensures { result ≡ specs.client_names }
 {
     let mut names = String::new();
@@ -384,7 +384,7 @@ fn client_names() -> String
 }
 
 #[total]
-fn contains_name(names: &[String], want: &str) -> bool
+pub(crate) fn contains_name(names: &[String], want: &str) -> bool
     ensures { result ≡ specs.contains_name names.now want.now }
 {
     let mut i = 0;
