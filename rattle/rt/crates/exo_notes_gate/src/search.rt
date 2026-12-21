@@ -21,6 +21,7 @@ use crate::links::{group_keys, line_text};
 use crate::msg::push_debug;
 use crate::out::{AuthorOut, By, Group, Hit, name_of};
 use crate::read::text_of;
+ghost { use Rattle.core.specs.Sequences.Slice as slice };
 
 /// The most hits one search ranks; past this many the scan stops.
 pub const MAX_RANKED_HITS: usize = 100_000;
@@ -900,6 +901,12 @@ fn hit_text(gate: &Gate, note: VNote, line: u32, detailed: bool) -> Option<Vec<V
 /// note's own vault.
 fn hit_by(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<By>
     ensures { specs.ByOf gate.now result }
+    ensures row {
+        (b : _) → result ≡ Some b
+        → (a : _) × slice.HasAt (specs.parts gate.now).authors obs.now.author a
+          × ((r : _) × slice.HasAt (specs.parts gate.now).notes note.id r × (a.vault ≡ r.vault))
+          × (b.actor ≡ specs.string (specs.parts gate.now) a.actor) × (b.kind ≡ specs.kind_col a.kind)
+    }
 {
     let row = gate.author(note, obs)?;
     let a = author_out(gate, &row);

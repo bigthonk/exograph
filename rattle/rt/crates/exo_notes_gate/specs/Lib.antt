@@ -19,6 +19,7 @@ from Rattle.exo_notes_gate_rt.types use out-LinkEnd as LinkEnd, out-CodeLoc as C
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_notes_rt.specs.Strings use at, lex_lt
 from Rattle.exo_notes_rt.specs.Bytes use fnv
+from Rattle.exo_notes_rt.specs.Codes use below, zero_or_below
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
 from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
 use Rattle.exo_access_rt.types as access_types
@@ -303,9 +304,29 @@ Canonical c r = (r ≡ c) ⊎ (r ≡ supersedes_bytes)
 abbrev pub Within : List ℕ → List ℕ → Type 0
 Within s x = (a : List ℕ) × (b : List ℕ) × (s ≡ a ++ x ++ b)
 
+-- The value of a code column, as the reference reads it (`codes.below` and
+-- `unwrap_or`): the enum with that code, or `d` for a code that names none. Contracts
+-- see each small enum as its code.
+abbrev pub code_or : Option ℕ → ℕ → ℕ
+code_or None d = d
+code_or (Some c) d = c
+
+-- An author kind column: `unknown` (3) for a code that names none.
+abbrev pub kind_col : ℕ → ℕ
+kind_col code = code_or (below 4 code) 3
+
+-- A trust column: none for 0, and for a code that names no trust.
+abbrev pub trust_col : ℕ → Option ℕ
+trust_col code = elim (zero_or_below 3 code) [
+    | Some t ↦ t
+    | None ↦ None
+  ]
+
 -- What is claimed of an author an answer gives: its id, actor, model and harness are
 -- the columns of the author row, and each identity of its chain, and each agent and
--- owner of its owners, is a run of the row's chain or owners string.
+-- owner of its owners, is a run of the row's chain or owners string; its kind,
+-- identity trust, model and harness trust and origin are the row's codes (`local`
+-- and `implicit`, 1, for an identity trust and an origin code that names none).
 abbrev pub AuthorCols : Parts → AuthorRow → AuthorOut → Type 0
 AuthorCols p r a =
     (a.id ≡ string p r.id) × (a.actor ≡ string p r.actor)
@@ -313,6 +334,10 @@ AuthorCols p r a =
     × ((h : List ℕ) → a.harness ≡ Some h → h ≡ string p r.harness)
     × all (λ c. Within (string p r.chain) c) a.chain
     × all (λ q. Within (string p r.owners) q.0 × Within (string p r.owners) q.1) a.owners
+    × (a.kind ≡ kind_col r.kind)
+    × (a.identity_trust ≡ code_or (below 2 r.identity_trust) 1)
+    × (a.model_trust ≡ trust_col r.model_trust) × (a.harness_trust ≡ trust_col r.harness_trust)
+    × (a.origin ≡ code_or (below 2 r.origin) 1)
 
 -- An author an answer gives: the columns of an author row whose vault the gate's reach
 -- reads.
@@ -409,11 +434,13 @@ NameOf g name = (n : List ℕ) → name ≡ Some n → (k : RelRow) × RelSeen g
 abbrev pub AnchorOpt : Gate → Option AnchorAt → Type 0
 AnchorOpt g a = (x : AnchorAt) → a ≡ Some x → AnchorOf g x
 
--- A link's author: the actor of an author row of a vault the gate shows.
+-- A link's or a hit's author: the actor and the kind of one author row of a vault the
+-- gate shows.
 abbrev pub ByOf : Gate → Option By → Type 0
 ByOf g b =
     (x : By) → b ≡ Some x
-    → (r : AuthorRow) × In (parts g).authors r × Visible g r.vault × (x.actor ≡ string (parts g) r.actor)
+    → (r : AuthorRow) × In (parts g).authors r × Visible g r.vault
+      × (x.actor ≡ string (parts g) r.actor) × (x.kind ≡ kind_col r.kind)
 
 -- A link a query answers with: it starts at a place the gate shows, of a note; ends at
 -- one or in code (an anchor's in its repository and at its path); and its name,

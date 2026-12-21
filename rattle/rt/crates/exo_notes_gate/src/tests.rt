@@ -147,14 +147,15 @@ fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
         out.push(("team/platform", String::from(rel), format!("---\ntitle: {title}\n---\n# {title}\n").into_bytes()));
     }
     // An author whose chain has three agents: the index holds its owners in chain order,
-    // which the answer sorts. And a line by it.
+    // which the answer sorts. And a line by it. It is the only author of the root with a
+    // `credential` identity trust and the kind `mixed`.
     let mut owners = std::collections::BTreeMap::new();
     owners.insert(String::from("agent:zeta"), String::from("person:sam"));
     owners.insert(String::from("agent:beta"), String::from("person:lee"));
     owners.insert(String::from("agent:alpha"), String::from("person:pat"));
     let mut author = exo_write::Author {
         id: String::new(),
-        kind: exo_write::AuthorKind::Ai,
+        kind: exo_write::AuthorKind::Mixed,
         actor: String::from("agent:alpha"),
         chain: vec![
             String::from("person:sam"),
@@ -848,6 +849,7 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
     let snapshot = twin_snapshot(&bytes, &docs);
     let mut by_id = 0;
     let mut lines_by = 0;
+    let mut codes = 0;
     for chain in ["person:alex", "person:bob", "person:carol > agent:ops-bot"] {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -883,7 +885,8 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                         let a = gate.author_by_id(*n, &moved).map(|a| author_text(&a));
                         let a_rs = n_rs.author_by_id(&moved_rs).map(author_text_rs);
                         assert_eq!(a, a_rs, "{chain} {k}");
-                        // `line_by` is the twin's: the actor and kind of that row.
+                        // `line_by` is the twin's: the actor and kind of that row. (The twin's
+                        // `line_by` is crate-private, so its reads are copied here.)
                         let by = crate::lines::line_by(&gate, *n, &moved)
                             .map(|b| format!("{} {}", text(&b.actor), exo_notes_rt::codes::kind_code(b.kind)));
                         let by_rs = n_rs.author_by_id(&moved_rs).map(|a| {
@@ -894,12 +897,52 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                         if by.is_some() {
                             lines_by += 1;
                         }
+                        // The row with codes that name no variant (or other ones), as a
+                        // corrupt index could hold them: `author_out` reads each as the
+                        // twin's does, `unwrap_or` and all (the twin's `author_out` is
+                        // crate-private too, so its reads are copied from `exo_notes::rows`).
+                        if let Some(row) = gate.author_by_id(*n, &moved) {
+                            for bad in [0u8, 1, 2, 3, 4, 9, 253, 254, 255] {
+                                let mut m = row;
+                                // A different code in each column, so that one read from another
+                                // column would show.
+                                let [kind, identity, model, harness, origin] =
+                                    [bad, bad.wrapping_add(1), bad.wrapping_add(2), bad.wrapping_add(3), bad.wrapping_add(4)];
+                                m.kind = kind;
+                                m.identity_trust = identity;
+                                m.model_trust = model;
+                                m.harness_trust = harness;
+                                m.origin = origin;
+                                let a = crate::lines::author_out(&gate, &m);
+                                let got = (
+                                    exo_notes_rt::codes::kind_code(a.kind),
+                                    exo_notes_rt::codes::identity_trust_code(a.identity_trust),
+                                    exo_notes_rt::codes::trust_code(a.model_trust),
+                                    exo_notes_rt::codes::trust_code(a.harness_trust),
+                                    exo_notes_rt::codes::origin_code(a.origin),
+                                );
+                                let trust = |c: u8| exo_notes::rows::trust_code(exo_notes::rows::trust_of(c).unwrap_or(None));
+                                let want = (
+                                    exo_notes::rows::kind_code(exo_notes::rows::kind_of(kind).unwrap_or(exo_write::AuthorKind::Unknown)),
+                                    exo_notes::rows::identity_trust_code(
+                                        exo_notes::rows::identity_trust_of(identity).unwrap_or(exo_access::IdentityTrust::Local),
+                                    ),
+                                    trust(model),
+                                    trust(harness),
+                                    exo_notes::rows::origin_code(
+                                        exo_notes::rows::origin_of(origin).unwrap_or(exo_write::AuthorOrigin::Implicit),
+                                    ),
+                                );
+                                assert_eq!(got, want, "{chain} {k} {bad}");
+                                codes += 1;
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    assert!(by_id >= 2 && lines_by > 0, "{by_id} {lines_by}");
+    assert!(by_id >= 2 && lines_by > 0 && codes > 0, "{by_id} {lines_by} {codes}");
 }
 
 #[test]
