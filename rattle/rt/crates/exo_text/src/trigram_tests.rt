@@ -2,7 +2,9 @@
 //! The tests of `trigram.rt`, ported from //rust/crates/exo_text/src/trigram.rs. They are
 //! in Rattle's Rust dialect, where a failed assertion panics.
 
+use crate::fold::{fold_char, fold_str};
 use crate::trigram::*;
+use std::collections::BTreeSet;
 
 pub(crate) fn tri(s: &str) -> TrigramQuery {
     TrigramQuery::Tri(s.to_string())

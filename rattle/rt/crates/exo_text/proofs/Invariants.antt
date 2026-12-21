@@ -10,7 +10,7 @@ from Rattle.exo_text_rt.crate.given use
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
     digits-read_number-given, trigram-impl-TrigramQuery-literal-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
-    trigram-impl-TrigramQuery-accepts_at-size-type
+    trigram-impl-TrigramQuery-accepts_at-size-type, rank-corpus_of-given, rank-file_weight-given, rank-rank-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Store use decimal
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
@@ -235,4 +235,33 @@ trigram-impl-TrigramQuery-limited = record {
   loop-i = λ now. (length now.picked ≡ now.n) × (now.count ≤ now.i);
   loop-tri = λ now. now.i + length now.tri-iterator ≡ length now.picked;
   loop-part-2 = λ now. ⊤;
+}
+
+-- Ranking's loops need no invariant beyond the facts of their types; each walks a list
+-- to its end.
+abbrev pub rank-corpus_of {𝓁} : rank-corpus_of-given {𝓁, _}
+rank-corpus_of = record {
+  loop-search = λ now. ⊤;
+  loop-search-2 = λ now. ⊤;
+  loop-file = λ now. ⊤;
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.term_lines - now.t;
+  loop-n = λ now. ⊤;
+}
+
+abbrev pub rank-file_weight {𝓁} : rank-file_weight-given {𝓁, _}
+rank-file_weight = record {
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.file.term_lines - now.t;
+}
+
+abbrev pub rank-rank {𝓁} : rank-rank-given {𝓁, _}
+rank-rank = record {
+  loop-s = λ now. ⊤;
+  loop-s-measure = λ now. length now.searches - now.s;
+  loop-f = λ now. ⊤;
+  loop-f-measure = λ now. length now.search.files - now.f;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.file.lines - now.i;
+  loop-line = λ now. ⊤;
 }
