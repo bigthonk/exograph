@@ -9,18 +9,21 @@
 //!    checks each tool makes on its arguments alone (`request.rt`). It reads nothing
 //!    but the arguments and returns a typed [`request::Request`], whose types carry
 //!    the argument ranges as invariants, or the twin's error.
-//! 2. An [`Executor`] (unconfined): what reads the index and the vault. It only ever
+//! 2. An [`Executor`]: what reads the index and the vault, the IO shell. It only ever
 //!    sees a call that stage 1 accepted, since [`run`] has no other way to reach it.
-//!    The executor is the twin's index layer (`store`, `sync`, the sibling crates),
-//!    which issue #10 leaves in the Rust-dialect crates.
+//!    Its values are `exo_json_rt`'s and its errors `exo_mcp_rt`'s. The executor is
+//!    the twin's index layer (`store`, `sync`, the sibling crates), which issue #10
+//!    leaves in the Rust-dialect crates, so the impl that wraps it is `#[unconfined]`
+//!    and `#[partial]`. Nothing in this crate is, but [`run`] does what its executor
+//!    does.
 //! 3. [`fit::finish`] (total): keys sorted, the answer cut to the contract's cap and
 //!    printed. [`run`] returns that text, or an error answer's text, and either is
 //!    at most `ANSWER_MAX_BYTES` bytes.
 //!
 //! What the tools share and is pure is here too: cursors (`cursor.rt`), pages
-//! (`page.rt`) and the plan of a search (`plan.rt`). The shell at the end of this
-//! file converts between `exo_json` values and this crate's arena, and is
-//! unconfined, since `exo_json` is a Rust-dialect crate.
+//! (`page.rt`) and the plan of a search (`plan.rt`). The end of this file converts
+//! between `exo_json_rt` values and this crate's arena, and reads a cursor with
+//! `exo_json_rt` and `exo_hash_rt`; all of it is total.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -114,31 +117,31 @@ pub fn sort_all(doc: &mut Doc, at: usize, depth: usize) {
 /// What reads the index for a validated call: stage 2.
 pub trait Executor {
     /// Answers `tool` for a call that passed [`handle`]: `validated` holds the
-    /// arguments with their defaults, `given` the arguments as written. Each impl
-    /// says it is `#[unconfined]` and `#[partial]`: it reads the index.
-    #[unconfined]
+    /// arguments with their defaults, `given` the arguments as written. An impl that
+    /// reads the index marks its method `#[unconfined]` and `#[partial]`; the code
+    /// here is total relative to it.
     fn execute(
         &mut self,
         tool: &str,
-        validated: &exo_json::Map,
-        given: &exo_json::Map,
+        validated: &exo_json_rt::Map,
+        given: &exo_json_rt::Map,
         request: &Request,
-    ) -> Result<exo_json::Value, exo_mcp::ToolError>;
+    ) -> Result<exo_json_rt::Value, exo_mcp_rt::ToolError>;
 }
 
 /// One call through the three stages, as the JSON text that leaves: `Ok` holds the
 /// answer, `Err` the error answer. `None` for a tool that is not one of the eight.
 /// The executor runs only for a call that [`handle`] accepted. Either text is at most
 /// `ANSWER_MAX_BYTES` bytes: an answer is [`fit::finish`]'s, an error answer is
-/// [`ToolError::to_text`]'s, or the executor's as `exo_mcp` prints it, through
-/// [`error::capped`].
-#[unconfined]
-#[partial]
+/// [`ToolError::to_text`]'s, or the executor's as `exo_mcp_rt` prints it
+/// ([`error::executor_text`]). Proved total and confined relative to the trait's
+/// signature: an impl that reads the index makes the call do IO and may keep it from
+/// returning, and when it returns, the bound holds.
 pub fn run<E: Executor>(
     executor: &mut E,
     catalog: &Catalog,
     tool: &str,
-    arguments: &exo_json::Map,
+    arguments: &exo_json_rt::Map,
 ) -> Option<Result<String, String>>
     ensures answer { (text : List ℕ) → result ≡ Some (Ok text) → length text ≤ 262144 }
     ensures error { (text : List ℕ) → result ≡ Some (Err text) → length text ≤ 262144 }
@@ -151,12 +154,12 @@ pub fn run<E: Executor>(
         None => return None,
     };
     let map = match to_value(&validated.args, validated.at, 0) {
-        exo_json::Value::Object(map) => map,
+        exo_json_rt::Value::Object(map) => map,
         _ => return Some(Err(ToolError::internal("validated arguments are not an object").to_text())),
     };
     let answer = match executor.execute(tool, &map, arguments, &validated.request) {
         Ok(answer) => answer,
-        Err(e) => return Some(Err(error::capped(exo_json::to_string(&e.to_json())))),
+        Err(e) => return Some(Err(error::executor_text(&e))),
     };
     let mut doc = Doc::new();
     let root = from_value(&answer, &mut doc, 0);
@@ -168,119 +171,116 @@ pub fn run<E: Executor>(
 }
 
 // ---------------------------------------------------------------------------
-// The shell: exo_json values and this crate's arena
+// Between exo_json_rt values and this crate's arena
 // ---------------------------------------------------------------------------
 
-/// The arena node of an `exo_json` value, appended to `doc` with its members first.
+/// The arena node of an `exo_json_rt` value, appended to `doc` with its members first.
 /// Below `MAX_DEPTH` levels a value is `null`; no stage reads that deep.
-#[unconfined]
-#[partial]
-pub fn from_value(value: &exo_json::Value, doc: &mut Doc, depth: usize) -> usize {
+pub fn from_value(value: &exo_json_rt::Value, doc: &mut Doc, depth: usize) -> usize {
     if depth >= MAX_DEPTH {
         return doc.push(Node::Null);
     }
     match value {
-        exo_json::Value::Null => doc.push(Node::Null),
-        exo_json::Value::Bool(flag) => doc.push(Node::Bool(*flag)),
-        exo_json::Value::Number(number) => {
+        exo_json_rt::Value::Null => doc.push(Node::Null),
+        exo_json_rt::Value::Bool(flag) => doc.push(Node::Bool(*flag)),
+        exo_json_rt::Value::Number(number) => {
             let node = match number.as_u64() {
                 Some(n) => Node::Pos(n),
                 None => match number.as_i64() {
                     Some(n) => Node::Neg(n),
-                    None => Node::Float(number.as_f64().to_bits(), exo_json::to_string(value)),
+                    None => Node::Float(number.as_f64().to_bits(), exo_json_rt::to_string(value)),
                 },
             };
             doc.push(node)
         }
-        exo_json::Value::String(text) => doc.push(Node::Str(text.clone())),
-        exo_json::Value::Array(items) => {
+        exo_json_rt::Value::String(text) => doc.push(Node::Str(text.clone())),
+        exo_json_rt::Value::Array(items) => {
             let mut children: Vec<usize> = Vec::new();
             for item in items.iter() {
                 children.push(from_value(item, doc, depth + 1));
             }
             doc.push(Node::Arr(children))
         }
-        exo_json::Value::Object(map) => {
+        exo_json_rt::Value::Object(map) => {
             let mut members: Vec<(String, usize)> = Vec::new();
-            for entry in map.entries().iter() {
-                let child = from_value(&entry.1, doc, depth + 1);
-                members.push((entry.0.clone(), child));
+            for i in 0..map.len() {
+                match map.entry(i) {
+                    Some((key, item)) => {
+                        let child = from_value(item, doc, depth + 1);
+                        members.push((String::from(key), child));
+                    }
+                    None => {}
+                }
             }
             doc.push(Node::Obj(members))
         }
     }
 }
 
-/// The arena node of an `exo_json` object.
-#[unconfined]
-#[partial]
-pub fn from_map(map: &exo_json::Map, doc: &mut Doc) -> usize {
+/// The arena node of an `exo_json_rt` object.
+pub fn from_map(map: &exo_json_rt::Map, doc: &mut Doc) -> usize {
     let mut members: Vec<(String, usize)> = Vec::new();
-    for entry in map.entries().iter() {
-        let child = from_value(&entry.1, doc, 1);
-        members.push((entry.0.clone(), child));
+    for i in 0..map.len() {
+        match map.entry(i) {
+            Some((key, item)) => {
+                let child = from_value(item, doc, 1);
+                members.push((String::from(key), child));
+            }
+            None => {}
+        }
     }
     doc.push(Node::Obj(members))
 }
 
-/// The `exo_json` value of the node `at` of `doc`.
-#[unconfined]
-#[partial]
-pub fn to_value(doc: &Doc, at: usize, depth: usize) -> exo_json::Value {
+/// The `exo_json_rt` value of the node `at` of `doc`.
+pub fn to_value(doc: &Doc, at: usize, depth: usize) -> exo_json_rt::Value {
     if depth >= MAX_DEPTH {
-        return exo_json::Value::Null;
+        return exo_json_rt::Value::Null;
     }
     match doc.node(at) {
-        None => exo_json::Value::Null,
-        Some(Node::Null) => exo_json::Value::Null,
-        Some(Node::Bool(flag)) => exo_json::Value::Bool(*flag),
-        Some(Node::Pos(n)) => exo_json::Value::from(*n),
-        Some(Node::Neg(n)) => exo_json::Value::from(*n),
-        Some(Node::Float(bits, _)) => match exo_json::Number::from_f64(f64::from_bits(*bits)) {
-            Some(number) => exo_json::Value::Number(number),
-            None => exo_json::Value::Null,
+        None => exo_json_rt::Value::Null,
+        Some(Node::Null) => exo_json_rt::Value::Null,
+        Some(Node::Bool(flag)) => exo_json_rt::Value::Bool(*flag),
+        Some(Node::Pos(n)) => exo_json_rt::Value::from(*n),
+        Some(Node::Neg(n)) => exo_json_rt::Value::from(*n),
+        Some(Node::Float(bits, _)) => match exo_json_rt::Number::from_f64(f64::from_bits(*bits)) {
+            Some(number) => exo_json_rt::Value::Number(number),
+            None => exo_json_rt::Value::Null,
         },
-        Some(Node::Str(text)) => exo_json::Value::String(text.clone()),
+        Some(Node::Str(text)) => exo_json_rt::Value::String(text.clone()),
         Some(Node::Arr(items)) => {
-            let mut out: Vec<exo_json::Value> = Vec::new();
+            let mut out: Vec<exo_json_rt::Value> = Vec::new();
             for item in items.iter() {
                 out.push(to_value(doc, *item, depth + 1));
             }
-            exo_json::Value::Array(out)
+            exo_json_rt::Value::Array(out)
         }
         Some(Node::Obj(members)) => {
-            let mut entries: Vec<(String, exo_json::Value)> = Vec::new();
+            let mut entries: Vec<(String, exo_json_rt::Value)> = Vec::new();
             for member in members.iter() {
                 entries.push((member.0.clone(), to_value(doc, member.1, depth + 1)));
             }
-            exo_json::Value::Object(exo_json::Map::from_entries(entries))
+            exo_json_rt::Value::Object(exo_json_rt::Map::from_entries(entries))
         }
     }
 }
 
-/// A native error as `exo_mcp`'s.
-#[unconfined]
-#[partial]
-pub fn to_mcp(error: &ToolError) -> exo_mcp::ToolError {
-    let mut out = exo_mcp::ToolError::new(error.code.as_str(), error.message.as_str());
+/// A native error as `exo_mcp_rt`'s.
+pub fn to_mcp(error: &ToolError) -> exo_mcp_rt::ToolError {
+    let out = exo_mcp_rt::ToolError::new(error.code.as_str(), error.message.as_str());
     match &error.field {
-        Some(field) => out = out.with("field", exo_json::Value::from(field.as_str())),
-        None => {}
+        Some(field) => out.with("field", exo_json_rt::Value::from(field.as_str())),
+        None => out,
     }
-    out
 }
 
 /// The first 16 hex digits of the SHA-256 of `bytes`: a digest of a cursor's scope.
-#[unconfined]
-#[partial]
 pub fn digest(bytes: &[u8]) -> String {
-    exo_hash::sha256_hex_prefix(bytes, 16)
+    exo_hash_rt::sha256_hex_prefix(bytes, 16)
 }
 
 /// The scope of a cursor: the tool, its validated arguments (the node `at` of
 /// `args`) and the indexed heads.
-#[unconfined]
-#[partial]
 pub fn cursor_scope(tool: &str, args: &Doc, at: usize, heads: &Vec<cursor::HeadKey>) -> cursor::CursorScope {
     cursor::CursorScope {
         tool: String::from(tool),
@@ -289,13 +289,11 @@ pub fn cursor_scope(tool: &str, args: &Doc, at: usize, heads: &Vec<cursor::HeadK
     }
 }
 
-/// Reads a presented cursor in `scope`: base64url (total), its JSON (`exo_json`),
-/// then the checks (total).
-#[unconfined]
-#[partial]
+/// Reads a presented cursor in `scope`: base64url, its JSON (`exo_json_rt`), then the
+/// checks.
 pub fn decode_cursor(scope: &cursor::CursorScope, text: &str) -> Result<cursor::Position, ToolError> {
     let parsed = match cursor::base64url_decode(text) {
-        Some(bytes) => match exo_json::parse_bytes(bytes.as_slice()) {
+        Some(bytes) => match exo_json_rt::parse_bytes(bytes.as_slice()) {
             Ok(value) => {
                 let mut doc = Doc::new();
                 let at = from_value(&value, &mut doc, 0);

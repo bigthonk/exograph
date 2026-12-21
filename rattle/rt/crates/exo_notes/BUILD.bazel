@@ -7,16 +7,20 @@ rattle_library(
     name = "exo_notes_rt",
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_vault",
-        "//rust/crates/exo_write",
+        "//rt/crates/exo_access:exo_access_rt",
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_vault:exo_vault_rt",
+        "//rt/crates/exo_write:exo_write_rt",
     ],
     # The differential tests in src/differential.rt call the twin, and build its indexes
     # with an organisation and a configuration from its own dependencies.
     test_deps = [
+        "//rust/crates/exo_access",
+        "//rust/crates/exo_hash",
         "//rust/crates/exo_notes",
         "//rust/crates/exo_text",
+        "//rust/crates/exo_vault",
+        "//rust/crates/exo_write",
     ],
     visibility = ["//visibility:public"],
 )

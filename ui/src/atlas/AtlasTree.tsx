@@ -1,6 +1,12 @@
 // The tree "Vaults you can read": the atlas's focus target (design spec 7, 11). Roving
 // tabindex: one row is a tab stop; arrows, Home and End move; Right and Left open and
 // close; Enter opens a note in the Inspector; Shift+arrows pan the map instead.
+//
+// The rows are one flat list: each states its level, position and set size, rather
+// than holding its children in a nested group. A row's name then contains exactly what
+// it shows (WCAG 2.5.3 Label in Name): nested, an open row's text would take in every
+// row under it. A space separates a row's visible parts, so "org" and "3" read as two
+// words.
 
 import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
@@ -139,7 +145,6 @@ export function AtlasTree(props: AtlasTreeProps) {
   };
 
   const render = (row: TreeRow): ReactNode => {
-    const kids = children.get(row.id) ?? [];
     const selected = row.kind === 'note' && row.key === props.selectedKey;
     const description = props.describe(row);
     const descriptionId = description ? `atlas-desc-${index.get(row.id) ?? 0}` : undefined;
@@ -228,11 +233,13 @@ export function AtlasTree(props: AtlasTreeProps) {
             }`}
           >
             {row.text}
-          </span>
+          </span>{' '}
           {row.unloaded || row.partOf !== undefined ? (
-            <span aria-hidden="true" className="shrink-0 text-xs text-fg-subtle">
-              {row.unloaded ? 'not loaded' : 'partial'}
-            </span>
+            <>
+              <span aria-hidden="true" className="shrink-0 text-xs text-fg-subtle">
+                {row.unloaded ? 'not loaded' : 'partial'}
+              </span>{' '}
+            </>
           ) : null}
           <Glyphs row={row} />
           <span className="shrink-0 text-xs text-fg-subtle tabular-nums">
@@ -244,7 +251,6 @@ export function AtlasTree(props: AtlasTreeProps) {
             {description}
           </span>
         ) : null}
-        {row.expanded && kids.length > 0 ? <ul role="group">{kids.map(render)}</ul> : null}
       </li>
     );
   };
@@ -257,7 +263,7 @@ export function AtlasTree(props: AtlasTreeProps) {
       data-atlas-keys=""
       className="py-1"
     >
-      {(children.get(null) ?? []).map(render)}
+      {rows.map(render)}
     </ul>
   );
 }

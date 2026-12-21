@@ -234,14 +234,14 @@ describe('the atlas', () => {
     await waitFor(() => {
       expect(vault).toHaveAttribute('aria-expanded', 'true');
     });
-    const folder = await within(vault).findByRole('treeitem', {
+    const folder = await within(tree()).findByRole('treeitem', {
       name: new RegExp(`^${firstFolder}, `),
     });
     await user.keyboard('{ArrowRight}');
     expect(folder).toHaveFocus();
     expect(folder).toHaveAttribute('aria-level', '2');
     await user.keyboard('{ArrowRight}{ArrowRight}');
-    const note = within(folder).getByRole('treeitem', {
+    const note = within(tree()).getByRole('treeitem', {
       name: `${firstNote.title}, ${firstNote.lines} ${firstNote.lines === 1 ? 'line' : 'lines'}, eng`,
     });
     expect(note).toHaveFocus();
@@ -433,10 +433,15 @@ describe('the atlas', () => {
     const filters = screen.getByRole('region', { name: 'Atlas filters' });
     await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
     // Open every folder: only notes with a drifted anchor are listed.
-    for (const folder of within(vault).queryAllByRole('treeitem', { expanded: false })) {
+    // The rows are one flat list: eng's folders are its level-2 rows (shared stays shut).
+    const folders = () =>
+      within(tree())
+        .queryAllByRole('treeitem', { expanded: false })
+        .filter((i) => i.getAttribute('aria-level') === '2');
+    for (const folder of folders()) {
       await user.click(folder.firstElementChild as HTMLElement);
     }
-    const listed = within(vault)
+    const listed = within(tree())
       .queryAllByRole('treeitem')
       .filter((i) => !i.hasAttribute('aria-expanded'));
     const drifted = new Set(eng.notes.filter((n) => n.drifted > 0).map((n) => n.title));

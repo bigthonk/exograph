@@ -3332,12 +3332,129 @@ fn run_codec_agrees_with_the_twin() {
     }
 }
 
+/// The `exo_write_rt` config of the twin configs these tests use: principal `alex`, who
+/// is the one person of the organisation.
+#[unconfined]
+fn native_config() -> exo_write_rt::Config {
+    let mut org = exo_access_rt::OrgBuilder::new();
+    match org.person("alex", &[]) {
+        Ok(()) => {}
+        Err(_) => assert!(false),
+    }
+    match org.finish() {
+        Ok(org) => exo_write_rt::Config::new("alex", org),
+        Err(_) => {
+            assert!(false);
+            exo_write_rt::Config::new("alex", exo_access_rt::OrgBuilder::new().finish().unwrap())
+        }
+    }
+}
+
+#[unconfined]
+fn native_trust(trust: Option<exo_write::Trust>) -> Option<exo_write_rt::Trust> {
+    match trust {
+        Some(exo_write::Trust::Configured) => Some(exo_write_rt::Trust::Configured),
+        Some(exo_write::Trust::ClientReported) => Some(exo_write_rt::Trust::ClientReported),
+        None => None,
+    }
+}
+
+/// The twin's author as an `exo_write_rt` author, field by field.
+#[unconfined]
+fn native_author(a: &exo_write::Author) -> exo_write_rt::Author {
+    let mut owners: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (k, v) in &a.owners {
+        owners.insert(k.clone(), v.clone());
+    }
+    exo_write_rt::Author {
+        id: a.id.clone(),
+        kind: match a.kind {
+            exo_write::AuthorKind::Human => exo_write_rt::AuthorKind::Human,
+            exo_write::AuthorKind::Ai => exo_write_rt::AuthorKind::Ai,
+            exo_write::AuthorKind::Mixed => exo_write_rt::AuthorKind::Mixed,
+            exo_write::AuthorKind::Unknown => exo_write_rt::AuthorKind::Unknown,
+        },
+        actor: a.actor.clone(),
+        chain: a.chain.clone(),
+        owners,
+        identity_trust: match a.identity_trust {
+            exo_access::IdentityTrust::Credential => exo_access_rt::IdentityTrust::Credential,
+            exo_access::IdentityTrust::Local => exo_access_rt::IdentityTrust::Local,
+        },
+        model: a.model.clone(),
+        model_trust: native_trust(a.model_trust),
+        harness: a.harness.clone(),
+        harness_trust: native_trust(a.harness_trust),
+        origin: match a.origin {
+            exo_write::AuthorOrigin::Record => exo_write_rt::AuthorOrigin::Record,
+            exo_write::AuthorOrigin::Implicit => exo_write_rt::AuthorOrigin::Implicit,
+        },
+    }
+}
+
+/// The twin's read-set as an `exo_write_rt` read-set.
+#[unconfined]
+fn native_served(s: &exo_write::ReadSet) -> exo_write_rt::ReadSet {
+    let mut notes: Vec<exo_write_rt::NoteRead> = Vec::new();
+    for n in &s.notes {
+        notes.push(exo_write_rt::NoteRead {
+            vault: n.vault.clone(),
+            path: n.path.clone(),
+            checksum: n.checksum.clone(),
+        });
+    }
+    let mut tools: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for (k, v) in &s.tools {
+        tools.insert(k.clone(), *v);
+    }
+    exo_write_rt::ReadSet {
+        code: s.code.clone(),
+        commits: s.commits.clone(),
+        notes,
+        tools,
+    }
+}
+
+/// The twin's log entry as an `exo_write_rt` entry.
+#[unconfined]
+fn native_entry(e: &exo_write::logline::Entry) -> exo_write_rt::logline::Entry {
+    exo_write_rt::logline::Entry {
+        id: e.id.clone(),
+        session: e.session.clone(),
+        n: e.n,
+        order: e.order,
+        time: e.time,
+        author: e.author.clone(),
+        note: e.note.clone(),
+        before: e.before.clone(),
+        after: e.after.clone(),
+        lines: e.lines.clone(),
+        served: native_served(&e.served),
+    }
+}
+
 #[unconfined]
 fn native_log(log: &exo_notes::build::VaultLog) -> build::VaultLog {
+    let mut entries: Vec<exo_write_rt::logline::Entry> = Vec::new();
+    for e in &log.entries {
+        entries.push(native_entry(e));
+    }
+    let mut reads: Vec<exo_write_rt::logline::ReadEntry> = Vec::new();
+    for r in &log.reads {
+        reads.push(exo_write_rt::logline::ReadEntry {
+            write: r.write.clone(),
+            vault: r.vault.clone(),
+            notes: r.notes.clone(),
+        });
+    }
+    let mut records: build::BTreeMap<String, exo_write_rt::Author> = build::BTreeMap::new();
+    for (id, author) in &log.records {
+        records.insert(id.clone(), native_author(author));
+    }
     build::VaultLog {
-        entries: log.entries.clone(),
-        reads: log.reads.clone(),
-        records: log.records.clone(),
+        entries,
+        reads,
+        records,
         rejected_authors: log.rejected_authors,
         damaged: log.damaged,
         unreadable: log.unreadable,
@@ -3363,8 +3480,13 @@ fn native_inputs(inputs: &[exo_notes::build::VaultInput]) -> Vec<build::VaultInp
 
 #[unconfined]
 fn build_agrees(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    // The native config is `native_config()`, so every caller passes the twin config
+    // of the same organisation: principal `alex`, the one person.
+    assert!(config.principal == "alex");
+    assert!(config.org.has_person("alex"));
     let ours = native_inputs(inputs);
-    match (build::build(config, &ours), exo_notes::build::build(config, inputs)) {
+    let native = native_config();
+    match (build::build(&native, &ours), exo_notes::build::build(config, inputs)) {
         (Ok(a), Ok(b)) => {
             assert!(bytes_eq(&crate::codec::encode(&a), &twin_codec::encode(&b)));
             same_tables(&a.tables(), &b.tables());
@@ -3616,6 +3738,132 @@ fn branch_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build:
     assert!(first_copy && second_copy);
 }
 
+/// A recorded author of the twin's config, built from the implicit author of `name`
+/// with its fields replaced.
+#[unconfined]
+fn agent_record(
+    config: &exo_write::Config,
+    name: &str,
+    id: &str,
+    kind: exo_write::AuthorKind,
+    model: Option<(&str, exo_write::Trust)>,
+    harness: Option<(&str, exo_write::Trust)>,
+) -> exo_write::Author {
+    let mut record = exo_write::authors::implicit_author(config, name);
+    record.id = id.to_string();
+    record.kind = kind;
+    record.chain.insert(0, "person:alex".to_string());
+    record.owners.insert(record.actor.clone(), "person:alex".to_string());
+    record.identity_trust = exo_access::IdentityTrust::Credential;
+    match model {
+        Some((m, trust)) => {
+            record.model = Some(m.to_string());
+            record.model_trust = Some(trust);
+        }
+        None => {}
+    }
+    match harness {
+        Some((h, trust)) => {
+            record.harness = Some(h.to_string());
+            record.harness_trust = Some(trust);
+        }
+        None => {}
+    }
+    record.origin = exo_write::AuthorOrigin::Record;
+    record
+}
+
+/// An agent vault whose lines are stamped with record ids: a line whose stamp names
+/// its record's actor resolves to the record, and a stamp whose id is a record of
+/// another actor resolves to the implicit author of its name. The records have every
+/// kind of field: owners, a model and a harness with each trust, credential trust,
+/// and the `Ai` and `Mixed` kinds. A write by the agent has tools in its read-set.
+#[unconfined]
+fn agent_inputs(config: &exo_write::Config) -> Vec<exo_notes::build::VaultInput> {
+    let claude = agent_record(
+        config,
+        "claude",
+        "c1a0de00",
+        exo_write::AuthorKind::Ai,
+        Some(("model-1", exo_write::Trust::Configured)),
+        Some(("harness-1", exo_write::Trust::ClientReported)),
+    );
+    let bot = agent_record(
+        config,
+        "bot",
+        "b0b0b0b0",
+        exo_write::AuthorKind::Mixed,
+        Some(("model-2", exo_write::Trust::ClientReported)),
+        Some(("harness-2", exo_write::Trust::Configured)),
+    );
+    let line = "- [fact] stamped by the agent #stated (by:claude@c1a0de00 2026-12-08) (unsourced - owner fiat, test)";
+    let mut text = String::from("# Agent\n\n");
+    text.push_str(line);
+    text.push('\n');
+    text.push_str("- [fact] mixed author #inferred (by:bot@b0b0b0b0 2026-12-09) (unsourced - owner fiat, test)\n");
+    text.push_str("- [fact] id of another actor #hunch (by:sam@c1a0de00 2026-12-10) (unsourced - owner fiat, test)\n");
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    notes.push(("agent.md".to_string(), text.into_bytes()));
+
+    let mut served = exo_write::ReadSet::default();
+    served.tools.insert("note_read".to_string(), 2);
+    served.tools.insert("search".to_string(), 1);
+    served.code.push("code://payments/src/retry.rs@0123456".to_string());
+    let mut log = exo_notes::build::VaultLog::default();
+    log.records.insert(claude.id.clone(), claude.clone());
+    log.records.insert(bot.id.clone(), bot);
+    log.entries.push(logged_write(
+        "cc0000000001.1",
+        "cc0000000001",
+        1,
+        30,
+        &claude.id,
+        "agent.md",
+        line,
+        served,
+    ));
+    let mut inputs: Vec<exo_notes::build::VaultInput> = Vec::new();
+    inputs.push(exo_notes::build::VaultInput {
+        vault: "agent/claude".to_string(),
+        notes,
+        log,
+    });
+    inputs
+}
+
+/// The agent fixture produced obs rows by both records and by an implicit author,
+/// author rows with models and harnesses, and tool reads.
+#[unconfined]
+fn agent_rows_are_there(config: &exo_write::Config, inputs: &[exo_notes::build::VaultInput]) {
+    let index = exo_notes::build::build(config, inputs).unwrap();
+    let tables = index.tables();
+    assert!(tables.obs.len() == 3);
+    assert!(tables.obs[0].author_id == "c1a0de00");
+    assert!(tables.obs[1].author_id == "b0b0b0b0");
+    assert!(tables.obs[2].author_id == exo_write::authors::implicit_author(config, "sam").id);
+    assert!(tables.obs[2].author_id != "c1a0de00");
+    assert!(tables.obs[0].write_id.as_deref() == Some("cc0000000001.1"));
+    let mut modelled = 0usize;
+    let mut i = 0usize;
+    while i < tables.authors.len() {
+        if tables.authors[i].model.is_some() && tables.authors[i].harness.is_some() {
+            modelled = modelled.saturating_add(1);
+        }
+        i += 1;
+    }
+    assert!(modelled == 2);
+    let mut tools = 0usize;
+    i = 0;
+    while i < tables.reads.len() {
+        match tables.reads[i].kind {
+            exo_notes::rows::ReadKind::Tool => tools = tools.saturating_add(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    assert!(tools == 2);
+}
+
 /// `build` and `World` give the twin's index, including writes, an edit, and refusals.
 #[test]
 #[unconfined]
@@ -3623,6 +3871,7 @@ fn build_agrees_with_the_twin() {
     let mut org = exo_access::OrgBuilder::new();
     org.person("alex", &[]).unwrap();
     let config = exo_write::Config::new("alex", org.finish().unwrap());
+    let native = native_config();
 
     let empty: Vec<exo_notes::build::VaultInput> = Vec::new();
     build_agrees(&config, &empty);
@@ -3760,9 +4009,12 @@ fn build_agrees_with_the_twin() {
     let branches = branch_inputs(&config);
     branch_rows_are_there(&config, &branches);
     build_agrees(&config, &branches);
+    let agents = agent_inputs(&config);
+    agent_rows_are_there(&config, &agents);
+    build_agrees(&config, &agents);
 
     // An edit, then the index again, matches building the edited vaults anew.
-    let mut ours = build::World::new(&config);
+    let mut ours = build::World::new(&native);
     match build::load(&mut ours, &native_inputs(&rich)) {
         Ok(()) => {}
         Err(_) => assert!(false),
@@ -3794,8 +4046,8 @@ fn build_agrees_with_the_twin() {
     reversed[1].notes.reverse();
     build_agrees(&config, &reversed);
     match (
-        build::build(&config, &native_inputs(&rich)),
-        build::build(&config, &native_inputs(&reversed)),
+        build::build(&native, &native_inputs(&rich)),
+        build::build(&native, &native_inputs(&reversed)),
     ) {
         (Ok(forward), Ok(backward)) => {
             assert!(bytes_eq(
@@ -3876,7 +4128,7 @@ fn build_agrees_with_the_twin() {
     assert!(names.len() == 1);
     assert!(names[0] == "person/alex");
 
-    let mut bad = build::World::new(&config);
+    let mut bad = build::World::new(&native);
     refuse_vault(&mut bad, &config, "Person/alex");
     refuse_vault(&mut bad, &config, "team/");
     refuse_vault(&mut bad, &config, "nope");
@@ -4004,15 +4256,24 @@ fn load_agrees_with_the_twin() {
     let mut org = exo_access::OrgBuilder::new();
     org.person("alex", &[]).unwrap();
     let config = exo_write::Config::new("alex", org.finish().unwrap());
+    let native = native_config();
+    let native_state = exo_write_rt::store::RootState::new();
     let dir = std::env::temp_dir().join(format!("exo_notes_rt_load_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
     let state = exo_write::store::RootState::new();
     let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
-    let mut ours = build::World::new(&config);
+    let native_root = match exo_write_rt::store::Root::open(&dir, &native, &native_state) {
+        Ok(root) => root,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let mut ours = build::World::new(&native);
     let mut theirs = exo_notes::build::World::new(&config);
-    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+    match (load::load_root(&native_root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
         (Ok(a), Ok(b)) => {
             assert!(a.skipped_vaults == b.skipped_vaults);
             assert!(a.unlistable_kinds == b.unlistable_kinds);
@@ -4089,27 +4350,27 @@ fn load_agrees_with_the_twin() {
     std::os::unix::fs::PermissionsExt::set_mode(&mut closed_perms, 0);
     std::fs::set_permissions(&closed, closed_perms).unwrap();
 
-    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
+    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&native_root);
     let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
     assert!(ours_skipped == twin_skipped);
     assert!(ours_unlistable == twin_unlistable);
     assert!(ours_vaults.len() == twin_vaults.len());
     let mut i = 0usize;
     while i < ours_vaults.len() && i < twin_vaults.len() {
-        assert!(ours_vaults[i].0.to_string() == twin_vaults[i].0.to_string());
+        assert!(ours_vaults[i].0.text() == twin_vaults[i].0.to_string());
         assert!(ours_vaults[i].1 == twin_vaults[i].1);
         i += 1;
     }
     assert!(ours_skipped == 5);
     assert!(ours_unlistable == 1);
     assert!(ours_vaults.len() == 3);
-    assert!(ours_vaults[0].0.to_string() == "org");
-    assert!(ours_vaults[1].0.to_string() == "person/alex");
-    assert!(ours_vaults[2].0.to_string() == "team/ops");
+    assert!(ours_vaults[0].0.text() == "org");
+    assert!(ours_vaults[1].0.text() == "person/alex");
+    assert!(ours_vaults[2].0.text() == "team/ops");
 
-    let mut ours = build::World::new(&config);
+    let mut ours = build::World::new(&native);
     let mut theirs = exo_notes::build::World::new(&config);
-    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+    match (load::load_root(&native_root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
         (Ok(a), Ok(b)) => {
             assert!(a.skipped_vaults == b.skipped_vaults);
             assert!(a.unlistable_kinds == b.unlistable_kinds);
@@ -4166,15 +4427,22 @@ fn load_agrees_with_the_twin() {
     std::fs::create_dir_all(dir.join("vaults")).unwrap();
     std::fs::write(dir.join("vaults").join("org"), b"no\n").unwrap();
     let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
-    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
+    let native_root = match exo_write_rt::store::Root::open(&dir, &native, &native_state) {
+        Ok(root) => root,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&native_root);
     let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
     assert!(ours_vaults.len() == 0);
     assert!(ours_vaults.len() == twin_vaults.len());
     assert!(ours_skipped == twin_skipped);
     assert!(ours_unlistable == twin_unlistable);
-    let mut ours = build::World::new(&config);
+    let mut ours = build::World::new(&native);
     let mut theirs = exo_notes::build::World::new(&config);
-    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+    match (load::load_root(&native_root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
         (Ok(a), Ok(b)) => {
             assert!(a.skipped_vaults == b.skipped_vaults);
             assert!(a.unlistable_kinds == b.unlistable_kinds);

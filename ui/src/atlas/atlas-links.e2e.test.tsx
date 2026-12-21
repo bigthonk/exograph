@@ -131,6 +131,11 @@ function withTools(
   };
 }
 
+/** The tree: its rows are one flat list, each with its level. */
+function treeOf() {
+  return screen.getByRole('tree', { name: 'Vaults you can read' });
+}
+
 beforeEach(() => {
   quietCanvas();
 });
@@ -403,12 +408,12 @@ describe('a vault past the 2,000-note cap', () => {
     expect(named).toEqual(['All folders', ...expected]);
 
     // A folder the cap cut short says so.
-    const cut = within(vault).getAllByRole('treeitem', { name: /, partly loaded$/ });
+    const cut = within(treeOf()).getAllByRole('treeitem', { name: /, partial, / });
     expect(cut.length).toBeGreaterThan(0);
     expect(cut[0]).toHaveAccessibleDescription(/Only part of its [\d,]+ notes are loaded/);
 
     // The tree names the folders the cap kept out, and Enter loads one.
-    const unloaded = within(vault).getAllByRole('treeitem', { name: /, not loaded$/ });
+    const unloaded = within(treeOf()).getAllByRole('treeitem', { name: /, not loaded, / });
     expect(unloaded.length).toBeGreaterThan(0);
     const row = unloaded[0] as HTMLElement;
     const path = (row.getAttribute('aria-label') ?? '').split(',')[0] ?? '';
@@ -418,14 +423,14 @@ describe('a vault past the 2,000-note cap', () => {
     await waitFor(() => {
       expect(client.graphCalls.at(-1)).toMatchObject({ vault: huge.id, folder: path });
     });
-    const loaded = await within(vault).findByRole('treeitem', {
+    const loaded = await within(treeOf()).findByRole('treeitem', {
       name: `${path}, ${(counts.get(path) ?? 0).toLocaleString()} notes`,
     });
     expect(loaded).toHaveAttribute('aria-expanded');
     expect(select).toHaveValue(path);
     // The folder filter now hides the other folders in the tree, as it hides their
     // notes; Filters still names every one, so another can be picked.
-    expect(within(vault).queryAllByRole('treeitem', { name: /, not loaded$/ })).toEqual([]);
+    expect(within(treeOf()).queryAllByRole('treeitem', { name: /, not loaded, / })).toEqual([]);
     expect(
       within(select)
         .getAllByRole('option')
@@ -438,7 +443,7 @@ describe('a vault past the 2,000-note cap', () => {
       () => {
         expect(client.graphCalls.slice(before)).toContainEqual({ vault: huge.id });
         expect(
-          within(vault).getAllByRole('treeitem', { name: /, not loaded$/ }).length,
+          within(treeOf()).getAllByRole('treeitem', { name: /, not loaded, / }).length,
         ).toBeGreaterThan(0);
       },
       { timeout: 3000 },
