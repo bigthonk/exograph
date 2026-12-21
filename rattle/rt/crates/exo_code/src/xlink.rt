@@ -17,7 +17,9 @@
 
 use core::cmp::Ordering;
 
-use exo_syntax_rt::{grpc_method, normalized_route, route_is_specific, routes_match};
+ghost { from Rattle.core.specs.Traits.Cmp use IsSorted, Perm };
+
+use exo_syntax_rt::{grpc_method, route_is_specific, routes_match};
 
 use crate::xedge::{ROUTE_PROVIDER_CAP, RepoFacts, XEdge, package_key, segments};
 
@@ -47,7 +49,9 @@ struct Row {
 
 /// `first`, and when that is `Equal`, `next`: one step of a lexicographic order.
 #[total]
-fn then(first: Ordering, next: Ordering) -> Ordering {
+fn then(first: Ordering, next: Ordering) -> Ordering
+    ensures { result ≡ specs.and_then first next }
+{
     match first {
         Ordering::Equal => next,
         other => other,
@@ -55,7 +59,19 @@ fn then(first: Ordering, next: Ordering) -> Ordering {
 }
 
 #[total]
-fn is_equal(order: Ordering) -> bool {
+fn is_less(order: Ordering) -> bool
+    ensures { result ≡ specs.lt_ord order }
+{
+    match order {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn is_equal(order: Ordering) -> bool
+    ensures { result ≡ specs.is_eq order }
+{
     match order {
         Ordering::Equal => true,
         _ => false,
@@ -64,7 +80,9 @@ fn is_equal(order: Ordering) -> bool {
 
 /// The twin's derived `Ord` on `Key`: field by field, strings in byte order.
 #[total]
-fn key_cmp(a: &Key, b: &Key) -> Ordering {
+fn key_cmp(a: &Key, b: &Key) -> Ordering
+    ensures { result ≡ specs.key_order a.now b.now }
+{
     then(
         a.src.as_bytes().cmp(b.src.as_bytes()),
         then(
@@ -82,7 +100,9 @@ fn key_cmp(a: &Key, b: &Key) -> Ordering {
 
 /// Keeps the first value found for a key.
 #[total]
-fn put(rows: &mut Vec<Row>, key: Key, value: Value) {
+fn put(rows: &mut Vec<Row>, key: Key, value: Value)
+    ensures { rows.new ≡ specs.put_row rows.old key value }
+{
     let mut i = 0;
     'rows: while i < rows.len() {
         if is_equal(key_cmp(&rows[i].key, &key)) {
@@ -105,7 +125,9 @@ struct Provider {
 
 /// The twin's tuple order on `(usize, String, String, u32)`.
 #[total]
-fn provider_cmp(a: &Provider, b: &Provider) -> Ordering {
+fn provider_cmp(a: &Provider, b: &Provider) -> Ordering
+    ensures { result ≡ specs.provider_order a.now b.now }
+{
     then(
         a.repo.cmp(&b.repo),
         then(
@@ -120,22 +142,23 @@ fn provider_cmp(a: &Provider, b: &Provider) -> Ordering {
 struct Group {
     /// `(ecosystem, package key)` for packages, `(name, "")` for rpcs, and for routes
     /// the number of segments with the first segment (`{}` for a parameter).
-    first: String,
-    second: String,
+    first: Vec<u8>,
+    second: Vec<u8>,
     count: usize,
     list: Vec<Provider>,
 }
 
 /// The group with this key.
 #[total]
-fn find_group(groups: &Vec<Group>, first: &str, second: &str, count: usize) -> Option<usize>
+fn find_group(groups: &Vec<Group>, first: &[u8], second: &[u8], count: usize) -> Option<usize>
     ensures { (k : ℕ) → result ≡ Some k → k < length groups.now }
+    ensures found { result ≡ specs.find_from 0 first.now second.now count groups.now }
 {
     let mut p = 0;
     'groups: while p < groups.len() {
         if groups[p].count == count
-            && groups[p].first.as_bytes() == first.as_bytes()
-            && groups[p].second.as_bytes() == second.as_bytes()
+            && groups[p].first.as_slice() == first
+            && groups[p].second.as_slice() == second
         {
             return Some(p);
         }
@@ -146,7 +169,9 @@ fn find_group(groups: &Vec<Group>, first: &str, second: &str, count: usize) -> O
 
 /// Adds `provider` to the group with this key, made when there is none.
 #[total]
-fn add(groups: &mut Vec<Group>, first: &str, second: &str, count: usize, provider: Provider) {
+fn add(groups: &mut Vec<Group>, first: &[u8], second: &[u8], count: usize, provider: Provider)
+    ensures { groups.new ≡ specs.add_to groups.old first.now second.now count provider }
+{
     match find_group(groups, first, second, count) {
         Some(p) => {
             if p < groups.len() {
@@ -156,14 +181,16 @@ fn add(groups: &mut Vec<Group>, first: &str, second: &str, count: usize, provide
         None => {
             let mut list = Vec::new();
             list.push(provider);
-            groups.push(Group { first: String::from(first), second: String::from(second), count, list });
+            groups.push(Group { first: first.to_vec(), second: second.to_vec(), count, list });
         }
     }
 }
 
 /// Some provider is the repository `index` itself.
 #[total]
-fn has_own(list: &Vec<Provider>, index: usize) -> bool {
+fn has_own(list: &Vec<Provider>, index: usize) -> bool
+    ensures { result ≡ specs.has_own list.now index }
+{
     let mut own = false;
     let mut q = 0;
     'providers: while q < list.len() {
@@ -176,7 +203,9 @@ fn has_own(list: &Vec<Provider>, index: usize) -> bool {
 }
 
 #[total]
-fn contains_usize(items: &Vec<usize>, want: usize) -> bool {
+fn contains_usize(items: &Vec<usize>, want: usize) -> bool
+    ensures { result ≡ specs.contains items.now want }
+{
     let mut i = 0;
     'items: while i < items.len() {
         if items[i] == want {
@@ -193,6 +222,7 @@ fn contains_usize(items: &Vec<usize>, want: usize) -> bool {
 #[total]
 fn allowed_repos(matches: &Vec<Provider>) -> Vec<usize>
     ensures cap { length result ≤ 8 }
+    ensures exact { result ≡ specs.capped 8 [] matches.now }
     ensures from_matches {
         (k : ℕ) (r : ℕ) → specs.at result k ≡ Some r
             → (m : ℕ) × (p : _) × (specs.at matches.now m ≡ Some p) × (p.repo ≡ r)
@@ -217,48 +247,71 @@ fn allowed_repos(matches: &Vec<Provider>) -> Vec<usize>
 /// By name in byte order, equal names in the order the caller gave them (the twin's
 /// stable insertion sort).
 #[total]
-fn repo_cmp(repos: &[RepoFacts], a: usize, b: usize) -> Ordering {
+fn repo_cmp(repos: &[RepoFacts], a: usize, b: usize) -> Ordering
+    ensures { result ≡ specs.repo_order repos.now a b }
+{
     if a >= repos.len() || b >= repos.len() {
         return a.cmp(&b);
     }
     then(repos[a].name.as_bytes().cmp(repos[b].name.as_bytes()), a.cmp(&b))
 }
 
-/// The positions of `repos` in repository-id order.
+/// `sorted` with the position `i` put after every position it does not come before.
 #[total]
-fn sort_repos(repos: &[RepoFacts]) -> Vec<usize> {
+fn insert_rank(repos: &[RepoFacts], sorted: &Vec<usize>, i: usize) -> Vec<usize>
+    ensures { result ≡ specs.insert_rank repos.now sorted.now i }
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut k = 0;
+    'before: while k < sorted.len() {
+        if is_less(repo_cmp(repos, i, sorted[k])) {
+            break 'before;
+        }
+        out.push(sorted[k]);
+        k += 1;
+    }
+    out.push(i);
+    'after: while k < sorted.len() {
+        out.push(sorted[k]);
+        k += 1;
+    }
+    out
+}
+
+/// The positions of `repos` in repository-id order. Positions are distinct, so no two
+/// compare equal and any sort gives this order.
+#[total]
+fn sort_repos(repos: &[RepoFacts]) -> Vec<usize>
+    ensures { result ≡ specs.repo_ranks repos.now }
+{
     let mut order: Vec<usize> = Vec::new();
     let mut i = 0;
     'repos: while i < repos.len() {
-        order.push(i);
+        order = insert_rank(repos, &order, i);
         i += 1;
     }
-    order.as_mut_slice().sort_unstable_by(|a: &usize, b: &usize| repo_cmp(repos, *a, *b));
     order
-}
-
-/// The `i`-th repository in repository-id order.
-#[total]
-fn repo_at<'a>(repos: &'a [RepoFacts], order: &Vec<usize>, i: usize) -> Option<&'a RepoFacts> {
-    if i < order.len() && order[i] < repos.len() {
-        Some(&repos[order[i]])
-    } else {
-        None
-    }
 }
 
 /// The name of the `i`-th repository in repository-id order.
 #[total]
-fn name_at(repos: &[RepoFacts], order: &Vec<usize>, i: usize) -> String {
-    match repo_at(repos, order, i) {
-        Some(repo) => repo.name.clone(),
-        None => String::new(),
+fn name_at(repos: &[RepoFacts], order: &Vec<usize>, i: usize) -> String
+    ensures { result ≡ specs.rank_name repos.now order.now i }
+{
+    if i < order.len() {
+        let j = order[i];
+        if j < repos.len() {
+            return repos[j].name.clone();
+        }
     }
+    String::new()
 }
 
 /// `hay` ends with `needle`.
 #[total]
-fn ends_with(hay: &[u8], needle: &[u8]) -> bool {
+fn ends_with(hay: &[u8], needle: &[u8]) -> bool
+    ensures { result ≡ specs.ends_with hay.now needle.now }
+{
     if needle.len() > hay.len() {
         return false;
     }
@@ -268,189 +321,342 @@ fn ends_with(hay: &[u8], needle: &[u8]) -> bool {
 
 /// The second segment of a route (the first after the leading `/`), or nothing.
 #[total]
-fn first_segment(route: &str) -> String {
+fn first_segment(route: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.first_part route.now }
+{
     let parts = segments(route);
-    if parts.len() > 1 { String::from(parts[1]) } else { String::new() }
+    if parts.len() > 1 { parts[1].clone() } else { Vec::new() }
+}
+
+/// The `provides` rows of the repository at rank `index`, added to `groups` under
+/// their ecosystem and package key.
+#[total]
+fn add_provided(groups: &mut Vec<Group>, index: usize, repo: &RepoFacts)
+    ensures { groups.new ≡ specs.adds groups.old (specs.provides_of index repo.now.deps) }
+{
+    let mut d = 0;
+    'deps: while d < repo.deps.len() {
+        let dep = &repo.deps[d];
+        if dep.2.as_bytes() == b"provides" {
+            let key = package_key(dep.0.as_str(), dep.1.as_str());
+            let provider = Provider { repo: index, name: dep.1.clone(), path: dep.3.clone(), line: dep.4 };
+            add(groups, dep.0.as_bytes(), key.as_bytes(), 0, provider);
+        }
+        d += 1;
+    }
+}
+
+/// A package row from `src`'s requirement at `path`:`line` to every provider.
+#[total]
+fn package_rows(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    src: &str,
+    path: &str,
+    line: u32,
+    providers: &Vec<Provider>,
+    rows: &mut Vec<Row>,
+)
+    ensures { rows.new ≡ specs.puts rows.old (specs.package_rows repos.now order.now src.now path.now line providers.now) }
+{
+    let mut q = 0;
+    'providers: while q < providers.len() {
+        let provider = &providers[q];
+        put(
+            rows,
+            Key {
+                src: String::from(src),
+                dst: name_at(repos, order, provider.repo),
+                kind: "package",
+                name: provider.name.clone(),
+                src_path: String::from(path),
+                src_line: line,
+            },
+            Value { dst_path: provider.path.clone(), dst_line: provider.line, resolver: "manifest", tier: 1 },
+        );
+        q += 1;
+    }
+}
+
+/// One dependency row of the repository at rank `index` (named `src`): a `requires`
+/// row gets a row to every repository that provides the package under the same key.
+#[total]
+fn require_rows(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    src: &str,
+    provided: &Vec<Group>,
+    dep: &(String, String, String, String, u32),
+    rows: &mut Vec<Row>,
+)
+    ensures { rows.new ≡ specs.puts rows.old (specs.require_cands repos.now order.now index src.now provided.now dep.now) }
+{
+    if dep.2.as_bytes() != b"requires" {
+        return;
+    }
+    let key = package_key(dep.0.as_str(), dep.1.as_str());
+    let p = match find_group(provided, dep.0.as_bytes(), key.as_bytes(), 0) {
+        Some(p) => p,
+        None => return,
+    };
+    if p >= provided.len() {
+        return;
+    }
+    let providers = &provided[p].list;
+    // A workspace that provides the package itself depends on its own copy.
+    if has_own(providers, index) {
+        return;
+    }
+    package_rows(repos, order, src, dep.3.as_str(), dep.4, providers, rows);
+}
+
+/// The package rows of every dependency row of the repository at rank `index`.
+#[total]
+fn repo_require_rows(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    repo: &RepoFacts,
+    provided: &Vec<Group>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.requires_of repos.now order.now index repo.now.name provided.now repo.now.deps)
+    }
+{
+    let mut d = 0;
+    'wants: while d < repo.deps.len() {
+        require_rows(repos, order, index, repo.name.as_str(), provided, &repo.deps[d], rows);
+        d += 1;
+    }
 }
 
 /// The package edges: each `requires` row to every other repository that provides the
 /// package under the same key.
 #[total]
-fn package_edges(repos: &[RepoFacts], order: &Vec<usize>, rows: &mut Vec<Row>) {
+fn package_edges(repos: &[RepoFacts], order: &Vec<usize>, rows: &mut Vec<Row>)
+    ensures { rows.new ≡ specs.puts rows.old (specs.package_cands repos.now order.now) }
+{
     let mut provided: Vec<Group> = Vec::new();
     let mut index = 0;
     'provide: while index < order.len() {
-        match repo_at(repos, order, index) {
-            Some(repo) => {
-                let mut d = 0;
-                'deps: while d < repo.deps.len() {
-                    let dep = &repo.deps[d];
-                    if dep.2.as_bytes() == b"provides" {
-                        let key = package_key(dep.0.as_str(), dep.1.as_str());
-                        let provider = Provider { repo: index, name: dep.1.clone(), path: dep.3.clone(), line: dep.4 };
-                        add(&mut provided, dep.0.as_str(), key.as_str(), 0, provider);
-                    }
-                    d += 1;
-                }
-            }
-            None => {}
+        let j = order[index];
+        if j < repos.len() {
+            add_provided(&mut provided, index, &repos[j]);
         }
         index += 1;
     }
     let mut index = 0;
     'require: while index < order.len() {
-        match repo_at(repos, order, index) {
-            Some(repo) => {
-                let mut d = 0;
-                'wants: while d < repo.deps.len() {
-                    let dep = &repo.deps[d];
-                    d += 1;
-                    if dep.2.as_bytes() != b"requires" {
-                        continue 'wants;
-                    }
-                    let key = package_key(dep.0.as_str(), dep.1.as_str());
-                    let p = match find_group(&provided, dep.0.as_str(), key.as_str(), 0) {
-                        Some(p) => p,
-                        None => continue 'wants,
-                    };
-                    if p >= provided.len() {
-                        continue 'wants;
-                    }
-                    let providers = &provided[p].list;
-                    // A workspace that provides the package itself depends on its own copy.
-                    if has_own(providers, index) {
-                        continue 'wants;
-                    }
-                    let mut q = 0;
-                    'providers: while q < providers.len() {
-                        let provider = &providers[q];
-                        put(
-                            rows,
-                            Key {
-                                src: repo.name.clone(),
-                                dst: name_at(repos, order, provider.repo),
-                                kind: "package",
-                                name: provider.name.clone(),
-                                src_path: dep.3.clone(),
-                                src_line: dep.4,
-                            },
-                            Value { dst_path: provider.path.clone(), dst_line: provider.line, resolver: "manifest", tier: 1 },
-                        );
-                        q += 1;
-                    }
-                }
-            }
-            None => {}
+        let j = order[index];
+        if j < repos.len() {
+            repo_require_rows(repos, order, index, &repos[j], &provided, rows);
         }
         index += 1;
+    }
+}
+
+/// The rpcs and routes the repository at rank `index` provides, added to their groups.
+#[total]
+fn add_interfaces(rpcs: &mut Vec<Group>, routes: &mut Vec<Group>, index: usize, repo: &RepoFacts)
+    ensures rpcs { rpcs.new ≡ specs.adds rpcs.old (specs.rpcs_of index repo.now.apis) }
+    ensures routes { routes.new ≡ specs.adds routes.old (specs.routes_of index repo.now.apis) }
+{
+    let mut a = 0;
+    'apis: while a < repo.apis.len() {
+        let api = &repo.apis[a];
+        if api.0.as_bytes() == b"rpc" {
+            let place = Provider { repo: index, name: String::new(), path: api.2.clone(), line: api.3 };
+            add(rpcs, api.1.as_bytes(), b"", 0, place);
+        } else if api.0.as_bytes() == b"route" {
+            let count = segments(api.1.as_bytes()).len();
+            let first = first_segment(api.1.as_bytes());
+            let provider = Provider { repo: index, name: api.1.clone(), path: api.2.clone(), line: api.3 };
+            add(routes, first.as_slice(), b"", count, provider);
+        }
+        a += 1;
+    }
+}
+
+/// A schema row from `src`'s literal at `path`:`line` to every declaration of `method`.
+#[total]
+fn schema_rows(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    src: &str,
+    method: &str,
+    path: &str,
+    line: u32,
+    providers: &Vec<Provider>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.schema_rows repos.now order.now src.now method.now path.now line providers.now)
+    }
+{
+    let mut q = 0;
+    'providers: while q < providers.len() {
+        let provider = &providers[q];
+        put(
+            rows,
+            Key {
+                src: String::from(src),
+                dst: name_at(repos, order, provider.repo),
+                kind: "schema",
+                name: String::from(method),
+                src_path: String::from(path),
+                src_line: line,
+            },
+            Value { dst_path: provider.path.clone(), dst_line: provider.line, resolver: "proto", tier: 2 },
+        );
+        q += 1;
+    }
+}
+
+/// The edges of a gRPC method literal: to the repositories whose proto declares the
+/// method, unless the one at rank `index` does.
+#[total]
+fn method_rows(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    src: &str,
+    literal: &str,
+    path: &str,
+    line: u32,
+    rpcs: &Vec<Group>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.method_cands repos.now order.now index src.now literal.now path.now line rpcs.now)
+    }
+{
+    let bytes = literal.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return;
+    }
+    let method = match String::from_utf8(bytes[1..].to_vec()) {
+        Ok(method) => method,
+        Err(_) => return,
+    };
+    let p = match find_group(rpcs, method.as_bytes(), b"", 0) {
+        Some(p) => p,
+        None => return,
+    };
+    if p >= rpcs.len() {
+        return;
+    }
+    let providers = &rpcs[p].list;
+    if has_own(providers, index) {
+        return;
+    }
+    schema_rows(repos, order, src, method.as_str(), path, line, providers, rows);
+}
+
+/// The providers of `list` whose route matches `route`, appended to `matches`.
+#[total]
+fn matching_in(list: &Vec<Provider>, route: &str, matches: &mut Vec<Provider>)
+    ensures { matches.new ≡ matches.old ++ specs.route_hits route.now list.now }
+{
+    let mut p = 0;
+    'providers: while p < list.len() {
+        if routes_match(list[p].name.as_str(), route) {
+            matches.push(copy_provider(&list[p]));
+        }
+        p += 1;
     }
 }
 
 /// The routes of `groups` with `count` segments (and first segment `first`, unless
 /// `any_first`) that match `route`, appended to `matches`.
 #[total]
-fn matching_routes(groups: &Vec<Group>, count: usize, first: &str, any_first: bool, route: &str, matches: &mut Vec<Provider>) {
+fn matching_routes(groups: &Vec<Group>, count: usize, first: &[u8], any_first: bool, route: &str, matches: &mut Vec<Provider>)
+    ensures { matches.new ≡ matches.old ++ specs.groups_hits count first.now any_first route.now groups.now }
+{
     let mut r = 0;
     'groups: while r < groups.len() {
         let group = &groups[r];
-        if group.count == count && (any_first || group.first.as_bytes() == first.as_bytes()) {
-            let mut p = 0;
-            'providers: while p < group.list.len() {
-                if routes_match(group.list[p].name.as_str(), route) {
-                    matches.push(group.list[p].clone());
-                }
-                p += 1;
-            }
+        if group.count == count && (any_first || group.first.as_slice() == first) {
+            matching_in(&group.list, route, matches);
         }
         r += 1;
     }
 }
 
-/// The edges of one client URL: to the repositories whose proto declares its gRPC
-/// method, or whose routes it matches (to the first `ROUTE_PROVIDER_CAP` of them).
+/// A copy of `provider`.
 #[total]
-fn client_edges(
+fn copy_provider(provider: &Provider) -> Provider
+    ensures { result ≡ provider.now }
+{
+    Provider { repo: provider.repo, name: provider.name.clone(), path: provider.path.clone(), line: provider.line }
+}
+
+/// `sorted` with `provider` put after every provider it does not come before.
+#[total]
+fn insert_provider(sorted: &Vec<Provider>, provider: Provider) -> Vec<Provider>
+    ensures { result ≡ specs.insert_by sorted.now provider }
+{
+    let mut out: Vec<Provider> = Vec::new();
+    let mut i = 0;
+    'before: while i < sorted.len() {
+        if is_less(provider_cmp(&provider, &sorted[i])) {
+            break 'before;
+        }
+        out.push(copy_provider(&sorted[i]));
+        i += 1;
+    }
+    out.push(provider);
+    'after: while i < sorted.len() {
+        out.push(copy_provider(&sorted[i]));
+        i += 1;
+    }
+    out
+}
+
+/// `providers` in provider order: by rank, then name, path and line.
+#[total]
+fn sorted_providers(providers: &Vec<Provider>) -> Vec<Provider>
+    ensures { result ≡ specs.sorted_by [] providers.now }
+{
+    let mut sorted: Vec<Provider> = Vec::new();
+    let mut k = 0;
+    'insert: while k < providers.len() {
+        sorted = insert_provider(&sorted, copy_provider(&providers[k]));
+        k += 1;
+    }
+    sorted
+}
+
+/// The route rows of `matches` whose repository is `allowed`.
+#[total]
+fn route_rows(
     repos: &[RepoFacts],
     order: &Vec<usize>,
-    index: usize,
-    repo: &RepoFacts,
-    url: &(String, String, u32),
-    rpcs: &Vec<Group>,
-    routes: &Vec<Group>,
+    src: &str,
+    path: &str,
+    line: u32,
+    allowed: &Vec<usize>,
+    matches: &Vec<Provider>,
     rows: &mut Vec<Row>,
-) {
-    let literal = url.0.as_str();
-    if grpc_method(literal) {
-        let method = match literal.strip_prefix('/') {
-            Some(method) => method,
-            None => return,
-        };
-        let p = match find_group(rpcs, method, "", 0) {
-            Some(p) => p,
-            None => return,
-        };
-        if p >= rpcs.len() {
-            return;
-        }
-        let providers = &rpcs[p].list;
-        if has_own(providers, index) {
-            return;
-        }
-        let mut q = 0;
-        'providers: while q < providers.len() {
-            let provider = &providers[q];
-            put(
-                rows,
-                Key {
-                    src: repo.name.clone(),
-                    dst: name_at(repos, order, provider.repo),
-                    kind: "schema",
-                    name: String::from(method),
-                    src_path: url.1.clone(),
-                    src_line: url.2,
-                },
-                Value { dst_path: provider.path.clone(), dst_line: provider.line, resolver: "proto", tier: 2 },
-            );
-            q += 1;
-        }
-        return;
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.route_rows repos.now order.now src.now path.now line allowed.now matches.now)
     }
-    let route = match normalized_route(literal) {
-        Some(route) => route,
-        None => return,
-    };
-    if !route_is_specific(route.as_str()) {
-        return;
-    }
-    let count = segments(route.as_str()).len();
-    let first = first_segment(route.as_str());
-    // Routes whose first segment is the same, or a parameter on either side.
-    let mut matches: Vec<Provider> = Vec::new();
-    if first.as_bytes() == b"{}" {
-        matching_routes(routes, count, "", true, route.as_str(), &mut matches);
-    } else {
-        matching_routes(routes, count, first.as_str(), false, route.as_str(), &mut matches);
-        matching_routes(routes, count, "{}", false, route.as_str(), &mut matches);
-    }
-    if has_own(&matches, index) {
-        return;
-    }
-    // Providers in repository-id order (the order of `order`), then file order.
-    matches.as_mut_slice().sort_unstable_by(|a: &Provider, b: &Provider| provider_cmp(a, b));
-    let allowed = allowed_repos(&matches);
+{
     let mut m = 0;
     'matches: while m < matches.len() {
         let provider = &matches[m];
-        if contains_usize(&allowed, provider.repo) {
+        if contains_usize(allowed, provider.repo) {
             put(
                 rows,
                 Key {
-                    src: repo.name.clone(),
+                    src: String::from(src),
                     dst: name_at(repos, order, provider.repo),
                     kind: "route",
                     name: provider.name.clone(),
-                    src_path: url.1.clone(),
-                    src_line: url.2,
+                    src_path: String::from(path),
+                    src_line: line,
                 },
                 Value { dst_path: provider.path.clone(), dst_line: provider.line, resolver: "route-literal", tier: 4 },
             );
@@ -459,80 +665,210 @@ fn client_edges(
     }
 }
 
+/// The edges of a normalised route: to the repositories whose routes it matches (to the
+/// first `ROUTE_PROVIDER_CAP` of them), unless the one at rank `index` provides a match.
+#[total]
+fn route_edges(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    src: &str,
+    route: &str,
+    path: &str,
+    line: u32,
+    routes: &Vec<Group>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.route_cands repos.now order.now index src.now route.now path.now line routes.now)
+    }
+{
+    if !route_is_specific(route) {
+        return;
+    }
+    let count = segments(route.as_bytes()).len();
+    let first = first_segment(route.as_bytes());
+    // Routes whose first segment is the same, or a parameter on either side.
+    let mut matches: Vec<Provider> = Vec::new();
+    if first.as_slice() == b"{}" {
+        matching_routes(routes, count, b"", true, route, &mut matches);
+    } else {
+        matching_routes(routes, count, first.as_slice(), false, route, &mut matches);
+        matching_routes(routes, count, b"{}", false, route, &mut matches);
+    }
+    if has_own(&matches, index) {
+        return;
+    }
+    // Providers in repository-id order (the order of `order`), then file order.
+    let sorted = sorted_providers(&matches);
+    let allowed = allowed_repos(&sorted);
+    route_rows(repos, order, src, path, line, &allowed, &sorted, rows);
+}
+
+/// The edges of one client URL: a gRPC method literal, or a normalised route.
+#[total]
+fn client_edges(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    src: &str,
+    url: &(String, String, u32, Option<String>),
+    rpcs: &Vec<Group>,
+    routes: &Vec<Group>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.url_cands repos.now order.now index src.now rpcs.now routes.now url.now)
+    }
+{
+    if grpc_method(url.0.as_str()) {
+        method_rows(repos, order, index, src, url.0.as_str(), url.1.as_str(), url.2, rpcs, rows);
+        return;
+    }
+    match &url.3 {
+        Some(route) => route_edges(repos, order, index, src, route.as_str(), url.1.as_str(), url.2, routes, rows),
+        None => {}
+    }
+}
+
+/// The edges of every client URL of the repository at rank `index`.
+#[total]
+fn repo_client_edges(
+    repos: &[RepoFacts],
+    order: &Vec<usize>,
+    index: usize,
+    repo: &RepoFacts,
+    rpcs: &Vec<Group>,
+    routes: &Vec<Group>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old
+            (specs.urls_cands repos.now order.now index repo.now.name rpcs.now routes.now repo.now.client_urls)
+    }
+{
+    let mut c = 0;
+    'urls: while c < repo.client_urls.len() {
+        client_edges(repos, order, index, repo.name.as_str(), &repo.client_urls[c], rpcs, routes, rows);
+        c += 1;
+    }
+}
+
 /// The schema edges of gRPC method literals and the route edges.
 #[total]
-fn interface_edges(repos: &[RepoFacts], order: &Vec<usize>, rows: &mut Vec<Row>) {
+fn interface_edges(repos: &[RepoFacts], order: &Vec<usize>, rows: &mut Vec<Row>)
+    ensures { rows.new ≡ specs.puts rows.old (specs.interface_cands repos.now order.now) }
+{
     let mut rpcs: Vec<Group> = Vec::new();
     let mut routes: Vec<Group> = Vec::new();
     let mut index = 0;
     'provide: while index < order.len() {
-        match repo_at(repos, order, index) {
-            Some(repo) => {
-                let mut a = 0;
-                'apis: while a < repo.apis.len() {
-                    let api = &repo.apis[a];
-                    if api.0.as_bytes() == b"rpc" {
-                        let place = Provider { repo: index, name: String::new(), path: api.2.clone(), line: api.3 };
-                        add(&mut rpcs, api.1.as_str(), "", 0, place);
-                    } else if api.0.as_bytes() == b"route" {
-                        let count = segments(api.1.as_str()).len();
-                        let first = first_segment(api.1.as_str());
-                        let provider = Provider { repo: index, name: api.1.clone(), path: api.2.clone(), line: api.3 };
-                        add(&mut routes, first.as_str(), "", count, provider);
-                    }
-                    a += 1;
-                }
-            }
-            None => {}
+        let j = order[index];
+        if j < repos.len() {
+            add_interfaces(&mut rpcs, &mut routes, index, &repos[j]);
         }
         index += 1;
     }
     let mut index = 0;
     'consume: while index < order.len() {
-        match repo_at(repos, order, index) {
-            Some(repo) => {
-                let mut c = 0;
-                'urls: while c < repo.client_urls.len() {
-                    client_edges(repos, order, index, repo, &repo.client_urls[c], &rpcs, &routes, rows);
-                    c += 1;
-                }
-            }
-            None => {}
+        let j = order[index];
+        if j < repos.len() {
+            repo_client_edges(repos, order, index, &repos[j], &rpcs, &routes, rows);
         }
         index += 1;
     }
 }
 
-/// `file` is the imported path, or ends with `/` and it.
+/// `file` is the imported path, or ends with `suffix` (`/` and it).
 #[total]
-fn is_import_of(file: &str, import: &str, suffix: &str) -> bool {
-    file.as_bytes() == import.as_bytes() || ends_with(file.as_bytes(), suffix.as_bytes())
+fn is_import_of(file: &str, import: &str, suffix: &[u8]) -> bool
+    ensures { result ≡ specs.is_import_of file.now import.now suffix.now }
+{
+    file.as_bytes() == import.as_bytes() || ends_with(file.as_bytes(), suffix)
+}
+
+/// Some file of `files` is the imported one.
+#[total]
+fn any_import(files: &Vec<String>, import: &str, suffix: &[u8]) -> bool
+    ensures { result ≡ specs.any_import import.now suffix.now files.now }
+{
+    let mut f = 0;
+    'files: while f < files.len() {
+        if is_import_of(files[f].as_str(), import, suffix) {
+            return true;
+        }
+        f += 1;
+    }
+    false
+}
+
+/// The position of the first `/` of `name`.
+#[total]
+fn slash_at(name: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.slash_from 0 name.now }
+{
+    let mut k = 0;
+    'bytes: while k < name.len() {
+        if name[k] == b'/' {
+            return Some(k);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Some service of `services` is `name`.
+#[total]
+fn has_service(services: &Vec<(String, u32)>, name: &[u8]) -> bool
+    ensures { result ≡ specs.has_service name.now services.now }
+{
+    let mut s = 0;
+    'known: while s < services.len() {
+        if services[s].0.as_bytes() == name {
+            return true;
+        }
+        s += 1;
+    }
+    false
+}
+
+/// The service of the rpc `name` (`service/method`), added to `services` if new.
+#[total]
+fn add_service(services: &mut Vec<(String, u32)>, name: &str, line: u32)
+    ensures {
+        services.new ≡ specs.add_service services.old (specs.service_in name.now (specs.slash_from 0 name.now)) line
+    }
+{
+    let bytes = name.as_bytes();
+    let k = match slash_at(bytes) {
+        Some(k) => k,
+        None => return,
+    };
+    if k > bytes.len() {
+        return;
+    }
+    let service = match String::from_utf8(bytes[..k].to_vec()) {
+        Ok(service) => service,
+        Err(_) => return,
+    };
+    if !has_service(services, service.as_bytes()) {
+        services.push((service, line));
+    }
 }
 
 /// The services a proto file of `other` declares, each with the line of its first rpc;
 /// the import itself, at line 0, when it declares none (messages only).
 #[total]
-fn services_of(other: &RepoFacts, file: &str, import: &str) -> Vec<(String, u32)> {
+fn services_of(other: &RepoFacts, file: &str, import: &str) -> Vec<(String, u32)>
+    ensures { result ≡ specs.services file.now import.now other.now.apis }
+{
     let mut services: Vec<(String, u32)> = Vec::new();
     let mut a = 0;
     'apis: while a < other.apis.len() {
         let api = &other.apis[a];
-        if api.0.as_bytes() == b"rpc" && api.2.as_bytes() == file.as_bytes() {
-            match api.1.split_once('/') {
-                Some((service, _)) => {
-                    let mut known = false;
-                    let mut s = 0;
-                    'known: while s < services.len() {
-                        if services[s].0.as_bytes() == service.as_bytes() {
-                            known = true;
-                        }
-                        s += 1;
-                    }
-                    if !known {
-                        services.push((String::from(service), api.3));
-                    }
-                }
-                None => {}
+        if api.0.as_bytes() == b"rpc" {
+            if api.2.as_bytes() == file.as_bytes() {
+                add_service(&mut services, api.1.as_str(), api.3);
             }
         }
         a += 1;
@@ -541,6 +877,68 @@ fn services_of(other: &RepoFacts, file: &str, import: &str) -> Vec<(String, u32)
         services.push((String::from(import), 0));
     }
     services
+}
+
+/// A schema row from the import of `src` at `path`:`line` to each service of `file` in `dst`.
+#[total]
+fn service_rows(
+    src: &str,
+    dst: &str,
+    path: &str,
+    line: u32,
+    file: &str,
+    services: &Vec<(String, u32)>,
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old (specs.service_rows src.now dst.now path.now line file.now services.now)
+    }
+{
+    let mut s = 0;
+    'services: while s < services.len() {
+        let service = &services[s];
+        put(
+            rows,
+            Key {
+                src: String::from(src),
+                dst: String::from(dst),
+                kind: "schema",
+                name: service.0.clone(),
+                src_path: String::from(path),
+                src_line: line,
+            },
+            Value { dst_path: String::from(file), dst_line: service.1, resolver: "proto", tier: 2 },
+        );
+        s += 1;
+    }
+}
+
+/// The schema rows of one proto import to `other`: one per service of each file of
+/// `other` that is the imported one.
+#[total]
+fn other_rows(
+    src: &str,
+    other: &RepoFacts,
+    path: &str,
+    line: u32,
+    import: &str,
+    suffix: &[u8],
+    rows: &mut Vec<Row>,
+)
+    ensures {
+        rows.new ≡ specs.puts rows.old
+            (specs.files_rows src.now other.now path.now line import.now suffix.now other.now.proto_files)
+    }
+{
+    let mut f = 0;
+    'files: while f < other.proto_files.len() {
+        let file = other.proto_files[f].as_str();
+        if is_import_of(file, import, suffix) {
+            let services = services_of(other, file, import);
+            service_rows(src, other.name.as_str(), path, line, file, &services, rows);
+        }
+        f += 1;
+    }
 }
 
 /// The schema edges of one proto import: to every other repository that holds the
@@ -553,85 +951,75 @@ fn import_edges(
     repo: &RepoFacts,
     imported: &(String, String, u32),
     rows: &mut Vec<Row>,
-) {
+)
+    ensures { rows.new ≡ specs.puts rows.old (specs.import_cands repos.now order.now index repo.now imported.now) }
+{
     let import = imported.0.as_str();
-    let mut suffix = String::new();
-    suffix.push('/');
-    suffix.push_str(import);
+    let mut suffix: Vec<u8> = Vec::new();
+    suffix.push(b'/');
+    suffix.extend_from_slice(import.as_bytes());
     // The repository has the imported file itself: a local import.
-    let mut f = 0;
-    'local: while f < repo.proto_files.len() {
-        if is_import_of(repo.proto_files[f].as_str(), import, suffix.as_str()) {
-            return;
-        }
-        f += 1;
+    if any_import(&repo.proto_files, import, suffix.as_slice()) {
+        return;
     }
     let mut provider = 0;
     'providers: while provider < order.len() {
-        if provider == index {
-            provider += 1;
-            continue 'providers;
-        }
-        match repo_at(repos, order, provider) {
-            Some(other) => {
-                let mut f = 0;
-                'files: while f < other.proto_files.len() {
-                    let file = other.proto_files[f].as_str();
-                    f += 1;
-                    if !is_import_of(file, import, suffix.as_str()) {
-                        continue 'files;
-                    }
-                    let services = services_of(other, file, import);
-                    'services: for service in services {
-                        put(
-                            rows,
-                            Key {
-                                src: repo.name.clone(),
-                                dst: other.name.clone(),
-                                kind: "schema",
-                                name: service.0,
-                                src_path: imported.1.clone(),
-                                src_line: imported.2,
-                            },
-                            Value { dst_path: String::from(file), dst_line: service.1, resolver: "proto", tier: 2 },
-                        );
-                    }
-                }
-            }
-            None => {}
+        let j = order[provider];
+        if provider != index && j < repos.len() {
+            other_rows(repo.name.as_str(), &repos[j], imported.1.as_str(), imported.2, import, suffix.as_slice(), rows);
         }
         provider += 1;
     }
 }
 
-/// The edges between `repos`, in the order the reference's `links` reads them: by
-/// source and destination repository, kind, name, source path and line.
+/// The schema edges of every proto import of the repository at rank `index`.
 #[total]
-pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
+fn repo_import_edges(repos: &[RepoFacts], order: &Vec<usize>, index: usize, repo: &RepoFacts, rows: &mut Vec<Row>)
+    ensures { rows.new ≡ specs.puts rows.old (specs.imports_cands repos.now order.now index repo.now repo.now.proto_imports) }
+{
+    let mut im = 0;
+    'import: while im < repo.proto_imports.len() {
+        import_edges(repos, order, index, repo, &repo.proto_imports[im], rows);
+        im += 1;
+    }
+}
+
+/// The schema edges of every proto import, by rank of the importing repository.
+#[total]
+fn all_import_edges(repos: &[RepoFacts], order: &Vec<usize>, rows: &mut Vec<Row>)
+    ensures { rows.new ≡ specs.puts rows.old (specs.import_cands_all repos.now order.now) }
+{
+    let mut index = 0;
+    'imports: while index < order.len() {
+        let j = order[index];
+        if j < repos.len() {
+            repo_import_edges(repos, order, index, &repos[j], rows);
+        }
+        index += 1;
+    }
+}
+
+/// The rows `derive` keeps, before it sorts them: package, then interface, then
+/// proto-import candidates, the first of each key kept.
+#[total]
+fn derive_rows(repos: &[RepoFacts]) -> Vec<Row>
+    ensures { result ≡ specs.derived_rows repos.now }
+{
     // Repository-id order, whatever order the caller found them in: it decides which
     // providers a capped route keeps.
     let order = sort_repos(repos);
     let mut rows: Vec<Row> = Vec::new();
     package_edges(repos, &order, &mut rows);
     interface_edges(repos, &order, &mut rows);
-    // ---- schema: proto imports ----
-    let mut index = 0;
-    'imports: while index < order.len() {
-        match repo_at(repos, &order, index) {
-            Some(repo) => {
-                let mut im = 0;
-                'import: while im < repo.proto_imports.len() {
-                    import_edges(repos, &order, index, repo, &repo.proto_imports[im], &mut rows);
-                    im += 1;
-                }
-            }
-            None => {}
-        }
-        index += 1;
-    }
-    // Keys are distinct (`put` keeps the first value of each), so any sort gives the
-    // twin's order.
-    rows.as_mut_slice().sort_unstable_by(|a: &Row, b: &Row| key_cmp(&a.key, &b.key));
+    all_import_edges(repos, &order, &mut rows);
+    rows
+}
+
+/// The edges of `rows`, in their order.
+#[total]
+fn to_edges(rows: Vec<Row>) -> Vec<XEdge>
+    ensures { result ≡ specs.to_edges rows }
+{
     let mut out: Vec<XEdge> = Vec::new();
     'rows: for row in rows {
         out.push(XEdge {
@@ -648,4 +1036,37 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge> {
         });
     }
     out
+}
+
+/// How two rows compare: by key.
+#[total]
+fn by_key(a: &Row, b: &Row) -> Ordering
+    ensures { result ≡ specs.row_order a.now b.now }
+{
+    key_cmp(&a.key, &b.key)
+}
+
+/// `rows` in key order.
+#[total]
+fn sort_rows(rows: Vec<Row>) -> Vec<Row>
+    ensures perm { Perm rows result }
+    ensures sorted { IsSorted specs.row_order result }
+{
+    let mut rows = rows;
+    rows.as_mut_slice().sort_unstable_by(by_key);
+    rows
+}
+
+/// The edges between `repos`, in the order the reference's `links` reads them: by
+/// source and destination repository, kind, name, source path and line.
+#[total]
+pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge>
+    ensures {
+        (rows : _) × Perm (specs.derived_rows repos.now) rows × IsSorted specs.row_order rows
+            × (result ≡ specs.to_edges rows)
+    }
+{
+    // Keys are distinct (`put` keeps the first value of each), so any sort gives the
+    // twin's order.
+    to_edges(sort_rows(derive_rows(repos)))
 }

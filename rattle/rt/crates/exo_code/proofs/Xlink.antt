@@ -1,0 +1,547 @@
+-- One step of each walk in `xlink.rt`: the walk from `i` is the element at `i`, then
+-- the walk from `i + 1`.
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.exo_code_rt.specs use
+    Dep, Entry, add_to, adds, capped, contains, find_from, group_is, has_key, has_own, is_eq, key_order, package_row, package_rows,
+    provided_from, put_row, provides_in, provides_of, puts, require_cands, requires_from, requires_in, requires_of
+from Rattle.exo_code_rt.specs use
+    Api, Url, clients_from, clients_in, groups_hits, group_hit, insert_by, lt_ord, provider_order, route_hit, route_hits,
+    route_of, route_row_if, route_rows, routes_from, routes_in, routes_of, rpc_of, rpcs_from, rpcs_in, rpcs_of,
+    schema_row, schema_rows, sorted_by, url_cands, urls_cands
+from Rattle.exo_code_rt.specs use
+    Import, Service, any_import, api_service, file_rows, files_rows, has_service, import_cands, imports_cands, imports_from,
+    imports_in, import_row, insert_rank, is_import_of, other_rows, providers_rows, ranks, repo_order, service_rows,
+    services_walk, slash_from, to_edge, to_edges
+from Rattle.exo_code_rt.specs.Keys use package_key_text
+from Rattle.core.specs.Traits.Cmp use text_eq
+from text.TextBytes use bytes
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use drop_of_length-le, get_elem?
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, text_total, then_total
+from Rattle.exo_code_rt.specs use row_order
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use inl, inr
+use Rattle.exo_code_rt.types as types
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+
+pub has_key-step : (k : types.xlink-Key) (rows : List types.xlink-Row) (i : ℕ) {r : types.xlink-Row}
+    → get_elem? rows i ≡ Some r
+    → has_key k (drop i rows) ≡ cond (is_eq (key_order r.key k)) true (has_key k (drop (i + 1) rows))
+unfolding Rattle.exo_code_rt.specs.Xlink.has_key
+has_key-step k rows i found = rw (drop_next rows i found) refl
+
+pub has_own-step : (list : List types.xlink-Provider) (q index : ℕ) {p : types.xlink-Provider}
+    → get_elem? list q ≡ Some p
+    → has_own (drop q list) index ≡ cond (eqb p.repo index) true (has_own (drop (q + 1) list) index)
+unfolding Rattle.exo_code_rt.specs.Xlink.has_own
+has_own-step list q index found = rw (drop_next list q found) refl
+
+pub contains-step : (items : List ℕ) (i want : ℕ) {x : ℕ}
+    → get_elem? items i ≡ Some x
+    → contains (drop i items) want ≡ cond (eqb x want) true (contains (drop (i + 1) items) want)
+unfolding Rattle.exo_code_rt.specs.Xlink.contains
+contains-step items i want found = rw (drop_next items i found) refl
+
+pub find_from-step : (groups : List types.xlink-Group) (p : ℕ) (first second : List ℕ) (count : ℕ)
+    {g : types.xlink-Group}
+    → get_elem? groups p ≡ Some g
+    → find_from p first second count (drop p groups)
+        ≡ cond (group_is first second count g) (Some p) (find_from (p + 1) first second count (drop (p + 1) groups))
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from
+find_from-step groups p first second count found = rw (drop_next groups p found) refl
+
+pub capped-step : (cap : ℕ) (kept : List ℕ) (matches : List types.xlink-Provider) (m : ℕ)
+    {p : types.xlink-Provider}
+    → get_elem? matches m ≡ Some p
+    → capped cap kept (drop m matches)
+        ≡ cond (contains kept p.repo) (capped cap kept (drop (m + 1) matches))
+            (cond (ltb (length kept) cap) (capped cap (kept ++ (p.repo ∷ [])) (drop (m + 1) matches)) kept)
+unfolding Rattle.exo_code_rt.specs.Xlink.contains Rattle.exo_code_rt.specs.Xlink.capped
+capped-step cap kept matches m found = rw (drop_next matches m found) refl
+
+-- Past the end, each walk has nothing left.
+
+pub has_key-end : (k : types.xlink-Key) (rows : List types.xlink-Row) (i : ℕ)
+    → length rows ≤ i → has_key k (drop i rows) ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.has_key
+has_key-end k rows i past = rw (drop_of_length-le rows {i = i} past) refl
+
+pub has_own-end : (list : List types.xlink-Provider) (q index : ℕ)
+    → length list ≤ q → has_own (drop q list) index ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.has_own
+has_own-end list q index past = rw (drop_of_length-le list {i = q} past) refl
+
+pub contains-end : (items : List ℕ) (i want : ℕ)
+    → length items ≤ i → contains (drop i items) want ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.contains
+contains-end items i want past = rw (drop_of_length-le items {i = i} past) refl
+
+pub find_from-end : (groups : List types.xlink-Group) (p : ℕ) (first second : List ℕ) (count : ℕ)
+    → length groups ≤ p → find_from p first second count (drop p groups) ≡ None
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from
+find_from-end groups p first second count past = rw (drop_of_length-le groups {i = p} past) refl
+
+pub capped-end : (cap : ℕ) (kept : List ℕ) (matches : List types.xlink-Provider) (m : ℕ)
+    → length matches ≤ m → capped cap kept (drop m matches) ≡ kept
+unfolding Rattle.exo_code_rt.specs.Xlink.capped
+capped-end cap kept matches m past = rw (drop_of_length-le matches {i = m} past) refl
+
+-- The Bool test decides `IsUtf8`, so the two clauses of `package_key` are one choice.
+pub key-utf8 : (bytes name : List ℕ) → IsUtf8 bytes → cond (is_utf8 bytes) bytes name ≡ bytes
+key-utf8 bytes name ok = rw (test_in ok) refl
+
+pub key-not_utf8 : (bytes name : List ℕ) → ¬ (IsUtf8 bytes) → cond (is_utf8 bytes) bytes name ≡ name
+key-not_utf8 bytes name bad =
+    let cases : (is_utf8 bytes ≡ true) ⊎ (is_utf8 bytes ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (bad (test_out bytes hit))
+    | inr miss ↦ rw miss refl
+    ]
+
+pub rows-not_utf8 : (bytes : List ℕ) (a b : List types.xlink-Row) → ¬ (IsUtf8 bytes) → cond (is_utf8 bytes) a b ≡ b
+rows-not_utf8 bytes a b bad =
+    let cases : (is_utf8 bytes ≡ true) ⊎ (is_utf8 bytes ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (bad (test_out bytes hit))
+    | inr miss ↦ rw miss refl
+    ]
+
+pub some-utf8 : (bytes : List ℕ) → IsUtf8 bytes → cond (is_utf8 bytes) (Some bytes) None ≡ Some bytes
+some-utf8 bytes ok = rw (test_in ok) refl
+
+pub some-not_utf8 : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → cond (is_utf8 bytes) (Some bytes) None ≡ None
+some-not_utf8 bytes bad =
+    let cases : (is_utf8 bytes ≡ true) ⊎ (is_utf8 bytes ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (bad (test_out bytes hit))
+    | inr miss ↦ rw miss refl
+    ]
+
+-- ---- Rows put and groups added from a list, in two parts
+
+pub puts-append : (rows : List types.xlink-Row) (xs ys : List types.xlink-Row)
+    → puts rows (xs ++ ys) ≡ puts (puts rows xs) ys
+unfolding Rattle.exo_code_rt.specs.Xlink.puts
+puts-append rows [] ys = refl
+puts-append rows (x ∷ xs) ys = puts-append (put_row rows x.key x.value) xs ys
+
+pub adds-append : (groups : List types.xlink-Group) (xs ys : List Entry)
+    → adds groups (xs ++ ys) ≡ adds (adds groups xs) ys
+unfolding Rattle.exo_code_rt.specs.Xlink.adds
+adds-append groups [] ys = refl
+adds-append groups (x ∷ xs) ys = adds-append (add_to groups x.0 x.1 x.2 x.3) xs ys
+
+-- ---- The package walks
+
+pub provides_of-step : (at : ℕ) (deps : List Dep) (d : ℕ) {x : Dep}
+    → get_elem? deps d ≡ Some x
+    → provides_of at (drop d deps)
+        ≡ cond (text_eq x.2 (bytes "provides"))
+            ((x.0, package_key_text x.0 x.1, 0, record { repo = at; name = x.1; path = x.3; line = x.4 })
+              ∷ provides_of at (drop (d + 1) deps))
+            (provides_of at (drop (d + 1) deps))
+unfolding Rattle.exo_code_rt.specs.Xlink.provides_of
+provides_of-step at deps d found = rw (drop_next deps d found) refl
+
+pub provides_of-end : (at : ℕ) (deps : List Dep) (d : ℕ) → length deps ≤ d → provides_of at (drop d deps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.provides_of
+provides_of-end at deps d past = rw (drop_of_length-le deps {i = d} past) refl
+
+pub package_rows-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
+    (ps : List types.xlink-Provider) (q : ℕ) {p : types.xlink-Provider}
+    → get_elem? ps q ≡ Some p
+    → package_rows repos order src path line (drop q ps)
+        ≡ package_row repos order src path line p ∷ package_rows repos order src path line (drop (q + 1) ps)
+unfolding Rattle.exo_code_rt.specs.Xlink.package_rows
+package_rows-step repos order src path line ps q found = rw (drop_next ps q found) refl
+
+pub package_rows-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
+    (ps : List types.xlink-Provider) (q : ℕ)
+    → length ps ≤ q → package_rows repos order src path line (drop q ps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.package_rows
+package_rows-end repos order src path line ps q past = rw (drop_of_length-le ps {i = q} past) refl
+
+pub requires_of-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (src : List ℕ)
+    (groups : List types.xlink-Group) (deps : List Dep) (d : ℕ) {x : Dep}
+    → get_elem? deps d ≡ Some x
+    → requires_of repos order index src groups (drop d deps)
+        ≡ require_cands repos order index src groups x ++ requires_of repos order index src groups (drop (d + 1) deps)
+unfolding Rattle.exo_code_rt.specs.Xlink.requires_of
+requires_of-step repos order index src groups deps d found = rw (drop_next deps d found) refl
+
+pub requires_of-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (src : List ℕ)
+    (groups : List types.xlink-Group) (deps : List Dep) (d : ℕ)
+    → length deps ≤ d → requires_of repos order index src groups (drop d deps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.requires_of
+requires_of-end repos order index src groups deps d past = rw (drop_of_length-le deps {i = d} past) refl
+
+pub provided_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → provided_from repos i (drop i order) ≡ provides_in i (get_elem? repos j) ++ provided_from repos (i + 1) (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.provided_from
+provided_from-step repos order i found = rw (drop_next order i found) refl
+
+pub provided_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ)
+    → length order ≤ i → provided_from repos i (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.provided_from
+provided_from-end repos order i past = rw (drop_of_length-le order {i = i} past) refl
+
+pub requires_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (groups : List types.xlink-Group) (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → requires_from repos order i groups (drop i order)
+        ≡ requires_in repos order i groups (get_elem? repos j) ++ requires_from repos order (i + 1) groups (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.requires_from
+requires_from-step repos order groups i found = rw (drop_next order i found) refl
+
+pub requires_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (groups : List types.xlink-Group) (i : ℕ)
+    → length order ≤ i → requires_from repos order i groups (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.requires_from
+requires_from-end repos order groups i past = rw (drop_of_length-le order {i = i} past) refl
+
+-- ---- The walks' first steps, for a tactic that does not see inside them
+
+pub puts-nil : (rows : List types.xlink-Row) → puts rows [] ≡ rows
+unfolding Rattle.exo_code_rt.specs.Xlink.puts
+puts-nil rows = refl
+
+pub puts-cons : (rows : List types.xlink-Row) (c : types.xlink-Row) (cs : List types.xlink-Row)
+    → puts rows (c ∷ cs) ≡ puts (put_row rows c.key c.value) cs
+unfolding Rattle.exo_code_rt.specs.Xlink.puts
+puts-cons rows c cs = refl
+
+pub adds-nil : (groups : List types.xlink-Group) → adds groups [] ≡ groups
+unfolding Rattle.exo_code_rt.specs.Xlink.adds
+adds-nil groups = refl
+
+pub adds-cons : (groups : List types.xlink-Group) (e : Entry) (es : List Entry)
+    → adds groups (e ∷ es) ≡ adds (add_to groups e.0 e.1 e.2 e.3) es
+unfolding Rattle.exo_code_rt.specs.Xlink.adds
+adds-cons groups e es = refl
+
+pub has_own-nil : (index : ℕ) → has_own [] index ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.has_own
+has_own-nil index = refl
+
+pub package_rows-nil : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
+    → package_rows repos order src path line [] ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.package_rows
+package_rows-nil repos order src path line = refl
+
+-- ---- The interface walks
+
+pub rpcs_of-step : (at : ℕ) (apis : List Api) (a : ℕ) {x : Api}
+    → get_elem? apis a ≡ Some x → rpcs_of at (drop a apis) ≡ rpc_of at x ++ rpcs_of at (drop (a + 1) apis)
+unfolding Rattle.exo_code_rt.specs.Xlink.rpcs_of
+rpcs_of-step at apis a found = rw (drop_next apis a found) refl
+
+pub rpcs_of-end : (at : ℕ) (apis : List Api) (a : ℕ) → length apis ≤ a → rpcs_of at (drop a apis) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.rpcs_of
+rpcs_of-end at apis a past = rw (drop_of_length-le apis {i = a} past) refl
+
+pub routes_of-step : (at : ℕ) (apis : List Api) (a : ℕ) {x : Api}
+    → get_elem? apis a ≡ Some x → routes_of at (drop a apis) ≡ route_of at x ++ routes_of at (drop (a + 1) apis)
+unfolding Rattle.exo_code_rt.specs.Xlink.routes_of
+routes_of-step at apis a found = rw (drop_next apis a found) refl
+
+pub routes_of-end : (at : ℕ) (apis : List Api) (a : ℕ) → length apis ≤ a → routes_of at (drop a apis) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.routes_of
+routes_of-end at apis a past = rw (drop_of_length-le apis {i = a} past) refl
+
+pub rpcs_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → rpcs_from repos i (drop i order) ≡ rpcs_in i (get_elem? repos j) ++ rpcs_from repos (i + 1) (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.rpcs_from
+rpcs_from-step repos order i found = rw (drop_next order i found) refl
+
+pub rpcs_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ)
+    → length order ≤ i → rpcs_from repos i (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.rpcs_from
+rpcs_from-end repos order i past = rw (drop_of_length-le order {i = i} past) refl
+
+pub routes_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → routes_from repos i (drop i order) ≡ routes_in i (get_elem? repos j) ++ routes_from repos (i + 1) (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.routes_from
+routes_from-step repos order i found = rw (drop_next order i found) refl
+
+pub routes_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ)
+    → length order ≤ i → routes_from repos i (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.routes_from
+routes_from-end repos order i past = rw (drop_of_length-le order {i = i} past) refl
+
+pub schema_rows-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src method path : List ℕ) (line : ℕ)
+    (ps : List types.xlink-Provider) (q : ℕ) {p : types.xlink-Provider}
+    → get_elem? ps q ≡ Some p
+    → schema_rows repos order src method path line (drop q ps)
+        ≡ schema_row repos order src method path line p ∷ schema_rows repos order src method path line (drop (q + 1) ps)
+unfolding Rattle.exo_code_rt.specs.Xlink.schema_rows
+schema_rows-step repos order src method path line ps q found = rw (drop_next ps q found) refl
+
+pub schema_rows-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src method path : List ℕ) (line : ℕ)
+    (ps : List types.xlink-Provider) (q : ℕ)
+    → length ps ≤ q → schema_rows repos order src method path line (drop q ps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.schema_rows
+schema_rows-end repos order src method path line ps q past = rw (drop_of_length-le ps {i = q} past) refl
+
+pub route_hits-step : (route : List ℕ) (ps : List types.xlink-Provider) (q : ℕ) {p : types.xlink-Provider}
+    → get_elem? ps q ≡ Some p → route_hits route (drop q ps) ≡ route_hit route p ++ route_hits route (drop (q + 1) ps)
+unfolding Rattle.exo_code_rt.specs.Xlink.route_hits
+route_hits-step route ps q found = rw (drop_next ps q found) refl
+
+pub route_hits-end : (route : List ℕ) (ps : List types.xlink-Provider) (q : ℕ)
+    → length ps ≤ q → route_hits route (drop q ps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.route_hits
+route_hits-end route ps q past = rw (drop_of_length-le ps {i = q} past) refl
+
+pub groups_hits-step : (count : ℕ) (first : List ℕ) (any : Bool) (route : List ℕ) (gs : List types.xlink-Group) (r : ℕ)
+    {g : types.xlink-Group}
+    → get_elem? gs r ≡ Some g
+    → groups_hits count first any route (drop r gs)
+        ≡ cond (group_hit count first any g) (route_hits route g.list) [] ++ groups_hits count first any route (drop (r + 1) gs)
+unfolding Rattle.exo_code_rt.specs.Xlink.groups_hits
+groups_hits-step count first any route gs r found = rw (drop_next gs r found) refl
+
+pub groups_hits-end : (count : ℕ) (first : List ℕ) (any : Bool) (route : List ℕ) (gs : List types.xlink-Group) (r : ℕ)
+    → length gs ≤ r → groups_hits count first any route (drop r gs) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.groups_hits
+groups_hits-end count first any route gs r past = rw (drop_of_length-le gs {i = r} past) refl
+
+pub insert_by-step : (xs : List types.xlink-Provider) (i : ℕ) (p : types.xlink-Provider) {x : types.xlink-Provider}
+    → get_elem? xs i ≡ Some x
+    → insert_by (drop i xs) p
+        ≡ cond (lt_ord (provider_order p x)) (p ∷ x ∷ drop (i + 1) xs) (x ∷ insert_by (drop (i + 1) xs) p)
+unfolding Rattle.exo_code_rt.specs.Xlink.insert_by
+insert_by-step xs i p found = rw (drop_next xs i found) refl
+
+pub insert_by-end : (xs : List types.xlink-Provider) (i : ℕ) (p : types.xlink-Provider)
+    → length xs ≤ i → insert_by (drop i xs) p ≡ p ∷ []
+unfolding Rattle.exo_code_rt.specs.Xlink.insert_by
+insert_by-end xs i p past = rw (drop_of_length-le xs {i = i} past) refl
+
+pub sorted_by-step : (acc ps : List types.xlink-Provider) (k : ℕ) {p : types.xlink-Provider}
+    → get_elem? ps k ≡ Some p → sorted_by acc (drop k ps) ≡ sorted_by (insert_by acc p) (drop (k + 1) ps)
+unfolding Rattle.exo_code_rt.specs.Xlink.sorted_by
+sorted_by-step acc ps k found = rw (drop_next ps k found) refl
+
+pub sorted_by-end : (acc ps : List types.xlink-Provider) (k : ℕ) → length ps ≤ k → sorted_by acc (drop k ps) ≡ acc
+unfolding Rattle.exo_code_rt.specs.Xlink.sorted_by
+sorted_by-end acc ps k past = rw (drop_of_length-le ps {i = k} past) refl
+
+pub route_rows-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
+    (allowed : List ℕ) (ps : List types.xlink-Provider) (m : ℕ) {p : types.xlink-Provider}
+    → get_elem? ps m ≡ Some p
+    → route_rows repos order src path line allowed (drop m ps)
+        ≡ route_row_if repos order src path line allowed p ++ route_rows repos order src path line allowed (drop (m + 1) ps)
+unfolding Rattle.exo_code_rt.specs.Xlink.route_rows
+route_rows-step repos order src path line allowed ps m found = rw (drop_next ps m found) refl
+
+pub route_rows-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
+    (allowed : List ℕ) (ps : List types.xlink-Provider) (m : ℕ)
+    → length ps ≤ m → route_rows repos order src path line allowed (drop m ps) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.route_rows
+route_rows-end repos order src path line allowed ps m past = rw (drop_of_length-le ps {i = m} past) refl
+
+pub urls_cands-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (src : List ℕ)
+    (rpcs routes : List types.xlink-Group) (us : List Url) (c : ℕ) {u : Url}
+    → get_elem? us c ≡ Some u
+    → urls_cands repos order index src rpcs routes (drop c us)
+        ≡ url_cands repos order index src rpcs routes u ++ urls_cands repos order index src rpcs routes (drop (c + 1) us)
+unfolding Rattle.exo_code_rt.specs.Xlink.urls_cands
+urls_cands-step repos order index src rpcs routes us c found = rw (drop_next us c found) refl
+
+pub urls_cands-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (src : List ℕ)
+    (rpcs routes : List types.xlink-Group) (us : List Url) (c : ℕ)
+    → length us ≤ c → urls_cands repos order index src rpcs routes (drop c us) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.urls_cands
+urls_cands-end repos order index src rpcs routes us c past = rw (drop_of_length-le us {i = c} past) refl
+
+pub clients_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (rpcs routes : List types.xlink-Group)
+    (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → clients_from repos order i rpcs routes (drop i order)
+        ≡ clients_in repos order i rpcs routes (get_elem? repos j) ++ clients_from repos order (i + 1) rpcs routes (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.clients_from
+clients_from-step repos order rpcs routes i found = rw (drop_next order i found) refl
+
+pub clients_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (rpcs routes : List types.xlink-Group) (i : ℕ)
+    → length order ≤ i → clients_from repos order i rpcs routes (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.clients_from
+clients_from-end repos order rpcs routes i past = rw (drop_of_length-le order {i = i} past) refl
+
+pub schema_rows-nil : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src method path : List ℕ) (line : ℕ)
+    → schema_rows repos order src method path line [] ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.schema_rows
+schema_rows-nil repos order src method path line = refl
+
+pub route_rows-nil : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ) (allowed : List ℕ)
+    → route_rows repos order src path line allowed [] ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.route_rows
+route_rows-nil repos order src path line allowed = refl
+
+pub groups_hits-nil : (count : ℕ) (first : List ℕ) (any : Bool) (route : List ℕ) → groups_hits count first any route [] ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.groups_hits
+groups_hits-nil count first any route = refl
+
+pub sorted_by-nil : (acc : List types.xlink-Provider) → sorted_by acc [] ≡ acc
+unfolding Rattle.exo_code_rt.specs.Xlink.sorted_by
+sorted_by-nil acc = refl
+
+-- ---- Repository order and proto imports
+
+pub insert_rank-step : (repos : List types.xedge-RepoFacts) (xs : List ℕ) (k i : ℕ) {x : ℕ}
+    → get_elem? xs k ≡ Some x
+    → insert_rank repos (drop k xs) i
+        ≡ cond (lt_ord (repo_order repos i x)) (i ∷ x ∷ drop (k + 1) xs) (x ∷ insert_rank repos (drop (k + 1) xs) i)
+unfolding Rattle.exo_code_rt.specs.Xlink.insert_rank
+insert_rank-step repos xs k i found = rw (drop_next xs k found) refl
+
+pub insert_rank-end : (repos : List types.xedge-RepoFacts) (xs : List ℕ) (k i : ℕ) → length xs ≤ k → insert_rank repos (drop k xs) i ≡ i ∷ []
+unfolding Rattle.exo_code_rt.specs.Xlink.insert_rank
+insert_rank-end repos xs k i past = rw (drop_of_length-le xs {i = k} past) refl
+
+pub ranks-step : (repos : List types.xedge-RepoFacts) (n : ℕ) → ranks repos (n + 1) ≡ insert_rank repos (ranks repos n) n
+unfolding Rattle.exo_code_rt.specs.Xlink.ranks
+ranks-step repos n = let e : n + 1 ≡ suc n = omega in rw e refl
+
+pub ranks-zero : (repos : List types.xedge-RepoFacts) → ranks repos 0 ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.ranks
+ranks-zero repos = refl
+
+pub any_import-step : (import suffix : List ℕ) (files : List (List ℕ)) (f : ℕ) {x : List ℕ}
+    → get_elem? files f ≡ Some x
+    → any_import import suffix (drop f files) ≡ cond (is_import_of x import suffix) true (any_import import suffix (drop (f + 1) files))
+unfolding Rattle.exo_code_rt.specs.Xlink.any_import
+any_import-step import suffix files f found = rw (drop_next files f found) refl
+
+pub any_import-end : (import suffix : List ℕ) (files : List (List ℕ)) (f : ℕ)
+    → length files ≤ f → any_import import suffix (drop f files) ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.any_import
+any_import-end import suffix files f past = rw (drop_of_length-le files {i = f} past) refl
+
+pub slash_from-step : (name : List ℕ) (k : ℕ) {c : ℕ}
+    → get_elem? name k ≡ Some c
+    → slash_from k (drop k name) ≡ cond (eqb c 47) (Some k) (slash_from (k + 1) (drop (k + 1) name))
+unfolding Rattle.exo_code_rt.specs.Xlink.slash_from
+slash_from-step name k found = rw (drop_next name k found) refl
+
+pub slash_from-end : (name : List ℕ) (k : ℕ) → length name ≤ k → slash_from k (drop k name) ≡ None
+unfolding Rattle.exo_code_rt.specs.Xlink.slash_from
+slash_from-end name k past = rw (drop_of_length-le name {i = k} past) refl
+
+pub has_service-step : (name : List ℕ) (ss : List Service) (k : ℕ) {x : Service}
+    → get_elem? ss k ≡ Some x
+    → has_service name (drop k ss) ≡ cond (text_eq x.0 name) true (has_service name (drop (k + 1) ss))
+unfolding Rattle.exo_code_rt.specs.Xlink.has_service
+has_service-step name ss k found = rw (drop_next ss k found) refl
+
+pub has_service-end : (name : List ℕ) (ss : List Service) (k : ℕ) → length ss ≤ k → has_service name (drop k ss) ≡ false
+unfolding Rattle.exo_code_rt.specs.Xlink.has_service
+has_service-end name ss k past = rw (drop_of_length-le ss {i = k} past) refl
+
+pub services_walk-step : (file : List ℕ) (acc : List Service) (apis : List Api) (a : ℕ) {x : Api}
+    → get_elem? apis a ≡ Some x
+    → services_walk file acc (drop a apis) ≡ services_walk file (api_service file acc x) (drop (a + 1) apis)
+unfolding Rattle.exo_code_rt.specs.Xlink.services_walk
+services_walk-step file acc apis a found = rw (drop_next apis a found) refl
+
+pub services_walk-end : (file : List ℕ) (acc : List Service) (apis : List Api) (a : ℕ)
+    → length apis ≤ a → services_walk file acc (drop a apis) ≡ acc
+unfolding Rattle.exo_code_rt.specs.Xlink.services_walk
+services_walk-end file acc apis a past = rw (drop_of_length-le apis {i = a} past) refl
+
+pub service_rows-step : (src dst path : List ℕ) (line : ℕ) (file : List ℕ) (ss : List Service) (k : ℕ) {x : Service}
+    → get_elem? ss k ≡ Some x
+    → service_rows src dst path line file (drop k ss)
+        ≡ import_row src dst path line file x ∷ service_rows src dst path line file (drop (k + 1) ss)
+unfolding Rattle.exo_code_rt.specs.Xlink.service_rows
+service_rows-step src dst path line file ss k found = rw (drop_next ss k found) refl
+
+pub service_rows-end : (src dst path : List ℕ) (line : ℕ) (file : List ℕ) (ss : List Service) (k : ℕ)
+    → length ss ≤ k → service_rows src dst path line file (drop k ss) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.service_rows
+service_rows-end src dst path line file ss k past = rw (drop_of_length-le ss {i = k} past) refl
+
+pub files_rows-step : (src : List ℕ) (other : types.xedge-RepoFacts) (path : List ℕ) (line : ℕ) (import suffix : List ℕ)
+    (files : List (List ℕ)) (f : ℕ) {x : List ℕ}
+    → get_elem? files f ≡ Some x
+    → files_rows src other path line import suffix (drop f files)
+        ≡ file_rows src other path line import suffix x ++ files_rows src other path line import suffix (drop (f + 1) files)
+unfolding Rattle.exo_code_rt.specs.Xlink.files_rows
+files_rows-step src other path line import suffix files f found = rw (drop_next files f found) refl
+
+pub files_rows-end : (src : List ℕ) (other : types.xedge-RepoFacts) (path : List ℕ) (line : ℕ) (import suffix : List ℕ)
+    (files : List (List ℕ)) (f : ℕ)
+    → length files ≤ f → files_rows src other path line import suffix (drop f files) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.files_rows
+files_rows-end src other path line import suffix files f past = rw (drop_of_length-le files {i = f} past) refl
+
+pub providers_rows-step : (repos : List types.xedge-RepoFacts) (index : ℕ) (src path : List ℕ) (line : ℕ) (import suffix : List ℕ)
+    (order : List ℕ) (at : ℕ) {j : ℕ}
+    → get_elem? order at ≡ Some j
+    → providers_rows repos index src path line import suffix at (drop at order)
+        ≡ cond (eqb at index) [] (other_rows src path line import suffix (get_elem? repos j))
+          ++ providers_rows repos index src path line import suffix (at + 1) (drop (at + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.providers_rows
+providers_rows-step repos index src path line import suffix order at found = rw (drop_next order at found) refl
+
+pub providers_rows-end : (repos : List types.xedge-RepoFacts) (index : ℕ) (src path : List ℕ) (line : ℕ) (import suffix : List ℕ)
+    (order : List ℕ) (at : ℕ)
+    → length order ≤ at → providers_rows repos index src path line import suffix at (drop at order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.providers_rows
+providers_rows-end repos index src path line import suffix order at past = rw (drop_of_length-le order {i = at} past) refl
+
+pub imports_cands-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (repo : types.xedge-RepoFacts) (ims : List Import) (k : ℕ)
+    {x : Import}
+    → get_elem? ims k ≡ Some x
+    → imports_cands repos order index repo (drop k ims)
+        ≡ import_cands repos order index repo x ++ imports_cands repos order index repo (drop (k + 1) ims)
+unfolding Rattle.exo_code_rt.specs.Xlink.imports_cands
+imports_cands-step repos order index repo ims k found = rw (drop_next ims k found) refl
+
+pub imports_cands-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (index : ℕ) (repo : types.xedge-RepoFacts) (ims : List Import) (k : ℕ)
+    → length ims ≤ k → imports_cands repos order index repo (drop k ims) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.imports_cands
+imports_cands-end repos order index repo ims k past = rw (drop_of_length-le ims {i = k} past) refl
+
+pub imports_from-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ) {j : ℕ}
+    → get_elem? order i ≡ Some j
+    → imports_from repos order i (drop i order) ≡ imports_in repos order i (get_elem? repos j) ++ imports_from repos order (i + 1) (drop (i + 1) order)
+unfolding Rattle.exo_code_rt.specs.Xlink.imports_from
+imports_from-step repos order i found = rw (drop_next order i found) refl
+
+pub imports_from-end : (repos : List types.xedge-RepoFacts) (order : List ℕ) (i : ℕ)
+    → length order ≤ i → imports_from repos order i (drop i order) ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.imports_from
+imports_from-end repos order i past = rw (drop_of_length-le order {i = i} past) refl
+
+pub to_edges-nil : to_edges [] ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.to_edges
+to_edges-nil = refl
+
+pub to_edges-cons : (r : types.xlink-Row) (rs : List types.xlink-Row) → to_edges (r ∷ rs) ≡ to_edge r ∷ to_edges rs
+unfolding Rattle.exo_code_rt.specs.Xlink.to_edges
+to_edges-cons r rs = refl
+
+-- ---- The order of the result
+
+pub on_total : {A B : Type 0} (f : A → B) {c : B → B → Ordering} → IsTotalOrder c → IsTotalOrder (λ x y. c (f x) (f y))
+on_total f t = record {
+  antisymm = λ x y. t.antisymm (f x) (f y);
+  trans = λ x y z xy yz. t.trans (f x) (f y) (f z) xy yz;
+  congr = λ x y z e. t.congr (f x) (f y) (f z) e;
+}
+
+-- Rows by key are in a total order: field by field, each one total.
+pub row_total : IsTotalOrder row_order
+row_total =
+    then_total (on_total {A = types.xlink-Row} (λ r. r.key.src) text_total)
+      (then_total (on_total {A = types.xlink-Row} (λ r. r.key.dst) text_total)
+        (then_total (on_total {A = types.xlink-Row} (λ r. r.key.kind.now) text_total)
+          (then_total (on_total {A = types.xlink-Row} (λ r. r.key.name) text_total)
+            (then_total (on_total {A = types.xlink-Row} (λ r. r.key.src_path) text_total)
+              (on_total {A = types.xlink-Row} (λ r. r.key.src_line) nat_total)))))

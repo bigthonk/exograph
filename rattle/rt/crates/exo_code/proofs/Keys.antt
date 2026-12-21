@@ -1,7 +1,7 @@
 -- Lemmas for the package-name walks of xedge.rt: each step moves one byte from the
 -- rest of the name to the key, as the specs say.
 
-from Rattle.exo_code_rt.specs use cargo_key, is_separator, lower_key, pypi_go
+from Rattle.exo_code_rt.specs.Keys use cargo_key, is_separator, lower_key, pypi_go
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
 from RattleGenerated.Prelude use
     Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
