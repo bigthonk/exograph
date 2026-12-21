@@ -1134,6 +1134,61 @@ fn now_is_fixed_when_subscribing_not_at_the_first_read() {
     });
 }
 
+/// `recent` pages newest first over what the viewer may see: calls the viewer may not
+/// see do not count against `limit`, and `older` is where the next page starts.
+#[test]
+fn recent_pages_back_over_what_the_viewer_sees_alone() {
+    let (_tmp, path) = temp_events();
+    let now = now_millis();
+    let by = |who: &str, tool: &str| {
+        let mut r = bare("hub-test", now);
+        r.chain = Some(vec![who.to_string()]);
+        r.tool = tool.into();
+        r
+    };
+    let events = [
+        by("person:bob", "b1"),
+        by("person:alice", "a1"),
+        by("person:bob", "b2"),
+        by("person:alice", "a2"),
+        by("person:alice", "a3"),
+        by("person:alice", "a4"),
+    ];
+    let mut store = EventStore::open_or_create(&path).unwrap();
+    store.append(&events, now).unwrap();
+    let epoch = store.epoch().to_string();
+    let hub = EventHub::at(path.clone());
+    let config = crate::store::Config::parse(ORG).unwrap();
+    let bob = Viewer::new(&config, &chain("person:bob")).unwrap();
+    let tools = |page: &Recent| {
+        page.events
+            .iter()
+            .map(|e| e.tool.clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Bob's newest is seq 3, under three of alice's: still a full page of one.
+    let page = hub.recent(&bob, None, 1).unwrap();
+    assert_eq!(tools(&page), ["b2"]);
+    assert_eq!(page.older, Some(Cursor::new(&epoch, 3)));
+    assert_eq!(page.newest, Some(Cursor::new(&epoch, 6)));
+    let rest = hub.recent(&bob, page.older.as_ref(), 10).unwrap();
+    assert_eq!(tools(&rest), ["b1"]);
+    assert_eq!(rest.older, None);
+
+    let page = hub.recent(&alice(), None, 3).unwrap();
+    assert_eq!(tools(&page), ["a4", "a3", "a2"]);
+    let rest = hub.recent(&alice(), page.older.as_ref(), 3).unwrap();
+    assert_eq!(tools(&rest), ["a1"]);
+    assert_eq!(rest.older, None);
+    // A cursor of a file that is gone pages the new one, from its newest.
+    let reset = hub
+        .recent(&alice(), Some(&Cursor::new("0000000000000000", 4)), 1)
+        .unwrap();
+    assert!(reset.reset);
+    assert_eq!(tools(&reset), ["a4"]);
+}
+
 #[test]
 fn replay_pages_through_what_is_kept() {
     let (_tmp, path) = temp_events();
@@ -1647,8 +1702,13 @@ async fn run(handler: &Handler, tool: &str, args: Value) -> crate::error::Result
         .await
 }
 
+/// Every call `Handler::run` runs is recorded and reaches a subscriber of its owner,
+/// cut, and none reaches anyone else. Not timed here: this test binary's recorder
+/// thread is shared by every test, some of which flood it or lock its files on
+/// purpose. The 500 ms budget is timed in `tests/live_events.rs`, whose servers are
+/// processes of their own.
 #[test]
-fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
+fn every_call_the_handler_runs_reaches_its_owner_and_no_one_else() {
     let o = org();
     let hub = EventHub::open(&o.t.root);
     let handler = handler_for(&o.t.root, "agent:alice-bot");
@@ -1659,17 +1719,7 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
         let mut bob = hub
             .subscribe(viewer(&o.t.root, "person:bob"), Start::Now)
             .unwrap();
-        // One call first, untimed: its event makes the file. In this test binary the
-        // recorder thread is shared by every test, and the first event of each of their
-        // roots makes a file too, so the making waits in line behind theirs. The budget
-        // is for calls of a root that records; `tests/live_events.rs` times a first call
-        // too, in processes of its own.
-        let warm = run(&handler, "status", json!({})).await;
-        assert!(warm.is_ok(), "{warm:?}");
-        let Item::Event { cursor, .. } = next_item(&mut sub, Duration::from_secs(10)).await else {
-            panic!("the first call's event");
-        };
-        let mut last = Some(cursor);
+        let mut last = None;
         let calls = [
             (
                 "search",
@@ -1692,10 +1742,8 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
         ];
         for (tool, args, ok) in calls {
             let answered = run(&handler, tool, args).await;
-            let done = Instant::now();
             assert_eq!(answered.is_ok(), ok, "{tool}: {answered:?}");
-            let item = next_item(&mut sub, Duration::from_secs(10)).await;
-            let latency = done.elapsed();
+            let item = next_item(&mut sub, Duration::from_secs(30)).await;
             let Item::Event { event, cursor } = item else {
                 panic!("{item:?}");
             };
@@ -1703,10 +1751,6 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
             assert_eq!((event.tool.as_str(), event.ok), (tool, ok));
             assert_eq!(event.transport, Transport::Stdio);
             assert_eq!(event.chain, Some(vec!["agent:alice-bot".to_string()]));
-            assert!(
-                latency < Duration::from_millis(500),
-                "{tool}: {latency:?} from answer to subscriber"
-            );
             if tool == "search" {
                 let vaults = shown_vaults(&event);
                 assert!(
@@ -1715,14 +1759,15 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
                 );
             }
         }
-        // Bob, subscribed before the first call, reads past every one of them and is
-        // shown none.
-        assert!(
-            tokio::time::timeout(Duration::from_millis(500), bob.next())
-                .await
-                .is_err()
-        );
-        assert_eq!(bob.cursor(), last);
+        // Bob, subscribed before the first call, reads past every one of them (his
+        // cursor reaches alice's last) and is shown none.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while bob.cursor() != last {
+            assert!(tokio::time::Instant::now() < deadline, "bob read nothing");
+            if let Ok(item) = tokio::time::timeout(Duration::from_millis(100), bob.next()).await {
+                panic!("bob was shown {item:?}");
+            }
+        }
     });
 }
 

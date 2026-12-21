@@ -90,6 +90,7 @@ files.
 └── index/                           DERIVED. `rm -rf index/` is always safe.
     ├── lease.lock                   held by the one process that indexes; the rest read
     ├── catalog-v1.sqlite            section 2.2
+    ├── events-v1.sqlite             live activity (7.8 row 100), live history only
     └── shards/<repository id>-v1.sqlite        section 2.1, one file per repository
 ```
 
@@ -896,7 +897,8 @@ owner = "person:alice"
 ├── credentials/                     STATE. One file per credential, holding a hash of the
 │                                    token, never the token. Not truth, not derived, never in a vault
 ├── mirrors/                         as version 1
-└── index/                           as version 1, plus the vault of every note row
+└── index/                           as version 1, plus the vault of every note row, and
+                                     events-v1.sqlite (7.8 row 100)
 ```
 
 - A vault's id is its path under `vaults/`: `org`, `team/platform`, `person/alice`,

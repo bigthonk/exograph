@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use exograph::access::Chain;
@@ -47,6 +47,9 @@ fn root() -> (tempfile::TempDir, Root) {
         "---\ntitle: Handbook\n---\n# Handbook\n\n- [fact] Deploys happen on Thursday #stated\n",
     )
     .unwrap();
+    // Indexed before any server starts: a server's own first pass races its first
+    // search, and the search must find the note.
+    exograph::store::sync_catalog(&t.root, &t.lease(), &[]).unwrap();
     let root = t.root.clone();
     (tmp, root)
 }
@@ -167,6 +170,22 @@ fn every_tool() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// The vault and path of every note location (`vault`, `note`, `checksum`) in `value`.
+fn note_locs(value: &Value, out: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(map) => {
+            if let (Some(Value::String(vault)), Some(Value::String(note)), Some(Value::String(_))) =
+                (map.get("vault"), map.get("note"), map.get("checksum"))
+            {
+                out.push((vault.clone(), note.clone()));
+            }
+            map.values().for_each(|v| note_locs(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| note_locs(v, out)),
+        _ => {}
+    }
+}
+
 /// The vault and the path of a note place.
 fn note(p: &exograph::mcp::events::Place) -> (Option<&str>, Option<&str>) {
     (p.vault.as_deref(), p.note.as_deref())
@@ -182,6 +201,26 @@ fn check_event(event: &Event, tool: &str, frame: &Value) {
     if !ok {
         assert!(event.error.is_some(), "{tool}: a failure names its code");
         return;
+    }
+    // Every note the answer located is among the places the event names, for each
+    // tool alike (the event keeps at most 50).
+    let mut located = Vec::new();
+    note_locs(&frame["result"]["structuredContent"], &mut located);
+    if matches!(tool, "search" | "read") {
+        assert!(
+            !located.is_empty(),
+            "{tool}: the answer locates no note: {frame}"
+        );
+    }
+    if located.len() < 50 {
+        for (vault, path) in &located {
+            let named = event
+                .touched
+                .iter()
+                .chain(event.subject.as_ref())
+                .any(|p| note(p) == (Some(vault.as_str()), Some(path.as_str())));
+            assert!(named, "{tool}: {vault}/{path} is not in {event:?}");
+        }
     }
     match tool {
         "read" | "links" => {
@@ -317,10 +356,7 @@ fn a_stdio_agents_calls_reach_its_owner_within_the_budget() {
         );
         assert_eq!(event.client.as_deref(), Some("live-e2e 0.1"));
     }
-    assert!(
-        bob.recv_timeout(QUIET).is_err(),
-        "bob sees none of alice's agent's calls"
-    );
+    quiet_subscriber(&bob, "bob sees none of alice's agent's calls");
 }
 
 // ---------------------------------------------------------------------------
@@ -518,10 +554,7 @@ fn an_http_agents_calls_reach_its_owner_within_the_budget() {
         assert_eq!(event.transport, Transport::Http);
         assert_eq!(event.chain, Some(vec!["agent:alice-assistant".to_string()]));
     }
-    assert!(
-        bob.recv_timeout(QUIET).is_err(),
-        "bob sees none of alice's agent's calls"
-    );
+    quiet_subscriber(&bob, "bob sees none of alice's agent's calls");
 }
 
 /// The stdio and the HTTP server of one root write one event file, and one subscriber
@@ -657,6 +690,28 @@ fn open_stream(
     (status, headers, rx)
 }
 
+/// Watches a stream for [`QUIET`]: no call may come, and the stream must stay open (a
+/// stream that ended shows nothing because it is gone, not because it was cut).
+fn quiet_stream(rx: &Receiver<Frame>, what: &str) {
+    let deadline = Instant::now() + QUIET;
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Some((_, text))) => assert!(!text.contains("event: call\n"), "{what}: {text}"),
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => panic!("{what}: the stream ended"),
+            Err(RecvTimeoutError::Timeout) => return,
+        }
+    }
+}
+
+/// The same for an in-process subscriber: nothing for [`QUIET`], and still subscribed.
+fn quiet_subscriber(rx: &Receiver<Received>, what: &str) {
+    match rx.recv_timeout(QUIET) {
+        Err(RecvTimeoutError::Timeout) => {}
+        Err(RecvTimeoutError::Disconnected) => panic!("{what}: the subscriber is gone"),
+        Ok(received) => panic!("{what}: {:?}", received.event),
+    }
+}
+
 /// The next `event: call` frame within `within`, parsed, with its id and arrival.
 fn next_call(rx: &Receiver<Frame>, within: Duration) -> Option<(Instant, String, Event)> {
     let deadline = Instant::now() + within;
@@ -754,11 +809,11 @@ fn the_api_streams_an_agents_calls_to_its_owner_alone_within_the_budget() {
         ("status", Some(exograph::mcp::events::Via::Ui))
     );
     assert_eq!(ui.transport, Transport::Http);
-    assert!(next_call(&alice_rx, QUIET).is_none());
-    assert!(
-        next_call(&bob_rx, QUIET).is_none(),
-        "bob sees none of alice's calls"
+    quiet_stream(
+        &alice_rx,
+        "alice's stream without own=1 leaves out her UI call",
     );
+    quiet_stream(&bob_rx, "bob sees none of alice's calls");
 
     // A reconnect with the first id resumes after it.
     let (_, _, resumed) = open_stream(
@@ -970,9 +1025,9 @@ fn over_http_the_trace_page_holds_what_the_stream_and_mcp_decide_for_each_caller
                     .unwrap_or_else(|| panic!("{caller}: the stream ended early"));
                 streamed.push(event);
             }
-            assert!(
-                next_call(&rx, QUIET).is_none(),
-                "{caller}: the stream holds more than the page"
+            quiet_stream(
+                &rx,
+                &format!("{caller}: the stream holds no more than the page"),
             );
             streamed.reverse();
             assert_eq!(streamed, events, "{caller}, own {own}");
@@ -1008,6 +1063,13 @@ fn over_http_the_trace_page_holds_what_the_stream_and_mcp_decide_for_each_caller
     assert!(!diary_shown(of("person:alice", true)));
     assert!(!diary_shown(of("agent:alice-assistant", true)));
     assert!(of("person:bob", true).iter().all(|e| e.via.is_none()));
+
+    // Calls bob may not see do not count against his limit: newer calls of alice's
+    // and her agent's sit above his newest, and a page of one is still his newest.
+    let (_, page) = trace(&server.addr, &tokens[1], "?limit=1");
+    let first: Vec<Event> = serde_json::from_value(page["events"].clone()).unwrap();
+    assert_eq!(first, of("person:bob", false)[..1], "{page}");
+    assert!(page["older"].is_string(), "{page}");
 }
 
 #[test]

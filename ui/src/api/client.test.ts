@@ -151,6 +151,19 @@ describe('the read routes', () => {
     ]);
   });
 
+  it('pages the trace with a cursor, a limit and own', async () => {
+    const page = { events: [], older: '00ff00ff00ff00ff-40', newest: '00ff00ff00ff00ff-90' };
+    const fetch = respond(200, page);
+    const client = createClient({ getToken: () => 'exgui_abc', fetch });
+    await expect(
+      client.get('trace', { before: '00ff00ff00ff00ff-41', limit: 20, own: '1' }),
+    ).resolves.toEqual(page);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe('/api/trace?before=00ff00ff00ff00ff-41&limit=20&own=1');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer exgui_abc');
+  });
+
   it('turns an error body into an ApiError and reports 401, as call does', async () => {
     const body = { error: { code: 'not_found', message: 'no vault "x" that you can read' } };
     const client = createClient({ getToken: () => 't', fetch: respond(404, body) });

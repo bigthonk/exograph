@@ -196,6 +196,9 @@ struct Inner {
     path: PathBuf,
     reader: Mutex<Option<EventStore>>,
     head: watch::Sender<Head>,
+    /// Rings the hub's thread: a write of this process, or a new subscriber, so that
+    /// a hub that looked every [`IDLE_POLL`] looks every [`POLL`] from now on.
+    wake: Arc<Wake>,
 }
 
 /// Watches the event file of one root and hands out subscriptions to it. Cheap to
@@ -214,12 +217,13 @@ impl EventHub {
     /// The hub of the event file at `path`.
     pub fn at(path: PathBuf) -> EventHub {
         let (head, _) = watch::channel(Head::default());
+        let wake = Arc::new(Wake::default());
         let inner = Arc::new(Inner {
             path,
             reader: Mutex::new(None),
             head,
+            wake: wake.clone(),
         });
-        let wake = Arc::new(Wake::default());
         watch_writes(&inner.path, &wake);
         let weak = Arc::downgrade(&inner);
         let started = std::thread::Builder::new()
@@ -257,11 +261,10 @@ impl EventHub {
             Start::Now => self.inner.now()?,
             start => start,
         };
-        Ok(Subscription::new(
-            self.inner.clone(),
-            source,
-            Position::at(start),
-        ))
+        let subscription = Subscription::new(self.inner.clone(), source, Position::at(start));
+        // A hub no one watched looks only every `IDLE_POLL`: from now on, every `POLL`.
+        self.inner.wake.ring();
+        Ok(subscription)
     }
 
     /// At most `limit` (and at most [`MAX_REPLAY`]) events after `after`, or from the

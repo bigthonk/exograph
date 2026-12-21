@@ -86,11 +86,17 @@ impl EventStore {
                 Err(e) => return Err(Error::io(format!("create {}", dir.display()), e)),
             }
         }
+        let opened = FileId::of(path);
         match EventStore::open(path) {
             Ok(Some(store)) => return Ok(store),
             Ok(None) => {}
             Err(e) if e.is_damaged_index() || matches!(e, Error::NotIndexed(_)) => {
-                EventStore::remove(path)?;
+                // Only the file that failed: one another process made in its place since
+                // is opened below, not deleted.
+                // (Where std reads no file identity, both are `None`: deleted as before.)
+                if FileId::of(path) == opened {
+                    EventStore::remove(path)?;
+                }
             }
             Err(e) => return Err(e),
         }
@@ -325,7 +331,11 @@ fn create(path: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         // Another process made it first: its file is the one, never replaced.
         Err(_) if path.exists() => Ok(()),
-        // A file system without hard links.
+        // A file system without hard links. Std has no rename that refuses to replace,
+        // so two processes making the file at once there may both rename, and the
+        // second file wins: its readers are told `reset`, and the first's few events
+        // are lost. Live history only; on a file system with hard links this never
+        // happens.
         Err(_) => std::fs::rename(&creating, path).map_err(|e| {
             Error::io(
                 format!("rename {} to {}", creating.display(), path.display()),
