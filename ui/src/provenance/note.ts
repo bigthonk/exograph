@@ -6,7 +6,8 @@ import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
 import { parseRelation } from './model';
 
 export type NoteRow =
-  | { kind: 'observation'; number: number; raw: string; line: ObsLine }
+  /** `raw` is undefined when the server parsed the line but its text was not read. */
+  | { kind: 'observation'; number: number; raw: string | undefined; line: ObsLine }
   | { kind: 'relation'; number: number; raw: string; type: string; target: string };
 
 export interface NoteView {
@@ -81,12 +82,14 @@ export function buildNote(reads: readonly ReadResult[]): NoteView | undefined {
 
   const rows: NoteRow[] = [];
   let fenced = false;
-  for (const number of [...text.keys()].sort((a, b) => a - b)) {
+  // A parsed line whose text did not arrive is still listed, without its words.
+  const numbers = new Set([...text.keys(), ...observations.keys()]);
+  for (const number of [...numbers].sort((a, b) => a - b)) {
     const raw = text.get(number) ?? '';
     if (/^\s*(```|~~~)/.test(raw)) fenced = !fenced;
     const line = observations.get(number);
     if (line) {
-      rows.push({ kind: 'observation', number, raw, line });
+      rows.push({ kind: 'observation', number, raw: text.get(number), line });
       continue;
     }
     if (fenced) continue;

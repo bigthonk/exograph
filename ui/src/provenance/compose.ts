@@ -28,7 +28,7 @@ export interface ComposeRequest {
   checksum: string;
   /** For replace and endorse: the line acted on, and its raw text. */
   line?: ObsLine;
-  raw?: string;
+  raw?: string | undefined;
 }
 
 export interface ComposerProps {

@@ -263,6 +263,13 @@ describe('a note from read answers', () => {
     ]);
   });
 
+  it('lists a parsed line whose text did not arrive, without words', () => {
+    const line = LINES[0];
+    if (!line) throw new Error('no line');
+    const note = buildNote([{ ...NOTE_READ, text: '# Refund window\n', lines: [line] }]);
+    expect(note?.rows).toEqual([{ kind: 'observation', number: 8, raw: undefined, line }]);
+  });
+
   it('takes the raw text of a line by its number', () => {
     const line = LINES[1];
     if (!line) throw new Error('no line');
