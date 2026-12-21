@@ -456,6 +456,7 @@ pub fn entry_of(raw: RawLine) -> Option<Entry> {
 
 /// What a line of the log is, from its text: an entry, a read line, or `None` for a
 /// damaged line.
+#[total]
 pub fn parse_any(text: &str) -> Option<Parsed> {
     let raw = match read_raw_line(text.as_bytes()) {
         Ok(raw) => raw,
@@ -474,6 +475,7 @@ pub fn parse_any(text: &str) -> Option<Parsed> {
 }
 
 /// The entry a line holds, if it is one.
+#[total]
 pub fn parse_entry(text: &str) -> Option<Entry> {
     match read_raw_line(text.as_bytes()) {
         Ok(raw) => entry_of(raw),
@@ -483,6 +485,7 @@ pub fn parse_entry(text: &str) -> Option<Entry> {
 
 /// The `order` of a line of the log, given as its bytes with or without the line end,
 /// if the log's readers would take it as an entry; else 0.
+#[total]
 pub fn order_of(line: &[u8]) -> u64 {
     let raw = match read_raw_line(line) {
         Ok(raw) => raw,
@@ -531,6 +534,7 @@ fn by_time(a: &Entry, b: &Entry) -> std::cmp::Ordering {
 /// that order, wherever the clock put them. Entries written before the order was
 /// recorded are taken by time, then by session and number. The two runs are merged by
 /// time; within one second the entries without `order` come first.
+#[total]
 pub fn in_write_order(entries: Vec<Entry>) -> Vec<Entry> {
     let total = entries.len();
     let mut counted: Vec<Entry> = Vec::new();
@@ -551,7 +555,8 @@ pub fn in_write_order(entries: Vec<Entry>) -> Vec<Entry> {
     let mut counted = counted.into_iter();
     let mut next_rest = rest.next();
     let mut next_counted = counted.next();
-    loop {
+    // Each turn takes one entry while any is left, so `total` turns take them all.
+    for _ in 0..total {
         let take_rest = match (&next_rest, &next_counted) {
             (Some(r), Some(c)) => r.time <= c.time,
             (Some(_), None) => true,
@@ -601,12 +606,15 @@ fn string_heap(s: &str) -> u64 {
 
 /// The capacity the reference's vector has after `len` elements were pushed one at a
 /// time: nothing, or the least of 4, 8, 16, ... that holds them.
+#[total]
 fn grown(len: usize) -> u64 {
     if len == 0 {
         return 0;
     }
+    // A `usize` fits a `u64` on every target this crate builds for.
+    let want = u64::try_from(len).unwrap_or(u64::MAX);
     let mut cap = 4u64;
-    while cap < len as u64 {
+    while cap < want {
         cap = cap.saturating_mul(2);
     }
     cap
@@ -640,6 +648,7 @@ fn opt_heap(s: &Option<String>) -> u64 {
 /// (its strings by their length, its vectors by the capacity they grow to there), its
 /// slot three times over, and for each of its lines 64 bytes and for itself 128 bytes
 /// for the maps the vault pass builds from it. The same number the reference charges.
+#[total]
 pub fn entry_charge(e: &Entry) -> u64 {
     let s = &e.served;
     let mut sum = 3 * ENTRY_SIZE + 128;

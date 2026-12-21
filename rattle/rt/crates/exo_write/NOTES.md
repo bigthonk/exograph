@@ -22,7 +22,8 @@ of pull requests to main, each opened after the previous one merges.
 | 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | done (#114) |
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
-| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | this PR |
+| 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
+| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -64,7 +65,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `Error::Io`, and each field of an `Author`.
 - `chars`, `skeleton`, `skeleton_table`, `error` and `validate` are plain. Every function
   in the first three is `#[total]`; in `error`, the constructors but `io` (it formats
-  the `std::io::Error`), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
+  the `std::io::Error`; total since step 5), `code`, `field` and `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
   `relation_line` (step 3: they call the `Titles` trait and the types, still in the
   dialect).
 - `skeleton` scans its tables in order instead of the twin's binary search, so that the
@@ -121,7 +122,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 - `logjson`'s `Fields` trait asks for `Drop`, and `settle_id`/`ensure_record` ask for
   `R: RandomSource + Drop`.
 
-### Step 4 (this PR)
+### Step 4 (#165)
 
 - `store`, `fsio`, `writelog` and `append` are plain. The IO stays in the functions
   marked `#[unconfined]` (the file system, the clock, the lock file, `git init`); the
@@ -140,6 +141,68 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   given (`specs.path_joined base note`, std's `Path::join`). Every way out that answers
   `Ok` joins the note itself, never a respelled one; a plant that joins another name
   fails the trial. The base is left open: the clause does not say it is the vault.
+
+### Step 5 (this PR)
+
+- Every function of `logjson` is `#[total]`. The reader's methods state how they move
+  through the line: `peek` gives a byte only below the end, `eat` asks for one there
+  and moves one on, `next` does both, and every other method keeps the bytes and never
+  moves back (`keeps`). `skip_number`, `string`, `record` and a `next_key` that finds a
+  key also move on by at least one byte when they succeed (`shrinks`). Each `loop` and
+  `while` of the reader has as its measure what is left to read, `length bytes - at`;
+  the `for` loops (`ident`, `hex4`, `record` by position) need no measure, only the
+  invariant that the bytes are kept and the position does not move back.
+  `skip_value`'s outer loop notes where a round began (`mark`, read only by the
+  proof); its inner loop, which closes brackets, starts past `mark` and keeps so, so
+  each round eats a byte even when the inner loop stops at once without eating.
+- `Fields::read` (the trait) promises `keeps` of the reader it is given, so the generic
+  `list` and `record` loops get their measures without knowing the type they read. A
+  generic total function assumes its bounds' methods end, so each caller at a type
+  (`RawLine`, `RawReadSet`, `NoteRead`, `RawReadNote`) needs that type's `Default`,
+  `Drop` and `Fields` methods total. The derived `Default` is not, and a `#[total]` mark
+  on the type does not cover the derived `Debug` (a macro), which the tests use; so the
+  four types write `Default` out (the same empty values), keep their other derives, and
+  the reader's recursion (`RawLine` → `RawReadSet` → `NoteRead`, and `RawLine` →
+  `RawReadNote`) is through bounds, with no cycle for the trial to size.
+- With the reader total, `logline::parse_any`, `parse_entry`, `order_of` and
+  `entry_charge` are `#[total]` with no change to their bodies, and `grown` (the
+  capacity doubling from 4) with a measure, `want - cap`. `grown` takes the length as
+  `u64::try_from(len).unwrap_or(u64::MAX)` rather than `len as u64`: the same value on
+  a 64-bit target, without a goal about the cast.
+- `locate` checks the note with `check_note_path` before anything else. `append` has
+  already checked it, and the tests pass checked notes, so no caller sees another
+  answer; the check is what the new clause `inside` stands on: for one `base`, an `Ok`
+  path is both `specs.path_joined base note` and `base ++ specs.sep_after base ++
+  note`, where `sep_after base` is `/` unless `base` is empty or already ends with
+  one, and no segment of the note is empty, `.` or `..` (`specs.any_bad (split_slash
+  note) ≡ false`; so the note does not start with `/` either). `proofs/Lib.antt` shows
+  it from std's `Path::join` contract (`joined_relative`: a path that does not start
+  with `/` is put after the base, not in its place).
+- The twin's `locate` does not check the note itself; this one does, so a caller that
+  hands it an unchecked note gets `check_note_path`'s refusal before any look at the
+  file system, where the twin would walk it. Every caller checks first, so no answer
+  differs.
+- Also `#[total]` now, with no change to their bodies: `authors::implicit_author`,
+  `config_identities` and `session_author`, and `error::Error::io` and
+  `Display::fmt` for `Error`.
+- `exo_vault_rt` makes its derives total (#176), so `validate::observation_line` and
+  `core::plan`, which compare its values with `==`, and `authors::collision` are
+  `#[total]`. One change in `observation_line`: the message for an `effective_to` not
+  after `effective_from` formats `to.text()` and `from.text()` rather than the dates
+  themselves. `text` is what `NoteDate`'s `Display` writes, so the message is the
+  same; but `format!` over a `Display` owes a goal that the `Display` never fails,
+  which `NoteDate`'s does not state.
+- `logline::in_write_order` is `#[total]`. Its merge of the two sorted runs was an
+  open `loop` that ends when both are empty; it is now `for _ in 0..total`, as many
+  turns as entries. Each turn takes exactly one entry while any is left, so the last
+  turn takes the last one and the result is the same (`exo_notes_rt`'s copy of the
+  function does the same).
+- `types::same_author` and `authors::same_fields` are `#[total]`: they compare
+  `AuthorKind`, `Option<Trust>` and `AuthorOrigin` through `types::same_kind`,
+  `same_opt_trust` and `same_origin`, matches with the derived `==`'s answers. This
+  crate's own derived `PartialEq` does not promise to end, and the types derive
+  `Debug`, which a `#[total]` mark on them would not cover; `#![total(derives)]` on the
+  crate would take in a dozen derived `Debug` and `Drop` impls that do not prove.
 
 ## Proved
 
@@ -188,19 +251,25 @@ goal is closed with `proved = False`, and there is no axiom.
   caller gave it under some directory, never another spelling. It does not say which
   directory: the base is the vault directory or what `canonicalize` made of it, and no
   contract names the latter (see the open goals).
+- **`locate` stays under its base** (clause `inside`): an `Ok` path is `base`, then a
+  `/` unless `base` is empty or ends with one, then the note, which `check_note_path`
+  accepted (the call is in `locate`): no segment empty, `.` or `..`. So, as text, the
+  path names something below `base` and cannot climb out of it. Which directory `base`
+  is, the clause does not say (see the open goals).
+- **The log reader ends** (`logjson`, all `#[total]`): each `loop` and `while` has the
+  bytes left to read as its measure, and every method keeps the bytes and moves only
+  forward (`keeps`/`shrinks` clauses on the `Reader` methods and on `Fields::read`).
 - Planted bugs: a false clause on `check_note_path` (every segment, the file included,
   not hidden), a wrong byte for `.` in `skeleton::hidden_step`, `# ` for `## ` in
   `insert::header`, and `locate` joining `"x"` instead of the note all fail the build.
+  So do, in step 5: `locate` checking `"a.md"` instead of the note (the `inside` answer
+  no longer type-checks), `skip_digits` not moving on (`loop-self-smaller`), and
+  `skip_value` not eating an opening `[` or `{`, which would read the same bracket
+  forever (`loop-self-2-init`).
 
 ## Open goals
 
-- Not yet `#[total]`: `types::same_author` (it compares maps and options with `==`),
-  `validate::observation_line` and so `core::plan` (they compare
-  `exo_vault_rt` values with `==`; see the library gaps), `logjson`'s reader (its
-  `while` loops need measures over the position), `logline::parse_any`/`parse_entry`
-  (through the reader), `order_of`, `in_write_order`, `grown`, `entry_charge`, and in
-  `authors` `implicit_author`, `same_fields`, `config_identities`, `collision`,
-  `parse_record`, `render_record` and `session_author`; in `store`
+- Not yet `#[total]`: in `authors` `parse_record` and `render_record`; in `store`
   `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
   `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
   trial does not take as total), and in `writelog`
@@ -212,10 +281,12 @@ goal is closed with `proved = False`, and there is no axiom.
 - `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
   (for example that the heading is there exactly when the note has no such section);
   the differential tests check those choices against the twin.
-- That `locate` keeps the resolved file inside the vault and refuses a symbolic link on
-  the way. `canonicalize` and `symlink_metadata` have no contracts that name the resolved
-  path or tie their answers to the file system, so no contract can say it; step 4
-  proves only `joins_note`, and the checks stay in the body (tested by
+- That the base of `locate`'s path is the vault's directory, and that no symbolic link
+  or other spelling on the way leads out of it. `inside` proves the path is under its
+  base as text. The base is `Root::vault_dir`, or what `canonicalize` made of it, and
+  the walk refuses links and directories whose resolved path is not under it; but
+  `canonicalize` and `symlink_metadata` have no contracts that name the resolved path
+  or tie their answers to the file system, so those checks stay in the body (tested by
   `refused_paths_do_not_escape`, the hostile tests and the differential tests).
 - Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
   byte, calls `sync_all`, and only then `rename`s onto the note. That order is in the
@@ -232,16 +303,27 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Library gaps
 
-- The `PartialEq` that `exo_vault_rt` derives for `Provenance`, `Stamp`, `NoteDate`,
-  `Anchor` and its other model types does not promise to end (`eq-ends` goals), so a
-  `#[total]` function cannot compare them with `==`. `core` and `resolver` match on
-  `LineKind` and `Layer` instead; `observation_line` compares too many of them for that.
-  The fix belongs in `exo_vault_rt`, outside this crate.
+- Closed by #176: the `PartialEq` that `exo_vault_rt` derives for `Provenance`,
+  `Stamp`, `NoteDate`, `Anchor` and its other model types did not promise to end
+  (`eq-ends` goals), so a `#[total]` function could not compare them with `==`; its
+  `#![total(derives)]` makes them total, and `observation_line` and `plan` are total.
+- A derived `PartialEq` in this crate does not promise to end either, and its types
+  derive `Debug`, so neither a type mark nor `#![total(derives)]` (which also takes in
+  derived `Debug` and `Drop` impls that do not prove) is a cheap way out; the author
+  comparisons match by hand (`same_kind`, `same_opt_trust`, `same_origin`).
+- `NoteDate`'s `Display` is `#[total]` but does not state that it never fails, so a
+  `format!` of a date owes a `panics_only_if` goal; `NoteDate::text` gives the same text.
 
 - `std::fs::rename` has no atomicity contract: `library/std/src/fs/rename.rt`, the public
   function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures
   `specs.paths.IsRename`.
 - `File::sync_all` has no durability contract: `library/std/src/fs/control.rt`.
+- A `#[total]` mark on a type makes its standard derives total, but it is all or
+  nothing: it does not cover a derived `Debug` (a macro), and the trial refuses the
+  mark on a type that derives one. A derived `Default` on a type without the mark is not
+  total, so a generic total function bound by `Default` needs it written out on types
+  that keep a derived `Debug` (the four types the reader builds: `RawLine`,
+  `RawReadSet`, `RawReadNote` and `types::NoteRead`).
 - `str::split` yields an iterator (`specs.split.searching`,
   `library/core/src/str/split.rt`), so the segments are cut by hand.
 - A `for` loop over `chars()` gives the next character as `Takes IsFirst` inside a

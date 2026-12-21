@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::resolver::{Resolver, Titles, other_in, source_in};
 use crate::skeleton::{looks_hidden, looks_like_sources};
 use crate::store::Root;
-use crate::validate::MAX_NOTE_BYTES;
+use crate::validate::{MAX_NOTE_BYTES, check_note_path};
 
 // ---------------------------------------------------------------------------
 // Randomness
@@ -491,6 +491,13 @@ fn refuse_note(note: &str, why: String) -> Error {
 /// The file a checked note path names ([`crate::validate::check_note_path`]), after
 /// making sure that no part of it is a symbolic link and that the directories that
 /// exist are inside the vault and spelled as the caller wrote them.
+///
+/// `inside` is what is proved of the path: some directory `base`, then a `/` unless
+/// `base` is empty or ends with one (`specs.sep_after`), then the note, which has no
+/// empty, `.` or `..` segment (so it is relative). As text, the path names something
+/// below `base`. That `base` is the vault's directory, and that no link or other
+/// spelling on the way leads out of it, rest on what the file system answers, which no
+/// contract states (`NOTES.md`).
 #[unconfined]
 pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
     ensures joins_note {
@@ -499,7 +506,18 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf>
         | Err _ ↦ ⊤
         ]
     }
+    ensures inside {
+        elim result [
+          Ok p ↦ (base : List ℕ) × (p.bytes ≡ specs.path_joined base note.now)
+            × (p.bytes ≡ base ++ (specs.sep_after base ++ note.now))
+            × (specs.any_bad (specs.split_slash note.now) ≡ false)
+        | Err _ ↦ ⊤
+        ]
+    }
 {
+    // `append` has checked the note already; checked again here, it is what `inside`
+    // stands on.
+    check_note_path(note)?;
     let vault = root.vault_dir();
     // A vault under `vaults/` is a directory of its own, never a link to one.
     match std::fs::symlink_metadata(&vault) {
