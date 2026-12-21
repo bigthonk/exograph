@@ -118,15 +118,7 @@ const KNOWN: ReadonlyArray<{
   nodes: string;
   owner: string;
   what: string;
-}> = [
-  {
-    rule: 'label-content-name-mismatch',
-    page: /^\/atlas/,
-    nodes: '[role="tree"] [role="treeitem"][aria-level="1"]',
-    owner: 'atlas',
-    what: 'a vault row of the atlas tree shows "org 3" and is named "org, 3 notes" (WCAG 2.5.3 Label in Name)',
-  },
-];
+}> = [];
 
 /**
  * Checks the page against WCAG 2.2 AA with axe-core. Every violation fails the test,
