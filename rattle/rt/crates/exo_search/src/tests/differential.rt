@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use exo_code::{BlobSource, Inputs};
-use exo_git::Oid;
+use exo_git::{Kind, Oid, Repo, hash_object, loose_path};
 use exo_text::plan::{Pattern, SearchMode, query_words as twin_query_words};
 use exo_text::rank::{CodeSearch, FileLine, FileMatch, GroupBy, Ranked, SymSpan};
 use exo_text::store::MemSource;
@@ -746,6 +746,34 @@ fn text_directories_agree() {
     let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
     assert!(ours_opened.run_count() == twin_opened.run_count());
+    assert!(ours_opened.run_count() == 2, "the second commit is a second run, and 2 is not past max_runs");
+
+    // A third commit takes the run count past max_runs, so both sides merge.
+    files.insert("src/extra2.rs".to_string(), b"fn price_lookup_again() {}\n".to_vec());
+    let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    same_build_stats(&ours_stats, &twin_stats);
+    assert!(ours_opened.run_count() == 1 && twin_opened.run_count() == 1, "runs past max_runs are merged");
+    let mut ours_index = CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: ours_opened.index().unwrap(),
+    };
+    let mut twin_index = exo_search::CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: twin_opened.index().unwrap(),
+    };
+    same_result(
+        &search(&mut ours_index, &mut blobs, &request),
+        &exo_search::search(&mut twin_index, &mut blobs, &twin_request(&request)),
+        "on-disk after merge",
+    );
 
     let file = ours_dir.parent().unwrap().join("file");
     std::fs::write(&file, b"x").unwrap();
@@ -773,8 +801,9 @@ fn text_directories_agree() {
     let _ = std::fs::remove_dir_all(twin_dir.parent().unwrap());
 }
 
-/// Opening a missing repository, and the `Display` of each `RepoError` that does not
-/// need a live git object.
+/// Opening a missing repository fails on both with the same `Display` and `Debug`.
+/// A text directory whose `CURRENT` file is not an index fails the same way, which is
+/// the `Index` case of `RepoError`.
 #[test]
 #[partial]
 #[unconfined]
@@ -784,6 +813,8 @@ fn repo_open_errors_agree() {
     match (open_repo(&missing, "HEAD"), exo_search::open_repo(&missing, "HEAD")) {
         (Err(a), Err(b)) => {
             assert!(format!("{a}") == format!("{b}"), "open_repo: {a} against {b}");
+            assert!(format!("{a:?}") == format!("{b:?}"), "open_repo debug");
+            assert!(match a { RepoError::Git(_) => true, _ => false }, "a missing repository is a git error");
         }
         _ => panic!("a missing repository should fail on both"),
     }
@@ -794,69 +825,200 @@ fn repo_open_errors_agree() {
     ) {
         (Err(a), Err(b)) => {
             assert!(format!("{a}") == format!("{b}"), "open_search: {a} against {b}");
+            assert!(format!("{a:?}") == format!("{b:?}"), "open_search debug");
         }
         _ => panic!("open_search of a missing repository should fail on both"),
     }
 }
 
-/// Walk up from the process directory for a git checkout. `None` when this test is
-/// not running inside one (a source archive, a sandbox with no `.git`).
+/// Adler-32 of `data`, the trailer of a zlib stream.
 #[partial]
 #[unconfined]
-fn git_root() -> Option<std::path::PathBuf> {
-    let mut dir = match std::env::current_dir() {
-        Ok(dir) => dir,
-        Err(_) => return None,
-    };
-    loop {
-        if dir.join(".git").exists() {
-            return Some(dir);
-        }
-        if !dir.pop() {
-            return None;
-        }
+fn adler32(data: &[u8]) -> u32 {
+    let mut s1: u32 = 1;
+    let mut s2: u32 = 0;
+    let mut i = 0;
+    while i < data.len() {
+        s1 = (s1 + data[i] as u32) % 65521;
+        s2 = (s2 + s1) % 65521;
+        i += 1;
     }
+    (s2 << 16) | s1
 }
 
-/// When a git checkout is visible, `open_search` and `RepoSource` of this crate and
-/// of the twin agree: cache hits, a cleared cache, and a search of HEAD.
+/// A zlib stream of stored blocks. Git reads it as a loose object.
+#[partial]
+#[unconfined]
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let mut at = 0;
+    loop {
+        let left = data.len() - at;
+        let n = if left > 65535 { 65535 } else { left };
+        let last = at + n == data.len();
+        out.push(if last { 1 } else { 0 });
+        let len = n as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(&data[at..at + n]);
+        at += n;
+        if last {
+            break;
+        }
+    }
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
+
+/// Writes one loose object under `git_dir` and gives its id.
+#[partial]
+#[unconfined]
+fn write_loose(git_dir: &std::path::Path, kind: Kind, body: &[u8]) -> Oid {
+    let id = hash_object(kind, body);
+    let mut raw = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+    raw.extend_from_slice(body);
+    let (sub, file) = loose_path(&id);
+    let dir = git_dir.join("objects").join(&sub);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(file), zlib_stored(&raw)).unwrap();
+    id
+}
+
+/// A tree of regular files. `files` is sorted by name.
+#[partial]
+#[unconfined]
+fn tree_bytes(files: &[(&str, Oid)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < files.len() {
+        out.extend_from_slice(b"100644 ");
+        out.extend_from_slice(files[i].0.as_bytes());
+        out.push(0);
+        out.extend_from_slice(files[i].1.as_bytes());
+        i += 1;
+    }
+    out
+}
+
+/// A small repository the test owns: two text files that share a search word, a
+/// second text file, a binary file, and a text file past the text-size limit.
+/// Gives the root, the id of `a.rs`, the id of `b.rs`, and the id of the large file.
+#[partial]
+#[unconfined]
+fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
+    let git = root.join(".git");
+    std::fs::create_dir_all(git.join("objects")).unwrap();
+    std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
+    let a = write_loose(&git, Kind::Blob, b"fn price_lookup() {}\n");
+    let b = write_loose(&git, Kind::Blob, b"fn other() { price_lookup(); }\n");
+    let bin = write_loose(&git, Kind::Blob, &[0, 1, 2, 0]);
+    let big_body = vec![b'x'; (exo_code::DEFAULT_MAX_TEXT_BYTES as usize) + 1];
+    let big = write_loose(&git, Kind::Blob, &big_body);
+    let tree = write_loose(
+        &git,
+        Kind::Tree,
+        &tree_bytes(&[("a.rs", a), ("b.rs", b), ("big.txt", big), ("bin.dat", bin), ("dup.rs", a)]),
+    );
+    let commit_body = format!(
+        "tree {}\nauthor A <a@example.com> 1 +0000\ncommitter C <c@example.com> 1 +0000\n\nfixture\n",
+        tree.to_hex()
+    );
+    let commit = write_loose(&git, Kind::Commit, commit_body.as_bytes());
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(git.join("refs").join("heads").join("main"), format!("{commit}\n")).unwrap();
+    (a, b, big)
+}
+
+/// `open_search` of a repository this test wrote, and `RepoSource` on that repository,
+/// agree with the twin: the build, the cache, a cleared cache, a search of HEAD, and
+/// the cache rules (nothing kept at budget 0, a full budget, a content past the text
+/// limit, and a size read from the cache).
 #[test]
 #[partial]
 #[unconfined]
 fn repo_search_of_a_checkout_agrees() {
-    let root = match git_root() {
-        Some(root) => root,
-        None => return,
-    };
     let stamp = format!("exo_search_rt_repo_{}", std::process::id());
+    let root = std::env::temp_dir().join(format!("{stamp}_root"));
     let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours"));
     let twin_dir = std::env::temp_dir().join(format!("{stamp}_twin"));
+    let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&ours_dir);
     let _ = std::fs::remove_dir_all(&twin_dir);
-    let mut ours = match open_search(&root, "HEAD", "example.test/this/repository", &ours_dir) {
-        Ok(opened) => opened,
-        Err(_) => return,
-    };
-    let mut twin = match exo_search::open_search(&root, "HEAD", "example.test/this/repository", &twin_dir) {
-        Ok(opened) => opened,
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&ours_dir);
-            return;
-        }
-    };
-    assert!(ours.built.added == twin.built.added && ours.built.removed == twin.built.removed);
+    let (a, b, big) = write_fixture_repo(&root);
+
+    let mut ours = open_search(&root, "HEAD", "example.test/fixture", &ours_dir).unwrap();
+    let mut twin = exo_search::open_search(&root, "HEAD", "example.test/fixture", &twin_dir).unwrap();
+    same_build_stats(&ours.built, &twin.built);
+    assert!(ours.built.added == 2, "two distinct text contents");
+    assert!(ours.built.not_text == 2, "the binary and the oversized file");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
-    let request = Request::new(pattern("fn", SearchMode::Literal, false));
-    let a = search(&mut ours.index, &mut ours.source, &request);
-    let b = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
-    same_result(&a, &b, "checkout search");
+    assert!(ours.source.cached_bytes() > 0, "opening reads the text contents into the cache");
+    // The twin's `RepoSearch` has no `Debug`. This crate's hand-written one names the
+    // struct, the commit and the build, and the build's `Debug` matches the twin's.
+    let ours_debug = format!("{:?}", ours);
+    assert!(ours_debug.starts_with("RepoSearch"), "RepoSearch debug");
+    assert!(ours_debug.contains(&format!("{:?}", ours.built)), "RepoSearch debug holds the build");
+    assert!(format!("{:?}", ours.built) == format!("{:?}", twin.built), "build debug");
+    assert!(ours.index.commit == twin.index.commit);
+
+    let request = Request::new(pattern("price_lookup", SearchMode::Literal, false));
+    let answer = search(&mut ours.index, &mut ours.source, &request);
+    let twin_answer = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
+    same_result(&answer, &twin_answer, "fixture search");
+    assert!(answer.as_ref().unwrap().total >= 2, "both text files hold the word");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
+    assert!(ours.source.size(&a).unwrap() == twin.source.size(&a).unwrap());
+    assert!(ours.source.read(&a).unwrap() == twin.source.read(&a).unwrap());
     ours.source.clear_cache();
     twin.source.clear_cache();
     assert!(ours.source.cached_bytes() == 0 && twin.source.cached_bytes() == 0);
-    let a = search(&mut ours.index, &mut ours.source, &request);
-    let b = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
-    same_result(&a, &b, "checkout search after clear");
+    let answer = search(&mut ours.index, &mut ours.source, &request);
+    let twin_answer = exo_search::search(&mut twin.index, &mut twin.source, &twin_request(&request));
+    same_result(&answer, &twin_answer, "fixture search after clear");
+
+    // Budget 0 keeps nothing. A budget that holds `a.rs` keeps that content and not
+    // the next one. A content past the text limit is never kept. A later size of a
+    // kept content comes from the cache.
+    let mut none = RepoSource::new(Repo::open(&root).unwrap(), 0);
+    let mut twin_none = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
+    assert!(none.read(&a).unwrap() == twin_none.read(&a).unwrap());
+    assert!(none.cached_bytes() == 0 && twin_none.cached_bytes() == 0);
+
+    let a_len = b"fn price_lookup() {}\n".len() as u64;
+    let repo = Repo::open(&root).unwrap();
+    let twin_repo = Repo::open(&root).unwrap();
+    let mut tight = RepoSource::new(repo, a_len);
+    let mut twin_tight = exo_search::RepoSource::new(twin_repo, a_len);
+    assert!(tight.read(&a).unwrap() == twin_tight.read(&a).unwrap());
+    assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len);
+    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len);
+    assert!(tight.read(&b).unwrap() == twin_tight.read(&b).unwrap());
+    assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len, "a full budget keeps nothing more");
+    let before = tight.cached_bytes();
+    assert!(tight.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(tight.cached_bytes() == before, "a content past the text limit is not kept");
+    assert!(twin_tight.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(twin_tight.cached_bytes() == before);
+
+    // A bad CURRENT file is an index error, with the same Display and Debug.
+    let bad = std::env::temp_dir().join(format!("{stamp}_bad"));
+    let _ = std::fs::remove_dir_all(&bad);
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.join("CURRENT"), b"not a current file").unwrap();
+    match (
+        open_search(&root, "HEAD", "example.test/fixture", &bad),
+        exo_search::open_search(&root, "HEAD", "example.test/fixture", &bad),
+    ) {
+        (Err(ours_err), Err(twin_err)) => {
+            assert!(format!("{ours_err}") == format!("{twin_err}"), "index error display");
+            assert!(format!("{ours_err:?}") == format!("{twin_err:?}"), "index error debug");
+            assert!(match ours_err { RepoError::Index(_) => true, _ => false }, "a bad CURRENT is an index error");
+        }
+        _ => panic!("a bad index directory should fail on both"),
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&ours_dir);
     let _ = std::fs::remove_dir_all(&twin_dir);
+    let _ = std::fs::remove_dir_all(&bad);
 }

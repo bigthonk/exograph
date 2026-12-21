@@ -187,10 +187,6 @@ reading_ok pat at (s ∷ ss) =
   && any_flag (step_row pat at s)
   && reading_ok pat (settled pat (step_row pat at s)) ss
 
--- The bytes of each segment, in order.
-abbrev pub bytes_of_segs : List (List ℕ) → List (List ℕ)
-bytes_of_segs xs = xs
-
 -- `collapse` of the segments read so far, as `PathGlob::new` builds `pat`.
 abbrev pub collapse_snoc : List (List ℕ) → List ℕ → List (List ℕ)
 collapse_snoc acc s =

@@ -169,21 +169,34 @@ All give the same results on the same inputs; the differential tests check it.
   - `unreadable_contents_fail_alike`: four contents of the corpus gone in turn, every
     query with and without the fast path, so that searches fail with the twin's error.
   - `text_directories_agree`: `sync_text_dir` of this crate and of the twin, on the same
-    contents, give the same stats, run counts and search answers, and the same IO error
-    once the path is set aside (the two directories differ, and the message starts with
-    the path);
+    contents, give the same stats, run counts and search answers. A second commit with
+    `max_runs` 2 leaves two runs. A third commit takes the count past `max_runs`, both
+    sides merge to one run, and a search after the merge agrees. A path that is a file
+    fails on both with the same IO reason once the path is set aside (the two
+    directories differ, and the message starts with the path);
   - `repo_open_errors_agree`: a missing repository fails `open_repo` and `open_search`
-    on both, with the same `Display`;
-  - `repo_search_of_a_checkout_agrees`: when a git checkout is visible, `open_search`
-    and `RepoSource` agree on the build, the cache, a cleared cache, and a search of HEAD.
+    on both, with the same `Display` and `Debug` of the `Git` error;
+  - `repo_search_of_a_checkout_agrees`: the test writes a small git repository (loose
+    objects, stored zlib) and opens it. `open_search` and `RepoSource` agree on every
+    field of the build, the cache, a cleared cache, and a search of HEAD. The twin's
+    `RepoSearch` has no `Debug`; this crate's hand-written one names the struct, the
+    commit and the build. The cache keeps
+    nothing at budget 0, stops when the budget is full, skips a content past
+    `DEFAULT_MAX_TEXT_BYTES`, and answers `size` of a kept content from the cache. A
+    text directory whose `CURRENT` file is not an index fails on both with the same
+    `Display` and `Debug` of the `Index` error. The sum in `checked_add` cannot
+    overflow on contents that fit in memory, so that branch is not reached.
   Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
 
 - `specs/Lib.antt`: `Segment`/`Segments`, `char_count`, `page_start`/`page_end`/`page`,
   `total_key`, and the served order `key_leb`/`key_le`/`KeysSorted`.
-- `specs/Glob.antt`: `seg_match`, `split_segments`, `collapse`, `glob_go`, `glob_exact`,
-  and the row that `PathGlob::matches` keeps.
+- `specs/Glob.antt`: `seg_match`, `split_segments`, `split_ok`, `bytes_of_refs`,
+  `kept_one`, `collapse`, `collapse_snoc`, `glob_go`, `glob_match`, `glob_match_pat`,
+  `glob_exact`, `settled`, `falses`, `set_true`, `apply_step`, `step_upto`, `step_row`,
+  `row_from`, `row_after`, `any_flag`, `glob_from`, and `reading_ok`. The row is what
+  `PathGlob::matches` keeps.
 - `specs/Required.antt`: `shortest`, `prefers` and `kept`.
 - `proofs/Invariants.antt`: invariants and measures of the loops of `glob`, `lines`,
   `needle`, `query`, `order`, `places` and `required`.
