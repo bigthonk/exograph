@@ -124,7 +124,9 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
             }
           }
           if (!hiddenOwn && !lookup) {
-            if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
+            // The viewer's own calls are listed, but the drawer follows agents' sessions.
+            const own = event.via === 'ui';
+            if (!own && !pausedRef.current && !sessionLocked.current && !replayingRef.current) {
               setSession(event.session);
             }
             if (opened.current && pausedRef.current) setHeld((n) => n + 1);

@@ -30,8 +30,6 @@ const CACHE_SIZE = 200;
 export const MAX_IN_FLIGHT = 2;
 /** Lookups waiting for a turn; past this a trail is dropped, as it would come too late. */
 export const MAX_WAITING = 6;
-/** How long a lookup's own live event is recognised after it was asked for. */
-const LOOKUP_MEMORY_MS = 30_000;
 
 type Caller = Pick<ApiClient, 'call'>;
 
@@ -52,7 +50,6 @@ let active = 0;
 let waiting: Array<() => void> = [];
 /** Bumped by forgetEvidence, so a turn taken before it does not count after it. */
 let generation = 0;
-const asked = new Map<string, number>();
 
 function storeOf(api: Caller, viewer: string): Store {
   let store = stores.get(api);
@@ -69,7 +66,6 @@ export function forgetEvidence() {
   active = 0;
   waiting = [];
   generation += 1;
-  asked.clear();
 }
 
 function lineKey(vault: string, note: string, line: string) {
@@ -129,22 +125,22 @@ function turn(signal: AbortSignal): Promise<(() => void) | null> {
 }
 
 /**
- * Whether a live event is one of the atlas's own evidence lookups (a `links` call of
- * the viewer's, `via: "ui"`, on a line asked about lately). The trace may list it under
- * "Show my own calls", but it neither takes the drawer's session nor paints again.
+ * Whether a live event is one of the inspector's own line-evidence lookups: a `links`
+ * call of the viewer's (`via: "ui"`) on one observation line, as the atlas makes for a
+ * write's trails (and the page for a selected line's evidence). Known by its shape, not
+ * by memory, so lookups loaded from history after a reload are known too. The trace
+ * may list them under "Show my own calls", but they neither take the drawer's session
+ * nor paint, live or replayed.
  */
 export function isEvidenceLookup(event: LiveEvent): boolean {
   const subject = event.subject;
-  if (event.tool !== 'links' || event.via !== 'ui' || !subject?.line_id) return false;
-  if (subject.vault === undefined || subject.note === undefined) return false;
-  const until = asked.get(lineKey(subject.vault, subject.note, subject.line_id));
-  return until !== undefined && Date.now() <= until;
-}
-
-function remember(key: string) {
-  const now = Date.now();
-  for (const [k, until] of asked) if (until < now) asked.delete(k);
-  asked.set(key, now + LOOKUP_MEMORY_MS);
+  return (
+    event.tool === 'links' &&
+    event.via === 'ui' &&
+    subject?.line_id !== undefined &&
+    subject.vault !== undefined &&
+    subject.note !== undefined
+  );
 }
 
 /** Waits `ms`; false when `signal` aborts first. */
@@ -245,7 +241,6 @@ async function lookUp(
   for (let attempt = 0; ; attempt += 1) {
     const release = await turn(signal);
     if (!release) return [];
-    remember(key);
     const answer = await api
       .call(
         'links',

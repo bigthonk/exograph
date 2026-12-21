@@ -381,6 +381,90 @@ describe('the live trace drawer', () => {
     }
   });
 
+  it('neither follows nor replays onto the atlas a lookup loaded from history', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const published: Array<{ event: LiveEvent; replayed: boolean }> = [];
+    const unsubscribe = subscribeLiveEvents((event, meta) => {
+      published.push({ event, replayed: meta.replayed });
+    });
+    try {
+      const agentCall = finishedCall({
+        seq: 2,
+        t: '2026-12-21T10:00:00Z',
+        session: 'sess-agent',
+        tool: 'search',
+        args_summary: 'agent',
+      });
+      // A lookup of an earlier page load, newest in the history: nothing asked in this tab.
+      const lookup = finishedCall({
+        seq: 3,
+        t: '2026-12-21T10:00:05Z',
+        session: 'sess-agent',
+        tool: 'links',
+        via: 'ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onEvent(agentCall);
+          handlers.onEvent(lookup);
+          handlers.onOpen();
+        },
+      };
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      await waitFor(() => {
+        expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+      });
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([agentCall]);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows an agent’s session, not the viewer’s own calls', async () => {
+    let handlers: Parameters<LiveSource['start']>[0] | null = null;
+    const source: LiveSource = {
+      start(next) {
+        handlers = next;
+        next.onOpen();
+      },
+    };
+    const user = userEvent.setup();
+    renderHost(source);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+    act(() => {
+      handlers?.onEvent(
+        finishedCall({ seq: 1, session: 'sess-agent', tool: 'search', args_summary: 'agent' }),
+      );
+      handlers?.onEvent(
+        finishedCall({
+          seq: 2,
+          session: 'sess-me',
+          tool: 'search',
+          args_summary: 'mine',
+          via: 'ui',
+        }),
+      );
+    });
+    const log = screen.getByRole('log', { name: 'Live trace' });
+    expect(
+      within(log)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([expect.stringContaining('agent')]);
+  });
+
   it('replays the atlas’s evidence lookups in the list without painting them', async () => {
     const api = {
       call: vi.fn(() => Promise.resolve({ more: false, edges: [] })),

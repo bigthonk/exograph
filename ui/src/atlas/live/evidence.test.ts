@@ -336,14 +336,8 @@ describe('evidence trails', () => {
     });
   });
 
-  describe('the atlas’s own lookups', () => {
-    it('are known by their line while recent, and nothing else is', async () => {
-      const { api } = linksApi({ l1: [] });
-      await evidenceFor(WRITE, api, {
-        replayed: false,
-        signal: new AbortController().signal,
-        viewer: 'alice',
-      });
+  describe('the inspector’s own lookups', () => {
+    it('are known by their shape, even with nothing asked in this tab', () => {
       const lookup = finishedCall({
         seq: 20,
         tool: 'links',
@@ -351,6 +345,7 @@ describe('evidence trails', () => {
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
       expect(isEvidenceLookup(lookup)).toBe(true);
+      // An agent's links call on a line, the viewer's on a whole note, or a read: not.
       const agentCall = finishedCall({
         seq: 21,
         tool: 'links',
@@ -360,7 +355,7 @@ describe('evidence trails', () => {
       expect(
         isEvidenceLookup({
           ...lookup,
-          subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l2' },
+          subject: { kind: 'note', vault: 'org', note: 'handbook.md' },
         }),
       ).toBe(false);
       expect(isEvidenceLookup({ ...lookup, tool: 'read' })).toBe(false);
