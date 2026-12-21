@@ -104,6 +104,9 @@ line limit, work counts, whole-file hunks, `hunks_touch`, overlaps, line maps, `
 the literal expected hunks, and line splitting. It also ports the twin's tests of
 `intern_hashed`, `intern_sorted`, `OrdMap`, the blame heap, `bogo_sqrt`, indents, and
 common-line pruning. Those functions are visible to the crate's own tests.
+Two tests pin the `Post::next_hunk` check: marks that cannot pair (new lines left
+unchanged with no old line) stop with `Stop::Internal`, where the twin would loop
+forever, and a pure insertion at the end of the file still passes.
 
 The public diff functions require each input length to be known and below 4294967295
 bytes. A runtime length check does not discharge that precondition, so a test that
@@ -194,6 +197,6 @@ differential tests are what checks them:
 
 ## Size
 
-About 3768 lines of code, 1613 lines of tests, 153 lines of specs, and 4233 lines of
+About 3768 lines of code, 1647 lines of tests, 153 lines of specs, and 4233 lines of
 proofs. The latest proved build exited 0 in 12s, rechecking only the changed functions.
 The full proved build before that took 37.50s. The test target exited 0.

@@ -3,6 +3,7 @@
 #![dialect(Rust)]
 
 use crate::blame::Heap;
+use crate::budget::{Budget, Stop};
 use crate::hunks::{
     count_lines, diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
     whole_file_hunks, Cut, Limits, LineHunk, LineMap,
@@ -10,7 +11,7 @@ use crate::hunks::{
 use crate::lines::{intern, intern_hashed, intern_sorted, split_lines};
 use crate::myers::{bogo_sqrt, should_prune_common_line, Occ};
 use crate::ordmap::OrdMap;
-use crate::post::{indent_of_line, split_score, Indents};
+use crate::post::{indent_of_line, postprocess, split_score, Indents};
 use crate::{diff_lines, diff_lines_limited};
 
 #[partial]
@@ -584,4 +585,37 @@ fn the_heap_pops_equal_keys_in_a_fixed_order() {
     assert_eq!(heap.pop(), Some((1, 4)));
     assert_eq!(heap.pop(), None);
     assert!(heap.is_empty());
+}
+
+// Marks no diff can make: two new lines left unchanged with no old line to pair. The
+// twin's `next_hunk` would loop forever here; this crate stops with `Stop::Internal`.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_stops_on_marks_that_do_not_pair() {
+    let lines: [&[u8]; 3] = [b"a\n", b"b\n", b"c\n"];
+    let before: [u32; 0] = [];
+    let after = [0u32, 1, 2];
+    let mut removed: [bool; 0] = [];
+    let mut added = [false, false, true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Err(Stop::Internal));
+}
+
+// A pure insertion at the end, with nothing removed after it, passes the check above.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_keeps_an_insertion_at_the_end() {
+    let lines: [&[u8]; 2] = [b"x\n", b"y\n"];
+    let before = [0u32];
+    let after = [0u32, 1];
+    let mut removed = [false];
+    let mut added = [false, true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Ok(()));
+    assert_eq!(removed, [false]);
+    assert_eq!(added, [false, true]);
 }

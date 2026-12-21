@@ -428,7 +428,7 @@ pub(crate) fn process_changes<C: Copy + Eq>(
             match changes.get(next) {
                 Some(c) => {
                     change = Some(*c);
-                    next = next.checked_add(1).ok_or(Stop::Internal)?;
+                    next += 1;
                 }
                 None => {
                     // No change left: the next step passes the rest of the hunk on.
