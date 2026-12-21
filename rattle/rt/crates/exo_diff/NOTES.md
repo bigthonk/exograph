@@ -44,7 +44,8 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   (`progress`), and that with no change it passes the whole hunk on (`drained`), so two
   `prove!`s replace the runtime checks there. `Post::next_hunk` moves the unchanged
   offset or the removed-side cursor.
-  `tests.rt` and `differential.rt` are `#[partial]` because a failing test panics.
+  The test functions in `tests.rt` and `differential.rt`, and their helpers that may
+  panic, are `#[partial]` because a failing test panics.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
   because `raw_diff` computes `work` as `max_work` less what is left in the budget,
   whatever the passes spent. It is not a proof of the algorithm's cost; the loop
@@ -104,9 +105,10 @@ line limit, work counts, whole-file hunks, `hunks_touch`, overlaps, line maps, `
 the literal expected hunks, and line splitting. It also ports the twin's tests of
 `intern_hashed`, `intern_sorted`, `OrdMap`, the blame heap, `bogo_sqrt`, indents, and
 common-line pruning. Those functions are visible to the crate's own tests.
-Two tests pin the `Post::next_hunk` check: marks that cannot pair (new lines left
+Three tests pin the `Post::next_hunk` check: marks that cannot pair (new lines left
 unchanged with no old line) stop with `Stop::Internal`, where the twin would loop
-forever, and a pure insertion at the end of the file still passes.
+forever, while a pure insertion into an empty old side, and one at the end of the
+file, still pass.
 
 The public diff functions require each input length to be known and below 4294967295
 bytes. A runtime length check does not discharge that precondition, so a test that
@@ -197,6 +199,6 @@ differential tests are what checks them:
 
 ## Size
 
-About 3768 lines of code, 1647 lines of tests, 153 lines of specs, and 4233 lines of
-proofs. The latest proved build exited 0 in 12s, rechecking only the changed functions.
+About 3768 lines of code, 1664 lines of tests, 153 lines of specs, and 4233 lines of
+proofs. The latest proved build exited 0 in 11s, rechecking only the changed functions.
 The full proved build before that took 37.50s. The test target exited 0.

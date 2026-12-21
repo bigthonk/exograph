@@ -603,7 +603,24 @@ fn postprocess_stops_on_marks_that_do_not_pair() {
     assert_eq!(result, Err(Stop::Internal));
 }
 
-// A pure insertion at the end, with nothing removed after it, passes the check above.
+// A pure insertion into an empty old side reaches the check above with no unchanged
+// line and an empty removed side. Its offset is already reached, so it passes.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_keeps_an_insertion_into_nothing() {
+    let lines: [&[u8]; 1] = [b"x\n"];
+    let before: [u32; 0] = [];
+    let after = [0u32];
+    let mut removed: [bool; 0] = [];
+    let mut added = [true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Ok(()));
+    assert_eq!(added, [true]);
+}
+
+// A pure insertion at the end, after an unchanged line, is kept as it is.
 #[test]
 #[partial]
 #[unconfined]
