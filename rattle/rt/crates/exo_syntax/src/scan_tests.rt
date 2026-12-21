@@ -352,6 +352,7 @@ const JAVA_PIECES: &[&str] = &[
     "void m(int a, String b) {", "A(int x) { this.x = x; }", "static {", "enum E { A, B(1), C { void m() {} }; int f; }",
     "record P(int x, int y) {", "catch (A | B e)", "for (var e : list)", "case A a when a.ok() ->", "label:", "assert ",
     "synchronized (", "throws IOException, E", "<T> T id(T t)", "int x = 1, y[] = {2}, z;", "Outer.Inner", "a.new B()",
+    "Type.super.name(", "Name<T>::new", "int.class", "x.<A, B<C>>m(",
 ];
 
 fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
@@ -902,5 +903,5 @@ fn same_rows_as_the_twin_on_deep_and_wide_java() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases >= 2 * (30 + 14 * 6) && t.rows > t.cases);
+    assert!(t.cases >= 3 * (30 + 14 * 6) && t.rows > t.cases);
 }

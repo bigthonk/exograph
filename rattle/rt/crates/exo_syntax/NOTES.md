@@ -28,7 +28,7 @@ pub struct Sym { .. }   pub struct Ref { .. }   pub struct Api { .. }   // the t
 pub enum Error { UnknownLanguage, Unsupported(&'static str), NotUtf8, TooLarge,
                  NestsTooDeep, LongLines }
 pub const LANGUAGES: [&str; 11];   // the reference's parser names
-pub const SUPPORTED: [&str; 2];    // "go", "python" (the twin: all eleven)
+pub const SUPPORTED: [&str; 3];    // "go", "java", "python" (the twin: all eleven)
 pub const MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE;
 pub fn nests_too_deep(src: &[u8]) -> bool;
 pub fn has_very_long_lines(src: &[u8]) -> bool;
@@ -148,10 +148,11 @@ Every function of `java_lex.rt` and `java_scan.rt` is `#[total]` as well:
 - The lists the loop keeps shrink or are walked once: `end_scopes` pops `ends`,
   `close_frames` pops `frames`, and `skip_from` moves `skip_at` along `skips`, which
   `skip` keeps in order with `Vec::insert` (measure: `length skips - skip_at`).
-- The look-ahead functions (`after_annotations`, `ty`, `type_list`, `type_args`) have
-  contracts: the result is not before the start, past it when anything was read, and
-  at most one past the last token. Every loop that steps from one of their results to
-  the next rests on them. `larger(a, b)` (at least both) keeps a result from going back.
+- The look-ahead functions have contracts that the loops stepping from one result to
+  the next rest on: `ty` and `type_list` give a result not before the start,
+  `type_args` a `Some` past it, and `after_annotations` both, and at most one past the
+  last token when it moved. Where a loop needs more, it brings the token count in with
+  a guard (below). `larger(a, b)` (at least both) keeps a result from going back.
 - The type reader recurses: `ty` and `type_args` call each other with `depth + 1`, and
   only below `MAX_DEPTH` (40), so the sizes `2 * (41 - depth) + 1` and `2 * (41 - depth)`
   go down on every call.
@@ -391,7 +392,7 @@ comparisons and 8.4 million rows in all. A planted bug (an all-capitals name mad
   each, drawn from 96 pieces of Python and of what breaks it (unclosed strings and brackets, f-strings with conversions and
   formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), and
   6,000 from 110 pieces of Go (generics, conversions, composite literals, type
-  switches, routes with methods, raw strings, unclosed comments), and 6,000 from 142
+  switches, routes with methods, raw strings, unclosed comments), and 6,000 from 146
   pieces of Java (annotations with routes, generics and wildcards, lambdas, method
   references, anonymous classes, text blocks, records, enums with bodies, `catch`
   unions), a tenth of them with random low caps.
@@ -495,7 +496,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,886 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,887 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 1,092 |
 

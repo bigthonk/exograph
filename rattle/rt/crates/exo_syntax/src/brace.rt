@@ -188,8 +188,9 @@ pub(crate) fn block_comment(src: &[u8], start: usize, line_start: bool, lexed: &
 
 /// A token list and the questions scanners ask of it. Every lookup past the end
 /// answers "no" or the end, so no caller can index out of bounds; the tests
-/// (`is_punct`, `is_ident`, ...) promise that a "yes" is for a token in the list, which
-/// is what a scanner's loop over "while the next token is ..." measures by.
+/// (`is_punct`, `is_ident`, ...) promise in their `ensures` that a "yes" is for a token
+/// in the list, which is what a scanner's loop over "while the next token is ..."
+/// measures by.
 #[derive(Drop)]
 pub(crate) struct Toks<'a> {
     pub src: &'a [u8],
