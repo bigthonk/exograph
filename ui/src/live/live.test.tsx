@@ -7,9 +7,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
-import type { ApiClient } from '../api/client';
 import { subscribeAtlas, type AtlasSignal } from '../atlas/firing';
-import { evidenceFor, forgetEvidence } from '../atlas/live/evidence';
 import { isTraceStepState } from '../atlas/live/pulse';
 import { KeyboardContext, useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -395,20 +393,34 @@ describe('the live trace drawer', () => {
         tool: 'search',
         args_summary: 'agent',
       });
+      // The viewer's own search, older than the agent's call.
+      const ownCall = finishedCall({
+        seq: 1,
+        t: '2026-12-21T09:59:59Z',
+        session: 'sess-me',
+        tool: 'search',
+        via: 'ui',
+        args_summary: 'mine',
+      });
       // A lookup of an earlier page load, newest in the history: nothing asked in this tab.
       const lookup = finishedCall({
         seq: 3,
         t: '2026-12-21T10:00:05Z',
-        session: 'sess-agent',
+        session: 'sess-me',
         tool: 'links',
         via: 'ui',
         args_summary: 'lookup',
         subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
       });
+      // As the server does: the viewer's own calls come only once asked for, when the
+      // stream starts again with "Show my own calls" on.
+      let starts = 0;
       const source: LiveSource = {
         start(handlers) {
+          starts += 1;
+          if (starts > 1) handlers.onEvent(ownCall);
           handlers.onEvent(agentCall);
-          handlers.onEvent(lookup);
+          if (starts > 1) handlers.onEvent(lookup);
           handlers.onOpen();
         },
       };
@@ -417,14 +429,25 @@ describe('the live trace drawer', () => {
       await user.click(await screen.findByRole('button', { name: /trace/i }));
       await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
       const log = await screen.findByRole('log', { name: 'Live trace' });
+      const listed = () =>
+        within(log)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent);
+      // Following: the agent's session, not the newer lookup's.
       await waitFor(() => {
-        expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+        expect(listed()).toEqual([expect.stringContaining('agent')]);
       });
+      // The viewer's session replays its own search, but not the lookup.
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Session' }), 'sess-me');
+      expect(listed()).toEqual([
+        expect.stringContaining('mine'),
+        expect.stringContaining('lookup'),
+      ]);
       await user.click(screen.getByRole('button', { name: 'Replay this session' }));
       act(() => {
         vi.advanceTimersByTime(2000);
       });
-      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([agentCall]);
+      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([ownCall]);
     } finally {
       unsubscribe();
       vi.useRealTimers();
@@ -481,18 +504,6 @@ describe('the live trace drawer', () => {
   });
 
   it('replays the atlas’s evidence lookups in the list without painting them', async () => {
-    const api = {
-      call: vi.fn(() => Promise.resolve({ more: false, edges: [] })),
-    } as unknown as Pick<ApiClient, 'call'>;
-    await evidenceFor(
-      finishedCall({
-        seq: 1,
-        tool: 'note_append',
-        write: { vault: 'org', note: 'handbook.md', line_ids: ['l1'] },
-      }),
-      api,
-      { replayed: false, signal: new AbortController().signal, viewer: 'alice' },
-    );
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const published: Array<{ event: LiveEvent; replayed: boolean }> = [];
     const unsubscribe = subscribeLiveEvents((event, meta) => {
@@ -535,25 +546,11 @@ describe('the live trace drawer', () => {
       expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([agentCall]);
     } finally {
       unsubscribe();
-      forgetEvidence();
       vi.useRealTimers();
     }
   });
 
   it('keeps the drawer on the agent’s session, and paints nothing, for the atlas’s evidence lookups', async () => {
-    // The atlas asked links about line l1 of handbook.md, as the viewer.
-    const api = {
-      call: vi.fn(() => Promise.resolve({ more: false, edges: [] })),
-    } as unknown as Pick<ApiClient, 'call'>;
-    await evidenceFor(
-      finishedCall({
-        seq: 1,
-        tool: 'note_append',
-        write: { vault: 'org', note: 'handbook.md', line_ids: ['l1'] },
-      }),
-      api,
-      { replayed: false, signal: new AbortController().signal, viewer: 'alice' },
-    );
     const published: LiveEvent[] = [];
     const unsubscribe = subscribeLiveEvents((event) => {
       published.push(event);
@@ -598,7 +595,6 @@ describe('the live trace drawer', () => {
       expect(published).toEqual([agentCall]);
     } finally {
       unsubscribe();
-      forgetEvidence();
     }
   });
 

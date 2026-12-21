@@ -169,8 +169,6 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   }, []);
   const opened = useRef(false);
   const seen = useRef(new Set<string>());
-  // The atlas's evidence lookups, by session and seq, as they arrived.
-  const lookups = useRef(new Set<string>());
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
   const replayingRef = useRef(false);
@@ -217,17 +215,12 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           // The atlas's own evidence lookups are listed with the viewer's calls, but they
           // neither take the drawer's session, nor paint, count or speak.
           const lookup = isEvidenceLookup(event);
-          if (lookup) {
-            lookups.current.add(key);
-            // No more than the trace keeps.
-            for (const old of lookups.current) {
-              if (lookups.current.size <= MAX_EVENTS) break;
-              lookups.current.delete(old);
-            }
-          }
           if (!hiddenOwn && !lookup) {
             if (!pausedRef.current && !sessionLocked.current && !replayingRef.current) {
-              setSession(event.session);
+              // The latest session is the newest call's, not the last to arrive: history
+              // loads after live calls at times.
+              const latestEvent = [...next].reverse().find((e) => leads(e, showOwnRef.current));
+              setSession(latestEvent ? latestEvent.session : event.session);
             }
             // Once the person chose a session in the drawer, only its calls are steps of
             // the list: counted while paused, painted on the atlas and announced.
@@ -247,7 +240,6 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         onReset: () => {
           if (cancelled) return;
           seen.current = new Set();
-          lookups.current = new Set();
           eventsRef.current = [];
           known.current = new Map();
           setRegistry([]);
@@ -366,7 +358,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       setReplayed((prev) => [...(prev ?? []), step]);
       // Replay redraws the recorded step on the atlas too, without calling the tool.
       // The atlas's own evidence lookups replay in the list, but paint nothing.
-      if (!lookups.current.has(`${step.session}-${String(step.seq)}`)) {
+      if (!isEvidenceLookup(step)) {
         publishLiveEvent(step, { replayed: true });
       }
       i += 1;
