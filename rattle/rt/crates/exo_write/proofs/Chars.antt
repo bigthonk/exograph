@@ -1,0 +1,56 @@
+-- Reading a text one character at a time: the characters of a text whose first
+-- character is c are c, then the characters of the rest.
+
+from RattleGenerated.Prelude use Bool, List, Option, ℕ, ◌∷◌, ◌++◌, ◌≡◌, ◌<◌, drop, []
+from native.List use get_elem?
+from std.Logic use inl
+from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, IsUtf8, Takes, encode, encode_all
+from std.Option use some
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, utf8_after
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub chars_first : (c : ℕ) (rest : List ℕ) → IsScalar c → IsUtf8 rest
+    → characters_of (encode c ++ rest) ≡ c ∷ characters_of rest
+chars_first c rest scalar (cs, scalars, same) =
+    ap (λ r. characters_of (encode c ++ r)) same
+    ∙ characters_back (c ∷ cs) (scalar, scalars)
+    ∙ ap (λ r. c ∷ r) (sym (ap characters_of same ∙ characters_back cs scalars))
+
+pub chars_step : {text : List ℕ} (c : ℕ) (rest : List ℕ) → IsFirst text c rest → IsUtf8 rest
+    → characters_of text ≡ c ∷ characters_of rest
+chars_step c rest first later = ap characters_of first.1 ∙ chars_first c rest first.0 later
+
+-- The same, from what a loop over `chars()` knows: the text it had was UTF-8.
+pub chars_next : {text : List ℕ} (c : ℕ) (rest : List ℕ) → IsFirst text c rest → IsUtf8 text
+    → characters_of text ≡ c ∷ characters_of rest
+chars_next c rest first whole = chars_step c rest first (utf8_after c rest first whole)
+
+-- What `Chars::next` gave, when it gave a character.
+pub took : (old new : List ℕ) (r : Option ℕ) (c : ℕ) → r ≡ some c → Takes IsFirst old r new
+    → IsFirst old c new
+took old new r c is t = subst (λ x. Takes IsFirst old x new) is t
+
+-- One step of a loop over `chars()` whose invariant is "the text left is UTF-8, and P of
+-- its characters is P of the whole", past a character that does not decide P.
+pub step_inv : (P : List ℕ → Bool) (whole old new : List ℕ) (c : ℕ)
+    → IsFirst old c new
+    → IsUtf8 old × (P whole ≡ P (characters_of old))
+    → P (c ∷ characters_of new) ≡ P (characters_of new)
+    → IsUtf8 new × (P whole ≡ P (characters_of new))
+step_inv P whole old new c first inv same =
+    let later = utf8_after c new first inv.0 in
+    (later, inv.1 ∙ ap P (chars_step c new first later) ∙ same)
+
+-- A text whose first byte is ASCII starts with that character.
+pub ascii_first : (text : List ℕ) (b : ℕ) → b < 128 → get_elem? text 0 ≡ some b → IsFirst text b (drop 1 text)
+ascii_first [] b small e = absurd (grind only e)
+ascii_first (x ∷ rest) b small e = (inl (omega only small), grind (encode_ascii small, e))
+
+-- What a slice iterator's `next` gave, when it gave an item.
+pub took_ref : {A : Type 0} (old new : List A) (r : Option (RefValue A)) (x : RefValue A) → r ≡ some x
+    → YieldsFirstRef old r new → old ≡ x.now ∷ new
+took_ref old new r x is t = subst (λ y. YieldsFirstRef old y new) is t

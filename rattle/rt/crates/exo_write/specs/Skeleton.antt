@@ -1,0 +1,82 @@
+-- The skeleton of a path segment (src/skeleton.rt): the twins of `skel_of`,
+-- `looks_hidden` and `looks_like_sources`, read one character at a time. A character is
+-- its number; a segment is the list of its characters (`characters_of` of its bytes).
+
+from RattleGenerated.Prelude use Bool, List, Option, cond, false, true, ℕ, ◌&&◌, ◌||◌, ◌+◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.exo_write_rt.types use skeleton-Skel as Skel, Dropped, Kept, Foreign
+from Rattle.exo_write_rt.specs.SkeletonTable use dropped, mapped
+
+-- The letters of `sources`, and `.`: the bytes a skeleton that matters is made of.
+abbrev pub is_kept : ℕ → Bool
+is_kept b = eqb b 0x73 || eqb b 0x6F || eqb b 0x75 || eqb b 0x72 || eqb b 0x63 || eqb b 0x65 || eqb b 0x2E
+
+abbrev pub ascii_skel : ℕ → Skel
+ascii_skel b = cond (is_kept (to_ascii_lowercase b)) (Kept (to_ascii_lowercase b)) Foreign
+
+-- Whether cp is in one of the inclusive ranges of a list first, last, first, last, ...
+abbrev pub in_ranges : List ℕ → ℕ → Bool
+in_ranges [] cp = false
+in_ranges (first ∷ []) cp = false
+in_ranges (first ∷ last ∷ rest) cp = (leb first cp && leb cp last) || in_ranges rest cp
+
+-- The value after the first key cp of a list key, value, key, value, ...
+abbrev pub mapped_to : List ℕ → ℕ → Option ℕ
+mapped_to [] cp = none
+mapped_to (key ∷ []) cp = none
+mapped_to (key ∷ value ∷ rest) cp = cond (eqb key cp) (some value) (mapped_to rest cp)
+
+abbrev pub skel_of_mapped : Option ℕ → Skel
+skel_of_mapped none = Foreign
+skel_of_mapped (some k) = cond (ltb k 0x100) (Kept k) Foreign
+
+-- The skeleton of one character: ASCII by its lower case, then the two tables.
+abbrev pub skel : ℕ → Skel
+skel c = cond (ltb c 0x80) (ascii_skel c)
+    (cond (in_ranges dropped c) Dropped (skel_of_mapped (mapped_to mapped c)))
+
+-- What one character's skeleton says of `starts_with('.')`: none when it is empty, so
+-- the next character decides.
+abbrev pub hidden_step : Skel → Option Bool
+hidden_step Dropped = none
+hidden_step (Kept k) = some (eqb k 0x2E)
+hidden_step Foreign = some false
+
+abbrev pub or_else : Bool → Option Bool → Bool
+or_else d none = d
+or_else d (some b) = b
+
+-- The reference's `path_skeleton(segment).starts_with('.')`: the first character whose
+-- skeleton is not empty has a skeleton that starts with a dot.
+abbrev pub hidden : List ℕ → Bool
+hidden [] = false
+hidden (c ∷ rest) = or_else (hidden rest) (hidden_step (skel c))
+
+-- `sources`, byte by byte; 0x100 past its end, which no byte equals.
+abbrev pub wanted : ℕ → ℕ
+wanted at = get_or (0x73 ∷ 0x6F ∷ 0x75 ∷ 0x72 ∷ 0x63 ∷ 0x65 ∷ 0x73 ∷ []) at 0x100
+
+-- Where one character's skeleton leaves the reading of `sources` that was at byte at:
+-- the same place when it is empty, the place after it when it spells the next bytes, and
+-- none when it does not (`0x53` stands for `ss`).
+abbrev pub sources_step : Skel → ℕ → Option ℕ
+sources_step Dropped at = some at
+sources_step (Kept k) at =
+    cond (eqb k 0x53)
+      (cond (eqb (wanted at) 0x73 && eqb (wanted (at + 1)) 0x73) (some (at + 2)) none)
+      (cond (eqb (wanted at) k) (some (at + 1)) none)
+sources_step Foreign at = none
+
+abbrev pub or_false : (ℕ → Bool) → Option ℕ → Bool
+or_false f none = false
+or_false f (some a) = f a
+
+-- The reference's `path_skeleton(segment) == "sources"`, read from byte at of `sources`:
+-- every skeleton that is not empty spells the next bytes, and all seven are spelled.
+abbrev pub sources_from : ℕ → List ℕ → Bool
+sources_from at [] = eqb at 7
+sources_from at (c ∷ rest) = or_false (λ a. sources_from a rest) (sources_step (skel c) at)

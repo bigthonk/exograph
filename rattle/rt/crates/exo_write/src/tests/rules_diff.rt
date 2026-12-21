@@ -1,0 +1,159 @@
+#![dialect(Rust)]
+//! Differential tests of the proved path rules: the character classes, the skeleton
+//! checks, the segment split and `check_note_path`, against the twin on generated inputs.
+
+use crate::chars::{any_unsafe_in_a_line, any_unsafe_in_a_path, char_count, unsafe_in_a_line, unsafe_in_a_path};
+use crate::skeleton::{Skel, looks_hidden, looks_like_sources, skel_of};
+use crate::skeleton_table::{DROPPED, MAPPED};
+use crate::validate::{check_note_path, split_path};
+
+/// The twin's skeleton of one character, as the native `Skel` spells it.
+#[unconfined]
+fn same_skel(c: char) -> bool {
+    let ours = skel_of(c);
+    let twin = exo_write::skeleton::skel_of(c);
+    match (ours, twin) {
+        (Skel::Dropped, exo_write::skeleton::Skel::Empty) => true,
+        (Skel::Foreign, exo_write::skeleton::Skel::Other) => true,
+        (Skel::Kept(k), exo_write::skeleton::Skel::Text(t)) => {
+            if k == b'S' { t == "ss" } else { t.len() == 1 && t.as_bytes()[0] == k }
+        }
+        _ => false,
+    }
+}
+
+#[unconfined]
+fn check_char(c: char) {
+    assert!(same_skel(c), "skel {:X}", c as u32);
+    assert_eq!(unsafe_in_a_line(c), exo_write::chars::unsafe_in_a_line(c), "line {:X}", c as u32);
+    assert_eq!(unsafe_in_a_path(c), exo_write::chars::unsafe_in_a_path(c), "path {:X}", c as u32);
+}
+
+#[unconfined]
+fn check_code(cp: u32) {
+    if let Some(c) = char::from_u32(cp) {
+        check_char(c);
+    }
+}
+
+#[test]
+#[unconfined]
+fn characters_agree_with_the_twin() {
+    // The whole Basic Multilingual Plane.
+    for cp in 0..=0xFFFFu32 {
+        check_code(cp);
+    }
+    // The other planes, every 7th code.
+    let mut cp = 0x10000u32;
+    while cp <= 0x10FFFF {
+        check_code(cp);
+        cp += 7;
+    }
+    for cp in 0x1D400..0x1D800u32 {
+        check_code(cp);
+    }
+    for cp in 0x1DF00..0x1E100u32 {
+        check_code(cp);
+    }
+    for cp in 0xE0000..0xE1000u32 {
+        check_code(cp);
+    }
+    // Every edge of both tables, and the codes on either side.
+    for v in DROPPED.iter().chain(MAPPED.iter()) {
+        for d in [0u32, 1, 2] {
+            check_code(v.wrapping_sub(1).wrapping_add(d));
+        }
+    }
+    check_code(0x10FFFF);
+}
+
+const PIECES: [&str; 14] = [
+    "s", "S", "\u{017F}", "\u{0455}", "o", "\u{0301}", ".", "\u{00DF}", "ss", "x", "ources",
+    "ource", "\u{FE52}", "\u{200B}",
+];
+
+#[test]
+#[unconfined]
+fn segments_agree_with_the_twin() {
+    let mut n = 0usize;
+    for a in PIECES {
+        for b in PIECES {
+            for c in PIECES {
+                for seg in [a.to_string(), format!("{a}{b}"), format!("{a}{b}{c}")] {
+                    assert_eq!(looks_like_sources(&seg), exo_write::skeleton::looks_like_sources(&seg), "{seg:?}");
+                    assert_eq!(looks_hidden(&seg), exo_write::skeleton::looks_hidden(&seg), "{seg:?}");
+                    assert_eq!(any_unsafe_in_a_line(&seg), exo_write::chars::any_unsafe_in_a_line(&seg), "{seg:?}");
+                    assert_eq!(char_count(&seg), exo_write::chars::char_count(&seg), "{seg:?}");
+                    n += 1;
+                }
+            }
+        }
+    }
+    assert!(n > 8000);
+    // The cases the tests of the twin name.
+    for seg in ["sources", "SOURCES", "\u{1D42C}ources", "sources\u{0300}", "\u{A7A9}ources", "s ources"] {
+        assert_eq!(looks_like_sources(seg), exo_write::skeleton::looks_like_sources(seg), "{seg:?}");
+    }
+}
+
+const PATH_PARTS: [&str; 16] = [
+    "a", "notes", ".", "..", "", "-x", "sources", "\u{017F}ources", ".git", "\u{FE52}g", "n.md",
+    ".md", "x.MD", "a\\b", "a\u{00A0}b", "b.md",
+];
+
+#[unconfined]
+fn same_path(note: &str) {
+    let ours = check_note_path(note);
+    let twin = exo_write::validate::check_note_path(note);
+    match (ours, twin) {
+        (Ok(()), Ok(())) => {}
+        (Err(a), Err(b)) => {
+            assert_eq!(a.code(), b.code(), "path {note:?}");
+            assert_eq!(a.to_string(), b.to_string(), "path {note:?}");
+        }
+        (a, b) => panic!("path {note:?}: native {a:?} twin {b:?}"),
+    }
+    let mut twin_unsafe = false;
+    for c in note.chars() {
+        if exo_write::chars::unsafe_in_a_path(c) || c == '\\' {
+            twin_unsafe = true;
+        }
+    }
+    assert_eq!(any_unsafe_in_a_path(note), twin_unsafe, "{note:?}");
+    let ours: Vec<Vec<u8>> = split_path(note);
+    let mut twin: Vec<Vec<u8>> = Vec::new();
+    for s in note.split('/') {
+        twin.push(s.as_bytes().to_vec());
+    }
+    assert_eq!(ours, twin, "split {note:?}");
+}
+
+#[test]
+#[unconfined]
+fn generated_paths_agree_with_the_twin() {
+    let mut accepted = 0usize;
+    for a in PATH_PARTS {
+        same_path(a);
+        for b in PATH_PARTS {
+            same_path(&format!("{a}/{b}"));
+            for c in PATH_PARTS {
+                let p = format!("{a}/{b}/{c}");
+                same_path(&p);
+                if check_note_path(&p).is_ok() {
+                    accepted += 1;
+                }
+            }
+        }
+    }
+    // Both refusals and acceptances are exercised.
+    assert!(accepted > 0);
+    same_path("/a.md");
+    same_path("a.md/");
+    same_path("a//b.md");
+    // Over the length limit, with and without a backslash and an unsafe character.
+    let long = "a/".repeat(600) + "b.md";
+    same_path(&long);
+    same_path(&format!("x\\{long}"));
+    same_path(&format!("{long}\u{202E}"));
+    same_path(&format!("{}b.md", "\u{00E9}/".repeat(300)));
+}

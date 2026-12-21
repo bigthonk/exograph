@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use exo_access::{Caller, IdentityTrust};
-use exo_vault::{NoteDate, Provenance};
+use exo_access_rt::{Caller, IdentityTrust};
+use exo_vault_rt::{NoteDate, Provenance};
 
 /// Who wrote something. `Unknown` means no signal; it is never read as `Human`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -78,8 +78,17 @@ impl AuthorOrigin {
     }
 }
 
+/// Whether two identity trusts are the same (`IdentityTrust` has no `PartialEq`).
+pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool {
+    match (a, b) {
+        (IdentityTrust::Credential, IdentityTrust::Credential) => true,
+        (IdentityTrust::Local, IdentityTrust::Local) => true,
+        _ => false,
+    }
+}
+
 /// An author (contract 7.6): who wrote, for whom, and who answers for each agent.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct Author {
     /// 8 hex digits.
     pub id: String,
@@ -97,6 +106,24 @@ pub struct Author {
     pub harness_trust: Option<Trust>,
     pub origin: AuthorOrigin,
 }
+
+impl PartialEq for Author {
+    fn eq(&self, other: &Author) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.actor == other.actor
+            && self.chain == other.chain
+            && self.owners == other.owners
+            && same_trust(self.identity_trust, other.identity_trust)
+            && self.model == other.model
+            && self.model_trust == other.model_trust
+            && self.harness == other.harness
+            && self.harness_trust == other.harness_trust
+            && self.origin == other.origin
+    }
+}
+
+impl Eq for Author {}
 
 /// The part of `identity` after its first `:`, or all of it.
 fn name_of(identity: &str) -> &str {
@@ -190,7 +217,7 @@ pub struct AppendRequest {
 /// Who is writing, and when. Everything a write depends on besides the request and the
 /// files, passed in so that a test can fix all of it. `now` and `today` are the clock:
 /// [`crate::Clock`] reads them for a server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Writer<'a> {
     /// Who is calling. `None`, or a chain that may not write to the vault written,
     /// means every write is `refused`. `caller.credential` goes into the write log.

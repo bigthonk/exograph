@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use exo_vault::Layer;
-use exo_vault::parse::file_stem;
+use exo_vault_rt::Layer;
+use exo_vault_rt::parse::file_stem;
 
 use crate::error::Result;
 

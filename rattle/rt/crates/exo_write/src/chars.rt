@@ -1,43 +1,65 @@
-#![dialect(Rust)]
 //! Which characters a written line and a note path may hold (`src/util.rs`).
+//!
+//! Each function is `#[total]`, and its contract is its twin in `specs/Chars.antt`. A
+//! text's characters are `specs.characters_of` of its bytes, the UTF-8 decoding.
 
 /// True for a character that must not appear in a line the server writes into a note:
 /// a control character, a Unicode line or paragraph separator, a bidirectional control,
 /// and the invisible characters U+200B, U+2060 and U+FEFF. The joiners U+200C and
 /// U+200D are allowed.
-pub fn unsafe_in_a_line(c: char) -> bool {
+#[total]
+pub fn unsafe_in_a_line(c: char) -> bool
+    ensures { result ≡ specs.unsafe_line c }
+{
     if c.is_control() {
         return true;
     }
-    matches!(
-        c,
-        '\u{2028}' | '\u{2029}'
-            | '\u{200E}' | '\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{200B}' | '\u{2060}' | '\u{FEFF}'
-    )
+    let cp = c as u32;
+    cp == 0x2028
+        || cp == 0x2029
+        || cp == 0x200E
+        || cp == 0x200F
+        || (0x202A <= cp && cp <= 0x202E)
+        || (0x2066 <= cp && cp <= 0x2069)
+        || cp == 0x200B
+        || cp == 0x2060
+        || cp == 0xFEFF
 }
 
 /// True for a character that must not appear in the path of a note the server writes:
 /// everything [`unsafe_in_a_line`] names, and every other invisible or look-alike space.
-pub fn unsafe_in_a_path(c: char) -> bool {
+#[total]
+pub fn unsafe_in_a_path(c: char) -> bool
+    ensures { result ≡ specs.unsafe_path c }
+{
     if unsafe_in_a_line(c) {
         return true;
     }
-    matches!(
-        c,
-        '\u{00A0}' | '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
-            | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
-            | '\u{2000}'..='\u{200F}'
-            | '\u{202F}' | '\u{205F}'..='\u{206F}'
-            | '\u{3000}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}'
-            | '\u{E0000}'..='\u{E0FFF}'
-    )
+    let cp = c as u32;
+    cp == 0x00A0
+        || cp == 0x00AD
+        || cp == 0x034F
+        || cp == 0x061C
+        || cp == 0x115F
+        || cp == 0x1160
+        || cp == 0x17B4
+        || cp == 0x17B5
+        || (0x180B <= cp && cp <= 0x180F)
+        || (0x2000 <= cp && cp <= 0x200F)
+        || cp == 0x202F
+        || (0x205F <= cp && cp <= 0x206F)
+        || cp == 0x3000
+        || cp == 0x3164
+        || (0xFE00 <= cp && cp <= 0xFE0F)
+        || cp == 0xFFA0
+        || (0xE0000 <= cp && cp <= 0xE0FFF)
 }
 
 /// True when any character of `text` is [`unsafe_in_a_line`].
-pub fn any_unsafe_in_a_line(text: &str) -> bool {
+#[total]
+pub fn any_unsafe_in_a_line(text: &str) -> bool
+    ensures { result ≡ specs.any_unsafe_line (specs.characters_of text.now) }
+{
     for c in text.chars() {
         if unsafe_in_a_line(c) {
             return true;
@@ -46,7 +68,21 @@ pub fn any_unsafe_in_a_line(text: &str) -> bool {
     false
 }
 
+/// True when any character of `text` is [`unsafe_in_a_path`] or a backslash.
+#[total]
+pub fn any_unsafe_in_a_path(text: &str) -> bool
+    ensures { result ≡ specs.any_unsafe_path (specs.characters_of text.now) }
+{
+    for c in text.chars() {
+        if unsafe_in_a_path(c) || c == '\\' {
+            return true;
+        }
+    }
+    false
+}
+
 /// The number of characters of `text`.
+#[total]
 pub fn char_count(text: &str) -> usize {
     let mut n = 0usize;
     for _ in text.chars() {
@@ -56,24 +92,4 @@ pub fn char_count(text: &str) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lines_and_paths() {
-        for c in [
-            '\n', '\r', '\0', '\t', '\u{7f}', '\u{85}', '\u{2028}', '\u{202E}', '\u{FEFF}',
-        ] {
-            assert!(unsafe_in_a_line(c), "{c:?}");
-            assert!(unsafe_in_a_path(c), "{c:?}");
-        }
-        for c in ['a', ' ', '\u{200C}', '\u{200D}', 'é', '\u{00A0}'] {
-            assert!(!unsafe_in_a_line(c), "{c:?}");
-        }
-        for c in ['\u{00A0}', '\u{200C}', '\u{3000}', '\u{FE0F}', '\u{E0041}'] {
-            assert!(unsafe_in_a_path(c), "{c:?}");
-        }
-        assert!(!unsafe_in_a_path('Å'));
-        assert_eq!(char_count("aé\u{1F600}"), 3);
-    }
-}
+mod tests;

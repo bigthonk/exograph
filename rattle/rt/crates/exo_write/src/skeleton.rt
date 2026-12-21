@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! Look-alike checks of path segments (FS-4): whether a directory name is `sources`,
 //! or starts with a dot, to a person or to a file system that folds names.
 //!
@@ -19,205 +18,206 @@
 //! decomposition makes moves only characters that are dropped (or `.`, U+1D16D, which
 //! is the same wherever it lands among them).
 
+//! Here every function is `#[total]`, and its contract is its twin in
+//! `specs/Skeleton.antt`: `skel_of` is `specs.skel`, `looks_hidden` is `specs.hidden`
+//! and `looks_like_sources` is `specs.sources_from 0`, each of the characters of the
+//! segment. The twin's binary searches are linear scans here, so that the contract is a
+//! plain walk of the tables; the tables are at most 628 entries, and a path at most 1024
+//! bytes.
+
 use crate::skeleton_table::{DROPPED, MAPPED};
 
 /// What the skeleton of one character is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Drop, Debug)]
 pub enum Skel {
     /// Nothing: the character is dropped.
-    Empty,
-    /// A text over the letters of `sources` and `.`.
-    Text(&'static str),
+    Dropped,
+    /// One of the letters of `sources` or `.`, by its byte; `S` (0x53) stands for `ss`.
+    Kept(u8),
     /// A text that holds some other character, and does not start with `.`.
-    Other,
+    Foreign,
 }
 
-const ASCII_KEPT: [&str; 7] = ["s", "o", "u", "r", "c", "e", "."];
+/// The tables, which the specs name as `specs.dropped` and `specs.mapped`.
+#[total]
+fn tables() -> (&'static [u32], &'static [u32])
+    ensures { (result.0.now ≡ specs.dropped) × (result.1.now ≡ specs.mapped) }
+{
+    (&DROPPED, &MAPPED)
+}
 
-fn ascii_skel(b: u8) -> Skel {
+#[total]
+fn ascii_skel(b: u8) -> Skel
+    ensures { result ≡ specs.ascii_skel b }
+{
     let lower = b.to_ascii_lowercase();
-    for kept in ASCII_KEPT {
-        if kept.as_bytes().first().copied() == Some(lower) {
-            return Skel::Text(kept);
-        }
+    if lower == b's'
+        || lower == b'o'
+        || lower == b'u'
+        || lower == b'r'
+        || lower == b'c'
+        || lower == b'e'
+        || lower == b'.'
+    {
+        Skel::Kept(lower)
+    } else {
+        Skel::Foreign
     }
-    Skel::Other
 }
 
-/// True when `cp` is in one of the sorted inclusive `ranges`.
-fn in_ranges(ranges: &[(u32, u32)], cp: u32) -> bool {
-    let mut lo = 0usize;
-    let mut hi = ranges.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let (first, last) = match ranges.get(mid) {
-            Some(range) => *range,
+/// True when `cp` is in one of the inclusive ranges of `ranges`, a list first, last,
+/// first, last, ...
+#[total]
+fn in_ranges(ranges: &[u32], cp: u32) -> bool
+    ensures { result ≡ specs.in_ranges ranges.now cp }
+{
+    let mut tail = ranges;
+    'ranges: loop {
+        match tail.split_first() {
             None => return false,
-        };
-        if cp < first {
-            hi = mid;
-        } else if cp > last {
-            lo = mid + 1;
-        } else {
-            return true;
+            Some((first, rest)) => match rest.split_first() {
+                None => return false,
+                Some((last, next)) => {
+                    if *first <= cp && cp <= *last {
+                        return true;
+                    }
+                    tail = next;
+                }
+            },
         }
     }
-    false
 }
 
-fn mapped(cp: u32) -> Option<&'static str> {
-    let mut lo = 0usize;
-    let mut hi = MAPPED.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let (at, text) = match MAPPED.get(mid) {
-            Some(entry) => *entry,
-            None => return None,
-        };
-        if cp < at {
-            hi = mid;
-        } else if cp > at {
-            lo = mid + 1;
-        } else {
-            return Some(text);
+/// The skeleton the table `pairs`, a list key, value, key, value, ..., gives `cp`: the
+/// value after its first key `cp`, or `Foreign` when there is none.
+#[total]
+fn mapped_skel(pairs: &[u32], cp: u32) -> Skel
+    ensures { result ≡ specs.skel_of_mapped (specs.mapped_to pairs.now cp) }
+{
+    let mut tail = pairs;
+    'pairs: loop {
+        match tail.split_first() {
+            None => return Skel::Foreign,
+            Some((key, rest)) => match rest.split_first() {
+                None => return Skel::Foreign,
+                Some((value, next)) => {
+                    if *key == cp {
+                        // Every value of the table is a byte below 0x80 (the tests check it).
+                        return match u8::try_from(*value) {
+                            Ok(k) => Skel::Kept(k),
+                            Err(_) => Skel::Foreign,
+                        };
+                    }
+                    tail = next;
+                }
+            },
         }
     }
-    None
 }
 
 /// The skeleton of one character.
-pub fn skel_of(c: char) -> Skel {
+#[total]
+pub fn skel_of(c: char) -> Skel
+    ensures { result ≡ specs.skel c }
+{
     let cp = c as u32;
     if cp < 0x80 {
         return ascii_skel(cp as u8);
     }
-    if in_ranges(&DROPPED, cp) {
-        return Skel::Empty;
+    let (dropped, mapped) = tables();
+    if in_ranges(dropped, cp) {
+        return Skel::Dropped;
     }
-    match mapped(cp) {
-        Some(text) => Skel::Text(text),
-        None => Skel::Other,
+    mapped_skel(mapped, cp)
+}
+
+/// `sources`, byte by byte, and 0x100 past its end.
+#[total]
+fn wanted(at: usize) -> u32
+    ensures { result ≡ specs.wanted at }
+    ensures inside { result < 0x100 → at < 7 }
+{
+    match at {
+        0 => 0x73,
+        1 => 0x6F,
+        2 => 0x75,
+        3 => 0x72,
+        4 => 0x63,
+        5 => 0x65,
+        6 => 0x73,
+        _ => 0x100,
     }
+}
+
+/// Where the skeleton `s` of one character leaves a reading of `sources` that was at byte
+/// `at`, or `None` when it does not spell the next bytes.
+#[total]
+fn sources_step(s: Skel, at: usize) -> Option<usize>
+    requires { at ≤ 7 }
+    ensures { result ≡ specs.sources_step s at }
+    ensures within { (a : ℕ) → result ≡ Some a → a ≤ 7 }
+{
+    let k = match s {
+        Skel::Dropped => return Some(at),
+        Skel::Foreign => return None,
+        Skel::Kept(k) => k,
+    };
+    if k == 0x53 {
+        if wanted(at) == 0x73 && wanted(at + 1) == 0x73 {
+            return Some(at + 2);
+        }
+        return None;
+    }
+    if wanted(at) == k as u32 {
+        return Some(at + 1);
+    }
+    None
 }
 
 /// True for a directory name that is `sources` or passes for it: in another case, in a
 /// form a case-insensitive file system folds to it (`ſources`), or spelled with
 /// look-alike characters (`ѕources`). The reference's `path_skeleton(s) == "sources"`.
-pub fn looks_like_sources(segment: &str) -> bool {
-    const WANTED: &[u8] = b"sources";
+#[total]
+pub fn looks_like_sources(segment: &str) -> bool
+    ensures { result ≡ specs.sources_from 0 (specs.characters_of segment.now) }
+{
     let mut at = 0usize;
     for c in segment.chars() {
-        match skel_of(c) {
-            Skel::Empty => {}
-            Skel::Other => return false,
-            Skel::Text(text) => {
-                for b in text.as_bytes() {
-                    if WANTED.get(at).copied() != Some(*b) {
-                        return false;
-                    }
-                    at += 1;
-                }
-            }
+        match sources_step(skel_of(c), at) {
+            Some(next) => at = next,
+            None => return false,
         }
     }
-    at == WANTED.len()
+    at == 7
+}
+
+/// What the skeleton `s` of one character says of `starts_with('.')`, or `None` when it
+/// is empty.
+#[total]
+fn hidden_step(s: Skel) -> Option<bool>
+    ensures { result ≡ specs.hidden_step s }
+{
+    match s {
+        Skel::Dropped => None,
+        Skel::Foreign => Some(false),
+        Skel::Kept(k) => Some(k == 0x2E),
+    }
 }
 
 /// True for a directory name that starts with a dot or with a character that passes for
 /// one. The reference's `path_skeleton(s).starts_with('.')`.
-pub fn looks_hidden(segment: &str) -> bool {
+#[total]
+pub fn looks_hidden(segment: &str) -> bool
+    ensures { result ≡ specs.hidden (specs.characters_of segment.now) }
+{
     for c in segment.chars() {
-        match skel_of(c) {
-            Skel::Empty => {}
-            Skel::Other => return false,
-            Skel::Text(text) => return text.as_bytes().first().copied() == Some(b'.'),
+        match hidden_step(skel_of(c)) {
+            Some(answer) => return answer,
+            None => {}
         }
     }
     false
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_tables_are_sorted_and_over_the_alphabet() {
-        let mut last = 0x7Fu32;
-        for (first, end) in DROPPED {
-            assert!(first > last && end >= first, "{first:X}");
-            last = end;
-        }
-        let mut last = 0x7Fu32;
-        for (cp, text) in MAPPED {
-            assert!(cp > last, "{cp:X}");
-            last = cp;
-            assert!(!text.is_empty());
-            assert!(text.chars().all(|c| "source.".contains(c)), "{cp:X} {text}");
-            assert!(!in_ranges(&DROPPED, cp));
-        }
-    }
-
-    #[test]
-    fn sources_and_its_twins() {
-        for yes in [
-            "sources",
-            "Sources",
-            "SOURCES",
-            "\u{017F}ources",
-            "\u{0455}ources",
-            "s\u{043E}urces",
-            "\u{1E61}ources",
-            "\u{015D}ources",
-            "s\u{00F3}urces",
-            "\u{0282}ources",
-            "\u{A7A9}ources",
-            "\u{A645}ources",
-            "s\u{00F8}urces",
-            "sou\u{024D}ces",
-            "sour\u{023C}es",
-            "sourc\u{0247}s",
-            "so\u{0289}rces",
-            "s\u{0301}ources",
-            "\u{FF53}ources",
-            "\u{1D42C}ources",
-            "sources\u{0300}",
-        ] {
-            assert!(looks_like_sources(yes), "{yes:?}");
-        }
-        for no in [
-            "",
-            "source",
-            "sourcess",
-            "sources2",
-            "my sources",
-            "sources-old",
-            "s ources",
-            "\u{00F8}l",
-            "na\u{00EF}ve",
-            "\u{015D}ource",
-            "x",
-            "\u{4E2D}",
-        ] {
-            assert!(!looks_like_sources(no), "{no:?}");
-        }
-    }
-
-    #[test]
-    fn dots_and_their_twins() {
-        for yes in [
-            ".git",
-            ".",
-            "..",
-            "\u{FE52}git",
-            "\u{2024}x",
-            "\u{0300}.x",
-            "\u{FF0E}a",
-            "\u{0660}",
-        ] {
-            assert!(looks_hidden(yes), "{yes:?}");
-        }
-        for no in ["", "a.b", "git", "\u{00F8}.", "-.", "\u{4E2D}."] {
-            assert!(!looks_hidden(no), "{no:?}");
-        }
-    }
-}
+mod tests;

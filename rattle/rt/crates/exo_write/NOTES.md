@@ -2,120 +2,160 @@
 
 Native Rattle port of `rattle/rust/crates/exo_write` (issue #10). Vault write path:
 atomic file writes, the write log, author records, and path confinement. The Bazel
-target and crate name are `exo_write_rt`.
+target and crate name are `exo_write_rt`, so the proved build is
+`bazel build //rt/crates/exo_write:exo_write_rt`.
 
-The crate depends on `//rust/crates/exo_access`, `exo_hash`, `exo_json` and
-`exo_vault`. Differential tests link `//rust/crates/exo_write` through `test_deps`.
-The twin does not depend on `exo_text`.
+The crate depends on the proved native crates `//rt/crates/exo_access:exo_access_rt`,
+`exo_hash_rt`, `exo_json_rt` and `exo_vault_rt`. Differential tests link the twin
+`//rust/crates/exo_write` through `test_deps`, with `//rust/crates/exo_access` and
+`//rust/crates/exo_vault` to build the twin's arguments.
 
-The folder is `exo_write` and the Bazel target is `exo_write_rt`, so the proved
-build is `bazel build //rt/crates/exo_write:exo_write_rt`.
+## The port to plain Rattle
 
-## Layout
+PR #45 ported the crate as `#![dialect(Rust)]` files under a dialect root, which made it
+an unconfined crate: every function in the dialect, no contracts beyond two. The follow-up
+gives it a plain root and ports it to plain `#[total]` Rattle with contracts, in a series
+of pull requests to main, each opened after the previous one merges.
 
-Every source file is the twin's file renamed to `.rt` with `#![dialect(Rust)]`,
-as `rattle/CONVENTIONS.md` plans. Nothing in this crate is plain Rattle. The
-dialect keeps overflow and bad indices as panics, and the functions stay
-unconfined, so none is `#[total]`. Contracts sit on `check_note_path` and
-`insert_block`. The differential tests compile this crate and the twin separately
-and call both. They catch a dialect or contract edit that changes an answer.
-They do not compare two independent implementations.
+| Step | Modules | State |
+|---|---|---|
+| 1 | root, deps on the `_rt` crates, `chars`, `skeleton`, `skeleton_table`, `error`, `validate` (path rules) | this PR |
+| 2 | `types`, `resolver`, the rest of `validate` (the lines), `core` (the inserted slice) | to do |
+| 3 | `logjson`, `logline` | to do |
+| 4 | `authors` | to do |
+| 5 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in a few `#[unconfined]` functions | to do |
 
-## Done
+With a plain root the crate is confined: a function may do IO only if it says
+`#[unconfined]`. The modules still in the dialect carry `#[unconfined]` on each function
+that does IO (and on each test that calls the twin or touches files); a plain module
+cannot be `#![unconfined]` as a whole.
+`writelog::LineReader` is generic over `R: Read`: its `fill` and `next_line` read only
+through `R`, so they are as confined as the reader given them, and the trial accepts
+them unmarked; the callers that hand it a `File` are the ones marked.
 
-- Same public API as the Rust twin.
-- Twin unit tests ported as `#[test]` functions, including crash, hostile, lock,
-  log, author and property tests.
-- Differential tests compare path checks, `insert_block`, temporary names,
-  validators, `new_note_head`, `write_atomically` on disk, a leftover temporary,
-  a failed write, a successful append, and a refused escape path with the twin.
-- `check_note_path` keeps the twin's checks and adds whole-path checks that the
-  segment loop already implies (`../`, `./`, a leading `-`, `/../`, `/./`, `//`,
-  `/-`, and a trailing `.md`). Accepted and refused paths, and the error text,
-  stay the same as the twin. The extra checks let the contract name those facts
-  without reconstructing `split('/')`.
+### Step 1 (this PR)
+
+- `lib.rt` is a plain root. `BUILD.bazel` depends on the four `_rt` crates, not on their
+  Rust twins.
+- Their APIs differ from the twins' in places, and the dialect modules were adjusted:
+  `VaultId`, `Identity` and `Chain` have `text()` and `copy()` for `Display` and `Clone`;
+  `IdentityTrust` has no `PartialEq` (`types::same_trust`, and a hand-written
+  `PartialEq` for `Author`); `exo_access_rt::Error::Io` keeps the message, so
+  `Error::Io` here is `{ context, message }` too (the text of `Display` is unchanged);
+  `VaultId` has no `Ord`, so `logline::left_out` keys its map by kind and name, the order
+  of the twin's `VaultId`, and returns a sorted list.
+- `chars`, `skeleton`, `skeleton_table`, `error` and `validate` are plain. Every function
+  in the first three is `#[total]`; in `error`, the constructors, `code`, `field` and
+  `From<exo_access_rt::Error>`; in `validate`, everything but `observation_line` and
+  `relation_line` (step 2: they call the `Titles` trait and the types, still in the
+  dialect).
+- `skeleton` scans its tables in order instead of the twin's binary search, so that the
+  contract is a walk of the list. The tables are flattened to lists of numbers
+  (`first, last, ...` and `char, skeleton, ...`), with `ss` as the byte `S`.
+  `specs/SkeletonTable.antt` holds the same lists; `skeleton::tables` proves that the
+  code's constants are those lists (the default tactic computes it).
+- `check_note_path` cuts the path into byte segments with `split_path` (a loop that only
+  pushes, contract `specs.split_slash`, which is `str::split('/')`), checks them one by
+  one, and turns a directory into `&str` with `str::from_utf8` for the skeleton checks
+  (a segment of a text cut at `/` is text; the `Err` arm refuses and is never taken).
+  The refusals, their order and their messages are the twin's.
 
 ## Proved
 
-`bazel build //rt/crates/exo_write:exo_write_rt` exits 0. No goal is closed with
-`proved = False`.
+`bazel build //rt/crates/exo_write:exo_write_rt` proves the crate, tests included. No
+goal is closed with `proved = False`, and there is no axiom.
 
-- Memory safety of the crate, including the tests.
-- `check_note_path`: an `Ok` result means `specs.confined_note_path`. The path is
-  non-empty, at most 1024 bytes, does not start with `/` or `-`, does not start
-  with `../` or `./`, contains none of `/../`, `/./`, `//` or `/-`, and ends with
-  `.md`. So an accepted path is relative, has no `..`, `.` or empty segment, and
-  names a `.md` file.
-- `insert_block`: the offset is within the original, the result is longer by the
-  inserted length, and `specs.one_run` holds. Bytes before the offset and after
-  the original offset are unchanged. The last conjunct reconstructs the result
-  from that prefix, the slice at the offset, and that suffix. It follows from
-  the prefix and suffix facts.
+- Memory safety of every function, and totality of every function marked `#[total]`
+  (see above).
+- **Characters** (`specs/Chars.antt`). `unsafe_in_a_line(c) ≡ specs.unsafe_line c` and
+  `unsafe_in_a_path(c) ≡ specs.unsafe_path c`: the classes of the twin, as numbers.
+  `any_unsafe_in_a_line(t)` and `any_unsafe_in_a_path(t)` (which also refuses `\`) are
+  `specs.any_unsafe_line`/`any_unsafe_path` of `specs.characters_of t`, the UTF-8
+  decoding of the text (core's `characters_of`). The loop proofs use
+  `proofs/Chars.antt`: the characters of a text whose first character is `c` are `c`
+  and the characters of the rest (`chars_step`, from core's `characters_back`).
+- **Skeletons** (`specs/Skeleton.antt`). `skel_of(c) ≡ specs.skel c`: ASCII by its lower
+  case, then the dropped ranges, then the mapped table. `looks_hidden(s) ≡ specs.hidden
+  (characters_of s)`: the first character whose skeleton is not empty has a skeleton
+  that starts with `.`. `looks_like_sources(s) ≡ specs.sources_from 0 (characters_of s)`:
+  the skeletons that are not empty spell `sources`, byte by byte, and nothing more.
+- **Path rules** (`specs/Paths.antt`). An `Ok` from `check_note_path(note)` means
+  `specs.PathRules note`: no character of the path is unsafe in a path or a backslash;
+  no segment of `split_slash note` is empty, `.` or `..`, or starts with `-`; the file
+  (the last segment) is a name of more than three bytes ending in `.md`; no directory
+  (every segment but the last) looks hidden; and the first directory does not look like
+  `sources`. With the skeleton contracts, "looks hidden" and "looks like sources" are the
+  reference's `path_skeleton` tests, including folded and look-alike spellings.
+- `check_note_path` also keeps PR #45's `confined` clause (`specs.confined_note_path`:
+  non-empty, at most 1024 bytes, relative, no `../`, `./`, leading `-`, `/../`, `/./`,
+  `//`, `/-`, ends with `.md`).
+- `insert_block` (in `core`, still in the dialect): the offset is within the original,
+  the result is longer by the inserted length, and `specs.one_run` holds (unchanged from
+  PR #45).
+- Planted bugs: a false clause on `check_note_path` (every segment, the file included,
+  not hidden) and a wrong byte for `.` in `skeleton::hidden_step` both fail the build.
 
 ## Open goals
 
-- The inserted slice equals the rendered heading and lines. `one_run` names the
-  slice by its place and length. `String::push_str` does ensure the appended
-  text, so the fact can be stated. Proving it needs a loop invariant over the
-  section scan and over `lines`, which is not written. The differential
-  `insert_block` test compares the bytes with the twin.
-- Writes of a note are atomic, and a reader of the note sees no partial note.
-  `write_atomically` creates a temporary file, writes every byte, calls
-  `sync_all`, and only then `rename`s onto the note. That order is in the body.
-  It is not a proved contract: `std::fs::rename` is `#[unconfined]` and states
-  only `panics_only_if`, and `File::rename` states `IsRename` (the syscall), not
-  POSIX replacement. `File::sync_all` has no durability `ensures`. Dialect
-  dependencies are unconfined, so the caller cannot carry an IO log.
-- The write log is not atomic. `writelog` appends in place with `write_all`. A
-  cut-short append can leave a torn line. The next append ends that fragment,
-  and readers count it as damaged and skip it
-  (`a_line_cut_short_is_ended_before_the_next_entry_and_counted_as_damaged`).
-- The log entry and the note rename are two steps. A crash between them can
-  leave a log line whose note was not renamed
-  (`a_write_abandoned_after_its_log_line_leaves_the_note_whole_and_the_log_ahead`).
-  The note itself stays whole.
-- After a successful `write_atomically`, a crash keeps the new bytes. That needs
-  a durability contract on `sync_all` and on the directory flush.
-- `locate` keeps the resolved file inside the vault and refuses a symbolic link
-  on the way. `canonicalize` and `symlink_metadata` have no contracts that name
-  the resolved path. The hostile tests cover links.
-- An accepted path has no control or invisible character and no backslash, is
-  not under `sources/`, and is not under a hidden directory, including
-  look-alike spellings. The character loop and the skeleton checks have no
-  contract that names those refusals. The path tests refuse them, and the
-  differential corpus compares those refusals with the twin, including
-  look-alike `sources` and hidden names and invisible characters.
-- Totality of functions that call `exo_access`, `exo_hash`, `exo_json` or
-  `exo_vault`. Those crates have `.rs` roots, so their functions are unconfined
-  and callers cannot be `#[total]`.
-- The native crate matches the twin on every input. The differential tests check
-  the corpus listed above. They are tests, not a theorem.
+- The rest of the port (steps 2 to 5 above). Until then the dialect modules have no
+  contracts and are not `#[total]`.
+- The inserted slice of `insert_block` equals the rendered heading and lines
+  (step 2).
+- `locate` keeps the resolved file inside the vault and refuses a symbolic link on the
+  way (step 5). `canonicalize` and `symlink_metadata` have no contracts that name the
+  resolved path, so the proof will be about the checks `locate` makes on what they
+  return, not about the file system.
+- Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
+  byte, calls `sync_all`, and only then `rename`s onto the note. That order is in the
+  body. It will stay a minimal IO edge: `std::fs::rename` states only `panics_only_if`
+  and `File::rename` states `IsRename` (the syscall), not POSIX replacement, and
+  `File::sync_all` has no durability `ensures`.
+- The write log is not atomic. `writelog` appends in place with `write_all`. A cut-short
+  append can leave a torn line; the next append ends that fragment, and readers count it
+  as damaged and skip it.
+- The log entry and the note rename are two steps; a crash between them can leave a log
+  line whose note was not renamed. The note itself stays whole.
+- The native crate matches the twin on every input. The differential tests check the
+  corpus listed below; they are tests, not a theorem.
 
 ## Library gaps
 
-- `std::fs::rename` has no atomicity contract. Search:
-  `library/std/src/fs/rename.rt`: the public function is `#[unconfined]` with
-  `panics_only_if` only; `File::rename` ensures `specs.paths.IsRename`.
-- `File::sync_all` has no durability contract. Search:
-  `library/std/src/fs/control.rt`: `sync_all` is `#[unconfined]` and
-  `#[never_panics]`, with no `ensures`.
-- `str::split` yields an iterator (`specs.split.searching`). Search:
-  `library/core/src/str/split.rt`. The contract names whole-path prefixes and
-  `contains` facts instead of the segment list.
-- Dialect dependencies export no functional contracts. Search:
-  `grep -n ensures rattle/rust/crates/exo_access/src/*.rs rattle/rust/crates/exo_hash/src/*.rs rattle/rust/crates/exo_json/src/*.rs rattle/rust/crates/exo_vault/src/*.rs`
-  finds none.
+- `std::fs::rename` has no atomicity contract: `library/std/src/fs/rename.rt`, the public
+  function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures
+  `specs.paths.IsRename`.
+- `File::sync_all` has no durability contract: `library/std/src/fs/control.rt`.
+- `str::split` yields an iterator (`specs.split.searching`,
+  `library/core/src/str/split.rt`), so the segments are cut by hand.
+- A `for` loop over `chars()` gives the next character as `Takes IsFirst` inside a
+  `Lift`, and the default tactic does not take it from there to `characters_of`; each
+  such loop needs a short hand answer (`proofs/Lib.antt`, through the lemmas of
+  `proofs/Chars.antt` and `proofs/Skeleton.antt`).
+
+## Differential tests
+
+`src/tests/differential.rt` and `src/tests/rules_diff.rt` run this crate and the twin on
+the same inputs: every character of the Basic Multilingual Plane, every 7th code above
+it, and both sides of every table edge (classes and skeletons); about 8,000 generated
+segments (`looks_like_sources`, `looks_hidden`, `any_unsafe_in_a_line`, `char_count`);
+about 4,400 generated paths and four over the length limit, one with a backslash
+(`check_note_path`'s verdict, code and message, the backslash and unsafe characters, and
+`split_path` against `str::split('/')`); `left_out` on reads of every vault kind, out of
+order and repeated (vaults in order, notes in order with their places); the text and
+code of `Error::Io`; every field of the author of a write; and PR #45's corpus:
+`insert_block`, temporary names, validators, `new_note_head`, `write_atomically` on
+disk, a leftover temporary, a failed write, and refused escape paths.
 
 ## Verification
 
-From `rattle/`, with `--override_module=rattle=/home/ubuntu/rattle/rattle`,
-output base `$HOME/.cache/bz-exo_write_rt`, and the shared disk cache:
+From `rattle/`, with `--override_module=rattle=/home/ubuntu/rattle/rattle`, output base
+`$HOME/.cache/bz-exo_write_rt`, and the shared disk cache:
 
 - `bazel run //rt/crates/exo_write:exo_write_rt.dev` — trial passes
 - `bazel run //rt/crates/exo_write:exo_write_rt.tests.dev` — trial passes
-- `bazel build //rt/crates/exo_write:exo_write_rt` — proved, 40.4 s
-- `bazel test //rt/crates/exo_write:exo_write_rt_test` — 109 passed, 0 failed, 59.4 s
+- `bazel build //rt/crates/exo_write:exo_write_rt` — the proved build passes
+- `bazel test //rt/crates/exo_write:exo_write_rt_test --nocache_test_results` — passes,
+  every test of the crate green (the PR gives the count and times)
 
 ## Size
 
-13,199 lines of `.rt`, 52 lines of specs, 129 lines of proofs.
+See the PR for the counts of this step.

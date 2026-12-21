@@ -15,6 +15,7 @@ use crate::types::{AppendRequest, NoteRead, ReadSet};
 
 const VAULT: &str = "person/alex";
 
+#[unconfined]
 fn mode(path: &std::path::Path) -> u32 {
     std::fs::symlink_metadata(path)
         .unwrap()
@@ -24,6 +25,7 @@ fn mode(path: &std::path::Path) -> u32 {
 }
 
 #[test]
+#[unconfined]
 fn targets_outside_the_writable_vault_are_refused() {
     let kit = Kit::new();
     kit.write(VAULT, "notes/existing.md", "# Existing\n");
@@ -108,6 +110,7 @@ fn targets_outside_the_writable_vault_are_refused() {
 }
 
 #[test]
+#[unconfined]
 fn a_vault_that_is_a_link_or_a_file_is_not_written_to() {
     let kit = Kit::new();
     let elsewhere = kit.tmp.path().join("elsewhere");
@@ -127,6 +130,7 @@ fn a_vault_that_is_a_link_or_a_file_is_not_written_to() {
 }
 
 #[test]
+#[unconfined]
 fn links_inside_the_vaults_own_directories_are_refused() {
     let who_config = config();
     let who = caller(&who_config, "claude-code");
@@ -210,6 +214,7 @@ fn links_inside_the_vaults_own_directories_are_refused() {
 }
 
 #[test]
+#[unconfined]
 fn a_planted_link_at_a_temp_name_is_never_followed() {
     let kit = Kit::new();
     let outside = kit.tmp.path().join("outside");
@@ -247,6 +252,7 @@ fn a_planted_link_at_a_temp_name_is_never_followed() {
 }
 
 #[test]
+#[unconfined]
 fn a_write_removes_only_the_exact_temporary_names_of_its_own_file() {
     let kit = Kit::new();
     let dir = kit.vault_dir(VAULT).join("notes");
@@ -302,6 +308,7 @@ fn a_write_removes_only_the_exact_temporary_names_of_its_own_file() {
 }
 
 #[test]
+#[unconfined]
 fn a_file_with_the_longest_name_is_written_and_its_leftovers_found() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -327,6 +334,7 @@ fn a_file_with_the_longest_name_is_written_and_its_leftovers_found() {
 }
 
 #[test]
+#[unconfined]
 fn what_a_write_creates_is_private() {
     let kit = Kit::with(config());
     let who = caller(&kit.config, "claude-code");
@@ -380,6 +388,7 @@ fn what_a_write_creates_is_private() {
 }
 
 #[test]
+#[unconfined]
 fn a_vault_is_created_whole_and_a_killed_creation_is_swept() {
     let kit = Kit::with(config());
     let parent = kit.dir().join("vaults/person");
@@ -417,6 +426,7 @@ fn a_vault_is_created_whole_and_a_killed_creation_is_swept() {
 }
 
 #[test]
+#[unconfined]
 fn a_vault_left_by_a_killed_creation_becomes_a_repository_and_others_are_left_alone() {
     let kit = Kit::with(config());
     let dir = kit.vault_dir(VAULT);
@@ -453,6 +463,7 @@ fn a_vault_left_by_a_killed_creation_becomes_a_repository_and_others_are_left_al
 }
 
 #[test]
+#[unconfined]
 fn a_note_has_one_spelling_on_a_file_system_that_ignores_case() {
     let kit = Kit::new();
     kit.write(VAULT, "Notes/Existing.md", "# Existing\n");
@@ -477,7 +488,7 @@ fn a_note_has_one_spelling_on_a_file_system_that_ignores_case() {
     std::fs::create_dir_all(kit.dir().join("vaults/team/Platform")).unwrap();
     let root = kit.root();
     let error = root
-        .checked_vault_dir(&exo_access::VaultId::parse("team/platform").unwrap())
+        .checked_vault_dir(&exo_access_rt::VaultId::parse("team/platform").unwrap())
         .unwrap_err();
     assert!(
         error.to_string().starts_with(
@@ -490,6 +501,7 @@ fn a_note_has_one_spelling_on_a_file_system_that_ignores_case() {
 }
 
 #[test]
+#[unconfined]
 fn locate_names_the_file_without_creating_anything() {
     let kit = Kit::new();
     let root = kit.vault(VAULT);
@@ -518,13 +530,14 @@ fn locate_names_the_file_without_creating_anything() {
 }
 
 #[test]
+#[unconfined]
 fn a_shared_vaults_log_does_not_name_notes_its_readers_cannot_read() {
     // alice and bob both read org; only alice reads person/alice.
     let kit = Kit::with(team_config());
     kit.make_vault("org");
     kit.make_vault("person/alice");
-    let alice = exo_access::caller_from_flags(&kit.config.org, "person:alice", None).unwrap();
-    let sum = exo_hash::note_checksum(b"x");
+    let alice = exo_access_rt::caller_from_flags(&kit.config.org, "person:alice", None).unwrap();
+    let sum = exo_hash_rt::note_checksum(b"x");
     let read_set = ReadSet {
         notes: vec![
             NoteRead {

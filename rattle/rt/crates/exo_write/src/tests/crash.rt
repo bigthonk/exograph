@@ -18,12 +18,14 @@ fn ordered(n: u64) -> String {
     )
 }
 
+#[unconfined]
 fn orders(kit: &Kit) -> (Vec<Option<u64>>, u64) {
     let log = read_log(&kit.vault(VAULT), &mut ReadBudget::default()).unwrap();
     (log.entries.iter().map(|e| e.order).collect(), log.damaged)
 }
 
 #[test]
+#[unconfined]
 fn an_entry_without_a_line_end_counts_for_the_next_order() {
     let kit = Kit::new();
     let root = kit.vault(VAULT);
@@ -51,6 +53,7 @@ fn an_entry_without_a_line_end_counts_for_the_next_order() {
 }
 
 #[test]
+#[unconfined]
 fn a_line_cut_short_is_ended_before_the_next_entry_and_counted_as_damaged() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -110,6 +113,7 @@ fn a_line_cut_short_is_ended_before_the_next_entry_and_counted_as_damaged() {
 }
 
 #[test]
+#[unconfined]
 fn a_note_that_ends_without_a_line_end_is_ended_and_not_otherwise_changed() {
     let who_config = config();
     let who = caller(&who_config, "claude-code");
@@ -160,11 +164,12 @@ fn a_note_that_ends_without_a_line_end_is_ended_and_not_otherwise_changed() {
         assert!(text.ends_with('\n'));
         assert_eq!(result.written[0].line, first_line, "{original:?}");
         let line = text.lines().nth(first_line as usize - 1).unwrap();
-        assert_eq!(exo_hash::line_id(line), result.written[0].line_id);
+        assert_eq!(exo_hash_rt::line_id(line), result.written[0].line_id);
     }
 }
 
 #[test]
+#[unconfined]
 fn a_temporary_file_never_renamed_is_removed_by_the_next_write_of_that_note() {
     let kit = Kit::new();
     let who = caller(&kit.config, "claude-code");
@@ -190,6 +195,7 @@ fn a_temporary_file_never_renamed_is_removed_by_the_next_write_of_that_note() {
 }
 
 #[test]
+#[unconfined]
 fn a_write_abandoned_after_its_log_line_leaves_the_note_whole_and_the_log_ahead() {
     // The log line is flushed before the note is renamed into place. A process killed
     // between the two leaves an entry whose `after` no note has: the note is still
@@ -202,7 +208,7 @@ fn a_write_abandoned_after_its_log_line_leaves_the_note_whole_and_the_log_ahead(
     let path = kit
         .vault_dir(VAULT)
         .join(format!(".exograph/writes/2026-11/{SESSION}.jsonl"));
-    let never_written = exo_hash::note_checksum(b"never written");
+    let never_written = exo_hash_rt::note_checksum(b"never written");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -243,6 +249,7 @@ fn a_write_abandoned_after_its_log_line_leaves_the_note_whole_and_the_log_ahead(
 }
 
 #[test]
+#[unconfined]
 fn a_write_that_fails_at_the_log_leaves_the_note_as_it_was() {
     if is_superuser() {
         return;

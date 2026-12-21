@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use exo_access::{Caller, RandomSource, VaultId, default_write_vault, format_rfc3339, reach};
-use exo_vault::NoteDate;
+use exo_access_rt::{Caller, RandomSource, VaultId, default_write_vault, format_rfc3339, reach};
+use exo_vault_rt::NoteDate;
 
 use crate::authors::{ensure_record, no_caller, session_author, settle_id};
 use crate::core::{Stamp, log_line, plan};
@@ -56,6 +56,7 @@ impl Clock for FixedClock {
 pub struct UtcClock;
 
 impl Clock for UtcClock {
+    #[unconfined]
     fn now_unix(&self) -> i64 {
         match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             Ok(since) => i64::try_from(since.as_secs()).unwrap_or(i64::MAX),
@@ -63,6 +64,7 @@ impl Clock for UtcClock {
         }
     }
 
+    #[unconfined]
     fn today(&self) -> NoteDate {
         NoteDate::from_unix(self.now_unix())
     }
@@ -91,8 +93,9 @@ pub fn may_write(root: &Root<'_>, caller: Option<&Caller>, vault: &VaultId) -> R
     let reach = reach(&root.config.org, &caller.chain)?;
     if !reach.can_write(vault) {
         return Err(Error::refused(format!(
-            "{} may not write to vault {vault}",
-            caller.chain
+            "{} may not write to vault {}",
+            caller.chain.text(),
+            vault.text()
         )));
     }
     Ok(())
@@ -110,6 +113,7 @@ pub fn may_write(root: &Root<'_>, caller: Option<&Caller>, vault: &VaultId) -> R
 /// A hosted server commits the vault after a write that returned `Ok`; that is the
 /// caller's step, as in the reference, and [`crate::fsio::temp_name_excludes`] gives
 /// the pathspecs that keep temporary files out of the commit.
+#[unconfined]
 pub fn append<G: VaultInit, R: RandomSource>(
     root: &Root<'_>,
     writer: &Writer<'_>,
@@ -126,6 +130,7 @@ pub fn append<G: VaultInit, R: RandomSource>(
 
 /// [`append`], waiting at most `lock_wait` for the root's write lock.
 #[allow(clippy::too_many_arguments)]
+#[unconfined]
 pub fn append_within<G: VaultInit, R: RandomSource>(
     root: &Root<'_>,
     writer: &Writer<'_>,
@@ -148,7 +153,8 @@ pub fn append_within<G: VaultInit, R: RandomSource>(
         None => {
             // The check above passed, so the directory changed between the two looks.
             return Err(Error::refused(format!(
-                "the directory of vault {vault_id} changed on disk during the write, so nothing was written"
+                "the directory of vault {} changed on disk during the write, so nothing was written",
+                vault_id.text()
             )));
         }
     };
@@ -211,7 +217,7 @@ pub fn append_within<G: VaultInit, R: RandomSource>(
         ));
     }
     let order = last + 1;
-    let written_vault = vault_id.to_string();
+    let written_vault = vault_id.text();
     let credential = match writer.caller {
         Some(caller) => caller.credential.as_deref(),
         None => None,

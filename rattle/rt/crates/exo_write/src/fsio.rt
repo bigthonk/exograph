@@ -13,11 +13,11 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use exo_access::RandomSource;
-use exo_hash::{hex_encode, is_lower_hex, sha256_hex};
-use exo_vault::Layer;
-use exo_vault::parse::{classify, title_of};
-use exo_vault::text::split_lines;
+use exo_access_rt::RandomSource;
+use exo_hash_rt::{hex_encode, is_lower_hex, sha256_hex};
+use exo_vault_rt::Layer;
+use exo_vault_rt::parse::{classify, title_of};
+use exo_vault_rt::text::split_lines;
 
 use crate::error::{Error, Result};
 use crate::resolver::{Resolver, Titles, other_in, source_in};
@@ -34,7 +34,7 @@ pub fn random_hex<R: RandomSource>(random: &mut R, n: usize) -> Result<String> {
     let mut bytes = vec![0u8; n];
     match random.fill(&mut bytes) {
         Ok(()) => Ok(hex_encode(&bytes)),
-        Err(exo_access::Error::Internal(m)) => {
+        Err(exo_access_rt::Error::Internal(m)) => {
             if m.starts_with("the system's random source failed: ") {
                 Err(Error::Internal(m))
             } else {
@@ -44,7 +44,8 @@ pub fn random_hex<R: RandomSource>(random: &mut R, n: usize) -> Result<String> {
             }
         }
         Err(e) => Err(Error::internal(format!(
-            "the system's random source failed: {e}"
+            "the system's random source failed: {}",
+            e.message()
         ))),
     }
 }
@@ -56,6 +57,7 @@ pub fn random_hex<R: RandomSource>(random: &mut R, n: usize) -> Result<String> {
 /// Creates a new file at `path` for writing, readable and writable by its owner only
 /// (0600). Fails with `AlreadyExists` when anything is at `path`, a symbolic link
 /// included, which is never followed (`O_CREAT | O_EXCL`).
+#[unconfined]
 pub fn new_private_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -66,6 +68,7 @@ pub fn new_private_file(path: &Path) -> std::io::Result<File> {
 /// Opens `path` for appending (`O_APPEND`), creating it readable and writable by its
 /// owner only (0600) when it does not exist. The file is also open for reading, so the
 /// caller can look at what it ends with; every write still lands at its end.
+#[unconfined]
 pub fn append_private_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).read(true).append(true);
@@ -75,6 +78,7 @@ pub fn append_private_file(path: &Path) -> std::io::Result<File> {
 
 /// `create_dir_all`, with every directory it creates open to its owner only (0700).
 /// Directories that exist are left as they are.
+#[unconfined]
 pub fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
@@ -83,6 +87,7 @@ pub fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
 }
 
 /// `create_dir`, the directory open to its owner only (0700).
+#[unconfined]
 pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.mode(0o700);
@@ -92,6 +97,7 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
 /// The entries of the directory `dir`, if it can also be entered. A directory that may
 /// be read but not searched lists its names, yet nothing in it can be looked at; it is
 /// refused here as one that cannot be listed.
+#[unconfined]
 pub fn read_dir_entered(dir: &Path) -> std::io::Result<std::fs::ReadDir> {
     let entries = std::fs::read_dir(dir)?;
     std::fs::symlink_metadata(dir.join("."))?;
@@ -99,6 +105,7 @@ pub fn read_dir_entered(dir: &Path) -> std::io::Result<std::fs::ReadDir> {
 }
 
 /// True when `path` is a symbolic link, dangling or not.
+#[unconfined]
 pub fn is_link(path: &Path) -> bool {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => meta.file_type().is_symlink(),
@@ -114,6 +121,7 @@ fn not_found(e: &std::io::Error) -> bool {
 /// the vault is a symbolic link: a vault pulled from elsewhere can hold links, and
 /// nothing is read from or written to a place outside the vault. With `create`,
 /// directories that do not exist are created, private to their owner.
+#[unconfined]
 pub fn internal_dir(root: &Root<'_>, parts: &[&str], create: bool) -> Result<PathBuf> {
     let vault = root.vault_dir();
     if create {
@@ -125,6 +133,7 @@ pub fn internal_dir(root: &Root<'_>, parts: &[&str], create: bool) -> Result<Pat
 }
 
 /// [`internal_dir`] for the vault at `vault`.
+#[unconfined]
 pub fn internal_dir_in(vault: PathBuf, parts: &[&str], create: bool) -> Result<PathBuf> {
     // The way to the vault may pass through links above its directory: where those
     // live is the owner's choice. The vault directory itself is not a link.
@@ -256,6 +265,7 @@ pub fn temp_name_excludes() -> [String; 2] {
 /// exists (`O_EXCL`), which also refuses a symbolic link planted there, and readable
 /// by its owner only. Temporary files of the same target that an earlier, killed
 /// writer left are removed first.
+#[unconfined]
 pub fn write_atomically<R: RandomSource>(
     path: &Path,
     bytes: &[u8],
@@ -360,6 +370,7 @@ pub fn write_atomically<R: RandomSource>(
 }
 
 /// Flushes the entries of `dir` to disk.
+#[unconfined]
 pub fn sync_dir(dir: &Path) -> Result<()> {
     let flushed = match File::open(dir) {
         Ok(handle) => handle.sync_all(),
@@ -390,11 +401,13 @@ pub struct WriteLock {
 
 impl WriteLock {
     /// Takes the lock, waiting up to [`LOCK_WAIT`].
+    #[unconfined]
     pub fn acquire(root: &Root<'_>) -> Result<WriteLock> {
         WriteLock::acquire_within(root, LOCK_WAIT)
     }
 
     /// Takes the lock, trying every 2 ms for up to `wait`.
+    #[unconfined]
     pub fn acquire_within(root: &Root<'_>, wait: Duration) -> Result<WriteLock> {
         let path = root.write_lock_path();
         let file = match OpenOptions::new()
@@ -436,6 +449,7 @@ impl WriteLock {
 /// True when `<vault>/<first>` is, on disk, the directory `<vault>/sources` under
 /// another spelling: a file system that folds names may take a name the text checks do
 /// not know for `sources`.
+#[unconfined]
 pub fn same_dir_as_sources(vault: &Path, first: &str) -> bool {
     if first == "sources" {
         return false;
@@ -470,6 +484,7 @@ fn refuse_note(note: &str, why: String) -> Error {
 /// The file a checked note path names ([`crate::validate::check_note_path`]), after
 /// making sure that no part of it is a symbolic link and that the directories that
 /// exist are inside the vault and spelled as the caller wrote them.
+#[unconfined]
 pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
     let vault = root.vault_dir();
     // A vault under `vaults/` is a directory of its own, never a link to one.
@@ -478,7 +493,7 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
             if !meta.is_dir() {
                 return Err(Error::refused(format!(
                     "vault {} is not a directory",
-                    root.vault_id()
+                    root.vault_id().text()
                 )));
             }
         }
@@ -612,6 +627,7 @@ pub fn locate(root: &Root<'_>, note: &str) -> Result<PathBuf> {
 
 /// What is at a located note path: the note's bytes, or `None` when there is no file.
 /// A note larger than [`MAX_NOTE_BYTES`] is refused.
+#[unconfined]
 pub fn read_note(path: &Path, note: &str) -> Result<Option<Vec<u8>>> {
     match std::fs::metadata(path) {
         Ok(meta) => {
@@ -661,6 +677,7 @@ pub struct Walk {
 /// Every `*.md` file under `vault`, in path order, outside directories whose name
 /// starts with a dot. Symbolic links are not followed, so nothing outside the vault is
 /// ever read. A missing directory is an empty vault.
+#[unconfined]
 pub fn walk_notes(vault: &Path) -> Walk {
     walk_from(vault.to_path_buf(), String::new())
 }
@@ -668,6 +685,7 @@ pub fn walk_notes(vault: &Path) -> Walk {
 /// The notes under `sources/` only, with the same rules and the same paths as
 /// [`walk_notes`] gives them. The directory is the entry of the vault whose name on
 /// disk is exactly `sources`; a link in its place is not followed.
+#[unconfined]
 pub fn walk_sources(vault: &Path) -> Result<Vec<NoteFile>> {
     let entries = match std::fs::read_dir(vault) {
         Ok(entries) => entries,
@@ -697,6 +715,7 @@ pub fn walk_sources(vault: &Path) -> Result<Vec<NoteFile>> {
     Ok(Vec::new())
 }
 
+#[unconfined]
 fn walk_from(start: PathBuf, prefix: String) -> Walk {
     let mut walk = Walk::default();
     let mut pending: Vec<(PathBuf, String)> = vec![(start, prefix)];
@@ -754,6 +773,7 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
 
 /// The titles of `files`, read from disk. A file that is too large or cannot be read
 /// is left out.
+#[unconfined]
 pub fn titles_of(files: &[NoteFile]) -> Resolver {
     let mut resolver = Resolver::default();
     for file in files {
@@ -796,6 +816,7 @@ impl FsTitles {
 }
 
 impl Titles for FsTitles {
+    #[unconfined]
     fn source_of(&mut self, title: &str) -> Result<Option<(Layer, Option<usize>)>> {
         let sources = match self.sources.take() {
             Some(sources) => sources,
@@ -815,6 +836,7 @@ impl Titles for FsTitles {
         Ok(found)
     }
 
+    #[unconfined]
     fn note_named(&mut self, title: &str) -> Result<Option<String>> {
         let all = match self.all.take() {
             Some(all) => all,
@@ -884,6 +906,7 @@ pub const GIT_SKELETON_DIRS: [&str; 7] =
     ["", "info", "objects", "objects/info", "objects/pack", "refs/heads", "refs/tags"];
 
 impl VaultInit for GitSkeleton {
+    #[unconfined]
     fn init_working_tree(&mut self, dir: &Path) -> Result<()> {
         let git = dir.join(".git");
         for sub in GIT_SKELETON_DIRS {
@@ -923,6 +946,7 @@ pub const NEW_VAULT_PREFIX: &str = ".new-vault.";
 /// place, so a writer killed at any moment leaves either no vault or a vault that is a
 /// repository. What such a kill leaves under a temporary name is removed by the next
 /// creation of a vault in the same directory.
+#[unconfined]
 pub fn create_vault<G: VaultInit, R: RandomSource>(
     root: &Root<'_>,
     git: &mut G,
@@ -986,6 +1010,7 @@ pub fn create_vault<G: VaultInit, R: RandomSource>(
 /// before its `git init` finished left: a directory (not a link), private (mode 0700)
 /// and holding nothing, or nothing but a `.git` directory (not a link) that has no
 /// `HEAD` yet.
+#[unconfined]
 pub fn left_by_a_killed_creation(meta: &Metadata, dir: &Path) -> bool {
     let private = meta.permissions().mode() & 0o777 == 0o700;
     if !meta.is_dir() || !private {
@@ -1030,6 +1055,7 @@ pub fn left_by_a_killed_creation(meta: &Metadata, dir: &Path) -> bool {
 /// holding nothing but a `.git`, or nothing. Anything else is left alone, and a
 /// failure is ignored: the leftover is never read. Every creation holds the root's
 /// write lock, so no other writer is building a vault under such a name meanwhile.
+#[unconfined]
 pub fn remove_unfinished_vaults(parent: &Path) {
     let entries = match std::fs::read_dir(parent) {
         Ok(entries) => entries,

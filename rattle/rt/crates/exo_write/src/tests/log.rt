@@ -31,6 +31,7 @@ fn ordered(n: u64) -> String {
     )
 }
 
+#[unconfined]
 fn log(kit: &Kit) -> crate::writelog::Log {
     read_log(&kit.vault(VAULT), &mut ReadBudget::default()).unwrap()
 }
@@ -43,7 +44,7 @@ fn orders(log: &crate::writelog::Log) -> Vec<Option<u64>> {
 fn a_line_has_exactly_the_contract_fields_in_order() {
     let mut tools = BTreeMap::new();
     tools.insert("search".to_string(), 2u64);
-    let sum = exo_hash::note_checksum(b"x");
+    let sum = exo_hash_rt::note_checksum(b"x");
     let set = ReadSet {
         code: vec![
             "code://github.com/acme/payments/src/a.rs@4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c"
@@ -169,7 +170,7 @@ fn a_log_names_a_note_only_when_every_reader_of_its_vault_reads_the_note() {
 
 #[test]
 fn a_line_logged_under_the_old_name_read_set_reads_as_served() {
-    let sum = exo_hash::note_checksum(b"x");
+    let sum = exo_hash_rt::note_checksum(b"x");
     let old = format!(
         "{{\"v\":1,\"id\":\"{A}.1\",\"time\":\"2026-12-01T10:00:00Z\",\"session\":\"{A}\",\"author\":\"015ee0e9\",\"note\":\"a.md\",\"read_set\":{{\"notes\":[{{\"path\":\"p.md\",\"checksum\":\"{sum}\"}}],\"tools\":{{\"read\":1}}}}}}"
     );
@@ -213,12 +214,13 @@ fn a_line_logged_under_the_old_name_read_set_reads_as_served() {
 }
 
 #[test]
+#[unconfined]
 fn the_month_is_the_one_the_session_started_in() {
     let kit = Kit::new();
     let root = kit.vault(VAULT);
     // 2026-11-30T23:59:59Z and one second later.
     let last = 1_796_083_199;
-    assert_eq!(exo_access::format_rfc3339(last), "2026-11-30T23:59:59Z");
+    assert_eq!(exo_access_rt::format_rfc3339(last), "2026-11-30T23:59:59Z");
     let writes = kit.vault_dir(VAULT).join(".exograph/writes");
     assert_eq!(
         session_file(&root, A, last).unwrap(),
@@ -250,6 +252,7 @@ fn the_month_is_the_one_the_session_started_in() {
 }
 
 #[test]
+#[unconfined]
 fn damaged_lines_are_counted_and_entries_are_in_time_order() {
     let kit = Kit::new();
     let dir = kit.vault_dir(VAULT).join(".exograph/writes");
@@ -345,6 +348,7 @@ fn entries_are_in_write_order_where_the_log_records_it() {
 }
 
 #[test]
+#[unconfined]
 fn the_last_order_of_a_log_counts_what_was_appended_since() {
     let kit = Kit::new();
     let root = kit.vault(VAULT);
@@ -386,7 +390,7 @@ fn the_last_order_of_a_log_counts_what_was_appended_since() {
     let fresh = crate::RootState::new();
     let again = crate::Root::open(&kit.dir(), &kit.config, &fresh).unwrap();
     let again = again
-        .for_vault(&exo_access::VaultId::parse(VAULT).unwrap())
+        .for_vault(&exo_access_rt::VaultId::parse(VAULT).unwrap())
         .unwrap();
     assert_eq!(last_order(&again).unwrap(), before);
     kit.state.forget_order_scans();
@@ -399,12 +403,13 @@ fn the_last_order_of_a_log_counts_what_was_appended_since() {
     let fresh = crate::RootState::new();
     let third = crate::Root::open(&kit.dir(), &kit.config, &fresh).unwrap();
     let third = third
-        .for_vault(&exo_access::VaultId::parse(VAULT).unwrap())
+        .for_vault(&exo_access_rt::VaultId::parse(VAULT).unwrap())
         .unwrap();
     assert_eq!(last_order(&third).unwrap(), 3);
 }
 
 #[test]
+#[unconfined]
 fn the_order_of_writes_is_one_sequence_per_vault() {
     let kit = Kit::new();
     kit.make_vault("org");
@@ -447,6 +452,7 @@ fn the_order_of_writes_is_one_sequence_per_vault() {
 }
 
 #[test]
+#[unconfined]
 fn an_order_past_the_bound_is_refused_and_nothing_is_written() {
     let kit = Kit::new();
     let dir = kit.vault_dir(VAULT).join(".exograph/writes/2026-12");
@@ -469,6 +475,7 @@ fn an_order_past_the_bound_is_refused_and_nothing_is_written() {
 }
 
 #[test]
+#[unconfined]
 fn unreadable_month_folders_are_counted_and_the_next_order_is_refused() {
     if is_superuser() {
         return;
@@ -506,6 +513,7 @@ fn unreadable_month_folders_are_counted_and_the_next_order_is_refused() {
 }
 
 #[test]
+#[unconfined]
 fn an_unreadable_log_file_is_counted_and_the_rest_read() {
     if is_superuser() {
         return;
@@ -526,6 +534,7 @@ fn an_unreadable_log_file_is_counted_and_the_rest_read() {
 }
 
 #[test]
+#[unconfined]
 fn a_log_line_over_the_limit_is_counted_and_the_next_one_read() {
     let kit = Kit::new();
     let dir = kit.vault_dir(VAULT).join(".exograph/writes/2026-12");
@@ -552,11 +561,12 @@ fn a_log_line_over_the_limit_is_counted_and_the_next_one_read() {
 }
 
 #[test]
+#[unconfined]
 fn entries_and_read_lines_are_kept_within_their_charges() {
     let kit = Kit::new();
     let dir = kit.vault_dir(VAULT).join(".exograph/writes/2026-12");
     std::fs::create_dir_all(&dir).unwrap();
-    let sum = exo_hash::note_checksum(b"x");
+    let sum = exo_hash_rt::note_checksum(b"x");
     let read = |n: u64| {
         format!(
             "{{\"v\":1,\"write\":\"{A}.{n}\",\"time\":\"2026-12-01T10:00:00Z\",\"vault\":\"org\",\"notes\":[{{\"path\":\"p.md\",\"checksum\":\"{sum}\",\"at\":0}}]}}"
@@ -597,6 +607,7 @@ fn entries_and_read_lines_are_kept_within_their_charges() {
 }
 
 #[test]
+#[unconfined]
 fn no_log_directory_is_an_empty_log() {
     let kit = Kit::new();
     assert_eq!(log(&kit), crate::writelog::Log::default());
@@ -606,6 +617,7 @@ fn no_log_directory_is_an_empty_log() {
 }
 
 #[test]
+#[unconfined]
 fn a_line_is_appended_with_its_line_end_and_nothing_else() {
     let kit = Kit::new();
     let root = kit.vault(VAULT);
