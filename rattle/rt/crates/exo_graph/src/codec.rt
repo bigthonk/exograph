@@ -240,7 +240,9 @@ fn expected_len(strings: u32, text: u32, files: u32, syms: u32, sites: u32, edge
 
 /// True when `offsets` starts at 0, never descends and ends at `total`.
 #[total]
-fn ascends_to(offsets: &[u32], total: u32) -> bool {
+fn ascends_to(offsets: &[u32], total: u32) -> bool
+    ensures { result ≡ true → specs.Ascends offsets.now total }
+{
     if offsets.len() == 0 || offsets[0] != 0 || offsets[offsets.len() - 1] != total {
         return false;
     }

@@ -1,7 +1,24 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_graph_rt.crate.needs use codec-ascends_to-returns-goal
 from std.List use append-nil, append_assoc
 
+pub mod Offsets
+pub mod Rows
+pub from Rattle.exo_graph_rt.crate.proofs.Rows use
+    csr-split_rows-loop-k-preserved, csr-split_rows-returns-clause-unnamed-2, csr-values_of-loop-i-preserved,
+    csr-values_of-returns
+
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub codec-ascends_to-returns {𝓁} : codec-ascends_to-returns-goal {𝓁}
+codec-ascends_to-returns known _ =
+    let inv = known.loop-k.invariant in
+    ( inv.1
+    , (λ i a b ha hb. inv.3 i a b
+        (let bound = at_bound _ (suc i) hb in omega (known.len-2.ensures.value, known.loop-k-test.is, bound)) ha hb)
+    , inv.2 )

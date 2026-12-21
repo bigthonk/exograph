@@ -1,0 +1,45 @@
+-- Lemmas on offsets arrays (specs/Csr.antt).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false,
+    inl, inr, length, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_graph_rt.specs use Ascends
+from native.List use get_elem?
+
+-- Every entry of an offsets array is at most its total.
+upto : (off : List ℕ) (total : ℕ) → Ascends off total → (k i v : ℕ) → i + k ≡ length off - 1
+    → get_elem? off i ≡ Some v → v ≤ total
+upto off total asc zero i v at hv =
+    let idx : i ≡ length off - 1 = omega at in
+    let same : v ≡ total = cc (hv, asc.2, idx) in omega same
+upto off total asc (suc k) i v at hv =
+    let bound = at_bound off i hv in
+    let next = has_some off (suc i) (omega (at, bound)) in
+    let step = asc.1 i v next.0 hv next.1 in
+    let rest = upto off total asc k (suc i) next.0 (omega at) next.1 in
+    omega (step, rest)
+
+pub at_most_total : (off : List ℕ) (total : ℕ) → Ascends off total → (i v : ℕ) → get_elem? off i ≡ Some v → v ≤ total
+at_most_total off total asc i v hv =
+    let bound = at_bound off i hv in
+    upto off total asc (length off - 1 - i) i v (omega bound) hv
+
+-- Offsets never descend, also between entries that are not next to each other.
+apart : (off : List ℕ) (total : ℕ) → Ascends off total → (k i a b : ℕ)
+    → get_elem? off i ≡ Some a → get_elem? off (i + k) ≡ Some b → a ≤ b
+apart off total asc zero i a b ha hb =
+    let idx : i + zero ≡ i = omega in
+    let same : a ≡ b = cc (ha, hb, idx) in omega same
+apart off total asc (suc k) i a b ha hb =
+    let bound = at_bound off (i + suc k) hb in
+    let next = has_some off (suc i) (omega bound) in
+    let step = asc.1 i a next.0 ha next.1 in
+    let rest = apart off total asc k (suc i) next.0 b next.1 (let idx : suc i + k ≡ i + suc k = omega in cc (hb, idx)) in
+    omega (step, rest)
+
+pub monotone : (off : List ℕ) (total : ℕ) → Ascends off total → (i j a b : ℕ) → i ≤ j
+    → get_elem? off i ≡ Some a → get_elem? off j ≡ Some b → a ≤ b
+monotone off total asc i j a b le ha hb =
+    apart off total asc (j - i) i a b ha (let idx : i + (j - i) ≡ j = omega le in cc (hb, idx))

@@ -1,0 +1,56 @@
+-- The graph invariant (csr.rt): offsets arrays and ids in range.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, length, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+-- An offsets array: it starts at 0, never descends, and ends at `total`.
+abbrev pub Ascends : List ℕ → ℕ → Type 0
+Ascends off total =
+    (get_elem? off 0 ≡ Some 0)
+  × ((i a b : ℕ) → get_elem? off i ≡ Some a → get_elem? off (suc i) ≡ Some b → a ≤ b)
+  × (get_elem? off (length off - 1) ≡ Some total)
+
+-- Pairs of words packed in one: `key * 2 ^ 32 + value`.
+abbrev pub key_of : ℕ → ℕ
+key_of v = v / 4294967296
+
+abbrev pub value_of : ℕ → ℕ
+value_of v = v % 4294967296
+
+abbrev pub Nondecreasing : List ℕ → Type 0
+Nondecreasing xs = (i j a b : ℕ) → i ≤ j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → a ≤ b
+
+abbrev pub KeysBelow : List ℕ → ℕ → Type 0
+KeysBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → key_of v < n
+
+-- `rows[r]` splits the packed list: the entries before it are those whose key is below `r`.
+abbrev pub Splits : List ℕ → List ℕ → Type 0
+Splits rows xs =
+    (r x : ℕ) → get_elem? rows r ≡ Some x → (j v : ℕ) → get_elem? xs j ≡ Some v
+  → (j < x → key_of v < r) × (key_of v < r → j < x)
+
+-- `vals` is the value of each packed entry.
+abbrev pub ValuesOf : List ℕ → List ℕ → Type 0
+ValuesOf vals xs =
+    (length vals ≡ length xs) × ((j v : ℕ) → get_elem? xs j ≡ Some v → get_elem? vals j ≡ Some (value_of v))
+
+-- "No value" in an id field.
+abbrev pub NONE : ℕ
+NONE = 4294967295
+
+abbrev pub AllBelow : List ℕ → ℕ → Type 0
+AllBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → v < n
+
+abbrev pub IdOrNone : ℕ → ℕ → Type 0
+IdOrNone v n = (v ≡ NONE) ⊎ (v < n)
+
+-- Every element of a list has a property.
+abbrev pub Each : {A : Type 0} → List A → (A → Type 0) → Type 0
+Each {A} xs p = (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → p x
+
+-- Compressed sparse rows: `nrows + 1` offsets that ascend to the number of values, and
+-- every value below `nvals`.
+abbrev pub RowsOk : List ℕ → List ℕ → ℕ → ℕ → Type 0
+RowsOk off vals nrows nvals = (length off ≡ suc nrows) × Ascends off (length vals) × AllBelow vals nvals

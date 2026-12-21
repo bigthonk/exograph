@@ -2,9 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
-    facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-zeros-given, csr-offsets-given, csr-rows_of-given, csr-dedup_pairs-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-finish-given, csr-reverse-given, csr-enclosing_rows-given, csr-by_name-given, csr-directories-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
-from Rattle.exo_graph_rt.specs use fnv, fnv_from
-from RattleGenerated.Prelude use length, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-zeros-given, csr-offsets-given, csr-rows_of-given, csr-dedup_pairs-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-finish-given, csr-reverse-given, csr-enclosing_rows-given, csr-by_name-given, csr-directories-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+from Rattle.exo_graph_rt.specs use Splits, fnv, fnv_from, key_of, value_of
+from RattleGenerated.Prelude use Some, length, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from Prim.Native.Nat use suc
+from native.List use get_elem?
 
 abbrev pub facts-order_by_id {𝓁} : facts-order_by_id-given {𝓁, _}
 facts-order_by_id = record {
@@ -205,7 +207,10 @@ codec-read_u32s = record {
 
 abbrev pub codec-ascends_to {𝓁} : codec-ascends_to-given {𝓁, _}
 codec-ascends_to = record {
-  loop-k = λ now. 1 ≤ now.k;
+  loop-k = λ now. (1 ≤ now.k) × (get_elem? now.offsets.now 0 ≡ Some 0)
+    × (get_elem? now.offsets.now (length now.offsets.now - 1) ≡ Some now.total)
+    × ((i a b : ℕ) → suc i < now.k → get_elem? now.offsets.now i ≡ Some a
+        → get_elem? now.offsets.now (suc i) ≡ Some b → a ≤ b);
   loop-k-measure = λ now. length now.offsets - now.k;
 }
 
@@ -245,4 +250,24 @@ codec-targets_ok = record {
   loop-site-measure = λ now. now.n_sites - now.site;
   loop-at = λ now. ⊤;
   loop-at-measure = λ now. length now.fwd_dst - now.at;
+}
+
+abbrev pub csr-values_of {𝓁} : csr-values_of-given {𝓁, _}
+csr-values_of = record {
+  loop-i = λ now. (now.i ≤ length now.packed.now) × (length now.values ≡ now.i)
+    × ((j v : ℕ) → j < now.i → get_elem? now.packed.now j ≡ Some v → get_elem? now.values j ≡ Some (value_of v));
+  loop-i-measure = λ now. length now.packed - now.i;
+}
+
+abbrev pub csr-split_rows {𝓁} : csr-split_rows-given {𝓁, _}
+csr-split_rows = record {
+  loop-k = λ now. (now.k ≤ now.count) × (now.i ≤ length now.packed.now) × (length now.rows ≡ now.k + 1)
+    × (get_elem? now.rows 0 ≡ Some 0) × (get_elem? now.rows now.k ≡ Some now.i)
+    × ((r a b : ℕ) → get_elem? now.rows r ≡ Some a → get_elem? now.rows (suc r) ≡ Some b → a ≤ b)
+    × Splits now.rows now.packed.now
+    × ((j v : ℕ) → get_elem? now.packed.now j ≡ Some v → (j < now.i → key_of v < now.k) × (key_of v < now.k → j < now.i));
+  loop-k-measure = λ now. now.count - now.k;
+  loop-i = λ now. (now.k < now.count) × (now.i-initial ≤ now.i) × (now.i ≤ length now.packed.now)
+    × ((j v : ℕ) → get_elem? now.packed.now j ≡ Some v → j < now.i → key_of v ≤ now.k);
+  loop-i-measure = λ now. length now.packed - now.i;
 }

@@ -11,6 +11,8 @@
 //! array starts at 0, ascends and ends at the length of what it indexes, every id is in
 //! range or `NONE`, and the reverse rows are the transpose of the forward rows.
 
+ghost { from std.List use Perm };
+
 use crate::facts::{normalise, BlobFacts, BlobId, Edge, InputError, Normal, NormalBlob, Snapshot, LIMIT};
 
 /// "No value" in a field that holds a string id, a node id, a line or a byte offset.
@@ -194,6 +196,65 @@ fn rows_of(pairs: &[(u32, u32)], count: usize) -> (Vec<u32>, Vec<u32>)
         i += 1;
     }
     (offsets(&keys, count), values)
+}
+
+/// A list of words in ascending order, with the same words.
+#[total]
+fn sorted(items: Vec<u64>) -> Vec<u64>
+    ensures { specs.Nondecreasing result }
+    ensures { Perm items result }
+{
+    let mut items = items;
+    items.sort_unstable();
+    items
+}
+
+/// `key * 2 ^ 32 + value`.
+#[total]
+fn pack(key: u32, value: u32) -> u64
+    ensures { result ≡ key * 4294967296 + value }
+{
+    (key as u64) * 4294967296 + value as u64
+}
+
+/// The value of each packed pair.
+#[total]
+fn values_of(packed: &[u64]) -> Vec<u32>
+    ensures { specs.ValuesOf result packed.now }
+{
+    let mut values: Vec<u32> = Vec::with_capacity(packed.len());
+    let mut i = 0;
+    while i < packed.len() {
+        values.push((packed[i] % 4294967296) as u32);
+        i += 1;
+    }
+    values
+}
+
+/// Offsets from sorted packed pairs whose keys are below `count`: `rows[k]..rows[k + 1]`
+/// are the places of the pairs whose key is `k`.
+#[total]
+fn split_rows(packed: &[u64], count: usize) -> Vec<u32>
+    requires { count < 2 ^ 32 }
+    requires { length packed.now < 2 ^ 32 }
+    requires { specs.Nondecreasing packed.now }
+    requires { specs.KeysBelow packed.now count }
+    ensures { length result ≡ count + 1 }
+    ensures { specs.Ascends result (length packed.now) }
+    ensures { specs.Splits result packed.now }
+{
+    let mut rows: Vec<u32> = Vec::with_capacity(count + 1);
+    rows.push(0);
+    let mut i: usize = 0;
+    let mut k: usize = 0;
+    while k < count {
+        while i < packed.len() && packed[i] / 4294967296 <= k as u64 {
+            i += 1;
+        }
+        rows.push(i as u32);
+        k += 1;
+    }
+    rows
 }
 
 /// Removes repeats from a sorted list.
