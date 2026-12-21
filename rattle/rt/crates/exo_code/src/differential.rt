@@ -972,3 +972,159 @@ fn edges_agree(native: &[XEdge], twin: &[exo_code::XEdge]) {
         );
     }
 }
+
+/// Package names in the spellings that the ecosystems' keys fold together.
+const GEN_PACKAGES: &[&str] = &[
+    "pricing-core", "pricing_core", "Pricing.Core", "web", "acme-tools", "acme_tools", "Acme.Tools", "x",
+];
+const GEN_SEGMENTS: &[&str] = &["users", "orders", "health", "v2", "items"];
+const GEN_SERVICES: &[&str] = &["Pricing", "Billing", "Users"];
+
+impl Rng {
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+}
+
+/// One generated file: a manifest that provides or requires packages, a proto file with
+/// services and imports, a route or an OpenAPI document that provides routes, or code
+/// with client URLs and gRPC method literals.
+#[unconfined]
+fn gen_file(rng: &mut Rng, k: usize) -> (String, String) {
+    let p = rng.pick(GEN_PACKAGES);
+    let q = rng.pick(GEN_PACKAGES);
+    let seg = rng.pick(GEN_SEGMENTS);
+    let svc = rng.pick(GEN_SERVICES);
+    let pkg = rng.pick(&["pricing", "billing", "acme.v1"]);
+    match rng.below(14) {
+        0 => (
+            format!("{}Cargo.toml", rng.pick(&["", "crates/a/", "b/"])),
+            format!("[package]\nname = \"{p}\"\nversion = \"1\"\n\n[dependencies]\n{q} = \"1\"\n"),
+        ),
+        1 => (
+            String::from("pyproject.toml"),
+            format!("[project]\nname = \"{p}\"\nversion = \"1\"\ndependencies = [\"{q}>=1\"]\n"),
+        ),
+        2 => (String::from("requirements.txt"), format!("{q}==1\n{p}\n")),
+        3 => (
+            String::from("package.json"),
+            format!("{{\"name\": \"{p}\", \"version\": \"1\", \"dependencies\": {{\"{q}\": \"1\"}}}}\n"),
+        ),
+        4 => (String::from("go.mod"), format!("module {p}\n\nrequire {q} v1.0.0\n")),
+        5 => (
+            format!("src/{k}.csproj"),
+            format!("<Project><PropertyGroup><PackageId>{p}</PackageId></PropertyGroup><ItemGroup><PackageReference Include=\"{q}\" Version=\"1\" /></ItemGroup></Project>\n"),
+        ),
+        6 => (
+            String::from("a.gemspec"),
+            format!("Gem::Specification.new do |s|\n  s.name = \"{p}\"\n  s.add_dependency \"{q}\"\nend\n"),
+        ),
+        7 => (
+            format!("{}{}.{}", rng.pick(&["proto/", "", "api/proto/"]), svc.to_lowercase(), rng.pick(&["proto", "proto", "PROTO"])),
+            format!(
+                "syntax = \"proto3\";\npackage {pkg};\nimport \"{}{}.proto\";\nservice {svc} {{\n  rpc Get (A) returns (B);\n  rpc List (A) returns (B);\n}}\n",
+                rng.pick(&["proto/", "", "api/proto/"]),
+                rng.pick(GEN_SERVICES).to_lowercase()
+            ),
+        ),
+        8 => (
+            format!("{}{}.proto", rng.pick(&["proto/", ""]), rng.pick(GEN_SERVICES).to_lowercase()),
+            String::from("syntax = \"proto3\";\nmessage Money { int64 cents = 1; }\n"),
+        ),
+        9 => (
+            format!("svc{k}.py"),
+            format!("@app.get(\"/v1/{seg}/<id>\")\ndef a(id):\n    pass\n\n@app.post(\"/v1/{seg}\")\ndef b():\n    pass\n"),
+        ),
+        10 => (
+            String::from("openapi.yaml"),
+            format!("openapi: 3.0.0\npaths:\n  /v1/{seg}/{{id}}:\n    get: {{}}\n  /{{tenant}}/{seg}:\n    get: {{}}\n"),
+        ),
+        11 => (
+            format!("client{k}.py"),
+            format!(
+                "def c(id):\n    requests.get(\"http://x.test/v1/{seg}/\" + id)\n    requests.post(\"https://y.test/v1/{seg}?q=1\")\n    requests.get(\"/t/{}\")\n",
+                rng.pick(GEN_SEGMENTS)
+            ),
+        ),
+        12 => (
+            format!("client{k}.go"),
+            format!(
+                "package main\n\nfunc q(cc Conn) error {{\n\treturn cc.Invoke(ctx, \"/{pkg}.{svc}/{}\", in, out)\n}}\n",
+                rng.pick(&["Get", "List", "Put"])
+            ),
+        ),
+        _ => (
+            format!("gw{k}.proto"),
+            format!("syntax = \"proto3\";\nimport \"{}{}.proto\";\n", rng.pick(&["proto/", "", "x/"]), rng.pick(GEN_SERVICES).to_lowercase()),
+        ),
+    }
+}
+
+/// Generated repositories (2 to 5 of them, and in every tenth round 10 to 12, of
+/// which all but the first serve a route the first calls, so that the cap is reached), read by both pipelines and linked by both `derive`s, in
+/// the order generated and reversed.
+#[test]
+#[unconfined]
+#[partial]
+fn differential_generated_xedges_match_the_twin() {
+    let mut rng = Rng(0x0dd5_eed5_2026_1221);
+    let mut kinds = [0usize; 3];
+    let mut capped = 0;
+    let mut round = 0;
+    while round < 150 {
+        let count = if round % 10 == 0 { 10 + rng.below(3) } else { 2 + rng.below(4) };
+        let mut native = Vec::new();
+        let mut twin = Vec::new();
+        let mut r = 0;
+        while r < count {
+            let files = 1 + rng.below(6);
+            let mut spec: Vec<(String, String)> = Vec::new();
+            let mut f = 0;
+            while f < files {
+                spec.push(gen_file(&mut rng, f));
+                f += 1;
+            }
+            // In the big rounds the first repository calls one route that every other
+            // repository serves, so that more than `ROUTE_PROVIDER_CAP` of them match.
+            let big = count >= 10;
+            if big && r == 0 {
+                spec.push((String::from("caller.py"), String::from("def c():\n    requests.post(\"https://y.test/v1/ledgers?q=1\")\n")));
+            } else if big {
+                spec.push((String::from("ledgers.py"), String::from("@app.post(\"/v1/ledgers\")\ndef b():\n    pass\n")));
+            }
+            let borrowed: Vec<(&str, &[u8])> = spec.iter().map(|(p, t)| (p.as_str(), t.as_bytes())).collect();
+            let name = if big { format!("example.test/b{r}") } else { format!("example.test/r{}", rng.below(20)) };
+            let (n, t) = repo_facts(&name, &borrowed);
+            native.push(n);
+            twin.push(t);
+            r += 1;
+        }
+        let edges = exo_code::derive_xedges(&twin);
+        edges_agree(&derive_xedges(&native), &edges);
+        for e in &edges {
+            match e.kind {
+                "package" => kinds[0] += 1,
+                "schema" => kinds[1] += 1,
+                _ => kinds[2] += 1,
+            }
+        }
+        if count >= 10 {
+            // The caller's URL reaches exactly the cap of the other repositories.
+            let mut dsts: Vec<&str> = Vec::new();
+            for e in edges.iter().filter(|e| e.kind == "route" && e.src_path == "caller.py") {
+                if !dsts.contains(&e.dst.as_str()) {
+                    dsts.push(e.dst.as_str());
+                }
+            }
+            assert_eq!(dsts.len(), ROUTE_PROVIDER_CAP, "round {round}: the cap");
+            capped += 1;
+        }
+        native.reverse();
+        twin.reverse();
+        edges_agree(&derive_xedges(&native), &exo_code::derive_xedges(&twin));
+        round += 1;
+    }
+    eprintln!("generated xedges: {kinds:?} (package, schema, route), {capped} capped rounds");
+    assert!(kinds[0] >= 150 && kinds[1] >= 70 && kinds[2] >= 200, "every kind of edge");
+    assert_eq!(capped, 15);
+}

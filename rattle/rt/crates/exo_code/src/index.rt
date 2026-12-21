@@ -14,7 +14,7 @@
 //! 20 bytes in both).
 //!
 //! Everything here is total except [`update`] and the two traits' methods: `update`
-//! calls [`analyze`], which calls `exo_syntax`, and the traits stand for a repository
+//! calls [`analyze`], which calls the twin's `extract`, and the traits stand for a repository
 //! and a cache directory, which do IO.
 
 use core::cmp::Ordering;
