@@ -1,0 +1,544 @@
+//! Differential tests against the Rust-dialect twin `//rust/crates/exo_diff`.
+//!
+//! The module is in the Rust dialect. Both crates see the same bytes. Hunks, cuts and
+//! line maps are compared as tuples, because the two crates have distinct types.
+//! Applying the native hunks to the old lines must give the new lines, and a content
+//! diffed against itself must give no hunks.
+#![dialect(Rust)]
+
+use crate::blame::{blame, blame_since, BlameError, BlameHunk, BlameLimits, History};
+use crate::hunks::{
+    count_lines, diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
+    whole_file_hunks, Cut, Limits, LineHunk, LineMap,
+};
+use crate::lines::{intern, split_lines};
+use crate::{diff_lines, diff_lines_limited, hunks_apply};
+
+type H4 = (u32, u32, u32, u32);
+
+#[unconfined]
+fn native_hunks(hunks: &[LineHunk]) -> Vec<H4> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn twin_hunks(hunks: &[exo_diff::LineHunk]) -> Vec<H4> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.old_start, h.old_lines, h.new_start, h.new_lines));
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn native_cut(cut: Option<Cut>) -> Option<u8> {
+    match cut {
+        None => None,
+        Some(Cut::Lines) => Some(0),
+        Some(Cut::Work) => Some(1),
+        Some(Cut::Internal) => Some(2),
+    }
+}
+
+#[unconfined]
+fn twin_cut(cut: Option<exo_diff::Cut>) -> Option<u8> {
+    match cut {
+        None => None,
+        Some(exo_diff::Cut::Lines) => Some(0),
+        Some(exo_diff::Cut::Work) => Some(1),
+        Some(exo_diff::Cut::Internal) => Some(2),
+    }
+}
+
+#[unconfined]
+fn native_map(mapped: Option<LineMap>) -> Option<(u8, u32)> {
+    match mapped {
+        None => None,
+        Some(LineMap::Line(line)) => Some((0, line)),
+        Some(LineMap::Changed(index)) => Some((1, index as u32)),
+    }
+}
+
+#[unconfined]
+fn twin_map(mapped: Option<exo_diff::LineMap>) -> Option<(u8, u32)> {
+    match mapped {
+        None => None,
+        Some(exo_diff::LineMap::Line(line)) => Some((0, line)),
+        Some(exo_diff::LineMap::Changed(index)) => Some((1, index as u32)),
+    }
+}
+
+#[unconfined]
+fn same_lines(native: &[&[u8]], twin: &[&[u8]]) {
+    assert_eq!(native.len(), twin.len());
+    let mut i = 0;
+    while i < native.len() {
+        assert_eq!(native[i], twin[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn same_diff(old: &[u8], new: &[u8])
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+{
+    let native = diff_lines(old, new);
+    let twin = exo_diff::diff_lines(old, new);
+    assert_eq!(native_hunks(&native), twin_hunks(&twin));
+    assert!(hunks_apply(old, new, &native));
+    if old == new {
+        assert!(native.is_empty());
+        assert!(twin.is_empty());
+    }
+
+    let native_limited = diff_lines_limited(old, new, Limits::DEFAULT);
+    let twin_limited = exo_diff::diff_lines_limited(old, new, exo_diff::Limits::DEFAULT);
+    assert_eq!(native_hunks(&native_limited.hunks), twin_hunks(&twin_limited.hunks));
+    assert_eq!(native_cut(native_limited.cut), twin_cut(twin_limited.cut));
+    assert_eq!(native_limited.work, twin_limited.work);
+
+    assert_eq!(count_lines(old), exo_diff::count_lines(old));
+    assert_eq!(count_lines(new), exo_diff::count_lines(new));
+    assert_eq!(diff_work(old, new), exo_diff::diff_work(old, new));
+    assert_eq!(is_binary(old), exo_diff::is_binary(old));
+    assert_eq!(is_binary(new), exo_diff::is_binary(new));
+    assert_eq!(
+        native_hunks(&whole_file_hunks(old, new)),
+        twin_hunks(&exo_diff::whole_file_hunks(old, new))
+    );
+    assert_eq!(line_counts(&native), exo_diff::line_counts(&twin));
+    same_lines(&split_lines(old), &exo_diff::split_lines(old));
+    same_lines(&split_lines(new), &exo_diff::split_lines(new));
+
+    match (intern(old, new), exo_diff::intern(old, new)) {
+        (Some(native_intern), Some(twin_intern)) => {
+            assert_eq!(native_intern.before, twin_intern.before);
+            assert_eq!(native_intern.after, twin_intern.after);
+            same_lines(&native_intern.lines, &twin_intern.lines);
+        }
+        (None, None) => {}
+        _ => panic!("intern disagreed"),
+    }
+
+    let mut line = 0u32;
+    while line < 8 {
+        assert_eq!(
+            native_map(new_to_old(&native, line)),
+            twin_map(exo_diff::new_to_old(&twin, line))
+        );
+        assert_eq!(
+            native_map(old_to_new(&native, line)),
+            twin_map(exo_diff::old_to_new(&twin, line))
+        );
+        line += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_reference_cases() {
+    same_diff(b"a\nb\nc\nd\n", b"a\nB\nc\nd\ne\n");
+    same_diff(b"a\nb\nc\nd\n", b"a\nb\nc\nd\n");
+    same_diff(b"", b"x\ny\n");
+    same_diff(b"x\ny\n", b"");
+    same_diff(b"", b"");
+    same_diff(b"a\n", b"a\n");
+    same_diff(b"a\nb\nc\n", b"a\nB\nc\nd\n");
+    same_diff(b"a\nb", b"a\nb\n");
+    same_diff(b"a\r\nb\r\n", b"a\nb\n");
+    same_diff(b"a\0b\nc\n", b"a\0b\nd\n");
+    same_diff(b"\xff\xfe\n", b"\xff\n");
+    same_diff(b"head\nsame\ntail\n", b"head\nother\ntail\n");
+}
+
+#[test]
+#[unconfined]
+fn differential_more_pairs() {
+    same_diff(b"one\ntwo\nthree\nfour\nfive\n", b"one\nTWO\nthree\nfour\nFIVE\nsix\n");
+    same_diff(b"aaa\nbbb\naaa\nbbb\n", b"bbb\naaa\nbbb\naaa\n");
+    same_diff(b"keep\n", b"keep\nadded\n");
+    same_diff(b"drop\nkeep\n", b"keep\n");
+    same_diff(b"same\nsame\nsame\n", b"same\nsame\nsame\n");
+    same_diff(b"x\ny\nz\n", b"x\ny\nz\n");
+    same_diff(b"left\n", b"right\n");
+    same_diff(b"a\nb\nc\nd\ne\nf\n", b"a\nc\ne\n");
+}
+
+#[test]
+#[unconfined]
+fn differential_limits_and_binary() {
+    let old = b"a\nb\nc\nd\ne\nf\ng\nh\n";
+    let new = b"a\nB\nc\nD\ne\nF\ng\nH\n";
+    let tight = Limits {
+        max_lines: 4,
+        max_work: Limits::DEFAULT.max_work,
+    };
+    let twin_tight = exo_diff::Limits {
+        max_lines: 4,
+        max_work: exo_diff::Limits::DEFAULT.max_work,
+    };
+    let native = diff_lines_limited(old, new, tight);
+    let twin = exo_diff::diff_lines_limited(old, new, twin_tight);
+    assert_eq!(native_hunks(&native.hunks), twin_hunks(&twin.hunks));
+    assert_eq!(native_cut(native.cut), twin_cut(twin.cut));
+    assert_eq!(native.cut, Some(Cut::Lines));
+
+    let work = Limits {
+        max_lines: Limits::DEFAULT.max_lines,
+        max_work: 1,
+    };
+    let twin_work = exo_diff::Limits {
+        max_lines: exo_diff::Limits::DEFAULT.max_lines,
+        max_work: 1,
+    };
+    let native_work = diff_lines_limited(old, new, work);
+    let twin_limited = exo_diff::diff_lines_limited(old, new, twin_work);
+    assert_eq!(native_hunks(&native_work.hunks), twin_hunks(&twin_limited.hunks));
+    assert_eq!(native_cut(native_work.cut), twin_cut(twin_limited.cut));
+
+
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    while i < 9000 {
+        bytes.push(b'a');
+        i += 1;
+    }
+    bytes[8000] = 0;
+    assert_eq!(is_binary(&bytes), exo_diff::is_binary(&bytes));
+    assert!(!is_binary(&bytes));
+    bytes[7999] = 0;
+    assert_eq!(is_binary(&bytes), exo_diff::is_binary(&bytes));
+    assert!(is_binary(&bytes));
+    assert!(is_binary(&[0]));
+    assert!(!is_binary(b"plain text\n"));
+    assert!(!is_binary(b""));
+}
+
+#[test]
+#[unconfined]
+fn differential_hunk_helpers() {
+    let hunks = [
+        LineHunk {
+            old_start: 10,
+            old_lines: 0,
+            new_start: 10,
+            new_lines: 4,
+        },
+        LineHunk {
+            old_start: 11,
+            old_lines: 1,
+            new_start: 16,
+            new_lines: 1,
+        },
+        LineHunk {
+            old_start: 13,
+            old_lines: 4,
+            new_start: 18,
+            new_lines: 0,
+        },
+    ];
+    let twin = [
+        exo_diff::LineHunk {
+            old_start: 10,
+            old_lines: 0,
+            new_start: 10,
+            new_lines: 4,
+        },
+        exo_diff::LineHunk {
+            old_start: 11,
+            old_lines: 1,
+            new_start: 16,
+            new_lines: 1,
+        },
+        exo_diff::LineHunk {
+            old_start: 13,
+            old_lines: 4,
+            new_start: 18,
+            new_lines: 0,
+        },
+    ];
+    assert_eq!(
+        hunks_touch(&hunks, &[(10, 12)], &[(15, 17)]),
+        exo_diff::hunks_touch(&twin, &[(10, 12)], &[(15, 17)])
+    );
+    assert_eq!(
+        hunks_touch(&hunks, &[(1, 3)], &[(1, 3)]),
+        exo_diff::hunks_touch(&twin, &[(1, 3)], &[(1, 3)])
+    );
+    assert_eq!(
+        overlaps(3, 1, &[(3, 3)]),
+        exo_diff::overlaps(3, 1, &[(3, 3)])
+    );
+    assert_eq!(
+        overlaps(1, 2, &[(3, 9)]),
+        exo_diff::overlaps(1, 2, &[(3, 9)])
+    );
+    assert_eq!(
+        overlaps(u32::MAX, u32::MAX, &[(u32::MAX, u32::MAX)]),
+        exo_diff::overlaps(u32::MAX, u32::MAX, &[(u32::MAX, u32::MAX)])
+    );
+    assert_eq!(line_counts(&hunks), exo_diff::line_counts(&twin));
+    assert_eq!(
+        native_map(new_to_old(&hunks, 10)),
+        twin_map(exo_diff::new_to_old(&twin, 10))
+    );
+    assert_eq!(
+        native_map(old_to_new(&hunks, 0)),
+        twin_map(exo_diff::old_to_new(&twin, 0))
+    );
+}
+
+struct Commit {
+    time: i64,
+    parents: Vec<usize>,
+    content: Option<Vec<u8>>,
+}
+
+struct NativeMem {
+    commits: Vec<Commit>,
+}
+
+struct TwinMem {
+    commits: Vec<Commit>,
+}
+
+#[unconfined]
+fn copy_commits(commits: &[Commit]) -> Vec<Commit> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < commits.len() {
+        let parents = commits[i].parents.clone();
+        let content = match &commits[i].content {
+            Some(bytes) => Some(bytes.clone()),
+            None => None,
+        };
+        out.push(Commit {
+            time: commits[i].time,
+            parents,
+            content,
+        });
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn blob_of(commits: &[Commit], commit: usize) -> Result<Option<usize>, &'static str> {
+    let found = commits.get(commit).ok_or("no such commit")?;
+    match &found.content {
+        None => Ok(None),
+        Some(content) => {
+            let mut i = 0;
+            while i <= commit {
+                if commits[i].content.as_ref() == Some(content) {
+                    return Ok(Some(i));
+                }
+                i += 1;
+            }
+            Ok(Some(commit))
+        }
+    }
+}
+
+impl History for NativeMem {
+    type Commit = usize;
+    type Blob = usize;
+    type Error = &'static str;
+
+    #[unconfined]
+    fn commit_time(&mut self, commit: usize) -> Result<i64, &'static str> {
+        self.commits
+            .get(commit)
+            .map(|c| c.time)
+            .ok_or("no such commit")
+    }
+
+    #[unconfined]
+    fn parents(&mut self, commit: usize) -> Result<Vec<usize>, &'static str> {
+        self.commits
+            .get(commit)
+            .map(|c| c.parents.clone())
+            .ok_or("no such commit")
+    }
+
+    #[unconfined]
+    fn blob_at(&mut self, commit: usize) -> Result<Option<usize>, &'static str> {
+        blob_of(&self.commits, commit)
+    }
+
+    #[unconfined]
+    fn content(&mut self, blob: usize) -> Result<Vec<u8>, &'static str> {
+        self.commits
+            .get(blob)
+            .and_then(|c| c.content.clone())
+            .ok_or("no such blob")
+    }
+}
+
+impl exo_diff::History for TwinMem {
+    type Commit = usize;
+    type Blob = usize;
+    type Error = &'static str;
+
+    #[unconfined]
+    fn commit_time(&mut self, commit: usize) -> Result<i64, &'static str> {
+        self.commits
+            .get(commit)
+            .map(|c| c.time)
+            .ok_or("no such commit")
+    }
+
+    #[unconfined]
+    fn parents(&mut self, commit: usize) -> Result<Vec<usize>, &'static str> {
+        self.commits
+            .get(commit)
+            .map(|c| c.parents.clone())
+            .ok_or("no such commit")
+    }
+
+    #[unconfined]
+    fn blob_at(&mut self, commit: usize) -> Result<Option<usize>, &'static str> {
+        blob_of(&self.commits, commit)
+    }
+
+    #[unconfined]
+    fn content(&mut self, blob: usize) -> Result<Vec<u8>, &'static str> {
+        self.commits
+            .get(blob)
+            .and_then(|c| c.content.clone())
+            .ok_or("no such blob")
+    }
+}
+
+#[unconfined]
+fn native_blame_rows(hunks: &[BlameHunk<usize>]) -> Vec<(u32, u32, u32, u32, bool)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.lines[0], h.lines[1], h.commit as u32, h.source_first, h.cut));
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn twin_blame_rows(hunks: &[exo_diff::BlameHunk<usize>]) -> Vec<(u32, u32, u32, u32, bool)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < hunks.len() {
+        let h = hunks[i];
+        out.push((h.lines[0], h.lines[1], h.commit as u32, h.source_first, h.cut));
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn blame_error_code<E>(error: &BlameError<E>) -> u8 {
+    match error {
+        BlameError::NotFound => 0,
+        BlameError::BadSpan => 1,
+        BlameError::PastEnd { .. } => 2,
+        BlameError::Binary => 3,
+        BlameError::Internal => 4,
+        BlameError::History(_) => 5,
+    }
+}
+
+#[unconfined]
+fn twin_blame_error_code<E>(error: &exo_diff::BlameError<E>) -> u8 {
+    match error {
+        exo_diff::BlameError::NotFound => 0,
+        exo_diff::BlameError::BadSpan => 1,
+        exo_diff::BlameError::PastEnd { .. } => 2,
+        exo_diff::BlameError::Binary => 3,
+        exo_diff::BlameError::Internal => 4,
+        exo_diff::BlameError::History(_) => 5,
+    }
+}
+
+#[unconfined]
+fn sample_history() -> Vec<Commit> {
+    let mut commits = Vec::new();
+    commits.push(Commit {
+        time: 1,
+        parents: Vec::new(),
+        content: Some(b"a\nb\nc\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(0);
+    commits.push(Commit {
+        time: 2,
+        parents,
+        content: Some(b"a\nB\nc\n".to_vec()),
+    });
+    let mut parents = Vec::new();
+    parents.push(1);
+    commits.push(Commit {
+        time: 3,
+        parents,
+        content: Some(b"a\nB\nc\nd\n".to_vec()),
+    });
+    commits
+}
+
+#[test]
+#[unconfined]
+fn differential_blame() {
+    let history = sample_history();
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    let native_got = blame(&mut native, 2, None, BlameLimits::DEFAULT);
+    let twin_got = exo_diff::blame(&mut twin, 2, None, exo_diff::BlameLimits::DEFAULT);
+    match (native_got, twin_got) {
+        (Ok(native_hunks), Ok(twin_hunks)) => {
+            assert_eq!(native_blame_rows(&native_hunks), twin_blame_rows(&twin_hunks));
+        }
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("blame disagreed"),
+    }
+
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    assert_eq!(
+        blame_since(&mut native, 2, BlameLimits::DEFAULT).ok(),
+        exo_diff::blame_since(&mut twin, 2, exo_diff::BlameLimits::DEFAULT).ok()
+    );
+
+    let mut native = NativeMem {
+        commits: copy_commits(&history),
+    };
+    let mut twin = TwinMem {
+        commits: copy_commits(&history),
+    };
+    let native_span = blame(&mut native, 2, Some([0, 1]), BlameLimits::DEFAULT);
+    let twin_span = exo_diff::blame(&mut twin, 2, Some([0, 1]), exo_diff::BlameLimits::DEFAULT);
+    match (native_span, twin_span) {
+        (Err(native_error), Err(twin_error)) => {
+            assert_eq!(blame_error_code(&native_error), twin_blame_error_code(&twin_error));
+        }
+        _ => panic!("bad span should fail on both sides"),
+    }
+}

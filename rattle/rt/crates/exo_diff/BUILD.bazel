@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_diff_rt",
+    deps = ["@rattle//library/std"],
+    test_deps = ["//rust/crates/exo_diff"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/, including the differential tests against
+# the Rust-dialect twin //rust/crates/exo_diff.
+rattle_test(
+    name = "exo_diff_rt_test",
+    size = "medium",
+    crate = ":exo_diff_rt",
+)

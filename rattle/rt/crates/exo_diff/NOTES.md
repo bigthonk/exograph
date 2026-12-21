@@ -1,0 +1,97 @@
+# exo_diff_rt
+
+Native Rattle port of `//rust/crates/exo_diff` for issue #10. The folder is
+`rattle/rt/crates/exo_diff/`. The Bazel target and crate name are `exo_diff_rt`, so the
+differential tests can link the Rust twin beside it. The only library dependency is
+`@rattle//library/std`. Tests link `//rust/crates/exo_diff` through `test_deps`.
+
+From `rattle/`:
+
+```
+bazel build //rt/crates/exo_diff:exo_diff_rt
+bazel test  //rt/crates/exo_diff:exo_diff_rt_test
+bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
+```
+
+## Proved
+
+`bazel build //rt/crates/exo_diff:exo_diff_rt` exits 0. No goal is closed with
+`proved = False` or by weakening a contract.
+
+- `hunks_apply(old, new, hunks)` equals `specs.reconstructs`. Applying those hunks to the
+  old lines yields the new lines exactly when the result is true.
+- `diff_lines` ensures `specs.reconstructs old new result`. The hunks it returns rebuild
+  the new lines from the old lines.
+- `diff_lines` also ensures that equal contents give an empty hunk list, when both sides
+  together have fewer than `i32::MAX` lines (`specs.same_bytes` and `specs.intern_fits`).
+  The twin returns a whole-file hunk when `intern` cannot number that many lines, so the
+  identity clause is conditioned on `intern_fits`.
+- `same_bytes` equals `specs.same_bytes`. `intern_fits` equals `specs.intern_fits`.
+- `count_lines` equals the length of `specs.split_lines`, and is at most one more than the
+  byte length.
+- `whole_file_hunks` ensures `specs.reconstructs`.
+- `checked_diff` carries the same reconstruction and identity clauses as `diff_lines`.
+  It runs the twin's algorithm, clears the hunks when the contents are equal and
+  `intern_fits`, and replaces the hunks with `whole_file_hunks` if `hunks_apply` is false.
+- Every function is proved free of overflow, out-of-bounds indexing, and casts that do
+  not fit, on `x86_64-linux`.
+
+`diff_lines`, `diff_lines_limited`, `checked_diff`, and `whole_file_hunks` require each
+input to be shorter than 4294967295 bytes. Line counts are stored as `u32`, and a slice
+of that length has at most that many lines.
+
+## Differential tests
+
+`bazel test //rt/crates/exo_diff:exo_diff_rt_test` passed. The tests compare this crate
+with `//rust/crates/exo_diff` on the same bytes: `diff_lines`, `diff_lines_limited`,
+`count_lines`, `diff_work`, `is_binary`, `whole_file_hunks`, `line_counts`, `split_lines`,
+`intern`, `new_to_old`, `old_to_new`, `overlaps`, `hunks_touch`, and one blame history.
+They also check that `hunks_apply` accepts the native hunks, and that a content diffed
+against itself gives no hunks.
+
+## Differences from the twin
+
+These keep the proved build inside Rattle's checks. On the inputs in the differential
+tests, the results match the twin.
+
+- Arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same
+  saturating forms in several places, and plain arithmetic elsewhere. Where the twin
+  would overflow, this crate stops or saturates.
+- `intern_sorted` and several index paths return `None` instead of panicking when an
+  index does not fit.
+- `line_counts` adds with `saturating_add`.
+- `map_line` returns `None` when the `i64` shift does not fit.
+- `blame` reports `BlameError::Internal` where a checked subtraction fails, instead of
+  overflowing.
+
+## Open goals
+
+The contract goals above are proved. These properties are not contracts, and the
+differential tests are what checks them:
+
+- The hunk list equals the twin's histogram diff, slider, and indent heuristic. The
+  contract asks that the hunks reconstruct the new lines, not that they are the twin's
+  particular hunks. `checked_diff` falls back to one whole-file hunk if reconstruction
+  fails.
+- `diff_lines_limited` reports the same cut and work count as the twin. Its contract
+  states the length bound only.
+- Blame matches the twin on a supplied history. `blame` and `blame_since` have no
+  functional contract.
+
+## Library gaps
+
+- A contract cannot call a Rattle function, so `split_lines`, `reconstructs`,
+  `same_bytes`, and `intern_fits` are restated in `specs/Lib.antt`.
+- Library `ensures` print as `…-ensures-as-written`. The proofs open `usize::checked_add`
+  and slice `last` with `checked_add_open` and `last_open`, each proved by `refl`.
+- `suc i` and `i + 1` are not definitionally equal. The count-lines proofs transport
+  with `suc_add`.
+- This worktree's `MODULE.bazel` resolves `rattle` as `../../rattle/rattle`, which is
+  outside the worktree. Builds pass `--override_module=rattle=/home/ubuntu/rattle/rattle`.
+  That flag is not a repository change.
+
+## Size
+
+About 3568 lines of code, 544 lines of tests, 153 lines of specs, and 3904 lines of
+proofs. The warm proved build took 14 seconds. The differential test target passed in
+30 seconds, including the proof of the tests.

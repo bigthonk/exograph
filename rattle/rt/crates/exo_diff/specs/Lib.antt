@@ -1,0 +1,153 @@
+from Prim.Native.Nat use suc, zero
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+from std.Path use ap, subst, sym, ◌∙◌
+
+unfoldable pub slice : List ℕ → ℕ → ℕ → List ℕ
+slice bytes start end = drop start (take end bytes)
+
+-- Fuel decreases, so the split is structurally recursive.
+unfoldable pub split_lines_go : ℕ → List ℕ → ℕ → ℕ → List (List ℕ)
+split_lines_go zero _ _ _ = []
+split_lines_go (suc fuel) bytes start i =
+    cond (ltb i (length bytes))
+        (cond (eqb (get_or bytes i 0) 10)
+            (slice bytes start (i + 1) ∷ split_lines_go fuel bytes (i + 1) (i + 1))
+            (split_lines_go fuel bytes start (i + 1)))
+        (cond (ltb start (length bytes)) [ slice bytes start (length bytes) ] [])
+
+-- Lines of a content: each line ends after its `\n` and holds it. Empty content has none.
+unfoldable pub split_lines : List ℕ → List (List ℕ)
+split_lines bytes = split_lines_go (length bytes + 1) bytes 0 0
+
+-- The bytes of each line that `split_lines` returns. A `Vec<&[u8]>` is a list of references.
+unfoldable pub lines_now : List (RefValue (List ℕ)) → List (List ℕ)
+lines_now [] = []
+lines_now (line ∷ rest) = line.now ∷ lines_now rest
+
+-- No newline in `bytes` from `start` up to, but not including, `end`.
+unfoldable pub no_nl_go : ℕ → List ℕ → ℕ → ℕ → Bool
+no_nl_go zero _ _ _ = true
+no_nl_go (suc fuel) bytes start end =
+    cond (ltb start end)
+        (cond (eqb (get_or bytes start 0) 10) false (no_nl_go fuel bytes (start + 1) end))
+        true
+
+unfoldable pub no_nl : List ℕ → ℕ → ℕ → Bool
+no_nl bytes start end = no_nl_go (end - start + 1) bytes start end
+
+-- Newlines in the first `i` bytes. A byte past the end is not a newline.
+unfoldable pub nl_count : List ℕ → ℕ → ℕ
+nl_count _ zero = zero
+nl_count bytes (suc i) =
+    cond (eqb (get_or bytes i 0) 10) (nl_count bytes i + 1) (nl_count bytes i)
+
+-- Where the unfinished line starts after the first `i` bytes.
+unfoldable pub line_start : List ℕ → ℕ → ℕ
+line_start _ zero = zero
+line_start bytes (suc i) = cond (eqb (get_or bytes i 0) 10) (suc i) (line_start bytes i)
+
+-- The lines `split_lines` has finished once it has scanned up to `i`, with the next line starting at `start`.
+unfoldable pub scanned : List ℕ → ℕ → ℕ → List (List ℕ)
+scanned bytes start i = split_lines (take start bytes)
+
+unfoldable pub same_bytes_go : List ℕ → List ℕ → Bool
+same_bytes_go [] [] = true
+same_bytes_go [] (_ ∷ _) = false
+same_bytes_go (_ ∷ _) [] = false
+same_bytes_go (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same_bytes_go xs ys) false
+
+-- Byte equality of two contents.
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes old new = same_bytes_go old new
+
+-- `intern` numbers lines only when there are fewer than `i32::MAX` of them.
+abbrev pub intern_fits : List ℕ → List ℕ → Bool
+intern_fits old new = ltb (length (split_lines old) + length (split_lines new)) 2147483647
+
+unfoldable pub line_at : List (List ℕ) → ℕ → List ℕ
+line_at lines i = get_or lines i []
+
+unfoldable pub lines_eq_go : ℕ → List (List ℕ) → List (List ℕ) → ℕ → ℕ → Bool
+lines_eq_go zero _ _ _ _ = true
+lines_eq_go (suc fuel) a b i j =
+    cond (eqb (length (line_at a i)) (length (line_at b j)))
+        (cond (same_bytes_go (line_at a i) (line_at b j))
+            (lines_eq_go fuel a b (i + 1) (j + 1))
+            false)
+        false
+
+-- `count` lines of `a` from `i` equal `count` lines of `b` from `j`.
+unfoldable pub lines_eq : List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → Bool
+lines_eq a b i j count = lines_eq_go count a b i j
+
+-- `LineHunk` is modeled as a tuple, and a derive reads a named struct's fields back
+-- through this. The module prefix is the one the compiler uses for `hunks::LineHunk`.
+abbrev pub hunks-LineHunk-fields : ℕ × ℕ × ℕ × ℕ → (ℕ × (ℕ × (ℕ × (ℕ × Unit {0})))) ⊎ ⊥
+hunks-LineHunk-fields it = inl (it.0, (it.1, (it.2, (it.3, tt))))
+
+unfoldable pub hunk_old_start : ℕ × ℕ × ℕ × ℕ → ℕ
+hunk_old_start h = h.0
+unfoldable pub hunk_old_lines : ℕ × ℕ × ℕ × ℕ → ℕ
+hunk_old_lines h = h.1
+unfoldable pub hunk_new_start : ℕ × ℕ × ℕ × ℕ → ℕ
+hunk_new_start h = h.2
+unfoldable pub hunk_new_lines : ℕ × ℕ × ℕ × ℕ → ℕ
+hunk_new_lines h = h.3
+
+-- One hunk step of the checker. `at_old` and `at_new` are 1-based cursors.
+-- Returns (ok, next_old, next_new).
+unfoldable pub check_hunk : List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ → Bool × ℕ × ℕ
+check_hunk a b index at_old at_new h =
+    let os = hunk_old_start h in
+    let ol = hunk_old_lines h in
+    let ns = hunk_new_start h in
+    let nl = hunk_new_lines h in
+    cond (eqb ol 0 && eqb nl 0) (false, at_old, at_new)
+      (cond (cond (eqb index 0) (ltb os at_old || ltb ns at_new) (leb os at_old || leb ns at_new))
+        (false, at_old, at_new)
+        (cond (not (eqb (os - at_old) (ns - at_new))) (false, at_old, at_new)
+          (let gap = os - at_old in
+           cond (ltb (length a) (at_old - 1 + gap) || ltb (length b) (at_new - 1 + gap))
+             (false, at_old, at_new)
+             (cond (not (lines_eq a b (at_old - 1) (at_new - 1) gap)) (false, at_old, at_new)
+               (cond (ltb (length a) ol || ltb (length a - ol) (os - 1)) (false, at_old, at_new)
+                 (cond (ltb (length b) nl || ltb (length b - nl) (ns - 1)) (false, at_old, at_new)
+                   (true, os + ol, ns + nl)))))))
+
+unfoldable pub check_hunks_go : ℕ → List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool × ℕ × ℕ
+check_hunks_go zero _ _ _ at_old at_new _ = (true, at_old, at_new)
+check_hunks_go (suc fuel) a b index at_old at_new [] = (true, at_old, at_new)
+check_hunks_go (suc fuel) a b index at_old at_new (h ∷ rest) =
+    let step = check_hunk a b index at_old at_new h in
+    cond step.0
+        (check_hunks_go fuel a b (index + 1) step.1 step.2 rest)
+        (false, at_old, at_new)
+
+unfoldable pub tail_ok : List (List ℕ) → List (List ℕ) → ℕ → ℕ → Bool
+tail_ok a b at_old at_new =
+    cond (eqb at_old 0 || eqb at_new 0) false
+      (cond (ltb (length a) (at_old - 1) || ltb (length b) (at_new - 1)) false
+        (cond (not (eqb (length a - (at_old - 1)) (length b - (at_new - 1)))) false
+          (lines_eq a b (at_old - 1) (at_new - 1) (length a - (at_old - 1)))))
+
+-- Whether `hunks` applied to the lines of `old` give the lines of `new`.
+unfoldable pub reconstructs : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool
+reconstructs old new hunks =
+    let a = split_lines old in
+    let b = split_lines new in
+    let walked = check_hunks_go (length hunks + 1) a b 0 1 1 hunks in
+    cond walked.0 (tail_ok a b walked.1 walked.2) false
+
+-- The one hunk that replaces every old line by every new line, or none when both are empty.
+abbrev pub whole_hunks : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ)
+whole_hunks old new =
+    let old_lines = length (split_lines old) in
+    let new_lines = length (split_lines new) in
+    cond (eqb old_lines 0 && eqb new_lines 0) [] [ (1, old_lines, 1, new_lines) ]

@@ -1,0 +1,69 @@
+//! The explicit limit on work. Every loop of the diff that depends on the input spends
+//! from one counter, so a diff ends after a known number of steps whatever it is given.
+
+/// Why a computation stopped before its result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub(crate) enum Stop {
+    /// The work limit was reached.
+    Work,
+    /// A value left the range the algorithm keeps it in. This is a defect in this crate,
+    /// reported instead of panicking.
+    Internal,
+}
+
+/// Steps left to spend.
+#[derive(Clone, Copy, Debug, Drop)]
+pub(crate) struct Budget {
+    left: u64,
+}
+
+impl Budget {
+    pub(crate) fn new(steps: u64) -> Budget {
+        Budget { left: steps }
+    }
+
+    pub(crate) fn left(&self) -> u64 {
+        self.left
+    }
+
+    /// Takes `steps` from the budget; `Stop::Work` when fewer are left.
+    pub(crate) fn spend(&mut self, steps: u64) -> Result<(), Stop> {
+        if steps > self.left {
+            self.left = 0;
+            return Err(Stop::Work);
+        }
+        self.left -= steps;
+        Ok(())
+    }
+
+    /// As [`Budget::spend`] for a count held as `usize`.
+    pub(crate) fn spend_len(&mut self, steps: usize) -> Result<(), Stop> {
+        self.spend(u64::try_from(steps).unwrap_or(u64::MAX))
+    }
+}
+
+/// The element at `i`, or `Stop::Internal` when `i` is outside `xs`.
+pub(crate) fn elem<T: Copy>(xs: &[T], i: usize) -> Result<T, Stop> {
+    match xs.get(i) {
+        Some(value) => Ok(*value),
+        None => Err(Stop::Internal),
+    }
+}
+
+/// Writes `value` at `i`, or `Stop::Internal` when `i` is outside `xs`.
+pub(crate) fn put<T: Drop>(xs: &mut [T], i: usize, value: T) -> Result<(), Stop> {
+    match xs.get_mut(i) {
+        Some(slot) => {
+            *slot = value;
+            Ok(())
+        }
+        None => Err(Stop::Internal),
+    }
+}
+
+/// Adds one to the `u32` at `i`.
+pub(crate) fn bump(xs: &mut [u32], i: usize) -> Result<(), Stop> {
+    let current = elem(xs, i)?;
+    let next = current.checked_add(1).ok_or(Stop::Internal)?;
+    put(xs, i, next)
+}

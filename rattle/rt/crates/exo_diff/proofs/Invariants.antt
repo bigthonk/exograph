@@ -1,0 +1,74 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_diff_rt.crate.given use
+    apply-hunks_apply-given, apply-same_bytes-given, hunks-count_lines-given, lines-split_lines-given
+from Rattle.exo_diff_rt.specs use
+    check_hunks_go, line_start, lines_eq, lines_now, nl_count, no_nl, scanned, split_lines
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+abbrev pub apply-hunks_apply {𝓁} : apply-hunks_apply-given {𝓁, _}
+apply-hunks_apply = record {
+  loop-i = λ now.
+      (1 ≤ now.at_old)
+      × (1 ≤ now.at_new)
+      × (now.i ≤ length now.hunks.now)
+      × (lines_now now.a ≡ split_lines now.old.now)
+      × (lines_now now.b ≡ split_lines now.new.now)
+      × ((check_hunks_go (now.i + 1) (lines_now now.a) (lines_now now.b) 0 1 1
+            (take now.i now.hunks.now)).0 ≡ true)
+      × ((check_hunks_go (now.i + 1) (lines_now now.a) (lines_now now.b) 0 1 1
+            (take now.i now.hunks.now)).1 ≡ now.at_old)
+      × ((check_hunks_go (now.i + 1) (lines_now now.a) (lines_now now.b) 0 1 1
+            (take now.i now.hunks.now)).2 ≡ now.at_new);
+  loop-k = λ now.
+      (1 ≤ now.at_old)
+      × (1 ≤ now.at_new)
+      × (now.k ≤ now.gap)
+      × (((now.at_old - 1) + now.gap) ≤ length now.a)
+      × (((now.at_new - 1) + now.gap) ≤ length now.b)
+      × (lines_now now.a ≡ split_lines now.old.now)
+      × (lines_now now.b ≡ split_lines now.new.now)
+      × (lines_eq (lines_now now.a) (lines_now now.b) (now.at_old - 1) (now.at_new - 1) now.k ≡ true);
+  loop-k-2 = λ now.
+      (1 ≤ now.at_old)
+      × (1 ≤ now.at_new)
+      × (now.k ≤ now.tail)
+      × ((now.at_old - 1) ≤ length now.a)
+      × ((now.at_new - 1) ≤ length now.b)
+      × (now.tail ≡ length now.a - (now.at_old - 1))
+      × (lines_now now.a ≡ split_lines now.old.now)
+      × (lines_now now.b ≡ split_lines now.new.now)
+      × (lines_eq (lines_now now.a) (lines_now now.b) (now.at_old - 1) (now.at_new - 1) now.k ≡ true);
+}
+
+abbrev pub apply-same_bytes {𝓁} : apply-same_bytes-given {𝓁, _}
+apply-same_bytes = record {
+  loop-i = λ now.
+      (now.i ≤ length now.old.now)
+      × (length now.old.now ≡ length now.new.now)
+      × ((j : ℕ) → j < now.i → get_elem? now.old.now j ≡ get_elem? now.new.now j);
+}
+
+abbrev pub hunks-count_lines {𝓁} : hunks-count_lines-given {𝓁, _}
+hunks-count_lines = record {
+  loop-i = λ now.
+      (now.newlines ≤ now.i)
+      × (now.i ≤ length now.bytes.now)
+      × (now.newlines ≡ nl_count now.bytes.now now.i);
+}
+
+abbrev pub lines-split_lines {𝓁} : lines-split_lines-given {𝓁, _}
+lines-split_lines = record {
+  loop-i = λ now.
+      (now.start ≤ now.i)
+      × (now.i ≤ length now.data.now)
+      × (lines_now now.out ≡ scanned now.data.now now.start now.i)
+      × (no_nl now.data.now now.start now.i ≡ true)
+      × ((now.start ≡ 0) ⊎ (get_or now.data.now (now.start - 1) 0 ≡ 10))
+      × (now.start ≡ line_start now.data.now now.i);
+}
