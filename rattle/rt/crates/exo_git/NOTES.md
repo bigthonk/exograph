@@ -120,8 +120,10 @@ or an axiom.
   - `cut(data, b)` splits at the first `b` (`found`), or says that there is none
     (`missing`). `proofs/Bytes.antt` proves that the split is unique (`cut-at`).
   The hand proofs are in `proofs/Ids.antt` and `proofs/Loose.antt`. The loops of
-  `unhex` and `size_digits` walk the bytes with `split_first`, tracking a recursive
-  model (`specs.unhex_onto`, `specs.size_from`), and the default tactic proves them.
+  `unhex` and `size_digits` walk the bytes with `split_first`. Their hand-written
+  invariants in `proofs/Invariants.antt` say that a recursive model
+  (`specs.unhex_onto`, `specs.size_from`) gives the same answer on what is left; the
+  default tactic proves their goals.
 - **`hash_object` and `inflate_loose` are total.** They call `exo_hash_rt::Sha1` and
   `exo_inflate_rt::decompress_to_vec`, both total, so the two functions are no longer
   `#[unconfined]` or `#[partial]`.
@@ -210,10 +212,10 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
 - **`parse_loose_header`** looks for the first NUL in the first 32 bytes and then the first
   space before it, both with `cut`; the twin scans for both in one loop and stops at the
   NUL. Same result. `parse_decimal` reads the digits with `split_first` (`size_digits`).
-- **`Oid::from_hex_bytes`** reads pairs of digits into a `Vec` (`unhex`), then calls
-  `from_bytes`, which picks the hash by length. The twin checks for 40 or 64 digits first
-  and writes into the array. The results are the same: `None` unless there are 40 or 64
-  lowercase digits. `from_bytes` copies with `copy_from_slice` in place of a loop.
+- **`Oid::from_hex_bytes`** checks for 40 or 64 digits, as the twin does, then reads
+  pairs of digits into a `Vec` (`unhex`) and calls `from_bytes`, which picks the hash by
+  length. The twin writes into the array. The results are the same: `None` unless there
+  are 40 or 64 lowercase digits. `from_bytes` copies with `copy_from_slice` in place of a loop.
 - **`parse_tree`** reads a mode with the twin's `(mode << 3) | digit` in a helper
   (`parse_mode`), and checks the room for the id by subtraction where the twin uses
   `saturating_add` and `get`.

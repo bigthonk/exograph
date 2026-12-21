@@ -4,7 +4,8 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, take, true, ℕ, ⊤,
-    ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+    ◌⊎◌, ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from std.List use append-nil, append_assoc
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
@@ -114,6 +115,15 @@ hex-digit-ok n below = grind only below
 
 pub digit-of-hex : (c : ℕ) → is_hex c ≡ true → (hex_value c < 16) × (hex_digit (hex_value c) ≡ c)
 digit-of-hex c is = grind only is
+
+pub length-hex_of : (raw : List ℕ) → length (hex_of raw) ≡ 2 * length raw
+length-hex_of [] = refl
+length-hex_of (b ∷ rest) = omega only (length-hex_of rest)
+
+-- An id's length is 20 or 32.
+pub id-lengths : (h : HashKind) → (id_len h ≡ 20) ⊎ (id_len h ≡ 32)
+id-lengths Sha1 = inl refl
+id-lengths Sha256 = inr refl
 
 pub unhex-exact : (acc text r : List ℕ)
   → unhex_onto acc text ≡ Some r → (raw : List ℕ) × (r ≡ acc ++ raw) × (text ≡ hex_of raw)

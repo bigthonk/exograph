@@ -22,7 +22,8 @@ from std.List use append-nil, append_assoc
 pub from Rattle.exo_git_rt.crate.proofs.Ids use
     id-impl-Oid-from_bytes-returns-clause-exact, id-impl-Oid-from_bytes-returns-clause-complete,
     id-impl-Oid-from_hex_bytes-returns-clause-exact, id-impl-Oid-from_hex_bytes-returns-clause-complete,
-    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete
+    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete,
+    id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete
 pub from Rattle.exo_git_rt.crate.proofs.Loose use
     loose-cut-returns-then-data-wanted-clause-found, loose-cut-loop-i-preserved,
     loose-cut-returns-clause-missing, loose-parse_decimal-returns-clause-exact,

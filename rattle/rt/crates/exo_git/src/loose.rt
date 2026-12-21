@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::id::{Kind, Oid};
 
-/// A header is a kind, a space, a decimal size and a NUL: at most 4 + 1 + 20 + 1 bytes.
+/// A header is a kind, a space, a decimal size and a NUL: at most 6 + 1 + 20 + 1 bytes.
 const MAX_HEADER: usize = 32;
 
 /// The bytes before the first `wanted` and the bytes after it; `None` when there is none.

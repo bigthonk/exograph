@@ -4,17 +4,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Ids ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, None, Some, [], length, ◌++◌, ◌-◌, ◌≡◌
+from RattleGenerated.Prelude use List, None, Some, [], length, ◌*◌, ◌++◌, ◌-◌, ◌≡◌
 from native.List use drop, drop-replicate, replicate
 from std.Logic use inl, inr
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_git_rt.specs use IdOf, id_len, unhex_onto
-from Rattle.exo_git_rt.crate.proofs.Bytes use is-sha1, is-sha256, unhex-complete, unhex-exact
+from Rattle.exo_git_rt.crate.proofs.Bytes use
+    id-lengths, is-sha1, is-sha256, length-hex_of, unhex-complete, unhex-exact
 from Rattle.exo_git_rt.crate.needs use
     id-impl-Oid-from_bytes-returns-clause-exact-goal, id-impl-Oid-from_bytes-returns-clause-complete-goal,
     id-impl-Oid-from_hex_bytes-returns-clause-exact-goal,
     id-impl-Oid-from_hex_bytes-returns-clause-complete-goal,
-    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete-goal
+    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete-goal,
+    id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete-goal
 
 -- The copy fills the first `length raw` of the 32 zeros, and the length picks the hash.
 pub id-impl-Oid-from_bytes-returns-clause-exact {𝓁} : id-impl-Oid-from_bytes-returns-clause-exact-goal {𝓁}
@@ -85,3 +87,12 @@ id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete known raw o bytes ido
   let un : unhex_onto [] known.args.hex.now ≡ Some raw =
     ap (λ t. unhex_onto [] t) hex ∙ unhex-complete [] raw bytes in
   absurd (cc only (known.in-None.is, known.unhex.ensures.value, un))
+
+-- An id's hex has 40 or 64 digits, so the length check passes it.
+pub id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete {𝓁} : id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete-goal {𝓁}
+id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete known raw o bytes idof hex =
+  let n : length known.args.hex.now ≡ 2 * length raw = ap length hex ∙ length-hex_of raw in
+  elim (id-lengths o.kind) [
+    inl w ↦ absurd (known.if-len.is (omega only (known.len.ensures.value, n, idof.0, w)))
+  | inr w ↦ absurd (known.if-len-then-len.is (omega only (known.len-then-len.ensures.value, n, idof.0, w)))
+  ]

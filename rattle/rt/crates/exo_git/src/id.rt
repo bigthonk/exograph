@@ -198,6 +198,9 @@ impl Oid {
             → result ≡ Some o
         }
     {
+        if hex.len() != 2 * SHA1_LEN && hex.len() != 2 * SHA256_LEN {
+            return None;
+        }
         let raw = match unhex(hex) {
             Some(r) => r,
             None => return None,
