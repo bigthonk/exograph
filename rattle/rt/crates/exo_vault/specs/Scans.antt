@@ -13,7 +13,7 @@ from native.List use drop
 from std.Option use some, none
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
-from Rattle.exo_vault_rt.specs.Patterns use MarkerAt, byte, byte_is, holds_at, bytes_in, is_dec, date_len_of
+from Rattle.exo_vault_rt.specs.Patterns use MarkerAt, byte, byte_is, holds_at, bytes_in, is_dec, date_len_of, DateEnd
 from Rattle.exo_vault_rt.specs.Dates use parse_date
 from Rattle.exo_vault_rt.specs.Note use is_digit
 from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate, model-Stamp as Stamp
@@ -24,19 +24,25 @@ keep V (some v) _ = some v
 keep V none found = found
 
 -- Scanning `xs` from `pos`, with `found` kept so far, keeps `result` in the end. At
--- each start in turn: no match (`miss`), or a match that ends at `e`, read as `r`, whose
--- value `Pick` says is `v` (`hit`). Past the end the walk stops (`past`).
-pub data FindLast (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+-- each start in turn: no match (`miss`), or the match there, which ends at `e` and
+-- reads as `r`, whose value `Pick` says is `v` (`hit`). Past the end the walk stops
+-- (`past`). `Match pos e r` says the pattern matches from `pos` to `e`, read as `r`,
+-- given the marker at `pos`; each pattern here matches in at most one way at a start.
+pub data FindLast (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
     : ℕ → Option V → Option V → Type 0 where
-  past : (pos : ℕ) (found : Option V) → length xs < pos → FindLast R V marker xs M Pick pos found found
+  past : (pos : ℕ) (found : Option V) → length xs < pos → FindLast R V marker xs Match Pick pos found found
   miss : (pos : ℕ) (found result : Option V) → pos ≤ length xs
-      → ((MarkerAt xs pos marker → ⊥) ⊎ (M pos ≡ none))
-      → FindLast R V marker xs M Pick (pos + 1) found result
-      → FindLast R V marker xs M Pick pos found result
+      → ((MarkerAt xs pos marker → ⊥) ⊎ ((e : ℕ) (r : R) → Match pos e r → ⊥))
+      → FindLast R V marker xs Match Pick (pos + 1) found result
+      → FindLast R V marker xs Match Pick pos found result
   hit : (pos e : ℕ) (r : R) (v found result : Option V) → pos ≤ length xs → MarkerAt xs pos marker
-      → M pos ≡ some (e, r) → Pick r v
-      → FindLast R V marker xs M Pick e (keep V v found) result
-      → FindLast R V marker xs M Pick pos found result
+      → Match pos e r → Pick r v
+      → FindLast R V marker xs Match Pick e (keep V v found) result
+      → FindLast R V marker xs Match Pick pos found result
+
+-- A match read by a function of its start.
+abbrev pub Reads : (R : Type 0) → (ℕ → Option (ℕ × R)) → ℕ → ℕ → R → Type 0
+Reads R M pos e r = M pos ≡ some (e, r)
 
 -- ---- Runs: the greedy `[...]*`.
 
@@ -78,12 +84,12 @@ Trimmed place v =
 -- What `scan::last_unsourced` returns for `xs`.
 abbrev pub LastUnsourced : List ℕ → Option (List ℕ) → Type 0
 LastUnsourced xs result =
-    FindLast (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed 0 none result
+    FindLast (List ℕ) (List ℕ) unsourced_marker xs (Reads (List ℕ) (unsourced_rest xs)) Trimmed 0 none result
 
 -- The walk from `pos` with `found` kept.
 abbrev pub UnsourcedFrom : List ℕ → ℕ → Option (List ℕ) → Option (List ℕ) → Type 0
 UnsourcedFrom xs pos found result =
-    FindLast (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed pos found result
+    FindLast (List ℕ) (List ℕ) unsourced_marker xs (Reads (List ℕ) (unsourced_rest xs)) Trimmed pos found result
 
 -- A match's value is what it reads.
 abbrev pub Same : (V : Type 0) → Option V → Option V → Type 0
@@ -136,8 +142,78 @@ stamp_rest xs s =
     cond (holds_at is_name_start (byte xs (s + 4))) (stamp_after_name xs (s + 4) (run_end is_name_byte xs (s + 5))) none
 
 abbrev pub StampsFrom : List ℕ → ℕ → Option Stamp → Option Stamp → Type 0
-StampsFrom xs pos found result = FindLast (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos found result
+StampsFrom xs pos found result = FindLast (Option Stamp) Stamp by_marker xs (Reads (Option Stamp) (stamp_rest xs)) (Same Stamp) pos found result
 
 -- What `scan::last_stamp` returns for `xs`.
 abbrev pub LastStamp : List ℕ → Option Stamp → Type 0
 LastStamp xs result = StampsFrom xs 0 none result
+
+-- ---- `@effective(?::(DATE)\b|\[(DATE),[ \t]*(DATE)?\))`.
+
+-- `@effective`
+abbrev pub effective_marker : List ℕ
+effective_marker = 64 ∷ 101 ∷ 102 ∷ 102 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 118 ∷ 101 ∷ []
+
+-- `[ \t]`
+abbrev pub is_blank : ℕ → Bool
+is_blank c = eqb c 32 || eqb c 9
+
+-- The period from its start alone, when the start is a real date.
+abbrev pub open_period : Option NoteDate → Option (NoteDate × Option NoteDate)
+open_period None = None
+open_period (Some first) = Some (first, None)
+
+-- The period from its start and, when the second date has `n > 0` bytes, its end; none
+-- unless both dates are real ones.
+abbrev pub closed_period : Option NoteDate → ℕ → Option NoteDate → Option (NoteDate × Option NoteDate)
+closed_period None n last = None
+closed_period (Some first) zero last = Some (first, None)
+closed_period (Some first) (suc n) None = None
+closed_period (Some first) (suc n) (Some last) = Some (first, Some last)
+
+-- `(DATE)?\)` at `to`, with the first date at `from`, `n` bytes long.
+abbrev pub effective_close : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × Option (NoteDate × Option NoteDate))
+effective_close xs from n to =
+    cond (byte_is xs (to + date_len_of xs to) 41)
+      (some (to + date_len_of xs to + 1,
+        closed_period (parse_date (bytes_in xs from (from + n))) (date_len_of xs to)
+          (parse_date (bytes_in xs to (to + date_len_of xs to)))))
+      none
+
+-- `\[(DATE),[ \t]*(DATE)?\)` after the marker at `s`. No part gives anything back: a
+-- shorter DATE is followed by `-`, not `,` or `)`, no DATE is followed by a digit, and
+-- a blank given back would be followed by a blank, which is neither a digit nor `)`.
+abbrev pub effective_bracket : List ℕ → ℕ → Option (ℕ × Option (NoteDate × Option NoteDate))
+effective_bracket xs s =
+    cond (byte_is xs (s + 10) 91)
+      (cond (leb 4 (date_len_of xs (s + 11)))
+        (cond (byte_is xs (s + 11 + date_len_of xs (s + 11)) 44)
+          (effective_close xs (s + 11) (date_len_of xs (s + 11))
+            (run_end is_blank xs (s + 11 + date_len_of xs (s + 11) + 1)))
+          none)
+        none)
+      none
+
+-- `:(DATE)\b` after the marker at `s`, ending at `e` and read as `r`: the date is the
+-- longest DATE there that a boundary follows (the pattern gives parts back until one
+-- does).
+abbrev pub EffectiveColon : List ℕ → ℕ → ℕ → Option (NoteDate × Option NoteDate) → Type 0
+EffectiveColon xs s e r =
+    (n : ℕ) × (byte_is xs (s + 10) 58 ≡ true) × DateEnd xs (s + 11) n
+      × ((m : ℕ) → DateEnd xs (s + 11) m → m ≤ n) × (e ≡ s + 11 + n)
+      × (r ≡ open_period (parse_date (bytes_in xs (s + 11) (s + 11 + n))))
+
+-- What follows the marker at `s`: one of the two forms, which start with different
+-- bytes.
+abbrev pub EffectiveMatch : List ℕ → ℕ → ℕ → Option (NoteDate × Option NoteDate) → Type 0
+EffectiveMatch xs s e r =
+    EffectiveColon xs s e r ⊎ Reads (Option (NoteDate × Option NoteDate)) (effective_bracket xs) s e r
+
+abbrev pub EffectivesFrom : List ℕ → ℕ → Option (NoteDate × Option NoteDate) → Option (NoteDate × Option NoteDate) → Type 0
+EffectivesFrom xs pos found result =
+    FindLast (Option (NoteDate × Option NoteDate)) (NoteDate × Option NoteDate) effective_marker xs
+      (EffectiveMatch xs) (Same (NoteDate × Option NoteDate)) pos found result
+
+-- What `scan::last_effective` returns for `xs`.
+abbrev pub LastEffective : List ℕ → Option (NoteDate × Option NoteDate) → Type 0
+LastEffective xs result = EffectivesFrom xs 0 none result

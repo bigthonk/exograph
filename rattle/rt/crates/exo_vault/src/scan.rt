@@ -386,34 +386,37 @@ const EFFECTIVE: &[u8] = b"@effective";
 /// A period of validity: its start, and its exclusive end when it has one.
 pub(crate) type Effective = (NoteDate, Option<NoteDate>);
 
-/// The first offset at or after `at` that is not a space or a tab.
+/// `[ \t]`
+#[total]
+fn is_blank(b: u8) -> bool
+    ensures { result ≡ specs.is_blank b }
+{
+    b == b' ' || b == b'\t'
+}
+
+/// The first offset at or after `at` that is not a space or a tab (`[ \t]*`, taken
+/// whole).
 #[total]
 fn blanks_end(bytes: &[u8], at: usize) -> usize
     requires { at ≤ length bytes.now }
     ensures { (at ≤ result) × (result ≤ length bytes.now) }
+    ensures run { result ≡ specs.run_end specs.is_blank bytes.now at }
 {
-    let mut to = at;
-    loop {
-        match byte_at(bytes, to, 0) {
-            Some(b) => {
-                if b == b' ' || b == b'\t' {
-                    to += 1;
-                } else {
-                    break;
-                }
-            }
-            None => break,
-        }
+    let mut end = at;
+    while end < bytes.len() && is_blank(bytes[end]) {
+        end += 1;
     }
-    to
+    end
 }
 
 /// One match of the pattern at `start`, where the text holds `@effective`: its end,
-/// and the period when its dates are real ones.
+/// and the period when its dates are real ones (`specs.EffectiveMatch`).
 #[total]
 fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)>
     requires { start + 10 ≤ length text.now }
     ensures { (m : _) → result ≡ Some m → (start < m.0) × (m.0 ≤ length text.now) }
+    ensures some { (m : _) → result ≡ Some m → specs.EffectiveMatch text.now start m.0 m.1 }
+    ensures none { (e : ℕ) (r : _) → result ≡ None → specs.EffectiveMatch text.now start e r → ⊥ }
 {
     let bytes = text.as_bytes();
     let after = start + EFFECTIVE.len();
@@ -421,7 +424,7 @@ fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)>
     if marker == b':' {
         let from = after + 1;
         let len = date_then_boundary(text, from)?;
-        let period = match NoteDate::parse(part(text, from, from + len)) {
+        let period = match date_in(bytes, from, from + len) {
             Some(date) => Some((date, None)),
             None => None,
         };
@@ -441,13 +444,13 @@ fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)>
         return None;
     }
     let end = to + to_len + 1;
-    let period = match NoteDate::parse(part(text, from, from + from_len)) {
+    let period = match date_in(bytes, from, from + from_len) {
         None => None,
         Some(first) => {
             if to_len == 0 {
                 Some((first, None))
             } else {
-                match NoteDate::parse(part(text, to, to + to_len)) {
+                match date_in(bytes, to, to + to_len) {
                     Some(last) => Some((first, Some(last))),
                     None => None,
                 }
@@ -458,9 +461,11 @@ fn effective_at(text: &str, start: usize) -> Option<(usize, Option<Effective>)>
 }
 
 /// `@effective(?::(DATE)\b|\[(DATE),[ \t]*(DATE)?\))`: the last match in `text` whose
-/// dates are real ones.
+/// dates are real ones (`specs.LastEffective`).
 #[total]
-pub(crate) fn last_effective(text: &str) -> Option<Effective> {
+pub(crate) fn last_effective(text: &str) -> Option<Effective>
+    ensures { specs.LastEffective text.now result }
+{
     let bytes = text.as_bytes();
     let mut found = None;
     let mut pos = 0;

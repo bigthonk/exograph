@@ -6,7 +6,7 @@ from native.List use get_elem?, drop_of_length-le
 from std.Option use none, some
 from std.Path use subst
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.exo_vault_rt.specs use run_end, run_len, holds_at, MarkerAt, FindLast, past, miss, hit, keep
+from Rattle.exo_vault_rt.specs use run_end, run_len, holds_at, MarkerAt, FindLast, past, miss, hit, keep, Reads
 from std.Path use sym
 from native.List use drop
 from RattleGenerated.Prelude use ◌-◌
@@ -59,28 +59,28 @@ run_end-stop p xs i fails = elim (opt-cases (get_elem? xs i)) [
 -- ---- The walk of `FindLast`
 
 -- Starts with no marker at them are passed by.
-pub skip : (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+pub skip : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
   (k pos : ℕ) (found r : Option V) → pos + k ≤ length xs + 1
   → ((j : ℕ) → pos ≤ j → j < pos + k → MarkerAt xs j marker → ⊥)
-  → FindLast R V marker xs M Pick (pos + k) found r → FindLast R V marker xs M Pick pos found r
-skip R V marker xs M Pick zero pos found r le nomark later =
+  → FindLast R V marker xs Match Pick (pos + k) found r → FindLast R V marker xs Match Pick pos found r
+skip R V marker xs Match Pick zero pos found r le nomark later =
   let e : pos + 0 ≡ pos = omega in
-  subst (λ p. FindLast R V marker xs M Pick p found r) e later
-skip R V marker xs M Pick (suc k) pos found r le nomark later =
+  subst (λ p. FindLast R V marker xs Match Pick p found r) e later
+skip R V marker xs Match Pick (suc k) pos found r le nomark later =
   let e : pos + suc k ≡ (pos + 1) + k = omega in
-  let rest = skip R V marker xs M Pick k (pos + 1) found r (omega le) (λ j lo hi. nomark j (omega lo) (omega hi))
-    (subst (λ p. FindLast R V marker xs M Pick p found r) e later) in
+  let rest = skip R V marker xs Match Pick k (pos + 1) found r (omega le) (λ j lo hi. nomark j (omega lo) (omega hi))
+    (subst (λ p. FindLast R V marker xs Match Pick p found r) e later) in
   miss pos found r (omega le) (inl (nomark pos (omega) (omega))) rest
 
 -- When no start from `pos` on matches, the walk keeps what it has.
-pub to_end : (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+pub to_end : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
   (k pos : ℕ) (found : Option V) → length xs + 1 ≡ pos + k
-  → ((j : ℕ) → pos ≤ j → j ≤ length xs → (MarkerAt xs j marker → ⊥) ⊎ (M j ≡ none))
-  → FindLast R V marker xs M Pick pos found found
-to_end R V marker xs M Pick zero pos found e nomatch = past pos found (omega e)
-to_end R V marker xs M Pick (suc k) pos found e nomatch =
+  → ((j : ℕ) → pos ≤ j → j ≤ length xs → (MarkerAt xs j marker → ⊥) ⊎ ((e : ℕ) (r : R) → Match j e r → ⊥))
+  → FindLast R V marker xs Match Pick pos found found
+to_end R V marker xs Match Pick zero pos found e nomatch = past pos found (omega e)
+to_end R V marker xs Match Pick (suc k) pos found e nomatch =
   miss pos found found (omega e) (nomatch pos (omega) (omega e))
-    (to_end R V marker xs M Pick k (pos + 1) found (omega e) (λ j lo hi. nomatch j (omega lo) hi))
+    (to_end R V marker xs Match Pick k (pos + 1) found (omega e) (λ j lo hi. nomatch j (omega lo) hi))
 
 pub get-drop-at : (xs : List ℕ) (a k : ℕ) → get_elem? (drop a xs) k ≡ get_elem? xs (a + k)
 get-drop-at [] a k = grind
@@ -112,27 +112,27 @@ run_end-fails p xs a =
   grind (h, at)
 
 -- One turn of a `last_*` loop that found the marker at `s` and a match there.
-pub turn-hit : (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+pub turn-hit : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
   (pos s e : ℕ) (r : R) (v found result : Option V) → pos ≤ s → s ≤ length xs
   → ((j : ℕ) → pos ≤ j → j < s → MarkerAt xs j marker → ⊥)
-  → MarkerAt xs s marker → M s ≡ some (e, r) → Pick r v
-  → FindLast R V marker xs M Pick e (keep V v found) result → FindLast R V marker xs M Pick pos found result
-turn-hit R V marker xs M Pick pos s e r v found result le inside before mark read pick later =
+  → MarkerAt xs s marker → Match s e r → Pick r v
+  → FindLast R V marker xs Match Pick e (keep V v found) result → FindLast R V marker xs Match Pick pos found result
+turn-hit R V marker xs Match Pick pos s e r v found result le inside before mark read pick later =
   let to_s : pos + (s - pos) ≡ s = omega le in
-  skip R V marker xs M Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
-    (subst (λ p. FindLast R V marker xs M Pick p found result) (sym to_s)
+  skip R V marker xs Match Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
+    (subst (λ p. FindLast R V marker xs Match Pick p found result) (sym to_s)
       (hit s e r v found result inside mark read pick later))
 
 -- One turn that found the marker at `s` and no match there.
-pub turn-miss : (R V : Type 0) (marker xs : List ℕ) (M : ℕ → Option (ℕ × R)) (Pick : R → Option V → Type 0)
+pub turn-miss : (R V : Type 0) (marker xs : List ℕ) (Match : ℕ → ℕ → R → Type 0) (Pick : R → Option V → Type 0)
   (pos s : ℕ) (found result : Option V) → pos ≤ s → s ≤ length xs
   → ((j : ℕ) → pos ≤ j → j < s → MarkerAt xs j marker → ⊥)
-  → M s ≡ none
-  → FindLast R V marker xs M Pick (s + 1) found result → FindLast R V marker xs M Pick pos found result
-turn-miss R V marker xs M Pick pos s found result le inside before read later =
+  → ((e : ℕ) (r : R) → Match s e r → ⊥)
+  → FindLast R V marker xs Match Pick (s + 1) found result → FindLast R V marker xs Match Pick pos found result
+turn-miss R V marker xs Match Pick pos s found result le inside before read later =
   let to_s : pos + (s - pos) ≡ s = omega le in
-  skip R V marker xs M Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
-    (subst (λ p. FindLast R V marker xs M Pick p found result) (sym to_s)
+  skip R V marker xs Match Pick (s - pos) pos found result (omega (le, inside)) (λ j lo hi. before j lo (omega (hi, le)))
+    (subst (λ p. FindLast R V marker xs Match Pick p found result) (sym to_s)
       (miss s found result inside (inr read) later))
 
 -- `if v.is_some() { found = v }` keeps `keep v found`.
@@ -140,3 +140,7 @@ pub keep-when : (V : Type 0) (v found new : Option V) (b : Bool) → b ≡ elim 
   → (b ≡ true → new ≡ v) → (b ≡ false → new ≡ found) → new ≡ keep V v found
 keep-when V (some x) found new b is if_true if_false = if_true is
 keep-when V none found new b is if_true if_false = if_false is
+
+-- A function that reads nothing at a start reads no match there.
+pub reads-none : (R : Type 0) (M : ℕ → Option (ℕ × R)) (j : ℕ) → M j ≡ none → (e : ℕ) (r : R) → Reads R M j e r → ⊥
+reads-none R M j gone e r read = grind (gone, read)

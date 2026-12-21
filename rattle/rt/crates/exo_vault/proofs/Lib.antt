@@ -13,12 +13,13 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
 from Rattle.exo_vault_rt.crate.proofs.Scan use
-    inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases, turn-hit, turn-miss, keep-when
+    inside-some, run-end-unique, skip, to_end, run_end-passes, run_end-fails, opt-cases, turn-hit, turn-miss, keep-when,
+    reads-none
 from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, test_in
 from Rattle.exo_vault_rt.specs use
     unsourced_marker, unsourced_rest, not_close, Trimmed, UnsourcedFrom, LastUnsourced, FindLast, hit, keep,
-    TextRange, run_end, MarkerAt, by_marker, stamp_rest, Same, StampsFrom, LastStamp, is_digit, ascii_at, holds_at
+    TextRange, run_end, MarkerAt, Reads, by_marker, stamp_rest, Same, StampsFrom, LastStamp, is_digit, ascii_at, holds_at
 from Rattle.exo_vault_rt.types use model-Stamp as Stamp
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
@@ -29,7 +30,7 @@ from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe
 from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era, range_holds, ranges_below, is_ascii_word, is_word,
     RealDateEnd, CiteAt, DigitRun, WordEnd, dec_at, parse_date, bytes_in
 from Rattle.exo_vault_rt.types use word-RANGES
-from RattleGenerated.Prelude use true, cond, ltb, ℕ, ◌+◌, ◌≤◌, ◌<◌
+from RattleGenerated.Prelude use true, cond, ltb, ℕ, ◌+◌, ◌≤◌, ◌<◌, leb
 from Rattle.exo_vault_rt.specs use byte_is
 from Rattle.exo_vault_rt.crate.proofs.Word use ranges-mono, first-boundary, end-boundary, empty-no-first
 from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
@@ -47,7 +48,13 @@ from Rattle.exo_vault_rt.crate.needs use
     scan-citation_at-returns-then-eq-2-clause-matches-goal, scan-number_then_boundary-returns-clause-complete-goal,
     scan-real_date_then_boundary-returns-in_err-date_in-clause-complete-goal,
     scan-last_unsourced-loop-bytes-preserved-goal, scan-last_unsourced-returns-goal,
-    scan-stamp_at-ascii_text-id-requires-goal, scan-last_stamp-loop-bytes-preserved-goal, scan-last_stamp-returns-goal
+    scan-stamp_at-ascii_text-id-requires-goal, scan-last_stamp-loop-bytes-preserved-goal, scan-last_stamp-returns-goal,
+    scan-effective_at-returns-in_err-len-clause-none-goal, scan-effective_at-returns-then-marker-eq58-clause-some-goal,
+    scan-effective_at-returns-then-not-eq-2-clause-none-goal,
+    scan-last_effective-loop-bytes-preserved-goal, scan-last_effective-returns-goal
+from Rattle.exo_vault_rt.specs use
+    EffectiveMatch, EffectiveColon, effective_bracket, open_period, DateEnd, effective_marker, EffectivesFrom, LastEffective, date_len_of, is_blank
+from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate
 from native.List use length-append, get_elem?, take-length, take_of_length-le, length-drop, drop-length
 from std.Path use ap, sym, subst, refl, ◌∙◌
 from std.Option use some, none
@@ -349,7 +356,7 @@ scan-last_unsourced-loop-bytes-preserved known =
   ( grind (new_pos, c_lt, same)
   , inv.1
   , λ r later.
-      inv.2 r (skip (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed (s - pos) pos found r
+      inv.2 r (skip (List ℕ) (List ℕ) unsourced_marker xs (Reads (List ℕ) (unsourced_rest xs)) Trimmed (s - pos) pos found r
         (omega (fit.0, fit.1)) before (subst (λ p. UnsourcedFrom xs p found r) (sym to_s) (step r later)))
   )
 
@@ -366,8 +373,12 @@ scan-last_unsourced-returns known =
   let le : pos ≤ length xs = subst (λ ys. pos ≤ length ys) same inv.0 in
   let walk = λ (nomatch : (j : ℕ) → pos ≤ j → j ≤ length xs
         → (MarkerAt xs j unsourced_marker → ⊥) ⊎ (unsourced_rest xs j ≡ none)).
-    inv.2 found (to_end (List ℕ) (List ℕ) unsourced_marker xs (unsourced_rest xs) Trimmed
-      (length xs + 1 - pos) pos found (omega (le)) nomatch) in
+    inv.2 found (to_end (List ℕ) (List ℕ) unsourced_marker xs (Reads (List ℕ) (unsourced_rest xs)) Trimmed
+      (length xs + 1 - pos) pos found (omega (le))
+      (λ j lo hi. elim (nomatch j lo hi) [
+          inl nomark ↦ inl nomark
+        | inr gone ↦ inr (reads-none (List ℕ) (unsourced_rest xs) j gone)
+        ])) in
   elim known.after-loop-bytes.branch [
     inl way ↦ walk (λ j lo _. inl (λ m.
         known.find_bytes.ensures.none way.in-None.is (grind) j lo (subst (λ ys. MarkerAt ys j unsourced_marker) (sym same) m)))
@@ -445,7 +456,7 @@ scan-last_stamp-loop-bytes-preserved known =
       , λ r later.
           let later2 : StampsFrom xs m.0 (keep Stamp m.1 found) r =
             subst (λ f. StampsFrom xs m.0 f r) kept (subst (λ p. StampsFrom xs p known.match-stamp_at.found r) way.pos-is later) in
-          inv.2 r (turn-hit (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos s m.0 m.1 m.1 found r
+          inv.2 r (turn-hit (Option Stamp) Stamp by_marker xs (Reads (Option Stamp) (stamp_rest xs)) (Same Stamp) pos s m.0 m.1 m.1 found r
             fit.0 inside before mark read refl later2) )
   | inr way ↦
       let read : stamp_rest xs s ≡ none = known.stamp_at.ensures.none way.in-None-stamp_at.is in
@@ -455,8 +466,8 @@ scan-last_stamp-loop-bytes-preserved known =
           let later2 : StampsFrom xs (s + 1) found r =
             subst (λ f. StampsFrom xs (s + 1) f r) way.found-is
               (subst (λ p. StampsFrom xs p known.match-stamp_at.found r) (way.pos-is ∙ way.pos.is) later) in
-          inv.2 r (turn-miss (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp) pos s found r
-            fit.0 inside before read later2) )
+          inv.2 r (turn-miss (Option Stamp) Stamp by_marker xs (Reads (Option Stamp) (stamp_rest xs)) (Same Stamp) pos s found r
+            fit.0 inside before (reads-none (Option Stamp) (stamp_rest xs) s read) later2) )
   ]
 
 -- No marker from `pos` on: the walk keeps what it has.
@@ -467,7 +478,146 @@ scan-last_stamp-returns known =
   let inv = known.loop-bytes.invariant in
   let pos = known.loop-bytes.pos in
   let le : pos ≤ length xs = subst (λ ys. pos ≤ length ys) same inv.0 in
-  inv.2 known.loop-bytes.found (to_end (Option Stamp) Stamp by_marker xs (stamp_rest xs) (Same Stamp)
+  inv.2 known.loop-bytes.found (to_end (Option Stamp) Stamp by_marker xs (Reads (Option Stamp) (stamp_rest xs)) (Same Stamp)
     (length xs + 1 - pos) pos known.loop-bytes.found (omega (le))
     (λ j lo _. inl (λ m. known.find_bytes.ensures.none known.in-None.is (grind) j lo
       (subst (λ ys. MarkerAt ys j by_marker) (sym same) m))))
+
+-- ---- `scan::effective_at` and `scan::last_effective`
+
+-- After `@effective:`, no date that a boundary follows: no colon form, and the byte
+-- after the marker, a `:`, starts no bracket form.
+pub scan-effective_at-returns-in_err-len-clause-none {𝓁} : scan-effective_at-returns-in_err-len-clause-none-goal {𝓁}
+scan-effective_at-returns-in_err-len-clause-none known = λ e r _ m.
+  let xs = known.args.text.now in
+  let s = known.args.start in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let at_is : known.from.result ≡ s + 11 = grind (known.from.is, known.after.is, known.len.ensures.value) in
+  let colon : byte_is xs (s + 10) 58 ≡ true =
+    grind (known.byte_at-marker.ensures.byte, known.in_ok-marker.is, known.if-marker-eq58.is, same, known.after.is,
+      known.len.ensures.value) in
+  elim m [
+    inl c ↦ known.date_then_boundary-len.ensures.complete c.0
+        (subst (λ a. DateEnd xs a c.0) (sym at_is) c.2) known.in_err-len.is
+  | inr b ↦ grind (b, colon)
+  ]
+
+-- `@effective:` and the longest date that a boundary follows.
+pub scan-effective_at-returns-then-marker-eq58-clause-some {𝓁} : scan-effective_at-returns-then-marker-eq58-clause-some-goal {𝓁}
+scan-effective_at-returns-then-marker-eq58-clause-some known = λ m is.
+  let xs = known.args.text.now in
+  let s = known.args.start in
+  let n = known.in_ok-len.field-0 in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let at_is : known.from.result ≡ s + 11 = grind (known.from.is, known.after.is, known.len.ensures.value) in
+  let colon : byte_is xs (s + 10) 58 ≡ true =
+    grind (known.byte_at-marker.ensures.byte, known.in_ok-marker.is, known.if-marker-eq58.is, same, known.after.is,
+      known.len.ensures.value) in
+  let fit = known.date_then_boundary-len.ensures.value n known.in_ok-len.is in
+  let parsed : known.date_in.result ≡ parse_date (bytes_in xs (s + 11) (s + 11 + n)) =
+    grind (known.date_in.ensures.value (omega) (grind (fit.1, same)), same, at_is) in
+  let read : known.match-date_in.period ≡ open_period (parse_date (bytes_in xs (s + 11) (s + 11 + n))) =
+    elim known.match-date_in.branch [
+      inl way ↦ grind (way.period-is, way.in-Some.is, parsed)
+    | inr way ↦ grind (way.period-is, way.in-None.is, parsed)
+    ] in
+  let k : (known.from.result + n, known.match-date_in.period) ≡ m = cc in
+  subst (λ p. EffectiveMatch xs s p.0 p.1) k
+    (inl (n, colon, subst (λ a. DateEnd xs a n) at_is (known.date_then_boundary-len.ensures.matches n known.in_ok-len.is),
+      (λ j d. known.date_then_boundary-len.ensures.longest n j known.in_ok-len.is (subst (λ a. DateEnd xs a j) (sym at_is) d)),
+      omega (at_is), read))
+
+-- `@effective[DATE,` and blanks, then a DATE or none and no `)`: no bracket form, and a
+-- `[` starts no colon form.
+pub scan-effective_at-returns-then-not-eq-2-clause-none {𝓁} : scan-effective_at-returns-then-not-eq-2-clause-none-goal {𝓁}
+scan-effective_at-returns-then-not-eq-2-clause-none known = λ e r _ m.
+  let xs = known.args.text.now in
+  let s = known.args.start in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let at_is : known.from.result ≡ s + 11 = grind (known.from.is, known.after.is, known.len.ensures.value) in
+  let lbrack : byte_is xs (s + 10) 91 ≡ true =
+    grind (known.byte_at-marker.ensures.byte, known.in_ok-marker.is, known.if-marker-ne91.is, same, known.after.is,
+      known.len.ensures.value) in
+  let fl = known.date_len-from_len.result in
+  let fl_is : fl ≡ date_len_of xs (s + 11) = grind (known.date_len-from_len.ensures.exact, same, at_is) in
+  let to_is : known.blanks_end-to.result ≡ run_end is_blank xs (s + 11 + date_len_of xs (s + 11) + 1) =
+    grind (known.blanks_end-to.ensures.run, same, at_is, fl_is) in
+  let to = known.blanks_end-to.result in
+  let tl_is : known.date_len-to_len.result ≡ date_len_of xs to = grind (known.date_len-to_len.ensures.exact, same) in
+  let comma : byte_is xs (s + 11 + date_len_of xs (s + 11)) 44 ≡ true =
+    grind (known.eq.ensures.value, known.if-not-eq.is, known.byte_at.ensures.byte, same, at_is, fl_is) in
+  let wide : leb 4 (date_len_of xs (s + 11)) ≡ true =
+    elim known.date_len-from_len.ensures.value [
+      inl z ↦ absurd (known.if-from_len-eq0.is z)
+    | inr w ↦ grind (w, fl_is)
+    ] in
+  let no_close : byte_is xs (to + date_len_of xs to) 41 ≡ false =
+    grind (known.eq-2.ensures.value, known.if-not-eq-2.is, known.byte_at-2.ensures.byte, same, tl_is) in
+  let gone : effective_bracket xs s ≡ none =
+    grind only (lbrack, wide, comma, to_is, no_close) in
+  elim m [
+    inl c ↦ grind (c.1, lbrack)
+  | inr b ↦ grind (b, gone)
+  ]
+
+-- One turn: the walk passes the starts before the marker, then reads a period there or
+-- not.
+pub scan-last_effective-loop-bytes-preserved {𝓁} : scan-last_effective-loop-bytes-preserved-goal {𝓁}
+scan-last_effective-loop-bytes-preserved known =
+  let xs = known.args.text.now in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let found = known.loop-bytes.found in
+  let s = known.in-Some.field-0 in
+  let fit = known.find_bytes.ensures.value s known.in-Some.is in
+  let mark : MarkerAt xs s effective_marker =
+    subst (λ ys. MarkerAt ys s effective_marker) same (known.find_bytes.ensures.found s known.in-Some.is) in
+  let before : (j : ℕ) → pos ≤ j → j < s → MarkerAt xs j effective_marker → ⊥ =
+    λ j lo hi m. known.find_bytes.ensures.first s known.in-Some.is j lo hi
+      (subst (λ ys. MarkerAt ys j effective_marker) (sym same) m) in
+  let inside : s ≤ length xs = grind (fit.1, same) in
+  elim known.match-effective_at.branch [
+    inl way ↦
+      let m = way.in-Some-effective_at.field-0 in
+      let read : EffectiveMatch xs s m.0 m.1 = known.effective_at.ensures.some m way.in-Some-effective_at.is in
+      let bounds = known.effective_at.ensures.value m way.in-Some-effective_at.is in
+      let kept : known.match-effective_at.found ≡ keep (NoteDate × Option NoteDate) m.1 found =
+        way.found-is ∙ keep-when (NoteDate × Option NoteDate) m.1 found way.if-is_some.found way.is_some.result
+          way.is_some.ensures.value
+          (λ t. elim way.if-is_some.branch [ inl w ↦ w.found-is | inr w ↦ absurd (grind (t, w.if-is_some.is)) ])
+          (λ f. elim way.if-is_some.branch [ inl w ↦ absurd (grind (f, w.if-is_some.is)) | inr w ↦ w.found-is ]) in
+      ( grind (way.pos-is, bounds, same)
+      , inv.1
+      , λ r later.
+          let later2 : EffectivesFrom xs m.0 (keep (NoteDate × Option NoteDate) m.1 found) r =
+            subst (λ f. EffectivesFrom xs m.0 f r) kept
+              (subst (λ p. EffectivesFrom xs p known.match-effective_at.found r) way.pos-is later) in
+          inv.2 r (turn-hit (Option (NoteDate × Option NoteDate)) (NoteDate × Option NoteDate) effective_marker xs
+            (EffectiveMatch xs) (Same (NoteDate × Option NoteDate)) pos s m.0 m.1 m.1 found r
+            fit.0 inside before mark read refl later2) )
+  | inr way ↦
+      ( grind (way.pos-is, way.pos.is, fit.1, same)
+      , inv.1
+      , λ r later.
+          let later2 : EffectivesFrom xs (s + 1) found r =
+            subst (λ f. EffectivesFrom xs (s + 1) f r) way.found-is
+              (subst (λ p. EffectivesFrom xs p known.match-effective_at.found r) (way.pos-is ∙ way.pos.is) later) in
+          inv.2 r (turn-miss (Option (NoteDate × Option NoteDate)) (NoteDate × Option NoteDate) effective_marker xs
+            (EffectiveMatch xs) (Same (NoteDate × Option NoteDate)) pos s found r
+            fit.0 inside before (λ e v mm. known.effective_at.ensures.none e v way.in-None-effective_at.is mm) later2) )
+  ]
+
+-- No marker from `pos` on: the walk keeps what it has.
+pub scan-last_effective-returns {𝓁} : scan-last_effective-returns-goal {𝓁}
+scan-last_effective-returns known =
+  let xs = known.args.text.now in
+  let same : known.as_bytes-bytes.result.now ≡ xs = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-bytes.invariant in
+  let pos = known.loop-bytes.pos in
+  let le : pos ≤ length xs = subst (λ ys. pos ≤ length ys) same inv.0 in
+  inv.2 known.loop-bytes.found (to_end (Option (NoteDate × Option NoteDate)) (NoteDate × Option NoteDate)
+    effective_marker xs (EffectiveMatch xs) (Same (NoteDate × Option NoteDate))
+    (length xs + 1 - pos) pos known.loop-bytes.found (omega (le))
+    (λ j lo _. inl (λ m. known.find_bytes.ensures.none known.in-None.is (grind) j lo
+      (subst (λ ys. MarkerAt ys j effective_marker) (sym same) m))))
