@@ -106,9 +106,10 @@ impl Source for MemSource {
         match self.bytes.get(start..end) {
             Some(part) => {
                 buf.copy_from_slice(part);
-                // Counters for the tests, which never come near the top.
-                self.reads = self.reads.saturating_add(1);
-                self.bytes_read = self.bytes_read.saturating_add(buf.len() as u64);
+                // Counters for the tests. They wrap at the top, as the twin's `+=` does in
+                // a release build (a debug build of the twin panics there instead).
+                self.reads = self.reads.wrapping_add(1);
+                self.bytes_read = self.bytes_read.wrapping_add(buf.len() as u64);
                 Ok(())
             }
             None => Err(StoreError::Run(RunError::Truncated)),

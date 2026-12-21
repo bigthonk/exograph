@@ -159,7 +159,8 @@ and moving the tests out:
   invariant); `lookup`'s loop also stops at the end of `shadows`, which is the end of
   `runs`. `RunDir::run_count` saturates at zero; `first ≤ next` always holds (it is what
   `parse_current` checks, and `push` and `merge` keep it), but a type invariant would be
-  needed to say so. `MemSource`'s read counters (for the tests) saturate.
+  needed to say so. `MemSource`'s read counters (public, for the tests) wrap, as the
+  twin's `+=` does in a release build; a debug build of the twin panics there instead.
 - `index`: nothing beyond `Drop` derives.
 - `trigram`: the readers are `#[total]` with sizes `80 - depth`. The constructors
   (`literal`, `and`, `or`, `limited`) and anything that builds a query (`plan`'s parser,
