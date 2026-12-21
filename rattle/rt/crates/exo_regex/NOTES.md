@@ -37,7 +37,7 @@ so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` an
 | `src/ast.rt` | plain, `#[total]` helpers | the syntax tree's types |
 | `src/raise.rt` | plain, `#[total]` | `Error::new`, `with_aux`, `limit`, so that total code can build an error |
 | `src/show.rt` | Rust | `Debug` for `Hir` and `Look`, `PartialEq` for `Hir` and `Lowered`, written out as the derives would |
-| `src/{parse,error,tables}.rt` | Rust | the twin's files (without the three constructors) |
+| `src/{parse,error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
 | `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
@@ -80,12 +80,13 @@ Changes from the twin's code, none of them visible from outside:
   `0x10FFFF`). Derived `==` on `Flag` and `LiteralKind` became `flag_number` and
   `is_hex_byte` (a `match`), the comparison of two `ClassSet`s became `same_set` (the
   ranges, one by one), and `Hir::Empty` is matched rather than compared.
-- `Hir` and `Look` are `#[total]` types, so that total code can drop, clone and compare
-  them. A type with a derived `Debug` can't be one, so `show.rt` writes `Debug` out for
-  both; a derived `==` on `Hir` leaves goals about `Box` and `Vec`, so it writes
-  `PartialEq` out for `Hir` and for `Lowered`, which holds one (`Look` still derives
-  `PartialEq`, `Lowered` still derives `Debug`). Each is field by field as the derive is; the differential tests compare
-  the `Debug` text with the twin's.
+- `Hir` and `Look` are `#[total]` types, so that total code can drop and clone them, and
+  compare `Look`s. A type with a derived `Debug` can't be one, so `show.rt` writes
+  `Debug` out for both. A derived `==` on `Hir` leaves goals about `Box` and `Vec`, so
+  `show.rt` writes `PartialEq` out for `Hir` and for `Lowered`, which holds one; it is
+  dialect code, and total code does not compare trees (`Look` still derives
+  `PartialEq`, `Lowered` still derives `Debug`). Each is field by field as the derive
+  is; the differential tests compare the `Debug` text with the twin's.
 - `Error::new`, `with_aux` and `limit` moved from `error.rt` to `raise.rt`, plain and
   `#[total]`, so that the lowering and `with_config` can build errors; `ErrorInner` is
   `pub(crate)` for it. The error text is unchanged.
