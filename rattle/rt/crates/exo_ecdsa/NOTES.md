@@ -74,10 +74,11 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   `assoc c inv P Q R` is P + (Q + R) = (P + Q) + R for `Good` P, Q and R under the spec's
   `add`, in every case, with no hypothesis beyond `Inverts c` (proved). The proof works in
   the integers modulo p as a ring for the solver: `Fp.antt` makes the numbers below p
-  (`Fin p`) a `Ring`, its laws by congruences, and `e` maps the spec's `+`, `*` and
-  `sub_mod` to the ring's. A slope s through (x1, y1) and (x2, y2) satisfies R1,
-  s (x2 - x1) = y2 - y1, and R2, s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3: the chord's
-  slope by the curve's equations, the tangent's by its definition. `add-is` says that the
+  (`Fin p`) a `Ring`, its laws by congruences, and `E-add`, `E-mul` and `E-sub`
+  (`Assoc.antt`) take the spec's `+`, `*` and `sub_mod` to the ring's. A slope s through
+  (x1, y1) and (x2, y2) satisfies R1, s (x2 - x1) = y2 - y1, and R2,
+  s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3: the chord's slope by the curve's equations, the
+  tangent's by its definition. `add-is` says that the
   spec's sum of two points on the curve is the point at infinity when they are opposite
   (x2 = x1, y2 = -y1), and otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a
   slope that satisfies R1 and R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by`
@@ -120,7 +121,8 @@ in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
   that after each bit the accumulator and the doubled point represent the ladder state
   of the spec after as many steps, so the result represents `mul c k P`. The code
   computes u1 G and u2 Q separately and adds them, as the spec does, in place of the
-  twin's Shamir trick (which would need associativity to match the spec).
+  twin's Shamir trick (which would need associativity, now proved, and a proof of the
+  Shamir ladder against `mul`).
 - **Keys.** `decode` computes `key_of`: length and tag 04, both coordinates below p
   (exo_bignum_rt's `elem`), and the curve equation (`on_curve`, proved to compute the
   spec's `on_curve` from the Montgomery products, `on-curve-is`).
@@ -151,8 +153,9 @@ The proofs are not vacuous: one changed coefficient in a factor of `AssocIds.ant
 (`y-tangent-tangent`) is refused by the build, as is `assoc` given the wrong point's
 `Good`; during development a spec whose chord gave x3 = s^2 - 2 x1 (for s^2 - x1 - x2)
 was refused at `add-is`, and the solver refuses an identity that does not follow (an
-extra 1 in the curve equation of a sum). A certificate with a wrong witness (a = 4 for P-256's p,
-whose (p - 1) / 2 power is 1) is refused by the build, as is a certificate for 91; a false
+extra 1 in the curve equation of a sum). A certificate with a wrong witness (a = 4 for
+P-256's p, whose (p - 1) / 2 power is 1) is refused by the build, as is a certificate for
+91; a false
 `verdict` clause (`≡ true` for `≡ false`) is refused at every return point of
 `verify_raw`. Earlier, with a planted bug (on_curve computing 2x + y for 3x, or
 verify_raw multiplying G by u2 and Q by u1) the build refuses the proof at the step where
@@ -167,9 +170,10 @@ and were also checked alone with `antt check --no-cache`.
   refused for another digest, another key and flipped bits; truncation; (r, n - s);
   r and s out of range; bad keys; eight DER malformations; k G against OpenSSL; the
   special cases of addition), plus the constants and exo_bignum_rt's arithmetic by hand
-  modulo both curves' p and n, and associativity of the code's addition on 12 points
-  per curve (the point at infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and
-  their negations: all 1,728 triples, so that sums meet equal and opposite points).
+  modulo both curves' p and n, and associativity of the code's addition on 11 points
+  per curve (the point at infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and the
+  negations of the last five: all 1,331 triples, so that sums meet equal and opposite
+  points).
 - `src/differential.rt`: the same inputs give the same answers as the Rust twin
   (`//rust/crates/exo_ecdsa`): `verify` on every vector with each signature byte's
   bit 0 or bit 7 flipped, each digest byte's bit 6 flipped, and the digest at every
@@ -194,7 +198,8 @@ generic over the limb count, and u1 G and u2 Q are two ladders in place of one S
 
 - **One multiplication per scalar.** The twin computes u1 G + u2 Q with Shamir's trick;
   this crate computes u1 G and u2 Q by the spec's ladder and adds them, so that the code
-  matches the spec without associativity. The results are the same points (the
+  matches the spec step for step (Shamir's ladder would want a proof of its own against
+  `mul`, by associativity, now proved). The results are the same points (the
   differential tests compare every answer).
 - **`PublicKey` keeps the curve's context and the decoded point** in place of the
   encoding, so `verify_raw` has no `BadKey` case left (the twin decodes again and could,
@@ -216,8 +221,10 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 ## Rattle library gaps
 
 - **No ring or field solver for crates.** AnTT's `solver` library (`antt/lib/solver`)
-  is not among the libraries a crate's proofs can import. `proofs/Solver/` is a copy of
-  its 19 modules (2,840 lines, Apache-2.0, unchanged but for their module paths), which
+  has no target in `@rattle//antt`, so a crate's proofs cannot import it.
+  `proofs/Solver/` is a copy of the 19 of its modules that `ring`, `ideal` and
+  `combination` need (2,822 lines, Apache-2.0, unchanged but for their module paths;
+  `Poly.antt` is Mathlib's, modified by Anthropic, as its header says), which
   associativity needs; the polynomial identities of the Jacobian formulas were done
   before it, by `omega` (which multiplies products out into at most 64 monomials) in
   steps, with congruences modulo p by hand (`proofs/Cong.antt`). The copy would go if the
@@ -240,7 +247,7 @@ thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 1,00
 Specs are about 510 lines, proofs about 7,900 (of which `Kat.antt`, `Certs.antt` and
 `AssocIds.antt`, generated, are 920, 450 and 2,950; primality and Fermat are about 570,
 the reduction of `mul` to repeated addition 85, associativity 820 besides its generated
-identities, the hypothesis-free clauses 80), and the solver's copy 2,840.
+identities, the hypothesis-free clauses 80), and the solver's copy 2,840 (with its index).
 
 ## Files
 
@@ -271,7 +278,7 @@ identities, the hypothesis-free clauses 80), and the solver's copy 2,840.
 | `proofs/Slopes.antt` | The group law's small identities, in any commutative ring |
 | `proofs/AssocIds.antt` | The identities of associativity (generated) |
 | `proofs/Assoc.antt` | The spec's `add` in the ring; commutativity, negation, associativity; `assoc-on` |
-| `proofs/Solver.antt`, `Solver/` | A copy of AnTT's `solver` library (`ring`, `ideal`, `combination`) |
+| `proofs/Solver.antt`, `Solver/` | A copy of 19 modules of AnTT's `solver` library (`ring`, `ideal`, `combination`) |
 | `proofs/Verdict.antt` | The `verdict` and `repeated` clauses of `verify` and `verify_raw` |
 
 ## Regenerating `proofs/Certs.antt`
@@ -395,7 +402,7 @@ print("\n".join(out))
 
 ## Regenerating `proofs/AssocIds.antt`
 
-`proofs/AssocIds.antt` is written by the Python script below (`pip install python-flint`,
+`proofs/AssocIds.antt` is written by the Python script below (`pip install python-flint==0.9.0`,
 then `python3 -I gen_assoc.py > proofs/AssocIds.antt`). For each identity it divides the
 difference of the two sides by R2 of n (in x3) and then by R2 of l (in x2), both monic,
 asserts that nothing is left, and prints the quotients as the factors of `combination`.

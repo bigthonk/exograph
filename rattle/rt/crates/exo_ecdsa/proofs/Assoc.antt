@@ -26,7 +26,7 @@ from Rattle.exo_ecdsa_rt.crate.proofs.Fp use back, e, e-eq, e-val, ring
 from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use verifies-rep
 from Rattle.exo_ecdsa_rt.crate.proofs.Slopes use
     back-r1, back-r2, back-x, back-y, chord-r1, chord-r2, comm-r1, comm-r2, comm-x, comm-y, eq-of-sub, flip-inv,
-    neg-neg, neg-nd2, neg-on, neg-r1, neg-r2, neg-x, neg-y, opp-1, opp-2, opp-back, opp-neg, opp-sym, same-x,
+    neg-neg, neg-nd2, neg-on, neg-r1, neg-r2, neg-x, neg-y, opp-1, opp-2, opp-back, opp-neg, same-x,
     singular, sub-of, sum-zero, swap-inv, tan-nd, tan-r1, tan-r2, through-on, uniq-1, uniq-2, zero-opp
 from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Algebra use Ring
 from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, add, add_at, affine, base, coeff_b, double_at, infinity,

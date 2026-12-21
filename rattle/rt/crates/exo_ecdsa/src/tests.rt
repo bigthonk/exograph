@@ -334,8 +334,8 @@ fn addition_special_cases() {
 
 /// The group law that the code computes is associative, as `proofs/Assoc.antt` proves of
 /// the spec's: (a + b) + c and a + (b + c) are one point for a, b and c among the point at
-/// infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and their negations, so that the
-/// sums meet equal points, opposite points and the point at infinity.
+/// infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and the negations of all but the
+/// first, so that the sums meet equal points, opposite points and the point at infinity.
 #[test]
 #[partial]
 fn addition_is_associative() {
@@ -356,8 +356,8 @@ fn addition_is_associative() {
             }
         }
         assert!(!ctx.is_infinity(&q));
-        let mut points = Vec::new();
-        for a in [ctx.infinity(), g, two, three, kg, q] {
+        let mut points = vec![ctx.infinity()];
+        for a in [g, two, three, kg, q] {
             points.push(ctx.negate(&a));
             points.push(a);
         }
