@@ -1,0 +1,5 @@
+-- The definitions that the contracts of src/ use: the twins of startup, dispatch and
+-- the exit codes, in specs/Exograph.antt.
+
+pub mod Exograph
+pub from Exograph use *

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exograph_rt.crate.given use startup-text_args-given
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+
+-- What is converted, then what is left, is what came in.
+abbrev pub startup-text_args {𝓁} : startup-text_args-given {𝓁, _}
+startup-text_args = record {
+  loop-arg = λ now. now.texts ++ now.arg-iterator ≡ now.args.args;
+}

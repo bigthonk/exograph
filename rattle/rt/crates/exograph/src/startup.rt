@@ -1,0 +1,72 @@
+//! Startup: the arguments after the program name, and the same arguments as text.
+//!
+//! The Rust binary does both inside `exo_cli`: `run_process_with` skips the first of
+//! `std::env::args_os()`, and `run_main` calls `utf8_args` (`exo_cli/src/run.rs` and
+//! `src/args.rs`). Here each is a `#[total]` function with a contract.
+
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+ghost { from Rattle.exograph_rt.types use NotText, Routed };
+
+use std::ffi::OsString;
+
+use crate::dispatch::{Route, route};
+
+/// The arguments after the program name: `argv` without its first element, and nothing
+/// when `argv` is empty (a process started with no `argv[0]`).
+#[total]
+pub fn program_args(argv: Vec<OsString>) -> Vec<OsString>
+    ensures { result ≡ drop 1 argv }
+{
+    let mut args = argv;
+    if !args.is_empty() {
+        let _program = args.remove(0);
+    }
+    args
+}
+
+/// The arguments as text, or the first that is not valid UTF-8 (`--expires $'1\xff'`),
+/// which `crate::shell` answers as a usage error, as `exo_cli::utf8_args` does.
+#[total]
+pub fn text_args(args: Vec<OsString>) -> Result<Vec<String>, OsString>
+    ensures {
+        elim result [ Ok texts ↦ texts ≡ args | Err bad ↦ ¬ (IsUtf8 bad) ]
+    }
+{
+    let mut texts: Vec<String> = Vec::with_capacity(args.len());
+    for arg in args {
+        match arg.into_string() {
+            Ok(text) => texts.push(text),
+            Err(bad) => return Err(bad),
+        }
+    }
+    Ok(texts)
+}
+
+/// What startup and dispatch make of the process's arguments.
+#[derive(Drop, Debug)]
+pub enum Plan {
+    /// An argument after the program name that is not valid UTF-8: a usage error.
+    NotText(OsString),
+    /// The arguments after the program name, as text, and where they go.
+    Routed(Vec<String>, Route),
+}
+
+/// Startup and dispatch together: from the whole `argv` (program name first) to the
+/// route. Every `argv` gets exactly one plan, and this is what `main` runs.
+#[total]
+pub fn plan(argv: Vec<OsString>) -> Plan
+    ensures {
+        elim result [
+            NotText bad ↦ ¬ (IsUtf8 bad)
+          | Routed texts r ↦ (texts ≡ drop 1 argv) × (r ≡ specs.route texts)
+        ]
+    }
+{
+    match text_args(program_args(argv)) {
+        Err(bad) => Plan::NotText(bad),
+        Ok(texts) => {
+            let r = route(&texts);
+            Plan::Routed(texts, r)
+        }
+    }
+}

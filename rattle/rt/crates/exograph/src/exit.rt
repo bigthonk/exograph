@@ -1,0 +1,32 @@
+//! Exit codes: 0 for a command that worked, 1 for one that failed, 2 for a command line
+//! that cannot be read (`exo_cli::{EXIT_OK, EXIT_FAILED, EXIT_USAGE}`).
+
+use crate::dispatch::Answer;
+
+/// The exit code of a command that worked.
+pub const EXIT_OK: u8 = 0;
+/// The exit code of a command that failed.
+pub const EXIT_FAILED: u8 = 1;
+/// The exit code of a command line that could not be read.
+pub const EXIT_USAGE: u8 = 2;
+
+/// The exit code of a command line that this crate answers itself. `written` is whether
+/// its text reached standard output; a usage error writes only to standard error, whose
+/// failures change nothing, so it is 2 either way.
+#[total]
+pub fn answer_exit(answer: Answer, written: bool) -> u8
+    ensures { result ≡ specs.answer_exit answer written }
+    ensures usage { specs.is_usage answer ≡ true → result ≡ types.exit-EXIT_USAGE }
+    ensures answered { specs.is_usage answer ≡ false → result ≡ cond written types.exit-EXIT_OK types.exit-EXIT_FAILED }
+{
+    match answer {
+        Answer::Usage(_) => EXIT_USAGE,
+        Answer::Version | Answer::Help => {
+            if written {
+                EXIT_OK
+            } else {
+                EXIT_FAILED
+            }
+        }
+    }
+}

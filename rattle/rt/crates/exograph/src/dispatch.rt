@@ -1,0 +1,113 @@
+//! Argument dispatch: where the first words of a command line send it.
+//!
+//! This is the table at the top of `exo_cli::parse_args` (`exo_cli/src/args.rs`):
+//! `--version`/`-V`, `--help`/`-h`/`help`, the four commands, `credential` and its three
+//! subcommands, and the four usage errors those words can give. [`route`] decides it for
+//! every command line, and its contract says it returns what its twin
+//! `specs.route` gives (`specs/Exograph.antt`).
+
+/// A command that `exo_cli` runs: the first word, or `credential` and the second.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum Word {
+    Init,
+    Serve,
+    Sync,
+    Call,
+    CredentialIssue,
+    CredentialRevoke,
+    CredentialList,
+}
+
+/// Why the first words are not a command line. `crate::shell` prints the same message as
+/// `exo_cli::parse_args` gives for each.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum Problem {
+    /// No argument at all.
+    NoCommand,
+    /// A first word that is no command.
+    UnknownCommand,
+    /// `credential` and nothing after it.
+    CredentialNeedsSub,
+    /// `credential` and a second word that is no subcommand.
+    UnknownCredential,
+}
+
+/// A command line that this crate answers itself.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum Answer {
+    /// `--version` or `-V`.
+    Version,
+    /// `--help`, `-h` or `help`, or `credential --help` or `credential -h`.
+    Help,
+    /// A command line whose first words are not a command.
+    Usage(Problem),
+}
+
+/// Where a command line goes.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum Route {
+    /// Answered here.
+    Answer(Answer),
+    /// Handed to `exo_cli`, which reads the rest of the line.
+    Run(Word),
+}
+
+/// The route of `args`, the arguments after the program name.
+#[total]
+pub fn route(args: &[String]) -> Route
+    ensures { result ≡ specs.route args.now }
+{
+    if args.is_empty() {
+        return Route::Answer(Answer::Usage(Problem::NoCommand));
+    }
+    let first = args[0].as_str();
+    if first == "--version" || first == "-V" {
+        return Route::Answer(Answer::Version);
+    }
+    if first == "--help" || first == "-h" || first == "help" {
+        return Route::Answer(Answer::Help);
+    }
+    if first == "init" {
+        return Route::Run(Word::Init);
+    }
+    if first == "serve" {
+        return Route::Run(Word::Serve);
+    }
+    if first == "sync" {
+        return Route::Run(Word::Sync);
+    }
+    if first == "call" {
+        return Route::Run(Word::Call);
+    }
+    if first == "credential" {
+        if args.len() < 2 {
+            return Route::Answer(Answer::Usage(Problem::CredentialNeedsSub));
+        }
+        let sub = args[1].as_str();
+        if sub == "issue" {
+            return Route::Run(Word::CredentialIssue);
+        }
+        if sub == "revoke" {
+            return Route::Run(Word::CredentialRevoke);
+        }
+        if sub == "list" {
+            return Route::Run(Word::CredentialList);
+        }
+        if sub == "--help" || sub == "-h" {
+            return Route::Answer(Answer::Help);
+        }
+        return Route::Answer(Answer::Usage(Problem::UnknownCredential));
+    }
+    Route::Answer(Answer::Usage(Problem::UnknownCommand))
+}
+
+/// Dispatch reads at most the first two words: whatever follows them, the route is the
+/// same, and `exo_cli` alone reads the rest. A function that does nothing when it runs;
+/// its contract is the theorem, which the build checks.
+#[total]
+pub fn route_reads_two_words(first: &str, second: &str)
+    ensures {
+        (more : List (List ℕ)) → specs.route (first.now ∷ second.now ∷ more) ≡ specs.route (first.now ∷ second.now ∷ [])
+    }
+{
+}

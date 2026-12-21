@@ -1,0 +1,117 @@
+//! The IO around startup and dispatch: printing the answers this crate gives itself, and
+//! handing every command to `exo_cli` with `exo_tools` behind it.
+//!
+//! Each function here is `#[unconfined]`, since it writes to the process's streams or
+//! calls the Rust-dialect crates, which are unconfined. What it prints is what
+//! `exo_cli::run_main` prints for the same command line (`exo_cli/src/run.rs`); the
+//! differential tests (`src/tests.rs`, and the `exograph_rt_vs_rust` test, which runs
+//! both binaries) check that.
+
+use std::ffi::OsString;
+use std::io::Write;
+
+use crate::dispatch::{Answer, Problem, Route};
+use crate::exit::{EXIT_USAGE, answer_exit};
+use crate::startup::{Plan, plan};
+
+/// The whole program over the streams given: `argv` is the process's arguments, the
+/// program name first. Gives the exit code.
+#[unconfined]
+pub fn run<O: Write + Drop, E: Write + Drop>(argv: Vec<OsString>, out: &mut O, err: &mut E) -> u8 {
+    match plan(argv) {
+        Plan::NotText(bad) => {
+            let message = format!("{:?} is not valid UTF-8", bad.as_os_str().to_string_lossy());
+            print_usage(err, &message);
+            EXIT_USAGE
+        }
+        Plan::Routed(texts, Route::Answer(answer)) => answer_with(answer, &texts, out, err),
+        Plan::Routed(texts, Route::Run(_)) => delegate(texts, out, err),
+    }
+}
+
+/// Prints the answer to a command line that this crate answers itself; its exit code.
+#[unconfined]
+pub fn answer_with<O: Write + Drop, E: Write + Drop>(answer: Answer, args: &[String], out: &mut O, err: &mut E) -> u8 {
+    match answer {
+        Answer::Usage(problem) => {
+            print_usage(err, &usage_message(problem, args));
+            answer_exit(answer, false)
+        }
+        Answer::Version => {
+            let text = format!("exograph {}\n", exo_cli::VERSION);
+            let written = print_out(out, err, &text);
+            answer_exit(answer, written)
+        }
+        Answer::Help => {
+            let written = print_out(out, err, exo_cli::USAGE);
+            answer_exit(answer, written)
+        }
+    }
+}
+
+/// The message of a usage error, as `exo_cli::parse_args` words it.
+#[unconfined]
+pub fn usage_message(problem: Problem, args: &[String]) -> String {
+    match problem {
+        Problem::NoCommand => String::from("no command given"),
+        Problem::UnknownCommand => match args.first() {
+            Some(first) => format!("unknown command {:?}", first.as_str()),
+            None => String::from("no command given"),
+        },
+        Problem::CredentialNeedsSub => String::from("`credential` needs issue, revoke or list"),
+        Problem::UnknownCredential => match args.get(1) {
+            Some(sub) => format!("unknown credential command {:?}", sub.as_str()),
+            None => String::from("`credential` needs issue, revoke or list"),
+        },
+    }
+}
+
+/// A usage error on standard error, with the usage after it.
+#[unconfined]
+fn print_usage<E: Write + Drop>(err: &mut E, message: &str) {
+    print_err(err, &format!("exograph: {message}\n\n{}", exo_cli::USAGE));
+}
+
+/// Writes `text` to standard output and flushes it. When either fails, says so on
+/// standard error, as `exo_cli` does for a closed pipe, and gives `false`.
+#[unconfined]
+fn print_out<O: Write + Drop, E: Write + Drop>(out: &mut O, err: &mut E, text: &str) -> bool {
+    let failed = match out.write_all(text.as_bytes()) {
+        Ok(()) => match out.flush() {
+            Ok(()) => None,
+            Err(e) => Some(e),
+        },
+        Err(e) => Some(e),
+    };
+    match failed {
+        None => true,
+        Some(e) => {
+            print_err(err, &format!("exograph: could not write the output: {e}\n"));
+            false
+        }
+    }
+}
+
+/// A message that cannot be written is dropped; it changes neither what the command did
+/// nor its exit code.
+#[unconfined]
+fn print_err<E: Write + Drop>(err: &mut E, text: &str) {
+    let _ = err.write_all(text.as_bytes());
+    let _ = err.flush();
+}
+
+/// A command for `exo_cli`: the Rust binary's `run_process`, with this process's
+/// standard input and the streams given.
+#[unconfined]
+fn delegate<O: Write + Drop, E: Write + Drop>(texts: Vec<String>, out: &mut O, err: &mut E) -> u8 {
+    let mut args: Vec<OsString> = Vec::with_capacity(texts.len());
+    for text in texts {
+        args.push(OsString::from(text));
+    }
+    let platform = exo_cli::Platform {
+        tools: exo_tools::Source::new(),
+        runner: exo_cli::NoRunner,
+        shutdown: exo_cli::NoSignals,
+    };
+    exo_cli::run_main(args, exo_config::init::default_root(), platform, std::io::stdin(), out, err)
+}
