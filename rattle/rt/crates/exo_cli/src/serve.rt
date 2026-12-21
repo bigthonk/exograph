@@ -348,7 +348,7 @@ impl<S: ToolSource, L: Log> HttpServer<S, L> {
             None => {
                 let e = match failure {
                     Some(e) => e,
-                    None => std::io::Error::other("no address"),
+                    None => std::io::Error::other(crate::seam::NO_ADDRESS),
                 };
                 return Err(Error::io(crate::seam::listen_on(addr), e));
             }

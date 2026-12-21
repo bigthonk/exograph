@@ -11,14 +11,14 @@ depend on the proved crate `exo_json_rt`.
 |---|---|---|
 | `args.rt` | usage text, `Who`, `Command`, `parse_args`, `utf8_args`, `quote_debug`, and the message helpers | plain Rattle; every function `#[total]`; `parse_args` ensures `specs.Parses`; `quote_debug` ensures `specs.quote_debug` |
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
-| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `refused_json` and `add_server` are `#[total]`; the functions that look at the process, the file system or other programs, and `json_error_text`, are `#[unconfined]` |
+| `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `refused_json` and `add_server` are `#[total]`; the functions that look at the process, the file system or other programs, and `json_error_text`, are `#[unconfined]` |
 | `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
 | `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128 |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `command_exit`, `exit_code`, `after_command` | plain Rattle; every function `#[total]`; `exit_code` ensures 2 exactly when the command line could not be read |
 | `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report`, and the messages of `init` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
-| `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args`, `no_such_repository` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
-| `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
-| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody` |
+| `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args`, `no_such_repository`, `readable_order`, `refused_means_no_author` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
+| `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
+| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
 | `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs, `status`, `without_root`, `root_texts`, the log writer, the server refusals, `caller_of` and `credential_json` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
@@ -63,7 +63,7 @@ depend on the proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 59 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 60 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -230,7 +230,7 @@ depend on the proved crate `exo_json_rt`.
    `caller_flags` that let `--agent` win failed its contract, and with the contract
    removed failed the `caller_of` differential; a `credential_json` that swapped
    `expires` and `revoked` failed the differential and the ported credential test.
-11. **No module builds a message with `format!` any more.** The last messages of
+11. **Outside the tests, no module builds a message with `format!` any more.** The last messages of
    `init.rt` (`no_root_message`, `not_a_name`, `NO_LOGIN_NAME`, `not_listed`,
    `say_which_person`, `give_another_name`, `exists_already`, `may_not_act`), of
    `serve.rt` (`schemas_unreadable`, `service_stopped`, `listen_on`, `removed_line`,
@@ -250,6 +250,21 @@ depend on the proved crate `exo_json_rt`.
    `json_config_place`. A planted `may_not_act` with one space less failed the new
    test. A planted `serve_args` that put `--for` before `--as` failed six tests. A
    planted out-of-bounds index in `command_outcome` failed the build.
+   The small decisions left in the dialect moved too. `add_by_command` is the table of
+   the clients registered by a command of their own (the command, the words of
+   `mcp add`, where the client keeps the server), which `register` and `installed`
+   read. `refuses_arguments` ensures that `call` refuses its arguments exactly when the
+   tool is known and they are not an object. `answered_here` says that this crate
+   answers only `status` when the tool set does not, `refused_means_no_author` reads
+   `session_author`'s `refused` as no author, and `readable_order` sorts the readable
+   vaults. `CURRENT_DIRECTORY`, `FIND_THIS_PROGRAM` and `NO_ADDRESS` hold the last
+   literal texts. `differential_client_registration_matches_the_twin` compares
+   `Launch::serve`, `shell_line` and `command_args` with the twin's own functions on
+   48 launches, `command_outcome` on 14 answers (including bytes that are not UTF-8),
+   and `json_config_place` for each client on four systems, and checks the decisions.
+   A planted `refuses_arguments` that refused every non-object failed its contract.
+   As in item 9, the contracts prove that these functions return, and
+   `refuses_arguments`' answer; that each text equals the twin's is tested, not proved.
 
 ## Open goals
 
@@ -354,7 +369,7 @@ tests check it.
   known to be total. `quote_debug` writes the same escapes as the twin's `Debug` for a
   string: `\0`, `\t`, `\n`, `\r`, `\"`, `\\`, and `\u{…}` for a control or for a
   non-ASCII character that `char::is_escaped` names.
-- No module calls `format!`. The messages of `init`, the servers, `status` and the
+- No module outside the tests calls `format!`. The messages of `init`, the servers, `status` and the
   client registration are built with `push_str` in total functions, where the twin
   uses `format!`.
 - `run.rt` prints the twin's lines through `run_plan.rt`'s `push_str` builders, and
@@ -394,9 +409,12 @@ Nothing in `run_plan.rt` does IO. `run.rt` keeps `run_main`, `run_process`, the
 arguments and streams of the process, `open_root`, the clock, the credential store,
 `exo_access`'s access check and time format, `exo_json`'s parse of call arguments, the
 tool session, and `exo_write`'s sync. Those are the process and IO edge, or types of
-crates whose roots are `.rs` files. After the messages moved out, no dialect module
-builds a message or makes a decision that a plain module could hold: what is left in
-them reads or writes, or takes or gives a type of a crate whose root is `.rs`.
+crates whose roots are `.rs` files. Every message the commands give is built by a
+plain `#[total]` function. What is left in the dialect modules is IO, the conversions
+between the dialect values and `exo_json_rt`, the calls into the `.rs`-root crates,
+the field and key names those crates' error and value builders take (`"name"`,
+`"arguments"`, `"not_built"`), and small reads of dialect values, such as whether
+sync's report has `ok: true`.
 
 ## Library gaps
 
@@ -414,8 +432,8 @@ them reads or writes, or takes or gives a type of a crate whose root is `.rs`.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,451 |
-| Tests (`tests.rt` and `differential.rt`) | 2,997 |
+| Code (`src/*.rt` without tests) | 5,514 |
+| Tests (`tests.rt` and `differential.rt`) | 3,068 |
 | Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 
@@ -427,6 +445,6 @@ From `rattle/`, with a private output base, the shared disk cache, and
 
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.1 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 59 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 60 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

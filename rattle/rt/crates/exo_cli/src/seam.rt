@@ -250,3 +250,13 @@ pub fn stopping_line(name: &str) -> String {
     out.push_str(": stopping");
     out
 }
+
+/// Why nothing was bound when `--http` gave no address to try.
+pub const NO_ADDRESS: &str = "no address";
+
+/// Whether this crate answers the tool `name` when the session's tool set does not:
+/// only `status`. Every other name is [`not_built_message`].
+#[total]
+pub fn answered_here(name: &str) -> bool {
+    name == "status"
+}

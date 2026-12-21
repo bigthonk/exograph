@@ -389,3 +389,9 @@ pub fn may_not_act(agent: &str, person: &str, why: &str) -> String {
     out.push('"');
     out
 }
+
+/// What `init` could not do when the working directory cannot be read.
+pub const CURRENT_DIRECTORY: &str = "current directory";
+
+/// What `init` could not do when the path of this program cannot be read.
+pub const FIND_THIS_PROGRAM: &str = "find this program";

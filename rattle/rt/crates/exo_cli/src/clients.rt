@@ -298,32 +298,49 @@ impl Runner for NoRunner {
     }
 }
 
+/// How a client with a command of its own is registered with: the command, the words
+/// of `<command> mcp add` before the launch line, and where the client keeps the
+/// server. `None` for a client that keeps its servers in a JSON file.
+#[total]
+pub fn add_by_command(client: Client) -> Option<(&'static str, Vec<&'static str>, &'static str)> {
+    match client {
+        Client::ClaudeCode => {
+            let mut args = Vec::new();
+            args.push("mcp");
+            args.push("add");
+            args.push("--scope");
+            args.push("user");
+            args.push(SERVER_NAME);
+            args.push("--");
+            Some(("claude", args, "user scope"))
+        }
+        Client::Codex => {
+            let mut args = Vec::new();
+            args.push("mcp");
+            args.push("add");
+            args.push(SERVER_NAME);
+            args.push("--");
+            Some(("codex", args, "~/.codex/config.toml"))
+        }
+        Client::ClaudeDesktop | Client::Cursor => None,
+    }
+}
+
 /// Whether `client` is installed here.
 #[unconfined]
 pub fn installed(client: Client, env: &Env) -> bool {
-    match client {
-        Client::ClaudeCode => env.find_command("claude").is_some(),
-        Client::Codex => env.find_command("codex").is_some(),
-        Client::ClaudeDesktop | Client::Cursor => json_config_path(client, &env.home).is_some(),
+    match add_by_command(client) {
+        Some((command, _, _)) => env.find_command(command).is_some(),
+        None => json_config_path(client, &env.home).is_some(),
     }
 }
 
 /// Registers `launch` with `client`.
 #[unconfined]
 pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &mut R) -> Outcome {
-    match client {
-        Client::ClaudeCode => register_by_command(
-            env,
-            runner,
-            "claude",
-            &["mcp", "add", "--scope", "user", SERVER_NAME, "--"],
-            launch,
-            "user scope",
-        ),
-        Client::Codex => {
-            register_by_command(env, runner, "codex", &["mcp", "add", SERVER_NAME, "--"], launch, "~/.codex/config.toml")
-        }
-        Client::ClaudeDesktop | Client::Cursor => match json_config_path(client, &env.home) {
+    match add_by_command(client) {
+        Some((command, args, where_)) => register_by_command(env, runner, command, &args, launch, where_),
+        None => match json_config_path(client, &env.home) {
             Some(path) => register_in_json(&path, launch),
             None => Outcome::NotFound,
         },

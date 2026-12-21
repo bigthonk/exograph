@@ -152,15 +152,17 @@ fn call<S: ToolSource>(root: &OpenRoot, caller: Option<Caller>, tool: &str, args
     let set = source.open(&root.dir, &root.config);
     let mut tools = SessionTools::new(catalog, &root.dir, root.config.clone(), set);
     let empty = Map::new();
+    let is_object = match &args {
+        Value::Object(_) => true,
+        _ => false,
+    };
+    if run_plan::refuses_arguments(known, is_object) {
+        return Err(Failure::Command(ToolError::invalid("arguments", run_plan::NOT_AN_OBJECT)));
+    }
     let given = match &args {
         Value::Object(given) => given,
-        _ => {
-            if known {
-                return Err(Failure::Command(ToolError::invalid("arguments", run_plan::NOT_AN_OBJECT)));
-            }
-            // The unknown name is answered first, as the reference answers it.
-            &empty
-        }
+        // The unknown name is answered first, as the reference answers it.
+        _ => &empty,
     };
     let id = RequestId::Number(0);
     let context = CallContext { given, client: None, protocol_version: None, request_id: &id };

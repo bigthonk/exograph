@@ -54,11 +54,11 @@ impl InitEnv {
     pub fn from_process() -> Result<InitEnv> {
         let cwd = match std::env::current_dir() {
             Ok(cwd) => cwd,
-            Err(e) => return Err(Error::io("current directory".to_string(), e)),
+            Err(e) => return Err(Error::io(init_plan::CURRENT_DIRECTORY.to_string(), e)),
         };
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
-            Err(e) => return Err(Error::io("find this program".to_string(), e)),
+            Err(e) => return Err(Error::io(init_plan::FIND_THIS_PROGRAM.to_string(), e)),
         };
         Ok(InitEnv { clients: Env::from_process(), exe, cwd, login: exo_config::init::login_name() })
     }

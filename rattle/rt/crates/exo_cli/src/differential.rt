@@ -1267,14 +1267,85 @@ fn the_shell_messages_are_the_twins() {
             for verb in ["run", "read", "write"] {
                 assert!(crate::clients::could_not(verb, a, b) == format!("could not {verb} {a}: {b}"));
             }
-            let args = crate::clients::serve_args(a, b, a);
-            assert!(args == owned_list(&["serve", "--root", a, "--as", format!("agent:{b}").as_str(), "--for", format!("person:{a}").as_str()]));
+            let args = crate::clients::serve_args(a, b, "carol");
+            assert!(args == owned_list(&["serve", "--root", a, "--as", format!("agent:{b}").as_str(), "--for", "person:carol"]));
         }
     }
-    let people = owned_list(&["alice", "bob"]);
-    assert!(say_which_person("/r/exograph.toml", &people) == format!("say which person you are with --name: /r/exograph.toml names {}", people_names(&people)));
+    assert!(say_which_person("/r/exograph.toml", &owned_list(&["alice", "bob"])) == "say which person you are with --name: /r/exograph.toml names alice, bob");
+    assert!(say_which_person("/r/exograph.toml", &[]) == "say which person you are with --name: /r/exograph.toml names no person");
+    assert!(CURRENT_DIRECTORY == "current directory" && FIND_THIS_PROGRAM == "find this program" && NO_ADDRESS == "no address");
     assert!(NO_LOGIN_NAME == "no name could be made from your login name; give --name <name>");
     for n in [1usize, 9, 10, 12_345, usize::MAX] {
         assert!(removed_line(n) == format!("removed {n} expired exchanged credentials"));
     }
+}
+
+/// The launch line, the arguments of `<command> mcp add`, what its answer means, and
+/// where a JSON client keeps its servers, against the twin's own functions, and the
+/// small decisions `call`, the tool seam and `status` make.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_client_registration_matches_the_twin() {
+    use crate::clients::{self, Client};
+    let places = ["/usr/local/bin/exograph", "/home/a b/bin/exo'graph", "rel/exograph", "/é/\u{1b}"];
+    let mut compared = 0;
+    for exe in places {
+        for root in places {
+            for (agent, person) in [("claude-code", "alice"), ("x y", "o'brien"), ("", "")] {
+                let ours = clients::Launch::serve(std::path::Path::new(exe), std::path::Path::new(root), agent, person);
+                let theirs = exo_cli::clients::Launch::serve(std::path::Path::new(exe), std::path::Path::new(root), agent, person);
+                assert!(ours.command == theirs.command && ours.args == theirs.args);
+                assert!(ours.shell_line() == theirs.shell_line());
+                for words in [&["mcp", "add", "--scope", "user", "exograph", "--"][..], &["mcp", "add", "exograph", "--"][..], &[][..]] {
+                    assert!(clients::command_args(words, &ours) == exo_cli::clients::command_args(words, &theirs));
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared == 48);
+    let said = [
+        (true, "", ""),
+        (false, "", " MCP server exograph Already Exists in user config\n"),
+        (false, "ALREADY EXISTS", "ignored"),
+        (false, "", ""),
+        (false, " \n", " no such subcommand \n"),
+        (false, "\u{ff}bad\n", ""),
+        (false, "already  exists", ""),
+    ];
+    for (success, stdout, stderr) in said {
+        for (command, where_) in [("claude", "user scope"), ("codex", "~/.codex/config.toml")] {
+            let ours = clients::command_outcome(command, &clients::RunOutput { success, stdout: stdout.as_bytes().to_vec(), stderr: stderr.as_bytes().to_vec() }, where_);
+            let theirs = exo_cli::clients::command_outcome(command, &exo_cli::clients::RunOutput { success, stdout: stdout.as_bytes().to_vec(), stderr: stderr.as_bytes().to_vec() }, where_);
+            assert!(format!("{ours:?}") == format!("{theirs:?}"));
+        }
+    }
+    // Bytes that are not UTF-8 are read lossily by both.
+    let bad = clients::command_outcome("codex", &clients::RunOutput { success: false, stdout: Vec::new(), stderr: vec![0xff, b'x'] }, "w");
+    let twin_bad = exo_cli::clients::command_outcome("codex", &exo_cli::clients::RunOutput { success: false, stdout: Vec::new(), stderr: vec![0xff, b'x'] }, "w");
+    assert!(format!("{bad:?}") == format!("{twin_bad:?}") && format!("{bad:?}").contains('\u{fffd}'));
+    let pairs = [
+        (Client::ClaudeCode, exo_cli::Client::ClaudeCode),
+        (Client::ClaudeDesktop, exo_cli::Client::ClaudeDesktop),
+        (Client::Cursor, exo_cli::Client::Cursor),
+        (Client::Codex, exo_cli::Client::Codex),
+    ];
+    for (ours, theirs) in pairs {
+        for os in ["macos", "linux", "windows", ""] {
+            assert!(clients::json_config_place(ours, std::path::Path::new("/h"), os) == exo_cli::clients::json_config_place(theirs, std::path::Path::new("/h"), os));
+        }
+        // A client is registered by its command exactly when it keeps no JSON file.
+        assert!(clients::add_by_command(ours).is_some() == clients::json_config_place(ours, std::path::Path::new("/h"), "linux").is_none());
+    }
+    let (command, words, where_) = clients::add_by_command(Client::ClaudeCode).unwrap();
+    assert!(command == "claude" && words == vec!["mcp", "add", "--scope", "user", "exograph", "--"] && where_ == "user scope");
+    let (command, words, where_) = clients::add_by_command(Client::Codex).unwrap();
+    assert!(command == "codex" && words == vec!["mcp", "add", "exograph", "--"] && where_ == "~/.codex/config.toml");
+    // The decisions of `call`, the tool seam and `status`.
+    assert!(crate::run_plan::refuses_arguments(true, false));
+    assert!(!crate::run_plan::refuses_arguments(true, true) && !crate::run_plan::refuses_arguments(false, false) && !crate::run_plan::refuses_arguments(false, true));
+    assert!(crate::seam::answered_here("status") && !crate::seam::answered_here("Status") && !crate::seam::answered_here("search"));
+    assert!(crate::status_plan::refused_means_no_author("refused") && !crate::status_plan::refused_means_no_author("not_found"));
+    assert!(crate::status_plan::readable_order(owned_list(&["team-b", "person-a", "team-a", "person-a"])) == owned_list(&["person-a", "person-a", "team-a", "team-b"]));
 }
