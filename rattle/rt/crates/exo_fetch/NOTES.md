@@ -45,11 +45,12 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
 - `choose_listed`, `sound`: on `Ok`, every such ref had a name git takes
   (`specs.safe_name`, the twin of `exo_git::is_safe_ref_name`) and a well-formed id
   (`specs.is_oid`), and a detached HEAD a well-formed id (`specs.all_sound`).
-- `choose_listed`, `refused`: on `Err`, either `all_sound` is false, or the refusal is
-  `Twice` and the wanted refs' names are not distinct (`¬ specs.distinct (specs.wanted
-  tracked listed)`, `distinct` being `Nodup` of the names). So a listing is refused only
-  for a bad name, a bad id or a name that really comes twice, and a sound listing with
-  distinct names is always taken (`proofs/Lib.antt`, `twice-not-distinct`).
+- `choose_listed`, `refused` and `twice`: on `Err`, either `all_sound` is false or the
+  refusal is `Twice`; and a `Twice` refusal means the wanted refs' names are not distinct
+  (`¬ specs.distinct (specs.wanted tracked listed)`, `distinct` being `Nodup` of the
+  names). So a listing is refused only for a bad name, a bad id or a name that really
+  comes twice, and a sound listing with distinct names is always taken (`proofs/Lib.antt`,
+  `twice-not-distinct`).
 - `choose_listed`, `head`: on `Ok`, `(head, head_unborn, head_detached)` is
   `specs.heads_of listed`, what the listing's HEAD entries say in turn.
 - `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names (the list is
@@ -156,9 +157,9 @@ the build fail.
 
 `bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: 17 passed.
 
-- 8 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
-  of refs, `packed-refs`, foreign entries, links and deep refs), plus `merge_count` and
-  the HEAD and leftover checks.
+- 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
+  of refs, `packed-refs`, foreign entries, links and deep refs), and 2 added: `merge_count`
+  and the HEAD text and clone leftover checks.
 - 9 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git`; 3,000 generated listings through both `choose`
@@ -187,7 +188,7 @@ The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules 
 
 ## Size
 
-The crate is about 1,900 lines of library `.rt` (1,550 without comments or blank
-lines), 240 of spec, 310 of proof and 1,800 of tests. The library is above the thousand
+The crate is 1,890 lines of library `.rt` (1,532 without comments or blank lines), 236
+of spec, 311 of proof and 1,779 of tests (counted at the second review). The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

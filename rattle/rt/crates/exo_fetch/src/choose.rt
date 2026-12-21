@@ -55,8 +55,8 @@ pub enum Refusal {
 /// None is lost and none is invented. Every such ref had a name git takes and a
 /// well-formed id, and HEAD is what the listing says (`specs.heads_of`). A listing is
 /// refused only when one of those checks fails (`all_sound`) or two of the wanted refs
-/// have the same name (`specs.distinct` fails): so a sound listing with distinct names
-/// is always taken.
+/// have the same name (`Twice`, which comes only when `specs.distinct` fails): so a sound
+/// listing with distinct names is always taken.
 pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Refusal>
     ensures exact {
         (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now listed.now) w.refs
@@ -70,8 +70,11 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
     }
     ensures refused {
         (e : types.choose-Refusal) → result ≡ Err e →
-          (specs.all_sound tracked.now listed.now ≡ false)
-          ⊎ ((name : List ℕ) × (e ≡ types.Twice name) × ¬ (specs.distinct (specs.wanted tracked.now listed.now)))
+          (specs.all_sound tracked.now listed.now ≡ false) ⊎ ((name : List ℕ) × (e ≡ types.Twice name))
+    }
+    ensures twice {
+        (name : List ℕ) → result ≡ Err (types.Twice name) →
+          ¬ (specs.distinct (specs.wanted tracked.now listed.now))
     }
     ensures apart {
         (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →

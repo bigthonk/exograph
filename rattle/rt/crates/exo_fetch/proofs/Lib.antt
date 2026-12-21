@@ -7,7 +7,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
-    choose-choose_listed-returns-then-same-clause-refused-goal,
+    choose-choose_listed-returns-then-same-clause-twice-goal,
     update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
     repack-merge_count-returns-goal
 from Rattle.exo_fetch_rt.specs use distinct, fit, id_of, name_of, same, sum, wanted
@@ -97,11 +97,11 @@ choose-choose_listed-returns-clause-apart known w k x y ok at_k at_next =
     grind (bound, same_refs, known.twice-test.is, known.len.ensures.value) in
   inv.3 k x y checked (grind (at_k, same_refs)) (grind (at_next, same_refs))
 
--- A name comes twice: the two sorted neighbours are a permutation of the wanted refs, so
--- the wanted names are not distinct.
-pub choose-choose_listed-returns-then-same-clause-refused {𝓁} :
-    choose-choose_listed-returns-then-same-clause-refused-goal {𝓁}
-choose-choose_listed-returns-then-same-clause-refused known e failed =
+-- A name comes twice: two sorted neighbours have the same name, and the sorted refs are a
+-- permutation of the wanted refs, so the wanted names are not distinct.
+pub choose-choose_listed-returns-then-same-clause-twice {𝓁} :
+    choose-choose_listed-returns-then-same-clause-twice-goal {𝓁}
+choose-choose_listed-returns-then-same-clause-twice known _ _ =
   let inv = known.twice.invariant in
   let refs = known.borrow-deref_mut.new in
   let prev : get_elem? refs (known.twice.i - 1) ≡ Some known.element-value.value =
@@ -113,10 +113,8 @@ choose-choose_listed-returns-then-same-clause-refused known e failed =
            known.as_bytes-3.ensures.same) in
   let moved : Perm (map name_of (wanted known.args.tracked.now known.args.listed.now)) (map name_of refs) =
     Perm.map name_of inv.1 in
-  let not_distinct : ¬ (distinct (wanted known.args.tracked.now known.args.listed.now)) =
-    λ d. twice-not-distinct refs (known.twice.i - 1) known.element-value.value known.element-value-2.value
-           prev here named (Perm.nodup moved d) in
-  inr (known.clone-then-same.result, grind failed, not_distinct)
+  λ d. twice-not-distinct refs (known.twice.i - 1) known.element-value.value known.element-value-2.value
+         prev here named (Perm.nodup moved d)
 
 -- The refs written are the chosen ones with their peeled ids filled in, and peeling
 -- leaves every name and id as it was: so their names and ids are a permutation of
