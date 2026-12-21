@@ -95,7 +95,8 @@ impl Rng {
 fn same_error(a: &Error, b: &exo_git::Error) -> bool {
     match (a, b) {
         (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => *x == y.as_str(),
-        (Error::TooLarge(x), exo_git::Error::TooLarge(y)) => *x == y.as_str(),
+        (Error::TooLarge(x), exo_git::Error::TooLarge(y)) => x.as_str() == y.as_str(),
+        (Error::Unsupported(x), exo_git::Error::Unsupported(y)) => x.as_str() == y.as_str(),
         _ => false,
     }
 }
@@ -674,6 +675,178 @@ fn refs_match_the_twin() {
         let base = bases[rng.below(bases.len() as u64) as usize].as_bytes();
         let v = rng.mutate(base, alphabet);
         check_refs(&v);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn packs_and_indexes_match_the_twin() {
+    let pack = crate::fixtures::bytes(crate::fixtures::PACK);
+    let idx = crate::fixtures::bytes(crate::fixtures::IDX);
+    check_pack_header(&pack);
+    for cut in 0..pack.len().min(64) {
+        check_pack_header(&pack[..cut]);
+        check_entry_header(&pack[cut..], HashKind::Sha1);
+    }
+    check_index(&idx, HashKind::Sha1);
+    check_index(&idx, HashKind::Sha256);
+    for cut in 0..idx.len() {
+        if cut % 17 == 0 || cut < 16 || cut + 8 > idx.len() {
+            check_index(&idx[..cut], HashKind::Sha1);
+        }
+    }
+    let mut rng = Rng { state: 0x0bad_f00d_1234_5678 };
+    let alphabet = b"PACK\xfftOc\x00\x02\x03\x80\x7f";
+    for _ in 0..4_000 {
+        let v = rng.mutate(&pack, alphabet);
+        check_pack_header(&v);
+        if !v.is_empty() {
+            check_entry_header(&v, HashKind::Sha1);
+            check_entry_header(&v, HashKind::Sha256);
+        }
+        check_delta(&v, &v, 1 << 16);
+    }
+    for _ in 0..2_000 {
+        let v = rng.mutate(&idx, alphabet);
+        check_index(&v, HashKind::Sha1);
+    }
+    // Hand-written headers and deltas, including the twin's unit cases.
+    for bytes in [
+        &b"PACK\0\0\0\x02\0\0\x01\x02"[..],
+        b"PACK\0\0\0\x04\0\0\0\0",
+        b"KCAP\0\0\0\x02\0\0\0\0",
+        b"PACK\0\0\0\x02\0\0\0",
+        &[0x35],
+        &[0x95, 0x0a, 0xff],
+        &[0x65, 0x7f],
+        &[0x75, 1, 2, 3],
+    ] {
+        check_pack_header(bytes);
+        check_entry_header(bytes, HashKind::Sha1);
+    }
+    let base = b"the quick brown fox jumps over the lazy dog";
+    let good = {
+        let mut d = vec![43, 22, 0x91, 4, 5];
+        d.extend_from_slice(&[4, b' ', b'r', b'e', b'd']);
+        d
+    };
+    check_delta(base, &good, 100);
+    check_delta(base, &good, 21);
+    check_delta(base, &[43, 3, 0], 100);
+    check_delta(base, &[43, 3, 0x91], 100);
+    let mut huge = vec![43];
+    huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f]);
+    check_delta(base, &huge, 1 << 30);
+}
+
+#[partial]
+#[unconfined]
+fn twin_hash(hash: HashKind) -> exo_git::HashKind {
+    match hash {
+        HashKind::Sha1 => exo_git::HashKind::Sha1,
+        HashKind::Sha256 => exo_git::HashKind::Sha256,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_pack_header(buf: &[u8]) {
+    match (parse_pack_header(buf), exo_git::parse_pack_header(buf)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "pack header {buf:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "pack header {buf:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("pack header {buf:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_entry(a: &EntryHeader, b: &exo_git::EntryHeader) -> bool {
+    if a.size != b.size || a.header_len != b.header_len {
+        return false;
+    }
+    match (a.kind, b.kind) {
+        (EntryKind::Base(x), exo_git::EntryKind::Base(y)) => same_kind(x, y),
+        (EntryKind::OfsDelta { distance: x }, exo_git::EntryKind::OfsDelta { distance: y }) => x == y,
+        (EntryKind::RefDelta { base: x }, exo_git::EntryKind::RefDelta { base: y }) => same_oid(&x, &y),
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_entry_header(buf: &[u8], hash: HashKind) {
+    match (parse_entry_header(buf, hash), exo_git::parse_entry_header(buf, twin_hash(hash))) {
+        (Ok(a), Ok(b)) => assert!(same_entry(&a, &b), "entry {buf:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "entry {buf:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("entry {buf:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_delta(base: &[u8], delta: &[u8], max: u64) {
+    match (delta_sizes(delta), exo_git::delta_sizes(delta)) {
+        (Ok(a), Ok(b)) => assert!(
+            a.base == b.base && a.result == b.result && a.header_len == b.header_len,
+            "delta sizes {delta:?}"
+        ),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "delta sizes {delta:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("delta sizes {delta:?}: {a:?} vs {b:?}"),
+    }
+    match (apply_delta(base, delta, max), exo_git::apply_delta(base, delta, max)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "apply_delta {delta:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "apply_delta {delta:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("apply_delta {delta:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_index(bytes: &[u8], hash: HashKind) {
+    match (Index::parse(bytes.to_vec(), hash), exo_git::Index::parse(bytes.to_vec(), twin_hash(hash))) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.count(), b.count(), "index count");
+            assert_eq!(a.hash().name(), b.hash().name(), "index hash");
+            assert_eq!(a.pack_checksum(), b.pack_checksum(), "pack checksum");
+            let n = a.count();
+            for i in 0..n + 2 {
+                assert_eq!(a.oid_at(i).map(|id| id.to_hex()), b.oid_at(i).map(|id| id.to_hex()), "oid_at {i}");
+                assert_eq!(a.crc_at(i), b.crc_at(i), "crc_at {i}");
+                match (a.offset_at(i), b.offset_at(i)) {
+                    (Ok(x), Ok(y)) => assert_eq!(x, y, "offset_at {i}"),
+                    (Err(x), Err(y)) => assert!(same_error(&x, &y), "offset_at {i}: {x:?} vs {y:?}"),
+                    (x, y) => panic!("offset_at {i}: {x:?} vs {y:?}"),
+                }
+            }
+            for i in 0..n {
+                if let Some(id) = a.oid_at(i) {
+                    let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+                    assert_eq!(a.find(&id), b.find(&twin), "find {}", id.to_hex());
+                }
+            }
+            for end in [0u64, 12, 821, 849, 10_000] {
+                match (a.sorted_offsets(end), b.sorted_offsets(end)) {
+                    (Ok(x), Ok(y)) => assert_eq!(x, y, "sorted_offsets {end}"),
+                    (Err(x), Err(y)) => assert!(same_error(&x, &y), "sorted_offsets {end}"),
+                    (x, y) => panic!("sorted_offsets {end}: {x:?} vs {y:?}"),
+                }
+            }
+            for hex in ["f045", "f046", "0000", "ffff", "4329d"] {
+                let p = Prefix::from_hex(hex).unwrap();
+                let q = exo_git::Prefix::from_hex(hex).unwrap();
+                let mut left = Vec::new();
+                let mut right = Vec::new();
+                a.find_prefix(&p, &mut left, 8);
+                b.find_prefix(&q, &mut right, 8);
+                assert_eq!(left.len(), right.len(), "find_prefix {hex}");
+                for (x, y) in left.iter().zip(right.iter()) {
+                    assert!(same_oid(x, y), "find_prefix {hex}");
+                }
+            }
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "index parse: {a:?} vs {b:?}"),
+        (a, b) => panic!("index parse: {:?} vs {:?}", a.as_ref().err(), b.as_ref().err()),
     }
 }
 

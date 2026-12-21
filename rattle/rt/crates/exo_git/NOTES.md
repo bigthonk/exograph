@@ -2,24 +2,25 @@
 
 The native Rattle rewrite of the git object model of `//rust/crates/exo_git` (issue #10):
 object ids and abbreviations, loose object headers, commits, tags, signatures, trees, ref
-files, `packed-refs` and ref names, written in plain Rattle (`.rt`) with contracts, AnTT
-specs and proofs. Its crate and Bazel target are `exo_git_rt`, so that its differential
-tests can link the Rust twin beside it. It depends on `//rust/crates/exo_hash` (SHA-1) and
-`//rust/crates/exo_inflate` (zlib), never on another stream's `rt` crate.
+files, `packed-refs` and ref names, the pack index and the pack parsers, written in plain
+Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
+`exo_git_rt`, so that its differential tests can link the Rust twin beside it. It depends
+on `//rust/crates/exo_hash` (SHA-1) and `//rust/crates/exo_inflate` (zlib), never on
+another stream's `rt` crate.
 
 ## Scope
 
-The twin is 3,800 lines without tests. Its `NOTES.md` ("Where to split") names three pure
-layers that hold everything worth proving and no IO: ids, the pack parsers, and objects and
-refs. This crate ports the ids and the objects and refs (the twin's `error.rs`, `id.rs`,
-`loose.rs`, `object.rs`, `refs.rs`), the sorted view of a tree that its diffs walk (`by_name`
-in `walk.rs`), and the two steps of reading a loose object that call the sibling crates
-(`hash_object`, and the inflation in `Odb::read_loose`).
+The twin's `NOTES.md` ("Where to split") names the pure layers that hold everything worth
+proving and no IO. This crate ports the ids, the objects and refs (the twin's `error.rs`,
+`id.rs`, `loose.rs`, `object.rs`, `refs.rs`), the sorted view of a tree that its diffs walk
+(`by_name` in `walk.rs`), the two steps of reading a loose object that call the sibling
+crates (`hash_object`, and the inflation in `Odb::read_loose`), and the pack index and pack
+parsers (`index.rs`, `pack.rs`).
 
-Not ported, and still in the twin: the pack index and pack parsers (`index.rs`, `pack.rs`),
-the object database and file reads (`io.rs`, `odb.rs`), repository discovery, refs on disk
-and revisions (`repo.rs`, `refstore.rs`, `rev.rs`) and the walks (`walk.rs`, apart from
-`by_name`). They are IO or sit on IO; the pack parsers are the next pure layer to port.
+Not ported, and still in the twin: the object database and file reads (`io.rs`, `odb.rs`),
+repository discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`) and
+the walks (`walk.rs`, apart from `by_name`). They are IO or sit on IO. This is the second
+pull request of the stream; the next ones port those layers.
 
 ## What is proved
 
@@ -34,7 +35,9 @@ or an axiom.
   `parse_commit`, `parse_tag`, `parse_signature` (with its `i64` time and `i32` zone),
   `parse_tree`, `parse_ref_file`, `parse_packed_refs`, `Oid::from_hex_bytes`,
   `Oid::from_bytes`, `Prefix::from_hex`, `Prefix::cmp_id`, `Prefix::matches`, `to_hex`,
-  `loose_path`, `is_safe_ref_name`, `ref_candidates`, `by_name`, `compare_names`.
+  `loose_path`, `is_safe_ref_name`, `ref_candidates`, `by_name`, `compare_names`,
+  `parse_pack_header`, `parse_entry_header`, `delta_sizes`, `apply_delta`, `Index::parse`
+  and every `Index` accessor.
 - **Bounded output.** Each parser's `bounded` clause ties what it returns to the size of its
   input:
   - `parse_loose_header`: the header is 1 to 32 bytes long and within the input.
@@ -54,6 +57,14 @@ or an axiom.
   - `parse_ref_file`: a symbolic ref's name is no longer than the file.
   - `parse_packed_refs`: at most one ref per byte.
   - `Oid::as_bytes`: 20 to 32 bytes; `HashKind::byte_len` and `hex_len` are in range.
+  - `parse_pack_header`: `Ok` only when the input is at least 12 bytes.
+  - `parse_entry_header` and `delta_sizes`: the header length is in `(0, input length]`.
+  - `apply_delta`: on `Ok(out)`, `out` is at most `max_result` bytes.
+  - `Index::parse`: `count < 2^32`, `wide ≤ count`, `hl` is 20 or 32, and
+    `1032 + count * (hl + 8) + 2 * hl + wide * 8 ≤` the file length. `oid_at` and
+    `crc_at` are `Some` for every `i < count`; `id_bytes` returns a slice of length `hl`.
+  - `sorted_offsets`: on `Ok`, the list has `count` offsets, each in `[12, data_end)`,
+    and each strictly above the one before it.
 - **Tree entries stay sorted and unique.** `by_name` (the twin's private `walk.rs` helper:
   sound names only, sorted by name, one entry per name, the last one stored winning) has
   two clauses:
@@ -87,6 +98,16 @@ or an axiom.
   next step, as `exo_der_rt` did for DER). The differential tests compare every field and
   every error text with the twin (for `inflate_loose`, with `exo_inflate` and this crate's
   two pinned texts; see "Deliberate differences").
+- **`apply_delta` writes exactly the declared size, and each copy lies in the base.** The
+  contract proves `out.len() ≤ max_result`. That `out.len()` equals the size the delta
+  declares, that every copy lay inside `base`, and that `out` is the concatenation the
+  instructions denote, are tested against the twin, not proved. A spec of the delta
+  header would be needed to name the declared size in the contract: an `ensures` clause
+  cannot call `delta_sizes`.
+- **`Index::find` and `find_prefix`.** The contracts do not yet say that `find(id) =
+  Some(i)` implies `oid_at(i) = id`, that a sorted table makes `find` succeed exactly for
+  the ids in it, or that `find_prefix` adds only matching ids and never more than `max`.
+  The differential tests compare both with the twin.
 - **`by_name` keeps the last entry of each name and drops nothing else.** The contract says
   the result is sorted and unique, not that it is a permutation of the sound input entries
   with the last of each name kept. The differential tests compare it with the twin's
@@ -105,9 +126,10 @@ or an axiom.
 
 All of these give the same results on the same inputs; the differential tests check it.
 
-- **`Error`** has two cases, `Corrupt` and `TooLarge`, each with a `&'static str`. The
-  twin's has seven cases with a `String`; the other five come from its IO layers. Every
-  `Corrupt` text is the twin's, and the tests compare them.
+- **`Error`** has three cases. `Corrupt` keeps a `&'static str`. `TooLarge` and
+  `Unsupported` hold a `String`, because the twin formats a size or a version into those
+  texts and the differential tests compare the texts. The twin's `Error` has seven cases;
+  the other four come from its IO layers. Every text this crate returns is the twin's.
 - **`by_name` puts each entry in place**, scanning back from the end, instead of a stable
   sort and a pass that keeps the last of each name. The result is the same: each name once,
   the last one stored, in the order of bytes. Entries that come in order (git's order
@@ -130,23 +152,31 @@ All of these give the same results on the same inputs; the differential tests ch
   twin's. The twin's own texts for those two steps start with the object's path, so the
   tests compare the zlib step to `exo_inflate::decompress_to_vec` and check these two texts
   exactly, and compare the header step to the twin's `parse_loose`, text and all.
+- **Pack parsers** use `checked_add` where the twin uses `+` or `saturating_add`, and
+  build the `TooLarge` and `Unsupported` texts with `push_str` rather than `format!`.
+  `Index` stores the file in a field named `bytes`, because `data` is reserved in AnTT.
+  `sorted_offsets` rejects a previous offset that is not strictly below the next one;
+  after `sort_unstable` that is the twin's check for two objects at one offset.
+  `find_prefix` uses a local scan in place of `Vec::contains`.
 - **Missing**: `Display` for `Oid` (the twin prints the hex; here use `to_hex`), and the
   derived `Hash`, `PartialOrd` and `Ord` of `Oid`, `HashKind` and `Kind`, and `Ord` of
   `TreeEntry`. Nothing in this crate needs them, and its users depend on the twin.
 
 ## Tests
 
-`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 19 tests:
+`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 24 tests:
 
-- `src/tests.rt` (13): the twin's unit tests of the ported layers
+- `src/tests.rt` (17): the twin's unit tests of the ported layers
   (`rust/crates/exo_git/src/tests_pure.rs`: `ids_parse_print_and_order`,
   `abbreviations_compare_with_ids`, `loose_headers`, `a_loose_object_file_that_git_wrote`,
   `commits_parse`, `signatures_parse`, `tags_parse`, `trees_parse`, `ref_files_parse`,
-  `packed_refs_parse`, `ref_names`), case for case, minus the asserts on `Display` and `<`
-  of ids; and two for `by_name` and `compare_names`, whose twins are private or absent. The
-  loose object file git wrote and `packed-refs` are copied from the twin's `git_bytes.rs`
-  into `src/fixtures.rt`.
-- `src/differential.rt` (6): the same inputs through this crate and through
+  `packed_refs_parse`, `ref_names`, `a_pack_and_index_that_git_wrote`,
+  `indexes_that_are_cut_or_lie`, `pack_and_entry_headers`, `deltas_apply`), case for case,
+  minus the asserts on `Display` and `<` of ids; and two for `by_name` and
+  `compare_names`, whose twins are private or absent. The loose object file git wrote,
+  `packed-refs`, the pack and the index are copied from the twin's `git_bytes.rs` into
+  `src/fixtures.rt`.
+- `src/differential.rt` (7): the same inputs through this crate and through
   `//rust/crates/exo_git` (`test_deps`), comparing every result, every field and every
   error's text:
   - ids and abbreviations: every string of one or two of 24 characters (hex digits of both
@@ -170,6 +200,9 @@ All of these give the same results on the same inputs; the differential tests ch
   - refs: every cut of ten ref files and `packed-refs` (three with SHA-256 ids), every byte
     changed to seven bytes, and 10,000 mutations, through `parse_ref_file` and
     `parse_packed_refs`;
+  - packs and indexes: the pack and index git wrote, every cut of the first 64 pack bytes,
+    sampled cuts of the index, 4,000 mutated packs through the header, entry and delta
+    parsers, 2,000 mutated indexes, and the twin's hand-written header and delta cases;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -188,15 +221,17 @@ bounds: `FieldsWithin (length data - 1)` in `parse_headers`, `name ≤ message` 
 - `specs/Lib.antt`: `name_cmp`, `Rising`, the ref name rule (`bad_char`, `byte_ok`,
   `scan`, `end_or_slash`, `lock_here`, `has_lock`, `safe_ref_name`, `PartsOk`), and
   `FieldsWithin`.
-- `proofs/Invariants.antt`: an invariant for each of the 29 loops that needs one, in 26
-  functions, and a measure for each `while`.
+- `proofs/Invariants.antt`: an invariant for each loop that needs one, and a measure for
+  each `while`.
 - `proofs/Fields.antt`: `fields-snoc` (a header within the bound, pushed after others
   within it), which the default tactic uses.
 - `proofs/Names.antt`: the order of names and `Rising` (see above).
 - `proofs/Refs.antt`: `scan-parts` and `safe-parts`, for `stays_inside`.
-- `proofs/Lib.antt`: the default tactic, and the three answers that it leaves:
+- `proofs/Lib.antt`: the default tactic, and the answers that it leaves:
   `insert_by_name`'s `returns` (replace or insert, by the two lemmas), `by_name`'s `unique`
-  clause, and `compare_names`'s `returns` (which name ran out first).
+  clause, `compare_names`'s `returns` (which name ran out first), `parse_entry_header`'s
+  header bound, and `sorted_offsets`'s range and rising clauses, with the scan's
+  preservation.
 
 The default tactic proves everything else, including `is_safe_ref_name` against its spec,
 from the loop invariants alone.
@@ -206,10 +241,12 @@ from the loop invariants alone.
 - None blocked the port. Every std function used is in Rattle's library with a contract
   where one was needed: `Vec::insert` (`take k ++ x ∷ drop k`), `Vec::push`, indexing a
   `Vec` through `deref`/`deref_mut` (`has_elements` is list equality), `str::from_utf8`,
-  `std::mem::replace`, `checked_mul`/`checked_add`/`checked_sub`. Searched with
-  `grep -RnE "fn (insert|push|extend_from_slice|replace)\b" library/alloc/src library/core/src`
+  `std::mem::replace`, `checked_mul`/`checked_add`/`checked_sub`, `u32::from_be_bytes`,
+  and `sort_unstable` on a slice (`Vec::as_mut_slice`). Searched with
+  `grep -RnE "fn (insert|push|extend_from_slice|replace|sort_unstable|from_be_bytes|as_mut_slice)\b" library/alloc/src library/core/src`
   and `grep -RnE -A8 "pub (const )?fn from_utf8\b" library/core/src`.
-- `as` is a reserved word in AnTT, so a spec cannot name a list `as`.
+- `as` and `data` are reserved words in AnTT, so a spec cannot name a list `as`, and
+  `Index` cannot name its bytes `data`.
 - A loop keeps only what its invariant says, so the invariants repeat bounds the code
   checked before the loop (`limit ≤ 32`, `20 ≤ id_len`, `length bytes ≡ 32` for arrays).
   A `while a < x.len() && ...` loses what `len()` meant on the exit path; `compare_names`
@@ -217,31 +254,35 @@ from the loop invariants alone.
 - The library's sorts have contracts (`IsSorted`, `Permutes`), but stating "sorted by name,
   last of each name kept" through a closure's `GoesBy` and `Vec<u8>`'s `Ord` would need the
   laws of that order in this crate's terms; an insertion whose proof needs only neighbours
-  was shorter.
+  was shorter. `sorted_offsets` proves its order from the scan after the sort, not from
+  `IsSorted`.
+- An `ensures` clause cannot call a function of the crate, so `apply_delta` cannot name
+  the size `delta_sizes` returns.
 
 ## Size
 
 | | Lines |
 |---|---|
-| Code (`src/`, without tests) | 1,357 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,295 |
+| Code (`src/`, without tests) | 2,084 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 1,960 |
 | Specs (`specs/`) | 87 |
-| Proofs (`proofs/`) | 478 |
+| Proofs (`proofs/`) | 717 |
 
 The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
-refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140). A proved build of this
-crate takes about 17 seconds of Bazel time with the standard library's artifacts in the
-shared cache, and the tests under a second.
+refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140) and 474 of `index.rs` and
+`pack.rs`. A proved build of this crate takes about 10 seconds of Bazel time with the
+standard library's artifacts in the shared cache, and the tests under a second.
 
 ### Where to split
 
 The code is past the thousand lines that a crate here should aim for. It splits along the
 twin's layers with no cycle: ids (`id.rs` with `error.rs`, about 310 lines, needed by
 everything else), objects (`loose.rs`, `codec.rs`, `object.rs`, `order.rs`, about 700
-lines, with `name_cmp`, `Rising` and `FieldsWithin` and their lemmas) and refs (`refs.rs`,
-about 300 lines, with the ref name rule and `proofs/Refs.antt`). Each part's tests and
-differential checks are already separate functions. It is one crate now because issue #10
-asks for one `exo_git_rt` target.
+lines, with `name_cmp`, `Rising` and `FieldsWithin` and their lemmas), refs (`refs.rs`,
+about 300 lines, with the ref name rule and `proofs/Refs.antt`) and packs (`index.rs` and
+`pack.rs`, about 650 lines). Each part's tests and differential checks are already
+separate functions. It is one crate now because issue #10 asks for one `exo_git_rt`
+target.
 
 ## Build
 
@@ -253,7 +294,8 @@ what changed.
 ## Public API
 
 ```rust
-pub enum Error { Corrupt(&'static str), TooLarge(&'static str) }
+pub enum Error { Corrupt(&'static str), TooLarge(String), Unsupported(String) }
+pub struct Limits;   // Limits::DEFAULT
 pub enum HashKind { Sha1, Sha256 }   // byte_len, hex_len, name
 pub enum Kind { Commit, Tree, Blob, Tag }   // name, from_name
 pub struct Oid;      // from_bytes, from_sha1, from_hex, from_hex_bytes, kind, as_bytes, first_byte, to_hex
@@ -275,4 +317,9 @@ pub fn parse_ref_file(&[u8]) -> Result<RefValue, Error>   // Direct(Oid) | Symbo
 pub fn parse_packed_refs(&[u8]) -> Result<Vec<PackedRef>, Error>
 pub fn is_safe_ref_name(&str) -> bool
 pub fn ref_candidates(&str) -> Vec<String>
+pub struct Index;    // parse, count, hash, oid_at, crc_at, offset_at, find, find_prefix, pack_checksum, sorted_offsets
+pub fn parse_pack_header(&[u8]) -> Result<u32, Error>
+pub fn parse_entry_header(&[u8], HashKind) -> Result<EntryHeader, Error>
+pub fn delta_sizes(&[u8]) -> Result<DeltaSizes, Error>
+pub fn apply_delta(&[u8], &[u8], max_result: u64) -> Result<Vec<u8>, Error>
 ```

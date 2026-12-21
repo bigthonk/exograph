@@ -16,7 +16,11 @@ from Rattle.exo_git_rt.crate.given use
     object-parse_signature-given, object-parse_tag-given, object-parse_tree-given, object-trim_ascii-given,
     order-by_name-given, order-compare_names-given, order-insert_by_name-given,
     refs-bytes_ok-given, refs-find_byte-given, refs-has_lock-given, refs-leading_oid-given,
-    refs-parse_packed_refs-given, refs-trim_end-given, refs-trim_start-given
+    refs-parse_packed_refs-given, refs-trim_end-given, refs-trim_start-given,
+    pack-decimal_u32-given, pack-decimal_u64-given, pack-parse_entry_header-given,
+    pack-delta_varint-given, pack-apply_delta-given,
+    index-impl-Index-parse-given, index-impl-Index-find-given, index-impl-Index-find_prefix-given,
+    index-impl-Index-sorted_offsets-given, index-contains_oid-given
 
 -- ---- id.rt
 
@@ -210,4 +214,96 @@ refs-has_lock = record {
   loop-i = λ now.
     (now.i ≤ length now.bytes.now) × (has_lock now.bytes.now ≡ has_lock (drop now.i now.bytes.now));
   loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+-- ---- pack.rt
+
+abbrev pub pack-decimal_u32 {𝓁} : pack-decimal_u32-given {𝓁, _}
+pack-decimal_u32 = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. now.rest;
+  loop-i = λ now. now.i ≤ length now.digits;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub pack-decimal_u64 {𝓁} : pack-decimal_u64-given {𝓁, _}
+pack-decimal_u64 = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. now.rest;
+  loop-i = λ now. now.i ≤ length now.digits;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub pack-parse_entry_header {𝓁} : pack-parse_entry_header-given {𝓁, _}
+pack-parse_entry_header = record {
+  loop-more = λ now. (1 ≤ now.pos) × (now.pos ≤ length now.buf.now) × (now.shift ≤ 64);
+  loop-more-measure = λ now. length now.buf - now.pos;
+  loop-b = λ now. (1 ≤ now.pos) × (now.pos ≤ length now.buf.now);
+  loop-b-measure = λ now. length now.buf - now.pos;
+}
+
+abbrev pub pack-delta_varint {𝓁} : pack-delta_varint-given {𝓁, _}
+pack-delta_varint = record {
+  loop-pos = λ now.
+    (now.args.pos.old ≤ now.pos.old) × (now.pos.old ≤ length now.delta.now) × (now.shift ≤ 70);
+  loop-pos-measure = λ now. length now.delta - now.pos;
+}
+
+abbrev pub pack-apply_delta {𝓁} : pack-apply_delta-given {𝓁, _}
+pack-apply_delta = record {
+  loop-pos = λ now.
+    (now.sizes.header_len ≤ now.pos) × (now.pos ≤ length now.delta.now)
+    × ((length now.out) ≤ now.sizes.result);
+  loop-pos-measure = λ now. length now.delta - now.pos;
+  loop-i = λ now.
+    (now.i ≤ 4) × (now.pos-initial ≤ now.pos) × (now.pos ≤ length now.delta.now);
+  loop-i-measure = λ now. 4 - now.i;
+  loop-i-then-cmd-ne0 = λ now.
+    (now.i ≤ 3) × (now.pos-initial ≤ now.pos) × (now.pos ≤ length now.delta.now);
+  loop-i-then-cmd-ne0-measure = λ now. 3 - now.i;
+}
+
+-- ---- index.rt
+
+abbrev pub index-impl-Index-parse {𝓁} : index-impl-Index-parse-given {𝓁, _}
+index-impl-Index-parse = record {
+  loop-i = λ now. now.i ≤ 256;
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub index-impl-Index-find {𝓁} : index-impl-Index-find-given {𝓁, _}
+index-impl-Index-find = record {
+  loop-lo = λ now. ⊤;
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub index-impl-Index-find_prefix {𝓁} : index-impl-Index-find_prefix-given {𝓁, _}
+index-impl-Index-find_prefix = record {
+  loop-lo = λ now. ⊤;
+  loop-lo-measure = λ now. now.end - now.lo;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.hi - now.i;
+}
+
+abbrev pub index-impl-Index-sorted_offsets {𝓁} : index-impl-Index-sorted_offsets-given {𝓁, _}
+index-impl-Index-sorted_offsets = record {
+  loop-i = λ now. (now.i ≤ now.self.now.count) × (length now.offsets ≡ now.i);
+  loop-i-measure = λ now. now.self.count - now.i;
+  loop-k = λ now.
+    (now.k ≤ length now.offsets)
+    × (now.previous ≡ None → now.k ≡ 0)
+    × ((p : ℕ) → now.previous ≡ Some p
+        → (0 < now.k) × (get_elem? now.offsets (now.k - 1) ≡ Some p)
+          × (12 ≤ p) × (p < now.data_end))
+    × ((k : ℕ) (o : ℕ) → k < now.k → get_elem? now.offsets k ≡ Some o
+        → (12 ≤ o) × (o < now.data_end))
+    × ((i j : ℕ) (a b : ℕ) → i < j → j < now.k
+        → get_elem? now.offsets i ≡ Some a → get_elem? now.offsets j ≡ Some b → a < b);
+  loop-k-measure = λ now. length now.offsets - now.k;
+}
+
+abbrev pub index-contains_oid {𝓁} : index-contains_oid-given {𝓁, _}
+index-contains_oid = record {
+  loop-i = λ now. now.i ≤ length now.out.now;
+  loop-i-measure = λ now. length now.out - now.i;
 }

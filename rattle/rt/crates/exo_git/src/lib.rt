@@ -10,8 +10,9 @@
 //! Rattle makes every index, slice and sum a proof obligation, so none reads out of bounds
 //! or overflows. See `NOTES.md` for what each contract says and what is left open.
 //!
-//! The IO layers of the twin (packs, the object database, repository discovery, revisions
-//! and walks) stay in `//rust/crates/exo_git`.
+//! The pack index and the pack parsers (`index`, `pack`) are here too. The IO layers of
+//! the twin (the object database, repository discovery, revisions and walks) stay in
+//! `//rust/crates/exo_git`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -19,20 +20,27 @@
 mod codec;
 mod error;
 mod id;
+mod index;
 mod loose;
 mod object;
 mod order;
+mod pack;
 mod refs;
 
 pub use codec::{hash_object, inflate_loose};
-pub use error::Error;
+pub use error::{Error, Limits};
 pub use id::{HashKind, Kind, MIN_PREFIX_HEX, Oid, Prefix, SHA1_LEN, SHA256_LEN};
+pub use index::Index;
 pub use loose::{loose_path, parse_loose, parse_loose_header};
 pub use object::{
     Commit, MODE_GITLINK, MODE_SYMLINK, MODE_TREE, Signature, Tag, TreeEntry, parse_commit,
     parse_signature, parse_tag, parse_tree,
 };
 pub use order::{by_name, compare_names};
+pub use pack::{
+    DeltaSizes, EntryHeader, EntryKind, MAX_ENTRY_HEADER, apply_delta, delta_sizes,
+    parse_entry_header, parse_pack_header,
+};
 pub use refs::{PackedRef, RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
 
 #[cfg(test)]

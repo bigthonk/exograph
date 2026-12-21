@@ -1,12 +1,74 @@
-//! Errors.
+//! Errors and limits.
 
-/// Why bytes were refused. The text says what was being read; it is the twin's text
-/// wherever the twin's is fixed (the twin's `Error` holds a `String`, this one a
-/// `&'static str`, so that making one allocates nothing).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why a read failed. The text says what was being read. `Corrupt` keeps a
+/// `&'static str` so that making one allocates nothing; `TooLarge` and `Unsupported`
+/// hold a `String` because the twin formats a size or a version into those texts, and
+/// the differential tests compare the texts.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Bytes that are not what git writes.
     Corrupt(&'static str),
     /// Something larger than the caller's limit.
-    TooLarge(&'static str),
+    TooLarge(String),
+    /// A repository or a pack layout this crate does not read.
+    Unsupported(String),
+}
+
+/// The bounds on what one repository may make this crate allocate or walk. A repository
+/// that passes one gets an error, never a larger allocation or a longer walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest object, inflated, in bytes.
+    pub max_object_bytes: u64,
+    /// The largest pack index file.
+    pub max_index_bytes: u64,
+    /// The most packs, over the repository and its alternates.
+    pub max_packs: usize,
+    /// The longest chain of deltas under one object.
+    pub max_delta_depth: usize,
+    /// The most bytes of deltas held while one object is rebuilt.
+    pub max_chain_bytes: u64,
+    /// Bytes of delta bases kept between reads.
+    pub cache_bytes: usize,
+    /// Delta bases kept between reads.
+    pub cache_entries: usize,
+    /// The largest `packed-refs` file.
+    pub max_packed_refs_bytes: u64,
+    /// The most refs one listing returns.
+    pub max_refs: usize,
+    /// How many symbolic refs may name one another in a row (git allows 5).
+    pub max_symref_depth: usize,
+    /// How many object directories `objects/info/alternates` files may add.
+    pub max_alternates: usize,
+    /// How many annotated tags may tag one another in a row.
+    pub max_tag_depth: usize,
+    /// How deep directories may nest in a listing or a diff.
+    pub max_tree_depth: usize,
+    /// The most tree entries one listing or one side of a diff may read.
+    pub max_tree_entries: u64,
+    /// The most bytes of paths one listing or one side of a diff may build.
+    pub max_tree_path_bytes: u64,
+    /// The most steps `~N` may take in a revision.
+    pub max_rev_steps: u64,
+}
+
+impl Limits {
+    pub const DEFAULT: Limits = Limits {
+        max_object_bytes: 1 << 30,
+        max_index_bytes: 1 << 31,
+        max_packs: 4096,
+        max_delta_depth: 4096,
+        max_chain_bytes: 1 << 30,
+        cache_bytes: 16 * 1024 * 1024,
+        cache_entries: 64,
+        max_packed_refs_bytes: 256 * 1024 * 1024,
+        max_refs: 1_000_000,
+        max_symref_depth: 5,
+        max_alternates: 16,
+        max_tag_depth: 64,
+        max_tree_depth: 2048,
+        max_tree_entries: 2_000_000,
+        max_tree_path_bytes: 256 * 1024 * 1024,
+        max_rev_steps: 1_000_000,
+    };
 }
