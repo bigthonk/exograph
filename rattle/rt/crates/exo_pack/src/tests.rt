@@ -46,7 +46,7 @@ fn a_changed_or_cut_git_pack_never_indexes_and_never_panics() {
         let mut changed = pack.clone();
         changed[i] ^= 0x40;
         let body_end = changed.len() - 20;
-        let sum = exo_hash::sha1(&changed[..body_end]);
+        let sum = exo_hash_rt::sha1(&changed[..body_end]);
         changed[body_end..].copy_from_slice(&sum);
         let _ = index_pack(&changed, &Limits::DEFAULT);
     }

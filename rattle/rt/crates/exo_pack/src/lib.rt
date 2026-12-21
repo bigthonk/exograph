@@ -5,9 +5,7 @@
 //! the index encoder and decoder recover ids, offsets, CRCs and the pack checksum.
 //!
 //! SHA-1 comes from the proved crate `exo_hash_rt`. CRC-32 and zlib come from
-//! the Rust-dialect crate `exo_inflate`, whose root is a `.rs` file, so those
-//! functions are unconfined, and every function here that calls them is
-//! `#[unconfined]`.
+//! the proved crate `exo_inflate_rt`.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -24,7 +22,7 @@ pub use parse::{
 };
 
 use exo_hash_rt::Sha1;
-use exo_inflate::{crc32, decompress_prefix_to_vec};
+use exo_inflate_rt::{crc32, decompress_prefix_to_vec};
 use parse::{apply_delta as apply, parse_entry_header as parse_header, parse_pack_header as parse_header_pack};
 
 /// A SHA-1 object id.
@@ -125,12 +123,12 @@ impl std::fmt::Display for PackError {
 
 impl std::error::Error for PackError {}
 
-#[unconfined]
+#[total]
 fn corrupt(why: &str) -> PackError {
     PackError::Corrupt(why.to_string())
 }
 
-#[unconfined]
+#[total]
 fn too_large_msg(why: String) -> PackError {
     PackError::TooLarge(why)
 }
@@ -297,7 +295,7 @@ struct Frame {
 
 /// Inflates the zlib stream at `start`, which must hold exactly `size` bytes; returns them
 /// and where the stream ends.
-#[unconfined]
+#[total]
 fn inflate_at(
     pack: &[u8],
     start: usize,
@@ -318,8 +316,8 @@ fn inflate_at(
     }
     let (data, read) = match decompress_prefix_to_vec(input, size as usize) {
         Ok(r) => r,
-        Err(exo_inflate::Error::Invalid) => return Err(corrupt("a zlib stream does not decode")),
-        Err(exo_inflate::Error::TooSmall) => {
+        Err(exo_inflate_rt::Error::Invalid) => return Err(corrupt("a zlib stream does not decode")),
+        Err(exo_inflate_rt::Error::TooSmall) => {
             return Err(corrupt("an entry inflates to more than its header says"));
         }
     };
@@ -333,7 +331,7 @@ fn inflate_at(
 }
 
 /// The SHA-1 id of an object: the hash of `<kind> <size>\0` and the content.
-#[unconfined]
+#[total]
 fn hash_object(kind: Kind, body: &[u8]) -> Oid {
     let mut h = Sha1::new();
     h.update(kind.name().as_bytes());
@@ -346,7 +344,7 @@ fn hash_object(kind: Kind, body: &[u8]) -> Oid {
     Oid::from_sha1(h.finalize())
 }
 
-#[unconfined]
+#[total]
 fn push_usize(out: &mut String, n: usize) {
     if n == 0 {
         out.push('0');
@@ -435,7 +433,7 @@ fn range_of_oid(pairs: &[(Oid, usize)], key: &Oid) -> (usize, usize)
 
 /// The first pass: checks the header and the trailing checksum, and reads every entry's
 /// header and zlib stream. Whole objects are named at once.
-#[unconfined]
+#[total]
 fn read_entries(
     pack: &[u8],
     limits: &Limits,
@@ -539,7 +537,7 @@ fn read_entries(
 }
 
 /// Indexes `pack`, a whole pack file (version 2 or 3, SHA-1).
-#[unconfined]
+#[total]
 pub fn index_pack(pack: &[u8], limits: &Limits) -> Result<Indexed, PackError>
     ensures bounded {
         (indexed : _) → result ≡ Ok indexed
@@ -550,7 +548,7 @@ pub fn index_pack(pack: &[u8], limits: &Limits) -> Result<Indexed, PackError>
 }
 
 /// [`index_pack`] for a pack [`concatenate`] made: an object may be in it more than once.
-#[unconfined]
+#[total]
 pub fn index_merged_pack(pack: &[u8], limits: &Limits) -> Result<Indexed, PackError>
     ensures bounded {
         (indexed : _) → result ≡ Ok indexed
@@ -560,7 +558,7 @@ pub fn index_merged_pack(pack: &[u8], limits: &Limits) -> Result<Indexed, PackEr
     index(pack, limits, false)
 }
 
-#[unconfined]
+#[total]
 fn index(pack: &[u8], limits: &Limits, strict: bool) -> Result<Indexed, PackError>
     ensures bounded {
         (indexed : _) → result ≡ Ok indexed
@@ -652,7 +650,14 @@ fn index(pack: &[u8], limits: &Limits, strict: bool) -> Result<Indexed, PackErro
             next_ref,
             end_ref,
         });
+        // Each entry is pushed and popped at most once, and each delta edge is
+        // followed at most once, so a few steps per entry are enough.
+        let mut fuel = raws.len().saturating_mul(8).saturating_add(1);
         loop {
+            if fuel == 0 {
+                return Err(corrupt("a delta chain does not end"));
+            }
+            fuel -= 1;
             let depth = stack.len();
             if depth == 0 {
                 break;
@@ -775,7 +780,7 @@ fn index(pack: &[u8], limits: &Limits, strict: bool) -> Result<Indexed, PackErro
 }
 
 /// One pack made of the entries of `packs`, in order, with a new header and checksum.
-#[unconfined]
+#[total]
 pub fn concatenate(packs: &[&[u8]]) -> Result<Vec<u8>, PackError> {
     let mut count: u32 = 0;
     let mut total: usize = 32;

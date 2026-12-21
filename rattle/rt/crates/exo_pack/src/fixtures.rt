@@ -41,7 +41,7 @@ pub fn blob(data: &[u8]) -> Oid {
     }
     msg.push(0);
     msg.extend_from_slice(data);
-    Oid::from_sha1(exo_hash::sha1(&msg))
+    Oid::from_sha1(exo_hash_rt::sha1(&msg))
 }
 
 #[unconfined]
@@ -93,23 +93,23 @@ pub fn build(items: &[Item]) -> Vec<u8> {
         match item {
             Item::Whole(code, data) => {
                 out.extend(entry_header(*code, data.len()));
-                out.extend(exo_inflate::compress_to_vec(data, 6));
+                out.extend(exo_inflate_rt::compress_to_vec(data, 6));
             }
             Item::Ofs(back, delta) => {
                 let base = offsets[offsets.len() - 2 - back];
                 out.extend(entry_header(6, delta.len()));
                 out.extend(ofs_distance(offsets[offsets.len() - 1] - base));
-                out.extend(exo_inflate::compress_to_vec(delta, 6));
+                out.extend(exo_inflate_rt::compress_to_vec(delta, 6));
             }
             Item::Ref(base, delta) => {
                 out.extend(entry_header(7, delta.len()));
                 out.extend_from_slice(base.as_bytes());
-                out.extend(exo_inflate::compress_to_vec(delta, 6));
+                out.extend(exo_inflate_rt::compress_to_vec(delta, 6));
             }
             Item::Raw(bytes) => out.extend_from_slice(bytes),
         }
     }
-    let sum = exo_hash::sha1(&out);
+    let sum = exo_hash_rt::sha1(&out);
     out.extend_from_slice(&sum);
     out
 }
@@ -158,7 +158,7 @@ pub fn concat3(a: Vec<u8>, b: Vec<u8>, c: Vec<u8>) -> Vec<u8> {
 #[unconfined]
 pub fn rehash(pack: &mut [u8]) {
     let n = pack.len();
-    let sum = exo_hash::sha1(&pack[..n - 20]);
+    let sum = exo_hash_rt::sha1(&pack[..n - 20]);
     pack[n - 20..].copy_from_slice(&sum);
 }
 
@@ -194,14 +194,14 @@ pub fn broken_packs() -> Vec<(&'static str, Vec<u8>)> {
             "size",
             build(&[Item::Raw(concat2(
                 entry_header(3, 6),
-                exo_inflate::compress_to_vec(&a, 6),
+                exo_inflate_rt::compress_to_vec(&a, 6),
             ))]),
         ),
         (
             "short size",
             build(&[Item::Raw(concat2(
                 entry_header(3, 4),
-                exo_inflate::compress_to_vec(&a, 6),
+                exo_inflate_rt::compress_to_vec(&a, 6),
             ))]),
         ),
         (
@@ -211,7 +211,7 @@ pub fn broken_packs() -> Vec<(&'static str, Vec<u8>)> {
                 Item::Raw(concat3(
                     entry_header(6, 6),
                     vec![3],
-                    exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
+                    exo_inflate_rt::compress_to_vec(&delta(5, 5, b""), 6),
                 )),
             ]),
         ),
@@ -220,21 +220,21 @@ pub fn broken_packs() -> Vec<(&'static str, Vec<u8>)> {
             build(&[Item::Raw(concat3(
                 entry_header(6, 6),
                 vec![100],
-                exo_inflate::compress_to_vec(&delta(5, 5, b""), 6),
+                exo_inflate_rt::compress_to_vec(&delta(5, 5, b""), 6),
             ))]),
         ),
         (
             "type 0",
             build(&[Item::Raw(concat2(
                 entry_header(0, 5),
-                exo_inflate::compress_to_vec(&a, 6),
+                exo_inflate_rt::compress_to_vec(&a, 6),
             ))]),
         ),
         (
             "type 5",
             build(&[Item::Raw(concat2(
                 entry_header(5, 5),
-                exo_inflate::compress_to_vec(&a, 6),
+                exo_inflate_rt::compress_to_vec(&a, 6),
             ))]),
         ),
         (
