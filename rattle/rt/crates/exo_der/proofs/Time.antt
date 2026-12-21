@@ -1,0 +1,48 @@
+-- Fixed points that tie `specs.time` to the calendar, independently of how it computes.
+-- `specs.time` follows the crate's arithmetic (Hinnant's `days_from_civil`), so these check
+-- it against Unix seconds worked out separately (Python's `calendar.timegm`), at the epoch,
+-- the UTCTime pivot, a leap day, and the first and last instants GeneralizedTime can name.
+
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], pos, ℕ, ℤ, ◌-ℤ◌, ◌∷◌, ◌≡◌, refl
+from Rattle.exo_der_rt.specs use time
+
+-- UTCTime 700101000000Z is the epoch.
+pub utc-epoch : time 23 (55 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 0)
+utc-epoch = refl
+
+-- UTCTime 491231235959Z is 2049, the last second UTCTime names.
+pub utc-last : time 23 (52 ∷ 57 ∷ 49 ∷ 50 ∷ 51 ∷ 49 ∷ 50 ∷ 51 ∷ 53 ∷ 57 ∷ 53 ∷ 57 ∷ 90 ∷ [])
+    ≡ Some (pos 2524607999)
+utc-last = refl
+
+-- UTCTime 500101000000Z is 1950, before the epoch.
+pub utc-first : time 23 (53 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 0 -ℤ pos 631152000)
+utc-first = refl
+
+-- GeneralizedTime 20000229120000Z: 2000 is a leap year (divisible by 400).
+pub generalized-leap-day : time 24 (50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 50 ∷ 57 ∷ 49 ∷ 50 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 951825600)
+generalized-leap-day = refl
+
+-- GeneralizedTime 19000229000000Z: 1900 is not a leap year (divisible by 100, not 400).
+pub generalized-not-leap : time 24 (49 ∷ 57 ∷ 48 ∷ 48 ∷ 48 ∷ 50 ∷ 50 ∷ 57 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ None
+generalized-not-leap = refl
+
+-- GeneralizedTime 00010101000000Z: year 1, the proleptic Gregorian calendar.
+pub generalized-year-one : time 24 (48 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ Some (pos 0 -ℤ pos 62135596800)
+generalized-year-one = refl
+
+-- GeneralizedTime 99991231235959Z, the last second it names.
+pub generalized-last : time 24 (57 ∷ 57 ∷ 57 ∷ 57 ∷ 49 ∷ 50 ∷ 51 ∷ 49 ∷ 50 ∷ 51 ∷ 53 ∷ 57 ∷ 53 ∷ 57 ∷ 90 ∷ [])
+    ≡ Some (pos 253402300799)
+generalized-last = refl
+
+-- The UTCTime bytes under the GeneralizedTime tag are refused (13 bytes, not 15).
+pub generalized-wrong-length : time 24 (55 ∷ 48 ∷ 48 ∷ 49 ∷ 48 ∷ 49 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 48 ∷ 90 ∷ [])
+    ≡ None
+generalized-wrong-length = refl

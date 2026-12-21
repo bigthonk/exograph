@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Lemmas
 pub mod Position
 pub mod RoundTrip
+pub mod Time
 
 use Rattle.exo_der_rt.crate.needs as needs
 from Prim.Native.Nat use suc, zero
