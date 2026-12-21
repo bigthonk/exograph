@@ -788,6 +788,8 @@ fn differential_status_matches_the_twin() {
     let full = exo_json::to_string(&crate::status::status(&config, &session, None, true).ok().unwrap());
     assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
     assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
+    // The caller may write to two vaults, so the order of `write_vaults` is compared.
+    assert!(full.contains("\"write_vaults\":[\"person/alice\",\"org\"]"));
     assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
     // Without a caller, `detailed` has no author to give.
     let nobody = crate::status::Session { role: "reader", caller: None, client: None };

@@ -19,7 +19,7 @@ depend on the proved crate `exo_json_rt`.
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
-| `differential.rt` | parser, `run_main`, `add_server` and `fit_answer` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
+| `differential.rt` | parser, `run_main`, `add_server`, `fit_answer`, `init` on an existing root, the repository globs and `status` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
 ## What is proved
 
@@ -140,19 +140,19 @@ depend on the proved crate `exo_json_rt`.
    ordering and the whole answer are in `status_plan.rt`, and every function there is
    `#[total]`. `status` and `run` in `status.rt` stay unconfined: they read `Config`,
    the access rules and the session's author, and convert at the seam. `segment_match`,
-   `segments` and `push_segment` are exo_history_rt's copy of exo_search_rt's matcher: a
-   row of flags per pattern prefix instead of the twin's backtracking, so it needs no
-   measure. `proofs/Invariants.antt` keeps its indexes in bounds. `expand_repos` sorts
-   with `sort_unstable` and removes repeats with `dedup`, and returns the first entry
-   without a `*` that selects nothing. `write_vault_order` puts the default vault first
-   when the caller may write there. `status_json` and `author_json` build the answer
-   with `exo_json_rt`, in the twin's member order, and `status.rt` converts it with
-   `value_from_rt`. `status_args` reads `repo` and `verbosity` from the arguments
-   converted with `map_to_rt`. `status.rt` keeps what reads `Config`, the access rules
-   (`reach`, `default_write_vault`) and `exo_write`'s `session_author`.
-   `differential_repo_globs_match_the_twin` compares `repo_glob_match` with the twin's
-   on 30 patterns and 26 ids (stars at each end, `**`, `.` and empty segments,
-   non-ASCII, brackets) and requires both answers to occur.
+   `segments`, `keep` and `push_segment` are exo_history_rt's copy of exo_search_rt's
+   matcher: a row of flags per pattern prefix instead of the twin's backtracking, so it
+   needs no measure. `proofs/Invariants.antt` keeps its indexes in bounds.
+   `expand_repos` sorts with `sort_unstable` and removes repeats with `dedup`, and
+   returns the first entry without a `*` that selects nothing. `write_vault_order` puts
+   the default vault first when the caller may write there. `status_json` and
+   `author_json` build the answer with `exo_json_rt`, in the twin's member order, and
+   `status.rt` converts it with `value_from_rt`. `status_args` reads `repo` and
+   `verbosity` from the arguments converted with `map_to_rt`. `status.rt` keeps what
+   reads `Config`, the access rules (`reach`, `default_write_vault`) and `exo_write`'s
+   `session_author`. `differential_repo_globs_match_the_twin` compares `repo_glob_match`
+   with the twin's on 30 patterns and 26 ids (stars at each end, `**`, `.` and empty
+   segments, non-ASCII, brackets) and requires both answers to occur.
    `differential_segment_match_is_the_twins_on_every_short_word` compares every pattern
    over `a`, `b` and `*` up to 4 bytes with every id over `a` and `b` up to 5 bytes (121
    by 63, with 1,931 matches), where the twin's backtracking matters.
