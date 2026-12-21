@@ -7,7 +7,9 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_graph_rt.crate.needs use codec-ascends_to-returns-goal
 from std.List use append-nil, append_assoc
 
+pub mod Checks
 pub mod Codec
+pub mod Complete
 pub mod Derived
 pub mod Dirs
 pub mod Files
@@ -23,6 +25,29 @@ pub mod Rows
 pub mod Transpose
 pub mod Unique
 pub mod Words
+pub from Rattle.exo_graph_rt.crate.proofs.Checks use
+    csr-paths_ascend-returns-clause-sound, csr-site_blocks-loop-f-preserved, csr-site_blocks-returns-clause-sound,
+    csr-strings_ascend-returns-clause-sound, csr-strings_ascend-returns-in_default-clause-complete,
+    csr-sym_blocks-loop-f-preserved, csr-sym_blocks-returns-clause-sound, csr-targets_ok-loop-site-preserved,
+    csr-targets_ok-returns-clause-sound, csr-tiers_ok-returns-clause-sound
+pub from Rattle.exo_graph_rt.crate.proofs.Complete use
+    codec-decode-returns-then-len-clause-complete, codec-decode-returns-then-not-is_magic-clause-complete,
+    codec-decode-returns-then-version-ne1-clause-complete,
+    codec-decode-returns-then-expected_len-len-clause-complete,
+    codec-decode-returns-then-checksum-fnv1a-clause-complete,
+    codec-decode-returns-then-n_sites-eq4294967295-clause-complete,
+    codec-decode-returns-then-not-ascends_to-clause-complete, codec-decode-returns-in-Err-7-clause-complete,
+    codec-decode-returns-then-not-strings_ascend-clause-complete,
+    codec-decode-returns-then-not-paths_ascend-clause-complete,
+    codec-decode-returns-then-not-ascends_to-2-clause-complete,
+    codec-decode-returns-in-Err-11-clause-complete, codec-decode-returns-then-not-syms_ok-clause-complete,
+    codec-decode-returns-in-Err-12-clause-complete, codec-decode-returns-then-not-sites_ok-clause-complete,
+    codec-decode-returns-in-Err-13-clause-complete, codec-decode-returns-in-Err-14-clause-complete,
+    codec-decode-returns-in-Err-15-clause-complete,
+    codec-decode-returns-then-not-ascends_to-3-clause-complete,
+    codec-decode-returns-then-not-targets_ok-clause-complete,
+    codec-decode-returns-then-not-tiers_ok-clause-complete,
+    codec-decode-returns-then-at-body_len-clause-complete, codec-decode-returns-clause-complete
 pub from Rattle.exo_graph_rt.crate.proofs.Free use csr-derived_free-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Pinned use
     csr-by_name-returns-clause-unnamed-4, csr-edge_pairs-returns-clause-unnamed-4,
@@ -53,7 +78,7 @@ pub from Rattle.exo_graph_rt.crate.proofs.Codec use
     codec-encode-returns, codec-put_all-loop-i-preserved, codec-put_bytes-loop-i-preserved, codec-put_bytes-returns,
     codec-read_bytes-returns, codec-read_sites-loop-here-preserved, codec-read_syms-loop-node-preserved,
     codec-read_u32-returns-clause-took, codec-read_u32s-loop-k-preserved, codec-read_u32s-returns,
-    codec-decode-loop-k-preserved, codec-decode-loop-k-2-preserved, codec-decode-returns
+    codec-decode-loop-k-preserved, codec-decode-returns, codec-read_files-loop-k-preserved
 pub from Rattle.exo_graph_rt.crate.proofs.Normal use
     facts-in_order-loop-k-preserved, facts-normal_blob-loop-i-2-preserved, facts-normal_blob-loop-i-3-preserved,
     facts-normal_blob-loop-i-preserved, facts-normal_blob-loop-k-preserved,

@@ -1,0 +1,1866 @@
+-- decode accepts the bytes of every valid graph (codec.rt: decode's `complete` clause). Read in
+-- turn, the bytes `sealed (layout …)` give back each array word for word (`stage`: what is read
+-- is written by the same injective writer over the same prefix), every check passes on them
+-- (each check's own `complete` clause, fed `specs.Valid`), and `primary` accepts them.
+from RattleGenerated.Prelude use ThisTarget
+mod Complete ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_graph_rt.contracts use csr-FileRec-Value, csr-SiteRec-Value, csr-SymRec-Value
+from Rattle.exo_graph_rt.crate.needs use
+    codec-decode-returns-then-len-clause-complete-goal, codec-decode-returns-then-not-is_magic-clause-complete-goal, codec-decode-returns-then-version-ne1-clause-complete-goal, codec-decode-returns-then-expected_len-len-clause-complete-goal, codec-decode-returns-then-checksum-fnv1a-clause-complete-goal, codec-decode-returns-then-n_sites-eq4294967295-clause-complete-goal, codec-decode-returns-then-not-ascends_to-clause-complete-goal, codec-decode-returns-in-Err-7-clause-complete-goal, codec-decode-returns-then-not-strings_ascend-clause-complete-goal, codec-decode-returns-then-not-paths_ascend-clause-complete-goal, codec-decode-returns-then-not-ascends_to-2-clause-complete-goal, codec-decode-returns-in-Err-11-clause-complete-goal, codec-decode-returns-then-not-syms_ok-clause-complete-goal, codec-decode-returns-in-Err-12-clause-complete-goal, codec-decode-returns-then-not-sites_ok-clause-complete-goal, codec-decode-returns-in-Err-13-clause-complete-goal, codec-decode-returns-in-Err-14-clause-complete-goal, codec-decode-returns-in-Err-15-clause-complete-goal, codec-decode-returns-then-not-ascends_to-3-clause-complete-goal, codec-decode-returns-then-not-targets_ok-clause-complete-goal, codec-decode-returns-then-not-tiers_ok-clause-complete-goal, codec-decode-returns-then-at-body_len-clause-complete-goal, codec-decode-returns-clause-complete-goal
+from Rattle.exo_graph_rt.crate.proofs.Codec use clamp_le, clamp_lt
+from Rattle.exo_graph_rt.crate.proofs.Dirs use gets_some
+from Rattle.exo_graph_rt.specs use
+    AllBelow, Ascends, Each, IdOrNone, PathsAscend, RowsAscend, SiteBlocks, StringsAscend, SymBlocks, TiersOk,
+    Valid, clamp32, fnv, header, layout, le32, put32, put64, put_each, sealed
+from native.List use drop_left, get_elem?, length-append, length-take, take-length, take-take, take_left, take_of_length-le
+from native.Nat use mul-suc, mul-zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Prefixes
+
+-- `a` is the start of `b`.
+abbrev pub Pre : List ℕ → List ℕ → Type 0
+Pre a b = take (length a) b ≡ a
+
+pub pre_le : (a b : List ℕ) → Pre a b → length a ≤ length b
+pre_le a b h = omega (ap length h, length-take (length a) b)
+
+pub pre_trans : (a b c : List ℕ) → Pre a b → Pre b c → Pre a c
+pre_trans a b c ab bc =
+    let m : min (length a) (length b) ≡ length a = omega (pre_le a b ab) in
+    sym (ap (λ n. take n c) m) ∙ sym (take-take (length a) (length b) c) ∙ ap (take (length a)) bc ∙ ab
+
+pub peel_app : (a t xs : List ℕ) → Pre (a ++ t) xs → Pre a xs
+peel_app a t xs h = pre_trans a (a ++ t) xs (take_left a t) h
+
+-- Two lists split where their first parts have the same length.
+pub app_split : (x x2 y y2 : List ℕ) → length x ≡ length x2 → x ++ y ≡ x2 ++ y2 → (x ≡ x2) × (y ≡ y2)
+app_split x x2 y y2 l e =
+    ( sym (take_left x y) ∙ ap (take (length x)) e ∙ ap (λ n. take n (x2 ++ y2)) l ∙ take_left x2 y2
+    , sym (drop_left x y) ∙ ap (drop (length x)) e ∙ ap (λ n. drop n (x2 ++ y2)) l ∙ drop_left x2 y2 )
+
+-- ---- Words
+
+pub le32_inj : (u v : ℕ) → le32 u ≡ le32 v → u ≡ v
+le32_inj u v e =
+    let e0 : u % 256 ≡ v % 256 = cc e in
+    let e1 : u / 256 % 256 ≡ v / 256 % 256 = cc e in
+    let e2 : u / 65536 % 256 ≡ v / 65536 % 256 = cc e in
+    let e3 : u / 16777216 ≡ v / 16777216 = cc e in
+    omega (e0, e1, e2, e3)
+
+pub len32 : (a : List ℕ) (u : ℕ) → length (put32 a u) ≡ length a + 4
+len32 a u = length-append a (le32 u)
+
+pub pre32 : (a : List ℕ) (u : ℕ) → Pre a (put32 a u)
+pre32 a u = take_left a (le32 u)
+
+pub put32_inj : (a b : List ℕ) (u v : ℕ) → length a ≡ length b → put32 a u ≡ put32 b v → (a ≡ b) × (u ≡ v)
+put32_inj a b u v l e = let s = app_split a b (le32 u) (le32 v) l e in (s.0, le32_inj u v s.1)
+
+pub put64_inj : (a : List ℕ) (u v : ℕ) → put64 a u ≡ put64 a v → u ≡ v
+put64_inj a u v e =
+    let s1 = put32_inj (put32 a (u % 4294967296)) (put32 a (v % 4294967296)) (u / 4294967296) (v / 4294967296)
+        (omega (len32 a (u % 4294967296), len32 a (v % 4294967296))) e in
+    let s0 = put32_inj a a (u % 4294967296) (v % 4294967296) refl s1.0 in
+    omega (s0.1, s1.1)
+
+pub len_sealed : (l : List ℕ) → length (sealed l) ≡ length l + 8
+len_sealed l =
+    let l2 : length (sealed l) ≡ length (put32 l (fnv l % 4294967296)) + 4 =
+        len32 (put32 l (fnv l % 4294967296)) (fnv l / 4294967296) in
+    omega (l2, len32 l (fnv l % 4294967296))
+
+pub pre_sealed : (l : List ℕ) → Pre l (sealed l)
+pre_sealed l =
+    pre_trans l (put32 l (fnv l % 4294967296)) (sealed l) (pre32 l (fnv l % 4294967296))
+      (pre32 (put32 l (fnv l % 4294967296)) (fnv l / 4294967296))
+
+-- ---- Writing a list of records, each a fixed number of bytes
+
+pub each_len : {A : Type 0} (g : List ℕ → A → List ℕ) (W : ℕ) → ((acc : List ℕ) (x : A) → length (g acc x) ≡ length acc + W)
+    → (acc : List ℕ) (vs : List A) → length (put_each g acc vs) ≡ length acc + W * length vs
+each_len {A} g W hl acc [] = omega (mul-zero W)
+each_len {A} g W hl acc (x ∷ xs) = omega (each_len g W hl (g acc x) xs, hl acc x, mul-suc W (length xs))
+
+pub each_pre : {A : Type 0} (g : List ℕ → A → List ℕ) → ((acc : List ℕ) (x : A) → Pre acc (g acc x))
+    → (acc : List ℕ) (vs : List A) → Pre acc (put_each g acc vs)
+each_pre {A} g hp acc [] = take-length acc
+each_pre {A} g hp acc (x ∷ xs) = pre_trans acc (g acc x) (put_each g (g acc x) xs) (hp acc x) (each_pre g hp (g acc x) xs)
+
+pub peel_each : {A : Type 0} (g : List ℕ → A → List ℕ) → ((acc : List ℕ) (x : A) → Pre acc (g acc x))
+    → (a : List ℕ) (vs : List A) (xs : List ℕ) → Pre (put_each g a vs) xs → Pre a xs
+peel_each {A} g hp a vs xs h = pre_trans a (put_each g a vs) xs (each_pre g hp a vs) h
+
+pub each_inj : {A : Type 0} (g : List ℕ → A → List ℕ) (W : ℕ) → ((acc : List ℕ) (x : A) → length (g acc x) ≡ length acc + W)
+    → ((a b : List ℕ) (x y : A) → length a ≡ length b → g a x ≡ g b y → (a ≡ b) × (x ≡ y))
+    → (a b : List ℕ) (vs ws : List A) → length a ≡ length b → length vs ≡ length ws → put_each g a vs ≡ put_each g b ws
+    → (a ≡ b) × (vs ≡ ws)
+each_inj {A} g W hl hi a b [] [] la lv e = (e, refl)
+each_inj {A} g W hl hi a b [] (y ∷ ys) la lv e = absurd (omega lv)
+each_inj {A} g W hl hi a b (x ∷ xs) [] la lv e = absurd (omega lv)
+each_inj {A} g W hl hi a b (x ∷ xs) (y ∷ ys) la lv e =
+    let r = each_inj g W hl hi (g a x) (g b y) xs ys (omega (hl a x, hl b y, la)) (omega lv) e in
+    let s = hi a b x y la r.0 in
+    (s.0, λ i. s.1 i ∷ r.1 i)
+
+-- ---- Reading in turn: what is read was written by the same writer over the same prefix
+
+-- `take a xs` was `P`; the next read wrote `vs`; the bytes there are `Q`, `ws` written after `P`.
+pub stage : {A : Type 0} (g : List ℕ → A → List ℕ) (W : ℕ) (hl : (acc : List ℕ) (x : A) → length (g acc x) ≡ length acc + W)
+    (hi : (a b : List ℕ) (x y : A) → length a ≡ length b → g a x ≡ g b y → (a ≡ b) × (x ≡ y))
+    (xs : List ℕ) (a a2 n : ℕ) (P Q : List ℕ) (vs ws : List A)
+    → Pre Q xs → Q ≡ put_each g P ws → take a xs ≡ P → a ≡ length P
+    → take a2 xs ≡ put_each g (take a xs) vs → a2 ≡ a + W * n → length vs ≡ n → length ws ≡ n
+    → (vs ≡ ws) × (take a2 xs ≡ Q) × (a2 ≡ length Q)
+stage {A} g W hl hi xs a a2 n P Q vs ws pre qe tP aP took moved lv lw =
+    let lq : length Q ≡ length P + W * length ws = ap length qe ∙ each_len g W hl P ws in
+    let aq : a2 ≡ length Q = omega (moved, aP, lq, ap (λ k. W * k) lw) in
+    let t1 : take a2 xs ≡ put_each g P vs = took ∙ ap (λ o. put_each g o vs) tP in
+    let t2 : take a2 xs ≡ Q = ap (λ k. take k xs) aq ∙ pre in
+    let inj = each_inj g W hl hi P P vs ws refl (lv ∙ sym lw) (sym t1 ∙ t2 ∙ qe) in
+    (inj.1, t2, aq)
+
+pub stage_app : (xs : List ℕ) (a a2 n : ℕ) (P Q t u : List ℕ)
+    → Pre Q xs → Q ≡ P ++ u → take a xs ≡ P → a ≡ length P
+    → take a2 xs ≡ take a xs ++ t → a2 ≡ a + n → length t ≡ n → length u ≡ n
+    → (t ≡ u) × (take a2 xs ≡ Q) × (a2 ≡ length Q)
+stage_app xs a a2 n P Q t u pre qe tP aP took moved lt lu =
+    let aq : a2 ≡ length Q = omega (moved, aP, ap length qe, length-append P u, lt, lu) in
+    let t1 : take a2 xs ≡ P ++ t = took ∙ ap (λ o. o ++ t) tP in
+    let t2 : take a2 xs ≡ Q = ap (λ k. take k xs) aq ∙ pre in
+    let s = app_split P P t u refl (sym t1 ∙ t2 ∙ qe) in
+    (s.1, t2, aq)
+
+pub stage32 : (xs : List ℕ) (a a2 : ℕ) (P Q : List ℕ) (v w : ℕ)
+    → Pre Q xs → Q ≡ put32 P w → take a xs ≡ P → a ≡ length P
+    → take a2 xs ≡ put32 (take a xs) v → a2 ≡ a + 4
+    → (v ≡ w) × (take a2 xs ≡ Q) × (a2 ≡ length Q)
+stage32 xs a a2 P Q v w pre qe tP aP took moved =
+    let aq : a2 ≡ length Q = omega (moved, aP, ap length qe, len32 P w) in
+    let t1 : take a2 xs ≡ put32 P v = took ∙ ap (λ o. put32 o v) tP in
+    let t2 : take a2 xs ≡ Q = ap (λ k. take k xs) aq ∙ pre in
+    let s = put32_inj P P v w refl (sym t1 ∙ t2 ∙ qe) in
+    (s.1, t2, aq)
+
+-- A read of `n` records from `a` fits in the bytes.
+pub fits : {A : Type 0} (g : List ℕ → A → List ℕ) (W : ℕ) (hl : (acc : List ℕ) (x : A) → length (g acc x) ≡ length acc + W)
+    (xs : List ℕ) (a n : ℕ) (P : List ℕ) (ws : List A)
+    → a ≡ length P → n ≡ length ws → Pre (put_each g P ws) xs → a + W * n ≤ length xs
+fits {A} g W hl xs a n P ws aP nw pre =
+    omega (aP, each_len g W hl P ws, ap (λ k. W * k) nw, pre_le (put_each g P ws) xs pre)
+
+pub fits_app : (xs : List ℕ) (a n : ℕ) (P u : List ℕ) → a ≡ length P → n ≡ length u → Pre (P ++ u) xs → a + n ≤ length xs
+fits_app xs a n P u aP nu pre = omega (aP, nu, length-append P u, pre_le (P ++ u) xs pre)
+
+-- ---- The three record writers, as `encode` writes them
+
+abbrev pub M0 : List ℕ
+M0 = [ 69, 88, 79, 71, 82, 65, 80, 72 ]
+
+abbrev pub M1 : List ℕ
+M1 = put32 M0 1
+
+abbrev pub pf : List ℕ → csr-FileRec-Value → List ℕ
+pf acc f = put64 (put32 (put32 acc f.path) f.lang) f.blob
+
+pub hl_pf : (acc : List ℕ) (r : csr-FileRec-Value) → length (pf acc r) ≡ length acc + 16
+hl_pf acc r = each_len put32 4 len32 acc [ r.path, r.lang, r.blob % 4294967296, r.blob / 4294967296 ]
+
+pub pre_pf : (acc : List ℕ) (r : csr-FileRec-Value) → Pre acc (pf acc r)
+pre_pf acc r = each_pre put32 pre32 acc [ r.path, r.lang, r.blob % 4294967296, r.blob / 4294967296 ]
+
+pub hi_pf : (a b : List ℕ) (x y : csr-FileRec-Value) → length a ≡ length b → pf a x ≡ pf b y → (a ≡ b) × (x ≡ y)
+hi_pf a b x y l e =
+    let r = each_inj put32 4 len32 put32_inj a b [ x.path, x.lang, x.blob % 4294967296, x.blob / 4294967296 ] [ y.path, y.lang, y.blob % 4294967296, y.blob / 4294967296 ] l refl e in
+    let fp : x.path ≡ y.path = cc r.1 in
+    let fl : x.lang ≡ y.lang = cc r.1 in
+    let b0 : x.blob % 4294967296 ≡ y.blob % 4294967296 = cc r.1 in
+    let b1 : x.blob / 4294967296 ≡ y.blob / 4294967296 = cc r.1 in
+    let bb : x.blob ≡ y.blob = omega (b0, b1) in
+    (r.0, λ i. record { path = fp i; lang = fl i; blob = bb i })
+
+abbrev pub py : List ℕ → csr-SymRec-Value → List ℕ
+py acc r = put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc r.file) r.parent) r.kind) r.name) r.qname) r.signature) r.start_line) r.end_line) r.start_byte) r.end_byte) r.doc_start) r.doc_end
+
+pub hl_py : (acc : List ℕ) (r : csr-SymRec-Value) → length (py acc r) ≡ length acc + 48
+hl_py acc r = each_len put32 4 len32 acc [ r.file, r.parent, r.kind, r.name, r.qname, r.signature, r.start_line, r.end_line, r.start_byte, r.end_byte, r.doc_start, r.doc_end ]
+
+pub pre_py : (acc : List ℕ) (r : csr-SymRec-Value) → Pre acc (py acc r)
+pre_py acc r = each_pre put32 pre32 acc [ r.file, r.parent, r.kind, r.name, r.qname, r.signature, r.start_line, r.end_line, r.start_byte, r.end_byte, r.doc_start, r.doc_end ]
+
+pub hi_py : (a b : List ℕ) (x y : csr-SymRec-Value) → length a ≡ length b → py a x ≡ py b y → (a ≡ b) × (x ≡ y)
+hi_py a b x y l e =
+    let r = each_inj put32 4 len32 put32_inj a b [ x.file, x.parent, x.kind, x.name, x.qname, x.signature, x.start_line, x.end_line, x.start_byte, x.end_byte, x.doc_start, x.doc_end ] [ y.file, y.parent, y.kind, y.name, y.qname, y.signature, y.start_line, y.end_line, y.start_byte, y.end_byte, y.doc_start, y.doc_end ] l refl e in
+    let e_file : x.file ≡ y.file = cc r.1 in
+    let e_parent : x.parent ≡ y.parent = cc r.1 in
+    let e_kind : x.kind ≡ y.kind = cc r.1 in
+    let e_name : x.name ≡ y.name = cc r.1 in
+    let e_qname : x.qname ≡ y.qname = cc r.1 in
+    let e_signature : x.signature ≡ y.signature = cc r.1 in
+    let e_start_line : x.start_line ≡ y.start_line = cc r.1 in
+    let e_end_line : x.end_line ≡ y.end_line = cc r.1 in
+    let e_start_byte : x.start_byte ≡ y.start_byte = cc r.1 in
+    let e_end_byte : x.end_byte ≡ y.end_byte = cc r.1 in
+    let e_doc_start : x.doc_start ≡ y.doc_start = cc r.1 in
+    let e_doc_end : x.doc_end ≡ y.doc_end = cc r.1 in
+    (r.0, λ i. record { file = e_file i; parent = e_parent i; kind = e_kind i; name = e_name i; qname = e_qname i; signature = e_signature i; start_line = e_start_line i; end_line = e_end_line i; start_byte = e_start_byte i; end_byte = e_end_byte i; doc_start = e_doc_start i; doc_end = e_doc_end i })
+
+abbrev pub pt : List ℕ → csr-SiteRec-Value → List ℕ
+pt acc r = put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc r.file) r.local_id) r.kind) r.name) r.enclosing) r.line) r.start_byte) r.end_byte
+
+pub hl_pt : (acc : List ℕ) (r : csr-SiteRec-Value) → length (pt acc r) ≡ length acc + 32
+hl_pt acc r = each_len put32 4 len32 acc [ r.file, r.local_id, r.kind, r.name, r.enclosing, r.line, r.start_byte, r.end_byte ]
+
+pub pre_pt : (acc : List ℕ) (r : csr-SiteRec-Value) → Pre acc (pt acc r)
+pre_pt acc r = each_pre put32 pre32 acc [ r.file, r.local_id, r.kind, r.name, r.enclosing, r.line, r.start_byte, r.end_byte ]
+
+pub hi_pt : (a b : List ℕ) (x y : csr-SiteRec-Value) → length a ≡ length b → pt a x ≡ pt b y → (a ≡ b) × (x ≡ y)
+hi_pt a b x y l e =
+    let r = each_inj put32 4 len32 put32_inj a b [ x.file, x.local_id, x.kind, x.name, x.enclosing, x.line, x.start_byte, x.end_byte ] [ y.file, y.local_id, y.kind, y.name, y.enclosing, y.line, y.start_byte, y.end_byte ] l refl e in
+    let e_file : x.file ≡ y.file = cc r.1 in
+    let e_local_id : x.local_id ≡ y.local_id = cc r.1 in
+    let e_kind : x.kind ≡ y.kind = cc r.1 in
+    let e_name : x.name ≡ y.name = cc r.1 in
+    let e_enclosing : x.enclosing ≡ y.enclosing = cc r.1 in
+    let e_line : x.line ≡ y.line = cc r.1 in
+    let e_start_byte : x.start_byte ≡ y.start_byte = cc r.1 in
+    let e_end_byte : x.end_byte ≡ y.end_byte = cc r.1 in
+    (r.0, λ i. record { file = e_file i; local_id = e_local_id i; kind = e_kind i; name = e_name i; enclosing = e_enclosing i; line = e_line i; start_byte = e_start_byte i; end_byte = e_end_byte i })
+
+-- ---- Every prefix of the bytes of a graph, and their lengths
+
+pub chain : (C0 C1 C2 C3 C4 C5 : ℕ) (so tx : List ℕ) (fs : List csr-FileRec-Value) (fy fe : List ℕ) (ys : List csr-SymRec-Value) (ts : List csr-SiteRec-Value) (fo fd fr : List ℕ) (xs : List ℕ)
+    → xs ≡ sealed (layout pf py pt C0 C1 C2 C3 C4 C5 so tx fs fy fe ys ts fo fd fr)
+    → Pre M0 xs
+    × Pre M1 xs
+    × Pre (header C0 C1 C2 C3 C4 C5) xs
+    × Pre (put_each put32 (header C0 C1 C2 C3 C4 C5) so) xs
+    × Pre (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) xs
+    × Pre (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) xs
+    × Pre (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) xs
+    × Pre (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) xs
+    × Pre (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) xs
+    × Pre (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) xs
+    × Pre (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) xs
+    × Pre (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd) xs
+    × Pre (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) xs
+    × (length xs ≡ length (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) + 8)
+    × (length (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) ≡ 36 + 4 * length so + length tx + 16 * length fs + 4 * length fy + 4 * length fe + 48 * length ys + 32 * length ts + 4 * length fo + 4 * length fd + length fr)
+chain C0 C1 C2 C3 C4 C5 so tx fs fy fe ys ts fo fd fr xs e =
+    let pL : Pre (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) xs = subst (λ z. Pre (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) z) (sym e) (pre_sealed (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr)) in
+    let p9 = peel_app (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd) fr xs pL in
+    let p8 = peel_each put32 pre32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd xs p9 in
+    let p7 = peel_each put32 pre32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo xs p8 in
+    let p6 = peel_each pt pre_pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts xs p7 in
+    let p5 = peel_each py pre_py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys xs p6 in
+    let p4 = peel_each put32 pre32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe xs p5 in
+    let p3 = peel_each put32 pre32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy xs p4 in
+    let p2 = peel_each pf pre_pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs xs p3 in
+    let p1 = peel_app (put_each put32 (header C0 C1 C2 C3 C4 C5) so) tx xs p2 in
+    let pH = peel_each put32 pre32 (header C0 C1 C2 C3 C4 C5) so xs p1 in
+    let pM1 = peel_each put32 pre32 M1 [ C0, C1, C2, C3, C4, C5 ] xs pH in
+    let pM0 = peel_app M0 (le32 1) xs pM1 in
+    let lx : length xs ≡ length (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) + 8 = ap length e ∙ len_sealed (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd ++ fr) in
+    let lh : length (header C0 C1 C2 C3 C4 C5) ≡ 36 = refl in
+    let l1 = each_len put32 4 len32 (header C0 C1 C2 C3 C4 C5) so in
+    let l2 = length-append (put_each put32 (header C0 C1 C2 C3 C4 C5) so) tx in
+    let l3 = each_len pf 16 hl_pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs in
+    let l4 = each_len put32 4 len32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy in
+    let l5 = each_len put32 4 len32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe in
+    let l6 = each_len py 48 hl_py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys in
+    let l7 = each_len pt 32 hl_pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts in
+    let l8 = each_len put32 4 len32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo in
+    let l9 = each_len put32 4 len32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd in
+    let lL = length-append (put_each put32 (put_each put32 (put_each pt (put_each py (put_each put32 (put_each put32 (put_each pf (put_each put32 (header C0 C1 C2 C3 C4 C5) so ++ tx) fs) fy) fe) ys) ts) fo) fd) fr in
+    (pM0, pM1, pH, p1, p2, p3, p4, p5, p6, p7, p8, p9, pL, lx, omega (lh, l1, l2, l3, l4, l5, l6, l7, l8, l9, lL))
+
+-- The checksum read back is the checksum of the body.
+pub sum_ok : (l xs : List ℕ) (b t ck : ℕ) → xs ≡ sealed l → b ≡ length xs - 8 → take t xs ≡ put64 (take b xs) ck → t ≡ b + 8
+    → ck ≡ fnv (take b xs)
+sum_ok l xs b t ck e lb took moved =
+    let lx : length xs ≡ length l + 8 = ap length e ∙ len_sealed l in
+    let bl : b ≡ length l = omega (lb, lx) in
+    let tb : take b xs ≡ l = ap (λ k. take k xs) bl ∙ subst (λ z. Pre l z) (sym e) (pre_sealed l) in
+    let all : take t xs ≡ xs = take_of_length-le xs (omega (moved, bl, lx)) in
+    let eq : put64 l ck ≡ put64 l (fnv l) = sym (ap (λ o. put64 o ck) tb) ∙ sym took ∙ all ∙ e in
+    put64_inj l ck (fnv l) eq ∙ ap fnv (sym tb)
+
+-- `Valid` of equal arrays.
+pub valid_move : (so so2 : List ℕ) (tx tx2 : List ℕ) (fs fs2 : List csr-FileRec-Value) (fy fy2 : List ℕ) (fe fe2 : List ℕ) (ys ys2 : List csr-SymRec-Value) (ts ts2 : List csr-SiteRec-Value) (fo fo2 : List ℕ) (fd fd2 : List ℕ) (fr fr2 : List ℕ)
+    → so ≡ so2 → tx ≡ tx2 → fs ≡ fs2 → fy ≡ fy2 → fe ≡ fe2 → ys ≡ ys2 → ts ≡ ts2 → fo ≡ fo2 → fd ≡ fd2 → fr ≡ fr2
+    → Valid so tx fs fy fe ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)
+    → Valid so2 tx2 fs2 fy2 fe2 ys2 ts2 fo2 fd2 fr2 (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)
+valid_move so so2 tx tx2 fs fs2 fy fy2 fe fe2 ys ys2 ts ts2 fo fo2 fd fd2 fr fr2 h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 v =
+    let v0 = subst (λ (q : List ℕ). Valid q tx fs fy fe ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h0 v in
+    let v1 = subst (λ (q : List ℕ). Valid so2 q fs fy fe ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h1 v0 in
+    let v2 = subst (λ (q : List csr-FileRec-Value). Valid so2 tx2 q fy fe ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h2 v1 in
+    let v3 = subst (λ (q : List ℕ). Valid so2 tx2 fs2 q fe ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h3 v2 in
+    let v4 = subst (λ (q : List ℕ). Valid so2 tx2 fs2 fy2 q ys ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h4 v3 in
+    let v5 = subst (λ (q : List csr-SymRec-Value). Valid so2 tx2 fs2 fy2 fe2 q ts fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h5 v4 in
+    let v6 = subst (λ (q : List csr-SiteRec-Value). Valid so2 tx2 fs2 fy2 fe2 ys2 q fo fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h6 v5 in
+    let v7 = subst (λ (q : List ℕ). Valid so2 tx2 fs2 fy2 fe2 ys2 ts2 q fd fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h7 v6 in
+    let v8 = subst (λ (q : List ℕ). Valid so2 tx2 fs2 fy2 fe2 ys2 ts2 fo2 q fr (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h8 v7 in
+    let v9 = subst (λ (q : List ℕ). Valid so2 tx2 fs2 fy2 fe2 ys2 ts2 fo2 fd2 q (λ r. r.path) (λ r. r.lang) (λ r. r.file) (λ r. r.parent) (λ r. r.kind) (λ r. r.name) (λ r. r.qname) (λ r. r.signature) (λ r. r.file) (λ r. r.local_id) (λ r. r.kind) (λ r. r.name) (λ r. r.enclosing)) h9 v8 in
+    v9
+
+-- ---- decode's goals: each early return contradicts the bytes of a valid graph
+
+pub codec-decode-returns-then-len-clause-complete {𝓁} : codec-decode-returns-then-len-clause-complete-goal {𝓁}
+codec-decode-returns-then-len-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    absurd (omega (known.if-len.is, known.len.ensures.value, pz.13, pz.14))
+
+pub codec-decode-returns-then-not-is_magic-clause-complete {𝓁} : codec-decode-returns-then-not-is_magic-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-is_magic-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    absurd (cc (sym (known.is_magic.ensures.complete s1.0) ∙ known.if-not-is_magic.is))
+
+pub codec-decode-returns-then-version-ne1-clause-complete {𝓁} : codec-decode-returns-then-version-ne1-clause-complete-goal {𝓁}
+codec-decode-returns-then-version-ne1-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    absurd (known.if-version-ne1.is s2.0)
+
+pub codec-decode-returns-then-expected_len-len-clause-complete {𝓁} : codec-decode-returns-then-expected_len-len-clause-complete-goal {𝓁}
+codec-decode-returns-then-expected_len-len-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    absurd (known.if-expected_len-len.is (omega (known.expected_len.ensures.value, known.len-3.ensures.value, pz.13, pz.14,
+      e0, e1, e2, e3, e4, e5, n0, n1, n2, n3, n4, n5, so1, v.11, v.12, v.19, v.23)))
+
+pub codec-decode-returns-then-checksum-fnv1a-clause-complete {𝓁} : codec-decode-returns-then-checksum-fnv1a-clause-complete-goal {𝓁}
+codec-decode-returns-then-checksum-fnv1a-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let ck = known.in-Ok-read_u64.field-0 in
+    let bodynow : known.in-Some.field-0.now ≡ take known.body_len.result xs = gets_some known.get.ensures.value known.in-Some.is in
+    let sum = sum_ok (layout pf py pt C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res)
+        xs known.body_len.result known.borrow-read_u64.new ck e (omega (known.body_len.is, known.len-4.ensures.value))
+        (known.read_u64.ensures.took ck known.in-Ok-read_u64.is) (known.read_u64.ensures.moved ck known.in-Ok-read_u64.is) in
+    absurd (known.if-checksum-fnv1a.is (sum ∙ ap fnv (sym bodynow) ∙ sym known.fnv1a.ensures.value))
+
+pub codec-decode-returns-then-n_sites-eq4294967295-clause-complete {𝓁} : codec-decode-returns-then-n_sites-eq4294967295-clause-complete-goal {𝓁}
+codec-decode-returns-then-n_sites-eq4294967295-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    elim known.after-if-n_str-eq4294967295-2.branch [
+    | inl way ↦ elim way.after-if-n_str-eq4294967295-3.branch [
+        | inl way2 ↦ elim way2.after-if-n_str-eq4294967295-4.branch [
+            | inl way3 ↦ absurd (omega (way3.if-n_str-eq4294967295.is, e0, n0, v.0))
+            | inr way3 ↦ absurd (omega (way3.if-n_files-eq4294967295.is, e2, n2, v.2))
+            ]
+        | inr way2 ↦ absurd (omega (way2.if-n_syms-eq4294967295.is, e3, n3, v.3))
+        ]
+    | inr way ↦ absurd (omega (way.if-n_sites-eq4294967295.is, e4, n4, v.4))
+    ]
+
+pub codec-decode-returns-then-not-ascends_to-clause-complete {𝓁} : codec-decode-returns-then-not-ascends_to-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-ascends_to-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let ok : Ascends known.deref.result.now known.element-value-2.value =
+        subst (λ (q : List ℕ). Ascends q known.element-value-2.value) (sym (known.deref.ensures.value ∙ s4.0))
+          (subst (λ (m : ℕ). Ascends g.str_off m) (sym (e1 ∙ n1)) v.6) in
+    absurd (cc (sym (known.ascends_to.ensures.complete ok) ∙ known.if-not-ascends_to.is))
+
+pub codec-decode-returns-in-Err-7-clause-complete {𝓁} : codec-decode-returns-in-Err-7-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-7-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let bad : IsUtf8 tx.now → ⊥ =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 tx.now × (t.now ≡ tx.now) | Err _ ↦ IsUtf8 tx.now → ⊥ ])
+          known.in-Err-from_utf8.is known.from_utf8.ensures.value in
+    absurd (bad (subst (λ (l : List ℕ). IsUtf8 l) (sym s5.0) v.8))
+
+pub codec-decode-returns-then-not-strings_ascend-clause-complete {𝓁} : codec-decode-returns-then-not-strings_ascend-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-strings_ascend-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let utf : IsUtf8 tx.now × (known.in-Ok-from_utf8.field-0.now ≡ tx.now) =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 tx.now × (t.now ≡ tx.now) | Err _ ↦ IsUtf8 tx.now → ⊥ ])
+          known.in-Ok-from_utf8.is known.from_utf8.ensures.value in
+    let tnow : known.in-Ok-from_utf8.field-0.now ≡ g.str_text = utf.1 ∙ s5.0 in
+    let ok : StringsAscend known.deref-2.result.now known.in-Ok-from_utf8.field-0.now =
+        subst (λ (q : List ℕ). StringsAscend q known.in-Ok-from_utf8.field-0.now) (sym (known.deref-2.ensures.value ∙ s4.0))
+          (subst (λ (t : List ℕ). StringsAscend g.str_off t) (sym tnow) v.7) in
+    absurd (cc (sym (known.strings_ascend.ensures.complete ok) ∙ known.if-not-strings_ascend.is))
+
+pub codec-decode-returns-then-not-paths_ascend-clause-complete {𝓁} : codec-decode-returns-then-not-paths_ascend-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-paths_ascend-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    elim known.after-if-not-files_ok-2.branch [
+    | inl way ↦
+        let ok : Each known.deref-3.result.now (λ r. (r.path < known.element-value.value) × IdOrNone r.lang known.element-value.value) =
+            subst (λ (q : List csr-FileRec-Value). Each q (λ r. (r.path < known.element-value.value) × IdOrNone r.lang known.element-value.value))
+              (sym (known.deref-3.ensures.value ∙ s6.0))
+              (subst (λ (m : ℕ). Each g.files (λ r. (r.path < m) × IdOrNone r.lang m)) (sym (e0 ∙ n0)) v.9) in
+        absurd (cc (sym (known.files_ok.ensures.complete ok) ∙ way.if-not-files_ok.is))
+    | inr way ↦
+        let ok : PathsAscend way.deref-else-not-files_ok.result.now (λ r. r.path) =
+            subst (λ (q : List csr-FileRec-Value). PathsAscend q (λ r. r.path)) (sym (way.deref-else-not-files_ok.ensures.value ∙ s6.0)) v.10 in
+        absurd (cc (sym (way.paths_ascend.ensures.complete ok) ∙ way.if-not-paths_ascend.is))
+    ]
+
+pub codec-decode-returns-then-not-ascends_to-2-clause-complete {𝓁} : codec-decode-returns-then-not-ascends_to-2-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-ascends_to-2-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    elim known.after-if-not-ascends_to-2.branch [
+    | inl way ↦
+        let ok : Ascends known.deref-4.result.now known.element-value-4.value =
+            subst (λ (q : List ℕ). Ascends q known.element-value-4.value) (sym (known.deref-4.ensures.value ∙ s7.0))
+          (subst (λ (m : ℕ). Ascends g.file_sym m) (sym (e3 ∙ n3)) v.13) in
+        absurd (cc (sym (known.ascends_to-2.ensures.complete ok) ∙ way.if-not-ascends_to-2.is))
+    | inr way ↦
+        let ok : Ascends way.deref-else-not-ascends_to.result.now known.element-value-5.value =
+            subst (λ (q : List ℕ). Ascends q known.element-value-5.value) (sym (way.deref-else-not-ascends_to.ensures.value ∙ s8.0))
+          (subst (λ (m : ℕ). Ascends g.file_site m) (sym (e4 ∙ n4)) v.14) in
+        absurd (cc (sym (way.ascends_to-else-not-ascends_to.ensures.complete ok) ∙ way.if-not-ascends_to-else-not-ascends_to.is))
+    ]
+
+pub codec-decode-returns-in-Err-11-clause-complete {𝓁} : codec-decode-returns-in-Err-11-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-11-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ok = known.read_syms.ensures.complete (fits py 48 hl_py xs _ known.element-value-4.value _ g.syms s8.2 (e3 ∙ n3) pz.8) in
+    absurd (cc (sym ok.1 ∙ known.in-Err-read_syms.is))
+
+pub codec-decode-returns-then-not-syms_ok-clause-complete {𝓁} : codec-decode-returns-then-not-syms_ok-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-syms_ok-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    elim known.after-if-not-sym_blocks-2.branch [
+    | inl way ↦
+        let ok : SymBlocks known.deref-5.result.now known.deref-6.result.now (λ r. r.file) (λ r. r.parent) =
+            subst (λ (q : List csr-SymRec-Value). SymBlocks known.deref-5.result.now q (λ r. r.file) (λ r. r.parent))
+              (sym (known.deref-6.ensures.value ∙ s9.0))
+              (subst (λ (q : List ℕ). SymBlocks q g.syms (λ r. r.file) (λ r. r.parent)) (sym (known.deref-5.ensures.value ∙ s7.0)) v.16) in
+        absurd (cc (sym (known.sym_blocks.ensures.complete ok) ∙ way.if-not-sym_blocks.is))
+    | inr way ↦
+        let a1 = subst (λ (m : ℕ). Each g.syms (λ r. (r.file < m) × IdOrNone r.parent (length g.syms) × (r.kind < (length g.str_off - 1)) × (r.name < (length g.str_off - 1)) × (r.qname < (length g.str_off - 1)) × IdOrNone r.signature (length g.str_off - 1))) (sym (e2 ∙ n2)) v.15 in
+        let a2 = subst (λ (m : ℕ). Each g.syms (λ r. (r.file < known.element-value-3.value) × IdOrNone r.parent (length g.syms) × (r.kind < m) × (r.name < m) × (r.qname < m) × IdOrNone r.signature m)) (sym (e0 ∙ n0)) a1 in
+        let ok = subst (λ (q : List csr-SymRec-Value). Each q (λ r. (r.file < known.element-value-3.value) × IdOrNone r.parent (length q) × (r.kind < known.element-value.value) × (r.name < known.element-value.value) × (r.qname < known.element-value.value) × IdOrNone r.signature known.element-value.value))
+            (sym (way.deref-else-not-sym_blocks.ensures.value ∙ s9.0)) a2 in
+        absurd (cc (sym (way.syms_ok.ensures.complete ok) ∙ way.if-not-syms_ok.is))
+    ]
+
+pub codec-decode-returns-in-Err-12-clause-complete {𝓁} : codec-decode-returns-in-Err-12-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-12-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ok = known.read_sites.ensures.complete (fits pt 32 hl_pt xs _ known.element-value-5.value _ g.sites s9.2 (e4 ∙ n4) pz.9) in
+    absurd (cc (sym ok.1 ∙ known.in-Err-read_sites.is))
+
+pub codec-decode-returns-then-not-sites_ok-clause-complete {𝓁} : codec-decode-returns-then-not-sites_ok-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-sites_ok-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    elim known.after-if-not-site_blocks-2.branch [
+    | inl way ↦
+        let b1 = subst (λ (q : List ℕ). SiteBlocks q g.file_site g.sites (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing))
+            (sym (known.deref-7.ensures.value ∙ s7.0)) v.18 in
+        let b2 = subst (λ (q : List ℕ). SiteBlocks known.deref-7.result.now q g.sites (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing))
+            (sym (known.deref-8.ensures.value ∙ s8.0)) b1 in
+        let ok = subst (λ (q : List csr-SiteRec-Value). SiteBlocks known.deref-7.result.now known.deref-8.result.now q (λ r. r.file) (λ r. r.local_id) (λ r. r.enclosing))
+            (sym (known.deref-9.ensures.value ∙ s10.0)) b2 in
+        absurd (cc (sym (known.site_blocks.ensures.complete ok) ∙ way.if-not-site_blocks.is))
+    | inr way ↦
+        let a1 = subst (λ (m : ℕ). Each g.sites (λ r. (r.file < m) × IdOrNone r.enclosing (length g.syms) × (r.kind < (length g.str_off - 1)) × (r.name < (length g.str_off - 1)))) (sym (e2 ∙ n2)) v.17 in
+        let a2 = subst (λ (m : ℕ). Each g.sites (λ r. (r.file < known.element-value-3.value) × IdOrNone r.enclosing m × (r.kind < (length g.str_off - 1)) × (r.name < (length g.str_off - 1)))) (sym (e3 ∙ n3)) a1 in
+        let a3 = subst (λ (m : ℕ). Each g.sites (λ r. (r.file < known.element-value-3.value) × IdOrNone r.enclosing known.element-value-4.value × (r.kind < m) × (r.name < m))) (sym (e0 ∙ n0)) a2 in
+        let ok = subst (λ (q : List csr-SiteRec-Value). Each q (λ r. (r.file < known.element-value-3.value) × IdOrNone r.enclosing known.element-value-4.value × (r.kind < known.element-value.value) × (r.name < known.element-value.value)))
+            (sym (way.deref-else-not-site_blocks.ensures.value ∙ s10.0)) a3 in
+        absurd (cc (sym (way.sites_ok.ensures.complete ok) ∙ way.if-not-sites_ok.is))
+    ]
+
+pub codec-decode-returns-in-Err-13-clause-complete {𝓁} : codec-decode-returns-in-Err-13-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-13-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let ok = known.read_u32s-5.ensures.complete
+        (fits put32 4 len32 xs _ (known.element-value-5.value + 1) _ g.fwd_off s10.2 (omega (e4, n4, v.19)) pz.10) in
+    absurd (cc (sym ok.1 ∙ known.in-Err-read_u32s-5.is))
+
+pub codec-decode-returns-in-Err-14-clause-complete {𝓁} : codec-decode-returns-in-Err-14-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-14-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let ok = known.read_u32s-6.ensures.complete
+        (fits put32 4 len32 xs _ known.element-value-6.value _ g.fwd_dst s11.2 (e5 ∙ n5) pz.11) in
+    absurd (cc (sym ok.1 ∙ known.in-Err-read_u32s-6.is))
+
+pub codec-decode-returns-in-Err-15-clause-complete {𝓁} : codec-decode-returns-in-Err-15-clause-complete-goal {𝓁}
+codec-decode-returns-in-Err-15-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let fd = known.in-Ok-read_u32s-6.field-0 in
+    let r12 = known.read_u32s-6.ensures.value fd known.in-Ok-read_u32s-6.is in
+    let s12 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-6.value) _ _ _ g.fwd_dst pz.11 refl s11.1 s11.2 r12.1
+        (known.read_u32s-6.ensures.moved fd known.in-Ok-read_u32s-6.is) r12.0 (omega (e5, n5)) in
+    let ok = known.read_bytes-3.ensures.complete
+        (fits_app xs _ known.element-value-6.value _ g.fwd_res s12.2 (omega (e5, n5, v.23)) pz.12) in
+    absurd (cc (sym ok.1 ∙ known.in-Err-read_bytes-2.is))
+
+pub codec-decode-returns-then-not-ascends_to-3-clause-complete {𝓁} : codec-decode-returns-then-not-ascends_to-3-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-ascends_to-3-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let ok : Ascends known.deref-10.result.now known.element-value-6.value =
+        subst (λ (q : List ℕ). Ascends q known.element-value-6.value) (sym (known.deref-10.ensures.value ∙ s11.0))
+          (subst (λ (m : ℕ). Ascends g.fwd_off m) (sym (e5 ∙ n5)) v.20) in
+    absurd (cc (sym (known.ascends_to-3.ensures.complete ok) ∙ known.if-not-ascends_to-3.is))
+
+pub codec-decode-returns-then-not-targets_ok-clause-complete {𝓁} : codec-decode-returns-then-not-targets_ok-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-targets_ok-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let fd = known.in-Ok-read_u32s-6.field-0 in
+    let r12 = known.read_u32s-6.ensures.value fd known.in-Ok-read_u32s-6.is in
+    let s12 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-6.value) _ _ _ g.fwd_dst pz.11 refl s11.1 s11.2 r12.1
+        (known.read_u32s-6.ensures.moved fd known.in-Ok-read_u32s-6.is) r12.0 (omega (e5, n5)) in
+    let r1 = subst (λ (q : List ℕ). RowsAscend q g.fwd_dst) (sym (known.deref-11.ensures.value ∙ s11.0)) v.22 in
+    let ra = subst (λ (q : List ℕ). RowsAscend known.deref-11.result.now q) (sym (known.deref-12.ensures.value ∙ s12.0)) r1 in
+    let b1 = subst (λ (m : ℕ). AllBelow g.fwd_dst m) (sym (e3 ∙ n3)) v.21 in
+    let ab = subst (λ (q : List ℕ). AllBelow q known.element-value-4.value) (sym (known.deref-12.ensures.value ∙ s12.0)) b1 in
+    absurd (cc (sym (known.targets_ok.ensures.complete ra ab) ∙ known.if-not-targets_ok.is))
+
+pub codec-decode-returns-then-not-tiers_ok-clause-complete {𝓁} : codec-decode-returns-then-not-tiers_ok-clause-complete-goal {𝓁}
+codec-decode-returns-then-not-tiers_ok-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let fd = known.in-Ok-read_u32s-6.field-0 in
+    let r12 = known.read_u32s-6.ensures.value fd known.in-Ok-read_u32s-6.is in
+    let s12 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-6.value) _ _ _ g.fwd_dst pz.11 refl s11.1 s11.2 r12.1
+        (known.read_u32s-6.ensures.moved fd known.in-Ok-read_u32s-6.is) r12.0 (omega (e5, n5)) in
+    let fr = known.in-Ok-read_bytes-2.field-0 in
+    let r13 = known.read_bytes-3.ensures.value fr known.in-Ok-read_bytes-2.is in
+    let s13 = stage_app xs _ _ known.element-value-6.value _ _ fr.now g.fwd_res pz.12 refl s12.1 s12.2 r13.1
+        (known.read_bytes-3.ensures.moved fr known.in-Ok-read_bytes-2.is) r13.0 (omega (e5, n5, v.23)) in
+    let ok = subst (λ (l : List ℕ). TiersOk l) (sym s13.0) v.24 in
+    absurd (cc (sym (known.tiers_ok.ensures.complete ok) ∙ known.if-not-tiers_ok.is))
+
+pub codec-decode-returns-then-at-body_len-clause-complete {𝓁} : codec-decode-returns-then-at-body_len-clause-complete-goal {𝓁}
+codec-decode-returns-then-at-body_len-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let fd = known.in-Ok-read_u32s-6.field-0 in
+    let r12 = known.read_u32s-6.ensures.value fd known.in-Ok-read_u32s-6.is in
+    let s12 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-6.value) _ _ _ g.fwd_dst pz.11 refl s11.1 s11.2 r12.1
+        (known.read_u32s-6.ensures.moved fd known.in-Ok-read_u32s-6.is) r12.0 (omega (e5, n5)) in
+    let fr = known.in-Ok-read_bytes-2.field-0 in
+    let r13 = known.read_bytes-3.ensures.value fr known.in-Ok-read_bytes-2.is in
+    let s13 = stage_app xs _ _ known.element-value-6.value _ _ fr.now g.fwd_res pz.12 refl s12.1 s12.2 r13.1
+        (known.read_bytes-3.ensures.moved fr known.in-Ok-read_bytes-2.is) r13.0 (omega (e5, n5, v.23)) in
+    absurd (known.if-at-body_len.is (omega (s13.2, pz.13, known.body_len.is, known.len-4.ensures.value)))
+
+pub codec-decode-returns-clause-complete {𝓁} : codec-decode-returns-clause-complete-goal {𝓁}
+codec-decode-returns-clause-complete known g v e =
+    let xs = known.args.bytes.now in
+    let C0 = clamp32 (length g.str_off - 1) in
+    let C1 = clamp32 (length g.str_text) in
+    let C2 = clamp32 (length g.files) in
+    let C3 = clamp32 (length g.syms) in
+    let C4 = clamp32 (length g.sites) in
+    let C5 = clamp32 (length g.fwd_dst) in
+    let pz = chain C0 C1 C2 C3 C4 C5 g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst g.fwd_res xs e in
+    let n0 : C0 ≡ length g.str_off - 1 = sym (clamp_lt (length g.str_off - 1) (omega (v.0))) in
+    let n1 : C1 ≡ length g.str_text = sym (clamp_le (length g.str_text) (omega (v.1))) in
+    let n2 : C2 ≡ length g.files = sym (clamp_lt (length g.files) v.2) in
+    let n3 : C3 ≡ length g.syms = sym (clamp_lt (length g.syms) v.3) in
+    let n4 : C4 ≡ length g.sites = sym (clamp_lt (length g.sites) v.4) in
+    let n5 : C5 ≡ length g.fwd_dst = sym (clamp_le (length g.fwd_dst) (omega (v.5))) in
+    let so1 : 0 < length g.str_off = at_bound g.str_off 0 v.6.0 in
+    let mg = known.in-Ok.field-0 in
+    let r1 = known.read_bytes.ensures.value mg known.in-Ok.is in
+    let s1 = stage_app xs 0 known.borrow-read_bytes.new 8 [] _ mg.now M0 pz.0 refl refl refl r1.1
+        (known.read_bytes.ensures.moved mg known.in-Ok.is) r1.0 refl in
+    let ver = known.in-Ok-read_u32.field-0 in
+    let s2 = stage32 xs _ _ M0 _ ver 1 pz.1 refl s1.1 s1.2 (known.read_u32.ensures.took ver known.in-Ok-read_u32.is)
+        (known.read_u32.ensures.read ver known.in-Ok-read_u32.is).0 in
+    let counts = known.in-Ok-read_u32s.field-0 in
+    let r3 = known.read_u32s.ensures.value counts known.in-Ok-read_u32s.is in
+    let s3 = stage put32 4 len32 put32_inj xs _ _ 6 M1 _ _ [ C0, C1, C2, C3, C4, C5 ] pz.2 refl s2.1 s2.2 r3.1
+        (known.read_u32s.ensures.moved counts known.in-Ok-read_u32s.is) r3.0 refl in
+    let q0 : Some known.element-value.value ≡ Some C0 =
+        sym known.element-value.is ∙ ap (λ l. get_elem? l 0) (known.deref-n_str.ensures.value ∙ s3.0) in
+    let e0 : known.element-value.value ≡ C0 = cc q0 in
+    let q1 : Some known.element-value-2.value ≡ Some C1 =
+        sym known.element-value-2.is ∙ ap (λ l. get_elem? l 1) (known.deref-n_text.ensures.value ∙ s3.0) in
+    let e1 : known.element-value-2.value ≡ C1 = cc q1 in
+    let q2 : Some known.element-value-3.value ≡ Some C2 =
+        sym known.element-value-3.is ∙ ap (λ l. get_elem? l 2) (known.deref-n_files.ensures.value ∙ s3.0) in
+    let e2 : known.element-value-3.value ≡ C2 = cc q2 in
+    let q3 : Some known.element-value-4.value ≡ Some C3 =
+        sym known.element-value-4.is ∙ ap (λ l. get_elem? l 3) (known.deref-n_syms.ensures.value ∙ s3.0) in
+    let e3 : known.element-value-4.value ≡ C3 = cc q3 in
+    let q4 : Some known.element-value-5.value ≡ Some C4 =
+        sym known.element-value-5.is ∙ ap (λ l. get_elem? l 4) (known.deref-n_sites.ensures.value ∙ s3.0) in
+    let e4 : known.element-value-5.value ≡ C4 = cc q4 in
+    let q5 : Some known.element-value-6.value ≡ Some C5 =
+        sym known.element-value-6.is ∙ ap (λ l. get_elem? l 5) (known.deref-n_edges.ensures.value ∙ s3.0) in
+    let e5 : known.element-value-6.value ≡ C5 = cc q5 in
+    let so = known.in-Ok-read_u32s-2.field-0 in
+    let r4 = known.read_u32s-2.ensures.value so known.in-Ok-read_u32s-2.is in
+    let s4 = stage put32 4 len32 put32_inj xs _ _ (known.element-value.value + 1) _ _ _ g.str_off pz.3 refl s3.1 s3.2 r4.1
+        (known.read_u32s-2.ensures.moved so known.in-Ok-read_u32s-2.is) r4.0 (omega (e0, n0, so1)) in
+    let tx = known.in-Ok-read_bytes.field-0 in
+    let r5 = known.read_bytes-2.ensures.value tx known.in-Ok-read_bytes.is in
+    let s5 = stage_app xs _ _ known.element-value-2.value _ _ tx.now g.str_text pz.4 refl s4.1 s4.2 r5.1
+        (known.read_bytes-2.ensures.moved tx known.in-Ok-read_bytes.is) r5.0 (omega (e1, n1)) in
+    let utf : IsUtf8 tx.now × (known.in-Ok-from_utf8.field-0.now ≡ tx.now) =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 tx.now × (t.now ≡ tx.now) | Err _ ↦ IsUtf8 tx.now → ⊥ ])
+          known.in-Ok-from_utf8.is known.from_utf8.ensures.value in
+    let tnow : known.in-Ok-from_utf8.field-0.now ≡ g.str_text = utf.1 ∙ s5.0 in
+    let fs = known.in-Ok-read_files.field-0 in
+    let r6 = known.read_files.ensures.value fs known.in-Ok-read_files.is in
+    let s6 = stage pf 16 hl_pf hi_pf xs _ _ known.element-value-3.value _ _ _ g.files pz.5 refl s5.1 s5.2 r6.1
+        (known.read_files.ensures.moved fs known.in-Ok-read_files.is) r6.0 (omega (e2, n2)) in
+    let fy = known.in-Ok-read_u32s-3.field-0 in
+    let r7 = known.read_u32s-3.ensures.value fy known.in-Ok-read_u32s-3.is in
+    let s7 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_sym pz.6 refl s6.1 s6.2 r7.1
+        (known.read_u32s-3.ensures.moved fy known.in-Ok-read_u32s-3.is) r7.0 (omega (e2, n2, v.11)) in
+    let fe = known.in-Ok-read_u32s-4.field-0 in
+    let r8 = known.read_u32s-4.ensures.value fe known.in-Ok-read_u32s-4.is in
+    let s8 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-3.value + 1) _ _ _ g.file_site pz.7 refl s7.1 s7.2 r8.1
+        (known.read_u32s-4.ensures.moved fe known.in-Ok-read_u32s-4.is) r8.0 (omega (e2, n2, v.12)) in
+    let ys = known.in-Ok-read_syms.field-0 in
+    let r9 = known.read_syms.ensures.value ys known.in-Ok-read_syms.is in
+    let s9 = stage py 48 hl_py hi_py xs _ _ known.element-value-4.value _ _ _ g.syms pz.8 refl s8.1 s8.2 r9.1
+        (known.read_syms.ensures.moved ys known.in-Ok-read_syms.is) r9.0 (omega (e3, n3)) in
+    let ts = known.in-Ok-read_sites.field-0 in
+    let r10 = known.read_sites.ensures.value ts known.in-Ok-read_sites.is in
+    let s10 = stage pt 32 hl_pt hi_pt xs _ _ known.element-value-5.value _ _ _ g.sites pz.9 refl s9.1 s9.2 r10.1
+        (known.read_sites.ensures.moved ts known.in-Ok-read_sites.is) r10.0 (omega (e4, n4)) in
+    let fo = known.in-Ok-read_u32s-5.field-0 in
+    let r11 = known.read_u32s-5.ensures.value fo known.in-Ok-read_u32s-5.is in
+    let s11 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-5.value + 1) _ _ _ g.fwd_off pz.10 refl s10.1 s10.2 r11.1
+        (known.read_u32s-5.ensures.moved fo known.in-Ok-read_u32s-5.is) r11.0 (omega (e4, n4, v.19)) in
+    let fd = known.in-Ok-read_u32s-6.field-0 in
+    let r12 = known.read_u32s-6.ensures.value fd known.in-Ok-read_u32s-6.is in
+    let s12 = stage put32 4 len32 put32_inj xs _ _ (known.element-value-6.value) _ _ _ g.fwd_dst pz.11 refl s11.1 s11.2 r12.1
+        (known.read_u32s-6.ensures.moved fd known.in-Ok-read_u32s-6.is) r12.0 (omega (e5, n5)) in
+    let fr = known.in-Ok-read_bytes-2.field-0 in
+    let r13 = known.read_bytes-3.ensures.value fr known.in-Ok-read_bytes-2.is in
+    let s13 = stage_app xs _ _ known.element-value-6.value _ _ fr.now g.fwd_res pz.12 refl s12.1 s12.2 r13.1
+        (known.read_bytes-3.ensures.moved fr known.in-Ok-read_bytes-2.is) r13.0 (omega (e5, n5, v.23)) in
+    let from : known.from.result ≡ known.in-Ok-from_utf8.field-0.now = known.from.ensures.value in
+    let tiers : known.loop-k.tiers ≡ fr.now =
+        known.loop-k.invariant.1 ∙ take_of_length-le fr.now (omega (known.loop-k-test.is, known.len-6.ensures.value)) in
+    let ok = valid_move _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (sym s4.0) (sym (from ∙ tnow)) (sym s6.0) (sym s7.0) (sym s8.0) (sym s9.0) (sym s10.0) (sym s11.0) (sym s12.0)
+        (sym (tiers ∙ s13.0)) v in
+    elim known.match-primary.branch [
+    | inr way ↦
+        let some = known.primary.ensures.complete ok in
+        absurd (cc (sym some.1 ∙ way.in-None-primary.is))
+    | inl way ↦
+        let q = way.in-Some-primary.field-0 in
+        let pr = known.primary.ensures.value q way.in-Some-primary.is in
+        let fi = way.finish.ensures.value in
+        ( way.finish.result, way.value-is, fi.0 ∙ pr.0 ∙ s4.0, fi.1 ∙ pr.1 ∙ from ∙ tnow, fi.2 ∙ pr.2 ∙ s6.0
+        , fi.3 ∙ pr.3 ∙ s7.0, fi.4 ∙ pr.4 ∙ s8.0, fi.5 ∙ pr.5 ∙ s9.0, fi.6 ∙ pr.6 ∙ s10.0, fi.7 ∙ pr.7 ∙ s11.0
+        , fi.8 ∙ pr.8 ∙ s12.0, fi.9 ∙ pr.9 ∙ tiers ∙ s13.0 )
+    ]

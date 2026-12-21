@@ -7,6 +7,8 @@ from native.List use drop, get_elem?, get_or, take
 from native.Bool use eqb, leb
 from std.Bool use not, ◌&&◌, ◌||◌
 from Rattle.core.specs.Traits.Cmp use Greater, Less, text_cmp
+from Rattle.core.specs.Text.Str use IsRange, between
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 
 -- An offsets array: it starts at 0, never descends, and ends at `total`.
 abbrev pub Ascends : List ℕ → ℕ → Type 0
@@ -236,3 +238,60 @@ abbrev pub SameUpTo : {T : Type 0} → (T → T → Type 0) → List T → List 
 SameUpTo {T} R xs ys =
     ((i : ℕ) (x : T) → get_elem? xs i ≡ Some x → (j : ℕ) × (y : T) × (get_elem? ys j ≡ Some y) × R x y)
   × ((j : ℕ) (y : T) → get_elem? ys j ≡ Some y → (i : ℕ) × (x : T) × (get_elem? xs i ≡ Some x) × R x y)
+
+-- ---- What `decode` checks of the arrays that define a graph (`primary` checks it too).
+
+-- Each string is a range of `text` on character boundaries, and each comes after the one
+-- before it in byte order.
+abbrev pub StringsAscend : List ℕ → List ℕ → Type 0
+StringsAscend off text =
+    ((k a b : ℕ) → get_elem? off k ≡ Some a → get_elem? off (k + 1) ≡ Some b → IsRange text a b)
+  × ((k a b c : ℕ) → get_elem? off k ≡ Some a → get_elem? off (k + 1) ≡ Some b → get_elem? off (k + 2) ≡ Some c
+      → TextBefore (between text a b) (between text b c))
+
+-- The files' path ids ascend strictly.
+abbrev pub PathsAscend : {F : Type 0} → List F → (F → ℕ) → Type 0
+PathsAscend {F} files path =
+    (k a b : ℕ) → field_of (get_elem? files k) path ≡ Some a → field_of (get_elem? files (k + 1)) path ≡ Some b → a < b
+
+-- Each file's block of symbols names that file, and each parent is `NONE` or in the block.
+abbrev pub SymBlocks : {Y : Type 0} → List ℕ → List Y → (Y → ℕ) → (Y → ℕ) → Type 0
+SymBlocks {Y} file_sym syms file parent =
+    (f a b s : ℕ) (y : Y) → get_elem? file_sym f ≡ Some a → get_elem? file_sym (f + 1) ≡ Some b → a ≤ s → s < b
+  → get_elem? syms s ≡ Some y → (file y ≡ f) × ((parent y ≡ NONE) ⊎ ((a ≤ parent y) × (parent y < b)))
+
+-- Each file's block of sites names that file, each enclosing symbol is `NONE` or in the
+-- file's block of symbols, and the `local_id`s ascend strictly within the block.
+abbrev pub SiteBlocks : {T : Type 0} → List ℕ → List ℕ → List T → (T → ℕ) → (T → ℕ) → (T → ℕ) → Type 0
+SiteBlocks {T} file_sym file_site sites file local enclosing =
+    (f a b c d s : ℕ) (t : T) → get_elem? file_sym f ≡ Some a → get_elem? file_sym (f + 1) ≡ Some b
+  → get_elem? file_site f ≡ Some c → get_elem? file_site (f + 1) ≡ Some d → c ≤ s → s < d → get_elem? sites s ≡ Some t
+  → (file t ≡ f) × ((enclosing t ≡ NONE) ⊎ ((a ≤ enclosing t) × (enclosing t < b)))
+    × ((u : T) → c < s → get_elem? sites (s - 1) ≡ Some u → local u < local t)
+
+-- Every tier is 2, 3 or 4.
+abbrev pub TiersOk : List ℕ → Type 0
+TiersOk res = (k t : ℕ) → get_elem? res k ≡ Some t → (2 ≤ t) × (t ≤ 4)
+
+-- Everything `decode` checks of the ten arrays, with the record fields it reads.
+abbrev pub Valid : {F Y T : Type 0} → List ℕ → List ℕ → List F → List ℕ → List ℕ → List Y → List T → List ℕ → List ℕ
+    → List ℕ → (F → ℕ) → (F → ℕ) → (Y → ℕ) → (Y → ℕ) → (Y → ℕ) → (Y → ℕ) → (Y → ℕ) → (Y → ℕ) → (T → ℕ) → (T → ℕ)
+    → (T → ℕ) → (T → ℕ) → (T → ℕ) → Type 0
+Valid {F} {Y} {T} str_off text files file_sym file_site syms sites fwd_off fwd_dst fwd_res
+    path lang yfile parent kind name qname signature tfile local tkind tname enclosing =
+    (length str_off < 4294967296) × (length text < 4294967296) × (length files < 4294967295)
+  × (length syms < 4294967295) × (length sites < 4294967295) × (length fwd_dst < 4294967296)
+  × Ascends str_off (length text) × StringsAscend str_off text × IsUtf8 text
+  × Each files (λ r. (path r < length str_off - 1) × IdOrNone (lang r) (length str_off - 1)) × PathsAscend files path
+  × (length file_sym ≡ length files + 1) × (length file_site ≡ length files + 1)
+  × Ascends file_sym (length syms) × Ascends file_site (length sites)
+  × Each syms (λ r.
+        (yfile r < length files) × IdOrNone (parent r) (length syms) × (kind r < length str_off - 1)
+      × (name r < length str_off - 1) × (qname r < length str_off - 1) × IdOrNone (signature r) (length str_off - 1))
+  × SymBlocks file_sym syms yfile parent
+  × Each sites (λ r.
+        (tfile r < length files) × IdOrNone (enclosing r) (length syms) × (tkind r < length str_off - 1)
+      × (tname r < length str_off - 1))
+  × SiteBlocks file_sym file_site sites tfile local enclosing
+  × (length fwd_off ≡ length sites + 1) × Ascends fwd_off (length fwd_dst) × AllBelow fwd_dst (length syms)
+  × RowsAscend fwd_off fwd_dst × (length fwd_res ≡ length fwd_dst) × TiersOk fwd_res

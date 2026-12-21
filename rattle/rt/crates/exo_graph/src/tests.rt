@@ -6,7 +6,7 @@
 //! native `decode` must agree with the twin's on every damaged input tried here.
 #![dialect(Rust)]
 
-use crate::codec::{decode, encode, fnv1a, DecodeError};
+use crate::codec::{decode, encode, fnv1a, round_trip, DecodeError};
 use crate::csr::{dir_of, FileRec, Graph, SiteRec, SymRec, NONE};
 use crate::fixtures::{Fx, ALL};
 use crate::facts::{ApiFact, BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
@@ -545,6 +545,9 @@ pub(crate) fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFa
     };
     let bytes = encode(&native);
     assert!(bytes == exo_graph::encode(&twin));
+    // decode(encode(g)) is g: proved (`round_trip`), and run here on every graph built.
+    let back = round_trip(&native).ok().unwrap();
+    assert!(encode(&back) == bytes);
     // The twin's edges handed in give the same graph.
     let edges = native_edges(&twin_edges);
     let handed = Graph::build_with_edges(&native_snapshot, &native_facts, &edges).ok().unwrap();
