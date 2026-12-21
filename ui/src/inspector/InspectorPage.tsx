@@ -5,8 +5,9 @@ import { InspectorIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState } from '../components/states';
 import { CodeReader } from '../provenance';
-import { AsOfBar } from './AsOfBar';
+import { AsOfBar, BadAsOf } from './AsOfBar';
 import { NoteInspector } from './NoteInspector';
+import { useAsOf } from './useAsOf';
 
 const DESCRIPTION =
   'Every line of a note: who wrote it, for whom, on what evidence, and what replaced it.';
@@ -21,7 +22,8 @@ export default function InspectorPage() {
   const anchor = params.get('anchor');
   const note = params.get('note');
   const vault = params.get('vault') ?? undefined;
-  const asOf = params.get('as_of') ?? undefined;
+  const asOfParam = params.get('as_of') ?? undefined;
+  const { asOf, bad } = useAsOf(asOfParam);
 
   // A new note is a new view: selection and pending writes start over. The address
   // naming the same note by its vault and path once it is found (by its title, say) is
@@ -37,20 +39,23 @@ export default function InspectorPage() {
 
   // The bar is always on the Inspector (spec 4); with no note there are no ticks, and
   // the date field and Now still set `as_of`.
-  const bar = (
-    <AsOfBar
-      ticks={[]}
-      asOf={asOf}
-      onChange={(next) => {
-        setParams((current) => {
-          const changed = new URLSearchParams(current);
-          if (next) changed.set('as_of', next);
-          else changed.delete('as_of');
-          return changed;
-        });
+  const setAsOf = (next: string | undefined) => {
+    setParams((current) => {
+      const changed = new URLSearchParams(current);
+      if (next) changed.set('as_of', next);
+      else changed.delete('as_of');
+      return changed;
+    });
+  };
+  const bar = <AsOfBar ticks={[]} asOf={asOf} onChange={setAsOf} />;
+  const badDate = bad ? (
+    <BadAsOf
+      value={bad}
+      onNow={() => {
+        setAsOf(undefined);
       }}
     />
-  );
+  ) : null;
 
   if (anchor) {
     return (
@@ -59,6 +64,7 @@ export default function InspectorPage() {
         description="A span of code at a commit, and the notes that cite it."
         wide
       >
+        {badDate}
         <CodeReader anchor={anchor} asOf={asOf} />
         {bar}
       </Page>
@@ -68,6 +74,7 @@ export default function InspectorPage() {
   if (!note) {
     return (
       <Page title="Inspector" description={DESCRIPTION} wide>
+        {badDate}
         <div className="rounded-lg border border-dashed border-line-control bg-surface">
           <EmptyState
             icon={<InspectorIcon size={22} />}
@@ -91,7 +98,13 @@ export default function InspectorPage() {
 
   return (
     <Page title="Inspector" description={DESCRIPTION} wide>
-      <NoteInspector key={view.id} note={note} vault={vault} asOf={asOf} onResolved={resolved} />
+      <NoteInspector
+        key={view.id}
+        note={note}
+        vault={vault}
+        asOf={asOfParam}
+        onResolved={resolved}
+      />
     </Page>
   );
 }

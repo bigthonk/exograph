@@ -77,3 +77,23 @@ export function AsOfBar({
     </div>
   );
 }
+
+/** An `as_of` that is not a date: the refusal, its code, and Return to Now (spec 9). */
+export function BadAsOf({ value, onNow }: { value: string; onNow: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger bg-danger-soft px-4 py-3 text-md"
+    >
+      <span className="min-w-0 break-words text-fg">
+        as_of: “{value}” is not a date. Use a day (YYYY-MM-DD) or an RFC 3339 time.
+        <code className="ml-2 rounded-sm bg-surface px-1 text-mono text-fg-muted">
+          invalid_argument
+        </code>
+      </span>
+      <Button variant="secondary" className="h-8" onClick={onNow}>
+        Return to Now
+      </Button>
+    </div>
+  );
+}

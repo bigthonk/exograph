@@ -72,7 +72,13 @@ const INDEXED: ReadResult = {
     ...LINES.map((l) =>
       l.loc.line_id === '7eb7bae91f7a' ? { ...l, superseded_by: [noteLoc(15, 'eeeeeeeeeeee')] } : l,
     ),
-    obsLine({ loc: noteLoc(15, 'eeeeeeeeeeee'), category: 'supersedes', unsourced: 'standup' }),
+    obsLine({
+      loc: noteLoc(15, 'eeeeeeeeeeee'),
+      category: 'supersedes',
+      unsourced: 'standup',
+      date: '2026-12-21',
+      valid: { from: '2026-12-21' },
+    }),
   ],
 };
 
@@ -174,8 +180,8 @@ describe('after an append', () => {
 
   it('catches up at a past day too, and shows no pending rows there', async () => {
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
-    const { router } = setup(2);
-    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    const { router, reads } = setup(2);
+    const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
     await user.click(screen.getByRole('button', { name: /^Supersede/ }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
     await screen.findByText('Appended (indexing…)');
@@ -187,15 +193,18 @@ describe('after an append', () => {
     });
     expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
     expect(screen.queryByText('Superseded (indexing…)')).not.toBeInTheDocument();
-    // The index lists the line on the third re-read, in the whole note: the wait ends.
+    // The index lists the line on the third re-read, in the whole note, though the new
+    // line is valid only from today and so is not shown on that day: the wait ends there.
     await tick(4);
-    await act(async () => {
-      await router.navigate(
-        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}`,
-      );
-    });
-    expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
+    expect(new URLSearchParams(router.state.location.search).get('as_of')).toBe('2026-11-25');
+    expect(within(list).queryByText(/Refunds go through the new path/)).toBeNull();
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+    const settled = reads();
+    await tick(3);
+    expect(reads()).toBe(settled);
+    await tick(16);
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/indexing…/)).not.toBeInTheDocument();
   });
 
   it('re-reads a second after each read settles, and lets a slow read finish', async () => {

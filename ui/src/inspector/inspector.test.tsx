@@ -300,6 +300,16 @@ describe('the inspector', () => {
     expect(await screen.findByRole('dialog', { name: 'Lineage' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // From the button: the page behind is inert, and the focus goes back to the button.
+    const opener = screen.getByRole('button', { name: /^Lineage of line / });
+    await user.click(opener);
+    expect(await screen.findByRole('dialog', { name: 'Lineage' })).toHaveFocus();
+    expect(list.closest('[inert]')).not.toBeNull();
+    expect(opener.closest('[inert]')).not.toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    expect(list.closest('[inert]')).toBeNull();
   });
 
   it('puts the vault and path into the address once the note is found by its title', async () => {
@@ -639,6 +649,42 @@ describe('the inspector', () => {
     await user.keyboard('{Escape}');
     await user.keyboard('n');
     expect(await screen.findByRole('dialog', { name: 'New observation' })).toBeInTheDocument();
+  });
+
+  it('refuses an as_of that is not a date with no note, and on the code reader', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), '/inspect?as_of=main');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('as_of: “main” is not a date.');
+    expect(alert).toHaveTextContent('invalid_argument');
+    expect(screen.getByLabelText('As of date')).toHaveValue('');
+    await user.click(within(alert).getByRole('button', { name: 'Return to Now' }));
+    expect(params(router).get('as_of')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    const asked: Record<string, unknown>[] = [];
+    const client = server({
+      read: (args) => {
+        asked.push(args);
+        return {
+          loc: {
+            repo: 'example.test/acme/payments',
+            path: 'src/refund.rs',
+            commit: COMMIT,
+            lines: [40, 42],
+          },
+          text: 'fn a() {}\n',
+          truncated: false,
+          cited_by: [],
+        };
+      },
+    });
+    renderApp(client, `/inspect?anchor=${encodeURIComponent(ANCHOR)}&as_of=yesterday`);
+    expect(await screen.findAllByRole('heading', { name: 'src/refund.rs' })).not.toHaveLength(0);
+    expect(
+      screen.getAllByRole('alert').some((a) => a.textContent.includes('“yesterday” is not a date')),
+    ).toBe(true);
+    expect(asked.some((a) => 'as_of' in a)).toBe(false);
   });
 
   it('opens the code reader for an anchor', async () => {
