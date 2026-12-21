@@ -2720,3 +2720,158 @@ rust_item-impl-Rs-a-use_declaration = record {
   names = λ now. ⊤;
   names-measure = λ now. 18446744073709551615 - now.p;
 }
+
+-- `iface.rt`, the JSON reader of `npm.rt` and the helpers of `pypi.rt`. Every loop
+-- walks forward over bytes, lines, tokens or members, or back down a count; the JSON
+-- reader's main loop counts its turns (it moves past a byte on every turn), the plain
+-- run in a string and a word or a comment in a proto file start past their first
+-- byte, so the loops around them move forward too.
+
+abbrev pub pypi-lines_of {𝓁} : given.pypi-lines_of-given {𝓁, _}
+pypi-lines_of = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub pypi-trim_start {𝓁} : given.pypi-trim_start-given {𝓁, _}
+pypi-trim_start = record {
+  lead = λ now. now.start ≤ length now.bytes.now + 3;
+  lead-measure = λ now. length now.bytes + 3 - now.start;
+}
+
+abbrev pub pypi-find {𝓁} : given.pypi-find-given {𝓁, _}
+pypi-find = record {
+  at = λ now. length now.needle.now ≤ length now.hay.now;
+  at-measure = λ now. length now.hay + 1 - length now.needle - now.i;
+}
+
+abbrev pub pypi-find_byte {𝓁} : given.pypi-find_byte-given {𝓁, _}
+pypi-find_byte = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub npm-impl-Reader-a-skip_space {𝓁} : given.npm-impl-Reader-a-skip_space-given {𝓁, _}
+npm-impl-Reader-a-skip_space = record {
+  space = λ now. ⊤;
+  space-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub npm-impl-Reader-a-string {𝓁} : given.npm-impl-Reader-a-string-given {𝓁, _}
+npm-impl-Reader-a-string = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. length now.src - now.i;
+  plain = λ now. now.start < now.i;
+  plain-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub npm-digits_end {𝓁} : given.npm-digits_end-given {𝓁, _}
+npm-digits_end = record {
+  digits = λ now. now.i ≤ now.end;
+  digits-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub npm-read {𝓁} : given.npm-read-given {𝓁, _}
+npm-read = record {
+  turns = λ now. ⊤;
+  turns-measure = λ now. length now.src + 1 - now.turns;
+}
+
+abbrev pub npm-quoted {𝓁} : given.npm-quoted-given {𝓁, _}
+npm-quoted = record {
+  bytes = λ now. ⊤;
+}
+
+abbrev pub npm-key_order {𝓁} : given.npm-key_order-given {𝓁, _}
+npm-key_order = record {
+  uses = λ now. ⊤;
+  uses-measure = λ now. length now.uses - now.i;
+}
+
+abbrev pub npm-key_line {𝓁} : given.npm-key_line-given {𝓁, _}
+npm-key_line = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.order.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub npm-last {𝓁} : given.npm-last-given {𝓁, _}
+npm-last = record {
+  back = λ now. now.i ≤ length now.members.now;
+  back-measure = λ now. now.i;
+}
+
+abbrev pub iface-extension {𝓁} : given.iface-extension-given {𝓁, _}
+iface-extension = record {
+  back = λ now. now.dot ≤ length now.name.now;
+  back-measure = λ now. now.dot;
+  lower = λ now. ⊤;
+}
+
+abbrev pub iface-iface {𝓁} : given.iface-iface-given {𝓁, _}
+iface-iface = record {
+  apis = λ now. ⊤;
+  apis-measure = λ now. length now.apis - now.i;
+  refs = λ now. ⊤;
+  refs-measure = λ now. length now.refs - now.i;
+}
+
+abbrev pub iface-find_from {𝓁} : given.iface-find_from-given {𝓁, _}
+iface-find_from = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub iface-yaml_key {𝓁} : given.iface-yaml_key-given {𝓁, _}
+iface-yaml_key = record {
+  colon = λ now. ⊤;
+  colon-measure = λ now. length now.line - now.i;
+}
+
+abbrev pub iface-indent_of {𝓁} : given.iface-indent_of-given {𝓁, _}
+iface-indent_of = record {
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.line - now.n;
+}
+
+abbrev pub iface-openapi_yaml {𝓁} : given.iface-openapi_yaml-given {𝓁, _}
+iface-openapi_yaml = record {
+  heads = λ now. ⊤;
+  heads-measure = λ now. length now.lines - now.k;
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.lines - now.k;
+  rows = λ now. ⊤;
+}
+
+abbrev pub iface-distinct {𝓁} : given.iface-distinct-given {𝓁, _}
+iface-distinct = record {
+  members = λ now. ⊤;
+  members-measure = λ now. length now.members - now.i;
+  order = λ now. ⊤;
+}
+
+abbrev pub iface-openapi_json {𝓁} : given.iface-openapi_json-given {𝓁, _}
+iface-openapi_json = record {
+  paths = λ now. ⊤;
+  methods = λ now. ⊤;
+  rows = λ now. ⊤;
+}
+
+abbrev pub iface-proto_tokens {𝓁} : given.iface-proto_tokens-given {𝓁, _}
+iface-proto_tokens = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.bytes - now.i;
+  line = λ now. now.i-initial ≤ now.i;
+  line-measure = λ now. length now.bytes - now.i;
+  block = λ now. now.i-initial ≤ now.i;
+  block-measure = λ now. length now.bytes - now.i;
+  string = λ now. now.content ≤ now.i;
+  string-measure = λ now. length now.bytes - now.i;
+  word = λ now. now.start < now.i;
+  word-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub iface-proto {𝓁} : given.iface-proto-given {𝓁, _}
+iface-proto = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. length now.tokens - now.i;
+}

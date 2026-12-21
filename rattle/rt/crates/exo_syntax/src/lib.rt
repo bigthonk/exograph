@@ -5,10 +5,11 @@
 //! read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte helpers every
 //! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
 //! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
-//! (`manifest.rt`); and the scanning: [`extract`], what every language shares
-//! (`out.rt`) and, so far, the Python, Go, Java, C#, C, C++, Ruby and Rust scanners,
-//! with what the languages with brackets share (`brace.rt`). The other scanners,
-//! `iface` and the manifest readers are not ported yet (`NOTES.md`).
+//! (`manifest.rt`); the scanning: [`extract`], what every language shares (`out.rt`)
+//! and, so far, the Python, Go, Java, C#, C, C++, Ruby and Rust scanners, with what the
+//! languages with brackets share (`brace.rt`); and [`iface`], the interfaces of OpenAPI
+//! documents and `.proto` files. The other scanners and the manifest readers are not
+//! ported yet (`NOTES.md`).
 //!
 //! | File | Holds |
 //! |---|---|
@@ -17,7 +18,10 @@
 //! | `signature.rt` | [`signature_text`] |
 //! | `route.rt` | routes, HTTP methods, gRPC names, client calls, router names |
 //! | `model.rt` | [`SymKind`], [`RefKind`], the rows [`Sym`], [`Ref`], [`Api`], [`Extracted`], [`Error`] |
-//! | `manifest.rt` | [`manifest_kind`] |
+//! | `manifest.rt` | [`manifest_kind`], two escape helpers of the JSON reader |
+//! | `iface.rt` | [`iface`]: OpenAPI in YAML and JSON, `.proto` services and imports |
+//! | `npm.rt` | the JSON reader `iface.rt` uses |
+//! | `pypi.rt` | lines, `trim_start`, byte search |
 //! | `out.rt` | scopes, qualified names, docs, caps and the order of the rows |
 //! | `py_lex.rt`, `py_scan.rt`, `py_stmt.rt` | Python |
 //! | `brace.rt` | tokens, bracket pairs and comment lookups for the brace languages |
@@ -39,14 +43,17 @@ mod cs_lex;
 mod cs_scan;
 mod go_lex;
 mod go_scan;
+mod iface;
 mod java_lex;
 mod java_scan;
 mod manifest;
 mod model;
+mod npm;
 mod out;
 mod py_lex;
 mod py_scan;
 mod py_stmt;
+mod pypi;
 mod rb_lex;
 mod rb_scan;
 mod route;
@@ -60,10 +67,13 @@ mod text;
 #[cfg(test)]
 mod cases;
 #[cfg(test)]
+mod iface_tests;
+#[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
 mod tests;
 
+pub use iface::iface;
 pub use manifest::manifest_kind;
 pub use model::{Api, Error, Extracted, Ref, RefKind, Sym, SymKind};
 pub use out::{MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_REFS_PER_FILE, MAX_SYMS_PER_FILE};

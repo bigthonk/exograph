@@ -1,0 +1,83 @@
+//! Line and search helpers from `pypi.rs` of the Rust twin, which `iface.rt` reads YAML
+//! and JSON with. The Python manifest readers of that file are not ported yet.
+
+use crate::text::{sub, ws_len};
+
+/// The lines of a text as `str::lines` gives them: split at `\n`, one `\r` before it
+/// dropped, no empty line after a final line end. Each line as its byte span and its
+/// 1-based number (the twin gives the slice itself).
+#[total]
+pub(crate) fn lines_of(text: &[u8]) -> Vec<(usize, usize, u32)> {
+    let mut out: Vec<(usize, usize, u32)> = Vec::new();
+    let mut start = 0;
+    let mut number: u32 = 1;
+    let mut i = 0;
+    'bytes: while i < text.len() {
+        if text[i] == b'\n' {
+            let mut end = i;
+            if end > start && text[end - 1] == b'\r' {
+                end -= 1;
+            }
+            out.push((start, end, number));
+            number = number.saturating_add(1);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < text.len() {
+        out.push((start, text.len(), number));
+    }
+    out
+}
+
+/// `bytes` without leading white space (`str::trim_start`).
+#[total]
+pub(crate) fn trim_start(bytes: &[u8]) -> &[u8] {
+    let mut start = 0;
+    'lead: loop {
+        let ws = ws_len(bytes, start);
+        if ws == 0 || start >= bytes.len() {
+            break 'lead;
+        }
+        start += ws;
+    }
+    sub(bytes, start, bytes.len())
+}
+
+/// The first place `needle` stands in `hay`.
+#[total]
+pub(crate) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    if needle.len() > hay.len() {
+        return None;
+    }
+    let mut i = 0;
+    'at: while i <= hay.len() - needle.len() {
+        if sub(hay, i, i + needle.len()) == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first place `byte` stands in `hay`.
+#[total]
+pub(crate) fn find_byte(hay: &[u8], byte: u8) -> Option<usize> {
+    let mut i = 0;
+    'bytes: while i < hay.len() {
+        if hay[i] == byte {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// True when `needle` stands anywhere in `hay`.
+#[total]
+pub(crate) fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    find(hay, needle).is_some()
+}
