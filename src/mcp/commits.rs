@@ -62,9 +62,9 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
-    /// Held by every hosted write for the whole call, and by the commit tick, so that
-    /// writes run one at a time and no write is half made while git looks. Reads do not
-    /// take it.
+    /// Held by every hosted write for the whole call (a UI triage write for its
+    /// `note_append` step), and by the commit tick, so that writes run one at a time
+    /// and no write is half made while git looks. Reads do not take it.
     pub(crate) fn writing(&self) -> std::sync::MutexGuard<'_, ()> {
         self.writing
             .lock()

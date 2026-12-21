@@ -1,7 +1,13 @@
 // Made-up answers for tests, shaped as the contract says.
 
 import type { ApiClient } from '../api/client';
-import type { GetRouteName, Session, StatusResult, ToolName } from '../api/generated';
+import type {
+  GetRouteName,
+  PostRouteName,
+  Session,
+  StatusResult,
+  ToolName,
+} from '../api/generated';
 import { TOOLS } from '../api/generated';
 
 export const SESSION: Session = {
@@ -36,7 +42,7 @@ export const STATUS: StatusResult = {
 
 /** A call a fake client was made: a read route's query as its `args`. */
 export interface FakeCall {
-  tool: ToolName | GetRouteName;
+  tool: ToolName | GetRouteName | PostRouteName;
   args: unknown;
   /** The write session it ran in, when it ran in one. */
   session?: string;
@@ -75,6 +81,16 @@ export function fakeClient(
       calls.push({ tool: route, args: query });
       return route in answers
         ? Promise.resolve(answers[route] as never)
+        : Promise.reject(new Error(`no answer for ${route}`));
+    },
+    post: (route, body, options) => {
+      calls.push({
+        tool: route,
+        args: body,
+        ...(options?.session ? { session: options.session } : {}),
+      });
+      return (route as string) in answers
+        ? Promise.resolve(answers[route as keyof typeof answers] as never)
         : Promise.reject(new Error(`no answer for ${route}`));
     },
   };

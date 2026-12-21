@@ -10,9 +10,9 @@
     "pages": "every path outside /api, /mcp and /credential is a page of the UI, served without a token after the same Host and Origin rule"
   },
   "requests": {
-    "content_type": "a tool route and session_new take POST with Content-Type: application/json, else 415 (session_new also takes an empty body); at most 4 MiB, else 413",
-    "methods": "session takes GET or HEAD, events, trace, graph and review GET, session_new and a tool route POST, session_close DELETE; another method is 405 with Allow",
-    "write_session": "Exograph-Session: <id>, on a tool route, runs the call in that write session (session_new), with its own read-set and write-log session, instead of the credential's one API session; an id that is not an open write session of this credential is 404 not_found. A write session ends when a note_append in it succeeds, on session_close, or after 5 minutes without a request, counted from the end of its last call; a refused or failed note_append leaves it open. One note_append runs in a session at a time: another sent while one runs is 403 refused, and one whose request is abandoned ends the session. A session belongs to the credential that opened it, and any other gets 404. Hosted, write sessions count toward the caps of MCP sessions (contract 7.4): one line of credentials (an issued credential and those exchanged from it) may have 32 sessions open, MCP and write sessions together, and one more is 429 refused; the server's total is shared the same way, and one more is 503 refused. Both caps are lower when the server has few file descriptors. Under exograph ui the person may have 32 open",
+    "content_type": "a tool route, session_new and a review triage route take POST with Content-Type: application/json, else 415 (session_new also takes an empty body); at most 4 MiB, else 413",
+    "methods": "session takes GET or HEAD, events, trace, graph and review GET, session_new, a tool route and review/draft, review/accept, review/correct and review/dismiss POST, session_close DELETE; another method is 405 with Allow",
+    "write_session": "Exograph-Session: <id>, on a tool route or a review triage route, runs the call in that write session (session_new), with its own read-set and write-log session, instead of the credential's one API session; an id that is not an open write session of this credential is 404 not_found. A write session ends when a note_append or a triage write (review/accept, review/correct, review/dismiss) in it succeeds, on session_close, or after 5 minutes without a request, counted from the end of its last call; a refused or failed write leaves it open. One write runs in a session at a time: another sent while one runs is 403 refused, and one whose request is abandoned ends the session. A session belongs to the credential that opened it, and any other gets 404. Hosted, write sessions count toward the caps of MCP sessions (contract 7.4): one line of credentials (an issued credential and those exchanged from it) may have 32 sessions open, MCP and write sessions together, and one more is 429 refused; the server's total is shared the same way, and one more is 503 refused. Both caps are lower when the server has few file descriptors. Under exograph ui the person may have 32 open",
     "ui_write": "note_append through the API writes only for a person chain of one (person:<name>), else 403 refused; every observation's provenance is stated, else 400 invalid_argument on observations[<i>].provenance; a model field is ignored. The checks come before the tool runs, so a refused write leaves nothing and does not end its write session",
     "query": "graph, review, trace and events take their parameters in the query string, percent-encoded, each at most once and not empty; an unknown, repeated or empty parameter is 400 invalid_argument on it",
     "unknown": "any other path under /api/ is 404 not_found"
@@ -51,6 +51,34 @@
       "path": "/api/review",
       "query": {"$ref": "#/$defs/ReviewQuery"},
       "response": {"$ref": "#/$defs/Review"}
+    },
+    "review_draft": {
+      "method": "POST",
+      "path": "/api/review/draft",
+      "description": "M3 of issue 34: drafts the [supersedes] line for one observation. Reads the note in the write session Exograph-Session names, or else the caller's API session, and writes nothing (requests.write_session). docs/decisions/2026-12-21-api-triage-routes.md.",
+      "request": {"$ref": "#/$defs/ReviewDraftRequest"},
+      "response": {"$ref": "#/$defs/CorrectionDraft"}
+    },
+    "review_accept": {
+      "method": "POST",
+      "path": "/api/review/accept",
+      "description": "M3 of issue 34: accepts one review-inbox item by appending an [endorsed] line through note_append, as the signed-in person, #stated. docs/decisions/2026-12-21-api-triage-routes.md.",
+      "request": {"$ref": "#/$defs/ReviewTriageRequest"},
+      "response": {"$ref": "#/$defs/AppendResult"}
+    },
+    "review_correct": {
+      "method": "POST",
+      "path": "/api/review/correct",
+      "description": "M3 of issue 34: corrects or supersedes one review-inbox item by appending the confirmed [supersedes] line through note_append, as the signed-in person, #stated. docs/decisions/2026-12-21-api-triage-routes.md.",
+      "request": {"$ref": "#/$defs/ReviewTriageRequest"},
+      "response": {"$ref": "#/$defs/AppendResult"}
+    },
+    "review_dismiss": {
+      "method": "POST",
+      "path": "/api/review/dismiss",
+      "description": "M3 of issue 34: dismisses one review-inbox item by appending an [endorsed] line whose text records the dismissal, through note_append, as the signed-in person, #stated. docs/decisions/2026-12-21-api-triage-routes.md.",
+      "request": {"$ref": "#/$defs/ReviewTriageRequest"},
+      "response": {"$ref": "#/$defs/AppendResult"}
     },
     "search": {
       "method": "POST",
@@ -162,6 +190,64 @@
     }
   },
   "$defs": {
+    "ReviewDraftRequest": {
+      "description": "POST /api/review/draft: the observation to draft a correction for.",
+      "type": "object",
+      "required": ["vault", "note", "line_id"],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"type": "string"},
+        "line_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"}
+      },
+      "additionalProperties": false
+    },
+    "ReviewSource": {
+      "description": "One source the person confirms for a triage write.",
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "title": {"type": "string"},
+        "at": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "ReviewTriageRequest": {
+      "description": "POST /api/review/accept, /correct or /dismiss: one inbox item, the checksum the person was shown, and the evidence they confirmed. text is required for correct and optional for accept and dismiss.",
+      "type": "object",
+      "required": ["vault", "note", "line_id", "expected_checksum"],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"type": "string"},
+        "line_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+        "expected_checksum": {"type": "string"},
+        "text": {"type": "string"},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/ReviewSource"}},
+        "unsourced": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "CorrectionDraft": {
+      "description": "POST /api/review/draft: a [supersedes] line before the person confirms evidence and appends.",
+      "type": "object",
+      "required": ["vault", "note", "line_id", "title", "expected_checksum", "original_category", "original_text", "provenance", "label", "category", "text", "offered_sources", "offered_unsourced", "anchors"],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"type": "string"},
+        "line_id": {"type": "string"},
+        "title": {"type": "string"},
+        "expected_checksum": {"type": "string"},
+        "original_category": {"type": "string"},
+        "original_text": {"type": "string"},
+        "provenance": {"$ref": "#/$defs/Provenance"},
+        "label": {"type": "string", "enum": ["correct", "supersede"]},
+        "category": {"const": "supersedes"},
+        "text": {"type": "string"},
+        "offered_sources": {"type": "array", "items": {"$ref": "#/$defs/ReviewSource"}},
+        "offered_unsourced": {"type": ["string", "null"]},
+        "anchors": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "Event": {
       "description": "GET /api/events: one tool call as the caller may see it.",
       "type": "object",

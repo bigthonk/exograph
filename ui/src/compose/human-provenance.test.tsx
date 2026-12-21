@@ -1,7 +1,9 @@
 // Issue 34's write invariant, end to end through the app: every write the UI makes is
-// one `note_append` with `provenance: "stated"` and no `model`, sent by the composer in
-// a write session of its own (`Exograph-Session`), while browse calls carry none
-// (design spec 1, 8.4, 15, 17).
+// one `note_append` with `provenance: "stated"` and no `model`. The composer sends that
+// call itself. The Review Inbox posts accept, correct or dismiss, and the server appends
+// through `note_append`. Both run in a write session of their own (`Exograph-Session`)
+// when the client can open one, while browse calls carry none
+// (design spec 1, 8.4, 8.5, 15, 17).
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { NoteAppendArgs, ReviewItem } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
-import { CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
+import { ANCHOR, CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { ThemeProvider } from '../theme/theme';
 import { appendResult, fakeApi } from './testing';
 
@@ -31,6 +33,39 @@ function app() {
       switch (route) {
         case 'review':
           return { total: 1, items: [ITEM], more: false };
+        case 'review_draft':
+          return {
+            vault: VAULT,
+            note: NOTE,
+            line_id: ITEM.line_id,
+            title: 'Refund window',
+            expected_checksum: CHECKSUM,
+            original_category: 'fact',
+            original_text: ITEM.text,
+            provenance: 'inferred',
+            label: 'supersede',
+            category: 'supersedes',
+            text: `Customers asked about it ${ANCHOR}, replaces [[Refund window#^${ITEM.line_id}]]`,
+            offered_sources: [],
+            offered_unsourced: null,
+            anchors: [ANCHOR],
+          };
+        case 'review_accept':
+        case 'review_correct':
+        case 'review_dismiss': {
+          const body = args as { vault?: string; note?: string; text?: string };
+          return appendResult({
+            vault: body.vault ?? VAULT,
+            note: body.note ?? NOTE,
+            observations: [
+              {
+                category: route === 'review_correct' ? 'supersedes' : 'endorsed',
+                text: body.text ?? '',
+                provenance: 'stated',
+              },
+            ],
+          });
+        }
         case 'read':
           return NOTE_READ;
         case 'graph':
@@ -77,27 +112,26 @@ describe('every write from the UI', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    // One write session, opened for this composer and ended by the server's answer.
+    // One write session, opened for this review and left for the server to end.
     expect(api.opened).toEqual(['w1']);
     expect(api.closed).toEqual([]);
-    const writes = api.calls.filter((c) => c.tool === 'note_append');
+    const writes = api.calls.filter((c) => c.tool === 'review_correct');
     expect(writes).toHaveLength(1);
     const write = writes[0];
     expect(write?.session).toBe('w1');
-    const args = write?.args as NoteAppendArgs;
+    const args = write?.args as { expected_checksum?: string; text?: string };
     expect(args).not.toHaveProperty('model');
     expect(args.expected_checksum).toBe(CHECKSUM);
-    expect(args.observations).toEqual([
-      expect.objectContaining({ category: 'supersedes', provenance: 'stated' }),
-    ]);
-    // The composer read its note in the write session; browsing never carried one.
+    expect(args.text).toContain(`[[Refund window#^${ITEM.line_id}]]`);
+    expect(api.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+    // The draft read the note in the write session; browsing never carried one.
     expect(api.calls).toContainEqual({
-      tool: 'read',
-      args: { vault: VAULT, note: NOTE, verbosity: 'concise' },
+      tool: 'review_draft',
+      args: { vault: VAULT, note: NOTE, line_id: ITEM.line_id },
       session: 'w1',
     });
     for (const call of api.calls) {
-      if (call.tool !== 'note_append' && !(call.tool === 'read' && call.session === 'w1')) {
+      if (call.tool !== 'review_draft' && call.tool !== 'review_correct') {
         expect(call.session).toBeUndefined();
       }
     }
@@ -119,8 +153,10 @@ describe('every write from the UI', () => {
     expect(api.closed).toEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(api.closed).toEqual(['w1']);
-    expect(api.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
-    // Focus goes back to the control that opened the composer.
+    expect(api.calls.filter((c) => c.tool === 'review_accept' || c.tool === 'note_append')).toEqual(
+      [],
+    );
+    // Focus goes back to the control that opened the review.
     expect(screen.getByRole('button', { name: 'Endorse' })).toHaveFocus();
   });
 
@@ -155,7 +191,7 @@ describe('the code that writes', () => {
     for (const [file, text] of Object.entries(sources)) {
       if (file.startsWith('../api/')) continue;
       expect([file, /provenance:\s*'(inferred|hunch)'/.test(text)]).toEqual([file, false]);
-      expect([file, /\bmodel:\s*['"`]/.test(text)]).toEqual([file, false]);
+      expect([file, /(?:^|[^'"\w])model\s*:\s*['"`]/.test(text)]).toEqual([file, false]);
     }
   });
 });

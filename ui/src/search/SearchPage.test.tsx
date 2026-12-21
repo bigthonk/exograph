@@ -98,10 +98,14 @@ describe('the Search view', () => {
     expect(within(results).getByText('stated')).toBeInTheDocument();
     expect(within(results).getByText(/human/)).toBeInTheDocument();
     expect(document.querySelector('mark')).toHaveTextContent('refund');
-    expect(client.calls[0]).toMatchObject({
-      tool: 'search',
-      args: { query: 'refund', verbosity: 'detailed' },
-    });
+    expect(
+      client.calls.some(
+        (call) =>
+          call.tool === 'search' &&
+          (call.args as { query?: string; verbosity?: string }).query === 'refund' &&
+          (call.args as { verbosity?: string }).verbosity === 'detailed',
+      ),
+    ).toBe(true);
     await user.click(within(results).getByRole('link', { name: /refund/i }));
     expect(router.state.location.pathname).toBe('/inspect');
     expect(router.state.location.search).toContain('note=refund.md');

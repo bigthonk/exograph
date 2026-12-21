@@ -158,6 +158,8 @@ fn the_routes_are_the_eight_tools_the_session_and_the_trace() {
             assert_eq!(route["method"], "POST", "{name}: only a POST takes a body");
             let reference = request["$ref"].as_str().unwrap();
             contract.def(reference.strip_prefix("#/$defs/").unwrap());
+        } else if route["method"] == "POST" {
+            panic!("{name}: a POST route names its request");
         }
         contract.def(&contract.response_of(name));
         if let Some(query) = route.get("query") {

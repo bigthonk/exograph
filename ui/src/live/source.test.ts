@@ -34,31 +34,32 @@ const NEWER = {
 };
 
 describe('the live source', () => {
-  it('stays off the network until GET /api/trace is in the contract', () => {
+  it('reads GET /api/trace once that route is in the contract', async () => {
     expect(liveBackendServed({ session: '/api/session' })).toBe(false);
     expect(liveBackendServed({ trace: '/api/trace' })).toBe(true);
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise<Response>(() => undefined));
     vi.stubGlobal('fetch', fetch);
     const source = resolveLiveSource();
     const controller = new AbortController();
-    let opened = false;
     source.start(
       {
         onEvent: () => undefined,
         onReset: () => undefined,
         onGap: () => undefined,
-        onOpen: () => {
-          opened = true;
-        },
+        onOpen: () => undefined,
         onLost: () => undefined,
         onDenied: () => undefined,
       },
       controller.signal,
     );
-    expect(opened).toBe(true);
-    expect(fetch).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalled();
+    });
+    const url = fetch.mock.calls[0]?.[0];
+    const path = typeof url === 'string' ? url : url instanceof URL ? url.href : url?.url;
+    expect(path).toContain('/api/trace');
     controller.abort();
+    vi.unstubAllGlobals();
   });
 
   it('loads the trace page oldest first, then continues from the newest cursor', async () => {

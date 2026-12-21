@@ -458,17 +458,40 @@ impl Server {
 
     /// One request on a connection of its own.
     pub fn send(&self, method: &str, path: &str, token: Option<&str>) -> Answer {
+        self.send_body(method, path, token, None, &[])
+    }
+
+    /// One request with an optional body and extra headers.
+    pub fn send_body(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Answer {
         let mut stream = TcpStream::connect(&self.addr).unwrap();
         stream.set_read_timeout(Some(ANSWER)).unwrap();
+        let payload = body.unwrap_or("");
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: 0\r\n",
-            self.addr
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+            self.addr,
+            payload.len()
         );
         if let Some(token) = token {
             head.push_str(&format!("Authorization: Bearer {token}\r\n"));
         }
+        if body.is_some() {
+            head.push_str("Content-Type: application/json\r\n");
+        }
+        for (name, value) in extra {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
         head.push_str("\r\n");
         stream.write_all(head.as_bytes()).unwrap();
+        if !payload.is_empty() {
+            stream.write_all(payload.as_bytes()).unwrap();
+        }
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -482,7 +505,7 @@ impl Server {
             };
             headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
         }
-        let mut body = String::new();
+        let mut answer = String::new();
         let length = headers
             .iter()
             .find(|(n, _)| n == "content-length")
@@ -491,14 +514,14 @@ impl Server {
         } else if let Some(length) = length {
             let mut bytes = vec![0u8; length];
             reader.read_exact(&mut bytes).unwrap();
-            body = String::from_utf8(bytes).unwrap();
+            answer = String::from_utf8(bytes).unwrap();
         } else {
-            reader.read_to_string(&mut body).unwrap();
+            reader.read_to_string(&mut answer).unwrap();
         }
         Answer {
             status,
             headers,
-            body,
+            body: answer,
         }
     }
 

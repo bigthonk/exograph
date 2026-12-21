@@ -221,9 +221,9 @@ describe('the live trace drawer', () => {
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
   });
 
-  it('hides the drawer until the activity routes are served', () => {
+  it('shows the drawer once the activity routes are served', async () => {
     renderHost(null);
-    expect(screen.queryByRole('button', { name: /trace/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /trace/i })).toBeInTheDocument();
   });
 
   it('keeps the paused session when another session arrives', async () => {

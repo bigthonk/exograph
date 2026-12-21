@@ -240,11 +240,21 @@ const reads = Object.keys(apiV1.routes).filter((r) => apiV1.routes[r].query);
 const queryTypes = new Set(
   reads.map((r) => answerRef(apiV1.routes[r].query.$ref, `route ${r} query`)),
 );
+// POST routes that are not tools: a JSON body, answered with a contract type.
+const posts = Object.keys(apiV1.routes).filter(
+  (r) =>
+    apiV1.routes[r].method === 'POST' &&
+    !apiV1.routes[r].tool &&
+    String(apiV1.routes[r].path).startsWith('/api/review/'),
+);
+const requestTypes = new Set(
+  posts.map((r) => answerRef(apiV1.routes[r].request.$ref, `route ${r} request`)),
+);
 
 out.push('// ---- answers: the $defs of api-v1.json ----\n');
 for (const [name, schema] of Object.entries(apiV1.$defs)) {
   // A query is sent, never answered, so it carries no `cut`.
-  const answer = name !== 'ErrorCode' && !queryTypes.has(name);
+  const answer = name !== 'ErrorCode' && !queryTypes.has(name) && !requestTypes.has(name);
   out.push(
     `${comment(schema.description)}export type ${name} = ${typeOf(schema, answerRef, answer, `api-v1/$defs/${name}`)};\n`,
   );
@@ -273,6 +283,18 @@ for (const r of reads) out.push(`  ${r}: ${answerRef(apiV1.routes[r].query.$ref,
 out.push('}\n');
 out.push('/** The answer of each read route. */\nexport interface GetResult {');
 for (const r of reads) out.push(`  ${r}: ${answerRef(apiV1.routes[r].response.$ref, r)};`);
+out.push('}\n');
+out.push(
+  `/** The write routes of the review inbox, each served at POST with a JSON body. */\nexport const POST_ROUTES = ${literal(posts)} as const;\n`,
+);
+out.push(
+  '/** One of the review inbox write routes. */\nexport type PostRouteName = (typeof POST_ROUTES)[number];\n',
+);
+out.push('/** The body of each review inbox write route. */\nexport interface PostRequest {');
+for (const r of posts) out.push(`  ${r}: ${answerRef(apiV1.routes[r].request.$ref, r)};`);
+out.push('}\n');
+out.push('/** The answer of each review inbox write route. */\nexport interface PostResult {');
+for (const r of posts) out.push(`  ${r}: ${answerRef(apiV1.routes[r].response.$ref, r)};`);
 out.push('}\n');
 out.push(
   `/** The path of each route. */\nexport const ROUTES = ${literal(

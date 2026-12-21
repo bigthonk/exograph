@@ -269,6 +269,61 @@ pub(crate) fn run_call(
     outcome
 }
 
+/// Runs `job` on an HTTP session with the same preparation as [`run_call`]: the
+/// caller and config of the request, and the indexer lease. The UI's curation routes
+/// use this so a triage write is the session's `note_append`, with the read-set the
+/// session already holds. The write lock ([`Pending::writing`]) is not taken here: the
+/// job's checks read every vault the caller reads, so the curation write takes it
+/// around its `note_append` only (`ctx.commits`).
+pub(crate) fn run_prepared(
+    base: &Shared,
+    shared: &Shared,
+    access: Option<RequestAccess>,
+    client: Option<&rmcp::model::Implementation>,
+    write: bool,
+    job: impl FnOnce(&mut Ctx) -> Result<Value>,
+) -> Result<Value> {
+    let lease = lock(base).shared_lease();
+    let pending = access.as_ref().map(|a| a.pending.clone());
+    let mut read_vaults: Vec<crate::access::VaultId> = Vec::new();
+    let outcome = super::server::run_prepared_job(shared, "curation", |ctx: &mut Ctx| {
+        if let Some(client) = client {
+            ctx.set_client(client);
+        }
+        if write {
+            read_vaults = ctx
+                .read_set
+                .notes
+                .iter()
+                .filter_map(|n| crate::access::VaultId::parse(&n.vault).ok())
+                .collect();
+        }
+        match lease {
+            Some(lease) => ctx.adopt_lease(lease),
+            None => ctx.give_up_lease(),
+        }
+        ctx.commits = access.as_ref().map(|a| a.pending.clone());
+        match access {
+            Some(access) => {
+                ctx.root.config.people = access.config.people.clone();
+                ctx.root.config.agents = access.config.agents.clone();
+                ctx.caller = Some(access.caller);
+            }
+            None => ctx.caller = None,
+        }
+        job(ctx)
+    });
+    if let (Some(pending), Ok(answer)) = (&pending, &outcome)
+        && write
+    {
+        pending.mark_written("note_append", answer);
+        for vault in read_vaults {
+            pending.mark(vault);
+        }
+    }
+    outcome
+}
+
 /// The addresses `addr` names. `refused` when one is not a loopback address and
 /// `allow_remote` is false.
 pub fn bind_addresses(addr: &str, allow_remote: bool) -> Result<Vec<SocketAddr>> {

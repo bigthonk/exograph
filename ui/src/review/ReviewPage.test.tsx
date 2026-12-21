@@ -4,10 +4,28 @@ import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Lines, ObsLine, Review, ReviewItem, Session } from '../api/generated';
-import { fakeApi, fakeTransport, signedIn, WRITER, type FakeTransport } from '../compose/testing';
+import type {
+  CorrectionDraft,
+  Lines,
+  ObsLine,
+  Review,
+  ReviewItem,
+  Session,
+} from '../api/generated';
+import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { forgetVaultSources } from '../compose/useVaultSources';
-import { LINES, NOTE, NOTE_READ, NOTE_TEXT, noteLoc, obsLine, VAULT } from '../provenance/testing';
+import {
+  ANCHOR,
+  CHECKSUM,
+  LINES,
+  NOTE,
+  NOTE_READ,
+  NOTE_TEXT,
+  noteLoc,
+  obsLine,
+  VAULT,
+} from '../provenance/testing';
+import { SESSION_REFRESH_MS } from '../compose/useComposer';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -50,26 +68,66 @@ function review(items: ReviewItem[], extra: Partial<Review> = {}): Review {
   return { total: items.length, items, more: false, ...extra };
 }
 
+function draftOf(item: ReviewItem): CorrectionDraft {
+  const inferred = item.provenance === 'inferred' || item.provenance === 'hunch';
+  return {
+    vault: item.vault,
+    note: item.note,
+    line_id: item.line_id,
+    title: 'Refund window',
+    expected_checksum: CHECKSUM,
+    original_category: 'fact',
+    original_text: item.text,
+    provenance: item.provenance,
+    label: inferred ? 'supersede' : 'correct',
+    category: 'supersedes',
+    text:
+      item.kind === 'drift'
+        ? `Customers asked about it ${ANCHOR}, replaces [[Refund window#^${item.line_id}]]`
+        : `Customers asked about it, replaces [[Refund window#^${item.line_id}]]`,
+    offered_sources: [],
+    offered_unsourced: null,
+    anchors: item.kind === 'drift' ? [ANCHOR] : [],
+  };
+}
+
 /** Answers the inbox from `queue()` and its per-kind counts, and reads the fixture note. */
 function inboxApi(
   queue: (query: Record<string, unknown>) => Review | Error = () => review(ALL),
   read: (lines: Lines | undefined) => unknown = () => NOTE_READ,
 ) {
-  return fakeApi((route, args) => {
-    const query = args as Record<string, unknown>;
-    if (route === 'review') {
-      if (query['limit'] === 1 && query['kind']) {
-        const all = queue({});
-        return all instanceof Error
-          ? all
-          : review([], { total: all.items.filter((i) => i.kind === query['kind']).length });
+  return fakeApi(
+    (route, args) => {
+      const query = args as Record<string, unknown>;
+      if (route === 'review') {
+        if (query['limit'] === 1 && query['kind']) {
+          const all = queue({});
+          return all instanceof Error
+            ? all
+            : review([], { total: all.items.filter((i) => i.kind === query['kind']).length });
+        }
+        return queue(query);
       }
-      return queue(query);
-    }
-    if (route === 'read') return read(query['lines'] as Lines | undefined);
-    if (route === 'graph') return { vaults: [], reefs: [], edges: [], ticks: [], more: false };
-    return new Error(`unexpected ${route}`);
-  });
+      if (route === 'review_draft') {
+        const item = ALL.find((candidate) => candidate.line_id === query['line_id']) ?? DEFECT;
+        return draftOf(item);
+      }
+      if (route === 'review_accept' || route === 'review_correct' || route === 'review_dismiss') {
+        const vault = typeof query['vault'] === 'string' ? query['vault'] : VAULT;
+        const note = typeof query['note'] === 'string' ? query['note'] : NOTE;
+        const text = typeof query['text'] === 'string' ? query['text'] : '';
+        return appendResult({
+          vault,
+          note,
+          observations: [{ category: 'endorsed', text, provenance: 'stated' }],
+        });
+      }
+      if (route === 'read') return read(query['lines'] as Lines | undefined);
+      if (route === 'graph') return { vaults: [], reefs: [], edges: [], ticks: [], more: false };
+      return new Error(`unexpected ${route}`);
+    },
+    { sessions: true },
+  );
 }
 
 function Where() {
@@ -79,12 +137,10 @@ function Where() {
 
 function renderInbox({
   api = inboxApi(),
-  transport = fakeTransport({ read: () => NOTE_READ }),
   session = WRITER,
   path = '/review',
 }: {
   api?: ReturnType<typeof fakeApi>;
-  transport?: FakeTransport;
   session?: Session;
   path?: string;
 } = {}) {
@@ -102,10 +158,20 @@ function renderInbox({
         </Routes>
         <Where />
       </>,
-      { api, transport, session, path },
+      { api, session, path },
     ),
   );
-  return { user, api, transport };
+  return { user, api };
+}
+
+async function confirmUnsourced(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+  await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+  await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'support review');
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+  });
 }
 
 function items() {
@@ -179,6 +245,7 @@ describe('the review inbox', () => {
     if (!defect || !drift || !inference) throw new Error('three items');
     expect(within(defect).getByRole('button', { name: 'Correct' })).toBeInTheDocument();
     expect(within(defect).getByRole('button', { name: 'Endorse' })).toBeInTheDocument();
+    expect(within(defect).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     expect(within(drift).getByRole('button', { name: 'Supersede' })).toBeInTheDocument();
     // org is read-only for this caller.
     expect(within(inference).queryByRole('button')).not.toBeInTheDocument();
@@ -199,7 +266,7 @@ describe('the review inbox', () => {
     });
     await screen.findByRole('list', { name: 'Review inbox' });
     expect(
-      screen.queryByRole('button', { name: /Correct|Supersede|Endorse/ }),
+      screen.queryByRole('button', { name: /Correct|Supersede|Endorse|Dismiss/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -207,42 +274,38 @@ describe('the review inbox', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let cleared = false;
     const api = inboxApi(() => review(cleared ? [DRIFT, INFERENCE] : ALL));
-    const { user, transport } = renderInbox({ api });
+    const { user } = renderInbox({ api });
     await screen.findByRole('list', { name: 'Review inbox' });
     const defect = items()[0];
     if (!defect) throw new Error('defect');
     const correct = within(defect).getByRole('button', { name: 'Correct' });
     await user.click(correct);
 
-    // The note is read as the caller to build the request, then the composer opens.
     const dialog = await screen.findByRole('dialog', { name: 'Correct line 0f1e2d3c4b5a' });
     expect(api.calls).toContainEqual({
-      tool: 'read',
-      args: { vault: VAULT, note: NOTE, verbosity: 'detailed' },
+      tool: 'review_draft',
+      args: { vault: VAULT, note: NOTE, line_id: '0f1e2d3c4b5a' },
+      session: 'w1',
     });
+    expect(api.opened).toEqual(['w1']);
     const text = within(dialog).getByLabelText('Text');
-    expect(text).toHaveValue('Customers asked about it, replacing [[Refund window#^0f1e2d3c4b5a]]');
-    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
-    await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'support review');
-    await waitFor(() => {
-      expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
-        'aria-disabled',
-      );
-    });
+    expect(text).toHaveValue('Customers asked about it, replaces [[Refund window#^0f1e2d3c4b5a]]');
+    await confirmUnsourced(user, dialog);
     await user.click(within(dialog).getByRole('button', { name: 'Append' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-    const appends = transport.appends();
-    expect(appends).toHaveLength(1);
-    expect(appends[0]?.args.observations?.[0]).toMatchObject({
-      category: 'supersedes',
-      provenance: 'stated',
+    const writes = api.calls.filter((call) => call.tool === 'review_correct');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.args).toMatchObject({
+      vault: VAULT,
+      note: NOTE,
+      line_id: '0f1e2d3c4b5a',
+      expected_checksum: CHECKSUM,
       unsourced: 'support review',
     });
-    expect(appends[0]?.args).not.toHaveProperty('model');
-    expect(appends[0]?.args.expected_checksum).toMatch(/^sha256:/);
+    expect(writes[0]?.args).not.toHaveProperty('model');
     expect(
       within(items()[0] ?? document.body).getByText(/Superseded \(indexing…\)/),
     ).toBeInTheDocument();
@@ -275,7 +338,7 @@ describe('the review inbox', () => {
 
   it('keeps the mark and offers Retry when the index has not caught up after 15 seconds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user } = renderInbox();
+    const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
     await user.click(
       within(items()[1] ?? document.body).getByRole('button', { name: 'Supersede' }),
@@ -290,6 +353,7 @@ describe('the review inbox', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    expect(api.calls.some((call) => call.tool === 'review_correct')).toBe(true);
     await act(async () => {
       vi.advanceTimersByTime(INDEX_WAIT_MS + INDEX_POLL_MS);
       await Promise.resolve();
@@ -365,6 +429,192 @@ describe('the review inbox', () => {
     const drift = items()[1];
     if (!drift) throw new Error('drift');
     expect(within(drift).getByRole('button', { name: 'Supersede' })).toBeInTheDocument();
+  });
+
+  it('checks only the written line when the original cannot be read back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const written = obsLine({ loc: noteLoc(12, 'feedfacecafe'), category: 'supersedes' });
+    const api = inboxApi(undefined, (lines) =>
+      lines ? { ...NOTE_READ, truncated: false, lines: [written] } : new Error('read failed'),
+    );
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(
+      within(items()[1] ?? document.body).getByRole('button', { name: 'Supersede' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Supersede line 7eb7bae91f7a' });
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(INDEX_POLL_MS);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/indexing/)).not.toBeInTheDocument();
+    });
+  });
+
+  it('does not prefill a drifted anchor when endorsing, and keeps the text after a stale checksum', async () => {
+    let drafts = 0;
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = ((route, body, options) => {
+      if (route === 'review_draft') {
+        drafts += 1;
+        const draft = draftOf(DRIFT);
+        return Promise.resolve(
+          drafts === 1 ? draft : { ...draft, expected_checksum: `sha256:${'1'.repeat(64)}` },
+        );
+      }
+      if (route === 'review_accept' && drafts === 1) {
+        return Promise.reject(
+          new ApiError(409, 'stale_checksum', 'the note changed', {
+            error: { code: 'stale_checksum', message: 'the note changed' },
+          }),
+        );
+      }
+      return inner(route, body, options);
+    }) as typeof api.post;
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const drift = items()[1];
+    if (!drift) throw new Error('drift');
+    await user.click(within(drift).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 7eb7bae91f7a' });
+    const text = within(dialog).getByLabelText('Text');
+    await waitFor(() => {
+      expect(text).toHaveValue('Accepted [[Refund window#^7eb7bae91f7a]]');
+    });
+    expect(within(dialog).getByRole('button', { name: 'Append' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.type(text, ` ${ANCHOR}`);
+    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+    await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'owner confirmed');
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    expect(await within(dialog).findByText(/Your text is kept; submit again/)).toBeInTheDocument();
+    expect(text).toHaveValue(`Accepted [[Refund window#^7eb7bae91f7a]] ${ANCHOR}`);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(drafts).toBe(2);
+    const writes = api.calls.filter((call) => call.tool === 'review_accept');
+    expect(writes).toHaveLength(1);
+    expect((writes[0]?.args as { expected_checksum?: string }).expected_checksum).toBe(
+      `sha256:${'1'.repeat(64)}`,
+    );
+  });
+
+  it('dismisses a line through the dismiss route', async () => {
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const defect = items()[0];
+    if (!defect) throw new Error('defect');
+    await user.click(within(defect).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(api.calls.some((call) => call.tool === 'review_dismiss')).toBe(true);
+    expect(
+      within(items()[0] ?? document.body).getByText(/Dismissed \(indexing…\)/),
+    ).toBeInTheDocument();
+  });
+
+  it('ends the write session when the person cancels, and sends it on the write', async () => {
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const first = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await waitFor(() => {
+      expect(api.calls.some((call) => call.tool === 'review_draft')).toBe(true);
+    });
+    await user.click(within(first).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(api.closed).toEqual(['w1']);
+    });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const second = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, second);
+    await user.click(within(second).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(api.opened).toEqual(['w1', 'w2']);
+    expect(api.calls.find((call) => call.tool === 'review_dismiss')?.session).toBe('w2');
+    // The server ends a session with its write; the page does not close it again.
+    expect(api.closed).toEqual(['w1']);
+  });
+
+  it('opens a fresh session and drafts again before a write after a long pause', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    const triage = api.calls
+      .filter((call) => call.tool.startsWith('review_'))
+      .map((call) => `${call.tool}:${String(call.session)}`);
+    expect(triage).toEqual(['review_draft:w1', 'review_draft:w2', 'review_dismiss:w2']);
+    expect(api.closed).toEqual(['w1']);
+    now.mockRestore();
+  });
+
+  it('opens another session and keeps the text when the server has ended the first', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    let refused = false;
+    api.post = (route, body, options) => {
+      if (route === 'review_dismiss' && !refused) {
+        refused = true;
+        return Promise.reject(
+          new ApiError(404, 'not_found', 'no such write session', {
+            error: { code: 'not_found', message: 'no such write session' },
+          }),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    const text = within(dialog).getByLabelText('Text');
+    await user.type(text, ' checked');
+    const typed = (text as HTMLTextAreaElement).value;
+    await confirmUnsourced(user, dialog);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    expect(
+      await within(dialog).findByText(/write session had ended\. Your text is kept/),
+    ).toBeInTheDocument();
+    expect(text).toHaveValue(typed);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(refused).toBe(true);
+    expect(api.opened).toEqual(['w1', 'w2']);
+    expect(api.closed).toEqual(['w1']);
+    const writes = api.calls.filter((call) => call.tool === 'review_dismiss');
+    expect(writes.map((call) => call.session)).toEqual(['w2']);
   });
 
   it('moves with j and k, and Enter opens the item in the Inspector', async () => {
