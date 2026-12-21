@@ -123,10 +123,14 @@ fn manifest_slot(manifests: &mut Vec<ManifestCount>, kind: ManifestKind) -> usiz
 /// What the inputs of a commit hold. A pure function of the inputs. Counts add with
 /// saturation: they are counts of files and rows held in memory, far below `u64::MAX`.
 #[total]
-pub fn summary(inputs: &Inputs) -> Summary {
+pub fn summary(inputs: &Inputs) -> Summary
+    ensures {
+        (result.files ≡ length inputs.now.files) × (result.contents ≡ length inputs.now.oids)
+    }
+{
     let mut out = Summary {
-        files: inputs.files.len() as u64,
-        contents: inputs.oids.len() as u64,
+        files: 0,
+        contents: 0,
         files_without_language: 0,
         langs: Vec::new(),
         manifests: Vec::new(),
@@ -232,5 +236,7 @@ pub fn summary(inputs: &Inputs) -> Summary {
         }
         f += 1;
     }
+    out.files = inputs.files.len() as u64;
+    out.contents = inputs.oids.len() as u64;
     out
 }

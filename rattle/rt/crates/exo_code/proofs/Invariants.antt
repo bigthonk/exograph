@@ -33,7 +33,6 @@ from Rattle.exo_code_rt.crate.given use
     detect-shebang_interpreter-given,
     detect-shebang_lang-given,
     detect-word_basename-given,
-    index-be_prefix-given,
     index-bytes_cmp-given,
     index-colliding-given,
     index-distinct_contents-given,
@@ -70,8 +69,8 @@ from Rattle.exo_code_rt.crate.given use
     xedge-push_deps-given,
     xedge-push_refs-given,
     xedge-segments-given
-from Rattle.exo_code_rt.specs use has_nul_in
-from RattleGenerated.Prelude use false, length, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+from Rattle.exo_code_rt.specs use has_nul_in, newlines, open_after
+from RattleGenerated.Prelude use cond, false, length, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
 codec-fnv1a = record {
@@ -292,10 +291,11 @@ record-is_binary = record {
 
 abbrev pub record-count_lines {𝓁} : record-count_lines-given {𝓁, _}
 record-count_lines = record {
-  loop-i = λ now.
-      (now.i ≤ length now.bytes.now)
-      × (now.newlines ≤ now.i);
-  loop-i-measure = λ now. length now.bytes - now.i;
+  walk = λ now.
+      (now.newlines + newlines now.rest.now ≡ newlines now.bytes.now)
+      × (open_after now.pending now.rest.now ≡ open_after false now.bytes.now)
+      × (now.newlines + cond now.pending 1 0 + length now.rest.now ≤ length now.bytes.now);
+  walk-measure = λ now. length now.rest;
 }
 
 abbrev pub report-lang_slot {𝓁} : report-lang_slot-given {𝓁, _}
@@ -481,11 +481,6 @@ index-snapshot = record {
   loop-i-measure = λ now. length now.inputs.files - now.i;
 }
 
-abbrev pub index-be_prefix {𝓁} : index-be_prefix-given {𝓁, _}
-index-be_prefix = record {
-  loop-i = λ now. now.i ≤ 8;
-  loop-i-measure = λ now. 8 - now.i;
-}
 
 abbrev pub report-summary {𝓁} : report-summary-given {𝓁, _}
 report-summary = record {
@@ -543,7 +538,10 @@ xedge-impl-RepoFacts-from_inputs = record {
 
 abbrev pub repo-listing_of {𝓁} : repo-listing_of-given {𝓁, _}
 repo-listing_of = record {
-  loop-i = λ now. now.i ≤ length now.tree.now.entries;
+  loop-i = λ now.
+      (now.i ≤ length now.tree.now.entries)
+      × (length now.out.files + now.out.skipped_non_utf8 + now.out.submodules ≡ now.i)
+      × (now.out.skipped_malformed ≡ now.tree.now.skipped_malformed);
   loop-i-measure = λ now. length now.tree.entries - now.i;
 }
 

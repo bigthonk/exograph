@@ -45,7 +45,13 @@ pub struct Listing {
 /// Pure: the files of a tree listing whose paths are text and that are not submodules.
 /// Symbolic links stay: their content is the target's path, as in the reference.
 #[total]
-pub fn listing_of(tree: &TreeListing) -> Listing {
+pub fn listing_of(tree: &TreeListing) -> Listing
+    ensures counts {
+        length result.files + result.skipped_non_utf8 + result.submodules
+            ≡ length tree.now.entries
+    }
+    ensures malformed { result.skipped_malformed ≡ tree.now.skipped_malformed }
+{
     let mut out = Listing {
         files: Vec::with_capacity(tree.entries.len()),
         skipped_non_utf8: 0,
@@ -56,13 +62,13 @@ pub fn listing_of(tree: &TreeListing) -> Listing {
     while i < tree.entries.len() {
         let entry = &tree.entries[i];
         if entry.mode == MODE_GITLINK {
-            out.submodules = out.submodules.saturating_add(1);
+            out.submodules += 1;
             i += 1;
             continue;
         }
         match core::str::from_utf8(&entry.path) {
             Ok(path) => out.files.push(Listed { path: String::from(path), oid: entry.oid }),
-            Err(_) => out.skipped_non_utf8 = out.skipped_non_utf8.saturating_add(1),
+            Err(_) => out.skipped_non_utf8 += 1,
         }
         i += 1;
     }

@@ -471,7 +471,8 @@ pub fn is_binary(bytes: &[u8]) -> bool
     false
 }
 
-/// The reference's `text::classify`.
+/// The reference's `text::classify`. The four clauses after `binary` say which class
+/// every content gets, so together they are the twin's function.
 #[total]
 pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
     ensures oversize {
@@ -482,15 +483,34 @@ pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
             → specs.has_nul_in specs.binary_prefix bytes.now ≡ true
             → result ≡ types.record-TextClass.Binary
     }
+    ensures text {
+        length bytes.now ≤ max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → specs.utf8.IsUtf8 bytes.now
+            → result ≡ types.record-TextClass.Text
+    }
+    ensures not_utf8 {
+        length bytes.now ≤ max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → ¬ (specs.utf8.IsUtf8 bytes.now)
+            → result ≡ types.record-TextClass.NotUtf8
+    }
+    ensures is_text {
+        result ≡ types.record-TextClass.Text
+            → (length bytes.now ≤ max_text_bytes)
+              × (specs.has_nul_in specs.binary_prefix bytes.now ≡ false)
+              × specs.utf8.IsUtf8 bytes.now
+    }
 {
     if bytes.len() as u64 > max_text_bytes {
-        TextClass::Oversize
-    } else if is_binary(bytes) {
-        TextClass::Binary
-    } else if core::str::from_utf8(bytes).is_err() {
-        TextClass::NotUtf8
-    } else {
-        TextClass::Text
+        return TextClass::Oversize;
+    }
+    if is_binary(bytes) {
+        return TextClass::Binary;
+    }
+    match core::str::from_utf8(bytes) {
+        Ok(_) => TextClass::Text,
+        Err(_) => TextClass::NotUtf8,
     }
 }
 
@@ -498,22 +518,28 @@ pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
 /// content does not end with one.
 #[total]
 pub fn count_lines(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.line_count bytes.now }
     ensures empty { length bytes.now ≡ 0 → result ≡ 0 }
-    ensures bound { result ≤ length bytes.now + 1 }
+    ensures bound { result ≤ length bytes.now }
 {
     let mut newlines: u64 = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            newlines += 1;
+    let mut pending = false;
+    let mut rest = bytes;
+    'walk: loop {
+        match rest.split_first() {
+            Some((first, next)) => {
+                if *first == b'\n' {
+                    newlines += 1;
+                    pending = false;
+                } else {
+                    pending = true;
+                }
+                rest = next;
+            }
+            None => break 'walk,
         }
-        i += 1;
     }
-    match bytes.last() {
-        None => 0,
-        Some(b'\n') => newlines,
-        Some(_) => newlines + 1,
-    }
+    if pending { newlines + 1 } else { newlines }
 }
 
 #[unconfined]

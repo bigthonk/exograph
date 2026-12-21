@@ -228,20 +228,29 @@ pub fn blob_id(oid: &Oid) -> BlobId {
     be_prefix(oid.as_bytes())
 }
 
+/// Byte `i` of `bytes`, or 0 past the end.
+#[total]
+fn byte_or_zero(bytes: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte_or_zero bytes.now i }
+{
+    if i < bytes.len() { bytes[i] } else { 0 }
+}
+
 /// The first eight bytes of `bytes` as a big-endian number, missing bytes read as zero.
 #[total]
-pub fn be_prefix(bytes: &[u8]) -> u64 {
-    let mut id: u64 = 0;
-    let mut i = 0;
-    while i < 8 {
-        let byte = match bytes.get(i) {
-            Some(byte) => *byte,
-            None => 0,
-        };
-        id = (id << 8) | byte as u64;
-        i += 1;
-    }
-    id
+pub fn be_prefix(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.be_prefix bytes.now }
+{
+    u64::from_be_bytes([
+        byte_or_zero(bytes, 0),
+        byte_or_zero(bytes, 1),
+        byte_or_zero(bytes, 2),
+        byte_or_zero(bytes, 3),
+        byte_or_zero(bytes, 4),
+        byte_or_zero(bytes, 5),
+        byte_or_zero(bytes, 6),
+        byte_or_zero(bytes, 7),
+    ])
 }
 
 /// What the graph of one commit is built from. `oids`, `metas` and `facts` are
