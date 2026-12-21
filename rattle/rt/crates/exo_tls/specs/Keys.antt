@@ -3,10 +3,12 @@
 -- functions of src/keys.rt and record.rt's Keys::new equal these.
 
 from Prim.Native.Nat use ℕ, suc, zero
-from RattleGenerated.Prelude use List, [], bit_xor, cond, leb, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use List, [], ◌≡◌, bit_xor, cond, leb, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌++◌, ◌∷◌
 from native.List use length, replicate, take
 from std.List use map
 from Rattle.exo_hash_rt.specs.Sha256 use sha256
+from Rattle.exo_x25519_rt.specs.Field use canonical_bytes, decode_le
+from Rattle.exo_x25519_rt.specs.Ladder use x25519_value
 
 -- ---- HMAC-SHA256 (RFC 2104, section 2)
 
@@ -44,6 +46,11 @@ abbrev pub hkdf_expand : List ℕ → List ℕ → ℕ → List ℕ
 hkdf_expand prk info l = take l (expand_blocks prk info [] 1 ((l + 31) / 32))
 
 -- ---- The key schedule (RFC 8446, section 7.1)
+
+-- The (EC)DHE shared secret for X25519 (section 7.4.2): the canonical little-endian
+-- encoding of RFC 7748's X25519(key, peer).
+abbrev pub ecdhe : List ℕ → List ℕ → List ℕ → Type 0
+ecdhe shared key peer = canonical_bytes shared × (decode_le shared ≡ x25519_value key peer)
 
 -- "tls13 "
 abbrev pub tls13 : List ℕ

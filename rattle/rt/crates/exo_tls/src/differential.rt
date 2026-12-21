@@ -467,3 +467,72 @@ fn differential_after_the_handshake() {
         assert!(!agree_after(&flipped(&input, i), get, usize::MAX));
     }
 }
+
+/// `n` bytes from `seed`, for keys and messages.
+#[unconfined]
+fn pattern(n: usize, seed: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut b = seed;
+    while out.len() < n {
+        out.push(b);
+        b = b.wrapping_mul(5).wrapping_add(seed | 1);
+    }
+    out
+}
+
+/// keys.rt's HMAC and HKDF, which carry the RFC contracts, against
+/// `//rust/crates/exo_hkdf`: keys shorter than, as long as and longer than a block,
+/// texts and infos around the block and padding edges, and every output length up to 32.
+#[test]
+#[unconfined]
+fn differential_hmac_and_hkdf() {
+    let lengths = [0usize, 1, 13, 31, 32, 33, 55, 56, 63, 64, 65, 100, 128, 129, 200];
+    let mut a = 0;
+    while a < lengths.len() {
+        let key = pattern(lengths[a], 3);
+        let mut b = 0;
+        while b < lengths.len() {
+            let text = pattern(lengths[b], 101);
+            assert!(keys::hmac(&key, &text) == exo_hkdf::hmac_sha256(&key, &text));
+            assert!(keys::hkdf_extract(&key, &text) == exo_hkdf::hkdf_extract(&key, &text));
+            b += 1;
+        }
+        a += 1;
+    }
+    // An empty salt and 32 zero bytes are the same HMAC key (RFC 5869, section 2.2): the
+    // twin's Early Secret uses the first, keys.rt the second.
+    let zeros = [0u8; 32];
+    assert!(keys::hkdf_extract(&zeros, &zeros) == exo_hkdf::hkdf_extract(&[], &zeros));
+    assert!(keys::hkdf_extract(&[], &zeros) == keys::hkdf_extract(&zeros, &zeros));
+
+    let prk = pattern(32, 7);
+    let mut c = 0;
+    while c < lengths.len() {
+        let info = pattern(lengths[c], 11);
+        let mut n = 0;
+        while n <= 32 {
+            let mut ours = [0u8; 32];
+            let mut theirs = [0u8; 32];
+            keys::hkdf_expand(&prk, &info, &mut ours[..n]);
+            assert!(exo_hkdf::hkdf_expand(&prk, &info, &mut theirs[..n]).is_ok());
+            assert!(ours == theirs);
+            n += 1;
+        }
+        c += 1;
+    }
+
+    // HKDF-Expand-Label and Derive-Secret: the twin's HKDF over the HkdfLabel.
+    let secret = pattern(32, 9);
+    let hash = keys::hmac(&secret, b"a transcript hash");
+    let mut ours = [0u8; 12];
+    keys::expand_label(&secret, b"iv", &[], &mut ours);
+    let mut theirs = [0u8; 12];
+    assert!(exo_hkdf::hkdf_expand(&secret, &keys::hkdf_label(12, b"iv", &[]), &mut theirs).is_ok());
+    assert!(ours == theirs);
+    let mut derived = [0u8; 32];
+    assert!(
+        exo_hkdf::hkdf_expand(&secret, &keys::hkdf_label(32, b"c hs traffic", &hash), &mut derived)
+            .is_ok()
+    );
+    assert!(keys::derive_secret(&secret, b"c hs traffic", &hash) == derived);
+}

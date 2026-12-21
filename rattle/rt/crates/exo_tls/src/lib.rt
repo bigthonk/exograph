@@ -37,6 +37,7 @@ use record::{
     plain_record, read_record,
 };
 use state::{Check, Event, State, step};
+use std::cell::Seen;
 use std::io::{Read, Write};
 
 /// The chain and host checks, `exo_trust_rt`, under the twin's name for them.
@@ -551,6 +552,12 @@ struct Done {
     state: State,
     /// Every event of the handshake, in order.
     trace: Vec<Event>,
+    /// The X25519 shared secret and the server's key share it came from.
+    shared: keys::Secret,
+    server_share: [u8; 32],
+    /// The transcript that the application secrets were derived over: ClientHello up to
+    /// the server's Finished. Only the contracts see it.
+    transcript: Seen<Transcript>,
 }
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
@@ -593,6 +600,15 @@ fn handshake<S: Read + Write + Drop>(
             → specs.Passed types.state-Check.Chain d.trace
               × specs.Passed types.state-Check.Signature d.trace
               × specs.Passed types.state-Check.FinishedMac d.trace
+    }
+    ensures keyed {
+        (d : _) → result ≡ Ok d
+            → specs.ecdhe d.shared entropy.now.key d.server_share
+              × (d.client_secret ≡ specs.client_application_traffic_secret d.shared d.transcript.1.messages)
+              × (d.server_secret ≡ specs.server_application_traffic_secret d.shared d.transcript.1.messages)
+    }
+    ensures alpn_offered {
+        (d : _) (p : List ℕ) → result ≡ Ok d → d.alpn ≡ Some p → specs.Offered config.now.alpn.now p
     }
 {
     let sni = server_name(host)?;
@@ -711,6 +727,7 @@ fn handshake<S: Read + Write + Drop>(
     if state != State::Connected {
         return Err(TlsError::Protocol("handshake did not finish"));
     }
+    let transcript = Seen::of(&h.transcript);
     let (client_ap, server_ap) = schedule.application_traffic(&h.transcript.current());
 
     // The client's flight: ChangeCipherSpec for middleboxes (appendix D.4), then, if
@@ -733,7 +750,16 @@ fn handshake<S: Read + Write + Drop>(
     if let Err(e) = h.stream.flush() {
         return Err(TlsError::Io(e));
     }
-    Ok(Done { client_secret: client_ap, server_secret: server_ap, alpn, state, trace })
+    Ok(Done {
+        client_secret: client_ap,
+        server_secret: server_ap,
+        alpn,
+        state,
+        trace,
+        shared,
+        server_share: server_key,
+        transcript,
+    })
 }
 
 impl<S: Read + Write + Drop> TlsStream<S> {
@@ -755,12 +781,24 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         entropy: &Entropy,
     ) -> Result<TlsStream<S>, TlsError>
         ensures live { (t : _) → result ≡ Ok t → (t.failed ≡ false) × (t.closed ≡ false) }
+        ensures alpn_offered {
+            (t : _) (p : List ℕ) → result ≡ Ok t → t.alpn ≡ Some p → specs.Offered config.now.alpn.now p
+        }
     {
         let mut stream = stream;
         let mut write_keys: Option<Keys> = None;
         match handshake(&mut stream, host, config, now, entropy, &mut write_keys) {
             Ok(done) => {
-                let Done { client_secret, server_secret, alpn, state: _, trace: _ } = done;
+                let Done {
+                    client_secret,
+                    server_secret,
+                    alpn,
+                    state: _,
+                    trace: _,
+                    shared: _,
+                    server_share: _,
+                    transcript: _,
+                } = done;
                 Ok(TlsStream {
                     stream,
                     read_keys: Keys::new(&server_secret),
@@ -786,9 +824,11 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         }
     }
 
-    /// The ALPN protocol the server chose, if any.
+    /// The ALPN protocol the server chose, if any. `connect_with` says it was offered.
     #[total]
-    pub fn alpn(&self) -> Option<&[u8]> {
+    pub fn alpn(&self) -> Option<&[u8]>
+        ensures { (p : _) → result ≡ Some p → self.now.alpn ≡ Some p.now }
+    {
         match &self.alpn {
             Some(p) => Some(p.as_slice()),
             None => None,

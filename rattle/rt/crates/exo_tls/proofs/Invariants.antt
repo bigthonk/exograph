@@ -2,13 +2,26 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_tls_rt.crate.given use
-    impl-TlsStream-S-fill-given, keys-ct_eq-given, keys-xor_pad-given, record-inner_plaintext-given,
+    impl-TlsStream-S-fill-given, keys-ct_eq-given, keys-xor_pad-given, wire-encrypted_extensions-given, wire-offered-given, record-inner_plaintext-given,
     record-read_record-given, wire-certificate-given, wire-same-given
 from native.List use get_elem?, length
 from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_tls_rt.specs.Keys use xor_pad
 from native.List use take
+from Rattle.exo_tls_rt.specs use Offered
+from RattleGenerated.Prelude use List
+
+abbrev pub wire-offered {𝓁} : wire-offered-given {𝓁, _}
+wire-offered = record {
+  loop-i = λ now. now.i ≤ length now.offered.now;
+  loop-i-measure = λ now. length now.offered - now.i;
+}
+
+abbrev pub wire-encrypted_extensions {𝓁} : wire-encrypted_extensions-given {𝓁, _}
+wire-encrypted_extensions = record {
+  loop-entry = λ now. (p : List ℕ) → now.chosen ≡ Some p → Offered now.args.alpn.now p;
+}
 
 abbrev pub keys-xor_pad {𝓁} : keys-xor_pad-given {𝓁, _}
 keys-xor_pad = record {

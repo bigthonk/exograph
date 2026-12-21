@@ -69,7 +69,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> Secret
 
 /// HKDF-Expand into `out`, of at most one block (32 bytes): the front of T(1).
 #[total]
-fn hkdf_expand(prk: &[u8], info: &[u8], out: &mut [u8])
+pub fn hkdf_expand(prk: &[u8], info: &[u8], out: &mut [u8])
     requires { length out.old ≤ 32 }
     ensures { out.new ≡ specs.hkdf_expand prk.now info.now (length out.old) }
 {

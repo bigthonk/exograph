@@ -418,11 +418,15 @@ pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Faul
 
 /// True when `name` is one of `offered`.
 #[total]
-fn offered(offered: &[&str], name: &[u8]) -> bool {
-    for p in offered {
-        if same(p.as_bytes(), name) {
+fn offered(offered: &[&str], name: &[u8]) -> bool
+    ensures { result ≡ true → specs.Offered offered.now name.now }
+{
+    let mut i = 0;
+    while i < offered.len() {
+        if same(offered[i].as_bytes(), name) {
             return true;
         }
+        i += 1;
     }
     false
 }
@@ -435,7 +439,9 @@ pub fn encrypted_extensions(
     body: &[u8],
     sni_sent: bool,
     alpn: &[&str],
-) -> Result<Option<Vec<u8>>, Fault> {
+) -> Result<Option<Vec<u8>>, Fault>
+    ensures offered { (p : List ℕ) → result ≡ Ok (Some p) → specs.Offered alpn.now p }
+{
     let mut r = Reader::new(body);
     let list = r.vec16()?;
     r.finish()?;
