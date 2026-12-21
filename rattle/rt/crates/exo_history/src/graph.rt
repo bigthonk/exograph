@@ -1,0 +1,134 @@
+//! The commit rows of one tracked ref's history index: what the twin's `model::Index`
+//! keeps in `commits`, `parents`, `by_oid` and `chain`.
+//!
+//! A commit's position in [`Graph::commits`] is its number. `by_oid` lists the numbers
+//! by id, and `chain` the first-parent history, oldest first. [`crate::ingest`] makes
+//! every `Graph`, and its contract says how `by_oid` is sorted.
+
+use crate::oid::{Oid, oid_cmp};
+use crate::order::Stamp;
+use std::cmp::Ordering;
+
+ghost { use Rattle.exo_history_rt.specs.Graph as rows };
+
+/// No commit or no chain position: `u32::MAX`, as in the twin's `Lookup::chain_ord`.
+pub const NONE: u32 = 0xffff_ffff;
+
+/// One `commits` row.
+#[derive(Clone, Copy)]
+pub struct CommitRow {
+    pub oid: Oid,
+    /// Where this commit's parents end in [`Graph::parents`].
+    pub parents_end: u32,
+    /// Unix seconds of the committer line.
+    pub commit_time: i64,
+}
+
+/// See the module text.
+#[derive(Clone, Drop)]
+pub struct Graph {
+    pub(crate) commits: Vec<CommitRow>,
+    /// The parents of every commit, first parent first, in commit order.
+    pub(crate) parents: Vec<Oid>,
+    /// Commit numbers ordered by id (then number).
+    pub(crate) by_oid: Vec<u32>,
+    /// Commit numbers along the first-parent history, oldest first.
+    pub(crate) chain: Vec<u32>,
+}
+
+impl Graph {
+    /// A graph of no commits.
+    pub fn new() -> Graph {
+        Graph { commits: Vec::new(), parents: Vec::new(), by_oid: Vec::new(), chain: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.commits }
+    {
+        self.commits.len()
+    }
+
+    pub fn commits(&self) -> &[CommitRow]
+        ensures { result.now ≡ self.now.commits }
+    {
+        self.commits.as_slice()
+    }
+
+    pub fn parents(&self) -> &[Oid] {
+        self.parents.as_slice()
+    }
+
+    pub fn by_oid(&self) -> &[u32]
+        ensures { result.now ≡ self.now.by_oid }
+    {
+        self.by_oid.as_slice()
+    }
+
+    pub fn chain(&self) -> &[u32]
+        ensures { result.now ≡ self.now.chain }
+    {
+        self.chain.as_slice()
+    }
+
+    /// The indexed head: the newest commit of the chain.
+    pub fn head(&self) -> Option<Oid> {
+        let seq = match self.chain.last() {
+            Some(seq) => *seq as usize,
+            None => return None,
+        };
+        if seq < self.commits.len() { Some(self.commits[seq].oid) } else { None }
+    }
+
+    /// The id of commit `seq`, if there is one.
+    pub fn oid_of(&self, seq: u32) -> Option<Oid> {
+        let seq = seq as usize;
+        if seq < self.commits.len() { Some(self.commits[seq].oid) } else { None }
+    }
+
+    /// The number of the commit with this id.
+    pub fn commit_seq(&self, oid: &Oid) -> Option<u32> {
+        let mut lo = 0;
+        let mut hi = self.by_oid.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let seq = self.by_oid[mid];
+            if seq as usize >= self.commits.len() {
+                return None;
+            }
+            match oid_cmp(&self.commits[seq as usize].oid, oid) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Some(seq),
+            }
+        }
+        None
+    }
+
+    /// The parents of a commit, first parent first; none for a number with no row.
+    pub fn parents_of(&self, seq: u32) -> &[Oid] {
+        let i = seq as usize;
+        if i >= self.commits.len() {
+            return &[];
+        }
+        let end = self.commits[i].parents_end as usize;
+        let start = if i == 0 { 0 } else { self.commits[i - 1].parents_end as usize };
+        if start <= end && end <= self.parents.len() { &self.parents[start..end] } else { &[] }
+    }
+
+    /// The stamps the orders of `crate::order` read: each commit's id and time.
+    pub fn stamps(&self) -> Vec<Stamp>
+        ensures { result ≡ rows.stamps_of self.now.commits }
+    {
+        stamps_of(self.commits.as_slice())
+    }
+}
+
+pub(crate) fn stamps_of(commits: &[CommitRow]) -> Vec<Stamp>
+    ensures { result ≡ rows.stamps_of commits.now }
+{
+    let mut out: Vec<Stamp> = Vec::with_capacity(commits.len());
+    for row in commits {
+        out.push(Stamp { oid: row.oid, time: row.commit_time });
+    }
+    out
+}

@@ -1,0 +1,454 @@
+//! The commits of a range in contract order (contract 3.2), one at a time: the twin's
+//! `query::Range`, `query::Walk`, `query::reached` and the helpers behind them.
+//!
+//! Head first along the first-parent chain of `until`, or, without `first_parent`,
+//! every non-merge commit `until` reaches (merges too, with `Range::merges`) in the order
+//! of `Lookup::by_time`: committer time descending, then id ascending. Each step of
+//! [`Walk::next`] moves a position that only goes one way, so the walk ends whatever the
+//! graph holds, and [`reached`] sets a flag per step, so it ends on cycles too.
+
+use crate::graph::Graph;
+use crate::lookup::Lookup;
+use crate::oid::{Oid, same_oid};
+use crate::source::{Error, Result, Source, about, ancestors};
+
+ghost { use Rattle.exo_history_rt.specs.Walks as walks };
+
+/// Which commits a call is about, and in which order they are visited.
+#[derive(Clone, Copy)]
+pub struct Range {
+    /// Exclusive lower bound: commits this one reaches are left out.
+    pub since: Option<Oid>,
+    /// Inclusive upper bound; `None` is the indexed head.
+    pub until: Option<Oid>,
+    pub first_parent: bool,
+    /// A cursor: only the commits that come after this one in the visiting order.
+    pub after: Option<Oid>,
+    /// Where a scan that was cut goes on: this commit and the ones after it in the
+    /// visiting order. Ignored when `after` is set.
+    pub at: Option<Oid>,
+    /// Without `first_parent`, visit merge commits too.
+    pub merges: bool,
+}
+
+impl Range {
+    /// The whole history, along the chain or not.
+    pub fn all(first_parent: bool) -> Range {
+        Range { since: None, until: None, first_parent, after: None, at: None, merges: false }
+    }
+}
+
+/// How a walk visits.
+#[derive(Clone, Copy)]
+enum Mode {
+    /// Chain positions from `next - 1` down to `stop` (both as position + 1).
+    Chain,
+    /// `seqs`, in order, from `at`.
+    Listed,
+    /// `Lookup::by_time` from `at`, keeping the allowed commits.
+    ByTime,
+}
+
+/// See the module text.
+#[derive(Drop)]
+pub struct Walk {
+    mode: Mode,
+    next: usize,
+    stop: usize,
+    seqs: Vec<u32>,
+    at: usize,
+    /// A flag per commit number; `None` allows all.
+    allowed: Option<Vec<bool>>,
+    merges: bool,
+    /// A cursor still to pass, off the chain: its commit, and whether the visit begins
+    /// at it (`inclusive`) or after it.
+    pending: Option<Oid>,
+    inclusive: bool,
+    begin: Option<Oid>,
+    found: bool,
+}
+
+fn expired(mark: &Oid, repo_id: &str) -> Error {
+    let mut tail = String::from(" is no longer in this range of ");
+    tail.push_str(repo_id);
+    Error::CursorExpired(about("commit ", mark, tail.as_str()))
+}
+
+fn in_repo(first: &str, oid: &Oid, middle: &str, repo_id: &str, last: &str) -> String {
+    let mut tail = String::from(middle);
+    tail.push_str(repo_id);
+    tail.push_str(last);
+    about(first, oid, tail.as_str())
+}
+
+impl Walk {
+    /// [`Walk::next`] reads the graph only, and so does this unless `since` is a commit
+    /// the graph has no row for: then what it reaches is read from the source.
+    ///
+    /// `not_found` when a bound is not a commit of the source, `not_indexed` when `until`
+    /// has no row, `cursor_expired` when the cursor is not on the chain range.
+    pub fn new(graph: &Graph, lookup: &Lookup, source: &Source, repo_id: &str, range: &Range) -> Result<Walk> {
+        let head = match graph.head() {
+            Some(head) => head,
+            None => {
+                let mut text = String::from(repo_id);
+                text.push_str(" has no indexed commit");
+                return Err(Error::NotIndexed(text));
+            }
+        };
+        let until = match range.until {
+            Some(until) => until,
+            None => head,
+        };
+        let until_seq = match graph.commit_seq(&until) {
+            Some(seq) => seq,
+            None => {
+                if source.has_commit(&until) {
+                    return Err(Error::NotIndexed(in_repo(
+                        "commit ",
+                        &until,
+                        " of ",
+                        repo_id,
+                        " is not reachable from an indexed ref",
+                    )));
+                }
+                return Err(Error::NotFound(in_repo("no commit ", &until, " in ", repo_id, "")));
+            }
+        };
+        match &range.since {
+            Some(since) => {
+                if !source.has_commit(since) {
+                    return Err(Error::NotFound(in_repo("no commit ", since, " in ", repo_id, "")));
+                }
+            }
+            None => {}
+        }
+        // Where the visit begins: after a commit, or at one. `None` is the first commit.
+        let (begin, inclusive) = match range.after {
+            Some(after) => (Some(after), false),
+            None => match range.at {
+                Some(at) => (Some(at), true),
+                None => (None, false),
+            },
+        };
+        let found = match begin {
+            Some(_) => false,
+            None => true,
+        };
+
+        if !range.first_parent {
+            // The graph holds exactly what its head reaches.
+            let whole = same_oid(&until, &head) && !range.since.is_some();
+            let allowed = if whole {
+                None
+            } else {
+                let mut wanted = reached(graph, until_seq);
+                match &range.since {
+                    Some(since) => {
+                        let hidden = match hidden_by(graph, source, since) {
+                            Ok(hidden) => hidden,
+                            Err(e) => return Err(e),
+                        };
+                        for seq in 0..wanted.len() {
+                            if seq < hidden.len() && hidden[seq] {
+                                wanted[seq] = false;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                Some(wanted)
+            };
+            return Ok(Walk {
+                mode: Mode::ByTime,
+                next: 0,
+                stop: 0,
+                seqs: Vec::new(),
+                at: 0,
+                allowed,
+                merges: range.merges,
+                pending: begin,
+                inclusive,
+                begin,
+                found,
+            });
+        }
+
+        let until_ord = match lookup.ord_of(until_seq) {
+            Some(ord) => ord,
+            None => {
+                // `until` has a row and is not on the chain (a merged branch): its own
+                // first-parent chain, read from the parents the graph holds.
+                let hidden = match &range.since {
+                    Some(since) => match hidden_by(graph, source, since) {
+                        Ok(hidden) => Some(hidden),
+                        Err(e) => return Err(e),
+                    },
+                    None => None,
+                };
+                let seqs = own_chain(graph, until_seq, &hidden);
+                return Ok(Walk {
+                    mode: Mode::Listed,
+                    next: 0,
+                    stop: 0,
+                    seqs,
+                    at: 0,
+                    allowed: None,
+                    merges: range.merges,
+                    pending: begin,
+                    inclusive,
+                    begin,
+                    found,
+                });
+            }
+        };
+
+        // Positions below are `ord + 1`, so that "nothing excluded" is 0.
+        let stop = match since_stop(graph, lookup, source, until_ord, &range.since) {
+            Ok(stop) => stop,
+            Err(e) => return Err(e),
+        };
+        let until_ord = until_ord as usize;
+        // On the chain a cursor is a position.
+        let next = match begin {
+            None => until_ord + 1,
+            Some(mark) => {
+                let ord = match graph.commit_seq(&mark) {
+                    Some(seq) => lookup.ord_of(seq),
+                    None => None,
+                };
+                match ord {
+                    Some(ord) => {
+                        let ord = ord as usize;
+                        if ord <= until_ord && ord + 1 > stop {
+                            if inclusive { ord + 1 } else { ord }
+                        } else {
+                            return Err(expired(&mark, repo_id));
+                        }
+                    }
+                    None => return Err(expired(&mark, repo_id)),
+                }
+            }
+        };
+        Ok(Walk {
+            mode: Mode::Chain,
+            next,
+            stop,
+            seqs: Vec::new(),
+            at: 0,
+            allowed: None,
+            merges: false,
+            pending: None,
+            inclusive: false,
+            begin: None,
+            found: true,
+        })
+    }
+
+    /// The next commit of the range, by number.
+    pub fn next(&mut self, graph: &Graph, lookup: &Lookup) -> Option<u32> {
+        'visit: loop {
+            let seq = match self.mode {
+                Mode::Chain => {
+                    if self.next <= self.stop {
+                        return None;
+                    }
+                    self.next -= 1;
+                    let chain = graph.chain();
+                    if self.next < chain.len() {
+                        chain[self.next]
+                    } else {
+                        return None;
+                    }
+                }
+                Mode::Listed => {
+                    if self.at >= self.seqs.len() {
+                        return None;
+                    }
+                    let seq = self.seqs[self.at];
+                    self.at += 1;
+                    seq
+                }
+                Mode::ByTime => {
+                    let by_time = lookup.by_time();
+                    if self.at >= by_time.len() {
+                        return None;
+                    }
+                    let seq = by_time[self.at];
+                    self.at += 1;
+                    if !self.merges && graph.parents_of(seq).len() > 1 {
+                        continue 'visit;
+                    }
+                    let allowed = match &self.allowed {
+                        Some(allowed) => {
+                            let s = seq as usize;
+                            s < allowed.len() && allowed[s]
+                        }
+                        None => true,
+                    };
+                    if !allowed {
+                        continue 'visit;
+                    }
+                    seq
+                }
+            };
+            // Off the chain there is no position to jump to: commits are passed over
+            // until the cursor's commit has gone by, or the commit to begin at has come.
+            match self.pending {
+                Some(mark) => {
+                    let here = match graph.oid_of(seq) {
+                        Some(here) => here,
+                        None => return None,
+                    };
+                    if !same_oid(&here, &mark) {
+                        continue 'visit;
+                    }
+                    self.pending = None;
+                    self.found = true;
+                    if self.inclusive {
+                        return Some(seq);
+                    }
+                }
+                None => return Some(seq),
+            }
+        }
+    }
+
+    /// After the walk: `cursor_expired` when the cursor's commit never came by.
+    pub fn finish(&self, repo_id: &str) -> Result<()> {
+        match &self.begin {
+            Some(mark) => {
+                if self.found {
+                    Ok(())
+                } else {
+                    Err(expired(mark, repo_id))
+                }
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// The first-parent chain of `seq`, read from the parents the graph holds, up to a hidden
+/// commit or a parent with no row. A chain is no longer than the graph, so bytes that
+/// claim a cycle end here.
+fn own_chain(graph: &Graph, seq: u32, hidden: &Option<Vec<bool>>) -> Vec<u32> {
+    let mut seqs: Vec<u32> = Vec::new();
+    let mut next = Some(seq);
+    'own: while let Some(seq) = next {
+        if seqs.len() >= graph.len() {
+            break 'own;
+        }
+        match hidden {
+            Some(hidden) => {
+                let s = seq as usize;
+                if s < hidden.len() && hidden[s] {
+                    break 'own;
+                }
+            }
+            None => {}
+        }
+        seqs.push(seq);
+        next = match graph.parents_of(seq).first() {
+            Some(parent) => graph.commit_seq(parent),
+            None => None,
+        };
+    }
+    seqs
+}
+
+/// The chain position (plus one) that `since` excludes up to and including; 0 when it
+/// excludes nothing.
+fn since_stop(graph: &Graph, lookup: &Lookup, source: &Source, until_ord: u32, since: &Option<Oid>) -> Result<usize> {
+    let since = match since {
+        Some(since) => since,
+        None => return Ok(0),
+    };
+    match graph.commit_seq(since) {
+        Some(seq) => match lookup.ord_of(seq) {
+            Some(ord) => return Ok(ord as usize + 1),
+            None => {}
+        },
+        None => {}
+    }
+    // `since` is off the chain. What it reaches is left out, and on a first-parent
+    // chain that is everything up to one position.
+    let hidden = match hidden_by(graph, source, since) {
+        Ok(hidden) => hidden,
+        Err(e) => return Err(e),
+    };
+    let chain = graph.chain();
+    let mut ord = until_ord as usize + 1;
+    'back: while ord > 0 {
+        ord -= 1;
+        if ord >= chain.len() {
+            continue 'back;
+        }
+        let seq = chain[ord] as usize;
+        if seq < hidden.len() && hidden[seq] {
+            return Ok(ord + 1);
+        }
+    }
+    Ok(0)
+}
+
+/// A flag per commit of the graph: `seq` reaches it (itself included). Read from the
+/// parents the graph holds; a parent without a row is where history starts.
+pub fn reached(graph: &Graph, seq: u32) -> Vec<bool> {
+    let mut flags = vec![false; graph.len()];
+    let mut stack: Vec<u32> = Vec::new();
+    let start = seq as usize;
+    if start < flags.len() {
+        flags[start] = true;
+        stack.push(seq);
+    }
+    'dfs: while let Some(at) = stack.pop() {
+        mark_parents(graph, at, &mut flags, &mut stack);
+    }
+    flags
+}
+
+/// Sets the flag of each parent of `at` that has a row and was clear, and pushes it.
+fn mark_parents(graph: &Graph, at: u32, flags: &mut Vec<bool>, stack: &mut Vec<u32>)
+    ensures shrinks { length stack.new + walks.unseen flags.new ≤ length stack.old + walks.unseen flags.old }
+    ensures same_length { length flags.new ≡ length flags.old }
+{
+    for parent in graph.parents_of(at) {
+        match graph.commit_seq(parent) {
+            Some(p) => {
+                let s = p as usize;
+                if s < flags.len() && !flags[s] {
+                    flags[s] = true;
+                    stack.push(p);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// A flag per commit of the graph: `since` reaches it, so a range that starts after
+/// `since` leaves it out. `since` need not have a row itself; then the source is asked.
+fn hidden_by(graph: &Graph, source: &Source, since: &Oid) -> Result<Vec<bool>> {
+    match graph.commit_seq(since) {
+        Some(seq) => return Ok(reached(graph, seq)),
+        None => {}
+    }
+    let hidden = match ancestors(source, since) {
+        Ok(hidden) => hidden,
+        Err(e) => return Err(e),
+    };
+    let commits = graph.commits();
+    let mut flags = vec![false; commits.len()];
+    for seq in 0..commits.len() {
+        match source.find(&commits[seq].oid) {
+            Some(at) => {
+                if at < hidden.len() && hidden[at] && seq < flags.len() {
+                    flags[seq] = true;
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(flags)
+}

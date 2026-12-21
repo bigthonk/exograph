@@ -1,0 +1,134 @@
+//! The orders commits are listed in, and a sorted insertion that keeps them.
+//!
+//! Every list of commit numbers in this crate is sorted by one of three keys, each ending
+//! in the number itself, so that no two numbers tie:
+//!
+//! | [`Order`] | key | used for |
+//! |---|---|---|
+//! | `NewestFirst` | committer time descending, id ascending, number | `Lookup::by_time`, the walk that is not along the chain |
+//! | `OldestFirst` | committer time ascending, id ascending, number | the commits a chain commit brings in (`ingest`) |
+//! | `ById` | id ascending, number | `Graph::by_oid`, the commits of a `Source` |
+//!
+//! The reference sorts with `sort_by`, which is stable, so its ties go by number too.
+//! [`compare`] is its AnTT twin `specs.compare`, which is a total order
+//! (`proofs/Facts.antt`, `compare_total`) in which only a number ties with itself
+//! (`compare_equal`). [`insert_sorted`] keeps a list strictly sorted, so each sorted list
+//! here is the only one with its members (NOTES.md, "Determinism").
+
+use std::cmp::Ordering;
+
+use crate::oid::{Oid, oid_cmp};
+
+ghost { use Rattle.exo_history_rt.specs.Order as sorting };
+ghost { from Rattle.core.specs.Traits.Cmp use Less, IsAtMost };
+ghost { from native.List use get_elem? };
+
+/// What a commit is sorted by: its id and its committer time.
+#[derive(Clone, Copy)]
+pub struct Stamp {
+    pub oid: Oid,
+    pub time: i64,
+}
+
+/// See the module text.
+#[derive(Clone, Copy)]
+pub enum Order {
+    NewestFirst,
+    OldestFirst,
+    ById,
+}
+
+/// The stamp of commit `at`; a zero stamp past the end, which sorted code never asks for.
+fn stamp_at(stamps: &[Stamp], at: u32) -> Stamp
+    ensures { result ≡ sorting.stamp_at stamps.now at }
+{
+    let at = at as usize;
+    if at < stamps.len() { stamps[at] } else { Stamp { oid: Oid::zero(), time: 0 } }
+}
+
+/// How commits `a` and `b` order.
+pub fn compare(stamps: &[Stamp], order: Order, a: u32, b: u32) -> Ordering
+    ensures { result ≡ sorting.compare stamps.now order a b }
+{
+    let x = stamp_at(stamps, a);
+    let y = stamp_at(stamps, b);
+    let by_id = oid_cmp(&x.oid, &y.oid).then(a.cmp(&b));
+    match order {
+        Order::NewestFirst => y.time.cmp(&x.time).then(by_id),
+        Order::OldestFirst => x.time.cmp(&y.time).then(by_id),
+        Order::ById => by_id,
+    }
+}
+
+/// Where `x` goes in the strictly sorted `list`: every number before it orders before
+/// `x`, and `x` orders before none from it on.
+pub fn place(list: &[u32], stamps: &[Stamp], order: Order, x: u32) -> usize
+    requires { sorting.Sorted (sorting.compare stamps.now order) list.now }
+    ensures bound { result ≤ length list.now }
+    ensures before {
+        (j : ℕ) (y : ℕ) → j < result → get_elem? list.now j ≡ Some y
+        → sorting.compare stamps.now order y x ≡ Less
+    }
+    ensures after {
+        (j : ℕ) (y : ℕ) → result ≤ j → get_elem? list.now j ≡ Some y
+        → IsAtMost (sorting.compare stamps.now order) x y
+    }
+{
+    let mut lo = 0;
+    let mut hi = list.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match compare(stamps, order, list[mid], x) {
+            Ordering::Less => lo = mid + 1,
+            _ => hi = mid,
+        }
+    }
+    lo
+}
+
+/// Inserts `x` into the strictly sorted `list`, which keeps it strictly sorted. `x`
+/// must not be in the list yet.
+pub fn insert_sorted(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32)
+    requires sorted { sorting.Sorted (sorting.compare stamps.now order) list.old }
+    requires fresh { sorting.mem x list.old ≡ false }
+    ensures sorted { sorting.Sorted (sorting.compare stamps.now order) list.new }
+    ensures members { (y : ℕ) → sorting.mem y list.new ≡ (eqb y x || sorting.mem y list.old) }
+    ensures grows { length list.new ≡ length list.old + 1 }
+{
+    let at = place(list.as_slice(), stamps, order, x);
+    list.insert(at, x);
+}
+
+/// Inserts `x` into the strictly sorted `list` unless it is there already.
+pub fn insert_new(list: &mut Vec<u32>, stamps: &[Stamp], order: Order, x: u32)
+    requires { sorting.Sorted (sorting.compare stamps.now order) list.old }
+    ensures sorted { sorting.Sorted (sorting.compare stamps.now order) list.new }
+    ensures members { (y : ℕ) → sorting.mem y list.new ≡ (eqb y x || sorting.mem y list.old) }
+{
+    let at = place(list.as_slice(), stamps, order, x);
+    if holds_at(list.as_slice(), at, x) {
+        return;
+    }
+    list.insert(at, x);
+}
+
+/// Whether `list[at]` is `x`.
+fn holds_at(list: &[u32], at: usize, x: u32) -> bool
+    ensures found { result ≡ true → get_elem? list.now at ≡ Some x }
+    ensures missing { result ≡ false → (v : ℕ) → get_elem? list.now at ≡ Some v → v ≢ x }
+{
+    at < list.len() && list[at] == x
+}
+
+/// The numbers `0..count`, sorted.
+pub fn sorted_range(stamps: &[Stamp], order: Order, count: u32) -> Vec<u32>
+    ensures sorted { sorting.Sorted (sorting.compare stamps.now order) result }
+    ensures members { (y : ℕ) → sorting.mem y result ≡ ltb y count }
+    ensures size { length result ≡ count }
+{
+    let mut out: Vec<u32> = Vec::with_capacity(count as usize);
+    for x in 0..count {
+        insert_sorted(&mut out, stamps, order, x);
+    }
+    out
+}

@@ -1,0 +1,686 @@
+//! Differential tests: this crate and its Rust-dialect twin, `//rust/crates/exo_history`,
+//! give the same answers on the same histories.
+//!
+//! Both read one list of commits: this crate through [`Source`], the twin through
+//! `TwinSource`, an `exo_history::Source` over the same list that keeps the first of
+//! a repeated id as [`Source::new`] does. So the corpus holds what the twin's
+//! `MemRepo` can't make: cycles, commits that are their own parents, repeated and
+//! missing parents, tied times. Compared on each: the rows (ids, parents, times), the
+//! chain, `by_oid`, `chain_ord`, `by_time`, `reached` from every commit,
+//! `first_parent_chain` and `ancestors` from every id, `extend` after `build`, and the
+//! walks of many ranges with cursors, errors by code and message.
+
+#![dialect(Rust)]
+
+use std::collections::{HashMap, HashSet};
+
+use crate::gitload::{from_git, load, load_from, to_git};
+use crate::tests::{Rng, commit, hostile_commits, id, source_of};
+use crate::*;
+
+const REPO: &str = "example.test/acme/shop";
+const REF: &str = "refs/heads/main";
+
+/// The twin's view of a list of commits.
+struct TwinSource {
+    commits: HashMap<exo_git::Oid, exo_history::source::CommitInfo>,
+}
+
+#[unconfined]
+#[partial]
+fn git(oid: &Oid) -> exo_git::Oid {
+    to_git(oid).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn twin_source(commits: &[SourceCommit]) -> TwinSource {
+    let mut map = HashMap::new();
+    for c in commits {
+        let key = git(&c.oid);
+        if map.contains_key(&key) {
+            continue;
+        }
+        let committer = exo_history::source::Person { name: String::new(), email: String::new(), time: c.time };
+        let info = exo_history::source::CommitInfo {
+            oid: key,
+            parents: c.parents.iter().map(git).collect(),
+            author: committer.clone(),
+            committer,
+            message: String::new(),
+        };
+        map.insert(key, info);
+    }
+    TwinSource { commits: map }
+}
+
+impl exo_history::Source for TwinSource {
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, id: &exo_git::Oid) -> exo_history::Result<exo_history::source::CommitInfo> {
+        match self.commits.get(id) {
+            Some(info) => Ok(info.clone()),
+            None => Err(exo_history::Error::NotFound(format!("no commit {id}"))),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn has_commit(&mut self, id: &exo_git::Oid) -> bool {
+        self.commits.contains_key(id)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn diff_commits(
+        &mut self,
+        _old: Option<&exo_git::Oid>,
+        _new: &exo_git::Oid,
+    ) -> exo_history::Result<Vec<exo_history::source::Change>> {
+        Ok(Vec::new())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob_size(&mut self, id: &exo_git::Oid) -> exo_history::Result<u64> {
+        Err(exo_history::Error::NotFound(format!("no blob {id}")))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob(&mut self, id: &exo_git::Oid) -> exo_history::Result<Vec<u8>> {
+        Err(exo_history::Error::NotFound(format!("no blob {id}")))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn file_at(&mut self, _commit: &exo_git::Oid, _path: &str) -> exo_history::Result<Option<exo_history::source::FileRef>> {
+        Ok(None)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn list_files(&mut self, _commit: &exo_git::Oid) -> exo_history::Result<Vec<(String, exo_git::Oid)>> {
+        Ok(Vec::new())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_ref(&mut self, _name: &str) -> Option<exo_git::Oid> {
+        None
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_rev(&mut self, text: &str) -> exo_history::Result<exo_git::Oid> {
+        Err(exo_history::Error::NotFound(format!("no revision {text}")))
+    }
+}
+
+#[unconfined]
+#[partial]
+fn twin_build(
+    theirs: &mut TwinSource,
+    head: &Oid,
+) -> exo_history::Result<(exo_history::Index, exo_history::RefStats)> {
+    exo_history::build(theirs, &mut exo_history::NoSymbols, &git(head), exo_history::DEFAULT_MAX_TEXT_BYTES)
+}
+
+#[partial]
+fn ours_error(e: &Error) -> (String, String) {
+    (String::from(e.code()), String::from(e.message()))
+}
+
+#[unconfined]
+#[partial]
+fn theirs_error(e: &exo_history::Error) -> (String, String) {
+    (String::from(e.code()), String::from(e.message()))
+}
+
+/// The two graphs hold the same rows and lookups.
+#[unconfined]
+#[partial]
+fn same_graph(ours: &Graph, theirs: &exo_history::Index, what: &str) {
+    assert_eq!(ours.len(), theirs.commits.len(), "{what}: commits");
+    for seq in 0..ours.len() {
+        let a = &ours.commits()[seq];
+        let b = &theirs.commits[seq];
+        assert_eq!(git(&a.oid), b.oid, "{what}: commit {seq}");
+        assert_eq!(a.parents_end, b.parents_end, "{what}: parents_end {seq}");
+        assert_eq!(a.commit_time, b.commit_time, "{what}: time {seq}");
+    }
+    let parents: Vec<exo_git::Oid> = ours.parents().iter().map(git).collect();
+    assert_eq!(parents, theirs.parents, "{what}: parents");
+    assert_eq!(ours.by_oid(), theirs.by_oid.as_slice(), "{what}: by_oid");
+    assert_eq!(ours.chain(), theirs.chain.as_slice(), "{what}: chain");
+    assert_eq!(ours.head().map(|h| git(&h)), theirs.head(), "{what}: head");
+    let a = Lookup::new(ours);
+    let b = exo_history::Lookup::new(theirs);
+    assert_eq!(a.chain_ord(), b.chain_ord.as_slice(), "{what}: chain_ord");
+    assert_eq!(a.by_time(), b.by_time.as_slice(), "{what}: by_time");
+    for seq in 0..(ours.len() as u32 + 2) {
+        assert_eq!(a.ord_of(seq), b.ord_of(seq), "{what}: ord_of {seq}");
+        assert_eq!(reached(ours, seq), exo_history::query::reached(theirs, seq), "{what}: reached {seq}");
+        let oid = ours.oid_of(seq);
+        assert_eq!(oid.is_some(), (seq as usize) < theirs.commits.len(), "{what}: oid_of {seq}");
+        if let Some(oid) = oid {
+            assert_eq!(ours.commit_seq(&oid), theirs.commit_seq(&git(&oid)), "{what}: commit_seq {seq}");
+            let ps: Vec<exo_git::Oid> = ours.parents_of(seq).iter().map(git).collect();
+            assert_eq!(ps.as_slice(), theirs.parents_of(seq), "{what}: parents_of {seq}");
+        }
+    }
+}
+
+/// `build` from `head` on both sides: the same graph, or the same error.
+#[unconfined]
+#[partial]
+fn same_build(commits: &[SourceCommit], head: &Oid, what: &str) -> Option<(Graph, exo_history::Index)> {
+    let ours_source = source_of(commits.to_vec());
+    let mut theirs_source = twin_source(commits);
+    let ours = build(&ours_source, head);
+    let theirs = twin_build(&mut theirs_source, head);
+    match (ours, theirs) {
+        (Ok((graph, a)), Ok((index, b))) => {
+            assert_eq!(a.commits, b.commits, "{what}: stats.commits");
+            assert_eq!(a.rewritten, b.rewritten, "{what}: stats.rewritten");
+            same_graph(&graph, &index, what);
+            Some((graph, index))
+        }
+        (Err(a), Err(b)) => {
+            assert_eq!(ours_error(&a), theirs_error(&b), "{what}: build error");
+            None
+        }
+        (Ok(_), Err(b)) => panic!("{what}: ours built, the twin said {}", b.message()),
+        (Err(a), Ok(_)) => panic!("{what}: the twin built, ours said {}", a.message()),
+    }
+}
+
+/// Every commit of the walk of `range`, or the error, as (code, message).
+#[partial]
+fn ours_walk(graph: &Graph, source: &Source, range: &Range) -> core::result::Result<Vec<u32>, (String, String)> {
+    let lookup = Lookup::new(graph);
+    let mut walk = match Walk::new(graph, &lookup, source, REPO, range) {
+        Ok(walk) => walk,
+        Err(e) => return Err(ours_error(&e)),
+    };
+    let mut out = Vec::new();
+    while let Some(seq) = walk.next(graph, &lookup) {
+        out.push(seq);
+        assert!(out.len() <= graph.len(), "a walk is no longer than the graph");
+    }
+    match walk.finish(REPO) {
+        Ok(()) => Ok(out),
+        Err(e) => Err(ours_error(&e)),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn theirs_walk<S: exo_history::Source>(
+    index: &exo_history::Index,
+    source: &mut S,
+    range: &exo_history::query::Range,
+) -> core::result::Result<Vec<u32>, (String, String)> {
+    let lookup = exo_history::Lookup::new(index);
+    let mut view = exo_history::View { index, lookup: &lookup, source, repo_id: REPO, ref_name: REF };
+    let mut walk = match exo_history::query::Walk::new(&mut view, range) {
+        Ok(walk) => walk,
+        Err(e) => return Err(theirs_error(&e)),
+    };
+    let mut out = Vec::new();
+    while let Some(seq) = walk.next(index, &lookup) {
+        out.push(seq);
+    }
+    match walk.finish(REPO) {
+        Ok(()) => Ok(out),
+        Err(e) => Err(theirs_error(&e)),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn same_walk(graph: &Graph, index: &exo_history::Index, commits: &[SourceCommit], range: &Range, what: &str) {
+    let source = source_of(commits.to_vec());
+    let mut theirs_source = twin_source(commits);
+    let theirs_range = exo_history::query::Range {
+        since: range.since.map(|o| git(&o)),
+        until: range.until.map(|o| git(&o)),
+        first_parent: range.first_parent,
+        after: range.after.map(|o| git(&o)),
+        at: range.at.map(|o| git(&o)),
+        merges: range.merges,
+    };
+    let ours = ours_walk(graph, &source, range);
+    let theirs = theirs_walk(index, &mut theirs_source, &theirs_range);
+    assert_eq!(ours, theirs, "{what}: walk {:?}", describe(range));
+}
+
+#[partial]
+fn describe(range: &Range) -> String {
+    let hex = |o: &Option<Oid>| match o {
+        Some(o) => o.to_hex()[..4].to_string(),
+        None => String::from("-"),
+    };
+    format!(
+        "since {} until {} after {} at {} first_parent {} merges {}",
+        hex(&range.since),
+        hex(&range.until),
+        hex(&range.after),
+        hex(&range.at),
+        range.first_parent,
+        range.merges
+    )
+}
+
+/// The ids worth naming in a range: every commit, every parent, and two that are
+/// nowhere.
+#[partial]
+fn candidates(commits: &[SourceCommit]) -> Vec<Oid> {
+    let mut out: Vec<Oid> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for c in commits {
+        for o in core::iter::once(&c.oid).chain(c.parents.iter()) {
+            if seen.insert(o.to_hex()) {
+                out.push(*o);
+            }
+        }
+    }
+    out.push(id(254));
+    out.push(id(253));
+    out
+}
+
+/// The source-level walks from every id, then a build from every id with the walks of
+/// many ranges, then `extend` from each build to every other head.
+#[unconfined]
+#[partial]
+fn same_on(commits: &[SourceCommit], seed: u64, what: &str) {
+    let ids = candidates(commits);
+    let ours_source = source_of(commits.to_vec());
+    let mut theirs_source = twin_source(commits);
+    for tip in &ids {
+        for stop in [None, Some(ids[0]), Some(ids[ids.len() / 2])] {
+            let ours = first_parent_chain(&ours_source, tip, stop.as_ref());
+            let theirs =
+                exo_history::source::first_parent_chain(&mut theirs_source, &git(tip), stop.map(|s| git(&s)).as_ref());
+            match (ours, theirs) {
+                (Ok((a, x)), Ok((b, y))) => {
+                    let a: Vec<exo_git::Oid> = a.iter().map(git).collect();
+                    assert_eq!((a, x), (b, y), "{what}: first_parent_chain");
+                }
+                (Err(a), Err(b)) => assert_eq!(ours_error(&a), theirs_error(&b), "{what}: first_parent_chain"),
+                _ => panic!("{what}: first_parent_chain from {} differs", tip.to_hex()),
+            }
+        }
+        let ours = ancestors(&ours_source, tip);
+        let theirs = exo_history::source::ancestors(&mut theirs_source, &git(tip));
+        match (ours, theirs) {
+            (Ok(flags), Ok(set)) => {
+                assert_eq!(flags.len(), ours_source.len());
+                let mut mine: HashSet<exo_git::Oid> = HashSet::new();
+                for (i, flag) in flags.iter().enumerate() {
+                    if *flag {
+                        mine.insert(git(&ours_source.commits()[i].oid));
+                    }
+                }
+                assert_eq!(mine, set, "{what}: ancestors of {}", tip.to_hex());
+            }
+            (Err(a), Err(b)) => assert_eq!(ours_error(&a), theirs_error(&b), "{what}: ancestors"),
+            _ => panic!("{what}: ancestors of {} differ", tip.to_hex()),
+        }
+    }
+    let mut rng = Rng(seed | 1);
+    let mut built: Vec<(Oid, Graph, exo_history::Index)> = Vec::new();
+    for head in &ids {
+        let label = format!("{what}, head {}", head.to_hex());
+        let (graph, index) = match same_build(commits, head, &label) {
+            Some(pair) => pair,
+            None => continue,
+        };
+        // Ranges: a fixed set and random ones.
+        let mut ranges = vec![Range::all(true), Range::all(false), Range { merges: true, ..Range::all(false) }];
+        for _ in 0..24 {
+            let pick = |rng: &mut Rng| if rng.below(3) == 0 { Some(ids[rng.below(ids.len())]) } else { None };
+            let since = pick(&mut rng);
+            let until = pick(&mut rng);
+            let after = pick(&mut rng);
+            let at = pick(&mut rng);
+            ranges.push(Range { since, until, first_parent: rng.below(2) == 0, after, at, merges: rng.below(2) == 0 });
+        }
+        // Every commit as a cursor, both ways.
+        for seq in 0..graph.len() as u32 {
+            let mark = graph.oid_of(seq);
+            for first_parent in [true, false] {
+                ranges.push(Range { after: mark, ..Range::all(first_parent) });
+                ranges.push(Range { at: mark, ..Range::all(first_parent) });
+            }
+        }
+        for range in &ranges {
+            same_walk(&graph, &index, commits, range, &label);
+        }
+        built.push((*head, graph, index));
+    }
+    // `extend` from each build to every head equals the twin's, and `build` of that head.
+    for (from, graph, index) in built.iter() {
+        for to in ids.iter() {
+            let label = format!("{what}, extend {} to {}", from.to_hex(), to.to_hex());
+            let ours = extend(graph.clone(), &ours_source, to);
+            let theirs =
+                exo_history::extend(index.clone(), &mut theirs_source, &mut exo_history::NoSymbols, &git(to));
+            match (ours, theirs) {
+                (Ok((g, a)), Ok((i, b))) => {
+                    assert_eq!((a.commits, a.rewritten), (b.commits, b.rewritten), "{label}: stats");
+                    same_graph(&g, &i, &label);
+                    if let Ok((fresh, _)) = build(&ours_source, to) {
+                        assert_eq!(rows(&g), rows(&fresh), "{label}: extend equals build");
+                        assert_eq!(g.chain(), fresh.chain(), "{label}: extend equals build");
+                        assert_eq!(g.by_oid(), fresh.by_oid(), "{label}: extend equals build");
+                    }
+                }
+                (Err(a), Err(b)) => assert_eq!(ours_error(&a), theirs_error(&b), "{label}: error"),
+                _ => panic!("{label}: one side failed"),
+            }
+        }
+    }
+}
+
+/// A graph's rows and parents, comparable.
+#[partial]
+fn rows(graph: &Graph) -> (Vec<(String, u32, i64)>, Vec<String>) {
+    let commits = graph.commits().iter().map(|r| (r.oid.to_hex(), r.parents_end, r.commit_time)).collect();
+    let parents = graph.parents().iter().map(|o| o.to_hex()).collect();
+    (commits, parents)
+}
+
+/// The twin's `random_history`: a DAG grown by commits, branches and merges, with
+/// times that go backwards now and then (a skewed clock).
+#[partial]
+fn random_dag(seed: u64, steps: usize, mixed: bool) -> Vec<SourceCommit> {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut commits: Vec<SourceCommit> = Vec::new();
+    let mut heads: Vec<Oid> = Vec::new();
+    let mut time: i64 = 1_700_000_000;
+    for n in 0..steps {
+        let oid = {
+            let mut raw = [0u8; 32];
+            raw[0] = (rng.next() & 0xff) as u8;
+            raw[1] = n as u8;
+            raw[2] = (n >> 8) as u8;
+            raw[31] = 1;
+            // With `mixed`, about half the ids are SHA-1 ids (the first 20 bytes).
+            let short = mixed && rng.below(2) == 0;
+            Oid::from_raw(if short { &raw[..20] } else { &raw[..] }).unwrap()
+        };
+        time += (rng.below(100) as i64) - 20;
+        if rng.below(10) == 0 {
+            time = 1_700_000_000;
+        }
+        let mut parents = Vec::new();
+        if !heads.is_empty() {
+            let first = rng.below(heads.len());
+            parents.push(heads[first]);
+            if heads.len() > 1 && rng.below(4) == 0 {
+                let second = rng.below(heads.len());
+                if second != first {
+                    parents.push(heads[second]);
+                    heads.remove(second.max(first));
+                    let keep = second.min(first);
+                    heads[keep] = oid;
+                } else {
+                    heads[first] = oid;
+                }
+            } else if rng.below(3) == 0 {
+                heads.push(oid);
+            } else {
+                heads[first] = oid;
+            }
+        } else {
+            heads.push(oid);
+        }
+        commits.push(commit(oid, time, &parents));
+    }
+    commits
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_the_story() {
+    let (c1, c2, b1, b2, c3, c4, c5) = (id(70), id(10), id(90), id(30), id(50), id(20), id(60));
+    let commits = vec![
+        commit(c1, 1_700_000_000, &[]),
+        commit(c2, 1_700_000_060, &[c1]),
+        commit(b1, 1_700_000_030, &[c1]),
+        commit(b2, 1_700_000_200, &[b1]),
+        commit(c3, 1_700_000_300, &[c2, b2]),
+        commit(c4, 1_702_000_000, &[c3]),
+        commit(c5, 1_702_000_060, &[c4]),
+    ];
+    same_on(&commits, 7, "story");
+    let without_b1: Vec<SourceCommit> = commits.iter().filter(|c| !same_oid(&c.oid, &b1)).cloned().collect();
+    same_on(&without_b1, 8, "story without b1");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_random_dags() {
+    for seed in 1..=40u64 {
+        let commits = random_dag(seed, 3 + (seed as usize % 30), seed % 2 == 0);
+        same_on(&commits, seed, &format!("dag {seed}"));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_hostile_graphs() {
+    for seed in 1..=40u64 {
+        let commits = hostile_commits(seed, 2 + (seed as usize % 11));
+        same_on(&commits, seed, &format!("hostile {seed}"));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_tied_times_and_cycles() {
+    // Every commit at one time: the order falls to ids.
+    let ids: Vec<Oid> = (0..9u8).map(|n| id(200 - n * 13)).collect();
+    let mut commits = Vec::new();
+    for (n, oid) in ids.iter().enumerate() {
+        let parents: Vec<Oid> = if n == 0 { Vec::new() } else { vec![ids[n - 1], ids[n / 2]] };
+        commits.push(commit(*oid, 5, &parents));
+    }
+    same_on(&commits, 3, "tied");
+    // A cycle along first parents, and one through second parents.
+    let (a, b, c, d) = (id(1), id(2), id(3), id(4));
+    same_on(&[commit(a, 3, &[c]), commit(b, 2, &[a]), commit(c, 1, &[b])], 4, "first-parent cycle");
+    same_on(&[commit(a, 1, &[]), commit(b, 2, &[a, c]), commit(c, 2, &[b, b, d]), commit(d, 0, &[c])], 5, "merge cycle");
+    same_on(&[commit(a, 1, &[a]), commit(b, 1, &[a, b])], 6, "self parents");
+    // The same id twice, with different parents and times.
+    same_on(&[commit(b, 5, &[a]), commit(a, 1, &[]), commit(b, 9, &[]), commit(a, 7, &[b])], 7, "repeated ids");
+    same_on(&[], 8, "empty");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ids_cross_to_exo_git_and_back() {
+    for n in [0u8, 1, 127, 255] {
+        let short = id(n);
+        assert_eq!(git(&short).to_string(), short.to_hex());
+        assert!(same_oid(&from_git(&git(&short)), &short));
+        let raw: Vec<u8> = (0..32u8).map(|b| b ^ n).collect();
+        let long = Oid::from_raw(&raw).unwrap();
+        assert_eq!(git(&long).to_string(), long.to_hex());
+        assert!(same_oid(&from_git(&git(&long)), &long));
+        // Byte order here is exo_git's derived order.
+        assert_eq!(oid_cmp(&short, &long), git(&short).cmp(&git(&long)));
+        assert_eq!(oid_cmp(&long, &short), git(&long).cmp(&git(&short)));
+    }
+    // Random pairs of either kind that share a prefix of random length.
+    let mut rng = Rng(0x5EED);
+    for _ in 0..4000 {
+        let mut a = [0u8; 32];
+        let mut b = [0u8; 32];
+        for i in 0..32 {
+            a[i] = (rng.next() % 4) as u8 * 85;
+            b[i] = a[i];
+        }
+        let from = rng.below(33);
+        for i in from..32 {
+            b[i] = (rng.next() % 4) as u8 * 85;
+        }
+        let la = if rng.below(2) == 0 { 20 } else { 32 };
+        let lb = if rng.below(2) == 0 { 20 } else { 32 };
+        let x = Oid::from_raw(&a[..la]).unwrap();
+        let y = Oid::from_raw(&b[..lb]).unwrap();
+        assert_eq!(oid_cmp(&x, &y), git(&x).cmp(&git(&y)), "{} vs {}", x.to_hex(), y.to_hex());
+        assert_eq!(same_oid(&x, &y), git(&x) == git(&y));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A repository on disk: `gitload` against the twin's `RepoSource`.
+// ---------------------------------------------------------------------------
+
+/// `raw` as a zlib stream of stored (uncompressed) deflate blocks, as a loose object
+/// file holds it.
+#[partial]
+fn zlib_stored(raw: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78u8, 0x01];
+    let mut at = 0;
+    loop {
+        let n = core::cmp::min(65535, raw.len() - at);
+        let last = at + n == raw.len();
+        out.push(if last { 1 } else { 0 });
+        out.extend_from_slice(&(n as u16).to_le_bytes());
+        out.extend_from_slice(&(!(n as u16)).to_le_bytes());
+        out.extend_from_slice(&raw[at..at + n]);
+        at += n;
+        if last {
+            break;
+        }
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// Writes a loose object into the bare repository at `dir` and returns its id.
+#[unconfined]
+#[partial]
+fn write_object(dir: &std::path::Path, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+    let id = exo_git::hash_object(kind, body);
+    let mut raw = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+    raw.extend_from_slice(body);
+    let (sub, file) = exo_git::loose_path(&id);
+    std::fs::create_dir_all(dir.join("objects").join(&sub)).unwrap();
+    std::fs::write(dir.join("objects").join(sub).join(file), zlib_stored(&raw)).unwrap();
+    id
+}
+
+#[unconfined]
+#[partial]
+fn write_commit(dir: &std::path::Path, tree: &exo_git::Oid, parents: &[exo_git::Oid], time: i64, message: &str) -> exo_git::Oid {
+    let mut text = format!("tree {tree}\n");
+    for p in parents {
+        text.push_str(&format!("parent {p}\n"));
+    }
+    text.push_str(&format!("author A <a@example.test> {time} +0000\n"));
+    text.push_str(&format!("committer C <c@example.test> {time} +0000\n\n{message}\n"));
+    write_object(dir, exo_git::Kind::Commit, text.as_bytes())
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn load_agrees_with_the_twins_repo_source() {
+    let dir = std::env::temp_dir().join(format!("exo_history_rt-gitload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("objects/pack")).unwrap();
+    std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let tree = write_object(&dir, exo_git::Kind::Tree, b"");
+    // The story, whose root's parent the repository lacks (a shallow clone), and a
+    // branch the head does not reach.
+    let gone = exo_git::hash_object(exo_git::Kind::Commit, b"not in this repository");
+    let c1 = write_commit(&dir, &tree, &[gone], 1_700_000_000, "c1");
+    let c2 = write_commit(&dir, &tree, &[c1], 1_700_000_060, "c2");
+    let b1 = write_commit(&dir, &tree, &[c1], 1_700_000_030, "b1");
+    let b2 = write_commit(&dir, &tree, &[b1], 1_700_000_200, "b2");
+    let c3 = write_commit(&dir, &tree, &[c2, b2], 1_700_000_300, "c3");
+    let c4 = write_commit(&dir, &tree, &[c3], 1_702_000_000, "c4");
+    let c5 = write_commit(&dir, &tree, &[c4, c4], 1_702_000_060, "c5");
+    let side = write_commit(&dir, &tree, &[b1], 1_700_000_100, "side");
+    let all = [c1, c2, b1, b2, c3, c4, c5, side];
+    let mut repo = exo_git::Repo::open(&dir).unwrap();
+
+    // What one head reaches.
+    let source = load(&mut repo, &c5, 100).unwrap();
+    assert_eq!(source.len(), 7);
+    assert!(!source.has_commit(&from_git(&side)) && !source.has_commit(&from_git(&gone)));
+    let source = load(&mut repo, &b2, 100).unwrap();
+    assert_eq!(source.len(), 3);
+    // The limit, and heads that are not there.
+    assert_eq!(load(&mut repo, &c5, 6).err().unwrap().code(), "internal");
+    assert!(load(&mut repo, &c5, 7).is_ok());
+    let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut repo), &gone).unwrap_err();
+    let ours = load(&mut repo, &gone, 100).err().unwrap();
+    assert_eq!(ours_error(&ours), theirs_error(&theirs));
+    let ours = load_from(&mut repo, &[c5, gone], 100).err().unwrap();
+    assert_eq!(ours_error(&ours), theirs_error(&theirs));
+    // An object over exo_git's size limit: `not_indexed`, as `RepoSource` maps it.
+    let small = exo_git::Limits { max_object_bytes: 16, ..exo_git::Limits::DEFAULT };
+    let mut capped = exo_git::Repo::open_with(&dir, small).unwrap();
+    let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut capped), &c5).unwrap_err();
+    let ours = load(&mut capped, &c5, 100).err().unwrap();
+    assert_eq!(theirs.code(), "not_indexed");
+    assert_eq!(ours_error(&ours), theirs_error(&theirs));
+
+    // From every head: the same graph and the same walks as the twin reading git.
+    let source = load_from(&mut repo, &all, 100).unwrap();
+    assert_eq!(source.len(), all.len());
+    let mut ids: Vec<Oid> = all.iter().map(from_git).collect();
+    ids.push(from_git(&gone));
+    for head in &all {
+        let label = format!("on disk, head {head}");
+        let (graph, _) = build(&source, &from_git(head)).unwrap();
+        let (index, _) = exo_history::build(
+            &mut exo_history::RepoSource::new(&mut repo),
+            &mut exo_history::NoSymbols,
+            head,
+            exo_history::DEFAULT_MAX_TEXT_BYTES,
+        )
+        .unwrap();
+        same_graph(&graph, &index, &label);
+        let mut ranges = vec![Range::all(true), Range::all(false), Range { merges: true, ..Range::all(false) }];
+        for x in &ids {
+            for first_parent in [true, false] {
+                ranges.push(Range { since: Some(*x), ..Range::all(first_parent) });
+                ranges.push(Range { until: Some(*x), ..Range::all(first_parent) });
+                ranges.push(Range { after: Some(*x), ..Range::all(first_parent) });
+                ranges.push(Range { at: Some(*x), merges: true, ..Range::all(first_parent) });
+            }
+        }
+        for range in &ranges {
+            let theirs_range = exo_history::query::Range {
+                since: range.since.map(|o| git(&o)),
+                until: range.until.map(|o| git(&o)),
+                first_parent: range.first_parent,
+                after: range.after.map(|o| git(&o)),
+                at: range.at.map(|o| git(&o)),
+                merges: range.merges,
+            };
+            let ours = ours_walk(&graph, &source, range);
+            let theirs = theirs_walk(&index, &mut exo_history::RepoSource::new(&mut repo), &theirs_range);
+            assert_eq!(ours, theirs, "{label}: walk {}", describe(range));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

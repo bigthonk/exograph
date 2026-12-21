@@ -1,0 +1,34 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! exo_history_rt: the commit graph of `rattle/rust/crates/exo_history` in plain Rattle,
+//! with contracts. It holds what the history index needs to walk commits: which commits
+//! a tracked ref reaches and how they are numbered (`ingest`), the orders the queries
+//! visit them in (`order`, `lookup`), and the walks themselves (`source`, `walk`). The crate is
+//! `#![total]`: every function but the reader of a repository on disk (`gitload`) ends on
+//! any input, a graph with cycles included. The sorted lookups are proved to be the only
+//! lists that meet their contracts, so `by_oid` and `by_time` are functions of the commit
+//! rows alone.
+//! See `NOTES.md`.
+
+pub mod gitload;
+pub mod graph;
+pub mod ingest;
+pub mod lookup;
+pub mod oid;
+pub mod order;
+pub mod source;
+pub mod walk;
+
+pub use graph::{CommitRow, Graph, NONE};
+pub use ingest::{RefStats, build, extend};
+pub use lookup::Lookup;
+pub use oid::{OID_BYTES, Oid, oid_cmp, same_oid};
+pub use order::{Order, Stamp, compare, insert_new, insert_sorted, place, sorted_range};
+pub use source::{Error, Result, Source, SourceCommit, ancestors, first_parent_chain};
+pub use walk::{Range, Walk, reached};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod differential;

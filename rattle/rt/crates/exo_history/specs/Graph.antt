@@ -1,0 +1,12 @@
+-- The commit rows of a graph (src/graph.rt), as the orders see them.
+
+from RattleGenerated.Prelude use List, [], ◌∷◌
+from Rattle.exo_history_rt.types use graph-CommitRow as CommitRow, order-Stamp as Stamp
+
+abbrev pub stamp_of_row : CommitRow → Stamp
+stamp_of_row row = record { oid = row.oid; time = row.commit_time }
+
+-- The id and time of each commit, in commit order.
+abbrev pub stamps_of : List CommitRow → List Stamp
+stamps_of [] = []
+stamps_of (row ∷ rows) = stamp_of_row row ∷ stamps_of rows

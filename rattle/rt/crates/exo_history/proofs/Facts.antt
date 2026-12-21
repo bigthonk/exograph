@@ -1,0 +1,223 @@
+-- Lemmas about the orders and sorted lists, by induction. They cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take,
+    true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌⊎◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsAtMost, IsTotalOrder, Less, Ordering, and_then, int_cmp, nat_cmp, text_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use
+    at_most_unless_less, backward, by_bool, by_ordering, equals_itself, flipped, int_total, less_of_at_most, nat_total, text_total,
+    then_total, total_on
+from Rattle.exo_history_rt.specs.Order use Sorted, by_id, compare, mem, stamp_at
+from Rattle.exo_history_rt.specs.Walks use unseen
+from Rattle.exo_history_rt.types use order-Order as Order, order-Stamp as Stamp
+use Rattle.exo_history_rt.types as types
+
+-- ---- The orders are total, and only a number ties with itself
+
+pub by_id_total : (xs : List Stamp) → IsTotalOrder (by_id xs)
+by_id_total xs =
+    then_total {first = λ a b. text_cmp (stamp_at xs a).oid.bytes (stamp_at xs b).oid.bytes}
+      {second = nat_cmp} (total_on (λ a. (stamp_at xs a).oid.bytes) text_total) nat_total
+
+pub compare_total : (xs : List Stamp) (o : Order) → IsTotalOrder (compare xs o)
+compare_total xs types.order-Order.NewestFirst =
+    then_total {first = λ a b. int_cmp (stamp_at xs b).time (stamp_at xs a).time} {second = by_id xs}
+      (backward (total_on (λ a. (stamp_at xs a).time) int_total)) (by_id_total xs)
+compare_total xs types.order-Order.OldestFirst =
+    then_total {first = λ a b. int_cmp (stamp_at xs a).time (stamp_at xs b).time} {second = by_id xs}
+      (total_on (λ a. (stamp_at xs a).time) int_total) (by_id_total xs)
+compare_total xs types.order-Order.ById = by_id_total xs
+
+then_equal : (r s : Ordering) → and_then r s ≡ Equal → s ≡ Equal
+then_equal Less _ e = absurd (grind only e)
+then_equal Equal _ e = e
+then_equal Greater _ e = absurd (grind only e)
+
+nat_equal : (a b : ℕ) → nat_cmp a b ≡ Equal → a ≡ b
+nat_equal a b e = grind only (e)
+
+pub compare_equal : (xs : List Stamp) (o : Order) (a b : ℕ) → compare xs o a b ≡ Equal → a ≡ b
+compare_equal xs types.order-Order.NewestFirst a b e =
+    nat_equal a b (then_equal _ _ (then_equal _ _ e))
+compare_equal xs types.order-Order.OldestFirst a b e =
+    nat_equal a b (then_equal _ _ (then_equal _ _ e))
+compare_equal xs types.order-Order.ById a b e = nat_equal a b (then_equal _ _ e)
+
+-- At most, and not tied: before.
+pub strict : (cmp : ℕ → ℕ → Ordering) (x y : ℕ) → IsAtMost cmp x y → (cmp x y ≡ Equal → ⊥)
+    → cmp x y ≡ Less
+strict cmp x y le ne = by_ordering (cmp x y) (λ e. e) (λ e. absurd (ne e)) (λ e. absurd (le e))
+
+-- ---- Members
+
+pub mem_append : (y : ℕ) (xs ys : List ℕ) → mem y (xs ++ ys) ≡ (mem y xs || mem y ys)
+mem_append _ [] _ = refl
+mem_append y (x ∷ xs) ys = grind (mem_append y xs ys)
+
+pub mem_take_drop : (y p : ℕ) (xs : List ℕ) → (mem y (take p xs) || mem y (drop p xs)) ≡ mem y xs
+mem_take_drop _ zero _ = refl
+mem_take_drop _ (suc _) [] = refl
+mem_take_drop y (suc p) (x ∷ xs) = grind (mem_take_drop y p xs)
+
+pub mem_inserted : (y p x : ℕ) (xs : List ℕ) → mem y (take p xs ++ x ∷ drop p xs) ≡ (eqb y x || mem y xs)
+mem_inserted y p x xs = grind (mem_append y (take p xs) (x ∷ drop p xs), mem_take_drop y p xs)
+
+pub mem_at : (xs : List ℕ) (i y : ℕ) → get_elem? xs i ≡ Some y → mem y xs ≡ true
+mem_at [] _ _ e = absurd (grind only e)
+mem_at (x ∷ _) zero y e = grind (e)
+mem_at (_ ∷ xs) (suc i) y e = grind (mem_at xs i y e)
+
+pub mem_get : (xs : List ℕ) (y : ℕ) → mem y xs ≡ true → (k : ℕ) × (get_elem? xs k ≡ Some y)
+mem_get [] _ e = absurd (grind only e)
+mem_get (x ∷ xs) y e = by_bool (eqb y x)
+    (λ h. (0, grind (h)))
+    (λ h. let r = mem_get xs y (grind only (e, h)) in (suc r.0, r.1))
+
+-- ---- Inserting into a sorted list
+
+-- Where an element of `take p xs ++ x ∷ drop p xs` comes from.
+pub ins_cases : (xs : List ℕ) (p x i v : ℕ) → p ≤ length xs
+    → get_elem? (take p xs ++ x ∷ drop p xs) i ≡ Some v
+    → ((i < p) × (get_elem? xs i ≡ Some v))
+      ⊎ (((i ≡ p) × (v ≡ x)) ⊎ ((k : ℕ) × (i ≡ suc k) × (p ≤ k) × (get_elem? xs k ≡ Some v)))
+ins_cases _ zero _ zero _ _ e = inr (inl (refl, grind only (e)))
+ins_cases _ zero _ (suc i) _ _ e = inr (inr (i, refl, omega, e))
+ins_cases [] (suc _) _ _ _ le _ = absurd (omega only le)
+ins_cases (_ ∷ _) (suc _) _ zero _ _ e = inl (omega, e)
+ins_cases (_ ∷ zs) (suc p) x (suc i) v le e = elim (ins_cases zs p x i v (omega only le) e) [
+  | inl a ↦ inl (omega only a.0, a.1)
+  | inr b ↦ elim b [
+      | inl c ↦ inr (inl (ap suc c.0, c.1))
+      | inr d ↦ inr (inr (suc d.0, ap suc d.1, omega only d.2, d.3))
+    ]
+]
+
+pub sorted_insert : (cmp : ℕ → ℕ → Ordering) → IsTotalOrder cmp → ((a b : ℕ) → cmp a b ≡ Equal → a ≡ b)
+    → (xs : List ℕ) (p x : ℕ) → Sorted cmp xs → p ≤ length xs → mem x xs ≡ false
+    → ((j y : ℕ) → j < p → get_elem? xs j ≡ Some y → cmp y x ≡ Less)
+    → ((j y : ℕ) → p ≤ j → get_elem? xs j ≡ Some y → IsAtMost cmp x y)
+    → Sorted cmp (take p xs ++ x ∷ drop p xs)
+sorted_insert cmp order eq xs p x sorted le fresh before after i j a b lt ga gb =
+    elim (ins_cases xs p x i a le ga) [
+      | inl ia ↦ elim (ins_cases xs p x j b le gb) [
+          | inl jb ↦ sorted i j a b lt ia.1 jb.1
+          | inr jr ↦ elim jr [
+              | inl jx ↦ grind only (jx.1, before i a ia.0 ia.1)
+              | inr jk ↦ sorted i jk.0 a b (omega only (ia.0, jk.2)) ia.1 jk.3
+            ]
+        ]
+      | inr ir ↦ elim ir [
+          | inl ix ↦ elim (ins_cases xs p x j b le gb) [
+              | inl jb ↦ absurd (omega only (ix.0, jb.0, lt))
+              | inr jr ↦ elim jr [
+                  | inl jx ↦ absurd (omega only (ix.0, jx.0, lt))
+                  | inr jk ↦
+                      let fresh_b : mem b xs ≡ true = mem_at xs jk.0 b jk.3 in
+                      let less : cmp x b ≡ Less =
+                          strict cmp x b (after jk.0 b jk.2 jk.3)
+                            (λ e. absurd (grind only (fresh, fresh_b, eq x b e))) in
+                      grind only (ix.1, less)
+                ]
+            ]
+          | inr ik ↦ elim (ins_cases xs p x j b le gb) [
+              | inl jb ↦ absurd (omega only (ik.1, ik.2, jb.0, lt))
+              | inr jr ↦ elim jr [
+                  | inl jx ↦ absurd (omega only (ik.1, ik.2, jx.0, lt))
+                  | inr jk ↦ sorted ik.0 jk.0 a b (omega only (ik.1, jk.1, lt)) ik.3 jk.3
+                ]
+            ]
+        ]
+    ]
+
+-- ---- The walks' measures
+
+-- Setting a clear flag leaves one fewer clear.
+pub unseen_set : (xs : List Bool) (i : ℕ) → get_elem? xs i ≡ Some false → suc (unseen (set xs i true)) ≡ unseen xs
+unseen_set [] _ e = absurd (grind only e)
+unseen_set (_ ∷ _) zero e = grind only (e)
+unseen_set (b ∷ bs) (suc i) e = grind only (unseen_set bs i e)
+
+-- Where `place` puts `x`, if `x` is not there it is nowhere in the list.
+pub absent : (cmp : ℕ → ℕ → Ordering) → IsTotalOrder cmp
+    → (xs : List ℕ) (p x : ℕ) → Sorted cmp xs
+    → ((j y : ℕ) → j < p → get_elem? xs j ≡ Some y → cmp y x ≡ Less)
+    → ((j y : ℕ) → p ≤ j → get_elem? xs j ≡ Some y → IsAtMost cmp x y)
+    → ((v : ℕ) → get_elem? xs p ≡ Some v → v ≢ x)
+    → mem x xs ≡ false
+absent cmp order xs p x sorted before after not_at = by_bool (mem x xs)
+    (λ h.
+      let found = mem_get xs x h in
+      let k = found.0 in
+      let cases : (k < p) ⊎ ((k ≡ p) ⊎ (p < k)) = omega in
+      elim cases [
+        | inl lt ↦ absurd (grind only (before k x lt found.1, equals_itself order x))
+        | inr rest ↦ elim rest [
+            | inl e ↦ absurd (not_at x (grind only (e, found.1)) refl)
+            | inr gt ↦
+                let v = has_some xs p (omega only (gt, at_bound xs k found.1)) in
+                let less : cmp v.0 x ≡ Less = sorted p k v.0 x gt v.1 found.1 in
+                absurd (after p v.0 (omega) v.1 (flipped order less))
+          ]
+      ])
+    (λ h. h)
+
+-- ---- A sorted list is the only one with its members
+
+pub sorted_tail : (cmp : ℕ → ℕ → Ordering) (x : ℕ) (xs : List ℕ) → Sorted cmp (x ∷ xs) → Sorted cmp xs
+sorted_tail cmp x xs s i j a b lt ga gb = s (suc i) (suc j) a b (omega only lt) ga gb
+
+-- The first number of a sorted list orders before every other one.
+first_least : (cmp : ℕ → ℕ → Ordering) (x : ℕ) (xs : List ℕ) → Sorted cmp (x ∷ xs)
+    → (z : ℕ) → mem z xs ≡ true → cmp x z ≡ Less
+first_least cmp x xs s z m = let at = mem_get xs z m in s 0 (suc at.0) x z (omega) refl at.1
+
+-- Nor is it anywhere after.
+first_once : (cmp : ℕ → ℕ → Ordering) → IsTotalOrder cmp → (x : ℕ) (xs : List ℕ) → Sorted cmp (x ∷ xs)
+    → mem x xs ≡ false
+first_once cmp order x xs s = by_bool (mem x xs)
+    (λ h. absurd (grind only (first_least cmp x xs s x h, equals_itself order x)))
+    (λ h. h)
+
+-- Two sorted lists with the same members have the same first number.
+same_first : (cmp : ℕ → ℕ → Ordering) → IsTotalOrder cmp → (x y : ℕ) (xs ys : List ℕ)
+    → Sorted cmp (x ∷ xs) → Sorted cmp (y ∷ ys)
+    → ((z : ℕ) → mem z (x ∷ xs) ≡ mem z (y ∷ ys)) → x ≡ y
+same_first cmp order x y xs ys sx sy same = by_bool (eqb x y)
+    (λ h. grind only (h))
+    (λ h.
+      let x_in : mem x ys ≡ true = grind (same x, h) in
+      let y_in : mem y xs ≡ true = grind (same y, h) in
+      let yx : cmp y x ≡ Less = first_least cmp y ys sy x x_in in
+      let xy : cmp x y ≡ Less = first_least cmp x xs sx y y_in in
+      absurd (grind only (yx, flipped order xy)))
+
+pub sorted_unique : (cmp : ℕ → ℕ → Ordering) → IsTotalOrder cmp → (xs ys : List ℕ)
+    → Sorted cmp xs → Sorted cmp ys → ((z : ℕ) → mem z xs ≡ mem z ys) → xs ≡ ys
+sorted_unique _ _ [] [] _ _ _ = refl
+sorted_unique _ _ [] (y ∷ _) _ _ same = absurd (grind only (same y))
+sorted_unique _ _ (x ∷ _) [] _ _ same = absurd (grind only (same x))
+sorted_unique cmp order (x ∷ xs) (y ∷ ys) sx sy same =
+    let head : x ≡ y = same_first cmp order x y xs ys sx sy same in
+    let x_once : mem x xs ≡ false = first_once cmp order x xs sx in
+    let y_once : mem y ys ≡ false = first_once cmp order y ys sy in
+    let tails : (z : ℕ) → mem z xs ≡ mem z ys = λ z. by_bool (eqb z x)
+        (λ h. grind only (h, head, x_once, y_once))
+        (λ h. grind only (h, head, same z)) in
+    let rest : xs ≡ ys =
+        sorted_unique cmp order xs ys (sorted_tail cmp x xs sx) (sorted_tail cmp y ys sy) tails in
+    grind only (head, rest)
+
+-- What the `sorted` and `members` clauses of `build`, `extend` and `Lookup::new` say of
+-- `by_oid` and `by_time` fixes them: two lists that both meet them, for the same rows
+-- and order, are one list. So each is a function of the rows alone, whatever order the
+-- commits were inserted in.
+pub determined : (xs : List Stamp) (o : Order) (n : ℕ) (a b : List ℕ)
+    → Sorted (compare xs o) a → Sorted (compare xs o) b
+    → ((y : ℕ) → mem y a ≡ ltb y n) → ((y : ℕ) → mem y b ≡ ltb y n) → a ≡ b
+determined xs o n a b sa sb ma mb =
+    sorted_unique (compare xs o) (compare_total xs o) a b sa sb (λ z. grind only (ma z, mb z))

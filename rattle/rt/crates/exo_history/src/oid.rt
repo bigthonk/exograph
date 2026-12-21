@@ -1,0 +1,97 @@
+//! Object ids, as the history model compares them.
+//!
+//! `exo_git::Oid` is a Rust-dialect type, and confined code can't call its methods, so
+//! this crate keeps its own copy of the 20 or 32 bytes. The layout makes the order of
+//! `exo_git::Oid` (its derived `Ord`: the 32 bytes padded with zeros, then the hash kind)
+//! the plain byte order of [`Oid::bytes`], which is `text_cmp` in a clause.
+
+use std::cmp::Ordering;
+
+ghost { from Rattle.core.specs.Traits.Cmp use text_cmp };
+ghost { from Rattle.exo_history_rt.specs.Order use zero_oid };
+
+/// Bytes in [`Oid::bytes`]: 32 for the hash, zero past its length, then the kind.
+pub const OID_BYTES: usize = 33;
+
+/// An object id: SHA-1 (20 bytes) or SHA-256 (32 bytes).
+#[derive(Clone, Copy)]
+pub struct Oid {
+    /// The hash, padded with zeros to 32 bytes, then 0 for SHA-1 or 1 for SHA-256.
+    bytes: [u8; 33],
+}
+
+impl Oid {
+    /// From 20 or 32 raw bytes; `None` for any other length.
+    pub fn from_raw(raw: &[u8]) -> Option<Oid> {
+        let kind = if raw.len() == 20 {
+            0
+        } else if raw.len() == 32 {
+            1
+        } else {
+            return None;
+        };
+        let mut bytes = [0u8; 33];
+        let mut i = 0;
+        while i < raw.len() {
+            bytes[i] = raw[i];
+            i += 1;
+        }
+        bytes[32] = kind;
+        Some(Oid { bytes })
+    }
+
+    /// The id whose bytes are all zero (a SHA-1 id). No commit has it in practice.
+    pub fn zero() -> Oid
+        ensures { result ≡ zero_oid }
+    {
+        Oid { bytes: [0u8; 33] }
+    }
+
+    /// 20 for SHA-1, 32 for SHA-256.
+    pub fn len(&self) -> usize
+        ensures { result ≤ 32 }
+    {
+        if self.bytes[32] == 0 { 20 } else { 32 }
+    }
+
+    /// The 20 or 32 bytes of the hash.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len()]
+    }
+
+    /// The bytes as they are compared: the hash padded to 32 bytes, then the kind.
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
+        self.bytes.as_slice()
+    }
+
+    /// 40 or 64 lowercase hex digits, which is how git writes ids.
+    pub fn to_hex(&self) -> String {
+        let mut out = String::with_capacity(64);
+        for &byte in self.as_bytes() {
+            out.push(hex_digit(byte / 16));
+            out.push(hex_digit(byte % 16));
+        }
+        out
+    }
+}
+
+fn hex_digit(n: u8) -> char {
+    let n = n % 16;
+    if n < 10 { (b'0' + n) as char } else { (b'a' + (n - 10)) as char }
+}
+
+/// How two ids order: the order of `exo_git::Oid`.
+pub fn oid_cmp(a: &Oid, b: &Oid) -> Ordering
+    ensures { result ≡ text_cmp a.now.bytes b.now.bytes }
+{
+    a.bytes().cmp(b.bytes())
+}
+
+/// Whether two ids are the same.
+pub fn same_oid(a: &Oid, b: &Oid) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    a.bytes() == b.bytes()
+}
