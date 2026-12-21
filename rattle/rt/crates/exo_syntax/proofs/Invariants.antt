@@ -1672,3 +1672,460 @@ c_scan-impl-Cc-a-enumerator = record {
   names = λ now. ⊤;
   names-measure = λ now. now.close - now.a;
 }
+
+-- The C++ scanner (`cpp_scan.rt`). Its look ahead recurses through seventeen
+-- functions: every call goes to a later token, or at the same token to a function of
+-- a lower rank, so the sizes `8 * (usize::MAX - p) + rank` go down on every call. Its
+-- loops count their steps to a bound, walk forward to a bound, or pop a list; the
+-- declaration loop moves on by at least one token on every turn that goes on.
+
+abbrev pub cpp_scan-impl-Cp-a-path-size {𝓁} : given.cpp_scan-impl-Cp-a-path-size-type {𝓁}
+cpp_scan-impl-Cp-a-path-size _ k _ _ _ _ = 8 * (18446744073709551615 - k) + 0
+
+abbrev pub cpp_scan-impl-Cp-a-mark_targs-size {𝓁} : given.cpp_scan-impl-Cp-a-mark_targs-size-type {𝓁}
+cpp_scan-impl-Cp-a-mark_targs-size _ o _ = 8 * (18446744073709551615 - o) + 1
+
+abbrev pub cpp_scan-impl-Cp-a-tparams-size {𝓁} : given.cpp_scan-impl-Cp-a-tparams-size-type {𝓁}
+cpp_scan-impl-Cp-a-tparams-size _ o _ = 8 * (18446744073709551615 - o) + 1
+
+abbrev pub cpp_scan-impl-Cp-a-tag-size {𝓁} : given.cpp_scan-impl-Cp-a-tag-size-type {𝓁}
+cpp_scan-impl-Cp-a-tag-size _ j _ _ = 8 * (18446744073709551615 - j) + 1
+
+abbrev pub cpp_scan-impl-Cp-a-bases-size {𝓁} : given.cpp_scan-impl-Cp-a-bases-size-type {𝓁}
+cpp_scan-impl-Cp-a-bases-size _ a _ = 8 * (18446744073709551615 - a) + 1
+
+abbrev pub cpp_scan-impl-Cp-a-requires_expr-size {𝓁} : given.cpp_scan-impl-Cp-a-requires_expr-size-type {𝓁}
+cpp_scan-impl-Cp-a-requires_expr-size _ i = 8 * (18446744073709551615 - i) + 1
+
+abbrev pub cpp_scan-impl-Cp-a-constraint-size {𝓁} : given.cpp_scan-impl-Cp-a-constraint-size-type {𝓁}
+cpp_scan-impl-Cp-a-constraint-size _ k _ _ = 8 * (18446744073709551615 - k) + 2
+
+abbrev pub cpp_scan-impl-Cp-a-specifiers-size {𝓁} : given.cpp_scan-impl-Cp-a-specifiers-size-type {𝓁}
+cpp_scan-impl-Cp-a-specifiers-size _ i _ _ _ = 8 * (18446744073709551615 - i) + 2
+
+abbrev pub cpp_scan-impl-Cp-a-func_suffix-size {𝓁} : given.cpp_scan-impl-Cp-a-func_suffix-size-type {𝓁}
+cpp_scan-impl-Cp-a-func_suffix-size _ j _ _ _ _ = 8 * (18446744073709551615 - j) + 3
+
+abbrev pub cpp_scan-impl-Cp-a-params_in-size {𝓁} : given.cpp_scan-impl-Cp-a-params_in-size-type {𝓁}
+cpp_scan-impl-Cp-a-params_in-size _ o _ _ = 8 * (18446744073709551615 - o) + 3
+
+abbrev pub cpp_scan-impl-Cp-a-params_ok_in-size {𝓁} : given.cpp_scan-impl-Cp-a-params_ok_in-size-type {𝓁}
+cpp_scan-impl-Cp-a-params_ok_in-size _ o _ = 8 * (18446744073709551615 - o) + 3
+
+abbrev pub cpp_scan-impl-Cp-a-params-size {𝓁} : given.cpp_scan-impl-Cp-a-params-size-type {𝓁}
+cpp_scan-impl-Cp-a-params-size _ o _ _ = 8 * (18446744073709551615 - o) + 4
+
+abbrev pub cpp_scan-impl-Cp-a-params_ok-size {𝓁} : given.cpp_scan-impl-Cp-a-params_ok-size-type {𝓁}
+cpp_scan-impl-Cp-a-params_ok-size _ o _ = 8 * (18446744073709551615 - o) + 4
+
+abbrev pub cpp_scan-impl-Cp-a-declarator_in-size {𝓁} : given.cpp_scan-impl-Cp-a-declarator_in-size-type {𝓁}
+cpp_scan-impl-Cp-a-declarator_in-size _ start _ _ _ _ _ = 8 * (18446744073709551615 - start.end) + 5
+
+abbrev pub cpp_scan-impl-Cp-a-declarator-size {𝓁} : given.cpp_scan-impl-Cp-a-declarator-size-type {𝓁}
+cpp_scan-impl-Cp-a-declarator-size _ k _ _ _ _ _ = 8 * (18446744073709551615 - k) + 6
+
+abbrev pub cpp_scan-impl-Cp-a-mark_type-size {𝓁} : given.cpp_scan-impl-Cp-a-mark_type-size-type {𝓁}
+cpp_scan-impl-Cp-a-mark_type-size _ a _ = 8 * (18446744073709551615 - a) + 7
+
+abbrev pub cpp_scan-impl-Cp-a-type_class-size {𝓁} : given.cpp_scan-impl-Cp-a-type_class-size-type {𝓁}
+cpp_scan-impl-Cp-a-type_class-size _ a _ = 8 * (18446744073709551615 - a) + 7
+
+abbrev pub cpp_scan-scan {𝓁} : given.cpp_scan-scan-given {𝓁, _}
+cpp_scan-scan = record {
+  roles = λ now. ⊤;
+  roles-measure = λ now. now.n + 1 - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-run {𝓁} : given.cpp_scan-impl-Cp-a-run-given {𝓁, _}
+cpp_scan-impl-Cp-a-run = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.n - now.i;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-leave_scopes {𝓁} : given.cpp_scan-impl-Cp-a-leave_scopes-given {𝓁, _}
+cpp_scan-impl-Cp-a-leave_scopes = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.pops;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-targs_end {𝓁} : given.cpp_scan-impl-Cp-a-targs_end-given {𝓁, _}
+cpp_scan-impl-Cp-a-targs_end = record {
+  targs = λ now. (1 ≤ now.depth) × (now.open < now.j);
+  targs-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-targ_end {𝓁} : given.cpp_scan-impl-Cp-a-targ_end-given {𝓁, _}
+cpp_scan-impl-Cp-a-targ_end = record {
+  arg = λ now. now.a ≤ now.k;
+  arg-measure = λ now. now.close - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-mark_targs {𝓁} : given.cpp_scan-impl-Cp-a-mark_targs-given {𝓁, _}
+cpp_scan-impl-Cp-a-mark_targs = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. 256 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-tparams {𝓁} : given.cpp_scan-impl-Cp-a-tparams-given {𝓁, _}
+cpp_scan-impl-Cp-a-tparams = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. 256 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-operator_end {𝓁} : given.cpp_scan-impl-Cp-a-operator_end-given {𝓁, _}
+cpp_scan-impl-Cp-a-operator_end = record {
+  puncts = λ now. ⊤;
+  puncts-measure = λ now. now.last - now.e;
+  words = λ now. ⊤;
+  words-measure = λ now. now.last - now.e;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-path {𝓁} : given.cpp_scan-impl-Cp-a-path-given {𝓁, _}
+cpp_scan-impl-Cp-a-path = record {
+  parts = λ now. now.steps ≤ 64;
+  parts-measure = λ now. 64 - now.steps;
+  segs = λ now. ⊤;
+  segs-measure = λ now. length now.segs - now.idx;
+  name = λ now. ⊤;
+  name-measure = λ now. now.name_end - now.m;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-scope_names {𝓁} : given.cpp_scan-impl-Cp-a-scope_names-given {𝓁, _}
+cpp_scan-impl-Cp-a-scope_names = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 64 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-path_text {𝓁} : given.cpp_scan-impl-Cp-a-path_text-given {𝓁, _}
+cpp_scan-impl-Cp-a-path_text = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.scopes - now.at_scope;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-directive {𝓁} : given.cpp_scan-impl-Cp-a-directive-given {𝓁, _}
+cpp_scan-impl-Cp-a-directive = record {
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.text - now.w;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.text - now.e;
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.p;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.text - now.q;
+  angled = λ now. ⊤;
+  angled-measure = λ now. length now.text - now.q;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-condition {𝓁} : given.cpp_scan-impl-Cp-a-condition-given {𝓁, _}
+cpp_scan-impl-Cp-a-condition = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.text - now.p;
+  comment = λ now. now.p-initial ≤ now.p;
+  comment-measure = λ now. length now.text - now.p;
+  name = λ now. now.p-initial ≤ now.p;
+  name-measure = λ now. length now.text - now.p;
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.q;
+  digits = λ now. now.p-initial ≤ now.p;
+  digits-measure = λ now. length now.text - now.p;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-define {𝓁} : given.cpp_scan-impl-Cp-a-define-given {𝓁, _}
+cpp_scan-impl-Cp-a-define = record {
+  gap = λ now. ⊤;
+  gap-measure = λ now. length now.text - now.p;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.text - now.p;
+  params = λ now. ⊤;
+  params-measure = λ now. length now.text - now.p;
+  value = λ now. ⊤;
+  value-measure = λ now. length now.text - now.p;
+  comment = λ now. now.p-initial ≤ now.p;
+  comment-measure = λ now. length now.text - now.p;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-control {𝓁} : given.cpp_scan-impl-Cp-a-control-given {𝓁, _}
+cpp_scan-impl-Cp-a-control = record {
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-cpp_statement {𝓁} : given.cpp_scan-impl-Cp-a-cpp_statement-given {𝓁, _}
+cpp_scan-impl-Cp-a-cpp_statement = record {
+  attributes = λ now. ⊤;
+  attributes-measure = λ now. 8 - now.steps;
+  names = λ now. ⊤;
+  names-measure = λ now. 64 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-attribute {𝓁} : given.cpp_scan-impl-Cp-a-attribute-given {𝓁, _}
+cpp_scan-impl-Cp-a-attribute = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-skip_names_to_semi {𝓁} : given.cpp_scan-impl-Cp-a-skip_names_to_semi-given {𝓁, _}
+cpp_scan-impl-Cp-a-skip_names_to_semi = record {
+  names = λ now. ⊤;
+  names-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-typeless {𝓁} : given.cpp_scan-impl-Cp-a-typeless-given {𝓁, _}
+cpp_scan-impl-Cp-a-typeless = record {
+  specs = λ now. ⊤;
+  specs-measure = λ now. 16 - now.steps;
+  suffix = λ now. ⊤;
+  suffix-measure = λ now. 16 - now.more;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-has_prim {𝓁} : given.cpp_scan-impl-Cp-a-has_prim-given {𝓁, _}
+cpp_scan-impl-Cp-a-has_prim = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 1024 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-has_semi {𝓁} : given.cpp_scan-impl-Cp-a-has_semi-given {𝓁, _}
+cpp_scan-impl-Cp-a-has_semi = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 4096 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-only_lines {𝓁} : given.cpp_scan-impl-Cp-a-only_lines-given {𝓁, _}
+cpp_scan-impl-Cp-a-only_lines = record {
+  lines = λ now. ⊤;
+  lines-measure = λ now. now.close - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-ctor_init {𝓁} : given.cpp_scan-impl-Cp-a-ctor_init-given {𝓁, _}
+cpp_scan-impl-Cp-a-ctor_init = record {
+  inits = λ now. ⊤;
+  inits-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-declaration {𝓁} : given.cpp_scan-impl-Cp-a-declaration-given {𝓁, _}
+cpp_scan-impl-Cp-a-declaration = record {
+  defs = λ now. now.at_def ≤ length now.self.old.defs;
+  defs-measure = λ now. now.at_def;
+  storage = λ now. ⊤;
+  storage-measure = λ now. now.limit - now.f;
+  declarators = λ now. ⊤;
+  declarators-measure = λ now. now.limit - now.k;
+  trailing = λ now. now.from < now.k;
+  trailing-measure = λ now. 64 - now.steps;
+  names = λ now. ⊤;
+  names-measure = λ now. length now.names - now.at_name;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.scopes - now.at_scope;
+  pops = λ now. ⊤;
+  pops-measure = λ now. now.pushed;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-first_param_quirk {𝓁} : given.cpp_scan-impl-Cp-a-first_param_quirk-given {𝓁, _}
+cpp_scan-impl-Cp-a-first_param_quirk = record {
+  targs = λ now. ⊤;
+  targs-measure = λ now. 256 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-define_function {𝓁} : given.cpp_scan-impl-Cp-a-define_function-given {𝓁, _}
+cpp_scan-impl-Cp-a-define_function = record {
+  handlers = λ now. ⊤;
+  handlers-measure = λ now. 64 - now.handlers;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.scopes - now.at_scope;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-skip_value {𝓁} : given.cpp_scan-impl-Cp-a-skip_value-given {𝓁, _}
+cpp_scan-impl-Cp-a-skip_value = record {
+  value = λ now. now.k ≤ now.q;
+  value-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-skip_to_semi {𝓁} : given.cpp_scan-impl-Cp-a-skip_to_semi-given {𝓁, _}
+cpp_scan-impl-Cp-a-skip_to_semi = record {
+  value = λ now. now.k ≤ now.q;
+  value-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-specifiers {𝓁} : given.cpp_scan-impl-Cp-a-specifiers-given {𝓁, _}
+cpp_scan-impl-Cp-a-specifiers = record {
+  specs = λ now. now.i ≤ now.j;
+  specs-measure = λ now. 256 - now.steps;
+  parts = λ now. now.i ≤ now.j;
+  parts-measure = λ now. 16 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-extra_name {𝓁} : given.cpp_scan-impl-Cp-a-extra_name-given {𝓁, _}
+cpp_scan-impl-Cp-a-extra_name = record {
+  stars = λ now. ⊤;
+  stars-measure = λ now. now.limit - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-has_comma {𝓁} : given.cpp_scan-impl-Cp-a-has_comma-given {𝓁, _}
+cpp_scan-impl-Cp-a-has_comma = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.close - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-tag {𝓁} : given.cpp_scan-impl-Cp-a-tag-given {𝓁, _}
+cpp_scan-impl-Cp-a-tag = record {
+  attributes = λ now. (now.j ≤ now.k) × (now.j < now.limit → now.j < now.k);
+  attributes-measure = λ now. 8 - now.steps;
+  bases = λ now. (now.j ≤ now.k) × (now.j < now.limit → now.j < now.k);
+  bases-measure = λ now. 512 - now.scanned;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-bases {𝓁} : given.cpp_scan-impl-Cp-a-bases-given {𝓁, _}
+cpp_scan-impl-Cp-a-bases = record {
+  bases = λ now. now.a ≤ now.k;
+  bases-measure = λ now. 256 - now.steps;
+  access = λ now. now.a ≤ now.k;
+  access-measure = λ now. now.b - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-tag_def {𝓁} : given.cpp_scan-impl-Cp-a-tag_def-given {𝓁, _}
+cpp_scan-impl-Cp-a-tag_def = record {
+  defs = λ now. now.at_def ≤ length now.self.old.defs;
+  defs-measure = λ now. now.at_def;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-declarator_in {𝓁} : given.cpp_scan-impl-Cp-a-declarator_in-given {𝓁, _}
+cpp_scan-impl-Cp-a-declarator_in = record {
+  pointers = λ now. now.k ≤ now.j;
+  pointers-measure = λ now. 256 - now.steps;
+  names = λ now. now.k ≤ now.j;
+  names-measure = λ now. now.close - now.m;
+  suffixes = λ now. now.k ≤ now.j;
+  suffixes-measure = λ now. now.limit - now.j;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-func_suffix {𝓁} : given.cpp_scan-impl-Cp-a-func_suffix-given {𝓁, _}
+cpp_scan-impl-Cp-a-func_suffix = record {
+  suffix = λ now. now.j ≤ now.q;
+  suffix-measure = λ now. 16 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-default_at {𝓁} : given.cpp_scan-impl-Cp-a-default_at-given {𝓁, _}
+cpp_scan-impl-Cp-a-default_at = record {
+  part = λ now. ⊤;
+  part-measure = λ now. now.b - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-params_in {𝓁} : given.cpp_scan-impl-Cp-a-params_in-given {𝓁, _}
+cpp_scan-impl-Cp-a-params_in = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. now.close - now.a;
+  attrs = λ now. now.open < now.a;
+  attrs-measure = λ now. 8 - now.attrs;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-params_typed {𝓁} : given.cpp_scan-impl-Cp-a-params_typed-given {𝓁, _}
+cpp_scan-impl-Cp-a-params_typed = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 64 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-params_ok {𝓁} : given.cpp_scan-impl-Cp-a-params_ok-given {𝓁, _}
+cpp_scan-impl-Cp-a-params_ok = record {
+  slots = λ now. ⊤;
+  slots-measure = λ now. now.slots - now.made;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-params_ok_in {𝓁} : given.cpp_scan-impl-Cp-a-params_ok_in-given {𝓁, _}
+cpp_scan-impl-Cp-a-params_ok_in = record {
+  parts = λ now. now.open < now.a;
+  parts-measure = λ now. 64 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-cast {𝓁} : given.cpp_scan-impl-Cp-a-cast-given {𝓁, _}
+cpp_scan-impl-Cp-a-cast = record {
+  chain = λ now. length now.chain < 16;
+  chain-measure = λ now. 16 - length now.chain;
+  mark = λ now. ⊤;
+  mark-measure = λ now. length now.chain - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-signed_cast {𝓁} : given.cpp_scan-impl-Cp-a-signed_cast-given {𝓁, _}
+cpp_scan-impl-Cp-a-signed_cast = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 4096 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-close {𝓁} : given.cpp_scan-impl-Cp-a-close-given {𝓁, _}
+cpp_scan-impl-Cp-a-close = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. length now.self.frames;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-requires_expr {𝓁} : given.cpp_scan-impl-Cp-a-requires_expr-given {𝓁, _}
+cpp_scan-impl-Cp-a-requires_expr = record {
+  parts = λ now. now.i < now.m;
+  parts-measure = λ now. 1024 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-constraint {𝓁} : given.cpp_scan-impl-Cp-a-constraint-given {𝓁, _}
+cpp_scan-impl-Cp-a-constraint = record {
+  terms = λ now. now.k ≤ now.q;
+  terms-measure = λ now. 64 - now.steps;
+  nots = λ now. now.k ≤ now.q;
+  nots-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-less_scope {𝓁} : given.cpp_scan-impl-Cp-a-less_scope-given {𝓁, _}
+cpp_scan-impl-Cp-a-less_scope = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. 512 - now.steps;
+  back = λ now. ⊤;
+  back-measure = λ now. now.m;
+  values = λ now. ⊤;
+  values-measure = λ now. now.closer - now.arg;
+  head = λ now. ⊤;
+  head-measure = λ now. now.head;
+  skip = λ now. ⊤;
+  skip-measure = λ now. now.closer - now.q;
+  parts = λ now. ⊤;
+  parts-measure = λ now. 16 - now.parts;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-new_expr {𝓁} : given.cpp_scan-impl-Cp-a-new_expr-given {𝓁, _}
+cpp_scan-impl-Cp-a-new_expr = record {
+  quals = λ now. ⊤;
+  quals-measure = λ now. 4 - now.steps;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-client_url {𝓁} : given.cpp_scan-impl-Cp-a-client_url-given {𝓁, _}
+cpp_scan-impl-Cp-a-client_url = record {
+  parts = λ now. now.first ≤ now.k;
+  parts-measure = λ now. now.close - now.k;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-ident {𝓁} : given.cpp_scan-impl-Cp-a-ident-given {𝓁, _}
+cpp_scan-impl-Cp-a-ident = record {
+  name = λ now. ⊤;
+  name-measure = λ now. now.end - now.m;
+  words = λ now. ⊤;
+  words-measure = λ now. now.last - now.k;
+  assocs = λ now. ⊤;
+  assocs-measure = λ now. now.close - now.a;
+  colon = λ now. ⊤;
+  colon-measure = λ now. now.b - now.colon;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-decltype_call {𝓁} : given.cpp_scan-impl-Cp-a-decltype_call-given {𝓁, _}
+cpp_scan-impl-Cp-a-decltype_call = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. 16 - now.parts;
+  names = λ now. ⊤;
+  names-measure = λ now. now.k - now.m;
+}
+
+abbrev pub cpp_scan-impl-Cp-a-enumerator {𝓁} : given.cpp_scan-impl-Cp-a-enumerator-given {𝓁, _}
+cpp_scan-impl-Cp-a-enumerator = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.close - now.a;
+}
+
+abbrev pub cpp_scan-scopes_to_dots {𝓁} : given.cpp_scan-scopes_to_dots-given {𝓁, _}
+cpp_scan-scopes_to_dots = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.bytes - now.p;
+}

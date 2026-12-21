@@ -25,12 +25,14 @@
 //! | `java_lex.rt`, `java_scan.rt` | Java |
 //! | `cs_lex.rt`, `cs_scan.rt` | C# |
 //! | `c_lex.rt`, `c_scan.rt` | C |
+//! | `cpp_scan.rt` | C++, over the tokens of `c_lex.rt` |
 
 #![targets("x86_64-linux")]
 
 mod brace;
 mod c_lex;
 mod c_scan;
+mod cpp_scan;
 mod cs_lex;
 mod cs_scan;
 mod go_lex;
@@ -77,7 +79,7 @@ pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascr
 
 /// The languages this crate extracts today. The twin has all eleven; the others are
 /// not ported yet and give [`Error::Unsupported`] here.
-pub const SUPPORTED: [&str; 5] = ["c", "c_sharp", "go", "java", "python"];
+pub const SUPPORTED: [&str; 6] = ["c", "c_sharp", "cpp", "go", "java", "python"];
 
 /// Extracts the definitions and references of one file content.
 ///
@@ -130,6 +132,8 @@ pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: 
         c_scan::scan(out)
     } else if lang == "c_sharp" {
         cs_scan::scan(out)
+    } else if lang == "cpp" {
+        cpp_scan::scan(out)
     } else if lang == "go" {
         go_scan::scan(out)
     } else if lang == "java" {
